@@ -6,9 +6,11 @@
 //          native target (host fns exist only under wasm).
 // =============================================================================
 
+use crate::errors::NotesError;
 use tentaflow_addon_sdk::{
-    directory_groups, directory_org, directory_users, log, sql_exec, sql_query, sql_query_one,
-    sql_transaction, SqlValue,
+    collab_apply, directory_groups, directory_org, directory_user, directory_users, log, sql_query,
+    sql_query_one, sql_transaction, CollabApplyMode, CollabApplyStatus, CollabContent,
+    DirectoryUser, Hash32, SqlRow, SqlStatement, SqlValue,
 };
 
 // =============================================================================
@@ -21,92 +23,133 @@ pub struct UserCtx {
     pub user_id: String,
     pub display_name: String,
     pub group_ids: Vec<String>,
+    pub project_ids: Vec<String>,
 }
 
 /// Resolves the acting user's display name and group ids from the directory.
-/// A user absent from the directory (e.g. deactivated mid-session) still gets
-/// a valid ctx with no groups - their own notes must stay reachable.
-pub fn resolve_user_ctx(user_id: &str) -> Result<UserCtx, String> {
+/// Project readers are resolved from signed shares even for background exports.
+pub fn resolve_user_ctx(user_id: &str) -> Result<UserCtx, NotesError> {
     if user_id.is_empty() || user_id == "system" {
-        return Err("Brak tożsamości użytkownika dla tej akcji.".to_string());
+        return Err(NotesError::NoIdentity);
     }
-    let users = directory_users().map_err(|e| format!("Błąd katalogu użytkowników: {e}"))?;
-    let me = users.iter().find(|u| u.id == user_id);
+    let me = directory_user(user_id).map_err(|e| NotesError::from_host("user directory", e))?;
     Ok(UserCtx {
         user_id: user_id.to_string(),
         display_name: me
-            .map(|u| {
-                if u.display_name.is_empty() {
-                    u.username.clone()
-                } else {
-                    u.display_name.clone()
-                }
-            })
+            .as_ref()
+            .map(shown_name)
             .unwrap_or_else(|| user_id.to_string()),
-        group_ids: me.map(|u| u.groups.clone()).unwrap_or_default(),
+        group_ids: me.map(|u| u.groups).unwrap_or_default(),
+        project_ids: project_members(ProjectRelation::Share)?
+            .remove(user_id)
+            .unwrap_or_default(),
     })
 }
 
 /// Display name of an arbitrary user (note authors on cards / in the editor).
 pub fn user_display_name(user_id: &str) -> String {
-    directory_users()
+    directory_user(user_id)
         .ok()
-        .and_then(|users| {
-            users.into_iter().find(|u| u.id == user_id).map(|u| {
-                if u.display_name.is_empty() {
-                    u.username
-                } else {
-                    u.display_name
-                }
-            })
-        })
+        .flatten()
+        .map(|u| shown_name(&u))
         .unwrap_or_else(|| user_id.to_string())
 }
 
+/// Above this many distinct ids one catalog read is cheaper than a keyed
+/// lookup per id.
+const POINT_LOOKUP_MAX: usize = 8;
+
+/// Display names of the users one render shows (result authors, sharers),
+/// resolved ONCE per action: the caller's own name comes from `ctx`, every
+/// other distinct id costs one keyed lookup - or, past `POINT_LOOKUP_MAX`
+/// ids, the whole list is read once. An id the directory does not know keeps
+/// itself as its name, like `user_display_name`.
+pub fn display_names<'a>(
+    ctx: &UserCtx,
+    user_ids: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashMap<String, String> {
+    let mut names = std::collections::HashMap::new();
+    let mut wanted: Vec<&str> = Vec::new();
+    for id in user_ids {
+        if id == ctx.user_id {
+            names.insert(id.to_string(), ctx.display_name.clone());
+        } else if !wanted.contains(&id) {
+            wanted.push(id);
+        }
+    }
+    if wanted.len() > POINT_LOOKUP_MAX {
+        if let Ok(users) = directory_users() {
+            for u in users {
+                if wanted.contains(&u.id.as_str()) {
+                    let name = shown_name(&u);
+                    names.insert(u.id, name);
+                }
+            }
+        }
+    } else {
+        for id in &wanted {
+            if let Ok(Some(u)) = directory_user(id) {
+                names.insert(id.to_string(), shown_name(&u));
+            }
+        }
+    }
+    for id in wanted {
+        names
+            .entry(id.to_string())
+            .or_insert_with(|| id.to_string());
+    }
+    names
+}
+
+pub(crate) fn shown_name(u: &DirectoryUser) -> String {
+    if u.display_name.is_empty() {
+        u.username.clone()
+    } else {
+        u.display_name.clone()
+    }
+}
+
 /// Organization id for new notes (single-org instance directory).
-pub fn org_id() -> Result<String, String> {
+pub fn org_id() -> Result<String, NotesError> {
     directory_org()
         .map(|o| o.org_id)
-        .map_err(|e| format!("Błąd odczytu organizacji: {e}"))
+        .map_err(|e| NotesError::internal("org read", e))
 }
 
 // =============================================================================
 // Pure ACL / SQL helpers (unit-tested on the native target)
 // =============================================================================
 
-/// Read-access predicate over alias `n` (notes): own note OR a share reaching
-/// the user directly, via one of their groups, or org-wide. `group_count`
-/// controls the IN placeholder list; 0 groups drops the group branch entirely.
-pub fn acl_read_clause(group_count: usize) -> String {
-    let mut share =
-        String::from("(s.subject_type = 'user' AND s.subject_id = ?) OR (s.subject_type = 'org')");
-    if group_count > 0 {
-        share.push_str(&format!(
+pub(crate) fn share_subject_clause(group_count: usize) -> String {
+    let groups = if group_count == 0 {
+        String::new()
+    } else {
+        format!(
             " OR (s.subject_type = 'group' AND s.subject_id IN ({}))",
             placeholders(group_count)
-        ));
-    }
+        )
+    };
     format!(
-        "(n.owner_user_id = ? OR EXISTS (SELECT 1 FROM note_shares s \
-         WHERE s.note_id = n.id AND ({share})))"
+        "((s.subject_type = 'user' AND s.subject_id = ?) OR s.subject_type = 'org'{groups} \
+         OR (s.subject_type = 'project' AND s.subject_id IN (SELECT value FROM json_each(?))))"
     )
 }
 
-/// Write-access predicate over alias `n`: owner always, otherwise a share with
-/// access='write' matching the user / their groups / the org.
-pub fn acl_write_clause(group_count: usize) -> String {
-    let mut share =
-        String::from("(s.subject_type = 'user' AND s.subject_id = ?) OR (s.subject_type = 'org')");
-    if group_count > 0 {
-        share.push_str(&format!(
-            " OR (s.subject_type = 'group' AND s.subject_id IN ({}))",
-            placeholders(group_count)
-        ));
-    }
+fn acl_clause(group_count: usize, write: bool) -> String {
+    let grant = if write { "AND s.access = 'write'" } else { "" };
+    let subject = share_subject_clause(group_count);
     format!(
-        "(n.owner_user_id = ? OR EXISTS (SELECT 1 FROM note_shares s \
-         WHERE s.note_id = n.id AND s.access = 'write' AND ({share})))"
+        "(n.owner_user_id = ? OR EXISTS (SELECT 1 FROM effective_note_shares s \
+         WHERE s.note_id = n.id AND s.revoked = 0 {grant} AND {subject}))"
     )
+}
+
+pub fn acl_read_clause(group_count: usize) -> String {
+    acl_clause(group_count, false)
+}
+
+pub fn acl_write_clause(group_count: usize) -> String {
+    acl_clause(group_count, true)
 }
 
 /// Bind params matching `acl_read_clause`/`acl_write_clause` placeholder order:
@@ -117,33 +160,10 @@ pub fn acl_params(ctx: &UserCtx) -> Vec<SqlValue> {
         SqlValue::String(ctx.user_id.clone()),
     ];
     params.extend(ctx.group_ids.iter().map(|g| SqlValue::String(g.clone())));
+    params.push(SqlValue::String(
+        serde_json::json!(ctx.project_ids).to_string(),
+    ));
     params
-}
-
-/// Write-ACL guard usable in the WHERE clause of statements mutating tables
-/// OTHER than notes (note_tags / note_shares): re-checks liveness and write
-/// access at execution time, so a check-then-mutate race cannot touch a note
-/// the user just lost access to. Placeholders: note id first, then
-/// `acl_params`.
-pub fn write_guard_clause(group_count: usize) -> String {
-    format!(
-        "EXISTS (SELECT 1 FROM notes n WHERE n.id = ? AND n.deleted_at IS NULL AND {})",
-        acl_write_clause(group_count)
-    )
-}
-
-/// Bind params matching `write_guard_clause` placeholder order.
-pub fn write_guard_params(ctx: &UserCtx, note_id: &str) -> Vec<SqlValue> {
-    let mut params = vec![SqlValue::String(note_id.to_string())];
-    params.extend(acl_params(ctx));
-    params
-}
-
-/// Owner-only guard for share mutations: the note must be alive and owned by
-/// the acting user. Placeholders: note id, then owner id.
-pub fn owner_guard_clause() -> &'static str {
-    "EXISTS (SELECT 1 FROM notes n WHERE n.id = ? AND n.deleted_at IS NULL \
-     AND n.owner_user_id = ?)"
 }
 
 /// Scope filter chips → extra predicate over alias `n` (appended AFTER the ACL
@@ -166,8 +186,8 @@ pub fn scope_clause(scope: &str, ctx: &UserCtx) -> (String, Vec<SqlValue>) {
             } else {
                 (
                     format!(
-                        " AND EXISTS (SELECT 1 FROM note_shares g WHERE g.note_id = n.id \
-                         AND g.subject_type = 'group' AND g.subject_id IN ({}))",
+                        " AND EXISTS (SELECT 1 FROM effective_note_shares g WHERE g.note_id = n.id \
+                         AND g.revoked = 0 AND g.subject_type = 'group' AND g.subject_id IN ({}))",
                         placeholders(ctx.group_ids.len())
                     ),
                     ctx.group_ids
@@ -178,8 +198,8 @@ pub fn scope_clause(scope: &str, ctx: &UserCtx) -> (String, Vec<SqlValue>) {
             }
         }
         "org" => (
-            " AND EXISTS (SELECT 1 FROM note_shares o WHERE o.note_id = n.id \
-             AND o.subject_type = 'org')"
+            " AND EXISTS (SELECT 1 FROM effective_note_shares o WHERE o.note_id = n.id \
+             AND o.revoked = 0 AND o.subject_type = 'org')"
                 .to_string(),
             vec![],
         ),
@@ -187,19 +207,7 @@ pub fn scope_clause(scope: &str, ctx: &UserCtx) -> (String, Vec<SqlValue>) {
     }
 }
 
-/// Escapes LIKE metacharacters for a `LIKE ? ESCAPE '\'` pattern.
-pub fn escape_like(term: &str) -> String {
-    let mut out = String::with_capacity(term.len() + 4);
-    for c in term.chars() {
-        if c == '\\' || c == '%' || c == '_' {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
-fn placeholders(count: usize) -> String {
+pub(crate) fn placeholders(count: usize) -> String {
     let mut s = String::with_capacity(count * 3);
     for i in 0..count {
         if i > 0 {
@@ -210,59 +218,162 @@ fn placeholders(count: usize) -> String {
     s
 }
 
-/// First `max_chars` characters of the content as a card preview, cut on a
-/// char boundary (never mid-UTF-8), whitespace collapsed to single spaces.
-pub fn note_preview(content: &str, max_chars: usize) -> String {
-    let collapsed: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.chars().count() <= max_chars {
-        return collapsed;
-    }
-    let cut: String = collapsed.chars().take(max_chars).collect();
-    format!("{cut}…")
+// =============================================================================
+// List reads: one list alone, or several in one host call
+// =============================================================================
+
+/// One list of rows. Its SQL returns the row's place in the list first
+/// (`ROW_NUMBER() OVER (ORDER BY ...)`) and then `columns` values: SQLite
+/// keeps no row order through a subquery or a UNION ALL, so the order has
+/// to travel as data for the list to read the same alone and inside
+/// [`read_lists`]. A cap is a `WHERE rn <= N` around it.
+pub struct ListRead {
+    pub sql: String,
+    pub params: Vec<SqlValue>,
+    pub columns: usize,
 }
 
-/// Toolbar counter label: "1 248 znaków · 3 akapity" (Polish plural rules,
-/// thousands separated by a thin space like the mockup).
-pub fn counter_label(content: &str) -> String {
-    let chars = content.chars().count();
-    let paragraphs = content
-        .split("\n\n")
-        .filter(|p| !p.trim().is_empty())
-        .count();
-    format!(
-        "{} {} · {} {}",
-        group_thousands(chars),
-        plural_pl(chars, "znak", "znaki", "znaków"),
-        paragraphs,
-        plural_pl(paragraphs, "akapit", "akapity", "akapitów")
+/// Statement of one list alone, ordered. Pure - tested on SQLite.
+pub fn list_stmt(list: &ListRead) -> (String, Vec<SqlValue>) {
+    (
+        format!("SELECT * FROM ({}) ORDER BY 1", list.sql),
+        list.params.clone(),
     )
 }
 
-/// Polish plural form: 1 → one, 2-4 (except 12-14) → few, otherwise many.
-pub fn plural_pl(
-    n: usize,
-    one: &'static str,
-    few: &'static str,
-    many: &'static str,
-) -> &'static str {
-    if n == 1 {
-        return one;
+/// Rows of one list without their place column.
+pub fn run_list(list: &ListRead) -> Result<Vec<SqlRow>, NotesError> {
+    let (sql, params) = list_stmt(list);
+    let rows = sql_query(&sql, &params).map_err(|e| NotesError::internal("list read", e))?;
+    Ok(rows
+        .into_iter()
+        .map(|r| r.into_iter().skip(1).collect())
+        .collect())
+}
+
+/// Statement of [`read_lists`]: every list tagged with its index, padded to
+/// the widest and ordered by (index, place). Pure - tested on SQLite.
+pub fn lists_stmt(lists: &[ListRead]) -> (String, Vec<SqlValue>) {
+    let width = lists.iter().map(|l| l.columns).max().unwrap_or(0);
+    let parts: Vec<String> = lists
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let pad = ", NULL".repeat(width - l.columns);
+            format!("SELECT {i}, *{pad} FROM ({})", l.sql)
+        })
+        .collect();
+    (
+        format!("{} ORDER BY 1, 2", parts.join(" UNION ALL ")),
+        lists
+            .iter()
+            .flat_map(|l| l.params.iter().cloned())
+            .collect(),
+    )
+}
+
+/// Splits the rows of [`lists_stmt`] back into its lists, each row cut to
+/// its own columns. Pure - tested on SQLite.
+pub fn split_lists(lists: &[ListRead], rows: Vec<SqlRow>) -> Vec<Vec<SqlRow>> {
+    let mut out: Vec<Vec<SqlRow>> = lists.iter().map(|_| Vec::new()).collect();
+    for row in rows {
+        let Some(i) = row.first().and_then(|v| v.as_i64()).map(|i| i as usize) else {
+            continue;
+        };
+        if let (Some(list), Some(target)) = (lists.get(i), out.get_mut(i)) {
+            target.push(row.into_iter().skip(2).take(list.columns).collect());
+        }
     }
-    match (n % 100, n % 10) {
-        (12..=14, _) => many,
-        (_, 2..=4) => few,
-        _ => many,
+    out
+}
+
+/// Several lists in ONE host call: a host SQL call costs far more than the
+/// query itself, and a panel showing seven lists paid it seven times on the
+/// lane of every click.
+pub fn read_lists(lists: &[ListRead]) -> Result<Vec<Vec<SqlRow>>, NotesError> {
+    if lists.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (sql, params) = lists_stmt(lists);
+    let rows = sql_query(&sql, &params).map_err(|e| NotesError::internal("list read", e))?;
+    Ok(split_lists(lists, rows))
+}
+
+/// Bytes of the whitespace character at byte `at` of `text`, 0 for any other.
+/// Only the lead bytes a whitespace character can have are decoded.
+fn space_len(text: &str, at: usize) -> usize {
+    match text.as_bytes()[at] {
+        b' ' | 0x09..=0x0D => 1,
+        0xC2 | 0xE1..=0xE3 => text[at..]
+            .chars()
+            .next()
+            .filter(|c| c.is_whitespace())
+            .map_or(0, char::len_utf8),
+        _ => 0,
     }
 }
 
-fn group_thousands(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('\u{202f}');
+/// First `max_chars` characters of the content as a card preview, cut on a
+/// char boundary (never mid-UTF-8), whitespace collapsed to single spaces.
+pub fn note_preview(content: &str, max_chars: usize) -> String {
+    note_preview_of_prefix(content, max_chars, false)
+}
+
+/// [`note_preview`] of a body read only up to a prefix; `more` says the body
+/// goes on past it, so the preview ends with an ellipsis even when the prefix
+/// collapsed to fewer than `max_chars`.
+pub fn note_preview_of_prefix(content: &str, max_chars: usize, more: bool) -> String {
+    // The list shows two lines of a note: markdown markers there are noise
+    // that takes the room of the text. The notes list builds a preview for
+    // every note on panel open, so words are measured by bytes and the work
+    // stops at the limit.
+    let mut out = String::with_capacity(max_chars.min(content.len()) + 3);
+    let mut count = 0usize;
+    let mut text = String::new();
+    for line in content.lines() {
+        text.clear();
+        crate::markup::plain_line(line, &mut text);
+        let bytes = text.as_bytes();
+        let mut at = 0;
+        while at < bytes.len() {
+            let start = at;
+            let mut chars = 0;
+            let mut space = 0;
+            while at < bytes.len() {
+                space = space_len(&text, at);
+                if space > 0 {
+                    break;
+                }
+                // Every byte but a UTF-8 continuation one starts a character.
+                chars += usize::from(bytes[at] & 0xC0 != 0x80);
+                at += 1;
+            }
+            let word = &text[start..at];
+            at += space;
+            if word.is_empty() {
+                continue;
+            }
+            if count > 0 {
+                if count == max_chars {
+                    out.push('…');
+                    return out;
+                }
+                out.push(' ');
+                count += 1;
+            }
+            let room = max_chars - count;
+            if chars > room {
+                let end = word.char_indices().nth(room).map_or(word.len(), |(i, _)| i);
+                out.push_str(&word[..end]);
+                out.push('…');
+                return out;
+            }
+            out.push_str(word);
+            count += chars;
         }
-        out.push(c);
+    }
+    if more && !out.is_empty() {
+        out.push('…');
     }
     out
 }
@@ -270,24 +381,6 @@ fn group_thousands(n: usize) -> String {
 // =============================================================================
 // Notes: read side
 // =============================================================================
-
-/// One card on the list.
-#[derive(Debug, Clone)]
-pub struct NoteSummary {
-    pub id: String,
-    pub title: String,
-    pub preview: String,
-    pub updated_at: i64,
-    /// "private" | "user" | "group" | "org" - widest share on the note.
-    pub scope: String,
-    /// True when the reader owns the note (drives the "Moje" scope badge).
-    pub is_owner: bool,
-    /// Display name of the group the note is shared with, when group-scoped and
-    /// resolvable through the directory (drives "Grupa · {name}").
-    pub group_name: Option<String>,
-    /// Top detected entities as (name, entity_type), capped for card chips.
-    pub entities: Vec<(String, String)>,
-}
 
 /// Full note for the editor.
 #[derive(Debug, Clone)]
@@ -301,75 +394,17 @@ pub struct NoteDetail {
     pub scope: String,
     /// Group display name when group-scoped and resolvable (scope badge).
     pub group_name: Option<String>,
+    pub project_id: Option<String>,
+    pub project_name: Option<String>,
     /// Share rows of the note (avatar group on the share button; the modal
     /// re-reads them fresh on open).
     pub shares: Vec<ShareEntry>,
     pub can_write: bool,
     pub is_owner: bool,
-    /// "typed" | "dictated" - drives the „dyktowana" chip in the editor meta.
-    pub origin: String,
-}
-
-/// Lists accessible notes for the user, newest first, with scope filter and
-/// case-insensitive substring search over title/content.
-pub fn list_notes(ctx: &UserCtx, scope: &str, search: &str) -> Result<Vec<NoteSummary>, String> {
-    let acl = acl_read_clause(ctx.group_ids.len());
-    let (scope_sql, scope_params) = scope_clause(scope, ctx);
-    let mut sql = format!(
-        "SELECT n.id, n.title, substr(n.content, 1, 400), n.updated_at, \
-         (SELECT CASE \
-            WHEN EXISTS (SELECT 1 FROM note_shares x WHERE x.note_id = n.id AND x.subject_type = 'org') THEN 'org' \
-            WHEN EXISTS (SELECT 1 FROM note_shares x WHERE x.note_id = n.id AND x.subject_type = 'group') THEN 'group' \
-            WHEN EXISTS (SELECT 1 FROM note_shares x WHERE x.note_id = n.id AND x.subject_type = 'user') THEN 'user' \
-            ELSE 'private' END), \
-         n.owner_user_id, \
-         (SELECT g.subject_id FROM note_shares g WHERE g.note_id = n.id AND g.subject_type = 'group' LIMIT 1) \
-         FROM notes n WHERE n.deleted_at IS NULL AND {acl}{scope_sql}"
-    );
-    let mut params = acl_params(ctx);
-    params.extend(scope_params);
-
-    let term = search.trim();
-    if !term.is_empty() {
-        sql.push_str(" AND (n.title LIKE ? ESCAPE '\\' OR n.content LIKE ? ESCAPE '\\')");
-        let pattern = format!("%{}%", escape_like(term));
-        params.push(SqlValue::String(pattern.clone()));
-        params.push(SqlValue::String(pattern));
-    }
-    sql.push_str(" ORDER BY n.updated_at DESC LIMIT 200");
-
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd odczytu notatek: {e}"))?;
-    let mut notes: Vec<NoteSummary> = rows
-        .iter()
-        .map(|row| NoteSummary {
-            id: row
-                .first()
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            title: row
-                .get(1)
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            preview: note_preview(row.get(2).and_then(|v| v.as_str()).unwrap_or(""), 120),
-            updated_at: row.get(3).and_then(|v| v.as_i64()).unwrap_or(0),
-            scope: row
-                .get(4)
-                .and_then(|v| v.as_str())
-                .unwrap_or("private")
-                .to_string(),
-            is_owner: row.get(5).and_then(|v| v.as_str()) == Some(ctx.user_id.as_str()),
-            group_name: row
-                .get(6)
-                .and_then(|v| v.as_str())
-                .map(str::to_string),
-            entities: Vec::new(),
-        })
-        .collect();
-    resolve_group_names(notes.iter_mut().map(|n| (&n.scope, &mut n.group_name)));
-    attach_card_entities(ctx, &mut notes);
-    Ok(notes)
+    /// Owner's folder (shown to the owner only).
+    pub folder_id: Option<String>,
+    /// In the owner's trash (only [`get_own_trashed_note`] returns one).
+    pub trashed: bool,
 }
 
 /// Directory group id → display name. One host call; empty on failure (badge
@@ -383,148 +418,99 @@ pub fn group_name_map() -> std::collections::HashMap<String, String> {
         .collect()
 }
 
-/// Replaces each `group_name` slot (currently holding the group SUBJECT ID) with
-/// the resolved group display name, but only for group-scoped notes. Non-group
-/// notes have their slot cleared so a stray group share never labels them. Skips
-/// the directory call entirely when no note is group-scoped.
-fn resolve_group_names<'a>(
-    notes: impl Iterator<Item = (&'a String, &'a mut Option<String>)>,
-) {
-    let items: Vec<(&String, &mut Option<String>)> = notes.collect();
-    if !items.iter().any(|(scope, _)| scope.as_str() == "group") {
-        for (_, slot) in items {
-            *slot = None;
-        }
-        return;
-    }
-    let map = group_name_map();
-    for (scope, slot) in items {
-        if scope.as_str() == "group" {
-            *slot = slot.as_ref().and_then(|id| map.get(id).cloned());
-        } else {
-            *slot = None;
-        }
-    }
-}
+/// Join of note `n`'s materialized document: its title and text live in
+/// the node-local `note_view`, never in the frozen `notes.title/content`.
+pub(crate) const VIEW_JOIN: &str = "LEFT JOIN note_view v ON v.note_id = n.id";
+/// Title and text of note `n` (with [`VIEW_JOIN`]).
+pub(crate) const TITLE_SQL: &str = "COALESCE(v.title, '')";
+pub(crate) const CONTENT_SQL: &str = "COALESCE(v.content, '')";
+// The log only grows until purge. Timestamps can tie and a replicated
+// update can be older than every update already in the view.
+pub(crate) const PENDING_SQL: &str =
+    "(SELECT COUNT(*) FROM note_updates u WHERE u.note_id=n.id) <> COALESCE(v.update_count, 0)";
+/// Last change of note `n` in seconds: its row or (with [`VIEW_JOIN`]) the
+/// newest document update the view was built from. Editing in a room never
+/// moves `notes.updated_at`.
+pub(crate) const UPDATED_SQL: &str = "MAX(n.updated_at, COALESCE(v.edited_ms, 0) / 1000)";
 
-/// Entities shown on a list card (mockup n01 micro-chips with colored dots).
-const CARD_ENTITY_LIMIT: usize = 3;
-
-/// SQL of the batched card-entities read: one query for ALL listed notes.
-/// Local and canonical names come back separately together with a per-row
-/// canonical-visibility flag - the same direct-mention rule as
-/// `entity_visibility_sql` (correlated on `c.id` instead of a placeholder), so
-/// a merge never leaks a canonical name that originated in a note the reader
-/// cannot access. Pure - unit-tested natively.
-/// Placeholder ORDER follows the SQL text: the visibility `EXISTS` lives in the
-/// SELECT list, so its `acl_params` come FIRST, then the `WHERE ne.note_id IN`
-/// ids. Callers MUST bind `acl_params` before the note ids (see
-/// `card_entities_params`).
-pub fn card_entities_sql(note_count: usize, group_count: usize) -> String {
-    let visibility =
-        entity_visibility_sql(group_count).replace("ne.entity_id = ?", "ne.entity_id = c.id");
-    format!(
-        "SELECT ne.note_id, COALESCE(c.id, e.id), e.name, c.name, \
-                COALESCE(c.entity_type, e.entity_type), \
-                CASE WHEN c.id IS NOT NULL AND EXISTS ({visibility}) \
-                     THEN 1 ELSE 0 END \
-         FROM note_entities ne \
-         JOIN entities e ON e.id = ne.entity_id \
-         LEFT JOIN entities c ON c.id = e.canonical_id \
-         WHERE ne.note_id IN ({}) \
-         ORDER BY ne.note_id, ne.count DESC",
-        placeholders(note_count)
-    )
-}
-
-/// Bind params for `card_entities_sql` in SQL-text order: `acl_params` for the
-/// SELECT-clause visibility `EXISTS` FIRST, then the note ids of the `IN`
-/// clause. Binding the ids first (the intuitive but wrong order) makes SQLite
-/// feed note ids into the ACL owner/user slots and shift the `IN` list, so only
-/// one note ever matches - that was the empty search right-rail bug.
-pub fn card_entities_params(ctx: &UserCtx, note_ids: &[String]) -> Vec<SqlValue> {
-    let mut params = acl_params(ctx);
-    params.extend(note_ids.iter().map(|id| SqlValue::String(id.clone())));
-    params
-}
-
-/// Name shown on a card chip: the canonical (merged) name only when the
-/// reader can see the canonical entity through some readable note of their
-/// own; otherwise the alias name from the listed note. Pure - unit-tested.
-pub(crate) fn pick_card_entity_name(
-    local: &str,
-    canonical: Option<&str>,
-    canonical_visible: bool,
-) -> String {
-    match canonical {
-        Some(c) if canonical_visible => c.to_string(),
-        _ => local.to_string(),
-    }
-}
-
-/// One batch query filling `NoteSummary.entities` for all listed notes (the
-/// notes themselves already passed the read ACL in `list_notes`). Canonical
-/// names are disclosed per the visibility rule of `note_entities`.
-fn attach_card_entities(ctx: &UserCtx, notes: &mut [NoteSummary]) {
-    if notes.is_empty() {
-        return;
-    }
-    let sql = card_entities_sql(notes.len(), ctx.group_ids.len());
-    let note_ids: Vec<String> = notes.iter().map(|n| n.id.clone()).collect();
-    let params = card_entities_params(ctx, &note_ids);
-    let rows = match sql_query(&sql, &params) {
-        Ok(r) => r,
-        // Card chips are decoration - a failed lookup must not break the list.
-        Err(_) => return,
-    };
-    for note in notes.iter_mut() {
-        // Merged mentions can resolve to the same canonical - dedup per card.
-        let mut seen_ids: Vec<String> = Vec::new();
-        for r in &rows {
-            if r.first().and_then(|v| v.as_str()) != Some(note.id.as_str()) {
-                continue;
-            }
-            let entity_id = r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let local = r.get(2).and_then(|v| v.as_str()).unwrap_or("");
-            let canonical = r.get(3).and_then(|v| v.as_str());
-            let etype = r
-                .get(4)
-                .and_then(|v| v.as_str())
-                .unwrap_or("other")
-                .to_string();
-            let visible = r.get(5).and_then(|v| v.as_i64()).unwrap_or(0) == 1;
-            let name = pick_card_entity_name(local, canonical, visible);
-            if name.is_empty()
-                || entity_id.is_empty()
-                || seen_ids.iter().any(|id| id == &entity_id)
-                || note.entities.iter().any(|(n, _)| n == &name)
-            {
-                continue;
-            }
-            seen_ids.push(entity_id);
-            note.entities.push((name, etype));
-            if note.entities.len() >= CARD_ENTITY_LIMIT {
-                break;
-            }
-        }
-    }
-}
+/// Columns [`load_note`] reads.
+const NOTE_COLUMNS: &str = "n.id, COALESCE(v.title, ''), COALESCE(v.content, ''), \
+     n.owner_user_id, n.created_at, n.folder_id, n.props_json, n.project_id";
 
 /// Loads one note through the read ACL. Ok(None) = absent or not accessible.
-pub fn get_note(ctx: &UserCtx, note_id: &str) -> Result<Option<NoteDetail>, String> {
+pub fn get_note(ctx: &UserCtx, note_id: &str) -> Result<Option<NoteDetail>, NotesError> {
     let acl = acl_read_clause(ctx.group_ids.len());
     let sql = format!(
-        "SELECT n.id, n.title, n.content, n.owner_user_id, n.created_at, n.origin \
-         FROM notes n WHERE n.id = ? AND n.deleted_at IS NULL AND {acl}"
+        "SELECT {NOTE_COLUMNS} FROM notes n {VIEW_JOIN} \
+         WHERE n.id = ? AND n.deleted_at IS NULL AND n.purged_at IS NULL AND {acl}"
     );
     let mut params = vec![SqlValue::String(note_id.to_string())];
     params.extend(acl_params(ctx));
+    load_note(ctx, &sql, &params, note_id, false)
+}
 
-    let row =
-        match sql_query_one(&sql, &params).map_err(|e| format!("Błąd odczytu notatki: {e}"))? {
-            Some(r) => r,
-            None => return Ok(None),
-        };
+/// Only the visible chip positions are needed for a linked note outside the list.
+pub fn indexed_tags(note_id: &str) -> Result<Vec<String>, NotesError> {
+    let rows = sql_query(
+        "SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag LIMIT ?",
+        &[
+            SqlValue::String(note_id.to_string()),
+            SqlValue::I64(crate::widgets::META_TAGS_MAX.into()),
+        ],
+    )
+    .map_err(|e| NotesError::internal("tags read", e))?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
+        .collect())
+}
+
+/// The acting user's own note while it sits in the trash (not purged).
+pub fn get_own_trashed_note(
+    ctx: &UserCtx,
+    note_id: &str,
+) -> Result<Option<NoteDetail>, NotesError> {
+    let sql = format!(
+        "SELECT {NOTE_COLUMNS} FROM notes n {VIEW_JOIN} WHERE n.id = ? AND n.owner_user_id = ? \
+         AND n.deleted_at IS NOT NULL AND n.purged_at IS NULL"
+    );
+    let params = [
+        SqlValue::String(note_id.to_string()),
+        SqlValue::String(ctx.user_id.clone()),
+    ];
+    load_note(ctx, &sql, &params, note_id, true)
+}
+
+/// The note row of `sql` (one row at most) and its shares, read in one
+/// host call: a note is read on every switch, and a call costs more than
+/// either query.
+fn load_note(
+    ctx: &UserCtx,
+    sql: &str,
+    params: &[SqlValue],
+    note_id: &str,
+    trashed: bool,
+) -> Result<Option<NoteDetail>, NotesError> {
+    let mut lists = read_lists(&[
+        ListRead {
+            sql: format!("SELECT 1 AS rn, * FROM ({sql})"),
+            params: params.to_vec(),
+            columns: 8,
+        },
+        ListRead {
+            sql: "SELECT ROW_NUMBER() OVER (ORDER BY subject_type, subject_id) AS rn, \
+                  subject_type, subject_id, MAX(access) FROM effective_note_shares \
+                  WHERE note_id = ? AND revoked = 0 GROUP BY subject_type, subject_id"
+                .into(),
+            params: vec![SqlValue::String(note_id.to_string())],
+            columns: 3,
+        },
+    ])?
+    .into_iter();
+    let Some(row) = lists.next().and_then(|rows| rows.into_iter().next()) else {
+        return Ok(None);
+    };
+    let shares = lists.next().unwrap_or_default();
 
     let id = row
         .first()
@@ -537,21 +523,10 @@ pub fn get_note(ctx: &UserCtx, note_id: &str) -> Result<Option<NoteDetail>, Stri
         .unwrap_or("")
         .to_string();
 
-    let tags = sql_query(
-        "SELECT tag FROM note_tags WHERE note_id = ? ORDER BY tag",
-        &[SqlValue::String(id.clone())],
-    )
-    .map_err(|e| format!("Błąd odczytu tagów: {e}"))?
-    .iter()
-    .filter_map(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
-    .collect();
+    // The editor edits the explicit tags; `#tag`s live in the text.
+    let tags = crate::index::explicit_tags(row.get(6).and_then(|v| v.as_str()).unwrap_or("{}"));
 
-    let shares = sql_query(
-        "SELECT subject_type, subject_id, access FROM note_shares WHERE note_id = ?",
-        &[SqlValue::String(id.clone())],
-    )
-    .map_err(|e| format!("Błąd odczytu udostępnień: {e}"))?;
-    let share_rows: Vec<(String, String, String)> = shares
+    let mut share_rows: Vec<(String, String, String)> = shares
         .iter()
         .map(|r| {
             (
@@ -566,17 +541,27 @@ pub fn get_note(ctx: &UserCtx, note_id: &str) -> Result<Option<NoteDetail>, Stri
         .collect();
 
     let is_owner = owner == ctx.user_id;
-    let can_write = is_owner
-        || share_rows.iter().any(|(t, s, a)| {
-            a == "write"
-                && match t.as_str() {
-                    "user" => s == &ctx.user_id,
-                    "group" => ctx.group_ids.contains(s),
-                    "org" => true,
-                    _ => false,
-                }
-        });
+    let can_write = !trashed
+        && (is_owner
+            || share_rows.iter().any(|(t, s, a)| {
+                a == "write"
+                    && match t.as_str() {
+                        "user" => s == &ctx.user_id,
+                        "group" => ctx.group_ids.contains(s),
+                        "project" => ctx.project_ids.contains(s),
+                        "org" => true,
+                        _ => false,
+                    }
+            }));
 
+    let link = row.get(7).and_then(SqlValue::as_str);
+    let projects = if link.is_some() || share_rows.iter().any(|(t, _, _)| t == "project") {
+        tentaflow_addon_sdk::projects_for_user().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let project = projects.iter().find(|p| Some(p.id.as_str()) == link);
+    share_rows.retain(|(kind, id, _)| kind != "project" || projects.iter().any(|p| p.id == *id));
     let scope = widest_scope(&share_rows);
     // Resolve the group name only when the badge will actually show a group.
     let group_name = if scope == "group" {
@@ -601,6 +586,8 @@ pub fn get_note(ctx: &UserCtx, note_id: &str) -> Result<Option<NoteDetail>, Stri
             .to_string(),
         created_at: row.get(4).and_then(|v| v.as_i64()).unwrap_or(0),
         group_name,
+        project_id: project.map(|p| p.id.clone()),
+        project_name: project.map(|p| p.name.clone()),
         scope,
         shares: share_rows
             .iter()
@@ -614,11 +601,12 @@ pub fn get_note(ctx: &UserCtx, note_id: &str) -> Result<Option<NoteDetail>, Stri
         can_write,
         is_owner,
         tags,
-        origin: row
-            .get(5)
-            .and_then(|v| v.as_str())
-            .unwrap_or("typed")
-            .to_string(),
+        folder_id: if is_owner {
+            row.get(5).and_then(|v| v.as_str()).map(str::to_string)
+        } else {
+            None
+        },
+        trashed,
         id,
     }))
 }
@@ -629,7 +617,7 @@ pub fn widest_scope(shares: &[(String, String, String)]) -> String {
         "org".to_string()
     } else if shares.iter().any(|(t, _, _)| t == "group") {
         "group".to_string()
-    } else if shares.iter().any(|(t, _, _)| t == "user") {
+    } else if shares.iter().any(|(t, _, _)| t == "user" || t == "project") {
         "user".to_string()
     } else {
         "private".to_string()
@@ -640,963 +628,638 @@ pub fn widest_scope(shares: &[(String, String, String)]) -> String {
 // Notes: write side
 // =============================================================================
 
-/// Creates an empty note owned by the user. Returns the new id.
-pub fn create_note(ctx: &UserCtx) -> Result<String, String> {
-    let id = new_id("note");
-    let now = now_unix();
-    let org = org_id()?;
-    sql_exec(
-        "INSERT INTO notes (id, org_id, owner_user_id, title, content, content_format, \
-         origin, created_at, updated_at) VALUES (?, ?, ?, '', '', 'markdown', 'typed', ?, ?)",
-        &[
-            SqlValue::String(id.clone()),
-            SqlValue::String(org),
-            SqlValue::String(ctx.user_id.clone()),
-            SqlValue::I64(now),
-            SqlValue::I64(now),
+/// Longest note title, in characters, and content, in bytes. Every write path
+/// (panel, flow blocks, LLM tools) is held to them.
+pub const MAX_TITLE_CHARS: usize = 512;
+pub const MAX_CONTENT_BYTES: usize = 256 * 1024;
+
+/// Text as stored: without the control characters word search uses as
+/// snippet markers, so a note cannot fake a highlight.
+pub fn clean_text(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(c, '\u{2}' | '\u{3}'))
+        .collect()
+}
+
+/// Checks title and content against the caps.
+pub fn check_size(title: Option<&str>, content: Option<&str>) -> Result<(), NotesError> {
+    if title.is_some_and(|t| t.chars().count() > MAX_TITLE_CHARS) {
+        return Err(NotesError::TitleTooLong {
+            max_chars: MAX_TITLE_CHARS,
+        });
+    }
+    if content.is_some_and(|c| c.len() > MAX_CONTENT_BYTES) {
+        return Err(NotesError::ContentTooLong {
+            max_kb: MAX_CONTENT_BYTES / 1024,
+        });
+    }
+    Ok(())
+}
+
+/// What a new note starts with.
+#[derive(Debug, Clone, Default)]
+pub struct NewNote {
+    pub title: String,
+    pub content: String,
+    /// Owner's folder; `None` = root.
+    pub folder_id: Option<String>,
+    /// Explicit tags (normalized on write; invalid ones are dropped).
+    pub tags: Vec<String>,
+    /// Additional properties stored atomically with the first document update.
+    pub props_json: String,
+}
+
+/// Stamp of one write: the pair a last-writer-wins field compares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamp {
+    pub ms: i64,
+    /// Writer node id; breaks a tie of two nodes in the same millisecond.
+    pub node: String,
+}
+
+/// Marks a note dictated at its first dictation (A.6.5), new or existing,
+/// on the node the transcript was written on; the column is not stamped.
+pub fn mark_dictated(note_id: &str) {
+    let id = [SqlValue::String(note_id.to_string())];
+    // Set once: a later dictation writes nothing. The UPDATE itself matches
+    // the row whatever its origin, so a replica that has it already applies
+    // it as a no-op instead of waiting for a row it would never match.
+    match tentaflow_addon_sdk::sql_query_one("SELECT origin = 'typed' FROM notes WHERE id = ?", &id)
+    {
+        Ok(Some(row)) if row.first().and_then(|v| v.as_i64()) == Some(1) => {}
+        Ok(_) => return,
+        Err(e) => {
+            log::warn(&format!("notes: origin of '{note_id}' not read: {e}"));
+            return;
+        }
+    }
+    if let Err(e) =
+        tentaflow_addon_sdk::sql_exec("UPDATE notes SET origin = 'dictated' WHERE id = ?", &id)
+    {
+        log::warn(&format!("notes: origin of '{note_id}' not set: {e}"));
+    }
+}
+
+/// INSERT of a new note row, id first. The title and the text live in the
+/// note's document, so the frozen legacy columns stay empty: a non-empty
+/// one would become a second copy of the text in the document's first
+/// update. Pure - tested on SQLite.
+pub fn insert_note_stmt(
+    id: &str,
+    org: &str,
+    owner: &str,
+    folder_id: Option<&str>,
+    props_json: &str,
+    stamp: &Stamp,
+) -> (String, Vec<SqlValue>) {
+    let ms = || SqlValue::I64(stamp.ms);
+    let by = || SqlValue::String(stamp.node.clone());
+    (
+        "INSERT INTO notes (id, org_id, owner_user_id, title, content, content_format, origin, \
+         created_at, updated_at, folder_id, props_json, title_ms, title_by, content_ms, \
+         content_by, props_ms, props_by, folder_ms, folder_by) \
+         VALUES (?, ?, ?, '', '', 'markdown', 'typed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            .into(),
+        vec![
+            SqlValue::String(id.into()),
+            SqlValue::String(org.into()),
+            SqlValue::String(owner.into()),
+            SqlValue::I64(stamp.ms / 1000),
+            SqlValue::I64(stamp.ms / 1000),
+            opt_text(folder_id),
+            SqlValue::String(props_json.into()),
+            ms(),
+            by(),
+            ms(),
+            by(),
+            ms(),
+            by(),
+            ms(),
+            by(),
         ],
     )
-    .map_err(|e| format!("Błąd utworzenia notatki: {e}"))?;
+}
+
+fn opt_text(v: Option<&str>) -> SqlValue {
+    v.map(|s| SqlValue::String(s.to_string()))
+        .unwrap_or(SqlValue::Null)
+}
+
+/// Normalized, sorted, unique explicit tags.
+pub fn normalize_tags(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = tags
+        .iter()
+        .filter_map(|t| crate::markup::normalize_tag(t))
+        .collect();
+    out.sort();
+    out.dedup();
+    out.truncate(crate::markup::MAX_TAGS);
+    out
+}
+
+/// props_json with `tags` replaced, other properties kept. Pure - unit-tested.
+pub fn props_with_tags_of(props_json: &str, tags: &[String]) -> String {
+    let mut props = serde_json::from_str::<serde_json::Value>(props_json)
+        .ok()
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(map) = props.as_object_mut() {
+        if tags.is_empty() {
+            map.remove("tags");
+        } else {
+            map.insert("tags".into(), serde_json::json!(tags));
+        }
+    }
+    props.to_string()
+}
+
+/// The row statement Core runs before the first update of a new document
+/// (`create_row`), for a note owned by the acting user.
+pub fn create_row(
+    ctx: &UserCtx,
+    id: &str,
+    folder_id: Option<&str>,
+    props_json: &str,
+) -> Result<SqlStatement, NotesError> {
+    let folder_id = crate::folders::draft_destination(ctx, folder_id)?;
+    let stamp = Stamp {
+        ms: now_unix_ms() as i64,
+        node: crate::node::node_id()?,
+    };
+    let (query, params) =
+        insert_note_stmt(id, &org_id()?, &ctx.user_id, folder_id, props_json, &stamp);
+    Ok(SqlStatement { query, params })
+}
+
+/// Creates a note owned by the acting user under a fresh random id. Returns
+/// the id.
+pub fn create_note(ctx: &UserCtx, n: NewNote) -> Result<String, NotesError> {
+    let id = new_id("note")?;
+    create_doc(ctx, &id, &n)?;
     Ok(id)
 }
 
-/// Updates title or content; requires write access. Returns the fresh content
-/// (for the char counter) or an error when the note is not writable.
-pub fn update_note_field(
-    ctx: &UserCtx,
-    note_id: &str,
-    field: &str,
-    value: &str,
-) -> Result<(), String> {
-    let column = match field {
-        "title" => "title",
-        "content" => "content",
-        _ => return Err(format!("Nieznane pole notatki: {field}")),
-    };
-    let acl = acl_write_clause(ctx.group_ids.len());
-    let sql = format!(
-        "UPDATE notes AS n SET {column} = ?, updated_at = ? \
-         WHERE n.id = ? AND n.deleted_at IS NULL AND {acl}"
-    );
-    let mut params = vec![
-        SqlValue::String(value.to_string()),
-        SqlValue::I64(now_unix()),
-        SqlValue::String(note_id.to_string()),
-    ];
-    params.extend(acl_params(ctx));
-    let res = sql_exec(&sql, &params).map_err(|e| format!("Błąd zapisu notatki: {e}"))?;
-    if res.rows_affected == 0 {
-        return Err("Brak uprawnień do edycji tej notatki.".to_string());
+/// [`create_note`] under a draft id issued to this user by
+/// [`crate::drafts::reserve`]; any other id is refused, so a user can neither
+/// pre-claim an id nor probe which ids exist.
+pub fn create_note_with_id(ctx: &UserCtx, id: &str, n: NewNote) -> Result<(), NotesError> {
+    if crate::drafts::is_open(ctx, id)?.is_none() {
+        return Err(NotesError::UnknownDraft);
     }
-    Ok(())
+    create_doc(ctx, id, &n)
 }
 
-/// Commits one dictation write: replaces the content AND flags the note as
-/// dictated in the same guarded UPDATE, so the origin flip can never land on a
-/// note the user lost write access to mid-dictation.
-pub fn commit_dictated_content(ctx: &UserCtx, note_id: &str, content: &str) -> Result<(), String> {
-    let acl = acl_write_clause(ctx.group_ids.len());
-    let sql = format!(
-        "UPDATE notes AS n SET content = ?, origin = 'dictated', updated_at = ? \
-         WHERE n.id = ? AND n.deleted_at IS NULL AND {acl}"
-    );
-    let mut params = vec![
-        SqlValue::String(content.to_string()),
-        SqlValue::I64(now_unix()),
-        SqlValue::String(note_id.to_string()),
-    ];
-    params.extend(acl_params(ctx));
-    let res = sql_exec(&sql, &params).map_err(|e| format!("Błąd zapisu dyktowania: {e}"))?;
-    if res.rows_affected == 0 {
-        return Err("Brak uprawnień do edycji tej notatki.".to_string());
-    }
-    Ok(())
-}
-
-/// Replaces the tag set of a note; requires write access. One transaction:
-/// delete + inserts + updated_at touch, every statement re-checking the write
-/// ACL and liveness in its own WHERE (not only the check up front).
-pub fn set_tags(ctx: &UserCtx, note_id: &str, tags: &[String]) -> Result<(), String> {
-    // Friendly error for the common no-access case; the guards below make the
-    // mutation itself race-safe regardless.
-    ensure_writable(ctx, note_id)?;
-
-    let guard = write_guard_clause(ctx.group_ids.len());
-    let guard_params = write_guard_params(ctx, note_id);
-    let acl = acl_write_clause(ctx.group_ids.len());
-
-    let mut stmts: Vec<(String, Vec<SqlValue>)> = Vec::with_capacity(tags.len() + 2);
-
-    let mut delete_params = vec![SqlValue::String(note_id.to_string())];
-    delete_params.extend(guard_params.clone());
-    stmts.push((
-        format!("DELETE FROM note_tags WHERE note_id = ? AND {guard}"),
-        delete_params,
-    ));
-
-    for tag in tags {
-        let t = tag.trim();
-        if t.is_empty() {
-            continue;
-        }
-        let mut params = vec![
-            SqlValue::String(note_id.to_string()),
-            SqlValue::String(t.to_string()),
-        ];
-        params.extend(guard_params.clone());
-        stmts.push((
-            format!("INSERT OR IGNORE INTO note_tags (note_id, tag) SELECT ?, ? WHERE {guard}"),
-            params,
+/// Writes a new note as its document: Core inserts the row (`create_row`)
+/// and the first update, titled, in one transaction. Until Core
+/// materializes the document, the node-local view shows the text given
+/// here, so the list, word search and the tag index see the note at once.
+pub(crate) fn create_doc(ctx: &UserCtx, id: &str, n: &NewNote) -> Result<(), NotesError> {
+    check_size(Some(&n.title), Some(&n.content))?;
+    let tags = normalize_tags(&n.tags);
+    let props = props_with_tags_of(&n.props_json, &tags);
+    let row = create_row(ctx, id, n.folder_id.as_deref(), &props)?;
+    let title = clean_text(&n.title);
+    let content = clean_text(&n.content);
+    let out = collab_apply(
+        id,
+        CollabContent::Markdown {
+            text: content.clone(),
+        },
+        CollabApplyMode::Create,
+        None,
+        Some(row),
+        Some(&title),
+    )
+    .map_err(|e| NotesError::internal("note create", format!("{e:?}")))?;
+    if out.status != CollabApplyStatus::Applied {
+        // A document under a fresh id that is not empty: nothing was written.
+        return Err(NotesError::internal(
+            "note create",
+            format!("{:?}", out.status),
         ));
     }
-
-    let mut touch_params = vec![
-        SqlValue::I64(now_unix()),
-        SqlValue::String(note_id.to_string()),
-    ];
-    touch_params.extend(acl_params(ctx));
-    stmts.push((
-        format!(
-            "UPDATE notes AS n SET updated_at = ? \
-             WHERE n.id = ? AND n.deleted_at IS NULL AND {acl}"
-        ),
-        touch_params,
+    let mut stmts = vec![crate::index::provisional_view_stmt(id, &title, &content)];
+    stmts.extend(crate::index::index_stmts(
+        id,
+        &crate::index::derive(&title, &content, &tags),
+        None,
     ));
-
-    run_transaction(&stmts).map_err(|e| format!("Błąd zapisu tagów: {e}"))
-}
-
-/// Soft delete; requires write access.
-pub fn delete_note(ctx: &UserCtx, note_id: &str) -> Result<(), String> {
-    let acl = acl_write_clause(ctx.group_ids.len());
-    let sql = format!(
-        "UPDATE notes AS n SET deleted_at = ? \
-         WHERE n.id = ? AND n.deleted_at IS NULL AND {acl}"
-    );
-    let mut params = vec![
-        SqlValue::I64(now_unix()),
-        SqlValue::String(note_id.to_string()),
-    ];
-    params.extend(acl_params(ctx));
-    let res = sql_exec(&sql, &params).map_err(|e| format!("Błąd usuwania notatki: {e}"))?;
-    if res.rows_affected == 0 {
-        return Err("Brak uprawnień do usunięcia tej notatki.".to_string());
+    // The note is written; the view and index follow the materialization
+    // anyway, so a failure here only delays them.
+    if let Err(e) = run_transaction(&stmts) {
+        log::warn(&format!(
+            "notes: provisional view not written: {}",
+            e.log_text()
+        ));
     }
     Ok(())
 }
 
-fn ensure_writable(ctx: &UserCtx, note_id: &str) -> Result<(), String> {
-    let acl = acl_write_clause(ctx.group_ids.len());
-    let sql = format!("SELECT n.id FROM notes n WHERE n.id = ? AND n.deleted_at IS NULL AND {acl}");
-    let mut params = vec![SqlValue::String(note_id.to_string())];
+/// A note as a write path sees it, read in one statement with the acting
+/// user's access. `content` and `content_sha256` are the materialized
+/// document (the digest is `None` until Core materialized it once).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WriteTarget {
+    pub id: String,
+    pub content: String,
+    pub materialization_pending: bool,
+    pub content_sha256: Option<Hash32>,
+    pub props_json: String,
+    pub owner_user_id: String,
+    pub folder_id: Option<String>,
+    pub deleted_at: Option<i64>,
+    pub trashed: bool,
+    pub purged: bool,
+    pub pinned: bool,
+    pub props_ms: i64,
+    pub pinned_ms: i64,
+    pub folder_ms: i64,
+    pub trash_ms: i64,
+    pub feed_seq: i64,
+    pub is_owner: bool,
+    pub can_read: bool,
+    pub can_write: bool,
+}
+
+/// One-row read of a note with the read and write ACL results. Pure -
+/// tested on SQLite.
+pub fn write_target_stmt(ctx: &UserCtx, note_id: &str) -> (String, Vec<SqlValue>) {
+    let mut params = acl_params(ctx);
     params.extend(acl_params(ctx));
-    match sql_query_one(&sql, &params) {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => Err("Brak uprawnień do edycji tej notatki.".to_string()),
-        Err(e) => Err(format!("Błąd sprawdzania uprawnień: {e}")),
+    params.push(SqlValue::String(ctx.user_id.clone()));
+    params.push(SqlValue::String(note_id.to_string()));
+    (
+        format!(
+            "SELECT n.id, {CONTENT_SQL}, v.content_sha256, n.props_json, n.owner_user_id, \
+             n.folder_id, n.deleted_at, n.purged_at, \
+             CASE WHEN {} THEN 1 ELSE 0 END, CASE WHEN {} THEN 1 ELSE 0 END, \
+             CASE WHEN n.owner_user_id = ? THEN 1 ELSE 0 END, \
+             n.pinned, n.props_ms, n.pinned_ms, n.folder_ms, n.trash_ms, n.feed_seq, {PENDING_SQL} \
+             FROM notes n {VIEW_JOIN} WHERE n.id = ?",
+            acl_read_clause(ctx.group_ids.len()),
+            acl_write_clause(ctx.group_ids.len()),
+        ),
+        params,
+    )
+}
+
+/// A stored 32-byte digest; anything else (NULL, a legacy empty value) is
+/// none.
+pub fn digest_of(v: Option<&SqlValue>) -> Option<Hash32> {
+    match v {
+        Some(SqlValue::Bytes(b)) => <[u8; 32]>::try_from(b.as_slice())
+            .ok()
+            .map(Hash32::from_bytes),
+        _ => None,
     }
+}
+
+pub fn parse_write_target(r: &SqlRow) -> WriteTarget {
+    let s = |i: usize| r.get(i).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let n = |i: usize| r.get(i).and_then(|v| v.as_i64());
+    WriteTarget {
+        id: s(0),
+        content: s(1),
+        content_sha256: digest_of(r.get(2)),
+        props_json: s(3),
+        owner_user_id: s(4),
+        folder_id: r.get(5).and_then(|v| v.as_str()).map(str::to_string),
+        deleted_at: n(6),
+        trashed: n(6).is_some(),
+        purged: n(7).is_some(),
+        can_read: n(8) == Some(1),
+        can_write: n(9) == Some(1),
+        is_owner: n(10) == Some(1),
+        pinned: n(11).unwrap_or(0) != 0,
+        props_ms: n(12).unwrap_or(0),
+        pinned_ms: n(13).unwrap_or(0),
+        folder_ms: n(14).unwrap_or(0),
+        trash_ms: n(15).unwrap_or(0),
+        feed_seq: n(16).unwrap_or(0),
+        materialization_pending: n(17) != Some(0),
+    }
+}
+
+/// The note `note_id` for a write path of `ctx`. A note the user may not
+/// read, and a purged note, are reported exactly like a missing one.
+pub fn write_target(ctx: &UserCtx, note_id: &str) -> Result<WriteTarget, NotesError> {
+    let (sql, params) = write_target_stmt(ctx, note_id);
+    let row = sql_query_one(&sql, &params).map_err(|e| NotesError::internal("note read", e))?;
+    match row.map(|r| parse_write_target(&r)) {
+        Some(t) if (t.can_read || t.is_owner) && !t.purged => Ok(t),
+        _ => Err(NotesError::NotFound),
+    }
+}
+
+/// A write stamp newer than both the clock and the stored stamp, so a save
+/// always wins over what its author saw, even under a lagging clock.
+pub fn stamp_after(now_ms: i64, current_ms: i64) -> i64 {
+    now_ms.max(current_ms.saturating_add(1))
+}
+
+/// This node's stamp for a write over fields stored at `current` stamps.
+pub fn next_stamp(now_ms: i64, current: &[i64]) -> Result<Stamp, NotesError> {
+    Ok(Stamp {
+        ms: stamp_after(now_ms, current.iter().copied().max().unwrap_or(0)),
+        node: crate::node::node_id()?,
+    })
+}
+
+/// One field of a last-writer-wins write. Title and text are not among
+/// them: they live in the note's document.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Field<'a> {
+    Props(&'a str),
+    Pinned(bool),
+    Folder(Option<&'a str>),
+    /// deleted_at: `Some` trashes, `None` restores.
+    Trash(Option<i64>),
+}
+
+impl Field<'_> {
+    /// The field as one last-writer-wins part.
+    fn part(&self) -> LwwPart {
+        let (col, stamp, value, touches) = match *self {
+            Field::Props(v) => ("props_json", "props", SqlValue::String(v.into()), true),
+            Field::Pinned(v) => ("pinned", "pinned", SqlValue::I64(v as i64), false),
+            Field::Folder(v) => ("folder_id", "folder", opt_text(v), false),
+            Field::Trash(v) => (
+                "deleted_at",
+                "trash",
+                v.map(SqlValue::I64).unwrap_or(SqlValue::Null),
+                false,
+            ),
+        };
+        LwwPart {
+            stamp,
+            cols: vec![(col, value)],
+            touches,
+        }
+    }
+}
+
+/// One stamped unit of a last-writer-wins write: the value columns that
+/// share the stamp columns `<stamp>_ms` / `<stamp>_by`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LwwPart {
+    pub stamp: &'static str,
+    pub cols: Vec<(&'static str, SqlValue)>,
+    /// Whether a winning write moves `updated_at`.
+    pub touches: bool,
+}
+
+/// Last-writer-wins UPDATE of row `id` in `table` (rule R3): each part is
+/// replaced only when the write's stamp (ms, node) is greater than the
+/// part's stored one, so replicas applying the same writes in any order
+/// converge - also when two nodes picked the same millisecond - and a write
+/// that lost still matches its row (no ordering gap: the condition sits in
+/// SET, never in WHERE). Every right-hand side reads the old row. Pure -
+/// tested on SQLite.
+pub fn lww_stmt(
+    table: &str,
+    id: &str,
+    parts: &[LwwPart],
+    stamp: &Stamp,
+    now: i64,
+) -> (String, Vec<SqlValue>) {
+    let cond = |p: &str| format!("({p}_ms < ? OR ({p}_ms = ? AND {p}_by < ?))");
+    let cond_params = || {
+        vec![
+            SqlValue::I64(stamp.ms),
+            SqlValue::I64(stamp.ms),
+            SqlValue::String(stamp.node.clone()),
+        ]
+    };
+    let mut sets: Vec<String> = Vec::new();
+    let mut params: Vec<SqlValue> = Vec::new();
+    let mut touched: Vec<String> = Vec::new();
+    let mut touched_params: Vec<SqlValue> = Vec::new();
+    for part in parts {
+        let p = part.stamp;
+        let c = cond(p);
+        for (col, value) in &part.cols {
+            sets.push(format!("{col} = CASE WHEN {c} THEN ? ELSE {col} END"));
+            params.extend(cond_params());
+            params.push(value.clone());
+        }
+        sets.push(format!(
+            "{p}_by = CASE WHEN {c} THEN ? ELSE {p}_by END, \
+             {p}_ms = CASE WHEN {c} THEN ? ELSE {p}_ms END"
+        ));
+        params.extend(cond_params());
+        params.push(SqlValue::String(stamp.node.clone()));
+        params.extend(cond_params());
+        params.push(SqlValue::I64(stamp.ms));
+        if part.touches {
+            touched.push(c);
+            touched_params.extend(cond_params());
+        }
+    }
+    if !touched.is_empty() {
+        sets.push(format!(
+            "updated_at = CASE WHEN {} THEN MAX(updated_at, ?) ELSE updated_at END",
+            touched.join(" OR ")
+        ));
+        params.extend(touched_params);
+        params.push(SqlValue::I64(now));
+    }
+    if sets.is_empty() {
+        sets.push("updated_at = updated_at".into());
+    }
+    params.push(SqlValue::String(id.to_string()));
+    (
+        format!("UPDATE {table} SET {} WHERE id = ?", sets.join(", ")),
+        params,
+    )
+}
+
+/// [`lww_stmt`] over a note; `updated_at` follows a winning props edit.
+/// Pure - tested on SQLite.
+pub fn lww_update_stmt(
+    note_id: &str,
+    fields: &[Field<'_>],
+    stamp: &Stamp,
+    now: i64,
+) -> (String, Vec<SqlValue>) {
+    let parts: Vec<LwwPart> = fields.iter().map(Field::part).collect();
+    lww_stmt("notes", note_id, &parts, stamp, now)
+}
+
+/// Rewrites the derived index of `note_id` from its stored props and its
+/// materialized text. A write landing after this read moves the change
+/// clock, and the tick derives the index again from it.
+pub(crate) fn reindex(note_id: &str) -> Result<(), NotesError> {
+    let row = sql_query_one(
+        &format!(
+            "SELECT {TITLE_SQL}, {CONTENT_SQL}, n.props_json, v.feed_seq FROM notes n {VIEW_JOIN} WHERE n.id = ? AND n.purged_at IS NULL"
+        ),
+        &[SqlValue::String(note_id.to_string())],
+    )
+    .map_err(|e| NotesError::internal("note read", e))?
+    .ok_or(NotesError::NotFound)?;
+    let s = |i: usize| row.get(i).and_then(|v| v.as_str()).unwrap_or("");
+    let index = crate::index::index_stmts(
+        note_id,
+        &crate::index::derive(s(0), s(1), &crate::index::explicit_tags(s(2))),
+        Some(
+            row.get(3)
+                .and_then(SqlValue::as_i64)
+                .ok_or(NotesError::NotFound)?,
+        ),
+    );
+    run_transaction(&index).map_err(|e| NotesError::internal("index write", e))
+}
+
+/// The precondition runs inside the same transaction as the replicated
+/// statement. It protects both the authorized ACL and concurrent tag edits.
+pub(crate) fn props_guard_stmt(note_id: &str, feed_seq: i64) -> (String, Vec<SqlValue>) {
+    (
+        "INSERT OR REPLACE INTO note_props_guard(id, note_id, feed_seq) VALUES (1, ?, ?)".into(),
+        vec![SqlValue::String(note_id.into()), SqlValue::I64(feed_seq)],
+    )
+}
+
+pub(crate) fn save_props(target: &WriteTarget, props: &str) -> Result<(), NotesError> {
+    if !target.can_write || target.trashed || target.purged {
+        return Err(NotesError::NoWrite);
+    }
+    if props == target.props_json {
+        return Ok(());
+    }
+    let stamp = next_stamp(now_unix_ms() as i64, &[target.props_ms])?;
+    run_transaction(&[
+        props_guard_stmt(&target.id, target.feed_seq),
+        lww_update_stmt(&target.id, &[Field::Props(props)], &stamp, stamp.ms / 1000),
+    ])
+    .map_err(|error| {
+        let changed = sql_query_one(
+            "SELECT feed_seq FROM notes WHERE id = ?",
+            &[SqlValue::String(target.id.clone())],
+        )
+        .ok()
+        .flatten()
+        .and_then(|row| row.first().and_then(SqlValue::as_i64));
+        if changed != Some(target.feed_seq) {
+            NotesError::PropertiesChanged
+        } else {
+            error
+        }
+    })
+}
+
+/// Apply one chip to current properties. A second writer can change another
+/// tag or a property between the read and the guarded write. Retry only a
+/// rejected guard, rechecking access and rebuilding the edit each time.
+pub fn set_explicit_tag(
+    ctx: &UserCtx,
+    note_id: &str,
+    tag: &str,
+    present: bool,
+) -> Result<(), NotesError> {
+    for _ in 0..3 {
+        let t = write_target(ctx, note_id)?;
+        if !t.can_write || t.trashed || t.purged {
+            return Err(NotesError::NoWrite);
+        }
+        let mut tags = crate::index::explicit_tags(&t.props_json);
+        if tags.iter().any(|label| label == tag) == present {
+            return Ok(());
+        }
+        if present {
+            if tags.len() >= 32 {
+                return Err(NotesError::TagsLimit);
+            }
+            tags.push(tag.to_owned());
+            tags.sort();
+        } else {
+            tags.retain(|label| label != tag);
+        }
+        let props = props_with_tags_of(&t.props_json, &tags);
+        match save_props(&t, &props) {
+            Err(NotesError::PropertiesChanged) => continue,
+            Err(error) => return Err(error),
+            Ok(()) => return reindex(note_id),
+        }
+    }
+    Err(NotesError::PropertiesChanged)
+}
+
+/// Pins or unpins the acting user's own note (stamped last-writer-wins).
+pub fn toggle_pinned(ctx: &UserCtx, note_id: &str, expected: bool) -> Result<(), NotesError> {
+    let t = write_target(ctx, note_id)?;
+    if !t.is_owner || t.trashed {
+        return Err(NotesError::OwnerPin);
+    }
+    if t.pinned != expected {
+        return Ok(());
+    }
+    let stamp = next_stamp(now_unix_ms() as i64, &[t.pinned_ms])?;
+    run_transaction(&[lww_update_stmt(
+        note_id,
+        &[Field::Pinned(!t.pinned)],
+        &stamp,
+        stamp.ms / 1000,
+    )])
+    .map_err(|e| NotesError::internal("note write", e))
 }
 
 /// Runs owned statements atomically via the sql_transaction host fn.
-fn run_transaction(stmts: &[(String, Vec<SqlValue>)]) -> Result<(), String> {
+pub(crate) fn run_transaction(stmts: &[(String, Vec<SqlValue>)]) -> Result<(), NotesError> {
     let refs: Vec<(&str, &[SqlValue])> = stmts
         .iter()
         .map(|(sql, params)| (sql.as_str(), params.as_slice()))
         .collect();
     sql_transaction(&refs)
         .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| NotesError::internal("sql", e))
 }
 
-// =============================================================================
-// Links / entities read side (populated by the analysis pipeline). Every
-// query joins notes + acl_read_clause on the TARGET note, so a reader never
-// sees a link into a note they cannot open.
-// =============================================================================
-
-/// One related-note card in the links panel. `reason` is the DISPLAY string,
-/// resolved at read time from the persisted machine token - entity names are
-/// never stored in note_links (a canonical name from a private note must not
-/// leak to readers of the linked pair).
-#[derive(Debug, Clone)]
-pub struct RelatedNote {
-    pub id: String,
-    pub title: String,
-    /// Ranking weight in [0,1]; cosine similarity for kind='similar'.
-    pub weight: f64,
-    pub reason: String,
-    pub created_at: i64,
-}
-
-fn value_f64(v: &SqlValue) -> Option<f64> {
-    match v {
-        SqlValue::F64(f) => Some(*f),
-        SqlValue::I64(i) => Some(*i as f64),
-        _ => None,
-    }
-}
-
-// =============================================================================
-// Link reason tokens - note_links.reason persists ONLY machine identifiers;
-// the human label (and any entity name) is resolved per reader at read time.
-// =============================================================================
-
-/// Parsed machine token from note_links.reason.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LinkReason {
-    /// "similar" - semantic similarity, no name involved.
-    Similar,
-    /// "manual" - user-created link.
-    Manual,
-    /// "entity:{canonical_id}:{shared_count}" - shared-entity link.
-    Entity { entity_id: String, shared: usize },
-}
-
-/// Builds the persisted token of a shared-entity link.
-pub fn entity_reason_token(entity_id: &str, shared: usize) -> String {
-    format!("entity:{entity_id}:{shared}")
-}
-
-/// Parses a persisted reason token. None = unrecognized (never produced by
-/// current write paths; surfaces as a label-less card instead of leaking raw
-/// stored text).
-pub fn parse_link_reason(raw: &str) -> Option<LinkReason> {
-    match raw {
-        "similar" => Some(LinkReason::Similar),
-        "manual" => Some(LinkReason::Manual),
-        _ => {
-            let rest = raw.strip_prefix("entity:")?;
-            let (entity_id, shared) = rest.rsplit_once(':')?;
-            if entity_id.is_empty() {
-                return None;
-            }
-            Some(LinkReason::Entity {
-                entity_id: entity_id.to_string(),
-                shared: shared.parse().ok()?,
-            })
-        }
-    }
-}
-
-/// Display label of a link reason. For entity links `name` is the reader-
-/// visible entity name (None = the reader may not see any name - the label
-/// stays generic).
-pub fn link_reason_label(reason: &LinkReason, name: Option<&str>) -> String {
-    match reason {
-        LinkReason::Similar => "podobieństwo semantyczne".to_string(),
-        LinkReason::Manual => "powiązanie ręczne".to_string(),
-        LinkReason::Entity { shared, .. } => match (name, *shared) {
-            (Some(n), s) if s > 1 => format!("wspólne encje: {n} +{}", s - 1),
-            (Some(n), _) => format!("wspólna encja: {n}"),
-            (None, s) if s > 1 => "wspólne encje".to_string(),
-            (None, _) => "wspólna encja".to_string(),
-        },
-    }
-}
-
-/// SQL resolving the entity name a READER is allowed to see for a canonical
-/// entity: prefer the canonical row itself, otherwise any alias - but only
-/// through rows directly mentioned by a live note the reader can open.
-/// Placeholders: entity id ×2, `acl_params`, entity id. Pure - unit-tested.
-pub fn visible_entity_name_sql(group_count: usize) -> String {
-    let acl = acl_read_clause(group_count);
-    format!(
-        "SELECT e.name FROM entities e \
-         JOIN note_entities ne ON ne.entity_id = e.id \
-         JOIN notes n ON n.id = ne.note_id \
-         WHERE (e.id = ? OR e.canonical_id = ?) AND n.deleted_at IS NULL AND {acl} \
-         ORDER BY CASE WHEN e.id = ? THEN 0 ELSE 1 END LIMIT 1"
-    )
-}
-
-/// Reader-visible name of a canonical entity (canonical row first, then a
-/// visible alias). None = the reader cannot see this entity under any name.
-pub fn visible_entity_name(ctx: &UserCtx, entity_id: &str) -> Option<String> {
-    let sql = visible_entity_name_sql(ctx.group_ids.len());
-    let mut params = vec![
-        SqlValue::String(entity_id.to_string()),
-        SqlValue::String(entity_id.to_string()),
-    ];
+pub(crate) fn manual_links(ctx: &UserCtx, note: &str) -> ListRead {
+    let mut params = vec![SqlValue::String(note.into())];
     params.extend(acl_params(ctx));
-    params.push(SqlValue::String(entity_id.to_string()));
-    sql_query_one(&sql, &params)
-        .ok()
-        .flatten()
-        .and_then(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
-}
-
-/// SQL of the related-notes read: links joined to the TARGET note with the
-/// reader's ACL and liveness re-checked there. Pure - unit-tested natively.
-pub fn related_notes_sql(group_count: usize) -> String {
-    let acl = acl_read_clause(group_count);
-    format!(
-        "SELECT n.id, n.title, l.weight, l.reason, l.created_at \
-         FROM note_links l JOIN notes n ON n.id = l.dst_note_id \
-         WHERE l.src_note_id = ? AND n.deleted_at IS NULL AND {acl} \
-         ORDER BY l.weight DESC LIMIT 24"
-    )
-}
-
-/// Related notes of `note_id` the user can read, best first. A pair linked
-/// both by similarity and by shared entities collapses to its strongest row.
-/// Reason labels are resolved HERE, per reader: entity names go through the
-/// same visibility logic as the entity chips.
-pub fn related_notes(ctx: &UserCtx, note_id: &str) -> Result<Vec<RelatedNote>, String> {
-    let sql = related_notes_sql(ctx.group_ids.len());
-    let mut params = vec![SqlValue::String(note_id.to_string())];
-    params.extend(acl_params(ctx));
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd odczytu powiązań: {e}"))?;
-    let mut out: Vec<RelatedNote> = Vec::new();
-    for r in &rows {
-        let id = r
-            .first()
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        // Rows arrive weight-desc, so the first row per target is its best.
-        if id.is_empty() || out.iter().any(|x| x.id == id) {
-            continue;
-        }
-        let raw_reason = r.get(3).and_then(|v| v.as_str()).unwrap_or("");
-        let reason = match parse_link_reason(raw_reason) {
-            Some(LinkReason::Entity { entity_id, shared }) => {
-                let name = visible_entity_name(ctx, &entity_id);
-                link_reason_label(
-                    &LinkReason::Entity { entity_id, shared },
-                    name.as_deref(),
-                )
-            }
-            Some(kind) => link_reason_label(&kind, None),
-            None => String::new(),
-        };
-        out.push(RelatedNote {
-            id,
-            title: r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            weight: r.get(2).and_then(value_f64).unwrap_or(0.0),
-            reason,
-            created_at: r.get(4).and_then(|v| v.as_i64()).unwrap_or(0),
-        });
-        if out.len() >= 12 {
-            break;
-        }
-    }
-    Ok(out)
-}
-
-/// One detected entity of a note (canonical after merges).
-#[derive(Debug, Clone)]
-pub struct NoteEntity {
-    /// Canonical entity id (merge survivor when the mention was merged).
-    pub id: String,
-    pub name: String,
-    pub entity_type: String,
-}
-
-/// SQL of the note-entities read: attachments joined to the note with the
-/// reader's ACL and liveness. Local and canonical names are returned
-/// separately - the canonical name is DISCLOSED only after a separate
-/// visibility check (see `note_entities`). Pure - unit-tested natively.
-pub fn note_entities_sql(group_count: usize) -> String {
-    let acl = acl_read_clause(group_count);
-    format!(
-        "SELECT COALESCE(e.canonical_id, e.id), e.name, c.name, c.id, \
-                COALESCE(c.entity_type, e.entity_type) \
-         FROM note_entities ne \
-         JOIN notes n ON n.id = ne.note_id \
-         JOIN entities e ON e.id = ne.entity_id \
-         LEFT JOIN entities c ON c.id = e.canonical_id \
-         WHERE ne.note_id = ? AND n.deleted_at IS NULL AND {acl} \
-         ORDER BY ne.count DESC LIMIT 24"
-    )
-}
-
-/// SQL of the entity visibility test: does the reader have read access to at
-/// least one live note DIRECTLY mentioning the entity row? Direct semantics
-/// (ne.entity_id = ?) on purpose: resolution through an alias must not make a
-/// canonical name/entity visible to someone who only reads the alias' note.
-/// Pure - unit-tested natively. Placeholders: entity id, then `acl_params`.
-pub fn entity_visibility_sql(group_count: usize) -> String {
-    let acl = acl_read_clause(group_count);
-    format!(
-        "SELECT 1 FROM note_entities ne JOIN notes n ON n.id = ne.note_id \
-         WHERE ne.entity_id = ? AND n.deleted_at IS NULL AND {acl} LIMIT 1"
-    )
-}
-
-/// True when the reader can see the entity through some readable live note.
-pub fn entity_visible(ctx: &UserCtx, entity_id: &str) -> bool {
-    let sql = entity_visibility_sql(ctx.group_ids.len());
-    let mut params = vec![SqlValue::String(entity_id.to_string())];
-    params.extend(acl_params(ctx));
-    matches!(sql_query_one(&sql, &params), Ok(Some(_)))
-}
-
-/// Detected entities of a note, canonical entity preferred. Same read ACL +
-/// liveness as every other note read path. The canonical (merged) name is
-/// shown only when the reader can see the canonical entity through some
-/// readable note of their own - otherwise the alias name from THIS note is
-/// used, so a merge never leaks a name that originated in a private note.
-pub fn note_entities(ctx: &UserCtx, note_id: &str) -> Result<Vec<NoteEntity>, String> {
-    let sql = note_entities_sql(ctx.group_ids.len());
-    let mut params = vec![SqlValue::String(note_id.to_string())];
-    params.extend(acl_params(ctx));
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd odczytu encji: {e}"))?;
-    let mut out: Vec<NoteEntity> = Vec::new();
-    for r in &rows {
-        let id = r
-            .first()
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        // Merged mentions can resolve to the same canonical - dedup for chips.
-        if id.is_empty() || out.iter().any(|e| e.id == id) {
-            continue;
-        }
-        let local_name = r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let canonical_name = r.get(2).and_then(|v| v.as_str()).map(str::to_string);
-        let canonical_id = r.get(3).and_then(|v| v.as_str()).map(str::to_string);
-        let name = match (canonical_name, canonical_id) {
-            (Some(cn), Some(cid)) if entity_visible(ctx, &cid) => cn,
-            _ => local_name,
-        };
-        out.push(NoteEntity {
-            id,
-            name,
-            entity_type: r.get(4).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        });
-    }
-    Ok(out)
-}
-
-/// Creates a manual note-to-note link (both directions, weight 1.0). Requires
-/// WRITE access to the source note (the user annotates it) and READ access to
-/// the target; both notes must be alive.
-pub fn manual_link(ctx: &UserCtx, src_note_id: &str, dst_note_id: &str) -> Result<(), String> {
-    if src_note_id == dst_note_id {
-        return Err("Nie można powiązać notatki z samą sobą.".to_string());
-    }
-    ensure_writable(ctx, src_note_id)?;
-    if get_note(ctx, dst_note_id)?.is_none() {
-        return Err("Wybrana notatka nie istnieje lub nie masz do niej dostępu.".to_string());
-    }
-    let now = now_unix();
-    let insert = "INSERT OR REPLACE INTO note_links \
-                  (src_note_id, dst_note_id, kind, weight, reason, created_at) \
-                  VALUES (?, ?, 'manual', 1.0, 'manual', ?)";
-    let stmts: Vec<(String, Vec<SqlValue>)> = vec![
-        (
-            insert.to_string(),
-            vec![
-                SqlValue::String(src_note_id.to_string()),
-                SqlValue::String(dst_note_id.to_string()),
-                SqlValue::I64(now),
-            ],
+    ListRead {
+        sql: format!(
+            "SELECT ROW_NUMBER() OVER(ORDER BY n.id),n.id,{TITLE_SQL} FROM note_links l
+             JOIN notes n ON n.id=l.dst_note_id {VIEW_JOIN}
+             WHERE l.kind='manual' AND l.src_note_id=? AND n.deleted_at IS NULL
+             AND n.purged_at IS NULL AND {} LIMIT 48",
+            acl_read_clause(ctx.group_ids.len())
         ),
-        (
-            insert.to_string(),
-            vec![
-                SqlValue::String(dst_note_id.to_string()),
-                SqlValue::String(src_note_id.to_string()),
-                SqlValue::I64(now),
-            ],
-        ),
-    ];
-    run_transaction(&stmts).map_err(|e| format!("Błąd zapisu powiązania: {e}"))
+        columns: 2,
+        params,
+    }
 }
 
 // =============================================================================
-// Graph view read side (mockup n02). All rows returned here already passed
-// the reader's ACL: notes through acl_read_clause, entities through the
-// direct-mention visibility rule of card_entities_sql. The pure graph build
-// (scope/type filters, BFS depth, node cap) lives in ui_graph.rs.
-// =============================================================================
-
-/// Upper bound of notes considered for the graph BEFORE the 500-node cap.
-pub const GRAPH_NOTE_LIMIT: usize = 800;
-
-/// One accessible note for the graph, with its filter bucket.
-#[derive(Debug, Clone)]
-pub struct GraphNoteRow {
-    pub id: String,
-    pub title: String,
-    pub updated_at: i64,
-    /// "mine" | "shared" (direct user share) | "group" | "org" - the grant
-    /// through which THIS reader reaches the note (most specific wins).
-    pub bucket: String,
-}
-
-/// SQL of the graph notes read: accessible live notes, newest first, with the
-/// reader-specific bucket. Pure - unit-tested natively. Placeholders: user id
-/// (mine), user id (shared), group ids (group branch, when any), then
-/// `acl_params`.
-pub fn graph_notes_sql(group_count: usize) -> String {
-    let acl = acl_read_clause(group_count);
-    let group_branch = if group_count > 0 {
-        format!(
-            "WHEN EXISTS (SELECT 1 FROM note_shares s WHERE s.note_id = n.id \
-             AND s.subject_type = 'group' AND s.subject_id IN ({})) THEN 'group' ",
-            placeholders(group_count)
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        "SELECT n.id, n.title, n.updated_at, \
-         CASE WHEN n.owner_user_id = ? THEN 'mine' \
-              WHEN EXISTS (SELECT 1 FROM note_shares s WHERE s.note_id = n.id \
-                   AND s.subject_type = 'user' AND s.subject_id = ?) THEN 'shared' \
-              {group_branch}ELSE 'org' END \
-         FROM notes n WHERE n.deleted_at IS NULL AND {acl} \
-         ORDER BY n.updated_at DESC LIMIT {GRAPH_NOTE_LIMIT}"
-    )
-}
-
-/// Accessible notes for the graph view, newest first.
-pub fn graph_notes(ctx: &UserCtx) -> Result<Vec<GraphNoteRow>, String> {
-    let sql = graph_notes_sql(ctx.group_ids.len());
-    let mut params = vec![
-        SqlValue::String(ctx.user_id.clone()),
-        SqlValue::String(ctx.user_id.clone()),
-    ];
-    params.extend(ctx.group_ids.iter().map(|g| SqlValue::String(g.clone())));
-    params.extend(acl_params(ctx));
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd odczytu grafu: {e}"))?;
-    Ok(rows
-        .iter()
-        .filter_map(|r| {
-            let id = r.first().and_then(|v| v.as_str())?.to_string();
-            Some(GraphNoteRow {
-                id,
-                title: r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                updated_at: r.get(2).and_then(|v| v.as_i64()).unwrap_or(0),
-                bucket: r
-                    .get(3)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("org")
-                    .to_string(),
-            })
-        })
-        .collect())
-}
-
-/// One entity mention on a note the reader can open. The entity id is the
-/// canonical id (merge survivor) and the name is the reader-visible one.
-#[derive(Debug, Clone)]
-pub struct GraphMentionRow {
-    pub note_id: String,
-    pub entity_id: String,
-    pub name: String,
-    pub entity_type: String,
-}
-
-/// Entity mentions of the given (already ACL-passed) notes for the graph -
-/// the same batched query + canonical-name disclosure rule as the list cards.
-pub fn graph_mentions(ctx: &UserCtx, note_ids: &[String]) -> Vec<GraphMentionRow> {
-    if note_ids.is_empty() {
-        return Vec::new();
-    }
-    let sql = card_entities_sql(note_ids.len(), ctx.group_ids.len());
-    let params = card_entities_params(ctx, note_ids);
-    let rows = match sql_query(&sql, &params) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    rows.iter()
-        .filter_map(|r| {
-            let note_id = r.first().and_then(|v| v.as_str())?.to_string();
-            let entity_id = r.get(1).and_then(|v| v.as_str())?.to_string();
-            let local = r.get(2).and_then(|v| v.as_str()).unwrap_or("");
-            let canonical = r.get(3).and_then(|v| v.as_str());
-            let visible = r.get(4 + 1).and_then(|v| v.as_i64()).unwrap_or(0) == 1;
-            let name = pick_card_entity_name(local, canonical, visible);
-            if entity_id.is_empty() || name.is_empty() {
-                return None;
-            }
-            Some(GraphMentionRow {
-                note_id,
-                entity_id,
-                name,
-                entity_type: r
-                    .get(4)
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("other")
-                    .to_string(),
-            })
-        })
-        .collect()
-}
-
-/// One note-to-note link where BOTH endpoints are in the reader's note set.
-#[derive(Debug, Clone)]
-pub struct GraphLinkRow {
-    pub src: String,
-    pub dst: String,
-    pub kind: String,
-    pub weight: f64,
-    /// Persisted machine token (see `parse_link_reason`).
-    pub reason: String,
-}
-
-/// Links among the given (already ACL-passed) notes. Constraining BOTH
-/// endpoints to the accessible set is the ACL guarantee: a link touching an
-/// inaccessible note never reaches the view.
-pub fn graph_links(ctx: &UserCtx, note_ids: &[String]) -> Vec<GraphLinkRow> {
-    let _ = ctx;
-    if note_ids.is_empty() {
-        return Vec::new();
-    }
-    let ph = placeholders(note_ids.len());
-    let sql = format!(
-        "SELECT src_note_id, dst_note_id, kind, weight, reason FROM note_links \
-         WHERE src_note_id IN ({ph}) AND dst_note_id IN ({ph})"
-    );
-    let mut params: Vec<SqlValue> = note_ids
-        .iter()
-        .map(|id| SqlValue::String(id.clone()))
-        .collect();
-    params.extend(note_ids.iter().map(|id| SqlValue::String(id.clone())));
-    let rows = match sql_query(&sql, &params) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    rows.iter()
-        .filter_map(|r| {
-            Some(GraphLinkRow {
-                src: r.first().and_then(|v| v.as_str())?.to_string(),
-                dst: r.get(1).and_then(|v| v.as_str())?.to_string(),
-                kind: r.get(2).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                weight: r.get(3).and_then(value_f64).unwrap_or(0.0),
-                reason: r.get(4).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            })
-        })
-        .collect()
-}
-
-// =============================================================================
-// Hybrid search read side (mockup n05). Every helper here applies
-// acl_read_clause (and liveness) BEFORE any row leaves the database - the
-// engine in search.rs ranks only ids returned by these functions.
-// =============================================================================
-
-/// Metadata + content prefix of an accessible note (search result card and
-/// the answer-prompt source).
-#[derive(Debug, Clone)]
-pub struct SearchNoteMeta {
-    pub id: String,
-    pub title: String,
-    pub content: String,
-    pub updated_at: i64,
-    pub owner_user_id: String,
-    /// Widest share on the note ("private" | "user" | "group" | "org").
-    pub scope: String,
-    /// Group display name when group-scoped and resolvable (scope badge). Holds
-    /// the raw group subject id until `search_notes_meta` resolves the names.
-    pub group_name: Option<String>,
-}
-
-fn search_meta_from_row(row: &[SqlValue]) -> Option<SearchNoteMeta> {
-    Some(SearchNoteMeta {
-        id: row.first().and_then(|v| v.as_str())?.to_string(),
-        title: row.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        content: row.get(2).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        updated_at: row.get(3).and_then(|v| v.as_i64()).unwrap_or(0),
-        owner_user_id: row.get(4).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-        scope: row
-            .get(5)
-            .and_then(|v| v.as_str())
-            .unwrap_or("private")
-            .to_string(),
-        group_name: row.get(6).and_then(|v| v.as_str()).map(str::to_string),
-    })
-}
-
-const SEARCH_META_COLUMNS: &str = "n.id, n.title, substr(n.content, 1, 4000), n.updated_at, \
-     n.owner_user_id, \
-     (SELECT CASE \
-        WHEN EXISTS (SELECT 1 FROM note_shares x WHERE x.note_id = n.id AND x.subject_type = 'org') THEN 'org' \
-        WHEN EXISTS (SELECT 1 FROM note_shares x WHERE x.note_id = n.id AND x.subject_type = 'group') THEN 'group' \
-        WHEN EXISTS (SELECT 1 FROM note_shares x WHERE x.note_id = n.id AND x.subject_type = 'user') THEN 'user' \
-        ELSE 'private' END), \
-     (SELECT g.subject_id FROM note_shares g WHERE g.note_id = n.id AND g.subject_type = 'group' LIMIT 1)";
-
-/// Accessible-set filter of the search candidates: the returned map contains
-/// ONLY live notes passing acl_read + the scope chip. Candidates absent here
-/// never reach ranking. Placeholder order: candidate ids, acl, scope.
-pub fn search_notes_meta(
-    ctx: &UserCtx,
-    candidate_ids: &[String],
-    scope: &str,
-    recent_cutoff: Option<i64>,
-) -> Result<std::collections::HashMap<String, SearchNoteMeta>, String> {
-    let mut out = std::collections::HashMap::new();
-    if candidate_ids.is_empty() {
-        return Ok(out);
-    }
-    let acl = acl_read_clause(ctx.group_ids.len());
-    let (scope_sql, scope_params) = scope_clause(scope, ctx);
-    let recent_sql = if recent_cutoff.is_some() {
-        " AND n.created_at >= ?"
-    } else {
-        ""
-    };
-    let sql = format!(
-        "SELECT {SEARCH_META_COLUMNS} FROM notes n \
-         WHERE n.id IN ({}) AND n.deleted_at IS NULL AND {acl}{scope_sql}{recent_sql}",
-        placeholders(candidate_ids.len())
-    );
-    let mut params: Vec<SqlValue> = candidate_ids
-        .iter()
-        .map(|id| SqlValue::String(id.clone()))
-        .collect();
-    params.extend(acl_params(ctx));
-    params.extend(scope_params);
-    if let Some(cutoff) = recent_cutoff {
-        params.push(SqlValue::I64(cutoff));
-    }
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd odczytu wyników: {e}"))?;
-    for r in &rows {
-        if let Some(meta) = search_meta_from_row(r) {
-            out.insert(meta.id.clone(), meta);
-        }
-    }
-    resolve_group_names(out.values_mut().map(|m| (&m.scope, &mut m.group_name)));
-    Ok(out)
-}
-
-/// LIKE fallback search (aliases unbound): accessible live notes matching the
-/// phrase in title or content, newest first.
-pub fn text_search_notes(
-    ctx: &UserCtx,
-    scope: &str,
-    query: &str,
-    recent_cutoff: Option<i64>,
-) -> Result<Vec<SearchNoteMeta>, String> {
-    let acl = acl_read_clause(ctx.group_ids.len());
-    let (scope_sql, scope_params) = scope_clause(scope, ctx);
-    let recent_sql = if recent_cutoff.is_some() {
-        " AND n.created_at >= ?"
-    } else {
-        ""
-    };
-    let sql = format!(
-        "SELECT {SEARCH_META_COLUMNS} FROM notes n \
-         WHERE n.deleted_at IS NULL AND {acl}{scope_sql}{recent_sql} \
-         AND (n.title LIKE ? ESCAPE '\\' OR n.content LIKE ? ESCAPE '\\') \
-         ORDER BY n.updated_at DESC LIMIT 30"
-    );
-    let mut params = acl_params(ctx);
-    params.extend(scope_params);
-    if let Some(cutoff) = recent_cutoff {
-        params.push(SqlValue::I64(cutoff));
-    }
-    let pattern = format!("%{}%", escape_like(query.trim()));
-    params.push(SqlValue::String(pattern.clone()));
-    params.push(SqlValue::String(pattern));
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd wyszukiwania: {e}"))?;
-    let mut metas: Vec<SearchNoteMeta> = rows.iter().filter_map(|r| search_meta_from_row(r)).collect();
-    resolve_group_names(metas.iter_mut().map(|m| (&m.scope, &mut m.group_name)));
-    Ok(metas)
-}
-
-/// Canonical entities whose name matches any query token, restricted to
-/// entities the reader can SEE (direct mention through a readable live note -
-/// the same rule as chips). Returns (id, name, entity_type).
-pub fn match_query_entities(
-    ctx: &UserCtx,
-    tokens: &[String],
-) -> Result<Vec<(String, String, String)>, String> {
-    if tokens.is_empty() {
-        return Ok(Vec::new());
-    }
-    let acl = acl_read_clause(ctx.group_ids.len());
-    let name_like = tokens
-        .iter()
-        .map(|_| "e.name LIKE ? ESCAPE '\\'")
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    // Visibility: some live readable note mentions a row resolving to this
-    // canonical entity - the reader already knows the entity exists.
-    let sql = format!(
-        "SELECT DISTINCT e.id, e.name, e.entity_type FROM entities e \
-         WHERE e.canonical_id IS NULL AND ({name_like}) \
-         AND EXISTS (SELECT 1 FROM note_entities ne \
-                     JOIN entities a ON a.id = ne.entity_id \
-                     JOIN notes n ON n.id = ne.note_id \
-                     WHERE COALESCE(a.canonical_id, a.id) = e.id \
-                       AND n.deleted_at IS NULL AND {acl}) \
-         LIMIT 8"
-    );
-    let mut params: Vec<SqlValue> = tokens
-        .iter()
-        .map(|t| SqlValue::String(format!("%{}%", escape_like(t))))
-        .collect();
-    params.extend(acl_params(ctx));
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd dopasowania encji: {e}"))?;
-    Ok(rows
-        .iter()
-        .filter_map(|r| {
-            Some((
-                r.first().and_then(|v| v.as_str())?.to_string(),
-                r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                r.get(2).and_then(|v| v.as_str()).unwrap_or("other").to_string(),
-            ))
-        })
-        .collect())
-}
-
-/// Accessible live notes directly mentioning any of the given canonical
-/// entities: (note_id, entity_id, mention_count), strongest mention first.
-pub fn notes_mentioning_entities(
-    ctx: &UserCtx,
-    entity_ids: &[String],
-) -> Result<Vec<(String, String, i64)>, String> {
-    if entity_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let acl = acl_read_clause(ctx.group_ids.len());
-    let sql = format!(
-        "SELECT ne.note_id, COALESCE(e.canonical_id, e.id), MAX(ne.count) \
-         FROM note_entities ne \
-         JOIN entities e ON e.id = ne.entity_id \
-         JOIN notes n ON n.id = ne.note_id \
-         WHERE COALESCE(e.canonical_id, e.id) IN ({}) \
-           AND n.deleted_at IS NULL AND {acl} \
-         GROUP BY ne.note_id, COALESCE(e.canonical_id, e.id) \
-         ORDER BY MAX(ne.count) DESC LIMIT 40",
-        placeholders(entity_ids.len())
-    );
-    let mut params: Vec<SqlValue> = entity_ids
-        .iter()
-        .map(|id| SqlValue::String(id.clone()))
-        .collect();
-    params.extend(acl_params(ctx));
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd odczytu wzmianek: {e}"))?;
-    Ok(rows
-        .iter()
-        .filter_map(|r| {
-            Some((
-                r.first().and_then(|v| v.as_str())?.to_string(),
-                r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                r.get(2).and_then(|v| v.as_i64()).unwrap_or(1),
-            ))
-        })
-        .collect())
-}
-
-/// Accessible live notes linked to any of the given notes (second graph hop):
-/// (via_note_id, note_id, link_weight), strongest link first. The TARGET note
-/// carries the ACL - a link into an unreadable note never returns.
-pub fn notes_linked_to(
-    ctx: &UserCtx,
-    note_ids: &[String],
-) -> Result<Vec<(String, String, f64)>, String> {
-    if note_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let acl = acl_read_clause(ctx.group_ids.len());
-    let sql = format!(
-        "SELECT l.src_note_id, l.dst_note_id, MAX(l.weight) FROM note_links l \
-         JOIN notes n ON n.id = l.dst_note_id \
-         WHERE l.src_note_id IN ({}) AND n.deleted_at IS NULL AND {acl} \
-         GROUP BY l.src_note_id, l.dst_note_id \
-         ORDER BY MAX(l.weight) DESC LIMIT 40",
-        placeholders(note_ids.len())
-    );
-    let mut params: Vec<SqlValue> = note_ids
-        .iter()
-        .map(|id| SqlValue::String(id.clone()))
-        .collect();
-    params.extend(acl_params(ctx));
-    let rows = sql_query(&sql, &params).map_err(|e| format!("Błąd odczytu powiązań: {e}"))?;
-    Ok(rows
-        .iter()
-        .filter_map(|r| {
-            Some((
-                r.first().and_then(|v| v.as_str())?.to_string(),
-                r.get(1).and_then(|v| v.as_str())?.to_string(),
-                r.get(2).and_then(value_f64).unwrap_or(0.0),
-            ))
-        })
-        .collect())
-}
-
-/// Accessible notes connected to an entity within one hop: direct mentions
-/// plus notes linked to a mentioning note (right-rail narrowing).
-pub fn notes_connected_to_entity(ctx: &UserCtx, entity_id: &str) -> Result<Vec<String>, String> {
-    let direct = notes_mentioning_entities(ctx, &[entity_id.to_string()])?;
-    let mut out: Vec<String> = direct.iter().map(|(id, _, _)| id.clone()).collect();
-    let linked = notes_linked_to(ctx, &out)?;
-    for (_, id, _) in linked {
-        if !out.iter().any(|x| x == &id) {
-            out.push(id);
-        }
-    }
-    Ok(out)
-}
-
-// =============================================================================
-// Granular shares (mockup n03). The modal owns ALL note_shares rows of a note;
-// reads are owner-gated in the UI layer, writes re-check ownership in SQL.
+// Direct grants and inherited readers
 // =============================================================================
 
 /// One share row of a note.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShareEntry {
-    /// "user" | "group" | "org".
+    /// "user" | "group" | "project" | "org".
     pub subject_type: String,
     pub subject_id: String,
     /// "read" | "write".
     pub access: String,
 }
 
-/// All share rows of a note (readable by anyone who can read the note; the
-/// modal itself opens only for the owner). Rows whose subject no longer
-/// resolves in the directory (deactivated/removed user, deleted group) are
-/// skipped: seeding the modal draft with them would make the whole save fail
-/// validation later.
-pub fn note_shares_list(ctx: &UserCtx, note_id: &str) -> Result<Vec<ShareEntry>, String> {
-    if get_note(ctx, note_id)?.is_none() {
-        return Err("Notatka nie istnieje lub nie masz do niej dostępu.".to_string());
-    }
-    let rows = sql_query(
-        "SELECT subject_type, subject_id, access FROM note_shares \
-         WHERE note_id = ? ORDER BY subject_type, subject_id",
-        &[SqlValue::String(note_id.to_string())],
-    )
-    .map_err(|e| format!("Błąd odczytu udostępnień: {e}"))?;
-    let entries: Vec<ShareEntry> = rows
-        .iter()
-        .filter_map(|r| {
-            Some(ShareEntry {
-                subject_type: r.first().and_then(|v| v.as_str())?.to_string(),
-                subject_id: r.get(1).and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                access: r.get(2).and_then(|v| v.as_str()).unwrap_or("read").to_string(),
-            })
-        })
-        .collect();
-    let (users, groups) = directory_id_sets()?;
-    let (kept, skipped) = partition_stale_shares(entries, &users, &groups);
-    for subject in &skipped {
-        log::info(&format!(
-            "notes: pomijam nieaktualne udostępnienie notatki {note_id} - podmiot {subject} nie istnieje w katalogu"
-        ));
-    }
-    Ok(kept)
-}
+pub(crate) mod sharing;
+pub use sharing::{project_members, save_shares, set_note_project, share_snapshot, ProjectRelation};
 
 /// Current directory id sets: ACTIVE users only + all visible groups. The
 /// host already filters inactive accounts out of `directory_users`, but the
 /// SDK exposes `is_active`, so this filters again rather than trusting that
 /// behavior to never change.
-fn directory_id_sets() -> Result<(Vec<String>, Vec<String>), String> {
+fn directory_id_sets() -> Result<(Vec<String>, Vec<String>), NotesError> {
     let users: Vec<String> = directory_users()
-        .map_err(|e| format!("Błąd katalogu użytkowników: {e}"))?
+        .map_err(|e| NotesError::from_host("user directory", e))?
         .into_iter()
         .filter(|u| u.is_active)
         .map(|u| u.id)
         .collect();
     let groups: Vec<String> = tentaflow_addon_sdk::directory_groups()
-        .map_err(|e| format!("Błąd katalogu grup: {e}"))?
+        .map_err(|e| NotesError::from_host("group directory", e))?
         .into_iter()
         .map(|g| g.id)
         .collect();
@@ -1636,38 +1299,41 @@ pub fn validate_share_entries(
     entries: &[ShareEntry],
     user_ids: &[String],
     group_ids: &[String],
+    project_ids: &[String],
     owner_id: &str,
-) -> Result<(), String> {
+) -> Result<(), NotesError> {
     for e in entries {
         if !matches!(e.access.as_str(), "read" | "write") {
-            return Err(format!("Nieznany poziom dostępu: {}", e.access));
+            return Err(NotesError::ShareAccessUnknown);
         }
         match e.subject_type.as_str() {
             "user" => {
                 if e.subject_id == owner_id {
-                    return Err("Właściciel ma zawsze pełny dostęp - nie dodawaj go do listy.".into());
+                    return Err(NotesError::ShareOwner);
                 }
                 if !user_ids.iter().any(|u| u == &e.subject_id) {
-                    return Err(
-                        "Wybrany użytkownik nie istnieje w katalogu lub jest nieaktywny."
-                            .to_string(),
-                    );
+                    return Err(NotesError::ShareUser);
                 }
             }
             "group" => {
                 if !group_ids.iter().any(|g| g == &e.subject_id) {
-                    return Err("Wybrana grupa nie istnieje w katalogu.".to_string());
+                    return Err(NotesError::ShareGroup);
+                }
+            }
+            "project" => {
+                if !project_ids.contains(&e.subject_id) {
+                    return Err(NotesError::ShareProject);
                 }
             }
             "org" => {
                 if e.access != "read" {
-                    return Err("Udostępnienie całej organizacji jest tylko do odczytu.".into());
+                    return Err(NotesError::ShareOrgRead);
                 }
                 if !e.subject_id.is_empty() {
-                    return Err("Wpis organizacyjny nie może wskazywać podmiotu.".to_string());
+                    return Err(NotesError::ShareOrgSubject);
                 }
             }
-            other => return Err(format!("Nieznany typ podmiotu: {other}")),
+            _ => return Err(NotesError::ShareSubjectUnknown),
         }
     }
     // Duplicates would silently collapse on the PK - reject up front.
@@ -1676,71 +1342,101 @@ pub fn validate_share_entries(
             .iter()
             .any(|b| b.subject_type == a.subject_type && b.subject_id == a.subject_id)
         {
-            return Err("Ten sam podmiot występuje na liście dwa razy.".to_string());
+            return Err(NotesError::ShareDuplicate);
         }
     }
     Ok(())
 }
 
-/// Replaces ALL shares of a note with the validated draft - owner only, one
-/// transaction, every statement re-checking ownership/liveness in its WHERE.
-pub fn replace_all_shares(
-    ctx: &UserCtx,
-    note_id: &str,
-    entries: &[ShareEntry],
-) -> Result<(), String> {
-    // Friendly error up front; the guards below stay authoritative.
-    let owner_check = sql_query_one(
-        "SELECT owner_user_id FROM notes WHERE id = ? AND deleted_at IS NULL",
-        &[SqlValue::String(note_id.to_string())],
+/// The one share write: an upsert on the full key whose state (access,
+/// revoked, created_by/created_at) follows the greater stamp (ms, node), so
+/// a grant, a change and a revoke made on different nodes converge in any
+/// order. Being an INSERT it never matches zero rows on a replica, also
+/// when the row was dropped with a purged note (the purge trigger drops it
+/// again). Pure - tested on SQLite.
+fn share_upsert_stmt(
+    folder: bool,
+    target_id: &str,
+    entry: &ShareEntry,
+    grant: Option<Vec<u8>>,
+    revoked: bool,
+    actor: &str,
+    stamp: &Stamp,
+) -> (String, Vec<SqlValue>) {
+    let text = |s: &str| SqlValue::String(s.to_string());
+    let (table, key) = if folder {
+        ("folder_shares", "folder_id")
+    } else {
+        ("note_shares", "note_id")
+    };
+    let wins = "(share_ms < excluded.share_ms OR \
+                (share_ms = excluded.share_ms AND share_by < excluded.share_by))";
+    let set = |col: &str| format!("{col} = CASE WHEN {wins} THEN excluded.{col} ELSE {col} END");
+    (
+        format!(
+            "INSERT INTO {table} ({key}, subject_type, subject_id, access, created_by, \
+             created_at, revoked, share_ms, share_by, \"grant\") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+             ON CONFLICT ({key}, subject_type, subject_id) DO UPDATE SET {}",
+            [
+                "access",
+                "revoked",
+                "created_by",
+                "created_at",
+                "\"grant\"",
+                "share_by",
+                "share_ms"
+            ]
+            .map(set)
+            .join(", ")
+        ),
+        vec![
+            text(target_id),
+            text(&entry.subject_type),
+            text(&entry.subject_id),
+            text(if revoked { "read" } else { &entry.access }),
+            text(actor),
+            SqlValue::I64(stamp.ms / 1000),
+            SqlValue::I64(revoked as i64),
+            SqlValue::I64(stamp.ms),
+            text(&stamp.node),
+            grant.map_or(SqlValue::Null, SqlValue::Bytes),
+        ],
     )
-    .map_err(|e| format!("Błąd odczytu notatki: {e}"))?;
-    let owner = owner_check
-        .and_then(|r| r.first().and_then(|v| v.as_str()).map(str::to_string))
-        .ok_or_else(|| "Notatka nie istnieje.".to_string())?;
-    if owner != ctx.user_id {
-        return Err("Tylko właściciel może zmieniać udostępnianie.".to_string());
+}
+
+/// Statements taking the shares in force of `note_id` from `current` to
+/// `wanted`: a removed row is revoked (stamped tombstone), a new or changed
+/// row upserted; unchanged rows are not touched. Pure - tested on SQLite.
+pub fn share_diff_stmts(
+    folder: bool,
+    target_id: &str,
+    current: &[ShareEntry],
+    wanted: &[ShareEntry],
+    actor: &str,
+    stamp: &Stamp,
+    sign: impl Fn(&ShareEntry) -> Result<Vec<u8>, NotesError>,
+) -> Result<Vec<(String, Vec<SqlValue>)>, NotesError> {
+    let key = |e: &ShareEntry| (e.subject_type.clone(), e.subject_id.clone());
+    let mut stmts = Vec::new();
+    for c in current {
+        if !wanted.iter().any(|w| key(w) == key(c)) {
+            stmts.push(share_upsert_stmt(
+                folder, target_id, c, None, true, actor, stamp,
+            ));
+        }
     }
-
-    // The directory is fetched HERE, right before the transaction - never
-    // from the draft: a modal left open across a user deactivation or group
-    // deletion must fail validation wholesale, not persist stale subjects.
-    let (users, groups) = directory_id_sets()?;
-    validate_share_entries(entries, &users, &groups, &owner)?;
-
-    let guard = owner_guard_clause();
-    let guard_params = vec![
-        SqlValue::String(note_id.to_string()),
-        SqlValue::String(ctx.user_id.clone()),
-    ];
-    let now = now_unix();
-
-    let mut delete_params = vec![SqlValue::String(note_id.to_string())];
-    delete_params.extend(guard_params.clone());
-    let mut stmts: Vec<(String, Vec<SqlValue>)> = vec![(
-        format!("DELETE FROM note_shares WHERE note_id = ? AND {guard}"),
-        delete_params,
-    )];
-    for e in entries {
-        let mut params = vec![
-            SqlValue::String(note_id.to_string()),
-            SqlValue::String(e.subject_type.clone()),
-            SqlValue::String(e.subject_id.clone()),
-            SqlValue::String(e.access.clone()),
-            SqlValue::String(ctx.user_id.clone()),
-            SqlValue::I64(now),
-        ];
-        params.extend(guard_params.clone());
-        stmts.push((
-            format!(
-                "INSERT INTO note_shares \
-                 (note_id, subject_type, subject_id, access, created_by, created_at) \
-                 SELECT ?, ?, ?, ?, ?, ? WHERE {guard}"
-            ),
-            params,
-        ));
+    for w in wanted {
+        if !current
+            .iter()
+            .any(|c| key(c) == key(w) && c.access == w.access)
+        {
+            let grant = Some(sign(w)?);
+            stmts.push(share_upsert_stmt(
+                folder, target_id, w, grant, false, actor, stamp,
+            ));
+        }
     }
-    run_transaction(&stmts).map_err(|e| format!("Błąd zapisu udostępnień: {e}"))
+    Ok(stmts)
 }
 
 // =============================================================================
@@ -1758,11 +1454,14 @@ pub fn now_unix_ms() -> u128 {
         .unwrap_or(0)
 }
 
-pub fn new_id(prefix: &str) -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{prefix}_{:x}_{:x}", now_unix_ms(), n)
+/// A fresh id: `prefix` and 128 random bits in hex from the host's random
+/// source. Never derived from the clock or a counter, so ids cannot be
+/// predicted or collide across nodes; without the random source no id is
+/// made at all.
+pub fn new_id(prefix: &str) -> Result<String, NotesError> {
+    crate::node::random_hex(16)
+        .map(|hex| format!("{prefix}_{hex}"))
+        .map_err(|e| NotesError::internal("id randomness", e))
 }
 
 // =============================================================================
@@ -1778,6 +1477,7 @@ mod tests {
             user_id: "u1".into(),
             display_name: "User One".into(),
             group_ids: groups.iter().map(|s| s.to_string()).collect(),
+            project_ids: Vec::new(),
         }
     }
 
@@ -1833,27 +1533,19 @@ mod tests {
     }
 
     #[test]
-    fn escape_like_escapes_metacharacters() {
-        assert_eq!(escape_like("100%_a\\b"), "100\\%\\_a\\\\b");
-        assert_eq!(escape_like("zwykły tekst"), "zwykły tekst");
-    }
-
-    #[test]
     fn note_preview_cuts_on_char_boundary_and_collapses_whitespace() {
         assert_eq!(note_preview("a  b\n\nc", 100), "a b c");
         let cut = note_preview("żółćżółćżółć", 5);
         assert_eq!(cut, "żółćż…");
-    }
-
-    #[test]
-    fn counter_label_polish_plurals() {
-        assert_eq!(counter_label("a"), "1 znak · 1 akapit");
-        assert!(counter_label("ab\n\ncd").contains("2 akapity"));
-        assert!(counter_label("a\n\nb\n\nc\n\nd\n\ne").contains("5 akapitów"));
-        let big = "x".repeat(1248);
-        assert!(counter_label(&big).starts_with("1\u{202f}248 znaków"));
-        assert_eq!(plural_pl(12, "znak", "znaki", "znaków"), "znaków");
-        assert_eq!(plural_pl(22, "znak", "znaki", "znaków"), "znaki");
+        assert_eq!(note_preview(" ab ", 2), "ab");
+        // Pasted text brings other spaces than ASCII ones; "…" shares a lead
+        // byte with some of them.
+        let pasted = "a\u{a0}\u{a0}b\u{2003}…\u{3000}ć\u{202f}\u{85}d\u{b}e";
+        assert_eq!(note_preview(pasted, 100), "a b … ć d e");
+        assert_eq!(note_preview("ab cd", 2), "ab…");
+        assert_eq!(note_preview("ab cd", 4), "ab c…");
+        assert_eq!(note_preview_of_prefix("ab \n\n ", 10, true), "ab…");
+        assert_eq!(note_preview("# Plan\n\n- **a** = b_c", 100), "Plan a = b_c");
     }
 
     #[test]
@@ -1875,25 +1567,64 @@ mod tests {
             ],
             &users,
             &groups,
+            &[],
             "u1",
         )
         .is_ok());
         // Unknown user / group is rejected up front.
-        assert!(validate_share_entries(&[entry("user", "ghost", "read")], &users, &groups, "u1").is_err());
-        assert!(validate_share_entries(&[entry("group", "g9", "read")], &users, &groups, "u1").is_err());
+        assert!(validate_share_entries(
+            &[entry("user", "ghost", "read")],
+            &users,
+            &groups,
+            &[],
+            "u1"
+        )
+        .is_err());
+        assert!(validate_share_entries(
+            &[entry("group", "g9", "read")],
+            &users,
+            &groups,
+            &[],
+            "u1"
+        )
+        .is_err());
         // Owner never appears on their own list.
-        assert!(validate_share_entries(&[entry("user", "u1", "read")], &users, &groups, "u1").is_err());
+        assert!(
+            validate_share_entries(&[entry("user", "u1", "read")], &users, &groups, &[], "u1")
+                .is_err()
+        );
         // Org must be read-only and subject-less.
-        assert!(validate_share_entries(&[entry("org", "", "write")], &users, &groups, "u1").is_err());
-        assert!(validate_share_entries(&[entry("org", "x", "read")], &users, &groups, "u1").is_err());
+        assert!(
+            validate_share_entries(&[entry("org", "", "write")], &users, &groups, &[], "u1")
+                .is_err()
+        );
+        assert!(
+            validate_share_entries(&[entry("org", "x", "read")], &users, &groups, &[], "u1")
+                .is_err()
+        );
         // Unknown access / subject type.
-        assert!(validate_share_entries(&[entry("user", "u2", "admin")], &users, &groups, "u1").is_err());
-        assert!(validate_share_entries(&[entry("robot", "r1", "read")], &users, &groups, "u1").is_err());
+        assert!(validate_share_entries(
+            &[entry("user", "u2", "admin")],
+            &users,
+            &groups,
+            &[],
+            "u1"
+        )
+        .is_err());
+        assert!(validate_share_entries(
+            &[entry("robot", "r1", "read")],
+            &users,
+            &groups,
+            &[],
+            "u1"
+        )
+        .is_err());
         // Duplicate subject collapses on the PK - rejected explicitly.
         assert!(validate_share_entries(
             &[entry("user", "u2", "read"), entry("user", "u2", "write")],
             &users,
             &groups,
+            &[],
             "u1",
         )
         .is_err());
@@ -1941,185 +1672,6 @@ mod tests {
     }
 
     #[test]
-    fn search_meta_sql_paths_apply_read_acl_and_scope() {
-        let c = ctx(&["g1"]);
-        // The shared column set already carries the widest-scope CASE; the
-        // accessible-set query gates on acl_read + liveness.
-        assert!(SEARCH_META_COLUMNS.contains("ELSE 'private' END"));
-        let (scope_sql, _) = scope_clause("mine", &c);
-        assert!(scope_sql.contains("owner_user_id"));
-    }
-
-    #[test]
-    fn write_guard_placeholders_match_param_count() {
-        let c = ctx(&["g1", "g2"]);
-        let guard = write_guard_clause(c.group_ids.len());
-        let params = write_guard_params(&c, "note_x");
-        assert_eq!(guard.matches('?').count(), params.len());
-        assert!(guard.contains("n.deleted_at IS NULL"));
-        assert!(guard.contains("s.access = 'write'"));
-        assert_eq!(owner_guard_clause().matches('?').count(), 2);
-        assert!(owner_guard_clause().contains("n.owner_user_id = ?"));
-    }
-
-    #[test]
-    fn related_notes_sql_guards_target_note_with_read_acl() {
-        let c = ctx(&["g1", "g2"]);
-        let sql = related_notes_sql(c.group_ids.len());
-        // The ACL predicate applies to the TARGET note of the link.
-        assert!(sql.contains("JOIN notes n ON n.id = l.dst_note_id"));
-        assert!(sql.contains("n.deleted_at IS NULL"));
-        assert!(sql.contains("n.owner_user_id = ?"));
-        // Placeholders: note id + full ACL parameter set.
-        assert_eq!(sql.matches('?').count(), 1 + acl_params(&c).len());
-    }
-
-    #[test]
-    fn note_entities_sql_guards_note_with_read_acl_and_keeps_names_separate() {
-        let c = ctx(&[]);
-        let sql = note_entities_sql(c.group_ids.len());
-        assert!(sql.contains("COALESCE(e.canonical_id, e.id)"));
-        // Local and canonical names come back separately - the canonical name
-        // is disclosed only after entity_visible passes (no COALESCE leak).
-        assert!(sql.contains("e.name, c.name"));
-        assert!(!sql.contains("COALESCE(c.name"));
-        assert!(sql.contains("n.deleted_at IS NULL"));
-        assert!(sql.contains("n.owner_user_id = ?"));
-        assert_eq!(sql.matches('?').count(), 1 + acl_params(&c).len());
-    }
-
-    #[test]
-    fn link_reason_tokens_roundtrip_and_reject_garbage() {
-        let token = entity_reason_token("ent_00ff", 3);
-        assert_eq!(token, "entity:ent_00ff:3");
-        assert_eq!(
-            parse_link_reason(&token),
-            Some(LinkReason::Entity {
-                entity_id: "ent_00ff".into(),
-                shared: 3
-            })
-        );
-        assert_eq!(parse_link_reason("similar"), Some(LinkReason::Similar));
-        assert_eq!(parse_link_reason("manual"), Some(LinkReason::Manual));
-        // Legacy / malformed values never resolve to a label with a name.
-        assert_eq!(parse_link_reason("wspólna encja: Tajna Sp. z o.o."), None);
-        assert_eq!(parse_link_reason("entity:"), None);
-        assert_eq!(parse_link_reason("entity::1"), None);
-        assert_eq!(parse_link_reason("entity:ent_x:abc"), None);
-        assert_eq!(parse_link_reason(""), None);
-    }
-
-    #[test]
-    fn entity_link_label_never_uses_invisible_canonical_name() {
-        // Codex scenario: the reader can open notes A and B, linked by an
-        // entity whose CANONICAL name comes from a private note C. The row
-        // persists only the id; at read time the name resolver returns:
-        //   * None (nothing visible)          -> generic label, no name,
-        //   * the reader-visible ALIAS name   -> alias label,
-        //   * the canonical name ONLY when the canonical row itself is
-        //     reachable through the reader's notes.
-        let reason = parse_link_reason(&entity_reason_token("ent_c", 1)).unwrap();
-        assert_eq!(link_reason_label(&reason, None), "wspólna encja");
-        assert_eq!(
-            link_reason_label(&reason, Some("Nexadata (alias)")),
-            "wspólna encja: Nexadata (alias)"
-        );
-        let many = parse_link_reason(&entity_reason_token("ent_c", 3)).unwrap();
-        assert_eq!(link_reason_label(&many, None), "wspólne encje");
-        assert_eq!(
-            link_reason_label(&many, Some("Nexadata")),
-            "wspólne encje: Nexadata +2"
-        );
-        assert_eq!(
-            link_reason_label(&LinkReason::Similar, None),
-            "podobieństwo semantyczne"
-        );
-        assert_eq!(
-            link_reason_label(&LinkReason::Manual, None),
-            "powiązanie ręczne"
-        );
-    }
-
-    #[test]
-    fn visible_entity_name_sql_prefers_canonical_and_is_acl_guarded() {
-        let c = ctx(&["g1"]);
-        let sql = visible_entity_name_sql(c.group_ids.len());
-        // Canonical row OR its aliases, only through readable live notes,
-        // canonical preferred when both are visible.
-        assert!(sql.contains("e.id = ? OR e.canonical_id = ?"));
-        assert!(sql.contains("ORDER BY CASE WHEN e.id = ? THEN 0 ELSE 1 END"));
-        assert!(sql.contains("n.deleted_at IS NULL"));
-        assert!(sql.contains("n.owner_user_id = ?"));
-        // Placeholders: id, id, acl params, id (textual order).
-        assert_eq!(sql.matches('?').count(), 3 + acl_params(&c).len());
-    }
-
-    #[test]
-    fn card_entities_sql_guards_canonical_disclosure_per_reader() {
-        let c = ctx(&["g1"]);
-        let sql = card_entities_sql(3, c.group_ids.len());
-        // Local and canonical names are selected SEPARATELY - no blind
-        // COALESCE(c.name, e.name) that would leak a private canonical name.
-        assert!(sql.contains("e.name, c.name"));
-        assert!(!sql.contains("COALESCE(c.name"));
-        // The visibility flag reuses the direct-mention rule, correlated on
-        // the canonical row (not resolved through the alias).
-        assert!(sql.contains("ne.entity_id = c.id"));
-        assert!(sql.contains("CASE WHEN c.id IS NOT NULL AND EXISTS"));
-        assert!(sql.contains("n.deleted_at IS NULL"));
-        // Placeholders: 3 note ids + the ACL params of the EXISTS clause.
-        assert_eq!(sql.matches('?').count(), 3 + acl_params(&c).len());
-    }
-
-    #[test]
-    fn card_entity_name_hides_invisible_canonical() {
-        // Alias merged into a canonical that lives only in a private note of
-        // another user: the chip must show the alias name, never canonical.
-        assert_eq!(
-            pick_card_entity_name("Nexadata sp. z o.o.", Some("Nexadata"), false),
-            "Nexadata sp. z o.o."
-        );
-        // Reader can see the canonical through a readable note → canonical.
-        assert_eq!(
-            pick_card_entity_name("Nexadata sp. z o.o.", Some("Nexadata"), true),
-            "Nexadata"
-        );
-        // Unmerged entity → local name regardless of the flag.
-        assert_eq!(pick_card_entity_name("RODO", None, true), "RODO");
-    }
-
-    #[test]
-    fn entity_visibility_sql_requires_direct_mention_through_readable_note() {
-        let c = ctx(&["g1"]);
-        let sql = entity_visibility_sql(c.group_ids.len());
-        // Direct semantics: the entity row itself must be attached, resolution
-        // through an alias must not open visibility.
-        assert!(sql.contains("ne.entity_id = ?"));
-        assert!(!sql.contains("canonical_id"));
-        assert!(sql.contains("n.deleted_at IS NULL"));
-        assert!(sql.contains("n.owner_user_id = ?"));
-        assert_eq!(sql.matches('?').count(), 1 + acl_params(&c).len());
-    }
-
-    #[test]
-    fn graph_notes_sql_buckets_and_placeholders_match_params() {
-        let c = ctx(&["g1", "g2"]);
-        let sql = graph_notes_sql(c.group_ids.len());
-        // mine (owner) wins over any share; direct user share over group; org last.
-        assert!(sql.contains("THEN 'mine'"));
-        assert!(sql.contains("THEN 'shared'"));
-        assert!(sql.contains("THEN 'group'"));
-        assert!(sql.contains("ELSE 'org'"));
-        assert!(sql.contains("n.deleted_at IS NULL"));
-        // Placeholders: mine, shared, 2 group ids, then the ACL params.
-        assert_eq!(sql.matches('?').count(), 2 + 2 + acl_params(&c).len());
-
-        let no_groups = graph_notes_sql(0);
-        assert!(!no_groups.contains("THEN 'group'"));
-        assert_eq!(no_groups.matches('?').count(), 2 + acl_params(&ctx(&[])).len());
-    }
-
-    #[test]
     fn widest_scope_prefers_org_over_group_over_user() {
         let shares = vec![
             ("user".to_string(), "u2".to_string(), "read".to_string()),
@@ -2131,88 +1683,361 @@ mod tests {
         assert_eq!(widest_scope(&shares[..1]), "user");
         assert_eq!(widest_scope(&[]), "private");
     }
+}
 
-    // Binds a SqlValue param onto a rusqlite statement (only the variants the
-    // card-entities query uses: text ids and integer counts).
-    fn bind(v: &SqlValue) -> rusqlite::types::Value {
-        match v {
-            SqlValue::String(s) => rusqlite::types::Value::Text(s.clone()),
-            SqlValue::I64(i) => rusqlite::types::Value::Integer(*i),
-            SqlValue::Null => rusqlite::types::Value::Null,
-            other => panic!("unexpected SqlValue in card-entities params: {other:?}"),
+#[cfg(test)]
+mod write_tests {
+    use super::*;
+    use crate::testdb;
+
+    fn ctx(user: &str) -> UserCtx {
+        UserCtx {
+            user_id: user.into(),
+            display_name: user.into(),
+            group_ids: vec![],
+            project_ids: Vec::new(),
         }
     }
 
-    // Minimal seed reproducing the live notes-427b306a data: three notes owned
-    // by the reader, each with several entity mentions (none merged).
-    fn seed_card_entities_db() -> rusqlite::Connection {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE notes (id TEXT PRIMARY KEY, owner_user_id TEXT, deleted_at INTEGER);
-             CREATE TABLE note_shares (note_id TEXT, subject_type TEXT, subject_id TEXT, access TEXT);
-             CREATE TABLE entities (id TEXT PRIMARY KEY, name TEXT, entity_type TEXT, canonical_id TEXT);
-             CREATE TABLE note_entities (note_id TEXT, entity_id TEXT, count INTEGER);
-             INSERT INTO notes VALUES ('n2','u1',NULL),('n6','u1',NULL),('n7','u1',NULL);
-             INSERT INTO entities VALUES
-               ('e_firma','Firma Sp. z o.o.','company',NULL),
-               ('e_marta','Marta Wiśniewska','person',NULL),
-               ('e_euvic','Euvic','company',NULL),
-               ('e_rnd','zespół R&D','project',NULL);
-             INSERT INTO note_entities VALUES
-               ('n2','e_firma',1),('n2','e_marta',1),
-               ('n6','e_euvic',1),('n6','e_rnd',1),('n6','e_marta',1),
-               ('n7','e_firma',1),('n7','e_euvic',1);",
+    fn target(conn: &rusqlite::Connection, user: &str, id: &str) -> WriteTarget {
+        parse_write_target(&testdb::rows(conn, &write_target_stmt(&ctx(user), id))[0])
+    }
+
+    fn st(ms: i64, node: &str) -> Stamp {
+        Stamp {
+            ms,
+            node: node.into(),
+        }
+    }
+
+    fn lww_fields(conn: &rusqlite::Connection) -> (String, i64, i64, i64, i64) {
+        conn.query_row(
+            "SELECT props_json, pinned, props_ms, pinned_ms, updated_at FROM notes WHERE id = 'n'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap()
+    }
+
+    /// Rule R3: two writes of different nodes reach every replica in either
+    /// order and every replica ends with the newer value per field; the
+    /// losing write still matches its row.
+    #[test]
+    fn lww_writes_converge_in_any_order() {
+        // Props of A are newer, the pin of B is newer: each wins its field.
+        let a = vec![
+            lww_update_stmt("n", &[Field::Props("{\"a\":1}")], &st(3_000, "a"), 3),
+            lww_update_stmt("n", &[Field::Pinned(true)], &st(2_000, "a"), 3),
+        ];
+        let b = vec![
+            lww_update_stmt("n", &[Field::Props("{\"b\":1}")], &st(2_500, "b"), 2),
+            lww_update_stmt("n", &[Field::Pinned(false)], &st(2_500, "b"), 2),
+        ];
+        let mut results = Vec::new();
+        for order in [[&a, &b], [&b, &a]] {
+            let conn = testdb::migrated();
+            testdb::insert_note(&conn, "n", "u1", "Start", "start");
+            conn.execute("UPDATE notes SET props_ms = 1000, pinned_ms = 1000", [])
+                .unwrap();
+            for stmts in order {
+                for stmt in stmts {
+                    assert_eq!(
+                        testdb::exec(&conn, stmt),
+                        1,
+                        "a losing write still matches its row"
+                    );
+                }
+            }
+            results.push(lww_fields(&conn));
+        }
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0], ("{\"a\":1}".into(), 0, 3_000, 2_500, 3));
+        // A write older than every field changes nothing, updated_at included.
+        let conn = testdb::migrated();
+        testdb::insert_note(&conn, "n", "u1", "Start", "start");
+        conn.execute(
+            "UPDATE notes SET props_ms = 9000, pinned_ms = 9000, updated_at = 9",
+            [],
         )
         .unwrap();
-        conn
+        testdb::exec(
+            &conn,
+            &lww_update_stmt(
+                "n",
+                &[Field::Props("{}"), Field::Pinned(true)],
+                &st(10, "z"),
+                99,
+            ),
+        );
+        assert_eq!(lww_fields(&conn), ("{}".into(), 0, 9000, 9000, 9));
     }
 
-    // Executes card_entities_sql with the given bound params and returns the set
-    // of note ids that came back with at least one entity row.
-    fn notes_with_entities(
-        conn: &rusqlite::Connection,
-        sql: &str,
-        params: &[SqlValue],
-    ) -> std::collections::BTreeSet<String> {
-        let bound: Vec<rusqlite::types::Value> = params.iter().map(bind).collect();
-        let mut stmt = conn.prepare(sql).unwrap();
-        let rows = stmt
-            .query_map(rusqlite::params_from_iter(bound.iter()), |r| {
-                r.get::<_, String>(0)
-            })
-            .unwrap();
-        rows.map(|r| r.unwrap()).collect()
-    }
-
-    // Regression for the empty search right-rail: card_entities_sql puts the
-    // visibility EXISTS (with its ACL placeholders) in the SELECT list, so those
-    // '?' come BEFORE the WHERE `IN (...)` ids. Binding the note ids first shifts
-    // them into the ACL owner/user slots and only ONE note survives the IN list
-    // - leaving `graph_mentions`/`attach_card_entities` (hence the rail) empty.
+    /// Two nodes writing the same field in the same millisecond (both picked
+    /// "stored + 1") converge on the higher node id, in either order, for
+    /// every kind of field.
     #[test]
-    fn card_entities_returns_all_notes_only_with_correct_bind_order() {
-        let c = ctx(&[]);
-        let conn = seed_card_entities_db();
-        let ids = vec!["n2".to_string(), "n6".to_string(), "n7".to_string()];
-        let sql = card_entities_sql(ids.len(), c.group_ids.len());
+    fn same_millisecond_writes_break_the_tie_by_node() {
+        let writes = |node: &str, v: &'static str, on: bool, folder: &'static str| {
+            vec![lww_update_stmt(
+                "n",
+                &[
+                    Field::Props(v),
+                    Field::Pinned(on),
+                    Field::Folder(Some(folder)),
+                ],
+                &st(1_001, node),
+                1,
+            )]
+        };
+        let a = writes("node-a", "A", true, "fa");
+        let b = writes("node-b", "B", false, "fb");
+        let mut ends = Vec::new();
+        for order in [[&a, &b], [&b, &a]] {
+            let conn = testdb::migrated();
+            testdb::insert_note(&conn, "n", "u1", "T", "start");
+            conn.execute(
+                "UPDATE notes SET props_ms = 1000, pinned_ms = 1000, folder_ms = 1000",
+                [],
+            )
+            .unwrap();
+            for stmts in order {
+                testdb::exec_all(&conn, stmts);
+            }
+            ends.push(testdb::strings(
+                &conn,
+                "SELECT props_json || '|' || pinned || '|' || folder_id || '|' || props_by FROM notes",
+            ));
+        }
+        assert_eq!(ends[0], ends[1]);
+        assert_eq!(ends[0], vec!["B|0|fb|node-b"]);
+    }
 
-        // Correct order (the fix): acl_params first, then the note ids.
-        let good = card_entities_params(&c, &ids);
-        let seen = notes_with_entities(&conn, &sql, &good);
+    #[test]
+    fn stored_text_drops_snippet_markers_and_sizes_are_capped() {
+        assert_eq!(clean_text("a\u{2}b\u{3}c"), "abc");
+        assert!(check_size(
+            Some(&"x".repeat(MAX_TITLE_CHARS)),
+            Some(&"y".repeat(MAX_CONTENT_BYTES))
+        )
+        .is_ok());
+        assert!(check_size(Some(&"x".repeat(MAX_TITLE_CHARS + 1)), None).is_err());
+        assert!(check_size(None, Some(&"y".repeat(MAX_CONTENT_BYTES + 1))).is_err());
+    }
+
+    #[test]
+    fn stamps_pass_the_stored_one_under_a_lagging_clock() {
+        assert_eq!(stamp_after(5_000, 1_000), 5_000);
+        assert_eq!(stamp_after(5_000, 7_000), 7_001);
+        assert_eq!(stamp_after(0, i64::MAX), i64::MAX);
+    }
+
+    #[test]
+    fn write_target_reports_access_per_reader() {
+        let conn = testdb::migrated();
+        testdb::insert_note(&conn, "n", "u1", "T", "x");
+        conn.execute_batch(
+            "INSERT INTO note_shares (note_id, subject_type, subject_id, access, created_by, created_at)
+               VALUES ('n', 'user', 'u2', 'read', 'u1', 1);",
+        )
+        .unwrap();
+        let t = target(&conn, "u2", "n");
+        assert!(t.can_read && !t.can_write && !t.is_owner);
+        let t = target(&conn, "u3", "n");
+        assert!(!t.can_read && !t.can_write);
+    }
+
+    /// Shares change by key: unchanged rows are not written, a removed row
+    /// becomes a revoked tombstone that ACL reads skip.
+    #[test]
+    fn share_diff_touches_changed_rows_only() {
+        let e = |t: &str, s: &str, a: &str| ShareEntry {
+            subject_type: t.into(),
+            subject_id: s.into(),
+            access: a.into(),
+        };
+        let current = vec![
+            e("user", "u2", "read"),
+            e("user", "u3", "read"),
+            e("org", "", "read"),
+        ];
+        let wanted = vec![
+            e("user", "u2", "read"),
+            e("user", "u3", "write"),
+            e("group", "g1", "read"),
+        ];
+        let sign = |e: &ShareEntry| Ok(e.subject_id.as_bytes().to_vec());
+        let conn = testdb::migrated();
+        testdb::insert_note(&conn, "n", "u1", "T", "x");
+        testdb::exec_all(
+            &conn,
+            &share_diff_stmts(false, "n", &[], &current, "u1", &st(1_000, "a"), sign).unwrap(),
+        );
+        let stmts =
+            share_diff_stmts(false, "n", &current, &wanted, "u1", &st(2_000, "a"), sign).unwrap();
+        assert_eq!(stmts.len(), 3, "revoke org, change u3, grant g1");
+        for s in &stmts {
+            assert!(
+                s.0.starts_with("INSERT INTO note_shares"),
+                "never an UPDATE: {}",
+                s.0
+            );
+            assert_eq!(testdb::exec(&conn, s), 1);
+        }
         assert_eq!(
-            seen,
-            ["n2", "n6", "n7"].iter().map(|s| s.to_string()).collect(),
-            "every result note must contribute its entities to the rail"
+            testdb::strings(
+                &conn,
+                "SELECT subject_type || ':' || subject_id || ':' || access || ':' || revoked FROM note_shares ORDER BY 1"
+            ),
+            vec!["group:g1:read:0", "org::read:1", "user:u2:read:0", "user:u3:write:0"]
+        );
+        assert_eq!(
+            testdb::strings(&conn, "SELECT CAST([grant] AS TEXT) FROM note_shares WHERE [grant] IS NOT NULL ORDER BY 1"),
+            vec!["g1", "u2", "u3"]
+        );
+        // The revoke tells the fan-out who lost the note.
+        assert_eq!(
+            testdb::strings(
+                &conn,
+                "SELECT subject_type || ':' || subject_id FROM note_feed_removals"
+            ),
+            vec!["org:"]
+        );
+        // The org tombstone grants nothing: u9 cannot read the note.
+        let t = target(&conn, "u9", "n");
+        assert!(!t.can_read);
+        assert!(
+            share_diff_stmts(false, "n", &wanted, &wanted, "u1", &st(3_000, "a"), sign)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    fn share_rows(conn: &rusqlite::Connection) -> Vec<String> {
+        testdb::strings(
+            conn,
+            "SELECT note_id || ':' || subject_type || ':' || subject_id || ':' || access || ':' || revoked \
+             || ':' || created_by || ':' || created_at || ':' || share_ms || ':' || share_by || ':' || quote([grant]) FROM note_shares ORDER BY 1",
+        )
+    }
+
+    /// A share change made on one node and a revoke (or a purge of the note)
+    /// on another: every statement matches its row in both orders and both
+    /// nodes end with identical share rows.
+    #[test]
+    fn share_change_converges_with_revoke_and_purge() {
+        let entry = |access: &str| ShareEntry {
+            subject_type: "user".into(),
+            subject_id: "u2".into(),
+            access: access.into(),
+        };
+        let grant = share_upsert_stmt(
+            false,
+            "n",
+            &entry("read"),
+            Some(vec![1]),
+            false,
+            "u1",
+            &st(1_000, "a"),
+        );
+        let change = share_upsert_stmt(
+            false,
+            "n",
+            &entry("write"),
+            Some(vec![2]),
+            false,
+            "u1",
+            &st(2_000, "a"),
+        );
+        let revoke = share_upsert_stmt(
+            false,
+            "n",
+            &entry("read"),
+            None,
+            true,
+            "u1",
+            &st(2_000, "b"),
+        );
+        let mut ends = Vec::new();
+        for order in [[&change, &revoke], [&revoke, &change]] {
+            let conn = testdb::migrated();
+            testdb::insert_note(&conn, "n", "u1", "T", "x");
+            testdb::exec(&conn, &grant);
+            for stmt in order {
+                assert_eq!(testdb::exec(&conn, stmt), 1, "no ordering gap");
+            }
+            ends.push(share_rows(&conn));
+        }
+        assert_eq!(ends[0], ends[1]);
+        assert_eq!(
+            ends[0],
+            vec!["n:user:u2:read:1:u1:2:2000:b:NULL"],
+            "node b wins the tie"
         );
 
-        // The old (buggy) order - note ids first, then acl_params - collapses to
-        // a single matching note, which is exactly the empty-rail symptom.
-        let mut bad: Vec<SqlValue> = ids.iter().map(|i| SqlValue::String(i.clone())).collect();
-        bad.extend(acl_params(&c));
-        let seen_bad = notes_with_entities(&conn, &sql, &bad);
-        assert!(
-            seen_bad.len() < 3,
-            "the pre-fix bind order must NOT return all notes (proves the regression)"
+        let trash = crate::trash::trash_stmts("n", 5, &st(5_000, "a"));
+        let purge = crate::trash::purge_stmts("n", 5, 9);
+        let late = share_upsert_stmt(
+            false,
+            "n",
+            &entry("write"),
+            Some(vec![3]),
+            false,
+            "u1",
+            &st(6_000, "b"),
+        );
+        let mut ends = Vec::new();
+        for late_first in [true, false] {
+            let conn = testdb::migrated();
+            testdb::insert_note(&conn, "n", "u1", "T", "x");
+            testdb::exec(&conn, &grant);
+            testdb::exec_all(&conn, &trash);
+            if late_first {
+                assert_eq!(testdb::exec(&conn, &late), 1);
+            }
+            testdb::exec_all(&conn, &purge);
+            if !late_first {
+                assert_eq!(
+                    testdb::exec(&conn, &late),
+                    1,
+                    "no ordering gap after the purge"
+                );
+            }
+            ends.push(share_rows(&conn));
+        }
+        assert_eq!(ends[0], ends[1]);
+        assert!(ends[0].is_empty(), "a purged note keeps no share");
+    }
+
+    #[test]
+    fn new_notes_carry_explicit_tags_and_stamps() {
+        let conn = testdb::migrated();
+        let tags = normalize_tags(&["Praca".into(), "praca".into(), "  ".into(), "dom".into()]);
+        testdb::exec(
+            &conn,
+            &insert_note_stmt(
+                "n",
+                "o",
+                "u1",
+                Some("f"),
+                &props_with_tags_of("{}", &tags),
+                &st(7_500, "a"),
+            ),
+        );
+        let (props, ms, by, origin, folder): (String, i64, String, String, String) = conn
+            .query_row(
+                "SELECT props_json, props_ms, folder_by, origin, folder_id FROM notes",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(props, r#"{"tags":["dom","praca"]}"#);
+        assert_eq!(
+            (ms, by.as_str(), origin.as_str(), folder.as_str()),
+            (7_500, "a", "typed", "f")
+        );
+        assert_eq!(
+            props_with_tags_of(r#"{"tags":["a"],"x":1}"#, &[]),
+            r#"{"x":1}"#
         );
     }
 }

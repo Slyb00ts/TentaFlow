@@ -31,12 +31,17 @@ pub enum BridgeStoreError {
     Changed,
     #[error("name and kind of a bridge cannot be changed")]
     Immutable,
+    #[error("organization {0} is deleted")]
+    OrganizationDeleted(String),
     #[error("database error: {0}")]
     Db(String),
 }
 
 impl From<anyhow::Error> for BridgeStoreError {
     fn from(e: anyhow::Error) -> Self {
+        if let Some(deleted) = e.downcast_ref::<crate::db::repository::OrganizationDeleted>() {
+            return BridgeStoreError::OrganizationDeleted(deleted.0.clone());
+        }
         match e.downcast_ref::<BridgeRepoError>() {
             Some(BridgeRepoError::NameTaken) => BridgeStoreError::NameTaken,
             Some(BridgeRepoError::NotFound) => BridgeStoreError::NotFound,
@@ -149,13 +154,16 @@ fn ensure_cursor_topic(
 }
 
 /// Creates a paused bridge and its key (no token, no rights) in one
-/// transaction.
+/// transaction, with the audit rows `(action, details)` of what the author
+/// decided with it (`decisions`): the record of a decision is there exactly
+/// when the bridge is.
 pub fn create_bridge(
     pool: &DbPool,
     instance_id: &str,
     org_id: &str,
     config: &BridgeConfig,
     actor: Actor<'_>,
+    decisions: &[(String, String)],
 ) -> Result<BridgeCreated, BridgeStoreError> {
     config.validate()?;
     let now = crate::bus::now_ms();
@@ -190,6 +198,7 @@ pub fn create_bridge(
         &key_name(&config.name),
         actor.user_id,
         actor.node_id,
+        decisions,
     )?;
     Ok(BridgeCreated {
         bridge_id: created.bridge_id,
@@ -199,7 +208,9 @@ pub fn create_bridge(
 
 /// Replaces the configuration (`name` and `kind` stay as created; `enabled` is
 /// not touched) while the stored row still carries `expected_updated_at_ms`, the
-/// `updated_at_ms` of the copy the caller edited.
+/// `updated_at_ms` of the copy the caller edited. `decisions` as for
+/// [`create_bridge`], in the transaction of the change.
+#[allow(clippy::too_many_arguments)]
 pub fn update_bridge(
     pool: &DbPool,
     instance_id: &str,
@@ -208,6 +219,7 @@ pub fn update_bridge(
     config: &BridgeConfig,
     expected_updated_at_ms: i64,
     actor: Actor<'_>,
+    decisions: &[(String, String)],
 ) -> Result<DbBusBridge, BridgeStoreError> {
     config.validate()?;
     let stored = get(pool, instance_id, org_id, bridge_id)?.ok_or(BridgeStoreError::NotFound)?;
@@ -247,6 +259,7 @@ pub fn update_bridge(
         &change,
         actor.user_id,
         actor.node_id,
+        decisions,
     )?)
 }
 
@@ -558,6 +571,19 @@ pub fn secret_signature(
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Whether this node holds a row of the secret, set or cleared. A secret set on
+/// another node has none here until the secrets sync brings it (it travels
+/// apart from the replicated bridge row); a cleared one keeps its tombstone.
+pub(crate) fn secret_known(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    bridge_id: &str,
+    name: &str,
+) -> Result<bool, BridgeStoreError> {
+    Ok(repo::bus_bridge_secret_get(pool, instance_id, org_id, bridge_id, name)?.is_some())
+}
+
 /// The value of a secret, for the driver that is about to connect. Not for
 /// anything that answers a user.
 pub(crate) fn secret_get(
@@ -699,7 +725,8 @@ mod tests {
     fn a_bridge_key_can_never_get_a_token_and_no_token_matches_it() {
         let db = db();
         let cipher = cipher();
-        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
+        let created =
+            create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor(), &[]).unwrap();
         let key = repository::get_api_key_by_uid(&db, &created.key_uid)
             .unwrap()
             .unwrap();
@@ -777,8 +804,9 @@ mod tests {
         topic(&db, INSTANCE, "orders.created");
         topic(&db, INSTANCE, "orders.paid");
         topic(&db, other_instance, "audit.log");
-        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
-        let bystander = create_bridge(&db, INSTANCE, ORG, &config("other"), actor()).unwrap();
+        let created =
+            create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor(), &[]).unwrap();
+        let bystander = create_bridge(&db, INSTANCE, ORG, &config("other"), actor(), &[]).unwrap();
         for (inst, t) in [
             (INSTANCE, "orders.created"),
             (INSTANCE, "orders.paid"),
@@ -905,8 +933,8 @@ mod tests {
     fn secrets_are_write_only_bound_to_their_row_and_cleared_by_tombstone() {
         let db = db();
         let cipher = cipher();
-        let a = create_bridge(&db, INSTANCE, ORG, &config("a"), actor()).unwrap();
-        let b = create_bridge(&db, INSTANCE, ORG, &config("b"), actor()).unwrap();
+        let a = create_bridge(&db, INSTANCE, ORG, &config("a"), actor(), &[]).unwrap();
+        let b = create_bridge(&db, INSTANCE, ORG, &config("b"), actor(), &[]).unwrap();
         secret_set(
             &db,
             &cipher,
@@ -1008,7 +1036,8 @@ mod tests {
     fn a_secret_never_appears_in_a_ledger_payload_or_the_audit_log() {
         let db = db();
         let cipher = cipher();
-        let created = create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor()).unwrap();
+        let created =
+            create_bridge(&db, INSTANCE, ORG, &config("plant-mqtt"), actor(), &[]).unwrap();
         secret_set(
             &db,
             &cipher,
@@ -1032,6 +1061,7 @@ mod tests {
             &config("plant-mqtt"),
             first_ms,
             actor(),
+            &[],
         )
         .unwrap();
         let row = get(&db, INSTANCE, ORG, &created.bridge_id)

@@ -514,7 +514,13 @@ impl VectorBackend for MilvusBackend {
                 .await?;
             Ok(result_to_hits(results.into_iter().next(), &out_fields))
         });
-        hits.map_err(backend_err)
+        let mut hits = hits.map_err(backend_err)?;
+        if matches!(self.metric, Metric::Cosine | Metric::Dot) {
+            for hit in &mut hits {
+                hit.score = 1.0 - hit.score;
+            }
+        }
+        Ok(hits)
     }
 
     fn delete(&self, ref_id: u64) -> Result<bool> {

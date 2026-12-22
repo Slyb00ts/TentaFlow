@@ -103,6 +103,10 @@ pub struct Subscription {
     pub tx: mpsc::Sender<SubscriptionEvent>,
     /// Liczba chunkow wyslanych (do resume_token).
     pub chunks_sent: u64,
+    /// Cancelled by `SubscriptionRegistry::cancel`: a producer that waits on
+    /// something other than its channel learns of a cancel even when the
+    /// `Error` event did not fit into a full channel.
+    pub cancelled: tokio_util::sync::CancellationToken,
 }
 
 /// Zdarzenie wysylane przez handler do mpsc kanalu.
@@ -172,6 +176,7 @@ impl SubscriptionRegistry {
             bucket,
             tx,
             chunks_sent: 0,
+            cancelled: tokio_util::sync::CancellationToken::new(),
         });
         let mut guard = self.subs.write().unwrap();
         if let Some(_old) = guard.insert(key, Arc::clone(&sub)) {
@@ -195,12 +200,14 @@ impl SubscriptionRegistry {
         let correlation_id = key.correlation_id;
         let removed = self.subs.write().unwrap().remove(&key);
         if let Some(sub) = removed {
+            sub.cancelled.cancel();
             // Try-send error - jesli kanal zapelniony to writer juz odpina sie.
             let _ = sub.tx.try_send(SubscriptionEvent::Error(
                 tentaflow_protocol::ProtocolError {
                     code: tentaflow_protocol::ProtocolErrorCode::StreamCancelled,
                     message: "subscription cancelled".to_string(),
                     trace_id: None,
+                    reason: None,
                 },
             ));
             debug!(correlation_id, "subscription cancelled");

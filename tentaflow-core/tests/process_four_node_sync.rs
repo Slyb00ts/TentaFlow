@@ -638,6 +638,18 @@ async fn handle_child_command(
     match parts.as_slice() {
         ["TRUST", node_id, public_key] => {
             security.add_trusted_key(node_id, public_key, "process-e2e", None)?;
+            // Production stamps the environment a peer declares when its pairing
+            // is confirmed (`MeshSecurity::confirm_pairing`) and refreshes it from
+            // every NodeInfo. This harness trusts by key and never exchanges
+            // NodeInfo, so without the stamp the peer's environment stays unknown
+            // and the outbox environment gate (`target_environment_allowed`) fails
+            // closed: no operation is ever queued for it. Every node here runs the
+            // default environment, so the peer declares the same one as ours.
+            repository::set_trusted_node_environment(
+                db,
+                node_id,
+                tentaflow_core::services::environment::get_node_environment(db),
+            )?;
             Ok("TRUST".to_string())
         }
         ["CONNECT", node_id, addr] => {
@@ -1785,9 +1797,12 @@ async fn remote_sql_query(
         Duration::from_secs(10),
     )
     .await?;
-    let actual = response
-        .get("row")
-        .and_then(|row| row.as_array())
+    let tentaflow_core::services::storage_proxy::RemoteSqlReply::One(one) = response else {
+        anyhow::bail!("remote sql query returned rows for a one-row query");
+    };
+    let actual = one
+        .row
+        .as_ref()
         .and_then(|row| row.first())
         .and_then(|value| value.as_str());
     anyhow::ensure!(

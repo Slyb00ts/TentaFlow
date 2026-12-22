@@ -4,52 +4,56 @@
 // uses these to format BindRef values before rendering text.
 // =============================================================================
 
-use crate::protocol::ui::typed_field::assert_no_dup_tstr;
+use crate::protocol::wire_union::{UnionReader, UnionWriter};
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
-string_enum! {
+wire_enum! {
     /// Base for byte formatting: SI (1000) or binary (1024).
     pub enum BytesBase {
-        Si = "1000",
-        Binary = "1024",
+        Si = 0 => "1000",
+        Binary = 1 => "1024",
     }
 }
 
-string_enum! {
+wire_enum! {
     /// Duration formatting style.
     pub enum DurationStyle {
-        Short = "short",
-        Long = "long",
-        Stopwatch = "stopwatch",
+        Short = 0 => "short",
+        Long = 1 => "long",
+        Stopwatch = 2 => "stopwatch",
     }
 }
 
-string_enum! {
+wire_enum! {
     /// Date formatting style.
     pub enum DateStyle {
-        Short = "short",
-        Medium = "medium",
-        Long = "long",
-        Full = "full",
+        Short = 0 => "short",
+        Medium = 1 => "medium",
+        Long = 2 => "long",
+        Full = 3 => "full",
     }
 }
 
-string_enum! {
+wire_enum! {
     /// Time formatting style.
     pub enum TimeStyle {
-        Short = "short",
-        Medium = "medium",
-        Long = "long",
+        Short = 0 => "short",
+        Medium = 1 => "medium",
+        Long = 2 => "long",
     }
 }
 
-string_enum! {
-    /// Combined date+time formatting style.
+wire_enum! {
+    /// Combined date+time formatting style; `compact` is the time for
+    /// today and the date for any other day (a list row).
     pub enum DateTimeStyle {
-        Short = "short",
-        Medium = "medium",
-        Long = "long",
-        Full = "full",
+        Short = 0 => "short",
+        Medium = 1 => "medium",
+        Long = 2 => "long",
+        Full = 3 => "full",
+        Compact = 4 => "compact",
     }
 }
 
@@ -68,253 +72,118 @@ pub enum ValueFormat {
     Plain,
 }
 
+wire_union_meta! {
+    ValueFormat => value_format {
+        Number = 0 => "number" { decimals = 1: "u8", thousands_sep = 2: "bool" },
+        Currency = 1 => "currency" { code = 1: "tstr" },
+        Percent = 2 => "percent" { decimals = 1: "u8" },
+        Bytes = 3 => "bytes" { base = 1: "Enum<BytesBase>" },
+        Duration = 4 => "duration" { style = 1: "Enum<DurationStyle>" },
+        Date = 5 => "date" { style = 1: "Enum<DateStyle>" },
+        Time = 6 => "time" { style = 1: "Enum<TimeStyle>" },
+        DateTime = 7 => "datetime" { style = 1: "Enum<DateTimeStyle>" },
+        Relative = 8 => "relative",
+        Plain = 9 => "plain",
+    }
+}
+
 impl<C> Encode<C> for ValueFormat {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key ordering when present (tstr keys):
-        //   "base"(0x64..) < "code"(0x64..) < "kind"(0x64..) < "style"(0x65..)
-        //   < "decimals"(0x68..) < "thousands_sep"(0x6d..)
-        // Encoders below emit only the variant-relevant keys, sorted ascending.
+    ) -> Result<(), EncodeError<W::Error>> {
+        use value_format as k;
         match self {
-            ValueFormat::Number {
+            Self::Number {
                 decimals,
                 thousands_sep,
             } => {
-                // Canonical: kind (0x64..) < decimals (0x68..) < thousands_sep (0x6d..).
-                e.map(3)?;
-                e.str("kind")?.str("number")?;
-                e.str("decimals")?.u8(*decimals)?;
-                e.str("thousands_sep")?.bool(*thousands_sep)?;
+                let mut w = UnionWriter::new(e, k::Number, 2)?;
+                w.field(k::Number::decimals, decimals, ctx)?.field(
+                    k::Number::thousands_sep,
+                    thousands_sep,
+                    ctx,
+                )?;
+                w.end()
             }
-            ValueFormat::Currency { code } => {
-                // Canonical: code (0x64..) < kind (0x64..). Compare bytes:
-                //   "code" = 0x64 0x63 ...
-                //   "kind" = 0x64 0x6b ...
-                //   → "code" < "kind".
-                e.map(2)?;
-                e.str("code")?.str(code)?;
-                e.str("kind")?.str("currency")?;
+            Self::Currency { code } => {
+                let mut w = UnionWriter::new(e, k::Currency, 1)?;
+                w.field(k::Currency::code, code, ctx)?;
+                w.end()
             }
-            ValueFormat::Percent { decimals } => {
-                // Canonical: kind (0x64..) < decimals (0x68..).
-                e.map(2)?;
-                e.str("kind")?.str("percent")?;
-                e.str("decimals")?.u8(*decimals)?;
+            Self::Percent { decimals } => {
+                let mut w = UnionWriter::new(e, k::Percent, 1)?;
+                w.field(k::Percent::decimals, decimals, ctx)?;
+                w.end()
             }
-            ValueFormat::Bytes { base } => {
-                // Canonical: base (0x64..) < kind (0x64..). Compare bytes:
-                //   "base" = 0x64 0x62 ...; "kind" = 0x64 0x6b ... → base < kind.
-                e.map(2)?;
-                e.str("base")?;
-                base.encode(e, ctx)?;
-                e.str("kind")?.str("bytes")?;
+            Self::Bytes { base } => {
+                let mut w = UnionWriter::new(e, k::Bytes, 1)?;
+                w.field(k::Bytes::base, base, ctx)?;
+                w.end()
             }
-            ValueFormat::Duration { style } => {
-                e.map(2)?;
-                e.str("kind")?.str("duration")?;
-                e.str("style")?;
-                style.encode(e, ctx)?;
+            Self::Duration { style } => {
+                let mut w = UnionWriter::new(e, k::Duration, 1)?;
+                w.field(k::Duration::style, style, ctx)?;
+                w.end()
             }
-            ValueFormat::Date { style } => {
-                e.map(2)?;
-                e.str("kind")?.str("date")?;
-                e.str("style")?;
-                style.encode(e, ctx)?;
+            Self::Date { style } => {
+                let mut w = UnionWriter::new(e, k::Date, 1)?;
+                w.field(k::Date::style, style, ctx)?;
+                w.end()
             }
-            ValueFormat::Time { style } => {
-                e.map(2)?;
-                e.str("kind")?.str("time")?;
-                e.str("style")?;
-                style.encode(e, ctx)?;
+            Self::Time { style } => {
+                let mut w = UnionWriter::new(e, k::Time, 1)?;
+                w.field(k::Time::style, style, ctx)?;
+                w.end()
             }
-            ValueFormat::DateTime { style } => {
-                e.map(2)?;
-                e.str("kind")?.str("datetime")?;
-                e.str("style")?;
-                style.encode(e, ctx)?;
+            Self::DateTime { style } => {
+                let mut w = UnionWriter::new(e, k::DateTime, 1)?;
+                w.field(k::DateTime::style, style, ctx)?;
+                w.end()
             }
-            ValueFormat::Relative => {
-                e.map(1)?;
-                e.str("kind")?.str("relative")?;
-            }
-            ValueFormat::Plain => {
-                e.map(1)?;
-                e.str("kind")?.str("plain")?;
-            }
+            Self::Relative => UnionWriter::new(e, k::Relative, 0)?.end(),
+            Self::Plain => UnionWriter::new(e, k::Plain, 0)?.end(),
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for ValueFormat {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut decimals: Option<u8> = None;
-        let mut thousands_sep: Option<bool> = None;
-        let mut code: Option<String> = None;
-        let mut base: Option<BytesBase> = None;
-        let mut style_raw: Option<String> = None;
-        for _ in 0..len {
-            let key = d.str()?;
-            match key {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "ValueFormat", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "decimals" => {
-                    assert_no_dup_tstr(&decimals, "ValueFormat", "decimals")?;
-                    decimals = Some(d.u8()?);
-                }
-                "thousands_sep" => {
-                    assert_no_dup_tstr(&thousands_sep, "ValueFormat", "thousands_sep")?;
-                    thousands_sep = Some(d.bool()?);
-                }
-                "code" => {
-                    assert_no_dup_tstr(&code, "ValueFormat", "code")?;
-                    code = Some(d.str()?.to_string());
-                }
-                "base" => {
-                    assert_no_dup_tstr(&base, "ValueFormat", "base")?;
-                    base = Some(BytesBase::decode(d, ctx)?);
-                }
-                "style" => {
-                    assert_no_dup_tstr(&style_raw, "ValueFormat", "style")?;
-                    style_raw = Some(d.str()?.to_string());
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown ValueFormat key: {other}"
-                    )))
-                }
-            }
-        }
-        let resolve_duration_style = || -> Result<DurationStyle, minicbor::decode::Error> {
-            let raw = style_raw.as_deref().ok_or_else(|| {
-                minicbor::decode::Error::message("ValueFormat.duration missing style")
-            })?;
-            DurationStyle::from_wire(raw)
-                .ok_or_else(|| minicbor::decode::Error::message("invalid DurationStyle"))
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use value_format as k;
+        let (mut r, disc) = UnionReader::begin(d, "ValueFormat")?;
+        let v = match disc {
+            k::Number => Self::Number {
+                decimals: r.req(k::Number::decimals, "decimals", ctx)?,
+                thousands_sep: r.req(k::Number::thousands_sep, "thousands_sep", ctx)?,
+            },
+            k::Currency => Self::Currency {
+                code: r.req(k::Currency::code, "code", ctx)?,
+            },
+            k::Percent => Self::Percent {
+                decimals: r.req(k::Percent::decimals, "decimals", ctx)?,
+            },
+            k::Bytes => Self::Bytes {
+                base: r.req(k::Bytes::base, "base", ctx)?,
+            },
+            k::Duration => Self::Duration {
+                style: r.req(k::Duration::style, "style", ctx)?,
+            },
+            k::Date => Self::Date {
+                style: r.req(k::Date::style, "style", ctx)?,
+            },
+            k::Time => Self::Time {
+                style: r.req(k::Time::style, "style", ctx)?,
+            },
+            k::DateTime => Self::DateTime {
+                style: r.req(k::DateTime::style, "style", ctx)?,
+            },
+            k::Relative => Self::Relative,
+            k::Plain => Self::Plain,
+            other => return Err(r.unknown_variant(other)),
         };
-        let resolve_date_style = || -> Result<DateStyle, minicbor::decode::Error> {
-            let raw = style_raw.as_deref().ok_or_else(|| {
-                minicbor::decode::Error::message("ValueFormat.date missing style")
-            })?;
-            DateStyle::from_wire(raw)
-                .ok_or_else(|| minicbor::decode::Error::message("invalid DateStyle"))
-        };
-        let resolve_time_style = || -> Result<TimeStyle, minicbor::decode::Error> {
-            let raw = style_raw.as_deref().ok_or_else(|| {
-                minicbor::decode::Error::message("ValueFormat.time missing style")
-            })?;
-            TimeStyle::from_wire(raw)
-                .ok_or_else(|| minicbor::decode::Error::message("invalid TimeStyle"))
-        };
-        let resolve_datetime_style = || -> Result<DateTimeStyle, minicbor::decode::Error> {
-            let raw = style_raw.as_deref().ok_or_else(|| {
-                minicbor::decode::Error::message("ValueFormat.datetime missing style")
-            })?;
-            DateTimeStyle::from_wire(raw)
-                .ok_or_else(|| minicbor::decode::Error::message("invalid DateTimeStyle"))
-        };
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("ValueFormat missing kind"))?;
-        // Fields used by each variant. Anything else is rejected.
-        let extras_present = |allowed_decimals: bool,
-                              allowed_thousands: bool,
-                              allowed_code: bool,
-                              allowed_base: bool,
-                              allowed_style: bool|
-         -> Result<(), minicbor::decode::Error> {
-            if !allowed_decimals && decimals.is_some()
-                || !allowed_thousands && thousands_sep.is_some()
-                || !allowed_code && code.is_some()
-                || !allowed_base && base.is_some()
-                || !allowed_style && style_raw.is_some()
-            {
-                return Err(minicbor::decode::Error::message(
-                    "ValueFormat variant carries fields not allowed by its kind",
-                ));
-            }
-            Ok(())
-        };
-        match kind.as_str() {
-            "number" => {
-                extras_present(true, true, false, false, false)?;
-                Ok(ValueFormat::Number {
-                    decimals: decimals.ok_or_else(|| {
-                        minicbor::decode::Error::message("ValueFormat.number missing decimals")
-                    })?,
-                    thousands_sep: thousands_sep.ok_or_else(|| {
-                        minicbor::decode::Error::message("ValueFormat.number missing thousands_sep")
-                    })?,
-                })
-            }
-            "currency" => {
-                extras_present(false, false, true, false, false)?;
-                Ok(ValueFormat::Currency {
-                    code: code.ok_or_else(|| {
-                        minicbor::decode::Error::message("ValueFormat.currency missing code")
-                    })?,
-                })
-            }
-            "percent" => {
-                extras_present(true, false, false, false, false)?;
-                Ok(ValueFormat::Percent {
-                    decimals: decimals.ok_or_else(|| {
-                        minicbor::decode::Error::message("ValueFormat.percent missing decimals")
-                    })?,
-                })
-            }
-            "bytes" => {
-                extras_present(false, false, false, true, false)?;
-                Ok(ValueFormat::Bytes {
-                    base: base.ok_or_else(|| {
-                        minicbor::decode::Error::message("ValueFormat.bytes missing base")
-                    })?,
-                })
-            }
-            "duration" => {
-                extras_present(false, false, false, false, true)?;
-                Ok(ValueFormat::Duration {
-                    style: resolve_duration_style()?,
-                })
-            }
-            "date" => {
-                extras_present(false, false, false, false, true)?;
-                Ok(ValueFormat::Date {
-                    style: resolve_date_style()?,
-                })
-            }
-            "time" => {
-                extras_present(false, false, false, false, true)?;
-                Ok(ValueFormat::Time {
-                    style: resolve_time_style()?,
-                })
-            }
-            "datetime" => {
-                extras_present(false, false, false, false, true)?;
-                Ok(ValueFormat::DateTime {
-                    style: resolve_datetime_style()?,
-                })
-            }
-            "relative" => {
-                extras_present(false, false, false, false, false)?;
-                Ok(ValueFormat::Relative)
-            }
-            "plain" => {
-                extras_present(false, false, false, false, false)?;
-                Ok(ValueFormat::Plain)
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown ValueFormat.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -357,41 +226,5 @@ mod tests {
         });
         roundtrip(ValueFormat::Relative);
         roundtrip(ValueFormat::Plain);
-    }
-
-    #[test]
-    fn currency_with_extra_decimals_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(3)
-            .unwrap()
-            .str("code")
-            .unwrap()
-            .str("EUR")
-            .unwrap()
-            .str("decimals")
-            .unwrap()
-            .u8(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("currency")
-            .unwrap();
-        let res: Result<ValueFormat, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn unknown_kind_rejected() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(1)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("magic")
-            .unwrap();
-        let res: Result<ValueFormat, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
     }
 }

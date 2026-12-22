@@ -30,6 +30,7 @@ plans/*
 tentaflow-core/www/js/voxel/voxel_glue*
 tentaflow-core/www/js/protocol/wasm_glue*
 tentaflow-core/www/js/quantum/quantum_glue*
+tentaflow-core/www/js/sdk-runtime/ui_validate_glue*
 
 # Swift Package Manager + xcodebuild (mlx-swift bridge build outputs)
 .build/
@@ -257,6 +258,10 @@ tentaflow-infer/kernels/mojo/build/.kernel-build-*/
 # include_bytes!, wiec bez nich nie kompiluja sie u nikogo innego. Wpis MUSI
 # stac po regulach *.bin i *.safetensors, bo w .gitignore wygrywa pozniejszy.
 !tentaflow-infer/crates/*/tests/fixtures/**
+!tentaflow-richdoc/tests/golden/*.bin
 
 # Scratch directories used by verification runs
 .tmp-graph/
+
+# Optional local playback samples, separate from VoxCPM2 voice references.
+/tentaflow-core/www/assets/assistants/*.mp3

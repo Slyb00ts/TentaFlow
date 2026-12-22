@@ -7,8 +7,8 @@ use super::super::bind::BindRef;
 use super::super::component::{Component, FieldMap};
 use super::super::inline::IconRef;
 use super::super::tokens::{
-    ButtonGroupOrientation, ButtonSize, ButtonVariant, Density, FabPosition, FabSize,
-    LinkUnderline, Tone,
+    ButtonGroupOrientation, ButtonIconPosition, ButtonSize, ButtonVariant, Density, FabPosition,
+    FabSize, LinkUnderline, Tone,
 };
 use super::super::typed_field::{
     decode_from_value, encode_to_value, ensure_no_duplicate_keys, ensure_ref_tag_decode,
@@ -46,13 +46,15 @@ pub struct Button {
     pub disabled: Option<BindRef>,
     pub loading: Option<BindRef>,
     pub density: Density,
+    /// Where the icon stands; absent = before the label.
+    pub icon_position: Option<ButtonIconPosition>,
 }
 
 impl Button {
     pub const TAG: u16 = 0x0401;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(10);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(11);
         e.push((0, encode_to_value(&self.variant)?));
         e.push((1, encode_to_value(&self.tone)?));
         e.push((2, encode_to_value(&self.label)?));
@@ -71,6 +73,9 @@ impl Button {
             e.push((8, encode_to_value(v)?));
         }
         e.push((9, encode_to_value(&self.density)?));
+        if let Some(v) = &self.icon_position {
+            e.push((10, encode_to_value(v)?));
+        }
         Ok(component(Self::TAG, id, e))
     }
 
@@ -87,6 +92,7 @@ impl Button {
         let mut disabled = None;
         let mut loading = None;
         let mut density = None;
+        let mut icon_position = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => variant = Some(decode_from_value(v)?),
@@ -99,6 +105,7 @@ impl Button {
                 7 => disabled = Some(decode_from_value(v)?),
                 8 => loading = Some(decode_from_value(v)?),
                 9 => density = Some(decode_from_value(v)?),
+                10 => icon_position = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Button", *other)),
             }
         }
@@ -113,6 +120,7 @@ impl Button {
             disabled,
             loading,
             density: density.ok_or_else(|| missing_field("Button", "density"))?,
+            icon_position,
         })
     }
 }

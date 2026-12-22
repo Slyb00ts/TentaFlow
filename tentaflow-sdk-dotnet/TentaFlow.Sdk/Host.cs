@@ -1,14 +1,15 @@
 // ===== File: Host.cs - high-level wrappers over the "tentaflow" host functions =====
 // Public addon-facing API: logging, storage, shared state, secrets, config,
-// HTTP, LLM, events, users, SQL, flows, services and tool registration.
-// JSON uses Utf8JsonWriter / JsonDocument only (no reflection - NativeAOT safe).
+// HTTP, LLM, events, users, flows, background jobs, services and tool
+// registration. SQL lives in Sql.cs.
+// Host-function payloads are CBOR, written and read by hand (no reflection -
+// NativeAOT safe).
 
 #nullable enable
 
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text.Json;
 using TentaFlow.Sdk.Cbor;
 using TentaFlow.Sdk.Components;
 
@@ -103,11 +104,29 @@ public static class Storage
         {
             throw new HostCallException("storage_list", result.Code);
         }
+        return DecodeList(result.Data);
+    }
+
+    // Wire: CBOR StorageListOutput {0: [key...]}.
+    internal static List<string> DecodeList(byte[] data)
+    {
+        var r = new CborReader(data);
+        int n = r.ReadMapHeader();
         var keys = new List<string>();
-        using var doc = JsonDocument.Parse(result.Data);
-        foreach (var item in doc.RootElement.EnumerateArray())
+        for (int i = 0; i < n; i++)
         {
-            keys.Add(item.GetString() ?? "");
+            if (r.ReadUInt() == 0)
+            {
+                int count = r.ReadArrayHeader();
+                for (int j = 0; j < count; j++)
+                {
+                    keys.Add(r.ReadText());
+                }
+            }
+            else
+            {
+                Value.Decode(r);
+            }
         }
         return keys;
     }
@@ -339,80 +358,138 @@ public static class Config
 // HTTP
 // -----------------------------------------------------------------------------
 
+/// <summary>HTTP method; numbers are `HttpMethod` in tentaflow-sdk-spec wire-numbers.lock.</summary>
+public enum HttpMethod
+{
+    Get = 0,
+    Post = 1,
+    Put = 2,
+    Delete = 3,
+    Patch = 4,
+}
+
 public sealed class HttpRequestSpec
 {
-    public string Method { get; set; } = "GET";
+    public HttpMethod Method { get; set; } = HttpMethod.Get;
     public string Url { get; set; } = "";
-    public Dictionary<string, string> Headers { get; } = new();
-    public string? Body { get; set; }
+    public List<(string Name, string Value)> Headers { get; } = new();
+    public byte[]? Body { get; set; }
+    public uint? TimeoutMs { get; set; }
 }
 
 public sealed class HttpResponseSpec
 {
+    /// <summary>HTTP status; 0 when the request failed before a response (see Error).</summary>
     public int Status { get; init; }
-    public Dictionary<string, string> Headers { get; init; } = new();
-    public string Body { get; init; } = "";
+    public List<(string Name, string Value)> Headers { get; init; } = new();
+    public byte[] Body { get; init; } = System.Array.Empty<byte>();
+    /// <summary>Transport failure text; null when a response arrived.</summary>
+    public string? Error { get; init; }
+
+    public string BodyText => System.Text.Encoding.UTF8.GetString(Body);
 }
 
 public static class Http
 {
     public static HttpResponseSpec Get(string url) =>
-        Send(new HttpRequestSpec { Method = "GET", Url = url });
+        Send(new HttpRequestSpec { Method = HttpMethod.Get, Url = url });
 
     public static HttpResponseSpec Post(string url, string body, string contentType)
     {
-        var req = new HttpRequestSpec { Method = "POST", Url = url, Body = body };
-        req.Headers["Content-Type"] = contentType;
+        var req = new HttpRequestSpec
+        {
+            Method = HttpMethod.Post,
+            Url = url,
+            Body = HostCalls.Utf8(body),
+        };
+        req.Headers.Add(("Content-Type", contentType));
         return Send(req);
     }
 
+    /// <summary>
+    /// Sends one request. A transport failure is a response with Status 0 and
+    /// Error; a refused permission or destination throws HostCallException.
+    /// </summary>
     public static HttpResponseSpec Send(HttpRequestSpec request)
     {
-        using var stream = new MemoryStream();
-        using (var jw = new Utf8JsonWriter(stream))
-        {
-            jw.WriteStartObject();
-            jw.WriteString("method", request.Method);
-            jw.WriteString("url", request.Url);
-            jw.WriteStartObject("headers");
-            foreach (var (k, v) in request.Headers)
-            {
-                jw.WriteString(k, v);
-            }
-            jw.WriteEndObject();
-            if (request.Body != null)
-            {
-                jw.WriteString("body", request.Body);
-            }
-            else
-            {
-                jw.WriteNull("body");
-            }
-            jw.WriteEndObject();
-        }
-        var result = HostCalls.CallInOut(HostImports.HttpRequest, stream.ToArray());
+        var result = HostCalls.CallOnce(
+            HostImports.HttpRequest, EncodeRequest(request), HostCalls.HttpOutCap);
         if (result.Code != 0)
         {
             throw new HostCallException("http_request", result.Code);
         }
-        using var doc = JsonDocument.Parse(result.Data);
-        var root = doc.RootElement;
-        var headers = new Dictionary<string, string>();
-        if (root.TryGetProperty("headers", out var hs) && hs.ValueKind == JsonValueKind.Object)
+        return DecodeResponse(result.Data);
+    }
+
+    // Wire: CBOR HttpRequestInput {0: method, 1: url, 2: [[name, value]...],
+    // 3: body?, 4: timeout_ms?} - absent options are omitted.
+    internal static byte[] EncodeRequest(HttpRequestSpec request)
+    {
+        var w = new Cbor.CborWriter(256);
+        w.WriteMapHeader(3 + (request.Body == null ? 0 : 1) + (request.TimeoutMs == null ? 0 : 1));
+        w.WriteUInt(0);
+        w.WriteUInt((ulong)request.Method);
+        w.WriteUInt(1);
+        w.WriteText(request.Url);
+        w.WriteUInt(2);
+        w.WriteArrayHeader(request.Headers.Count);
+        foreach (var (name, value) in request.Headers)
         {
-            foreach (var p in hs.EnumerateObject())
+            w.WriteArrayHeader(2);
+            w.WriteText(name);
+            w.WriteText(value);
+        }
+        if (request.Body != null)
+        {
+            w.WriteUInt(3);
+            w.WriteBytes(request.Body);
+        }
+        if (request.TimeoutMs != null)
+        {
+            w.WriteUInt(4);
+            w.WriteUInt(request.TimeoutMs.Value);
+        }
+        return w.ToArray();
+    }
+
+    // Wire: CBOR HttpResponseOutput {0: status, 1: [[name, value]...], 2: body, 3: error?}.
+    internal static HttpResponseSpec DecodeResponse(byte[] data)
+    {
+        var r = new Cbor.CborReader(data);
+        int n = r.ReadMapHeader();
+        int status = 0;
+        var headers = new List<(string, string)>();
+        byte[] body = System.Array.Empty<byte>();
+        string? error = null;
+        for (int i = 0; i < n; i++)
+        {
+            switch (r.ReadUInt())
             {
-                headers[p.Name] = p.Value.GetString() ?? "";
+                case 0:
+                    status = (int)r.ReadUInt();
+                    break;
+                case 1:
+                    {
+                        int m = r.ReadArrayHeader();
+                        for (int j = 0; j < m; j++)
+                        {
+                            r.ReadArrayHeader();
+                            headers.Add((r.ReadText(), r.ReadText()));
+                        }
+                        break;
+                    }
+                case 2:
+                    body = r.ReadBytes();
+                    break;
+                case 3:
+                    error = r.ReadText();
+                    break;
+                default:
+                    Value.Decode(r);
+                    break;
             }
         }
-        return new HttpResponseSpec
-        {
-            Status = root.TryGetProperty("status", out var st) ? st.GetInt32() : 0,
-            Headers = headers,
-            Body = root.TryGetProperty("body", out var b)
-                ? b.GetString() ?? ""
-                : "",
-        };
+        return new HttpResponseSpec { Status = status, Headers = headers, Body = body, Error = error };
     }
 }
 
@@ -420,121 +497,206 @@ public static class Http
 // LLM
 // -----------------------------------------------------------------------------
 
+/// <summary>Numbers are `LlmTask` in tentaflow-sdk-spec wire-numbers.lock.</summary>
+public enum LlmTask
+{
+    Chat = 0,
+    Embedding = 1,
+}
+
+/// <summary>Numbers are `LlmFinishReason` in tentaflow-sdk-spec wire-numbers.lock.</summary>
+public enum LlmFinishReason
+{
+    Stop = 0,
+    Length = 1,
+    ContentFilter = 2,
+    ToolCalls = 3,
+    Error = 4,
+}
+
+/// <summary>
+/// Options of one LLM call (`LlmOptions` in protocol/inference.rs). A non-empty
+/// System makes the request [system, user]; Reasoning "none"/"off" disables a
+/// model's thinking block.
+/// </summary>
+public sealed class LlmOptions
+{
+    public LlmTask? Task { get; set; }
+    public string? System { get; set; }
+    public double? Temperature { get; set; }
+    public uint? MaxTokens { get; set; }
+    public double? TopP { get; set; }
+    public string? Reasoning { get; set; }
+    public uint? Dimensions { get; set; }
+    public string? CollectionId { get; set; }
+    public uint? TopK { get; set; }
+}
+
 public static class Llm
 {
-    /// <summary>
-    /// Blocking generation. model/optionsJson are optional (host defaults). When
-    /// `system` is set it is merged into the options as `"system"`, so the host
-    /// builds a proper [system, user] message pair (`prompt` stays the pure user
-    /// turn) instead of a single stuffed user message.
-    /// </summary>
-    public static unsafe string Generate(
-        string prompt, string? model = null, string? optionsJson = null, string? system = null)
+    /// <summary>Blocking generation. model and options are optional (host defaults).</summary>
+    public static string Generate(string prompt, string? model = null, LlmOptions? options = null)
     {
-        optionsJson = MergeSystem(optionsJson, system);
-        var promptBytes = HostCalls.Utf8(prompt);
-        var modelBytes = model == null ? System.Array.Empty<byte>() : HostCalls.Utf8(model);
-        var optBytes = optionsJson == null
-            ? System.Array.Empty<byte>()
-            : HostCalls.Utf8(optionsJson);
-        fixed (byte* mp = modelBytes)
-        fixed (byte* op = optBytes)
-        {
-            int modelPtr = modelBytes.Length == 0 ? 0 : (int)mp;
-            int optPtr = optBytes.Length == 0 ? 0 : (int)op;
-            var result = HostCalls.CallInOut(
-                (inPtr, inLen, outPtr, outCap, outLenPtr) => HostImports.LlmGenerate(
-                    inPtr, inLen, modelPtr, modelBytes.Length, optPtr, optBytes.Length,
-                    outPtr, outCap, outLenPtr),
-                promptBytes);
-            if (result.Code != 0)
-            {
-                throw new HostCallException("llm_generate", result.Code);
-            }
-            return HostCalls.Utf8(result.Data);
-        }
+        var input = EncodeGenerateInput(prompt, model, WithTask(options, null));
+        return DecodeGenerateOutput(Call(input)).Text ?? "";
+    }
+
+    /// <summary>Embedding of `text` with `model` (or the default embedding route).</summary>
+    public static float[] Embed(string text, string? model = null, uint? dimensions = null)
+    {
+        var options = new LlmOptions { Task = LlmTask.Embedding, Dimensions = dimensions };
+        var input = EncodeGenerateInput(text, model, options);
+        return DecodeGenerateOutput(Call(input)).Embedding
+            ?? throw new HostCallException("llm_generate", (int)AbiError.Operation);
     }
 
     /// <summary>
     /// Starts a streamed generation; pull batches with <see cref="LlmStream.NextBatch"/>.
-    /// `optionsJson` carries generation options ({temperature, max_tokens, top_p, ...}).
-    /// When `system` is set it is merged into the options as `"system"`, so the
-    /// host builds a proper [system, user] message pair (`prompt` is the pure user
-    /// turn). At most 4 concurrent streams per addon; an idle stream is reaped
-    /// after 60 s.
+    /// At most 4 concurrent streams per addon; an idle stream is reaped after 60 s.
     /// </summary>
     public static unsafe LlmStream GenerateStream(
-        string prompt, string? model = null, string? optionsJson = null, string? system = null)
+        string prompt, string? model = null, LlmOptions? options = null)
     {
-        optionsJson = MergeSystem(optionsJson, system);
-        var promptBytes = HostCalls.Utf8(prompt);
-        var modelBytes = model == null ? System.Array.Empty<byte>() : HostCalls.Utf8(model);
-        var optBytes = optionsJson == null
-            ? System.Array.Empty<byte>()
-            : HostCalls.Utf8(optionsJson);
+        var input = EncodeGenerateInput(prompt, model, WithTask(options, null));
         int rc;
-        fixed (byte* pp = promptBytes)
-        fixed (byte* mp = modelBytes)
-        fixed (byte* op = optBytes)
+        fixed (byte* p = input)
         {
-            rc = HostImports.LlmGenerateStreamStart(
-                (int)pp, promptBytes.Length,
-                modelBytes.Length == 0 ? 0 : (int)mp, modelBytes.Length,
-                optBytes.Length == 0 ? 0 : (int)op, optBytes.Length);
+            rc = HostImports.LlmGenerateStreamStart((int)p, input.Length);
         }
-        // stream_start returns callback_id (> 0) or a NEGATED error code
-        // (-1 permission, -4/-11 quota) - never a positive AbiError.
+        // stream_start returns callback_id (> 0) or a negated AbiError code.
         if (rc <= 0)
         {
-            throw new HostCallException("llm_generate_stream_start", rc);
+            throw new HostCallException("llm_generate_stream_start", -rc);
         }
         return new LlmStream(rc);
     }
 
-    // Injects `system` as the options `"system"` field, preserving any existing
-    // options and overriding a prior `"system"`. Returns the unchanged options
-    // when there is no system prompt to add.
-    internal static string? MergeSystem(string? optionsJson, string? system)
+    private static byte[] Call(byte[] input)
     {
-        if (system == null)
+        var result = HostCalls.CallOnce(HostImports.LlmGenerate, input, HostCalls.LlmOutCap);
+        if (result.Code != 0)
         {
-            return optionsJson;
+            throw new HostCallException("llm_generate", result.Code);
         }
-        // Parse first, tolerantly: malformed options degrade to a clean
-        // {"system": ...} (matching the host, which does serde_json(...).ok()).
-        JsonDocument? doc = null;
-        if (!string.IsNullOrEmpty(optionsJson))
+        return result.Data;
+    }
+
+    private static LlmOptions WithTask(LlmOptions? options, LlmTask? task)
+    {
+        var o = options ?? new LlmOptions();
+        return new LlmOptions
         {
-            try
-            {
-                doc = JsonDocument.Parse(optionsJson);
-            }
-            catch (JsonException)
-            {
-                doc = null;
-            }
+            Task = task,
+            System = o.System,
+            Temperature = o.Temperature,
+            MaxTokens = o.MaxTokens,
+            TopP = o.TopP,
+            Reasoning = o.Reasoning,
+            Dimensions = o.Dimensions,
+            CollectionId = o.CollectionId,
+            TopK = o.TopK,
+        };
+    }
+
+    // Wire: CBOR LlmGenerateInput {0: prompt, 1: model?, 2: LlmOptions {0: task?,
+    // 1: system?, 2: temperature?, 3: max_tokens?, 4: top_p?, 5: reasoning?,
+    // 6: dimensions?, 7: collection_id?, 8: top_k?}} - absent options are omitted.
+    internal static byte[] EncodeGenerateInput(string prompt, string? model, LlmOptions options)
+    {
+        var w = new Cbor.CborWriter(256 + prompt.Length);
+        w.WriteMapHeader(model == null ? 2 : 3);
+        w.WriteUInt(0);
+        w.WriteText(prompt);
+        if (model != null)
+        {
+            w.WriteUInt(1);
+            w.WriteText(model);
         }
-        using (doc)
+        w.WriteUInt(2);
+        int count = (options.Task == null ? 0 : 1) + (options.System == null ? 0 : 1)
+            + (options.Temperature == null ? 0 : 1) + (options.MaxTokens == null ? 0 : 1)
+            + (options.TopP == null ? 0 : 1) + (options.Reasoning == null ? 0 : 1)
+            + (options.Dimensions == null ? 0 : 1) + (options.CollectionId == null ? 0 : 1)
+            + (options.TopK == null ? 0 : 1);
+        w.WriteMapHeader(count);
+        if (options.Task != null)
         {
-            using var stream = new MemoryStream();
-            using (var jw = new Utf8JsonWriter(stream))
+            w.WriteUInt(0);
+            w.WriteUInt((ulong)options.Task.Value);
+        }
+        if (options.System != null)
+        {
+            w.WriteUInt(1);
+            w.WriteText(options.System);
+        }
+        if (options.Temperature != null)
+        {
+            w.WriteUInt(2);
+            w.WriteFloat64(options.Temperature.Value);
+        }
+        if (options.MaxTokens != null)
+        {
+            w.WriteUInt(3);
+            w.WriteUInt(options.MaxTokens.Value);
+        }
+        if (options.TopP != null)
+        {
+            w.WriteUInt(4);
+            w.WriteFloat64(options.TopP.Value);
+        }
+        if (options.Reasoning != null)
+        {
+            w.WriteUInt(5);
+            w.WriteText(options.Reasoning);
+        }
+        if (options.Dimensions != null)
+        {
+            w.WriteUInt(6);
+            w.WriteUInt(options.Dimensions.Value);
+        }
+        if (options.CollectionId != null)
+        {
+            w.WriteUInt(7);
+            w.WriteText(options.CollectionId);
+        }
+        if (options.TopK != null)
+        {
+            w.WriteUInt(8);
+            w.WriteUInt(options.TopK.Value);
+        }
+        return w.ToArray();
+    }
+
+    // Wire: CBOR LlmGenerateOutput {0: text?, 1: embedding? (f32 array)}.
+    internal static (string? Text, float[]? Embedding) DecodeGenerateOutput(byte[] data)
+    {
+        var r = new Cbor.CborReader(data);
+        int n = r.ReadMapHeader();
+        string? text = null;
+        float[]? embedding = null;
+        for (int i = 0; i < n; i++)
+        {
+            switch (r.ReadUInt())
             {
-                jw.WriteStartObject();
-                if (doc != null && doc.RootElement.ValueKind == JsonValueKind.Object)
-                {
-                    foreach (var p in doc.RootElement.EnumerateObject())
+                case 0:
+                    text = r.ReadText();
+                    break;
+                case 1:
                     {
-                        if (p.Name != "system")
+                        int m = r.ReadArrayHeader();
+                        embedding = new float[m];
+                        for (int j = 0; j < m; j++)
                         {
-                            p.WriteTo(jw);
+                            embedding[j] = (float)r.ReadFloat();
                         }
+                        break;
                     }
-                }
-                jw.WriteString("system", system);
-                jw.WriteEndObject();
+                default:
+                    Value.Decode(r);
+                    break;
             }
-            return System.Text.Encoding.UTF8.GetString(stream.ToArray());
         }
+        return (text, embedding);
     }
 }
 
@@ -547,10 +709,10 @@ public sealed class LlmStreamBatch
     /// <summary>Stream ended; the handle is invalid afterwards.</summary>
     public bool Finished { get; init; }
 
-    /// <summary>Reason on the final batch: "stop", "length", "error", ...</summary>
-    public string? FinishReason { get; init; }
+    /// <summary>Why the stream ended, on the final batch.</summary>
+    public LlmFinishReason? FinishReason { get; init; }
 
-    /// <summary>Generation error text (set when FinishReason == "error").</summary>
+    /// <summary>Generation error text (set when FinishReason == Error).</summary>
     public string? Error { get; init; }
 }
 
@@ -602,6 +764,75 @@ public sealed class LlmStream
         return batch;
     }
 
+    /// <summary>
+    /// Hands the stream to Core, which writes it into the calling panel's state
+    /// until it ends: `textPath` holds the whole text so far, `flagPath` is true
+    /// while streaming and false at the end. The action returns at once instead
+    /// of pulling batches, and the stream leaves the 4-stream quota. Callable
+    /// from any action of the panel, on any lane. `citationSources = n`
+    /// removes [k] markers with k outside 1..n. The stream ends early when a
+    /// newer call of the same latest/stream action starts (a serial one keeps
+    /// it), another binding takes one of the paths,
+    /// <see cref="Ui.CancelStream"/> is called, or the panel closes.
+    /// `onComplete` names a host-only action: the panel must NOT declare it,
+    /// and the id takes 1-128 ASCII letters, digits, '_', '-', '.' without a
+    /// "__" prefix; either refusal makes the bind fail with Operation. Core
+    /// runs it serially on the panel's lane with params `text` (the text the
+    /// panel shows), `finish_reason`, `__panel_epoch` and
+    /// `__host_completion` = true (<see cref="Ui.IsHostCompletion"/>): on its own end
+    /// (stop | length | error | cap | stall | deadline), and with the partial
+    /// text and "replaced" when another binding takes over the text path. The
+    /// other early ends run nothing.
+    /// </summary>
+    public unsafe void BindToPanel(
+        StatePath textPath, StatePath flagPath, uint? citationSources = null, string? onComplete = null)
+    {
+        if (_finished)
+        {
+            throw new HostCallException("ui_stream_bind_llm_v1", (int)AbiError.StreamClosed);
+        }
+        var input = EncodeBindInput(_callbackId, textPath, flagPath, citationSources, onComplete);
+        int rc;
+        fixed (byte* p = input)
+        {
+            rc = HostImports.UiStreamBindLlmV1((int)p, input.Length);
+        }
+        if (rc != 0)
+        {
+            throw new HostCallException("ui_stream_bind_llm_v1", rc);
+        }
+        // The host owns the stream now; this handle must not cancel it.
+        _finished = true;
+    }
+
+    // Wire: CBOR UiStreamBindLlmInput {0: callback_id, 1: text_path,
+    // 2: flag_path, 3: citation_sources?, 4: on_complete?} - absent options
+    // are omitted.
+    internal static byte[] EncodeBindInput(
+        int callbackId, StatePath textPath, StatePath flagPath, uint? citationSources,
+        string? onComplete)
+    {
+        var w = new Cbor.CborWriter(128);
+        w.WriteMapHeader(3 + (citationSources == null ? 0 : 1) + (onComplete == null ? 0 : 1));
+        w.WriteUInt(0);
+        w.WriteInt(callbackId);
+        w.WriteUInt(1);
+        textPath.ToValue().Encode(w);
+        w.WriteUInt(2);
+        flagPath.ToValue().Encode(w);
+        if (citationSources != null)
+        {
+            w.WriteUInt(3);
+            w.WriteUInt(citationSources.Value);
+        }
+        if (onComplete != null)
+        {
+            w.WriteUInt(4);
+            w.WriteText(onComplete);
+        }
+        return w.ToArray();
+    }
+
     /// <summary>Cancels the stream and frees host resources immediately.</summary>
     public void Cancel()
     {
@@ -627,7 +858,7 @@ public sealed class LlmStream
         int n = r.ReadMapHeader();
         var chunks = new List<string>();
         bool finished = false;
-        string? finishReason = null;
+        LlmFinishReason? finishReason = null;
         string? error = null;
         for (int i = 0; i < n; i++)
         {
@@ -647,7 +878,7 @@ public sealed class LlmStream
                     finished = r.ReadBool();
                     break;
                 case 2:
-                    finishReason = r.TryReadNull() ? null : r.ReadText();
+                    finishReason = r.TryReadNull() ? null : (LlmFinishReason)r.ReadUInt();
                     break;
                 case 3:
                     error = r.TryReadNull() ? null : r.ReadText();
@@ -972,7 +1203,8 @@ public sealed class BusConsumer
         w.WriteUInt(2);
         w.WriteUInt(timeoutMs);
 
-        var result = HostCalls.CallInOut(HostImports.BusConsumeNextV1, w.WrittenSpan);
+        var result = HostCalls.CallOnce(
+            HostImports.BusConsumeNextV1, w.WrittenSpan, HostCalls.BusBatchOutCap);
         if (result.Code != 0)
         {
             throw new HostCallException("bus_consume_next_v1", result.Code);
@@ -992,7 +1224,12 @@ public sealed class BusConsumer
             switch (k)
             {
                 case 0:
-                    r.ReadText(); // "batch" | "empty" - records.Count already distinguishes them
+                    // BusConsumeNextKind: 0 batch, 1 empty. records.Count already
+                    // tells them apart; an unknown number is still refused.
+                    if (r.ReadUInt() > 1)
+                    {
+                        throw new FormatException("unknown BusConsumeNextKind number");
+                    }
                     break;
                 case 1:
                     {
@@ -1202,7 +1439,8 @@ public static class Stt
             w.WriteText(options.Prompt);
         }
 
-        var result = HostCalls.CallInOut(HostImports.SttTranscribeV1, w.ToArray());
+        var result = HostCalls.CallOnce(
+            HostImports.SttTranscribeV1, w.ToArray(), HostCalls.SttOutCap);
         if (result.Code != 0)
         {
             throw new HostCallException("stt_transcribe_v1", result.Code);
@@ -1326,18 +1564,19 @@ public static class Documents
 
 public static class Events
 {
-    public static unsafe void Publish(string eventType, string payloadJson)
+    /// <summary>
+    /// Publishes an event. The payload is free-form but needs a JSON form
+    /// (no byte strings, text map keys only): Core hands events on as JSON.
+    /// </summary>
+    public static unsafe void Publish(string eventType, Value payload)
     {
-        var et = HostCalls.Utf8(eventType);
-        var pl = HostCalls.Utf8(payloadJson);
+        var input = EncodePublishInput(eventType, payload);
         int rc;
-        fixed (byte* ep = et)
-        fixed (byte* pp = pl)
+        fixed (byte* p = input)
         {
-            rc = HostImports.EventPublish(
-                (int)ep, et.Length, pl.Length == 0 ? 0 : (int)pp, pl.Length);
+            rc = HostImports.EventPublish((int)p, input.Length);
         }
-        if (rc < 0)
+        if (rc != 0)
         {
             throw new HostCallException("event_publish", rc);
         }
@@ -1347,22 +1586,49 @@ public static class Events
     /// Subscribes to an event type; the host later calls the addon's
     /// tentaflow_on_event export on delivery. Returns the subscription id.
     /// </summary>
-    public static unsafe long Subscribe(string eventType, string? filterJson = null)
+    public static unsafe long Subscribe(string eventType, Value? filter = null)
     {
-        var et = HostCalls.Utf8(eventType);
-        var fl = filterJson == null ? System.Array.Empty<byte>() : HostCalls.Utf8(filterJson);
+        var input = EncodeSubscribeInput(eventType, filter);
         int rc;
-        fixed (byte* ep = et)
-        fixed (byte* fp = fl)
+        fixed (byte* p = input)
         {
-            rc = HostImports.EventSubscribe(
-                (int)ep, et.Length, fl.Length == 0 ? 0 : (int)fp, fl.Length);
+            rc = HostImports.EventSubscribe((int)p, input.Length);
         }
+        // A positive return is the subscription id, so errors come negated.
         if (rc < 0)
         {
-            throw new HostCallException("event_subscribe", rc);
+            throw new HostCallException("event_subscribe", -rc);
         }
         return rc;
+    }
+
+    // Wire: CBOR EventPublishInput {0: event_type, 1: payload}.
+    internal static byte[] EncodePublishInput(string eventType, Value payload)
+    {
+        var w = new CborWriter(64 + eventType.Length);
+        w.WriteMapHeader(2);
+        w.WriteUInt(0);
+        w.WriteText(eventType);
+        w.WriteUInt(1);
+        payload.Encode(w);
+        return w.ToArray();
+    }
+
+    // Wire: CBOR EventSubscribeInput {0: event_type, 1?: filter}; a null
+    // filter is no filter, as Rust decodes an explicit null.
+    internal static byte[] EncodeSubscribeInput(string eventType, Value? filter)
+    {
+        bool hasFilter = filter != null && filter.Kind != Value.ValueKind.Null;
+        var w = new CborWriter(64 + eventType.Length);
+        w.WriteMapHeader(hasFilter ? 2 : 1);
+        w.WriteUInt(0);
+        w.WriteText(eventType);
+        if (hasFilter)
+        {
+            w.WriteUInt(1);
+            filter!.Encode(w);
+        }
+        return w.ToArray();
     }
 }
 
@@ -1370,10 +1636,22 @@ public static class Events
 // Users
 // -----------------------------------------------------------------------------
 
+/// <summary>Who a call acts for (user_get_current).</summary>
+public sealed class CurrentUser
+{
+    /// <summary>User id; null for a system call, which acts for no user.</summary>
+    public string? Id { get; init; }
+    public string Username { get; init; } = "";
+    public string? DisplayName { get; init; }
+    public string? Email { get; init; }
+    /// <summary>Names of the user's groups.</summary>
+    public List<string> Groups { get; init; } = new();
+}
+
 public static class Users
 {
-    /// <summary>Returns the current user's JSON document (host-defined shape).</summary>
-    public static string GetCurrent()
+    /// <summary>Who the call acts for. Requires the "user_info" permission.</summary>
+    public static CurrentUser GetCurrent()
     {
         var result = HostCalls.CallInOut(
             (inPtr, inLen, outPtr, outCap, outLenPtr) =>
@@ -1383,26 +1661,62 @@ public static class Users
         {
             throw new HostCallException("user_get_current", result.Code);
         }
-        return HostCalls.Utf8(result.Data);
+        return DecodeCurrent(result.Data);
     }
 
-    public static unsafe bool CheckPermission(
-        string permissionType, string? resource = null, string? accessLevel = null)
+    /// <summary>
+    /// Whether the current user holds a permission (optionally on one
+    /// resource). Permissions have no access levels. A system call holds all.
+    /// </summary>
+    public static unsafe bool CheckPermission(string permissionType, string? resource = null)
     {
         var pt = HostCalls.Utf8(permissionType);
         var rs = resource == null ? System.Array.Empty<byte>() : HostCalls.Utf8(resource);
-        var al = accessLevel == null ? System.Array.Empty<byte>() : HostCalls.Utf8(accessLevel);
         int rc;
         fixed (byte* pp = pt)
         fixed (byte* rp = rs)
-        fixed (byte* ap = al)
         {
             rc = HostImports.UserCheckPermission(
-                (int)pp, pt.Length,
-                rs.Length == 0 ? 0 : (int)rp, rs.Length,
-                al.Length == 0 ? 0 : (int)ap, al.Length);
+                (int)pp, pt.Length, rs.Length == 0 ? 0 : (int)rp, rs.Length);
         }
-        return rc == 1;
+        return rc == 0;
+    }
+
+    // Wire: UserInfoOutput {0: id?, 1: username, 2: display_name?, 3: email?,
+    // 4: [group name]}.
+    internal static CurrentUser DecodeCurrent(byte[] data)
+    {
+        var r = new CborReader(data);
+        int n = r.ReadMapHeader();
+        string? id = null, displayName = null, email = null;
+        string username = "";
+        var groups = new List<string>();
+        for (int i = 0; i < n; i++)
+        {
+            switch (r.ReadUInt())
+            {
+                case 0: id = r.TryReadNull() ? null : r.ReadText(); break;
+                case 1: username = r.ReadText(); break;
+                case 2: displayName = r.TryReadNull() ? null : r.ReadText(); break;
+                case 3: email = r.TryReadNull() ? null : r.ReadText(); break;
+                case 4:
+                    int count = r.ReadArrayHeader();
+                    for (int g = 0; g < count; g++)
+                    {
+                        groups.Add(r.ReadText());
+                    }
+                    break;
+                default: Value.Decode(r); break;
+            }
+        }
+        return new CurrentUser
+        {
+            Id = id,
+            Username = username,
+            DisplayName = displayName,
+            Email = email,
+            Groups = groups,
+        };
     }
 }
 
@@ -1662,11 +1976,35 @@ public static class Directory
 // Model aliases (readonly)
 // -----------------------------------------------------------------------------
 
+/// <summary>Numbers are `AliasStrategy` in tentaflow-sdk-spec wire-numbers.lock.</summary>
+public enum AliasStrategy
+{
+    FirstAvailable = 0,
+    RoundRobin = 1,
+}
+
+/// <summary>Numbers are `AliasGrantStatus` in tentaflow-sdk-spec wire-numbers.lock.</summary>
+public enum AliasGrantStatus
+{
+    Pending = 0,
+    Granted = 1,
+    AutoGranted = 2,
+    Denied = 3,
+}
+
+/// <summary>Numbers are `AliasVisibility` in tentaflow-sdk-spec wire-numbers.lock.</summary>
+public enum AliasVisibility
+{
+    Private = 0,
+    Restricted = 1,
+    Public = 2,
+}
+
 /// <summary>
 /// One alias/model this addon MAY consume - the result of the access-grant
 /// system (its <c>[[uses_alias]]</c> declarations joined with the concrete
 /// target model, methods, strategy, visibility and grant status). Mirrors the
-/// host <c>AvailableAlias</c>.
+/// spec <c>AvailableAlias</c>.
 /// </summary>
 public sealed class AvailableAlias
 {
@@ -1679,20 +2017,23 @@ public sealed class AvailableAlias
     /// <summary>Capabilities declared by the owner (chat/generate/transcribe/...).</summary>
     public List<string> Methods { get; init; } = new();
 
-    /// <summary>Routing strategy of the alias (when it exists).</summary>
-    public string? Strategy { get; init; }
+    /// <summary>Routing strategy of the alias; null when it does not exist yet.</summary>
+    public AliasStrategy? Strategy { get; init; }
 
-    /// <summary>Grant status: granted / auto_granted / pending / denied.</summary>
-    public string GrantStatus { get; init; } = "";
+    public AliasGrantStatus GrantStatus { get; init; }
 
-    /// <summary>Owner-set visibility: private / restricted / public.</summary>
-    public string? Visibility { get; init; }
+    /// <summary>Owner-set visibility; null when the alias does not exist yet.</summary>
+    public AliasVisibility? Visibility { get; init; }
 
     /// <summary>Whether the resolved alias is active.</summary>
     public bool Active { get; init; }
 
     /// <summary>Whether the consumer declared the alias as required.</summary>
     public bool Required { get; init; }
+
+    /// <summary>Whether the grant lets the addon call the alias.</summary>
+    public bool IsUsable =>
+        GrantStatus == AliasGrantStatus.Granted || GrantStatus == AliasGrantStatus.AutoGranted;
 }
 
 public static class Aliases
@@ -1700,8 +2041,8 @@ public static class Aliases
     /// <summary>
     /// Lists the aliases/models this addon may consume (its <c>[[uses_alias]]</c>
     /// grants with their resolved target, methods and grant status). Includes all
-    /// statuses so a UI can show an honest state. Requires the "alias.read"
-    /// permission. Wire: JSON <c>{ "aliases": [AvailableAlias...] }</c>.
+    /// statuses so a UI can show an honest state; the grant is still enforced
+    /// when the alias is called. Requires the "alias.read" permission.
     /// </summary>
     public static List<AvailableAlias> ListAvailable()
     {
@@ -1713,137 +2054,146 @@ public static class Aliases
         {
             throw new HostCallException("alias_list_available_v1", result.Code);
         }
-        return ParseAvailable(result.Data);
+        return DecodeAvailable(result.Data);
     }
 
-    internal static List<AvailableAlias> ParseAvailable(byte[] json)
+    // Wire: AvailableAliasListOutput {0: [AvailableAlias {0: alias_id,
+    // 1: target_model?, 2: [method], 3: strategy?, 4: grant_status,
+    // 5: visibility?, 6: active, 7: required}]}.
+    internal static List<AvailableAlias> DecodeAvailable(byte[] data)
     {
         var list = new List<AvailableAlias>();
-        using var doc = JsonDocument.Parse(json);
-        if (!doc.RootElement.TryGetProperty("aliases", out var arr)
-            || arr.ValueKind != JsonValueKind.Array)
+        var r = new CborReader(data);
+        int outer = r.ReadMapHeader();
+        for (int f = 0; f < outer; f++)
         {
-            return list;
-        }
-        foreach (var e in arr.EnumerateArray())
-        {
-            var methods = new List<string>();
-            if (e.TryGetProperty("methods", out var ms) && ms.ValueKind == JsonValueKind.Array)
+            if (r.ReadUInt() != 0)
             {
-                foreach (var m in ms.EnumerateArray())
-                {
-                    methods.Add(m.GetString() ?? "");
-                }
+                Value.Decode(r);
+                continue;
             }
-            list.Add(new AvailableAlias
+            int count = r.ReadArrayHeader();
+            for (int i = 0; i < count; i++)
             {
-                AliasId = Str(e, "alias_id") ?? "",
-                TargetModel = Str(e, "target_model"),
-                Methods = methods,
-                Strategy = Str(e, "strategy"),
-                GrantStatus = Str(e, "grant_status") ?? "",
-                Visibility = Str(e, "visibility"),
-                Active = Bool(e, "active"),
-                Required = Bool(e, "required"),
-            });
+                list.Add(DecodeAvailableEntry(r));
+            }
         }
         return list;
     }
 
-    private static string? Str(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
-            ? v.GetString()
-            : null;
-
-    private static bool Bool(JsonElement e, string name) =>
-        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
-}
-
-// -----------------------------------------------------------------------------
-// SQL (per-addon SQLite)
-// -----------------------------------------------------------------------------
-
-public static class Sql
-{
-    /// <summary>Runs a DML/DDL statement; returns the host JSON result document.</summary>
-    public static string Exec(string query, string paramsJson = "[]") =>
-        Call(HostImports.SqlExecV1, "sql_exec_v1", query, paramsJson);
-
-    /// <summary>Runs a SELECT; returns the host JSON rows document.</summary>
-    public static string Query(string query, string paramsJson = "[]") =>
-        Call(HostImports.SqlQueryV1, "sql_query_v1", query, paramsJson);
-
-    /// <summary>Runs a SELECT expected to yield one row.</summary>
-    public static string QueryOne(string query, string paramsJson = "[]") =>
-        Call(HostImports.SqlQueryOneV1, "sql_query_one_v1", query, paramsJson);
-
-    /// <summary>Runs a JSON array of statements atomically.</summary>
-    public static string Transaction(string statementsJson)
+    private static AvailableAlias DecodeAvailableEntry(CborReader r)
     {
-        var result = HostCalls.CallInOut(
-            HostImports.SqlTransactionV1, HostCalls.Utf8(statementsJson));
-        if (result.Code != 0)
+        int n = r.ReadMapHeader();
+        string aliasId = "";
+        string? targetModel = null;
+        var methods = new List<string>();
+        AliasStrategy? strategy = null;
+        var grantStatus = AliasGrantStatus.Pending;
+        AliasVisibility? visibility = null;
+        bool active = false, required = false;
+        for (int j = 0; j < n; j++)
         {
-            throw new HostCallException("sql_transaction_v1", result.Code);
-        }
-        return HostCalls.Utf8(result.Data);
-    }
-
-    private static unsafe string Call(
-        Func<int, int, int, int, int, int, int, int> fn,
-        string name, string query, string paramsJson)
-    {
-        var p = HostCalls.Utf8(paramsJson);
-        fixed (byte* pp = p)
-        {
-            int paramsPtr = p.Length == 0 ? 0 : (int)pp;
-            int paramsLen = p.Length;
-            var result = HostCalls.CallInOut(
-                (inPtr, inLen, outPtr, outCap, outLenPtr) =>
-                    fn(inPtr, inLen, paramsPtr, paramsLen, outPtr, outCap, outLenPtr),
-                HostCalls.Utf8(query));
-            if (result.Code != 0)
+            switch (r.ReadUInt())
             {
-                throw new HostCallException(name, result.Code);
+                case 0: aliasId = r.ReadText(); break;
+                case 1: targetModel = r.TryReadNull() ? null : r.ReadText(); break;
+                case 2:
+                    int mc = r.ReadArrayHeader();
+                    for (int m = 0; m < mc; m++)
+                    {
+                        methods.Add(r.ReadText());
+                    }
+                    break;
+                case 3:
+                    strategy = r.TryReadNull()
+                        ? null
+                        : (AliasStrategy)Known(r.ReadUInt(), 1, nameof(AliasStrategy));
+                    break;
+                case 4:
+                    grantStatus =
+                        (AliasGrantStatus)Known(r.ReadUInt(), 3, nameof(AliasGrantStatus));
+                    break;
+                case 5:
+                    visibility = r.TryReadNull()
+                        ? null
+                        : (AliasVisibility)Known(r.ReadUInt(), 2, nameof(AliasVisibility));
+                    break;
+                case 6: active = r.ReadBool(); break;
+                case 7: required = r.ReadBool(); break;
+                default: Value.Decode(r); break;
             }
-            return HostCalls.Utf8(result.Data);
         }
+        return new AvailableAlias
+        {
+            AliasId = aliasId,
+            TargetModel = targetModel,
+            Methods = methods,
+            Strategy = strategy,
+            GrantStatus = grantStatus,
+            Visibility = visibility,
+            Active = active,
+            Required = required,
+        };
     }
+
+    // An unknown number is refused, as the Rust decoder refuses it: a newer
+    // grant status must never read as an older one.
+    private static int Known(ulong number, ulong max, string name) =>
+        number <= max ? (int)number : throw new FormatException($"unknown {name} number {number}");
 }
 
 // -----------------------------------------------------------------------------
 // Flows
 // -----------------------------------------------------------------------------
 
+/// <summary>Wire numbers of <c>FlowInvocationStatus</c>.</summary>
+public enum FlowInvocationStatus : ushort
+{
+    Running = 0,
+    Completed = 1,
+    Failed = 2,
+    Cancelled = 3,
+}
+
 public sealed class FlowInvocation
 {
     public string InvocationId { get; init; } = "";
-    public string Status { get; init; } = "";
+    public FlowInvocationStatus Status { get; init; }
     public string StartedAt { get; init; } = "";
     public string? FinishedAt { get; init; }
     public long OperatorsCompleted { get; init; }
     public long OperatorsTotal { get; init; }
     public string? Error { get; init; }
-    public string? ResultToml { get; init; }
+    /// <summary>The completed invocation's <c>{records: [...]}</c>.</summary>
+    public Value? Result { get; init; }
 }
 
 public static class Flows
 {
-    /// <summary>Invokes an addon-declared flow template (requires flow.invoke).</summary>
-    public static FlowInvocation Invoke(string flowId, string? inputToml = null, uint waitMs = 0)
+    /// <summary>
+    /// Invokes an addon-declared flow template (requires flow.invoke).
+    /// <paramref name="input"/> reaches every operator; null is an empty table.
+    /// TOML has no null, byte string or integer above long.MaxValue, so the
+    /// host refuses an input holding one.
+    /// </summary>
+    public static FlowInvocation Invoke(string flowId, Value? input = null, uint waitMs = 0) =>
+        CallInvocation(HostImports.FlowInvokeV1, "flow_invoke_v1", EncodeInvokeInput(flowId, input, waitMs));
+
+    // Wire: CBOR FlowInvokeInput {0: flow_id, 1: input?, 2: wait_ms}.
+    internal static byte[] EncodeInvokeInput(string flowId, Value? input, uint waitMs)
     {
         var w = new CborWriter(128);
-        w.WriteMapHeader(inputToml != null ? 3 : 2);
+        w.WriteMapHeader(input != null ? 3 : 2);
         w.WriteUInt(0);
         w.WriteText(flowId);
-        if (inputToml != null)
+        if (input != null)
         {
             w.WriteUInt(1);
-            w.WriteText(inputToml);
+            input.Encode(w);
         }
         w.WriteUInt(2);
         w.WriteUInt(waitMs);
-        return CallInvocation(HostImports.FlowInvokeV1, "flow_invoke_v1", w.ToArray());
+        return w.ToArray();
     }
 
     public static FlowInvocation Status(string invocationId) =>
@@ -1892,10 +2242,19 @@ public static class Flows
         {
             throw new HostCallException(name, result.Code);
         }
-        var r = new CborReader(result.Data);
+        return DecodeInvocation(result.Data);
+    }
+
+    // Wire: CBOR FlowInvocationOutput {0: invocation_id, 1: status, 2: started_at,
+    // 3: finished_at?, 4: operators_completed, 5: operators_total, 6: error?, 7: result?}.
+    internal static FlowInvocation DecodeInvocation(byte[] data)
+    {
+        var r = new CborReader(data);
         int n = r.ReadMapHeader();
-        string invocationId = "", status = "", startedAt = "";
-        string? finishedAt = null, error = null, resultToml = null;
+        string invocationId = "", startedAt = "";
+        var status = FlowInvocationStatus.Running;
+        string? finishedAt = null, error = null;
+        Value? resultValue = null;
         long done = 0, total = 0;
         for (int i = 0; i < n; i++)
         {
@@ -1903,13 +2262,21 @@ public static class Flows
             switch (k)
             {
                 case 0: invocationId = r.ReadText(); break;
-                case 1: status = r.ReadText(); break;
+                case 1:
+                    {
+                        // A newer status must never read as an older one.
+                        ulong number = r.ReadUInt();
+                        status = number <= (ulong)FlowInvocationStatus.Cancelled
+                            ? (FlowInvocationStatus)number
+                            : throw new FormatException($"unknown FlowInvocationStatus number {number}");
+                        break;
+                    }
                 case 2: startedAt = r.ReadText(); break;
                 case 3: finishedAt = r.ReadText(); break;
                 case 4: done = r.ReadInt(); break;
                 case 5: total = r.ReadInt(); break;
                 case 6: error = r.ReadText(); break;
-                case 7: resultToml = r.ReadText(); break;
+                case 7: resultValue = Value.Decode(r); break;
                 default: Value.Decode(r); break;
             }
         }
@@ -1922,8 +2289,140 @@ public static class Flows
             OperatorsCompleted = done,
             OperatorsTotal = total,
             Error = error,
-            ResultToml = resultToml,
+            Result = resultValue,
         };
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Background jobs
+// -----------------------------------------------------------------------------
+
+/// <summary>State of the running job, as its own handler sees it.</summary>
+public enum JobState
+{
+    Running,
+    /// <summary><see cref="Jobs.Cancel"/> was called: stop at the next step.</summary>
+    Cancelled,
+    /// <summary>The job ran past its 10 min deadline: stop at the next step.</summary>
+    TimedOut,
+}
+
+public static class Jobs
+{
+    /// <summary>Param under which the host gives a job handler its own id.</summary>
+    public const string JobIdParam = "__job_id";
+
+    /// <summary>
+    /// Starts a background job from a UI action (or panel open / completion
+    /// action) and returns its id at once. Core calls the addon's tool
+    /// `job.&lt;name&gt;` with the params plus `__job_id`, as the user whose
+    /// action started it (same permissions), on a pooled worker outside the
+    /// panel's lane: the action returns within its 2 s, the job may run up to
+    /// 10 min. `name` takes 1-128 ASCII letters, digits, '_', '-', '.' without
+    /// a "__" prefix; `parameters` (null = no params) is a text-keyed map with
+    /// a JSON form, without "__" keys, at most 1 MiB encoded. `onComplete` names a host-only action of the calling panel (the
+    /// panel must NOT declare it): Core runs it serially on the panel's lane
+    /// when the job ends on its own, with `job_id`, `status` (ok | error |
+    /// timed_out), `result` (the handler's JSON on ok, else null), `error` (on
+    /// error), `__panel_epoch` and `__host_completion` = true
+    /// (<see cref="Ui.IsHostCompletion"/>); a cancelled job runs nothing. The job's UI
+    /// messages reach only the panel instance that started it. Closing the
+    /// panel does not cancel the job: it runs on, its UI calls fail with
+    /// Operation and its completion is not run. A node restart loses queued
+    /// and running jobs. Caps: 1 running job per user and 2 per addon, 8
+    /// queued per user and 32 per addon; beyond them QuotaExceeded.
+    /// </summary>
+    public static string Start(string name, Value? parameters = null, string? onComplete = null)
+    {
+        var result = HostCalls.CallInOut(
+            HostImports.JobStartV1,
+            EncodeStartInput(name, parameters ?? Value.EmptyMap(), onComplete));
+        if (result.Code != 0)
+        {
+            throw new HostCallException("job_start_v1", result.Code);
+        }
+        var r = new CborReader(result.Data);
+        int n = r.ReadMapHeader();
+        string jobId = "";
+        for (int i = 0; i < n; i++)
+        {
+            ulong k = r.ReadUInt();
+            if (k == 0)
+            {
+                jobId = r.ReadText();
+            }
+            else
+            {
+                Value.Decode(r);
+            }
+        }
+        return jobId;
+    }
+
+    /// <summary>
+    /// Cancels a job this user started in this addon. A queued job never runs;
+    /// a running one sees <see cref="JobState.Cancelled"/> from
+    /// <see cref="State"/>, its UI messages are refused and its completion is
+    /// not run. Throws NotFound for an unknown or ended job and for a job of
+    /// another user or addon.
+    /// </summary>
+    public static unsafe void Cancel(string jobId)
+    {
+        var input = EncodeCancelInput(jobId);
+        int rc;
+        fixed (byte* p = input)
+        {
+            rc = HostImports.JobCancelV1((int)p, input.Length);
+        }
+        if (rc != 0)
+        {
+            throw new HostCallException("job_cancel_v1", rc);
+        }
+    }
+
+    /// <summary>
+    /// State of the job the calling handler runs; a long handler checks it
+    /// between steps. Throws Operation outside a job handler.
+    /// </summary>
+    public static JobState State()
+    {
+        int rc = HostImports.JobStateV1();
+        return rc switch
+        {
+            (int)AbiError.Ok => JobState.Running,
+            (int)AbiError.NotFound => JobState.Cancelled,
+            (int)AbiError.Timeout => JobState.TimedOut,
+            _ => throw new HostCallException("job_state_v1", rc),
+        };
+    }
+
+    // Wire: CBOR JobStartInput {0: name, 1: params, 2: on_complete?} - an
+    // absent on_complete is omitted.
+    internal static byte[] EncodeStartInput(string name, Value parameters, string? onComplete)
+    {
+        var w = new CborWriter(128);
+        w.WriteMapHeader(onComplete == null ? 2 : 3);
+        w.WriteUInt(0);
+        w.WriteText(name);
+        w.WriteUInt(1);
+        parameters.Encode(w);
+        if (onComplete != null)
+        {
+            w.WriteUInt(2);
+            w.WriteText(onComplete);
+        }
+        return w.ToArray();
+    }
+
+    // Wire: CBOR JobCancelInput {0: job_id}.
+    internal static byte[] EncodeCancelInput(string jobId)
+    {
+        var w = new CborWriter(32 + jobId.Length);
+        w.WriteMapHeader(1);
+        w.WriteUInt(0);
+        w.WriteText(jobId);
+        return w.ToArray();
     }
 }
 
@@ -1933,23 +2432,53 @@ public static class Flows
 
 public static class Services
 {
-    /// <summary>Sends raw bytes to a registered service via the QUIC router.</summary>
-    public static unsafe byte[] Call(string serviceName, byte[] request)
+    /// <summary>
+    /// Sends a prompt to a registered service or alias; it reaches the
+    /// backend as the user message, as is. Returns the reply map (status,
+    /// text or embeddings, model, ...). Requires the "service" permission.
+    /// </summary>
+    public static Value CallPrompt(string serviceName, string prompt) =>
+        Send(serviceName, EncodeInput(0, w => w.WriteText(prompt)));
+
+    /// <summary>
+    /// Sends a structured request (a text-keyed map with a JSON form) to a
+    /// registered service or alias. Returns the reply map. Requires the
+    /// "service" permission.
+    /// </summary>
+    public static Value Call(string serviceName, Value body) =>
+        Send(serviceName, EncodeInput(1, body.Encode));
+
+    // Wire: ServiceRequestInput union {0: variant, 1: text | body}
+    // (Prompt = 0, Body = 1 in wire-numbers.lock).
+    internal static byte[] EncodeInput(uint variant, Action<CborWriter> writePayload)
+    {
+        var w = new CborWriter(64);
+        w.WriteMapHeader(2);
+        w.WriteUInt(0);
+        w.WriteUInt(variant);
+        w.WriteUInt(1);
+        writePayload(w);
+        return w.ToArray();
+    }
+
+    // Called once: a retry would send the request again.
+    private static unsafe Value Send(string serviceName, byte[] input)
     {
         var svc = HostCalls.Utf8(serviceName);
         fixed (byte* sp = svc)
         {
             int svcPtr = (int)sp;
             int svcLen = svc.Length;
-            var result = HostCalls.CallInOut(
+            var result = HostCalls.CallOnce(
                 (inPtr, inLen, outPtr, outCap, outLenPtr) => HostImports.ServiceRequest(
                     svcPtr, svcLen, inPtr, inLen, outPtr, outCap, outLenPtr),
-                request);
+                input,
+                HostCalls.ServiceOutCap);
             if (result.Code != 0)
             {
                 throw new HostCallException("service_request", result.Code);
             }
-            return result.Data;
+            return Value.Decode(new CborReader(result.Data));
         }
     }
 }
@@ -1957,20 +2486,57 @@ public static class Services
 public static class Tools
 {
     /// <summary>
-    /// Registers an LLM tool. `definitionJson` carries
-    /// {name, description, parameters, keywords?, return_schema?}.
+    /// Registers one of this addon's tools for LLM tool calling. `parameters`
+    /// and `returnSchema` are JSON Schema documents as text-keyed maps; a
+    /// schema without a JSON form is refused.
     /// </summary>
-    public static unsafe void Register(string definitionJson)
+    public static unsafe void Register(
+        string name,
+        string description,
+        Value parameters,
+        Value? returnSchema = null,
+        IReadOnlyList<string>? keywords = null)
     {
-        var def = HostCalls.Utf8(definitionJson);
+        var input = EncodeRegisterInput(name, description, parameters, returnSchema, keywords);
         int rc;
-        fixed (byte* dp = def)
+        fixed (byte* p = input)
         {
-            rc = HostImports.ToolRegister((int)dp, def.Length);
+            rc = HostImports.ToolRegister((int)p, input.Length);
         }
         if (rc != 0)
         {
             throw new HostCallException("tool_register", rc);
         }
+    }
+
+    // Wire: CBOR ToolRegisterInput {0: name, 1: description, 2: parameters,
+    // 3: return_schema?, 4: [keyword]} - an absent return_schema is omitted.
+    internal static byte[] EncodeRegisterInput(
+        string name,
+        string description,
+        Value parameters,
+        Value? returnSchema,
+        IReadOnlyList<string>? keywords)
+    {
+        var w = new CborWriter(256);
+        w.WriteMapHeader(returnSchema == null ? 4 : 5);
+        w.WriteUInt(0);
+        w.WriteText(name);
+        w.WriteUInt(1);
+        w.WriteText(description);
+        w.WriteUInt(2);
+        parameters.Encode(w);
+        if (returnSchema != null)
+        {
+            w.WriteUInt(3);
+            returnSchema.Encode(w);
+        }
+        w.WriteUInt(4);
+        w.WriteArrayHeader(keywords?.Count ?? 0);
+        foreach (var keyword in keywords ?? System.Array.Empty<string>())
+        {
+            w.WriteText(keyword);
+        }
+        return w.ToArray();
     }
 }

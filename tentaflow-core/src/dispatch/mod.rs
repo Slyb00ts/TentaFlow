@@ -24,6 +24,8 @@ pub type HandlerFuture<'a> =
 pub type HandlerDispatchFn = for<'a> fn(&'a MessageBody, &'a HandlerContext) -> HandlerFuture<'a>;
 
 pub mod addon_document_upload;
+pub mod addon_files;
+mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
 pub mod app_route;
@@ -35,13 +37,13 @@ pub mod camera_admin;
 #[cfg(feature = "camera")]
 pub mod camera_detections;
 pub mod code_studio;
-pub mod tentanas;
-pub mod tentavm;
+pub mod collab;
 pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
 pub mod handlers;
 pub mod legal_admin;
+pub mod maps;
 pub mod meeting_live_broadcast;
 pub mod mesh_write_handlers;
 pub mod metrics;
@@ -49,17 +51,19 @@ pub mod ml_studio;
 pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
+pub mod org_structure;
+pub mod organizations;
 pub mod processes;
 pub mod project_studio;
 pub mod provider_account;
-pub mod maps;
-pub mod robot_cloud;
 pub mod recorder;
 pub mod resume_token;
+pub mod robot_cloud;
 pub mod robots;
-pub mod org_structure;
 pub mod role_catalog;
 pub mod run_events;
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+pub mod s3;
 pub mod sla;
 pub mod state;
 pub mod storage_admin;
@@ -67,9 +71,13 @@ pub mod stream;
 pub mod stream_handlers;
 pub mod subscription;
 pub mod system_event_broadcast;
+pub mod tentanas;
 pub mod tentaquant;
+pub mod tentavm;
+pub mod documents;
+pub mod text_rules;
 pub mod token_usage;
-pub mod ui_cbor_broadcast;
+pub mod ui_lanes;
 pub mod ui_channel;
 pub mod vision_import;
 
@@ -327,7 +335,9 @@ pub fn run_sync_handler<R>(f: impl FnOnce() -> R) -> R {
 /// Zwraca (response_body, is_error_flag_needed). Signatura jest async -
 /// sync handlery sa owijane w `async move` przez makro `#[handler]`.
 pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody, bool) {
-    if let Err(error) = check_password_rotation(body, ctx) { return (MessageBody::Error(error), true); }
+    if let Err(error) = check_password_rotation(body, ctx) {
+        return (MessageBody::Error(error), true);
+    }
     let variant_name = variant_name_of(body);
     let Some(handler) = find(variant_name) else {
         return (
@@ -335,6 +345,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
                 code: ProtocolErrorCode::NotImplemented,
                 message: format!("no handler registered for {}", variant_name),
                 trace_id: None,
+                reason: None,
             }),
             true,
         );
@@ -349,6 +360,7 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
                     variant_name, handler.required_auth
                 ),
                 trace_id: None,
+                reason: None,
             }),
             true,
         );
@@ -436,6 +448,25 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
             | MessageBody::AddonInstallRequestBody(_)
             // Request: vendor account password. Response: per-robot LAN keys.
             | MessageBody::RobotCloudBody(_)
+    ) {
+        return true;
+    }
+    // S3 key secrets, shown once to the caller that created or rotated the key,
+    // links to files, which need no other key, and the key bundle with its
+    // passphrase (plan decision P9).
+    if matches!(
+        body,
+        MessageBody::S3Body(
+            tentaflow_protocol::s3::S3Payload::KeyCreateResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyRotateResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::ObjectPresignResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyBundleExportRequest { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyBundleExportResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyBundleImportRequest { .. }
+                | tentaflow_protocol::s3::S3Payload::KeyBundleImportResponse { .. }
+                | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportRequest { .. }
+                | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportResponse { .. }
+        )
     ) {
         return true;
     }
@@ -690,6 +721,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::AddonDocumentPayload::UploadChunkResponse(_) => {
                 "AddonDocumentUploadChunkResponse"
             }
+            tentaflow_protocol::AddonDocumentPayload::FileReadRequest(_) => {
+                "AddonDocumentFileReadRequest"
+            }
+            tentaflow_protocol::AddonDocumentPayload::FileReadResponse(_) => {
+                "AddonDocumentFileReadResponse"
+            }
+            tentaflow_protocol::AddonDocumentPayload::UploadAbortRequest(_) => {
+                "AddonDocumentUploadAbortRequest"
+            }
+            tentaflow_protocol::AddonDocumentPayload::UploadAbortResponse(_) => {
+                "AddonDocumentUploadAbortResponse"
+            }
         },
         MessageBody::MlStudioBody(p) => match p {
             tentaflow_protocol::MlStudioPayload::ProjectsListRequest(_) => {
@@ -905,6 +948,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::MlStudioPayload::OcrTrainStartRequest(_) => {
                 "MlStudioOcrTrainStartRequest"
             }
+            tentaflow_protocol::MlStudioPayload::SpeechRequest { .. } => "MlStudioSpeechRequest",
+            tentaflow_protocol::MlStudioPayload::SpeechResponse { .. } => "MlStudioSpeechResponse",
             tentaflow_protocol::MlStudioPayload::OcrTrainStartResponse(_) => {
                 "MlStudioOcrTrainStartResponse"
             }
@@ -1360,17 +1405,55 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         },
         MessageBody::VoiceProfileListRequest => "VoiceProfileListRequest",
         MessageBody::VoiceProfileListResponse { .. } => "VoiceProfileListResponse",
-        MessageBody::TtsRuleListRequest => "TtsRuleListRequest",
-        MessageBody::TtsRuleListResponse { .. } => "TtsRuleListResponse",
-        MessageBody::TtsRuleCreateRequest(_) => "TtsRuleCreateRequest",
-        MessageBody::TtsRuleCreateResponse { .. } => "TtsRuleCreateResponse",
-        MessageBody::TtsRuleDeleteRequest { .. } => "TtsRuleDeleteRequest",
-        MessageBody::TtsRuleDeleteResponse { .. } => "TtsRuleDeleteResponse",
-        MessageBody::TtsPreviewRequest { .. } => "TtsPreviewRequest",
-        MessageBody::TtsPreviewResponse { .. } => "TtsPreviewResponse",
-        MessageBody::PiiRuleBody(p) => match p {
-            tentaflow_protocol::PiiRulePayload::ListRequest => "PiiRuleListRequest",
-            tentaflow_protocol::PiiRulePayload::ListResponse { .. } => "PiiRuleListResponse",
+        MessageBody::RulesBody(p) => match p {
+            tentaflow_protocol::RulesPayload::ListRequest => "RulesListRequest",
+            tentaflow_protocol::RulesPayload::ListResponse { .. } => "RulesListResponse",
+            tentaflow_protocol::RulesPayload::SaveRequest { .. } => "RulesSaveRequest",
+            tentaflow_protocol::RulesPayload::SaveResponse { .. } => "RulesSaveResponse",
+            tentaflow_protocol::RulesPayload::DeleteRequest { .. } => "RulesDeleteRequest",
+            tentaflow_protocol::RulesPayload::DeleteResponse { .. } => "RulesDeleteResponse",
+            tentaflow_protocol::RulesPayload::PreviewRequest { .. } => "RulesPreviewRequest",
+            tentaflow_protocol::RulesPayload::PreviewResponse { .. } => "RulesPreviewResponse",
+            tentaflow_protocol::RulesPayload::SttTestRequest { .. } => "RulesSttTestRequest",
+            tentaflow_protocol::RulesPayload::SttTestResponse { .. } => "RulesSttTestResponse",
+            tentaflow_protocol::RulesPayload::SpeakRequest { .. } => "RulesSpeakRequest",
+            tentaflow_protocol::RulesPayload::SpeakResponse { .. } => "RulesSpeakResponse",
+        },
+        MessageBody::DocumentsBody(p) => match p {
+            tentaflow_protocol::DocumentsPayload::PurposesListRequest => "DocumentsPurposesListRequest",
+            tentaflow_protocol::DocumentsPayload::PurposesListResponse { .. } => "DocumentsPurposesListResponse",
+            tentaflow_protocol::DocumentsPayload::PurposeSaveRequest { .. } => "DocumentsPurposeSaveRequest",
+            tentaflow_protocol::DocumentsPayload::PurposeSaveResponse { .. } => "DocumentsPurposeSaveResponse",
+            tentaflow_protocol::DocumentsPayload::PurposeDeleteRequest { .. } => "DocumentsPurposeDeleteRequest",
+            tentaflow_protocol::DocumentsPayload::PurposeDeleteResponse { .. } => "DocumentsPurposeDeleteResponse",
+            tentaflow_protocol::DocumentsPayload::TemplatesListRequest { .. } => "DocumentsTemplatesListRequest",
+            tentaflow_protocol::DocumentsPayload::TemplatesListResponse { .. } => "DocumentsTemplatesListResponse",
+            tentaflow_protocol::DocumentsPayload::UploadChunkRequest { .. } => "DocumentsUploadChunkRequest",
+            tentaflow_protocol::DocumentsPayload::UploadChunkResponse { .. } => "DocumentsUploadChunkResponse",
+            tentaflow_protocol::DocumentsPayload::TemplateCommitRequest { .. } => "DocumentsTemplateCommitRequest",
+            tentaflow_protocol::DocumentsPayload::TemplateCommitResponse { .. } => "DocumentsTemplateCommitResponse",
+            tentaflow_protocol::DocumentsPayload::TemplateInspectRequest { .. } => "DocumentsTemplateInspectRequest",
+            tentaflow_protocol::DocumentsPayload::TemplateInspectResponse { .. } => "DocumentsTemplateInspectResponse",
+            tentaflow_protocol::DocumentsPayload::TemplateLayoutSaveRequest { .. } => "DocumentsTemplateLayoutSaveRequest",
+            tentaflow_protocol::DocumentsPayload::TemplateLayoutSaveResponse { .. } => "DocumentsTemplateLayoutSaveResponse",
+            tentaflow_protocol::DocumentsPayload::TemplateDeleteRequest { .. } => "DocumentsTemplateDeleteRequest",
+            tentaflow_protocol::DocumentsPayload::TemplateDeleteResponse { .. } => "DocumentsTemplateDeleteResponse",
+            tentaflow_protocol::DocumentsPayload::BrandAssetCommitRequest { .. } => "DocumentsBrandAssetCommitRequest",
+            tentaflow_protocol::DocumentsPayload::BrandAssetCommitResponse { .. } => "DocumentsBrandAssetCommitResponse",
+            tentaflow_protocol::DocumentsPayload::BrandKitGetRequest => "DocumentsBrandKitGetRequest",
+            tentaflow_protocol::DocumentsPayload::BrandKitGetResponse { .. } => "DocumentsBrandKitGetResponse",
+            tentaflow_protocol::DocumentsPayload::BrandKitSaveRequest { .. } => "DocumentsBrandKitSaveRequest",
+            tentaflow_protocol::DocumentsPayload::BrandKitSaveResponse { .. } => "DocumentsBrandKitSaveResponse",
+            tentaflow_protocol::DocumentsPayload::BrandPreviewRequest { .. } => "DocumentsBrandPreviewRequest",
+            tentaflow_protocol::DocumentsPayload::BrandPreviewResponse { .. } => "DocumentsBrandPreviewResponse",
+            tentaflow_protocol::DocumentsPayload::SampleRequest { .. } => "DocumentsSampleRequest",
+            tentaflow_protocol::DocumentsPayload::SampleResponse { .. } => "DocumentsSampleResponse",
+            tentaflow_protocol::DocumentsPayload::GeneratedListRequest { .. } => "DocumentsGeneratedListRequest",
+            tentaflow_protocol::DocumentsPayload::GeneratedListResponse { .. } => "DocumentsGeneratedListResponse",
+            tentaflow_protocol::DocumentsPayload::GeneratedReadRequest { .. } => "DocumentsGeneratedReadRequest",
+            tentaflow_protocol::DocumentsPayload::GeneratedReadResponse { .. } => "DocumentsGeneratedReadResponse",
+            tentaflow_protocol::DocumentsPayload::GeneratedDeleteRequest { .. } => "DocumentsGeneratedDeleteRequest",
+            tentaflow_protocol::DocumentsPayload::GeneratedDeleteResponse { .. } => "DocumentsGeneratedDeleteResponse",
         },
         MessageBody::VisionBody(p) => match p {
             tentaflow_protocol::VisionInferPayload::InferRequest(_) => "VisionInferRequest",
@@ -1380,8 +1463,6 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::RerankExchange::Request(_) => "RerankRequest",
             tentaflow_protocol::RerankExchange::Response(_) => "RerankResponse",
         },
-        MessageBody::FastPathListRequest => "FastPathListRequest",
-        MessageBody::FastPathListResponse { .. } => "FastPathListResponse",
         MessageBody::SettingsListRequest => "SettingsListRequest",
         MessageBody::SettingsListResponse { .. } => "SettingsListResponse",
         MessageBody::SettingsUpdateRequestBody(_) => "SettingsUpdateRequest",
@@ -1596,6 +1677,54 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ResListOrganizations { .. } => {
                 "IamListOrganizationsResponse"
             }
+            tentaflow_protocol::IamPayload::ReqOrganizationsOverview => {
+                "IamOrganizationsOverviewRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationsOverview { .. } => {
+                "IamOrganizationsOverviewResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqCreateOrganization { .. } => {
+                "IamCreateOrganizationRequest"
+            }
+            tentaflow_protocol::IamPayload::ResCreateOrganization { .. } => {
+                "IamCreateOrganizationResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqOrganizationDeletionPreview { .. } => {
+                "IamOrganizationDeletionPreviewRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationDeletionPreview { .. } => {
+                "IamOrganizationDeletionPreviewResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqDeleteOrganization { .. } => {
+                "IamDeleteOrganizationRequest"
+            }
+            tentaflow_protocol::IamPayload::ReqOrganizationDeletionProgress { .. } => {
+                "IamOrganizationDeletionProgressRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationDeletionProgress { .. } => {
+                "IamOrganizationDeletionProgressResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqConfirmDatabaseCleared { .. } => {
+                "IamConfirmDatabaseClearedRequest"
+            }
+            tentaflow_protocol::IamPayload::ReqOrganizationsOnNode { .. } => {
+                "IamOrganizationsOnNodeRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationsOnNode { .. } => {
+                "IamOrganizationsOnNodeResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqOrganizationMembers { .. } => {
+                "IamOrganizationMembersRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationMembers { .. } => {
+                "IamOrganizationMembersResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqSetOrganizationMember { .. } => {
+                "IamSetOrganizationMemberRequest"
+            }
+            tentaflow_protocol::IamPayload::ReqRemoveOrganizationMember { .. } => {
+                "IamRemoveOrganizationMemberRequest"
+            }
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",
@@ -1684,6 +1813,13 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         MessageBody::AddonReloadRequestBody(_) => "AddonReloadRequest",
         MessageBody::AddonReloadResponseBody(_) => "AddonReloadResponse",
         MessageBody::UiChannelCbor(_) => "UiChannelCbor",
+        MessageBody::UiChannelEnvelope(_) => "UiChannelEnvelope",
+        MessageBody::KnowledgeCbor(_) => "KnowledgeCbor",
+        MessageBody::KnowledgeEnvelope(_) => "KnowledgeEnvelope",
+        MessageBody::CollabCbor(_) => "CollabCbor",
+        MessageBody::CollabEnvelope(_) => "CollabEnvelope",
+        MessageBody::AddonClientModuleRequest { .. } => "AddonClientModuleRequest",
+        MessageBody::AddonClientModuleChunk { .. } => "AddonClientModuleChunk",
         MessageBody::RoleCatalogBody(p) => match p {
             tentaflow_protocol::RoleCatalogPayload::ListRequest(_) => "RoleCatalogListRequest",
             tentaflow_protocol::RoleCatalogPayload::ListResponse { .. } => {
@@ -1945,16 +2081,30 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::ProjectTreeResponse { .. } => "ProjectStudioProjectTreeResponse",
                 Ps::ProjectMoveRequest { .. } => "ProjectStudioProjectMoveRequest",
                 Ps::ProjectMoveResult { .. } => "ProjectStudioProjectMoveResult",
-                Ps::ProjectInheritancePreviewRequest { .. } => "ProjectStudioProjectInheritancePreviewRequest",
-                Ps::ProjectInheritancePreviewResponse { .. } => "ProjectStudioProjectInheritancePreviewResponse",
-                Ps::ProjectInheritanceSaveRequest { .. } => "ProjectStudioProjectInheritanceSaveRequest",
-                Ps::ProjectInheritanceSaveResult { .. } => "ProjectStudioProjectInheritanceSaveResult",
-                Ps::ProjectLifecyclePreviewRequest { .. } => "ProjectStudioProjectLifecyclePreviewRequest",
-                Ps::ProjectLifecyclePreviewResponse { .. } => "ProjectStudioProjectLifecyclePreviewResponse",
+                Ps::ProjectInheritancePreviewRequest { .. } => {
+                    "ProjectStudioProjectInheritancePreviewRequest"
+                }
+                Ps::ProjectInheritancePreviewResponse { .. } => {
+                    "ProjectStudioProjectInheritancePreviewResponse"
+                }
+                Ps::ProjectInheritanceSaveRequest { .. } => {
+                    "ProjectStudioProjectInheritanceSaveRequest"
+                }
+                Ps::ProjectInheritanceSaveResult { .. } => {
+                    "ProjectStudioProjectInheritanceSaveResult"
+                }
+                Ps::ProjectLifecyclePreviewRequest { .. } => {
+                    "ProjectStudioProjectLifecyclePreviewRequest"
+                }
+                Ps::ProjectLifecyclePreviewResponse { .. } => {
+                    "ProjectStudioProjectLifecyclePreviewResponse"
+                }
                 Ps::ProjectLifecycleRequest { .. } => "ProjectStudioProjectLifecycleRequest",
                 Ps::ProjectLifecycleResult { .. } => "ProjectStudioProjectLifecycleResult",
                 Ps::ProjectScopePreviewRequest { .. } => "ProjectStudioProjectScopePreviewRequest",
-                Ps::ProjectScopePreviewResponse { .. } => "ProjectStudioProjectScopePreviewResponse",
+                Ps::ProjectScopePreviewResponse { .. } => {
+                    "ProjectStudioProjectScopePreviewResponse"
+                }
                 Ps::KnowledgeGraphRequest { .. } => "ProjectStudioKnowledgeGraphRequest",
                 Ps::KnowledgeGraphResponse { .. } => "ProjectStudioKnowledgeGraphResponse",
                 Ps::TentaGrafStatusRequest { .. } => "ProjectStudioTentaGrafStatusRequest",
@@ -1964,7 +2114,9 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::TaskNotPursuedRequest { .. } => "ProjectStudioTaskNotPursuedRequest",
                 Ps::TaskNotPursuedResult { .. } => "ProjectStudioTaskNotPursuedResult",
                 Ps::TaskTransferPreviewRequest { .. } => "ProjectStudioTaskTransferPreviewRequest",
-                Ps::TaskTransferPreviewResponse { .. } => "ProjectStudioTaskTransferPreviewResponse",
+                Ps::TaskTransferPreviewResponse { .. } => {
+                    "ProjectStudioTaskTransferPreviewResponse"
+                }
                 Ps::TaskTransferRequest { .. } => "ProjectStudioTaskTransferRequest",
                 Ps::TaskTransferResult { .. } => "ProjectStudioTaskTransferResult",
                 Ps::TaskKeyResolveRequest { .. } => "ProjectStudioTaskKeyResolveRequest",
@@ -2001,6 +2153,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::CreatorGrantSetResult { .. } => "ProjectStudioCreatorGrantSetResult",
                 Ps::SourcesListRequest { .. } => "ProjectStudioSourcesListRequest",
                 Ps::SourcesListResponse { .. } => "ProjectStudioSourcesListResponse",
+                Ps::NotesListRequest { .. } => "ProjectStudioNotesListRequest",
+                Ps::NotesWatchRequest { .. } => "ProjectStudioNotesWatchRequest",
+                Ps::NotesListResponse { .. } => "ProjectStudioNotesListResponse",
+                Ps::NotesChanges { .. } => "ProjectStudioNotesChanges",
+                Ps::ChatAccessWatchRequest { .. } => "ProjectStudioChatAccessWatchRequest",
+                Ps::ChatVisibility { .. } => "ProjectStudioChatVisibility",
                 Ps::SourceUploadChunkRequest { .. } => "ProjectStudioSourceUploadChunkRequest",
                 Ps::SourceUploadChunkResponse { .. } => "ProjectStudioSourceUploadChunkResponse",
                 Ps::SourceCreateRequest { .. } => "ProjectStudioSourceCreateRequest",
@@ -2120,9 +2278,15 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::TaskLinksListRequest { .. } => "ProjectStudioTaskLinksListRequest",
                 Ps::TaskLinkSaveRequest { .. } => "ProjectStudioTaskLinkSaveRequest",
                 Ps::TaskLinkDeleteRequest { .. } => "ProjectStudioTaskLinkDeleteRequest",
-                Ps::AttachmentUploadStatusRequest { .. } => "ProjectStudioAttachmentUploadStatusRequest",
-                Ps::AttachmentUploadChunkRequest { .. } => "ProjectStudioAttachmentUploadChunkRequest",
-                Ps::AttachmentUploadCancelRequest { .. } => "ProjectStudioAttachmentUploadCancelRequest",
+                Ps::AttachmentUploadStatusRequest { .. } => {
+                    "ProjectStudioAttachmentUploadStatusRequest"
+                }
+                Ps::AttachmentUploadChunkRequest { .. } => {
+                    "ProjectStudioAttachmentUploadChunkRequest"
+                }
+                Ps::AttachmentUploadCancelRequest { .. } => {
+                    "ProjectStudioAttachmentUploadCancelRequest"
+                }
                 Ps::AttachmentPreviewRequest { .. } => "ProjectStudioAttachmentPreviewRequest",
                 Ps::TaskArchiveResult { .. } => "ProjectStudioTaskArchiveResult",
                 Ps::TaskHandoverRequest { .. } => "ProjectStudioTaskHandoverRequest",
@@ -2133,9 +2297,15 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::TaskLinksListResponse { .. } => "ProjectStudioTaskLinksListResponse",
                 Ps::TaskLinkSaveResult { .. } => "ProjectStudioTaskLinkSaveResult",
                 Ps::TaskLinkDeleteResult { .. } => "ProjectStudioTaskLinkDeleteResult",
-                Ps::AttachmentUploadStatusResponse { .. } => "ProjectStudioAttachmentUploadStatusResponse",
-                Ps::AttachmentUploadChunkResponse { .. } => "ProjectStudioAttachmentUploadChunkResponse",
-                Ps::AttachmentUploadCancelResult { .. } => "ProjectStudioAttachmentUploadCancelResult",
+                Ps::AttachmentUploadStatusResponse { .. } => {
+                    "ProjectStudioAttachmentUploadStatusResponse"
+                }
+                Ps::AttachmentUploadChunkResponse { .. } => {
+                    "ProjectStudioAttachmentUploadChunkResponse"
+                }
+                Ps::AttachmentUploadCancelResult { .. } => {
+                    "ProjectStudioAttachmentUploadCancelResult"
+                }
                 Ps::AttachmentPreviewResponse { .. } => "ProjectStudioAttachmentPreviewResponse",
                 Ps::TaskCommentAddRequest { .. } => "ProjectStudioTaskCommentAddRequest",
                 Ps::TaskCommentAddResponse { .. } => "ProjectStudioTaskCommentAddResponse",
@@ -2274,13 +2444,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                         Access::CatalogueGetResponse { .. } => "ProjectStudioCatalogueGetResponse",
                         Access::FunctionSaveRequest { .. } => "ProjectStudioFunctionSaveRequest",
                         Access::FunctionSaveResult { .. } => "ProjectStudioFunctionSaveResult",
-                        Access::FunctionDeleteRequest { .. } => "ProjectStudioFunctionDeleteRequest",
+                        Access::FunctionDeleteRequest { .. } => {
+                            "ProjectStudioFunctionDeleteRequest"
+                        }
                         Access::FunctionDeleteResult { .. } => "ProjectStudioFunctionDeleteResult",
-                        Access::MemberAccessSetRequest { .. } => "ProjectStudioMemberAccessSetRequest",
-                        Access::MemberAccessSetResult { .. } => "ProjectStudioMemberAccessSetResult",
+                        Access::MemberAccessSetRequest { .. } => {
+                            "ProjectStudioMemberAccessSetRequest"
+                        }
+                        Access::MemberAccessSetResult { .. } => {
+                            "ProjectStudioMemberAccessSetResult"
+                        }
                     }
                 }
-
             }
         }
         MessageBody::CodeStudioBody(p) => {
@@ -2566,6 +2741,22 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Bp::BridgeKeySetActiveResponse { .. } => "BusBridgeKeySetActiveResponse",
                 Bp::BridgeCursorResetRequest { .. } => "BusBridgeCursorResetRequest",
                 Bp::BridgeCursorResetResponse { .. } => "BusBridgeCursorResetResponse",
+                Bp::LogQueryRequest { .. } => "BusLogQueryRequest",
+                Bp::LogQueryResponse { .. } => "BusLogQueryResponse",
+                Bp::LogExternalScriptRequest { .. } => "BusLogExternalScriptRequest",
+                Bp::LogExternalScriptResponse { .. } => "BusLogExternalScriptResponse",
+                Bp::LogSourcesRequest { .. } => "BusLogSourcesRequest",
+                Bp::LogSourcesResponse { .. } => "BusLogSourcesResponse",
+                Bp::StatsQueryRequest { .. } => "BusStatsQueryRequest",
+                Bp::StatsQueryResponse { .. } => "BusStatsQueryResponse",
+                Bp::StatsSubscribeRequest { .. } => "BusStatsSubscribeRequest",
+                Bp::StatsEvent { .. } => "BusStatsEvent",
+                Bp::StatsExternalScriptRequest { .. } => "BusStatsExternalScriptRequest",
+                Bp::StatsExternalScriptResponse { .. } => "BusStatsExternalScriptResponse",
+                Bp::StatsSettingsGetRequest => "BusStatsSettingsGetRequest",
+                Bp::StatsSettingsGetResponse { .. } => "BusStatsSettingsGetResponse",
+                Bp::StatsSettingsSetRequest { .. } => "BusStatsSettingsSetRequest",
+                Bp::StatsSettingsSetResponse { .. } => "BusStatsSettingsSetResponse",
             }
         }
         MessageBody::TentaNasBody(p) => {
@@ -2710,7 +2901,9 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Tn::ElasticArrayPlanResponse { .. } => "TentaNasElasticArrayPlanResponse",
                 Tn::ElasticArrayCreateRequest { .. } => "TentaNasElasticArrayCreateRequest",
                 Tn::ElasticArrayImportScanRequest { .. } => "TentaNasElasticArrayImportScanRequest",
-                Tn::ElasticArrayImportScanResponse { .. } => "TentaNasElasticArrayImportScanResponse",
+                Tn::ElasticArrayImportScanResponse { .. } => {
+                    "TentaNasElasticArrayImportScanResponse"
+                }
                 Tn::ElasticArrayImportRequest { .. } => "TentaNasElasticArrayImportRequest",
                 Tn::ElasticArraysListRequest {} => "TentaNasElasticArraysListRequest",
                 Tn::ElasticArraysListResponse { .. } => "TentaNasElasticArraysListResponse",
@@ -2721,8 +2914,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Tn::ElasticArrayScrubRequest { .. } => "TentaNasElasticArrayScrubRequest",
                 Tn::ElasticArrayFixRequest { .. } => "TentaNasElasticArrayFixRequest",
                 Tn::ElasticArrayAddDiskRequest { .. } => "TentaNasElasticArrayAddDiskRequest",
-                Tn::ElasticArrayAddDiskAbortRequest { .. } => "TentaNasElasticArrayAddDiskAbortRequest",
-                Tn::ElasticArrayReplaceDiskRequest { .. } => "TentaNasElasticArrayReplaceDiskRequest",
+                Tn::ElasticArrayAddDiskAbortRequest { .. } => {
+                    "TentaNasElasticArrayAddDiskAbortRequest"
+                }
+                Tn::ElasticArrayReplaceDiskRequest { .. } => {
+                    "TentaNasElasticArrayReplaceDiskRequest"
+                }
                 Tn::ElasticArrayDestroyRequest { .. } => "TentaNasElasticArrayDestroyRequest",
                 Tn::ElasticArrayMoverRequest { .. } => "TentaNasElasticArrayMoverRequest",
                 Tn::ElasticMoverScheduleSetRequest { .. } => {
@@ -2732,9 +2929,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Tn::ElasticScrubScheduleSetRequest { .. } => {
                     "TentaNasElasticScrubScheduleSetRequest"
                 }
-                Tn::ElasticFolderCacheSetRequest { .. } => {
-                    "TentaNasElasticFolderCacheSetRequest"
-                }
+                Tn::ElasticFolderCacheSetRequest { .. } => "TentaNasElasticFolderCacheSetRequest",
                 Tn::SharingStopRequest {} => "TentaNasSharingStopRequest",
             }
         }
@@ -3122,6 +3317,168 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::BreachListResponse { .. } => "SlaBreachListResponse",
             }
         }
+        MessageBody::S3Body(p) => {
+            use tentaflow_protocol::s3::S3Payload as S;
+            // A request for one bucket only goes by its own name.
+            let p = match p {
+                S::BoundRequest { request, .. } => request,
+                p => p,
+            };
+            match p {
+                S::BoundRequest { .. } => "S3BoundRequest",
+                S::NodeStatusRequest { .. } => "S3NodeStatusRequest",
+                S::NodeStatusResponse { .. } => "S3NodeStatusResponse",
+                S::NodeSettingsSetRequest { .. } => "S3NodeSettingsSetRequest",
+                S::NodeSettingsSetResponse { .. } => "S3NodeSettingsSetResponse",
+                S::AccessLogVerifyRequest { .. } => "S3AccessLogVerifyRequest",
+                S::AccessLogVerifyResponse { .. } => "S3AccessLogVerifyResponse",
+                S::BucketListRequest { .. } => "S3BucketListRequest",
+                S::BucketListResponse { .. } => "S3BucketListResponse",
+                S::BucketCreateRequest { .. } => "S3BucketCreateRequest",
+                S::BucketCreateResponse { .. } => "S3BucketCreateResponse",
+                S::BucketDeleteRequest { .. } => "S3BucketDeleteRequest",
+                S::BucketDeleteResponse { .. } => "S3BucketDeleteResponse",
+                S::KeyListRequest { .. } => "S3KeyListRequest",
+                S::KeyListResponse { .. } => "S3KeyListResponse",
+                S::KeyCreateRequest { .. } => "S3KeyCreateRequest",
+                S::KeyCreateResponse { .. } => "S3KeyCreateResponse",
+                S::KeyRotateRequest { .. } => "S3KeyRotateRequest",
+                S::KeyRotateResponse { .. } => "S3KeyRotateResponse",
+                S::KeySetStatusRequest { .. } => "S3KeySetStatusRequest",
+                S::KeySetStatusResponse { .. } => "S3KeySetStatusResponse",
+                S::KeyDeleteRequest { .. } => "S3KeyDeleteRequest",
+                S::KeyDeleteResponse { .. } => "S3KeyDeleteResponse",
+                S::AclListRequest { .. } => "S3AclListRequest",
+                S::AclListResponse { .. } => "S3AclListResponse",
+                S::AclSetRequest { .. } => "S3AclSetRequest",
+                S::AclSetResponse { .. } => "S3AclSetResponse",
+                S::AclClearRequest { .. } => "S3AclClearRequest",
+                S::AclClearResponse { .. } => "S3AclClearResponse",
+                S::BucketSetArchiveRequest { .. } => "S3BucketSetArchiveRequest",
+                S::BucketSetArchiveResponse { .. } => "S3BucketSetArchiveResponse",
+                S::BucketQuotaSetRequest { .. } => "S3BucketQuotaSetRequest",
+                S::BucketQuotaSetResponse { .. } => "S3BucketQuotaSetResponse",
+                S::QuotaSetRequest { .. } => "S3QuotaSetRequest",
+                S::QuotaSetResponse { .. } => "S3QuotaSetResponse",
+                S::QuotaListRequest { .. } => "S3QuotaListRequest",
+                S::QuotaListResponse { .. } => "S3QuotaListResponse",
+                S::BucketEventsGetRequest { .. } => "S3BucketEventsGetRequest",
+                S::BucketEventsGetResponse { .. } => "S3BucketEventsGetResponse",
+                S::BucketEventsSetRequest { .. } => "S3BucketEventsSetRequest",
+                S::BucketEventsSetResponse { .. } => "S3BucketEventsSetResponse",
+                S::QuiesceRequest { .. } => "S3QuiesceRequest",
+                S::QuiesceResponse { .. } => "S3QuiesceResponse",
+                S::ResumeRequest { .. } => "S3ResumeRequest",
+                S::ResumeResponse { .. } => "S3ResumeResponse",
+                S::LifecycleRunRequest { .. } => "S3LifecycleRunRequest",
+                S::LifecycleRunResponse { .. } => "S3LifecycleRunResponse",
+                S::SpaceTemplateListRequest { .. } => "S3SpaceTemplateListRequest",
+                S::SpaceTemplateListResponse { .. } => "S3SpaceTemplateListResponse",
+                S::SpaceCreateRequest { .. } => "S3SpaceCreateRequest",
+                S::SpaceCreateResponse { .. } => "S3SpaceCreateResponse",
+                S::BucketSecurityGetRequest { .. } => "S3BucketSecurityGetRequest",
+                S::BucketSecurityGetResponse { .. } => "S3BucketSecurityGetResponse",
+                S::BucketEncryptionSetRequest { .. } => "S3BucketEncryptionSetRequest",
+                S::BucketEncryptionSetResponse { .. } => "S3BucketEncryptionSetResponse",
+                S::BucketPolicySetRequest { .. } => "S3BucketPolicySetRequest",
+                S::BucketPolicySetResponse { .. } => "S3BucketPolicySetResponse",
+                S::BucketPublicAccessBlockSetRequest { .. } => {
+                    "S3BucketPublicAccessBlockSetRequest"
+                }
+                S::BucketPublicAccessBlockSetResponse { .. } => {
+                    "S3BucketPublicAccessBlockSetResponse"
+                }
+                S::SecurityGetRequest { .. } => "S3SecurityGetRequest",
+                S::SecurityGetResponse { .. } => "S3SecurityGetResponse",
+                S::SecuritySetRequest { .. } => "S3SecuritySetRequest",
+                S::SecuritySetResponse { .. } => "S3SecuritySetResponse",
+                S::KekRotateRequest { .. } => "S3KekRotateRequest",
+                S::KekRotateResponse { .. } => "S3KekRotateResponse",
+                S::StsRotateRequest { .. } => "S3StsRotateRequest",
+                S::StsRotateResponse { .. } => "S3StsRotateResponse",
+                S::StsRevokeRequest { .. } => "S3StsRevokeRequest",
+                S::StsRevokeResponse { .. } => "S3StsRevokeResponse",
+                S::KeyBundleExportRequest { .. } => "S3KeyBundleExportRequest",
+                S::KeyBundleExportResponse { .. } => "S3KeyBundleExportResponse",
+                S::KeyBundleImportRequest { .. } => "S3KeyBundleImportRequest",
+                S::KeyBundleImportResponse { .. } => "S3KeyBundleImportResponse",
+                S::VolumeOrphansRequest { .. } => "S3VolumeOrphansRequest",
+                S::VolumeOrphansResponse { .. } => "S3VolumeOrphansResponse",
+                S::VolumeOrphanAdoptRequest { .. } => "S3VolumeOrphanAdoptRequest",
+                S::VolumeOrphanAdoptResponse { .. } => "S3VolumeOrphanAdoptResponse",
+                S::VolumeOrphanPurgeRequest { .. } => "S3VolumeOrphanPurgeRequest",
+                S::VolumeOrphanPurgeResponse { .. } => "S3VolumeOrphanPurgeResponse",
+                S::VolumeClaimRequest { .. } => "S3VolumeClaimRequest",
+                S::VolumeClaimResponse { .. } => "S3VolumeClaimResponse",
+                S::RemovedInstanceKeysListRequest { .. } => "S3RemovedInstanceKeysListRequest",
+                S::RemovedInstanceKeysListResponse { .. } => "S3RemovedInstanceKeysListResponse",
+                S::RemovedInstanceKeysExportRequest { .. } => "S3RemovedInstanceKeysExportRequest",
+                S::RemovedInstanceKeysExportResponse { .. } => {
+                    "S3RemovedInstanceKeysExportResponse"
+                }
+                S::RemovedInstanceKeysPurgeRequest { .. } => "S3RemovedInstanceKeysPurgeRequest",
+                S::RemovedInstanceKeysPurgeResponse { .. } => "S3RemovedInstanceKeysPurgeResponse",
+                S::RemovedInstanceKeysPurgeStopRequest { .. } => {
+                    "S3RemovedInstanceKeysPurgeStopRequest"
+                }
+                S::RemovedInstanceKeysPurgeStopResponse { .. } => {
+                    "S3RemovedInstanceKeysPurgeStopResponse"
+                }
+                S::HostListRequest { .. } => "S3HostListRequest",
+                S::HostListResponse { .. } => "S3HostListResponse",
+                S::HostRemoveRequest { .. } => "S3HostRemoveRequest",
+                S::HostRemoveResponse { .. } => "S3HostRemoveResponse",
+                S::BucketConfigGetRequest { .. } => "S3BucketConfigGetRequest",
+                S::BucketConfigGetResponse { .. } => "S3BucketConfigGetResponse",
+                S::BucketVersioningSetRequest { .. } => "S3BucketVersioningSetRequest",
+                S::BucketVersioningSetResponse { .. } => "S3BucketVersioningSetResponse",
+                S::BucketLockSetRequest { .. } => "S3BucketLockSetRequest",
+                S::BucketLockSetResponse { .. } => "S3BucketLockSetResponse",
+                S::BucketCleanupSetRequest { .. } => "S3BucketCleanupSetRequest",
+                S::BucketCleanupSetResponse { .. } => "S3BucketCleanupSetResponse",
+                S::BucketCorsSetRequest { .. } => "S3BucketCorsSetRequest",
+                S::BucketCorsSetResponse { .. } => "S3BucketCorsSetResponse",
+                S::BucketTagsSetRequest { .. } => "S3BucketTagsSetRequest",
+                S::BucketTagsSetResponse { .. } => "S3BucketTagsSetResponse",
+                S::BucketAccessGetRequest { .. } => "S3BucketAccessGetRequest",
+                S::BucketAccessGetResponse { .. } => "S3BucketAccessGetResponse",
+                S::BucketAccessSetRequest { .. } => "S3BucketAccessSetRequest",
+                S::BucketAccessSetResponse { .. } => "S3BucketAccessSetResponse",
+                S::SubjectFindRequest { .. } => "S3SubjectFindRequest",
+                S::SubjectFindResponse { .. } => "S3SubjectFindResponse",
+                S::BucketRightsRequest { .. } => "S3BucketRightsRequest",
+                S::BucketRightsResponse { .. } => "S3BucketRightsResponse",
+                S::SharedBucketListRequest { .. } => "S3SharedBucketListRequest",
+                S::SharedBucketListResponse { .. } => "S3SharedBucketListResponse",
+                S::KeyRightsRequest { .. } => "S3KeyRightsRequest",
+                S::KeyRightsResponse { .. } => "S3KeyRightsResponse",
+                S::InstanceOverviewRequest { .. } => "S3InstanceOverviewRequest",
+                S::InstanceOverviewResponse { .. } => "S3InstanceOverviewResponse",
+                S::CertificateGetRequest { .. } => "S3CertificateGetRequest",
+                S::CertificateGetResponse { .. } => "S3CertificateGetResponse",
+                S::ObjectListRequest { .. } => "S3ObjectListRequest",
+                S::ObjectListResponse { .. } => "S3ObjectListResponse",
+                S::ObjectVersionListRequest { .. } => "S3ObjectVersionListRequest",
+                S::ObjectVersionListResponse { .. } => "S3ObjectVersionListResponse",
+                S::ObjectHeadRequest { .. } => "S3ObjectHeadRequest",
+                S::ObjectHeadResponse { .. } => "S3ObjectHeadResponse",
+                S::ObjectPresignRequest { .. } => "S3ObjectPresignRequest",
+                S::ObjectPresignResponse { .. } => "S3ObjectPresignResponse",
+                S::ObjectDeleteRequest { .. } => "S3ObjectDeleteRequest",
+                S::ObjectDeleteResponse { .. } => "S3ObjectDeleteResponse",
+                S::ObjectRestoreRequest { .. } => "S3ObjectRestoreRequest",
+                S::ObjectRestoreResponse { .. } => "S3ObjectRestoreResponse",
+                S::ObjectPurgeRequest { .. } => "S3ObjectPurgeRequest",
+                S::ObjectPurgeResponse { .. } => "S3ObjectPurgeResponse",
+                S::ObjectPurgeStatusRequest { .. } => "S3ObjectPurgeStatusRequest",
+                S::ObjectRetentionSetRequest { .. } => "S3ObjectRetentionSetRequest",
+                S::ObjectRetentionSetResponse { .. } => "S3ObjectRetentionSetResponse",
+                S::ObjectLegalHoldSetRequest { .. } => "S3ObjectLegalHoldSetRequest",
+                S::ObjectLegalHoldSetResponse { .. } => "S3ObjectLegalHoldSetResponse",
+                S::ObjectTagsSetRequest { .. } => "S3ObjectTagsSetRequest",
+                S::ObjectTagsSetResponse { .. } => "S3ObjectTagsSetResponse",
+            }
+        }
     }
 }
 
@@ -3235,8 +3592,10 @@ mod wire_name_guard {
     /// Names declared on the wire that no handler anywhere implements. Each one
     /// is a wire shape somebody added and nobody built - checked by grep, not
     /// assumed - and NOT a registration anybody forgot.
-    const UNIMPLEMENTED_ON_THE_WIRE: &[&str] =
-        &["MeetingWakeWordRequest", "ContainerLogStreamRequest"];
+    const UNIMPLEMENTED_ON_THE_WIRE: &[&str] = &[
+        "MeetingWakeWordRequest",
+        "ContainerLogStreamRequest",
+    ];
 
     /// Every request name this node can utter must reach a handler.
     ///
@@ -3310,6 +3669,53 @@ mod wire_name_guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The key bundle and its passphrase never reach the frame log (plan
+    /// decision P9), neither on the way in nor on the way out.
+    #[test]
+    fn s3_key_bundle_frames_are_sensitive() {
+        use tentaflow_protocol::s3::{S3Payload as P, S3Secret};
+        let id = || "i1".to_string();
+        for body in [
+            P::KeyBundleExportRequest {
+                instance_id: id(),
+                passphrase: S3Secret::new("correct horse battery"),
+            },
+            P::KeyBundleExportResponse {
+                instance_id: id(),
+                bundle: "sealed".into(),
+                key_ids: vec![],
+            },
+            P::KeyBundleImportRequest {
+                instance_id: id(),
+                bundle: "sealed".into(),
+                passphrase: S3Secret::new("correct horse battery"),
+            },
+            P::KeyBundleImportResponse {
+                instance_id: id(),
+                source_instance_id: id(),
+                imported: vec![],
+                replaced: vec![],
+                already_present: vec![],
+                ignored_sts: vec![],
+                sts_key_id: "sts-1".into(),
+            },
+            P::RemovedInstanceKeysExportRequest {
+                instance_id: id(),
+                passphrase: S3Secret::new("correct horse battery"),
+            },
+            P::RemovedInstanceKeysExportResponse {
+                instance_id: id(),
+                bundle: "sealed".into(),
+                key_ids: vec![],
+            },
+        ] {
+            assert!(is_sensitive_variant(&MessageBody::S3Body(body)));
+        }
+        assert!(!is_sensitive_variant(&MessageBody::S3Body(
+            P::StsRotateRequest { instance_id: id() }
+        )));
+    }
 
     #[tokio::test]
     async fn initial_password_rotation_blocks_actions_and_verifies_current_password() {

@@ -306,6 +306,8 @@ async fn ask_knowledge<F, Fut>(
     org: &str,
     user_id: &str,
     sources: &[String],
+    bound: Option<&KnowledgeScope>,
+    set: Option<&KnowledgeSet>,
     run: F,
 ) -> std::result::Result<String, String>
 where
@@ -317,7 +319,7 @@ where
     let mut refused = Vec::new();
     for raw in sources {
         let minted = KnowledgeHandle::parse(raw)
-            .and_then(|handle| KnowledgeScope::for_project(org, handle.project_id(), user_id));
+            .and_then(|handle| KnowledgeScope::resolve(org, user_id, &handle, bound, set));
         match minted {
             Ok(scope) => {
                 asked.push(raw.as_str());
@@ -330,7 +332,7 @@ where
         // Every handle was refused: nothing to run.
         Err(_) => None,
         Ok(set) if set.sources().len() == 1 => {
-            Some(ask_one(set.sources()[0].clone(), org, user_id, &run).await)
+            Some(ask_one(set.sources()[0].clone(), user_id, &run).await)
         }
         Ok(set) => Some(ask_set(set, user_id, &run).await),
     };
@@ -359,22 +361,16 @@ where
 
 /// One source asked alone, bound and finished the way the source's chat does
 /// it: the answer leaves through `finish_answer`.
-async fn ask_one<F, Fut>(
-    scope: KnowledgeScope,
-    org: &str,
-    user_id: &str,
-    run: &F,
-) -> Result<String>
+async fn ask_one<F, Fut>(scope: KnowledgeScope, user_id: &str, run: &F) -> Result<String>
 where
     F: Fn(KnowledgeBinding) -> Fut,
     Fut: std::future::Future<Output = Result<FlowEnvelope>>,
 {
     let label = scope.label().to_string();
-    let project_id = scope.source_id().to_string();
-    let answered = run(KnowledgeBinding::One(scope)).await?;
+    let answered = run(KnowledgeBinding::One(scope.clone())).await?;
     // Access is read again after the run: it may have been withdrawn while
     // the flow worked.
-    project_knowledge::require_member(org, &project_id, user_id)?;
+    scope.recheck(user_id)?;
     let settled = crate::project_studio::citations::finish_answer(
         answered.payload.as_text().unwrap_or_default(),
         &answered.meta,
@@ -529,6 +525,7 @@ impl ToolExecNodeAdapter {
                 }
             }
             FlowToolTarget::Knowledge => {
+                ctx.protect_documents();
                 let org = ctx
                     .org_id
                     .clone()
@@ -545,41 +542,55 @@ impl ToolExecNodeAdapter {
                     }
                 }
                 if sources.is_empty() {
-                    sources = match project_knowledge::readable_projects(&org, user_id) {
+                    sources = match KnowledgeHandle::available(&org, user_id) {
                         Ok(projects) => projects
                             .into_iter()
-                            .map(|record| KnowledgeHandle::Project(record.project_id).to_string())
+                            .map(|handle| handle.to_string())
                             .collect(),
                         Err(e) => return error_result(call, e.to_string()),
                     };
                 }
                 if sources.is_empty() {
-                    return error_result(call, "the user has no knowledge source to ask".to_string());
+                    return error_result(
+                        call,
+                        "the user has no knowledge source to ask".to_string(),
+                    );
                 }
                 let skipped = sources.len().saturating_sub(flow_tools::MAX_ASKED_SOURCES);
                 sources.truncate(flow_tools::MAX_ASKED_SOURCES);
                 let flow_id = tool.flow_id.as_str();
-                let asked = ask_knowledge(&org, user_id, &sources, |binding| {
-                    let mut child = ctx.clone();
-                    // The flow answers the question it was handed, not the
-                    // caller's chat.
-                    child.session_id = None;
-                    match binding {
-                        KnowledgeBinding::One(scope) => {
-                            child.knowledge = Some(Arc::new(scope));
-                            child.knowledge_set = None;
+                let asked = ask_knowledge(
+                    &org,
+                    user_id,
+                    &sources,
+                    ctx.knowledge.as_deref(),
+                    ctx.knowledge_set.as_deref(),
+                    |binding| {
+                        let mut child = ctx.clone();
+                        // The flow answers the question it was handed, not the
+                        // caller's chat.
+                        child.session_id = None;
+                        match binding {
+                            KnowledgeBinding::One(scope) => {
+                                ctx.protect_knowledge(&scope);
+                                child.knowledge = Some(Arc::new(scope));
+                                child.knowledge_set = None;
+                            }
+                            KnowledgeBinding::Several(set) => {
+                                for source in set.sources() {
+                                    ctx.protect_knowledge(source);
+                                }
+                                child.knowledge = None;
+                                child.knowledge_set = Some(Arc::new(set));
+                            }
                         }
-                        KnowledgeBinding::Several(set) => {
-                            child.knowledge = None;
-                            child.knowledge_set = Some(Arc::new(set));
-                        }
-                    }
-                    let envelope = crate::project_studio::rag_settings::search_envelope(
-                        question.to_string(),
-                        None,
-                    );
-                    async move { runner.run(flow_id, envelope, &child, 1, false).await }
-                })
+                        let envelope = crate::project_studio::rag_settings::search_envelope(
+                            question.to_string(),
+                            None,
+                        );
+                        async move { runner.run(flow_id, envelope, &child, 1, false).await }
+                    },
+                )
                 .await;
                 let mut output = match asked {
                     Ok(output) => output,
@@ -662,6 +673,112 @@ impl ToolExecNodeAdapter {
         CoreToolName::from_public_name(name)
             .map(|c| c.is_case_save())
             .unwrap_or(false)
+    }
+
+    /// True for `core.document_purposes` / `core.document_create`.
+    fn is_document(name: &str) -> bool {
+        CoreToolName::from_public_name(name)
+            .map(|c| c.is_document())
+            .unwrap_or(false)
+    }
+
+    /// Runs one document builtin as the run's user: purposes are filtered by
+    /// the user's groups on every call, and a created file is recorded under
+    /// the run's conversation so the chat shows it below the answer.
+    async fn run_document_call(
+        db: &crate::db::DbPool,
+        ctx: &ExecutionContext,
+        principal: &AgentPrincipal,
+        envelope: &FlowEnvelope,
+        call: &LlmToolCall,
+    ) -> ToolCallResult {
+        use crate::documents::service;
+        let Some(user_id) = principal.user_id().map(str::to_string) else {
+            return error_result(
+                call,
+                format!("tool '{}' requires a user identity", call.name),
+            );
+        };
+        let org_id = ctx
+            .org_id
+            .clone()
+            .unwrap_or_else(|| DEFAULT_ORG_ID.to_string());
+        let caller = service::Caller {
+            org_id: &org_id,
+            user_id: Some(&user_id),
+            is_admin: false,
+        };
+        let ok = |content: Value| ToolCallResult {
+            tool_call_id: call.id.clone(),
+            name: call.name.clone(),
+            content: content.to_string(),
+            success: true,
+        };
+        if CoreToolName::from_public_name(&call.name) == Some(CoreToolName::DocumentPurposes) {
+            return match service::purposes_for(db, &caller) {
+                Ok(purposes) => ok(serde_json::json!({
+                    "purposes": purposes
+                        .iter()
+                        .map(|p| serde_json::json!({
+                            "id": p.id,
+                            "name": p.name,
+                            "description": p.description,
+                            "formats": p.formats.iter().map(|f| f.as_str()).collect::<Vec<_>>(),
+                            "instructions": p.instructions,
+                        }))
+                        .collect::<Vec<_>>()
+                })),
+                Err(e) => error_result(call, format!("document purposes: {e:#}")),
+            };
+        }
+        let args: Value = match serde_json::from_str(&call.arguments) {
+            Ok(v) => v,
+            Err(e) => return error_result(call, format!("invalid arguments JSON: {e}")),
+        };
+        let text = |key: &str| args.get(key).and_then(Value::as_str);
+        let (Some(purpose), Some(format)) = (text("purpose"), text("format")) else {
+            return error_result(call, "`purpose` and `format` are required".to_string());
+        };
+        let Some(content) = text("content").filter(|c| !c.trim().is_empty()) else {
+            return error_result(
+                call,
+                "`content` is required: the whole document written as Markdown".to_string(),
+            );
+        };
+        let session = envelope
+            .meta
+            .get(super::conversation_history::CONVERSATION_META_KEY)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| ctx.session_id.clone());
+        let request = service::Request {
+            purpose,
+            format,
+            file_name: text("file_name"),
+            content: service::Content::Markdown {
+                text: content,
+                title: text("title"),
+                subtitle: text("subtitle"),
+            },
+            source: "chat",
+            session_id: session.as_deref(),
+        };
+        match service::generate(db, &caller, &request).await {
+            Ok(doc) => ok(serde_json::json!({
+                "created": true,
+                "document_id": doc.id,
+                "file_name": doc.file_name,
+                "format": doc.format.as_str(),
+                "size_bytes": doc.size_bytes,
+                "note": "The file is attached to your answer for the user to download."
+            })),
+            Err(service::GenerateError::Internal(e)) => {
+                tracing::warn!(error = %format!("{e:#}"), "document_create failed");
+                error_result(call, "the document could not be saved on this node".to_string())
+            }
+            Err(e) => error_result(call, e.to_string()),
+        }
     }
 
     /// True for `core.task_complete` - the sink of a process agent step.
@@ -940,9 +1057,9 @@ impl ToolExecNodeAdapter {
         envelope: &FlowEnvelope,
         call: &LlmToolCall,
         args: &Value,
-        org: &str,
         user_id: &str,
-        targets: Vec<(String, String)>,
+        targets: Vec<KnowledgeScope>,
+        label_sources: bool,
     ) -> ToolCallResult {
         // A small model re-sends the query that just failed it. The
         // same words find the same fragments, so a repeat is dropped,
@@ -988,8 +1105,8 @@ impl ToolExecNodeAdapter {
             .await;
         // Access is read again after the model call: it may have been
         // withdrawn while the embedding was computed.
-        for (project_id, _) in &targets {
-            if let Err(error) = project_knowledge::require_member(org, project_id, user_id) {
+        for scope in &targets {
+            if let Err(error) = scope.recheck(user_id) {
                 return error_result(call, error.to_string());
             }
         }
@@ -1003,39 +1120,49 @@ impl ToolExecNodeAdapter {
         let pool_size = (top_k * SEARCH_POOL_FACTOR / queries.len())
             .max(top_k)
             .min(project_knowledge::MAX_TOP_K as usize);
+        for scope in &targets {
+            ctx.protect_knowledge(scope);
+        }
         let mut pools = Vec::with_capacity(queries.len());
         for (query, query_vec) in queries.iter().zip(&vectors) {
             let mut per_project = Vec::with_capacity(targets.len());
-            for (project_id, project_name) in &targets {
-                match project_knowledge::search(
-                    &ctx.vectors,
-                    org,
-                    project_id,
-                    query_vec,
-                    Some(query),
-                    &source_ids,
-                    pool_size,
-                ) {
-                    Ok(hits) => per_project.push(
-                        hits.into_iter()
-                            .map(|mut hit| {
-                                if !project_name.is_empty() {
-                                    hit.project_name = project_name.clone();
-                                    hit.project_id = project_id.clone();
-                                }
-                                hit
-                            })
-                            .collect(),
-                    ),
+            for scope in &targets {
+                let mut hits = match scope
+                    .search(
+                        &ctx.vectors,
+                        user_id,
+                        query,
+                        query_vec,
+                        &source_ids,
+                        pool_size,
+                    )
+                    .await
+                {
+                    Ok(hits) => hits,
                     Err(error) => return error_result(call, error.to_string()),
+                };
+                if label_sources
+                    && scope.kind() == crate::services::knowledge::KnowledgeKind::Project
+                {
+                    for hit in &mut hits {
+                        if hit.source_kind != "addon" {
+                            hit.project_name = scope.label().to_owned();
+                            hit.project_id = scope.source_id().to_owned();
+                        }
+                    }
                 }
+                per_project.push(hits);
             }
             // Scores of different collections are not one scale, so several
             // sources give their fragments in turns, best of each first. Each
             // keeps the depth a search of it alone would have, up to what the
             // reranking model is asked to read at once.
             let merged = (pool_size * targets.len()).min(project_knowledge::MAX_TOP_K as usize);
-            let pool = project_knowledge::interleave_hits(per_project, merged);
+            let pool = crate::services::knowledge::interleave_hits(
+                per_project,
+                merged,
+                project_knowledge::KnowledgeHit::key,
+            );
             pools.push(pool);
         }
         // Every wording is ranked against its own words, then the
@@ -1048,7 +1175,19 @@ impl ToolExecNodeAdapter {
                 .map(|(query, pool)| Self::rerank_hits(ctx, query, pool, top_k)),
         )
         .await;
-        let hits = project_knowledge::interleave_hits(ranked, top_k);
+        for scope in &targets {
+            if scope.has_shared_input() {
+                ctx.mark_shared_input();
+            }
+            if let Err(error) = scope.recheck(user_id) {
+                return error_result(call, error.to_string());
+            }
+        }
+        let hits = crate::services::knowledge::interleave_hits(
+            ranked,
+            top_k,
+            project_knowledge::KnowledgeHit::key,
+        );
         let output = project_knowledge::hits_to_json_bounded(
             &hits,
             SEARCH_FRAGMENT_CHARS,
@@ -1135,47 +1274,48 @@ impl ToolExecNodeAdapter {
                         ),
                     );
                 }
-                let targets: Vec<(String, String)> = set
-                    .sources()
-                    .iter()
-                    .map(|source| (source.source_id().to_string(), source.label().to_string()))
-                    .collect();
-                return Self::search_sources(ctx, envelope, call, &args, &org, user_id, targets)
-                    .await;
+                return Self::search_sources(
+                    ctx,
+                    envelope,
+                    call,
+                    &args,
+                    user_id,
+                    set.sources().to_vec(),
+                    true,
+                )
+                .await;
             }
             if !is_search {
                 return error_result(call, "missing required argument 'source'".to_string());
             }
             // A question that names no source is asked of every source the
             // user may read: the model need not guess which one holds it.
-            let mut targets: Vec<(String, String)> =
-                match project_knowledge::readable_projects(&org, user_id) {
-                    Ok(projects) => projects
-                        .into_iter()
-                        .map(|record| (record.project_id, record.name))
-                        .collect(),
-                    Err(e) => return error_result(call, e.to_string()),
-                };
-            targets.truncate(project_knowledge::MAX_SEARCHED_SOURCES);
-            return Self::search_sources(ctx, envelope, call, &args, &org, user_id, targets).await;
+            let targets = KnowledgeHandle::available(&org, user_id).and_then(|handles| {
+                handles
+                    .into_iter()
+                    .take(project_knowledge::MAX_SEARCHED_SOURCES)
+                    .map(|handle| KnowledgeScope::for_handle(&org, &handle, user_id))
+                    .collect::<Result<Vec<_>>>()
+            });
+            return match targets {
+                Ok(scopes) => {
+                    Self::search_sources(ctx, envelope, call, &args, user_id, scopes, true).await
+                }
+                Err(e) => error_result(call, e.to_string()),
+            };
         };
-        // A source outside the run's set is refused like a missing one.
-        if set.is_some_and(|set| set.get(&handle).is_none()) {
-            return error_result(call, project_knowledge::access_denied().to_string());
-        }
-        let scope = match KnowledgeScope::for_project(&org, handle.project_id(), user_id) {
-            Ok(scope) => scope,
-            Err(e) => return error_result(call, e.to_string()),
-        };
-        // In a run over several sources every fragment names its project, so
-        // the context and the footnotes keep the projects apart.
+        let scope =
+            match KnowledgeScope::resolve(&org, user_id, &handle, ctx.knowledge.as_deref(), set) {
+                Ok(scope) => scope,
+                Err(e) => return error_result(call, e.to_string()),
+            };
         let in_set = set.is_some();
         if is_search {
-            let label = if in_set { scope.label().to_string() } else { String::new() };
-            let targets = vec![(scope.source_id().to_string(), label)];
-            return Self::search_sources(ctx, envelope, call, &args, &org, user_id, targets).await;
+            return Self::search_sources(ctx, envelope, call, &args, user_id, vec![scope], in_set)
+                .await;
         }
 
+        ctx.protect_knowledge(&scope);
         let outcome = match tool {
             Some(CoreToolName::KnowledgeSources) => {
                 scope.catalog().and_then(|catalog| catalog.sources_json())
@@ -1256,9 +1396,7 @@ impl ToolExecNodeAdapter {
                         };
                         let outcome =
                             summary::digest_rows(&model, rows, total, focus, budget).await;
-                        if let Err(error) =
-                            project_knowledge::require_member(&org, scope.source_id(), user_id)
-                        {
+                        if let Err(error) = scope.recheck(user_id) {
                             return error_result(call, error.to_string());
                         }
                         outcome
@@ -1272,7 +1410,25 @@ impl ToolExecNodeAdapter {
             Ok(mut output) => {
                 // The overview of one project of a set enters the run's source
                 // list under that project (`label_overview`), beside the others.
-                if in_set {
+                if scope.has_shared_input() {
+                    ctx.mark_shared_input();
+                }
+                if let Err(error) = scope.recheck(user_id) {
+                    return error_result(call, error.to_string());
+                }
+                if let Some(fields) = output.as_object_mut() {
+                    fields.insert(
+                        "handle".to_string(),
+                        Value::String(scope.handle().to_string()),
+                    );
+                    if scope.kind() == crate::services::knowledge::KnowledgeKind::AddonSource {
+                        fields.insert(
+                            "source_name".into(),
+                            Value::String(scope.label().to_string()),
+                        );
+                    }
+                }
+                if in_set && scope.kind() == crate::services::knowledge::KnowledgeKind::Project {
                     if let Some(fields) = output.as_object_mut() {
                         fields.insert(
                             crate::services::knowledge::PROJECT_ID_KEY.into(),
@@ -1302,6 +1458,7 @@ impl ToolExecNodeAdapter {
     async fn run_manager_call(
         manager: &AgentRunManager,
         caller: &CallerRun,
+        ctx: &ExecutionContext,
         call: &LlmToolCall,
     ) -> ToolCallResult {
         let args: Value = match serde_json::from_str(&call.arguments) {
@@ -1312,7 +1469,7 @@ impl ToolExecNodeAdapter {
         };
         let outcome = match CoreToolName::from_public_name(&call.name) {
             Some(CoreToolName::AgentSpawn) => manager.handle_agent_spawn(caller, &args).await,
-            Some(CoreToolName::AgentWait) => manager.handle_agent_wait(caller, &args).await,
+            Some(CoreToolName::AgentWait) => manager.handle_agent_wait(caller, &args, ctx).await,
             Some(CoreToolName::AgentList) => manager.handle_agent_list(caller),
             Some(CoreToolName::AgentCancel) => manager.handle_agent_cancel(caller, &args),
             _ => Err(anyhow!(
@@ -1523,7 +1680,12 @@ impl ToolExecNodeAdapter {
             ctx.progress.clone(),
             ctx.progress_scope.clone(),
         );
-        let expected_org = ctx.org_id.clone();
+        // A run without an organization acts in the default one, where
+        // org-less data lives.
+        let org_id = ctx
+            .org_id
+            .clone()
+            .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
         let outcome = tokio::task::spawn_blocking(move || {
             service.dispatch_addon_tool_in_run(
                 &name,
@@ -1531,7 +1693,7 @@ impl ToolExecNodeAdapter {
                 &user_id,
                 preauthorized,
                 parent,
-                expected_org.as_deref(),
+                &org_id,
             )
         })
         .await;
@@ -1560,6 +1722,7 @@ impl ToolExecNodeAdapter {
         run_id: &str,
         calls: &[LlmToolCall],
         results: &[ToolCallResult],
+        private: bool,
         started_at: chrono::DateTime<chrono::Utc>,
     ) {
         for (call, result) in calls.iter().zip(results.iter()) {
@@ -1568,7 +1731,7 @@ impl ToolExecNodeAdapter {
             } else {
                 result.name.split_once('.').map(|(a, _)| a)
             };
-            let error_message = if result.success {
+            let error_message = if result.success || private {
                 None
             } else {
                 Some(result.content.as_str())
@@ -1579,8 +1742,8 @@ impl ToolExecNodeAdapter {
                     tool_call_id: &result.tool_call_id,
                     addon_id,
                     tool_name: &result.name,
-                    arguments: &call.arguments,
-                    output: &result.content,
+                    arguments: if private { "{}" } else { &call.arguments },
+                    output: if private { "" } else { &result.content },
                     success: result.success,
                     error_message,
                     started_at,
@@ -1633,8 +1796,12 @@ impl ToolExecNodeAdapter {
         tools_json: &str,
         default_budget: Duration,
         call: &LlmToolCall,
+        read_only: bool,
     ) -> ToolCallResult {
-        if ctx.progress.wants_io() {
+        if Self::is_knowledge(&call.name) {
+            ctx.protect_documents();
+        }
+        if ctx.progress.wants_io() && !ctx.has_private_documents() {
             ctx.progress.emit(
                 &ctx.progress_scope,
                 ProgressEvent::ToolIo {
@@ -1652,41 +1819,80 @@ impl ToolExecNodeAdapter {
             },
         );
 
-        let inner = Self::dispatch_inner(
-            service,
-            flows,
-            manager,
-            ctx,
-            principal,
-            caller,
-            run_id,
-            parent_run_id,
-            envelope,
-            tools_json,
-            call,
+        // A permission prompt has a separate deadline. Start the execution
+        // budget only when the user has approved this particular call.
+        let meta = process_sink::sealed_meta(
+            service.db(),
+            &ctx.request_id,
+            ctx.nested_agent,
+            &envelope.meta,
         );
-        let result = match Self::tool_budget(&call.name, default_budget) {
-            None => inner.await,
-            Some(budget) => match tokio::time::timeout(budget, inner).await {
-                Ok(result) => result,
-                // Blad ustrukturyzowany, a nie awaria flow: model widzi, ze
-                // narzedzie nie zdazylo, i moze sprobowac inaczej. Przerwanie
-                // dziala przez DROP futures - zadanie `spawn_blocking`, ktore juz
-                // ruszylo, dobiegnie konca w tle, tylko jego wynik zostanie
-                // porzucony. To granica tego mechanizmu i powod, dla ktorego
-                // `core.exec` ma wlasny, twardszy limit w sandboxie.
-                Err(_) => error_result(
-                    call,
-                    format!(
-                        "tool '{}' exceeded its {} s budget",
-                        call.name,
-                        budget.as_secs()
+        let withheld = envelope
+            .meta
+            .get(super::agent_context::WITHHELD_TOOLS_META)
+            .and_then(|tools| tools.get(&call.name))
+            .and_then(|note| note.as_str());
+        let result = if !service.tool_allowed_in_run(tools_json, &meta, &call.name) {
+            error_result(call, format!("tool '{}' not in agent allowlist", call.name))
+        } else if let Some(note) = withheld {
+            error_result(
+                call,
+                format!("tool '{}' is not available in this turn: {note}", call.name),
+            )
+        } else if ctx.has_shared_input()
+            && !read_only
+            && !matches!(
+                CoreToolName::from_public_name(&call.name),
+                Some(
+                    CoreToolName::AskUser
+                        | CoreToolName::AgentWait
+                        | CoreToolName::SkillView
+                        | CoreToolName::TaskList
+                        | CoreToolName::DocumentPurposes
+                )
+            )
+            && !Self::confirm_write(manager, ctx, principal, run_id, parent_run_id, call).await
+        {
+            error_result(
+                call,
+                "The user did not approve this action after reading shared content.".to_owned(),
+            )
+        } else {
+            let inner = Self::dispatch_inner(
+                service,
+                flows,
+                manager,
+                ctx,
+                principal,
+                caller,
+                run_id,
+                parent_run_id,
+                envelope,
+                call,
+            );
+            match Self::tool_budget(&call.name, default_budget) {
+                None => inner.await,
+                Some(budget) => match tokio::time::timeout(budget, inner).await {
+                    Ok(result) => result,
+                    // Blad ustrukturyzowany, a nie awaria flow: model widzi, ze
+                    // narzedzie nie zdazylo, i moze sprobowac inaczej. Przerwanie
+                    // dziala przez DROP futures - zadanie `spawn_blocking`, ktore juz
+                    // ruszylo, dobiegnie konca w tle, tylko jego wynik zostanie
+                    // porzucony. To granica tego mechanizmu i powod, dla ktorego
+                    // `core.exec` ma wlasny, twardszy limit w sandboxie.
+                    Err(_) => error_result(
+                        call,
+                        format!(
+                            "tool '{}' exceeded its {} s budget",
+                            call.name,
+                            budget.as_secs()
+                        ),
                     ),
-                ),
-            },
+                },
+            }
         };
 
-        if ctx.progress.wants_io() {
+        if ctx.progress.wants_io() && !ctx.has_private_documents() {
             ctx.progress.emit(
                 &ctx.progress_scope,
                 ProgressEvent::ToolIo {
@@ -1730,6 +1936,61 @@ impl ToolExecNodeAdapter {
         }
     }
 
+    /// Content supplied by another author can influence a tool request.
+    /// Consent for the tool itself is independent of consent for this action.
+    async fn confirm_write(
+        manager: Option<&AgentRunManager>,
+        ctx: &ExecutionContext,
+        principal: &AgentPrincipal,
+        run_id: &str,
+        parent_run_id: Option<&str>,
+        call: &LlmToolCall,
+    ) -> bool {
+        let Some(user) = principal.user_id() else {
+            return false;
+        };
+        let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
+            return false;
+        };
+        let targets = [
+            "path",
+            "file",
+            "target",
+            "destination",
+            "repository",
+            "project_id",
+            "name",
+        ]
+        .into_iter()
+        .filter_map(|k| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .map(|s| format!("{k} = {:?}", s.chars().take(128).collect::<String>()))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+        let prompt = format!(
+            "Shared documents were read during this run. Allow one call to {}? {}",
+            call.name, targets
+        );
+        let yes = "Allow once";
+        let (answer, waited) = crate::agents::run_ask_user(
+            &crate::agents::interaction_registry_global(),
+            manager,
+            ctx.progress.as_ref(),
+            &ctx.progress_scope,
+            run_id,
+            parent_run_id,
+            Some(user),
+            prompt.trim(),
+            &["Deny".into(), yes.into()],
+            DEFAULT_PERMISSION_TIMEOUT,
+        )
+        .await;
+        ctx.extend_deadline(waited);
+        answer == crate::agents::wrap_user_reply(yes) && !ctx.cancel_token.is_cancelled()
+    }
+
     /// Rozdzielacz wywolan. Bez pomiaru czasu i bez zdarzen postepu - te trzyma
     /// `dispatch_one`, zeby przekroczony budzet tez zamykal pare start/koniec.
     #[allow(clippy::too_many_arguments)]
@@ -1743,28 +2004,9 @@ impl ToolExecNodeAdapter {
         run_id: &str,
         parent_run_id: Option<&str>,
         envelope: &FlowEnvelope,
-        tools_json: &str,
         call: &LlmToolCall,
     ) -> ToolCallResult {
-        let meta = process_sink::sealed_meta(
-            service.db(),
-            &ctx.request_id,
-            ctx.nested_agent,
-            &envelope.meta,
-        );
-        let withheld = envelope
-            .meta
-            .get(super::agent_context::WITHHELD_TOOLS_META)
-            .and_then(|tools| tools.get(&call.name))
-            .and_then(|note| note.as_str());
-        if !service.tool_allowed_in_run(&tools_json, &meta, &call.name) {
-            error_result(call, format!("tool '{}' not in agent allowlist", call.name))
-        } else if let Some(note) = withheld {
-            error_result(
-                call,
-                format!("tool '{}' is not available in this turn: {note}", call.name),
-            )
-        } else if Self::is_process_sink(&call.name) {
+        if Self::is_process_sink(&call.name) {
             Self::run_task_complete_call(service, &ctx.request_id, ctx.nested_agent, envelope, call)
                 .await
         } else if CoreToolName::from_public_name(&call.name)
@@ -1781,7 +2023,7 @@ impl ToolExecNodeAdapter {
             .await
         } else if Self::is_subagent_control(&call.name) {
             match (&manager, run_id.is_empty()) {
-                (Some(mgr), false) => Self::run_manager_call(mgr, &caller, call).await,
+                (Some(mgr), false) => Self::run_manager_call(mgr, &caller, ctx, call).await,
                 (Some(_), true) => error_result(
                     call,
                     "sub-agent control requires a managed run context".to_string(),
@@ -1797,6 +2039,8 @@ impl ToolExecNodeAdapter {
             Self::run_knowledge_call(ctx, principal, envelope, call).await
         } else if Self::is_case_save(&call.name) {
             Self::run_case_save_call(ctx, &principal, envelope, call).await
+        } else if Self::is_document(&call.name) {
+            Self::run_document_call(service.db(), ctx, principal, envelope, call).await
         } else if Self::is_code_studio(&call.name) {
             Self::run_code_studio_call(
                 &service,
@@ -2025,6 +2269,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
                         &tools_json,
                         tool_budget,
                         &group[0],
+                        Self::is_parallel_safe(&group[0].name, &addon_tools),
                     )
                     .await,
                 );
@@ -2043,6 +2288,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
                         &tools_json,
                         tool_budget,
                         call,
+                        true,
                     )
                 });
                 results.extend(futures::future::join_all(futures_iter).await);
@@ -2054,7 +2300,14 @@ impl NodeAdapter for ToolExecNodeAdapter {
         // audit keeps the full output; only the model-facing message is cut).
         if !run_id.is_empty() {
             let run_id = run_id.as_str();
-            Self::audit_results(&service, run_id, &calls, &results, started_at);
+            Self::audit_results(
+                &service,
+                run_id,
+                &calls,
+                &results,
+                ctx.has_private_documents(),
+                started_at,
+            );
             let step = serde_json::json!({
                 "kind": "tool_exec",
                 "calls": results
@@ -2388,6 +2641,51 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn knowledge_write_requires_the_operators_explicit_one_time_reply() {
+        use crate::agents::{interaction_registry_global, InteractionReply, QuestionReply};
+        use crate::flow_engine::dispatchers::ProgressSink;
+
+        struct Operator(&'static str);
+        impl ProgressSink for Operator {
+            fn emit(&self, _: &str, event: ProgressEvent) {
+                if let ProgressEvent::UserQuestion {
+                    interaction_id,
+                    choices,
+                    ..
+                } = event
+                {
+                    assert_eq!(choices, ["Deny", "Allow once"]);
+                    let registry = interaction_registry_global();
+                    let card = registry.info(&interaction_id).unwrap();
+                    assert_eq!(card.user_id.as_deref(), Some("researcher"));
+                    assert!(registry.reply(
+                        &interaction_id,
+                        InteractionReply::Question(QuestionReply {
+                            answer: self.0.into(),
+                        }),
+                    ));
+                }
+            }
+        }
+
+        let mut ctx = stub_ctx();
+        let principal =
+            AgentPrincipal::new(Some("researcher".into()), None, ctx.origin, ctx.actor());
+        let call = LlmToolCall {
+            id: "write".into(),
+            name: "core.fs_write".into(),
+            arguments: json!({"path":"follow-up.txt"}).to_string(),
+        };
+        for reply in ["Allow once", "Deny", "Allow once again"] {
+            ctx.progress = Arc::new(Operator(reply));
+            let allowed =
+                ToolExecNodeAdapter::confirm_write(None, &ctx, &principal, "research", None, &call)
+                    .await;
+            assert_eq!(allowed, reply == "Allow once");
+        }
+    }
+
     /// Which source `core.knowledge_search` reads, with the precedence the
     /// project tool always had: the call's `source` handle, else the source
     /// Core bound to the run, and never a `project_id` written into meta. A
@@ -2578,13 +2876,13 @@ mod tests {
                 .execute(
                     "UPDATE project_members SET expires_at='2000-01-01T00:00:00Z' \
                      WHERE project_id=?1 AND user_id=?2",
-                    rusqlite::params![beta.project_id(), reader],
+                    rusqlite::params![beta.project_id().unwrap(), reader],
                 )
                 .expect("withdraw during the run");
             let answered = answered_over(&binding);
             async move { Ok::<_, anyhow::Error>(answered) }
         };
-        let refused = ask_knowledge(org, &reader, &handles, &run)
+        let refused = ask_knowledge(org, &reader, &handles, None, None, &run)
             .await
             .expect_err("no answer leaves");
         assert!(refused.contains("knowledge source not found or access denied"), "{refused}");

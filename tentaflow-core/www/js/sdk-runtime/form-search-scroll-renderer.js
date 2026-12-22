@@ -12,14 +12,17 @@ import {
   assertOnlyKnownFields,
 } from './data-chart-shared.js';
 import { parseDimensionToken } from './data-specialised-renderer.js';
+import { ICON_NAMES } from './icon-renderer.js';
+import { DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // SearchBox (0x0307)
 // =============================================================================
 
 export const SEARCHBOX_TAG = 0x0307;
-const SEARCHBOX_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
+const SEARCHBOX_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 const SEARCH_VARIANTS = new Set(['default', 'subtle', 'prominent']);
+const SEARCH_SIZES = new Set(['sm', 'md', 'lg']);
 
 export function renderSearchBox(component, ctx) {
   assertOnlyKnownFields(component.fields, SEARCHBOX_FIELD_KEYS, 'SearchBox');
@@ -44,11 +47,18 @@ export function renderSearchBox(component, ctx) {
   const actionIdRaw = ctx.readField(component.fields, 5);
   const onSearchActionId = actionIdRaw == null
     ? null : requireString(actionIdRaw, 'SearchBox.on_search_action_id');
+  // Key 6 (lane) is for Core, which picks the action's lane from it; the browser ignores it.
+  const sizeRaw = ctx.readField(component.fields, 7);
+  const size = sizeRaw == null ? 'md' : requireEnum(sizeRaw, SEARCH_SIZES, 'SearchBox.size');
+
+  const iconRaw = ctx.readField(component.fields, 8);
+  const icon = iconRaw == null ? null : requireEnum(iconRaw, ICON_NAMES, 'SearchBox.icon');
 
   const el = document.createElement('tf-searchbox');
-  el.classList.add(`tf-searchbox--variant-${variant}`);
+  el.classList.add(`tf-searchbox--variant-${variant}`, `tf-searchbox--size-${size}`);
+  if (icon !== null) el.setAttribute('icon', icon);
   el.setAttribute('debounce', String(debounceMs));
-  if (shortcutHint != null) el.setAttribute('data-shortcut-hint', shortcutHint);
+  if (shortcutHint != null) el.setAttribute('shortcut', shortcutHint);
 
   // Reactive placeholder (required BindRef).
   const applyPlaceholder = () => {
@@ -69,7 +79,7 @@ export function renderSearchBox(component, ctx) {
   }
   const initialLabel = resolveBindRef(component.a11y.label, ctx.store);
   if (typeof initialLabel !== 'string' || initialLabel.trim().length === 0) {
-    throw new TypeError(
+    throw new DisplayError(
       'SearchBox.a11y.label must resolve to non-blank string at initial render'
     );
   }
@@ -102,10 +112,12 @@ export function renderSearchBox(component, ctx) {
   // event and re-emit a single synthetic event tagged `__tfReemit`:
   //   - 'search' → { query, action_id }  (Combobox/Autocomplete remote shape)
   //   - 'input' / 'change' → { value, kind: 'tstr' } (Input/Textarea shape)
+  // Only edits write back. Commit follows the box's own debounce or Enter,
+  // so a handler need not listen to blur or run its own second timer.
   const reemit = (name, detail) => {
     const ce = new CustomEvent(name, { bubbles: false, detail });
     ce.__tfReemit = true;
-    el.dispatchEvent(name === 'search' ? ce : tagBoundEdit(ce, bindPath));
+    el.dispatchEvent(name === 'input' || name === 'change' ? tagBoundEdit(ce, bindPath) : ce);
   };
   const onSearch = (e) => {
     if (e.__tfReemit) return;
@@ -113,6 +125,7 @@ export function renderSearchBox(component, ctx) {
     const query = e.detail && typeof e.detail.value === 'string'
       ? e.detail.value : el.value;
     reemit('search', { query, action_id: onSearchActionId });
+    reemit('commit', { value: query, kind: 'tstr' });
   };
   const onInput = (e) => {
     if (e.__tfReemit) return;

@@ -22,6 +22,7 @@ use tracing::{debug, warn};
 /// Event systemowy lub addonowy
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Event {
+    pub org_id: String,
     /// Typ eventu (np. "message_received", "addon.started", "model.loaded")
     pub event_type: String,
     /// Addon zrodlowy (None = event systemowy)
@@ -38,15 +39,14 @@ pub struct Event {
 // EventSubscriber - subskrybent eventu
 // =============================================================================
 
-/// Subskrybent eventu - addon + instancja + callback
+/// A subscription belongs to a single worker within its organization.
 #[derive(Debug, Clone)]
 pub struct EventSubscriber {
+    pub org_id: String,
     /// ID addonu subskrybujacego
     pub addon_id: String,
     /// ID instancji addonu
     pub instance_id: String,
-    /// Nazwa guest export do wywolania (domyslnie "on_event")
-    pub callback_name: String,
 }
 
 // =============================================================================
@@ -115,16 +115,25 @@ impl EventBus {
         self.delivered_count.fetch_add(count, Ordering::Relaxed);
     }
 
+    // A concurrent subscribe must not restore a snapshot taken before cleanup.
+    fn update_subscriptions(&self, edit: impl Fn(&mut HashMap<String, Vec<EventSubscriber>>)) {
+        self.subscribers.rcu(|current| {
+            let mut next = (**current).clone();
+            edit(&mut next);
+            Arc::new(next)
+        });
+    }
+
     /// Subskrybuje typ eventu. Zwraca subscription_id.
     pub fn subscribe(&self, event_type: &str, subscriber: EventSubscriber) -> u64 {
         let subscription_id = self.subscription_counter.fetch_add(1, Ordering::Relaxed);
 
-        let mut new_subs = (**self.subscribers.load()).clone();
-        new_subs
-            .entry(event_type.to_string())
-            .or_insert_with(|| Vec::with_capacity(4))
-            .push(subscriber.clone());
-        self.subscribers.store(Arc::new(new_subs));
+        self.update_subscriptions(|new_subs| {
+            new_subs
+                .entry(event_type.to_string())
+                .or_insert_with(|| Vec::with_capacity(4))
+                .push(subscriber.clone());
+        });
 
         debug!(
             "EventBus: addon '{}' subskrybuje '{}' (subscription_id={})",
@@ -164,19 +173,22 @@ impl EventBus {
     }
 
     /// Pobiera liste subskrybentow dla danego typu eventu
-    pub fn get_subscribers(&self, event_type: &str) -> Vec<EventSubscriber> {
+    pub fn get_subscribers(&self, org_id: &str, event_type: &str) -> Vec<EventSubscriber> {
         let subs = self.subscribers.load();
 
         let mut result = Vec::new();
+        let mut collect = |subscribers: &[EventSubscriber]| {
+            result.extend(subscribers.iter().filter(|s| s.org_id == org_id).cloned());
+        };
 
         // Subskrybenci dokladnego typu
         if let Some(exact) = subs.get(event_type) {
-            result.extend(exact.iter().cloned());
+            collect(exact);
         }
 
         // Subskrybenci wildcard ("*")
         if let Some(wildcard) = subs.get("*") {
-            result.extend(wildcard.iter().cloned());
+            collect(wildcard);
         }
 
         // Subskrybenci z prefix pattern (np. "addon.*" matchuje "addon.started")
@@ -184,7 +196,7 @@ impl EventBus {
             if pattern.ends_with('*') && pattern != "*" {
                 let prefix = &pattern[..pattern.len() - 1];
                 if event_type.starts_with(prefix) {
-                    result.extend(subscribers.iter().cloned());
+                    collect(subscribers);
                 }
             }
         }
@@ -194,24 +206,19 @@ impl EventBus {
 
     /// Odsubskrybowuje addon z danego typu eventu
     pub fn unsubscribe(&self, addon_id: &str, event_type: &str) {
-        let mut new_subs = (**self.subscribers.load()).clone();
-        if let Some(subscribers) = new_subs.get_mut(event_type) {
-            subscribers.retain(|s| s.addon_id != addon_id);
-            if subscribers.is_empty() {
-                new_subs.remove(event_type);
+        self.update_subscriptions(|new_subs| {
+            if let Some(subscribers) = new_subs.get_mut(event_type) {
+                subscribers.retain(|s| s.addon_id != addon_id);
+                if subscribers.is_empty() {
+                    new_subs.remove(event_type);
+                }
             }
-        }
-        self.subscribers.store(Arc::new(new_subs));
+        });
     }
 
     /// Odsubskrybowuje addon ze wszystkich typow eventow
     pub fn unsubscribe_all(&self, addon_id: &str) {
-        let mut new_subs = (**self.subscribers.load()).clone();
-        new_subs.values_mut().for_each(|subscribers| {
-            subscribers.retain(|s| s.addon_id != addon_id);
-        });
-        new_subs.retain(|_, v| !v.is_empty());
-        self.subscribers.store(Arc::new(new_subs));
+        self.remove_subscribers(|s| s.addon_id == addon_id);
 
         debug!(
             "EventBus: addon '{}' odsubskrybowany ze wszystkich eventow",
@@ -219,14 +226,16 @@ impl EventBus {
         );
     }
 
-    /// Odsubskrybowuje konkretna instancje
-    pub fn unsubscribe_instance(&self, instance_id: &str) {
-        let mut new_subs = (**self.subscribers.load()).clone();
-        new_subs.values_mut().for_each(|subscribers| {
-            subscribers.retain(|s| s.instance_id != instance_id);
+    pub(super) fn remove_subscribers(&self, remove: impl Fn(&EventSubscriber) -> bool) {
+        if !self.subscribers.load().values().flatten().any(&remove) {
+            return;
+        }
+        self.update_subscriptions(|new_subs| {
+            new_subs.values_mut().for_each(|subscribers| {
+                subscribers.retain(|s| !remove(s));
+            });
+            new_subs.retain(|_, v| !v.is_empty());
         });
-        new_subs.retain(|_, v| !v.is_empty());
-        self.subscribers.store(Arc::new(new_subs));
     }
 
     /// Pobiera ostatnie N eventow z ring buffer
@@ -374,19 +383,19 @@ mod tests {
         let bus = EventBus::new();
 
         let sub = EventSubscriber {
+            org_id: "org-a".into(),
             addon_id: "test.addon".to_string(),
             instance_id: "inst-1".to_string(),
-            callback_name: "on_event".to_string(),
         };
 
         bus.subscribe("message_received", sub.clone());
 
-        let subs = bus.get_subscribers("message_received");
+        let subs = bus.get_subscribers("org-a", "message_received");
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].addon_id, "test.addon");
 
         // Brak subskrybentow dla innego typu
-        let subs2 = bus.get_subscribers("model_loaded");
+        let subs2 = bus.get_subscribers("org-a", "model_loaded");
         assert_eq!(subs2.len(), 0);
     }
 
@@ -395,14 +404,14 @@ mod tests {
         let bus = EventBus::new();
 
         let sub = EventSubscriber {
+            org_id: "org-a".into(),
             addon_id: "test.addon".to_string(),
             instance_id: "inst-1".to_string(),
-            callback_name: "on_event".to_string(),
         };
 
         bus.subscribe("*", sub);
 
-        let subs = bus.get_subscribers("anything");
+        let subs = bus.get_subscribers("org-a", "anything");
         assert_eq!(subs.len(), 1);
     }
 
@@ -411,16 +420,16 @@ mod tests {
         let bus = EventBus::new();
 
         let sub = EventSubscriber {
+            org_id: "org-a".into(),
             addon_id: "test.addon".to_string(),
             instance_id: "inst-1".to_string(),
-            callback_name: "on_event".to_string(),
         };
 
         bus.subscribe("test_event", sub);
-        assert_eq!(bus.get_subscribers("test_event").len(), 1);
+        assert_eq!(bus.get_subscribers("org-a", "test_event").len(), 1);
 
         bus.unsubscribe("test.addon", "test_event");
-        assert_eq!(bus.get_subscribers("test_event").len(), 0);
+        assert_eq!(bus.get_subscribers("org-a", "test_event").len(), 0);
     }
 
     #[test]
@@ -431,9 +440,9 @@ mod tests {
         let bus = EventBus::new();
 
         let sub = EventSubscriber {
+            org_id: "org-a".into(),
             addon_id: "meeting-recorder".to_string(),
             instance_id: "recorder-inst-1".to_string(),
-            callback_name: "on_transcript".to_string(),
         };
 
         bus.subscribe("meeting.transcript", sub);
@@ -441,6 +450,7 @@ mod tests {
         // Act - publikacja eventu transkrypcji
         let now = chrono::Utc::now();
         bus.publish(Event {
+            org_id: "org-a".into(),
             event_type: "meeting.transcript".to_string(),
             source_addon: None,
             source_user: None,
@@ -453,10 +463,9 @@ mod tests {
         });
 
         // Assert - subskrybent jest na liscie
-        let subs = bus.get_subscribers("meeting.transcript");
+        let subs = bus.get_subscribers("org-a", "meeting.transcript");
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].addon_id, "meeting-recorder");
-        assert_eq!(subs[0].callback_name, "on_transcript");
 
         // Assert - event w historii z poprawnymi danymi
         let events = bus.recent_events(1);
@@ -481,9 +490,9 @@ mod tests {
         let bus = EventBus::new();
 
         let sub = EventSubscriber {
+            org_id: "org-a".into(),
             addon_id: "summary-addon".to_string(),
             instance_id: "summary-1".to_string(),
-            callback_name: "on_event".to_string(),
         };
 
         bus.subscribe("meeting.transcript", sub);
@@ -498,6 +507,7 @@ mod tests {
         let now = chrono::Utc::now();
         for (speaker, text) in &speakers {
             bus.publish(Event {
+                org_id: "org-a".into(),
                 event_type: "meeting.transcript".to_string(),
                 source_addon: None,
                 source_user: None,
@@ -527,22 +537,22 @@ mod tests {
         let bus = EventBus::new();
 
         let sub = EventSubscriber {
+            org_id: "org-a".into(),
             addon_id: "meeting-monitor".to_string(),
             instance_id: "monitor-1".to_string(),
-            callback_name: "on_event".to_string(),
         };
 
         bus.subscribe("meeting.*", sub);
 
         // Act & Assert
-        let subs = bus.get_subscribers("meeting.transcript");
+        let subs = bus.get_subscribers("org-a", "meeting.transcript");
         assert_eq!(subs.len(), 1);
 
-        let subs = bus.get_subscribers("meeting.control");
+        let subs = bus.get_subscribers("org-a", "meeting.control");
         assert_eq!(subs.len(), 1);
 
         // Nie matchuje innego prefixu
-        let subs = bus.get_subscribers("addon.started");
+        let subs = bus.get_subscribers("org-a", "addon.started");
         assert_eq!(subs.len(), 0);
     }
 
@@ -555,6 +565,7 @@ mod tests {
         bus.set_dispatch_sender(tx);
 
         bus.publish(Event {
+            org_id: "org-a".into(),
             event_type: "test.evt".to_string(),
             source_addon: Some("addon-a".to_string()),
             source_user: None,
@@ -579,6 +590,7 @@ mod tests {
         // wyladowac w ring bufferze, a licznik published byc zwiekszony.
         let bus = EventBus::new();
         bus.publish(Event {
+            org_id: "org-a".into(),
             event_type: "test.evt".to_string(),
             source_addon: None,
             source_user: None,
@@ -599,6 +611,7 @@ mod tests {
         bus.set_dispatch_sender(tx2);
 
         bus.publish(Event {
+            org_id: "org-a".into(),
             event_type: "test.evt".to_string(),
             source_addon: None,
             source_user: None,
@@ -619,21 +632,21 @@ mod tests {
         let bus = EventBus::new();
 
         let sub = EventSubscriber {
+            org_id: "org-a".into(),
             addon_id: "teams-bot".to_string(),
             instance_id: "teams-1".to_string(),
-            callback_name: "on_event".to_string(),
         };
 
         bus.subscribe("meeting.transcript", sub.clone());
         bus.subscribe("meeting.control", sub);
-        assert_eq!(bus.get_subscribers("meeting.transcript").len(), 1);
-        assert_eq!(bus.get_subscribers("meeting.control").len(), 1);
+        assert_eq!(bus.get_subscribers("org-a", "meeting.transcript").len(), 1);
+        assert_eq!(bus.get_subscribers("org-a", "meeting.control").len(), 1);
 
         // Act
         bus.unsubscribe_all("teams-bot");
 
         // Assert
-        assert_eq!(bus.get_subscribers("meeting.transcript").len(), 0);
-        assert_eq!(bus.get_subscribers("meeting.control").len(), 0);
+        assert_eq!(bus.get_subscribers("org-a", "meeting.transcript").len(), 0);
+        assert_eq!(bus.get_subscribers("org-a", "meeting.control").len(), 0);
     }
 }

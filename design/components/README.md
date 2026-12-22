@@ -39,7 +39,7 @@ gauge+wizard, formularz z tabami, czat, dashboard, widok 3D/kamera).
 | Chip | [chip.md](chip.md) | `tf-chip` | `0x020B` | planowany | + filter-chips/tag-input, Tier 1 |
 | Tooltip | [tooltip.md](tooltip.md) | `tf-tooltip` | `0x010F` | planowany | |
 | Avatar | [avatar.md](avatar.md) | `tf-avatar` | `0x020D` | planowany | |
-| Icon | [icon.md](icon.md) | - (sprite `www/img/icons.svg`) | - | planowany | prymityw `IconRef`, nie osobny tag komponentu |
+| Icon | [icon.md](icon.md) | - (sprite `i-*` inline w `www/index.html`) | - | planowany | prymityw `IconRef`, nie osobny tag komponentu |
 | Card / panel | [card.md](card.md) | `tf-section-card` | `0x0106`/`0x0107` | planowany | `Card` (surowy) + `SectionCard` (z nagłówkiem) |
 | Tabs | [tabs.md](tabs.md) | `tf-tabs` | `0x010B` | planowany | |
 | Modal / dialog | [modal.md](modal.md) | `tf-modal` (+ `tf-window`) | `0x0509` | planowany | dwa komponenty HTML, jeden spec |
@@ -132,6 +132,6 @@ Nie są to komponenty same w sobie, ale infrastruktura, od której zależy każd
 tier - opisana w `../foundations/`, nie tutaj:
 
 - token system - [`../tokens/tokens.json`](../tokens/tokens.json)
-- ikonografia (130 ikon stroke, sprite) - [`../foundations/iconography.md`](../foundations/iconography.md)
+- ikonografia (ikony stroke, jeden sprite) - [`../foundations/iconography.md`](../foundations/iconography.md)
 - i18n (5 języków, dot-path JSON) - poza `design/`, `tentaflow-core/www/i18n/`
 - a11y (focus ring, role ARIA, roving tabindex, live regions) - [`../foundations/accessibility.md`](../foundations/accessibility.md)

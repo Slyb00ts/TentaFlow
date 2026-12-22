@@ -1132,9 +1132,6 @@ impl ModelRuntimeExecutor {
                 model_name,
                 ..
             } => {
-                ctx.enter_hop().map_err(|e| {
-                    ExecutorError::Internal(format!("mesh forward stream hop limit: {}", e))
-                })?;
                 let mesh =
                     self.mesh_manager.read().clone().ok_or_else(|| {
                         ExecutorError::TransportPendingCutover("mesh_forward_stream")
@@ -1143,7 +1140,7 @@ impl ModelRuntimeExecutor {
                     crate::routing::openai_messages_to_protocol(&request.messages);
                 let request_id = uuid::Uuid::new_v4().to_string();
                 let target_model = model_name.clone();
-                let model_request = ModelRequest {
+                let mut model_request = ModelRequest {
                     request_id: request_id.clone(),
                     payload: ModelPayload::Completion(CompletionPayload {
                         model: target_model.clone(),
@@ -1165,6 +1162,7 @@ impl ModelRuntimeExecutor {
                     metadata: None,
                     session_id: None,
                 };
+                Self::prepare_mesh_request(ctx, &mesh, node_id, &mut model_request)?;
                 let payload = tentaflow_protocol::cbor::encode(&model_request).map_err(|e| {
                     ExecutorError::Internal(format!("mesh stream serialize ModelRequest: {}", e))
                 })?;
@@ -1542,9 +1540,7 @@ impl ModelRuntimeExecutor {
                     .await
                     .map_err(|e| ExecutorError::Internal(format!("envelope seed: {e}")))?;
                     // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                    meta.addon_id = ctx.addon_id.clone();
-                    meta.org_id = ctx.org_id.clone();
-                    meta.nested_in_run = ctx.nested_in_run;
+                    ctx.bind_flow(&mut meta);
                     dispatcher
                         .dispatch_by_flow_id(flow_id.clone(), initial, meta)
                         .await
@@ -1577,23 +1573,42 @@ impl ModelRuntimeExecutor {
         Ok(response)
     }
 
-    /// R3b.7 - shared mesh forwarding for chat / embeddings / TTS / STT.
-    /// Bumps `ctx.hop_count` (rejecting loops at `MAX_HOP_COUNT`),
-    /// requires the mesh manager slot to be wired (DB-less router or
-    /// `--no-mesh` returns `TransportPendingCutover` so the caller can
-    /// pick the next candidate or take the legacy fallback), and trusts
-    /// the mesh manager's pre-existing peer authentication (only trusted
-    /// peers ever land in `IrohMeshManager.connections`).
+    fn prepare_mesh_request(
+        ctx: &ExecutionContext,
+        mesh: &crate::mesh::iroh_manager::IrohMeshManager,
+        peer: &str,
+        request: &mut tentaflow_protocol::ModelRequest,
+    ) -> Result<(), ExecutorError> {
+        use tentaflow_protocol::{mesh::MESH_FEATURE_EXACT_MODEL, ModelPayload};
+        let hop = ctx
+            .next_hop()
+            .map_err(|e| ExecutorError::Internal(format!("mesh forward hop limit: {e}")))?;
+        let metadata = request.metadata.get_or_insert_with(Vec::new);
+        metadata.push((super::context::MESH_HOP_HEADER.into(), hop.to_string()));
+        if ctx.exact_model
+            && matches!(
+                request.payload,
+                ModelPayload::Embeddings(_) | ModelPayload::Completion(_)
+            )
+        {
+            if !mesh.supports_document_feature(peer, MESH_FEATURE_EXACT_MODEL) {
+                return Err(ExecutorError::Internal(
+                    "mesh peer cannot pin the requested model".into(),
+                ));
+            }
+            metadata.push((super::context::MESH_EXACT_MODEL_HEADER.into(), "1".into()));
+        }
+        Ok(())
+    }
+
+    /// A failed attempt leaves the route available to the next candidate.
     async fn forward_via_mesh(
         &self,
         target_node_id: &str,
         mut model_request: tentaflow_protocol::ModelRequest,
-        ctx: &mut ExecutionContext,
+        ctx: &ExecutionContext,
     ) -> Result<tentaflow_protocol::ModelResponse, ExecutorError> {
         use tentaflow_protocol::*;
-
-        ctx.enter_hop()
-            .map_err(|e| ExecutorError::Internal(format!("mesh forward hop limit: {}", e)))?;
 
         let mesh = self
             .mesh_manager
@@ -1612,18 +1627,7 @@ impl ModelRuntimeExecutor {
             )));
         }
 
-        // Codex R3b.7 H2: carry hop count across the mesh boundary so
-        // peers can refuse re-forwarding past `MAX_HOP_COUNT`. Without
-        // this an A→B→A cycle resets to 0 on every node and loops
-        // until the underlying QUIC connection breaks.
-        let hop_kv = (
-            crate::services::runtime::context::MESH_HOP_HEADER.to_string(),
-            ctx.hop_count.to_string(),
-        );
-        match model_request.metadata.as_mut() {
-            Some(meta) => meta.push(hop_kv),
-            None => model_request.metadata = Some(vec![hop_kv]),
-        }
+        Self::prepare_mesh_request(ctx, &mesh, target_node_id, &mut model_request)?;
 
         let request_id = model_request.request_id.clone();
         let payload = tentaflow_protocol::cbor::encode(&model_request)
@@ -2143,9 +2147,7 @@ impl ModelRuntimeExecutor {
                 // przez `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
                 // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                meta.addon_id = ctx.addon_id.clone();
-                meta.org_id = ctx.org_id.clone();
-                meta.nested_in_run = ctx.nested_in_run;
+                ctx.bind_flow(&mut meta);
                 let dispatch_result = dispatcher
                     .dispatch_by_flow_id(flow_id.clone(), initial, meta)
                     .await;
@@ -2334,9 +2336,7 @@ impl ModelRuntimeExecutor {
                 // przez `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
                 // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                meta.addon_id = ctx.addon_id.clone();
-                meta.org_id = ctx.org_id.clone();
-                meta.nested_in_run = ctx.nested_in_run;
+                ctx.bind_flow(&mut meta);
                 let dispatch_result = dispatcher
                     .dispatch_by_flow_id(flow_id.clone(), initial, meta)
                     .await;
@@ -2470,6 +2470,15 @@ impl ModelRuntimeExecutor {
         // Bramka wspolbieznosci PRZED wejsciem w guard rekursji: przepustka
         // trzymana jest przez caly przebieg flow i zwalnia sie przy drop, takze
         // przy panice.
+        let _background = if request
+            .knowledge
+            .as_ref()
+            .is_some_and(|s| s.addon_ingest().is_some())
+        {
+            Some(crate::services::ingest_gate::admit_background().await)
+        } else {
+            None
+        };
         let _permit = crate::services::ingest_gate::acquire().await;
 
         let flow_key = format!("{}:ingest", request.model);
@@ -2496,9 +2505,7 @@ impl ModelRuntimeExecutor {
         // directly is a top-level run (0), one reached from inside another
         // flow keeps growing the recursion guard.
         meta.flow_depth = (ctx.flow_stack.len() as u8).saturating_sub(1);
-        meta.addon_id = ctx.addon_id.clone();
-        meta.org_id = ctx.org_id.clone();
-        meta.nested_in_run = ctx.nested_in_run;
+        ctx.bind_flow(&mut meta);
         // A top-level ingest (a project job, an addon call) is a run of its
         // own on the Events log: every block's timing, input and output. A
         // nested one belongs to the run of the flow that reached it.
@@ -2881,13 +2888,8 @@ impl ModelRuntimeExecutor {
             })
         });
 
-        // Konsument RÓWNOLEGŁY: parsujemy do PARSE_PAGE_CONCURRENCY stron naraz.
-        // Każda strona to NIEZALEŻNY dispatch: własny KLON ctx z resetem hopa
-        // (enter_hop inkrementuje hop_count TRWALE; współdzielony ctx tripnąłby
-        // MAX_HOP_COUNT po kilku stronach). Wyniki wracają NIEUPORZĄDKOWANE, więc
-        // niesiemy `page.index` i sortujemy przed merge - `merge_page_responses`
-        // nadaje numery stron po kolejności w Vec.
-        let base_hop = ctx.hop_count;
+        // Pages finish out of order. Keep the original index until the
+        // response merge assigns page numbers in input order.
         let base_ctx = ctx.clone();
         let model = request.model.clone();
         let flow_depth = request.flow_depth;
@@ -2897,7 +2899,6 @@ impl ModelRuntimeExecutor {
         let mut indexed: Vec<(u32, Result<DocumentParseResponse, ExecutorError>)> = page_stream
             .map(|page| {
                 let mut page_ctx = base_ctx.clone();
-                page_ctx.hop_count = base_hop;
                 let model = model.clone();
                 async move {
                     let page_request = DocumentParseRequest {
@@ -3073,9 +3074,7 @@ impl ModelRuntimeExecutor {
                 // `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
                 // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                meta.addon_id = ctx.addon_id.clone();
-                meta.org_id = ctx.org_id.clone();
-                meta.nested_in_run = ctx.nested_in_run;
+                ctx.bind_flow(&mut meta);
                 // Obraz strony wrzucony do BlobStore MUSI być skasowany po
                 // zakończeniu flow (także przy błędzie) - `put` ląduje w trwałym
                 // store (`CompositeBlobStore`), więc bez jawnego `delete` częste
@@ -3117,11 +3116,12 @@ impl ModelRuntimeExecutor {
     /// **ACL is the caller's responsibility.**
     // TODO Chunk 2b: TTS/STT metrics need usage/duration plumbing (audio_ms,
     // char count) before they can feed `model_metrics_rollup`.
-    pub async fn execute_tts(
+    pub(crate) async fn execute_tts(
         &self,
         request: TTSRequest,
         ctx: &mut ExecutionContext,
-    ) -> Result<TtsExecutionResult, ExecutorError> {
+        stream_pcm: bool,
+    ) -> Result<TtsOutput, ExecutorError> {
         let outcome = {
             let snapshot = self.catalog.snapshot();
             let req = ResolveRequest {
@@ -3147,11 +3147,30 @@ impl ModelRuntimeExecutor {
             attempts += 1;
             last_kind = target.telemetry_tag();
             let is_last = idx + 1 == total;
-            match Self::under_slot_policy(
-                &target,
-                is_last,
-                self.dispatch_tts_blocking(&target, request.clone(), ctx),
-            )
+            match Self::under_slot_policy(&target, is_last, async {
+                if stream_pcm {
+                    let ResolvedExecutionTarget::Local {
+                        handle: BackendHandle::Http(client),
+                        model_name,
+                        ..
+                    } = &target
+                    else {
+                        return Err(ExecutorError::Internal(
+                            "VoxCPM2 streaming requires an HTTP service".into(),
+                        ));
+                    };
+                    let mut local = request.clone();
+                    local.model = model_name.clone();
+                    return client
+                        .stream_voxcpm(&local)
+                        .await
+                        .map(TtsOutput::Pcm)
+                        .map_err(|e| call_failed("VoxCPM2 stream", e));
+                }
+                self.dispatch_tts_blocking(&target, request.clone(), ctx)
+                    .await
+                    .map(TtsOutput::Complete)
+            })
             .await
             {
                 Ok(result) => {
@@ -3305,8 +3324,9 @@ impl ModelRuntimeExecutor {
                             Some(db) => {
                                 let db = db.clone();
                                 let raw_fallback = raw.clone();
+                                let language = request.language.clone();
                                 tokio::task::spawn_blocking(move || {
-                                    crate::tts::clean_cache::clean(&raw, &db)
+                                    crate::tts::clean_cache::clean(&raw, language.as_deref(), &db)
                                 })
                                 .await
                                 .unwrap_or(raw_fallback)
@@ -3474,9 +3494,7 @@ impl ModelRuntimeExecutor {
                     ctx.actor.clone(),
                 );
                 // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                meta.addon_id = ctx.addon_id.clone();
-                meta.org_id = ctx.org_id.clone();
-                meta.nested_in_run = ctx.nested_in_run;
+                ctx.bind_flow(&mut meta);
                 let dispatch_result = dispatcher
                     .dispatch_by_flow_id(flow_id.clone(), initial, meta)
                     .await;
@@ -3509,7 +3527,31 @@ impl ModelRuntimeExecutor {
     /// `SttServiceUnavailable`).
     // TODO Chunk 2b: TTS/STT metrics need usage/duration plumbing (audio_ms,
     // transcript tokens) before they can feed `model_metrics_rollup`.
+    ///
+    /// Meeting playback depends on the words the recognizer heard. A global
+    /// replacement must never introduce a wake word into a meeting turn.
     pub async fn execute_stt(
+        &self,
+        request: TranscriptionRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<TranscriptionResponse, ExecutorError> {
+        let capture = crate::ml_studio::speech::Capture::begin(ctx, &request);
+        let language = request.language.clone();
+        let mut response = self.transcribe_uncorrected(request, ctx).await?;
+        if let Some(capture) = capture {
+            capture.save(&response.text, response.language.as_deref());
+        }
+        if ctx.origin == crate::flow_engine::dispatcher::FlowOrigin::Meeting {
+            return Ok(response);
+        }
+        if let Some(db) = &self.db {
+            crate::text_rules::stt::correct_transcription(db, language.as_deref(), &mut response);
+        }
+        Ok(response)
+    }
+
+    /// The engine's own transcription, before STT corrections.
+    pub async fn transcribe_uncorrected(
         &self,
         request: TranscriptionRequest,
         ctx: &mut ExecutionContext,
@@ -3524,14 +3566,21 @@ impl ModelRuntimeExecutor {
 
         // Empty model (handler `/v1/audio/transcriptions` without `model`):
         // any registered local STT service.
-        if request.model.trim().is_empty() {
+        if request.model.trim().is_empty() && !ctx.exact_model {
             return runtime.transcribe(request).await.map_err(stt_runtime_error);
         }
+        // A caller that named its model (dictation through an addon's alias)
+        // is served by that model's own targets or refused, never by
+        // whichever local STT service happens to run.
+        let exact = |why: &str| {
+            ExecutorError::SttBackend(format!("STT model '{}' {why}", request.model))
+        };
 
         let snapshot = self.catalog.snapshot();
         let req = self.build_stt_resolve_request(&request);
         let outcome = match self.resolver.resolve(&req, &snapshot, ctx) {
             Ok(o) => o,
+            Err(e) if ctx.exact_model => return Err(exact(&format!("does not resolve: {e}"))),
             Err(crate::services::runtime::resolver::ResolveError::UnknownModel(_))
             | Err(crate::services::runtime::resolver::ResolveError::CapabilityUnsupported {
                 ..
@@ -3562,6 +3611,9 @@ impl ModelRuntimeExecutor {
 
         let state = self.strategy_state_for(&request.model);
         let ranked = rank(&outcome.candidates, outcome.strategy, &state);
+        if ranked.is_empty() && ctx.exact_model {
+            return Err(exact("has no executable candidate"));
+        }
         if ranked.is_empty() {
             let model = request.model.clone();
             return runtime
@@ -3603,6 +3655,10 @@ impl ModelRuntimeExecutor {
                             tracing::warn!("STT residency ensure_loaded '{}': {}", model_name, e);
                         }
                     }
+                    // The backend serves the catalog model id, not the alias
+                    // the caller named.
+                    let mut request = request;
+                    request.model = model_name;
                     return runtime
                         .transcribe_for_service(service_id, request)
                         .await
@@ -3622,6 +3678,8 @@ impl ModelRuntimeExecutor {
                         None => true,
                     };
                     if is_local {
+                        let mut request = request;
+                        request.model = model_name;
                         return runtime
                             .transcribe_for_service(service_id, request)
                             .await
@@ -3642,6 +3700,7 @@ impl ModelRuntimeExecutor {
                                 avg_logprob_threshold: None,
                                 compression_ratio_threshold: None,
                                 extra_params: None,
+                                exact_model: ctx.exact_model,
                             },
                         }),
                         stream: false,
@@ -3707,6 +3766,11 @@ impl ModelRuntimeExecutor {
             required_output_modalities: &[OutputModality::Text],
         }
     }
+}
+
+pub(crate) enum TtsOutput {
+    Complete(TtsExecutionResult),
+    Pcm(futures::stream::BoxStream<'static, anyhow::Result<Vec<u8>>>),
 }
 
 /// TTS execution outcome with the actual audio container so callers can set
@@ -3840,6 +3904,9 @@ pub(crate) fn tts_request_to_initial_envelope(
     use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
     let mut env = FlowEnvelope::empty();
     env.payload = FlowValue::Text(request.input.clone());
+    // A speech request always wants audio; without the flag the tts node is a
+    // text pass-through and the caller gets back the text it sent.
+    env.set_output_audio(true);
     env.meta.insert(
         "tts_model".into(),
         serde_json::Value::String(request.model.clone()),
@@ -5320,6 +5387,28 @@ mod tests {
             .await
             .expect_err("no dispatcher");
         assert!(matches!(err, ExecutorError::FlowDispatcherUnavailable));
+    }
+
+    /// Regression: a speech request seeded its flow without `output_audio`, so
+    /// the tts node passed the text through and every TTS preview and
+    /// `/v1/audio/speech` call failed with "non-Audio payload kind: Text".
+    #[test]
+    fn a_speech_request_asks_its_flow_for_audio() {
+        let request = crate::api::openai::types::TTSRequest {
+            model: "voice".into(),
+            input: "hello".into(),
+            voice: String::new(),
+            response_format: None,
+            speed: None,
+            language: None,
+        };
+        let (env, _) = tts_request_to_initial_envelope(
+            &request,
+            None,
+            crate::flow_engine::dispatcher::FlowOrigin::Api,
+            crate::flow_engine::dispatcher::FlowActor::api_key("key-1", None),
+        );
+        assert!(env.wants_output_audio());
     }
 
     // RAG C2: per-target `dispatch_rerank_blocking` tests. Embedded has no

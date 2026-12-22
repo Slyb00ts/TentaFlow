@@ -53,6 +53,23 @@ sposobem usunięcia takich zależności. Może zmienić publiczne typy, wymagane
 cechy lub ABI. Dalsza redukcja wymaga migracji konkretnych odbiorców upstream,
 a następnie testów funkcjonalnych i pomiaru czasu oraz rozmiaru builda.
 
+### Serwer S3 (`tentaflow-s3`, s3s 0.17)
+
+`s3s` = 0.17.0 wnosi tylko pośrednio (bez własnej deklaracji w katalogu):
+- `s3s-sigv4`, `s3s-sigv2`, `s3s-multipart`, `s3s-rfc2047` (Apache-2.0):
+  części samego s3s;
+- `jiff`, `jiff-core`, `jiff-static`, `jiff-tzdb`, `jiff-tzdb-platform`
+  (Unlicense OR MIT): daty w nagłówkach i XML;
+- `hex-simd`, `base64-simd`, `vsimd`, `outref`, `transform-stream`, `std-next`,
+  `numeric_cast`, `atoi`, `phf` 0.14, `phf_shared` 0.14 (MIT);
+- `bytestring` (MIT OR Apache-2.0).
+
+`phf` i `phf_shared` 0.14 to piąta wersja obok 0.10-0.13 innych bibliotek.
+s3s wymusił w root `Cargo.lock` podbicia w obrębie tej samej linii: `bytes`
+1.12.1, `http` 1.4.2, `http-body` 1.1.0, `http-body-util` 0.1.4, `time` 0.3.53,
+`arc-swap` 1.9.5, `arrayvec` 0.7.9, `async-trait` 0.1.92, `itoa` 1.0.19,
+`memchr` 2.8.4, `num-conv` 0.2.2, `regex` 1.13.2, `xxhash-rust` 0.8.21.
+
 ## Podobne biblioteki o różnych zadaniach
 
 - `ciborium` obsługuje istniejącą serializację serde, a `minicbor` jawnie

@@ -20,6 +20,8 @@
 // tf-* components only; every visible string comes from i18n project_studio.*.
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { patchHtml, patchKeyedList, setAttr, setRowsIfChanged, setText } from '/js/lib/dom-patch.js';
+import { patchInner } from '/js/lib/patch.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { byId, escapeHtml, escapeAttr, toast, formatBytes } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
@@ -232,10 +234,17 @@ const state = {
   chats: [],
   chatId: null,
   chatMessages: [],
+  chatRequest: 0,
+  chatPreviewRequest: 0,
+  closeCitation: null,
+  stopSessionWatch: null,
+  stopNotesWatch: null,
+  chatAccess: null,
   chatBusy: false,
   chatUnsub: null,
   chatMeter: null,
   chatSampler: null,
+  chatFrame: null,
   chatMetrics: new Map(),
   // Members / settings
   members: [],
@@ -540,12 +549,18 @@ const ProjectStudioScreen = {
     wireGridEvents();
     wireBellEvents(byId('ps-list-view'));
     installNotifListener();
+    document.addEventListener('visibilitychange', refreshVisibleContent);
+    state.stopSessionWatch = ApiBinary.onSessionChange(clearPrivateContent);
     refreshNotifBadge();
     await loadProjects();
     if (params.projectId) await openProject(params.projectId, params);
   },
 
   unmount() {
+    document.removeEventListener('visibilitychange', refreshVisibleContent);
+    state.stopSessionWatch?.();
+    state.stopSessionWatch = null;
+    stopProjectWatches();
     closeAllWindows();
     stopAllJobTracking();
     stopChatStream();
@@ -1669,6 +1684,7 @@ async function openProject(projectId, deep = null) {
     toast(t('project_open_failed'), 'error');
     return;
   }
+  stopProjectWatches();
   stopAllJobTracking();
   stopChatStream();
   stopTestsLive();
@@ -1716,6 +1732,7 @@ function updateProjectRoute(fields = {}) {
 
 function closeProject() {
   state.localAttachments.clear();
+  stopProjectWatches();
   stopAllJobTracking();
   stopChatStream();
   stopArchiveJob();
@@ -1749,7 +1766,7 @@ async function refreshProjectHeader() {
 }
 
 function enabledTabs() {
-  const icons = { overview: 'chart-line', knowledge: 'database', tests: 'list', tasks: 'check', chat: 'message', connections: 'brain', members: 'users', settings: 'settings' };
+  const icons = { overview: 'chart-line', knowledge: 'database', notes: 'file-text', tests: 'list', tasks: 'check', chat: 'message', connections: 'brain', members: 'users', settings: 'settings' };
   return projectTabs(projectAccess()).map((id) => ({ id, icon: icons[id] }));
 }
 
@@ -1864,6 +1881,7 @@ function selectTab(tab) {
 
 async function switchTab(tab) {
   if (!projectTabs(projectAccess()).includes(tab)) tab = 'overview';
+  stopProjectWatches();
   state.tab = tab;
   updateProjectRoute();
   renderTabsValue();
@@ -1878,6 +1896,7 @@ async function switchTab(tab) {
   switch (tab) {
     case 'overview': await renderOverview(); break;
     case 'knowledge': await renderKnowledge(); break;
+    case 'notes': await renderProjectNotes(panel); break;
     case 'tests': await renderTests(); break;
     case 'tasks': await renderTasksTab(); break;
     case 'connections': await renderConnections(); break;
@@ -2419,6 +2438,199 @@ async function renderKnowledgeGraph() {
   byId('ps-graph-mode')?.addEventListener('change', (e) => { mode = e.detail?.value === 'entities' ? 'entities' : 'relations'; draw(); });
   byId('ps-graph-filter')?.addEventListener('search', (e) => { filter = String(e.detail?.value ?? ''); draw(); });
   draw();
+}
+
+function stopProjectWatches() {
+  state.stopNotesWatch?.();
+  state.chatAccess?.dispose();
+}
+
+function clearPrivateContent() {
+  stopChatStream();
+  stopProjectWatches();
+  state.chatId = null;
+  state.chatMessages = [];
+  state.chats = [];
+  state.chatMetrics.clear();
+  if (state.tab === 'chat' || state.tab === 'notes') byId('ps-tab-panel')?.replaceChildren();
+}
+
+function refreshVisibleContent() {
+  if (document.visibilityState !== 'visible') {
+    state.closeCitation?.();
+    state.chatAccess?.pause();
+    return;
+  }
+  state.chatAccess?.schedule();
+  if (state.tab === 'chat' && !state.chatBusy && byId('ps-chat-msgs')) {
+    if (state.chatId) loadChatHistory();
+    refreshChatPreviews();
+  }
+}
+
+async function renderProjectNotes(panel) {
+  const id = projectId();
+  const session = ApiBinary.sessionGeneration();
+  const limit = 50;
+  let page = 1;
+  let search = '';
+  let request = 0;
+  panel.innerHTML = `
+    <tf-section-card title="${escapeAttr(t('tab_notes'))}" icon="file-text">
+      <tf-button slot="actions" id="ps-notes-refresh" variant="ghost" icon="refresh">${escapeHtml(t('refresh'))}</tf-button>
+      <div class="ps-files-toolbar">
+        <tf-searchbox id="ps-notes-filter" debounce="250" placeholder="${escapeAttr(t('notes_filter_placeholder'))}"></tf-searchbox>
+      </div>
+      <tf-table id="ps-notes-table" page-size="${limit}" empty-message="${escapeAttr(t('loading'))}">
+        <tf-column key="title" label="${escapeAttr(t('cases_col_title'))}" fill></tf-column>
+        <tf-column key="author" label="${escapeAttr(t('cases_col_author'))}"></tf-column>
+        <tf-column key="updated" label="${escapeAttr(t('files_col_updated'))}" low-priority></tf-column>
+      </tf-table>
+    </tf-section-card>
+  `;
+  const table = panel.querySelector('#ps-notes-table');
+  const current = () => table.isConnected && state.tab === 'notes'
+    && projectId() === id && ApiBinary.sessionGeneration() === session;
+  const open = (row) => {
+    if (!current() || !row?.addonId || !row.docId || table.hasAttribute('aria-busy')) return;
+    Router.navigate('addon-app', { addonId: row.addonId, panelId: 'main', itemId: row.docId });
+  };
+  table.rowKey = 'key';
+  table.rowActionsKey = (row) => row.key;
+  table.rowActions = (row) => {
+    const button = document.createElement('tf-button');
+    button.setAttribute('variant', 'ghost');
+    button.setAttribute('size', 'sm');
+    button.setAttribute('icon', 'external-link');
+    button.textContent = t('action_open');
+    button.addEventListener('click', () => open(row));
+    return button;
+  };
+  table.addEventListener('row-click', (event) => open(event.detail?.row));
+
+  let unsubscribe = null;
+  let disconnected = false;
+  function stop() {
+    request += 1;
+    unsubscribe?.();
+    unsubscribe = null;
+    table.removeAttribute('aria-busy');
+  }
+
+  const toRow = ({ addonId, docId, title, author, updatedMs }) => ({
+    key: JSON.stringify([addonId, docId]), addonId, docId,
+    title: title || t('chat_untitled'),
+    author: author || '–',
+    updated: updatedMs ? new Date(Number(updatedMs)).toLocaleString(I18n.getLanguage()) : '–',
+  });
+
+  function show(rows, total) {
+    const last = Math.max(1, Math.ceil(total / limit));
+    if (page > last) {
+      page = last;
+      return load();
+    }
+    const message = search ? t('kb_no_results', { query: search }) : t('notes_empty');
+    setAttr(table, 'empty-message', message);
+    setAttr(table, 'page', page);
+    setAttr(table, 'total', total);
+    setRowsIfChanged(table, rows);
+    table.hidden = false;
+    table.removeAttribute('aria-busy');
+  }
+
+  // The stream ends without an error detail on revocation. Clear stale
+  // titles immediately, then determine whether the tab itself still exists.
+  async function ended() {
+    stop();
+    const seq = request;
+    setAttr(table, 'empty-message', t('notes_load_failed'));
+    setAttr(table, 'total', 0);
+    setRowsIfChanged(table, []);
+    table.hidden = false;
+    try {
+      const { project } = await ApiBinary.one('projectStudioProjectGetRequest', { projectId: id });
+      if (request !== seq || !current()) return;
+      if (!project) return closeProject();
+      if (!projectTabs(projectAccess(project)).includes('notes')) {
+        state.project = project;
+        state.tab = 'overview';
+        renderProjectShell();
+        await switchTab(state.tab);
+      }
+    } catch {
+      if (request === seq && current()) closeProject();
+    }
+  }
+
+  // A new filter or page supersedes even a subscription that is still
+  // opening. Delayed chunks cannot repopulate the previous reader's list.
+  async function load() {
+    if (!current()) return;
+    stop();
+    if (document.visibilityState === 'hidden' || disconnected) {
+      table.hidden = true;
+      return;
+    }
+    const seq = request;
+    const active = () => request === seq && current();
+    table.setAttribute('aria-busy', 'true');
+    let rows = null;
+    const onEnd = () => { if (active()) ended(); };
+    try {
+      const close = await ApiBinary.subscribe('projectStudioNotesWatchRequest', {
+        projectId: id, search, offset: (page - 1) * limit, limit,
+      }, {
+        onChunk: (data) => {
+          if (!active()) return;
+          if (data?._variant === 'ProjectStudioBody.NotesListResponse') {
+            rows = data.notes.map(toRow);
+          } else if (data?._variant === 'ProjectStudioBody.NotesChanges' && rows) {
+            const available = rows.concat(data.changed.map(toRow));
+            rows = data.order.map(index => available[index]);
+            if (rows.some(row => !row)) return onEnd();
+          } else {
+            return onEnd();
+          }
+          show(rows, data.total);
+        },
+        onError: onEnd,
+        onEnd,
+      });
+      if (active()) unsubscribe = close;
+      else close();
+    } catch {
+      onEnd();
+    }
+  }
+
+  const off = ApiBinary.onLifecycle(({ type }) => {
+    if (type === 'disconnected' || type === 'close') {
+      disconnected = true;
+      load();
+    } else if (type === 'open' && disconnected) {
+      disconnected = false;
+      load();
+    }
+  });
+  document.addEventListener('visibilitychange', load);
+  state.stopNotesWatch = () => {
+    stop();
+    off();
+    document.removeEventListener('visibilitychange', load);
+    state.stopNotesWatch = null;
+  };
+  panel.querySelector('#ps-notes-refresh').addEventListener('click', load);
+  panel.querySelector('#ps-notes-filter').addEventListener('search', (event) => {
+    search = String(event.detail?.value ?? '').trim();
+    page = 1;
+    load();
+  });
+  table.addEventListener('page-change', (event) => {
+    page = event.detail.page;
+    load();
+  });
+  await load();
 }
 
 // =============================================================================
@@ -3676,21 +3888,170 @@ async function openFilePreview(fileId) {
 // C01 - project chat (private per user, streamed replies with citations)
 // =============================================================================
 
+// History and previews can show the same answer. One subscription follows
+// their union, including answers that used a document without citing it.
+function watchChatAccess() {
+  const project = projectId();
+  const session = ApiBinary.sessionGeneration();
+  const shell = byId('ps-chat-shell');
+  const batchSize = 4096;
+  let active = null;
+  let queued = false;
+  let offline = false;
+  const live = () => state.chatAccess === access && state.tab === 'chat'
+    && projectId() === project && session === ApiBinary.sessionGeneration();
+
+  function stop() {
+    const old = active;
+    active = null;
+    old?.close.forEach(unsubscribe => unsubscribe());
+  }
+
+  function remove(watch, hidden) {
+    if (!live() || active !== watch) return;
+    stop();
+    access.revision += 1;
+    state.closeCitation?.();
+    state.chatMessages = state.chatMessages.filter(row =>
+      row.role !== 'assistant' || !hidden.has(row.messageId));
+    for (const chat of state.chats) {
+      if (!hidden.has(chat.previewMessageId)) continue;
+      chat.lastMessagePreview = '';
+      chat.previewMessageId = '';
+    }
+    renderChatMessages();
+    renderChatConvs();
+  }
+
+  async function subscribe(watch, messageIds) {
+    const lost = () => remove(watch, new Set(messageIds));
+    try {
+      const close = await ApiBinary.subscribe('projectStudioChatAccessWatchRequest', {
+        projectId: project, messageIds,
+      }, {
+        onChunk: (data) => {
+          if (!live() || active !== watch) return;
+          if (data?._variant !== 'ProjectStudioBody.ChatVisibility' || !Array.isArray(data.hiddenMessageIds)) {
+            lost();
+            return;
+          }
+          if (data.hiddenMessageIds.length) remove(watch, new Set(data.hiddenMessageIds));
+          else if (--watch.pending === 0) shell.removeAttribute('data-checking-access');
+        },
+        onError: lost,
+        onEnd: lost,
+      });
+      if (live() && active === watch) watch.close.push(close);
+      else close();
+    } catch {
+      lost();
+    }
+  }
+
+  function sync() {
+    queued = false;
+    if (!live() || offline || document.visibilityState === 'hidden') return;
+    const ids = new Set();
+    for (const chat of state.chats) {
+      if (chat.previewMessageId) ids.add(chat.previewMessageId);
+    }
+    for (const row of state.chatMessages) {
+      if (row.role === 'assistant' && row.messageId) ids.add(row.messageId);
+    }
+    if (active && ids.size === active.ids.size && [...ids].every(id => active.ids.has(id))) return;
+    stop();
+    if (!ids.size) {
+      shell.removeAttribute('data-checking-access');
+      return;
+    }
+    const watch = { ids, close: [], pending: Math.ceil(ids.size / batchSize) };
+    active = watch;
+    const all = [...ids];
+    for (let i = 0; i < all.length; i += batchSize) subscribe(watch, all.slice(i, i + batchSize));
+  }
+
+  const off = ApiBinary.onLifecycle(({ type }) => {
+    if (!live()) return;
+    if (type === 'disconnected' || type === 'close') {
+      offline = true;
+      if (active) remove(active, active.ids);
+    } else if (type === 'open' && offline) {
+      offline = false;
+      refreshVisibleContent();
+    }
+  });
+  const access = {
+    revision: 0,
+    pause() {
+      // These rows can lose a grant while the browser is asleep. Keep
+      // their layout but don't flash them on return before revalidation.
+      shell.setAttribute('data-checking-access', '');
+      stop();
+    },
+    schedule() {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(sync);
+    },
+    dispose() {
+      stop();
+      off();
+      state.chatAccess = null;
+    },
+  };
+  state.chatAccess = access;
+  if (document.visibilityState === 'hidden') access.pause();
+}
+
+function chatRequestGuard() {
+  const generation = state.chatRequest;
+  const session = ApiBinary.sessionGeneration();
+  const project = projectId();
+  return () => generation === state.chatRequest && session === ApiBinary.sessionGeneration()
+    && state.tab === 'chat' && project === projectId();
+}
+
+function updateChatList(chats) {
+  state.chats = Array.isArray(chats) ? chats : [];
+  if (!state.chatId || state.chats.some((c) => c.chatId === state.chatId)) return;
+  // A chat can disappear in a second tab while its history is in flight.
+  stopChatStream();
+  state.chatId = null;
+  state.chatMessages = [];
+  renderChatMessages();
+}
+
+async function refreshChatPreviews() {
+  const current = chatRequestGuard();
+  const request = ++state.chatPreviewRequest;
+  const revision = state.chatAccess?.revision;
+  try {
+    const resp = await ApiBinary.one('projectStudioChatsListRequest', { projectId: projectId() });
+    if (!current() || request !== state.chatPreviewRequest) return;
+    if (revision !== state.chatAccess?.revision) return refreshChatPreviews();
+    updateChatList(resp.chats);
+  } catch {
+    if (!current() || request !== state.chatPreviewRequest) return;
+    updateChatList([]);
+  }
+  renderChatConvs();
+  renderChatHeader();
+}
+
 async function renderChat() {
   const panel = byId('ps-tab-panel');
   if (!panel) return;
+  state.chatRequest += 1;
+  const current = chatRequestGuard();
   try {
     const resp = await ApiBinary.one('projectStudioChatsListRequest', { projectId: projectId() });
-    state.chats = Array.isArray(resp.chats) ? resp.chats : [];
+    if (!current()) return;
+    updateChatList(resp.chats);
   } catch (err) {
+    if (!current()) return;
     panel.innerHTML = `<div class="ps-form-error">${escapeHtml(`${t('chat_failed')}: ${err.message}`)}</div>`;
     return;
   }
-  if (state.tab !== 'chat') return;
-  if (state.chatId && !state.chats.some((c) => (c.chatId) === state.chatId)) {
-    state.chatId = null;
-  }
-
   panel.innerHTML = `
     <div class="ps-chat-layout">
       <div class="chat-cq">
@@ -3783,6 +4144,7 @@ async function renderChat() {
     }
   });
 
+  watchChatAccess();
   renderChatConvs();
   renderChatHeader();
   if (state.chatId) await loadChatHistory();
@@ -3790,27 +4152,28 @@ async function renderChat() {
 }
 
 function renderChatConvs() {
+  state.chatAccess?.schedule();
   const host = byId('ps-chat-convs');
   if (!host) return;
-  if (!state.chats.length) {
-    host.innerHTML = `<div class="conv-empty">${escapeHtml(t('chat_empty_list'))}</div>`;
-    return;
+  const items = state.chats.map((c) => ({
+    key: c.chatId,
+    html: `<tf-button class="conv-item" variant="ghost" full-width data-conv="${escapeAttr(c.chatId)}">
+      <span class="conv-item__title"><span>${escapeHtml(c.title || t('chat_untitled'))}</span></span>
+      <span class="conv-item__meta">${escapeHtml(c.lastMessagePreview ?? '')}</span>
+    </tf-button>`,
+  }));
+  if (!items.length) items.push({ key: '', html: `<div class="conv-empty">${escapeHtml(t('chat_empty_list'))}</div>` });
+  patchKeyedList(host, items);
+  for (const row of host.children) {
+    const active = row.dataset.conv === state.chatId;
+    if (row.classList.contains('active') !== active) row.classList.toggle('active', active);
   }
-  host.innerHTML = state.chats.map((c) => {
-    const chatId = c.chatId;
-    return `
-      <div class="conv-item ${chatId === state.chatId ? 'active' : ''}" data-conv="${escapeAttr(chatId)}" role="button" tabindex="0">
-        <div class="conv-item__title"><span>${escapeHtml(c.title || t('chat_untitled'))}</span></div>
-        <div class="conv-item__meta">${escapeHtml(c.lastMessagePreview ?? '')}</div>
-      </div>
-    `;
-  }).join('');
 }
 
 function renderChatHeader() {
   const title = byId('ps-chat-title');
   const chat = state.chats.find((c) => (c.chatId) === state.chatId);
-  if (title) title.textContent = chat ? (chat.title || t('chat_untitled')) : t('chat_new_conversation');
+  setText(title, chat ? (chat.title || t('chat_untitled')) : t('chat_new_conversation'));
   const renameBtn = byId('ps-chat-rename');
   const deleteBtn = byId('ps-chat-delete');
   if (renameBtn) renameBtn.hidden = !chat || !canArea('chat', 'write');
@@ -3818,29 +4181,44 @@ function renderChatHeader() {
 }
 
 async function selectChat(chatId) {
-  if (state.chatBusy) stopChatStream();
+  if (state.chatId === chatId) {
+    if (!state.chatBusy) await loadChatHistory();
+    return;
+  }
+  stopChatStream();
   state.chatId = chatId;
   state.chatMessages = [];
+  renderChatMessages();
   renderChatConvs();
   renderChatHeader();
   await loadChatHistory();
 }
 
 async function loadChatHistory() {
+  state.chatRequest += 1;
+  const current = chatRequestGuard();
+  const revision = state.chatAccess?.revision;
   try {
     const resp = await ApiBinary.one('projectStudioChatHistoryRequest', {
       projectId: projectId(), chatId: state.chatId, limit: 50,
     });
+    if (!current()) return;
+    if (revision !== state.chatAccess?.revision) return loadChatHistory();
     const messages = Array.isArray(resp.messages) ? resp.messages : [];
     // The handler already returns the page oldest-first.
-    state.chatMessages = messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-      citationsJson: m.citationsJson ?? '',
-      time: formatTimestamp(m.createdAt),
-      streaming: false,
-    }));
+    const previous = new Map(state.chatMessages.map((m) => [m.messageId, m]));
+    state.chatMessages = messages.map((m) => {
+      const old = previous.get(m.messageId);
+      const citationsJson = m.citationsJson ?? '';
+      if (old && old.role === m.role && old.content === m.content
+        && old.createdAt === m.createdAt && old.citationsJson === citationsJson) return old;
+      return {
+        messageId: m.messageId, role: m.role, content: m.content, citationsJson,
+        createdAt: m.createdAt, time: formatTimestamp(m.createdAt), streaming: false,
+      };
+    });
   } catch (err) {
+    if (!current()) return;
     toast(`${t('chat_history_failed')}: ${err.message}`, 'error');
     state.chatMessages = [];
   }
@@ -3858,43 +4236,64 @@ function parseCitations(citationsJson) {
 
 // What a citation is called: the digest of the whole source an agent read has
 // no file behind it.
-const CITATION_PSEUDO_DOCS = { 'source-overview': 'chat_src_project_overview' };
+const CITATION_PSEUDO_DOCS = {
+  'source-overview': 'chat_src_project_overview',
+  'source-catalog': 'chat_src_catalog',
+};
 
 // One entry per file: the answer cites several fragments of the same document,
 // and listing each as its own row made the sources longer than the answer.
 function groupCitations(citationsJson) {
   const groups = new Map();
-  // The answer cites passages as [n] = the number a fragment had in the
-  // context the model was given. The server stores it as `n` with each cited
-  // fragment; older messages kept the whole context in order instead.
   parseCitations(citationsJson).forEach((c, position) => {
-    const pseudo = CITATION_PSEUDO_DOCS[c.doc_id];
+    if (!c || typeof c !== 'object') return;
+    const handle = String(c.handle ?? '');
+    const docId = String(c.doc_id ?? '');
+    const addon = /^addon:([a-z0-9][a-z0-9-]{0,63})\/[a-z0-9][a-z0-9-]{0,63}$/.exec(handle);
+    const aggregate = c.aggregate === true;
+    const pseudo = addon && aggregate && docId === 'source-overview'
+      ? 'chat_src_overview'
+      : (!addon || aggregate) && Object.hasOwn(CITATION_PSEUDO_DOCS, docId) ? CITATION_PSEUDO_DOCS[docId] : null;
     const name = pseudo ? t(pseudo) : String(c.path ?? c.file_path ?? c.title ?? t('chat_source'));
-    const key = pseudo ? c.doc_id : name;
-    if (!groups.has(key)) groups.set(key, { name, pseudo: !!pseudo, fragments: [] });
-    groups.get(key).fragments.push({ n: c.n ?? position + 1, index: c.chunk_index, text: String(c.text ?? c.snippet ?? '') });
+    const key = JSON.stringify([handle, c.project_id, docId || name, aggregate]);
+    if (!groups.has(key)) {
+      const source = addon ? c.source_name : c.project;
+      const label = [source, name, c.author].filter(Boolean).join(' · ');
+      groups.set(key, { key, label, pseudo: !!pseudo, addonId: addon?.[1], docId, fragments: [] });
+    }
+    const n = Number.isSafeInteger(c.n) && c.n > 0 ? c.n : position + 1;
+    groups.get(key).fragments.push({ n, index: c.chunk_index, text: String(c.text ?? c.snippet ?? '') });
   });
   return [...groups.values()];
 }
 
-function citationsHtml(citationsJson, messageIndex) {
+function citationsHtml(citationsJson, messageId) {
   const groups = groupCitations(citationsJson);
   if (!groups.length) return '';
   const chips = groups.map((g, gi) => `
-    <tf-button variant="ghost" size="sm" icon="${g.pseudo ? 'database' : 'file-text'}" data-cite="${messageIndex}:${gi}"
-      title="${escapeAttr(t('chat_source_open'))}">${escapeHtml(g.name)} · ${g.fragments.map((f) => `[${f.n}]`).join(' ')}</tf-button>
+    <tf-button variant="ghost" size="sm" icon="${g.pseudo ? 'database' : 'file-text'}" data-cite="${escapeAttr(messageId)}:${gi}"
+      title="${escapeAttr(t('chat_source_open'))}">${escapeHtml(g.label)} · ${g.fragments.map((f) => `[${f.n}]`).join(' ')}</tf-button>
   `).join('');
   return `<div class="ps-chat-sources"><span class="ps-chat-sources-label">${escapeHtml(t('chat_sources_label'))}</span>${chips}</div>`;
 }
 
 // The fragment text is only shown on demand, in a window.
 function openCitationWindow(group) {
-  const { body, foot, cleanup } = openWindow({
-    title: group.name,
+  state.closeCitation?.();
+  const { win, body, foot, cleanup, signal } = openWindow({
+    title: group.label,
     subtitle: t('chat_source_fragments', { count: group.fragments.length }),
     icon: group.pseudo ? 'database' : 'file-text',
     width: 760,
   });
+  state.closeCitation = cleanup;
+  signal.addEventListener('abort', () => {
+    // Access can be revoked while the window is open. The close animation keeps its DOM alive.
+    win.setAttribute('title', '');
+    body.replaceChildren();
+    foot.replaceChildren();
+    state.closeCitation = null;
+  }, { once: true });
   body.innerHTML = group.fragments.map((f) => `
     <div class="ps-cite-frag">
       <div class="ps-cite-frag-head">[${f.n}]${group.pseudo || f.index === undefined ? '' : ` · ${escapeHtml(t('chat_source_fragment', { n: Number(f.index) + 1 }))}`}</div>
@@ -3903,35 +4302,65 @@ function openCitationWindow(group) {
   `).join('');
   foot.innerHTML = `<div class="ps-footer-right"><tf-button variant="ghost" data-action="close-cite">${escapeHtml(t('action_close'))}</tf-button></div>`;
   foot.querySelector('[data-action="close-cite"]').addEventListener('click', cleanup);
+  if (!group.pseudo && group.addonId && group.docId) {
+    const open = document.createElement('tf-button');
+    open.setAttribute('variant', 'primary');
+    open.setAttribute('icon', 'external-link');
+    open.setAttribute('data-action', 'open-document');
+    open.textContent = t('action_open');
+    open.addEventListener('click', () => {
+      if (signal.aborted) return;
+      cleanup();
+      Router.navigate('addon-app', { addonId: group.addonId, panelId: 'main', itemId: group.docId });
+    });
+    foot.querySelector('.ps-footer-right').append(open);
+  }
 }
 
-function onChatMessagesClick(e) {
+// A message can have lost one of its grants since the conversation opened.
+// Ask for exactly its row before revealing any fragments or copying an answer.
+async function readChatMessage(index) {
+  const message = state.chatMessages[index];
+  if (!message?.messageId || !/^[1-9][0-9]*$/.test(message.messageId)) return null;
+  const current = chatRequestGuard();
+  try {
+    const result = await ApiBinary.one('projectStudioChatHistoryRequest', {
+      projectId: projectId(), chatId: state.chatId,
+      beforeMessageId: String(BigInt(message.messageId) + 1n), limit: 1,
+    });
+    if (!current() || message !== state.chatMessages[index]) return null;
+    const row = result.messages?.[0];
+    if (row?.messageId === message.messageId && row.role === 'assistant') return row;
+  } catch (err) {
+    if (!current() || message !== state.chatMessages[index]) return null;
+    toast(`${t('chat_history_failed')}: ${err.message}`, 'error');
+  }
+  state.chatMessages.splice(index, 1);
+  renderChatMessages();
+  refreshChatPreviews();
+  return null;
+}
+
+async function onChatMessagesClick(e) {
   const cite = e.target.closest('[data-cite]');
   if (cite) {
-    const [mi, gi] = cite.dataset.cite.split(':').map(Number);
-    const group = groupCitations(state.chatMessages[mi]?.citationsJson)[gi];
+    const [id, gi] = cite.dataset.cite.split(':');
+    const mi = state.chatMessages.findIndex((m) => m.messageId === id);
+    const key = groupCitations(state.chatMessages[mi]?.citationsJson)[gi]?.key;
+    const message = await readChatMessage(mi);
+    const group = groupCitations(message?.citationsJson).find((g) => g.key === key);
     if (group) openCitationWindow(group);
     return;
   }
   const copy = e.target.closest('[data-copy]');
   if (copy) {
-    const text = state.chatMessages[Number(copy.dataset.copy)]?.content ?? '';
-    navigator.clipboard?.writeText(text).then(() => toast(chatT('copied'), 'success')).catch(() => {});
+    const index = state.chatMessages.findIndex((m) => m.messageId === copy.dataset.copy);
+    const message = await readChatMessage(index);
+    if (message) navigator.clipboard?.writeText(message.content).then(() => toast(chatT('copied'), 'success')).catch(() => {});
   }
 }
 
-function chatMessageHtml(m, index) {
-  const when = escapeHtml(m.time || '');
-  if (m.role === 'user') {
-    return `
-      <div class="chat-msg user">
-        <div class="chat-msg__av" aria-hidden="true">${escapeHtml(initials(state.me?.username ?? '?'))}</div>
-        <div class="chat-msg__body">
-          <div class="chat-msg__who">${escapeHtml(chatT('you'))} · ${when}</div>
-          <div class="chat-msg__txt">${escapeHtml(m.content).replaceAll('\n', '<br>')}</div>
-        </div>
-      </div>`;
-  }
+function assistantBodyHtml(m) {
   const streaming = m.streaming === true;
   const hasText = (m.content || '').length > 0;
   const body = hasText ? renderMarkdown(m.content, { streaming }) : '';
@@ -3945,38 +4374,86 @@ function chatMessageHtml(m, index) {
     ? '<span class="chat-typing" aria-hidden="true"><span></span><span></span><span></span></span>'
     : '';
   const waiting = dots || status ? `<div class="chat-status">${dots}${status}</div>` : '';
-  const sources = !streaming && m.citationsJson ? citationsHtml(m.citationsJson, index) : '';
-  const acts = streaming ? '' : `
+  return body + caret + waiting;
+}
+
+function scheduleAssistantBody(message) {
+  if (state.chatFrame !== null) return;
+  state.chatFrame = requestAnimationFrame(() => {
+    state.chatFrame = null;
+    if (!message.streaming || message !== state.chatMessages.at(-1)) return;
+    const host = byId('ps-chat-msgs');
+    const body = host?.lastElementChild?.querySelector('.chat-msg__txt');
+    if (!body) return;
+    const follow = host.scrollHeight - host.scrollTop - host.clientHeight < 48;
+    patchInner(body, assistantBodyHtml(message), { preserveScroll: false });
+    if (follow) host.scrollTop = host.scrollHeight;
+  });
+}
+
+function chatMessageHtml(m) {
+  const when = escapeHtml(m.time || '');
+  if (m.role === 'user') {
+    return `
+      <div class="chat-msg user">
+        <div class="chat-msg__av" aria-hidden="true">${escapeHtml(initials(state.me?.username ?? '?'))}</div>
+        <div class="chat-msg__body">
+          <div class="chat-msg__who">${escapeHtml(chatT('you'))} · ${when}</div>
+          <div class="chat-msg__txt">${escapeHtml(m.content).replaceAll('\n', '<br>')}</div>
+        </div>
+      </div>`;
+  }
+  const streaming = m.streaming === true;
+  const sources = !streaming && m.messageId && m.citationsJson ? citationsHtml(m.citationsJson, m.messageId) : '';
+  const acts = streaming || !m.messageId ? '' : `
     <span class="chat-msg__acts">
-      <tf-button variant="ghost" size="sm" icon="copy" data-copy="${index}" aria-label="${escapeAttr(chatT('copy'))}" title="${escapeAttr(chatT('copy'))}"></tf-button>
+      <tf-button variant="ghost" size="sm" icon="copy" data-copy="${escapeAttr(m.messageId)}" aria-label="${escapeAttr(chatT('copy'))}" title="${escapeAttr(chatT('copy'))}"></tf-button>
     </span>`;
   return `
     <div class="chat-msg ai">
       <div class="chat-msg__av" aria-hidden="true">${sprite('sparkles')}</div>
       <div class="chat-msg__body">
         <div class="chat-msg__who">${escapeHtml(chatT('assistant'))} · ${when}</div>
-        <div class="chat-msg__txt">${body}${caret}${waiting}</div>
+        <div class="chat-msg__txt">${assistantBodyHtml(m)}</div>
         ${sources || acts ? `<div class="chat-msg__meta">${sources}${acts}</div>` : ''}
       </div>
     </div>`;
 }
 
+// A saved message can move on the page when another answer loses a grant.
+// Reusing its markup also avoids parsing its Markdown again on a tab refresh.
+const savedMessageMarkup = new WeakMap();
+
 function renderChatMessages() {
+  state.chatAccess?.schedule();
+  if (state.chatFrame !== null) cancelAnimationFrame(state.chatFrame);
+  state.chatFrame = null;
   const host = byId('ps-chat-msgs');
   if (!host) return;
-  host.innerHTML = state.chatMessages.length
-    ? state.chatMessages.map(chatMessageHtml).join('')
-    : `<tf-empty-state icon="message" title="${escapeAttr(t('chat_empty_thread'))}"></tf-empty-state>`;
-  host.scrollTop = host.scrollHeight;
+  const follow = host.scrollHeight - host.scrollTop - host.clientHeight < 48;
+  const items = state.chatMessages.map((m, index) => {
+    if (!m.messageId) return { key: `draft-${index}`, html: chatMessageHtml(m) };
+    let entry = savedMessageMarkup.get(m);
+    if (!entry) {
+      entry = { key: m.messageId, html: chatMessageHtml(m) };
+      savedMessageMarkup.set(m, entry);
+    }
+    return entry;
+  });
+  if (!items.length) items.push({
+    key: '', html: `<tf-empty-state icon="message" title="${escapeAttr(t('chat_empty_thread'))}"></tf-empty-state>`,
+  });
+  const changed = patchKeyedList(host, items);
+  if (changed && follow) host.scrollTop = host.scrollHeight;
   byId('ps-chat-composer')?.toggleAttribute('disabled', !canSendChat());
   const input = byId('ps-chat-input');
   if (input) input.toggleAttribute('disabled', !canSendChat());
   const send = byId('ps-chat-send');
   if (send) {
     const stop = state.chatBusy;
-    send.setAttribute('icon', stop ? 'square' : 'send');
-    send.setAttribute('title', chatT(stop ? 'stop' : 'send'));
-    send.setAttribute('aria-label', chatT(stop ? 'stop' : 'send'));
+    setAttr(send, 'icon', stop ? 'square' : 'send');
+    setAttr(send, 'title', chatT(stop ? 'stop' : 'send'));
+    setAttr(send, 'aria-label', chatT(stop ? 'stop' : 'send'));
     send.toggleAttribute('disabled', !stop && !canSendChat());
   }
   updateChatMetrics();
@@ -4020,17 +4497,17 @@ function updateChatMetrics() {
   const lang = I18n.getLanguage();
   const metrics = state.chatId ? state.chatMetrics.get(state.chatId) : null;
   const stats = metrics ? metrics.stats() : null;
-  byId('ps-m-cur').textContent = stats ? fmtRate(stats.cur, lang) : '-';
+  setText(byId('ps-m-cur'), stats ? fmtRate(stats.cur, lang) : '-');
   const sub = byId('ps-m-sub');
-  sub.innerHTML = stats
+  patchHtml(sub, stats
     ? escapeHtml(chatT('metric_avg', { avg: fmtRate(stats.avg, lang), n: stats.n })).replaceAll('&lt;b&gt;', '<b>').replaceAll('&lt;/b&gt;', '</b>')
-    : '';
-  byId('ps-m-spark').innerHTML = sparkMarkup(metrics ? metrics.values : [], stats ? stats.avg : 0);
+    : '');
+  patchHtml(byId('ps-m-spark'), sparkMarkup(metrics ? metrics.values : [], stats ? stats.avg : 0));
   const tip = byId('ps-m-tip');
   const richTip = (key) => escapeHtml(chatT(key)).replaceAll('&lt;b&gt;', '<b>').replaceAll('&lt;/b&gt;', '</b>');
-  tip.innerHTML = stats ? `<b>${escapeHtml(chatT('tip_title'))}</b> ${richTip('tip_body')}` : `<b>${escapeHtml(chatT('tip_title'))}</b> ${richTip('tip_empty')}`;
+  patchHtml(tip, stats ? `<b>${escapeHtml(chatT('tip_title'))}</b> ${richTip('tip_body')}` : `<b>${escapeHtml(chatT('tip_title'))}</b> ${richTip('tip_empty')}`);
   hero.classList.toggle('has-data', !!stats);
-  byId('ps-m-ttft').textContent = metrics?.ttftMs ? String(metrics.ttftMs) : '-';
+  setText(byId('ps-m-ttft'), metrics?.ttftMs ? String(metrics.ttftMs) : '-');
   byId('ps-m-ttft-unit').hidden = !metrics?.ttftMs;
 }
 
@@ -4064,6 +4541,9 @@ function nowTime() {
 
 async function sendChatMessage(text) {
   if (state.chatBusy || !canSendChat()) return;
+  state.chatBusy = true;
+  state.chatRequest += 1;
+  const current = chatRequestGuard();
 
   // First message of a fresh thread creates the chat with a derived title.
   if (!state.chatId) {
@@ -4072,12 +4552,14 @@ async function sendChatMessage(text) {
         projectId: projectId(),
         title: text.length > 60 ? `${text.slice(0, 57)}…` : text,
       });
+      if (!current()) return;
       const chat = resp.chat;
-      if (chat) {
-        state.chats.unshift(chat);
-        state.chatId = chat.chatId;
-      }
+      if (!chat?.chatId) throw new Error(t('chat_create_failed'));
+      state.chats.unshift(chat);
+      state.chatId = chat.chatId;
     } catch (err) {
+      if (!current()) return;
+      state.chatBusy = false;
       toast(`${t('chat_create_failed')}: ${err.message}`, 'error');
       return;
     }
@@ -4086,7 +4568,7 @@ async function sendChatMessage(text) {
   }
 
   const chatId = state.chatId;
-  state.chatBusy = true;
+  const live = () => current() && state.chatBusy && chatId === state.chatId;
   const meter = new DecodeMeter();
   const metrics = chatMetricsFor(chatId);
   state.chatMeter = meter;
@@ -4103,44 +4585,46 @@ async function sendChatMessage(text) {
   renderChatMessages();
 
   const fail = (message) => {
-    if (!state.chatBusy) return;
+    if (!live()) return;
     state.chatBusy = false;
     state.chatUnsub = null;
     endChatMeter(meter, chatId, false);
     assistant.streaming = false;
-    assistant.content = assistant.content || t('chat_stream_error');
+    assistant.content = t('chat_stream_error');
+    assistant.citationsJson = '';
     toast(`${t('chat_stream_failed')}${message ? `: ${message}` : ''}`, 'error');
     renderChatMessages();
+    refreshChatPreviews();
   };
 
   try {
-    state.chatUnsub = await ApiBinary.subscribe(
+    const unsubscribe = await ApiBinary.subscribe(
       'projectStudioChatStreamRequest',
       { projectId: projectId(), chatId, message: text },
       {
         onChunk: (body) => {
           if (body?._variant !== 'ProjectStudioBody.ChatStreamChunk') return;
-          if (state.chatId !== chatId) return;
+          if (!live()) return;
           if (body.kind === 'token') {
             const first = meter.firstAt === null;
             meter.delta();
             if (first) metrics.setTtft(meter.ttftMs);
             assistant.content += body.text ?? '';
-            renderChatMessages();
+            scheduleAssistantBody(assistant);
           } else if (body.kind === 'citations') {
             assistant.citationsJson = body.citationsJson ?? '';
             // The server checked every footnote; when it had to correct one it
             // sends the answer as stored.
             if (body.text) assistant.content = body.text;
-            renderChatMessages();
+            scheduleAssistantBody(assistant);
           } else if (body.kind === 'status') {
             assistant.status = chatStatusText(body.text);
-            renderChatMessages();
+            scheduleAssistantBody(assistant);
           }
         },
         onError: (body) => fail(body?.message ?? ''),
         onEnd: (body) => {
-          if (state.chatId !== chatId) return;
+          if (!live()) return;
           if (body && (body.error || body.status === 'error')) {
             fail(body.error ?? '');
             return;
@@ -4149,24 +4633,22 @@ async function sendChatMessage(text) {
           state.chatUnsub = null;
           endChatMeter(meter, chatId, true);
           assistant.streaming = false;
+          assistant.messageId = body?.messageId;
           renderChatMessages();
-          // Refresh previews/ordering in the conversation list.
-          ApiBinary.one('projectStudioChatsListRequest', { projectId: projectId() })
-            .then((resp) => {
-              if (state.tab !== 'chat') return;
-              state.chats = Array.isArray(resp.chats) ? resp.chats : state.chats;
-              renderChatConvs();
-            })
-            .catch(() => { /* list refresh is cosmetic */ });
+          refreshChatPreviews();
         },
       },
     );
+    if (live()) state.chatUnsub = unsubscribe;
+    else unsubscribe();
   } catch (err) {
     fail(err.message);
   }
 }
 
 function stopChatStream() {
+  state.chatRequest += 1;
+  state.closeCitation?.();
   if (state.chatUnsub) {
     state.chatUnsub();
     state.chatUnsub = null;
@@ -4175,8 +4657,11 @@ function stopChatStream() {
   clearInterval(state.chatSampler);
   state.chatSampler = null;
   const last = state.chatMessages[state.chatMessages.length - 1];
-  if (last?.streaming) last.streaming = false;
-  renderChatMessages();
+  if (last?.streaming) {
+    last.streaming = false;
+    last.citationsJson = '';
+    renderChatMessages();
+  }
 }
 
 async function renameChat(chatId) {

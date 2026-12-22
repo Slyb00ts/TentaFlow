@@ -61,12 +61,6 @@ const PERM_RECORDING_WRITE: &str = "recording.write";
 // Validators + length caps
 // =============================================================================
 
-const MAX_RETENTION_CLASS: usize = 32;
-
-fn retention_class_valid(rc: &str) -> bool {
-    matches!(rc, "A" | "B" | "C" | "Unclassified")
-}
-
 // Strict format checkers: prefix + exactly one canonical UUIDv4 string. This
 // rules out path-traversal payloads ("snap_../../../etc/passwd") and any other
 // character outside `[0-9a-f-]` - letting downstream code interpolate the ref
@@ -125,12 +119,12 @@ fn audit(
 /// Map a retention class string to `RiskClass`. F1a uses retention class as
 /// the audit-chain risk proxy: A => stricter (PII / RODO-protected), B/C
 /// progressively less so, Unclassified falls back to Unclassified.
-fn risk_for_retention(rc: &str) -> RiskClass {
+fn risk_for_retention(rc: tentaflow_sdk_spec::RetentionClass) -> RiskClass {
     match rc {
-        "A" => RiskClass::A,
-        "B" => RiskClass::B,
-        "C" => RiskClass::C,
-        _ => RiskClass::Unclassified,
+        tentaflow_sdk_spec::RetentionClass::A => RiskClass::A,
+        tentaflow_sdk_spec::RetentionClass::B => RiskClass::B,
+        tentaflow_sdk_spec::RetentionClass::C => RiskClass::C,
+        tentaflow_sdk_spec::RetentionClass::Unclassified => RiskClass::Unclassified,
     }
 }
 
@@ -756,19 +750,6 @@ fn save_snapshot_core(
         );
         return CoreResult::Err(AbiError::Operation.as_i32());
     }
-    if let Some(rc) = input.retention_class.as_ref() {
-        if rc.len() > MAX_RETENTION_CLASS || !retention_class_valid(rc) {
-            audit(
-                state,
-                "recording.save_snapshot",
-                Some(&input.camera_id),
-                RiskClass::A,
-                "denied",
-                Some("invalid_retention_class"),
-            );
-            return CoreResult::Err(AbiError::Operation.as_i32());
-        }
-    }
     let cam_row = match get_camera_for_addon(
         &state.db,
         &state.addon_id,
@@ -799,11 +780,8 @@ fn save_snapshot_core(
             return CoreResult::Err(AbiError::Operation.as_i32());
         }
     };
-    let retention_class = input
-        .retention_class
-        .clone()
-        .unwrap_or_else(|| cam_row.retention_class.clone());
-    let risk = risk_for_retention(&retention_class);
+    let retention_class = input.retention_class.unwrap_or(cam_row.retention_class);
+    let risk = risk_for_retention(retention_class);
 
     // Pull frame from LRU; if the frame metadata's camera does not match the
     // validated `camera_id`, treat as NotFound (no cross-camera capture).
@@ -865,7 +843,7 @@ fn save_snapshot_core(
         saved.height.map(|v| v as i64),
         saved.pixel_format.as_deref(),
         &saved.hash_sha256,
-        &retention_class,
+        retention_class.as_str(),
         state.org_id.as_deref(),
         None,
         None,
@@ -920,19 +898,6 @@ fn save_segment_core(
         );
         return CoreResult::Err(AbiError::Operation.as_i32());
     }
-    if let Some(rc) = input.retention_class.as_ref() {
-        if rc.len() > MAX_RETENTION_CLASS || !retention_class_valid(rc) {
-            audit(
-                state,
-                "recording.save_segment",
-                Some(&input.camera_id),
-                RiskClass::A,
-                "denied",
-                Some("invalid_retention_class"),
-            );
-            return CoreResult::Err(AbiError::Operation.as_i32());
-        }
-    }
     let cam_row = match get_camera_for_addon(
         &state.db,
         &state.addon_id,
@@ -963,17 +928,14 @@ fn save_segment_core(
             return CoreResult::Err(AbiError::Operation.as_i32());
         }
     };
-    let retention_class = input
-        .retention_class
-        .clone()
-        .unwrap_or_else(|| cam_row.retention_class.clone());
-    let risk = risk_for_retention(&retention_class);
+    let retention_class = input.retention_class.unwrap_or(cam_row.retention_class);
+    let risk = risk_for_retention(retention_class);
 
     // Source URL is always the camera row's stored URL - never accepted from
     // the addon - so an addon can't pivot recording into reading arbitrary
     // host files. F1a only supports `vendor='fake_file'`; reject anything else
     // before invoking the GStreamer pipeline.
-    if cam_row.vendor != "fake_file" {
+    if cam_row.vendor != tentaflow_sdk_spec::CameraVendor::FakeFile {
         audit(
             state,
             "recording.save_segment",
@@ -1022,7 +984,7 @@ fn save_segment_core(
         None,
         None,
         &saved.hash_sha256,
-        &retention_class,
+        retention_class.as_str(),
         state.org_id.as_deref(),
         None,
         None,
@@ -1369,6 +1331,11 @@ fn stats_core(state: &AddonState, input: &RecordingStatsInput) -> CoreResult<Sta
     })
 }
 
+fn event_meta_value(text: &str) -> Option<tentaflow_sdk_spec::Value> {
+    let json = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    tentaflow_sdk_spec::protocol::value_json::json_to_value(&json).ok()
+}
+
 fn list_core(state: &AddonState, input: &RecordingListInput) -> CoreResult<RecordingListOut> {
     // Only the per-vehicle event clips (`kind = "segment"`) are browsable; the
     // requested limit is clamped to a hard ceiling (0 also means "use ceiling").
@@ -1405,21 +1372,38 @@ fn list_core(state: &AddonState, input: &RecordingListInput) -> CoreResult<Recor
             return CoreResult::Err(AbiError::Operation.as_i32());
         }
     };
-    let items: Vec<RecordingListItem> = rows
-        .into_iter()
-        .map(|r| RecordingListItem {
+    let mut items: Vec<RecordingListItem> = Vec::with_capacity(rows.len());
+    for r in rows {
+        // The event recorder writes this column as JSON; a row that does not
+        // parse is corrupt, and its summary is never passed on as text.
+        let event_meta = match r.event_meta.as_deref().map(event_meta_value) {
+            None => None,
+            Some(Some(v)) => Some(v),
+            Some(None) => {
+                audit(
+                    state,
+                    "recording.list",
+                    Some(&r.recording_ref),
+                    RiskClass::B,
+                    "error",
+                    Some("event_meta_unreadable"),
+                );
+                return CoreResult::Err(AbiError::Operation.as_i32());
+            }
+        };
+        items.push(RecordingListItem {
             recording_ref: r.recording_ref,
             camera_id: r.camera_id,
             created_at: r.created_at,
             duration_ms: r.duration_ms,
             file_size_bytes: r.file_size_bytes,
-            event_meta: r.event_meta,
+            event_meta,
             plate_text: r.plate_text,
             adr_text: r.adr_text,
             plate_thumb_ref: r.plate_thumb_ref,
             adr_thumb_ref: r.adr_thumb_ref,
-        })
-        .collect();
+        });
+    }
     audit(state, "recording.list", None, RiskClass::B, "ok", None);
     CoreResult::Ok(RecordingListOut { items })
 }

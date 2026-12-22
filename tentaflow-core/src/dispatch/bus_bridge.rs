@@ -36,7 +36,9 @@ use super::{
     SubjectLabels,
 };
 use crate::bus::bridge::cursor_reset::{self, MoveError, MoveRequest};
+use crate::bus::bridge::cursor_store::{BusCursorStore, CursorStore, Loaded};
 use crate::bus::bridge::driver::{ResetTo, SourcePosition};
+use crate::bus::bridge::journal;
 use crate::bus::bridge::model::{
     self, BridgeConfig, BridgeKind, BridgeRoute, BridgeSecret, RouteDirection, SECRET_NAMES,
 };
@@ -86,6 +88,10 @@ fn map_store_error(e: BridgeStoreError) -> ProtocolError {
         BridgeStoreError::NameTaken => {
             refusal(ProtocolErrorCode::Conflict, "bus.bridge_name_taken")
         }
+        BridgeStoreError::OrganizationDeleted(org_id) => refusal(
+            ProtocolErrorCode::PolicyDenied,
+            &format!("bus.organization_deleted: '{org_id}'"),
+        ),
         BridgeStoreError::NotFound => not_found(),
         BridgeStoreError::Changed => refusal(ProtocolErrorCode::Conflict, "bus.bridge_changed"),
         BridgeStoreError::Immutable => {
@@ -155,8 +161,8 @@ fn build_config(
     w: &BusBridgeConfigWire,
     default_environment: &str,
 ) -> Result<BridgeConfig, ProtocolError> {
-    let kind =
-        BridgeKind::parse(&w.kind).ok_or_else(|| invalid("kind must be kafka, mqtt or amqp"))?;
+    let kind = BridgeKind::parse(&w.kind)
+        .ok_or_else(|| invalid("kind must be kafka, mqtt, amqp or message_log"))?;
     let limits = if w.limits_json.trim().is_empty() {
         None
     } else {
@@ -205,6 +211,16 @@ fn check_config(config: &BridgeConfig) -> Result<(), ProtocolError> {
         } => invalid(format!("{field}: {message} ({code})")),
         other => refusal(ProtocolErrorCode::BadRequest, other.code()),
     })
+}
+
+/// A journal may not take a table under a name of the traffic statistics; one
+/// that already writes to such a table keeps it (`journal::check_table_name`).
+fn check_journal_table(
+    config: &BridgeConfig,
+    previous: Option<&BridgeConfig>,
+) -> Result<(), ProtocolError> {
+    journal::check_table_name(config, previous)
+        .map_err(|e| invalid(format!("{}: {} ({})", e.field, e.message, e.code)))
 }
 
 fn json_text(map: &Map<String, Value>) -> String {
@@ -261,13 +277,13 @@ fn config_of_row(row: &DbBusBridge) -> Result<BridgeConfig, ProtocolError> {
 }
 
 /// Whether the connection of `config` is without TLS (`tls.mode` absent or
-/// `off`).
+/// `off`). A journal in a file of the node has no connection at all, so it is
+/// never "unencrypted" in the sense that needs a confirmation.
 fn is_unencrypted(config: &BridgeConfig) -> bool {
-    config
-        .tls
-        .get("mode")
-        .and_then(Value::as_str)
-        .is_none_or(|mode| mode == "off")
+    if supervisor::journal_is_local(config) {
+        return false;
+    }
+    config.tls_off()
 }
 
 /// Refuses an unencrypted connection of a `prod` bridge the administrator has
@@ -452,6 +468,252 @@ async fn require_new_rights(
 }
 
 // -----------------------------------------------------------------------------
+// Message journal: the content mode of a route
+// -----------------------------------------------------------------------------
+
+/// The content mode of `route` in a bridge of `kind`: the one a journal route
+/// names, `metadata` for a route that names none and for any other kind.
+fn content_mode(kind: BridgeKind, route: &BridgeRoute) -> journal::ContentMode {
+    if kind == BridgeKind::MessageLog {
+        journal::ContentMode::of_route(&route.external)
+    } else {
+        journal::ContentMode::Metadata
+    }
+}
+
+/// What a journal route writes, and from where: the topic it reads, the content
+/// mode, and whether it is confirmed to store the full content of that topic
+/// (decision 12). A change of any of the three is a new decision about the
+/// content of a topic.
+#[derive(Clone, Copy, PartialEq)]
+struct RouteContent<'a> {
+    topic: &'a str,
+    mode: journal::ContentMode,
+    full: bool,
+}
+
+fn route_content(kind: BridgeKind, route: &BridgeRoute) -> RouteContent<'_> {
+    RouteContent {
+        topic: &route.topic,
+        mode: content_mode(kind, route),
+        full: kind == BridgeKind::MessageLog
+            && journal::store_full_content(&route.external, &route.topic),
+    }
+}
+
+/// The routes of `new` with what each had under the same id in `old` (`None`:
+/// the route is new).
+fn route_changes<'a>(
+    old: &'a [BridgeRoute],
+    new: &'a BridgeConfig,
+) -> impl Iterator<Item = (&'a BridgeRoute, Option<RouteContent<'a>>, RouteContent<'a>)> {
+    new.routes.iter().map(|route| {
+        let before = old
+            .iter()
+            .find(|r| r.route_id == route.route_id)
+            .map(|r| route_content(new.kind, r));
+        (route, before, route_content(new.kind, route))
+    })
+}
+
+/// The content of a topic goes into a journal only through a read rule for the
+/// key of the bridge that hides, masks or hashes at least one field (decision
+/// 12): every route that turns the mode `content_masked` on, or takes its
+/// confirmation "store the full content" away, is refused when the key has no
+/// rule on the topic (or, for a bridge that has no key yet, no topic-wide
+/// rule), or when the rule it has conceals nothing. With the confirmation the
+/// rule may conceal nothing (and a topic with no rule at all is written as it
+/// is); a key that is refused for the topic stays refused. A topic of binary
+/// messages needs neither: its content is never written (decision 13). The bus
+/// enforces the same at every read (`JournalRead`); this is the clear error at
+/// the save.
+async fn require_content_rules(
+    ctx: &HandlerContext,
+    g: &Gate,
+    key_uid: Option<&str>,
+    old: &[BridgeRoute],
+    new: &BridgeConfig,
+) -> Result<(), ProtocolError> {
+    let checks: Vec<(String, bool)> = route_changes(old, new)
+        .filter(|(_, before, after)| {
+            after.mode == journal::ContentMode::ContentMasked && *before != Some(*after)
+        })
+        .map(|(_, _, after)| (after.topic.to_string(), after.full))
+        .collect();
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let (db, instance, org, key) = (
+        ctx.state.db.clone(),
+        g.instance.as_str().to_string(),
+        g.org_id.clone(),
+        key_uid.map(str::to_string),
+    );
+    run_blocking(move || {
+        for (topic, confirmed) in checks {
+            match content_rule(&db, &instance, &org, &topic, key.as_deref())? {
+                ContentRule::Ok | ContentRule::Binary => {}
+                ContentRule::NeedsRule | ContentRule::ConcealsNothing if confirmed => {}
+                ContentRule::NeedsRule | ContentRule::KeyRefused => {
+                    return Err(ProtocolError::bad_request(format!(
+                        "bus.bridge_content_needs_rule: topic '{topic}' has no read rule \
+                         (hide, mask or hash) for the key of this bridge"
+                    )));
+                }
+                ContentRule::ConcealsNothing => {
+                    return Err(ProtocolError::bad_request(format!(
+                        "bus.bridge_content_conceals_nothing: the read rule of the key of \
+                         this bridge on topic '{topic}' hides, masks and hashes nothing; \
+                         confirm that the route stores the full content"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Whether the content of a topic may go into a journal for one bridge key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ContentRule {
+    /// A read rule conceals at least one field.
+    Ok,
+    /// Binary messages: their content is never written.
+    Binary,
+    /// No rule for this key; the confirmation "store the full content" allows it.
+    NeedsRule,
+    /// Rules on the topic, none this key can use: refused even with the
+    /// confirmation.
+    KeyRefused,
+    /// The rule conceals nothing; the confirmation allows it.
+    ConcealsNothing,
+}
+
+impl ContentRule {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            ContentRule::Ok => "ok",
+            ContentRule::Binary => "binary",
+            ContentRule::NeedsRule => "needs_rule",
+            ContentRule::KeyRefused => "key_refused",
+            ContentRule::ConcealsNothing => "conceals_nothing",
+        }
+    }
+}
+
+/// The verdict on `topic` for the key of a bridge (`None`: the bridge has no key
+/// yet, so only a topic-wide rule counts). Blocking: reads the database.
+pub(super) fn content_rule(
+    db: &crate::db::DbPool,
+    instance: &str,
+    org: &str,
+    topic: &str,
+    key_uid: Option<&str>,
+) -> Result<ContentRule, ProtocolError> {
+    let (content_type, schema_id) = match bus::topics::get_topic(db, instance, org, topic) {
+        Ok(Some(cfg)) => (cfg.content_type, cfg.schema_id),
+        Ok(None) => (String::new(), None),
+        Err(e) => return Err(super::map_bus_error(e)),
+    };
+    match bus::field_policies::topic_kind(db, instance, org, &content_type, schema_id.as_deref()) {
+        Ok(
+            bus::field_policies::TopicKind::Binary { .. }
+            | bus::field_policies::TopicKind::BinaryUnbound,
+        ) => return Ok(ContentRule::Binary),
+        Ok(bus::field_policies::TopicKind::Text(_)) => {}
+        Err(e) => return Err(super::map_bus_error(e)),
+    }
+    let subject = match key_uid {
+        Some(key) => {
+            bus::field_policies::PolicySubject::Actor(crate::auth::actor::ActorKind::ApiKey, key)
+        }
+        None => bus::field_policies::PolicySubject::Any,
+    };
+    match bus::field_policies::resolve(
+        db,
+        instance,
+        org,
+        topic,
+        subject,
+        bus::field_policies::Direction::Read,
+    ) {
+        Ok(Some(policy)) => {
+            let conceals = bus::field_policies::conceals_anything(
+                db,
+                instance,
+                org,
+                &content_type,
+                schema_id.as_deref(),
+                &policy,
+            )
+            .map_err(super::map_bus_error)?;
+            Ok(if conceals {
+                ContentRule::Ok
+            } else {
+                ContentRule::ConcealsNothing
+            })
+        }
+        Ok(None) => Ok(ContentRule::NeedsRule),
+        Err(bus::BusServiceError::KeyNeedsTopicWideRule { .. }) => Ok(ContentRule::KeyRefused),
+        Err(e) => Err(super::map_bus_error(e)),
+    }
+}
+
+/// The audit rows of every change of what a journal route writes:
+/// `bus.bridge.content_mode` when the mode changes or a route in the content
+/// mode is moved to another topic, and `bus.bridge.full_content_confirmed` /
+/// `_withdrawn` for the confirmation "store the full content" (decision 12),
+/// which is for one topic. A move adds `previous_topic`. The store writes them
+/// in the transaction of the change: a change is never stored without them.
+fn content_audits(old: &[BridgeRoute], new: &BridgeConfig) -> Vec<(String, String)> {
+    let mut changes: Vec<(String, String)> = Vec::new();
+    for (route, before, after) in route_changes(old, new) {
+        let before = before.unwrap_or(RouteContent {
+            topic: after.topic,
+            mode: journal::ContentMode::Metadata,
+            full: false,
+        });
+        let moved = before.topic != after.topic;
+        let facts = |topic: &str| {
+            let previous = if moved {
+                format!(" previous_topic={}", before.topic)
+            } else {
+                String::new()
+            };
+            format!(
+                "bridge={} route={} topic={topic}{previous}",
+                new.name, route.route_id
+            )
+        };
+        if before.mode != after.mode || (moved && after.mode == journal::ContentMode::ContentMasked)
+        {
+            changes.push((
+                "bus.bridge.content_mode".to_string(),
+                format!(
+                    "{} from={} to={}",
+                    facts(after.topic),
+                    before.mode.as_str(),
+                    after.mode.as_str()
+                ),
+            ));
+        }
+        if after.full && (!before.full || moved) {
+            changes.push((
+                "bus.bridge.full_content_confirmed".to_string(),
+                facts(after.topic),
+            ));
+        } else if before.full && !after.full {
+            changes.push((
+                "bus.bridge.full_content_withdrawn".to_string(),
+                facts(before.topic),
+            ));
+        }
+    }
+    changes
+}
+
+// -----------------------------------------------------------------------------
 // S4: every node must know bridges before one is created
 // -----------------------------------------------------------------------------
 
@@ -464,7 +726,9 @@ async fn require_new_rights(
 /// union of the trusted mesh peers, the replica holders of the instance and of
 /// this organisation. A node that answers that it hosts no such instance is no
 /// member and does not count (`NotAMember`). A node that answers without the
-/// bit is `lacks_bridge_support`; one that does not answer within `probe` is
+/// bit is `lacks_bridge_support` (for a journal also one without
+/// `BUS_FEATURE_MESSAGE_LOG`, which only builds with migration 222 set:
+/// `lacks_message_log_support`); one that does not answer within `probe` is
 /// `not_answering` (a zero `probe` asks nobody: `unchecked`, which only the
 /// list shows - creating always probes); when the peer list cannot be read at
 /// all the answer is one `membership_unknown` blocker: fail closed. With no
@@ -474,6 +738,21 @@ pub(super) fn bridge_blockers(
     db: &crate::db::DbPool,
     org_id: &str,
     probe: Duration,
+) -> Vec<BusBridgeBlockerWire> {
+    blockers_for(svc, db, org_id, probe, None)
+}
+
+/// `bridge_blockers` for a bridge of `kind`. A journal (`message_log`) needs
+/// more than bridges: a node of a build before migration 222 knows bridges, but
+/// its CHECK of `bus_bridges.kind` refuses the row of a journal that the ledger
+/// replicates to it, so every node must also advertise
+/// `BUS_FEATURE_MESSAGE_LOG` (`lacks_message_log_support`).
+fn blockers_for(
+    svc: &BusService,
+    db: &crate::db::DbPool,
+    org_id: &str,
+    probe: Duration,
+    kind: Option<BridgeKind>,
 ) -> Vec<BusBridgeBlockerWire> {
     let Some(coordinator) = svc.replication() else {
         return Vec::new();
@@ -517,11 +796,29 @@ pub(super) fn bridge_blockers(
     nodes.remove("");
     let ids: Vec<String> = nodes.keys().cloned().collect();
     let answers = coordinator.node_bridge_support(&ids, probe);
+    // Asked after bridges: the answer of a node comes from what it announced
+    // once, so the second question costs no round trip.
+    let log_answers = (kind == Some(BridgeKind::MessageLog)).then(|| {
+        coordinator.node_feature_support(
+            &ids,
+            probe,
+            bus::replication::frames::BUS_FEATURE_MESSAGE_LOG,
+        )
+    });
     ids.into_iter()
         .zip(answers)
-        .filter_map(|(node_id, answer)| {
+        .enumerate()
+        .filter_map(|(index, (node_id, answer))| {
             let reason = match answer {
-                bus::NodeForwarding::Capable | bus::NodeForwarding::NotAMember => return None,
+                bus::NodeForwarding::NotAMember => return None,
+                bus::NodeForwarding::Capable => {
+                    match log_answers.as_ref().and_then(|a| a.get(index)) {
+                        Some(bus::NodeForwarding::Lacking) => "lacks_message_log_support",
+                        Some(bus::NodeForwarding::Unknown) if probe.is_zero() => "unchecked",
+                        Some(bus::NodeForwarding::Unknown) => "not_answering",
+                        _ => return None,
+                    }
+                }
                 bus::NodeForwarding::Lacking => "lacks_bridge_support",
                 bus::NodeForwarding::Unknown if probe.is_zero() => "unchecked",
                 bus::NodeForwarding::Unknown => "not_answering",
@@ -547,8 +844,9 @@ pub(super) fn require_nodes_ready(
     db: &crate::db::DbPool,
     org_id: &str,
     probe: Duration,
+    kind: BridgeKind,
 ) -> Result<(), ProtocolError> {
-    let blockers = bridge_blockers(svc, db, org_id, probe);
+    let blockers = blockers_for(svc, db, org_id, probe, Some(kind));
     if blockers.is_empty() {
         return Ok(());
     }
@@ -597,7 +895,8 @@ fn move_refusal(e: MoveError) -> ProtocolError {
 }
 
 /// Moves the read position of an in route of a Kafka bridge (all of its
-/// partitions) and audits it as `bus.bridge.cursor_reset`. The running route
+/// partitions) and audits it as `bus.bridge.cursor_reset`; with `preview` it
+/// only asks the source where the position would go and writes nothing. The running route
 /// takes the new position up within a few seconds, on whichever node it runs.
 pub(super) async fn bridge_cursor_reset_v1(
     ctx: &HandlerContext,
@@ -606,6 +905,7 @@ pub(super) async fn bridge_cursor_reset_v1(
     route_id: String,
     to: String,
     at_ms: Option<i64>,
+    preview: bool,
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_bridge(ctx, instance_id)?;
     let target = match to.as_str() {
@@ -623,7 +923,7 @@ pub(super) async fn bridge_cursor_reset_v1(
     let (ctx2, g2, bridge2, route2) = (ctx.clone(), g.clone(), bridge_id.clone(), route_id.clone());
     let (epoch_floor, refused) = run_blocking(move || {
         let reporters = expected_reporters(&ctx2, &g2);
-        let read = read_status(&g2.svc, &g2.org_id, reporters);
+        let read = read_status(&ctx2.state.db, &g2.svc, &g2.org_id, reporters);
         let mut floor = 0;
         let mut refused = false;
         for snapshot in read.snapshots.iter().filter(|s| s.bridge_id == bridge2) {
@@ -641,26 +941,27 @@ pub(super) async fn bridge_cursor_reset_v1(
             "bus.bridge_cursor_access_refused",
         ));
     }
-    let moved = cursor_reset::move_read_position(
-        &g.svc,
-        &ctx.state.settings_cipher,
-        supervisor::driver_factory(),
-        MoveRequest {
-            org_id: &g.org_id,
-            bridge_id: &bridge_id,
-            route_id: &route_id,
-            to: target,
-            user_id: &g.user_id,
-            node_id: &ctx.state.local_node_id,
-            epoch_floor,
-        },
-    )
-    .await
+    let request = MoveRequest {
+        org_id: &g.org_id,
+        bridge_id: &bridge_id,
+        route_id: &route_id,
+        to: target,
+        user_id: &g.user_id,
+        node_id: &ctx.state.local_node_id,
+        epoch_floor,
+    };
+    let (cipher, factory) = (&ctx.state.settings_cipher, supervisor::driver_factory());
+    let moved = if preview {
+        cursor_reset::preview_read_position(&g.svc, cipher, factory, request).await
+    } else {
+        cursor_reset::move_read_position(&g.svc, cipher, factory, request).await
+    }
     .map_err(move_refusal)?;
     Ok(BusPayload::BridgeCursorResetResponse {
         route_id,
         epoch: moved.epoch,
         positions: moved.positions.iter().map(source_position_wire).collect(),
+        previous: moved.previous.iter().map(source_position_wire).collect(),
     })
 }
 
@@ -687,7 +988,12 @@ fn expected_reporters(ctx: &HandlerContext, g: &Gate) -> usize {
 /// `__bus.bridge-status` as this node holds them, with the live snapshot of
 /// this node's own supervisor in place of the record it published a few
 /// seconds ago.
-fn read_status(svc: &Arc<BusService>, org_id: &str, reporters: usize) -> StatusRead {
+fn read_status(
+    db: &crate::db::DbPool,
+    svc: &Arc<BusService>,
+    org_id: &str,
+    reporters: usize,
+) -> StatusRead {
     let mut newest: HashMap<(String, String), BridgeSnapshot> = HashMap::new();
     let mut complete = true;
     match svc.read_bridge_status(org_id, reporters) {
@@ -709,6 +1015,19 @@ fn read_status(svc: &Arc<BusService>, org_id: &str, reporters: usize) -> StatusR
             tracing::debug!(error = %e, "bridge status topic not read");
             complete = false;
         }
+    }
+    // What each node says of its own bridges now. The topic holds a record per
+    // node only while the node that leads it is up, so a snapshot a node gives
+    // here replaces the record; a node that does not answer keeps its last one.
+    let peers = svc.peer_bridge_snapshots(db, org_id);
+    // A node that did not answer keeps its last record: the read says it is not
+    // the whole picture.
+    complete &= peers.missing.is_empty();
+    for snapshot in peers.snapshots {
+        newest.insert(
+            (snapshot.bridge_id.clone(), snapshot.node_id.clone()),
+            snapshot,
+        );
     }
     for (org, snapshot) in supervisor::local_snapshots(svc.instance_id()) {
         if org == org_id {
@@ -993,7 +1312,7 @@ fn detail_of(
     let key_active = repository::get_api_key_by_uid(&ctx.state.db, &row.key_uid)
         .map_err(|e| db_err("get_api_key_by_uid", e))?
         .is_some_and(|k| k.is_active);
-    let read = read_status(&g.svc, &g.org_id, expected_reporters(ctx, g));
+    let read = read_status(&ctx.state.db, &g.svc, &g.org_id, expected_reporters(ctx, g));
     let now = bus::now_ms();
     let own = || {
         read.snapshots
@@ -1033,12 +1352,127 @@ async fn detail_response(
     g: &Gate,
     bridge_id: String,
 ) -> Result<BusBridgeDetailWire, ProtocolError> {
-    let (ctx2, g2) = (ctx.clone(), g.clone());
-    run_blocking(move || {
-        let row = load_row(&ctx2, &g2, &bridge_id)?;
+    let (ctx2, g2, bridge2) = (ctx.clone(), g.clone(), bridge_id.clone());
+    let mut detail = run_blocking(move || {
+        let row = load_row(&ctx2, &g2, &bridge2)?;
         detail_of(&ctx2, &g2, &row)
     })
+    .await?;
+    saved_positions(ctx, g, &bridge_id, &mut detail.status).await;
+    Ok(detail)
+}
+
+/// A Kafka in route with no live session on any node (the bridge is paused,
+/// its login was refused, the broker is down, the node just started) has no
+/// positions of its own to report, or only the ones from before it stopped.
+/// What the cursor topic holds is where the route really stands, and it is
+/// what a move leaves behind, so the status shows that: the partitions and
+/// the time of the last message read, with the end of each partition unknown
+/// (`high_watermark` -1), and who moved it last. The stale positions of the
+/// pump are kept when they still name the same places as the cursor, since
+/// they know the end of each partition as it was last seen. Best effort: a
+/// cursor that cannot be read leaves the status as it was.
+async fn saved_positions(
+    ctx: &HandlerContext,
+    g: &Gate,
+    bridge_id: &str,
+    status: &mut [BusBridgeNodeStatusWire],
+) {
+    let (ctx2, g2, bridge2) = (ctx.clone(), g.clone(), bridge_id.to_string());
+    let Ok(Some((created_at, routes))) = run_blocking(move || {
+        let row = load_row(&ctx2, &g2, &bridge2)?;
+        let config = config_of_row(&row)?;
+        if config.kind != BridgeKind::Kafka {
+            return Ok(None);
+        }
+        let created: HashMap<String, i64> = config
+            .routes
+            .iter()
+            .filter(|r| r.direction == RouteDirection::In)
+            .map(|r| {
+                (
+                    r.route_id.clone(),
+                    r.created_at_ms.unwrap_or(row.created_at_ms),
+                )
+            })
+            .collect();
+        let routes: Vec<String> = created.keys().cloned().collect();
+        Ok(Some((created, routes)))
+    })
     .await
+    else {
+        return;
+    };
+    let live = |route_id: &str| {
+        status
+            .iter()
+            .flat_map(|n| n.routes.iter())
+            .any(|r| r.route_id == route_id && r.state == "running")
+    };
+    let idle: Vec<String> = routes.into_iter().filter(|id| !live(id)).collect();
+    if idle.is_empty() {
+        return;
+    }
+    let cursors = BusCursorStore::new(
+        g.svc.clone(),
+        g.org_id.clone(),
+        bridge_id.to_string(),
+        created_at,
+    );
+    for route_id in idle {
+        let Ok(Loaded::Saved(record)) = cursors.load(&route_id).await else {
+            continue;
+        };
+        let moved_by = record.reset.as_ref().map(|reset| reset.user_id.clone());
+        let (ctx2, g2) = (ctx.clone(), g.clone());
+        let label = match moved_by {
+            Some(user) => run_blocking(move || {
+                SubjectLabels::resolve(&ctx2.state.db, &g2.org_id, &[], &[user.clone()])
+                    .map(|labels| labels.actor(&user).unwrap_or_default())
+            })
+            .await
+            .unwrap_or_default(),
+            None => String::new(),
+        };
+        for node in status.iter_mut() {
+            for route in node.routes.iter_mut().filter(|r| r.route_id == route_id) {
+                let same = route.source_positions.len() == record.positions.len()
+                    && record.positions.iter().all(|saved| {
+                        route.source_positions.iter().any(|shown| {
+                            shown.topic == saved.topic
+                                && shown.partition == saved.partition
+                                && shown.next_offset == saved.next_offset
+                        })
+                    });
+                if !same {
+                    route.source_positions = record
+                        .positions
+                        .iter()
+                        .map(|p| BusBridgeSourcePositionWire {
+                            topic: p.topic.clone(),
+                            partition: p.partition,
+                            next_offset: p.next_offset,
+                            high_watermark: -1,
+                            last_ts_ms: p.last_ts_ms,
+                        })
+                        .collect();
+                }
+                if let Some(reset) = &record.reset {
+                    if route
+                        .cursor_reset
+                        .as_ref()
+                        .is_none_or(|shown| shown.at_ms < reset.at_ms)
+                    {
+                        route.cursor_reset = Some(BusBridgeCursorResetWire {
+                            at_ms: reset.at_ms,
+                            user_label: label.clone(),
+                            to: reset.to.clone(),
+                        });
+                    }
+                }
+            }
+        }
+    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1055,6 +1489,7 @@ pub(super) async fn bridge_list_v1(
         let rows = store::list(&ctx2.state.db, g2.instance.as_str(), &g2.org_id)
             .map_err(map_store_error)?;
         let read = read_status(
+            &ctx2.state.db,
             &g2.svc,
             &g2.org_id,
             rows.len()
@@ -1094,27 +1529,21 @@ pub(super) async fn bridge_get_v1(
     })
 }
 
-async fn audit_unencrypted(ctx: &HandlerContext, g: &Gate, bridge_id: &str, name: &str) {
-    let (ctx2, user, bridge_id, name) = (
-        ctx.clone(),
-        g.user_id.clone(),
-        bridge_id.to_string(),
-        name.to_string(),
-    );
-    let _ = run_blocking(move || {
-        let _ = repository::log_audit(
-            &ctx2.state.db,
-            Some(&user),
-            None,
-            "bus.bridge.unencrypted_confirmed",
-            Some(&format!("bridge:{bridge_id}")),
-            Some(&format!("name={name} environment=prod")),
-            None,
-            Some(&ctx2.state.local_node_id),
-        );
-        Ok(())
+/// The audit row of the confirmation "connect unencrypted" of a `prod` bridge,
+/// or of the allowance a PostgreSQL journal needs to connect without TLS in
+/// any environment (`journal::allows_unencrypted`, given now: `newly_allowed`),
+/// stored with the change it confirms. One row when the change does both.
+fn unencrypted_audit(
+    config: &BridgeConfig,
+    confirmed: bool,
+    newly_allowed: bool,
+) -> Option<(String, String)> {
+    (confirmed || newly_allowed).then(|| {
+        (
+            "bus.bridge.unencrypted_confirmed".to_string(),
+            format!("name={} environment={}", config.name, config.environment),
+        )
     })
-    .await;
 }
 
 pub(super) async fn bridge_create_v1(
@@ -1132,13 +1561,22 @@ pub(super) async fn bridge_create_v1(
     })
     .await?;
     let config = config_from_wire(&wire, &default_environment)?;
+    check_journal_table(&config, None)?;
     let confirmed = check_unencrypted_confirmed(&config, None, confirm_unencrypted)?;
     require_new_rights(ctx, &g, &[], &config.routes).await?;
+    require_content_rules(ctx, &g, None, &[], &config).await?;
 
     // S4: not before every node that receives the bridge knows bridges.
     let (svc, db, org) = (g.svc.clone(), ctx.state.db.clone(), g.org_id.clone());
-    run_blocking(move || require_nodes_ready(&svc, &db, &org, CREATE_PROBE)).await?;
+    let kind = config.kind;
+    run_blocking(move || require_nodes_ready(&svc, &db, &org, CREATE_PROBE, kind)).await?;
 
+    let mut decisions = content_audits(&[], &config);
+    decisions.extend(unencrypted_audit(
+        &config,
+        confirmed,
+        journal::allows_unencrypted(&config),
+    ));
     let (ctx2, g2, config2) = (ctx.clone(), g.clone(), config.clone());
     let created = run_blocking(move || {
         store::create_bridge(
@@ -1147,6 +1585,7 @@ pub(super) async fn bridge_create_v1(
             &g2.org_id,
             &config2,
             actor(&g2, &ctx2),
+            &decisions,
         )
         .map_err(map_store_error)
     })
@@ -1183,9 +1622,6 @@ pub(super) async fn bridge_create_v1(
     })
     .await?;
     reconciled?;
-    if confirmed {
-        audit_unencrypted(ctx, &g, &created.bridge_id, &config.name).await;
-    }
     Ok(BusPayload::BridgeCreateResponse {
         bridge: detail_response(ctx, &g, created.bridge_id).await?,
     })
@@ -1215,6 +1651,8 @@ fn endpoint_targets(config: &BridgeConfig) -> Vec<String> {
 /// the committed routes need. A connection that now names other hosts first
 /// loses its stored secrets (audited as `bus.bridge.secret_clear` with reason
 /// `hosts_changed`): a secret must never follow an endpoint somebody redirected.
+/// The decisions the change carries (what journal routes store, an unencrypted
+/// connection `unencrypted_confirmed`) are audited in its transaction.
 /// Answers the stored row and whether secrets were cleared.
 async fn apply_config(
     ctx: &HandlerContext,
@@ -1222,9 +1660,17 @@ async fn apply_config(
     row: &DbBusBridge,
     config: BridgeConfig,
     expected_updated_at_ms: i64,
+    unencrypted_confirmed: bool,
 ) -> Result<(DbBusBridge, bool), ProtocolError> {
     let old_config = config_of_row(row)?;
+    let mut decisions = content_audits(&old_config.routes, &config);
+    decisions.extend(unencrypted_audit(
+        &config,
+        unencrypted_confirmed,
+        journal::allows_unencrypted(&config) && !journal::allows_unencrypted(&old_config),
+    ));
     require_new_rights(ctx, g, &old_config.routes, &config.routes).await?;
+    require_content_rules(ctx, g, Some(&row.key_uid), &old_config.routes, &config).await?;
     let hosts_changed = endpoint_targets(&old_config) != endpoint_targets(&config);
     let (ctx2, g2, config2, bridge_id) = (
         ctx.clone(),
@@ -1265,6 +1711,7 @@ async fn apply_config(
             &config2,
             expected_updated_at_ms,
             actor(&g2, &ctx2),
+            &decisions,
         )
         .map_err(map_store_error)?;
         Ok((updated, cleared))
@@ -1298,13 +1745,11 @@ pub(super) async fn bridge_update_v1(
         )));
     }
     let config = config_from_wire(&wire, &row.environment)?;
-    let confirmed =
-        check_unencrypted_confirmed(&config, Some(&config_of_row(&row)?), confirm_unencrypted)?;
+    let stored = config_of_row(&row)?;
+    check_journal_table(&config, Some(&stored))?;
+    let confirmed = check_unencrypted_confirmed(&config, Some(&stored), confirm_unencrypted)?;
     let (_, secrets_cleared) =
-        apply_config(ctx, &g, &row, config.clone(), expected_updated_at_ms).await?;
-    if confirmed {
-        audit_unencrypted(ctx, &g, &bridge_id, &config.name).await;
-    }
+        apply_config(ctx, &g, &row, config, expected_updated_at_ms, confirmed).await?;
     Ok(BusPayload::BridgeUpdateResponse {
         bridge: detail_response(ctx, &g, bridge_id).await?,
         secrets_cleared,
@@ -1329,7 +1774,7 @@ pub(super) async fn bridge_route_set_v1(
         None => config.routes.push(route),
     }
     check_config(&config)?;
-    apply_config(ctx, &g, &row, config, expected_updated_at_ms).await?;
+    apply_config(ctx, &g, &row, config, expected_updated_at_ms, false).await?;
     Ok(BusPayload::BridgeRouteSetResponse {
         bridge: detail_response(ctx, &g, bridge_id).await?,
         route_id,
@@ -1353,7 +1798,7 @@ pub(super) async fn bridge_route_remove_v1(
         return Err(ProtocolError::not_found("bus.bridge_route_not_found"));
     }
     let consumers = route_consumer_groups(&g.svc, &row.key_uid, Some(&route_id)).await?;
-    apply_config(ctx, &g, &row, config, expected_updated_at_ms).await?;
+    apply_config(ctx, &g, &row, config, expected_updated_at_ms, false).await?;
     Ok(BusPayload::BridgeRouteRemoveResponse {
         bridge: detail_response(ctx, &g, bridge_id).await?,
         consumers_removed: consumers,
@@ -1473,6 +1918,19 @@ pub(super) async fn bridge_set_enabled_v1(
     enabled: bool,
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_bridge(ctx, instance_id)?;
+    if enabled {
+        // A journal is enabled only where every node knows its kind (a row
+        // the ledger replicates to an older node would be refused there).
+        let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.clone());
+        let row = run_blocking(move || load_row(&ctx2, &g2, &id)).await?;
+        if BridgeKind::parse(&row.kind) == Some(BridgeKind::MessageLog) {
+            let (svc, db, org) = (g.svc.clone(), ctx.state.db.clone(), g.org_id.clone());
+            run_blocking(move || {
+                require_nodes_ready(&svc, &db, &org, CREATE_PROBE, BridgeKind::MessageLog)
+            })
+            .await?;
+        }
+    }
     let (ctx2, g2, id) = (ctx.clone(), g.clone(), bridge_id.clone());
     run_blocking(move || {
         store::set_enabled(
@@ -1671,6 +2129,7 @@ const JOURNAL_FACT_KEYS: &[&str] = &[
     "name",
     "enabled",
     "topic",
+    "previous_topic",
     "direction",
     "hosts_changed",
     "options_changed",
@@ -1690,6 +2149,8 @@ const JOURNAL_FACT_KEYS: &[&str] = &[
     "ok",
     "code",
     "last",
+    "old",
+    "new",
 ];
 
 /// A fact value is one short token: clipped, control characters dropped.
@@ -1739,9 +2200,14 @@ pub(super) async fn bridge_status_v1(
 ) -> Result<BusPayload, ProtocolError> {
     let g = gate_bridge(ctx, instance_id)?;
     let (ctx2, g2) = (ctx.clone(), g.clone());
-    run_blocking(move || {
+    let mut response = run_blocking(move || {
         let row = load_row(&ctx2, &g2, &bridge_id)?;
-        let read = read_status(&g2.svc, &g2.org_id, expected_reporters(&ctx2, &g2));
+        let read = read_status(
+            &ctx2.state.db,
+            &g2.svc,
+            &g2.org_id,
+            expected_reporters(&ctx2, &g2),
+        );
         let now = bus::now_ms();
         let own = || read.snapshots.iter().filter(|s| s.bridge_id == bridge_id);
         let reset_names = reset_labels(&ctx2, &g2, own())?;
@@ -1767,7 +2233,14 @@ pub(super) async fn bridge_status_v1(
             journal,
         })
     })
-    .await
+    .await?;
+    if let BusPayload::BridgeStatusResponse {
+        bridge_id, status, ..
+    } = &mut response
+    {
+        saved_positions(ctx, &g, bridge_id, status).await;
+    }
+    Ok(response)
 }
 
 // -----------------------------------------------------------------------------

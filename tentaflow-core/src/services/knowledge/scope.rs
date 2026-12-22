@@ -10,13 +10,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
-use crate::project_studio::{knowledge, project_db, rag_settings, repository};
+use crate::addon::knowledge::ReadGrant;
+use crate::project_studio::{citations::Documents, knowledge, project_db, rag_settings, repository};
 
-/// What kind of source a scope points at. Only projects carry a knowledge base
-/// that Core runs flows over today.
+/// The physical store is chosen by Core before the flow starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KnowledgeKind {
     Project,
+    AddonSource,
 }
 
 /// What the run may do to the source: a chat reads, an ingest writes.
@@ -41,6 +42,28 @@ pub const PROJECT_ID_KEY: &str = "project_id";
 /// Key of the name of a fragment's project, beside `PROJECT_ID_KEY`.
 pub const PROJECT_NAME_KEY: &str = "project";
 
+/// A guest can invalidate its own content, but only the reconciler can bind
+/// a document, access class and embedding space to an ingest run.
+#[derive(Debug, Clone)]
+pub(crate) struct AddonIngest {
+    pub(crate) core: crate::db::DbPool,
+    pub(crate) cache: super::owner_cache::OwnerCache,
+    pub(crate) db: crate::db::DbPool,
+    pub(crate) handle: String,
+    pub(crate) doc_id: String,
+    pub(crate) class: i64,
+    pub(crate) model: String,
+    pub(crate) owner: String,
+    pub(crate) graph: bool,
+    pub(crate) exhausted: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl AddonIngest {
+    pub(crate) fn extract_graph(&self) -> bool {
+        self.graph && !self.exhausted.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 /// The knowledge source of one run, minted by Core.
 #[derive(Debug, Clone)]
 pub struct KnowledgeScope {
@@ -53,6 +76,9 @@ pub struct KnowledgeScope {
     access: KnowledgeAccess,
     model_hint: Option<String>,
     tentagraf_search: bool,
+    ingest: Option<AddonIngest>,
+    readers: Vec<ReadGrant>,
+    documents: Documents,
 }
 
 impl KnowledgeScope {
@@ -64,12 +90,137 @@ impl KnowledgeScope {
         Ok(Self::project(org_id, record, KnowledgeAccess::Read))
     }
 
+    pub(crate) fn for_project_chat(org_id: &str, project_id: &str, user_id: &str) -> Result<Self> {
+        let mut scope = Self::for_project(org_id, project_id, user_id)?;
+        scope.readers = ReadGrant::linked(org_id, user_id, project_id, &scope.documents)?;
+        Ok(scope)
+    }
+
+    pub(crate) fn for_handle(
+        org_id: &str,
+        handle: &KnowledgeHandle,
+        user_id: &str,
+    ) -> Result<Self> {
+        match handle {
+            KnowledgeHandle::Project(id) => Self::for_project(org_id, id, user_id),
+            KnowledgeHandle::AddonSource(id) => {
+                let documents = Documents::default();
+                let reader = ReadGrant::new(org_id, user_id, id, &documents)?;
+                Ok(Self {
+                    kind: KnowledgeKind::AddonSource,
+                    source_id: id.clone(),
+                    org_id: org_id.to_owned(),
+                    label: reader.name().to_owned(),
+                    vector_scope: reader.key(),
+                    data_home: reader.directory()?,
+                    access: KnowledgeAccess::Read,
+                    model_hint: None,
+                    tentagraf_search: true,
+                    ingest: None,
+                    readers: vec![reader],
+                    documents,
+                })
+            }
+        }
+    }
+
+    pub(crate) fn resolve(
+        org: &str,
+        user: &str,
+        handle: &KnowledgeHandle,
+        bound: Option<&Self>,
+        set: Option<&KnowledgeSet>,
+    ) -> Result<Self> {
+        let scope = if let Some(set) = set {
+            set.get(handle).ok_or_else(knowledge::access_denied)?
+        } else if let Some(bound) = bound.filter(|s| s.handle() == *handle || !s.readers.is_empty())
+        {
+            if bound.handle() != *handle {
+                return Err(knowledge::access_denied());
+            }
+            bound
+        } else {
+            return Self::for_handle(org, handle, user);
+        };
+        if scope.org_id() != org {
+            return Err(knowledge::access_denied());
+        }
+        scope.recheck(user)?;
+        Ok(scope.clone())
+    }
+
+    pub(crate) async fn search(
+        &self,
+        vectors: &crate::services::vector::NamespaceManager,
+        user: &str,
+        text: &str,
+        embedding: &[f32],
+        source_ids: &[String],
+        limit: usize,
+    ) -> Result<Vec<knowledge::KnowledgeHit>> {
+        self.recheck(user)?;
+        let project = self.kind == KnowledgeKind::Project;
+        if project && (self.readers.is_empty() || !source_ids.is_empty()) {
+            return knowledge::search(
+                vectors,
+                &self.org_id,
+                &self.source_id,
+                embedding,
+                Some(text),
+                source_ids,
+                limit,
+            );
+        }
+        let mut lists = Vec::new();
+        for (index, reader) in self.readers.iter().enumerate() {
+            let rows = reader
+                .search(
+                    user,
+                    text,
+                    embedding,
+                    limit,
+                    project && index == 0,
+                    source_ids,
+                )
+                .await?;
+            lists.push(rows);
+        }
+        Ok(super::interleave_hits(
+            lists,
+            limit,
+            knowledge::KnowledgeHit::key,
+        ))
+    }
+
+    pub(crate) fn readers(&self) -> &[ReadGrant] {
+        &self.readers
+    }
+
+    pub(crate) fn has_shared_input(&self) -> bool {
+        self.readers.iter().any(ReadGrant::has_shared_input)
+    }
+
+    pub(crate) fn documents(&self) -> &Documents {
+        &self.documents
+    }
+
+    pub(crate) fn recheck(&self, user: &str) -> Result<()> {
+        self.require_read()?;
+        if self.kind == KnowledgeKind::Project {
+            knowledge::require_member(&self.org_id, &self.source_id, user)?;
+        }
+        for reader in &self.readers {
+            reader.recheck(user)?;
+        }
+        Ok(())
+    }
+
     /// A project written by its ingest job. The job has no user: write access
     /// was checked when the job was queued and is re-checked by the job itself
     /// before every file, so this is called only by the job runner.
     pub fn for_project_ingest(org_id: &str, project_id: &str) -> Result<Self> {
-        let record = repository::get_project(org_id, project_id)?
-            .ok_or_else(knowledge::access_denied)?;
+        let record =
+            repository::get_project(org_id, project_id)?.ok_or_else(knowledge::access_denied)?;
         Ok(Self::project(org_id, record, KnowledgeAccess::Write))
     }
 
@@ -88,6 +239,9 @@ impl KnowledgeScope {
             .is_some_and(rag_settings::tentagraf_search_enabled);
         Self {
             kind: KnowledgeKind::Project,
+            ingest: None,
+            readers: Vec::new(),
+            documents: Documents::default(),
             vector_scope: project_vector_scope(&record.project_id),
             data_home: PathBuf::from(&record.dir_path),
             source_id: record.project_id,
@@ -97,6 +251,32 @@ impl KnowledgeScope {
             model_hint,
             tentagraf_search,
         }
+    }
+
+    pub(super) fn for_addon_ingest(
+        org: &str,
+        key: &str,
+        data_home: PathBuf,
+        ingest: AddonIngest,
+    ) -> Self {
+        Self {
+            kind: KnowledgeKind::AddonSource,
+            source_id: key.to_owned(),
+            vector_scope: key.to_owned(),
+            org_id: org.to_owned(),
+            label: ingest.handle.clone(),
+            data_home,
+            access: KnowledgeAccess::Write,
+            model_hint: None,
+            tentagraf_search: false,
+            ingest: Some(ingest),
+            readers: Vec::new(),
+            documents: Documents::default(),
+        }
+    }
+
+    pub(crate) fn addon_ingest(&self) -> Option<&AddonIngest> {
+        self.ingest.as_ref()
     }
 
     pub fn kind(&self) -> KnowledgeKind {
@@ -135,6 +315,11 @@ impl KnowledgeScope {
     pub fn database(&self) -> Result<crate::db::DbPool> {
         match self.kind {
             KnowledgeKind::Project => project_db::open(&self.source_id),
+            KnowledgeKind::AddonSource => self
+                .ingest
+                .as_ref()
+                .map(|i| i.db.clone())
+                .ok_or_else(knowledge::access_denied),
         }
     }
 
@@ -157,6 +342,12 @@ impl KnowledgeScope {
     pub fn handle(&self) -> KnowledgeHandle {
         match self.kind {
             KnowledgeKind::Project => KnowledgeHandle::Project(self.source_id.clone()),
+            KnowledgeKind::AddonSource => KnowledgeHandle::AddonSource(
+                self.ingest
+                    .as_ref()
+                    .map(|ingest| ingest.handle.clone())
+                    .unwrap_or_else(|| self.source_id.clone()),
+            ),
         }
     }
 
@@ -193,6 +384,9 @@ impl KnowledgeScope {
     ) -> Self {
         Self {
             kind: KnowledgeKind::Project,
+            ingest: None,
+            readers: Vec::new(),
+            documents: Documents::default(),
             source_id: project_id.to_string(),
             org_id: org_id.to_string(),
             label: format!("project {project_id}"),
@@ -225,7 +419,7 @@ impl KnowledgeSet {
     pub fn for_projects(org_id: &str, handles: &[KnowledgeHandle], user_id: &str) -> Result<Self> {
         let sources = handles
             .iter()
-            .map(|handle| KnowledgeScope::for_project(org_id, handle.project_id(), user_id))
+            .map(|handle| KnowledgeScope::for_project(org_id, handle.project_id()?, user_id))
             .collect::<Result<Vec<_>>>()?;
         Self::from_scopes(sources)
     }
@@ -240,7 +434,7 @@ impl KnowledgeSet {
                 sources.push(scope);
             }
         }
-        if sources.is_empty() {
+        if sources.is_empty() || sources.len() > knowledge::MAX_SEARCHED_SOURCES {
             return Err(knowledge::access_denied());
         }
         Ok(Self { sources })
@@ -278,7 +472,7 @@ impl KnowledgeSet {
     /// split back per source afterwards.
     pub fn recheck(&self, user_id: &str) -> Result<()> {
         for scope in &self.sources {
-            knowledge::require_member(scope.org_id(), scope.source_id(), user_id)?;
+            scope.recheck(user_id)?;
         }
         Ok(())
     }
@@ -290,24 +484,54 @@ impl KnowledgeSet {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KnowledgeHandle {
     Project(String),
+    AddonSource(String),
 }
 
 impl KnowledgeHandle {
+    pub(crate) fn available(org: &str, user: &str) -> Result<Vec<Self>> {
+        let mut handles = Vec::new();
+        if crate::project_studio::db::pool().is_ok() {
+            handles.extend(
+                knowledge::readable_projects(org, user)?
+                    .into_iter()
+                    .map(|record| Self::Project(record.project_id)),
+            );
+        }
+        handles.extend(
+            ReadGrant::sources(org, user)?
+                .into_iter()
+                .map(|(handle, _, _)| handle),
+        );
+        Ok(handles)
+    }
+
     pub fn parse(raw: &str) -> Result<Self> {
-        let (kind, id) = raw.trim().split_once(':').ok_or_else(knowledge::access_denied)?;
+        let (kind, id) = raw
+            .trim()
+            .split_once(':')
+            .ok_or_else(knowledge::access_denied)?;
         match kind {
             "project" => {
                 project_db::validate_project_id(id).map_err(|_| knowledge::access_denied())?;
                 Ok(Self::Project(id.to_string()))
+            }
+            "addon" => {
+                let (addon, source) = id.split_once('/').ok_or_else(knowledge::access_denied)?;
+                for name in [addon, source] {
+                    crate::addon::fs_sandbox::validate_addon_id(name)
+                        .map_err(|_| knowledge::access_denied())?;
+                }
+                Ok(Self::AddonSource(id.to_string()))
             }
             _ => Err(knowledge::access_denied()),
         }
     }
 
     /// The project behind the handle.
-    pub fn project_id(&self) -> &str {
+    pub fn project_id(&self) -> Result<&str> {
         match self {
-            Self::Project(id) => id,
+            Self::Project(id) => Ok(id),
+            Self::AddonSource(_) => Err(knowledge::access_denied()),
         }
     }
 }
@@ -316,6 +540,7 @@ impl fmt::Display for KnowledgeHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Project(id) => write!(f, "project:{id}"),
+            Self::AddonSource(id) => write!(f, "addon:{id}"),
         }
     }
 }
@@ -349,8 +574,20 @@ mod tests {
                 Vec::new()
             };
             repository::create_project(
-                &id, org, name, "", "custom", "[\"knowledge\"]", "owner",
-                &dir.to_string_lossy(), "", None, false, false, false, &members,
+                &id,
+                org,
+                name,
+                "",
+                "custom",
+                "[\"knowledge\"]",
+                "owner",
+                &dir.to_string_lossy(),
+                "",
+                None,
+                false,
+                false,
+                false,
+                &members,
             )
             .expect("project");
             id
@@ -362,18 +599,28 @@ mod tests {
 
         let set = KnowledgeSet::for_projects(org, &[a.clone(), b.clone(), a.clone()], &reader)
             .expect("both projects are readable");
-        assert_eq!(set.labels(), ["Alfa", "Beta"], "a repeated handle is asked once");
+        assert_eq!(
+            set.labels(),
+            ["Alfa", "Beta"],
+            "a repeated handle is asked once"
+        );
         assert!(set.get(&b).is_some() && set.get(&foreign).is_none());
         assert!(set.recheck(&reader).is_ok());
 
         let refused = |handles: &[KnowledgeHandle]| {
-            KnowledgeSet::for_projects(org, handles, &reader).unwrap_err().to_string()
+            KnowledgeSet::for_projects(org, handles, &reader)
+                .unwrap_err()
+                .to_string()
         };
         let by_foreign = refused(&[a.clone(), foreign]);
         let by_missing = refused(&[a.clone(), missing]);
         assert_eq!(by_foreign, by_missing);
         assert!(by_foreign.starts_with("knowledge source not found or access denied"));
-        assert_eq!(refused(&[]), by_missing, "an empty set is refused the same way");
+        assert_eq!(
+            refused(&[]),
+            by_missing,
+            "an empty set is refused the same way"
+        );
         std::mem::forget(root);
     }
 }

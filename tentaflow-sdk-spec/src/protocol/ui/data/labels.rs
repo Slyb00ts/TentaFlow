@@ -5,7 +5,7 @@
 use super::super::super::value::Value;
 use super::super::bind::BindRef;
 use super::super::component::{Component, FieldMap};
-use super::super::inline::{AvatarRef, IconRef};
+use super::super::inline::{AvatarRef, ChipPrefix, IconRef};
 use super::super::tokens::{BadgeVariant, ChipVariant, TagSize, Tone};
 use super::super::typed_field::{
     decode_from_value, encode_to_value, ensure_no_duplicate_keys, ensure_tag, missing_field,
@@ -110,6 +110,9 @@ pub struct Chip {
     /// Leading status dot colored by this tone (independent of the chip
     /// tone - e.g. a neutral chip with an entity-type colored dot).
     pub dot: Option<Tone>,
+    /// Short leading text in its own tone, before the label (the "#" of a
+    /// tag in the tag colour).
+    pub prefix: Option<ChipPrefix>,
 }
 
 impl Chip {
@@ -133,6 +136,10 @@ impl Chip {
         if let Some(d) = &self.dot {
             entries.push((7, encode_to_value(d)?));
         }
+        if let Some(p) = &self.prefix {
+            p.validate().map_err(minicbor::encode::Error::message)?;
+            entries.push((8, encode_to_value(p)?));
+        }
         Ok(component(Self::TAG, id, entries))
     }
 
@@ -147,6 +154,7 @@ impl Chip {
         let mut selected = None;
         let mut removable = None;
         let mut dot = None;
+        let mut prefix: Option<ChipPrefix> = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => variant = Some(decode_from_value(v)?),
@@ -157,8 +165,12 @@ impl Chip {
                 5 => selected = Some(decode_from_value(v)?),
                 6 => removable = Some(decode_from_value(v)?),
                 7 => dot = Some(decode_from_value(v)?),
+                8 => prefix = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Chip", *other)),
             }
+        }
+        if let Some(p) = &prefix {
+            p.validate().map_err(minicbor::decode::Error::message)?;
         }
         Ok(Chip {
             variant: variant.ok_or_else(|| missing_field("Chip", "variant"))?,
@@ -169,6 +181,7 @@ impl Chip {
             selected,
             removable: removable.ok_or_else(|| missing_field("Chip", "removable"))?,
             dot,
+            prefix,
         })
     }
 }

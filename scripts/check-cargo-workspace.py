@@ -98,6 +98,7 @@ def validate(root):
         "tentaflow-core/www/js/protocol/wasm_glue*",
         "tentaflow-core/www/js/voxel/voxel_glue*",
         "tentaflow-core/www/js/quantum/quantum_glue*",
+        "tentaflow-core/www/js/sdk-runtime/ui_validate_glue*",
         "tentaflow-core/www/js/generated/*",
     ], cwd=root).decode().split("\0")
     for name in indexed_outputs:

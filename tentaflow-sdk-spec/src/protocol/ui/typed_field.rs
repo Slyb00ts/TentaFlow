@@ -15,8 +15,11 @@
 // `FieldMap` from typed component structs.
 // =============================================================================
 
+use core::any::Any;
+
 use minicbor::{Decode, Encode};
 
+use super::component::Component;
 use crate::protocol::value::Value;
 
 /// Error type returned from per-component `into_component` builders. Wraps
@@ -73,28 +76,6 @@ pub fn ensure_ref_tag_decode(
     Ok(())
 }
 
-/// Reject duplicate occurrence of a tstr-discriminated map key in tagged-union
-/// decoders (chunks 1.1-1.7). Pattern: check slot before each assignment.
-///
-/// ```ignore
-/// "kind" => {
-///     assert_no_dup_tstr(&kind, "ValidationRule", "kind")?;
-///     kind = Some(d.str()?.to_string());
-/// }
-/// ```
-pub fn assert_no_dup_tstr<T>(
-    slot: &Option<T>,
-    comp: &'static str,
-    key: &'static str,
-) -> Result<(), minicbor::decode::Error> {
-    if slot.is_some() {
-        return Err(minicbor::decode::Error::message(format!(
-            "{comp}: duplicate key '{key}'"
-        )));
-    }
-    Ok(())
-}
-
 /// Standard "missing required field" error.
 pub fn missing_field(comp: &'static str, field: &'static str) -> minicbor::decode::Error {
     minicbor::decode::Error::message(format!("{comp}: missing required field `{field}`"))
@@ -136,11 +117,28 @@ pub fn ensure_no_duplicate_keys(
 /// `minicbor::encode::Error<core::convert::Infallible>` because the writer
 /// (`Vec<u8>`) is itself infallible - only the inner Encode-side validation
 /// produces errors here.
-pub fn encode_to_value<T: Encode<()>>(
+///
+/// Children of a container (`Component`, `Vec<Component>`) skip the byte
+/// round trip: their fields are `Value`s already, and re-encoding the whole
+/// subtree at every nesting level made building a deep panel shell cost
+/// size x depth (most of an addon's fuel on panel open).
+pub fn encode_to_value<T: Encode<()> + 'static>(
     v: &T,
 ) -> Result<Value, minicbor::encode::Error<core::convert::Infallible>> {
-    let mut buf: Vec<u8> = Vec::new();
-    minicbor::encode(v, &mut buf)?;
+    let any: &dyn Any = v;
+    if let Some(c) = any.downcast_ref::<Component>() {
+        return c.to_value();
+    }
+    if let Some(list) = any.downcast_ref::<Vec<Component>>() {
+        return list
+            .iter()
+            .map(Component::to_value)
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::Array);
+    }
+    // An owned writer, as everywhere else in the addon protocol: each writer
+    // type links its own copy of every encoder, and client modules have a size budget.
+    let buf = minicbor::to_vec(v)?;
     minicbor::decode::<Value>(&buf).map_err(|err| {
         minicbor::encode::Error::message(format!(
             "encode_to_value: inner encode produced bytes that do not decode as Value: {err}"
@@ -154,8 +152,7 @@ pub fn decode_from_value<T>(v: &Value) -> Result<T, minicbor::decode::Error>
 where
     T: for<'b> Decode<'b, ()>,
 {
-    let mut buf: Vec<u8> = Vec::new();
-    minicbor::encode(v, &mut buf).map_err(|err| {
+    let buf = minicbor::to_vec(v).map_err(|err| {
         minicbor::decode::Error::message(format!(
             "decode_from_value: Value re-encode failed: {err}"
         ))

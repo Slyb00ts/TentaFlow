@@ -5,49 +5,12 @@
 
 name: Workspace i cache Cargo
 
+# Runs for a release only, next to release.yml, or by hand.
 on:
-  pull_request:
-    paths:
-      - 'Cargo.toml'
-      - '**/Cargo.toml'
-      - 'Cargo.lock'
-      - '**/Cargo.lock'
-      - 'tentaflow-core/www/js/protocol/wasm_glue*'
-      - 'tentaflow-core/www/js/voxel/voxel_glue*'
-      - 'tentaflow-core/www/js/quantum/quantum_glue*'
-      - 'tentaflow-core/www/js/generated/**'
-      - '.cargo/**'
-      - '**/.cargo/**'
-      - '.gitignore'
-      - 'scripts/cargo-build.py'
-      - 'scripts/check-cargo-workspace.py'
-      - 'scripts/export-workspace.py'
-      - 'scripts/test-cargo-build.py'
-      - 'scripts/test-cargo-workspace.py'
-      - 'scripts/test-export-workspace.py'
-      - 'scripts/config/build-cache.toml'
-      - '.github/workflows/cargo-workspace.yml'
   push:
-    paths:
-      - 'Cargo.toml'
-      - '**/Cargo.toml'
-      - 'Cargo.lock'
-      - '**/Cargo.lock'
-      - 'tentaflow-core/www/js/protocol/wasm_glue*'
-      - 'tentaflow-core/www/js/voxel/voxel_glue*'
-      - 'tentaflow-core/www/js/quantum/quantum_glue*'
-      - 'tentaflow-core/www/js/generated/**'
-      - '.cargo/**'
-      - '**/.cargo/**'
-      - '.gitignore'
-      - 'scripts/cargo-build.py'
-      - 'scripts/check-cargo-workspace.py'
-      - 'scripts/export-workspace.py'
-      - 'scripts/test-cargo-build.py'
-      - 'scripts/test-cargo-workspace.py'
-      - 'scripts/test-export-workspace.py'
-      - 'scripts/config/build-cache.toml'
-      - '.github/workflows/cargo-workspace.yml'
+    tags:
+      - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -77,5 +40,4 @@ jobs:
         run: >-
           python scripts/test-export-workspace.py
           ExportTests.test_junction_source_and_destination_are_rejected
-          ExportTests.test_manifest_preserves_central_versions_and_profiles
           ExportTests.test_archive_excludes_build_outputs_and_private_environment

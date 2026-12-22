@@ -14,6 +14,7 @@ import {
   lookupComponentRenderer,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
+import { uploadAddonFile } from '../lib/addon-files.js';
 import { ApiBinary } from '../protocol/api-binary-shim.js';
 import { I18n } from '../i18n.js';
 import {
@@ -23,13 +24,9 @@ import {
 const t = (key, vars) => I18n.t(`sdk_runtime.${key}`, vars);
 
 export const AUDIO_CAPTURE_TAG = 0x0612;
-const AC_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+const AC_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 const AC_MODES = new Set(['push_to_talk', 'vad']);
 const AC_VARIANTS = new Set(['standalone', 'docked']);
-
-// 256 KiB upload chunk - same as the FileInput host uploader (fits one WS frame
-// with room to spare).
-const UPLOAD_CHUNK_SIZE = 256 * 1024;
 
 function requireString(v, ctx) {
   if (typeof v !== 'string') throw new TypeError(`${ctx}: expected string`);
@@ -65,34 +62,18 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
 /// enter an event detail - the addon receives only the returned `doc_ref`. The
 /// host gates the upload on the addon's `audio.capture` permission and rejects
 /// with `PolicyDenied` when absent.
-async function uploadUtterance(addonId, wavBytes) {
-  const total = wavBytes.length;
-  const uploadId = (globalThis.crypto && globalThis.crypto.randomUUID
-    && globalThis.crypto.randomUUID())
-    || `mic-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
-  const totalChunks = Math.max(1, Math.ceil(total / UPLOAD_CHUNK_SIZE));
-  let docRef = null;
-  for (let seq = 0; seq < totalChunks; seq += 1) {
-    const start = seq * UPLOAD_CHUNK_SIZE;
-    const end = Math.min(start + UPLOAD_CHUNK_SIZE, total);
-    const resp = await ApiBinary.one('addonDocumentUploadChunkRequest', {
-      addonId,
-      uploadId,
-      filename: 'utterance.wav',
-      mime: 'audio/wav',
-      seq,
-      totalChunks,
-      // Trusted source marker - set ONLY by this AudioCapture renderer, never by
-      // guest addon code. The host gates `audio_capture` uploads on the addon's
-      // `audio.capture` permission (see dispatch/addon_document_upload.rs).
-      source: 'audio_capture',
-      bytes: wavBytes.subarray(start, end),
-    });
-    if (resp && (resp.docRef != null || resp.doc_ref != null)) {
-      docRef = resp.docRef ?? resp.doc_ref;
-    }
-  }
-  return docRef;
+function uploadUtterance(addonId, wavBytes, signal) {
+  return uploadAddonFile({
+    signal,
+    addonId,
+    blob: wavBytes,
+    filename: 'utterance.wav',
+    mime: 'audio/wav',
+    // Trusted source marker - set ONLY by this AudioCapture renderer, never by
+    // guest addon code. The host gates `audio_capture` uploads on the addon's
+    // `audio.capture` permission (see dispatch/addon_document_upload.rs).
+    source: 'audio_capture',
+  });
 }
 
 function renderAudioCapture(component, ctx) {
@@ -190,6 +171,13 @@ function renderAudioCapture(component, ctx) {
   // utterance overtake an earlier one on the wire.
   let utteranceSeq = 0;
   let deliverChain = Promise.resolve();
+  // Speech captured in one session is never sent in the next one (logout,
+  // another user): queued utterances are dropped, a running upload stops at
+  // its next piece and nothing it reports reaches the panel.
+  const session = ApiBinary.sessionGeneration();
+  const ended = () => destroyed || ApiBinary.sessionGeneration() !== session;
+  // Aborted with the session or the renderer: stops a running upload.
+  const lifetime = new AbortController();
 
   const setStatus = (text) => { status.textContent = text || ''; };
   // Ambient listening prompts are redundant in the docked variant (the
@@ -237,19 +225,18 @@ function renderAudioCapture(component, ctx) {
   // Upload + emit of ONE captured utterance (already WAV-encoded). Runs on the
   // serialized delivery chain, so utterances reach the addon in seq order.
   const deliverUtterance = async (wav, durationMs, seq) => {
+    if (ended()) return;
     setStatus(t('audio_sending'));
     try {
-      const docRef = await uploadUtterance(addonId, wav);
-      if (destroyed) return;
-      if (docRef == null) {
-        setStatus(t('audio_save_failed'));
-        return;
-      }
+      const docRef = await uploadUtterance(addonId, wav, lifetime.signal);
+      if (ended()) return;
       setStatus('');
       emitUtterance(docRef, wav, 16000, durationMs, seq);
     } catch (err) {
-      if (destroyed) return;
-      if (err && err.code === 'PolicyDenied') {
+      if (ended()) return;
+      if (err && err.code === 'no_reference') {
+        setStatus(t('audio_save_failed'));
+      } else if (err && err.code === 'PolicyDenied') {
         // Host refused the audio upload - the addon lacks `audio.capture`.
         // Disable the control and explain via tooltip.
         permissionDenied = true;
@@ -268,7 +255,7 @@ function renderAudioCapture(component, ctx) {
   // buffer is drained SYNCHRONOUSLY (the next utterance starts clean); only
   // the upload+emit is deferred onto the ordered chain.
   const flushUtterance = () => {
-    if (pcmFrames.length === 0) return;
+    if (pcmFrames.length === 0 || ended()) return;
     const frames = pcmFrames.slice(speechStartIdx);
     let totalSamples = 0;
     for (const f of frames) totalSamples += f.length;
@@ -364,7 +351,7 @@ function renderAudioCapture(component, ctx) {
   };
 
   const startMic = async () => {
-    if (mic || permissionDenied) return;
+    if (mic || permissionDenied || ended()) return;
     setStatus(t('audio_mic_starting'));
     try {
       mic = await openMicSource({ onFrame });
@@ -373,7 +360,7 @@ function renderAudioCapture(component, ctx) {
       console.warn('[audio-capture] getUserMedia failed:', err?.message ?? err);
       return;
     }
-    if (destroyed) { stopMic(); return; }
+    if (ended()) { stopMic(); return; }
     pcmFrames = [];
     pcmTotalSamples = 0;
     speechActive = false;
@@ -481,8 +468,9 @@ function renderAudioCapture(component, ctx) {
       }
     };
     // Adopt an already-armed state on (re)mount so a slot re-render mid-capture
-    // resumes listening instead of silently dropping the mic.
-    applyActive();
+    // resumes listening instead of silently dropping the mic - once the render
+    // is committed: a rolled-back one never asks for the microphone.
+    ctx.effect(applyActive);
     ctx.registerCleanup(ctx.store.subscribe(activePath, applyActive));
   }
 
@@ -496,8 +484,17 @@ function renderAudioCapture(component, ctx) {
     ctx.registerCleanup(subscribeBindRef(disabledBind, ctx.store, applyDisabled));
   }
 
+  ctx.registerCleanup(ApiBinary.onSessionChange(() => {
+    // Nothing heard so far is flushed: `ended()` holds from now on.
+    lifetime.abort();
+    stopListening();
+    if (recording) setRecordingFlag(false);
+    stopMic();
+    setStatus('');
+  }));
   ctx.registerCleanup(() => {
     destroyed = true;
+    lifetime.abort();
     stopMic();
   });
 

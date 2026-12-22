@@ -12,7 +12,6 @@ use tentaflow_protocol::{
     DashboardSnapshot, FlowDetail, FlowExecutionSummary, FlowSummary, HubEngineSummary,
     MeshPairInitResponse, MeshPeerSummary, MessageBody, ModelDetail, ModelSummary, PromptDetail,
     PromptSummary, ProtocolError, ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
-    TtsRule,
 };
 
 use super::HandlerContext;
@@ -65,7 +64,7 @@ fn uuid_to_user_id_bytes(id: &str) -> Result<[u8; 16], ProtocolError> {
 /// §2.5 - the actor behind a dashboard binary-protocol call: the authenticated
 /// session user. A non-session caller (node-to-node, unauthenticated) has no
 /// user, and reporting the system is the honest answer rather than inventing one.
-fn handler_actor(ctx: &HandlerContext) -> crate::flow_engine::dispatcher::FlowActor {
+pub(super) fn handler_actor(ctx: &HandlerContext) -> crate::flow_engine::dispatcher::FlowActor {
     match &ctx.session {
         SessionAuth::UserSession { user_id, .. } => {
             crate::flow_engine::dispatcher::FlowActor::user(user_id_to_uuid(user_id))
@@ -1148,8 +1147,13 @@ pub fn me_preferences_get(
     let user_id = user_id_to_uuid(&user_id_bytes);
     let language =
         repository::get_user_preferred_language(&ctx.state.db, &user_id).map_err(db_err)?;
+    let assistant = repository::get_user_assistant(&ctx.state.db, &user_id).map_err(db_err)?;
     Ok(MessageBody::MePreferencesGetResponseBody(
-        tentaflow_protocol::MePreferencesGetResponse { language },
+        tentaflow_protocol::MePreferencesGetResponse {
+            language,
+            assistant,
+            email: repository::get_user_email_by_id(&ctx.state.db, &user_id).map_err(db_err)?,
+        },
     ))
 }
 
@@ -1170,15 +1174,21 @@ pub fn me_preferences_update(
     };
     let user_id_bytes = require_user_id(ctx)?;
     let user_id = user_id_to_uuid(&user_id_bytes);
-    if repository::set_user_preferred_language(&ctx.state.db, &user_id, payload.language.as_deref())
-        .is_err()
-    {
+    let language = payload.language.as_deref();
+    let assistant = payload.assistant.as_deref();
+    if language.is_some_and(|code| !repository::SUPPORTED_USER_LANGUAGES.contains(&code)) {
         return Err(ProtocolError::bad_request("unsupported language code"));
     }
+    if !matches!(assistant, None | Some("jarvis" | "doris")) {
+        return Err(ProtocolError::bad_request("unsupported assistant"));
+    }
+    repository::update_user_preferences(&ctx.state.db, &user_id, language, assistant)
+        .map_err(db_err)?;
     let language =
         repository::get_user_preferred_language(&ctx.state.db, &user_id).map_err(db_err)?;
+    let assistant = repository::get_user_assistant(&ctx.state.db, &user_id).map_err(db_err)?;
     Ok(MessageBody::MePreferencesUpdateResponseBody(
-        tentaflow_protocol::MePreferencesUpdateResponse { language },
+        tentaflow_protocol::MePreferencesUpdateResponse { language, assistant },
     ))
 }
 
@@ -1353,13 +1363,18 @@ fn validate_scope_resource(
             | "ml_studio_export"
             | "topic"
             | crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE
+            | S3_BUCKET_RESOURCE_TYPE
     ) {
         return Err(ProtocolError::bad_request(
-            "resource_type must be 'model', 'flow', 'alias', 'model_bundle', 'ml_studio_export', 'topic' or 'bus_schema_registry'",
+            "resource_type must be 'model', 'flow', 'alias', 'model_bundle', 'ml_studio_export', 'topic', 'bus_schema_registry' or 's3_bucket'",
         ));
     }
     if resource_id.is_empty() {
         return Err(ProtocolError::bad_request("resource_id is empty"));
+    }
+    if resource_type == S3_BUCKET_RESOURCE_TYPE {
+        check_s3_bucket_scope_id(resource_id)?;
+        return s3_bucket_scope_action(action);
     }
     if resource_type == crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE {
         let action = bus_schema_scope_action(action)?;
@@ -1428,6 +1443,10 @@ fn clear_scope_action(
             other => topic_scope_action(other).map(Some),
         };
     }
+    if resource_type == S3_BUCKET_RESOURCE_TYPE {
+        check_s3_bucket_scope_id(resource_id)?;
+        return s3_bucket_scope_action(action).map(Some);
+    }
     if resource_type != crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE {
         validate_scope_resource(db, resource_type, resource_id, action)?;
         return Ok(None);
@@ -1435,6 +1454,40 @@ fn clear_scope_action(
     let action = bus_schema_scope_action(action)?;
     parse_bus_schema_scope_id(resource_id)?;
     Ok(Some(action))
+}
+
+/// Bucket ACL rows of the "Magazyn danych" app (LH01 §6.2): `resource_id` is
+/// `<instance id>|id:<bucket id>` (`repository::s3::acl_resource_id`). Kept
+/// here rather than in `crate::s3`, which is not compiled on mobile, while the
+/// scope API is.
+pub(crate) const S3_BUCKET_RESOURCE_TYPE: &str = "s3_bucket";
+
+/// A bucket grant is per action; `'*'` would grant all three at once.
+fn s3_bucket_scope_action(action: Option<&str>) -> Result<&'static str, ProtocolError> {
+    match action {
+        Some("read") => Ok("read"),
+        Some("write") => Ok("write"),
+        Some("admin") => Ok("admin"),
+        _ => Err(ProtocolError::bad_request(
+            "s3_bucket scopes need action 'read', 'write' or 'admin'",
+        )),
+    }
+}
+
+/// Shape of an `s3_bucket` scope id. Whether the bucket exists is not checked:
+/// a grant must stay revocable after its bucket is gone, and a bucket deleted
+/// later takes its rows with it.
+fn check_s3_bucket_scope_id(resource_id: &str) -> Result<(), ProtocolError> {
+    if resource_id.starts_with("s3-")
+        && resource_id.len() <= 128
+        && crate::db::repository::s3::is_acl_resource_id(resource_id)
+    {
+        Ok(())
+    } else {
+        Err(ProtocolError::bad_request(
+            "s3_bucket resource_id must be '<instance id>|id:<bucket id>'",
+        ))
+    }
 }
 
 /// A key reads or writes a topic's messages; `admin` is never a key's, and
@@ -3996,6 +4049,19 @@ pub fn settings_update(
 
     refuse_system_managed_settings(&payload.entries)?;
 
+    // The statistics settings are checked together (the PostgreSQL connection
+    // must be usable) and saved by the TentaBus statistics settings request.
+    if let Some(entry) = payload
+        .entries
+        .iter()
+        .find(|entry| crate::metrics::traffic::settings::KEYS.contains(&entry.key.as_str()))
+    {
+        return Err(ProtocolError::bad_request(format!(
+            "setting '{}' is saved by the statistics settings of TentaBus",
+            entry.key
+        )));
+    }
+
     // Walidacja PRZED zapisem: niepusta sciezka musi byc tworzalna. Inaczej
     // odrzucamy caly request, zeby nie zapisac nieuzywalnej lokalizacji.
     for entry in &payload.entries {
@@ -4444,151 +4510,6 @@ pub fn voice_profile_list(
     })
 }
 
-// =============================================================================
-// TTS / PII / FastPath rules
-// =============================================================================
-
-#[handler(variant = "TtsRuleListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn tts_rule_list(
-    _req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let rules = repository::list_tts_cleaning_rules(&ctx.state.db, 0, 1000).map_err(db_err)?;
-    let summaries: Vec<TtsRule> = rules
-        .into_iter()
-        .map(|r| TtsRule {
-            id: r.id.to_string(),
-            pattern: r.pattern,
-            voice_id: r.replacement.unwrap_or_default(),
-            priority: r.priority as i32,
-        })
-        .collect();
-    Ok(MessageBody::TtsRuleListResponse { rules: summaries })
-}
-
-#[handler(variant = "TtsRuleCreateRequest", since = (1, 0))]
-#[policy(Admin)]
-#[observed]
-pub fn tts_rule_create(
-    req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let payload = match req {
-        MessageBody::TtsRuleCreateRequest(p) => p,
-        _ => return Err(ProtocolError::bad_request("expected TtsRuleCreateRequest")),
-    };
-
-    // Reguly z dashboardu to SUBSTYTUCJA tekstu pod TTS (pattern -> zamiennik),
-    // typ `phonetic` (String::replace w clean_cache). Pole `voice_id` w
-    // protokole TtsRule niesie tekst zamiennika (historyczna nazwa - UI pokazuje
-    // "zamiennik"). Wczesniej tworzylo martwy `voice_assignment` ktory nigdzie
-    // nie byl czytany ani stosowany.
-    let rule_id = repository::create_tts_cleaning_rule(
-        &ctx.state.db,
-        "phonetic",
-        &payload.pattern,
-        Some(&payload.voice_id),
-        "pl",
-        payload.priority as i64,
-    )
-    .map_err(db_err)?;
-
-    crate::tts::clean_cache::refresh(&ctx.state.db);
-
-    Ok(MessageBody::TtsRuleCreateResponse {
-        rule_id: rule_id.to_string(),
-    })
-}
-
-#[handler(variant = "TtsRuleDeleteRequest", since = (1, 0))]
-#[policy(Admin)]
-#[observed]
-pub fn tts_rule_delete(
-    req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let rule_id_str = match req {
-        MessageBody::TtsRuleDeleteRequest { rule_id } => rule_id,
-        _ => return Err(ProtocolError::bad_request("expected TtsRuleDeleteRequest")),
-    };
-    let rule_id: i64 = rule_id_str
-        .parse()
-        .map_err(|_| ProtocolError::bad_request("rule_id must be integer"))?;
-    repository::delete_tts_cleaning_rule(&ctx.state.db, rule_id).map_err(db_err)?;
-    crate::tts::clean_cache::refresh(&ctx.state.db);
-    Ok(MessageBody::TtsRuleDeleteResponse { deleted: true })
-}
-
-/// Podglad TTS: syntezuje `text` (po czyszczeniu/substytucji w `synthesize_speech`)
-/// na audio i zwraca bajty, zeby admin uslyszal jak regula wyjdzie. Binary CBOR.
-#[handler(variant = "TtsPreviewRequest", since = (1, 0))]
-#[policy(Admin)]
-#[observed]
-pub async fn tts_preview(
-    req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let (text, model, voice) = match req {
-        MessageBody::TtsPreviewRequest { text, model, voice } => {
-            (text.clone(), model.clone(), voice.clone())
-        }
-        _ => return Err(ProtocolError::bad_request("expected TtsPreviewRequest")),
-    };
-    if text.trim().is_empty() {
-        return Err(ProtocolError::bad_request("text wymagany"));
-    }
-    let tts_req = crate::api::openai::types::TTSRequest {
-        model,
-        input: text,
-        voice,
-        response_format: Some("wav".to_string()),
-        speed: None,
-        language: None,
-    };
-    let result = ctx
-        .state
-        .router
-        .synthesize_speech(
-            &tts_req,
-            None,
-            // §2.5 - a voice preview in Settings is an admin action, not chat.
-            crate::flow_engine::dispatcher::FlowOrigin::Dashboard,
-            handler_actor(ctx),
-        )
-        .await
-        .map_err(|e| ProtocolError::internal(format!("tts preview: {e}")))?;
-    Ok(MessageBody::TtsPreviewResponse {
-        bytes: result.response.bytes,
-        format: result.response.format,
-    })
-}
-
-#[handler(variant = "PiiRuleListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn pii_rule_list(
-    _req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let rules =
-        repository::list_pii_rules(&ctx.state.db, crate::services::org::DEFAULT_ORG_ID, 0, 1000)
-            .map_err(db_err)?;
-    let summaries: Vec<tentaflow_protocol::PiiRule> = rules
-        .into_iter()
-        .map(|r| tentaflow_protocol::PiiRule {
-            id: r.id,
-            kind: r.category,
-            regex: r.pattern,
-            action: r.replacement,
-        })
-        .collect();
-    Ok(MessageBody::PiiRuleBody(
-        tentaflow_protocol::PiiRulePayload::ListResponse { rules: summaries },
-    ))
-}
-
 /// Vision inference: face detection / pose / emotion. Caller dostaje
 /// `service_name` z deploy handler runtime=embedded i przekazuje obrazek
 /// jako encoded JPEG/PNG/WEBP albo raw RGB. Wynik to inner-enum
@@ -4742,28 +4663,6 @@ pub async fn rerank(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     Ok(MessageBody::RerankBody(
         tentaflow_protocol::RerankExchange::Response(result),
     ))
-}
-
-#[handler(variant = "FastPathListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn fast_path_list(
-    _req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let patterns = repository::list_fast_path_patterns(&ctx.state.db, 0, 1000).map_err(db_err)?;
-    let summaries: Vec<tentaflow_protocol::FastPathPattern> = patterns
-        .into_iter()
-        .map(|p| tentaflow_protocol::FastPathPattern {
-            id: p.id.to_string(),
-            pattern: p.pattern,
-            response: p.result_json,
-            priority: p.priority as i32,
-        })
-        .collect();
-    Ok(MessageBody::FastPathListResponse {
-        patterns: summaries,
-    })
 }
 
 // SubscribeResumeRequest jest streaming handlerem (patrz stream_handlers.rs).
@@ -10023,7 +9922,7 @@ pub fn agent_runs_list(
 #[handler(variant = "AgentRunDetailRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
-pub fn agent_run_detail(
+pub async fn agent_run_detail(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
@@ -10032,7 +9931,7 @@ pub fn agent_run_detail(
         _ => return Err(ProtocolError::bad_request("expected AgentRunDetailRequest")),
     };
     let actor_id = user_id_to_uuid(&require_user_id(ctx)?);
-    let run = repository::get_agent_run(&ctx.state.db, &payload.run_id)
+    let mut run = repository::get_agent_run(&ctx.state.db, &payload.run_id)
         .map_err(db_err)?
         .ok_or_else(|| {
             ProtocolError::not_found(format!("agent run not found: {}", payload.run_id))
@@ -10044,6 +9943,24 @@ pub fn agent_run_detail(
             "agent run not found: {}",
             payload.run_id
         )));
+    }
+    if run.result.is_none()
+        && run.status == "completed"
+        && run.user_id.as_deref() == Some(actor_id.as_str())
+    {
+        let org_id = ctx
+            .org_context
+            .as_ref()
+            .map(|org| org.org_id.as_str())
+            .unwrap_or(crate::services::org::DEFAULT_ORG_ID);
+        run.result = crate::project_studio::citations::DocumentAccess::agent_result(
+            &ctx.state.db,
+            &run.id,
+            org_id,
+            &actor_id,
+            None,
+        )
+        .await;
     }
     let run_json = serde_json::to_string(&run)
         .map_err(|e| ProtocolError::internal(format!("agent run encode failed: {}", e)))?;
@@ -10715,6 +10632,27 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     };
     let db = &ctx.state.db;
 
+    // The addon permission checker answers from memory: its admin list and the
+    // group grants it expands per member are read from these rows. Refresh it
+    // once the request is over - also when it failed halfway, since the calls
+    // before the failure have already committed - or a new account, a changed
+    // role or membership waits for the 5-minute background refresh.
+    let changes_identity = matches!(
+        payload,
+        P::ReqCreateUser { .. }
+            | P::ReqUpdateUser { .. }
+            | P::ReqDeleteUser { .. }
+            | P::ReqSetUserGroups { .. }
+            | P::ReqUpdateGroup { .. }
+            | P::ReqDeleteGroup { .. }
+    );
+    let _refresh = crate::addon::permissions::RefreshOnDrop::new(
+        ctx.state
+            .permission_checker
+            .as_deref()
+            .filter(|_| changes_identity),
+    );
+
     let res = match payload {
         // ---- Users ----
         P::ReqListUsers => {
@@ -10756,29 +10694,15 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         } => {
             let hash = crate::crypto::hash_password(password)
                 .map_err(|e| iam_err(anyhow::anyhow!("hash: {}", e)))?;
-            let user_id = repository::create_user_account(db, username, &hash, display_name, email)
-                .map_err(db_err)?;
-            repository::set_user_role(db, &user_id, role).map_err(iam_err)?;
-            for gid in group_ids {
-                let _ = repository::add_user_to_group(db, gid, &user_id);
-            }
-            // Bez wiersza org_memberships sesja binary-WS rozwiazuje sie do
-            // org_context=None i wszystkie sciezki filtrowane po org (ML Studio,
-            // kamery, compliance) odrzucaja requesty tego usera. Rola org mapuje
-            // sie z roli konta. Idempotentne przez PK (org_id, user_id).
-            let org_role = match role.as_str() {
-                "admin" => "role-org-admin",
-                "power_user" => "role-org-operator",
-                _ => "role-org-viewer",
+            let account = repository::NewUserAccount {
+                username,
+                password_hash: &hash,
+                display_name,
+                email,
+                role,
             };
-            crate::services::org::repo::add_membership(
-                db,
-                crate::services::org::DEFAULT_ORG_ID,
-                &user_id,
-                org_role,
-                "system",
-            )
-            .map_err(|e| iam_err(anyhow::anyhow!("org membership: {}", e)))?;
+            let user_id = repository::create_user_account_with_rights(db, &account, group_ids)
+                .map_err(iam_err)?;
             P::ResCreateUser { user_id }
         }
         P::ReqUpdateUser {
@@ -10788,9 +10712,11 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             is_active,
             role,
         } => {
+            // The role first: it is checked, and an activation derives the first
+            // membership of the account from it.
+            repository::set_user_role(db, user_id, role).map_err(iam_err)?;
             repository::update_user_account(db, user_id, display_name, email, *is_active)
                 .map_err(db_err)?;
-            repository::set_user_role(db, user_id, role).map_err(iam_err)?;
             P::ResOk
         }
         P::ReqDeleteUser { user_id } => {
@@ -11014,8 +10940,28 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             P::ResListOrganizations { orgs }
         }
 
+        // Asynchronous, registered by `dispatch::organizations`.
+        P::ReqOrganizationsOverview
+        | P::ReqCreateOrganization { .. }
+        | P::ReqOrganizationDeletionPreview { .. }
+        | P::ReqDeleteOrganization { .. }
+        | P::ReqOrganizationDeletionProgress { .. }
+        | P::ReqConfirmDatabaseCleared { .. }
+        | P::ReqOrganizationsOnNode { .. }
+        | P::ReqOrganizationMembers { .. }
+        | P::ReqSetOrganizationMember { .. }
+        | P::ReqRemoveOrganizationMember { .. } => {
+            return Err(ProtocolError::bad_request("organization request misrouted"));
+        }
+
         // Response-only variants nie powinny byc requestowane przez klienta.
-        P::ResListUsers { .. }
+        P::ResOrganizationsOverview { .. }
+        | P::ResCreateOrganization { .. }
+        | P::ResOrganizationDeletionPreview { .. }
+        | P::ResOrganizationDeletionProgress { .. }
+        | P::ResOrganizationsOnNode { .. }
+        | P::ResOrganizationMembers { .. }
+        | P::ResListUsers { .. }
         | P::ResGetUser { .. }
         | P::ResCreateUser { .. }
         | P::ResListGroups { .. }
@@ -11223,6 +11169,7 @@ pub fn addon_ui_dispatch(
                     enabled: a.is_enabled,
                     target,
                     permissions,
+                    layout: app.layout.as_str().to_string(),
                 });
             }
             apps.sort_by(|a, b| {
@@ -13812,7 +13759,7 @@ mod bridge_key_handler_tests {
             limits: None,
             routes: Vec::new(),
         };
-        store::create_bridge(&ctx.state.db, "tentabus-00000001", "org-default", &config, Actor::default())
+        store::create_bridge(&ctx.state.db, "tentabus-00000001", "org-default", &config, Actor::default(), &[])
             .expect("bridge")
     }
 
@@ -13848,5 +13795,208 @@ mod bridge_key_handler_tests {
         assert_eq!(after.key_verifier, before.key_verifier, "no token was minted");
         assert!(audits(&ctx, "bus.bridge.key_refused") >= 2);
         assert_eq!(audits(&ctx, "apikey.rotate"), 0);
+    }
+}
+
+#[cfg(test)]
+mod iam_permission_refresh_tests {
+    use super::*;
+    use crate::addon::permissions::PermissionResult;
+    use crate::dispatch::RequestOrigin;
+    use crate::dispatch::state::AppState;
+    use tentaflow_protocol::{IamPayload, SessionAuth};
+
+    const ADDON: &str = "notes";
+
+    fn create_user(ctx: &HandlerContext, username: &str, role: &str, groups: &[String]) -> String {
+        let req = MessageBody::IamBody(IamPayload::ReqCreateUser {
+            username: username.to_string(),
+            password: "correct horse battery".to_string(),
+            display_name: username.to_string(),
+            email: format!("{username}@example.test"),
+            role: role.to_string(),
+            group_ids: groups.to_vec(),
+        });
+        match iam_dispatch(&req, ctx).expect("create user") {
+            MessageBody::IamBody(IamPayload::ResCreateUser { user_id }) => user_id,
+            other => panic!("unexpected response {other:?}"),
+        }
+    }
+
+    /// Regression: the checker's admin list and group expansion were loaded at
+    /// startup and every 5 minutes only, so an account created later - admin or
+    /// member of a granted group - was refused every addon UI action (0x1F01).
+    #[test]
+    fn a_user_created_after_startup_passes_the_addon_check_at_once() {
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: AppState::for_test(),
+            origin: RequestOrigin::Local,
+            org_context: None,
+        };
+        let checker = ctx.state.permission_checker.clone().expect("checker");
+        ctx.state
+            .db
+            .write()
+            .expect("db lock")
+            .execute(
+                "INSERT INTO addons (addon_id, name, version, package_id, is_enabled) \
+                 VALUES (?1, ?1, '1.0.0', ?1, 1)",
+                rusqlite::params![ADDON],
+            )
+            .expect("seed addon row");
+        let group = repository::create_group(&ctx.state.db, "writers", "").expect("group");
+        repository::upsert_permission(&ctx.state.db, ADDON, "group", &group, "llm", "allow", None)
+            .expect("group grant");
+        // The node's startup warm-up, before either account exists.
+        checker.refresh_all();
+
+        let admin = create_user(&ctx, "late-admin", "admin", &[]);
+        assert_eq!(
+            checker.check(ADDON, &admin, "llm", None),
+            PermissionResult::Granted
+        );
+
+        let member = create_user(&ctx, "late-member", "user", &[]);
+        assert_ne!(
+            checker.check(ADDON, &member, "llm", None),
+            PermissionResult::Granted
+        );
+        let req = MessageBody::IamBody(IamPayload::ReqSetUserGroups {
+            user_id: member.clone(),
+            group_ids: vec![group],
+        });
+        iam_dispatch(&req, &ctx).expect("set groups");
+        assert_eq!(
+            checker.check(ADDON, &member, "llm", None),
+            PermissionResult::Granted
+        );
+    }
+
+    /// Regression (W11): the account was written first, so a role or group the
+    /// request got wrong left it behind half made.
+    #[test]
+    fn an_account_is_created_with_its_rights_or_not_at_all() {
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: AppState::for_test(),
+            origin: RequestOrigin::Local,
+            org_context: None,
+        };
+        let db = &ctx.state.db;
+        let group = repository::create_group(db, "writers", "").expect("group");
+        for (name, role, groups) in [
+            ("w11-role", "supervisor", vec![group.clone()]),
+            ("w11-group", "user", vec![group.clone(), "gone".to_string()]),
+        ] {
+            let req = MessageBody::IamBody(IamPayload::ReqCreateUser {
+                username: name.to_string(),
+                password: "correct horse battery".to_string(),
+                display_name: name.to_string(),
+                email: String::new(),
+                role: role.to_string(),
+                group_ids: groups,
+            });
+            assert!(iam_dispatch(&req, &ctx).is_err(), "{name}");
+            let account = repository::get_user_account_by_username(db, name).expect("read");
+            assert!(account.is_none(), "{name} was left behind");
+        }
+        let id = create_user(&ctx, "w11-ok", "power_user", std::slice::from_ref(&group));
+        let account = repository::get_user_account_by_id(db, &id)
+            .expect("read")
+            .expect("account");
+        assert_eq!(
+            (account.role.as_str(), account.is_admin),
+            ("power_user", false)
+        );
+        let groups = repository::get_user_groups(db, &id).expect("groups");
+        assert_eq!(groups.len(), 1);
+        let org_role = |id: &str| {
+            let org = crate::services::rbac::resolve_org_context(db, id, None);
+            org.expect("membership").role_id
+        };
+        assert_eq!(org_role(&id), "role-org-operator");
+
+        // An account activated with a new role joins with the rights of that one.
+        let id = repository::create_user_account(db, "w11-late", "hash", "", "").expect("account");
+        repository::update_user_account(db, &id, "", "", false).expect("deactivate");
+        let req = MessageBody::IamBody(IamPayload::ReqUpdateUser {
+            user_id: id.clone(),
+            display_name: String::new(),
+            email: String::new(),
+            is_active: true,
+            role: "power_user".to_string(),
+        });
+        iam_dispatch(&req, &ctx).expect("activate");
+        assert_eq!(org_role(&id), "role-org-operator");
+    }
+
+    /// Regression (verification review, 1): leaving the only group an addon
+    /// is visible to left the panels the user already had open, with their
+    /// collab handles, until they closed them. The identity write refreshes
+    /// the checker, and the refresh ends them.
+    #[test]
+    fn leaving_the_group_that_sees_an_addon_ends_its_panels() {
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: AppState::for_test(),
+            origin: RequestOrigin::Local,
+            org_context: None,
+        };
+        let db = &ctx.state.db;
+        db.write()
+            .expect("db lock")
+            .execute(
+                "INSERT INTO addons (addon_id, name, version, package_id, is_enabled) \
+                 VALUES (?1, ?1, '1.0.0', ?1, 1)",
+                rusqlite::params![ADDON],
+            )
+            .expect("seed addon row");
+        let group = repository::create_group(db, "readers", "").expect("group");
+        repository::set_addon_visibility(db, ADDON, &group, true, None).expect("visibility");
+        let member = create_user(&ctx, "leaving-member", "user", &[group]);
+        let registry = &ctx.state.ui_sessions;
+        let outbox = registry.register(
+            7,
+            &member,
+            false,
+            crate::addon::ui_session::SessionRegistry::test_org(),
+        );
+        registry.open_panel(7, ADDON, "main").expect("panel");
+        while outbox.pop_encoded().is_some() {}
+
+        let req = MessageBody::IamBody(IamPayload::ReqSetUserGroups {
+            user_id: member,
+            group_ids: Vec::new(),
+        });
+        iam_dispatch(&req, &ctx).expect("set groups");
+        let ended = std::iter::from_fn(|| outbox.pop_encoded())
+            .map(|b| {
+                minicbor::decode::<tentaflow_sdk_spec::Envelope<tentaflow_sdk_spec::UiPayload>>(&b)
+                    .unwrap()
+                    .payload
+            })
+            .any(|p| matches!(p, tentaflow_sdk_spec::UiPayload::PanelError(e)
+                if e.code == tentaflow_sdk_spec::ErrorCode::AddonUnloaded));
+        assert!(ended, "the panel outlived the membership");
+        assert!(!registry.get(7).unwrap().lock().has_open_panel_for_addon(ADDON));
     }
 }

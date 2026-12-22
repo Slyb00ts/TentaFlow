@@ -245,7 +245,7 @@ pub(crate) fn decode(row: DbBusFieldPolicy, topic: &str) -> Result<FieldPolicy, 
 ///
 /// `Ok(None)` means "unrestricted" - no matching row at any level - which is
 /// also forced unconditionally for every OTHER `__`-prefixed reserved topic
-/// (broker-internal topics, e.g. `__bus.metrics`, are never
+/// (broker-internal topics, e.g. `__bus.bridge-status`, are never
 /// subject-policy-bearing).
 ///
 /// `__dlq.<source_topic>` is the one reserved-prefix exception (owner
@@ -513,6 +513,74 @@ pub fn project_read(
         Ok(bytes) => bytes,
         Err(_) => codec.empty_projection(),
     }
+}
+
+/// Whether reading a topic through `policy` hides, masks or hashes anything -
+/// the question behind "store the content of a topic in a message journal"
+/// (TB-05 decisions 12 and 12a): a rule that shows every field as it is would
+/// let the whole content through.
+///
+/// A rule is the list of fields that are shown (what it does not name is
+/// dropped), with some of them masked or hashed. On a topic checked with a JSON
+/// Schema, closed or open, the schema says which fields there are (its
+/// top-level `properties`, the only level a rule names): a mask or a hash
+/// counts only on a declared field (one of a field the schema does not have
+/// changes nothing), and a rule that names every declared field with neither
+/// conceals nothing, whatever an open schema lets the records carry beyond
+/// them. A schema that declares no `properties` at the top (composed with
+/// `$ref` or `allOf`) shows no field to be concealed, so the route has to be
+/// confirmed. Without a JSON Schema (XML, HL7, text) there is nothing to check a
+/// rule against, and declaring one is enough. A topic of binary messages has no
+/// text to conceal and is left out of the journal anyway.
+pub fn conceals_anything(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: &str,
+    content_type: &str,
+    schema_id: Option<&str>,
+    policy: &FieldPolicy,
+) -> Result<bool, BusServiceError> {
+    let Some(subject) = schema_id.filter(|s| !s.is_empty()) else {
+        return Ok(true);
+    };
+    if !matches!(
+        topic_kind(pool, instance_id, org_id, content_type, Some(subject))?,
+        TopicKind::Text(_)
+    ) {
+        return Ok(true);
+    }
+    let Some(effective) =
+        super::schema_registry::registry::resolve_effective(pool, instance_id, org_id, subject)?
+    else {
+        // A pattern that cannot be read shows no field to be concealed.
+        return Ok(false);
+    };
+    if effective.schema_type != super::schema_registry::SchemaType::JsonSchema {
+        return Ok(true);
+    }
+    let declared = json_schema_fields(&effective.schema_text);
+    Ok(declared.iter().any(|field| {
+        !policy.fields.contains(field)
+            || policy.masked_fields.contains(field)
+            || policy.hashed_fields.contains(field)
+    }))
+}
+
+/// The top-level `properties` of a JSON Schema.
+fn json_schema_fields(schema_text: &str) -> BTreeSet<String> {
+    serde_json::from_str::<serde_json::Value>(schema_text)
+        .ok()
+        .and_then(|schema| {
+            Some(
+                schema
+                    .get("properties")?
+                    .as_object()?
+                    .keys()
+                    .cloned()
+                    .collect(),
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// What a rule that masks or hashes is refused with on a topic of binary
@@ -1164,6 +1232,52 @@ mod tests {
             }
             other => panic!("expected FieldNotAllowed, got {other:?}"),
         }
+    }
+
+    /// TB-05 decision 12a: on a topic with a JSON Schema, open or not, a rule
+    /// conceals something only through the fields the schema declares.
+    #[test]
+    fn a_rule_conceals_only_through_declared_fields_of_a_json_schema() {
+        let db = test_db();
+        crate::bus::schema_registry::registry::register(
+            &db,
+            TEST_INSTANCE,
+            TEST_ORG,
+            "open-v",
+            crate::bus::schema_registry::SchemaType::JsonSchema,
+            r#"{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}}}"#,
+            None,
+            None,
+        )
+        .expect("schema");
+        let conceals = |schema: Option<&str>, shown: &[&str], masked: &[&str]| {
+            let mut rule = policy(shown, &[]);
+            rule.masked_fields = field_set(masked);
+            conceals_anything(
+                &db,
+                TEST_INSTANCE,
+                TEST_ORG,
+                "application/json",
+                schema,
+                &rule,
+            )
+            .expect("decided")
+        };
+        let open = Some("open-v");
+        assert!(
+            !conceals(open, &["id", "name"], &[]),
+            "every field is shown"
+        );
+        assert!(
+            !conceals(open, &["id", "name", "pesell"], &["pesell"]),
+            "a mask of a field the schema does not have changes nothing"
+        );
+        assert!(conceals(open, &["id", "name"], &["name"]));
+        assert!(conceals(open, &["id"], &[]), "a declared field is hidden");
+        assert!(
+            conceals(None, &["id", "name"], &[]),
+            "without a schema a declared rule is enough"
+        );
     }
 
     #[test]

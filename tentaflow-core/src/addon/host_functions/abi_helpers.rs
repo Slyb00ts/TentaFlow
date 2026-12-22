@@ -14,8 +14,12 @@ use super::super::runtime::{AsContextMut, WasmMemory};
 pub enum PayloadKind {
     /// service_call: dane do mikroserwisu QUIC (max 8 MB).
     ServiceCall,
-    /// sql_*: query + params zlozone (max 4 MB).
+    /// sql_*: query + params zlozone (max 24 MiB): a note at its 20 MB
+    /// limit (`COLLAB_NOTE_MAX_BYTES`) is written and read whole, with its
+    /// row framing.
     SqlCombined,
+    /// A bounded inline file plus the archive directory and attachment ids.
+    Archive,
     /// vector_upsert per item (max 1 MB).
     VectorItem,
     /// graph_* per item (max 256 KB). Ceiling pod jeden węzeł/krawędź/wynik
@@ -43,7 +47,7 @@ impl PayloadKind {
     pub const fn max_bytes(self) -> usize {
         match self {
             Self::ServiceCall => 8 * 1024 * 1024,
-            Self::SqlCombined => 4 * 1024 * 1024,
+            Self::SqlCombined | Self::Archive => 24 * 1024 * 1024,
             Self::VectorItem => 1024 * 1024,
             Self::GraphItem => 256 * 1024,
             Self::UiRender => 2 * 1024 * 1024,
@@ -162,7 +166,7 @@ mod tests {
     #[test]
     fn payload_kind_limits_match_spec() {
         assert_eq!(PayloadKind::ServiceCall.max_bytes(), 8 * 1024 * 1024);
-        assert_eq!(PayloadKind::SqlCombined.max_bytes(), 4 * 1024 * 1024);
+        assert_eq!(PayloadKind::SqlCombined.max_bytes(), 24 * 1024 * 1024);
         assert_eq!(PayloadKind::VectorItem.max_bytes(), 1024 * 1024);
         assert_eq!(PayloadKind::UiRender.max_bytes(), 2 * 1024 * 1024);
         assert_eq!(PayloadKind::Secret.max_bytes(), 64 * 1024);

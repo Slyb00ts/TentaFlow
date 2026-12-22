@@ -4,20 +4,38 @@
 //   Attributes: open (boolean), title, subtitle, variant (modal|drawer-right|
 //   drawer-left|drawer-bottom|drawer-top), size (xs|sm|md|lg|xl|xxl|fullscreen),
 //   no-dismiss (boolean - ESC/backdrop do not close), no-close (boolean -
-//   hides the header close button).
-//   Events: close.
+//   hides the header close button), system (boolean - a dialog about the app
+//   itself, the update prompt: it sits above every window and dialog, under
+//   the toasts and the connection overlay).
+//   A control marked `autofocus`, or inside an element so marked, takes focus
+//   when the modal opens; otherwise the first control does.
+//   Events: close (Escape, the backdrop or the close button).
 //   Static: TfModal.open({title, body, actions}) → Promise.
+//   Dialog semantics: the card is labelled by its heading, focus moves into
+//   it on open, Tab / Shift+Tab stay inside the topmost open modal, and focus
+//   returns to the element that had it when the modal closes. Escape closes
+//   only the topmost one.
 // =============================================================================
 
 // Footer action buttons in the static .open() API are tf-button elements.
 import { I18n } from '/js/i18n.js';
 import './tf-button.js';
+import { dropOverlay, openOverlay, closeOverlay, detachOverlay, openedOverlays } from './overlay-stack.js';
 
-const MODAL_SIZE_CLASSES = [
-  'tf-modal--size-xs', 'tf-modal--size-sm', 'tf-modal--size-md',
-  'tf-modal--size-lg', 'tf-modal--size-xl', 'tf-modal--size-xxl',
-  'tf-modal--size-fullscreen',
-];
+const MODAL_SIZES = ['xs', 'sm', 'md', 'lg', 'xl', 'xxl', 'fullscreen'];
+const MODAL_VARIANTS = ['modal', 'drawer-right', 'drawer-left', 'drawer-bottom', 'drawer-top'];
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), '
+  + 'select:not([disabled]), textarea:not([disabled]), [contenteditable]:not([contenteditable="false"]), '
+  + '[tabindex]:not([tabindex="-1"])';
+
+let titleSeq = 0;
+// The stylesheet's layer of a dialog's backdrop, the lowest a dialog takes on
+// the overlay stack.
+const MODAL_LAYER = 9990;
+// A system dialog: above the ceiling of the other overlays, under the toasts
+// and the connection overlay (9999).
+const SYSTEM_LAYER = 9998;
 
 class TfModal extends HTMLElement {
   static get observedAttributes() {
@@ -33,7 +51,10 @@ class TfModal extends HTMLElement {
     this._footer = null;
     this._titleEl = null;
     this._closeBtn = null;
-    this._onEsc = this._onEsc.bind(this);
+    this._blurFrame = 0;
+    // Where focus goes back when the modal closes (overlay-stack.js).
+    this._returnList = [];
+    this._openedAt = 0;
     this._onBackdropClick = this._onBackdropClick.bind(this);
   }
 
@@ -43,7 +64,10 @@ class TfModal extends HTMLElement {
   }
 
   disconnectedCallback() {
-    document.removeEventListener('keydown', this._onEsc);
+    this._cancelBlur();
+    // Removed while open: its stack entry waits for the task's end, so a move
+    // to another parent keeps its place in the open order.
+    detachOverlay(this);
   }
 
   attributeChangedCallback(name, oldVal, newVal) {
@@ -85,6 +109,7 @@ class TfModal extends HTMLElement {
 
     const titleEl = document.createElement('h2');
     titleEl.className = 'tf-modal-title';
+    titleEl.id = `tf-modal-title-${++titleSeq}`;
     header.appendChild(titleEl);
 
     const closeBtn = document.createElement('button');
@@ -141,43 +166,130 @@ class TfModal extends HTMLElement {
     const size = this.getAttribute('size') || '';
 
     this._titleEl.textContent = title;
+    if (title) this._card.setAttribute('aria-labelledby', this._titleEl.id);
+    else this._card.removeAttribute('aria-labelledby');
 
     this._subtitleEl.textContent = subtitle;
     this._subtitleEl.style.display = subtitle ? '' : 'none';
 
     this._closeBtn.style.display = this.hasAttribute('no-close') ? 'none' : '';
 
-    // Remove old variant classes.
-    this._card.classList.remove(
-      'tf-modal-card--modal', 'tf-modal-card--drawer-right',
-      'tf-modal-card--drawer-left', 'tf-modal-card--drawer-bottom',
-      'tf-modal-card--drawer-top'
-    );
-    this._card.classList.add(`tf-modal-card--${variant}`);
-
+    // toggle() with a force leaves a class that is already right untouched,
+    // so an attribute change does not restyle the card for classes it kept.
+    const card = this._card.classList;
+    for (const v of MODAL_VARIANTS) card.toggle(`tf-modal-card--${v}`, v === variant);
     // Optional size class; reuses the shared .tf-modal--size-* width rules.
-    this._card.classList.remove(...MODAL_SIZE_CLASSES);
-    if (size) this._card.classList.add(`tf-modal--size-${size}`);
+    for (const s of MODAL_SIZES) card.toggle(`tf-modal--size-${s}`, s === size);
 
+    const backdrop = this._backdrop.classList;
+    backdrop.toggle('tf-modal-backdrop--open', isOpen);
+    // A closed dialog is only transparent: its controls must leave the tab
+    // order and the accessibility tree, through the fade-out too.
+    this._backdrop.inert = !isOpen;
+    card.toggle('tf-modal-card--open', isOpen);
     if (isOpen) {
-      this._backdrop.classList.add('tf-modal-backdrop--open');
-      this._card.classList.add('tf-modal-card--open');
-      document.addEventListener('keydown', this._onEsc);
+      // A detached modal (an attribute changed after its removal) never takes
+      // keys or a place on the stack; connecting it again runs this anew.
+      if (this.isConnected && !openedOverlays().includes(this)) {
+        this._backdrop.classList.remove('tf-modal-backdrop--blur');
+        openOverlay(this);
+      }
+      // Also covers an open modal moved to another parent, whose pending
+      // frame the disconnect cancelled.
+      if (!backdrop.contains('tf-modal-backdrop--blur') && !this._blurFrame) this._deferBlur();
     } else {
-      this._backdrop.classList.remove('tf-modal-backdrop--open');
-      this._card.classList.remove('tf-modal-card--open');
-      document.removeEventListener('keydown', this._onEsc);
+      // The blur stays through the fade-out; a closed backdrop is not drawn.
+      this._cancelBlur();
+      if (openedOverlays().includes(this)) {
+        closeOverlay(this);
+        dropOverlay(this);
+      }
     }
   }
+
+  // Focusable elements of the card in document order, skipping hidden ones.
+  _focusables() {
+    return [...this._card.querySelectorAll(FOCUSABLE)].filter((el) =>
+      !el.closest('[hidden], [inert], [aria-hidden="true"]') && el.style.display !== 'none');
+  }
+
+  // Focus goes to the first control of the body or the footer, then the
+  // close button; a card without any takes focus itself.
+  _focusInto() {
+    if (!this.hasAttribute('open') || !this.isConnected) return;
+    const active = document.activeElement;
+    if (active && this._card.contains(active)) return;
+    const list = this._focusables();
+    const target = list.find((el) => el.closest('[autofocus]'))
+      ?? list.find((el) => el !== this._closeBtn) ?? list[0] ?? null;
+    if (target) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    this._card.setAttribute('tabindex', '-1');
+    this._card.focus({ preventScroll: true });
+  }
+
+  // The backdrop blur is a full-viewport backdrop-filter pass, which takes
+  // the GPU compositor off its per-tile CoreAnimation overlays. Started in
+  // the frame that answers the click, it pushes that frame past its vsync, so
+  // it joins two frames later, while the backdrop is still fading in from
+  // transparent (or for 16 ms of an instant open).
+  _deferBlur() {
+    // The first callback runs in the frame the click produces, the second in
+    // the one after it.
+    this._blurFrame = requestAnimationFrame(() => {
+      this._blurFrame = requestAnimationFrame(() => {
+        this._blurFrame = 0;
+        if (this.hasAttribute('open')) this._backdrop.classList.add('tf-modal-backdrop--blur');
+      });
+    });
+  }
+
+  _cancelBlur() {
+    if (!this._blurFrame) return;
+    cancelAnimationFrame(this._blurFrame);
+    this._blurFrame = 0;
+  }
+
+  // Its place on the overlay stack (overlay-stack.js): the card paints
+  // inside the backdrop's layer.
+  get _layerFloor() { return this.hasAttribute('system') ? SYSTEM_LAYER : MODAL_LAYER; }
+  _applyLayer(z) { this._backdrop.style.zIndex = String(z); }
+  _blocksPage() { return true; }
+  _closed() { return !this.isConnected || !this.hasAttribute('open'); }
 
   _dismiss() {
     this.removeAttribute('open');
     this.dispatchEvent(new CustomEvent('close', { bubbles: true }));
   }
 
-  _onEsc(e) {
-    if (this.hasAttribute('no-dismiss')) return;
-    if (e.key === 'Escape') this._dismiss();
+  // Escape and Tab while this dialog is on top (overlay-stack.js).
+  _overlayKey(e) {
+    if (e.key === 'Escape') {
+      if (this.hasAttribute('no-dismiss') || e.defaultPrevented) return;
+      e.preventDefault();
+      this._dismiss();
+      return;
+    }
+    if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+    const list = this._focusables();
+    const active = document.activeElement;
+    if (list.length === 0) {
+      e.preventDefault();
+      this._focusInto();
+      return;
+    }
+    const inside = active && this._card.contains(active);
+    const first = list[0];
+    const last = list[list.length - 1];
+    if (e.shiftKey && (!inside || active === first || active === this._card)) {
+      e.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!e.shiftKey && (!inside || active === last)) {
+      e.preventDefault();
+      first.focus({ preventScroll: true });
+    }
   }
 
   _onBackdropClick(e) {

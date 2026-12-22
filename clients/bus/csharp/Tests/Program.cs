@@ -233,16 +233,65 @@ var transport = await Fail(() => down.ConsumeAsync(target, "g", 1, 0));
 Eq(0, transport.HttpStatus, "transport status"); Eq("client_transport", transport.Code, "transport code");
 
 // ---- retry policy -----------------------------------------------------------
-Eq(3000, RetryPolicy.RetryDelayMs(429, 3, 0, false), "429 honours Retry-After");
-Eq(7000, RetryPolicy.RetryDelayMs(503, 7, 2, false), "503 honours Retry-After");
-Eq(1000, RetryPolicy.RetryDelayMs(503, -1, 0, false), "absent Retry-After waits 1 s");
-Eq(30000, RetryPolicy.RetryDelayMs(429, 3600, 0, false), "one wait is capped at 30 s");
-Eq(1000, RetryPolicy.RetryDelayMs(503, 1, 4, false), "fifth retry still allowed");
-Eq(-1, RetryPolicy.RetryDelayMs(503, 1, 5, false), "gives up after 5 retries");
+Eq(3000, RetryPolicy.RetryDelayMs(429, "rate_limit_error", 3, 0, false), "429 honours Retry-After");
+Eq(7000, RetryPolicy.RetryDelayMs(503, "bus_not_leader", 7, 2, false), "503 honours Retry-After");
+Eq(1000, RetryPolicy.RetryDelayMs(503, null, -1, 0, false), "absent Retry-After waits 1 s");
+Eq(30000, RetryPolicy.RetryDelayMs(429, "", 3600, 0, false), "one wait is capped at 30 s");
+Eq(1000, RetryPolicy.RetryDelayMs(503, "", 1, 4, false), "fifth retry still allowed");
+Eq(-1, RetryPolicy.RetryDelayMs(503, "", 1, 5, false), "gives up after 5 retries");
 foreach (var status in new[] { 400, 401, 403, 404, 409, 413, 500, 502 })
-    Eq(-1, RetryPolicy.RetryDelayMs(status, 1, 0, true), $"no retry for {status}");
-Eq(-1, RetryPolicy.RetryDelayMs(504, 1, 0, false), "504 is not retried for a publish or read");
-Eq(1000, RetryPolicy.RetryDelayMs(504, 1, 0, true), "504 is retried for a commit");
+    Eq(-1, RetryPolicy.RetryDelayMs(status, "", 1, 0, true), $"no retry for {status}");
+Eq(-1, RetryPolicy.RetryDelayMs(504, "", 1, 0, false), "504 is not retried for a publish or read");
+Eq(1000, RetryPolicy.RetryDelayMs(504, "", 1, 0, true), "504 is retried for a commit");
+foreach (var status in new[] { 500, 503, 429, 504 })
+{
+    Eq(-1, RetryPolicy.RetryDelayMs(status, PartialPublish.Code, 1, 0, false), $"a partly stored publish is final, {status}");
+    Eq(-1, RetryPolicy.RetryDelayMs(status, PartialPublish.Code, 1, 0, true), $"a partly stored publish is final, {status}");
+}
+// The form of earlier releases still answers by the status alone.
+#pragma warning disable CS0618
+Eq(1000, RetryPolicy.RetryDelayMs(503, 1, 0, false), "old form: 503");
+Eq(3000, RetryPolicy.RetryDelayMs(429, 3, 0, false), "old form: 429");
+Eq(-1, RetryPolicy.RetryDelayMs(504, -1, 0, false), "old form: 504 of a publish");
+Eq(1000, RetryPolicy.RetryDelayMs(504, -1, 0, true), "old form: 504 of a commit");
+Eq(-1, RetryPolicy.RetryDelayMs(500, 1, 0, false), "old form: 500");
+Eq(-1, RetryPolicy.RetryDelayMs(503, 1, 5, false), "old form: the sixth refusal");
+#pragma warning restore CS0618
+
+// ---- a partly stored publish ----------------------------------------------------
+// Answers a node gave (clients/bus/test/answers).
+var answers = Path.Combine(SourceDir(), "..", "..", "test", "answers");
+foreach (var (file, cause, causeStatus, want) in new[]
+{
+    ("split.json", "bus_not_leader", 503, "Stored,NotStored,Stored"),
+    ("uncertain.json", "bus_ack_timeout", 504, "Stored,Uncertain,Stored"),
+    ("dlq.json", "bus_not_leader", 503, "Stored,Diverted,NotStored"),
+    ("dedup.json", "rate_limit_error", 429, "Stored,Duplicate,NotStored"),
+})
+{
+    var partly = TentaBusException.FromResponse(500, File.ReadAllText(Path.Combine(answers, file)), null);
+    Eq(PartialPublish.Code, partly.Code, $"{file}: code");
+    Eq(-1, RetryPolicy.RetryDelayMs(partly.HttpStatus, partly.Code, partly.RetryAfterSeconds, 0, false),
+        $"{file}: the 500 itself is final");
+    var count = want.Split(',').Length;
+    var fates = PartialPublish.From(partly, count)!;
+    Eq(cause, fates.Cause, $"{file}: cause");
+    Eq(causeStatus, fates.CauseStatus, $"{file}: cause status");
+    Eq(want, string.Join(",", fates.Fates), $"{file}: fates");
+    Eq(string.Join(",", Enumerable.Repeat("Uncertain", count + 1)),
+        string.Join(",", PartialPublish.From(partly, count + 1)!.Fates),
+        $"{file}: states that do not match the records sent leave all in doubt");
+}
+Eq(1000, RetryPolicy.RetryDelayMs(503, "bus_not_leader", -1, 0, false), "the records not stored may go again");
+Eq(-1, RetryPolicy.RetryDelayMs(504, "bus_ack_timeout", -1, 0, false), "not after a timeout");
+var unreadable = new TentaBusException(500, "", PartialPublish.Code, "", -1, "<html>");
+Eq("Uncertain,Uncertain", string.Join(",", PartialPublish.From(unreadable, 2)!.Fates), "an unreadable body leaves all in doubt");
+Eq(0, PartialPublish.From(unreadable, 2)!.CauseStatus, "and nothing to retry by");
+Check(PartialPublish.From(TentaBusException.FromResponse(503, "{\"error\":{\"code\":\"bus_not_leader\"}}", "1"), 1) is null,
+    "any other error is no partial publish");
+
+static string SourceDir([System.Runtime.CompilerServices.CallerFilePath] string path = "") =>
+    Path.GetDirectoryName(path)!;
 
 // ---- TLS ----------------------------------------------------------------------
 (X509Certificate2 Cert, string Pem) NewSelfSigned(string name)

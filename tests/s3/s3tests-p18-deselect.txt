@@ -1,0 +1,23 @@
+# ceph/s3-tests ids deselected only with S3_SERVER=tentaflow (owner decision
+# P18): the TentaFlow core lets only a person remove a legal hold (the bucket
+# owner as a person, a user with an effective ACL admin, an s3.admin of the
+# bucket's organization), never a service key, and s3-tests runs with service
+# keys. These tests run (and are judged) on devserver. On the binary the rule
+# itself is checked by G5 g5.legal-hold-off and by G2 (awscli, mc), which
+# remove legal holds with a person's key (S3_PERSON_*).
+# Every test below removes a legal hold (Status OFF) as the bucket's owner, a
+# service key. s3-tests never removes a hold at cleanup, so a hold left in
+# place by a refused OFF keeps its bucket from being deleted, and every later
+# test's cleanup fails with BucketNotEmpty (first binary run of 17.12.2026:
+# 1 refused OFF, 82 cleanup errors). test_bucket_logging_object_meta is not in
+# the ratchet and is not collected today (markers bucket_logging and
+# fails_on_aws are excluded); it is listed so that it leaves no hold behind on
+# the binary if those markers are ever let in.
+s3tests/functional/test_s3.py::test_object_lock_put_legal_hold
+s3tests/functional/test_s3.py::test_object_lock_get_legal_hold
+s3tests/functional/test_s3.py::test_object_lock_delete_object_with_legal_hold_on
+s3tests/functional/test_s3.py::test_object_lock_delete_multipart_object_with_legal_hold_on
+s3tests/functional/test_s3.py::test_object_lock_delete_object_with_legal_hold_off
+s3tests/functional/test_s3.py::test_object_lock_get_obj_metadata
+s3tests/functional/test_s3.py::test_object_lock_uploading_obj
+s3tests/functional/test_s3.py::test_bucket_logging_object_meta

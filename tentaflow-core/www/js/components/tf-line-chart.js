@@ -60,6 +60,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { fmtCompact, fmtExact } from '../utils.js';
+import { checkLimits } from '../sdk-runtime/ui-limits.js';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -306,18 +307,12 @@ export function renderGridlinesY(parent, axis, domain, x0, x1, y0, y1) {
 // =============================================================================
 
 /// Computes X/Y data domains from series points. Log scale keeps only
-/// values > 0 (log10 undefined otherwise); user min/max override for log
-/// scale MUST be > 0 - throws otherwise. Category: unique values in order
-/// of first occurrence.
+/// values > 0 (log10 undefined otherwise); the axes' own min/max follow the
+/// spec's ChartAxis limits (positive on a log scale). Category: unique
+/// values in order of first occurrence.
 export function computeDomains(seriesData, xAxis, yAxis) {
-  if (xAxis.scale === 'log') {
-    if (xAxis.min != null && xAxis.min <= 0) throw new TypeError('ChartAxis.min must be > 0 for scale=log');
-    if (xAxis.max != null && xAxis.max <= 0) throw new TypeError('ChartAxis.max must be > 0 for scale=log');
-  }
-  if (yAxis.scale === 'log') {
-    if (yAxis.min != null && yAxis.min <= 0) throw new TypeError('ChartAxis.min must be > 0 for scale=log');
-    if (yAxis.max != null && yAxis.max <= 0) throw new TypeError('ChartAxis.max must be > 0 for scale=log');
-  }
+  checkLimits('ChartAxis', xAxis, 'ChartAxis');
+  checkLimits('ChartAxis', yAxis, 'ChartAxis');
   const xs = { min: Infinity, max: -Infinity };
   const ys = { min: Infinity, max: -Infinity };
   const categories = xAxis.scale === 'category' ? [] : null;

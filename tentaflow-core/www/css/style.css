@@ -272,7 +272,14 @@ input, textarea, select {
 }
 
 /* ============ APP SHELL ============ */
-.app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; height: 100dvh; overflow: hidden; }
+/* `--tf-conn-bar-h` is the height of the connection bar while it is shown
+   (connection-overlay.js): the shell moves under it instead of being covered. */
+.app {
+  display: grid; grid-template-columns: 260px 1fr;
+  height: 100vh; height: calc(100dvh - var(--tf-conn-bar-h, 0px));
+  margin-top: var(--tf-conn-bar-h, 0px);
+  overflow: hidden;
+}
 
 /* Mobile header - widoczny tylko na ≤767px */
 .mobile-header {
@@ -472,12 +479,57 @@ input, textarea, select {
   padding-top: 12px; border-left: none;
 }
 
+/* ============ COLLAPSIBLE SIDEBAR ============
+   `.sidebar-collapsed` on `.app` comes from js/lib/sidebar-shell.js (the user's
+   stored choice or an app's focus mode). It shrinks the column to icons only on
+   tablet and desktop; the mobile drawer keeps its full width and ignores it. */
+.sidebar .logo .sidebar-toggle { margin-left: auto; }
+.sidebar tf-tooltip.nav-tip { display: block; }
+/* Every entry carries its name as a tooltip, needed only while the labels are hidden. */
+.app:not(.sidebar-collapsed) .nav-tip .tf-tooltip-bubble { display: none; }
+
+@media (min-width: 768px) {
+  .app { transition: grid-template-columns 0.2s ease; }
+  .app.sidebar-collapsed { grid-template-columns: 56px 1fr; }
+  .app.sidebar-collapsed .sidebar { padding-top: 12px; }
+  .app.sidebar-collapsed .sidebar .logo { flex-direction: column; gap: 8px; padding: 0 0 12px; }
+  .app.sidebar-collapsed .sidebar .logo .name { display: none; }
+  .app.sidebar-collapsed .sidebar .logo .sidebar-toggle { margin-left: 0; }
+  .app.sidebar-collapsed .nav-section { padding: 0 6px; margin-bottom: 8px; }
+  /* Section names have no room; a rule between sections keeps the grouping. */
+  .app.sidebar-collapsed .nav-section .heading { display: none; }
+  .app.sidebar-collapsed .nav-section + .nav-section { border-top: 1px solid var(--border); padding-top: 8px; }
+  /* The right padding matches the 3px active marker on the left, so the icon sits centred. */
+  .app.sidebar-collapsed .nav-item {
+    position: relative; justify-content: center; gap: 0;
+    padding: 9px 3px 9px 0;
+  }
+  .app.sidebar-collapsed .nav-item > span:not(.nav-count) { display: none; }
+  .app.sidebar-collapsed .nav-item .nav-count {
+    position: absolute; top: 1px; right: 1px;
+    margin: 0; min-width: 14px; padding: 0 4px; font-size: 9px;
+  }
+  .app.sidebar-collapsed .sidebar .footer { padding: 8px 6px 0; }
+  .app.sidebar-collapsed .lang-switcher { display: none; }
+  .app.sidebar-collapsed .env-sidebar-badge { padding: 3px 0; font-size: 9px; letter-spacing: 0; }
+  .app.sidebar-collapsed .user-chip { justify-content: center; padding: 8px 0; }
+  .app.sidebar-collapsed .user-chip .info { display: none; }
+  .app.sidebar-collapsed .sidebar .nav-item.logout { margin: 8px 0 0; padding: 12px 0 8px; }
+}
+@media (max-width: 767px) {
+  .sidebar .logo .sidebar-toggle,
+  .nav-tip .tf-tooltip-bubble { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app { transition: none; }
+}
+
 .main {
   padding: 24px 32px;
   background: var(--bg);
   background-image: radial-gradient(circle at 90% 10%, rgba(99, 102, 241, 0.08) 0%, transparent 45%);
   height: 100vh;
-  height: 100dvh;
+  height: calc(100dvh - var(--tf-conn-bar-h, 0px));
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -1758,20 +1810,6 @@ input, textarea, select {
 .mini-card-foot .stat { display: inline-flex; align-items: center; gap: 4px; }
 .mini-card-foot .stat .icon { width: 12px; height: 12px; color: var(--accent-2); }
 
-.rules-tabs {
-  display: flex; gap: 4px; background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: 4px; margin-bottom: 16px;
-}
-.rules-tab {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 7px 14px; border-radius: var(--radius-sm);
-  font-size: 12px; font-weight: 600; color: var(--text-2); cursor: pointer;
-}
-.rules-tab.active { background: var(--accent-glow); color: var(--accent-2); box-shadow: 0 0 0 1px var(--accent-1) inset; }
-.rules-tab .icon { width: 14px; height: 14px; }
-.rules-tab .badge { font-size: 10px; padding: 1px 6px; background: var(--bg-3); color: var(--text-3); border-radius: 8px; }
-.rules-tab.active .badge { background: var(--accent-1); color: white; }
-
 .flow-canvas {
   background:
     radial-gradient(circle at 30% 40%, rgba(99,102,241,0.08) 0%, transparent 45%),
@@ -2289,7 +2327,7 @@ input, textarea, select {
     display: flex;
     flex-direction: column;
     grid-template-columns: 1fr;
-    height: 100vh; height: 100dvh;
+    height: 100vh; height: calc(100dvh - var(--tf-conn-bar-h, 0px));
   }
   .mobile-header { display: flex; flex-shrink: 0; }
   .main {
@@ -2300,7 +2338,7 @@ input, textarea, select {
 
   /* Sidebar staje sie off-canvas drawer */
   .sidebar {
-    position: fixed; top: 0; left: 0; bottom: 0;
+    position: fixed; top: var(--tf-conn-bar-h, 0px); left: 0; bottom: 0;
     width: 280px; max-width: 85vw;
     z-index: 100;
     transform: translateX(-100%);
@@ -2328,14 +2366,14 @@ input, textarea, select {
   .target-grid { grid-template-columns: 1fr; }
 
   /* Tabs scrollable horizontal */
-  .mesh-tabs, .rules-tabs {
+  .mesh-tabs {
     overflow-x: auto;
     scroll-snap-type: x mandatory;
     -webkit-overflow-scrolling: touch;
     flex-wrap: nowrap;
   }
-  .mesh-tabs::-webkit-scrollbar, .rules-tabs::-webkit-scrollbar { display: none; }
-  .mesh-tab, .rules-tab { scroll-snap-align: start; flex-shrink: 0; }
+  .mesh-tabs::-webkit-scrollbar { display: none; }
+  .mesh-tab { scroll-snap-align: start; flex-shrink: 0; }
   .mesh-tab-spacer { display: none; }
   .mesh-legend-compact { display: none; } /* legenda zbyt szeroka - schowaj */
 
@@ -4378,7 +4416,12 @@ textarea {
   padding: 0;
   overflow: hidden;
 }
-.main:has(tf-screen) > * { height: 100%; display: flex; flex-direction: column; }
+/* The child of .main that is or holds the tf-screen (addon workspace, mesh:
+   the screen itself; users: #users-root around it). It is named directly, not
+   as `.main:has(tf-screen) > *`: a :has() in the ancestor part makes Chrome
+   restyle every element under .main on any DOM insertion or attribute change
+   inside it (~2,900 elements per addon click). */
+.main > :is(tf-screen, :has(tf-screen)) { height: 100%; display: flex; flex-direction: column; }
 
 tf-screen {
   display: flex;

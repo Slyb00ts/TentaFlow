@@ -5,12 +5,14 @@
 // free-form `map<tstr, Value>` lives in `CborMap` with bytewise key sort.
 // =============================================================================
 
+use minicbor::decode::Error as DecodeError;
+use minicbor::encode::{Error as EncodeError, Write};
 use minicbor::{Decode, Decoder, Encode, Encoder};
 
 use super::envelope::ProtocolVersion;
 use super::ids::{DeviceId, Hash32, SessionId};
 use super::value::Value;
-use crate::protocol::ui::typed_field::assert_no_dup_tstr;
+use crate::protocol::wire_union::{prealloc, UnionReader, UnionWriter};
 
 // -----------------------------------------------------------------------------
 // Helpers
@@ -21,29 +23,17 @@ use crate::protocol::ui::typed_field::assert_no_dup_tstr;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CborMap(pub Vec<(String, Value)>);
 
-fn encode_tstr_canonical(s: &str) -> Vec<u8> {
-    let mut buf = Vec::with_capacity(s.len() + 9);
-    let mut enc = minicbor::Encoder::new(&mut buf);
-    enc.str(s).expect("encoding to Vec never fails");
-    buf
-}
-
 impl<C> Encode<C> for CborMap {
     fn encode<W: minicbor::encode::Write>(
         &self,
         e: &mut Encoder<W>,
         ctx: &mut C,
     ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order (§2.1 / RFC 8949 §4.2.1): bytewise-lex on the full
-        // CBOR encoding of the key, including its length prefix. For tstr that
-        // means shorter encodings sort before longer ones when their leading
-        // header bytes differ, but full-byte comparison is used everywhere.
+        // The definite tstr header increases monotonically with the UTF-8 byte
+        // length, including at the CBOR width boundaries. Comparing the pair
+        // avoids allocating and encoding two keys on every comparison.
         let mut sorted: Vec<&(String, Value)> = self.0.iter().collect();
-        sorted.sort_by(|a, b| {
-            let ea = encode_tstr_canonical(&a.0);
-            let eb = encode_tstr_canonical(&b.0);
-            ea.cmp(&eb)
-        });
+        sorted.sort_by(|a, b| (a.0.len(), &a.0).cmp(&(b.0.len(), &b.0)));
         e.map(sorted.len() as u64)?;
         for (k, v) in sorted {
             e.str(k)?;
@@ -58,7 +48,7 @@ impl<'b, C> Decode<'b, C> for CborMap {
         let len = d
             .map()?
             .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut entries = Vec::with_capacity(len as usize);
+        let mut entries = Vec::with_capacity(prealloc(len));
         for _ in 0..len {
             let k = d.str()?.to_string();
             let v = Value::decode(d, ctx)?;
@@ -139,11 +129,11 @@ pub struct Resume {
     pub last_received_msg_id: u64,
 }
 
-string_enum! {
+wire_enum! {
     /// Resume tier mode (§5.1 ResumeStatus).
     pub enum ResumeMode {
-        Replay = "replay",
-        Snapshot = "snapshot",
+        Replay = 0 => "replay",
+        Snapshot = 1 => "snapshot",
     }
 }
 
@@ -155,113 +145,60 @@ pub enum ResumeStatus {
     Rejected { reason: String },
 }
 
+wire_union_meta! {
+    ResumeStatus => resume_status {
+        Fresh = 0 => "fresh",
+        Resumed = 1 => "resumed" {
+            mode = 1: "Enum<ResumeMode>",
+            next_msg_id = 2: "u64",
+        },
+        Rejected = 2 => "rejected" {
+            reason = 1: "tstr",
+        },
+    }
+}
+
 impl<C> Encode<C> for ResumeStatus {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Keys encoded as tstr; canonical order = bytewise(encoded(key)).
-        // "kind" (0x64 ...) < "mode" (0x64 ...) < "reason" (0x66 ...) < "next_msg_id" (0x6b ...)
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use resume_status as k;
         match self {
-            ResumeStatus::Fresh => {
-                e.map(1)?;
-                e.str("kind")?.str("fresh")?;
+            Self::Fresh => UnionWriter::new(e, k::Fresh, 0)?.end(),
+            Self::Resumed { mode, next_msg_id } => {
+                let mut w = UnionWriter::new(e, k::Resumed, 2)?;
+                w.field(k::Resumed::mode, mode, ctx)?;
+                w.field(k::Resumed::next_msg_id, next_msg_id, ctx)?;
+                w.end()
             }
-            ResumeStatus::Resumed { mode, next_msg_id } => {
-                e.map(3)?;
-                e.str("kind")?.str("resumed")?;
-                e.str("mode")?;
-                mode.encode(e, _ctx)?;
-                e.str("next_msg_id")?.u64(*next_msg_id)?;
-            }
-            ResumeStatus::Rejected { reason } => {
-                e.map(2)?;
-                e.str("kind")?.str("rejected")?;
-                e.str("reason")?.str(reason)?;
+            Self::Rejected { reason } => {
+                let mut w = UnionWriter::new(e, k::Rejected, 1)?;
+                w.field(k::Rejected::reason, reason, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for ResumeStatus {
-    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut mode: Option<ResumeMode> = None;
-        let mut next_msg_id: Option<u64> = None;
-        let mut reason: Option<String> = None;
-        for _ in 0..len {
-            let key = d.str()?;
-            match key {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "ResumeStatus", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "mode" => {
-                    assert_no_dup_tstr(&mode, "ResumeStatus", "mode")?;
-                    mode = Some(ResumeMode::decode(d, ctx)?);
-                }
-                "next_msg_id" => {
-                    assert_no_dup_tstr(&next_msg_id, "ResumeStatus", "next_msg_id")?;
-                    next_msg_id = Some(d.u64()?);
-                }
-                "reason" => {
-                    assert_no_dup_tstr(&reason, "ResumeStatus", "reason")?;
-                    reason = Some(d.str()?.to_string());
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown ResumeStatus key: {other}"
-                    )));
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("ResumeStatus missing kind"))?;
-        match kind.as_str() {
-            "fresh" => {
-                if mode.is_some() || next_msg_id.is_some() || reason.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "ResumeStatus.fresh must not carry mode/next_msg_id/reason",
-                    ));
-                }
-                Ok(ResumeStatus::Fresh)
-            }
-            "resumed" => {
-                if reason.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "ResumeStatus.resumed must not carry reason",
-                    ));
-                }
-                Ok(ResumeStatus::Resumed {
-                    mode: mode.ok_or_else(|| {
-                        minicbor::decode::Error::message("ResumeStatus.resumed missing mode")
-                    })?,
-                    next_msg_id: next_msg_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("ResumeStatus.resumed missing next_msg_id")
-                    })?,
-                })
-            }
-            "rejected" => {
-                if mode.is_some() || next_msg_id.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "ResumeStatus.rejected must not carry mode/next_msg_id",
-                    ));
-                }
-                Ok(ResumeStatus::Rejected {
-                    reason: reason.ok_or_else(|| {
-                        minicbor::decode::Error::message("ResumeStatus.rejected missing reason")
-                    })?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown ResumeStatus.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use resume_status as k;
+        let (mut r, disc) = UnionReader::begin(d, "ResumeStatus")?;
+        let v = match disc {
+            k::Fresh => Self::Fresh,
+            k::Resumed => Self::Resumed {
+                mode: r.req(k::Resumed::mode, "mode", ctx)?,
+                next_msg_id: r.req(k::Resumed::next_msg_id, "next_msg_id", ctx)?,
+            },
+            k::Rejected => Self::Rejected {
+                reason: r.req(k::Rejected::reason, "reason", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -329,6 +266,9 @@ pub struct ProtocolWelcome {
     pub server_time_ms: i64,
 }
 
+/// Most protocol versions a `VersionMismatch` rejection lists.
+pub const SUPPORTED_VERSIONS_MAX: usize = 16;
+
 /// Reason that the core refused the handshake (§5.1 RejectReason).
 #[derive(Debug, Clone, PartialEq)]
 pub enum RejectReason {
@@ -343,189 +283,88 @@ pub enum RejectReason {
     ServerOverloaded,
 }
 
+wire_union_meta! {
+    RejectReason => reject_reason {
+        VersionMismatch = 0 => "version_mismatch" {
+            supported = 1: "Array<u16>",
+        },
+        AuthRequired = 1 => "auth_required" {
+            method = 1: "tstr",
+        },
+        AuthInvalid = 2 => "auth_invalid",
+        AuthExpired = 3 => "auth_expired",
+        OriginBlocked = 4 => "origin_blocked",
+        CapabilityRequired = 5 => "capability_required" {
+            capability = 1: "tstr",
+        },
+        RateLimited = 6 => "rate_limited",
+        Maintenance = 7 => "maintenance",
+        ServerOverloaded = 8 => "server_overloaded",
+    }
+}
+
 impl<C> Encode<C> for RejectReason {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order:
-        //   kind(0x64..) < method(0x66..) < supported(0x69..) < capability(0x6a..)
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use reject_reason as k;
         match self {
-            RejectReason::VersionMismatch { supported } => {
-                e.map(2)?;
-                e.str("kind")?.str("version_mismatch")?;
-                e.str("supported")?;
-                e.array(supported.len() as u64)?;
-                for v in supported {
-                    e.u16(*v)?;
-                }
+            Self::VersionMismatch { supported } => {
+                let mut w = UnionWriter::new(e, k::VersionMismatch, 1)?;
+                w.field(k::VersionMismatch::supported, supported, ctx)?;
+                w.end()
             }
-            RejectReason::AuthRequired { method } => {
-                e.map(2)?;
-                e.str("kind")?.str("auth_required")?;
-                e.str("method")?.str(method)?;
+            Self::AuthRequired { method } => {
+                let mut w = UnionWriter::new(e, k::AuthRequired, 1)?;
+                w.field(k::AuthRequired::method, method, ctx)?;
+                w.end()
             }
-            RejectReason::AuthInvalid => {
-                e.map(1)?;
-                e.str("kind")?.str("auth_invalid")?;
+            Self::AuthInvalid => UnionWriter::new(e, k::AuthInvalid, 0)?.end(),
+            Self::AuthExpired => UnionWriter::new(e, k::AuthExpired, 0)?.end(),
+            Self::OriginBlocked => UnionWriter::new(e, k::OriginBlocked, 0)?.end(),
+            Self::CapabilityRequired { capability } => {
+                let mut w = UnionWriter::new(e, k::CapabilityRequired, 1)?;
+                w.field(k::CapabilityRequired::capability, capability, ctx)?;
+                w.end()
             }
-            RejectReason::AuthExpired => {
-                e.map(1)?;
-                e.str("kind")?.str("auth_expired")?;
-            }
-            RejectReason::OriginBlocked => {
-                e.map(1)?;
-                e.str("kind")?.str("origin_blocked")?;
-            }
-            RejectReason::CapabilityRequired { capability } => {
-                e.map(2)?;
-                e.str("kind")?.str("capability_required")?;
-                e.str("capability")?.str(capability)?;
-            }
-            RejectReason::RateLimited => {
-                e.map(1)?;
-                e.str("kind")?.str("rate_limited")?;
-            }
-            RejectReason::Maintenance => {
-                e.map(1)?;
-                e.str("kind")?.str("maintenance")?;
-            }
-            RejectReason::ServerOverloaded => {
-                e.map(1)?;
-                e.str("kind")?.str("server_overloaded")?;
-            }
+            Self::RateLimited => UnionWriter::new(e, k::RateLimited, 0)?.end(),
+            Self::Maintenance => UnionWriter::new(e, k::Maintenance, 0)?.end(),
+            Self::ServerOverloaded => UnionWriter::new(e, k::ServerOverloaded, 0)?.end(),
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for RejectReason {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut supported: Option<Vec<u16>> = None;
-        let mut method: Option<String> = None;
-        let mut capability: Option<String> = None;
-        for _ in 0..len {
-            let key = d.str()?;
-            match key {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "RejectReason", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "supported" => {
-                    assert_no_dup_tstr(&supported, "RejectReason", "supported")?;
-                    let n = d.array()?.ok_or_else(|| {
-                        minicbor::decode::Error::message("indefinite-length array forbidden")
-                    })?;
-                    let mut v = Vec::with_capacity(n as usize);
-                    for _ in 0..n {
-                        v.push(d.u16()?);
-                    }
-                    supported = Some(v);
-                }
-                "method" => {
-                    assert_no_dup_tstr(&method, "RejectReason", "method")?;
-                    method = Some(d.str()?.to_string());
-                }
-                "capability" => {
-                    assert_no_dup_tstr(&capability, "RejectReason", "capability")?;
-                    capability = Some(d.str()?.to_string());
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown RejectReason key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("RejectReason missing kind"))?;
-        let no_extras = |sup: &Option<Vec<u16>>,
-                         meth: &Option<String>,
-                         cap: &Option<String>|
-         -> Result<(), minicbor::decode::Error> {
-            if sup.is_some() || meth.is_some() || cap.is_some() {
-                return Err(minicbor::decode::Error::message(
-                    "RejectReason variant must not carry supported/method/capability",
-                ));
-            }
-            Ok(())
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use reject_reason as k;
+        let (mut r, disc) = UnionReader::begin(d, "RejectReason")?;
+        let v = match disc {
+            k::VersionMismatch => Self::VersionMismatch {
+                supported: r.req_list(
+                    k::VersionMismatch::supported,
+                    SUPPORTED_VERSIONS_MAX,
+                    "supported",
+                    ctx,
+                )?,
+            },
+            k::AuthRequired => Self::AuthRequired {
+                method: r.req(k::AuthRequired::method, "method", ctx)?,
+            },
+            k::AuthInvalid => Self::AuthInvalid,
+            k::AuthExpired => Self::AuthExpired,
+            k::OriginBlocked => Self::OriginBlocked,
+            k::CapabilityRequired => Self::CapabilityRequired {
+                capability: r.req(k::CapabilityRequired::capability, "capability", ctx)?,
+            },
+            k::RateLimited => Self::RateLimited,
+            k::Maintenance => Self::Maintenance,
+            k::ServerOverloaded => Self::ServerOverloaded,
+            other => return Err(r.unknown_variant(other)),
         };
-        match kind.as_str() {
-            "version_mismatch" => {
-                if method.is_some() || capability.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "RejectReason.version_mismatch must not carry method/capability",
-                    ));
-                }
-                Ok(RejectReason::VersionMismatch {
-                    supported: supported.ok_or_else(|| {
-                        minicbor::decode::Error::message(
-                            "RejectReason.version_mismatch missing supported",
-                        )
-                    })?,
-                })
-            }
-            "auth_required" => {
-                if supported.is_some() || capability.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "RejectReason.auth_required must not carry supported/capability",
-                    ));
-                }
-                Ok(RejectReason::AuthRequired {
-                    method: method.ok_or_else(|| {
-                        minicbor::decode::Error::message(
-                            "RejectReason.auth_required missing method",
-                        )
-                    })?,
-                })
-            }
-            "auth_invalid" => {
-                no_extras(&supported, &method, &capability)?;
-                Ok(RejectReason::AuthInvalid)
-            }
-            "auth_expired" => {
-                no_extras(&supported, &method, &capability)?;
-                Ok(RejectReason::AuthExpired)
-            }
-            "origin_blocked" => {
-                no_extras(&supported, &method, &capability)?;
-                Ok(RejectReason::OriginBlocked)
-            }
-            "capability_required" => {
-                if supported.is_some() || method.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "RejectReason.capability_required must not carry supported/method",
-                    ));
-                }
-                Ok(RejectReason::CapabilityRequired {
-                    capability: capability.ok_or_else(|| {
-                        minicbor::decode::Error::message(
-                            "RejectReason.capability_required missing capability",
-                        )
-                    })?,
-                })
-            }
-            "rate_limited" => {
-                no_extras(&supported, &method, &capability)?;
-                Ok(RejectReason::RateLimited)
-            }
-            "maintenance" => {
-                no_extras(&supported, &method, &capability)?;
-                Ok(RejectReason::Maintenance)
-            }
-            "server_overloaded" => {
-                no_extras(&supported, &method, &capability)?;
-                Ok(RejectReason::ServerOverloaded)
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown RejectReason.kind: {other}"
-            ))),
-        }
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -574,15 +413,15 @@ impl<'b, C> Decode<'b, C> for Heartbeat {
     }
 }
 
-string_enum! {
+wire_enum! {
     /// Reason code for SessionEnd (§5.2).
     pub enum SessionEndCode {
-        UserInitiated = "user_initiated",
-        ServerShutdown = "server_shutdown",
-        IdleTimeout = "idle_timeout",
-        ProtocolError = "protocol_error",
-        AuthExpired = "auth_expired",
-        Replaced = "replaced",
+        UserInitiated = 0 => "user_initiated",
+        ServerShutdown = 1 => "server_shutdown",
+        IdleTimeout = 2 => "idle_timeout",
+        ProtocolError = 3 => "protocol_error",
+        AuthExpired = 4 => "auth_expired",
+        Replaced = 5 => "replaced",
     }
 }
 
@@ -614,102 +453,57 @@ pub enum RateLimitScope {
     Action { action_id: String },
 }
 
+wire_union_meta! {
+    RateLimitScope => rate_limit_scope {
+        Global = 0 => "global",
+        Channel = 1 => "channel" {
+            channel = 1: "u8",
+        },
+        Action = 2 => "action" {
+            action_id = 1: "tstr",
+        },
+    }
+}
+
 impl<C> Encode<C> for RateLimitScope {
-    fn encode<W: minicbor::encode::Write>(
+    fn encode<W: Write>(
         &self,
         e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        // Canonical key order: kind(0x64..) < channel(0x67..) < action_id(0x69..)
+        ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        use rate_limit_scope as k;
         match self {
-            RateLimitScope::Global => {
-                e.map(1)?;
-                e.str("kind")?.str("global")?;
+            Self::Global => UnionWriter::new(e, k::Global, 0)?.end(),
+            Self::Channel { channel } => {
+                let mut w = UnionWriter::new(e, k::Channel, 1)?;
+                w.field(k::Channel::channel, channel, ctx)?;
+                w.end()
             }
-            RateLimitScope::Channel { channel } => {
-                e.map(2)?;
-                e.str("kind")?.str("channel")?;
-                e.str("channel")?.u8(*channel)?;
-            }
-            RateLimitScope::Action { action_id } => {
-                e.map(2)?;
-                e.str("kind")?.str("action")?;
-                e.str("action_id")?.str(action_id)?;
+            Self::Action { action_id } => {
+                let mut w = UnionWriter::new(e, k::Action, 1)?;
+                w.field(k::Action::action_id, action_id, ctx)?;
+                w.end()
             }
         }
-        Ok(())
     }
 }
 
 impl<'b, C> Decode<'b, C> for RateLimitScope {
-    fn decode(d: &mut Decoder<'b>, _ctx: &mut C) -> Result<Self, minicbor::decode::Error> {
-        let len = d
-            .map()?
-            .ok_or_else(|| minicbor::decode::Error::message("indefinite-length map forbidden"))?;
-        let mut kind: Option<String> = None;
-        let mut channel: Option<u8> = None;
-        let mut action_id: Option<String> = None;
-        for _ in 0..len {
-            let key = d.str()?;
-            match key {
-                "kind" => {
-                    assert_no_dup_tstr(&kind, "RateLimitScope", "kind")?;
-                    kind = Some(d.str()?.to_string());
-                }
-                "channel" => {
-                    assert_no_dup_tstr(&channel, "RateLimitScope", "channel")?;
-                    channel = Some(d.u8()?);
-                }
-                "action_id" => {
-                    assert_no_dup_tstr(&action_id, "RateLimitScope", "action_id")?;
-                    action_id = Some(d.str()?.to_string());
-                }
-                other => {
-                    return Err(minicbor::decode::Error::message(format!(
-                        "unknown RateLimitScope key: {other}"
-                    )))
-                }
-            }
-        }
-        let kind =
-            kind.ok_or_else(|| minicbor::decode::Error::message("RateLimitScope missing kind"))?;
-        match kind.as_str() {
-            "global" => {
-                if channel.is_some() || action_id.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "RateLimitScope.global must not carry channel/action_id",
-                    ));
-                }
-                Ok(RateLimitScope::Global)
-            }
-            "channel" => {
-                if action_id.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "RateLimitScope.channel must not carry action_id",
-                    ));
-                }
-                Ok(RateLimitScope::Channel {
-                    channel: channel.ok_or_else(|| {
-                        minicbor::decode::Error::message("RateLimitScope.channel missing channel")
-                    })?,
-                })
-            }
-            "action" => {
-                if channel.is_some() {
-                    return Err(minicbor::decode::Error::message(
-                        "RateLimitScope.action must not carry channel",
-                    ));
-                }
-                Ok(RateLimitScope::Action {
-                    action_id: action_id.ok_or_else(|| {
-                        minicbor::decode::Error::message("RateLimitScope.action missing action_id")
-                    })?,
-                })
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unknown RateLimitScope.kind: {other}"
-            ))),
-        }
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        use rate_limit_scope as k;
+        let (mut r, disc) = UnionReader::begin(d, "RateLimitScope")?;
+        let v = match disc {
+            k::Global => Self::Global,
+            k::Channel => Self::Channel {
+                channel: r.req(k::Channel::channel, "channel", ctx)?,
+            },
+            k::Action => Self::Action {
+                action_id: r.req(k::Action::action_id, "action_id", ctx)?,
+            },
+            other => return Err(r.unknown_variant(other)),
+        };
+        r.end()?;
+        Ok(v)
     }
 }
 
@@ -729,12 +523,12 @@ pub struct RateLimitUpdate {
 // §5.3 Flow control - CreditGrant, Backpressure, QueueDepth
 // -----------------------------------------------------------------------------
 
-string_enum! {
+wire_enum! {
     /// Rationale shipped with a CreditGrant (§5.3).
     pub enum GrantRationale {
-        InitialAdvertise = "initial_advertise",
-        Refill = "refill",
-        Recovery = "recovery",
+        InitialAdvertise = 0 => "initial_advertise",
+        Refill = 1 => "refill",
+        Recovery = 2 => "recovery",
     }
 }
 
@@ -750,11 +544,11 @@ pub struct CreditGrant {
     pub rationale: GrantRationale,
 }
 
-string_enum! {
+wire_enum! {
     /// Severity of a Backpressure signal (§5.3).
     pub enum BackpressureSeverity {
-        Warn = "warn",
-        Critical = "critical",
+        Warn = 0 => "warn",
+        Critical = 1 => "critical",
     }
 }
 
@@ -937,6 +731,7 @@ mod tests {
             priority: Priority::Control,
             flags: Flags::RELIABLE,
             payload,
+            basis_seq: None,
         }
     }
 
@@ -1078,18 +873,25 @@ mod tests {
 
     #[test]
     fn cbormap_encode_sorts_keys_canonically() {
+        let short = "z".repeat(23);
+        let wide = "ą".repeat(12);
+        let long = "a".repeat(24);
         let m = CborMap(vec![
+            (wide.clone(), Value::U64(4)),
             ("zeta".into(), Value::U64(1)),
+            (long.clone(), Value::U64(5)),
             ("a".into(), Value::U64(2)),
             ("mm".into(), Value::U64(3)),
+            (short.clone(), Value::U64(6)),
         ]);
         let mut buf = Vec::new();
         minicbor::encode(&m, &mut buf).unwrap();
-        // After canonical sort: shorter-first then bytewise → "a" (1), "mm" (2), "zeta" (4).
-        // Decode and verify ordering preserved.
+        // A 24-byte key crosses the first header boundary, even when it
+        // contains fewer characters than the preceding key.
+        crate::protocol::canonical::validate_canonical(&buf).unwrap();
         let decoded: CborMap = minicbor::decode(&buf).unwrap();
         let keys: Vec<&str> = decoded.0.iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(keys, vec!["a", "mm", "zeta"]);
+        assert_eq!(keys, vec!["a", "mm", "zeta", &short, &long, &wide]);
     }
 
     #[test]
@@ -1098,65 +900,6 @@ mod tests {
         let mut enc = minicbor::Encoder::new(&mut buf);
         enc.array(2).unwrap().u16(0x05FE).unwrap().map(0).unwrap();
         let res: Result<ControlPayload, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn resume_status_fresh_rejects_extra_fields() {
-        // {kind:"fresh", next_msg_id:1} must NOT decode as Fresh.
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("fresh")
-            .unwrap()
-            .str("next_msg_id")
-            .unwrap()
-            .u64(1)
-            .unwrap();
-        let res: Result<ResumeStatus, _> = minicbor::decode(&buf);
-        assert!(
-            res.is_err(),
-            "extra fields must be rejected for fresh variant"
-        );
-    }
-
-    #[test]
-    fn reject_reason_auth_invalid_rejects_extra_fields() {
-        // {kind:"auth_invalid", method:"x"} must NOT decode.
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("auth_invalid")
-            .unwrap()
-            .str("method")
-            .unwrap()
-            .str("x")
-            .unwrap();
-        let res: Result<RejectReason, _> = minicbor::decode(&buf);
-        assert!(res.is_err());
-    }
-
-    #[test]
-    fn rate_limit_scope_global_rejects_extra_fields() {
-        let mut buf = Vec::new();
-        let mut enc = minicbor::Encoder::new(&mut buf);
-        enc.map(2)
-            .unwrap()
-            .str("kind")
-            .unwrap()
-            .str("global")
-            .unwrap()
-            .str("channel")
-            .unwrap()
-            .u8(1)
-            .unwrap();
-        let res: Result<RateLimitScope, _> = minicbor::decode(&buf);
         assert!(res.is_err());
     }
 

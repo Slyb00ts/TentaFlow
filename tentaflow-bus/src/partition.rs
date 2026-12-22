@@ -79,7 +79,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use parking_lot::{Mutex, RwLock};
+use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 // `std_mpsc` carries `WriterCommand`s to the writer thread and the *reply*
 // for `Truncate`/`PersistMeta`: std's channels have no Tokio awareness, so
 // blocking on them never trips tokio's "cannot block from within a
@@ -89,13 +89,17 @@ use parking_lot::{Mutex, RwLock};
 use std::sync::mpsc as std_mpsc;
 use tokio::sync::oneshot;
 
-use crate::batch::{BatchHeader, BatchView, BATCH_HEADER_LEN};
+use crate::batch::{BatchHeader, BatchView, RecordView, BATCH_HEADER_LEN};
+use crate::disk;
 use crate::epochs::{read_epochs, write_epochs, EpochTable};
 use crate::error::{BusError, Result};
 use crate::index::{
-    floor_offset, floor_time, OffsetEntry, OffsetIndex, SharedEntries, TimeEntry, TimeIndex,
+    floor_offset, floor_time, write_offset_index, OffsetEntry, OffsetIndex, SharedEntries,
+    TimeEntry, TimeIndex,
 };
-use crate::segment::{self, RollPolicy, Segment};
+use crate::segment::{
+    self, InstallFailure, RecoveredBatch, RecoveryReport, RollPolicy, SavedCutFile, Segment,
+};
 
 /// Largest single `pread` a fetch will attempt before falling back to an
 /// exact-size read for an oversized batch: sized to PLAN §5.3.1's default
@@ -180,7 +184,8 @@ pub struct AppendResult {
 /// `Partition::append_replicated`'s `expected_base_offset` argument (or,
 /// on the wire, `ReplBatchHeader::base_offset`, PLAN-M2 §1b) must equal
 /// for the *following* batch - i.e. this batch's own
-/// `base_offset + record_count`.
+/// `BatchHeader::next_offset()`. `record_count` is the records the batch
+/// holds, fewer than the offsets it spans in a compacted batch.
 #[derive(Debug, Clone)]
 pub struct RawBatch {
     pub base_offset: u64,
@@ -192,13 +197,26 @@ pub struct RawBatch {
 /// One sealed (rolled, immutable) segment's retention-relevant facts,
 /// returned by `Partition::sealed_segments` (M1 retention.rs, PLAN §2.5).
 /// Age is deliberately NOT tracked here - the caller derives it from
-/// `log_path`'s filesystem mtime, since a rolled segment is never written
-/// to again and its mtime is exactly the time its last batch landed.
+/// `log_path`'s filesystem mtime, since a rolled segment is never appended
+/// to again and a rewrite (`Partition::rewrite_sealed_segment`) keeps the
+/// mtime, so it is exactly the time its last batch landed.
 #[derive(Debug, Clone)]
 pub struct SealedSegmentInfo {
     pub base_offset: u64,
     pub len: u64,
     pub log_path: PathBuf,
+}
+
+/// What one `Partition::rewrite_sealed_segment` call removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RewriteOutcome {
+    /// Records the filter rejected, now gone from the segment.
+    pub removed_records: u64,
+    /// The segment's log size in bytes before the rewrite.
+    pub len_before: u64,
+    /// The segment's log size in bytes after it (`len_before` when nothing
+    /// was removed and nothing was written).
+    pub len_after: u64,
 }
 
 /// One command on the writer thread's channel (M2, PLAN-M2 §1a). `Append`
@@ -233,12 +251,13 @@ enum WriterCommand {
     /// `send_and_wait_via_writer_thread`'s doc.
     Truncate {
         to_offset: u64,
-        /// Lowers `high_watermark` to the post-truncate `log_end_offset`
-        /// instead of refusing when the truncation point sits below it.
+        /// The epoch of the leader whose log the cut follows: lowers
+        /// `high_watermark` to the post-truncate `log_end_offset` instead of
+        /// refusing when the truncation point sits below it.
         ///
         /// Set ONLY by `Partition::truncate_to_offset_for_leader_authority`.
-        /// Every other caller sends `false` and keeps the refusal semantics.
-        reset_hw: bool,
+        /// Every other caller sends `None` and keeps the refusal semantics.
+        authority: Option<u32>,
         resp: std_mpsc::SyncSender<Result<u64>>,
     },
     PersistMeta {
@@ -363,11 +382,16 @@ struct PartitionState {
     /// The epoch every record was first written in (`epochs.rs`): a local
     /// append takes `leader_epoch`, a replicated one the epoch the leader
     /// says the record was written in - never the term of a leader that
-    /// merely accepted or re-fed it. Only the writer thread changes it, and
-    /// always persisted first (see `epochs.rs` for the ordering).
+    /// merely accepted or re-fed it. Only the writer thread changes it; an
+    /// entry is on disk before its first record is, and goes only after its
+    /// records have (`epochs.rs`). During a group it may hold entries past
+    /// `log_end_offset`, and it is trimmed together with a lowered
+    /// `log_end_offset` under the write lock: read both under the read lock
+    /// (`Partition::log_end`).
     epochs: RwLock<EpochTable>,
     /// The in-memory epoch table is ahead of `partition.epochs` on disk: a
-    /// trim could not be written. Rewritten, and cleared, by the next
+    /// trim could not be written, so the file holds an entry for records that
+    /// are gone. Rewritten, and cleared, by the next
     /// append or meta flush that can write it (`rewrite_epochs_if_dirty`).
     epochs_dirty: AtomicBool,
     /// Like `epochs_dirty`, for `partition.meta`: a write failed after the
@@ -375,6 +399,8 @@ struct PartitionState {
     /// memory. Every command retries it before acting (`persist_meta_now`
     /// sets and clears it).
     meta_dirty: AtomicBool,
+    /// `PartitionMeta::set_change_stored`.
+    set_change_stored: AtomicBool,
     /// How many serving leader handles of this partition have leader writes
     /// open: a handle opens them when the replication manager installs it as
     /// the serving one (`Partition::open_leader_writes`; a spare is never
@@ -409,12 +435,15 @@ struct PartitionState {
     /// gets a specific `WriterPoisoned` instead of the generic
     /// `WriterClosed` a dropped channel would otherwise report.
     poisoned: AtomicBool,
-    /// Set once by a group-commit fsync failure that straddled a segment
-    /// roll (see `BusError::PartitionPoisoned`). Checked by every
-    /// operation that reads or advances committed state, alongside
-    /// `poisoned` - kept as a separate flag because the cause (and the
-    /// caller-facing error) is different: the writer thread here is not
-    /// panicking, it is refusing to risk reusing an offset.
+    /// Set once when this handle's view may no longer match the disk (see
+    /// `BusError::PartitionPoisoned`): a group-commit fsync failure that
+    /// straddled a segment roll, a failed batch that could not be taken back
+    /// (`take_back`), a truncate that failed partway, or a rewrite commit of
+    /// unknown durability. Checked by every operation
+    /// that reads or advances committed state, alongside `poisoned` - kept
+    /// as a separate flag because the cause (and the caller-facing error) is
+    /// different: the writer thread here is not panicking, it is refusing
+    /// to act on a state it cannot vouch for.
     fsync_poisoned: AtomicBool,
     /// Completed fsyncs of the active segment by the writer - per group
     /// under the per-batch policies, per timer tick under `FsyncInterval`.
@@ -428,28 +457,56 @@ struct PartitionState {
     #[cfg(test)]
     fail_next_group_fsync: AtomicBool,
     /// Set once by `Partition::detach` (the owning topic/organization was
-    /// deleted). Every read/write operation checks this before touching
-    /// `segments`, which `detach` has cleared.
+    /// deleted) or `Partition::close`, with `directory` held for itself. Every
+    /// read/write operation checks this before touching `segments`, which is
+    /// empty from then on.
     detached: AtomicBool,
+    /// Held (shared) by whatever writes into the partition directory, for as
+    /// long as it does (`PartitionState::directory`). `detach` takes it for
+    /// itself, so it waits for a write that is half way, and none follows: every
+    /// file there is written by name, and after the topic is made again the
+    /// names are those of its new partition.
+    ///
+    /// Never held while waiting for the writer thread, which needs it too. Taken
+    /// before `segments`, after `incarnation_lock` and `rewrite_lock`.
+    directory: RwLock<()>,
 }
 
-fn list_segment_base_offsets(dir: &Path) -> Result<Vec<u64>> {
-    let mut out = Vec::new();
+impl PartitionState {
+    /// The right to write into the directory until the guard goes, or
+    /// `PartitionDetached` once the directory is not this partition's any more.
+    fn directory(&self) -> Result<RwLockReadGuard<'_, ()>> {
+        let held = self.directory.read();
+        if self.detached.load(Ordering::Acquire) {
+            return Err(BusError::PartitionDetached);
+        }
+        Ok(held)
+    }
+}
+
+/// What one listing of `dir` finds: the base offsets of the segments, the
+/// `<base>.log` files, in order, and the `<base>.log.cut-*` files crash
+/// recovery saved cut bytes in (`segment::save_cut_tail`), which never
+/// count as segments.
+fn list_partition_files(dir: &Path) -> Result<(Vec<u64>, Vec<SavedCutFile>)> {
+    let mut segments = Vec::new();
+    let mut cut_files = Vec::new();
     let rd = std::fs::read_dir(dir).map_err(|e| BusError::io(dir, e))?;
     for entry in rd {
         let entry = entry.map_err(|e| BusError::io(dir, e))?;
         let path = entry.path();
         if path.extension().and_then(|e| e.to_str()) != Some("log") {
+            cut_files.extend(SavedCutFile::from_path(path));
             continue;
         }
         if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
             if let Ok(base_offset) = stem.parse::<u64>() {
-                out.push(base_offset);
+                segments.push(base_offset);
             }
         }
     }
-    out.sort_unstable();
-    Ok(out)
+    segments.sort_unstable();
+    Ok((segments, cut_files))
 }
 
 /// Rewrites the batch's `base_offset` header field (bytes 4..12) in place.
@@ -483,36 +540,111 @@ fn prealloc_bytes(roll_policy: &RollPolicy) -> u64 {
     }
 }
 
-/// `Partition::open`'s check of one sealed segment: it must begin where the
-/// previous segment ended (`expected_start`, when known), and its first
-/// batch must carry the offset the segment is named after. Either mismatch
-/// refuses the open - see `BusError::SegmentOffsetMismatch`.
-fn check_segment_start(
-    seg: &Segment,
-    dir: &Path,
-    base_offset: u64,
-    expected_start: Option<u64>,
-) -> Result<()> {
-    let path = segment::log_path(dir, base_offset);
-    if let Some(expected) = expected_start {
-        if expected != base_offset {
-            return Err(BusError::SegmentOffsetMismatch {
-                path,
-                expected_offset: expected,
-                found_offset: base_offset,
-            });
-        }
-    }
+/// `Partition::open`'s check that a sealed segment's first batch carries
+/// the offset the segment is named after. A mismatch refuses the open - see
+/// `BusError::SegmentOffsetMismatch`.
+fn check_segment_start(seg: &Segment, dir: &Path, base_offset: u64) -> Result<()> {
     if let Some(first) = seg.batch_header_at(0)? {
         if first.base_offset != base_offset {
             return Err(BusError::SegmentOffsetMismatch {
-                path,
+                path: segment::log_path(dir, base_offset),
                 expected_offset: base_offset,
                 found_offset: first.base_offset,
             });
         }
     }
     Ok(())
+}
+
+/// `Partition::open`'s check that sealed segment `seg` ends where the next
+/// segment, at `next_base`, begins. Its offset index says so with one header
+/// read: the batch at its last entry ends at `next_base`. But an index is
+/// written without a sync while its segment is active, and one sealed
+/// before rolls synced it can have lost its last entries, or all of them,
+/// to a power cut that the log, synced at the roll, survived whole. So when
+/// the index stops short, the log decides: read from its start
+/// (`segment::scan_sealed_batches`), it must reach `next_base`, and both
+/// indexes are rebuilt from it and synced. Only a log that does not reach
+/// it refuses the open. Costs a read of the segment, once: the rebuilt
+/// index reaches `next_base` at the next open.
+fn check_sealed_end(
+    dir: &Path,
+    seg: &Segment,
+    oidx: &mut OffsetIndex,
+    tidx: &mut TimeIndex,
+    next_base: u64,
+) -> Result<()> {
+    if let Some(last) = oidx.last() {
+        // A header that does not decode is no reason to refuse here: the
+        // log below decides.
+        if let Ok(Some(header)) = seg.batch_header_at(u64::from(last.file_pos)) {
+            if header.next_offset() == next_base {
+                return Ok(());
+            }
+        }
+    }
+    let indexed = oidx.entries().len();
+    let batches = segment::scan_sealed_batches(
+        seg.file(),
+        seg.path(),
+        seg.base_offset(),
+        seg.len(),
+        next_base,
+        &segment::log_path(dir, next_base),
+    )?;
+    let mut offsets = Vec::with_capacity(batches.len());
+    let mut times = Vec::with_capacity(batches.len());
+    for rb in &batches {
+        let (offset, time) = index_entries(rb, seg.base_offset())?;
+        offsets.push(offset);
+        times.push(time);
+    }
+    oidx.rebuild(offsets)?;
+    tidx.rebuild(times)?;
+    // An index file the power cut took whole was created again above.
+    segment::fsync_dir(dir)?;
+    tracing::warn!(
+        path = %seg.path().display(),
+        indexed,
+        batches = batches.len(),
+        next_base,
+        "rebuilt the index of a sealed segment from its log: the index stopped short of the next segment, as a power cut after a roll can leave it"
+    );
+    Ok(())
+}
+
+/// The index entries of `rb`, a batch of the segment at `base_offset`.
+fn index_entries(rb: &RecoveredBatch, base_offset: u64) -> Result<(OffsetEntry, TimeEntry)> {
+    // A recovery scan only accepts batches whose `base_offset` continues
+    // the chain starting at the segment's own, so this cannot underflow -
+    // `checked_sub` turns a violated invariant into a clean error instead
+    // of a panic or a wrapped `as u32`.
+    let offset_delta_u64 =
+        rb.header
+            .base_offset
+            .checked_sub(base_offset)
+            .ok_or(BusError::OffsetChainCorrupt {
+                log_end_offset: rb.header.base_offset,
+                segment_base_offset: base_offset,
+            })?;
+    let offset_delta = u32::try_from(offset_delta_u64).map_err(|_| BusError::PositionOverflow {
+        field: "offset_delta",
+        pos: offset_delta_u64,
+    })?;
+    let file_pos = u32::try_from(rb.file_pos).map_err(|_| BusError::PositionOverflow {
+        field: "file_pos",
+        pos: rb.file_pos,
+    })?;
+    Ok((
+        OffsetEntry {
+            offset_delta,
+            file_pos,
+        },
+        TimeEntry {
+            ts_ms: rb.header.base_timestamp_ms,
+            offset_delta,
+        },
+    ))
 }
 
 /// Seals the active segment and opens the next one at `next_base_offset` -
@@ -537,13 +669,27 @@ fn roll(
     // tail so a segment that rolled early does not permanently occupy
     // `max_bytes` on disk.
     handles.active_segment.fsync()?;
+    // Its indexes too, so the next open finds them reaching the next
+    // segment instead of reading the whole log to rebuild them
+    // (`check_sealed_end`). Two more syncs per roll, of 8 and 12 bytes per
+    // batch that are mostly written back already.
+    handles.active_offset_index.sync()?;
+    handles.active_time_index.sync()?;
     handles.active_segment.truncate_to_len()?;
 
-    let new_segment = Segment::create_new(dir, next_base_offset, prealloc_bytes(roll_policy))?;
-    let new_offset_index =
-        OffsetIndex::open_or_create(segment::offset_index_path(dir, next_base_offset))?;
-    let new_time_index =
-        TimeIndex::open_or_create(segment::time_index_path(dir, next_base_offset))?;
+    let (new_segment, new_offset_index, new_time_index) =
+        start_segment(dir, roll_policy, next_base_offset).inspect_err(|e| {
+            // The next append rolls to the same offset and takes over no file
+            // it finds there, so what this attempt made has to go.
+            if let Err(left) = segment::remove_unstarted(dir, next_base_offset, e) {
+                state.fsync_poisoned.store(true, Ordering::Release);
+                tracing::error!(
+                    path = %dir.display(), error = %left,
+                    "a segment that could not be started could not be removed either; \
+                     partition is now poisoned, reopen it to resume writing"
+                );
+            }
+        })?;
 
     state.segments.write().push(Arc::new(SegmentDescriptor {
         base_offset: next_base_offset,
@@ -575,6 +721,19 @@ fn roll(
     Ok(())
 }
 
+/// The files of a new segment at `base_offset`, all or an error.
+fn start_segment(
+    dir: &Path,
+    roll_policy: &RollPolicy,
+    base_offset: u64,
+) -> Result<(Segment, OffsetIndex, TimeIndex)> {
+    Ok((
+        Segment::create_new(dir, base_offset, prealloc_bytes(roll_policy))?,
+        OffsetIndex::open_or_create(segment::offset_index_path(dir, base_offset))?,
+        TimeIndex::open_or_create(segment::time_index_path(dir, base_offset))?,
+    ))
+}
+
 /// Snapshots `high_watermark`/`leader_epoch`/`log_end_offset` and writes
 /// them to `partition.meta` (`meta.rs`). Called only from the writer
 /// thread (directly by `roll()` and the writer's own shutdown/periodic
@@ -586,6 +745,7 @@ fn persist_meta_now(dir: &Path, state: &PartitionState) -> Result<()> {
         leader_epoch: state.leader_epoch.load(Ordering::Acquire),
         leo_hint: state.log_end_offset.load(Ordering::Acquire),
         committed_offset: Some(state.committed_offset.load(Ordering::Acquire)),
+        set_change_stored: state.set_change_stored.load(Ordering::Acquire),
     };
     let written = crate::meta::write_meta(dir, &meta);
     state.meta_dirty.store(written.is_err(), Ordering::Release);
@@ -619,7 +779,7 @@ fn persist_if_dirty(dir: &Path, state: &PartitionState) -> Result<()> {
 struct Landed {
     desc: Arc<SegmentDescriptor>,
     /// This job's active-segment length immediately before its append -
-    /// the value `process_group` rolls the segment back to if the group's
+    /// the value `process_group` takes the segment back to if the group's
     /// fsync subsequently fails.
     pos_before: u64,
     len_after: u64,
@@ -670,6 +830,10 @@ fn append_one(
     kind: AppendKind,
     base_offset: u64,
 ) -> Result<Landed> {
+    // An earlier job of this group could not be taken back off the disk.
+    if state.fsync_poisoned.load(Ordering::Acquire) {
+        return Err(BusError::PartitionPoisoned);
+    }
     if handles.active_segment.should_roll(roll_policy) {
         roll(dir, roll_policy, state, handles, base_offset)?;
     }
@@ -685,7 +849,13 @@ fn append_one(
             // `&batch[..40]`) means a short buffer is rejected by
             // `BatchHeader::decode`'s own length check instead of
             // panicking at the slice expression itself.
-            let header = BatchHeader::decode(&batch)?;
+            let header = BatchHeader::check_whole_for_write(&batch)?;
+            // Gaps are made only by `rewrite_sealed_segment`, in sealed
+            // segments: a local write is always contiguous, and one that
+            // claims otherwise would hand out offsets no record holds.
+            if header.is_compacted() {
+                return Err(BusError::BadMagic(header.magic_version));
+            }
             // A write admitted as leader of `epoch` lands only while this
             // partition still recognizes that term. A newer leader's Hello
             // or a step-down raised it meanwhile: the write would sit in a
@@ -719,7 +889,9 @@ fn append_one(
             leader_epoch,
             record_epoch,
         } => {
-            let header = BatchHeader::decode(&batch)?;
+            // A compacted batch is accepted here: a leader that rewrote a
+            // sealed segment feeds it as it now is to a follower catching up.
+            let header = BatchHeader::check_whole_for_write(&batch)?;
             if header.base_offset != base_offset {
                 return Err(BusError::OffsetMismatch {
                     expected: base_offset,
@@ -746,6 +918,18 @@ fn append_one(
             (header, batch, true, Some(record_epoch), None)
         }
     };
+
+    // Checked before anything lands: a local batch's header was checked at
+    // its placeholder offset, not at the one it was given.
+    let next_offset =
+        base_offset
+            .checked_add(header.offset_span())
+            .ok_or(BusError::BatchOffsetsInvalid {
+                base_offset,
+                record_count: header.record_count,
+                last_offset_delta: header.last_offset_delta,
+                magic_version: header.magic_version,
+            })?;
 
     // The first record of a new epoch: its table entry goes to disk BEFORE
     // the record does (`epochs.rs`), so a crash in between claims at most
@@ -785,34 +969,34 @@ fn append_one(
     })?;
 
     // If either index write fails (e.g. ENOSPC) after the segment append
-    // already landed on disk, roll the segment's logical length back to
-    // where it was before this job - `log_end_offset` was never advanced
-    // for this job, so a retry with the same batch lands at the same file
-    // position and physically overwrites the orphaned bytes instead of
-    // leaving a gap the offset index does not know about.
-    if let Err(e) = handles.active_offset_index.append(OffsetEntry {
-        offset_delta,
-        file_pos: file_pos_u32,
-    }) {
-        handles.active_segment.rollback_len(pos_before, 1);
-        return Err(e);
-    }
-    if let Err(e) = handles.active_time_index.append(TimeEntry {
-        ts_ms: header.base_timestamp_ms,
-        offset_delta,
-    }) {
-        handles.active_segment.rollback_len(pos_before, 1);
+    // already landed on disk, the batch is taken back - `log_end_offset` was
+    // never advanced for this job, so a retry with the same batch lands at
+    // the same file position.
+    let indexed = handles
+        .active_offset_index
+        .append(OffsetEntry {
+            offset_delta,
+            file_pos: file_pos_u32,
+        })
+        .and_then(|()| {
+            handles.active_time_index.append(TimeEntry {
+                ts_ms: header.base_timestamp_ms,
+                offset_delta,
+            })
+        });
+    if let Err(e) = indexed {
+        take_back(state, handles, pos_before, 1, base_offset);
         return Err(e);
     }
 
-    let next_offset = base_offset + header.record_count as u64;
-    let desc = Arc::clone(
-        state
-            .segments
-            .read()
-            .last()
-            .expect("partition always has at least one segment"),
-    );
+    // Never empty while the group holds the directory. Refused like any other
+    // failed batch all the same: a panic ends the whole process in a release
+    // build.
+    let landed_in = state.segments.read().last().map(Arc::clone);
+    let Some(desc) = landed_in else {
+        take_back(state, handles, pos_before, 1, base_offset);
+        return Err(BusError::PartitionDetached);
+    };
     let len_after = handles.active_segment.len();
 
     Ok(Landed {
@@ -828,6 +1012,42 @@ fn append_one(
         skip_hw,
         on_assigned,
     })
+}
+
+/// Takes failed batches back off the active segment and its indexes, down to
+/// file position `len` and offset `first_offset`, the first one taken back. A
+/// disk that refuses leaves them where a restart could find them, so the
+/// partition stops (`BusError::PartitionPoisoned`) before anything lands or is
+/// claimed at their offsets.
+fn take_back(
+    state: &PartitionState,
+    handles: &mut WriterHandles,
+    len: u64,
+    batches: u32,
+    first_offset: u64,
+) {
+    let position =
+        |field, pos| u32::try_from(pos).map_err(|_| BusError::PositionOverflow { field, pos });
+    let delta = first_offset.saturating_sub(handles.active_segment.base_offset());
+    let taken = handles
+        .active_segment
+        .take_back(len, batches)
+        .and_then(|()| {
+            handles
+                .active_offset_index
+                .truncate_to_file_pos(position("file_pos", len)?)?;
+            handles
+                .active_time_index
+                .truncate_to_offset_delta(position("offset_delta", delta)?)
+        });
+    if let Err(e) = taken {
+        state.fsync_poisoned.store(true, Ordering::Release);
+        tracing::error!(
+            path = %handles.active_segment.path().display(), error = %e,
+            "a failed batch could not be taken back off the disk; partition is now poisoned, \
+             reopen it to resume writing"
+        );
+    }
 }
 
 /// Decides how a group's fsync failure must be handled, given every
@@ -928,10 +1148,11 @@ fn settle_interval_fsync(
 /// job's visible state (segment length, then high watermark, in exactly
 /// that order) and acks every job.
 ///
-/// Returns `true` if this group's fsync failure straddled a segment roll -
-/// i.e. the group appended to a segment, rolled it, and then failed to
-/// fsync the new active segment while jobs from the rolled-away segment
-/// were also part of this group. The caller must stop this writer thread
+/// Returns `true` if the partition is poisoned: this group's fsync failure
+/// straddled a segment roll - i.e. the group appended to a segment, rolled
+/// it, and then failed to fsync the new active segment while jobs from the
+/// rolled-away segment were also part of this group - or a failed batch could
+/// not be taken back (`take_back`). The caller must stop this writer thread
 /// for good in that case (see `writer_loop` and `BusError::PartitionPoisoned`).
 fn process_group(
     dir: &Path,
@@ -942,6 +1163,15 @@ fn process_group(
     unsynced_since: &mut Option<Instant>,
     jobs: Vec<AppendJob>,
 ) -> bool {
+    // Held until the group is published: `close` must not write down the offsets
+    // of before a group whose records are acknowledged.
+    let Ok(_directory) = state.directory() else {
+        // `detach` came between the check of the caller and this thread.
+        for job in jobs {
+            let _ = job.resp.send(Err(BusError::PartitionDetached));
+        }
+        return false;
+    };
     let mut cursor = state.log_end_offset.load(Ordering::Acquire);
     let claim_before = state.epochs.read().claim_at(cursor);
     let mut landed: Vec<(oneshot::Sender<Result<AppendResult>>, Result<Landed>)> =
@@ -992,22 +1222,19 @@ fn process_group(
         None
     };
 
-    let mut straddled_poison = false;
     if let Some(message) = fsync_err {
         let path = handles.active_segment.path().to_path_buf();
         let active_base = handles.active_segment.base_offset();
 
         // Every job in this group that landed on the segment which is
         // *currently* active is about to be reported to its producer as
-        // failed below - roll the segment's logical length back to the
-        // earliest of those jobs' `pos_before` (same discipline as
-        // `append_one`'s index-error branches) so those bytes are not
-        // recoverable as valid log content after a restart: without this,
-        // `active_segment.len()` stays advanced past this point, so
-        // crash-recovery's tail scan would pick the "failed" batches back
-        // up as legitimate on the next `Partition::open`, silently
-        // contradicting the error every producer in this group just
-        // received. A job that landed on a segment rolled *earlier*
+        // failed below - take them back to the earliest of those jobs'
+        // `pos_before` (same discipline as `append_one`'s index-error
+        // branch) so those bytes are not recoverable as valid log content
+        // after a restart: crash-recovery's tail scan would pick the
+        // "failed" batches back up as legitimate on the next
+        // `Partition::open`, silently contradicting the error every producer
+        // in this group just received. A job that landed on a segment rolled *earlier*
         // in this same group is unaffected: `roll()` already fsyncs and
         // truncates the outgoing segment before this group's fsync ever
         // runs, so that segment's bytes are durable independent of this
@@ -1031,12 +1258,15 @@ fn process_group(
             .map(|l| (l.append_result.segment_base_offset, l.pos_before))
             .collect();
         let (rollback, straddled) = plan_fsync_failure_response(&landed_on_active, active_base);
-        straddled_poison = straddled;
         if let Some((len, count)) = rollback {
-            handles.active_segment.rollback_len(len, count);
+            let first_offset = state
+                .log_end_offset
+                .load(Ordering::Acquire)
+                .max(active_base);
+            take_back(state, handles, len, count, first_offset);
         }
 
-        if straddled_poison {
+        if straddled {
             state.fsync_poisoned.store(true, Ordering::Release);
             tracing::error!(
                 path = %path.display(),
@@ -1057,17 +1287,25 @@ fn process_group(
     }
 
     // Before any caller hears back: an entry for a new epoch whose record
-    // never landed (a failed job, a rolled-back group) must be gone by then.
+    // never landed (a failed job, a group taken back) must be gone by then.
     // A claim the log already carried stays when nothing landed over it - a
     // refused job must not take back what this replica told its leader.
-    let log_end = landed
-        .iter()
-        .filter_map(|(_, r)| r.as_ref().ok())
-        .map(|l| l.next_offset)
-        .max()
-        .unwrap_or_else(|| state.log_end_offset.load(Ordering::Acquire));
-    let restored_claim = claim_before.filter(|&(_, start)| start == log_end);
-    trim_epochs_to(dir, state, log_end, restored_claim);
+    //
+    // Not in a poisoned partition: batches of this group may still be on the
+    // disk - the ones on a segment the group sealed are there for good - and
+    // the reopen that recovers them needs their epochs. What lies past the
+    // recovered end it drops itself.
+    let poisoned = state.fsync_poisoned.load(Ordering::Acquire);
+    if !poisoned {
+        let log_end = landed
+            .iter()
+            .filter_map(|(_, r)| r.as_ref().ok())
+            .map(|l| l.next_offset)
+            .max()
+            .unwrap_or_else(|| state.log_end_offset.load(Ordering::Acquire));
+        let restored_claim = claim_before.filter(|&(_, start)| start == log_end);
+        trim_epochs_to(dir, state, log_end, restored_claim);
+    }
 
     for (resp, outcome) in landed {
         let result = outcome.map(|l| {
@@ -1121,15 +1359,14 @@ fn process_group(
         let _ = resp.send(result);
     }
 
-    straddled_poison
+    poisoned
 }
 
-/// Drops epoch entries at or past `log_end` - left by a failed or
-/// rolled-back append (`append_one` writes a new epoch's entry before its
-/// record) or by a cut that ended below its target - then puts back `claim`,
-/// the claim at `log_end` the log carried before a group that landed
-/// nothing. On disk too when possible; `Partition::open` trims whatever a
-/// failed write leaves.
+/// Drops epoch entries at or past `log_end` - left by a failed append
+/// (`append_one` writes a new epoch's entry before its record) - then puts
+/// back `claim`, the claim at `log_end` the log carried before a group that
+/// landed nothing. The records the entries named are off the disk by now
+/// (`take_back`), or were never whole.
 fn trim_epochs_to(dir: &Path, state: &PartitionState, log_end: u64, claim: Option<(u32, u64)>) {
     let trimmed = {
         let table = state.epochs.read();
@@ -1141,17 +1378,26 @@ fn trim_epochs_to(dir: &Path, state: &PartitionState, log_end: u64, claim: Optio
         next.filter(|next| *next != *table)
     };
     if let Some(trimmed) = trimmed {
-        *state.epochs.write() = trimmed.clone();
-        if let Err(e) = write_epochs(dir, &trimmed) {
-            // Left on disk, the stale entry could outlive a restart that
-            // recovers no fewer records (the open-time trim only drops
-            // entries past the recovered log end).
-            state.epochs_dirty.store(true, Ordering::Release);
-            tracing::warn!(
-                path = %dir.display(), error = %e,
-                "failed to drop an epoch entry from partition.epochs; retrying on the next write"
-            );
-        }
+        *state.epochs.write() = trimmed;
+        write_trimmed_epochs(dir, state);
+    }
+}
+
+/// Brings `partition.epochs` down to the in-memory table, trimmed of entries
+/// whose records are durably gone. Failing is safe: whatever a crash then finds
+/// in the file lies at or past the log end (`epochs.rs`), and nothing lands
+/// there before the retry wrote the file (`persist_if_dirty`).
+fn write_trimmed_epochs(dir: &Path, state: &PartitionState) {
+    let table = state.epochs.read().clone();
+    let written = write_epochs(dir, &table);
+    state
+        .epochs_dirty
+        .store(written.is_err(), Ordering::Release);
+    if let Err(e) = written {
+        tracing::warn!(
+            path = %dir.display(), error = %e,
+            "failed to drop an epoch entry from partition.epochs; retrying on the next write"
+        );
     }
 }
 
@@ -1170,6 +1416,7 @@ fn rewrite_epochs_if_dirty(dir: &Path, state: &PartitionState) -> Result<()> {
 fn handle_fence_command(dir: &Path, state: &PartitionState, op: FenceOp) -> Result<()> {
     match op {
         FenceOp::RaiseEpoch(epoch) => {
+            let _directory = state.directory()?;
             let have = state.leader_epoch.load(Ordering::Acquire);
             if epoch < have {
                 return Err(BusError::LeaderEpochStale { have, got: epoch });
@@ -1178,6 +1425,7 @@ fn handle_fence_command(dir: &Path, state: &PartitionState, op: FenceOp) -> Resu
             persist_meta_now(dir, state)
         }
         FenceOp::ClaimEpoch { epoch, at } => {
+            let _directory = state.directory()?;
             // Checked here, between two appends: a record that landed since
             // the caller looked means the log no longer ends where the leader
             // said its term begins, and a newer Hello or leadership stamped
@@ -1191,6 +1439,8 @@ fn handle_fence_command(dir: &Path, state: &PartitionState, op: FenceOp) -> Resu
             }
             let claimed = state.epochs.read().with_claim(epoch, at);
             if let Some(claimed) = claimed {
+                // The term itself may be in memory alone, after an error.
+                persist_if_dirty(dir, state)?;
                 write_epochs(dir, &claimed)?;
                 *state.epochs.write() = claimed;
                 state.epochs_dirty.store(false, Ordering::Release);
@@ -1245,24 +1495,45 @@ fn truncate_boundary_delta_u32(
 
 /// Executes `WriterCommand::Truncate` (M2, PLAN-M2 §1a) on the writer
 /// thread - serialized against every append by construction (M2-R3), since
-/// both travel the same channel. Refuses to discard anything at or below
-/// `high_watermark` (`TruncateBelowHighWatermark`: those records may
-/// already be visible to a consumer). Otherwise finds the batch boundary
-/// at or before `to_offset` (which may land inside the still-open active
-/// segment, or inside an already-sealed one - `segment::
-/// scan_truncate_boundary`'s doc on why a straddling batch is dropped
-/// whole), deletes every segment entirely past that boundary, and
-/// truncates the boundary segment itself, promoting it to the new active
-/// segment if it was not already one. Returns the resulting
-/// `log_end_offset`.
+/// both travel the same channel. Finds the batch boundary at or before
+/// `to_offset` (which may land inside the still-open active segment, or
+/// inside an already-sealed one - `segment::scan_truncate_boundary`'s doc
+/// on why a straddling batch is dropped whole), deletes every segment
+/// entirely past that boundary, and truncates the boundary segment itself,
+/// promoting it to the new active segment if it was not already one.
+/// Returns the resulting `log_end_offset`.
+///
+/// `authority` is the epoch of the leader whose log this one is cut back
+/// onto (`Partition::truncate_to_offset_for_leader_authority`), refused when
+/// the partition recognizes a later one by the time the cut runs here.
+///
+/// Nothing at or below `committed_offset` is ever cut, nor, without an
+/// `authority`, anything at or below `high_watermark`
+/// (`TruncateBelowCommitted`/`TruncateBelowHighWatermark`). Checked
+/// against the boundary the cut really lands on, before anything changes:
+/// a batch straddling `to_offset` goes whole, so the cut can land below a
+/// `to_offset` that passed. A truncate refused that way, or because the
+/// scan met damage, leaves the log and the partition as they were. One
+/// that fails once it began deleting or cutting leaves disk and memory
+/// apart, so it poisons the partition (`BusError::PartitionPoisoned`) and
+/// the writer stops until a reopen recovers from disk.
 fn truncate(
     dir: &Path,
     state: &PartitionState,
     handles: &mut WriterHandles,
     to_offset: u64,
-    reset_hw: bool,
+    authority: Option<u32>,
 ) -> Result<u64> {
-    if !reset_hw {
+    let _directory = state.directory()?;
+    let reset_hw = authority.is_some();
+    if let Some(epoch) = authority {
+        // Read where it is raised, like `append_one` does: the records above
+        // `to_offset` may be a later leader's by now.
+        let have = state.leader_epoch.load(Ordering::Acquire);
+        if epoch < have {
+            return Err(BusError::LeaderEpochStale { have, got: epoch });
+        }
+    } else {
         let hw = state.high_watermark.load(Ordering::Acquire);
         if to_offset < hw {
             return Err(BusError::TruncateBelowHighWatermark { hw, to: to_offset });
@@ -1283,15 +1554,6 @@ fn truncate(
         // Nothing to discard - the request is already satisfied.
         return Ok(leo);
     }
-    // The epoch table first (`epochs.rs`): a crash after this but before the
-    // cut leaves it describing fewer records than the log - an older last
-    // epoch, never one whose records are gone. A failed write refuses the
-    // truncate instead of cutting under a table that would overstate.
-    let trimmed = state.epochs.read().truncated_to(to_offset);
-    if let Some(trimmed) = trimmed {
-        write_epochs(dir, &trimmed)?;
-        *state.epochs.write() = trimmed;
-    }
 
     let mut segments = state.segments.write();
     let target_idx = segments
@@ -1300,105 +1562,100 @@ fn truncate(
     let target_base = segments[target_idx].base_offset;
     let target_was_active = target_idx == segments.len() - 1;
 
-    // Delete every segment strictly after the target one - file, both
-    // index siblings, and the live descriptor - highest `base_offset`
-    // first, so a crash mid-loop never leaves a higher-numbered segment
-    // on disk whose predecessor is already gone. This always includes the
-    // *previous* active segment whenever `target_idx` lands on an
-    // already-sealed segment.
-    while segments.len() > target_idx + 1 {
-        let desc = segments
-            .pop()
-            .expect("segments.len() > target_idx + 1 checked by the loop condition");
-        let _ = std::fs::remove_file(segment::offset_index_path(dir, desc.base_offset));
-        let _ = std::fs::remove_file(segment::time_index_path(dir, desc.base_offset));
-        std::fs::remove_file(&desc.log_path).map_err(|e| BusError::io(&desc.log_path, e))?;
-    }
-
-    let new_leo = if target_was_active {
+    // Where the cut lands, read before anything changes.
+    let (boundary, reopened) = if target_was_active {
+        let active = &handles.active_segment;
         let boundary = segment::scan_truncate_boundary(
-            handles.active_segment.file(),
+            active.file(),
+            active.path(),
             target_base,
-            handles.active_segment.len(),
+            active.len(),
             to_offset,
-        );
-        handles.active_segment.truncate_to_boundary(&boundary)?;
-        let new_len_u32 = truncate_boundary_len_u32(&boundary)?;
-        let new_delta_u32 = truncate_boundary_delta_u32(&boundary, target_base)?;
-        handles
-            .active_offset_index
-            .truncate_to_file_pos(new_len_u32)?;
-        handles
-            .active_time_index
-            .truncate_to_offset_delta(new_delta_u32)?;
-        segments[target_idx]
-            .len
-            .store(boundary.new_len, Ordering::Release);
-        // The file's own content/length just changed underneath any
-        // reader that had already cached an fd for it; force a reopen so
-        // a subsequent `PartitionReader::reader_file()` picks it up (reads
-        // are bounded by `desc.len`, which is already updated above, so
-        // this is a belt-and-suspenders reset, not a correctness gap on
-        // its own).
-        *segments[target_idx].reader_fd.lock() = None;
-        boundary.new_next_offset
+        )?;
+        (boundary, None)
     } else {
-        // `target_idx` was a sealed (read-only) segment until now; every
-        // segment after it - including the old active one - was just
-        // deleted above. Reopen it for writing and rebuild fresh index
-        // handles to promote it to the new active segment.
-        let mut reopened = Segment::reopen_for_write(dir, target_base)?;
+        // The sealed segment about to be reopened for writing is read from
+        // its files: a rewrite of it that committed but was not moved into
+        // place yet (`segment::install_rewrite`) goes in first, or the new
+        // index would meet the old log.
+        segment::finish_rewrite(dir, target_base)?;
+        let reopened = Segment::reopen_for_write(dir, target_base)?;
         let boundary = segment::scan_truncate_boundary(
             reopened.file(),
+            reopened.path(),
             target_base,
             reopened.len(),
             to_offset,
-        );
-        reopened.truncate_to_boundary(&boundary)?;
-        let new_len_u32 = truncate_boundary_len_u32(&boundary)?;
-        let new_delta_u32 = truncate_boundary_delta_u32(&boundary, target_base)?;
-        let mut oidx = OffsetIndex::open_or_create(segment::offset_index_path(dir, target_base))?;
-        let mut tidx = TimeIndex::open_or_create(segment::time_index_path(dir, target_base))?;
-        oidx.truncate_to_file_pos(new_len_u32)?;
-        tidx.truncate_to_offset_delta(new_delta_u32)?;
-
-        segments[target_idx] = Arc::new(SegmentDescriptor {
-            base_offset: target_base,
-            log_path: segment::log_path(dir, target_base),
-            len: Arc::new(AtomicU64::new(boundary.new_len)),
-            offset_entries: oidx.shared(),
-            time_entries: tidx.shared(),
-            reader_fd: Mutex::new(None),
-        });
-
-        handles.active_segment = reopened;
-        handles.active_offset_index = oidx;
-        handles.active_time_index = tidx;
-        boundary.new_next_offset
+        )?;
+        let oidx = OffsetIndex::open_or_create(segment::offset_index_path(dir, target_base))?;
+        let tidx = TimeIndex::open_or_create(segment::time_index_path(dir, target_base))?;
+        (boundary, Some((reopened, oidx, tidx)))
     };
+    let new_leo = boundary.new_next_offset;
+    if new_leo < committed {
+        return Err(BusError::TruncateBelowCommitted {
+            committed,
+            to: new_leo,
+        });
+    }
+    if !reset_hw {
+        let hw = state.high_watermark.load(Ordering::Acquire);
+        if new_leo < hw {
+            return Err(BusError::TruncateBelowHighWatermark { hw, to: new_leo });
+        }
+    }
+    let index_cut = (
+        truncate_boundary_len_u32(&boundary)?,
+        truncate_boundary_delta_u32(&boundary, target_base)?,
+    );
+
+    // The log first, durably, the epoch table after it (`epochs.rs`): a crash
+    // in between - also between two segments of the cut - leaves a log whose
+    // every record is still named by the table.
+    let cut = cut_log(
+        dir,
+        handles,
+        &mut segments,
+        target_idx,
+        reopened,
+        &boundary,
+        index_cut,
+    );
+    if let Err(e) = cut {
+        state.fsync_poisoned.store(true, Ordering::Release);
+        tracing::error!(
+            path = %dir.display(), error = %e,
+            "truncate failed partway; the partition stops until it is reopened"
+        );
+        return Err(e);
+    }
     drop(segments);
 
     // Counted before the new `log_end_offset` is published, so a reader that
     // sees the lowered offset also sees the count move.
     state.truncations.fetch_add(1, Ordering::AcqRel);
-    state.log_end_offset.store(new_leo, Ordering::Release);
+    let trimmed = {
+        // The end and the table under one lock: the old end with the trimmed
+        // table would rank this log by an epoch it has records past
+        // (`Partition::log_end`).
+        let mut epochs = state.epochs.write();
+        state.log_end_offset.store(new_leo, Ordering::Release);
+        let trimmed = epochs.truncated_to(new_leo);
+        trimmed.map(|trimmed| *epochs = trimmed).is_some()
+    };
+    if trimmed {
+        write_trimmed_epochs(dir, state);
+    }
     let _ = state.leo_watch_tx.send(new_leo);
 
     // AFTER the truncation, never before, and `fetch_min` rather than a plain
     // store: `Partition::set_high_watermark` raises the same cell with
     // `fetch_max` from other threads, and only this ordering composes
-    // correctly in both interleavings. Clamped to `new_leo` rather than to
-    // `to_offset` because a batch straddling the truncation point is dropped
-    // whole, so `new_leo` can land below `to_offset`.
+    // correctly in both interleavings.
     if reset_hw {
         state.high_watermark.fetch_min(new_leo, Ordering::AcqRel);
     }
     state.committed_offset.fetch_min(new_leo, Ordering::AcqRel);
-    // A batch straddling `to_offset` went whole, so the log may end below
-    // it. The cut is done by now, so a failed write is reported, not
-    // returned: the caller must not take a done cut for a refused one, and
-    // `Partition::open` trims the file on the next start.
-    trim_epochs_to(dir, state, new_leo, None);
 
     // Rare and critical, like a leader-epoch change (PLAN-M2 §1a: "fix leo
     // + index + watch, persist meta") - persisted synchronously rather
@@ -1413,6 +1670,255 @@ fn truncate(
     }
 
     Ok(new_leo)
+}
+
+/// The changing half of `truncate`, once the cut is known to keep all it
+/// must: deletes every segment after the boundary one, the bytes recovery
+/// saved beside it included (`segment::delete_segment_files`), then cuts the
+/// boundary segment back, promoting it to active when `reopened` (its
+/// writable file and indexes) says it was sealed. `index_cut` is the
+/// boundary as the offset and time indexes count it: file position and
+/// offset delta.
+fn cut_log(
+    dir: &Path,
+    handles: &mut WriterHandles,
+    segments: &mut Vec<Arc<SegmentDescriptor>>,
+    target_idx: usize,
+    reopened: Option<(Segment, OffsetIndex, TimeIndex)>,
+    boundary: &segment::TruncateBoundary,
+    (new_len_u32, new_delta_u32): (u32, u32),
+) -> Result<()> {
+    // Highest `base_offset` first, so a crash mid-loop never leaves a
+    // higher-numbered segment on disk whose predecessor is already gone.
+    // This always includes the *previous* active segment whenever the
+    // boundary lies in an already-sealed segment. A descriptor leaves the
+    // list only once its files are gone.
+    if segments.len() > target_idx + 1 {
+        while segments.len() > target_idx + 1 {
+            let base_offset = segments[segments.len() - 1].base_offset;
+            segment::delete_segment_files(dir, base_offset)?;
+            segments.pop();
+        }
+        // Durable before the cut: a shortened segment followed after a
+        // crash by a later one it no longer leads into would not open.
+        segment::fsync_dir(dir)?;
+    }
+
+    let target_base = segments[target_idx].base_offset;
+    match reopened {
+        None => {
+            handles.active_segment.truncate_to_boundary(boundary)?;
+            handles
+                .active_offset_index
+                .truncate_to_file_pos(new_len_u32)?;
+            handles
+                .active_time_index
+                .truncate_to_offset_delta(new_delta_u32)?;
+            segments[target_idx]
+                .len
+                .store(boundary.new_len, Ordering::Release);
+            // The file's own content/length just changed underneath any
+            // reader that had already cached an fd for it; force a reopen so
+            // a subsequent `PartitionReader::reader_file()` picks it up (reads
+            // are bounded by `desc.len`, which is already updated above, so
+            // this is a belt-and-suspenders reset, not a correctness gap on
+            // its own).
+            *segments[target_idx].reader_fd.lock() = None;
+        }
+        Some((mut reopened, mut oidx, mut tidx)) => {
+            reopened.truncate_to_boundary(boundary)?;
+            oidx.truncate_to_file_pos(new_len_u32)?;
+            tidx.truncate_to_offset_delta(new_delta_u32)?;
+            segments[target_idx] = Arc::new(SegmentDescriptor {
+                base_offset: target_base,
+                log_path: segment::log_path(dir, target_base),
+                len: Arc::new(AtomicU64::new(boundary.new_len)),
+                offset_entries: oidx.shared(),
+                time_entries: tidx.shared(),
+                reader_fd: Mutex::new(None),
+            });
+            handles.active_segment = reopened;
+            handles.active_offset_index = oidx;
+            handles.active_time_index = tidx;
+        }
+    }
+    Ok(())
+}
+
+/// A sealed segment written again under its `.cleaned` names
+/// (`write_rewrite`), durable and not yet installed.
+struct Rewritten {
+    /// The new log, kept open: the installed descriptor reads through it,
+    /// whatever name the file has by then.
+    file: File,
+    len: u64,
+    /// One entry per batch, as the writer's `.oidx` keeps them.
+    offsets: Vec<OffsetEntry>,
+    removed: u64,
+}
+
+/// Reads sealed segment `desc` batch by batch and writes it again without
+/// the records `keep` rejects: the log to `<base>.log.cleaned`, its offset
+/// index to `<base>.oidx.cleaned`, both fsynced. `None`, with nothing
+/// written, when `keep` rejects no record - the new log is only started at
+/// the first batch that changes, with everything before it copied as it is.
+/// The segment's offset chain is checked on the way, through to
+/// `segment_end`, the next segment's base offset, so a corrupt segment is
+/// refused rather than written again under a fresh index. Anything written
+/// is removed again if this fails.
+fn write_rewrite(
+    dir: &Path,
+    desc: &SegmentDescriptor,
+    segment_end: u64,
+    mut keep: impl FnMut(u64, &RecordView) -> bool,
+) -> Result<Option<Rewritten>> {
+    let log_cleaned = segment::cleaned_path(&desc.log_path);
+    let oidx_cleaned = segment::cleaned_path(&segment::offset_index_path(dir, desc.base_offset));
+    let written = (|| {
+        let old = desc.reader_file()?;
+        let old_len = desc.len.load(Ordering::Acquire);
+        let mut readbuf = ReadBuf::new();
+        let mut out: Option<File> = None;
+        let mut offsets = Vec::new();
+        let mut expected = desc.base_offset;
+        let (mut pos, mut new_pos, mut removed) = (0u64, 0u64, 0u64);
+        while pos + BATCH_HEADER_LEN as u64 <= old_len {
+            let (raw, total) = readbuf.read_batch(&old, &desc.log_path, pos, old_len)?;
+            let view = BatchView::parse(raw.clone())?;
+            let header = *view.header();
+            if header.base_offset != expected {
+                return Err(BusError::SegmentOffsetMismatch {
+                    path: desc.log_path.clone(),
+                    expected_offset: expected,
+                    found_offset: header.base_offset,
+                });
+            }
+            expected = header.next_offset();
+            let offset_delta =
+                u32::try_from(header.base_offset - desc.base_offset).map_err(|_| {
+                    BusError::PositionOverflow {
+                        field: "offset_delta",
+                        pos: header.base_offset - desc.base_offset,
+                    }
+                })?;
+            let file_pos = u32::try_from(new_pos).map_err(|_| BusError::PositionOverflow {
+                field: "file_pos",
+                pos: new_pos,
+            })?;
+            offsets.push(OffsetEntry {
+                offset_delta,
+                file_pos,
+            });
+
+            let bytes = match view.retain_records(&mut keep)? {
+                Some((rewritten, lost)) => {
+                    removed += u64::from(lost);
+                    if out.is_none() {
+                        out = Some(start_rewritten_log(
+                            &log_cleaned,
+                            &old,
+                            &desc.log_path,
+                            pos,
+                        )?);
+                    }
+                    rewritten
+                }
+                None => raw,
+            };
+            if let Some(out) = &out {
+                segment::pwrite_all(out, new_pos, &bytes)
+                    .map_err(|e| BusError::io(&log_cleaned, e))?;
+            }
+            new_pos += bytes.len() as u64;
+            pos += total;
+        }
+        if pos != old_len {
+            return Err(BusError::SegmentCorrupt {
+                path: desc.log_path.clone(),
+                file_pos: pos,
+                source: Box::new(BusError::TruncatedBatch {
+                    needed: BATCH_HEADER_LEN,
+                    available: (old_len - pos) as usize,
+                }),
+            });
+        }
+        if expected != segment_end {
+            return Err(BusError::SegmentOffsetMismatch {
+                path: segment::log_path(dir, segment_end),
+                expected_offset: expected,
+                found_offset: segment_end,
+            });
+        }
+        let Some(file) = out else {
+            return Ok(None);
+        };
+        // Retention ages a sealed segment by its log's mtime
+        // (`SealedSegmentInfo`): the new log takes the old one's, or the
+        // rewrite would restart the segment's retention clock.
+        let modified = old
+            .metadata()
+            .and_then(|m| m.modified())
+            .map_err(|e| BusError::io(&desc.log_path, e))?;
+        file.set_modified(modified)
+            .map_err(|e| BusError::io(&log_cleaned, e))?;
+        file.sync_all().map_err(|e| BusError::io(&log_cleaned, e))?;
+        write_offset_index(&oidx_cleaned, &offsets)?;
+        Ok(Some(Rewritten {
+            file,
+            len: new_pos,
+            offsets,
+            removed,
+        }))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&log_cleaned);
+        let _ = std::fs::remove_file(&oidx_cleaned);
+    }
+    written
+}
+
+/// Creates the rewritten log at `path` holding the first `prefix_len` bytes
+/// of the old one - the batches before the first one a rewrite changes,
+/// which stay byte for byte where they were.
+fn start_rewritten_log(path: &Path, old: &File, old_path: &Path, prefix_len: u64) -> Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|e| BusError::io(path, e))?;
+    let mut buf = vec![0u8; READAHEAD_BYTES];
+    let mut at = 0u64;
+    while at < prefix_len {
+        let n = (prefix_len - at).min(buf.len() as u64) as usize;
+        segment::pread_exact(old, at, &mut buf[..n]).map_err(|e| BusError::io(old_path, e))?;
+        segment::pwrite_all(&file, at, &buf[..n]).map_err(|e| BusError::io(path, e))?;
+        at += n as u64;
+    }
+    Ok(file)
+}
+
+/// What a follower checks of a replicated batch's bytes before they are
+/// written and acknowledged - on the calling thread, since the bytes cannot
+/// change. They must be exactly one batch, since they are written as they
+/// are. A compacted batch is also checked whole, checksum over header and
+/// body and records against the header: the follower's log end advances by
+/// the range it claims, and a later batch would take any offset it hides.
+fn check_replicated_batch(batch: &Bytes) -> Result<()> {
+    let header = BatchHeader::decode(batch)?;
+    let len = header.wire_len()?;
+    if batch.len() != len {
+        return Err(BusError::BatchRecordsInvalid {
+            base_offset: header.base_offset,
+            magic_version: header.magic_version,
+            reason: "the replicated bytes are not exactly one batch",
+        });
+    }
+    if header.is_compacted() {
+        BatchView::parse(batch.clone())?;
+    }
+    Ok(())
 }
 
 /// What `writer_loop`'s dispatch of one drained group/command decided:
@@ -1526,17 +2032,19 @@ fn drain_append_group(
 
 /// Runs `truncate` wrapped in the same `catch_unwind` defense-in-depth
 /// `run_append_group` applies to appends, and sends its result (or
-/// `WriterPoisoned` on a caught panic) to `resp`.
+/// `WriterPoisoned` on a caught panic) to `resp`. A truncate that failed
+/// partway poisoned the partition; the writer stops with it, since its
+/// segment list and file handles may no longer describe the disk.
 fn handle_truncate_command(
     dir: &Path,
     state: &PartitionState,
     handles: &mut WriterHandles,
     to_offset: u64,
-    reset_hw: bool,
+    authority: Option<u32>,
     resp: std_mpsc::SyncSender<Result<u64>>,
 ) -> LoopControl {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        truncate(dir, state, handles, to_offset, reset_hw)
+        truncate(dir, state, handles, to_offset, authority)
     }));
     match result {
         Err(_) => {
@@ -1548,8 +2056,13 @@ fn handle_truncate_command(
             LoopControl::Stop
         }
         Ok(r) => {
+            let stop = r.is_err() && state.fsync_poisoned.load(Ordering::Acquire);
             let _ = resp.send(r);
-            LoopControl::Continue
+            if stop {
+                LoopControl::Stop
+            } else {
+                LoopControl::Continue
+            }
         }
     }
 }
@@ -1564,6 +2077,7 @@ fn persist_meta_and_track(
     last_meta_flush: &mut Instant,
     last_persisted_hw: &mut u64,
 ) -> Result<()> {
+    let _directory = state.directory()?;
     rewrite_epochs_if_dirty(dir, state)?;
     let result = persist_meta_now(dir, state);
     if result.is_ok() {
@@ -1604,6 +2118,8 @@ fn writer_loop(
     let mut unsynced_since: Option<Instant> = None;
     let mut last_meta_flush = Instant::now();
     let mut last_persisted_hw = state.high_watermark.load(Ordering::Acquire);
+    // A simulation flushes the meta itself, on its own clock.
+    let timed_meta_flush = !disk::is_simulated(&dir);
 
     loop {
         let first =
@@ -1668,9 +2184,9 @@ fn writer_loop(
             }
             WriterCommand::Truncate {
                 to_offset,
-                reset_hw,
+                authority,
                 resp,
-            } => handle_truncate_command(&dir, &state, &mut handles, to_offset, reset_hw, resp),
+            } => handle_truncate_command(&dir, &state, &mut handles, to_offset, authority, resp),
             WriterCommand::PersistMeta { resp } => {
                 let result = persist_meta_and_track(
                     &dir,
@@ -1698,9 +2214,11 @@ fn writer_loop(
             let control = match cmd {
                 WriterCommand::Truncate {
                     to_offset,
-                    reset_hw,
+                    authority,
                     resp,
-                } => handle_truncate_command(&dir, &state, &mut handles, to_offset, reset_hw, resp),
+                } => {
+                    handle_truncate_command(&dir, &state, &mut handles, to_offset, authority, resp)
+                }
                 WriterCommand::PersistMeta { resp } => {
                     let result = persist_meta_and_track(
                         &dir,
@@ -1725,7 +2243,10 @@ fn writer_loop(
         }
 
         let hw_now = state.high_watermark.load(Ordering::Acquire);
-        if hw_now != last_persisted_hw && last_meta_flush.elapsed() >= META_PERSIST_INTERVAL {
+        if timed_meta_flush
+            && hw_now != last_persisted_hw
+            && last_meta_flush.elapsed() >= META_PERSIST_INTERVAL
+        {
             let _ =
                 persist_meta_and_track(&dir, &state, &mut last_meta_flush, &mut last_persisted_hw);
         }
@@ -1735,22 +2256,32 @@ fn writer_loop(
     // partition last knew (PLAN-M2 §1a: persisted "przy ... Drop" - every
     // shutdown path, including the panicked and fsync-poisoned ones,
     // `break`s down to here), then fsync so a clean shutdown leaves data
-    // durable even under `Durability::Os`.
-    if let Err(e) = rewrite_epochs_if_dirty(&dir, &state) {
-        tracing::warn!(
-            path = %dir.display(),
-            error = %e,
-            "failed to write partition.epochs on writer shutdown"
-        );
-    }
-    if let Err(e) = persist_meta_now(&dir, &state) {
-        tracing::warn!(
-            path = %dir.display(),
-            error = %e,
-            "failed to persist partition.meta on writer shutdown"
-        );
+    // durable even under `Durability::Os`. A detached partition has written its
+    // last: `close` did this part itself, and after `detach` the directory may
+    // be another partition's.
+    if let Ok(_directory) = state.directory() {
+        persist_on_shutdown(&dir, &state);
     }
     let _ = handles.active_segment.fsync();
+}
+
+/// What a partition leaves in its small files when it ends in an orderly way.
+/// Best effort: what is missing after it is what a crash would have left.
+fn persist_on_shutdown(dir: &Path, state: &PartitionState) {
+    if let Err(e) = rewrite_epochs_if_dirty(dir, state) {
+        tracing::warn!(
+            path = %dir.display(),
+            error = %e,
+            "failed to write partition.epochs on shutdown"
+        );
+    }
+    if let Err(e) = persist_meta_now(dir, state) {
+        tracing::warn!(
+            path = %dir.display(),
+            error = %e,
+            "failed to persist partition.meta on shutdown"
+        );
+    }
 }
 
 /// Next command for the writer, or `None` once the channel is closed or an
@@ -1809,9 +2340,18 @@ struct PartitionInner {
     _lock: File,
     /// The partition directory, for the small files kept beside the log.
     dir: PathBuf,
-    /// Serialises `next_incarnation` among the handles of this partition; they
-    /// share the temporary file it writes. Other partitions are unaffected.
+    /// Serialises `next_incarnation` and `store_set_change` among the handles
+    /// of this partition; they share the temporary files those write. Other
+    /// partitions are unaffected.
     incarnation_lock: parking_lot::Mutex<()>,
+    /// One `rewrite_sealed_segment` at a time: two would write the same
+    /// `.cleaned` files.
+    rewrite_lock: parking_lot::Mutex<()>,
+    /// What this open's crash recovery cut from the active segment
+    /// (`Partition::recovery_report`).
+    recovery_report: Option<RecoveryReport>,
+    /// The files of cut bytes this open found (`Partition::saved_cut_files`).
+    saved_cut_files: Vec<SavedCutFile>,
 }
 
 /// Upper bound `Drop for PartitionInner` waits for the writer thread to
@@ -1935,10 +2475,21 @@ pub struct Partition {
 
 impl Partition {
     /// Opens (or creates) a partition directory. If the directory already
-    /// holds segments, every segment but the last is trusted as sealed;
-    /// the last one is rescanned from byte 0 and truncated at the last
-    /// batch with a valid, chain-consistent header and CRC (PLAN §2.2
-    /// crash recovery).
+    /// holds segments, every segment but the last is trusted as sealed
+    /// once it is shown to end where the next one begins (an index that
+    /// stops short is rebuilt from the log, `check_sealed_end`); the last
+    /// one is rescanned from byte 0 and truncated at the last batch with a
+    /// valid, chain-consistent header and CRC (PLAN §2.2 crash recovery) -
+    /// never below what the partition already reported durable under an
+    /// fsync policy, where it refuses to open instead
+    /// (`BusError::SegmentCorrupt`). Cut bytes that are not all zeros are
+    /// saved beside the segment first, and the cut is reported
+    /// (`recovery_report`); every file of such bytes in the directory is
+    /// listed too (`saved_cut_files`).
+    ///
+    /// Refuses too while `partition.meta`, `partition.epochs` or `set-change`
+    /// is there but cannot be read: only a missing file means that nothing was
+    /// recorded. Nothing is changed in that case and the next open tries again.
     pub fn open(
         dir: impl AsRef<Path>,
         roll_policy: RollPolicy,
@@ -1975,8 +2526,39 @@ impl Partition {
             std::fs::TryLockError::Error(io_err) => BusError::io(&lock_path, io_err),
         })?;
 
-        let base_offsets = list_segment_base_offsets(&dir)?;
+        // Before any segment file is read: a sealed segment a crash caught
+        // mid-rewrite is either the old one or the rewritten one again.
+        segment::settle_rewrites(&dir)?;
+
+        // Both sidecars before anything is changed: one that is there and
+        // cannot be read refuses the open (`meta.rs`, `epochs.rs`).
+        let persisted_meta = crate::meta::read_meta(&dir)?;
+        let mut epochs = read_epochs(&dir)?;
+        let set_change_path = crate::meta::set_change_path(&dir);
+        let set_change_stored = persisted_meta.is_some_and(|meta| meta.set_change_stored)
+            || set_change_path
+                .try_exists()
+                .map_err(|e| BusError::io(&set_change_path, e))?;
+        // The offset below which this partition already reported records
+        // durable, so recovery must not cut there. Under the fsync policies
+        // every persisted watermark and committed offset was at or below a
+        // fsynced log end (both are clamped to the published log end, which
+        // moves only after the group's fsync), so bytes below it that no
+        // longer read back are damage, not a torn write. `Os` and
+        // `FsyncInterval` acknowledge before the fsync, and a crash may
+        // legitimately take what they reported. A partition switched from
+        // one of those to an fsync policy carries that older, looser
+        // watermark into its first open under the new one.
+        let durable_floor = match durability {
+            Durability::FsyncBatch | Durability::FsyncBatchFull => {
+                persisted_meta.map_or(0, |m| m.high_watermark.max(m.committed_offset.unwrap_or(0)))
+            }
+            Durability::Os | Durability::FsyncInterval(_) => 0,
+        };
+
+        let (base_offsets, mut saved_cut_files) = list_partition_files(&dir)?;
         let mut segments_state: Vec<Arc<SegmentDescriptor>> = Vec::new();
+        let mut recovery_report = None;
         let active_segment;
         let active_offset_index;
         let active_time_index;
@@ -1999,24 +2581,18 @@ impl Partition {
             active_time_index = tidx;
             log_end_offset = 0;
         } else {
-            let (sealed, last_slice) = base_offsets.split_at(base_offsets.len() - 1);
-            let last_base = last_slice[0];
+            let last_base = base_offsets[base_offsets.len() - 1];
 
-            // Where the next segment must begin: the previous sealed
-            // segment's end, when its index names its last batch.
-            let mut expected_next: Option<u64> = None;
-            for &base_offset in sealed {
+            // Every sealed segment must end where the next one begins.
+            for pair in base_offsets.windows(2) {
+                let (base_offset, next_base) = (pair[0], pair[1]);
                 let seg = Segment::open_sealed(&dir, base_offset)?;
-                check_segment_start(&seg, &dir, base_offset, expected_next)?;
-                let oidx =
+                check_segment_start(&seg, &dir, base_offset)?;
+                let mut oidx =
                     OffsetIndex::open_or_create(segment::offset_index_path(&dir, base_offset))?;
-                expected_next = match oidx.last() {
-                    Some(last) => seg
-                        .batch_header_at(u64::from(last.file_pos))?
-                        .map(|h| h.next_offset()),
-                    None => None,
-                };
-                let tidx = TimeIndex::open_or_create(segment::time_index_path(&dir, base_offset))?;
+                let mut tidx =
+                    TimeIndex::open_or_create(segment::time_index_path(&dir, base_offset))?;
+                check_sealed_end(&dir, &seg, &mut oidx, &mut tidx, next_base)?;
                 segments_state.push(Arc::new(SegmentDescriptor {
                     base_offset,
                     log_path: segment::log_path(&dir, base_offset),
@@ -2027,51 +2603,25 @@ impl Partition {
                 }));
             }
 
-            if let Some(expected) = expected_next {
-                if expected != last_base {
-                    return Err(BusError::SegmentOffsetMismatch {
-                        path: segment::log_path(&dir, last_base),
-                        expected_offset: expected,
-                        found_offset: last_base,
-                    });
-                }
+            let (seg, recovered, cut) =
+                Segment::open_active_with_recovery(&dir, last_base, durable_floor)?;
+            if let Some(report) = &cut {
+                saved_cut_files.extend(report.side_file.clone().map(|path| SavedCutFile {
+                    segment_base_offset: last_base,
+                    cut_file_pos: report.cut_file_pos,
+                    path,
+                }));
             }
-            let (seg, recovered) = Segment::open_active_with_recovery(&dir, last_base)?;
+            recovery_report = cut;
             let mut oidx =
                 OffsetIndex::open_or_create(segment::offset_index_path(&dir, last_base))?;
             let mut tidx = TimeIndex::open_or_create(segment::time_index_path(&dir, last_base))?;
             oidx.reset()?;
             tidx.reset()?;
             for rb in &recovered {
-                // Safe by construction: `Segment::open_active_with_recovery`
-                // only accepts batches whose `base_offset` continues the
-                // chain starting at `last_base`, so this subtraction cannot
-                // underflow - `checked_sub` here turns a violated invariant
-                // into a clean error instead of a panic or a wrapped `as u32`.
-                let offset_delta_u64 = rb.header.base_offset.checked_sub(last_base).ok_or(
-                    BusError::OffsetChainCorrupt {
-                        log_end_offset: rb.header.base_offset,
-                        segment_base_offset: last_base,
-                    },
-                )?;
-                let offset_delta =
-                    u32::try_from(offset_delta_u64).map_err(|_| BusError::PositionOverflow {
-                        field: "offset_delta",
-                        pos: offset_delta_u64,
-                    })?;
-                let file_pos =
-                    u32::try_from(rb.file_pos).map_err(|_| BusError::PositionOverflow {
-                        field: "file_pos",
-                        pos: rb.file_pos,
-                    })?;
-                oidx.append(OffsetEntry {
-                    offset_delta,
-                    file_pos,
-                })?;
-                tidx.append(TimeEntry {
-                    ts_ms: rb.header.base_timestamp_ms,
-                    offset_delta,
-                })?;
+                let (offset, time) = index_entries(rb, last_base)?;
+                oidx.append(offset)?;
+                tidx.append(time)?;
             }
             segments_state.push(Arc::new(SegmentDescriptor {
                 base_offset: last_base,
@@ -2088,9 +2638,9 @@ impl Partition {
             // filename), the only trustworthy source for the resulting
             // `log_end_offset` is that filename itself. The previous
             // fallback here read the *previous* sealed segment's `.oidx`
-            // tail - but `.oidx` is never fsynced (`index.rs` writes go
-            // through plain `write_all`), so its last entry can be stale
-            // after a crash and could report an offset *behind*
+            // tail - but an `.oidx` written before rolls synced it can have
+            // lost entries to a crash (`check_sealed_end` now rebuilds such
+            // an index), so its last entry could report an offset *behind*
             // `last_base`, underflowing every subsequent offset-delta
             // computation. `last_base` is always correct
             // here and requires trusting nothing but the filename a prior
@@ -2105,6 +2655,7 @@ impl Partition {
             active_offset_index = oidx;
             active_time_index = tidx;
         }
+        saved_cut_files.sort_unstable();
 
         // `partition.meta` (M2, PLAN-M2 §1a / `meta.rs`): a missing file -
         // every partition written by M1, and a brand-new one before its
@@ -2119,7 +2670,6 @@ impl Partition {
         // clamps to `leo` before every persist) still cannot make
         // `high_watermark` exceed `log_end_offset` on open. `leo_hint` is
         // never read into `log_end_offset` at all - see `meta.rs`'s doc.
-        let persisted_meta = crate::meta::read_meta(&dir);
         let initial_hw = match persisted_meta {
             Some(m) => m.high_watermark.min(log_end_offset),
             None => log_end_offset,
@@ -2136,13 +2686,17 @@ impl Partition {
             .min(log_end_offset);
         // Records past the recovered log end are gone (a crash between a cut
         // and the table's trim, or a torn tail); so are their epochs. A claim
-        // at the log end stays (`epochs.rs`).
-        let mut epochs = read_epochs(&dir);
+        // at the log end stays (`epochs.rs`). When the file cannot be
+        // rewritten, the next append does it first: the entry left there would
+        // name the records that land at its offset.
+        let mut epochs_dirty = false;
         if let Some(trimmed) = epochs.recovered_to(log_end_offset) {
             if let Err(e) = write_epochs(&dir, &trimmed) {
+                epochs_dirty = true;
                 tracing::warn!(
                     path = %dir.display(), error = %e,
-                    "failed to rewrite partition.epochs trimmed to the recovered log end"
+                    "failed to rewrite partition.epochs trimmed to the recovered log end; \
+                     retrying on the next write"
                 );
             }
             epochs = trimmed;
@@ -2156,8 +2710,9 @@ impl Partition {
             hw_manual: AtomicBool::new(false),
             leader_epoch: AtomicU32::new(initial_leader_epoch),
             epochs: RwLock::new(epochs),
-            epochs_dirty: AtomicBool::new(false),
+            epochs_dirty: AtomicBool::new(epochs_dirty),
             meta_dirty: AtomicBool::new(false),
+            set_change_stored: AtomicBool::new(set_change_stored),
             leader_writes: AtomicU64::new(0),
             committed_offset: AtomicU64::new(initial_committed),
             leo_watch_tx,
@@ -2168,6 +2723,7 @@ impl Partition {
             #[cfg(test)]
             fail_next_group_fsync: AtomicBool::new(false),
             detached: AtomicBool::new(false),
+            directory: RwLock::new(()),
         });
 
         let (tx, rx) = std_mpsc::sync_channel(channel_capacity.max(1));
@@ -2201,51 +2757,95 @@ impl Partition {
                 _lock: lock_file,
                 dir: dir.clone(),
                 incarnation_lock: parking_lot::Mutex::new(()),
+                rewrite_lock: parking_lot::Mutex::new(()),
+                recovery_report,
+                saved_cut_files,
             }),
         })
+    }
+
+    /// What crash recovery cut from the active segment when this partition
+    /// was opened, `None` when it cut nothing. A cut is what a crash during
+    /// an append normally leaves, but also what damage inside the log looks
+    /// like when the persisted watermarks lag the acknowledgements, so it
+    /// is an alarm for the operator: the report names the segment, the cut
+    /// position, the file the cut bytes were saved in (none when they were
+    /// all zeros) and whether an intact batch was found past the cut point,
+    /// which a torn append never leaves. A replica gets what it lost from
+    /// its leader. Fixed at open: a later open of the same directory
+    /// reports only its own cut, so a crash before this report was acted on
+    /// leaves only the saved file behind (`saved_cut_files`).
+    pub fn recovery_report(&self) -> Option<&RecoveryReport> {
+        self.inner.recovery_report.as_ref()
+    }
+
+    /// Every file of bytes crash recovery saved from a segment of this
+    /// partition (`<base>.log.cut-<position>-<unix ms>`, beside the
+    /// segment's log), this open's own cut included, ordered by segment and
+    /// position: the lasting source of the alarm `recovery_report` raises
+    /// for one open only. The engine removes such a file only with its
+    /// segment (retention, a truncate); until then an operator removes it
+    /// once handled, and every open lists it again. Listed at open, in the
+    /// same directory listing that finds the segments, so a file removed
+    /// since still shows here until the next open.
+    pub fn saved_cut_files(&self) -> &[SavedCutFile] {
+        &self.inner.saved_cut_files
     }
 
     /// The next value of a counter kept in this partition's directory that
     /// never goes down across opens, whatever the clock does: the larger of
     /// `floor` and the stored value plus one, stored before it is returned.
     /// A leader numbers its in-sync shrinks from it, so the numbers of a
-    /// restarted leader of the same epoch all exceed the ones before.
+    /// restarted leader of the same epoch all exceed the ones before. A read
+    /// that fails is an error and leaves the stored value as it is; only one
+    /// that is damaged starts again from `floor`, as nothing better is known.
     pub fn next_incarnation(&self, floor: u64) -> Result<u64> {
-        use std::io::Write;
         // Two leader handles of one partition can seed at once (a rebuild
         // while the old handle still runs); they share the temporary file
         // below, so the read-increment-store runs one at a time.
         let _serial = self.inner.incarnation_lock.lock();
+        let _directory = self.inner.state.directory()?;
         let path = self.inner.dir.join("leader-incarnation");
         let stored = match std::fs::read_to_string(&path) {
             Ok(text) => text.trim().parse::<u64>().unwrap_or_else(|e| {
                 tracing::warn!(
                     path = %path.display(), error = %e,
-                    "leader incarnation counter unreadable, numbering from the clock"
+                    "leader incarnation counter damaged, numbering from the clock"
                 );
                 0
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(e) => {
-                tracing::warn!(
-                    path = %path.display(), error = %e,
-                    "leader incarnation counter unreadable, numbering from the clock"
-                );
-                0
-            }
+            Err(e) => return Err(BusError::io(path, e)),
         };
         let next = floor.max(stored.saturating_add(1));
         let tmp = self.inner.dir.join("leader-incarnation.tmp");
-        let mut file = File::create(&tmp).map_err(|e| BusError::io(&tmp, e))?;
-        file.write_all(next.to_string().as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|e| BusError::io(&tmp, e))?;
-        drop(file);
-        std::fs::rename(&tmp, &path).map_err(|e| BusError::io(&path, e))?;
-        File::open(&self.inner.dir)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|e| BusError::io(&self.inner.dir, e))?;
+        crate::meta::replace_file(&self.inner.dir, &tmp, &path, next.to_string().as_bytes())?;
         Ok(next)
+    }
+
+    /// Records the replica-set change this copy agrees to (`payload`, opaque
+    /// to the engine), in place of any earlier one. Durable once this
+    /// returns; `meta::read_set_change` reads it back, also without opening
+    /// the partition.
+    pub fn store_set_change(&self, payload: &[u8]) -> Result<()> {
+        let state = &self.inner.state;
+        let _serial = self.inner.incarnation_lock.lock();
+        // The file first: a crash in between leaves it readable, where a
+        // marker without a file would read as an agreement that was lost. Both
+        // before the directory is let go, so that a `close` coming next writes
+        // the marker too.
+        let first = {
+            let _directory = state.directory()?;
+            crate::meta::write_set_change(&self.inner.dir, payload)?;
+            !state.set_change_stored.swap(true, Ordering::AcqRel)
+        };
+        if first {
+            if let Err(e) = self.flush_meta() {
+                state.set_change_stored.store(false, Ordering::Release);
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     /// Submits one already-built batch to the single writer. Blocks the
@@ -2382,6 +2982,14 @@ impl Partition {
         self.inner.state.log_end_offset.load(Ordering::Acquire)
     }
 
+    /// Whether a failure left this handle unsure of what is on the disk
+    /// (`BusError::PartitionPoisoned`, `WriterPoisoned`). It takes nothing more,
+    /// and where its log ends is no longer evidence of anything.
+    pub fn has_stopped(&self) -> bool {
+        self.inner.state.poisoned.load(Ordering::Acquire)
+            || self.inner.state.fsync_poisoned.load(Ordering::Acquire)
+    }
+
     /// How many fsyncs of the active segment the writer has completed -
     /// one per group under the per-batch policies, one per timer tick under
     /// `Durability::FsyncInterval`. An fsync counted after an append was
@@ -2462,22 +3070,48 @@ impl Partition {
         self.inner.state.leader_epoch.load(Ordering::Acquire)
     }
 
-    /// The epoch this log's last record was written in, or of the claim it
-    /// ends in (`epochs.rs`) - what elections rank logs by; `0` for a log
-    /// with no recorded epoch.
-    pub fn log_epoch(&self) -> u32 {
-        self.inner.state.epochs.read().last_epoch()
+    /// Where this log ends: the epoch its last record was written in, or of
+    /// the claim it ends in (`epochs.rs`), `0` for a log with no recorded
+    /// epoch; and `log_end_offset`. What elections rank logs by, so the two
+    /// are read as one: taken apart, around a truncate, they could name a log
+    /// longer than the records of that epoch ever were.
+    pub fn log_end(&self) -> (u32, u64) {
+        let epochs = self.inner.state.epochs.read();
+        let log_end = self.log_end_offset();
+        (epochs.epoch_at(log_end), log_end)
     }
 
-    /// The epoch of this log's last record - `log_epoch` without a claim
-    /// (`epochs.rs`); `0` for an empty log. Two logs whose last records
-    /// share an epoch agree up to the shorter one's end, which is what a
-    /// leader reconciling a follower's log compares.
+    /// The epoch of `log_end`.
+    pub fn log_epoch(&self) -> u32 {
+        self.log_end().0
+    }
+
+    /// `log_end` without a claim (`epochs.rs`): the epoch of this log's last
+    /// record, `0` for an empty log, and `log_end_offset`. Two logs whose last
+    /// records share an epoch agree up to the shorter one's end, which is
+    /// what a leader reconciling a follower's log compares.
+    pub fn record_end(&self) -> (u32, u64) {
+        let epochs = self.inner.state.epochs.read();
+        let log_end = self.log_end_offset();
+        let epoch = log_end
+            .checked_sub(1)
+            .map_or(0, |last| epochs.epoch_at(last));
+        (epoch, log_end)
+    }
+
+    /// The epoch of `record_end`.
     pub fn record_epoch(&self) -> u32 {
-        match self.log_end_offset() {
-            0 => 0,
-            leo => self.epoch_at(leo - 1),
-        }
+        self.record_end().0
+    }
+
+    /// Which epochs the records from the one right below `offset` on were
+    /// written in, as `(epoch, first offset)` (`EpochTable::records_from`), and
+    /// `log_end_offset`, read as one. What a replica tells its leader, which
+    /// looks for the place where the two logs part.
+    pub fn record_epochs_from(&self, offset: u64) -> (Vec<(u32, u64)>, u64) {
+        let epochs = self.inner.state.epochs.read();
+        let log_end = self.log_end_offset();
+        (epochs.records_from(offset, log_end), log_end)
     }
 
     /// Stamps a claim (`epochs.rs`) that this log is a prefix of the chain
@@ -2570,15 +3204,14 @@ impl Partition {
     }
 
     fn fence(&self, op: FenceOp) -> Result<()> {
-        if let FenceOp::RaiseEpoch(epoch) = op {
+        if let FenceOp::RaiseEpoch(_) = op {
             if self.inner.state.detached.load(Ordering::Acquire) {
-                // No writer to order against; the stamp only guards what a
-                // detached partition will never accept again.
-                self.inner
-                    .state
-                    .leader_epoch
-                    .fetch_max(epoch, Ordering::AcqRel);
-                return Ok(());
+                // Nothing of this partition writes into the directory any
+                // more (`end`), so the raise could not be made durable. A
+                // raise that only lived in memory would be a vote promised
+                // while the instance stops and forgotten by the restart:
+                // refused instead, and the caller promises nothing.
+                return Err(BusError::PartitionDetached);
             }
         }
         let tx = self.inner.tx.as_ref().ok_or(BusError::WriterClosed)?;
@@ -2614,6 +3247,7 @@ impl Partition {
         record_epoch: u32,
     ) -> Result<AppendResult> {
         self.check_replicated_preconditions(expected_base_offset, leader_epoch)?;
+        check_replicated_batch(&batch)?;
         let tx = self.inner.tx.as_ref().ok_or(BusError::WriterClosed)?;
         let (resp_tx, resp_rx) = oneshot::channel();
         match tx.try_send(WriterCommand::AppendReplicated {
@@ -2650,6 +3284,7 @@ impl Partition {
         record_epoch: u32,
     ) -> Result<AppendResult> {
         self.check_replicated_preconditions(expected_base_offset, leader_epoch)?;
+        check_replicated_batch(&batch)?;
         let tx = self.inner.tx.as_ref().ok_or(BusError::WriterClosed)?;
         let (resp_tx, resp_rx) = oneshot::channel();
         match tx.try_send(WriterCommand::AppendReplicated {
@@ -2755,7 +3390,7 @@ impl Partition {
                 tx,
                 WriterCommand::Truncate {
                     to_offset,
-                    reset_hw: false,
+                    authority: None,
                     resp: resp_tx,
                 },
             )?;
@@ -2763,12 +3398,15 @@ impl Partition {
         })
     }
 
-    /// `truncate_to_offset` for the callers allowed to lower
+    /// `truncate_to_offset` for the one caller allowed to lower
     /// `high_watermark`: `bus::replication::follower`, applying a
-    /// `ReplFrame::Truncate` from the leader whose `Hello` this partition has
-    /// already accepted, and a leader stepping down from a term a peer proved
-    /// over, cutting its own log back onto what a majority holds. What is
-    /// left keeps the epochs its records were written in (`epochs.rs`).
+    /// `ReplFrame::Truncate` from the leader of `leader_epoch`, whose `Hello`
+    /// this partition has already accepted. What is left keeps the epochs its
+    /// records were written in (`epochs.rs`).
+    ///
+    /// Refused with `BusError::LeaderEpochStale`, on the writer thread, once
+    /// the partition recognizes a later leader: what lies above `to_offset`
+    /// may be that one's, fed and acknowledged since.
     ///
     /// It never goes below `committed_offset`
     /// (`BusError::TruncateBelowCommitted`): those records are on a
@@ -2799,7 +3437,11 @@ impl Partition {
     ///
     /// Leader-side callers must never use this - a leader lowering its own
     /// `hw` really would un-commit acknowledged data.
-    pub fn truncate_to_offset_for_leader_authority(&self, to_offset: u64) -> Result<u64> {
+    pub fn truncate_to_offset_for_leader_authority(
+        &self,
+        to_offset: u64,
+        leader_epoch: u32,
+    ) -> Result<u64> {
         if self.inner.state.detached.load(Ordering::Acquire) {
             return Err(BusError::PartitionDetached);
         }
@@ -2817,7 +3459,7 @@ impl Partition {
                 tx,
                 WriterCommand::Truncate {
                     to_offset,
-                    reset_hw: true,
+                    authority: Some(leader_epoch),
                     resp: resp_tx,
                 },
             )?;
@@ -2857,7 +3499,11 @@ impl Partition {
         let (resp_tx, resp_rx) = std_mpsc::sync_channel(1);
         send_and_wait_via_writer_thread(move || {
             send_writer_command_blocking(tx, WriterCommand::PersistMeta { resp: resp_tx })?;
-            resp_rx.recv().map_err(|_| BusError::WriterClosed)?
+            match resp_rx.recv().map_err(|_| BusError::WriterClosed)? {
+                // Detached meanwhile: the same no-op.
+                Err(BusError::PartitionDetached) => Ok(()),
+                flushed => flushed,
+            }
         })
     }
 
@@ -2925,19 +3571,20 @@ impl Partition {
     }
 
     /// Physically deletes one sealed segment's log file and its `.oidx`/
-    /// `.tidx` siblings, then drops it from the in-memory segment list.
+    /// `.tidx` siblings, with any bytes crash recovery once cut from it and
+    /// saved beside it (`<base>.log.cut-*`), then drops it from the
+    /// in-memory segment list.
     /// Refuses to touch the active segment or a `base_offset` that is not
     /// currently sealed (PLAN §2.5 "nigdy: aktywny segment"): the caller
     /// (retention.rs) is expected to have already filtered by
     /// `sealed_segments()`, but this is re-checked here so a caller bug can
-    /// never corrupt live data. The log file is unlinked last, after both
-    /// index files, so a crash mid-delete never leaves an index pointing at
-    /// data whose log file already vanished while the reverse (orphaned
-    /// index files after the log is gone) is merely inert litter.
+    /// never corrupt live data. The files go in the order
+    /// `segment::delete_segment_files` gives, a pending rewrite finished
+    /// first so a crash cannot bring back what it removed, and the segment
+    /// leaves the list only once its log is gone: a failure on the way
+    /// leaves it listed, as it still is on disk, and retention tries again.
     pub fn delete_sealed_segment(&self, base_offset: u64) -> Result<()> {
-        if self.inner.state.detached.load(Ordering::Acquire) {
-            return Err(BusError::PartitionDetached);
-        }
+        let _directory = self.inner.state.directory()?;
         let mut segments = self.inner.state.segments.write();
         if segments.len() <= 1 {
             return Err(BusError::SegmentNotDeletable {
@@ -2958,16 +3605,126 @@ impl Partition {
                 reason: "refusing to delete the active segment",
             });
         }
-        let desc = segments.remove(idx);
-        let dir = desc
-            .log_path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
-        let _ = std::fs::remove_file(segment::offset_index_path(&dir, desc.base_offset));
-        let _ = std::fs::remove_file(segment::time_index_path(&dir, desc.base_offset));
-        std::fs::remove_file(&desc.log_path).map_err(|e| BusError::io(&desc.log_path, e))?;
+        segment::delete_segment_files(&self.inner.dir, base_offset)?;
+        segments.remove(idx);
         Ok(())
+    }
+
+    /// Rewrites one sealed segment without the records `keep` rejects -
+    /// called with each record's absolute offset - so no reader, later open
+    /// or follower fetching the segment sees them again.
+    ///
+    /// Offsets do not move. Every batch stays, its kept records at their own
+    /// offsets; one that loses records becomes a compacted batch
+    /// (`batch::MAGIC_COMPACTED`) that still spans the offsets it lost, and
+    /// one that loses all of them stays as a header-only batch.
+    /// `log_end_offset`, `high_watermark`, `committed_offset` and the epoch
+    /// table are untouched, and a reader asking for a removed offset gets
+    /// the next record still present. Nothing is written when `keep` rejects
+    /// no record.
+    ///
+    /// Crash-safe: the new log and offset index are written and fsynced
+    /// beside the old ones, then committed and moved into place
+    /// (`segment::install_rewrite`); an open after a crash at any point
+    /// finds either the old segment or the rewritten one
+    /// (`segment::settle_rewrites`). The time index stays: every batch keeps
+    /// its base offset and timestamp. So does the log's mtime, which
+    /// retention reads as the segment's age (`SealedSegmentInfo`).
+    ///
+    /// The segment is read and written again on the calling thread, so a
+    /// rewrite of a whole segment never holds up appends. Only the install,
+    /// a few renames, runs under the segment-list lock that rolls, truncates
+    /// and retention deletes take too, after checking that the segment is
+    /// still the sealed one that was read - otherwise nothing changes and
+    /// `BusError::SegmentNotRewritable` comes back. A reader that took its
+    /// snapshot of the segment list before the install keeps reading the old
+    /// file. One rewrite at a time per partition. `detach` waits for a rewrite,
+    /// so `keep` must not take a lock that a caller of `detach` holds.
+    ///
+    /// A failure before the commit point leaves the segment as it was. One
+    /// that leaves the commit's durability unknown poisons the partition
+    /// (`BusError::PartitionPoisoned`): until an open settles it, neither
+    /// the old nor the rewritten segment can be taken for what a restart
+    /// finds, and a caller retrying the rewrite would see it done.
+    pub fn rewrite_sealed_segment(
+        &self,
+        base_offset: u64,
+        keep: impl FnMut(u64, &RecordView) -> bool,
+    ) -> Result<RewriteOutcome> {
+        let state = &self.inner.state;
+        let _serial = self.inner.rewrite_lock.lock();
+        let _directory = state.directory()?;
+        if state.poisoned.load(Ordering::Acquire) {
+            return Err(BusError::WriterPoisoned);
+        }
+        if state.fsync_poisoned.load(Ordering::Acquire) {
+            return Err(BusError::PartitionPoisoned);
+        }
+        let dir = &self.inner.dir;
+        let (desc, segment_end) = {
+            let segments = state.segments.read();
+            let idx = segments
+                .iter()
+                .position(|d| d.base_offset == base_offset)
+                .ok_or(BusError::SegmentNotRewritable {
+                    base_offset,
+                    reason: "not a known segment of this partition",
+                })?;
+            if idx + 1 == segments.len() {
+                return Err(BusError::SegmentNotRewritable {
+                    base_offset,
+                    reason: "refusing to rewrite the active segment",
+                });
+            }
+            (Arc::clone(&segments[idx]), segments[idx + 1].base_offset)
+        };
+        let len_before = desc.len.load(Ordering::Acquire);
+
+        let Some(rewritten) = write_rewrite(dir, &desc, segment_end, keep)? else {
+            return Ok(RewriteOutcome {
+                removed_records: 0,
+                len_before,
+                len_after: len_before,
+            });
+        };
+        let mut segments = state.segments.write();
+        let still_sealed = segments
+            .iter()
+            .position(|d| Arc::ptr_eq(d, &desc))
+            .filter(|&idx| idx + 1 < segments.len());
+        let Some(idx) = still_sealed else {
+            drop(segments);
+            segment::discard_rewrite(dir, base_offset)?;
+            return Err(BusError::SegmentNotRewritable {
+                base_offset,
+                reason: "the segment was deleted or reopened for writing while it was rewritten",
+            });
+        };
+        match segment::install_rewrite(dir, base_offset) {
+            Ok(()) => {}
+            Err(InstallFailure::NotInstalled(e)) => return Err(e),
+            Err(InstallFailure::Uncertain(e)) => {
+                state.fsync_poisoned.store(true, Ordering::Release);
+                tracing::error!(
+                    path = %desc.log_path.display(), error = %e,
+                    "segment rewrite committed without a durable directory entry; the partition stops until it is reopened"
+                );
+                return Err(e);
+            }
+        }
+        segments[idx] = Arc::new(SegmentDescriptor {
+            base_offset,
+            log_path: desc.log_path.clone(),
+            len: Arc::new(AtomicU64::new(rewritten.len)),
+            offset_entries: Arc::new(RwLock::new(rewritten.offsets)),
+            time_entries: Arc::clone(&desc.time_entries),
+            reader_fd: Mutex::new(Some(Arc::new(rewritten.file))),
+        });
+        Ok(RewriteOutcome {
+            removed_records: rewritten.removed,
+            len_before,
+            len_after: rewritten.len,
+        })
     }
 
     /// Permanently retires this partition's read/write surface: the owning
@@ -2977,21 +3734,48 @@ impl Partition {
     /// the segment list - which holds every descriptor, active segment
     /// included, so this also drops the last reference readers use to reach
     /// the active segment's file - under the same write lock every other
-    /// segment-list mutation uses, then sets `detached` so every later
+    /// segment-list mutation uses, after setting `detached`, so every later
     /// `fetch_from_offset`/`fetch_from_timestamp`/`append_batch`/
     /// `append_batch_async`/`delete_sealed_segment` call on this handle (and
     /// on every `PartitionReader` cloned from it, since they share this
     /// `PartitionState`) fails fast with `BusError::PartitionDetached`
-    /// instead of racing the deletion for a raw ENOENT. Idempotent: calling
-    /// it again is a no-op (the list is already empty).
+    /// instead of racing the deletion for a raw ENOENT. Idempotent.
     ///
-    /// Does not stop the writer thread or release the directory lock - the
-    /// caller is expected to drop every `Partition`/`PartitionReader` handle
-    /// right after this call, which does both (see `Drop for
-    /// PartitionInner`).
+    /// Once this returns, nothing of this partition writes into the directory
+    /// again, whoever still holds a handle and whenever the last one goes: it
+    /// waits for a write that is half way, the group the writer is landing
+    /// included. The directory may then be removed, and one made again under
+    /// the name is safe from the files of this one.
+    ///
+    /// Does not stop the writer thread or release the directory lock - both end
+    /// with the last `Partition` handle (see `Drop for PartitionInner`).
     pub fn detach(&self) {
-        self.inner.state.segments.write().clear();
-        self.inner.state.detached.store(true, Ordering::Release);
+        self.end(|| ());
+    }
+
+    /// `detach` for a directory that stays: an engine that stops, with handles
+    /// others may hold for longer. Writes what an orderly end leaves behind
+    /// first, as dropping the last handle would have. A partition that is
+    /// already detached writes nothing.
+    pub fn close(&self) {
+        self.end(|| persist_on_shutdown(&self.inner.dir, &self.inner.state));
+    }
+
+    /// Ends the writing into the directory, with `last` as the last of it.
+    fn end(&self, last: impl FnOnce()) {
+        let state = &self.inner.state;
+        let _directory = state.directory.write();
+        if !state.detached.load(Ordering::Acquire) {
+            last();
+            state.detached.store(true, Ordering::Release);
+            state.segments.write().clear();
+        }
+    }
+
+    /// Whether someone else holds a handle of this partition too. The writer
+    /// thread and the directory lock live as long as any of them does.
+    pub fn is_shared(&self) -> bool {
+        Arc::strong_count(&self.inner) > 1
     }
 
     /// A non-owning reference to this partition's shared writer/flock state
@@ -3143,6 +3927,12 @@ impl PartitionReader {
     /// has. A caller that needs an exact starting record should iterate the
     /// first batch through `BatchView::records_from(from_offset)` rather
     /// than assuming every record in the result is `>= from_offset`.
+    ///
+    /// `from_offset` may name a record `Partition::rewrite_sealed_segment`
+    /// removed: the batch that spans it comes back as usual and
+    /// `records_from` starts at the next record still present. A returned
+    /// batch may then hold no record at or after `from_offset` at all; the
+    /// caller moves on to the last returned batch's `next_offset()`.
     pub fn fetch_from_offset(&self, from_offset: u64, max_bytes: usize) -> Result<Vec<BatchView>> {
         self.fetch_from_offset_limited(from_offset, max_bytes, usize::MAX)
     }
@@ -3281,19 +4071,27 @@ impl PartitionReader {
                 let header = BatchHeader::decode(&raw[..BATCH_HEADER_LEN])?;
                 if header.next_offset() <= want_offset {
                     // The index floor landed on/before a batch that ends
-                    // before the requested offset - keep scanning forward.
+                    // before the requested offset - keep scanning forward,
+                    // once its header may be believed: a damaged end would
+                    // skip records at or past `want_offset` unseen.
+                    BatchHeader::decode_checked(&raw)?;
                     pos += total;
                     continue;
                 }
 
                 let view = BatchView::parse(raw)?;
                 consumed += view.wire_len();
-                records_read = records_read.saturating_add(
+                // Records present, not offsets spanned: a compacted batch's
+                // gaps must not use up `max_records`.
+                let records_here = if header.is_compacted() {
+                    view.records_from(from_offset).count()
+                } else {
                     header
                         .next_offset()
                         .saturating_sub(header.base_offset.max(from_offset))
-                        as usize,
-                );
+                        as usize
+                };
+                records_read = records_read.saturating_add(records_here);
                 out.push(view);
                 if consumed >= max_bytes || records_read >= max_records {
                     return Ok(out);
@@ -3448,7 +4246,9 @@ impl PartitionReader {
             let mut pos = start_pos;
             while pos + BATCH_HEADER_LEN as u64 <= seg_len {
                 let (raw, total) = readbuf.read_batch(&file, &desc.log_path, pos, seg_len)?;
-                let header = BatchHeader::decode(&raw[..BATCH_HEADER_LEN])?;
+                // Skipped or sent on by its header alone, which must hold:
+                // the follower's log end advances by the range it claims.
+                let header = BatchHeader::decode_checked(&raw)?;
                 if header.next_offset() <= want_offset {
                     pos += total;
                     continue;
@@ -3545,10 +4345,13 @@ impl PartitionReader {
 }
 
 #[cfg(test)]
+mod epoch_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::batch::RecordInput;
-    use crate::segment::log_path;
+    use crate::segment::{log_path, IntactBatch};
     use crate::test_support::temp_dir;
 
     fn one_record_batch(ts_ms: i64, payload_len: usize) -> Bytes {
@@ -3580,6 +4383,181 @@ mod tests {
             assert_eq!(seen.lock().unwrap().last(), Some(&result.base_offset));
         }
         assert_eq!(*seen.lock().unwrap(), [0, 1, 2]);
+    }
+
+    /// `detach` can come while the writer holds a batch that passed the check: it
+    /// waits for what is half way, and the batch behind it is refused like any
+    /// later one. The writer lives on, so a topic deleted under a busy producer
+    /// does not take the process with it.
+    #[test]
+    fn detach_waits_for_a_write_that_is_half_way_and_refuses_the_next() {
+        let dir = temp_dir("partition-detach-race");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        for ts in 1..=3 {
+            part.append_batch(one_record_batch(ts, 8)).unwrap();
+        }
+        let half_way = part.inner.state.directory().unwrap();
+        std::thread::scope(|scope| {
+            let detach = scope.spawn(|| part.detach());
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!detach.is_finished(), "a write is half way");
+            // Both pass the check of the caller and meet the writer thread.
+            let append = scope.spawn(|| part.append_batch(one_record_batch(4, 8)));
+            let cut = scope.spawn(|| part.truncate_to_offset_for_leader_authority(1, 1));
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!append.is_finished() && !cut.is_finished());
+            drop(half_way);
+            detach.join().unwrap();
+            assert!(matches!(
+                append.join().unwrap(),
+                Err(BusError::PartitionDetached)
+            ));
+            assert!(matches!(
+                cut.join().unwrap(),
+                Err(BusError::PartitionDetached)
+            ));
+        });
+        // Nothing refused is left for the next open to take for a record.
+        drop(part);
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        assert_eq!(part.log_end_offset(), 3);
+    }
+
+    /// Every file in `dir` with what it holds.
+    fn files_in(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_str().unwrap().to_string();
+                (name, std::fs::read(path).unwrap())
+            })
+            .collect()
+    }
+
+    /// Regression (B3): a consumer kept the handle of a deleted topic, and when
+    /// it went, the old writer put its epoch, watermark and agreement marker over
+    /// the ones of the partition made again under the name.
+    #[test]
+    fn a_partition_made_again_keeps_its_files_when_the_old_handle_goes() {
+        use crate::meta::{read_meta, read_set_change};
+        let dir = temp_dir("partition-made-again");
+        let policy = RollPolicy {
+            max_bytes: 200,
+            ..RollPolicy::default()
+        };
+        let old = Partition::open(&dir, policy.clone(), Durability::Os, 8).unwrap();
+        old.set_leader_epoch(7).unwrap();
+        for ts in 1..=9 {
+            old.append_batch(one_record_batch(ts, 64)).unwrap();
+        }
+        let sealed = old.sealed_segments()[0].base_offset;
+        old.store_set_change(b"agreed").unwrap();
+        old.detach();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let new = Partition::open(&dir, policy.clone(), Durability::Os, 8).unwrap();
+        new.set_leader_epoch(1).unwrap();
+        for ts in 1..=2 {
+            new.append_batch(one_record_batch(ts, 8)).unwrap();
+        }
+        new.flush_meta().unwrap();
+        let files = files_in(&dir);
+
+        // Whatever the old handle is asked for.
+        assert!(old.append_batch(one_record_batch(9, 8)).is_err());
+        assert!(old.next_incarnation(5).is_err());
+        assert!(old.store_set_change(b"late").is_err());
+        assert!(old.delete_sealed_segment(sealed).is_err());
+        assert!(old.rewrite_sealed_segment(sealed, |_, _| false).is_err());
+        assert!(old.truncate_to_offset_for_leader_authority(0, 9).is_err());
+        assert!(old.confirm_epoch(7, 9).is_err());
+        let _ = old.set_leader_epoch(9);
+        let _ = old.flush_meta();
+        assert_eq!(files_in(&dir), files);
+
+        // And when the last one goes, which ends its writer thread.
+        drop(old);
+        assert_eq!(files_in(&dir), files);
+        let meta = read_meta(&dir).unwrap().unwrap();
+        assert_eq!((meta.leader_epoch, meta.high_watermark), (1, 2));
+        assert_eq!(read_set_change(&dir).unwrap(), None);
+
+        drop(new);
+        let new = Partition::open(&dir, policy, Durability::Os, 8).unwrap();
+        assert_eq!((new.leader_epoch(), new.high_watermark()), (1, 2));
+    }
+
+    /// An engine that stops while somebody still holds a handle: what the last
+    /// handle would have written on its way out is written by `close`, and
+    /// nothing comes after it.
+    #[test]
+    fn a_closed_partition_leaves_its_watermark_and_writes_nothing_later() {
+        let dir = temp_dir("partition-closed");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        for ts in 1..=3 {
+            part.append_batch(one_record_batch(ts, 8)).unwrap();
+        }
+        let held = part.clone();
+        assert!(part.is_shared());
+        part.close();
+        drop(part);
+        assert!(!held.is_shared());
+        assert_eq!(
+            crate::meta::read_meta(&dir)
+                .unwrap()
+                .unwrap()
+                .high_watermark,
+            3
+        );
+        assert!(matches!(
+            held.append_batch(one_record_batch(4, 8)),
+            Err(BusError::PartitionDetached)
+        ));
+        // A raise of the epoch could only live in memory now: a vote promised
+        // on it would not survive the restart, so it is refused.
+        assert!(matches!(
+            held.set_leader_epoch(5),
+            Err(BusError::PartitionDetached)
+        ));
+        assert_eq!(held.leader_epoch(), 0);
+        // Detached is for good: closing it again must not write.
+        std::fs::remove_file(dir.join("partition.meta")).unwrap();
+        let files = files_in(&dir);
+        held.close();
+        drop(held);
+        assert_eq!(files_in(&dir), files);
+    }
+
+    /// The file holds a promise: without it the copy must not pass for one
+    /// that never made any.
+    #[test]
+    fn a_set_change_file_that_is_gone_is_an_error_once_one_was_stored() {
+        use crate::meta::{read_set_change, set_change_path};
+        let dir = temp_dir("partition-set-change-gone");
+        let open = || {
+            Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).expect("open partition")
+        };
+        let part = open();
+        part.set_leader_epoch(1).unwrap();
+        assert_eq!(read_set_change(&dir).unwrap(), None);
+        part.store_set_change(b"agreed").unwrap();
+        drop(part);
+
+        std::fs::remove_file(set_change_path(&dir)).unwrap();
+        assert!(read_set_change(&dir).is_err());
+        let part = open();
+        part.set_leader_epoch(2).unwrap();
+        assert!(
+            read_set_change(&dir).is_err(),
+            "a later write of partition.meta must not forget it"
+        );
+        part.store_set_change(b"").unwrap();
+        assert_eq!(
+            read_set_change(&dir).unwrap().as_deref(),
+            Some(&b""[..]),
+            "an agreement taken back is a file too"
+        );
     }
 
     /// A batch whose group failed its fsync never runs its hook, so what a
@@ -3675,6 +4653,8 @@ mod tests {
             "recovery must discard the unused preallocated tail, got {recovered_len}"
         );
         assert_eq!(part.active_segment_len(), recovered_len);
+        // Only zeros were cut, if anything: nothing saved beside the log.
+        assert!(cut_files(&dir).is_empty());
     }
 
     /// Crash-recovery through the full `Partition::open` path (not just
@@ -3999,6 +4979,1715 @@ mod tests {
             Err(BusError::LeaderWritesClosed)
         ));
         assert_eq!(part.log_end_offset(), 2);
+    }
+
+    fn three_record_batch() -> Bytes {
+        let mut b = crate::batch::BatchBuilder::new(0, 1);
+        for i in 0..3u8 {
+            b.push(RecordInput::new(Bytes::from(vec![i]), 1_000))
+                .unwrap();
+        }
+        b.build().unwrap()
+    }
+
+    fn open_three_batches_per_segment(dir: &Path) -> Partition {
+        let policy = RollPolicy {
+            max_batches: 3,
+            ..RollPolicy::default()
+        };
+        Partition::open(dir, policy, Durability::FsyncBatch, 8).unwrap()
+    }
+
+    /// Four batches of three records: offsets 0-8 in sealed segment 0
+    /// (batches at 0, 3 and 6), 9-11 in active segment 9.
+    fn open_with_one_sealed_segment(dir: &Path, hw: HwTracking) -> Partition {
+        let part = open_three_batches_per_segment(dir);
+        part.set_hw_tracking(hw);
+        for _ in 0..4 {
+            part.append_batch(three_record_batch()).unwrap();
+        }
+        assert_eq!(part.sealed_segments().len(), 1);
+        part
+    }
+
+    /// What the tests below remove from segment 0: a gap inside the batch
+    /// at 0, the last two records of the batch at 3, and every record of the
+    /// batch at 6, which stays as a header-only batch.
+    const REMOVED: [u64; 6] = [1, 4, 5, 6, 7, 8];
+
+    fn remove_from_segment_zero(part: &Partition) -> Result<RewriteOutcome> {
+        part.rewrite_sealed_segment(0, |offset, _| !REMOVED.contains(&offset))
+    }
+
+    fn record_offsets(batches: &[BatchView], from: u64) -> Vec<u64> {
+        batches
+            .iter()
+            .flat_map(|b| {
+                let base = b.header().base_offset;
+                b.records_from(from)
+                    .map(move |r| base + u64::from(r.unwrap().offset_delta))
+            })
+            .collect()
+    }
+
+    /// Every record offset the partition serves. Raises the watermark to the
+    /// log end first, so a partition tracking it by hand reads the same.
+    fn served_offsets(part: &Partition) -> Vec<u64> {
+        part.set_high_watermark(part.log_end_offset());
+        let batches = part.open_reader().fetch_from_offset(0, usize::MAX).unwrap();
+        record_offsets(&batches, 0)
+    }
+
+    fn kept_offsets() -> Vec<u64> {
+        (0..12).filter(|o| !REMOVED.contains(o)).collect()
+    }
+
+    /// Where the batch header keeps its record count and the delta of its
+    /// last offset.
+    const RECORD_COUNT_AT: u64 = 12;
+    const LAST_OFFSET_DELTA_AT: u64 = 16;
+
+    /// Writes `value` over the little-endian `u32` at byte `pos` of `path`,
+    /// as damage on disk or a forged copy would, and returns what was there.
+    fn overwrite_u32(path: &Path, pos: u64, value: u32) -> u32 {
+        let file = File::options().read(true).write(true).open(path).unwrap();
+        let mut old = [0u8; 4];
+        segment::pread_exact(&file, pos, &mut old).unwrap();
+        segment::pwrite_all(&file, pos, &value.to_le_bytes()).unwrap();
+        u32::from_le_bytes(old)
+    }
+
+    /// Runs `run` until the crash the fault hook already set on `dir`
+    /// injects, then removes the hook. `run` owns what dies with the
+    /// process; any other panic is passed on.
+    fn run_until_crash(dir: &Path, run: impl FnOnce()) {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+        segment::faults::clear(dir);
+        match outcome {
+            Ok(()) => panic!("no crash was injected"),
+            Err(payload) if payload.is::<segment::faults::Crash>() => {}
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+
+    /// How a simulated crash meets the rename it interrupts.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum RenameCrash {
+        /// The process dies right before the rename.
+        Before,
+        /// It dies right after it, and the rename had reached the disk.
+        AfterKept,
+        /// It dies right after it, before a directory fsync, and the rename
+        /// never reached the disk.
+        AfterLost,
+    }
+
+    /// Runs `run` until it crashes at the rename of `from` onto `to`, then
+    /// leaves `dir` as the disk holds it after that crash.
+    fn crash_at_rename(dir: &Path, from: &Path, to: &Path, crash: RenameCrash, run: impl FnOnce()) {
+        // A lost rename leaves at its target what the rename replaced.
+        let replaced = temp_dir("partition-crash-replaced").join("target");
+        let (hook_from, hook_to, hook_replaced) =
+            (from.to_path_buf(), to.to_path_buf(), replaced.clone());
+        let mut fired = false;
+        segment::faults::set(dir, move |op| match op {
+            segment::faults::Op::Rename { from, to }
+                if !fired && from == hook_from && to == hook_to =>
+            {
+                fired = true;
+                if to.exists() {
+                    std::fs::copy(to, &hook_replaced).unwrap();
+                }
+                match crash {
+                    RenameCrash::Before => segment::faults::Fault::CrashBefore,
+                    RenameCrash::AfterKept | RenameCrash::AfterLost => {
+                        segment::faults::Fault::CrashAfter
+                    }
+                }
+            }
+            _ => segment::faults::Fault::None,
+        });
+        run_until_crash(dir, run);
+        if crash == RenameCrash::AfterLost {
+            std::fs::rename(to, from).unwrap();
+            if replaced.exists() {
+                std::fs::copy(&replaced, to).unwrap();
+            }
+        }
+    }
+
+    /// The renames moving a rewrite of segment 0 into place, in order, each
+    /// with whether the rewrite is committed once that rename is on disk.
+    fn rewrite_renames(dir: &Path) -> Vec<(PathBuf, PathBuf, bool)> {
+        let log = log_path(dir, 0);
+        let oidx = segment::offset_index_path(dir, 0);
+        vec![
+            (
+                segment::cleaned_path(&oidx),
+                segment::swap_path(&oidx),
+                false,
+            ),
+            (segment::cleaned_path(&log), segment::swap_path(&log), true),
+            (segment::swap_path(&oidx), oidx.clone(), true),
+            (segment::swap_path(&log), log, true),
+        ]
+    }
+
+    /// Opens `dir` and checks it holds one whole segment 0 - the old one, or
+    /// the rewritten one when `committed` - never the new index over the old
+    /// log, with nothing of the rewrite left and the log end and appends
+    /// unchanged.
+    fn assert_opens_whole(dir: &Path, committed: bool, case: &str) {
+        let part = open_three_batches_per_segment(dir);
+        let leftovers: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".cleaned") || name.ends_with(".swap"))
+            .collect();
+        assert!(leftovers.is_empty(), "{case}: {leftovers:?}");
+        let expected = if committed {
+            kept_offsets()
+        } else {
+            (0..12).collect()
+        };
+        assert_eq!(served_offsets(&part), expected, "{case}");
+        // Reached through the offset index, which lands mid-batch when it
+        // does not belong to the log.
+        let from_three = part.open_reader().fetch_from_offset(3, 1).unwrap();
+        assert_eq!(from_three[0].header().base_offset, 3, "{case}");
+        assert_eq!(part.log_end_offset(), 12, "{case}");
+        let next = part.append_batch(three_record_batch()).unwrap();
+        assert_eq!(next.base_offset, 12, "{case}");
+    }
+
+    /// A process killed at any rename of a rewrite - before it, or after it
+    /// with the rename on disk or lost with the missing directory fsync -
+    /// opens again to the old segment before the commit point and to the
+    /// rewritten one from it on.
+    #[test]
+    fn a_rewrite_interrupted_at_any_rename_opens_as_the_old_or_the_new_segment() {
+        for crash in [
+            RenameCrash::Before,
+            RenameCrash::AfterKept,
+            RenameCrash::AfterLost,
+        ] {
+            let mut committed_before = false;
+            for step in 0..4 {
+                let dir = temp_dir("partition-rewrite-interrupted");
+                let (from, to, committed_after) = rewrite_renames(&dir).swap_remove(step);
+                let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+                crash_at_rename(&dir, &from, &to, crash, move || {
+                    let _ = remove_from_segment_zero(&part);
+                });
+                let committed = if crash == RenameCrash::AfterKept {
+                    committed_after
+                } else {
+                    committed_before
+                };
+                let case = format!("{crash:?} the rename onto {}", to.display());
+                assert_opens_whole(&dir, committed, &case);
+                committed_before = committed_after;
+            }
+        }
+    }
+
+    /// An open finishing a committed rewrite, itself killed at either of
+    /// the renames moving it into place, finishes it on the next open.
+    #[test]
+    fn an_interrupted_recovery_still_finishes_the_committed_rewrite() {
+        for crash in [
+            RenameCrash::Before,
+            RenameCrash::AfterKept,
+            RenameCrash::AfterLost,
+        ] {
+            for step in [2, 3] {
+                let dir = temp_dir("partition-recovery-interrupted");
+                // Killed right after the commit point: the rewrite waits as
+                // `.log.swap`, its index staged as `.oidx.swap`.
+                let (from, to, _) = rewrite_renames(&dir).swap_remove(2);
+                let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+                crash_at_rename(&dir, &from, &to, RenameCrash::Before, move || {
+                    let _ = remove_from_segment_zero(&part);
+                });
+
+                let (from, to, _) = rewrite_renames(&dir).swap_remove(step);
+                crash_at_rename(&dir, &from, &to, crash, || {
+                    let _ = open_three_batches_per_segment(&dir);
+                });
+                let case = format!("recovery: {crash:?} the rename onto {}", to.display());
+                assert_opens_whole(&dir, true, &case);
+            }
+        }
+    }
+
+    /// Whoever finishes a rewrite syncs the directory between moving its
+    /// index and its log into place, also when the index already is: an
+    /// earlier attempt may have moved it and failed that very fsync, and a
+    /// rename no fsync covered may reach the disk after a later one.
+    #[test]
+    fn finishing_a_rewrite_syncs_the_directory_before_moving_its_log() {
+        let dir = temp_dir("partition-rewrite-barrier");
+        let log = log_path(&dir, 0);
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+            let oidx = segment::offset_index_path(&dir, 0);
+            let mut index_moved = false;
+            segment::faults::set(&dir, move |op| match op {
+                segment::faults::Op::Rename { to, .. } if to == oidx => {
+                    index_moved = true;
+                    segment::faults::Fault::None
+                }
+                segment::faults::Op::SyncDir if index_moved => {
+                    index_moved = false;
+                    segment::faults::Fault::Fail
+                }
+                _ => segment::faults::Fault::None,
+            });
+            // Past its commit point the rewrite stands, moved into place or
+            // not.
+            remove_from_segment_zero(&part).unwrap();
+            segment::faults::clear(&dir);
+            assert!(segment::swap_path(&log).exists());
+            assert_eq!(served_offsets(&part), kept_offsets());
+        }
+
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&trace);
+        let hook_log = log.clone();
+        segment::faults::set(&dir, move |op| {
+            seen.lock().push(match op {
+                segment::faults::Op::Rename { to, .. } if to == hook_log => "log moved",
+                segment::faults::Op::SyncDir => "directory synced",
+                _ => "other",
+            });
+            segment::faults::Fault::None
+        });
+        let part = open_three_batches_per_segment(&dir);
+        segment::faults::clear(&dir);
+        let trace = trace.lock().clone();
+        let moved = trace
+            .iter()
+            .position(|&op| op == "log moved")
+            .expect("the open finished the rewrite");
+        assert!(
+            moved > 0 && trace[moved - 1] == "directory synced",
+            "{trace:?}"
+        );
+        assert_eq!(served_offsets(&part), kept_offsets());
+    }
+
+    /// A read from a removed offset starts at the next record still there:
+    /// inside a batch, past a batch's trailing gap, and past a header-only
+    /// batch into the next segment. Removed offsets do not count toward
+    /// `max_records`, so a one-record fetch still reaches that record.
+    #[test]
+    fn reading_from_a_removed_offset_starts_at_the_next_record_present() {
+        let dir = temp_dir("partition-read-removed");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let outcome = remove_from_segment_zero(&part).unwrap();
+        assert_eq!(outcome.removed_records, 6);
+        assert!(outcome.len_after < outcome.len_before);
+
+        let reader = part.open_reader();
+        for (from, next) in [(1, 2), (4, 9), (6, 9), (8, 9)] {
+            let batches = reader
+                .fetch_from_offset_limited(from, usize::MAX, 1)
+                .unwrap();
+            let first = record_offsets(&batches, from).first().copied();
+            assert_eq!(first, Some(next), "reading from {from}");
+        }
+    }
+
+    /// A reader that listed the segments before a rewrite was installed
+    /// keeps reading the file and index it listed, not the new file through
+    /// the old index.
+    #[test]
+    fn a_reader_listing_from_before_a_rewrite_keeps_reading_the_old_segment() {
+        let dir = temp_dir("partition-rewrite-old-reader");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let reader = part.open_reader();
+        let listed = reader.state.segments.read().clone();
+        remove_from_segment_zero(&part).unwrap();
+
+        let batches = reader
+            .fetch_from_offset_with_snapshot(listed, 3, usize::MAX, usize::MAX)
+            .unwrap();
+        assert_eq!(record_offsets(&batches, 3), (3..12).collect::<Vec<_>>());
+    }
+
+    /// Retention ages a sealed segment by its log's mtime: a rewrite must
+    /// not make an old segment look new.
+    #[test]
+    fn a_rewrite_keeps_the_segments_age() {
+        let dir = temp_dir("partition-rewrite-age");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let a_year_ago = std::time::SystemTime::now() - Duration::from_secs(365 * 24 * 3600);
+        File::options()
+            .write(true)
+            .open(log_path(&dir, 0))
+            .unwrap()
+            .set_modified(a_year_ago)
+            .unwrap();
+        remove_from_segment_zero(&part).unwrap();
+
+        let modified = std::fs::metadata(log_path(&dir, 0))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(modified, a_year_ago);
+    }
+
+    /// A truncate landing inside a rewritten batch's span drops the batch
+    /// whole, its remaining records included, as for any batch straddling
+    /// the cut: the log ends where the batch began.
+    #[test]
+    fn truncating_inside_a_rewritten_batch_drops_the_whole_batch() {
+        let dir = temp_dir("partition-truncate-rewritten");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+            remove_from_segment_zero(&part).unwrap();
+            // Record 3 survived; offsets 4 and 5 are the batch's gap.
+            assert_eq!(part.truncate_to_offset(5).unwrap(), 3);
+            assert_eq!(served_offsets(&part), [0, 2]);
+            let next = part.append_batch(three_record_batch()).unwrap();
+            assert_eq!(next.base_offset, 3);
+        }
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(served_offsets(&part), [0, 2, 3, 4, 5]);
+    }
+
+    /// A log that ends in removed offsets still ends after them: the log
+    /// end, an open replaying the compacted batches of its active segment
+    /// and the next append all count the gap.
+    #[test]
+    fn a_log_ending_in_a_gap_ends_after_the_gap() {
+        let dir = temp_dir("partition-trailing-gap");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+            remove_from_segment_zero(&part).unwrap();
+            // Cuts right after the batch at 3, which lost offsets 4 and 5:
+            // rewritten segment 0 becomes the active one, ending in that gap.
+            assert_eq!(part.truncate_to_offset(6).unwrap(), 6);
+        }
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(part.log_end_offset(), 6);
+        assert_eq!(served_offsets(&part), [0, 2, 3]);
+        let next = part.append_batch(three_record_batch()).unwrap();
+        assert_eq!(next.base_offset, 6);
+        assert_eq!(served_offsets(&part), [0, 2, 3, 6, 7, 8]);
+    }
+
+    /// A follower catching up from a leader that rewrote a segment copies
+    /// the compacted batches as they are and replays them on open; a local
+    /// write claiming gaps is refused.
+    #[test]
+    fn a_follower_copies_and_replays_rewritten_batches() {
+        let leader_dir = temp_dir("partition-rewrite-leader");
+        let leader = open_with_one_sealed_segment(&leader_dir, HwTracking::FollowLeo);
+        remove_from_segment_zero(&leader).unwrap();
+        let raw = leader
+            .open_reader()
+            .fetch_raw_from_offset(0, usize::MAX)
+            .unwrap();
+        assert!(matches!(
+            leader.append_batch(raw[0].bytes.clone()),
+            Err(BusError::BadMagic(crate::batch::MAGIC_COMPACTED))
+        ));
+
+        let follower_dir = temp_dir("partition-rewrite-follower");
+        {
+            let follower = Partition::open(
+                &follower_dir,
+                RollPolicy::default(),
+                Durability::FsyncBatch,
+                8,
+            )
+            .unwrap();
+            follower.set_leader_epoch(1).unwrap();
+            for batch in &raw {
+                follower
+                    .append_replicated(batch.bytes.clone(), batch.base_offset, 1, 1)
+                    .unwrap();
+            }
+        }
+        let follower = Partition::open(
+            &follower_dir,
+            RollPolicy::default(),
+            Durability::FsyncBatch,
+            8,
+        )
+        .unwrap();
+        assert_eq!(follower.log_end_offset(), 12);
+        assert_eq!(served_offsets(&follower), [0, 2, 3, 9, 10, 11]);
+    }
+
+    /// The log as files and lengths, to show an error changed nothing.
+    fn log_files(dir: &Path) -> Vec<(String, u64)> {
+        let mut files: Vec<(String, u64)> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".log"))
+            .map(|e| {
+                let name = e.file_name().into_string().unwrap();
+                (name, e.metadata().unwrap().len())
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    /// Three batches of three records in the active segment (log end 9),
+    /// or `open_with_one_sealed_segment`'s layout (log end 12), so a cut
+    /// lands either in the active segment or in a sealed one reopened for
+    /// writing.
+    fn open_for_truncate(dir: &Path, sealed: bool) -> (Partition, u64) {
+        if sealed {
+            return (open_with_one_sealed_segment(dir, HwTracking::Manual), 12);
+        }
+        let part = Partition::open(dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        part.set_hw_tracking(HwTracking::Manual);
+        for _ in 0..3 {
+            part.append_batch(three_record_batch()).unwrap();
+        }
+        (part, 9)
+    }
+
+    /// A truncate never cuts below what a majority holds. The cut lands on
+    /// a batch boundary, which is checked against the committed offset
+    /// before anything changes, not only the offset asked for; and a batch
+    /// whose header is damaged stops the truncate instead of passing for
+    /// the end of the log. Either way the log, its later segments included,
+    /// stays as it was and still takes appends at its end.
+    #[test]
+    fn a_truncate_never_cuts_below_the_committed_offset() {
+        for sealed in [false, true] {
+            // Offset 7 lies inside the batch at 6: the cut would land at 6.
+            let dir = temp_dir("partition-truncate-boundary-committed");
+            let (part, leo) = open_for_truncate(&dir, sealed);
+            part.set_committed_offset(7);
+            let files = log_files(&dir);
+            let refused = part.truncate_to_offset_for_leader_authority(7, 0);
+            assert!(
+                matches!(
+                    refused,
+                    Err(BusError::TruncateBelowCommitted {
+                        committed: 7,
+                        to: 6
+                    })
+                ),
+                "sealed {sealed}: {refused:?}"
+            );
+            assert_log_kept(&part, &dir, &files, leo, 7);
+
+            // The first batch claims offsets 0-3 for its three records.
+            let dir = temp_dir("partition-truncate-damaged-header");
+            let (part, leo) = open_for_truncate(&dir, sealed);
+            part.set_committed_offset(6);
+            assert_eq!(
+                overwrite_u32(&log_path(&dir, 0), LAST_OFFSET_DELTA_AT, 3),
+                2
+            );
+            let files = log_files(&dir);
+            let refused = part.truncate_to_offset_for_leader_authority(6, 0);
+            assert!(
+                matches!(refused, Err(BusError::BatchOffsetsInvalid { .. })),
+                "sealed {sealed}: {refused:?}"
+            );
+            assert_log_kept(&part, &dir, &files, leo, 6);
+        }
+    }
+
+    fn assert_log_kept(
+        part: &Partition,
+        dir: &Path,
+        files: &[(String, u64)],
+        leo: u64,
+        committed: u64,
+    ) {
+        assert_eq!(log_files(dir), files);
+        assert_eq!(part.log_end_offset(), leo);
+        assert_eq!(part.committed_offset(), committed);
+        part.set_high_watermark(leo);
+        let read = part.open_reader().fetch_from_offset(3, usize::MAX).unwrap();
+        assert_eq!(record_offsets(&read, 3), (3..leo).collect::<Vec<_>>());
+        let next = part.append_batch(three_record_batch()).unwrap();
+        assert_eq!(next.base_offset, leo);
+    }
+
+    /// A compacted batch's checksum covers its header: a damaged record
+    /// count or end offset is refused - by a read, a second rewrite and a
+    /// follower - instead of hiding the records past the count or letting a
+    /// read skip records the batch still holds.
+    #[test]
+    fn a_compacted_batch_with_a_damaged_header_is_refused() {
+        let dir = temp_dir("partition-compacted-damaged");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        remove_from_segment_zero(&part).unwrap();
+        let log = log_path(&dir, 0);
+        // The batch at 0 holds records 0 and 2 over offsets 0-2. Claiming
+        // one record hides record 2; ending at offset 1 makes a read from 2
+        // skip the batch, and with it record 2.
+        for (field_at, damaged, read_from) in
+            [(RECORD_COUNT_AT, 1, 0), (LAST_OFFSET_DELTA_AT, 1, 2)]
+        {
+            let original = overwrite_u32(&log, field_at, damaged);
+            let damaged_log = std::fs::read(&log).unwrap();
+            let case = format!("header byte {field_at} set to {damaged}");
+
+            let read = part.open_reader().fetch_from_offset(read_from, usize::MAX);
+            assert!(
+                matches!(read, Err(BusError::CrcMismatch { .. })),
+                "{case}: {:?}",
+                read.map(|b| record_offsets(&b, read_from))
+            );
+
+            let rewrite = part.rewrite_sealed_segment(0, |offset, _| offset != 2);
+            assert!(
+                matches!(rewrite, Err(BusError::CrcMismatch { .. })),
+                "{case}"
+            );
+            assert_eq!(std::fs::read(&log).unwrap(), damaged_log, "{case}");
+
+            let batch_len = BATCH_HEADER_LEN
+                + u32::from_le_bytes(damaged_log[..4].try_into().unwrap()) as usize;
+            let copy = Bytes::copy_from_slice(&damaged_log[..batch_len]);
+            let follower_dir = temp_dir("partition-compacted-damaged-follower");
+            let follower = Partition::open(
+                &follower_dir,
+                RollPolicy::default(),
+                Durability::FsyncBatch,
+                8,
+            )
+            .unwrap();
+            follower.set_leader_epoch(1).unwrap();
+            let replicated = follower.append_replicated(copy, 0, 1, 1);
+            assert!(
+                matches!(replicated, Err(BusError::CrcMismatch { .. })),
+                "{case}"
+            );
+            assert_eq!(follower.log_end_offset(), 0, "{case}");
+
+            assert_eq!(overwrite_u32(&log, field_at, original), damaged);
+        }
+        assert_eq!(served_offsets(&part), kept_offsets());
+    }
+
+    /// A log ending in a compacted batch whose end offset was damaged does
+    /// not open shorter than what was durably acknowledged: the next append
+    /// would reuse the offset of an acknowledged record. The open refuses
+    /// and leaves the file for repair.
+    #[test]
+    fn an_open_refuses_a_log_damaged_below_what_was_acknowledged() {
+        let dir = temp_dir("partition-trailing-compacted-damaged");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+            part.rewrite_sealed_segment(0, |offset, _| offset != 4)
+                .unwrap();
+            // Segment 0 becomes the active one again, ending in the batch at
+            // 3, which now holds records 3 and 5.
+            assert_eq!(part.truncate_to_offset(6).unwrap(), 6);
+            assert_eq!(part.set_high_watermark(6), 6);
+            assert_eq!(part.set_committed_offset(6), 6);
+            part.flush_meta().unwrap();
+        }
+        let log = log_path(&dir, 0);
+        let first_len = {
+            let bytes = std::fs::read(&log).unwrap();
+            (BATCH_HEADER_LEN + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize) as u64
+        };
+        assert_eq!(overwrite_u32(&log, first_len + LAST_OFFSET_DELTA_AT, 1), 2);
+        let damaged_log = std::fs::read(&log).unwrap();
+
+        match Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8) {
+            Ok(_) => panic!("opened a log damaged below its acknowledged end"),
+            Err(BusError::SegmentCorrupt {
+                file_pos, source, ..
+            }) => {
+                assert_eq!(file_pos, first_len);
+                assert!(matches!(*source, BusError::CrcMismatch { .. }), "{source}");
+            }
+            Err(e) => panic!("{e}"),
+        }
+        assert_eq!(std::fs::read(&log).unwrap(), damaged_log);
+        assert!(cut_files(&dir).is_empty());
+    }
+
+    /// The batches of segment 0 once record 4 is gone, as a leader sends
+    /// them: at 0 (records 0-2), at 3 (compacted, records 3 and 5) and at 6
+    /// (records 6-8).
+    fn batches_around_a_compacted_one() -> Vec<Bytes> {
+        let dir = temp_dir("partition-compacted-source");
+        let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+        part.rewrite_sealed_segment(0, |offset, _| offset != 4)
+            .unwrap();
+        let log = Bytes::from(std::fs::read(log_path(&dir, 0)).unwrap());
+        let mut batches = Vec::new();
+        let mut at = 0;
+        while at < log.len() {
+            let len =
+                BATCH_HEADER_LEN + u32::from_le_bytes(log[at..at + 4].try_into().unwrap()) as usize;
+            batches.push(log.slice(at..at + len));
+            at += len;
+        }
+        let bases: Vec<u64> = batches
+            .iter()
+            .map(|b| BatchHeader::decode(b).unwrap().base_offset)
+            .collect();
+        assert_eq!(bases, [0, 3, 6]);
+        assert!(BatchHeader::decode(&batches[1]).unwrap().is_compacted());
+        batches
+    }
+
+    /// A follower that holds those batches in its active segment and saw
+    /// every offset through 9 acknowledged, with the `partition.meta` a
+    /// crash before the next lazy write (`META_PERSIST_INTERVAL`) leaves:
+    /// watermark and committed offset still at 3. Returns that stale copy,
+    /// for a test to put back after an open writes a newer one.
+    fn follower_with_meta_behind_its_acknowledgements(dir: &Path) -> Vec<u8> {
+        let batches = batches_around_a_compacted_one();
+        let follower =
+            Partition::open(dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        follower.set_hw_tracking(HwTracking::Manual);
+        follower.set_leader_epoch(1).unwrap();
+        follower
+            .append_replicated(batches[0].clone(), 0, 1, 1)
+            .unwrap();
+        assert_eq!(follower.set_high_watermark(3), 3);
+        assert_eq!(follower.set_committed_offset(3), 3);
+        follower.flush_meta().unwrap();
+        let stale_meta = std::fs::read(crate::meta::meta_path(dir)).unwrap();
+        for (batch, base) in batches[1..].iter().zip([3, 6]) {
+            follower
+                .append_replicated(batch.clone(), base, 1, 1)
+                .unwrap();
+        }
+        assert_eq!(follower.set_high_watermark(9), 9);
+        assert_eq!(follower.set_committed_offset(9), 9);
+        drop(follower);
+        // The clean close just persisted 9; the crash came before that.
+        std::fs::write(crate::meta::meta_path(dir), &stale_meta).unwrap();
+        stale_meta
+    }
+
+    /// Where a batch header keeps its body length and its version.
+    const BODY_LEN_AT: u64 = 0;
+    const MAGIC_AT: u64 = 28;
+
+    /// The files crash recovery saved cut bytes in, in `dir`.
+    fn cut_files(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut found: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.contains(".log.cut-"))
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// Damage inside the log above the persisted floor is cut like a torn
+    /// append when that floor lags the acknowledgements (owner decision 10):
+    /// the partition opens at the floor, so a replica fetches the rest from
+    /// its leader, but every cut byte is saved first, and the report names
+    /// the intact batch past the damage whenever there is one. Neither a
+    /// damaged length (past the end of the file, or swallowing the batch
+    /// after it) nor a damaged version hides that batch from the search.
+    #[test]
+    fn damage_followed_by_more_of_the_log_is_cut_and_saved_above_the_floor() {
+        let dir = temp_dir("partition-damage-above-floor");
+        let stale_meta = follower_with_meta_behind_its_acknowledgements(&dir);
+        let log = log_path(&dir, 0);
+        let intact = std::fs::read(&log).unwrap();
+        let u32_at = |at: u64| {
+            let at = at as usize;
+            u32::from_le_bytes(intact[at..at + 4].try_into().unwrap())
+        };
+        let second = BATCH_HEADER_LEN as u64 + u64::from(u32_at(0));
+        let third = second + BATCH_HEADER_LEN as u64 + u64::from(u32_at(second));
+        let third_len = intact.len() as u64 - third;
+        assert_eq!(u32_at(second + LAST_OFFSET_DELTA_AT), 2);
+        let crc_at = |batch: u64| batch + BATCH_HEADER_LEN as u64 - 4;
+        // What the damage looks like, and whether the batch at 6 after it
+        // is still intact.
+        let cases: [(&str, Vec<(u64, u32)>, &str, bool); 5] = [
+            (
+                "end delta 2 set to 3",
+                vec![(second + LAST_OFFSET_DELTA_AT, 3)],
+                "batch CRC mismatch",
+                true,
+            ),
+            (
+                "end delta 2 set to 3, the batch after it damaged too",
+                vec![
+                    (second + LAST_OFFSET_DELTA_AT, 3),
+                    (crc_at(third), u32_at(crc_at(third)) ^ 1),
+                ],
+                "batch CRC mismatch",
+                false,
+            ),
+            (
+                "length past the end of the file",
+                vec![(second + BODY_LEN_AT, u32::MAX - 64)],
+                "truncated batch",
+                true,
+            ),
+            (
+                "length swallowing the batch after it",
+                vec![(second + BODY_LEN_AT, u32_at(second) + third_len as u32)],
+                "batch CRC mismatch",
+                true,
+            ),
+            (
+                "unknown version",
+                vec![(
+                    second + MAGIC_AT,
+                    (u32_at(second + MAGIC_AT) & 0xFFFF_0000) | 7,
+                )],
+                "unsupported batch magic/version 0x0007",
+                true,
+            ),
+        ];
+        for durability in [Durability::FsyncBatch, Durability::Os] {
+            for (damage, overwrites, cause, intact_after) in &cases {
+                let case = format!("{damage}, {durability:?}");
+                for &(at, value) in overwrites {
+                    overwrite_u32(&log, at, value);
+                }
+                let damaged_log = std::fs::read(&log).unwrap();
+                assert_ne!(damaged_log, intact, "{case}");
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(part.log_end_offset(), 3, "{case}");
+                assert_eq!(
+                    std::fs::read(&log).unwrap(),
+                    &intact[..second as usize],
+                    "{case}"
+                );
+                let report = part.recovery_report().cloned().expect("a cut is reported");
+                assert_eq!(report.cut_file_pos, second, "{case}");
+                assert_eq!(report.cut_offset, 3, "{case}");
+                let floor = if matches!(durability, Durability::Os) {
+                    0
+                } else {
+                    3
+                };
+                assert_eq!(report.durable_floor, floor, "{case}");
+                assert!(report.cause.contains(cause), "{case}: {}", report.cause);
+                let side_file = report.side_file.clone().expect("the cut bytes are saved");
+                assert_eq!(
+                    std::fs::read(&side_file).unwrap(),
+                    &damaged_log[second as usize..],
+                    "{case}"
+                );
+                assert_eq!(report.saved_bytes, damaged_log.len() as u64 - second);
+                let found = intact_after.then_some(IntactBatch {
+                    file_pos: third,
+                    base_offset: 6,
+                });
+                assert_eq!(report.intact_batch_beyond_cut, found, "{case}");
+                assert!(report.search_complete, "{case}");
+                assert_eq!(served_offsets(&part), [0, 1, 2], "{case}");
+                drop(part);
+
+                std::fs::remove_file(&side_file).unwrap();
+                std::fs::write(&log, &intact).unwrap();
+                std::fs::write(crate::meta::meta_path(&dir), &stale_meta).unwrap();
+            }
+        }
+        assert_eq!(std::fs::read(&log).unwrap(), intact);
+    }
+
+    /// A torn append is still recovered with the same stale watermarks: the
+    /// open drops the torn bytes, and only those, so the log ends where the
+    /// last whole batch does and the next replicated batch lands there. The
+    /// torn bytes are kept beside the segment.
+    #[test]
+    fn a_torn_tail_still_opens_with_meta_behind_its_acknowledgements() {
+        let dir = temp_dir("partition-torn-after-acknowledged");
+        let stale_meta = follower_with_meta_behind_its_acknowledgements(&dir);
+        let log = log_path(&dir, 0);
+        let intact = std::fs::read(&log).unwrap();
+        let next = {
+            let mut b = crate::batch::BatchBuilder::new(9, 1);
+            for i in 0..3u8 {
+                b.push(RecordInput::new(Bytes::from(vec![i; 64]), 1_000))
+                    .unwrap();
+            }
+            b.build().unwrap()
+        };
+        let half_body = BATCH_HEADER_LEN + (next.len() - BATCH_HEADER_LEN) / 2;
+        let unwritten = vec![0u8; 64 * 1024];
+        let torn: [(&str, Vec<u8>); 3] = [
+            ("inside the header", next[..20].to_vec()),
+            ("inside the body", next[..half_body].to_vec()),
+            (
+                "inside the body, then unwritten space",
+                [&next[..half_body], &unwritten[..]].concat(),
+            ),
+        ];
+        for durability in [Durability::FsyncBatch, Durability::Os] {
+            for (tear, tail) in &torn {
+                let case = format!("torn {tear}, {durability:?}");
+                std::fs::write(&log, [&intact[..], &tail[..]].concat()).unwrap();
+                std::fs::write(crate::meta::meta_path(&dir), &stale_meta).unwrap();
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(std::fs::read(&log).unwrap(), intact, "{case}");
+                assert_eq!(part.log_end_offset(), 9, "{case}");
+                let report = part.recovery_report().cloned().expect("a cut is reported");
+                let side_file = report.side_file.expect("the torn bytes are saved");
+                assert_eq!(std::fs::read(&side_file).unwrap(), *tail, "{case}");
+                assert_eq!(report.intact_batch_beyond_cut, None, "{case}");
+                assert_eq!(served_offsets(&part), [0, 1, 2, 3, 5, 6, 7, 8], "{case}");
+                part.set_hw_tracking(HwTracking::Manual);
+                let landed = part.append_replicated(next.clone(), 9, 1, 1).unwrap();
+                assert_eq!(landed.file_pos, intact.len() as u64, "{case}");
+                drop(part);
+                std::fs::remove_file(&side_file).unwrap();
+                std::fs::write(&log, &intact).unwrap();
+            }
+        }
+    }
+
+    /// A partition durable through offset 9, three batches of three records
+    /// each fsynced, whose `partition.meta` says so: watermark and committed
+    /// offset 9. Returns the log as it stands.
+    fn durable_through_nine(dir: &Path) -> Vec<u8> {
+        let part = Partition::open(dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        for _ in 0..3 {
+            part.append_batch(three_record_batch()).unwrap();
+        }
+        assert_eq!(part.high_watermark(), 9);
+        assert_eq!(part.set_committed_offset(9), 9);
+        part.flush_meta().unwrap();
+        drop(part);
+        std::fs::read(log_path(dir, 0)).unwrap()
+    }
+
+    /// What a power cut can leave of two appends a group wrote before their
+    /// common fsync, after a log of `durable` bytes: batch A at 9, five
+    /// records over about five pages, missing a page in the middle, then
+    /// batch B at 14, whole or only its first 60 bytes. Neither was
+    /// acknowledged. Returns those bytes and where B starts in them.
+    fn torn_group(durable: &[u8], whole_b: bool) -> (Vec<u8>, usize) {
+        let mut noise = 0x2545_F491_4F6C_DD1Du64;
+        let mut a = crate::batch::BatchBuilder::new(9, 1).with_codec(crate::batch::Codec::None);
+        for _ in 0..5 {
+            let payload: Vec<u8> = (0..4000)
+                .map(|_| {
+                    noise ^= noise << 13;
+                    noise ^= noise >> 7;
+                    noise ^= noise << 17;
+                    noise as u8
+                })
+                .collect();
+            a.push(RecordInput::new(Bytes::from(payload), 1_000))
+                .unwrap();
+        }
+        let mut tail = a.build().unwrap().to_vec();
+        let b_at = tail.len();
+        // The third page of the file never reached the disk.
+        let page = 4096;
+        assert!(durable.len() < 2 * page && durable.len() + b_at > 3 * page);
+        tail[2 * page - durable.len()..3 * page - durable.len()].fill(0);
+        let mut b = crate::batch::BatchBuilder::new(14, 1);
+        for i in 0..3u8 {
+            b.push(RecordInput::new(Bytes::from(vec![i + 1; 64]), 1_000))
+                .unwrap();
+        }
+        let b = b.build().unwrap();
+        tail.extend_from_slice(if whole_b { &b } else { &b[..60] });
+        (tail, b_at)
+    }
+
+    /// A group commit torn by a power cut on a healthy disk - batch A with a
+    /// page missing, then a fragment of batch B or all of it - reopens at
+    /// the persisted floor instead of refusing, whatever the fsync policy.
+    /// The cut bytes are kept beside the segment, exactly; the report says
+    /// whether an intact batch followed; the saved file is never taken for
+    /// a segment, and the next open finds nothing more to cut.
+    #[test]
+    fn a_torn_group_commit_opens_at_the_floor_and_keeps_the_cut_bytes() {
+        for whole_b in [false, true] {
+            for durability in [Durability::FsyncBatch, Durability::Os] {
+                let case = format!("whole B {whole_b}, {durability:?}");
+                let dir = temp_dir("partition-torn-group");
+                let durable = durable_through_nine(&dir);
+                let (tail, b_at) = torn_group(&durable, whole_b);
+                let log = log_path(&dir, 0);
+                std::fs::write(&log, [&durable[..], &tail[..]].concat()).unwrap();
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(part.log_end_offset(), 9, "{case}");
+                assert_eq!(std::fs::read(&log).unwrap(), durable, "{case}");
+                let report = part.recovery_report().cloned().expect("a cut is reported");
+                assert_eq!(report.segment_base_offset, 0, "{case}");
+                assert_eq!(report.segment_path, log, "{case}");
+                assert_eq!(report.cut_file_pos, durable.len() as u64, "{case}");
+                assert_eq!(report.cut_offset, 9, "{case}");
+                assert_eq!(report.cut_bytes, tail.len() as u64, "{case}");
+                assert_eq!(report.saved_bytes, tail.len() as u64, "{case}");
+                assert!(
+                    report.cause.contains("batch CRC mismatch"),
+                    "{case}: {}",
+                    report.cause
+                );
+                let found = whole_b.then_some(IntactBatch {
+                    file_pos: (durable.len() + b_at) as u64,
+                    base_offset: 14,
+                });
+                assert_eq!(report.intact_batch_beyond_cut, found, "{case}");
+                assert!(report.search_complete, "{case}");
+                let side_file = report.side_file.clone().expect("the cut bytes are saved");
+                assert_eq!(std::fs::read(&side_file).unwrap(), tail, "{case}");
+                assert_eq!(cut_files(&dir), [side_file.clone()], "{case}");
+                assert_eq!(served_offsets(&part), (0..9).collect::<Vec<_>>(), "{case}");
+                let landed = part.append_batch(three_record_batch()).unwrap();
+                assert_eq!(landed.base_offset, 9, "{case}");
+                assert_eq!(landed.file_pos, durable.len() as u64, "{case}");
+                drop(part);
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}, reopened: {e}"));
+                assert!(part.recovery_report().is_none(), "{case}");
+                assert_eq!(part.log_end_offset(), 12, "{case}");
+                assert!(part.sealed_segments().is_empty(), "{case}");
+                assert_eq!(served_offsets(&part), (0..12).collect::<Vec<_>>(), "{case}");
+                assert_eq!(std::fs::read(&side_file).unwrap(), tail, "{case}");
+            }
+        }
+    }
+
+    /// The same torn group under watermarks persisted past it: the records
+    /// of A were reported durable, so the damage is below the floor and the
+    /// open refuses, the log left byte for byte and nothing saved beside it.
+    #[test]
+    fn a_torn_group_commit_below_the_persisted_floor_is_refused() {
+        let dir = temp_dir("partition-torn-group-below-floor");
+        let durable = durable_through_nine(&dir);
+        let (tail, _) = torn_group(&durable, true);
+        let log = log_path(&dir, 0);
+        std::fs::write(&log, [&durable[..], &tail[..]].concat()).unwrap();
+        crate::meta::write_meta(
+            &dir,
+            &crate::meta::PartitionMeta {
+                high_watermark: 14,
+                leader_epoch: 0,
+                leo_hint: 17,
+                committed_offset: Some(14),
+                set_change_stored: false,
+            },
+        )
+        .unwrap();
+        let before = std::fs::read(&log).unwrap();
+
+        match Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8) {
+            Ok(part) => panic!("opened at {} below the floor", part.log_end_offset()),
+            Err(BusError::SegmentCorrupt {
+                file_pos, source, ..
+            }) => {
+                assert_eq!(file_pos, durable.len() as u64);
+                assert!(matches!(*source, BusError::CrcMismatch { .. }), "{source}");
+            }
+            Err(e) => panic!("{e}"),
+        }
+        assert_eq!(std::fs::read(&log).unwrap(), before);
+        assert!(cut_files(&dir).is_empty());
+    }
+
+    /// A tail of nothing but zeros - written, or space the file was extended
+    /// over, as a preallocation that moves the file size leaves - is cut
+    /// with nothing saved: no reader could have served any of it. The cut
+    /// is still reported.
+    #[test]
+    fn a_zero_tail_is_cut_without_a_side_file() {
+        for extended in [false, true] {
+            let case = if extended { "extended" } else { "written" };
+            let dir = temp_dir("partition-zero-tail");
+            let durable = durable_through_nine(&dir);
+            let log = log_path(&dir, 0);
+            let zeros: u64 = if extended { 64 << 20 } else { 256 << 10 };
+            if extended {
+                File::options()
+                    .write(true)
+                    .open(&log)
+                    .unwrap()
+                    .set_len(durable.len() as u64 + zeros)
+                    .unwrap();
+            } else {
+                let tail = vec![0u8; zeros as usize];
+                std::fs::write(&log, [&durable[..], &tail[..]].concat()).unwrap();
+            }
+
+            let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8)
+                .unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert_eq!(part.log_end_offset(), 9, "{case}");
+            assert_eq!(std::fs::read(&log).unwrap(), durable, "{case}");
+            let report = part.recovery_report().cloned().expect("a cut is reported");
+            assert_eq!(report.cut_file_pos, durable.len() as u64, "{case}");
+            assert_eq!(report.cut_bytes, zeros, "{case}");
+            assert_eq!(report.side_file, None, "{case}");
+            assert_eq!(report.saved_bytes, 0, "{case}");
+            assert_eq!(report.intact_batch_beyond_cut, None, "{case}");
+            assert!(cut_files(&dir).is_empty(), "{case}");
+        }
+    }
+
+    /// A V1 header with an empty body is what recovery takes for a torn
+    /// header and cuts, with every batch after it. Neither write path may
+    /// take one in: otherwise a plain close and reopen under `Os` (floor 0)
+    /// would drop the acknowledged batch appended after it.
+    #[test]
+    fn neither_write_path_takes_a_v1_header_with_an_empty_body() {
+        let mut empty = [0u8; BATCH_HEADER_LEN];
+        BatchHeader {
+            body_len: 0,
+            base_offset: 0,
+            record_count: 1,
+            last_offset_delta: 0,
+            base_timestamp_ms: 0,
+            magic_version: crate::batch::MAGIC_V1,
+            flags: 0,
+            producer_epoch: 0,
+            crc32c: 0,
+        }
+        .encode(&mut empty);
+        let empty = Bytes::copy_from_slice(&empty);
+
+        let dir = temp_dir("partition-empty-v1-local");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        match part.append_batch(empty.clone()) {
+            Err(BusError::BatchRecordsInvalid { .. }) => {}
+            other => panic!("local append: {other:?}"),
+        }
+        let mut good = crate::batch::BatchBuilder::new(0, 1);
+        good.push(RecordInput::new(Bytes::from_static(b"kept"), 1_000))
+            .unwrap();
+        assert_eq!(
+            part.append_batch(good.build().unwrap())
+                .unwrap()
+                .base_offset,
+            0
+        );
+        drop(part);
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        assert_eq!(part.log_end_offset(), 1);
+        assert!(part.recovery_report().is_none());
+        drop(part);
+
+        let dir = temp_dir("partition-empty-v1-replicated");
+        let follower = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        match follower.append_replicated(empty, 0, 1, 1) {
+            Err(BusError::BatchRecordsInvalid { .. }) => {}
+            other => panic!("replicated append: {other:?}"),
+        }
+        assert_eq!(follower.log_end_offset(), 0);
+    }
+
+    /// The same for a V1 batch whose body checksum does not match, or whose
+    /// bytes are not exactly one batch: recovery cuts either together with
+    /// the acknowledged batch after it, so no write path may take one in.
+    #[test]
+    fn neither_write_path_takes_a_v1_batch_recovery_would_cut() {
+        let mut one = crate::batch::BatchBuilder::new(0, 1);
+        one.push(RecordInput::new(Bytes::from_static(b"one"), 1_000))
+            .unwrap();
+        let whole = one.build().unwrap();
+        let mut bad_crc = whole.to_vec();
+        bad_crc[36] ^= 0x01;
+        let bad_crc = Bytes::from(bad_crc);
+        let trailing = Bytes::from([&whole[..], &[0u8; 8][..]].concat());
+
+        let dir = temp_dir("partition-bad-v1-local");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        match part.append_batch(bad_crc.clone()) {
+            Err(BusError::CrcMismatch { .. }) => {}
+            other => panic!("local append, bad checksum: {other:?}"),
+        }
+        match part.append_batch(trailing) {
+            Err(BusError::BatchRecordsInvalid { .. }) => {}
+            other => panic!("local append, trailing bytes: {other:?}"),
+        }
+        assert_eq!(part.append_batch(whole.clone()).unwrap().base_offset, 0);
+        drop(part);
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        assert_eq!(part.log_end_offset(), 1);
+        assert!(part.recovery_report().is_none());
+        drop(part);
+
+        let dir = temp_dir("partition-bad-v1-replicated");
+        let follower = Partition::open(&dir, RollPolicy::default(), Durability::Os, 8).unwrap();
+        match follower.append_replicated(bad_crc, 0, 1, 1) {
+            Err(BusError::CrcMismatch { .. }) => {}
+            other => panic!("replicated append, bad checksum: {other:?}"),
+        }
+        assert_eq!(follower.log_end_offset(), 0);
+    }
+
+    /// A V1 header torn by a power cut that kept the page after it but not
+    /// the one before: its first 16 bytes, the length, base offset and
+    /// record count, read zero, while the version and a stored checksum of
+    /// 0 survive. Four payload bytes are enough for a producer to make that
+    /// the checksum, and the checksum of an empty body is 0 too, so the
+    /// header and its empty body check out. No V1 batch is empty, so the
+    /// open takes it for the torn append it is and cuts it above the floor,
+    /// whatever the fsync policy, instead of refusing every open; a forged
+    /// empty V1 header in the cut bytes is not taken for an intact batch
+    /// either. A whole, checksummed batch whose header breaks the V1 rule
+    /// is still refused.
+    #[test]
+    fn a_torn_v1_header_over_an_empty_body_is_cut_above_the_floor() {
+        let dir = temp_dir("partition-torn-empty-v1");
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        // A header, one record's 28 fixed bytes and 4012 of payload: the
+        // first batch ends 16 bytes before the end of the first page.
+        let mut first = crate::batch::BatchBuilder::new(0, 1).with_codec(crate::batch::Codec::None);
+        first
+            .push(RecordInput::new(Bytes::from(vec![0x42; 4012]), 1_000))
+            .unwrap();
+        part.append_batch(first.build().unwrap()).unwrap();
+        let mut second =
+            crate::batch::BatchBuilder::new(0, 1).with_codec(crate::batch::Codec::None);
+        second
+            .push(RecordInput::new(
+                Bytes::from_static(&[0xbc, 0xb1, 0x97, 0x93]),
+                1_000,
+            ))
+            .unwrap();
+        let second = second.build().unwrap();
+        assert_eq!(BatchHeader::decode(&second).unwrap().crc32c, 0);
+        part.append_batch(second.clone()).unwrap();
+        drop(part);
+        let log = log_path(&dir, 0);
+        let intact = std::fs::read(&log).unwrap();
+        let torn_at = 4080;
+        assert_eq!(intact.len(), torn_at + second.len());
+        let floor_at_one = crate::meta::PartitionMeta {
+            high_watermark: 1,
+            leader_epoch: 0,
+            leo_hint: 1,
+            committed_offset: Some(1),
+            set_change_stored: false,
+        };
+        let durabilities = [Durability::FsyncBatch, Durability::Os];
+
+        for durability in durabilities {
+            std::fs::write(&log, &intact).unwrap();
+            assert_eq!(overwrite_u32(&log, torn_at as u64 + RECORD_COUNT_AT, 0), 1);
+            crate::meta::write_meta(&dir, &floor_at_one).unwrap();
+            let before = std::fs::read(&log).unwrap();
+            match Partition::open(&dir, RollPolicy::default(), durability, 8) {
+                Ok(part) => panic!("{durability:?}: opened at {}", part.log_end_offset()),
+                Err(BusError::BatchOffsetsInvalid {
+                    base_offset: 1,
+                    record_count: 0,
+                    ..
+                }) => {}
+                Err(e) => panic!("{durability:?}: {e}"),
+            }
+            assert_eq!(std::fs::read(&log).unwrap(), before, "{durability:?}");
+            assert!(cut_files(&dir).is_empty(), "{durability:?}");
+        }
+
+        let mut torn = intact.clone();
+        torn[torn_at..4096].fill(0);
+        let mut forged = [0u8; BATCH_HEADER_LEN];
+        BatchHeader {
+            body_len: 0,
+            base_offset: 5,
+            record_count: 1,
+            last_offset_delta: 0,
+            base_timestamp_ms: 0,
+            magic_version: crate::batch::MAGIC_V1,
+            flags: 0,
+            producer_epoch: 0,
+            crc32c: 0,
+        }
+        .encode(&mut forged);
+        let tails: [(&str, Vec<u8>); 2] = [
+            ("torn header", torn.clone()),
+            (
+                "torn header, then a forged empty header",
+                [&torn[..], &forged[..]].concat(),
+            ),
+        ];
+        for durability in durabilities {
+            for (tear, damaged) in &tails {
+                let case = format!("{tear}, {durability:?}");
+                std::fs::write(&log, damaged).unwrap();
+                crate::meta::write_meta(&dir, &floor_at_one).unwrap();
+
+                let part = Partition::open(&dir, RollPolicy::default(), durability, 8)
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                assert_eq!(part.log_end_offset(), 1, "{case}");
+                assert_eq!(std::fs::read(&log).unwrap(), &intact[..torn_at], "{case}");
+                let report = part.recovery_report().cloned().expect("a cut is reported");
+                assert_eq!(report.cut_file_pos, torn_at as u64, "{case}");
+                assert_eq!(report.cut_offset, 1, "{case}");
+                let floor = if matches!(durability, Durability::Os) {
+                    0
+                } else {
+                    1
+                };
+                assert_eq!(report.durable_floor, floor, "{case}");
+                assert!(
+                    report.cause.contains("at least one record"),
+                    "{case}: {}",
+                    report.cause
+                );
+                let side_file = report.side_file.clone().expect("the cut bytes are saved");
+                assert_eq!(
+                    std::fs::read(&side_file).unwrap(),
+                    &damaged[torn_at..],
+                    "{case}"
+                );
+                assert_eq!(report.intact_batch_beyond_cut, None, "{case}");
+                assert!(report.search_complete, "{case}");
+                assert_eq!(served_offsets(&part), [0], "{case}");
+                let landed = part.append_batch(three_record_batch()).unwrap();
+                assert_eq!(landed.base_offset, 1, "{case}");
+                assert_eq!(landed.file_pos, torn_at as u64, "{case}");
+                drop(part);
+                std::fs::remove_file(&side_file).unwrap();
+            }
+        }
+    }
+
+    /// A crash right after a cut, before anything acted on the report,
+    /// leaves the next open nothing to report. The saved bytes are still
+    /// listed, at every open, with those saved earlier and those of another
+    /// segment, until an operator removes them. Nothing else in the
+    /// directory is listed.
+    #[test]
+    fn every_open_lists_the_cut_bytes_saved_beside_the_segments() {
+        let dir = temp_dir("partition-saved-cut-files");
+        let durable = durable_through_nine(&dir);
+        let log = log_path(&dir, 0);
+        std::fs::write(&log, [&durable[..], &[0x5A; 100][..]].concat()).unwrap();
+        let saved = |base: u64, pos: u64| {
+            let path = dir.join(format!("{base:020}.log.cut-{pos}-1"));
+            std::fs::write(&path, b"saved earlier").unwrap();
+            SavedCutFile {
+                segment_base_offset: base,
+                cut_file_pos: pos,
+                path,
+            }
+        };
+        let earlier = saved(0, 7);
+        let other_segment = saved(9, 1);
+        for name in [
+            "00000000000000000000.log.cut-1",
+            "00000000000000000000.log.cutx-1-1",
+            "segment.log.cut-1-1",
+            "00000000000000000000.oidx.cut-1-1",
+        ] {
+            std::fs::write(dir.join(name), b"not saved bytes").unwrap();
+        }
+
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        let side_file = part
+            .recovery_report()
+            .and_then(|r| r.side_file.clone())
+            .expect("the cut bytes are saved");
+        let this_cut = SavedCutFile {
+            segment_base_offset: 0,
+            cut_file_pos: durable.len() as u64,
+            path: side_file,
+        };
+        let listed = [earlier, this_cut, other_segment];
+        assert_eq!(part.saved_cut_files(), listed);
+        drop(part);
+
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        assert!(part.recovery_report().is_none());
+        assert_eq!(part.saved_cut_files(), listed);
+        drop(part);
+
+        for file in &listed {
+            std::fs::remove_file(&file.path).unwrap();
+        }
+        let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
+        assert!(part.saved_cut_files().is_empty());
+        assert_eq!(part.log_end_offset(), 9);
+    }
+
+    /// A power cut after a roll can take the last entries of the sealed
+    /// segment's index, or the whole file, while the log, synced at the
+    /// roll, keeps every batch. The open then goes by the log: it reaches
+    /// the next segment, so both indexes are rebuilt from it as they were,
+    /// and every offset reads back through them. A log that itself stops
+    /// short of the next segment, or does not read back before it, still
+    /// refuses the open, with nothing changed.
+    #[test]
+    fn a_sealed_index_that_lost_entries_is_rebuilt_from_its_log() {
+        let dir = temp_dir("partition-sealed-index-short");
+        drop(open_with_one_sealed_segment(&dir, HwTracking::FollowLeo));
+        let (oidx, tidx) = (
+            segment::offset_index_path(&dir, 0),
+            segment::time_index_path(&dir, 0),
+        );
+        let full_oidx = std::fs::read(&oidx).unwrap();
+        let full_tidx = std::fs::read(&tidx).unwrap();
+        assert_eq!(full_oidx.len(), 3 * OffsetEntry::ENCODED_LEN);
+        let entries = |n: usize| full_oidx[..n * OffsetEntry::ENCODED_LEN].to_vec();
+
+        let lost: [(&str, Option<Vec<u8>>); 3] = [
+            ("its last entry", Some(entries(2))),
+            ("every entry", Some(entries(0))),
+            ("both files", None),
+        ];
+        for (what, kept) in &lost {
+            match kept {
+                Some(kept) => std::fs::write(&oidx, kept).unwrap(),
+                None => {
+                    std::fs::remove_file(&oidx).unwrap();
+                    std::fs::remove_file(&tidx).unwrap();
+                }
+            }
+            for open in ["rebuilt", "reopened"] {
+                let case = format!("lost {what}, {open}");
+                let part = open_three_batches_per_segment(&dir);
+                assert_eq!(part.log_end_offset(), 12, "{case}");
+                assert_eq!(std::fs::read(&oidx).unwrap(), full_oidx, "{case}");
+                assert_eq!(std::fs::read(&tidx).unwrap(), full_tidx, "{case}");
+                assert_eq!(part.sealed_segments().len(), 1, "{case}");
+                assert_eq!(served_offsets(&part), (0..12).collect::<Vec<_>>(), "{case}");
+                let from_seven = part.open_reader().fetch_from_offset(7, usize::MAX).unwrap();
+                assert_eq!(from_seven[0].header().base_offset, 6, "{case}");
+                drop(part);
+            }
+        }
+
+        let log = log_path(&dir, 0);
+        let full_log = std::fs::read(&log).unwrap();
+        let batch_at_six = u64::from(u32::from_le_bytes(
+            full_oidx[2 * OffsetEntry::ENCODED_LEN + 4..3 * OffsetEntry::ENCODED_LEN]
+                .try_into()
+                .unwrap(),
+        ));
+        std::fs::write(&oidx, entries(2)).unwrap();
+        let crc_at = batch_at_six + BATCH_HEADER_LEN as u64 - 4;
+        let damaged: [(&str, Vec<u8>); 2] = [
+            ("stops short", full_log[..batch_at_six as usize].to_vec()),
+            ("does not read back", {
+                let mut damaged = full_log.clone();
+                damaged[crc_at as usize] ^= 1;
+                damaged
+            }),
+        ];
+        for (how, damaged) in &damaged {
+            std::fs::write(&log, damaged).unwrap();
+            let policy = RollPolicy {
+                max_batches: 3,
+                ..RollPolicy::default()
+            };
+            match (
+                *how,
+                Partition::open(&dir, policy, Durability::FsyncBatch, 8),
+            ) {
+                (_, Ok(part)) => panic!("{how}: opened at {}", part.log_end_offset()),
+                (
+                    "stops short",
+                    Err(BusError::SegmentOffsetMismatch {
+                        expected_offset: 6,
+                        found_offset: 9,
+                        ..
+                    }),
+                ) => {}
+                (
+                    "does not read back",
+                    Err(BusError::SegmentCorrupt {
+                        file_pos, source, ..
+                    }),
+                ) => {
+                    assert_eq!(file_pos, batch_at_six);
+                    assert!(matches!(*source, BusError::CrcMismatch { .. }), "{source}");
+                }
+                (_, Err(e)) => panic!("{how}: {e}"),
+            }
+            assert_eq!(std::fs::read(&log).unwrap(), *damaged, "{how}");
+            assert_eq!(std::fs::read(&oidx).unwrap(), entries(2), "{how}");
+        }
+    }
+
+    /// The bytes recovery saved from a segment go with that segment,
+    /// whether retention deletes it or a truncate drops it whole; what was
+    /// saved from another segment stays, and does not disturb an open.
+    #[test]
+    fn deleting_a_segment_deletes_the_bytes_recovery_saved_from_it() {
+        use std::io::Write;
+        let torn = vec![0x5A; 100];
+        let append_torn = |log: &Path| {
+            let file = File::options().append(true).open(log).unwrap();
+            (&file).write_all(&torn).unwrap();
+        };
+        let other_cut_file = |dir: &Path, base: u64| {
+            let path = dir.join(format!("{base:020}.log.cut-1-1"));
+            std::fs::write(&path, b"saved earlier").unwrap();
+            path
+        };
+
+        // Retention: segment 0, cut on open, rolls and is deleted.
+        let dir = temp_dir("partition-cut-file-retention");
+        {
+            let part = open_three_batches_per_segment(&dir);
+            for _ in 0..3 {
+                part.append_batch(three_record_batch()).unwrap();
+            }
+            assert!(part.sealed_segments().is_empty());
+        }
+        append_torn(&log_path(&dir, 0));
+        let part = open_three_batches_per_segment(&dir);
+        let side_file = part
+            .recovery_report()
+            .and_then(|r| r.side_file.clone())
+            .expect("the torn bytes are saved");
+        assert_eq!(std::fs::read(&side_file).unwrap(), torn);
+        part.append_batch(three_record_batch()).unwrap();
+        let sealed: Vec<u64> = part
+            .sealed_segments()
+            .iter()
+            .map(|s| s.base_offset)
+            .collect();
+        assert_eq!(sealed, [0]);
+        let kept = other_cut_file(&dir, 9);
+        part.delete_sealed_segment(0).unwrap();
+        assert!(!log_path(&dir, 0).exists());
+        assert_eq!(cut_files(&dir), [kept]);
+        drop(part);
+
+        // Truncate: active segment 9, cut on open, is dropped by a truncate
+        // into segment 0.
+        let dir = temp_dir("partition-cut-file-truncate");
+        drop(open_with_one_sealed_segment(&dir, HwTracking::Manual));
+        append_torn(&log_path(&dir, 9));
+        let kept = other_cut_file(&dir, 0);
+        let part = open_three_batches_per_segment(&dir);
+        part.set_hw_tracking(HwTracking::Manual);
+        let side_file = part
+            .recovery_report()
+            .and_then(|r| r.side_file.clone())
+            .expect("the torn bytes are saved");
+        assert_eq!(std::fs::read(&side_file).unwrap(), torn);
+        assert_eq!(part.log_end_offset(), 12);
+        assert_eq!(part.truncate_to_offset(6).unwrap(), 6);
+        assert!(!log_path(&dir, 9).exists());
+        assert_eq!(cut_files(&dir), [kept]);
+        assert_eq!(served_offsets(&part), (0..6).collect::<Vec<_>>());
+    }
+
+    /// A rewrite committed but not yet moved into place leaves the old log
+    /// under the segment's name. Deleting the segment then finishes the
+    /// rewrite before removing anything: a crash before the log goes too
+    /// must not bring back the old log and the records the rewrite removed.
+    #[test]
+    fn deleting_a_segment_with_an_unfinished_rewrite_never_brings_back_removed_records() {
+        let dir = temp_dir("partition-delete-unfinished-rewrite");
+        let log = log_path(&dir, 0);
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let hook_log = log.clone();
+        segment::faults::set(&dir, move |op| match op {
+            segment::faults::Op::Rename { to, .. } if to == hook_log => {
+                segment::faults::Fault::Fail
+            }
+            _ => segment::faults::Fault::None,
+        });
+        remove_from_segment_zero(&part).unwrap();
+        segment::faults::clear(&dir);
+        assert!(segment::swap_path(&log).exists());
+
+        let hook_log = log.clone();
+        segment::faults::set(&dir, move |op| match op {
+            segment::faults::Op::RemoveLog(path) if path == hook_log => {
+                segment::faults::Fault::CrashBefore
+            }
+            _ => segment::faults::Fault::None,
+        });
+        run_until_crash(&dir, move || {
+            let _ = part.delete_sealed_segment(0);
+        });
+
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(served_offsets(&part), kept_offsets());
+        part.delete_sealed_segment(0).unwrap();
+        drop(part);
+        let part = open_three_batches_per_segment(&dir);
+        let reader = part.open_reader();
+        assert!(matches!(
+            reader.fetch_from_offset(0, usize::MAX),
+            Err(BusError::OffsetOutOfRange { earliest: 9, .. })
+        ));
+        let rest = reader.fetch_from_offset(9, usize::MAX).unwrap();
+        assert_eq!(record_offsets(&rest, 9), [9, 10, 11]);
+    }
+
+    /// A rewrite of a segment whose previous rewrite committed but was not
+    /// moved into place finishes that one before staging its own: killed
+    /// with its index staged, it must not leave that index to be paired
+    /// with the previous rewrite's log.
+    #[test]
+    fn a_second_rewrite_finishes_an_unfinished_first_one_before_staging() {
+        let dir = temp_dir("partition-rewrite-twice");
+        let log = log_path(&dir, 0);
+        let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+        let hook_log = log.clone();
+        segment::faults::set(&dir, move |op| match op {
+            segment::faults::Op::Rename { to, .. } if to == hook_log => {
+                segment::faults::Fault::Fail
+            }
+            _ => segment::faults::Fault::None,
+        });
+        remove_from_segment_zero(&part).unwrap();
+        segment::faults::clear(&dir);
+        assert!(segment::swap_path(&log).exists());
+
+        // Offset 0 goes too, which moves every later batch of the segment.
+        let (from, to, _) = rewrite_renames(&dir).swap_remove(0);
+        crash_at_rename(&dir, &from, &to, RenameCrash::AfterKept, move || {
+            let _ = part.rewrite_sealed_segment(0, |offset, _| offset != 0);
+        });
+        assert_opens_whole(&dir, true, "a second rewrite killed with its index staged");
+    }
+
+    /// A failed fsync of the commit rename leaves it unknown whether an open
+    /// after a crash finds the rewrite: the partition takes no writes or
+    /// rewrites until an open settles it.
+    #[test]
+    fn a_rewrite_whose_commit_may_not_be_durable_stops_the_partition() {
+        let dir = temp_dir("partition-rewrite-uncertain");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::FollowLeo);
+            let log_swap = segment::swap_path(&log_path(&dir, 0));
+            let mut committing = false;
+            segment::faults::set(&dir, move |op| match op {
+                segment::faults::Op::Rename { to, .. } if to == log_swap => {
+                    committing = true;
+                    segment::faults::Fault::None
+                }
+                segment::faults::Op::SyncDir if committing => {
+                    committing = false;
+                    segment::faults::Fault::Fail
+                }
+                _ => segment::faults::Fault::None,
+            });
+            assert!(remove_from_segment_zero(&part).is_err());
+            segment::faults::clear(&dir);
+            assert!(matches!(
+                part.append_batch(three_record_batch()),
+                Err(BusError::PartitionPoisoned)
+            ));
+            assert!(matches!(
+                remove_from_segment_zero(&part),
+                Err(BusError::PartitionPoisoned)
+            ));
+        }
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(served_offsets(&part), kept_offsets());
+        assert_eq!(
+            part.append_batch(three_record_batch()).unwrap().base_offset,
+            12
+        );
+    }
+
+    /// A truncate failing after it began deleting segments leaves a log the
+    /// writer's list of segments no longer describes: the partition stops
+    /// instead of writing on, and an open finds the log whole.
+    #[test]
+    fn a_truncate_failing_partway_stops_the_partition() {
+        let dir = temp_dir("partition-truncate-partway");
+        {
+            let part = open_with_one_sealed_segment(&dir, HwTracking::Manual);
+            let log_nine = log_path(&dir, 9);
+            segment::faults::set(&dir, move |op| match op {
+                segment::faults::Op::RemoveLog(path) if path == log_nine => {
+                    segment::faults::Fault::Fail
+                }
+                _ => segment::faults::Fault::None,
+            });
+            assert!(part.truncate_to_offset_for_leader_authority(6, 1).is_err());
+            segment::faults::clear(&dir);
+            assert!(matches!(
+                part.append_batch(three_record_batch()),
+                Err(BusError::PartitionPoisoned)
+            ));
+        }
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(part.log_end_offset(), 12);
+        assert_eq!(served_offsets(&part), (0..12).collect::<Vec<_>>());
+        assert_eq!(
+            part.truncate_to_offset_for_leader_authority(6, 1).unwrap(),
+            6
+        );
+        assert_eq!(served_offsets(&part), (0..6).collect::<Vec<_>>());
+    }
+
+    /// After a restart every offset of a rewritten log reads its own record
+    /// - same key and payload - or, for a removed one, the next record still
+    /// there, through the indexes rebuilt or read from disk; an LZ4 batch
+    /// stays compressed through the rewrite.
+    #[test]
+    fn after_a_restart_every_offset_reads_its_record_or_the_next_one_kept() {
+        let dir = temp_dir("partition-rewrite-restart-reads");
+        let payload = |offset: u64| Bytes::from(format!("payload-{offset}-").repeat(16));
+        {
+            let part = open_three_batches_per_segment(&dir);
+            for base in [0u64, 3, 6, 9] {
+                let mut b = crate::batch::BatchBuilder::new(0, 1);
+                if base == 3 {
+                    b = b.with_codec(crate::batch::Codec::Lz4);
+                }
+                for offset in base..base + 3 {
+                    let record = RecordInput::new(payload(offset), 1_000)
+                        .with_key(Bytes::from(format!("key-{offset}")));
+                    b.push(record).unwrap();
+                }
+                let appended = part.append_batch(b.build().unwrap()).unwrap();
+                assert_eq!(appended.base_offset, base);
+            }
+            remove_from_segment_zero(&part).unwrap();
+            part.flush_meta().unwrap();
+        }
+
+        let part = open_three_batches_per_segment(&dir);
+        assert_eq!(part.high_watermark(), 12);
+        let kept = kept_offsets();
+        let reader = part.open_reader();
+        for from in 0..12 {
+            let batches = reader
+                .fetch_from_offset_limited(from, usize::MAX, 1)
+                .unwrap();
+            let (offset, record) = batches
+                .iter()
+                .flat_map(|b| {
+                    let base = b.header().base_offset;
+                    b.records_from(from).map(move |r| {
+                        let r = r.unwrap();
+                        (base + u64::from(r.offset_delta), r)
+                    })
+                })
+                .next()
+                .unwrap_or_else(|| panic!("nothing read from {from}"));
+            let expected = kept.iter().copied().find(|&o| o >= from).unwrap();
+            assert_eq!(offset, expected, "reading from {from}");
+            let key = format!("key-{offset}");
+            assert_eq!(
+                record.key.as_deref(),
+                Some(key.as_bytes()),
+                "reading from {from}"
+            );
+            assert_eq!(record.payload, payload(offset), "reading from {from}");
+        }
+        let at_three = reader.fetch_from_offset(3, 1).unwrap();
+        let header = at_three[0].header();
+        assert_eq!(header.base_offset, 3);
+        assert!(header.is_compacted());
+        assert_eq!(header.codec().unwrap(), crate::batch::Codec::Lz4);
     }
 
     // ===== Runtime-safety regression: sync writer API called from inside a

@@ -14,16 +14,19 @@ pub mod camera;
 #[cfg(feature = "camera")]
 pub mod camera_metadata;
 pub mod cbor_io;
+pub mod collab;
 pub mod config;
 pub mod directory;
 pub mod doc_parse;
 pub mod document;
 pub mod events;
+pub mod files;
 pub mod flow;
 pub mod gate;
 pub mod http;
 pub mod image;
 pub mod ingest_invoke;
+pub mod jobs;
 pub mod lidar;
 pub mod llm;
 pub mod log;
@@ -51,6 +54,7 @@ pub mod webrtc;
 
 use anyhow::Result;
 
+use super::errors::AbiError;
 use super::runtime::{AsContext, AsContextMut, WasmCaller, WasmLinker, WasmMemory};
 use super::AddonState;
 
@@ -208,13 +212,164 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .map_err(|e| anyhow::anyhow!("Rejestracja event_publish: {e}"))?;
 
     linker
-        .func_wrap("tentaflow", "tool_run_in_background_v1", background::tool_run_in_background_v1)
+        .func_wrap(
+            "tentaflow",
+            "tool_run_in_background_v1",
+            background::tool_run_in_background_v1,
+        )
         .map_err(|e| anyhow::anyhow!("register tool_run_in_background_v1: {e}"))?;
+
+    // --- User-scoped background jobs ---
+    linker
+        .func_wrap("tentaflow", "job_start_v1", jobs::job_start_v1)
+        .map_err(|e| anyhow::anyhow!("register job_start_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "job_cancel_v1", jobs::job_cancel_v1)
+        .map_err(|e| anyhow::anyhow!("register job_cancel_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "job_state_v1", jobs::job_state_v1)
+        .map_err(|e| anyhow::anyhow!("register job_state_v1: {e}"))?;
+
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_view_v1",
+            super::knowledge::view::knowledge_view_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_view_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_set_graph_v1",
+            super::knowledge::knowledge_set_graph_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_set_graph_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_status_v1",
+            super::knowledge::knowledge_status_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_status_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "projects_for_user_v1",
+            super::knowledge::projects_for_user_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register projects_for_user_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_search_ids_v1",
+            super::knowledge::knowledge_search_ids_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_search_ids_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_project_readers_v1",
+            super::knowledge::knowledge_project_readers_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_project_readers_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_share_grant_v1",
+            super::knowledge::knowledge_share_grant_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_share_grant_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_audit_v1",
+            super::knowledge::knowledge_audit_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_audit_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_share_apply_v1",
+            super::knowledge::knowledge_share_apply_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_share_apply_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_changed_v1",
+            super::knowledge::knowledge_changed_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_changed_v1: {e}"))?;
+
+    // --- Collaborative documents ([[collab_store]]) ---
+    linker
+        .func_wrap("tentaflow", "collab_open_v1", collab::collab_open_v1)
+        .map_err(|e| anyhow::anyhow!("register collab_open_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "collab_apply_v1", collab::collab_apply_v1)
+        .map_err(|e| anyhow::anyhow!("register collab_apply_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "collab_revoke_v1", collab::collab_revoke_v1)
+        .map_err(|e| anyhow::anyhow!("register collab_revoke_v1: {e}"))?;
+
+    // --- Addon files ([[file_store]]) ---
+    linker
+        .func_wrap("tentaflow", "file_archive_v1", files::file_archive_v1)
+        .map_err(|e| anyhow::anyhow!("register file_archive_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_put_v1", files::file_put_v1)
+        .map_err(|e| anyhow::anyhow!("register file_put_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_commit_v1", files::file_commit_v1)
+        .map_err(|e| anyhow::anyhow!("register file_commit_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_read_v1", files::file_read_v1)
+        .map_err(|e| anyhow::anyhow!("register file_read_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_stat_v1", files::file_stat_v1)
+        .map_err(|e| anyhow::anyhow!("register file_stat_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_grant_v1", files::file_grant_v1)
+        .map_err(|e| anyhow::anyhow!("register file_grant_v1: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "file_delete_v1", files::file_delete_v1)
+        .map_err(|e| anyhow::anyhow!("register file_delete_v1: {e}"))?;
 
     // --- UI API ---
     linker
+        .func_wrap(
+            "tentaflow",
+            "ui_collection_cursor",
+            ui::ui_collection_cursor,
+        )
+        .map_err(|e| anyhow::anyhow!("register ui_collection_cursor: {e}"))?;
+    linker
+        .func_wrap("tentaflow", "call_context_v1", ui::call_context_v1)
+        .map_err(|e| anyhow::anyhow!("register call_context_v1: {e}"))?;
+
+    linker
         .func_wrap("tentaflow", "ui_render_cbor", ui::ui_render_cbor)
         .map_err(|e| anyhow::anyhow!("Rejestracja ui_render_cbor: {e}"))?;
+
+    linker
+        .func_wrap(
+            "tentaflow",
+            "ui_render_cbor_to_v1",
+            ui::ui_render_cbor_to_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register ui_render_cbor_to_v1: {e}"))?;
+
+    linker
+        .func_wrap(
+            "tentaflow",
+            "ui_stream_bind_llm_v1",
+            ui::ui_stream_bind_llm_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("Rejestracja ui_stream_bind_llm_v1: {e}"))?;
+
+    linker
+        .func_wrap("tentaflow", "ui_stream_cancel_v1", ui::ui_stream_cancel_v1)
+        .map_err(|e| anyhow::anyhow!("Rejestracja ui_stream_cancel_v1: {e}"))?;
 
     linker
         .func_wrap("tentaflow", "ui_notify", ui::ui_notify)
@@ -241,6 +396,14 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             directory::directory_users_v1,
         )
         .map_err(|e| anyhow::anyhow!("Rejestracja directory_users_v1: {e}"))?;
+
+    linker
+        .func_wrap(
+            "tentaflow",
+            "directory_user_v1",
+            directory::directory_user_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("Rejestracja directory_user_v1: {e}"))?;
 
     linker
         .func_wrap(
@@ -591,18 +754,10 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             .func_wrap("tentaflow", "bus_publish_v1", bus::bus_publish_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja bus_publish_v1: {e}"))?;
         linker
-            .func_wrap(
-                "tentaflow",
-                "bus_consume_open_v1",
-                bus::bus_consume_open_v1,
-            )
+            .func_wrap("tentaflow", "bus_consume_open_v1", bus::bus_consume_open_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja bus_consume_open_v1: {e}"))?;
         linker
-            .func_wrap(
-                "tentaflow",
-                "bus_consume_next_v1",
-                bus::bus_consume_next_v1,
-            )
+            .func_wrap("tentaflow", "bus_consume_next_v1", bus::bus_consume_next_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja bus_consume_next_v1: {e}"))?;
         linker
             .func_wrap(
@@ -741,7 +896,11 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             .func_wrap("tentaflow", "lidar_publish_v1", lidar::lidar_publish_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja lidar_publish_v1: {e}"))?;
         linker
-            .func_wrap("tentaflow", "robot_pose_publish_v1", sensors::robot_pose_publish_v1)
+            .func_wrap(
+                "tentaflow",
+                "robot_pose_publish_v1",
+                sensors::robot_pose_publish_v1,
+            )
             .map_err(|e| anyhow::anyhow!("Rejestracja robot_pose_publish_v1: {e}"))?;
     }
 
@@ -977,6 +1136,41 @@ pub fn audit_log_with_risk(
     }
 }
 
+/// Records an audit row of an addon host call through the durable outbox in
+/// `events.db` (`events::addon_audit_outbox`): the hash-chain link and the
+/// main-database writer lock are paid by the delivery loop, not by the call.
+/// Used by the per-click host functions (SQL, directory); the row reaches
+/// `audit_log` with the call's own timestamp. Never fails the call - a row
+/// that cannot be recorded is counted and logged at error level.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn audit_via_outbox(
+    state: &AddonState,
+    action: &str,
+    resource_type: Option<&str>,
+    resource_id: Option<&str>,
+    risk_class: crate::audit::RiskClass,
+    result: &str,
+    error_message: Option<&str>,
+) {
+    crate::events::addon_audit_outbox::record(
+        &crate::events::addon_audit_outbox::AddonAuditRecord {
+            user_id: state.user_id.as_deref(),
+            addon_id: &state.addon_id,
+            instance_id: &state.instance_id,
+            org_id: state
+                .org_id
+                .as_deref()
+                .unwrap_or(crate::services::org::DEFAULT_ORG_ID),
+            action,
+            resource_type,
+            resource_id,
+            result,
+            error_message,
+            risk_class,
+        },
+    );
+}
+
 /// D5: Reuzywany hash FNV-1a z utils
 fn fnv1a_hash(s: &str) -> i64 {
     super::utils::fnv1a_hash(s)
@@ -1012,63 +1206,127 @@ pub fn check_permission(state: &AddonState, permission_type: &str, resource: Opt
 // Tool register - host function
 // =============================================================================
 
-/// Host function: rejestruje narzedzie addonu (dla LLM tool calling)
-fn tool_register(
-    mut caller: WasmCaller<'_, AddonState>,
-    tool_json_ptr: i32,
-    tool_json_len: i32,
-) -> i32 {
+/// One `addon_tools` row built from a `ToolRegisterInput`: the schemas in
+/// their JSON column form.
+#[derive(Debug, PartialEq)]
+struct ToolRow {
+    name: String,
+    description: String,
+    parameters_schema_json: String,
+    return_schema_json: Option<String>,
+    keywords_json: String,
+}
+
+/// Decodes the CBOR `ToolRegisterInput` and converts its schemas for the JSON
+/// columns. An empty name or a schema without a JSON form is refused rather
+/// than stored altered.
+fn tool_row(bytes: &[u8]) -> Result<ToolRow, AbiError> {
+    use tentaflow_sdk_spec::protocol::value_json::value_to_json;
+    let input: tentaflow_sdk_spec::ToolRegisterInput = cbor_io::decode_cbor_exact(bytes)?;
+    if input.name.is_empty() {
+        return Err(AbiError::Operation);
+    }
+    let to_json = |v: &tentaflow_sdk_spec::Value| {
+        value_to_json(v)
+            .map(|j| j.to_string())
+            .map_err(|_| AbiError::Operation)
+    };
+    Ok(ToolRow {
+        parameters_schema_json: to_json(&input.parameters)?,
+        return_schema_json: input.return_schema.as_ref().map(to_json).transpose()?,
+        keywords_json: serde_json::Value::from(input.keywords).to_string(),
+        name: input.name,
+        description: input.description,
+    })
+}
+
+/// Host function: registers one of the addon's tools for LLM tool calling.
+/// ABI: (in_ptr, in_len) -> i32, input CBOR `ToolRegisterInput`. Returns 0,
+/// `PayloadTooLarge` for an oversized input, or `Operation` for malformed
+/// input, a schema without a JSON form or a failed write.
+fn tool_register(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len: i32) -> i32 {
     let memory = match get_memory(&mut caller) {
         Some(m) => m,
-        None => return ABI_ERR_OPERATION,
+        None => return AbiError::Operation.as_i32(),
     };
-
-    let tool_json = match read_guest_string(&memory, &caller, tool_json_ptr, tool_json_len) {
-        Some(s) => s.to_string(),
-        None => return ABI_ERR_OPERATION,
-    };
-
-    let tool_def: serde_json::Value = match serde_json::from_str(&tool_json) {
-        Ok(v) => v,
-        Err(_) => return ABI_ERR_OPERATION,
+    if in_len < 0 {
+        return AbiError::Operation.as_i32();
+    }
+    if abi_helpers::enforce_payload_size(in_len as usize, abi_helpers::PayloadKind::ServiceCall)
+        .is_err()
+    {
+        return AbiError::PayloadTooLarge.as_i32();
+    }
+    let row = match read_guest_bytes(&memory, &caller, in_ptr, in_len).map(tool_row) {
+        Some(Ok(row)) => row,
+        _ => return AbiError::Operation.as_i32(),
     };
 
     let state = caller.data();
-    let addon_id = state.addon_id.clone();
-
-    // Zapisz narzedzie w DB
-    if let Ok(conn) = state.db.write() {
-        let tool_name = tool_def.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let description = tool_def
-            .get("description")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        // SDK register_tool sends the JSON schema under "parameters".
-        let params_schema = tool_def
-            .get("parameters")
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "{}".to_string());
-        let return_schema = tool_def.get("return_schema").map(|v| v.to_string());
-        let keywords_json = tool_def
-            .get("keywords")
-            .map(|v| v.to_string())
-            .unwrap_or_else(|| "[]".to_string());
-
-        let _ = conn.execute(
+    let written = state.db.write().ok().and_then(|conn| {
+        conn.execute(
             "INSERT OR REPLACE INTO addon_tools (addon_id, tool_name, description, parameters_schema_json, return_schema_json, is_active, keywords_json) \
              VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)",
-            rusqlite::params![&addon_id, tool_name, description, &params_schema, &return_schema, &keywords_json],
-        );
-    }
-
+            rusqlite::params![
+                &state.addon_id,
+                &row.name,
+                &row.description,
+                &row.parameters_schema_json,
+                &row.return_schema_json,
+                &row.keywords_json
+            ],
+        )
+        .ok()
+    });
+    let (result, reason) = match written {
+        Some(_) => ("ok", None),
+        None => ("error", Some("db_write")),
+    };
     audit_log(
-        caller.data(),
+        state,
         "tool.register",
         Some("tool"),
-        None,
-        "ok",
-        None,
+        Some(&row.name),
+        result,
+        reason,
     );
+    if written.is_some() {
+        AbiError::Ok.as_i32()
+    } else {
+        AbiError::Operation.as_i32()
+    }
+}
 
-    ABI_OK
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tentaflow_sdk_spec::{ToolRegisterInput, Value};
+
+    /// The old JSON body and a schema JSON cannot hold are both refused; a
+    /// valid input lands in the JSON columns unchanged.
+    #[test]
+    fn tool_register_input_is_typed_cbor_with_a_json_form() {
+        let json_body = br#"{"name":"ask","description":"d","parameters":{}}"#;
+        assert_eq!(tool_row(json_body), Err(AbiError::Operation));
+
+        let mut input = ToolRegisterInput {
+            name: "ask".into(),
+            description: "d".into(),
+            parameters: Value::Map(vec![(
+                Value::Text("type".into()),
+                Value::Text("object".into()),
+            )]),
+            return_schema: None,
+            keywords: vec!["rag".into()],
+        };
+        let row = tool_row(&minicbor::to_vec(&input).unwrap()).unwrap();
+        assert_eq!(row.parameters_schema_json, r#"{"type":"object"}"#);
+        assert_eq!(row.keywords_json, r#"["rag"]"#);
+
+        input.return_schema = Some(Value::Bytes(vec![1]));
+        assert_eq!(
+            tool_row(&minicbor::to_vec(&input).unwrap()),
+            Err(AbiError::Operation)
+        );
+    }
 }

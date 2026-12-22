@@ -49,13 +49,22 @@ test('a screen that refuses to be left keeps the view it holds', async () => {
   guarded.calls.length = 0;
   other.calls.length = 0;
 
+  const open = window.document.createElement('tf-window');
+  window.document.body.append(open);
+
   release = false;
   assert.equal(await Router.navigate('other'), false, 'the navigation did not happen');
+  assert.equal(open.isConnected, true, 'a window of the view stays with it');
   assert.deepEqual(asked, ['other'], 'and the screen was told where the user was heading');
   assert.deepEqual(guarded.calls, [], 'nothing was torn down');
   assert.deepEqual(other.calls, [], 'and nothing was mounted over it');
   assert.equal(Router.current(), 'guarded');
   assert.equal(window.location.hash, '#/guarded', 'the address bar still names the mounted screen');
+
+  release = true;
+  assert.equal(await Router.navigate('other'), true);
+  assert.equal(open.isConnected, false, 'and goes once the view is left');
+  await Router.navigate('guarded');
 });
 
 test('a guard that throws does not strand the router on the old screen', async () => {

@@ -1,0 +1,11 @@
+# Sonda P0 (N4) - artefakty lokalne, nie trafiają do repo
+node_modules/
+target/
+out/
+dist/
+web/editor-vendor.js
+web/schema-src.mjs
+# Crate sondy celowo poza workspace; scripts/check-cargo-workspace.py widzi też
+# pliki nieśledzone, więc manifest sondy jest ignorowany, by nie łamać kontroli.
+rust/Cargo.toml
+rust/Cargo.lock

@@ -12,6 +12,8 @@
 
 use serde_json::{json, Value as JsonValue};
 use std::sync::OnceLock;
+use tentaflow_sdk_spec::protocol::value_json::json_to_value;
+use tentaflow_sdk_spec::ToolRequest;
 
 // Host imports (module "tentaflow").
 #[link(wasm_import_module = "tentaflow")]
@@ -85,27 +87,28 @@ pub extern "C" fn dealloc(ptr: i32, size: i32) {
     }
 }
 
-fn read_string(ptr: i32, len: i32) -> String {
+fn guest_bytes<'a>(ptr: i32, len: i32) -> &'a [u8] {
     if ptr == 0 || len <= 0 {
-        return String::new();
+        return &[];
     }
-    let bytes = unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) };
-    String::from_utf8_lossy(bytes).into_owned()
+    unsafe { core::slice::from_raw_parts(ptr as *const u8, len as usize) }
 }
 
-/// Copy `body` into the host-provided out buffer; write the length to `out_len_ptr`.
-/// Returns 0 on success, or the required length if the buffer is too small.
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, body: &str) -> i32 {
-    let bytes = body.as_bytes();
-    if (bytes.len() as i32) > out_cap {
-        unsafe {
-            *(out_len_ptr as *mut i32) = bytes.len() as i32;
-        }
-        return bytes.len() as i32;
+/// `on_request` result code when the reply does not fit: the required length
+/// goes to `out_len_ptr` and Core retries with a buffer that size.
+const ABI_OUTPUT_BUFFER_TOO_SMALL: i32 = 3;
+
+/// Copy the CBOR reply into the host-provided out buffer and its length to
+/// `out_len_ptr`.
+fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, body: &[u8]) -> i32 {
+    unsafe {
+        *(out_len_ptr as *mut i32) = body.len() as i32;
+    }
+    if (body.len() as i32) > out_cap {
+        return ABI_OUTPUT_BUFFER_TOO_SMALL;
     }
     unsafe {
-        core::ptr::copy_nonoverlapping(bytes.as_ptr(), out_ptr as *mut u8, bytes.len());
-        *(out_len_ptr as *mut i32) = bytes.len() as i32;
+        core::ptr::copy_nonoverlapping(body.as_ptr(), out_ptr as *mut u8, body.len());
     }
     0
 }
@@ -154,11 +157,14 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input = read_string(input_ptr, input_len);
-    let req: JsonValue = serde_json::from_str(&input).unwrap_or(JsonValue::Null);
-    let tool = req.get("tool").and_then(|t| t.as_str()).unwrap_or("");
-    let response = handle(tool);
-    write_response(out_ptr, out_cap, out_len_ptr, &response.to_string())
+    let tool = minicbor::decode::<ToolRequest>(guest_bytes(input_ptr, input_len))
+        .map(|request| request.tool)
+        .unwrap_or_default();
+    let reply = json_to_value(&handle(&tool)).ok().and_then(|v| minicbor::to_vec(v).ok());
+    match reply {
+        Some(bytes) => write_response(out_ptr, out_cap, out_len_ptr, &bytes),
+        None => 2,
+    }
 }
 
 fn handle(tool: &str) -> JsonValue {

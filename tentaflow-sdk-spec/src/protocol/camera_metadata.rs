@@ -24,14 +24,14 @@ pub struct MetadataSubscribeInput {
     pub camera_id: String,
 }
 
-/// Output of `camera_metadata_subscribe_v1`.
+/// Output of `camera_metadata_subscribe_v1`. A refused subscription is an ABI
+/// error code, so a reply always means the subscription is live. Key 1 (a
+/// constant `"subscribed"` text) is retired.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct MetadataSubscribeOutput {
     #[n(0)]
     pub subscription_id: String,
-    #[n(1)]
-    pub status: String,
 }
 
 // -----------------------------------------------------------------------------
@@ -149,7 +149,6 @@ mod tests {
         });
         roundtrip(&MetadataSubscribeOutput {
             subscription_id: "stream_1".into(),
-            status: "subscribed".into(),
         });
     }
 

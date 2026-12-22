@@ -18,9 +18,11 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerTwoWayValueAdapter,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Validators
@@ -221,9 +223,7 @@ function renderMultiSelect(component, ctx) {
   }
   const maxSelectionsRaw = ctx.readField(component.fields, 10);
   const maxSelections = maxSelectionsRaw == null ? null : requireU32(maxSelectionsRaw, 'MultiSelect.max_selections');
-  if (maxSelections != null && maxSelections === 0) {
-    throw new TypeError('MultiSelect.max_selections must be > 0 if set');
-  }
+  checkLimits('MultiSelect', { max_selections: maxSelections });
   const showSelectAll = requireBool(ctx.readField(component.fields, 11), 'MultiSelect.show_select_all');
 
   const el = document.createElement('tf-multiselect');
@@ -252,7 +252,7 @@ function renderMultiSelect(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'MultiSelect.a11y.label must resolve to non-blank string at initial render'
       );
     }
@@ -327,21 +327,22 @@ function renderMultiSelect(component, ctx) {
   }
 
   // Store → component selection (the store is the source of truth).
-  const readSelected = () => {
-    let arr;
-    try { arr = ctx.store.read(selectedPath); } catch { arr = undefined; }
-    return Array.isArray(arr) ? arr : [];
-  };
-  const selectedIndices = () => {
-    const sel = readSelected();
-    if (sel.length === 0) return [];
+  const selectedIndices = (sel) => {
+    if (!Array.isArray(sel) || sel.length === 0) return [];
     const out = [];
     for (let i = 0; i < options.length; i++) {
       if (isOptionSelected(options[i].value, sel)) out.push(i);
     }
     return out;
   };
-  const syncFromStore = () => { el.value = selectedIndices(); };
+  // The component holds option indices; a two_way bind must write those too,
+  // not the stringified store array (which clears the selection).
+  registerTwoWayValueAdapter(el, selectedIndices);
+  const syncFromStore = () => {
+    let arr;
+    try { arr = ctx.store.read(selectedPath); } catch { arr = undefined; }
+    el.value = selectedIndices(arr);
+  };
   syncFromStore();
   ctx.registerCleanup(ctx.store.subscribe(selectedPath, syncFromStore));
 

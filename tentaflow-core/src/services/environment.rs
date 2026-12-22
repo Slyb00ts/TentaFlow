@@ -39,11 +39,30 @@ pub const ENVIRONMENT_ISOLATION_STRICT_SETTING_KEY: &str = "environment_isolatio
 /// `Prod` when the key is absent or holds an unrecognized value - fail closed
 /// toward the tightest routing/sync boundary rather than guessing.
 pub fn get_node_environment(pool: &DbPool) -> NodeEnvironment {
-    repository::get_setting(pool, NODE_ENVIRONMENT_SETTING_KEY)
-        .ok()
-        .flatten()
+    try_node_environment(pool).unwrap_or_default()
+}
+
+/// [`get_node_environment`] for a caller that must not guess: `Err` when the
+/// setting cannot be read at all (an absent or unknown value is still `Prod`).
+pub fn try_node_environment(pool: &DbPool) -> Result<NodeEnvironment> {
+    Ok(repository::get_setting(pool, NODE_ENVIRONMENT_SETTING_KEY)?
         .and_then(|v| NodeEnvironment::parse(&v))
-        .unwrap_or_default()
+        .unwrap_or_default())
+}
+
+/// [`try_node_environment`] inside a transaction that already holds the writer.
+pub(crate) fn node_environment_tx(conn: &rusqlite::Connection) -> Result<NodeEnvironment> {
+    use rusqlite::OptionalExtension;
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            rusqlite::params![NODE_ENVIRONMENT_SETTING_KEY],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(value
+        .and_then(|v| NodeEnvironment::parse(&v))
+        .unwrap_or_default())
 }
 
 /// Persists the node's declared environment. Callers are responsible for the

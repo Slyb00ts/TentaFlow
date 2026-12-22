@@ -53,6 +53,7 @@ const CATALOG_TAGS = new Map([
   [0x0110, 'Breadcrumb'],
   [0x0111, 'Pagination'],
   [0x0112, 'ScrollContainer'],
+  [0x0115, 'Box'],
   // §4 Data display (0x0200–0x02FF)
   [0x0201, 'Text'],
   [0x0202, 'Heading'],
@@ -92,6 +93,7 @@ const CATALOG_TAGS = new Map([
   [0x0224, 'Image'],
   [0x0225, 'VisuallyHidden'],
   [0x0226, 'LiveRegion'],
+  [0x0227, 'Icon'],
   // §5 Form (0x0300–0x03FF)
   [0x0301, 'Input'],
   [0x0302, 'Textarea'],
@@ -170,6 +172,8 @@ const CATALOG_TAGS = new Map([
   [0x0610, 'Stopwatch'],
   [0x0611, 'VirtualizedLog'],
   [0x0612, 'AudioCapture'],
+  [0x0613, 'RichEditor'],
+  [0x0614, 'DocHistory'],
   // §9 Domain-specific (0x0700–0x07FF)
   [0x0701, 'PermissionMatrix'],
   [0x0702, 'NetworkRuleEditor'],
@@ -181,6 +185,8 @@ const CATALOG_TAGS = new Map([
   [0x0708, 'DecisionRow'],
   [0x0709, 'Inbox'],
   [0x070A, 'RuntimeStatusGrid'],
+  [0x070B, 'KnowledgeView'],
+  [0x070C, 'ShareDialog'],
 ]);
 
 // Catalog tags with NO JS renderer yet. This list must ONLY shrink (remove a

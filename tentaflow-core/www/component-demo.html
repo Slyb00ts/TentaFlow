@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <title>TentaFlow - Component Demo (live)</title>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="stylesheet" href="/css/controls.css">
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/addon-app.css">
@@ -133,7 +133,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
   <div style="display:grid;grid-template-columns:240px minmax(180px, 1fr) 180px 180px;gap:16px;align-items:start">
     <div class="box">
       <div class="label">tf-select</div>
-      <tf-select>
+      <tf-select aria-label="Camera">
         <option value="">All cameras</option>
         <option value="c01">C-01 brama</option>
         <option value="c04">C-04 wjazd</option>
@@ -910,19 +910,47 @@ if (calBox) {
   calBox.appendChild(cal);
 }
 
-// Command palette
+// Command palette: entries come from registered providers, matched on text
+// folded with the protocol-wasm table ("wisniewska" finds "Wiśniewska").
 import { TfCommandPalette } from '/js/components/tf-command-palette.js';
+import { registerPaletteProvider } from '/js/lib/palette-registry.js';
+import { installFoldTable, foldTableInstalled } from '/js/sdk-runtime/collection-query.js';
+import { codecReady } from '/js/protocol/codec.js';
+const paletteWasm = await codecReady;
+if (!foldTableInstalled()) installFoldTable(paletteWasm.foldTable());
 const cmdPalette = document.querySelector('tf-command-palette') || document.createElement('tf-command-palette');
 if (!cmdPalette.parentNode) document.body.appendChild(cmdPalette);
-cmdPalette.items = [
-  { id:'d1', group:'Deals', title:'Santander - implementation Q3', subtitle:'520k · Offer · Anna Kowalska', icon:'activity' },
-  { id:'d2', group:'Deals', title:'VW Poznań - integration', subtitle:'680k · Commit · Magda W.', icon:'activity' },
-  { id:'d3', group:'Deals', title:'Tauron - expansion', subtitle:'510k · Execution', icon:'activity' },
-  { id:'c1', group:'Contacts', title:'Jakub Wojtczak', subtitle:'CIO · Santander Polska', icon:'users' },
-  { id:'c2', group:'Contacts', title:'Magda Wiśniewska', subtitle:'VP Sales · VW Poznań', icon:'users' },
-  { id:'a1', group:'Actions', title:'New deal', subtitle:'Create a new deal', icon:'plus', shortcut:'N' },
-  { id:'a2', group:'Actions', title:'Export report', subtitle:'PDF/CSV export', icon:'download', shortcut:'E' },
-];
+const demoPick = (entry) => console.info('[demo] palette pick', entry.id);
+registerPaletteProvider('demo', {
+  id: 'deals', label: 'Deals', run: demoPick,
+  items: () => [
+    { id:'d1', title:'Santander - implementation Q3', subtitle:'520k · Offer · Anna Kowalska', icon:'trend' },
+    { id:'d2', title:'VW Poznań - integration', subtitle:'680k · Commit · Magda W.', icon:'trend' },
+    { id:'d3', title:'Tauron - expansion', subtitle:'510k · Execution', icon:'trend' },
+  ],
+});
+registerPaletteProvider('demo', {
+  id: 'contacts', label: 'Contacts', run: demoPick,
+  items: () => [
+    { id:'c1', title:'Jakub Wojtczak', subtitle:'CIO · Santander Polska', icon:'users' },
+    { id:'c2', title:'Magda Wiśniewska', subtitle:'VP Sales · VW Poznań', icon:'users' },
+    { id:'c3', title:'Łucja Kowalczyk', subtitle:'CFO · Łódź', icon:'users' },
+  ],
+});
+registerPaletteProvider('demo', {
+  id: 'actions', label: 'Actions', order: 1, run: demoPick,
+  items: () => [
+    { id:'a1', title:'New deal', subtitle:'Create a new deal', icon:'plus', shortcut:'N' },
+    { id:'a2', title:'Export report', subtitle:'PDF export', icon:'download', shortcut:'E' },
+  ],
+});
+registerPaletteProvider('demo', {
+  id: 'remote', label: 'Server search (simulated 400 ms)', run: demoPick, minQueryChars: 2,
+  search: (text, { signal }) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve([{ id: 'r1', title: `Document matching "${text}"`, subtitle: 'archive', icon: 'file' }]), 400);
+    signal.addEventListener('abort', () => { clearTimeout(timer); reject(new DOMException('aborted', 'AbortError')); });
+  }),
+});
 document.getElementById('open-palette')?.addEventListener('click', () => TfCommandPalette.open());
 
 // Combobox
@@ -946,6 +974,8 @@ if (picker) picker.items = [
   { id: 'u4', name: 'Paweł Szymański', role: 'Developer', load: 80, suggestion: 'module deputy' },
   { id: 'u5', name: 'Ewa Wiśniewska', role: 'Tester', load: 85, absence: 'away until 24.10' },
   { id: 'a1', name: 'Coding agent', role: 'local model', kind: 'agent' },
+  { id: 'g1', name: 'Research team', kind: 'group' },
+  { id: 'p1', name: 'Customer portal', kind: 'project' },
 ];
 
 // Multiselect

@@ -89,6 +89,11 @@ export function busRefusalText(message) {
   if (keepPattern) return T('errors.pattern_change_under_rules', { topic: keepPattern[1], name: keepPattern[2] });
   const dropsField = /the new version lacks a field that a write rule of a topic bound to this pattern requires: field '([^']*)' is required by a write rule of topic '([^']*)'/.exec(text);
   if (dropsField) return T('errors.version_drops_required_field', { field: dropsField[1], topic: dropsField[2] });
+  // The same refusals about a topic this user may not see (`bus/mod.rs` `naming_only`): the server does not name it.
+  const dropsHidden = /requires: field '([^']*)' is required by a write rule of a topic the caller may not see/.exec(text);
+  if (dropsHidden) return T('errors.version_drops_required_field_hidden', { field: dropsHidden[1] });
+  const usedHidden = /schema subject '([^']*)' is bound by topics the caller may not see/.exec(text);
+  if (usedHidden) return T('errors.schema_used_by_hidden', { name: usedHidden[1] });
   // `schema_registry/mod.rs` `leaking_field_refusal` (the suffix is absent when a sub-schema is derived, not a rule saved).
   const recursive = /field '([^']*)' refers back to the message itself and cannot be shown without the fields the rule hides(?:: topic '([^']*)' is checked with the pattern '([^']*)')?/.exec(text);
   if (recursive) return T('errors.field_policy_recursive', { field: recursive[1], topic: recursive[2] || '', name: recursive[3] || '' });

@@ -8,11 +8,16 @@
 //              `expand`/`collapse`/`select` events (non-bubbling, detail
 //              `{ id }`, expand adds `lazy`). Draggable nodes emit controlled
 //              `move` intent `{ id, parentId }`; callers persist or reject it.
-//              Light DOM.
+//              A row with `menu` gets a "more" trigger; the trigger, a right
+//              click and Shift+F10 / the ContextMenu key emit `menu`
+//              `{ id, anchor, keyboard? }` and leave the selection alone - the caller
+//              opens its own menu at `anchor`. Light DOM.
 //
 //              Node shape: { id, label, children?, hasChildren?, disabled?,
 //                icon? (a DOM element, rendered BEFORE the label), actions?
 //                (a DOM element after the badge), draggable?, droppable?,
+//                count? (a muted number at the row's right edge, replaced by the
+//                  menu trigger while that is shown), menu? (true = row menu),
 //                badge? (a short status marker rendered AFTER the label and
 //                  pushed to the row's right edge - either a string, or
 //                  { text, tone } with tone a|m|d|c = added/modified/deleted/
@@ -22,6 +27,9 @@
 //          tree.expandedIds = ['a'];
 //          tree.addEventListener('select', e => console.log(e.detail.id));
 // =============================================================================
+
+import { I18n } from '../i18n.js';
+import { placeChildren, setText } from '../lib/dom-patch.js';
 
 const VARIANTS = new Set(['default', 'compact', 'with_icons']);
 // Status tones for `node.badge`: added / modified / deleted / conflict.
@@ -59,6 +67,8 @@ class TfTree extends HTMLElement {
     this._selectedId = null;
     this._flatVisible = [];
     this._nodeElements = new Map();
+    this._rowState = new WeakMap();
+    this._tabStop = null;
     this._draggedId = null;
   }
 
@@ -81,25 +91,66 @@ class TfTree extends HTMLElement {
     return this._nodes;
   }
 
+  // The set names nodes edited in place. A new root list also changes the topology, which
+  // can affect the depth and caret of rows outside the set of edits.
+  updateRows(nodes, roots) {
+    if (roots) {
+      this._nodes = roots;
+      this._ensureBuilt();
+      this._render(nodes);
+      return;
+    }
+    for (const node of nodes) {
+      const li = this._nodeElements.get(node.id);
+      if (li) this._syncRow(li, node, this._rowState.get(li).depth);
+    }
+  }
+
   set expandedIds(val) {
     const ids = val instanceof Set ? [...val] : (Array.isArray(val) ? val : []);
-    this._expandedIds = new Set(ids.filter((s) => typeof s === 'string'));
+    const next = new Set(ids.filter((s) => typeof s === 'string'));
+    // Selection changes often hand the same expansion set back.
+    if (this._container && next.size === this._expandedIds.size
+      && [...next].every((id) => this._expandedIds.has(id))) return;
+    this._expandedIds = next;
     this._ensureBuilt();
     this._render();
   }
 
+  /// A copy: the setter compares with the held set, so a caller that edited
+  /// it in place and handed it back would change nothing on screen.
   get expandedIds() {
-    return this._expandedIds;
+    return new Set(this._expandedIds);
   }
 
   set selectedId(val) {
-    this._selectedId = typeof val === 'string' ? val : null;
-    this._ensureBuilt();
-    this._render();
+    const next = typeof val === 'string' ? val : null;
+    if (this._container && next === this._selectedId) return;
+    const previous = this._selectedId;
+    this._selectedId = next;
+    if (!this._container) {
+      this._ensureBuilt();
+      this._render();
+      return;
+    }
+    this._markSelected(this._nodeElements.get(previous), false);
+    this._markSelected(this._nodeElements.get(next), true);
+    this._setTabStop(this._tabStopId(this._captureFocusedId()));
   }
 
   get selectedId() {
     return this._selectedId;
+  }
+
+  rowAt(target) {
+    if (target?.closest?.('tf-tree,tf-list') !== this || target.closest('.tf-tree__more, .tf-tree__actions')) {
+      return null;
+    }
+    const row = target.closest('.tf-tree__row');
+    const li = row?.parentElement;
+    const state = this._rowState.get(li);
+    if (!state || state.disabled || this._nodeElements.get(state.id) !== li || li.firstElementChild !== row) return null;
+    return { row, id: state.id };
   }
 
   _isLazy() {
@@ -113,6 +164,7 @@ class TfTree extends HTMLElement {
     el.setAttribute('role', 'tree');
     el.addEventListener('click', (e) => this._onClick(e));
     el.addEventListener('keydown', (e) => this._onKeydown(e));
+    el.addEventListener('contextmenu', (e) => this._onContextMenu(e));
     el.addEventListener('dragstart', (e) => this._onDragStart(e));
     el.addEventListener('dragover', (e) => this._onDragOver(e));
     el.addEventListener('dragleave', (e) => {
@@ -139,66 +191,192 @@ class TfTree extends HTMLElement {
       || (this._isLazy() && node.hasChildren === true);
   }
 
-  _render() {
+  _render(changed) {
     const variantAttr = this.getAttribute('variant');
     const variant = VARIANTS.has(variantAttr) ? variantAttr : 'default';
-    this._container.className =
-      `tf-tree tf-tree--variant-${variant}${this._isLazy() ? ' tf-tree--lazy' : ''}`;
+    const classes = `tf-tree tf-tree--variant-${variant}${this._isLazy() ? ' tf-tree--lazy' : ''}`;
+    if (this._container.className !== classes) this._container.className = classes;
 
+    const active = document.activeElement;
     const focusedId = this._captureFocusedId();
-    this._rootList.replaceChildren();
+    // Keep an index across sibling lists so reparenting can carry the row,
+    // its descendants and their controls over intact.
+    const previous = this._nodeElements;
     this._nodeElements = new Map();
     this._flatVisible = [];
-    for (const node of this._nodes) {
-      const li = this._renderNode(node, 0);
-      if (li) this._rootList.appendChild(li);
+    this._syncChildren(this._rootList, this._nodes, 0, previous, changed);
+    this._setTabStop(this._tabStopId(focusedId));
+    if (focusedId != null && document.activeElement !== active) {
+      const row = this._nodeElements.get(focusedId)?.firstElementChild;
+      if (row?.contains(active)) active.focus({ preventScroll: true });
+      else row?.focus({ preventScroll: true });
     }
-    const tabId = this._nodeElements.has(focusedId) ? focusedId
-      : this._nodeElements.has(this._selectedId) ? this._selectedId
-        : (this._flatVisible.find((node) => !node.disabled) || this._flatVisible[0])?.id;
-    this._nodeElements.get(tabId)?.querySelector('.tf-tree__row')?.setAttribute('tabindex', '0');
-    if (focusedId != null) this._restoreFocus(focusedId);
   }
 
-  _renderNode(node, depth) {
-    if (!node || typeof node !== 'object' || typeof node.id !== 'string') return null;
-    if (depth > MAX_DEPTH) return null;
-
-    const li = document.createElement('li');
-    li.classList.add('tf-tree__node');
-    li.setAttribute('role', 'treeitem');
-    li.setAttribute('data-node-id', node.id);
-    li.setAttribute('data-depth', String(depth));
-    const disabled = node.disabled === true;
-    if (disabled) {
-      li.classList.add('tf-tree__node--disabled');
-      li.setAttribute('aria-disabled', 'true');
+  _syncChildren(list, nodes, depth, previous, changed) {
+    const rows = [];
+    for (const node of nodes) {
+      if (typeof node?.id !== 'string' || depth > MAX_DEPTH) continue;
+      let li = previous.get(node.id);
+      if (li) {
+        previous.delete(node.id);
+      } else {
+        li = document.createElement('li');
+        li.className = 'tf-tree__node';
+        li.setAttribute('role', 'treeitem');
+        li.setAttribute('data-node-id', node.id);
+        if (this._selectedId === node.id) this._markSelected(li, true);
+      }
+      this._nodeElements.set(node.id, li);
+      let state = this._rowState.get(li);
+      if (!changed || !state || changed.has(node) || state.depth !== depth
+        || state.hasChildren !== this._hasChildren(node)) {
+        state = this._syncRow(li, node, depth);
+      }
+      this._flatVisible.push(state);
+      let group = li.firstElementChild.nextElementSibling;
+      if (state.expanded && Array.isArray(node.children) && node.children.length && depth < MAX_DEPTH) {
+        if (!group) {
+          group = document.createElement('ul');
+          group.className = 'tf-tree__children';
+          group.setAttribute('role', 'group');
+          li.appendChild(group);
+        }
+        this._syncChildren(group, node.children, depth + 1, previous, changed);
+      } else {
+        group?.remove();
+      }
+      rows.push(li);
     }
-    this._nodeElements.set(node.id, li);
+    // A deletion must never move its following siblings.
+    let keep;
+    let i = 0;
+    for (let li = list.firstElementChild, next; li; li = next) {
+      next = li.nextElementSibling;
+      if (li !== rows[i++] && !(keep ??= new Set(rows)).has(li)) li.remove();
+    }
+    placeChildren(list, rows);
+  }
 
-    const row = document.createElement('div');
-    row.classList.add('tf-tree__row');
-    row.style.paddingLeft = `${depth * 1.25}em`;
-    row.setAttribute('tabindex', '-1');
-    if (!disabled && node.draggable === true) row.setAttribute('draggable', 'true');
+  // The one row Tab stops at: the focused one, else the selected one, else
+  // the first that can be used.
+  _tabStopId(focusedId) {
+    if (this._nodeElements.has(focusedId)) return focusedId;
+    if (this._nodeElements.has(this._selectedId)) return this._selectedId;
+    return (this._flatVisible.find((node) => !node.disabled) || this._flatVisible[0])?.id;
+  }
 
+  _setTabStop(id) {
+    const row = this._nodeElements.get(id)?.firstElementChild;
+    if (row === this._tabStop) return;
+    this._tabStop?.setAttribute('tabindex', '-1');
+    row?.setAttribute('tabindex', '0');
+    this._tabStop = row;
+  }
+
+  _markSelected(li, selected) {
+    if (!li) return;
+    li.classList.toggle('tf-tree__node--selected', selected);
+    if (selected) li.setAttribute('aria-selected', 'true');
+    else li.removeAttribute('aria-selected');
+  }
+
+  _syncRow(li, node, depth) {
+    const disabled = node.disabled === true;
     const expanded = this._expandedIds.has(node.id);
     const hasChildren = this._hasChildren(node);
+    const badge = normalizeBadge(node.badge);
+    const count = Number.isFinite(node.count) && node.count >= 0 ? node.count : null;
+    const label = String(node.label ?? node.id);
+    const menu = node.menu === true && !disabled;
+    const draggable = node.draggable === true;
+    const prev = this._rowState.get(li);
+    if (prev?.depth !== depth) li.setAttribute('data-depth', String(depth));
+    if (!prev || prev.disabled !== disabled) {
+      li.classList.toggle('tf-tree__node--disabled', disabled);
+      if (disabled) li.setAttribute('aria-disabled', 'true');
+      else li.removeAttribute('aria-disabled');
+    }
+    if (!prev || prev.hasChildren !== hasChildren || prev.expanded !== expanded) {
+      if (hasChildren) li.setAttribute('aria-expanded', String(expanded));
+      else li.removeAttribute('aria-expanded');
+    }
+    const row = li.firstElementChild;
+    let icon = node.icon?.nodeType === 1 ? node.icon : null;
+    if (icon && !icon.classList.contains('tf-tree__icon')) icon.classList.add('tf-tree__icon');
+    if (!prev || prev.disabled !== disabled
+      || prev.draggable !== draggable || prev.menu !== menu || prev.actions !== node.actions
+      || prev.badge?.tone !== badge?.tone || !!prev.badge !== !!badge) {
+      const next = this._buildRow(node, depth, disabled, expanded, hasChildren, badge, count);
+      if (row) row.replaceWith(next);
+      else li.appendChild(next);
+    } else {
+      if (prev.depth !== depth) row.style.setProperty('--tf-tree-depth', String(depth));
+      if (prev.icon !== icon) {
+        if (prev.icon?.isEqualNode?.(icon)) icon = prev.icon;
+        else {
+          prev.icon?.remove();
+          if (icon) row.insertBefore(icon, row.querySelector('.tf-tree__label'));
+        }
+      }
+      if (prev.hasChildren !== hasChildren) {
+        row.firstElementChild.replaceWith(this._buildCaret(hasChildren, expanded));
+      } else if (hasChildren && prev.expanded !== expanded) {
+        row.firstElementChild.classList.toggle('tf-tree__caret--open', expanded);
+      }
+      if (prev.label !== label) {
+        setText(row.querySelector('.tf-tree__label'), label);
+        if (menu) row.querySelector('.tf-tree__more').setAttribute('aria-label',
+          I18n.t('components.tree_row_menu', { label }));
+      }
+      if (prev.badge?.text !== badge?.text) row.querySelector('.tf-tree__badge').textContent = badge.text;
+      if (prev.count !== count) this._setCount(row, count);
+    }
+    const state = Object.assign(prev ?? {}, { id: node.id, depth, disabled, expanded, hasChildren,
+      draggable, droppable: node.droppable === true, menu, actions: node.actions, badge, icon, label, count });
+    if (!prev) this._rowState.set(li, state);
+    return state;
+  }
 
+  _setCount(row, count) {
+    let el = row.querySelector('.tf-tree__count');
+    if (count == null) {
+      el?.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement('span');
+      el.className = 'tf-tree__count';
+      row.insertBefore(el, row.querySelector('.tf-tree__more, .tf-tree__actions'));
+    }
+    setText(el, count);
+  }
+
+  _buildCaret(hasChildren, expanded) {
     const caret = document.createElement('span');
     caret.classList.add('tf-tree__caret');
     caret.setAttribute('aria-hidden', 'true');
     if (hasChildren) {
-      caret.textContent = expanded ? '▾' : '▸';
+      caret.innerHTML = '<svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-chevron-right"/></svg>';
       caret.classList.add('tf-tree__caret--clickable');
+      if (expanded) caret.classList.add('tf-tree__caret--open');
     } else {
       caret.textContent = ' ';
       caret.classList.add('tf-tree__caret--empty');
     }
-    row.appendChild(caret);
+    return caret;
+  }
+
+  _buildRow(node, depth, disabled, expanded, hasChildren, badge, count) {
+    const row = document.createElement('div');
+    row.classList.add('tf-tree__row');
+    row.style.setProperty('--tf-tree-depth', String(depth));
+    row.setAttribute('tabindex', '-1');
+    if (!disabled && node.draggable === true) row.setAttribute('draggable', 'true');
+
+    row.appendChild(this._buildCaret(hasChildren, expanded));
 
     if (node.icon != null && typeof node.icon === 'object' && node.icon.nodeType === 1) {
-      node.icon.classList.add('tf-tree__icon');
       row.appendChild(node.icon);
     }
 
@@ -209,13 +387,28 @@ class TfTree extends HTMLElement {
 
     // The badge follows the label so a file name reads first and its status
     // marker sits at the row's right edge.
-    const badge = normalizeBadge(node.badge);
+
     if (badge) {
       const badgeEl = document.createElement('span');
       badgeEl.classList.add('tf-tree__badge');
       if (badge.tone) badgeEl.classList.add(`tf-tree__badge--${badge.tone}`);
       badgeEl.textContent = badge.text;
       row.appendChild(badgeEl);
+    }
+
+    if (count != null) this._setCount(row, count);
+    if (node.menu === true && !disabled) {
+      row.classList.add('tf-tree__row--menu');
+      const more = document.createElement('tf-button');
+      more.className = 'tf-tree__more';
+      more.setAttribute('variant', 'ghost');
+      more.setAttribute('size', 'sm');
+      more.setAttribute('icon', 'more');
+      more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-label', I18n.t('components.tree_row_menu', {
+        label: node.label != null ? String(node.label) : node.id,
+      }));
+      row.appendChild(more);
     }
     if (node.actions?.nodeType === 1) {
       const actions = document.createElement('span');
@@ -224,33 +417,18 @@ class TfTree extends HTMLElement {
       row.appendChild(actions);
     }
 
-    if (this._selectedId === node.id) {
-      li.classList.add('tf-tree__node--selected');
-      li.setAttribute('aria-selected', 'true');
-    }
-    if (hasChildren) {
-      li.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-    }
-
-    li.appendChild(row);
-    this._flatVisible.push({ id: node.id, depth, hasChildren, expanded, disabled,
-      draggable: node.draggable === true, droppable: node.droppable === true });
-
-    if (hasChildren && expanded && Array.isArray(node.children) && node.children.length > 0) {
-      const childList = document.createElement('ul');
-      childList.classList.add('tf-tree__children');
-      childList.setAttribute('role', 'group');
-      for (const child of node.children) {
-        const childLi = this._renderNode(child, depth + 1);
-        if (childLi) childList.appendChild(childLi);
-      }
-      li.appendChild(childList);
-    }
-    return li;
+    return row;
   }
 
   _onClick(e) {
     if (e.target.closest('.tf-tree__actions')) return;
+    const more = e.target.closest('.tf-tree__more');
+    if (more) {
+      e.stopPropagation();
+      const id = more.closest('.tf-tree__node')?.getAttribute('data-node-id');
+      if (id != null) this._emit('menu', { id, anchor: more });
+      return;
+    }
     const row = e.target.closest('.tf-tree__row');
     if (!row || !this._container.contains(row)) return;
     const li = row.parentElement;
@@ -271,8 +449,19 @@ class TfTree extends HTMLElement {
     this._emit('select', { id });
   }
 
+  // The menu opens on the row's own trigger, so it lands where the pointer
+  // would have found it; a row without a menu keeps the browser's menu.
+  _onContextMenu(e) {
+    const row = e.target.closest('.tf-tree__row');
+    if (!row || !this._container.contains(row) || e.target.closest('.tf-tree__actions')) return;
+    const id = row.parentElement.getAttribute('data-node-id');
+    if (!this._flatVisible.find((n) => n.id === id)?.menu) return;
+    e.preventDefault();
+    this._emit('menu', { id, anchor: row.querySelector('.tf-tree__more') || row });
+  }
+
   _onKeydown(e) {
-    if (e.target.closest('.tf-tree__actions')) return;
+    if (e.target.closest('.tf-tree__actions, .tf-tree__more')) return;
     const active = document.activeElement;
     const activeRow = active && active.closest ? active.closest('.tf-tree__row') : null;
     if (!activeRow || !this._container.contains(activeRow)) return;
@@ -283,6 +472,12 @@ class TfTree extends HTMLElement {
     const idx = flat.findIndex((n) => n.id === id);
     const cur = flat[idx];
     if (!cur) return;
+    if ((e.key === 'F10' && e.shiftKey) || e.key === 'ContextMenu') {
+      if (!cur.menu) return;
+      e.preventDefault();
+      this._emit('menu', { id: cur.id, anchor: activeRow.querySelector('.tf-tree__more') || activeRow, keyboard: true });
+      return;
+    }
     switch (e.key) {
       case 'ArrowDown': {
         e.preventDefault();
@@ -392,22 +587,12 @@ class TfTree extends HTMLElement {
     for (const row of this._container.querySelectorAll('.tf-tree__row--drop-target')) row.classList.remove('tf-tree__row--drop-target');
   }
 
-  _restoreFocus(id) {
-    const li = this._nodeElements.get(id);
-    if (!li) return;
-    const row = li.querySelector('.tf-tree__row');
-    if (row) try { row.focus(); } catch { /* detached element */ }
-  }
-
   _focusNode(id) {
     const li = this._nodeElements.get(id);
     if (!li) return;
     const row = li.querySelector('.tf-tree__row');
     if (!row) return;
-    row.setAttribute('tabindex', '0');
-    for (const el of this._container.querySelectorAll('.tf-tree__row')) {
-      if (el !== row) el.setAttribute('tabindex', '-1');
-    }
+    this._setTabStop(id);
     try { row.focus(); } catch { /* detached element */ }
   }
 }

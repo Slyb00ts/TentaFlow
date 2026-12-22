@@ -1,0 +1,58 @@
+# =============================================================================
+# File: s3-gates.yml
+# Purpose: S3 compatibility gates G1 (ceph/s3-tests ratchet), G2 (general
+#          clients) and G5 (negative cases) of tentaflow-s3 against the
+#          devserver. G3 (lakehouse) and G4 (warp) run only locally and on
+#          rig26 (see scripts/s3-gates.sh).
+# =============================================================================
+
+name: S3 gates
+
+# Runs for a release only, next to release.yml, or by hand.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target_s3
+      LOG_DIR: ${{ github.workspace }}/s3-gates-logs
+      S3_STAGES: g1 g2 g5
+      S3_G2_BIG_MB: '256'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target_s3
+          key: s3-gates-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: s3-gates-${{ runner.os }}-
+      - name: Build the devserver
+        run: cargo build --locked -p tentaflow-s3 --example devserver --profile release-fast
+      - name: Run G1, G2, G5
+        run: |
+          S3_SERVER_BIN="$CARGO_TARGET_DIR/release-fast/examples/devserver" \
+            ./scripts/s3-gates.sh
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3-gates-logs
+          path: s3-gates-logs
+          if-no-files-found: ignore
+          retention-days: 14

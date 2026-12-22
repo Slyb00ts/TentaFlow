@@ -1,7 +1,8 @@
 // =============================================================================
 // Plik: audio.rs
 // Opis: Most audio miedzy wstrzyknietym JS w Chromium a Rust przez WebSocket
-//       na 127.0.0.1:9999. Capture: ramki [0x02][PCM i16 16kHz mono] od JS.
+//       na 127.0.0.1:9999. Capture: ramki [0x02][PCM i16 16kHz mono] od JS,
+//       kazda poprzedzona ramka tekstowa {"type":"speakers"} z mowcami chunku.
 //       Playback: ramki [0x01][PCM i16 16kHz mono] do JS (mic injection).
 //       Zastepuje wczesniejsze podejscie z parec/pacat/PulseAudio monitor.
 // =============================================================================
@@ -35,17 +36,79 @@ pub fn bridge_addr(port: u16) -> String {
 
 /// Rozmiar bufora kanalu capture (liczba chunkow)
 const CAPTURE_BUFFER: usize = 64;
+/// Bounds on what the page may attach to one chunk: the names come from the
+/// Teams DOM, which is not ours.
+const MAX_CHUNK_SPEAKERS: usize = 16;
+const MAX_SPEAKER_NAME_CHARS: usize = 128;
+
+/// A participant heard during one chunk; `ticks` counts the tracker samples
+/// (80 ms apart) that named them, so a segment can weigh its speakers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkSpeaker {
+    pub name: String,
+    pub ticks: u32,
+}
+
+/// One ~250 ms chunk of meeting audio with the speakers heard in it.
+#[derive(Debug, Clone)]
+pub struct CapturedChunk {
+    pub samples: Vec<i16>,
+    pub speakers: Vec<ChunkSpeaker>,
+}
 
 /// Odbiornik probek PCM z Chromium (monoton 16kHz i16, chunki ~256ms)
 pub struct AudioCapture {
-    rx: mpsc::Receiver<Vec<i16>>,
+    rx: mpsc::Receiver<CapturedChunk>,
 }
 
 impl AudioCapture {
     /// Pobiera nastepny chunk audio od wstrzyknietego JS
-    pub async fn next_chunk(&mut self) -> Option<Vec<i16>> {
+    pub async fn next_chunk(&mut self) -> Option<CapturedChunk> {
         self.rx.recv().await
     }
+}
+
+#[derive(serde::Deserialize)]
+struct SpeakersFrame {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    speakers: Vec<SpeakerTicks>,
+}
+
+#[derive(serde::Deserialize)]
+struct SpeakerTicks {
+    name: String,
+    #[serde(default)]
+    ticks: u32,
+}
+
+fn parse_speakers_frame(text: &str) -> Option<Vec<ChunkSpeaker>> {
+    let frame: SpeakersFrame = serde_json::from_str(text).ok()?;
+    if frame.kind != "speakers" {
+        return None;
+    }
+    Some(
+        frame
+            .speakers
+            .into_iter()
+            .filter_map(|s| {
+                let name: String = s
+                    .name
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(MAX_SPEAKER_NAME_CHARS)
+                    .collect::<String>()
+                    .trim()
+                    .to_string();
+                (!name.is_empty() && s.ticks > 0).then_some(ChunkSpeaker {
+                    name,
+                    ticks: s.ticks,
+                })
+            })
+            .take(MAX_CHUNK_SPEAKERS)
+            .collect(),
+    )
 }
 
 /// Wysylka probek PCM do Chromium (mic injection bota).
@@ -87,7 +150,7 @@ pub async fn start_bridge() -> Result<(AudioCapture, AudioPlayback)> {
 /// Wariant `start_bridge` z jawnym portem - uzywany w testach i przy
 /// integracji z managerem ktory chce alokowac port samodzielnie.
 pub async fn start_bridge_on(port: u16) -> Result<(AudioCapture, AudioPlayback)> {
-    let (capture_tx, capture_rx) = mpsc::channel::<Vec<i16>>(CAPTURE_BUFFER);
+    let (capture_tx, capture_rx) = mpsc::channel::<CapturedChunk>(CAPTURE_BUFFER);
     let playback_tx_slot: Arc<StdMutex<Option<mpsc::Sender<Vec<u8>>>>> = Arc::new(StdMutex::new(None));
 
     let addr = bridge_addr(port);
@@ -135,7 +198,7 @@ pub async fn start_bridge_on(port: u16) -> Result<(AudioCapture, AudioPlayback)>
 /// Rozdziela task odczytu (capture) i zapisu (playback).
 async fn handle_bridge_connection(
     tcp: tokio::net::TcpStream,
-    capture_tx: mpsc::Sender<Vec<i16>>,
+    capture_tx: mpsc::Sender<CapturedChunk>,
     playback_slot: Arc<StdMutex<Option<mpsc::Sender<Vec<u8>>>>>,
 ) -> Result<()> {
     let ws_stream = tokio_tungstenite::accept_async(tcp).await
@@ -163,6 +226,8 @@ async fn handle_bridge_connection(
 
     // Glowna petla - odbieraj ramki capture od JS
     let mut frame_count: u64 = 0;
+    // Names announced by the text frame that precedes the next audio frame.
+    let mut pending_speakers: Vec<ChunkSpeaker> = Vec::new();
     while let Some(msg) = ws_stream.next().await {
         let msg = match msg {
             Ok(m) => m,
@@ -193,13 +258,22 @@ async fn handle_bridge_connection(
                             };
                             tracing::info!(frame = frame_count, samples = samples.len(), rms = format!("{:.1}", rms), "Capture PCM");
                         }
-                        if capture_tx.send(samples).await.is_err() {
+                        let chunk = CapturedChunk {
+                            samples,
+                            speakers: std::mem::take(&mut pending_speakers),
+                        };
+                        if capture_tx.send(chunk).await.is_err() {
                             break;
                         }
                     }
                     _ => {
                         tracing::debug!(msg_type, "Nieznany typ ramki od JS");
                     }
+                }
+            }
+            Message::Text(text) => {
+                if let Some(speakers) = parse_speakers_frame(&text) {
+                    pending_speakers = speakers;
                 }
             }
             Message::Close(_) => break,

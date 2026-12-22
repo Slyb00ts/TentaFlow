@@ -61,12 +61,13 @@ const ALLOWED_SECTIONS: &[&str] = &[
     "§6 Action",
     "§7 Feedback",
     "§8 Specialized",
+    "§9 Domain-specific",
 ];
 
 /// Wire primitives recognised by the grammar (`types.rs`).
 const PRIMITIVES: &[&str] = &[
     "bool", "u8", "u16", "u32", "u64", "i32", "i64", "f64", "tstr",
-    "BindRef", "StatePath", "Component", "CborMap", "Value",
+    "BindRef", "StatePath", "PathSegment", "Component", "CborMap", "Value",
 ];
 
 /// Recursive descent validator for a wire-string. Mirrors the grammar
@@ -219,13 +220,13 @@ pub fn validate_manifest(m: &ManifestEnvelope) -> Result<ValidationReport, Valid
                 e.name,
             )));
         }
-        let mut wires: HashSet<&str> = HashSet::new();
+        let mut numbers: HashSet<u16> = HashSet::new();
         let mut rusts: HashSet<&str> = HashSet::new();
         for v in &e.variants {
-            if !wires.insert(v.wire.as_str()) {
+            if !numbers.insert(v.number) {
                 return Err(ValidationError::new(format!(
-                    "enums: '{}' has duplicate wire string '{}' (variant {})",
-                    e.name, v.wire, v.rust_name,
+                    "enums: '{}' has duplicate number {} (variant {})",
+                    e.name, v.number, v.rust_name,
                 )));
             }
             if !rusts.insert(v.rust_name.as_str()) {
@@ -250,24 +251,25 @@ pub fn validate_manifest(m: &ManifestEnvelope) -> Result<ValidationReport, Valid
         }
     }
 
-    // 5. Tagged unions: unique wire_kind + unique rust_name per union,
-    //    plus per-variant unique field keys/names.
+    // 5. Tagged unions: unique discriminant + unique rust_name per union,
+    //    plus per-variant unique field keys/names. Key 0 holds the
+    //    discriminant, so no field may use it.
     let mut variants = 0usize;
     let mut variant_fields = 0usize;
     for u in &m.tagged_unions {
-        if u.discriminator_key.is_empty() {
-            return Err(ValidationError::new(format!(
-                "tagged_unions: '{}' has empty discriminator_key",
-                u.name,
-            )));
-        }
-        let mut seen_kinds: HashSet<&str> = HashSet::new();
+        let mut seen_discriminants: HashSet<u16> = HashSet::new();
         let mut seen_variants: HashSet<&str> = HashSet::new();
         for v in &u.variants {
-            if !seen_kinds.insert(v.wire_kind.as_str()) {
+            if !seen_discriminants.insert(v.discriminant) {
                 return Err(ValidationError::new(format!(
-                    "tagged_unions: '{}' has duplicate wire_kind '{}' (variant {})",
-                    u.name, v.wire_kind, v.rust_name,
+                    "tagged_unions: '{}' has duplicate discriminant {} (variant {})",
+                    u.name, v.discriminant, v.rust_name,
+                )));
+            }
+            if let Some(f) = v.fields.iter().find(|f| f.key == 0) {
+                return Err(ValidationError::new(format!(
+                    "tagged_unions: '{}::{}' field '{}' uses key 0, reserved for the discriminant",
+                    u.name, v.rust_name, f.name,
                 )));
             }
             if !seen_variants.insert(v.rust_name.as_str()) {
@@ -526,26 +528,25 @@ mod tests {
             enums: vec![EnumEntry {
                 name: "Tone".into(),
                 variants: vec![
-                    EnumVariant { rust_name: "Primary".into(), wire: "primary".into() },
-                    EnumVariant { rust_name: "Other".into(), wire: "primary".into() },
+                    EnumVariant { rust_name: "Primary".into(), name: "primary".into(), number: 0 },
+                    EnumVariant { rust_name: "Other".into(), name: "other".into(), number: 0 },
                 ],
             }],
             inline_structs: vec![],
             tagged_unions: vec![],
         };
         let err = validate_manifest(&m).unwrap_err();
-        assert!(err.message.contains("duplicate wire string"));
+        assert!(err.message.contains("duplicate number"));
     }
 
     #[test]
-    fn rejects_duplicate_wire_kind_in_union() {
+    fn rejects_duplicate_discriminant_in_union() {
         let mut m = build_manifest();
         if let Some(u) = m.tagged_unions.iter_mut().find(|u| u.variants.len() >= 2) {
-            let other_kind = u.variants[1].wire_kind.clone();
-            u.variants[0].wire_kind = other_kind;
+            u.variants[0].discriminant = u.variants[1].discriminant;
         }
         let err = validate_manifest(&m).unwrap_err();
-        assert!(err.message.contains("duplicate wire_kind"));
+        assert!(err.message.contains("duplicate discriminant"));
     }
 
     #[test]
@@ -601,8 +602,8 @@ mod tests {
         if let Some(e) = m.enums.iter_mut().find(|e| e.variants.len() >= 2) {
             let mut dup = e.variants[1].clone();
             dup.rust_name = e.variants[0].rust_name.clone();
-            // Give it a unique wire so dup-wire check doesn't fire first.
-            dup.wire = format!("__synthetic_{}", e.variants[0].wire);
+            // A unique number so the dup-number check doesn't fire first.
+            dup.number = u16::MAX;
             e.variants.push(dup);
         }
         let err = validate_manifest(&m).unwrap_err();
@@ -615,8 +616,8 @@ mod tests {
         if let Some(u) = m.tagged_unions.iter_mut().find(|u| u.variants.len() >= 2) {
             let mut dup = u.variants[1].clone();
             dup.rust_name = u.variants[0].rust_name.clone();
-            // Unique wire_kind so the kind-dup check doesn't fire first.
-            dup.wire_kind = format!("__synthetic_{}", u.variants[0].wire_kind);
+            // A unique discriminant so that check doesn't fire first.
+            dup.discriminant = u16::MAX;
             u.variants.push(dup);
         }
         let err = validate_manifest(&m).unwrap_err();
@@ -657,12 +658,16 @@ mod tests {
     }
 
     #[test]
-    fn rejects_empty_discriminator_key() {
+    fn rejects_union_field_on_discriminant_key() {
         let mut m = build_manifest();
-        if let Some(u) = m.tagged_unions.iter_mut().next() {
-            u.discriminator_key.clear();
-        }
+        let v = m
+            .tagged_unions
+            .iter_mut()
+            .flat_map(|u| u.variants.iter_mut())
+            .find(|v| !v.fields.is_empty())
+            .expect("a variant with fields");
+        v.fields[0].key = 0;
         let err = validate_manifest(&m).unwrap_err();
-        assert!(err.message.contains("empty discriminator_key"));
+        assert!(err.message.contains("reserved for the discriminant"));
     }
 }

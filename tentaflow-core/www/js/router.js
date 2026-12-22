@@ -73,11 +73,6 @@ export const Router = {
       return false;
     }
 
-    // Zamknij osierocone overlaye (tf-window/tf-modal wizardy dopinane do
-    // <body>, poza #main) - inaczej modal „przecieka" na kolejny widok i blokuje
-    // klikanie. Robimy to per-nawigacja, centralnie, zamiast w każdym module.
-    closeStrayOverlays();
-
     // A screen may hold work that exists nowhere else - the TentaQuant notebook
     // keeps its cells in the view object until a save lands - and `unmount` is
     // told, not asked. `canUnmount` is where a screen ASKS, before anything is
@@ -98,6 +93,13 @@ export const Router = {
       }
       if (!allowed) return false;
     }
+
+    // Zamknij osierocone overlaye (tf-window/tf-modal wizardy dopinane do
+    // <body>, poza #main) - inaczej modal „przecieka" na kolejny widok i blokuje
+    // klikanie. Robimy to per-nawigacja, centralnie, zamiast w każdym module.
+    // Po pytaniu `canUnmount`: odmowa zostawia widok nietknięty, razem z jego
+    // oknem (na przykład z hasłem klucza, którego nie da się pokazać drugi raz).
+    closeStrayOverlays();
 
     // Odpiecie poprzedniego - wspieramy oba style (`unmount` lub `cleanup`),
     // bo niektore widoki drill-down (np. mesh-detail) trzymaja interval'y i
@@ -122,27 +124,7 @@ export const Router = {
     // button meaningful - one entry per navigation, not per repaint.
     this.replaceParams(params);
 
-    // Sidebar active - drill-down views (params != null) are not sidebar items, so
-    // the highlight stays where it was. A screen that IS an item and merely takes
-    // parameters (a tab, a deep link) still moves it onto itself.
-    const ownItem = params && !params.instance
-      && [...document.querySelectorAll('.sidebar .nav-item[data-view]')].some((el) => el.dataset.view === id && !el.dataset.instance);
-    if (!params || ownItem) {
-      document.querySelectorAll('.sidebar .nav-item[data-view]').forEach((el) => {
-        el.classList.toggle('active', el.dataset.view === id);
-      });
-    } else if (params.instance) {
-      // A native app instance IS a sidebar item (one per installed instance),
-      // unlike the drill-down views the branch above skips. Highlight exactly
-      // the instance being opened, so two instances of one package never both
-      // look active.
-      document.querySelectorAll('.sidebar .nav-item[data-view]').forEach((el) => {
-        el.classList.toggle(
-          'active',
-          el.dataset.view === id && el.dataset.instance === params.instance,
-        );
-      });
-    }
+    this.highlightNav(id, params);
 
     const content = document.getElementById('main');
     if (!content) return true;
@@ -203,6 +185,29 @@ export const Router = {
     if (!id || !screens.has(id)) return null;
     const params = query ? Object.fromEntries(new URLSearchParams(query)) : null;
     return { id, params };
+  },
+
+  /// Moves the sidebar highlight onto the item of route `id` / `params`.
+  /// Drill-down views (params without an item of their own) are not sidebar
+  /// items, so the highlight stays where it was. A screen that IS an item and
+  /// merely takes parameters (a tab, a deep link) still moves it onto itself.
+  /// A native app instance is one item per installed instance, so exactly
+  /// the one being opened lights up. A WASM app is the item
+  /// `addon-app:<addonId>`: its route id alone names no item.
+  highlightNav(id, params) {
+    const items = [...document.querySelectorAll('.sidebar .nav-item[data-view]')];
+    const appView = id === 'addon-app' && params?.addonId ? `addon-app:${params.addonId}` : null;
+    let match = null;
+    if (params?.instance) {
+      match = (el) => el.dataset.view === id && el.dataset.instance === params.instance;
+    } else if (appView) {
+      if (!items.some((el) => el.dataset.view === appView)) return;
+      match = (el) => el.dataset.view === appView;
+    } else if (!params || items.some((el) => el.dataset.view === id && !el.dataset.instance)) {
+      match = (el) => el.dataset.view === id;
+    }
+    if (!match) return;
+    for (const el of items) el.classList.toggle('active', match(el));
   },
 
   init(defaultId) {

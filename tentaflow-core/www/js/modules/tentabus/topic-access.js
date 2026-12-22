@@ -36,6 +36,7 @@ import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { usageWarning } from '/js/lib/service-account-usage.js';
 import { patchHtml, setAttr, setRowsIfChanged } from '/js/lib/dom-patch.js';
+import { orgDisplayName } from '/js/lib/org-name.js';
 import { T, fmtCount, fmtDayTime } from '/js/modules/tentabus/format.js';
 import { busSchemaScopeId, topicScopeId, BUS_SCHEMA_REGISTRY } from '/js/modules/access-keys-scopes.js';
 import { windowEl, openChangeWindow, openConfirmWindow } from '/js/modules/tentabus/windows.js';
@@ -641,7 +642,7 @@ export function paintAccessSection(host, view, ctx) {
   patchHtml(host.querySelector('[data-role="keys-actions"]'), siteAdmin
     ? `<tf-button variant="secondary" size="sm" icon="key" data-go="key-issue" ${where.orgId ? '' : 'disabled'}>${escapeHtml(T('access.keys.issue.button'))}</tf-button>`
     : '');
-  const org = view.capabilities?.orgName || T('access.keys.org_unknown');
+  const org = view.capabilities?.orgName ? orgDisplayName(view.capabilities.orgId, view.capabilities.orgName) : T('access.keys.org_unknown');
   const sub = host.querySelector('[data-role="keys-sub"]');
   const subText = siteAdmin
     ? T('access.keys.sub', { instance: view.instanceLabel, org })

@@ -277,7 +277,29 @@ fn run_events_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<
     };
 
     let mut rx = global_broker().subscribe(&scope_key);
+    // Subscribe before checking the mailbox so a completion cannot fall in the gap.
+    let pending = match (&request.scope, actor_id(&ctx)) {
+        (AgentRunEventScope::Session { session_id }, Ok(user)) => {
+            crate::db::repository::session_has_pending_result(&ctx.state.db, session_id, &user)
+                .unwrap_or_else(|error| {
+                    tracing::warn!("Cannot check unread agent results: {error:#}");
+                    false
+                })
+        }
+        _ => false,
+    };
     tokio::spawn(async move {
+        if pending {
+            let event = AgentRunEvent {
+                kind: "mailbox_ready".into(),
+                scope: scope_key.clone(),
+                ..Default::default()
+            };
+            let body = MessageBody::AgentsBody(AgentsPayload::RunEvent(event));
+            if push_chunk_async(&sub, body).await.is_err() {
+                return;
+            }
+        }
         loop {
             match rx.recv().await {
                 Ok(stamped) => {

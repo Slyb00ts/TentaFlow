@@ -176,7 +176,6 @@ fn make_state(db: db::DbPool, permissions: Vec<String>, org_id: Option<String>) 
         memory_limit: 256 * 1024 * 1024,
         router: None,
         oauth_refresh_guard: Arc::new(OAuthRefreshGuard::new()),
-        ui_panels: None,
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     }

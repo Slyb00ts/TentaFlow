@@ -63,6 +63,7 @@ fn disk_mime(path: &str) -> &'static str {
         "wasm" => "application/wasm",
         "json" | "map" => "application/json",
         "png" => "image/png",
+        "mp3" => "audio/mpeg",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "svg" => "image/svg+xml",

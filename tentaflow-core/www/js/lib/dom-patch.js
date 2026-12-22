@@ -47,9 +47,72 @@ export function setRowsIfChanged(table, rows, volatile = null) {
 export function setText(el, text) {
   if (!el) return;
   const next = String(text);
-  if (el.textContent === next) return;
+  const first = el.firstChild;
+  const plain = first?.nodeType === 3 && first === el.lastChild;
+  // Equal text inside a mark still needs unwrapping. Replacing a pressed
+  // text node, on the other hand, can cancel a click in WebKit.
+  if ((!first && !next) || (plain && first.data === next)) return;
   el.__tfHtml = null;
-  el.textContent = next;
+  if (next && plain) first.data = next;
+  else el.textContent = next;
+}
+
+/// Put the retained and new children in order after the caller removed
+/// stale ones. Never detach a focused descendant, including a native
+/// control inside a custom element. The common unchanged path allocates
+/// nothing and causes no DOM writes.
+export function placeChildren(parent, nodes) {
+  let start = 0;
+  let first = parent.firstChild;
+  while (start < nodes.length && nodes[start] === first) {
+    start++;
+    first = first.nextSibling;
+  }
+  if (start === nodes.length) return;
+  let end = nodes.length;
+  let ref = null;
+  let last = parent.lastChild;
+  while (end > start && nodes[end - 1] === last) {
+    ref = last;
+    last = last.previousSibling;
+    end--;
+  }
+  if (first === ref) {
+    for (let i = start; i < end; i++) parent.insertBefore(nodes[i], ref);
+    return;
+  }
+
+  const prior = new Map();
+  for (let node = first; node && node !== ref; node = node.nextSibling) prior.set(node, prior.size);
+  let active = parent.ownerDocument?.activeElement;
+  while (active && active.parentNode !== parent) active = active.parentNode;
+  const anchor = prior.get(active);
+  const focus = anchor == null ? -1 : nodes.indexOf(active, start);
+
+  // The longest increasing subsequence of old positions is the largest
+  // set we can leave in place. Items crossing the focused row have to
+  // move, so excluding them guarantees that the anchor is in the set.
+  const tails = [];
+  for (let i = start; i < end; i++) {
+    const node = nodes[i];
+    const index = prior.get(node);
+    if (index == null || (focus >= 0 && (i < focus) !== (index < anchor))) continue;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (tails[mid].index < index) lo = mid + 1;
+      else hi = mid;
+    }
+    tails[lo] = { node, index, prev: tails[lo - 1] };
+  }
+  let keep = tails[tails.length - 1];
+  for (let i = end - 1; i >= start; i--) {
+    const node = nodes[i];
+    if (keep?.node === node) keep = keep.prev;
+    else parent.insertBefore(node, ref);
+    ref = node;
+  }
 }
 
 /// Writes `html` into `host` only when it differs from what was last written

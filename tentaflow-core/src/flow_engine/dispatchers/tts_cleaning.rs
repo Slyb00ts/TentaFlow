@@ -10,5 +10,6 @@ use async_trait::async_trait;
 
 #[async_trait]
 pub trait TtsCleaningStore: Send + Sync {
-    async fn clean(&self, text: &str) -> Result<String>;
+    /// `language` selects the rules written for it; None applies all.
+    async fn clean(&self, text: &str, language: Option<&str>) -> Result<String>;
 }

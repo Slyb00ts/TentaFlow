@@ -19,11 +19,11 @@ import {
   TONES,
   requireEnum, requireBool, requireU16, requireString, assertOnlyKnownFields,
   parseChartAxis, parseChartLegend,
-  ID_RE,
 } from './data-chart-shared.js';
 import {
   toComponentAxis, bindSeriesProperty, bridgeChartEvents, parseLineChartLikeSeries,
 } from './data-line-chart-renderer.js';
+import { checkLimits } from './ui-limits.js';
 
 export const BAR_CHART_TAG = 0x0217;
 export const STACKED_BAR_TAG = 0x021A;
@@ -53,7 +53,7 @@ function renderBarChart(component, ctx) {
   if (legendRaw == null) throw new TypeError('BarChart.legend is required');
   const legend = parseChartLegend(legendRaw, 'BarChart.legend');
   const heightPx = requireU16(ctx.readField(component.fields, 6), 'BarChart.height_px');
-  if (heightPx === 0) throw new TypeError('BarChart.height_px must be > 0');
+  checkLimits('BarChart', { height_px: heightPx });
   if ((stacking === 'stacked' || stacking === 'percent') && yAxis.scale === 'log') {
     throw new TypeError(`BarChart.stacking=${stacking} incompatible with y_axis.scale=log`);
   }
@@ -98,7 +98,6 @@ function parseStackSegment(raw, ctx) {
     switch (k) {
       case 0: {
         const id = requireString(v, `${ctx}.id`);
-        if (!ID_RE.test(id)) throw new TypeError(`${ctx}.id: invalid grammar`);
         s.id = id;
         break;
       }
@@ -117,21 +116,15 @@ function renderStackedBar(component, ctx) {
   assertOnlyKnownFields(component.fields, STACKED_BAR_FIELD_KEYS, 'StackedBar');
 
   const segmentsRaw = ctx.readField(component.fields, 0);
-  if (!Array.isArray(segmentsRaw) || segmentsRaw.length === 0) {
-    throw new TypeError('StackedBar.segments: expected non-empty Array<StackSegment>');
-  }
+  if (!Array.isArray(segmentsRaw)) throw new TypeError('StackedBar.segments: expected Array<StackSegment>');
+  checkLimits('StackedBar', { segments: segmentsRaw });
   const segments = segmentsRaw.map((s, i) => parseStackSegment(s, `StackedBar.segments[${i}]`));
-  const seenIds = new Set();
-  for (const seg of segments) {
-    if (seenIds.has(seg.id)) throw new TypeError(`StackedBar.segments: duplicate id '${seg.id}'`);
-    seenIds.add(seg.id);
-  }
   const totalBind = ctx.readField(component.fields, 1);
   if (totalBind == null) throw new TypeError('StackedBar.total is required (BindRef)');
   const showLegend = requireBool(ctx.readField(component.fields, 2), 'StackedBar.show_legend');
   const showPercentages = requireBool(ctx.readField(component.fields, 3), 'StackedBar.show_percentages');
   const heightPx = requireU16(ctx.readField(component.fields, 4), 'StackedBar.height_px');
-  if (heightPx === 0) throw new TypeError('StackedBar.height_px must be > 0');
+  checkLimits('StackedBar', { height_px: heightPx });
 
   const el = document.createElement('tf-bar-chart');
   el.mode = 'single';

@@ -19,11 +19,20 @@
 //       it went (close(), Escape, a router clearing the screen, remove()), so
 //       the code that opened it can release what it held.
 //
+//       Event `closing` - fired once the close is accepted, before the closing
+//       animation. From then on the window is inert: no click, key or field
+//       inside it acts any more, so an answer read from it must be settled here.
+//
 //       The `modal` attribute puts a dimmed, blurred backdrop behind the
 //       window for as long as it is in the document: the page underneath is
 //       shown but out of reach, and the backdrop leaves with the window
 //       however it closes. Tab and Shift+Tab stay inside a modal window;
-//       it takes focus when it opens and gives it back when it goes.
+//       it takes focus when it opens and gives it back once its close is
+//       accepted, through the overlay stack (overlay-stack.js).
+//
+//       Property `opener` - the element a modal window gives focus back to,
+//       set before it is added to the page when it is not the focused one
+//       (a button a click did not focus, as Safari leaves it).
 //
 //       The `sheet` attribute - on a phone (<= 640px) the window docks to the
 //       bottom edge as a bottom sheet instead of floating in the middle. Pure
@@ -46,12 +55,10 @@ import { adoptControlsInto, injectSpriteIntoShadow } from './shared-styles.js';
 import { Sfx } from '/js/lib/sfx.js';
 import { I18n } from '/js/i18n.js';
 import { escapeHtml } from '/js/utils.js';
+import { raiseOverlay, dropOverlay, openOverlay, closeOverlay, detachOverlay, openedOverlays } from './overlay-stack.js';
 
-let _zCounter = 1000;
-
-export function nextOverlayLayer() {
-  return ++_zCounter;
-}
+// The lowest layer of a window on the overlay stack.
+const WINDOW_LAYER = 1001;
 
 class TfWindow extends HTMLElement {
   static get observedAttributes() {
@@ -74,10 +81,12 @@ class TfWindow extends HTMLElement {
     this._footerEl = null;
     this._resizeHandle = null;
     this._backdrop = null;
+    this.opener = null;
 
     this._drag = null;
     this._resize = null;
     this._userMoved = false;
+    this._userSized = false;
     this._centerMode = { x: true, y: true };
     this._resizeObserver = null;
 
@@ -93,7 +102,6 @@ class TfWindow extends HTMLElement {
     this._onViewportResize = this._onViewportResize.bind(this);
     this._onWinResize = this._onWinResize.bind(this);
     this._onOpenAnimEnd = this._onOpenAnimEnd.bind(this);
-    this._onKeyDown = this._onKeyDown.bind(this);
   }
 
   connectedCallback() {
@@ -101,16 +109,14 @@ class TfWindow extends HTMLElement {
       this._backdrop = document.createElement('div');
       this._backdrop.className = 'tf-window-backdrop';
       this.before(this._backdrop);
-      // The opener may sit inside a shadow root (a row button of tf-table).
-      let opener = document.activeElement;
-      while (opener?.shadowRoot?.activeElement) opener = opener.shadowRoot.activeElement;
-      this._returnFocus = opener;
-      requestAnimationFrame(() => { if (this.isConnected && !this.contains(document.activeElement)) this.focusFirst(); });
     }
     if (!this._win) this._build();
     this._applyAttrs();
     this._positionInitial();
-    this._bringToFront();
+    // A modal window takes focus and gives it back through the overlay stack,
+    // like a dialog; one moved to another parent keeps its entry.
+    if (this.hasAttribute('modal') && !openedOverlays().includes(this)) openOverlay(this, this.opener);
+    else raiseOverlay(this);
     // animacja otwarcia
     this._win.classList.add('tf-window-opening');
     this._win.addEventListener('animationend', this._onOpenAnimEnd);
@@ -124,26 +130,22 @@ class TfWindow extends HTMLElement {
     }
     window.addEventListener('resize', this._onViewportResize);
     window.addEventListener('orientationchange', this._onViewportResize);
-    // ESC closes the top-most window (re-uses the close-request cancelable
-    // event so consumers can intercept and prompt e.g. for unsaved changes).
-    document.addEventListener('keydown', this._onKeyDown);
   }
 
   disconnectedCallback() {
     // A window moved to another parent is disconnected and connected again at
     // once; only one that stays out of the document has closed.
     queueMicrotask(() => { if (!this.isConnected) this.dispatchEvent(new CustomEvent('closed')); });
+    dropOverlay(this);
+    detachOverlay(this);
     if (this._backdrop) {
       this._backdrop.remove();
       this._backdrop = null;
-      if (this._returnFocus?.isConnected) this._returnFocus.focus?.();
-      this._returnFocus = null;
     }
     window.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('pointerup', this._onPointerUp);
     window.removeEventListener('resize', this._onViewportResize);
     window.removeEventListener('orientationchange', this._onViewportResize);
-    document.removeEventListener('keydown', this._onKeyDown);
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -414,29 +416,34 @@ class TfWindow extends HTMLElement {
     this._recenterIfNeeded();
   }
 
-  _onKeyDown(e) {
-    if (e.key !== 'Escape' && !(e.key === 'Tab' && this.hasAttribute('modal'))) return;
+  // Escape and Tab while this window is on top (overlay-stack.js). Escape
+  // closes it through the cancelable close-request, so consumers can
+  // intercept and prompt e.g. for unsaved changes.
+  _overlayKey(e) {
+    if (e.key === 'Tab' && !this.hasAttribute('modal')) return;
+    // An Escape a menu or field inside already took is not for the window.
+    if (e.key === 'Escape' && e.defaultPrevented) return;
     if (this._closing || !this._win) return;
     if (this._win.classList.contains('minimized')) return;
-    // Only the top-most window reacts; lower windows ignore ESC so the
-    // stack behaves like a true modal pile.
-    if (!this._isTopmost()) return;
-    const menu = [...document.querySelectorAll('tf-menu[open]')]
-      .find((item) => this.contains(item.anchor) && item.contains(document.activeElement));
-    if (menu) return;
     if (e.key === 'Tab') { this._trapTab(e); return; }
+    e.preventDefault();
     this.close();
   }
 
-  _isTopmost() {
-    const mine = parseInt(this._win.style.zIndex || '0', 10);
-    let topZ = mine;
-    document.querySelectorAll('tf-window').forEach((w) => {
-      if (w === this || !w._win) return;
-      const z = parseInt(w._win.style.zIndex || '0', 10);
-      if (z > topZ) topZ = z;
-    });
-    return mine >= topZ;
+  // Its place on the overlay stack (overlay-stack.js). A modal window's
+  // backdrop shares its layer and comes first in the page, so it paints right
+  // under the window and over every window and dialog under it.
+  get _layerFloor() { return WINDOW_LAYER; }
+  _applyLayer(z) {
+    if (this._backdrop) this._backdrop.style.zIndex = String(z);
+    this._win.style.zIndex = String(z);
+  }
+  _blocksPage() { return this.hasAttribute('modal'); }
+  _closed() { return !this.isConnected || !!this._closing; }
+
+  // Focus into the body, unless it is already inside.
+  _focusInto() {
+    if (!this.contains(document.activeElement)) this.focusFirst();
   }
 
   // Focusable controls of a modal window in Tab order: its header controls,
@@ -475,19 +482,16 @@ class TfWindow extends HTMLElement {
       const curW = parseInt(this._win.style.width || '0', 10);
       const maxH = Math.max(200, window.innerHeight - 24);
       const maxW = Math.max(320, window.innerWidth - 24);
-      if (curH > maxH) this._win.style.height = `${maxH}px`;
-      if (curW > maxW) this._win.style.width = `${maxW}px`;
+      // The asked-for size comes back when the viewport grows again (a phone turned, a window widened),
+      // unless the user has sized the window by hand.
+      const reqH = this._userSized ? 0 : parseInt(this.getAttribute('height') || '0', 10);
+      const reqW = this._userSized ? 0 : parseInt(this.getAttribute('width') || '0', 10);
+      if (reqH) this._win.style.height = `${Math.min(reqH, maxH)}px`;
+      else if (curH > maxH) this._win.style.height = `${maxH}px`;
+      if (reqW) this._win.style.width = `${Math.min(reqW, maxW)}px`;
+      else if (curW > maxW) this._win.style.width = `${maxW}px`;
     }
     this._recenterIfNeeded();
-  }
-
-  // A modal window's backdrop sits right under it, so it also covers every
-  // window opened before it (the folder picker under a folder-name prompt),
-  // not only the page: those are out of reach until the modal one goes.
-  _bringToFront() {
-    const backdropLayer = nextOverlayLayer();
-    this._win.style.zIndex = String(nextOverlayLayer());
-    if (this._backdrop) this._backdrop.style.zIndex = String(backdropLayer);
   }
 
   // ========== controls ==========
@@ -531,11 +535,11 @@ class TfWindow extends HTMLElement {
     if (!this._win.classList.contains('minimized')) return;
     if (e.composedPath().some((el) => el.classList && el.classList.contains('tf-window-control'))) return;
     this._win.classList.remove('minimized');
-    this._bringToFront();
+    raiseOverlay(this);
   }
 
   _onPointerDownFront() {
-    this._bringToFront();
+    raiseOverlay(this);
   }
 
   _toggleClass(cls) {
@@ -568,6 +572,11 @@ class TfWindow extends HTMLElement {
       if (evt.defaultPrevented) return;
     }
     this._closing = true;
+    this.inert = true;
+    // Focus goes back now, not after the animation: an overlay opened while
+    // this one fades keeps it.
+    closeOverlay(this);
+    this.dispatchEvent(new CustomEvent('closing'));
     Sfx.play('window-close');
     this._win.classList.add('tf-window-closing');
     setTimeout(() => {
@@ -590,7 +599,7 @@ class TfWindow extends HTMLElement {
       origY: r.top,
       pointerId: e.pointerId,
     };
-    this._bringToFront();
+    raiseOverlay(this);
     try { this._header.setPointerCapture(e.pointerId); } catch (_) { /* ignored */ }
     window.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('pointerup', this._onPointerUp);
@@ -623,6 +632,7 @@ class TfWindow extends HTMLElement {
     }
     if (this._resize) {
       this._userMoved = true;
+      this._userSized = true;
       const minW = parseInt(this.getAttribute('min-width'), 10) || 320;
       const minH = parseInt(this.getAttribute('min-height'), 10) || 200;
       const nw = Math.max(minW, this._resize.origW + (e.clientX - this._resize.startX));
@@ -685,16 +695,6 @@ TfWindow.open = function openWindow(opts = {}) {
   } = opts;
 
   return new Promise((resolve) => {
-    let backdrop = null;
-    if (modal) {
-      backdrop = document.createElement('div');
-      backdrop.className = 'tf-window-backdrop';
-      // Own layer from the first paint: without one the backdrop falls back to
-      // its stylesheet's and can sit under a window that is already open.
-      backdrop.style.zIndex = String(nextOverlayLayer());
-      document.body.appendChild(backdrop);
-    }
-
     // Helper bound after window is created; supports both modal backdrop click
     // and the outside-pointer path. Goes through the cancelable close-request
     // event so consumers (e.g. install wizard) can intercept for dirty checks.
@@ -717,6 +717,7 @@ TfWindow.open = function openWindow(opts = {}) {
     if (height) win.setAttribute('height', String(height));
     win.setAttribute('initial-x', String(initialX));
     win.setAttribute('initial-y', String(initialY));
+    if (modal) win.setAttribute('modal', '');
 
     const bodyWrap = document.createElement('div');
     bodyWrap.slot = 'body';
@@ -738,7 +739,6 @@ TfWindow.open = function openWindow(opts = {}) {
     const finalize = () => {
       if (resolved) return;
       resolved = true;
-      if (backdrop && backdrop.isConnected) backdrop.remove();
       resolve({ action: lastAction });
     };
 
@@ -782,10 +782,8 @@ TfWindow.open = function openWindow(opts = {}) {
     });
 
     document.body.appendChild(win);
-
-    if (backdrop) {
-      backdrop.addEventListener('click', requestClose);
-    }
+    // The window puts the backdrop of a modal one right before itself.
+    if (modal) win.previousElementSibling.addEventListener('click', requestClose);
   });
 };
 

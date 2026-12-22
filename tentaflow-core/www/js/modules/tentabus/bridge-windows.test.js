@@ -67,29 +67,37 @@ const kafkaDetail = () => {
   return d;
 };
 
-test('moving the read position sends the target and, for a date, the time; a refused login holds the button', async () => {
+test('moving the read position counts a dry run first, then sends the target and, for a date, the time; a refused login holds the button', async () => {
   const calls = [];
-  const api = { cursorReset: async (...args) => { calls.push(args); return { cursorRemoved: 0 }; } };
+  const answer = { previous: [{ topic: 'lab.in', partition: 0, nextOffset: 4 }], positions: [{ topic: 'lab.in', partition: 0, nextOffset: 9, highWatermark: 9 }] };
+  const api = { cursorReset: async (...args) => { calls.push(args); return args[4] ? answer : { cursorRemoved: 0 }; } };
+  const saved = () => calls.filter((c) => !c[4]);
   const d = kafkaDetail();
   let done = null;
-  const win = W.openCursorMoveWindow({ api, detail: d, route: d.config.routes[0], figure: { positions: [{ topic: 'lab.in', partition: 0, nextOffset: 4, highWatermark: 9, lastTsMs: 1_700_000_000_000 }] }, describeError: String, onDone: (r) => { done = r; } });
+  // The route is paused: its card figures are old, so the window must not promise to resume it and must count from the server.
+  const win = W.openCursorMoveWindow({ api, detail: d, route: d.config.routes[0], figure: { state: 'paused_by_admin', positions: [{ topic: 'lab.in', partition: 0, nextOffset: 4, highWatermark: 9, lastTsMs: 1_700_000_000_000 }] }, describeError: String, onDone: (r) => { done = r; } });
   const save = win.querySelector('[data-act="save"]');
+  await tick();
+  assert.deepEqual(calls[0], ['b1', 'k1', 'latest', null, true], 'the end is preselected and asked as a dry run');
+  assert.match(norm(win.textContent), /Pominiesz 5 wiadomości/);
+  assert.doesNotMatch(norm(win.textContent), /wznowi czytanie/);
   assert.equal(save.hasAttribute('disabled'), false, 'the end is preselected, as the mockup shows');
   change(win.querySelector('[data-role="to"]'), { value: 'start' });
   save.click();
   await tick();
-  assert.deepEqual(calls[0], ['b1', 'k1', 'earliest', null]);
+  assert.deepEqual(saved()[0], ['b1', 'k1', 'earliest', null]);
   assert.ok(done);
 
   const dated = W.openCursorMoveWindow({ api, detail: d, route: d.config.routes[0], describeError: String, onDone: () => {} });
   change(dated.querySelector('[data-role="to"]'), { value: 'date' });
   assert.equal(dated.querySelector('[data-act="save"]').hasAttribute('disabled'), true, 'a date is needed');
   typeInto(dated.querySelector('[data-field="at"]'), '2026-11-29 14:19');
+  await tick();
   assert.equal(dated.querySelector('[data-act="save"]').hasAttribute('disabled'), false);
   dated.querySelector('[data-act="save"]').click();
   await tick();
-  assert.equal(calls[1][2], 'timestamp');
-  assert.equal(typeof calls[1][3], 'number');
+  assert.equal(saved()[1][2], 'timestamp');
+  assert.equal(typeof saved()[1][3], 'number');
 
   const refused = W.openCursorMoveWindow({ api, detail: d, route: d.config.routes[0], state: 'access_refused', describeError: String, onDone: () => {} });
   change(refused.querySelector('[data-role="to"]'), { value: 'start' });

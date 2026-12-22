@@ -14,7 +14,6 @@ crate-type = ["cdylib"]
 [dependencies]
 tentaflow-addon-sdk = { workspace = true }
 tentaflow-sdk-spec = { workspace = true }
-minicbor = { workspace = true, features = ["alloc"] }
 serde_json = { workspace = true, default-features = true }
 serde = { workspace = true, features = ["derive"] }
 

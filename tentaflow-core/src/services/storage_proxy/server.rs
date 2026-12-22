@@ -7,16 +7,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rusqlite::OptionalExtension;
-use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
 use tentaflow_protocol::mesh::{
     StorageProxyRequestKind, StorageProxyRequestPayload, StorageProxyResponseKind,
-    StorageProxyResponsePayload, StorageValueWire,
+    StorageProxyResponsePayload,
 };
 
-use crate::addon::storage_sql_exec::{exec_for_addon, query_for_addon, query_one_for_addon};
+use crate::addon::host_functions::storage::kv_resource_id;
+use crate::addon::storage_sql_exec::{
+    exec_for_addon, proxy_tables, query_for_addon, query_one_for_addon, transaction_for_addon,
+    SqlWriteContext,
+};
 use crate::db::{repository, DbPool};
 use crate::mesh::iroh_manager::IrohMeshManager;
+use crate::services::storage_proxy::{sql_to_wire, wire_to_json};
 
 const MAX_BLOB_PROXY_CHUNK_BYTES: u32 = 1024 * 1024;
 
@@ -28,8 +32,15 @@ pub async fn handle_request(
     payload: StorageProxyRequestPayload,
 ) {
     let blob_root = crate::paths::tentaflow_home().to_path_buf();
-    let response =
-        execute_request_with_blob_root(&db, &local_node_id, &from_node_id, payload, &blob_root);
+    let peer = from_node_id.clone();
+    let Ok(response) = tokio::task::spawn_blocking(move || {
+        execute_request_with_blob_root(&db, &local_node_id, &peer, payload, &blob_root)
+    })
+    .await
+    else {
+        tracing::warn!(peer = %from_node_id, "StorageProxyRequest worker stopped");
+        return;
+    };
     match crate::mesh::cbor::encode(&response) {
         Ok(bytes) => {
             if let Err(e) = iroh
@@ -62,10 +73,18 @@ fn execute_request_with_blob_root(
     blob_root: &Path,
 ) -> StorageProxyResponsePayload {
     let request_id = payload.request_id.clone();
+    let Ok(epoch) = repository::get_sync_permission_epoch(db, &payload.org_id) else {
+        return error_response(
+            request_id,
+            local_node_id,
+            "storage policy unavailable".into(),
+        );
+    };
     let response = match validate_authority(db, local_node_id, &payload) {
         Ok(()) => {
             let proxy_action = match &payload.kind {
-                StorageProxyRequestKind::SqlExec { .. } => "write",
+                StorageProxyRequestKind::SqlExec { .. }
+                | StorageProxyRequestKind::SqlTransaction { .. } => "write",
                 StorageProxyRequestKind::SqlQuery { .. } => "read",
                 StorageProxyRequestKind::KvGet { .. } => "read",
                 StorageProxyRequestKind::KvSet { .. } => "write",
@@ -77,16 +96,61 @@ fn execute_request_with_blob_root(
             if let Err(message) = validate_proxy_access(db, from_node_id, &payload, proxy_action) {
                 return error_response(request_id, local_node_id, message);
             }
+            if let Err(message) = validate_operation(db, local_node_id, from_node_id, &payload) {
+                return error_response(request_id, local_node_id, message);
+            }
+            if repository::get_sync_permission_epoch(db, &payload.org_id).ok() != Some(epoch) {
+                return error_response(request_id, local_node_id, "storage policy changed".into());
+            }
+            let sql_context = |user_id| {
+                Some(SqlWriteContext {
+                    user_id,
+                    policy: Some((db, epoch)),
+                })
+            };
             match payload.kind {
+                StorageProxyRequestKind::SqlTransaction { statements } => {
+                    let prepared: Result<Vec<_>, _> = statements
+                        .into_iter()
+                        .map(|(query, params)| {
+                            params
+                                .into_iter()
+                                .map(wire_to_json)
+                                .collect::<Result<Vec<_>, _>>()
+                                .map(|values| (query, values))
+                        })
+                        .collect();
+                    match prepared.and_then(|rows| {
+                        transaction_for_addon(
+                            &payload.org_id,
+                            &payload.addon_id,
+                            &rows,
+                            sql_context(payload.actor_user_id),
+                        )
+                    }) {
+                        Ok(total) => StorageProxyResponseKind::SqlTransaction {
+                            rows_affected_total: total.max(0) as u64,
+                        },
+                        Err(error) => StorageProxyResponseKind::Error {
+                            code: error.kind().to_string(),
+                            message: error.kind().to_string(),
+                        },
+                    }
+                }
                 StorageProxyRequestKind::SqlExec { query, params } => {
-                    let params = params.into_iter().map(wire_to_json).collect::<Vec<_>>();
-                    match exec_for_addon(
-                        &payload.org_id,
-                        &payload.addon_id,
-                        &query,
-                        &params,
-                        payload.actor_user_id,
-                    ) {
+                    match params
+                        .into_iter()
+                        .map(wire_to_json)
+                        .collect::<Result<Vec<_>, _>>()
+                        .and_then(|params| {
+                            exec_for_addon(
+                                &payload.org_id,
+                                &payload.addon_id,
+                                &query,
+                                &params,
+                                sql_context(payload.actor_user_id),
+                            )
+                        }) {
                         Ok((rows_affected, last_insert_id)) => StorageProxyResponseKind::SqlExec {
                             rows_affected,
                             last_insert_id,
@@ -103,20 +167,43 @@ fn execute_request_with_blob_root(
                     one,
                     limit,
                 } => {
-                    let params = params.into_iter().map(wire_to_json).collect::<Vec<_>>();
-                    let result = if one {
-                        query_one_for_addon(&payload.org_id, &payload.addon_id, &query, &params)
-                    } else {
-                        query_for_addon(
-                            &payload.org_id,
-                            &payload.addon_id,
-                            &query,
-                            &params,
-                            limit.map(|v| v as usize),
-                        )
-                    };
+                    let result = params
+                        .into_iter()
+                        .map(wire_to_json)
+                        .collect::<Result<Vec<_>, _>>()
+                        .and_then(|params| {
+                            if one {
+                                query_one_for_addon(
+                                    &payload.org_id,
+                                    &payload.addon_id,
+                                    &query,
+                                    &params,
+                                )
+                                .map(|out| StorageProxyResponseKind::SqlOne {
+                                    row: out
+                                        .row
+                                        .map(|row| row.into_iter().map(sql_to_wire).collect()),
+                                })
+                            } else {
+                                query_for_addon(
+                                    &payload.org_id,
+                                    &payload.addon_id,
+                                    &query,
+                                    &params,
+                                    limit.map(|v| v as usize),
+                                )
+                                .map(|out| StorageProxyResponseKind::SqlRows {
+                                    columns: out.columns,
+                                    rows: out
+                                        .rows
+                                        .into_iter()
+                                        .map(|row| row.into_iter().map(sql_to_wire).collect())
+                                        .collect(),
+                                })
+                            }
+                        });
                     match result {
-                        Ok(value) => sql_json_to_response(value, one),
+                        Ok(reply) => reply,
                         Err(e) => StorageProxyResponseKind::Error {
                             code: e.kind().to_string(),
                             message: e.to_string(),
@@ -260,6 +347,89 @@ fn error_response(
     }
 }
 
+fn validate_operation(
+    db: &DbPool,
+    local: &str,
+    peer: &str,
+    payload: &StorageProxyRequestPayload,
+) -> Result<(), String> {
+    use crate::collab::authority;
+    use StorageProxyRequestKind::*;
+    let org = &payload.org_id;
+    let addon = &payload.addon_id;
+    let denied = || "storage operation denied".to_string();
+    if peer != payload.from_node_id
+        || !authority::same_environment(db, peer).unwrap_or(false)
+        || repository::get_addon_enabled(db, addon).ok().flatten() != Some(true)
+    {
+        return Err(denied());
+    }
+    let (permission, queries) = match &payload.kind {
+        SqlQuery { query, .. } => ("sql.read", vec![query.as_str()]),
+        SqlExec { query, .. } => ("sql.write", vec![query.as_str()]),
+        SqlTransaction { statements } => (
+            "sql.write",
+            statements.iter().map(|(query, _)| query.as_str()).collect(),
+        ),
+        KvGet { instance_id, key }
+        | KvSet {
+            instance_id, key, ..
+        }
+        | KvDelete { instance_id, key } => {
+            if payload.resource_type != "addon.kv"
+                || payload.resource_id != kv_resource_id(instance_id, key)
+            {
+                return Err(denied());
+            }
+            ("storage", Vec::new())
+        }
+        KvList { .. } => {
+            if payload.resource_type != "addon.kv" || !payload.resource_id.is_empty() {
+                return Err(denied());
+            }
+            ("storage", Vec::new())
+        }
+        BlobGetChunk { .. } => ("file.read", Vec::new()),
+        BlobPutChunk { .. } => ("file.write", Vec::new()),
+    };
+    if let Some(user) = payload.actor_user_id.as_deref() {
+        authority::authorize_actor(db, peer, org, addon, user, &[permission])
+            .map_err(|_| denied())?;
+    } else if permission != "storage" || payload.resource_type != "addon.kv" {
+        // The userless KV service has an explicit per-key node grant.
+        // No such system identity exists for room, SQL or blob operations.
+        return Err(denied());
+    }
+    if !matches!(permission, "sql.read" | "sql.write") {
+        return Ok(());
+    }
+    let touched = proxy_tables(org, addon, queries).map_err(|_| denied())?;
+    if !payload.resource_id.is_empty()
+        || !touched.contains(&(payload.resource_type.clone(), permission == "sql.write"))
+    {
+        return Err(denied());
+    }
+    for (table, write) in touched {
+        let rule = repository::get_effective_sync_policy(db, org, addon, &table, "")
+            .map_err(|_| denied())?
+            .ok_or_else(denied)?;
+        if !rule.is_enabled
+            || !rule.mode.is_authority_backed()
+            || rule.authority_node_id.as_deref() != Some(local)
+        {
+            return Err(denied());
+        }
+        let action = if write { "write" } else { "read" };
+        if !repository::can_node_access_sync_resource(db, peer, org, addon, &table, "", action)
+            .map_err(|_| denied())?
+            .allowed
+        {
+            return Err(denied());
+        }
+    }
+    Ok(())
+}
+
 fn validate_authority(
     db: &DbPool,
     local_node_id: &str,
@@ -312,45 +482,6 @@ fn validate_proxy_access(
         "node {from_node_id} cannot use {node_action}: {}",
         node_decision.reason
     ))
-}
-
-fn sql_json_to_response(value: JsonValue, one: bool) -> StorageProxyResponseKind {
-    if one {
-        let row = value
-            .get("row")
-            .and_then(|row| row.as_array())
-            .map(|row| row.iter().map(json_to_wire).collect::<Vec<_>>());
-        return StorageProxyResponseKind::SqlOne { row };
-    }
-    let columns = value
-        .get("columns")
-        .and_then(|v| v.as_array())
-        .map(|columns| {
-            columns
-                .iter()
-                .filter_map(|column| column.as_str().map(str::to_string))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let rows = value
-        .get("rows")
-        .and_then(|v| v.as_array())
-        .map(|rows| {
-            rows.iter()
-                .filter_map(|row| row.as_array())
-                .map(|row| row.iter().map(json_to_wire).collect::<Vec<_>>())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    StorageProxyResponseKind::SqlRows { columns, rows }
-}
-
-fn json_to_wire(value: &JsonValue) -> StorageValueWire {
-    crate::services::storage_proxy::json_to_wire(value)
-}
-
-fn wire_to_json(value: StorageValueWire) -> JsonValue {
-    crate::services::storage_proxy::wire_to_json(value)
 }
 
 fn kv_get(
@@ -667,6 +798,21 @@ mod tests {
     }
 
     fn seed_central_kv_access(db: &DbPool) {
+        repository::add_trusted_node(
+            db,
+            "client-node",
+            "client-pub",
+            "client",
+            "authority-node",
+            None,
+        )
+        .unwrap();
+        repository::set_trusted_node_environment(db, "client-node", Default::default()).unwrap();
+        db.write().unwrap().execute(
+            "INSERT INTO addons (addon_id, name, version, package_id, package_version, is_enabled, installed_bundle_hash, manifest_json)
+             VALUES ('kv-addon', 'kv-addon', '1', 'kv-addon', '1', 1, 'kv', '{}')",
+            [],
+        ).unwrap();
         repository::upsert_sync_node_identity(
             db,
             "authority-node",
@@ -697,7 +843,7 @@ mod tests {
             crate::services::org::DEFAULT_ORG_ID,
             "kv-addon",
             Some("addon.kv"),
-            Some("kv-resource"),
+            Some(&kv_resource_id("inst", "name")),
             "authority_write",
             Some("authority-node"),
             None,
@@ -709,7 +855,7 @@ mod tests {
             crate::services::org::DEFAULT_ORG_ID,
             "kv-addon",
             "addon.kv",
-            "kv-resource",
+            &kv_resource_id("inst", "name"),
             "node",
             "client-node",
             "read",
@@ -721,7 +867,7 @@ mod tests {
             crate::services::org::DEFAULT_ORG_ID,
             "kv-addon",
             "addon.kv",
-            "kv-resource",
+            &kv_resource_id("inst", "name"),
             "node",
             "client-node",
             "write",
@@ -745,7 +891,7 @@ mod tests {
                 org_id: crate::services::org::DEFAULT_ORG_ID.to_string(),
                 addon_id: "kv-addon".to_string(),
                 resource_type: "addon.kv".to_string(),
-                resource_id: "kv-resource".to_string(),
+                resource_id: kv_resource_id("inst", "name"),
                 actor_user_id: None,
                 kind: StorageProxyRequestKind::KvSet {
                     instance_id: "inst".to_string(),
@@ -769,7 +915,7 @@ mod tests {
                 org_id: crate::services::org::DEFAULT_ORG_ID.to_string(),
                 addon_id: "kv-addon".to_string(),
                 resource_type: "addon.kv".to_string(),
-                resource_id: "kv-resource".to_string(),
+                resource_id: kv_resource_id("inst", "name"),
                 actor_user_id: None,
                 kind: StorageProxyRequestKind::KvGet {
                     instance_id: "inst".to_string(),

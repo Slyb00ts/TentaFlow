@@ -5,17 +5,21 @@
 
 use super::types::{
     OperationSummary,
-    decode, encode, partition_materialization_order, AppendResult, BaselineEpoch, CompactionPolicy,
-    HybridLogicalTimestamp, InboxEntry, LedgerResult, NewSyncOperation, NodeChainEntry,
+    decode, encode, partition_materialization_order, AddonStore, AppendResult, BaselineEpoch,
+    CompactionPolicy,
+    HybridLogicalTimestamp, InboxEntry, InboxStore, LedgerResult, NewSyncOperation, NodeChainEntry,
     NodeEnvironment, NodeFrontierEntry, NodeHead, NodeLogQuery, OperationId, OperationQuery,
     OutboxEntry, PartitionId, PeerId, RedactedRecord, RepairQueueEntry, SnapshotId,
-    SyncLedgerError, SyncLedgerStore, SyncOperation, SyncOperationSigner, SyncOperationVerifier,
+    SyncLedgerError, SyncLedgerStore, SyncOperation, SyncOperationBody, SyncOperationSigner,
+    SyncOperationVerifier,
     SyncSnapshot, SyncTarget,
 };
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
 use parking_lot::Mutex;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::hash::Hash;
+use std::ops::Bound;
 use std::path::Path;
 
 // Operations are content-addressed by op_id. `node_log` is the per-node chain
@@ -37,6 +41,17 @@ const REPAIR_QUEUE: &str = "repair_queue";
 const SNAPSHOTS: &str = "snapshots";
 const META: &str = "meta";
 const OPERATION_SUMMARIES: &str = "operation_summaries";
+/// Bookkeeping of addon-SQL retention: per-author scan cursors, the newest
+/// operation of every supersession key, and superseded operations waiting until
+/// they may be compacted. Derived from `node_log` + `operations`, so a wipe only
+/// restarts the scan.
+const RETENTION: &str = "retention";
+const RETENTION_CURSOR: u8 = b'c';
+const RETENTION_ROW: u8 = b'r';
+const RETENTION_UNKEYED: u8 = b'u';
+const RETENTION_CANDIDATE: u8 = b'p';
+const RETENTION_INBOX_CURSOR: u8 = b'i';
+const RETENTION_FILE_CANDIDATE: u8 = b'f';
 const META_EPOCH_KEY: &[u8] = b"baseline_epoch";
 const META_ENVIRONMENT_KEY: &[u8] = b"node_environment";
 const META_HLC_KEY: &[u8] = b"hlc_state";
@@ -76,6 +91,7 @@ pub struct FjallSyncLedgerStore {
     // Derived cache of per-operation routing summaries; rebuilt lazily from
     // `operations`, so no mutation path has to keep it in step.
     operation_summaries: Keyspace,
+    retention: Keyspace,
     // Guards only the LOCAL node's head: a node is single-writer over its own
     // chain, so this serializes node_seq minting without blocking reads.
     append_lock: Mutex<()>,
@@ -97,7 +113,7 @@ pub struct FjallSyncLedgerStore {
     // the cost of the disk is paid once per interval and never on a request path.
     flusher: Option<Flusher>,
     // In-memory view of the work still owed: unacknowledged outbox entries per
-    // target and unapplied inbox entries, oldest first. Both keyspaces keep every
+    // target and unapplied inbox entries, in the order their authors wrote them. Both keyspaces keep every
     // entry forever (acknowledged/applied rows are compaction evidence), so
     // scanning them per push or per drain cost O(all operations ever seen) and
     // fed the replication lag. Every mutation of either keyspace updates the
@@ -105,58 +121,368 @@ pub struct FjallSyncLedgerStore {
     pending: Mutex<PendingIndex>,
 }
 
-/// Insertion-ordered set: iteration yields the oldest key first, which keeps a
-/// backlog shipped and applied in the order it was queued. Shipping it in key
-/// (hash) order handed the receiver a random subset of one author's chain, which
-/// it could only answer with a gap and a slow repair round-trip.
-struct FifoSet<K> {
-    next: u64,
-    order: BTreeMap<u64, K>,
-    slot: HashMap<K, u64>,
+/// Where a pending entry stands in the chain of the node that wrote it.
+#[derive(Clone)]
+struct ChainPlace {
+    author: String,
+    node_seq: u64,
+    hlc: HybridLogicalTimestamp,
 }
 
-impl<K: Clone + Eq + Hash> FifoSet<K> {
-    fn new() -> Self {
+impl ChainPlace {
+    fn of(body: &SyncOperationBody) -> Self {
         Self {
-            next: 0,
-            order: BTreeMap::new(),
-            slot: HashMap::new(),
+            author: body.actor_node_id.clone(),
+            node_seq: body.node_seq,
+            hlc: body.hlc_timestamp.clone(),
         }
     }
 
-    fn insert(&mut self, key: K) {
-        if self.slot.contains_key(&key) {
+    /// An outbox row whose operation is gone sorts before every chain, so the
+    /// push path lists it at once and reaps it.
+    fn orphan() -> Self {
+        Self {
+            author: String::new(),
+            node_seq: 0,
+            hlc: HybridLogicalTimestamp {
+                wall_time_ms: i64::MIN,
+                logical: 0,
+                node_id: String::new(),
+            },
+        }
+    }
+}
+
+/// Pending keys in the order their authors wrote them: each author's run in
+/// `node_seq` order, the runs interleaved by the HLC of their next key. The
+/// HLC of an addon SQL write is the wall clock of its capture, which can step
+/// back, so it only decides between authors and never reorders one author's
+/// chain. The order depends only on what is pending, never on when a key was
+/// queued: the queue a restart rebuilds lists the same bounded batches as the
+/// one the process kept, a write reopened after a wait is back before its
+/// author's later writes, and nothing is shipped in key (hash) order, which
+/// handed the receiver a random subset of a chain to answer with a gap.
+struct ChainQueue<K> {
+    runs: HashMap<String, BTreeMap<(u64, K), HybridLogicalTimestamp>>,
+    /// The first key of every run as (its HLC, author), so the next key is
+    /// found without visiting every author.
+    heads: BTreeSet<(HybridLogicalTimestamp, String)>,
+    places: HashMap<K, (String, u64)>,
+}
+
+impl<K: Clone + Eq + Hash + Ord> ChainQueue<K> {
+    fn new() -> Self {
+        Self {
+            runs: HashMap::new(),
+            heads: BTreeSet::new(),
+            places: HashMap::new(),
+        }
+    }
+
+    fn contains(&self, key: &K) -> bool {
+        self.places.contains_key(key)
+    }
+
+    fn insert(&mut self, key: K, place: &ChainPlace) {
+        if self.places.contains_key(&key) {
             return;
         }
-        self.slot.insert(key.clone(), self.next);
-        self.order.insert(self.next, key);
-        self.next += 1;
+        self.places
+            .insert(key.clone(), (place.author.clone(), place.node_seq));
+        let run = self.runs.entry(place.author.clone()).or_default();
+        let before = run.first_key_value().map(|(_, hlc)| hlc.clone());
+        run.insert((place.node_seq, key), place.hlc.clone());
+        let after = run.first_key_value().map(|(_, hlc)| hlc.clone());
+        self.move_head(&place.author, before, after);
     }
 
     fn remove(&mut self, key: &K) {
-        if let Some(position) = self.slot.remove(key) {
-            self.order.remove(&position);
+        self.take(key);
+    }
+
+    /// Removes `key` and returns the place it had.
+    fn take(&mut self, key: &K) -> Option<ChainPlace> {
+        let (author, node_seq) = self.places.remove(key)?;
+        let run = self.runs.get_mut(&author)?;
+        let before = run.first_key_value().map(|(_, hlc)| hlc.clone());
+        let hlc = run.remove(&(node_seq, key.clone()))?;
+        let after = run.first_key_value().map(|(_, hlc)| hlc.clone());
+        if run.is_empty() {
+            self.runs.remove(&author);
+        }
+        self.move_head(&author, before, after);
+        Some(ChainPlace {
+            author,
+            node_seq,
+            hlc,
+        })
+    }
+
+    fn move_head(
+        &mut self,
+        author: &str,
+        before: Option<HybridLogicalTimestamp>,
+        after: Option<HybridLogicalTimestamp>,
+    ) {
+        if before == after {
+            return;
+        }
+        if let Some(hlc) = before {
+            self.heads.remove(&(hlc, author.to_string()));
+        }
+        if let Some(hlc) = after {
+            self.heads.insert((hlc, author.to_string()));
         }
     }
 
+    /// A merge of the runs: the heads come in order from `heads`, and a run
+    /// whose head was taken competes with its next key in a small heap, so a
+    /// pick costs a logarithm of the authors and of `limit`, not a pass over
+    /// every author.
     fn oldest(&self, limit: usize) -> Vec<K> {
-        self.order.values().take(limit).cloned().collect()
+        let mut keys = Vec::with_capacity(limit.min(self.places.len()));
+        let mut heads = self.heads.iter().peekable();
+        let mut started: BinaryHeap<Reverse<(&HybridLogicalTimestamp, &str, &(u64, K))>> =
+            BinaryHeap::new();
+        while keys.len() < limit {
+            let from_started = match (started.peek(), heads.peek()) {
+                (None, None) => break,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (Some(Reverse((hlc, author, _))), Some((head_hlc, head_author))) => {
+                    (*hlc, *author) < (head_hlc, head_author.as_str())
+                }
+            };
+            let (author, from) = if from_started {
+                let Some(Reverse((_, author, position))) = started.pop() else {
+                    break;
+                };
+                (author, Bound::Included(position))
+            } else {
+                let Some((_, author)) = heads.next() else {
+                    break;
+                };
+                (author.as_str(), Bound::Unbounded)
+            };
+            let Some(run) = self.runs.get(author) else {
+                continue;
+            };
+            let mut rest = run.range((from, Bound::Unbounded));
+            let Some(((_, key), _)) = rest.next() else {
+                continue;
+            };
+            keys.push(key.clone());
+            if let Some((position, hlc)) = rest.next() {
+                started.push(Reverse((hlc, author, position)));
+            }
+        }
+        keys
     }
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.slot.len()
+        self.places.len()
+    }
+}
+
+/// See [`FjallSyncLedgerStore::set_inbox_aside`].
+pub struct InboxAside<'a> {
+    ledger: &'a FjallSyncLedgerStore,
+}
+
+impl Drop for InboxAside<'_> {
+    fn drop(&mut self) {
+        let mut pending = self.ledger.pending.lock();
+        for (_, queue) in std::mem::take(&mut pending.inbox.aside) {
+            pending.inbox.activate(queue);
+        }
+    }
+}
+
+/// The unapplied inbox entries. Those of a store that does not answer are held
+/// apart from the queue the drain lists, so however many there are, they take
+/// none of its bounded window from other work. A hold is only in memory: after
+/// a restart the store is simply tried again.
+struct InboxQueue {
+    active: ChainQueue<Vec<u8>>,
+    held: HashMap<InboxStore, ChainQueue<Vec<u8>>>,
+    /// The entries a running drain tried and could not apply yet, by addon
+    /// store (`None` for every other operation: those depend on one another
+    /// across tables), out of `active` so that its next listing looks past them.
+    aside: HashMap<Option<AddonStore>, ChainQueue<Vec<u8>>>,
+    /// The store of every entry in one of the queues above.
+    stores: HashMap<Vec<u8>, InboxStore>,
+}
+
+impl InboxQueue {
+    fn new() -> Self {
+        Self {
+            active: ChainQueue::new(),
+            held: HashMap::new(),
+            aside: HashMap::new(),
+            stores: HashMap::new(),
+        }
+    }
+
+    fn aside_of(store: &InboxStore) -> Option<AddonStore> {
+        match store {
+            InboxStore::Addon(store) => Some(store.clone()),
+            InboxStore::CoreTable(_) | InboxStore::Files(_) => None,
+        }
+    }
+
+    fn insert(&mut self, key: Vec<u8>, operation: &SyncOperation) {
+        let place = ChainPlace::of(&operation.body);
+        let store = operation.inbox_store();
+        let aside = self.aside.get(&Self::aside_of(&store));
+        if aside.is_some_and(|q| q.contains(&key)) {
+            return;
+        }
+        self.held
+            .get_mut(&store)
+            .unwrap_or(&mut self.active)
+            .insert(key.clone(), &place);
+        self.stores.insert(key, store);
+    }
+
+    fn remove(&mut self, key: &Vec<u8>) {
+        if let Some(store) = self.stores.remove(key) {
+            let aside = self.aside.get_mut(&Self::aside_of(&store));
+            let held = self.held.get_mut(&store);
+            for queue in aside.into_iter().chain(held) {
+                queue.remove(key);
+            }
+        }
+        self.active.remove(key);
+    }
+
+    fn set_aside(&mut self, key: &Vec<u8>) {
+        let Some(store) = self.stores.get(key) else {
+            return;
+        };
+        if let Some(place) = self.active.take(key) {
+            self.aside
+                .entry(Self::aside_of(store))
+                .or_insert_with(ChainQueue::new)
+                .insert(key.clone(), &place);
+        }
+    }
+
+    fn return_aside(&mut self, store: &Option<AddonStore>) {
+        if let Some(queue) = self.aside.remove(store) {
+            self.activate(queue);
+        }
+    }
+
+    fn activate(&mut self, mut queue: ChainQueue<Vec<u8>>) {
+        for key in queue.oldest(usize::MAX) {
+            if let Some(place) = queue.take(&key) {
+                self.active.insert(key, &place);
+            }
+        }
+    }
+
+    /// Returns whether `store` was not held yet. Visits every pending entry,
+    /// once when an outage starts and never while entries are picked.
+    fn hold(&mut self, store: &InboxStore) -> bool {
+        if self.held.contains_key(store) {
+            return false;
+        }
+        let mut queue = ChainQueue::new();
+        let mut aside = self.aside.get_mut(&Self::aside_of(store));
+        for (key, _) in self.stores.iter().filter(|(_, of)| *of == store) {
+            let set_aside = aside.as_mut().and_then(|aside| aside.take(key));
+            if let Some(place) = set_aside.or_else(|| self.active.take(key)) {
+                queue.insert(key.clone(), &place);
+            }
+        }
+        self.held.insert(store.clone(), queue);
+        true
+    }
+
+    /// Every core table with entries waiting that is not held.
+    fn answering_core_tables(&self) -> Vec<InboxStore> {
+        let tables: HashSet<&InboxStore> = self
+            .stores
+            .values()
+            .filter(|store| matches!(store, InboxStore::CoreTable(_)))
+            .collect();
+        tables
+            .into_iter()
+            .filter(|table| !self.held.contains_key(table))
+            .cloned()
+            .collect()
+    }
+
+    /// Returns whether `store` was held.
+    fn release(&mut self, store: &InboxStore) -> bool {
+        let Some(queue) = self.held.remove(store) else {
+            return false;
+        };
+        self.activate(queue);
+        true
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        let apart = self.held.values().chain(self.aside.values());
+        self.active.len() + apart.map(ChainQueue::len).sum::<usize>()
     }
 }
 
 struct PendingIndex {
-    outbox: HashMap<String, FifoSet<OperationId>>,
+    outbox: HashMap<String, ChainQueue<OperationId>>,
     /// Every target that ever held an outbox row. An operation's rows are found by
     /// probing these few keys instead of scanning the whole outbox.
     outbox_targets: HashSet<String>,
-    inbox: FifoSet<Vec<u8>>,
+    inbox: InboxQueue,
     /// Inbox entries parked as `ordering_exhausted`, waiting to be reopened.
     exhausted: HashSet<Vec<u8>>,
+    /// Every peer that ever delivered an inbox row, so the rows of one operation
+    /// are found by probing these keys.
+    inbox_sources: HashSet<String>,
+    /// Inbox entries parked as `schema_pending`, per addon, waiting for that
+    /// addon's migrations to change.
+    schema_waiting: HashMap<String, SchemaWaiting>,
+}
+
+/// The parked writes of one addon, also indexed by author so a later write of
+/// the same author can wait behind them instead of overtaking them.
+#[derive(Default)]
+struct SchemaWaiting {
+    keys: HashMap<Vec<u8>, (String, u64)>,
+    by_author: HashMap<String, BTreeSet<u64>>,
+}
+
+impl SchemaWaiting {
+    fn insert(&mut self, key: &[u8], author: &str, node_seq: u64) {
+        if self
+            .keys
+            .insert(key.to_vec(), (author.to_string(), node_seq))
+            .is_none()
+        {
+            self.by_author
+                .entry(author.to_string())
+                .or_default()
+                .insert(node_seq);
+        }
+    }
+
+    fn remove(&mut self, key: &[u8]) {
+        let Some((author, node_seq)) = self.keys.remove(key) else {
+            return;
+        };
+        if let Some(seqs) = self.by_author.get_mut(&author) {
+            seqs.remove(&node_seq);
+            if seqs.is_empty() {
+                self.by_author.remove(&author);
+            }
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.keys.len()
+    }
 }
 
 impl PendingIndex {
@@ -164,12 +490,34 @@ impl PendingIndex {
         Self {
             outbox: HashMap::new(),
             outbox_targets: HashSet::new(),
-            inbox: FifoSet::new(),
+            inbox: InboxQueue::new(),
             exhausted: HashSet::new(),
+            inbox_sources: HashSet::new(),
+            schema_waiting: HashMap::new(),
         }
     }
 
-    fn track_outbox(&mut self, entry: &OutboxEntry) {
+    /// The chain place `entry` needs to join its target's queue, `None` when
+    /// it is acknowledged or already queued. Read BEFORE the row is written:
+    /// a place that cannot be read fails the write, instead of leaving a
+    /// durable pending row the index never lists.
+    fn outbox_place(
+        &self,
+        entry: &OutboxEntry,
+        operations: &Keyspace,
+    ) -> LedgerResult<Option<ChainPlace>> {
+        let queued = self
+            .outbox
+            .get(entry.target.as_str())
+            .is_some_and(|queue| queue.contains(&entry.op_id));
+        if entry.acknowledged || queued {
+            return Ok(None);
+        }
+        operation_place(operations, entry.op_id).map(Some)
+    }
+
+    /// `place` comes from [`Self::outbox_place`], under the same lock.
+    fn track_outbox(&mut self, entry: &OutboxEntry, place: Option<ChainPlace>) {
         if !self.outbox_targets.contains(entry.target.as_str()) {
             self.outbox_targets.insert(entry.target.as_str().to_string());
         }
@@ -177,33 +525,65 @@ impl PendingIndex {
             if let Some(queue) = self.outbox.get_mut(entry.target.as_str()) {
                 queue.remove(&entry.op_id);
             }
-        } else {
+            return;
+        }
+        if let Some(place) = place {
             self.outbox
                 .entry(entry.target.as_str().to_string())
-                .or_insert_with(FifoSet::new)
-                .insert(entry.op_id);
+                .or_insert_with(ChainQueue::new)
+                .insert(entry.op_id, &place);
         }
     }
 
     fn track_inbox(&mut self, key: &[u8], entry: &InboxEntry) {
-        if entry.applied || entry.conflicted {
+        if !self.inbox_sources.contains(entry.source.as_str()) {
+            self.inbox_sources.insert(entry.source.as_str().to_string());
+        }
+        let waiting_for_schema = entry.schema_pending && !entry.applied && !entry.conflicted;
+        if entry.applied || entry.conflicted || waiting_for_schema {
             self.inbox.remove(&key.to_vec());
         } else {
-            self.inbox.insert(key.to_vec());
+            self.inbox.insert(key.to_vec(), &entry.operation);
         }
         if !entry.applied && entry.ordering_exhausted {
             self.exhausted.insert(key.to_vec());
         } else {
             self.exhausted.remove(key);
         }
+        let body = &entry.operation.body;
+        if waiting_for_schema {
+            self.schema_waiting
+                .entry(body.addon_id.clone())
+                .or_default()
+                .insert(key, &body.actor_node_id, body.node_seq);
+        } else {
+            self.stop_waiting(key, &body.addon_id);
+        }
+    }
+
+    fn stop_waiting(&mut self, key: &[u8], addon_id: &str) {
+        if let Some(waiting) = self.schema_waiting.get_mut(addon_id) {
+            waiting.remove(key);
+            if waiting.len() == 0 {
+                self.schema_waiting.remove(addon_id);
+            }
+        }
+    }
+
+    fn untrack_inbox(&mut self, key: &[u8], addon_id: &str) {
+        self.inbox.remove(&key.to_vec());
+        self.exhausted.remove(key);
+        self.stop_waiting(key, addon_id);
     }
 
     /// Rebuilds the whole view from the keyspaces (open, and after a bulk reset).
-    fn scan(outbox: &Keyspace, inbox: &Keyspace) -> LedgerResult<Self> {
+    fn scan(outbox: &Keyspace, inbox: &Keyspace, operations: &Keyspace) -> LedgerResult<Self> {
         let mut index = Self::new();
         for item in outbox.iter() {
             let (_, value) = item.into_inner()?;
-            index.track_outbox(&decode::<OutboxEntry>(value.as_ref())?);
+            let entry = decode::<OutboxEntry>(value.as_ref())?;
+            let place = index.outbox_place(&entry, operations)?;
+            index.track_outbox(&entry, place);
         }
         for item in inbox.iter() {
             let (key, value) = item.into_inner()?;
@@ -211,6 +591,14 @@ impl PendingIndex {
         }
         Ok(index)
     }
+}
+
+/// The chain place of an operation, read when its outbox row is queued.
+fn operation_place(operations: &Keyspace, op_id: OperationId) -> LedgerResult<ChainPlace> {
+    Ok(match operations.get(op_id.as_bytes())? {
+        Some(operation) => ChainPlace::of(&decode::<SyncOperation>(operation.as_ref())?.body),
+        None => ChainPlace::orphan(),
+    })
 }
 
 /// Reopen budget of an ordering-exhausted inbox entry.
@@ -347,14 +735,59 @@ impl FjallSyncLedgerStore {
         }
         // Only a ledger that survived the schema fence has rows this build can
         // decode, so the index is built here and not in `open_at`.
-        store.rebuild_pending_index()?;
+        store.rebuild_pending_index(&mut store.pending.lock())?;
         Ok(store)
     }
 
-    fn rebuild_pending_index(&self) -> LedgerResult<()> {
-        let mut pending = self.pending.lock();
-        *pending = PendingIndex::scan(&self.outbox, &self.inbox)?;
+    fn rebuild_pending_index(&self, pending: &mut PendingIndex) -> LedgerResult<()> {
+        *pending = PendingIndex::scan(&self.outbox, &self.inbox, &self.operations)?;
         Ok(())
+    }
+
+    /// Puts other bytes in the place of an inbox row and answers with the ones
+    /// that were there. A row no reader can decode fails the listing that
+    /// reaches it.
+    #[cfg(test)]
+    pub(crate) fn replace_inbox_row(
+        &self,
+        source: &PeerId,
+        op_id: OperationId,
+        row: &[u8],
+    ) -> Vec<u8> {
+        let key = inbox_key(source, op_id);
+        let previous = self.inbox.get(&key).expect("inbox row").expect("inbox row");
+        self.inbox.insert(&key, row).expect("inbox row");
+        previous.to_vec()
+    }
+
+    /// The rows of keys picked from the index.
+    fn unapplied_inbox_entries(&self, candidates: Vec<Vec<u8>>) -> LedgerResult<Vec<InboxEntry>> {
+        let unapplied_row = |key: &[u8]| -> LedgerResult<Option<InboxEntry>> {
+            let Some(value) = self.inbox.get(key)? else {
+                return Ok(None);
+            };
+            let entry = decode::<InboxEntry>(value.as_ref())?;
+            Ok((!(entry.applied || entry.conflicted || entry.schema_pending)).then_some(entry))
+        };
+        let mut entries = Vec::with_capacity(candidates.len());
+        let mut stale = Vec::new();
+        for key in candidates {
+            match unapplied_row(&key)? {
+                Some(entry) => entries.push(entry),
+                None => stale.push(key),
+            }
+        }
+        // Read again under the lock, as in `list_pending_outbox`: a redelivery
+        // since the read above made the row pending again.
+        if !stale.is_empty() {
+            let mut pending = self.pending.lock();
+            for key in stale {
+                if unapplied_row(&key)?.is_none() {
+                    pending.inbox.remove(&key);
+                }
+            }
+        }
+        Ok(entries)
     }
 
     /// Read-modify-write of one inbox row. The index lock spans the whole cycle so
@@ -385,8 +818,9 @@ impl FjallSyncLedgerStore {
         let mut pending = self.pending.lock();
         let mut entry = load_outbox_entry(&self.outbox, target, op_id)?;
         change(&mut entry);
+        let place = pending.outbox_place(&entry, &self.operations)?;
         self.outbox.insert(outbox_key(target, op_id), encode(&entry)?)?;
-        pending.track_outbox(&entry);
+        pending.track_outbox(&entry, place);
         drop(pending);
         self.persist()
     }
@@ -401,6 +835,7 @@ impl FjallSyncLedgerStore {
         };
         Ok(Self {
             operation_summaries: db.keyspace(OPERATION_SUMMARIES, KeyspaceCreateOptions::default)?,
+            retention: db.keyspace(RETENTION, KeyspaceCreateOptions::default)?,
             operations: db.keyspace(OPERATIONS, KeyspaceCreateOptions::default)?,
             redacted_log: db.keyspace(REDACTED_LOG, KeyspaceCreateOptions::default)?,
             node_log: db.keyspace(NODE_LOG, KeyspaceCreateOptions::default)?,
@@ -456,6 +891,570 @@ impl FjallSyncLedgerStore {
             None => Ok(None),
         }
     }
+
+    /// Parks an inbox entry until its addon's schema changes: it leaves the
+    /// drain queue and waits in `schema_waiting`. Returns how many entries of
+    /// the same addon wait now, this one included.
+    pub fn mark_inbox_schema_pending(
+        &self,
+        source: &PeerId,
+        op_id: OperationId,
+        message: String,
+    ) -> LedgerResult<usize> {
+        let mut pending = self.pending.lock();
+        let mut entry = load_inbox_entry(&self.inbox, source, op_id)?;
+        entry.schema_pending = true;
+        entry.conflicted = false;
+        entry.deferred_count = 0;
+        entry.conflict_message = Some(message);
+        let key = inbox_key(source, op_id);
+        self.inbox.insert(&key, encode(&entry)?)?;
+        pending.track_inbox(&key, &entry);
+        let waiting = pending
+            .schema_waiting
+            .get(&entry.operation.body.addon_id)
+            .map_or(0, SchemaWaiting::len);
+        drop(pending);
+        self.persist()?;
+        Ok(waiting)
+    }
+
+    /// Takes the pending operations of a store that does not answer out of
+    /// [`SyncLedgerStore::list_unapplied_inbox`], those that arrive later
+    /// included, until [`Self::release_store`]. Returns whether it was not held
+    /// yet.
+    pub fn hold_store(&self, store: &InboxStore) -> bool {
+        self.pending.lock().inbox.hold(store)
+    }
+
+    /// [`Self::hold_store`] for every core table with operations waiting: they
+    /// share one database, so a lock it does not grant to one it grants to none.
+    /// Returns whether any was not held yet.
+    pub fn hold_core_tables(&self) -> bool {
+        let inbox = &mut self.pending.lock().inbox;
+        let tables = inbox.answering_core_tables();
+        for table in &tables {
+            inbox.hold(table);
+        }
+        !tables.is_empty()
+    }
+
+    /// Puts the operations of a held store back in the drain queue, each at its
+    /// place in its author's chain. Returns whether the store was held.
+    pub fn release_store(&self, store: &InboxStore) -> bool {
+        self.pending.lock().inbox.release(store)
+    }
+
+    pub fn store_held(&self, store: &InboxStore) -> bool {
+        self.pending.lock().inbox.held.contains_key(store)
+    }
+
+    /// The held stores that have operations waiting.
+    pub fn held_stores(&self) -> HashSet<InboxStore> {
+        let pending = self.pending.lock();
+        let waiting = pending
+            .inbox
+            .held
+            .iter()
+            .filter(|(_, queue)| !queue.places.is_empty());
+        waiting.map(|(store, _)| store.clone()).collect()
+    }
+
+    /// The oldest waiting operation of each of `stores` that is held: the one to
+    /// find out with whether the store answers again.
+    pub fn oldest_held_writes(
+        &self,
+        stores: &HashSet<InboxStore>,
+    ) -> LedgerResult<Vec<InboxEntry>> {
+        let candidates: Vec<Vec<u8>> = {
+            let pending = self.pending.lock();
+            let held = stores.iter().filter_map(|s| pending.inbox.held.get(s));
+            held.flat_map(|queue| queue.oldest(1)).collect()
+        };
+        self.unapplied_inbox_entries(candidates)
+    }
+
+    /// Takes entries a drain tried without applying them out of
+    /// [`SyncLedgerStore::list_unapplied_inbox`], so its bounded listing
+    /// reaches what lies behind them. They come back with
+    /// [`Self::return_inbox_aside`], and all of them when `InboxAside` is
+    /// dropped.
+    pub fn set_inbox_aside(&self, entries: &[(PeerId, OperationId)]) {
+        let mut pending = self.pending.lock();
+        for (source, op_id) in entries {
+            pending.inbox.set_aside(&inbox_key(source, *op_id));
+        }
+    }
+
+    /// Lists the entries set aside for `store` again (`None`: those that are
+    /// no addon SQL write).
+    pub fn return_inbox_aside(&self, store: &Option<AddonStore>) {
+        self.pending.lock().inbox.return_aside(store);
+    }
+
+    /// Ends the set-aside of a drain when dropped, however the drain ends.
+    pub fn inbox_aside(&self) -> InboxAside<'_> {
+        InboxAside { ledger: self }
+    }
+
+    /// How many inbox entries of `addon_id` wait for its schema.
+    pub fn schema_pending_count(&self, addon_id: &str) -> usize {
+        self.pending
+            .lock()
+            .schema_waiting
+            .get(addon_id)
+            .map_or(0, SchemaWaiting::len)
+    }
+
+    /// Whether an earlier write of `author` to `addon_id` waits for the schema.
+    /// A later write of the same author must then wait too: applying it first
+    /// would replay that author's writes out of order.
+    pub fn schema_pending_precedes(&self, addon_id: &str, author: &str, node_seq: u64) -> bool {
+        self.pending
+            .lock()
+            .schema_waiting
+            .get(addon_id)
+            .and_then(|waiting| waiting.by_author.get(author))
+            .and_then(|seqs| seqs.first())
+            .is_some_and(|first| *first < node_seq)
+    }
+
+    /// Returns the entries waiting for the schema of `addon_id` (every addon
+    /// when `None`) to the drain queue. Returns how many were reopened.
+    pub fn reopen_schema_pending(&self, addon_id: Option<&str>) -> LedgerResult<usize> {
+        let mut pending = self.pending.lock();
+        let keys: Vec<Vec<u8>> = match addon_id {
+            Some(addon_id) => pending
+                .schema_waiting
+                .get(addon_id)
+                .map(|waiting| waiting.keys.keys().cloned().collect())
+                .unwrap_or_default(),
+            None => pending
+                .schema_waiting
+                .values()
+                .flat_map(|waiting| waiting.keys.keys().cloned())
+                .collect(),
+        };
+        let mut parked = Vec::with_capacity(keys.len());
+        for key in keys {
+            let Some(value) = self.inbox.get(&key)? else {
+                if let Some(addon_id) = addon_id {
+                    pending.stop_waiting(&key, addon_id);
+                }
+                continue;
+            };
+            let entry: InboxEntry = decode(value.as_ref())?;
+            if !entry.schema_pending {
+                pending.track_inbox(&key, &entry);
+                continue;
+            }
+            parked.push((key, entry));
+        }
+        let mut reopened = 0usize;
+        for (key, mut entry) in parked {
+            entry.schema_pending = false;
+            entry.conflict_message = None;
+            self.inbox.insert(&key, encode(&entry)?)?;
+            pending.track_inbox(&key, &entry);
+            reopened += 1;
+        }
+        drop(pending);
+        if reopened > 0 {
+            self.persist()?;
+        }
+        Ok(reopened)
+    }
+
+    /// One page of inbox rows in key order, strictly after `after`. Retention
+    /// walks the inbox in pages so a run does bounded work.
+    pub fn inbox_page(
+        &self,
+        after: Option<&[u8]>,
+        limit: usize,
+    ) -> LedgerResult<Vec<(Vec<u8>, InboxEntry)>> {
+        let iter = match after {
+            Some(after) => self
+                .inbox
+                .range::<Vec<u8>, _>((Bound::Excluded(after.to_vec()), Bound::Unbounded)),
+            None => self.inbox.iter(),
+        };
+        let mut page = Vec::new();
+        for item in iter.take(limit) {
+            let (key, value) = item.into_inner()?;
+            page.push((key.to_vec(), decode::<InboxEntry>(value.as_ref())?));
+        }
+        Ok(page)
+    }
+
+    /// Hands the retention pass's writes to the OS in one go. The retention
+    /// setters and the inbox removals it makes do not persist one by one:
+    /// losing them to a crash only repeats work (an applied entry is never
+    /// drained again, its marker or not).
+    pub fn persist_retention(&self) -> LedgerResult<()> {
+        self.persist()
+    }
+
+    /// Records when an entry settled, for entries settled before
+    /// `settled_at_ms` existed; an entry already stamped keeps its time.
+    pub fn stamp_inbox_settled(&self, key: &[u8], at_ms: i64) -> LedgerResult<()> {
+        // Held across the read-modify-write, as every inbox writer does.
+        let _pending = self.pending.lock();
+        let Some(value) = self.inbox.get(key)? else {
+            return Ok(());
+        };
+        let mut entry: InboxEntry = decode(value.as_ref())?;
+        if entry.settled_at_ms != 0 {
+            return Ok(());
+        }
+        entry.settled_at_ms = at_ms;
+        self.inbox.insert(key, encode(&entry)?)?;
+        Ok(())
+    }
+
+    /// Removes one inbox row. Only for a settled entry: re-delivery of its
+    /// operation is answered from the author's chain frontier (`node_seq` below
+    /// the frontier is `AlreadyKnown`) and never reaches the inbox again.
+    /// Persisted by `persist_retention`.
+    pub fn remove_inbox_entry(&self, key: &[u8]) -> LedgerResult<()> {
+        let mut pending = self.pending.lock();
+        let Some(value) = self.inbox.get(key)? else {
+            return Ok(());
+        };
+        let entry: InboxEntry = decode(value.as_ref())?;
+        self.inbox.remove(key)?;
+        pending.untrack_inbox(key, &entry.operation.body.addon_id);
+        Ok(())
+    }
+
+    /// Every inbox row of `op_id` (one per peer that delivered it).
+    pub fn inbox_entries_for_operation(&self, op_id: OperationId) -> LedgerResult<Vec<InboxEntry>> {
+        let sources: Vec<String> = self.pending.lock().inbox_sources.iter().cloned().collect();
+        let mut entries = Vec::new();
+        for source in sources {
+            let source = PeerId::new(source)?;
+            if let Some(value) = self.inbox.get(inbox_key(&source, op_id))? {
+                entries.push(decode(value.as_ref())?);
+            }
+        }
+        Ok(entries)
+    }
+
+    /// Whether the ledger holds `op_id`, in full or compacted to its chain
+    /// position.
+    pub fn holds_operation(&self, op_id: OperationId) -> LedgerResult<bool> {
+        Ok(self.operations.get(op_id.as_bytes())?.is_some()
+            || self.redacted_log.get(op_id.as_bytes())?.is_some())
+    }
+
+    /// Whether any snapshot is stored. A snapshot restore re-applies every
+    /// operation it carries and relies on the applied markers to skip those
+    /// already applied, so markers are kept while one exists.
+    pub fn has_snapshots(&self) -> LedgerResult<bool> {
+        Ok(self.snapshots.iter().next().is_some())
+    }
+
+    /// Node ids whose chain this node observed (every foreign author).
+    pub fn frontier_node_ids(&self) -> LedgerResult<Vec<String>> {
+        let mut ids = Vec::new();
+        for item in self.node_frontier.iter() {
+            let key = item.key()?;
+            ids.push(String::from_utf8_lossy(key.as_ref()).into_owned());
+        }
+        Ok(ids)
+    }
+
+    /// Replaces an operation's body with its signed chain placeholder: the
+    /// content row, its partition index entry, its routing summary and its
+    /// (acknowledged) outbox rows go; `node_log` and a `redacted_log` row keep
+    /// the position, so the author's chain stays dense for every requester and
+    /// equivocation at this position is still detected.
+    pub fn compact_operation(&self, operation: &SyncOperation) -> LedgerResult<()> {
+        let op_id = operation.op_id;
+        let record = RedactedRecord {
+            op_id,
+            operation_hash: operation.operation_hash,
+            actor_node_id: operation.body.actor_node_id.clone(),
+            node_seq: operation.body.node_seq,
+            prev_node_hash: operation.body.prev_node_hash,
+            signature: operation.signature.clone(),
+        };
+        let mut pending = self.pending.lock();
+        let targets: Vec<String> = pending.outbox_targets.iter().cloned().collect();
+        let mut batch = self.db.batch().durability(Some(PersistMode::Buffer));
+        batch.insert(
+            &self.redacted_log,
+            op_id.as_bytes().to_vec(),
+            encode(&record)?,
+        );
+        batch.remove(&self.operations, op_id.as_bytes().to_vec());
+        batch.remove(
+            &self.partition_index,
+            partition_index_key(&operation.body.partition_id, op_id),
+        );
+        batch.remove(&self.operation_summaries, op_id.as_bytes().to_vec());
+        for target in &targets {
+            let target = SyncTarget::new(target.clone())?;
+            batch.remove(&self.outbox, outbox_key(&target, op_id));
+        }
+        batch.commit()?;
+        for target in &targets {
+            if let Some(queue) = pending.outbox.get_mut(target.as_str()) {
+                queue.remove(&op_id);
+            }
+        }
+        drop(pending);
+        self.persist()
+    }
+
+    /// Up to `limit` positions of `node_id`'s chain from `from_seq` on, as
+    /// `(node_seq, op_id)`, read by key range (no scan of the earlier chain).
+    pub fn node_log_page(
+        &self,
+        node_id: &str,
+        from_seq: u64,
+        limit: usize,
+    ) -> LedgerResult<Vec<(u64, OperationId)>> {
+        let start = node_log_key(node_id, from_seq);
+        let end = node_log_key(node_id, u64::MAX);
+        let mut page = Vec::new();
+        for item in self.node_log.range(start..=end).take(limit) {
+            let (key, value) = item.into_inner()?;
+            let Some(node_seq) = node_seq_from_node_log_key(key.as_ref()) else {
+                continue;
+            };
+            page.push((node_seq, operation_id_from_bytes(value.as_ref())?));
+        }
+        Ok(page)
+    }
+
+    /// Where the retention pass stopped in the inbox (`None` = start over).
+    pub fn retention_inbox_cursor(&self) -> LedgerResult<Option<Vec<u8>>> {
+        Ok(self
+            .retention
+            .get(retention_key(RETENTION_INBOX_CURSOR, &[]))?
+            .map(|value| value.to_vec()))
+    }
+
+    pub fn set_retention_inbox_cursor(&self, cursor: Option<&[u8]>) -> LedgerResult<()> {
+        match cursor {
+            Some(cursor) => self
+                .retention
+                .insert(retention_key(RETENTION_INBOX_CURSOR, &[]), cursor.to_vec())?,
+            None => self
+                .retention
+                .remove(retention_key(RETENTION_INBOX_CURSOR, &[]))?,
+        }
+        Ok(())
+    }
+
+    /// Last `node_seq` of `author`'s chain the retention scan has processed.
+    pub fn retention_cursor(&self, author: &str) -> LedgerResult<u64> {
+        match self
+            .retention
+            .get(retention_key(RETENTION_CURSOR, author.as_bytes()))?
+        {
+            Some(value) => decode(value.as_ref()),
+            None => Ok(0),
+        }
+    }
+
+    pub fn set_retention_cursor(&self, author: &str, node_seq: u64) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_key(RETENTION_CURSOR, author.as_bytes()),
+            encode(&node_seq)?,
+        )?;
+        Ok(())
+    }
+
+    /// The newest keyed write of `author` to one row (`row_key`), if seen.
+    pub fn retention_row(
+        &self,
+        author: &str,
+        row_key: &[u8; 32],
+    ) -> LedgerResult<Option<RetainedRow>> {
+        match self
+            .retention
+            .get(retention_author_key(RETENTION_ROW, author, row_key))?
+        {
+            Some(value) => Ok(Some(decode(value.as_ref())?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_retention_row(
+        &self,
+        author: &str,
+        row_key: &[u8; 32],
+        row: &RetainedRow,
+    ) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_author_key(RETENTION_ROW, author, row_key),
+            encode(row)?,
+        )?;
+        Ok(())
+    }
+
+    /// `node_seq` of `author`'s newest write to one table (`table_key`) whose
+    /// rows cannot be told from its text; 0 when there was none.
+    pub fn retention_unkeyed_seq(&self, author: &str, table_key: &[u8; 32]) -> LedgerResult<u64> {
+        match self
+            .retention
+            .get(retention_author_key(RETENTION_UNKEYED, author, table_key))?
+        {
+            Some(value) => decode(value.as_ref()),
+            None => Ok(0),
+        }
+    }
+
+    pub fn set_retention_unkeyed_seq(
+        &self,
+        author: &str,
+        table_key: &[u8; 32],
+        node_seq: u64,
+    ) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_author_key(RETENTION_UNKEYED, author, table_key),
+            encode(&node_seq)?,
+        )?;
+        Ok(())
+    }
+
+    /// Queues a superseded operation; it is compacted once it may be.
+    pub fn add_compaction_candidate(
+        &self,
+        op_id: OperationId,
+        superseded_by: OperationId,
+    ) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_key(RETENTION_CANDIDATE, op_id.as_bytes()),
+            encode(&superseded_by)?,
+        )?;
+        Ok(())
+    }
+
+    /// Queued superseded operations with the operation that superseded each.
+    /// Every candidate is either compacted or dropped from the queue when
+    /// processed, so the oldest entries never block the rest.
+    pub fn compaction_candidates(
+        &self,
+        limit: usize,
+    ) -> LedgerResult<Vec<(OperationId, OperationId)>> {
+        let mut out = Vec::new();
+        for item in self
+            .retention
+            .prefix(retention_key(RETENTION_CANDIDATE, &[]))
+            .take(limit)
+        {
+            let (key, value) = item.into_inner()?;
+            let op_id = operation_id_from_bytes(&key[2..])?;
+            out.push((op_id, decode(value.as_ref())?));
+        }
+        Ok(out)
+    }
+
+    pub fn remove_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
+        self.retention
+            .remove(retention_key(RETENTION_CANDIDATE, op_id.as_bytes()))?;
+        Ok(())
+    }
+
+    /// Queues a chunk or manifest of an addon file; it is compacted once its
+    /// file is deleted, or settled everywhere and old enough.
+    pub fn add_file_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
+        self.retention.insert(
+            retention_key(RETENTION_FILE_CANDIDATE, op_id.as_bytes()),
+            Vec::<u8>::new(),
+        )?;
+        Ok(())
+    }
+
+    /// Queued addon file operations, oldest key first.
+    pub fn file_compaction_candidates(&self, limit: usize) -> LedgerResult<Vec<OperationId>> {
+        let mut out = Vec::new();
+        for item in self
+            .retention
+            .prefix(retention_key(RETENTION_FILE_CANDIDATE, &[]))
+            .take(limit)
+        {
+            let key = item.key()?;
+            out.push(operation_id_from_bytes(&key[2..])?);
+        }
+        Ok(out)
+    }
+
+    pub fn remove_file_compaction_candidate(&self, op_id: OperationId) -> LedgerResult<()> {
+        self.retention
+            .remove(retention_key(RETENTION_FILE_CANDIDATE, op_id.as_bytes()))?;
+        Ok(())
+    }
+
+    /// Encoded bytes of the live values in the keyspaces that grow with every
+    /// write (operations, chain index and placeholders, outbox, inbox). A logical size,
+    /// independent of when the LSM tree reclaims deleted values on disk.
+    pub fn live_value_bytes(&self) -> LedgerResult<LedgerBytes> {
+        let sum = |keyspace: &Keyspace| -> LedgerResult<u64> {
+            let mut bytes = 0u64;
+            for item in keyspace.iter() {
+                let (key, value) = item.into_inner()?;
+                bytes += (key.len() + value.len()) as u64;
+            }
+            Ok(bytes)
+        };
+        Ok(LedgerBytes {
+            operations: sum(&self.operations)? + sum(&self.partition_index)?,
+            redacted: sum(&self.redacted_log)?,
+            chain: sum(&self.node_log)?,
+            outbox: sum(&self.outbox)?,
+            inbox: sum(&self.inbox)?,
+        })
+    }
+}
+
+/// The newest keyed write of one author to one row, as the retention scan
+/// recorded it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RetainedRow {
+    pub node_seq: u64,
+    pub op_id: OperationId,
+    /// Statement identity of an `UPDATE`; `None` for an `INSERT` or `DELETE`,
+    /// which no later write supersedes.
+    pub update_statement: Option<[u8; 32]>,
+}
+
+/// Live bytes per ledger area, see `FjallSyncLedgerStore::live_value_bytes`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LedgerBytes {
+    pub operations: u64,
+    pub redacted: u64,
+    pub chain: u64,
+    pub outbox: u64,
+    pub inbox: u64,
+}
+
+impl LedgerBytes {
+    pub fn total(&self) -> u64 {
+        self.operations + self.redacted + self.chain + self.outbox + self.inbox
+    }
+}
+
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn retention_key(kind: u8, id: &[u8]) -> Vec<u8> {
+    let mut key = vec![kind, SEP];
+    key.extend_from_slice(id);
+    key
+}
+
+fn retention_author_key(kind: u8, author: &str, key: &[u8; 32]) -> Vec<u8> {
+    let mut out = retention_key(kind, author.as_bytes());
+    out.push(SEP);
+    out.extend_from_slice(key);
+    out
 }
 
 impl SyncLedgerStore for FjallSyncLedgerStore {
@@ -679,9 +1678,10 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             retry_count: 0,
         };
         let mut pending = self.pending.lock();
+        let place = pending.outbox_place(&entry, &self.operations)?;
         self.outbox
             .insert(outbox_key(&target, op_id), encode(&entry)?)?;
-        pending.track_outbox(&entry);
+        pending.track_outbox(&entry, place);
         drop(pending);
         self.persist()
     }
@@ -703,21 +1703,30 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             Some(queue) => queue.oldest(limit),
             None => return Ok(Vec::new()),
         };
+        let pending_row = |op_id| match load_outbox_entry(&self.outbox, &target, op_id) {
+            Ok(entry) if !entry.acknowledged => Ok(Some(entry)),
+            Ok(_) | Err(SyncLedgerError::OutboxEntryNotFound { .. }) => Ok(None),
+            Err(e) => Err(e),
+        };
         let mut entries = Vec::with_capacity(candidates.len());
         let mut stale = Vec::new();
         for op_id in candidates {
-            match load_outbox_entry(&self.outbox, &target, op_id) {
-                Ok(entry) if !entry.acknowledged => entries.push(entry),
-                Ok(_) | Err(SyncLedgerError::OutboxEntryNotFound { .. }) => stale.push(op_id),
-                Err(e) => return Err(e),
+            match pending_row(op_id)? {
+                Some(entry) => entries.push(entry),
+                None => stale.push(op_id),
             }
         }
         // A row that vanished or was acknowledged behind the index's back would
-        // otherwise hold a slot at the head of the queue forever.
+        // otherwise hold a slot at the head of the queue forever. It is read
+        // again under the lock: a write that queued it again since the read
+        // above held the lock for its whole cycle, and its entry stays.
         if !stale.is_empty() {
-            if let Some(queue) = self.pending.lock().outbox.get_mut(target.as_str()) {
-                for op_id in &stale {
-                    queue.remove(op_id);
+            let mut pending = self.pending.lock();
+            for op_id in stale {
+                if pending_row(op_id)?.is_none() {
+                    if let Some(queue) = pending.outbox.get_mut(target.as_str()) {
+                        queue.remove(&op_id);
+                    }
                 }
             }
         }
@@ -754,6 +1763,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // cross-environment baseline adopt. Independent from `epoch` - never
         // conflated with it (pitfall #4: a schema migration inside one
         // environment still bumps only `epoch`).
+        // A reset must see the admitted row or have finished before
+        // these checks. A stale check cannot outlive the reset.
+        let mut pending = self.pending.lock();
         let local_environment = self.current_environment()?;
         if operation.body.environment != local_environment {
             return Err(SyncLedgerError::EnvironmentMismatch {
@@ -772,7 +1784,6 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // conflict) or was deferred for ordering, reset it to a fresh retryable
         // state. A repair pull that finally brings the prerequisite INSERT relies
         // on this - otherwise the stuck UPDATE would never be retried again.
-        let mut pending = self.pending.lock();
         if let Some(existing) = self.inbox.get(inbox_key(&source, operation.op_id))? {
             let mut entry: InboxEntry = decode(existing.as_ref())?;
             if entry.applied || (!entry.conflicted && entry.deferred_count == 0) {
@@ -796,6 +1807,8 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             deferred_count: 0,
             ordering_exhausted: false,
             reopen_cycles: 0,
+            schema_pending: false,
+            settled_at_ms: 0,
         };
         let key = inbox_key(&source, entry.operation.op_id);
         self.inbox.insert(&key, encode(&entry)?)?;
@@ -815,6 +1828,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // Environment fence FIRST - see `put_verified_in_inbox` above (P1-4):
         // must run before the epoch check so a cross-environment op never
         // reaches `EpochMismatch`/the baseline-adopt path.
+        // A reset must see the admitted row or have finished before
+        // these checks. A stale check cannot outlive the reset.
+        let mut pending = self.pending.lock();
         let local_environment = self.current_environment()?;
         if operation.body.environment != local_environment {
             return Err(SyncLedgerError::EnvironmentMismatch {
@@ -853,7 +1869,6 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // `put_verified_in_inbox` (a previously failed/deferred op becomes fresh
         // again), then commit it together with the frontier advance in one batch.
         let inbox_key = inbox_key(&source, op_id);
-        let mut pending = self.pending.lock();
         let entry = match self.inbox.get(&inbox_key)? {
             Some(existing) => {
                 let mut entry: InboxEntry = decode(existing.as_ref())?;
@@ -899,7 +1914,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
                 conflict_message: None,
                 deferred_count: 0,
                 ordering_exhausted: false,
-            reopen_cycles: 0,
+                reopen_cycles: 0,
+                schema_pending: false,
+                settled_at_ms: 0,
             },
         };
 
@@ -988,30 +2005,8 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
     }
 
     fn list_unapplied_inbox(&self, limit: usize) -> LedgerResult<Vec<InboxEntry>> {
-        let candidates = self.pending.lock().inbox.oldest(limit);
-        let mut entries = Vec::with_capacity(candidates.len());
-        let mut stale = Vec::new();
-        for key in candidates {
-            let entry = match self.inbox.get(&key)? {
-                Some(value) => decode::<InboxEntry>(value.as_ref())?,
-                None => {
-                    stale.push(key);
-                    continue;
-                }
-            };
-            if entry.applied || entry.conflicted {
-                stale.push(key);
-            } else {
-                entries.push(entry);
-            }
-        }
-        if !stale.is_empty() {
-            let mut pending = self.pending.lock();
-            for key in &stale {
-                pending.inbox.remove(key);
-            }
-        }
-        Ok(entries)
+        let candidates = self.pending.lock().inbox.active.oldest(limit);
+        self.unapplied_inbox_entries(candidates)
     }
 
     fn mark_inbox_applied(&self, source: PeerId, op_id: OperationId) -> LedgerResult<()> {
@@ -1019,8 +2014,10 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             entry.applied = true;
             entry.conflicted = false;
             entry.ordering_exhausted = false;
+            entry.schema_pending = false;
             entry.conflict_message = None;
             entry.deferred_count = 0;
+            entry.settled_at_ms = wall_clock_ms();
         })
     }
 
@@ -1029,13 +2026,13 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         source: PeerId,
         op_id: OperationId,
         message: String,
-    ) -> LedgerResult<u8> {
+    ) -> LedgerResult<()> {
         self.modify_inbox_entry(&source, op_id, |entry| {
             entry.conflicted = true;
             entry.ordering_exhausted = entry.reopen_cycles < MAX_ORDERING_REOPEN_CYCLES;
             entry.deferred_count = 0;
             entry.conflict_message = Some(message);
-            entry.reopen_cycles
+            entry.settled_at_ms = wall_clock_ms();
         })
     }
 
@@ -1079,8 +2076,10 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
     ) -> LedgerResult<()> {
         self.modify_inbox_entry(&source, op_id, |entry| {
             entry.conflicted = true;
+            entry.schema_pending = false;
             entry.deferred_count = 0;
             entry.conflict_message = Some(message);
+            entry.settled_at_ms = wall_clock_ms();
         })
     }
 
@@ -1310,15 +2309,31 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         }
         ordered.sort_by(partition_materialization_order);
 
+        let mut pending = self.pending.lock();
         let mut batch = self.db.batch().durability(Some(PersistMode::Buffer));
+        let mut removed = Vec::with_capacity(keep_after.min(ordered.len()));
         for operation in ordered.into_iter().take(keep_after) {
             batch.remove(
                 &self.partition_index,
                 partition_index_key(&policy.partition_id, operation.op_id),
             );
             batch.remove(&self.operations, operation.op_id.as_bytes().to_vec());
+            removed.push(operation.op_id);
         }
         batch.commit()?;
+        // A pending outbox row of a removed operation is an orphan now. It
+        // moves to where a rebuilt index puts it (first, for the push path
+        // to reap) at once, or the process and a restart would list
+        // different batches.
+        let orphan = ChainPlace::orphan();
+        for queue in pending.outbox.values_mut() {
+            for op_id in &removed {
+                if queue.contains(op_id) {
+                    queue.remove(op_id);
+                    queue.insert(*op_id, &orphan);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1367,11 +2382,36 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         self.persist()
     }
 
-    fn reset_partitions_with_prefix(&self, partition_prefix: &str) -> LedgerResult<()> {
+    fn reset_partitions_with_prefix(
+        &self,
+        partition_prefix: &str,
+        retain_pending: Option<&dyn Fn(&InboxEntry) -> bool>,
+    ) -> LedgerResult<()> {
         let _guard = self.append_lock.lock();
+        let mut pending = self.pending.lock();
         let prefix_bytes = partition_prefix.as_bytes();
-
         let mut batch = self.db.batch().durability(Some(PersistMode::Buffer));
+
+        // Admission advances the foreign frontier in the same commit as
+        // the inbox. Keeping an unapplied delivery therefore has to keep
+        // its body and partition index in this commit too.
+        let mut retained = HashSet::new();
+        for item in self.inbox.iter() {
+            let (key, value) = item.into_inner()?;
+            let entry: InboxEntry = decode(value.as_ref())?;
+            let partition = entry.operation.body.partition_id.as_str();
+            if !partition.starts_with(partition_prefix) {
+                continue;
+            }
+            if !entry.applied
+                && !entry.conflicted
+                && retain_pending.is_some_and(|keep| keep(&entry))
+            {
+                retained.insert(entry.operation.op_id);
+            } else {
+                batch.remove(&self.inbox, key.to_vec());
+            }
+        }
 
         // Operations are content-addressed, so the partition_index (keyed by
         // partition_id || 0x00 || op_id) is the only way to attribute an op to a
@@ -1383,6 +2423,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             let Some(op_id) = op_id_from_partition_index_key(key.as_ref()) else {
                 continue;
             };
+            if retained.contains(&op_id) {
+                continue;
+            }
             batch.remove(&self.partition_index, key.to_vec());
             batch.remove(&self.operations, op_id.as_bytes().to_vec());
             matched_op_ids.insert(op_id);
@@ -1418,23 +2461,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             }
         }
 
-        // Inbox carries the full operation, so decode its partition_id.
-        for item in self.inbox.iter() {
-            let (key, value) = item.into_inner()?;
-            let entry: InboxEntry = decode(value.as_ref())?;
-            if entry
-                .operation
-                .body
-                .partition_id
-                .as_str()
-                .starts_with(partition_prefix)
-            {
-                batch.remove(&self.inbox, key.to_vec());
-            }
-        }
-
         batch.commit()?;
-        self.rebuild_pending_index()?;
+        self.rebuild_pending_index(&mut pending)?;
+        drop(pending);
 
         // A removal only writes a tombstone; the operation bodies stay readable in
         // the table files until those are rewritten. A reset is also how bodies
@@ -2105,19 +3134,20 @@ mod tests {
             .unwrap();
 
         for cycle in 0..MAX_ORDERING_REOPEN_CYCLES {
-            let used = store
+            store
                 .mark_inbox_ordering_exhausted(source.clone(), append.op_id, "gap".into())
                 .unwrap();
-            assert_eq!(used, cycle);
+            let entry = store.get_inbox_entry(source.clone(), append.op_id).unwrap();
+            assert_eq!(entry.reopen_cycles, cycle);
             assert_eq!(store.reopen_ordering_exhausted().unwrap(), 1);
         }
-        let used = store
+        store
             .mark_inbox_ordering_exhausted(source.clone(), append.op_id, "gap".into())
             .unwrap();
-        assert_eq!(used, MAX_ORDERING_REOPEN_CYCLES);
         assert_eq!(store.reopen_ordering_exhausted().unwrap(), 0);
         let entry = store.get_inbox_entry(source, append.op_id).unwrap();
         assert!(entry.conflicted && !entry.ordering_exhausted);
+        assert_eq!(entry.reopen_cycles, MAX_ORDERING_REOPEN_CYCLES);
     }
 
     #[test]
@@ -2191,7 +3221,14 @@ mod tests {
     fn pending_outbox_is_served_oldest_first_and_survives_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let store = FjallSyncLedgerStore::open(dir.path()).unwrap();
-        let signer = signer();
+        // A fixed key makes the op ids, and so the key order a rebuild must
+        // not follow, the same on every run.
+        let signing_key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let signer = Ed25519OperationSigner::new(
+            hex::encode(signing_key.verifying_key().to_bytes()),
+            signing_key,
+        )
+        .unwrap();
         let target = SyncTarget::new("node_b").unwrap();
         let ids: Vec<OperationId> = (0..6)
             .map(|n| {
@@ -2219,22 +3256,78 @@ mod tests {
         let expected: Vec<OperationId> = [0, 3, 4, 5].iter().map(|&n| ids[n]).collect();
         assert_eq!(listed(&store, 10), expected);
 
-        // Re-queueing an acknowledged op makes it pending again, at the back.
+        // Re-queueing an acknowledged op makes it pending again, in its chain
+        // place, and a restart lists exactly what the process listed.
         store.put_in_outbox(target.clone(), ids[1]).unwrap();
-        assert_eq!(listed(&store, 10).last(), Some(&ids[1]));
+        let chain: Vec<OperationId> = [0, 1, 3, 4, 5].iter().map(|&n| ids[n]).collect();
+        assert_eq!(listed(&store, 10), chain);
+
+        // Compaction leaves the pending row of the author's latest op without
+        // its operation: an orphan, listed first (the push path reaps it) in
+        // the process as after a restart.
+        let compacted = store
+            .append_operation(
+                operation_in_partition(&signer, "addon/contacts/notes", "note_1"),
+                &signer,
+            )
+            .unwrap()
+            .op_id;
+        store.put_in_outbox(target.clone(), compacted).unwrap();
+        store
+            .compact(CompactionPolicy {
+                partition_id: PartitionId::new("addon/contacts/notes").unwrap(),
+                keep_operations_after_sequence: Some(2),
+            })
+            .unwrap();
+        let chain: Vec<OperationId> = std::iter::once(compacted).chain(chain).collect();
+        assert_eq!(
+            listed(&store, 1),
+            vec![compacted],
+            "the orphan kept its old place"
+        );
+        assert_eq!(listed(&store, 10), chain);
 
         drop(store);
         let reopened = FjallSyncLedgerStore::open(dir.path()).unwrap();
-        let mut after: Vec<OperationId> = listed(&reopened, 10);
-        let mut before = expected.clone();
-        before.push(ids[1]);
-        after.sort();
-        before.sort();
-        assert_eq!(after, before, "the index is rebuilt from the keyspace");
+        let mut by_key = chain.clone();
+        by_key.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        assert_ne!(
+            by_key, chain,
+            "the fixture must tell key order from chain order"
+        );
+        assert_eq!(
+            listed(&reopened, 10),
+            chain,
+            "the rebuilt queue follows the author's chain, not the keys"
+        );
         assert!(reopened
             .list_pending_outbox(SyncTarget::new("node_c").unwrap(), 10)
             .unwrap()
             .is_empty());
+    }
+
+    /// Regression (round 5, item 4): the chain place of a new outbox row was
+    /// read after the row was written, so a place that could not be read left
+    /// a durable pending row the index never listed until a restart.
+    #[test]
+    fn an_outbox_row_whose_place_cannot_be_read_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FjallSyncLedgerStore::open(dir.path()).unwrap();
+        let signer = signer();
+        let op_id = store
+            .append_operation(sample_operation(&signer, "person_1"), &signer)
+            .unwrap()
+            .op_id;
+        store
+            .operations
+            .insert(op_id.as_bytes(), vec![0xff])
+            .unwrap();
+        let target = SyncTarget::new("node_b").unwrap();
+        assert!(store.put_in_outbox(target.clone(), op_id).is_err());
+        assert!(
+            store.get_outbox_entry(target, op_id).is_err(),
+            "a pending row outside the index"
+        );
     }
 
     #[test]
@@ -2243,11 +3336,13 @@ mod tests {
         let store = FjallSyncLedgerStore::open(dir.path()).unwrap();
         let signer = signer();
         let source = PeerId::new("node_b").unwrap();
+        // The wall clock stepped back between the writes: the HLC falls while
+        // `node_seq` rises.
         let ids: Vec<OperationId> = (0..4)
             .map(|n| {
-                let append = store
-                    .append_operation(sample_operation(&signer, &format!("person_{n}")), &signer)
-                    .unwrap();
+                let mut operation = sample_operation(&signer, &format!("person_{n}"));
+                operation.hlc_timestamp.wall_time_ms -= n * 1_000;
+                let append = store.append_operation(operation, &signer).unwrap();
                 let operation = store.get_operation(append.op_id).unwrap();
                 store
                     .put_verified_in_inbox(source.clone(), operation, &HexNodeIdOperationVerifier)
@@ -2281,7 +3376,7 @@ mod tests {
         assert_eq!(pending(&store), vec![ids[3]]);
         assert_eq!(store.pending.lock().exhausted.len(), 1);
         assert_eq!(store.reopen_ordering_exhausted().unwrap(), 1);
-        assert_eq!(pending(&store), vec![ids[3], ids[2]]);
+        assert_eq!(pending(&store), vec![ids[2], ids[3]]);
         assert!(store.pending.lock().exhausted.is_empty());
         assert_eq!(store.pending.lock().inbox.len(), 2);
 
@@ -2290,15 +3385,24 @@ mod tests {
         store
             .put_verified_in_inbox(source.clone(), redelivered, &HexNodeIdOperationVerifier)
             .unwrap();
-        assert_eq!(pending(&store).len(), 3);
+        // The process and a restart list one order: queued late, both
+        // entries still come before the later write of their author.
+        assert_eq!(pending(&store), vec![ids[1], ids[2], ids[3]]);
 
         drop(store);
         let reopened = FjallSyncLedgerStore::open(dir.path()).unwrap();
-        let mut after = pending(&reopened);
-        after.sort();
-        let mut expected = vec![ids[1], ids[2], ids[3]];
-        expected.sort();
-        assert_eq!(after, expected);
+        assert_eq!(
+            pending(&reopened),
+            vec![ids[1], ids[2], ids[3]],
+            "one author's writes come back in node_seq order whatever their HLC"
+        );
+        let first_two: Vec<OperationId> = reopened
+            .list_unapplied_inbox(2)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.operation.op_id)
+            .collect();
+        assert_eq!(first_two, vec![ids[1], ids[2]]);
     }
 
     #[test]

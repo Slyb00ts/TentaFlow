@@ -271,16 +271,17 @@ impl AgentService {
         tool_name: &str,
         arguments: serde_json::Value,
         user_id: &str,
+        org_id: &str,
     ) -> Result<serde_json::Value> {
         self.tool_dispatcher
-            .dispatch_tool_call(tool_name, arguments, user_id)
+            .dispatch_tool_call(tool_name, arguments, user_id, org_id)
     }
 
     /// Executes one addon tool call made from a flow run (the tool_exec block):
     /// the call carries the run it belongs to and the organisation it acts in.
-    /// `preauthorized` skips the addon permission check the way
-    /// [`Self::dispatch_addon_tool_preauthorized`] does, with the same
-    /// precondition: the grant was already adjudicated.
+    /// `preauthorized` skips the addon permission check; NEVER pass it
+    /// without first gating the permission via `permission_for_tool` (§3.13 B,
+    /// AllowOnce / AllowForRun retries persist no grant the checker sees).
     pub fn dispatch_addon_tool_in_run(
         &self,
         tool_name: &str,
@@ -288,7 +289,7 @@ impl AgentService {
         user_id: &str,
         preauthorized: bool,
         parent: crate::flow_engine::dispatchers::ParentRun,
-        expected_org: Option<&str>,
+        org_id: &str,
     ) -> Result<serde_json::Value> {
         self.tool_dispatcher.dispatch_tool_call_in_run(
             tool_name,
@@ -296,22 +297,8 @@ impl AgentService {
             user_id,
             preauthorized,
             parent,
-            expected_org,
+            org_id,
         )
-    }
-
-    /// Executes one addon tool call skipping the addon permission check - the
-    /// harness already adjudicated a grant (§3.13 B, AllowOnce / AllowForRun
-    /// retries). NEVER call without first gating permission via
-    /// `permission_for_tool`.
-    pub fn dispatch_addon_tool_preauthorized(
-        &self,
-        tool_name: &str,
-        arguments: serde_json::Value,
-        user_id: &str,
-    ) -> Result<serde_json::Value> {
-        self.tool_dispatcher
-            .dispatch_tool_call_preauthorized(tool_name, arguments, user_id)
     }
 
     /// Resolves the live `"llm"` permission of `user_id` for the addon owning
@@ -532,7 +519,14 @@ impl AgentService {
             Ok(v) => v,
             Err(e) => return error_result(call, format!("invalid arguments JSON: {e}")),
         };
-        match self.dispatch_addon_tool(&call.name, arguments, user_id) {
+        // The principal's organization owns the data the tool acts on; a
+        // principal without one acts in the default organization, where
+        // org-less data lives.
+        let org_id = principal
+            .org_id
+            .as_deref()
+            .unwrap_or(crate::services::org::DEFAULT_ORG_ID);
+        match self.dispatch_addon_tool(&call.name, arguments, user_id, org_id) {
             Ok(output) => ToolCallResult {
                 tool_call_id: call.id.clone(),
                 name: call.name.clone(),

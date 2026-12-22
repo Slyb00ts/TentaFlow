@@ -18,6 +18,11 @@ pub enum SyncLedgerError {
     EmptyIdentifier(&'static str),
     #[error("nie znaleziono operacji: {0}")]
     OperationNotFound(OperationId),
+    /// A local write whose operation could never fit one sync message. It is
+    /// refused before it reaches the ledger: shipped alone it would be dropped
+    /// by every receiver and hold the head of each target's queue forever.
+    #[error("sync operation too large: {bytes} bytes, limit {limit} bytes")]
+    OperationTooLarge { bytes: usize, limit: usize },
     #[error("nie znaleziono wpisu outbox: target={target}, op_id={op_id}")]
     OutboxEntryNotFound { target: String, op_id: OperationId },
     #[error("nie znaleziono wpisu inbox: peer={peer}, op_id={op_id}")]
@@ -117,6 +122,14 @@ pub enum SyncLedgerError {
     /// stay retryable so a later drain applies it once the prerequisite arrives.
     #[error("operacja odroczona (brak operacji przyczynowej): {0}")]
     DeferredOrdering(String),
+    /// This node did not grant a lock the operation needs. Nothing is wrong with
+    /// the operation, so its inbox entry waits unchanged.
+    #[error("baza zajęta: {0}")]
+    StoreBusy(String),
+    /// This node's disk, database file or memory failed. Like `StoreBusy` it says
+    /// nothing about the operation.
+    #[error("błąd dysku lub bazy węzła: {0}")]
+    StoreFailing(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -381,7 +394,83 @@ impl OperationSummary {
     }
 }
 
+/// The part of this node's storage an operation is applied to. While it does
+/// not answer, the operations that need it wait apart from all others.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum InboxStore {
+    Addon(AddonStore),
+    /// One table of the core database. A full disk refuses the write that grows
+    /// a table and still takes others, so tables are held one by one.
+    CoreTable(String),
+    /// Replicated files: the shared blob directory, or an addon's file store.
+    Files(Option<AddonStore>),
+}
+
+impl std::fmt::Display for InboxStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Addon(store) => write!(f, "addon database {store}"),
+            Self::CoreTable(table) => write!(f, "core table {table}"),
+            Self::Files(None) => write!(f, "shared files"),
+            Self::Files(Some(store)) => write!(f, "addon files {store}"),
+        }
+    }
+}
+
+/// The database an addon SQL write goes to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AddonStore {
+    pub org_id: String,
+    pub addon_id: String,
+}
+
+impl std::fmt::Display for AddonStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.org_id, self.addon_id)
+    }
+}
+
 impl SyncOperation {
+    /// A chunk or manifest of an addon file (`[[file_store]]`), as opposed to
+    /// the addon's SQL writes.
+    pub fn is_addon_file(&self) -> bool {
+        self.body.addon_id != crate::sync::core_registry::CORE_SYNC_ADDON_ID
+            && matches!(
+                self.body.table_name.as_str(),
+                crate::addon::files::FILE_CHUNK_TABLE | crate::addon::files::FILE_MANIFEST_TABLE
+            )
+    }
+
+    pub fn inbox_store(&self) -> InboxStore {
+        let body = &self.body;
+        if let Some(store) = self.addon_store() {
+            InboxStore::Addon(store)
+        } else if self.is_addon_file() {
+            InboxStore::Files(Some(AddonStore {
+                org_id: body.org_id.clone(),
+                addon_id: body.addon_id.clone(),
+            }))
+        } else if body.resource_type == "core.blob" {
+            InboxStore::Files(None)
+        } else {
+            InboxStore::CoreTable(body.table_name.clone())
+        }
+    }
+
+    /// The database an addon SQL write goes to, `None` for the core, KV and blob
+    /// operations that share the ledger.
+    pub fn addon_store(&self) -> Option<AddonStore> {
+        let body = &self.body;
+        let addon_sql = body.addon_id != crate::sync::core_registry::CORE_SYNC_ADDON_ID
+            && body.resource_type != "core.blob"
+            && body.resource_type != "addon.kv"
+            && body.changed_fields.contains_key("sql");
+        addon_sql.then(|| AddonStore {
+            org_id: body.org_id.clone(),
+            addon_id: body.addon_id.clone(),
+        })
+    }
+
     pub fn from_new(
         new_operation: NewSyncOperation,
         node_seq: u64,
@@ -597,6 +686,17 @@ pub struct InboxEntry {
     /// instead of cycling through reopen/exhaust on every drain.
     #[serde(default)]
     pub reopen_cycles: u8,
+    /// Set while a replicated addon-SQL write waits for the addon schema (a
+    /// table or column this node's migrations do not have yet, or the addon is
+    /// not installed). Such an entry is not drained until the addon's
+    /// migrations change or the node restarts.
+    #[serde(default)]
+    pub schema_pending: bool,
+    /// Local wall-clock ms at which the entry reached a final state (applied or
+    /// a terminal conflict); 0 before that and for entries settled before the
+    /// field existed. Retention measures an entry's age from here.
+    #[serde(default)]
+    pub settled_at_ms: i64,
 }
 
 /// What the local node has observed of one remote node's chain: the highest
@@ -776,13 +876,12 @@ pub trait SyncLedgerStore: Send + Sync {
     /// Terminal-for-now variant of `mark_inbox_conflicted` for an entry that ran
     /// out of ordering deferrals; `reopen_ordering_exhausted` makes it retryable
     /// until a fixed reopen budget is used, after which the conflict is final.
-    /// Returns the number of reopen cycles the entry had already used.
     fn mark_inbox_ordering_exhausted(
         &self,
         source: PeerId,
         op_id: OperationId,
         message: String,
-    ) -> LedgerResult<u8>;
+    ) -> LedgerResult<()>;
     /// Makes every ordering-exhausted entry retryable again; returns how many.
     fn reopen_ordering_exhausted(&self) -> LedgerResult<usize>;
     /// Marks an entry as deferred (retryable) for ordering reasons and returns the
@@ -880,10 +979,17 @@ pub trait SyncLedgerStore: Send + Sync {
     /// Wipes all ledger state for partitions whose `partition_id` starts with
     /// `partition_prefix`. Phase B uses this to rebuild core data from a fresh
     /// baseline without touching addon/kv data.
-    fn reset_partitions_with_prefix(&self, partition_prefix: &str) -> LedgerResult<()>;
+    /// Adoption may retain verified writes that are still awaiting
+    /// materialization outside the snapshot. The predicate runs under the
+    /// ledger locks and must not perform I/O.
+    fn reset_partitions_with_prefix(
+        &self,
+        partition_prefix: &str,
+        retain_pending: Option<&dyn Fn(&InboxEntry) -> bool>,
+    ) -> LedgerResult<()>;
     /// Convenience wrapper that resets every core partition (`core/...`).
     fn reset_core_partitions(&self) -> LedgerResult<()> {
-        self.reset_partitions_with_prefix(CORE_PARTITION_PREFIX)
+        self.reset_partitions_with_prefix(CORE_PARTITION_PREFIX, None)
     }
 }
 
@@ -917,6 +1023,26 @@ pub(crate) fn encode<T: Serialize>(value: &T) -> LedgerResult<Vec<u8>> {
     ciborium::ser::into_writer(value, &mut bytes)
         .map_err(|e| SyncLedgerError::Codec(e.to_string()))?;
     Ok(bytes)
+}
+
+/// Length of `encode(value)` without materializing the bytes: the size gate
+/// runs on every local write, and a large operation would otherwise be encoded
+/// twice only to be measured.
+pub(crate) fn encoded_len<T: Serialize>(value: &T) -> LedgerResult<usize> {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    ciborium::ser::into_writer(value, &mut counter)
+        .map_err(|e| SyncLedgerError::Codec(e.to_string()))?;
+    Ok(counter.0)
 }
 
 pub(crate) fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> LedgerResult<T> {

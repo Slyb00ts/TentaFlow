@@ -1,7 +1,7 @@
 [addon]
 id = "eureka"
 name = "Eureka MF"
-version = "1.0.0"
+version = "1.0.3"
 description = "Crawler publicznych informacji z systemu Eureka MF z lokalnym SQLite, wznowieniem zrzutu i narzędziami dla LLM."
 category = "legal"
 keywords = ["eureka", "mf", "podatki", "interpretacje", "crawler"]

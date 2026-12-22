@@ -9,14 +9,16 @@
 // tenant. New nodes start with the same single-tenant row; multi-tenant
 // deployments add more via the CLI in P1.c.
 
+pub mod erasure;
 pub mod error;
 pub mod repo;
 
 pub use error::{OrgError, Result};
 pub use repo::{
-    add_membership, create_organization, delete_organization, get_organization,
-    get_user_role_in_org, list_memberships_for_org, list_memberships_for_user, list_organizations,
-    list_roles, remove_membership, update_organization, OrgPatch,
+    add_membership, confirm_database_cleared, create_organization, delete_organization,
+    get_organization, get_user_role_in_org, list_memberships_for_org, list_memberships_for_user,
+    list_organizations, list_roles, organization_deletion_blockers, remove_membership,
+    set_membership_role, update_organization, OrgDeletionBlocker, OrgPatch,
 };
 
 /// Slug of the default organization created by migration v32. All historical
@@ -25,6 +27,16 @@ pub use repo::{
 /// admin CLI in P1.c - `tentaflow-cli org create` requires a different slug.
 pub const DEFAULT_ORG_ID: &str = "org-default";
 pub const DEFAULT_ORG_SLUG: &str = "default";
+
+/// The roles a member is given by name, by the command line and by the page
+/// "Organizations": the five seeded by migration v32.
+pub const MEMBER_ROLES: &[&str] = &[
+    "org_admin",
+    "org_operator",
+    "org_viewer",
+    "dpo",
+    "supervisor",
+];
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct Organization {

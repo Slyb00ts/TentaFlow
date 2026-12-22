@@ -880,14 +880,23 @@ pub struct SpeakerSegment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranscriptionSegment {
     pub id: u32,
+    // Decoding diagnostics are optional on input: not every OpenAI-compatible
+    // backend reports them (TentaForge's verbose_json has no `seek`), and a
+    // missing one must not fail the whole transcription.
+    #[serde(default)]
     pub seek: u32,
     pub start: f32,
     pub end: f32,
     pub text: String,
+    #[serde(default)]
     pub tokens: Vec<u32>,
+    #[serde(default)]
     pub temperature: f32,
+    #[serde(default)]
     pub avg_logprob: f32,
+    #[serde(default)]
     pub compression_ratio: f32,
+    #[serde(default)]
     pub no_speech_prob: f32,
     /// Etykieta mowcy z diarization (np. "SPEAKER_00", "Jan Kowalski")
     #[serde(skip_serializing_if = "Option::is_none")]

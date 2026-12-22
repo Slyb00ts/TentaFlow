@@ -6,10 +6,12 @@
 //   icon="<sprite-id>" (an icon-only trigger for a toolbar or composer; `label`
 //   becomes its accessible name and tooltip, there is no drop target).
 //   Events: change (detail: {files: FileList}).
-//   Imperative: clear() forgets the picked files so the same file can be picked again.
+//   Imperative: clear() forgets the picked files so the same file can be picked again;
+//   open() opens the file picker. picking is true while it can still return a selection.
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { setAttr, setText } from '../lib/dom-patch.js';
 
 class TfFileInput extends HTMLElement {
   static get observedAttributes() {
@@ -20,6 +22,7 @@ class TfFileInput extends HTMLElement {
     super();
     this._wrap = null;
     this._input = null;
+    this._picking = false;
     this._display = null;
     this._onClick = this._onClick.bind(this);
     this._onDragOver = this._onDragOver.bind(this);
@@ -76,7 +79,10 @@ class TfFileInput extends HTMLElement {
     input.type = 'file';
     input.className = 'tf-file-input-native';
     input.style.display = 'none';
+    input.addEventListener('click', () => { this._picking = true; });
+    input.addEventListener('cancel', () => { this._picking = false; });
     input.addEventListener('change', (e) => {
+      this._picking = false;
       // Native change bubbles up to this host too; without stopping it, listeners
       // on <tf-file-input> receive a second detail-less `change` right after our
       // CustomEvent and would treat it as an empty selection.
@@ -105,36 +111,33 @@ class TfFileInput extends HTMLElement {
     const label = this.getAttribute('label') || (multiple ? I18n.t('components.file_choose_many') : I18n.t('components.file_choose_one'));
     const disabled = this.hasAttribute('disabled');
 
-    if (accept) this._input.setAttribute('accept', accept);
-    else this._input.removeAttribute('accept');
-
-    if (multiple) this._input.setAttribute('multiple', '');
-    else this._input.removeAttribute('multiple');
-
-    const capture = this.getAttribute('capture');
-    if (capture) this._input.setAttribute('capture', capture);
-    else this._input.removeAttribute('capture');
-
-    this._labelEl.textContent = label;
-    this._input.setAttribute('aria-label', label);
+    setAttr(this._input, 'accept', accept);
+    setAttr(this._input, 'multiple', multiple);
+    setAttr(this._input, 'capture', this.getAttribute('capture'));
+    setText(this._labelEl, label);
+    setAttr(this._input, 'aria-label', label);
     if (this._iconOnly) {
-      this._dropzone.setAttribute('aria-label', label);
-      this._dropzone.setAttribute('title', label);
+      setAttr(this._dropzone, 'aria-label', label);
+      setAttr(this._dropzone, 'title', label);
     }
     this._dropzone.classList.toggle('tf-file-input-disabled', disabled);
-
-    if (disabled) {
-      this._dropzone.removeAttribute('tabindex');
-      this._dropzone.setAttribute('aria-disabled', 'true');
-    } else {
-      this._dropzone.setAttribute('tabindex', '0');
-      this._dropzone.removeAttribute('aria-disabled');
-    }
+    setAttr(this._dropzone, 'tabindex', disabled ? null : '0');
+    setAttr(this._dropzone, 'aria-disabled', disabled ? 'true' : null);
   }
 
   _onClick() {
     if (this.hasAttribute('disabled')) return;
     this._input.click();
+  }
+
+  /// Opens the file picker, as a click on the control would (a menu entry
+  /// that picks files, e.g. the editor's `/` menu).
+  open() {
+    this._onClick();
+  }
+
+  get picking() {
+    return this._picking;
   }
 
   clear() {

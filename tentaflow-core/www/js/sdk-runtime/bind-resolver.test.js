@@ -7,12 +7,14 @@
 
 import { StateStore } from './state-store.js';
 import {
+  createStoreScope,
   resolveBindRef,
   subscribeBindRef,
   subscribeBindSpec,
   readBindSpec,
   bindSpecPaths,
   formatValue,
+  setOwn,
 } from './bind-resolver.js';
 
 // ---- harness ----
@@ -63,6 +65,19 @@ const PATH = (...segs) =>
       ? { kind: 'index', value: s }
       : { kind: 'key', value: s }
   );
+
+test('row patches notify only changed bindings even when the item was edited in place', () => {
+  const item = { title: 'A', meta: { count: 1 } };
+  const scope = createStoreScope(newStore(), { item });
+  const calls = [];
+  for (const key of ['title', 'meta']) {
+    scope.store.subscribe(PATH('__item', key), () => calls.push(key));
+  }
+  item.meta.count++;
+  scope.setItem(item);
+  scope.setItem({ title: 'B', meta: { count: 2 } });
+  assertEq(calls, ['meta', 'title']);
+});
 
 function newStore() {
   return new StateStore({ addon_id: 'test', panel_id: 'p', panel_epoch: 1n });
@@ -120,6 +135,76 @@ test('resolveBindRef bound rejects extra keys (strict shape mirror Rust)', () =>
   const store = newStore();
   assertThrows(() => resolveBindRef({ kind: 'bound', path: PATH('a'), value: 1 }, store));
   assertThrows(() => resolveBindRef({ kind: 'bound', path: PATH('a'), extra: true }, store));
+});
+
+const LIT = (value) => ({ kind: 'literal', value });
+const BOUND = (...segs) => ({ kind: 'bound', path: PATH(...segs) });
+const MATCH = (on, cases, otherwise) => ({
+  kind: 'match', on, cases: cases.map(([when, then]) => ({ when, then })), otherwise,
+});
+
+test('resolveBindRef match picks the first equal case, else otherwise', () => {
+  const s = newStore();
+  const ref = MATCH(BOUND('__ui', 'kind'), [
+    ['search', LIT('Szukaj')],
+    [null, LIT('brak')],
+    [7n, LIT('siedem')],
+    [true, LIT('tak')],
+  ], BOUND('__ui', 'title'));
+  s.ui.write(PATH('__ui', 'title'), 'Notatka');
+  assertEq(resolveBindRef(ref, s), 'brak', 'an absent value equals null');
+  s.ui.write(PATH('__ui', 'kind'), 'search');
+  assertEq(resolveBindRef(ref, s), 'Szukaj');
+  s.ui.write(PATH('__ui', 'kind'), 7);
+  assertEq(resolveBindRef(ref, s), 'siedem', 'a Number equals the same BigInt');
+  s.ui.write(PATH('__ui', 'kind'), 'note');
+  assertEq(resolveBindRef(ref, s), 'Notatka');
+  s.ui.write(PATH('__ui', 'kind'), true);
+  assertEq(resolveBindRef(ref, s), 'tak');
+});
+
+test('subscribeBindRef match follows on and every branch', () => {
+  const s = newStore();
+  const ref = MATCH(BOUND('__ui', 'kind'), [['a', BOUND('__ui', 'x')]], BOUND('__ui', 'y'));
+  let hits = 0;
+  const off = subscribeBindRef(ref, s, () => { hits += 1; });
+  s.ui.write(PATH('__ui', 'kind'), 'a');
+  s.ui.write(PATH('__ui', 'x'), 1);
+  s.ui.write(PATH('__ui', 'y'), 2);
+  assertEq(hits, 3);
+  off();
+  s.ui.write(PATH('__ui', 'x'), 3);
+  assertEq(hits, 3, 'unsubscribed');
+});
+
+test('resolveBindRef record: a __ field name (__proto__) is refused; setOwn never swaps a prototype', () => {
+  const s = newStore();
+  assertThrows(() => resolveBindRef({ kind: 'record', fields: [{ name: '__proto__', value: LIT({ polluted: true }) }] }, s), '__proto__');
+  assertThrows(() => resolveBindRef({ kind: 'record', fields: [{ name: '__x', value: LIT(1) }] }, s), '__x');
+  const out = {};
+  setOwn(out, '__proto__', { polluted: true });
+  setOwn(out, 'id', 'n1');
+  assert(Object.getPrototypeOf(out) === Object.prototype, 'prototype kept');
+  assert(out.polluted === undefined, 'nothing inherited from the field');
+  assertEq(Object.keys(out), ['__proto__', 'id']);
+  assert(({}).polluted === undefined, 'Object.prototype untouched');
+});
+
+test('resolveBindRef match rejects bad shapes', () => {
+  const s = newStore();
+  const deep = (n) => {
+    let r = LIT('x');
+    for (let i = 0; i < n; i++) r = MATCH(LIT(1), [[1, LIT('y')]], r);
+    return r;
+  };
+  resolveBindRef(deep(3), s);
+  assertThrows(() => resolveBindRef(deep(4), s), 'deeper than 3');
+  assertThrows(() => resolveBindRef(MATCH(LIT(1), [], LIT('x')), s), 'no cases');
+  assertThrows(() => resolveBindRef(MATCH(LIT(1), [[1.5, LIT('y')]], LIT('x')), s), 'float when');
+  assertThrows(() => resolveBindRef(MATCH({ kind: 'i18n', key: 'k' }, [[1, LIT('y')]], LIT('x')), s), 'i18n on');
+  assertThrows(() => resolveBindRef({ kind: 'i18n', key: 'k', args: [{ name: 'a', value: deep(1) }] }, s),
+    'a match is not an i18n argument');
+  assertThrows(() => resolveBindRef({ ...MATCH(LIT(1), [[1, LIT('y')]], LIT('x')), path: [] }, s), 'extra key');
 });
 
 test('subscribeBindRef literal returns noop unsub', () => {
@@ -426,13 +511,14 @@ test('formatValue number accepts BigInt within safe range', () => {
   );
 });
 
-test('formatValue number rejects BigInt outside safe range', () => {
-  assertThrows(() =>
+test('formatValue number formats a BigInt beyond 2^53 exactly', () => {
+  assertEq(
     formatValue(
       9007199254740993n,
       { kind: 'number', decimals: 0, thousands_sep: false },
       'en-US'
-    )
+    ),
+    '9007199254740993'
   );
 });
 

@@ -16,6 +16,9 @@ pub enum WebResearchError {
     #[error("http error: {0}")]
     Http(String),
 
+    #[error("response body too large")]
+    BodyTooLarge,
+
     #[error("search provider error: {0}")]
     SearchProvider(String),
 

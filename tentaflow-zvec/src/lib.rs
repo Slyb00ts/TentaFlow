@@ -493,7 +493,6 @@ impl Collection {
     }
 
     /// Validate one document's vector/sparse against the collection schema.
-    /// Returns the pk `CString` to reuse for replace + doc build.
     fn validate_upsert(
         &self,
         ref_id: u64,
@@ -523,16 +522,16 @@ impl Collection {
             .map_err(|_| ZvecError::InvalidArgument("ref_id produced NUL".into()))
     }
 
-    /// Build a fully populated `zvec_doc_t` (pk + dense vector + metadata +
-    /// optional sparse). On any failure destroys the partial doc and returns
-    /// Err, so the caller never leaks. Assumes [`validate_upsert`] already ran.
+    /// Build a full document or a scalar patch (pk + metadata +
+    /// optional vectors). On any failure destroys the partial doc and returns
+    /// Err, so the caller never leaks. Vectors must pass validate_upsert first.
     ///
     /// # Safety
     /// Unsafe FFI; the returned pointer must be passed to `zvec_doc_destroy`.
     unsafe fn build_doc(
         &self,
         pk: &CString,
-        vector: &[f32],
+        vector: Option<&[f32]>,
         fields: &[Field],
         sparse: Option<(&[u32], &[f32])>,
     ) -> Result<*mut sys::zvec_doc_t> {
@@ -541,16 +540,18 @@ impl Collection {
             return Err(ZvecError::NullHandle("doc_create"));
         }
         sys::zvec_doc_set_pk(doc, pk.as_ptr());
-        let r = sys::zvec_doc_add_field_by_value(
-            doc,
-            VEC_FIELD.as_ptr() as *const std::os::raw::c_char,
-            sys::ZVEC_DATA_TYPE_VECTOR_FP32 as sys::zvec_data_type_t,
-            vector.as_ptr() as *const c_void,
-            std::mem::size_of_val(vector),
-        );
-        if let Err(err) = check(r) {
-            sys::zvec_doc_destroy(doc);
-            return Err(err);
+        if let Some(vector) = vector {
+            let r = sys::zvec_doc_add_field_by_value(
+                doc,
+                VEC_FIELD.as_ptr() as *const std::os::raw::c_char,
+                sys::ZVEC_DATA_TYPE_VECTOR_FP32 as sys::zvec_data_type_t,
+                vector.as_ptr() as *const c_void,
+                std::mem::size_of_val(vector),
+            );
+            if let Err(err) = check(r) {
+                sys::zvec_doc_destroy(doc);
+                return Err(err);
+            }
         }
 
         // Metadata fields.
@@ -618,6 +619,56 @@ impl Collection {
         Ok(doc)
     }
 
+    /// Update only declared scalar columns. Missing keys must never create a vector.
+    pub fn update_fields(&self, ref_id: u64, fields: &[Field]) -> Result<()> {
+        if ref_id == 0 || fields.is_empty() {
+            return Err(ZvecError::InvalidArgument(
+                "empty metadata patch or key".into(),
+            ));
+        }
+        for (i, field) in fields.iter().enumerate() {
+            let kind = match field.value {
+                FieldValue::Str(_) => FieldType::Str,
+                FieldValue::Int(_) => FieldType::Int,
+                FieldValue::Float(_) => FieldType::Float,
+                FieldValue::Bool(_) => FieldType::Bool,
+            };
+            if fields[..i].iter().any(|f| f.name == field.name)
+                || !self
+                    .field_defs
+                    .iter()
+                    .any(|f| f.name == field.name && f.field_type == kind)
+            {
+                return Err(ZvecError::InvalidArgument(format!(
+                    "invalid metadata field {}",
+                    field.name
+                )));
+            }
+        }
+        let pk = CString::new(ref_id.to_string()).unwrap();
+        unsafe {
+            let doc = self.build_doc(&pk, None, fields, None)?;
+            let mut docs = [doc as *const sys::zvec_doc_t];
+            let (mut success, mut errors) = (0, 0);
+            let result = sys::zvec_collection_update(
+                self.handle,
+                docs.as_mut_ptr(),
+                1,
+                &mut success,
+                &mut errors,
+            );
+            sys::zvec_doc_destroy(doc);
+            check(result)?;
+            if success != 1 || errors != 0 {
+                return Err(ZvecError::Api {
+                    code: -1,
+                    message: format!("update reported {success} ok / {errors} failed"),
+                });
+            }
+            check(sys::zvec_collection_flush(self.handle))
+        }
+    }
+
     /// Insert or replace the vector stored under `ref_id`, with optional typed
     /// metadata `fields`. Flushes so a successful return implies durability.
     pub fn upsert(
@@ -627,109 +678,64 @@ impl Collection {
         fields: &[Field],
         sparse: Option<(&[u32], &[f32])>,
     ) -> Result<()> {
-        let pk = self.validate_upsert(ref_id, vector, sparse)?;
-        unsafe {
-            // Replace semantics: drop any existing row with this pk first.
-            let pks = [pk.as_ptr()];
-            let mut s = 0usize;
-            let mut e = 0usize;
-            let _ = sys::zvec_collection_delete(self.handle, pks.as_ptr(), 1, &mut s, &mut e);
-
-            let doc = self.build_doc(&pk, vector, fields, sparse)?;
-            let mut docs = [doc as *const sys::zvec_doc_t];
-            let mut success = 0usize;
-            let mut errors = 0usize;
-            let r =
-                sys::zvec_collection_insert(self.handle, docs.as_mut_ptr(), 1, &mut success, &mut errors);
-            sys::zvec_doc_destroy(doc);
-            check(r)?;
-            if success != 1 {
-                return Err(ZvecError::Api {
-                    code: -1,
-                    message: format!("insert reported {success} ok / {errors} failed"),
-                });
-            }
-            check(sys::zvec_collection_flush(self.handle))
-        }
+        self.upsert_batch(&[UpsertDoc {
+            ref_id,
+            vector,
+            fields,
+            sparse,
+        }])
     }
 
-    /// Insert-or-replace a whole batch of documents in ONE `zvec_collection_*`
-    /// round-trip: one `zvec_collection_delete(count = N)` for replace semantics,
-    /// one `zvec_collection_insert(count = N)` for the whole array, then a single
-    /// `flush`. zvec builds its HNSW graph far more efficiently from N docs at
-    /// once than from N single-doc inserts, so document ingest uses this path.
-    ///
-    /// Every element is validated BEFORE any doc is built or inserted; a bad
-    /// element returns Err and nothing is written. Already-built docs are
-    /// destroyed on every exit path (success or error) - no leak.
+    /// Build the complete batch before the first write so a malformed final
+    /// document cannot replace earlier rows. Native writes share one flush.
     pub fn upsert_batch(&self, items: &[UpsertDoc<'_>]) -> Result<()> {
+        // The embedded engine rejects larger write requests.
+        const MAX_WRITE_BATCH: usize = 1024;
         if items.is_empty() {
             return Ok(());
         }
 
-        // Validate everything first; collect pks so we can build the doc array
-        // and the delete-pk array without re-allocating the strings.
-        let mut pks: Vec<CString> = Vec::with_capacity(items.len());
-        for item in items {
-            pks.push(self.validate_upsert(item.ref_id, item.vector, item.sparse)?);
-        }
-
-        unsafe {
-            // Replace semantics for the whole batch in a single delete call.
-            let pk_ptrs: Vec<*const std::os::raw::c_char> =
-                pks.iter().map(|c| c.as_ptr()).collect();
-            let mut del_ok = 0usize;
-            let mut del_err = 0usize;
-            let _ = sys::zvec_collection_delete(
-                self.handle,
-                pk_ptrs.as_ptr(),
-                pk_ptrs.len(),
-                &mut del_ok,
-                &mut del_err,
-            );
-
-            // Build every doc; on failure destroy the ones already built.
-            let mut docs: Vec<*mut sys::zvec_doc_t> = Vec::with_capacity(items.len());
-            for (item, pk) in items.iter().zip(pks.iter()) {
-                match self.build_doc(pk, item.vector, item.fields, item.sparse) {
-                    Ok(doc) => docs.push(doc),
-                    Err(err) => {
-                        for d in &docs {
-                            sys::zvec_doc_destroy(*d);
-                        }
-                        return Err(err);
-                    }
+        struct Documents(Vec<*const sys::zvec_doc_t>);
+        impl Drop for Documents {
+            fn drop(&mut self) {
+                for &doc in &self.0 {
+                    unsafe { sys::zvec_doc_destroy(doc.cast_mut()) };
                 }
             }
+        }
 
-            let mut doc_ptrs: Vec<*const sys::zvec_doc_t> =
-                docs.iter().map(|d| *d as *const sys::zvec_doc_t).collect();
-            let mut success = 0usize;
-            let mut errors = 0usize;
-            let r = sys::zvec_collection_insert(
-                self.handle,
-                doc_ptrs.as_mut_ptr(),
-                doc_ptrs.len(),
-                &mut success,
-                &mut errors,
-            );
+        let pks: Vec<CString> = items
+            .iter()
+            .map(|item| self.validate_upsert(item.ref_id, item.vector, item.sparse))
+            .collect::<Result<_>>()?;
+        let mut docs = Documents(Vec::with_capacity(items.len()));
+        for (item, pk) in items.iter().zip(&pks) {
+            let doc = unsafe { self.build_doc(pk, Some(item.vector), item.fields, item.sparse)? };
+            docs.0.push(doc);
+        }
 
-            for d in &docs {
-                sys::zvec_doc_destroy(*d);
-            }
-
-            check(r)?;
-            if success != items.len() {
+        for batch in docs.0.chunks_mut(MAX_WRITE_BATCH) {
+            let (mut success, mut errors) = (0, 0);
+            check(unsafe {
+                sys::zvec_collection_upsert(
+                    self.handle,
+                    batch.as_mut_ptr(),
+                    batch.len(),
+                    &mut success,
+                    &mut errors,
+                )
+            })?;
+            if success != batch.len() || errors != 0 {
                 return Err(ZvecError::Api {
                     code: -1,
                     message: format!(
-                        "batch insert reported {success} ok / {errors} failed (expected {})",
-                        items.len()
+                        "batch upsert reported {success} ok / {errors} failed (expected {})",
+                        batch.len()
                     ),
                 });
             }
-            check(sys::zvec_collection_flush(self.handle))
         }
+        self.flush()
     }
 
     /// Top-k nearest neighbours, closest first. `filter` is a backend-native
@@ -868,12 +874,9 @@ impl Collection {
         self.multi_query(&[SubQuery::Dense(dense), sparse], k, filter, output_fields, fusion)
     }
 
-    /// Top-k by the sparse field alone, best first. The C API takes a sparse
-    /// vector only inside a multi-query, and a multi-query needs at least two
-    /// sub-queries, so the same sparse query runs twice under RRF: identical
-    /// lists give a document at rank `r` the score `2 / (c + r)`, which keeps
-    /// the sparse order exactly. A hit's score is that rank score, not the
-    /// inner product.
+    /// The C API exposes sparse vectors only through multi-query, with a
+    /// minimum of two queries. Two half weights preserve the normalized
+    /// inner product, which is comparable across disjoint document filters.
     pub fn sparse_search(
         &self,
         sparse_indices: &[u32],
@@ -884,7 +887,16 @@ impl Collection {
     ) -> Result<Vec<Hit>> {
         self.check_sparse_query(sparse_indices, sparse_values)?;
         let sparse = SubQuery::Sparse(sparse_indices, sparse_values);
-        self.multi_query(&[sparse, sparse], k, filter, output_fields, Fusion::Rrf(60))
+        self.multi_query(
+            &[sparse, sparse],
+            k,
+            filter,
+            output_fields,
+            Fusion::Weighted {
+                dense: 0.5,
+                sparse: 0.5,
+            },
+        )
     }
 
     fn check_sparse_query(&self, indices: &[u32], values: &[f32]) -> Result<()> {
@@ -1283,6 +1295,76 @@ mod tests {
         assert_eq!(coll.count().unwrap(), 1);
         let hits = coll.search(&[1.0, 2.0, 3.0], 1, None, &[]).unwrap();
         assert_eq!(hits[0].ref_id, 1);
+    }
+
+    #[test]
+    fn multi_batch_replacement_validates_before_writing_and_survives_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("batches");
+        let open = || Collection::create_or_open(&path, 3, Metric::Euclidean, &[], false).unwrap();
+        let mut items: Vec<_> = (1..=1025)
+            .map(|ref_id| UpsertDoc {
+                ref_id,
+                vector: &[1., 0., 0.],
+                fields: &[],
+                sparse: None,
+            })
+            .collect();
+        {
+            let coll = open();
+            coll.upsert_batch(&items).unwrap();
+            items[0].vector = &[0., 1., 0.];
+            items[1024].vector = &[0., 0., 1.];
+            coll.upsert_batch(&items).unwrap();
+            items[0].vector = &[1., 0., 0.];
+            items[1024].vector = &[];
+            assert!(coll.upsert_batch(&items).is_err());
+        }
+        let coll = open();
+        assert_eq!(coll.count().unwrap(), 1025);
+        for (query, expected) in [([0., 1., 0.], 1), ([0., 0., 1.], 1025)] {
+            let hits = coll.search(&query, 1, None, &[]).unwrap();
+            assert_eq!(hits[0].ref_id, expected);
+        }
+    }
+
+    #[test]
+    fn scalar_patch_preserves_dense_sparse_and_other_columns_after_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("acl");
+        let schema = ["acl_class", "chunk"].map(|name| FieldDef {
+            name: name.into(),
+            field_type: FieldType::Int,
+        });
+        let open = || Collection::create_or_open(&path, 3, Metric::Cosine, &schema, true).unwrap();
+        let field = |name: &str, value| Field {
+            name: name.into(),
+            value: FieldValue::Int(value),
+        };
+        let vector = [1.0, 0.0, 0.0];
+        let coll = open();
+        coll.upsert(
+            1,
+            &vector,
+            &[field("acl_class", 2), field("chunk", 9)],
+            Some((&[4], &[1.0])),
+        )
+        .unwrap();
+        coll.update_fields(1, &[field("acl_class", 3)]).unwrap();
+        assert!(coll.update_fields(2, &[field("acl_class", 3)]).is_err());
+        drop(coll);
+        let coll = open();
+        assert_eq!(coll.count().unwrap(), 1);
+        let filter = Some("acl_class = 3 AND chunk = 9");
+        assert_eq!(coll.search(&vector, 1, filter, &[]).unwrap()[0].ref_id, 1);
+        assert_eq!(
+            coll.sparse_search(&[4], &[1.0], 1, filter, &[]).unwrap()[0].ref_id,
+            1
+        );
+        assert!(coll
+            .search(&vector, 1, Some("acl_class = 2"), &[])
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

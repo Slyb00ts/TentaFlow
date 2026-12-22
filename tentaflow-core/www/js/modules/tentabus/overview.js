@@ -1,9 +1,9 @@
 // ===== File: modules/tentabus/overview.js - the Przegląd tab (T01): traffic, busiest topics, alerts, live chart, replica state =====
 //
 // Drawn once per state (loading / error / empty instance / populated) and
-// then painted in place on every poll: KPI tiles keep their elements, the
+// then painted in place on every statistics event: KPI tiles keep their elements, the
 // topic, alert and node rows are keyed lists whose skeletons never change
-// for a given key, and only their text slots move. A poll never rebuilds a
+// for a given key, and only their text slots move. An event never rebuilds a
 // row the pointer may be on.
 //
 // Every row and button leads somewhere the screen can already show: a topic
@@ -15,8 +15,8 @@ import { I18n } from '/js/i18n.js';
 import { setAttr, setText, patchHtml, patchKeyedList, paintStatCards, setClass } from '/js/lib/dom-patch.js';
 import { overviewTile, problemBridges, stateLabel, TB as TBB } from '/js/modules/tentabus/bridge-model.js';
 import { T, fmtCount, fmtBytes, fmtSince, fmtLagSeconds, contentTypeLabel, consumerLabel } from '/js/modules/tentabus/format.js';
-import { computeAlerts, delayedGroups } from '/js/modules/tentabus/alerts.js';
-import { overviewKpis, busiestTopics, nodeRows, snapshotTopicCount } from '/js/modules/tentabus/model.js';
+import { computeAlerts, delayedGroups, seesOnlyItself } from '/js/modules/tentabus/alerts.js';
+import { allClearKey, overviewKpis, busiestTopics, nodeRows, snapshotTopicCount } from '/js/modules/tentabus/model.js';
 import '/js/components/tf-stat-card.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
@@ -24,6 +24,7 @@ import '/js/components/tf-empty-state.js';
 import '/js/components/tf-progress-bar.js';
 import '/js/components/tf-stream-chart.js';
 import '/js/components/tf-spinner.js';
+import '/js/components/tf-alert.js';
 
 const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 
@@ -51,14 +52,19 @@ export function loadErrorHtml({ kind, instanceLabel, titleKey }) {
   return `
     <div class="section-card tb-error-card">
       <tf-empty-state badge icon="${icon}" title="${escapeAttr(T(titleKey))}" message="${escapeAttr(message)}">
-        ${kind === 'denied' ? '' : `<tf-button variant="primary" icon="refresh" data-go="retry">${escapeHtml(T('shell.retry'))}</tf-button>`}
+        ${kind === 'denied' || kind === 'outdated' ? '' : `<tf-button variant="primary" icon="refresh" data-go="retry">${escapeHtml(T('shell.retry'))}</tf-button>`}
       </tf-empty-state>
     </div>`;
 }
 
 function emptyHtml(instanceLabel) {
   return `
+    <div data-role="ended"></div>
     <div class="tb-kpi" data-role="kpi"></div>
+    <div class="section-card" data-role="alerts-card" hidden>
+      <div class="section-card-head"><div class="title">${sprite('alert')} ${escapeHtml(T('overview.alerts_title'))} <span data-role="alerts-count"></span></div></div>
+      <div data-role="alerts" class="tb-alert-list"></div>
+    </div>
     <div class="section-card">
       <div class="section-card-head"><div class="title">${sprite('info')} ${escapeHtml(T('overview.first_steps'))}</div></div>
       <tf-empty-state badge icon="share" title="${escapeAttr(T('overview.empty_title', { name: instanceLabel }))}" message="${escapeAttr(T('overview.empty_sub'))}">
@@ -69,6 +75,8 @@ function emptyHtml(instanceLabel) {
 
 function fullHtml() {
   return `
+    <div data-role="ended"></div>
+    <div data-role="missing"></div>
     <div class="tb-kpi" data-role="kpi"></div>
     <div class="tb-dash">
       <div class="section-card">
@@ -85,7 +93,7 @@ function fullHtml() {
         </div>
         <div data-role="alerts" class="tb-alert-list"></div>
         <div data-role="bridge-alerts" class="tb-alert-list"></div>
-        <div data-role="alerts-none" class="muted" hidden>${escapeHtml(T('overview.alerts_none'))}</div>
+        <div data-role="alerts-none" class="muted" hidden></div>
       </div>
     </div>
     <div class="tb-dash">
@@ -114,7 +122,7 @@ function fullHtml() {
 /**
  * Builds the tab body for its current state (once per state change) and
  * wires the one delegated click handler. `ctx.go(action)` performs the
- * navigation: `{ kind: 'tab', tab }`, `{ kind: 'topic', topic }`,
+ * navigation: `{ kind: 'tab', tab }`, `{ kind: 'topic', topic, section? }`,
  * `{ kind: 'group', group, topic }`, `{ kind: 'dlq', topic }`, `{ kind: 'retry' }`.
  */
 export function drawOverview(body, ctx) {
@@ -124,7 +132,7 @@ export function drawOverview(body, ctx) {
     const act = (el) => {
       const d = el.dataset;
       if (d.go === 'tab') ctx.go({ kind: 'tab', tab: d.tab });
-      else if (d.go === 'topic') ctx.go({ kind: 'topic', topic: d.topic });
+      else if (d.go === 'topic') ctx.go(d.section ? { kind: 'topic', topic: d.topic, section: d.section } : { kind: 'topic', topic: d.topic });
       else if (d.go === 'group') ctx.go({ kind: 'group', group: d.group, topic: d.topic });
       else if (d.go === 'dlq') ctx.go({ kind: 'dlq', topic: d.topic });
       else if (d.go === 'retry') ctx.go({ kind: 'retry' });
@@ -147,9 +155,9 @@ export function drawOverview(body, ctx) {
   paintOverview(body, ctx);
 }
 
-/** Everything a poll can move, written into the body that is already there. */
+/** Everything a statistics event can move, written into the body that is already there. */
 export function paintOverview(body, ctx) {
-  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges } = ctx.view();
+  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicasUnread, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges, nodesMissing, replication } = ctx.view();
   const mode = overviewMode({ stats, error });
   const sig = mode === 'error' ? `error:${errorKind}` : mode;
   if (body.__tbMode !== sig) {
@@ -164,17 +172,31 @@ export function paintOverview(body, ctx) {
   }
   setClass(body, 'is-stale', Boolean(stale));
   if (mode === 'loading' || mode === 'error') return;
+  // The figures on screen are the last ones: a server older than the page sends no more until the page is reloaded.
+  patchHtml(body.querySelector('[data-role="ended"]'), errorKind === 'outdated'
+    ? `<tf-alert tone="error" title="${escapeAttr(T('shell.status_outdated'))}" message="${escapeAttr(T('shell.error.outdated'))}"></tf-alert>`
+    : '');
   const kpi = overviewKpis({ stats, topicList });
   paintKpis(body.querySelector('[data-role="kpi"]'), kpi, stats, mode, bridges);
-  if (mode === 'empty') return;
+  if (mode === 'empty') {
+    // An instance without topics still says that replication does not run or a node is off: its first topic depends on them.
+    const alerts = computeAlerts({ nodes: nodes || [], replication: replication || null, nowMs });
+    body.querySelector('[data-role="alerts-card"]').hidden = alerts.length === 0;
+    paintAlerts(body, alerts, nowMs);
+    return;
+  }
+  patchHtml(body.querySelector('[data-role="missing"]'), nodesMissing?.length
+    ? `<tf-alert tone="warning" message="${escapeAttr(T('overview.nodes_missing', { nodes: nodesMissing.join(', ') }))}"></tf-alert>`
+    : '');
   paintTopics(body.querySelector('[data-role="topics"]'), busiestTopics({ stats, topicList }));
-  paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, nowMs }), nowMs, problemBridges(bridges).length);
+  paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, replicaTopics: replicaTopics || [], replication: replication || null, nowMs }), nowMs, problemBridges(bridges).length);
+  setText(body.querySelector('[data-role="alerts-none"]'), T(allClearKey('overview.alerts_none', { replicaTopics, replicasUnread })));
   paintBridgeAlerts(body, bridges);
   paintNodes(body, nodes, replicaTopics);
   setText(body.querySelector('[data-role="chart-val"]'), T('overview.chart_value', { value: fmtCount(kpi.rate) }));
 }
 
-/** One sample of the live chart; called on every successful stats poll. */
+/** One sample of the live chart; called on every statistics event. */
 export function pushOverviewSample(body, rate, atMs) {
   const chart = body?.querySelector('[data-role="chart"]');
   if (chart && typeof chart.push === 'function') chart.push(atMs, { write: Number(rate) || 0 });
@@ -353,6 +375,10 @@ function alertSkeleton(a) {
   } else if (a.kind === 'dlq') {
     go = `data-go="dlq" data-topic="${escapeAttr(a.topic)}"`;
     action = T('alerts.act_dlq');
+  } else if (a.kind === 'short-of-copies') {
+    // The copies are added in the topic's own partitions section.
+    go = `data-go="topic" data-topic="${escapeAttr(a.topic)}" data-section="partitions"`;
+    action = T('alerts.act_topic');
   } else {
     go = 'data-go="tab" data-tab="replication"';
     action = T('alerts.act_replication');
@@ -363,6 +389,8 @@ function alertSkeleton(a) {
     paused: `<span>${sprite('inbox')}<span data-role="m1"></span></span><span>${sprite('share')}<span class="mono">${escapeHtml(a.topic || '')}</span></span>`,
     'node-down': `<span>${sprite('layers')}<span data-role="m1"></span></span>`,
     replica: `<span>${sprite('layers')}<span data-role="m1"></span></span><span>${sprite('clock')}<span data-role="m2"></span></span>`,
+    'short-of-copies': `<span>${sprite('share')}<span class="mono">${escapeHtml(a.topic || '')}</span></span><span>${sprite('layers')}<span data-role="m1"></span></span>`,
+    'replication-down': `<span>${sprite('alert')}<span data-role="m1"></span></span><span>${sprite('clock')}<span data-role="m2"></span></span>`,
   }[a.kind];
   return `
     <div class="tb-alert ${a.tone}" data-alert="${escapeAttr(a.key)}">
@@ -389,6 +417,17 @@ function alertTexts(a, nowMs) {
       return { title: T('alerts.dlq_title'), m1: T('alerts.dlq_meta', { count: fmtCount(a.lastHour), total: fmtCount(a.total) }) };
     case 'paused':
       return { title: T('alerts.paused_title', { group: a.label }), m1: waiting(a.waiting) };
+    case 'short-of-copies':
+      return {
+        title: T('alerts.short_title', { topic: a.topic }),
+        m1: T('alerts.short_meta', { count: fmtCount(a.partitions), n: a.partitions, copies: fmtCount(a.copies), configured: fmtCount(a.configured) }),
+      };
+    case 'replication-down':
+      return {
+        title: T(a.state === 'mesh_failed' ? 'alerts.replication_mesh_title' : 'alerts.replication_init_title'),
+        m1: T('alerts.replication_meta', { count: fmtCount(a.attempts), n: a.attempts }),
+        m2: a.sinceMs ? T('alerts.replication_since', { duration: fmtSince(a.sinceMs, nowMs) }) : '',
+      };
     default: {
       const where = a.topics.length === 1
         ? T('alerts.replica_partitions_topic', { count: fmtCount(a.partitions), n: a.partitions, topic: a.topics[0] })
@@ -414,7 +453,8 @@ function paintAlerts(body, alerts, nowMs, bridgeAlerts = 0) {
   const total = alerts.length + bridgeAlerts;
   patchHtml(count, total ? '<tf-chip size="sm" variant="outline" status="err"></tf-chip>' : '');
   setAttr(count.firstElementChild, 'label', fmtCount(total));
-  body.querySelector('[data-role="alerts-none"]').hidden = total > 0;
+  const none = body.querySelector('[data-role="alerts-none"]');
+  if (none) none.hidden = total > 0;
 }
 
 function nodeRowSkeleton(nodeId, label, title) {
@@ -439,7 +479,9 @@ function paintNodes(body, nodes, replicaTopics) {
     patchHtml(host, `<div class="muted">${escapeHtml(I18n.t('common.loading'))}</div>`);
     return;
   }
-  setText(body.querySelector('[data-role="nodes-sub"]'), rows.length === 1 ? T('overview.nodes_sub_single') : T('overview.nodes_sub'));
+  // A node cut off from the others lists itself alone: it does not say the instance has one node.
+  const sub = seesOnlyItself(replicaTopics) ? 'overview.nodes_sub_cut_off' : rows.length === 1 ? 'overview.nodes_sub_single' : 'overview.nodes_sub';
+  setText(body.querySelector('[data-role="nodes-sub"]'), T(sub));
   patchKeyedList(host, rows.map((r) => ({ key: r.nodeId, html: nodeRowSkeleton(r.nodeId, r.label, r.title) })));
   rows.forEach((r, i) => {
     const row = host.children[i];

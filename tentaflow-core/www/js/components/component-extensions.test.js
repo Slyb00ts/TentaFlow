@@ -36,7 +36,7 @@ register(
 // Environment gaps the shared happy-dom harness does not export. tf-tabs feature
 // -detects via `'ResizeObserver' in window` and then constructs it off the global
 // scope, and shared-styles.js probes `Document.prototype`.
-const { window } = await import('../sdk-runtime/_dom-test-harness.js');
+const { window, topLayer } = await import('../sdk-runtime/_dom-test-harness.js');
 if (typeof globalThis.ResizeObserver !== 'function') {
   globalThis.ResizeObserver = window.ResizeObserver
     || class { observe() {} unobserve() {} disconnect() {} };
@@ -50,6 +50,7 @@ process.on('unhandledRejection', () => {});
 
 const { TfTabs, TfTab } = await import('./tf-tabs.js');
 const { TfChip } = await import('./tf-chip.js');
+const { TfSearchbox } = await import('./tf-searchbox.js');
 const { TfTable, TfColumn } = await import('./tf-table.js');
 const { TfAgentActivity } = await import('./tf-agent-activity.js');
 
@@ -177,6 +178,75 @@ function activity(attrs = {}) {
 // 9. tf-menu - the compact panel for a row-anchored menu
 // ---------------------------------------------------------------------------
 
+// Regression: an inline (trigger-less) menu was closed by any pointerdown
+// outside it, which left its panel inert and hidden with nothing to reopen it.
+test('tf-menu: an inline menu stays open on an outside click and after a pick', async () => {
+  await import('./tf-menu.js');
+  const menu = document.createElement('tf-menu');
+  menu.setAttribute('open', '');
+  menu.classList.add('tf-menu--inline');
+  mount(menu);
+  const actions = [];
+  menu.addEventListener('action', (e) => actions.push(e.detail.action));
+  const box = menu.shadowRoot.querySelector('.tf-menu');
+  assert.equal(box.hasAttribute('data-inline'), true);
+  document.body.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, composed: true }));
+  menu.dispatchEvent(new CustomEvent('tf-menu-select', { detail: { action: 'a' } }));
+  assert.deepEqual(actions, ['a']);
+  assert.equal(menu.hasAttribute('open'), true);
+  assert.equal(box.inert, false);
+  assert.equal(box.hidden, false);
+  // A floating menu still closes on an outside click.
+  const floating = mount(document.createElement('tf-menu'), { open: '' });
+  document.body.dispatchEvent(new window.PointerEvent('pointerdown', { bubbles: true, composed: true }));
+  assert.equal(floating.hasAttribute('open'), false);
+  menu.remove();
+  floating.remove();
+});
+
+// Regression: setting the heading of a closed menu before opening it fired
+// `close`, whose listener in the table handles dropped the cell the menu was
+// being opened for, so every item of that menu did nothing.
+test('tf-menu: only an open menu reports close, and a pick reaches its listener before it', async () => {
+  await import('./tf-menu.js');
+  const menu = mount(document.createElement('tf-menu'));
+  const seen = [];
+  menu.addEventListener('close', () => seen.push('close'));
+  menu.addEventListener('action', () => seen.push('action'));
+  menu.setAttribute('heading', 'Column');
+  menu.setAttribute('open', '');
+  menu.dispatchEvent(new CustomEvent('tf-menu-select', { detail: { action: 'col-delete' } }));
+  assert.deepEqual(seen, ['action', 'close']);
+  assert.equal(menu.hasAttribute('open'), false);
+  menu.remove();
+});
+
+// Regression: a folder row's menu in the Notes tree opened under the editor pane
+// beside the tree, and its items' clicks landed in the editor. An anchored panel
+// is drawn in the top layer while it shows and leaves it once the fade ends.
+test('tf-menu: an anchored panel is in the top layer while it shows', async () => {
+  await import('./tf-menu.js');
+  const anchor = mount(document.createElement('div'));
+  const menu = mount(document.createElement('tf-menu'));
+  menu.anchor = anchor;
+  const box = menu.shadowRoot.querySelector('.tf-menu');
+  menu.open();
+  assert.equal(topLayer.has(box), true);
+  menu.close();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(topLayer.has(box), false);
+  assert.equal(box.hasAttribute('popover'), false);
+  // A browser hides a removed popover; an open menu moved elsewhere must show
+  // in the top layer again where it lands.
+  menu.open();
+  menu.remove();
+  topLayer.delete(box);
+  document.body.appendChild(menu);
+  assert.equal(topLayer.has(box), true);
+  menu.remove();
+  anchor.remove();
+});
+
 // ---------------------------------------------------------------------------
 // 10. tf-window - the close control sits top-right
 // ---------------------------------------------------------------------------
@@ -192,3 +262,28 @@ function activity(attrs = {}) {
 // ---------------------------------------------------------------------------
 // 13. tf-select - setOptions replaces the light-DOM options too
 // ---------------------------------------------------------------------------
+
+test('tf-searchbox cancels an obsolete query and waits for IME commit', async () => {
+  const box = new TfSearchbox();
+  box.setAttribute('debounce', '0');
+  document.body.appendChild(box);
+  const input = box.querySelector('input');
+  const sent = [];
+  box.addEventListener('search', (event) => sent.push(event.detail.value));
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  input.value = 'old';
+  input.dispatchEvent(new Event('input'));
+  box.value = 'new';
+  await tick();
+  assert.equal(input.value, 'new');
+  input.dispatchEvent(new Event('compositionstart'));
+  input.value = 'とう';
+  input.dispatchEvent(new Event('input'));
+  input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await tick();
+  assert.deepEqual(sent, []);
+  input.value = '東京';
+  input.dispatchEvent(new Event('compositionend'));
+  await tick();
+  assert.deepEqual(sent, ['東京']);
+});

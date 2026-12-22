@@ -66,6 +66,9 @@ libc = { workspace = true }
 [features]
 default = []
 mmap-read = ["dep:memmap2"]
+# Tests only: lets a test stop the disk under a partition between two durable
+# steps (`disk::SimulatedDisk`). Never enabled by a normal build.
+crash-points = []
 
 [dev-dependencies]
 criterion = { workspace = true, features = ["html_reports"] }

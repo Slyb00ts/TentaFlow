@@ -20,7 +20,7 @@ use crate::db::DbPool;
 const DIM: usize = 512;
 const FIRST_FREE_AXIS: usize = 300;
 
-fn axis(i: usize) -> Vec<f32> {
+pub(crate) fn axis(i: usize) -> Vec<f32> {
     let mut v = vec![0.0; DIM];
     v[i] = 1.0;
     v
@@ -40,7 +40,7 @@ fn at_cosine(c: f32, other: usize) -> Vec<f32> {
 }
 
 #[derive(Default)]
-struct TestEmbedder {
+pub(crate) struct TestEmbedder {
     fixed: HashMap<String, Vec<f32>>,
     assigned: parking_lot::Mutex<HashMap<String, usize>>,
     calls: AtomicUsize,
@@ -49,7 +49,7 @@ struct TestEmbedder {
 }
 
 impl TestEmbedder {
-    fn with(fixed: &[(&str, Vec<f32>)]) -> Self {
+    pub(crate) fn with(fixed: &[(&str, Vec<f32>)]) -> Self {
         TestEmbedder {
             fixed: fixed
                 .iter()
@@ -182,7 +182,7 @@ fn triples(list: &[[&str; 3]]) -> Vec<[String; 3]> {
         .collect()
 }
 
-fn fragment(
+pub(crate) fn fragment(
     ref_id: u64,
     index: i64,
     text: &str,
@@ -209,7 +209,7 @@ fn fragment(
     }
 }
 
-fn document(doc_id: &str, fragments: Vec<FragmentInput>) -> DocumentInput {
+pub(crate) fn document(doc_id: &str, fragments: Vec<FragmentInput>) -> DocumentInput {
     DocumentInput {
         doc_id: doc_id.into(),
         embedding: identity(),

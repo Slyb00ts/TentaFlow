@@ -1,7 +1,7 @@
 [addon]
 id = "ibm-mcp"
 name = "IBM MCP"
-version = "1.0.0"
+version = "1.0.3"
 description = "Klient MCP dla serwerów IBM - watsonx Orchestrate, IBM MCP Gateway (ContextForge) i inne endpointy MCP IBM jako narzędzia AI. Gateway w LAN wymaga jawnej reguły sieciowej z dokładnym adresem (zakładka Network)."
 category = "ai"
 keywords = ["ibm", "mcp", "watsonx", "orchestrate", "contextforge", "tools", "agent"]

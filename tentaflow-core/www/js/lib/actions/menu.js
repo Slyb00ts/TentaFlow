@@ -1,6 +1,7 @@
 // ===== File: lib/actions/menu.js - the "⋯" menu of every changeable item =====
 
 import '/js/components/tf-menu.js';
+import { deepActiveElement } from '/js/components/overlay-stack.js';
 import { focusTarget } from './fields.js';
 
 let current = null;
@@ -51,10 +52,19 @@ export function openActionMenu(anchor, items, subject) {
 
   menu.addEventListener('close', () => {
     if (current === menu) current = null;
+    // Focus that the menu lost to another overlay (the command palette) stays
+    // there; only focus left on nothing goes back to the trigger.
+    const active = deepActiveElement();
+    const kept = active && active !== document.body;
     menu.remove();
-    if (anchor.isConnected) focusTarget(anchor).focus?.();
+    if (anchor.isConnected && !kept) focusTarget(anchor).focus?.();
   });
-  menu.addEventListener('action', (e) => runners.get(e.detail.action)?.());
+  // The menu emits `action` before it closes, with focus still on the item
+  // about to go: a window the item opens would remember that item.
+  menu.addEventListener('action', (e) => {
+    if (anchor.isConnected) focusTarget(anchor).focus?.();
+    runners.get(e.detail.action)?.();
+  });
   menu.querySelector('tf-menu-item:not([disabled]) > .tf-menu-item')?.focus();
   return menu;
 }

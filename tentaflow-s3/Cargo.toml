@@ -1,0 +1,59 @@
+[package]
+name = "tentaflow-s3"
+version = "0.6.0-beta"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.96"
+publish = false
+description = "S3-compatible object storage engine for TentaFlow: s3s protocol layer, own storage and metadata"
+
+[features]
+default = []
+# Measurement only (K0.2): lets the dev server pick aws-lc-rs as the rustls
+# provider. The product uses ring, like the rest of TentaFlow.
+bench-aws-lc = ["rustls/aws_lc_rs", "tokio-rustls/aws_lc_rs"]
+
+[dependencies]
+s3s = { workspace = true }
+s3s-sigv4 = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "sync", "time", "macros", "io-util", "fs"] }
+# ring is the provider; the workspace tokio-rustls entry keeps its default
+# features, so aws-lc-rs is compiled in but never selected (server.rs picks ring).
+rustls = { workspace = true, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { workspace = true }
+rusqlite = { workspace = true, features = ["bundled", "blob"] }
+md-5 = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+crc-fast = { workspace = true }
+# `zeroize`: the key schedules of SSE and STS keys are wiped when dropped
+# (audit D6). aes-gcm 0.10 runs on aes 0.8, which needs the feature itself
+# (the workspace `aes` is 0.9); the entry exists only to switch it on.
+aes-gcm = { workspace = true, features = ["zeroize"] }
+aes08 = { workspace = true, features = ["zeroize"] }
+base64 = { workspace = true }
+hex = { workspace = true, features = ["std"] }
+getrandom = { workspace = true }
+ciborium = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["std"] }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+time = { workspace = true, features = ["formatting", "parsing"] }
+hmac = { workspace = true }
+zeroize = { workspace = true }
+urlencoding = { workspace = true }
+libc = { workspace = true }
+parking_lot = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true, features = ["env-filter", "fmt"] }

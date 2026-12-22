@@ -49,7 +49,9 @@ pub fn command_timeout(command: &tentaflow_protocol::mesh::MeshCommandType) -> D
         | C::ServiceStartRemote { .. }
         | C::ServiceDeleteRemote { .. }
         | C::ServicePinRemote { .. }
-        | C::ServicePauseRemote { .. } => COMMAND_TIMEOUT,
+        | C::ServicePauseRemote { .. }
+        | C::AddonFileOpen { .. }
+        | C::AddonFileRange { .. } => COMMAND_TIMEOUT,
         _ => LONG_COMMAND_TIMEOUT,
     }
 }

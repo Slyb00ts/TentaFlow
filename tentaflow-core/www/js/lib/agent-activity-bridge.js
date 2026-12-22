@@ -188,6 +188,10 @@ export function attachAgentActivity(widget, sessionId, opts = {}) {
     {
       onChunk: (body) => {
         if (!body || body._variant !== 'AgentsBody.RunEvent') return;
+        if (body.kind === 'mailbox_ready') {
+          opts.onEvent?.(body);
+          return;
+        }
         widget.applyEvent(body);
         if (typeof opts.onEvent === 'function') opts.onEvent(body);
         if (typeof opts.onStatus === 'function') {

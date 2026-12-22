@@ -1,7 +1,7 @@
 [addon]
 id = "rag"
 name = "RAG"
-version = "0.1.13"
+version = "0.1.17"
 description = "Niezależne instancje RAG - kolekcje, ingest dokumentów (parse + chunk + embedding), wyszukiwanie wektorowe i graf wiedzy."
 category = "AI"
 keywords = ["rag", "retrieval", "embeddings", "vector", "graph", "ingest", "dokumenty"]

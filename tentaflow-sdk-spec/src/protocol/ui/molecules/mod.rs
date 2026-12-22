@@ -33,9 +33,7 @@ mod tests {
     use crate::protocol::ui::component::{Component, FieldMap};
     use crate::protocol::ui::icon_name::IconName;
     use crate::protocol::ui::inline::{IconRef, InlineBadge, InlineChip};
-    use crate::protocol::ui::tokens::{
-        BadgeVariant, ChipVariant, Density, EmptyStateVariant, Spacing, Tone,
-    };
+    use crate::protocol::ui::tokens::{ChipVariant, Density, EmptyStateVariant, Spacing, Tone};
     use crate::protocol::value::Value;
 
     fn dummy_button(id: &str) -> Component {

@@ -12,10 +12,9 @@ import {
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { TONES } from './data-chart-shared.js';
+import { DisplayError } from './ui-limits.js';
 
-const TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
-]);
 const LINK_UNDERLINES = new Set(['always', 'hover', 'never']);
 const FAB_SIZES = new Set(['sm', 'md', 'lg']);
 const FAB_POSITIONS = new Set(['bottom_right', 'bottom_left', 'inline']);
@@ -86,6 +85,7 @@ function renderLinkButton(component, ctx) {
       btn.setAttribute('icon', iconName);
     } else {
       const icon = renderIcon(iconLeadingRaw, 'LinkButton.icon_leading');
+      icon.setAttribute('slot', 'icon');
       btn.appendChild(icon);
     }
   }
@@ -95,6 +95,7 @@ function renderLinkButton(component, ctx) {
   // Trailing icon appended after label
   if (iconTrailingRaw != null) {
     const icon = renderIcon(iconTrailingRaw, 'LinkButton.icon_trailing');
+    icon.setAttribute('slot', 'trailing-icon');
     btn.appendChild(icon);
   }
 
@@ -139,6 +140,7 @@ function renderLink(component, ctx) {
       btn.setAttribute('icon', iconName);
     } else {
       const icon = renderIcon(leadingIconRaw, 'Link.leading_icon');
+      icon.setAttribute('slot', 'icon');
       btn.appendChild(icon);
     }
   }
@@ -147,6 +149,7 @@ function renderLink(component, ctx) {
 
   if (trailingIconRaw != null) {
     const icon = renderIcon(trailingIconRaw, 'Link.trailing_icon');
+    icon.setAttribute('slot', 'trailing-icon');
     btn.appendChild(icon);
   }
 
@@ -197,6 +200,7 @@ function renderFab(component, ctx) {
     btn.setAttribute('icon', iconName);
   } else {
     const iconEl = renderIcon(iconRaw, 'Fab.icon');
+    iconEl.setAttribute('slot', 'icon');
     btn.appendChild(iconEl);
   }
 
@@ -213,7 +217,7 @@ function renderFab(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError(
+      throw new DisplayError(
         'Fab.a11y.label must resolve to a non-blank string at initial render (accessible name)'
       );
     }

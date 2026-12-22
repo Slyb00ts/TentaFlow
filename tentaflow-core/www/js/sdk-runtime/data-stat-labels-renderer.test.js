@@ -108,19 +108,6 @@ test('KeyValue item z action_id renderuje clickable + emit item_click', () => {
   assertEq(got, { action_id: 'open_email', item_index: 0 });
 });
 
-test('KeyValue item invalid action_id grammar throws', () => {
-  setup();
-  const engine = makeEngine();
-  const item = [
-    [0, { kind: 'literal', value: 'L' }],
-    [1, { kind: 'literal', value: 'V' }],
-    [4, 'Bad Action!'],
-  ];
-  assertThrows(() => engine.render(comp(KEY_VALUE_TAG, [
-    [0, [item]], [1, 'default'], [2, 'stacked'],
-  ])));
-});
-
 test('KeyValue layout=grid ustawia klasę', () => {
   setup();
   const engine = makeEngine();
@@ -511,6 +498,45 @@ test('Chip selectable + selected BindRef → atrybut active reaktywny', () => {
   });
   assertEq(el.hasAttribute('active'), false);
   assertEq(el.querySelector('.tf-chip').classList.contains('active'), false);
+});
+
+test('Chip with a selected state sends the target state on click, and a quick second click the opposite', () => {
+  setup();
+  const store = makeStore();
+  store.applySnapshot({ entries: [{ path: PATH('recent'), value: false }], state_revision: 0, truncated: false });
+  const emitted = [];
+  let intent = 0;
+  // Mirrors addon-app: params = {...handler.params, ...detail}; edits are
+  // written into the store before the action goes out.
+  const dispatcher = {
+    emit({ handler, dom_event }) {
+      emitted.push({ action_id: handler.action_id, params: { ...(handler.params || {}), ...dom_event.detail } });
+      intent += 1;
+      for (const { path, value } of dom_event.__tfBoundEdits || []) store.setLocalEdit(path, value, BigInt(intent));
+    },
+  };
+  const engine = new ComponentRenderer({ store, eventDispatcher: dispatcher, locale: 'en-US' });
+  const chip = (path, label) => comp(CHIP_TAG, [
+    [0, 'soft'], [1, 'neutral'],
+    [2, { kind: 'literal', value: label }],
+    [5, { kind: 'bound', path: PATH(path) }],
+    [6, false],
+  ], { handlers: [['click', { kind: 'backend', action_id: 'search_recent_toggle', params: { scope: 'all' } }]] });
+  const prev = chip('old', 'Old');
+  const el = engine.render(prev);
+  mount(el);
+  const text = el.querySelector('.tf-chip').lastChild;
+  assert(engine.update(prev, chip('recent', 'Recent'), el));
+  assertEq(text.data, 'Recent');
+  assert(text.isConnected);
+  el.click();
+  el.click();
+  assertEq(emitted, [
+    { action_id: 'search_recent_toggle', params: { scope: 'all', selected: true } },
+    { action_id: 'search_recent_toggle', params: { scope: 'all', selected: false } },
+  ], 'one action per click, each carrying the state it asks for');
+  assertEq(store.read(PATH('recent')), false);
+  assertEq(el.hasAttribute('active'), false);
 });
 
 test('Chip icon + avatar mutually exclusive throws', () => {

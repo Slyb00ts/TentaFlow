@@ -8,6 +8,7 @@
 
 import { codecReady } from './codec.js';
 import { BinaryWsClient } from './binary-ws-client.js';
+import { I18n } from '../i18n.js';
 
 const JWT_STORAGE_KEY = 'tentaflow_jwt';
 // Deadline for a whole call through the shim, not just for its round trip. The
@@ -55,7 +56,10 @@ let _connectingPromise = null;
 let _lifecycleListeners = new Set();
 // Whoever reads the next answer may be another user: caches of what one user was allowed to see end here.
 const _sessionListeners = new Set();
+// Bumped on every session change: work begun under an older value belongs to an ended session.
+let _sessionGeneration = 0;
 function notifySessionChanged() {
+  _sessionGeneration += 1;
   for (const listener of _sessionListeners) listener();
 }
 
@@ -80,7 +84,12 @@ function buildClient() {
     onClose: (info) => emit({ type: 'close', info }),
     onProtocolError: (err) => emit({ type: 'protocol-error', err }),
     onUpdateAvailable: (info) => emit({ type: 'update-available', info }),
+    // The token can no longer open a socket: the session ends here, the
+    // same way as a logout. The listeners run while the token still names
+    // the user, so a panel torn down by them flushes its `__ui` under that
+    // user's key; only then is the token removed.
     onAuthRejected: (info) => {
+      notifySessionChanged();
       localStorage.removeItem(JWT_STORAGE_KEY);
       emit({ type: 'auth-rejected', info });
     },
@@ -114,8 +123,10 @@ async function getClient() {
   // wolac connect() recznie, bo kazdy throw emituje onDisconnected i zasmieca
   // log. Poczekaj az timer odpali reconnect i state wroci do connected albo
   // rzuc wiedzialnym bledem zeby dispatch mogl skrocic timeout.
+  // Screens show `message` as it is (toasts, form errors), so it is the
+  // user's language; `code` is what code may branch on.
   if (_client && !_client.connected && _client._reconnectTimer) {
-    throw new Error('offline: reconnect in progress');
+    throw Object.assign(new Error(I18n.t('connection.request_offline')), { code: 'Disconnected' });
   }
 
   _connectingPromise = (async () => {
@@ -263,6 +274,20 @@ export const ApiBinary = {
     return !!localStorage.getItem(JWT_STORAGE_KEY);
   },
 
+  /** `sub` of the current token, or 'anonymous': the user that keys per-user browser state. */
+  jwtSubject() {
+    try {
+      const token = ApiBinary.getJwt();
+      if (!token) return 'anonymous';
+      const part = token.split('.')[1] ?? '';
+      const json = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
+      const sub = JSON.parse(json).sub;
+      return typeof sub === 'string' && sub ? sub : 'anonymous';
+    } catch {
+      return 'anonymous';
+    }
+  },
+
   async client() {
     return getClient();
   },
@@ -278,7 +303,7 @@ export const ApiBinary = {
     // Anonimowe WS otworzy sie przy nastepnym request lub initTransport().
   },
 
-  /** Recznie wymus reconnect (np. z overlay button "Spróbuj teraz"). */
+  /** Recznie wymus reconnect (np. z przycisku "Połącz teraz" paska połączenia). */
   reconnectNow() {
     if (_client) _client.reconnectNow();
     else initTransport();
@@ -288,6 +313,11 @@ export const ApiBinary = {
   onSessionChange(cb) {
     _sessionListeners.add(cb);
     return () => _sessionListeners.delete(cb);
+  },
+
+  /** The current session's number; it changes with every session change. */
+  sessionGeneration() {
+    return _sessionGeneration;
   },
 
   /** Subscribe do lifecycle events (open/disconnected/reconnect-*). */

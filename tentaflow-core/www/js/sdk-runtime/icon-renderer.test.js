@@ -71,7 +71,7 @@ test('renderIcon named creates svg with use href', () => {
   assertEq(svg.getAttribute('aria-hidden'), 'true');
   const use = svg.querySelector('use');
   assert(use != null);
-  assertEq(use.getAttribute('href'), '/img/icons.svg#icon-save');
+  assertEq(use.getAttribute('href'), '#i-save');
 });
 
 test('renderIcon named with size + tone adds classes', () => {
@@ -100,13 +100,13 @@ test('renderIcon named rejects unknown key', () => {
   assertThrows(() => renderIcon({ kind: 'named', name: 'star', evil: true }, 'x'));
 });
 
-test('renderIcon ICON_NAMES has 142 entries (full spec whitelist)', () => {
-  assertEq(ICON_NAMES.size, 142);
+test('renderIcon ICON_NAMES has 147 entries (full spec whitelist)', () => {
+  assertEq(ICON_NAMES.size, 147);
 });
 
 test('renderIcon named sprite href maps underscores to dashes', () => {
   const svg = renderIcon({ kind: 'named', name: 'arrow_down' }, 'icon');
-  assertEq(svg.querySelector('use').getAttribute('href'), '/img/icons.svg#icon-arrow-down');
+  assertEq(svg.querySelector('use').getAttribute('href'), '#i-arrow-down');
 });
 
 // ============================================================================
@@ -228,7 +228,7 @@ test('IconButton renders <tf-button> with icon attribute and aria-label', () => 
   const el = engine.render(comp(ICON_BUTTON_TAG, ICON_BUTTON_VALID));
   document.body.appendChild(el);
   assertEq(el.tagName, 'TF-BUTTON');
-  assertEq(el.getAttribute('aria-label'), 'Save document');
+  assertEq(el.querySelector('button').getAttribute('aria-label'), 'Save document');
   assertEq(el.getAttribute('variant'), 'primary');
   // Named icon goes through the tf-button icon attribute (no child element).
   assertEq(el.getAttribute('icon'), 'save');

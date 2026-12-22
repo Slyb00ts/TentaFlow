@@ -25,12 +25,20 @@ import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { setAttr, setText, patchHtml, setClass } from '/js/lib/dom-patch.js';
-import { fmtCount, fmtElapsed, loadErrorKind, consumerLabel } from '/js/modules/tentabus/format.js';
+import { orgDisplayName } from '/js/lib/org-name.js';
+import { fmtCount, fmtElapsed, fmtDuration, loadErrorKind, consumerLabel, contentTypeLabel } from '/js/modules/tentabus/format.js';
 import { MAIN_TABS, DEFAULT_TAB, DEFAULT_SECTION, TOPIC_SECTIONS, CONSUMER_SECTIONS, BRIDGE_SECTIONS, parseRoute, routeParams, carriedParams } from '/js/modules/tentabus/routes.js';
 import { intoView } from '/js/modules/tentabus/navigation.js';
-import { shellCounts, instanceNodes, userTopics, userRate, busHealth } from '/js/modules/tentabus/model.js';
-import { laggingReplicas, isLagging, lagSeriesKey } from '/js/modules/tentabus/alerts.js';
+import { shellCounts, instanceNodes, userTopics, userRate, busHealth, busStatus } from '/js/modules/tentabus/model.js';
+import { laggingReplicas, isLagging, lagSeriesKey, shortOfCopies } from '/js/modules/tentabus/alerts.js';
 import { drawOverview, pushOverviewSample, CHART_WINDOW_SECS } from '/js/modules/tentabus/overview.js';
+import { createStatsStream, STREAM_INTERVAL_MS } from '/js/modules/tentabus/stats-stream.js';
+import { createStatsView } from '/js/modules/tentabus/stats.js';
+import { createJournalView } from '/js/modules/tentabus/journal.js';
+import { openScriptWindow, openJournalTableWindow } from '/js/modules/tentabus/journal-bridge.js';
+import { openStatsExport } from '/js/modules/tentabus/stats-export.js';
+import { withoutInternal } from '/js/modules/tentabus/stats-model.js';
+import { openStatsSettings } from '/js/modules/tentabus/stats-settings.js';
 import { drawSchemas, listText, compatLabel, schemaKind, schemaKindMismatchText, busRefusalText, busRefusalDetail } from '/js/modules/tentabus/schemas.js';
 import { drawSchemaDetail, shareShownText, dismissCopyToast, binaryFieldTypes } from '/js/modules/tentabus/schema-detail.js';
 import { judgedSchema } from '/js/modules/tentabus/hidden-notice.js';
@@ -46,17 +54,17 @@ import { policyRows, topicFormat, fieldSource, previewAvailable } from '/js/modu
 import { openHidingAdd, openHidingChange, openHidingRemove } from '/js/modules/tentabus/topic-hiding-windows.js';
 import { openHidingPreview } from '/js/modules/tentabus/hiding-preview.js';
 import { openHashKeyRotate, rotatedNotice } from '/js/modules/tentabus/topic-hiding-key.js';
-import { openLeaderTransfer, transferChoices, transferContext, LEADER_WAIT_MS, exclusive, askLeaders, overlayLeaderRows } from '/js/modules/tentabus/partitions.js';
+import { openLeaderTransfer, transferChoices, transferContext, LEADER_WAIT_MS, exclusive, askLeaders, overlayLeaderRows, fillPlan, openFillCopies } from '/js/modules/tentabus/partitions.js';
 import { openRebalanceWindow, blockerText } from '/js/modules/tentabus/rebalance-window.js';
 import { leaderReturnEnabled, leaderReturnKey, leaderReturnValue, leastLoadedNode, isOlderNode, markSilent } from '/js/modules/tentabus/leader-balance.js';
-import { nodeLabel, nodeTitle, nodeNamer } from '/js/modules/tentabus/node-label.js';
+import { nodeLabel, nodeTitle, nodeNamer, rememberNodes } from '/js/modules/tentabus/node-label.js';
 import { drawReplication, collectFailovers } from '/js/modules/tentabus/replication.js';
 import { drawConsumers, consumerKey, consumerRows } from '/js/modules/tentabus/consumers.js';
 import { drawConsumerDetail, positionRows, consumerDlq } from '/js/modules/tentabus/consumer-detail.js';
 import { loadConsumerSla } from '/js/modules/tentabus/consumer-sla.js';
 import { readFlowList } from '/js/modules/sla/flow-list.js';
 import { openOffsetMove, movedText } from '/js/modules/tentabus/offset-move.js';
-import { drawUnprocessed, unprocessedRecord, unprocessedTopics, mergeNewest, retryAllPlan, topicConsumers, messageName, receiversText, retryAllDoneNotice, UNPROCESSED_PAGE, LIST_STEP } from '/js/modules/tentabus/unprocessed.js';
+import { drawUnprocessed, unprocessedRecord, unprocessedTopics, mergeNewest, retryAllPlan, topicConsumers, messageName, receiversText, retryAllDoneNotice, atPartitionLeader, UNPROCESSED_PAGE, LIST_STEP } from '/js/modules/tentabus/unprocessed.js';
 import { openUnprocessedView, openRetryOne, openDiscardOne, openRetryAll } from '/js/modules/tentabus/unprocessed-windows.js';
 import { drawBridges } from '/js/modules/tentabus/bridges.js';
 import { drawBridgeDetail } from '/js/modules/tentabus/bridge-detail.js';
@@ -80,19 +88,18 @@ const T = (key, params) => I18n.t(`tentabus.${key}`, params);
 // server-side (`flows_config.rs`).
 const PACKAGE_ID = 'tentabus';
 
-const STATS_POLL_MS = 3000;
 const REPLICA_POLL_MS = 10_000;
 // The consumer page carries the SLA tiles, which the other SLA cards refresh every 5 s.
 const CONSUMER_POLL_MS = 5000;
 const TABS = MAIN_TABS;
-const TAB_ICONS = { overview: 'gauge', topics: 'share', groups: 'users', dlq: 'inbox', schemas: 'file-code', replication: 'branch', bridges: 'network' };
+const TAB_ICONS = { overview: 'gauge', stats: 'bar-chart', topics: 'share', groups: 'users', dlq: 'inbox', schemas: 'file-code', replication: 'branch', bridges: 'network', journal: 'database' };
 // The mutually-exclusive views `#tb-panel` can show (six tabs, a topic's
 // page, a consumer's page, a message pattern's page) - each gets its OWN
 // persistent container (`ensureViewContainer`)
 // so switching between them shows/hides existing DOM instead of tearing it
 // down and rebuilding it, keeping scroll position, in-progress search text,
 // table sort and focus intact across a tab switch.
-const VIEW_SLOTS = ['overview', 'topics', 'groups', 'dlq', 'schemas', 'detail', 'consumer', 'schema', 'replication', 'bridges', 'bridge'];
+const VIEW_SLOTS = ['overview', 'stats', 'topics', 'groups', 'dlq', 'schemas', 'detail', 'consumer', 'schema', 'replication', 'bridges', 'bridge', 'journal'];
 const BRIDGE_POLL_MS = 5000;
 // "Ponów wszystkie" republishes up to 500 messages one by one on the server.
 const RETRY_ALL_TIMEOUT_MS = 120_000;
@@ -131,6 +138,11 @@ async function busCall(kind, request, options) {
   const reply = body.payload?.[variant];
   if (reply === undefined) throw new Error(`protocol error in ${kind}: unexpected bus reply`);
   return reply;
+}
+
+// An unprocessed-message action, sent on to the node that leads the partitions when the serving node does not.
+function dlqCall(kind, request, options = {}) {
+  return atPartitionLeader((targetNodeId) => busCall(kind, request, targetNodeId ? { ...options, targetNodeId } : options));
 }
 
 // Looks up one topic's row in `BusStatsSnapshotWire.topics` by name - `null`
@@ -202,6 +214,14 @@ function mapBusErrorMessage(message, translate, nodeName = (id) => id) {
           if (hintText !== 'tentabus.errors.not_leader_hint') return `${translated} ${hintText}`;
         }
       }
+      // A topic is not created while replication on this node has not started (its mesh did not come up).
+      if (code === 'partition_unavailable' && /replication on this node has not started/.test(message)) {
+        const waiting = translate('errors.replication_not_started');
+        if (waiting !== 'tentabus.errors.replication_not_started') return waiting;
+      }
+      // A change of copies names the node whose version stops it.
+      const outdated = code === 'replica_add_node_outdated' && /'([^']+)' holds a copy/.exec(message);
+      if (outdated) return `${translated} ${translate('errors.replica_add_node_outdated_hint', { node: nodeName(outdated[1]) })}`;
       return translated;
     }
   }
@@ -217,6 +237,12 @@ function mapBusErrorMessage(message, translate, nodeName = (id) => id) {
 // (tor U task 5; mirrors the earlier `me.role === 'admin'` guess it replaces,
 // but erring the opposite direction on failure).
 const NO_CAPABILITIES = { canRead: false, canWrite: false, canAdmin: false, isSiteAdmin: false, orgId: '', orgName: null };
+
+/** The organization the instance answers for, by the name the reader sees; `null` while unknown. */
+function capabilityOrgName() {
+  const { orgId, orgName } = state.capabilities || {};
+  return orgName ? orgDisplayName(orgId, orgName) : null;
+}
 
 // `busCall('busCapabilitiesRequest')` resolves to `{ capabilities: { canRead,
 // canWrite, canAdmin, isSiteAdmin, ... } }` (`BusPayload::CapabilitiesResponse
@@ -292,13 +318,18 @@ const state = {
 
   topics: [],
   topicsLoaded: false,
+  // Reads of the copies started so far, whatever the instance (`replicaTurn`).
+  replicaTurns: 0,
   // The last failed topic-list load (Topiki shows it), `null` after a success.
   topicsError: null,
   // "Utworzono topik …" / "Usunięto topik …" above the list, until the tab is left.
   topicsNotice: null,
 
   stats: null,
-  statsTimer: null,
+  // The statistics stream of this mount and the Statystyki tab that reads it.
+  statsStream: null,
+  statsView: null,
+  journalView: null,
 
   // `TopicDetailResponse` of the open topic (config, partitions, access,
   // administrators), `null` until it answers; the failed load, if any.
@@ -311,6 +342,7 @@ const state = {
   access: freshAccess(),
   // The open topic's Ukrywanie danych - see `freshHiding`.
   hiding: freshHiding(),
+  topicJournal: freshTopicJournal(),
   // Whether the pattern the open topic checks with holds a refused character - see `loadSchemaProblem`.
   schemaCheck: { topic: null, key: null, problem: null },
   // Partitions whose leadership was moved from this page: marked "zmieniono
@@ -384,6 +416,11 @@ function freshHiding(topic = null) {
 // load, the version whose text the page shows (`{ version, text, error }`;
 // `version` null = the one topics check with), the version the reader asked
 // for, and the note over the page.
+// The journal bridges a topic may be recorded in, with the state of the content rule of each bridge's key (`LogSources`).
+function freshTopicJournal(topic = null) {
+  return { topic, sources: null, error: '', denied: false };
+}
+
 function freshSchemaPage() {
   return { versions: null, error: null, shown: null, selected: null, notice: null };
 }
@@ -405,10 +442,21 @@ function freshShellState() {
     subjects: null,
     subjectsError: null,
     statsAt: 0,
+    // The overview (header, tabs, Przegląd) and the live question of
+    // Statystyki come and go stale on their own (`stats-stream.js`).
     statsError: null,
+    liveError: null,
+    // Nodes whose figures the last statistics event lacks.
+    statsMissing: [],
     ratePoints: [],
     nodes: null,
     replicaTopics: null,
+    // Whether the last read of the copies failed, for the instance or for a topic the user may read.
+    replicasUnread: false,
+    // The read of the copies that wrote last (`replicaTurn`).
+    replicaTurn: 0,
+    // Whether bus replication runs on this node (`ReplicaListResponse.replication`), `null` from an older node.
+    replication: null,
     failovers: [],
     // Whether a node's entries are missing from `failovers` (it did not answer or was not reachable yet).
     failoversIncomplete: false,
@@ -574,6 +622,9 @@ const TentaBusScreen = {
     root.innerHTML = shellHtml();
     wireShell(root);
 
+    // Before the first draw: the statistics tab hands its question to the
+    // stream while it is drawn.
+    startLiveData();
     renderPanel();
     if (route.topic) {
       openTopicDetail(route.topic, route.section);
@@ -582,7 +633,6 @@ const TentaBusScreen = {
     else if (route.subject) openSchema(route.subject);
     else if (route.bridge) openBridge(route.bridge, route.section);
     loadShellMeta();
-    startStatsPolling();
     // Task 3: groups load together with topics so every counter reads the
     // same lists regardless of which tab is open first.
     await Promise.all([loadTopics(), loadGroups(), loadBridges()]);
@@ -592,7 +642,7 @@ const TentaBusScreen = {
     // Stopping the polls BEFORE anything else is what keeps one instance's
     // numbers out of the next mount: a leaked timer would keep firing against
     // `state.instanceId`, which the lines below repoint.
-    stopStatsPolling();
+    stopLiveData();
     state.instanceId = null;
     state.instanceLabel = '';
     state.capabilities = NO_CAPABILITIES;
@@ -758,11 +808,12 @@ function syncLocation() {
   }));
 }
 
-// The chip of a bus that answers: a node that does not, or a copy still catching up, is a warning, not a plain "Działa".
+// The chip of a bus that answers (`busStatus`): replication that does not run, a node that does not answer,
+// missing copies or a copy still catching up is never a plain "Działa".
 function statsStatus(health) {
-  if (health.down > 0) return { tone: 'warn', label: T('shell.status_degraded', { count: fmtCount(health.down), n: health.down }) };
-  if (health.catchingUp) return { tone: 'warn', label: T('shell.status_catching_up') };
-  return { tone: 'ok', label: T('shell.status_ok') };
+  const { replication, replicaTopics, replicasUnread } = state.shell;
+  const { tone, key, count } = busStatus({ health, replication, replicaTopics, replicasUnread });
+  return { tone, label: T(`shell.status_${key}`, count == null ? {} : { count: fmtCount(count), n: count }) };
 }
 
 // Header card, tab counters and the stale state - everything a poll moves in
@@ -778,6 +829,7 @@ function paintShell() {
   const health = busHealth(listedNodes, sh.replicaLags);
   let status;
   if (errorKind === 'denied') status = { tone: 'warn', label: T('shell.status_denied') };
+  else if (errorKind === 'outdated') status = { tone: 'err', label: T('shell.status_outdated') };
   else if (errorKind) status = { tone: 'err', label: T('shell.status_lost') };
   else if (state.stats) status = statsStatus(health);
   else status = { tone: 'neutral', label: T('shell.loading') };
@@ -890,9 +942,12 @@ async function loadSubjects() {
 // answer shows where it went.
 async function refreshAll() {
   state.justMoved = new Set();
-  refreshStats();
+  restartStats();
   refreshReplicas();
   loadSubjects();
+  // Only the tab on screen is asked again: reading the journal is audited, and a hidden tab reads nothing.
+  if (!state.view && state.tab === 'stats') state.statsView?.refresh();
+  if (!state.view && state.tab === 'journal') state.journalView?.refresh();
   state.bridges.denied = false;
   await Promise.all([loadTopics(), loadGroups(), loadBridges()]);
   if (state.view?.kind === 'bridge-detail') loadBridgeDetail({ force: true });
@@ -934,11 +989,14 @@ const tabContext = {
       topicList: state.topics,
       nodes: sh.nodes,
       replicaTopics: sh.replicaTopics,
+      replicasUnread: sh.replicasUnread,
+      replication: sh.replication,
       replicaLags: sh.replicaLags,
       lagSeries: sh.lagSeries,
       instanceLabel: state.instanceLabel,
       stale: Boolean(state.stats && sh.statsError),
       ratePoints: sh.ratePoints,
+      nodesMissing: sh.statsMissing.map((n) => statsNodeName(n.nodeId, n.nodeLabel)).filter(Boolean),
       bridges: state.bridges.denied ? null : state.bridges.list,
       nowMs: Date.now(),
     };
@@ -946,7 +1004,7 @@ const tabContext = {
   go(action) {
     if (action.kind === 'bridge') { setTab('bridges'); openBridge(action.name); }
     else if (action.kind === 'tab' && TABS.includes(action.tab)) setTab(action.tab);
-    else if (action.kind === 'topic') { setTab('topics'); openTopicDetail(action.topic, DEFAULT_SECTION); }
+    else if (action.kind === 'topic') { setTab('topics'); openTopicDetail(action.topic, action.section || DEFAULT_SECTION); }
     else if (action.kind === 'group') openConsumer(action.group, action.topic);
     else if (action.kind === 'dlq') {
       // A topic's unprocessed messages are dealt with in its own section.
@@ -955,6 +1013,80 @@ const tabContext = {
     else if (action.kind === 'retry') refreshAll();
   },
 };
+
+// What the Statystyki tab cannot read from its own answers.
+const statsNames = {
+  get other() { return T('stats.other'); },
+  topic(name) {
+    const topic = topicByName(name);
+    if (!topic) return '';
+    const partitions = Number(topic.partitions) || 0;
+    return [contentTypeLabel(topic.contentType), partitions ? T('stats.partitions', { count: fmtCount(partitions), n: partitions }) : ''].filter(Boolean).join(' · ');
+  },
+  consumer(group, topic) {
+    const held = (state.groups || []).find((g) => g.group === group && g.topic === topic) || { group, topic };
+    return consumerLabel(Bridge.groupsWithBridgeLabels([held], bridgesWithRoutes())[0]);
+  },
+  trigger: (code) => (code ? T(`stats.trigger.${code}`) : ''),
+  direction: (kind) => T(`stats.direction.${kind}`),
+};
+
+// A node running without a mesh has no id of its own: it is the one the console talks to.
+// `label` = what an answer calls the node; the list of nodes knows the others.
+function statsNodeName(nodeId, label = '') {
+  if (!nodeId) return label || T('stats.this_node');
+  rememberNodes(state.shell.nodes);
+  return nodeLabel({ nodeId, label: label || (state.shell.nodes || []).find((n) => n.nodeId === nodeId)?.label });
+}
+
+const statsContext = {
+  names: statsNames,
+  nodeName: statsNodeName,
+  span: fmtDuration,
+  describeError: (err) => describeBusError(err),
+  alarmText: (alarm) => T(`stats.alarm.${alarm.code}`),
+  query: async (scope, fromMs, toMs) => withoutInternal((await busCall('busStatsQueryRequest', { instanceId: requireInstanceId(state.instanceId), scope, fromMs, toMs })).answer),
+  setLive: (live) => state.statsStream?.setLive(live),
+  view: () => ({
+    names: statsNames,
+    knownNodes: (shellNodes() || []).map((n) => ({ nodeId: n.nodeId, label: n.label || '' })),
+    canSeeSettings: canAdmin(),
+    stale: Boolean(state.shell.liveError),
+    outdated: Boolean(state.shell.liveError) && loadErrorKind(state.shell.liveError) === 'outdated',
+  }),
+  openCsv: ({ answer, filters }) => openStatsExport({
+    answer,
+    filters,
+    instanceLabel: state.instanceLabel,
+    names: statsNames,
+    nodeName: statsNodeName,
+    queryAll: (fromMs, toMs) => statsContext.query({ series: false, nodes: filters.node ? [filters.node] : [], groupByNode: filters.split }, fromMs, toMs),
+    describeError: describeBusError,
+  }),
+  openSettings: () => {
+    const instanceId = requireInstanceId(state.instanceId);
+    openStatsSettings({
+      instanceId,
+      api: (kind, payload) => busCall(kind, payload),
+      nodeName: statsNodeName,
+      describeError: describeBusError,
+      alarmText: (alarm) => T(`stats.alarm.${alarm.code}`),
+      openScript: (bridgeId) => openStatsScript(instanceId, bridgeId),
+      onSaved: () => { if (state.instanceId === instanceId) state.statsView?.refresh(); },
+    });
+  },
+};
+
+// The script for a database administrator who creates the statistics tables: for the role the chosen journal bridge logs in as.
+async function openStatsScript(instanceId, bridgeId) {
+  try {
+    const detail = await bridgeCall.get(bridgeId);
+    const { schema, table, username } = Bridge.connectionDraftFromConfig(detail.config);
+    openScriptWindow({ call: busCall, instanceId, schema, table, role: username, kind: 'stats', describeError: describeBridgeError });
+  } catch (err) {
+    toast(describeBridgeError(err), 'error');
+  }
+}
 
 function setTab(id) {
   if (state.view?.kind === 'topic-detail') closeTopicDetail();
@@ -1006,8 +1138,11 @@ function renderPanel() {
     if (key === activeKey) activeEl = el;
   }
   paintFrame();
+  if (activeKey !== 'stats') state.statsView?.deactivate();
+  if (activeKey !== 'journal') state.journalView?.deactivate();
   if (!activeEl) return;
   if (activeKey === 'overview') { drawOverview(activeEl, tabContext); return; }
+  if (activeKey === 'stats') { (state.statsView ??= createStatsView(statsContext)).draw(activeEl); return; }
   if (activeKey === 'schemas') { drawSchemas(activeEl, schemasContext); return; }
   if (activeKey === 'schema') { drawSchemaDetail(activeEl, schemaContext); return; }
   if (activeKey === 'detail') { drawTopicDetail(activeEl, detailContext); runPendingPreview(); return; }
@@ -1018,6 +1153,7 @@ function renderPanel() {
   if (activeKey === 'replication') { drawReplication(activeEl, replicationContext); return; }
   if (activeKey === 'bridges') { drawBridges(activeEl, bridgesContext); return; }
   if (activeKey === 'bridge') { drawBridgeDetail(activeEl, bridgeContext); return; }
+  if (activeKey === 'journal') { (state.journalView ??= createJournalView(journalContext)).draw(activeEl); return; }
 }
 
 // Rebuilds `panel`'s skeleton only when switching CONTEXT within a view
@@ -1031,19 +1167,26 @@ function ensureSkeleton(panel, viewId, buildFn) {
 }
 
 // =============================================================================
-// Polling - BusStatsSnapshotRequest every 3 s (the header, the tab counters,
-// Przegląd, the lists and the open pages all read it) and ReplicaListRequest 10 s
-// after the previous cycle answered (node state and lagging replicas). Plain polls, not push
-// subscriptions; started once in mount(), stopped in unmount(). A failed poll
-// keeps the last data on screen and turns the header to "Brak połączenia"
-// with the age of that data (T12) - it never blanks the numbers.
+// Live data - the statistics stream (the header, the tab counters, Przegląd,
+// the lists, the open pages and Statystyki all read its events) and the slower
+// reads of replicas, the open consumer and the bridges, each chained so a slow
+// node never overlaps two of them. Started once in mount(), stopped in
+// unmount(). A failed stream keeps the last data on screen and turns the header
+// to "Brak połączenia" with the age of that data (T12) - it never blanks the
+// numbers.
 // =============================================================================
 
-function startStatsPolling() {
-  stopStatsPolling();
-  refreshStats();
+function startLiveData() {
+  stopLiveData();
+  state.statsStream = createStatsStream({
+    instanceId: requireInstanceId(state.instanceId),
+    subscribe: (kind, payload, handlers) => ApiBinary.subscribe(kind, payload, handlers),
+    onOverview: onStatsOverview,
+    onLive: onStatsLive,
+    onError: onStatsError,
+  });
+  state.statsStream.restart();
   refreshReplicas();
-  state.statsTimer = setInterval(refreshStats, STATS_POLL_MS);
   // Chained, not an interval: one cycle asks once per topic, and a slow
   // node must not have the next cycle start before the last one answered.
   const poll = { timer: null };
@@ -1094,38 +1237,64 @@ function startStatsPolling() {
   nextBridge();
 }
 
+const journalContext = {
+  instanceId: () => requireInstanceId(state.instanceId),
+  call: (kind, payload) => busCall(kind, payload),
+  topics: () => userTopics(state.topics).map((t) => t.name).sort(),
+  nodeName: statsNodeName,
+  describeError: (err) => describeBridgeError(err),
+  canManageBridges: () => !state.bridges.denied && canAdmin(),
+  openBridges: () => pickTab({ kind: 'tab', tab: 'bridges' }),
+};
+
 // A start has just been asked for: read the status every second for a while instead of every few seconds.
 function pollBridgesFast() {
   state.shell.bridgePoll?.next?.();
 }
 
-function stopStatsPolling() {
+function stopLiveData() {
+  // The stream stops first: leaving the tab afterwards must not open a subscription just to close it.
+  state.statsStream?.stop();
+  state.statsView?.deactivate();
+  state.journalView?.deactivate();
+  state.statsView = null;
+  state.journalView = null;
+  state.statsStream = null;
   if (state.shell.bridgePoll) clearTimeout(state.shell.bridgePoll.timer);
   state.shell.bridgePoll = null;
-  if (state.statsTimer) clearInterval(state.statsTimer);
-  state.statsTimer = null;
   if (state.shell.replicaPoll) clearTimeout(state.shell.replicaPoll.timer);
   state.shell.replicaPoll = null;
   if (state.shell.consumerPoll) clearTimeout(state.shell.consumerPoll.timer);
   state.shell.consumerPoll = null;
 }
 
-async function refreshStats() {
-  const instanceId = state.instanceId;
-  if (!instanceId) return;
-  try {
-    const { snapshot: stats } = await busCall('busStatsSnapshotRequest', { instanceId: requireInstanceId(instanceId) });
-    if (state.instanceId !== instanceId) return;
-    state.stats = stats;
-    state.shell.statsAt = Date.now();
-    state.shell.statsError = null;
-  } catch (err) {
-    if (state.instanceId !== instanceId) return;
-    state.shell.statsError = err;
-    paintShell();
-    if (state.tab === 'overview' && !state.view) renderPanel();
-    return;
-  }
+/** Asks for the figures again; resolves once the new stream has answered (or failed). */
+function restartStats() {
+  return state.statsStream?.restart() ?? Promise.resolve();
+}
+
+function onStatsError(err) {
+  // The parts that fell silent go stale and the other one stays fresh; a broken stream, both.
+  const parts = err?.parts || ['overview', 'live'];
+  if (parts.includes('overview')) state.shell.statsError = err;
+  if (parts.includes('live')) state.shell.liveError = err;
+  paintShell();
+  if (state.tab === 'overview' && !state.view) renderPanel();
+  // Statistics stay on what they last showed, marked stale now, not at the next answer.
+  if (state.tab === 'stats' && !state.view) state.statsView?.repaint();
+}
+
+function onStatsLive(event) {
+  state.shell.liveError = null;
+  state.statsView?.onEvent(event);
+}
+
+/** A new overview: one sample of the rate chart per overview the server made. */
+function onStatsOverview(event) {
+  state.stats = event.snapshot;
+  state.shell.statsAt = Date.now();
+  state.shell.statsError = null;
+  state.shell.statsMissing = event.nodesMissing || [];
   ensureUnprocessed();
   const rate = userRate(state.stats);
   pushRateSample(state.shell.ratePoints, state.shell.statsAt, rate);
@@ -1150,7 +1319,7 @@ async function refreshStats() {
 // (Przegląd opened after another tab) starts from what the screen already saw.
 function pushRateSample(points, atMs, rate) {
   points.push({ x: atMs, y: Number(rate) || 0 });
-  const floor = atMs - (CHART_WINDOW_SECS + STATS_POLL_MS / 1000) * 1000;
+  const floor = atMs - (CHART_WINDOW_SECS + STREAM_INTERVAL_MS / 1000) * 1000;
   while (points.length && points[0].x < floor) points.shift();
 }
 
@@ -1190,32 +1359,53 @@ async function refreshLeaderReturn(instanceId) {
 const REMOTE_READ_MS = 8000;
 
 // The topic list moves with the other nodes' work (a topic created there appears here), so every replica cycle reads it again.
-// A failed read keeps the list the screen has; `true` when the list changed.
-async function syncTopicList(instanceId) {
+// A failed read keeps the list the screen has, and says so: the copies of a topic missing from that list are not known.
+async function syncTopicList(instanceId, turn) {
   let fresh;
   try {
     fresh = userTopics((await busCall('busTopicListRequest', { instanceId: requireInstanceId(instanceId) })).topics);
   } catch {
-    return false;
+    return { changed: false, failed: true };
   }
-  if (state.instanceId !== instanceId) return false;
+  if (!turn.writes()) return { changed: false, failed: false };
   const signature = (list) => JSON.stringify(list.map((t) => [t.name, t.partitions]));
-  if (signature(fresh) === signature(state.topics)) return false;
+  const changed = Boolean(state.topicsError) || signature(fresh) !== signature(state.topics);
   state.topics = fresh;
   state.topicsError = null;
-  return true;
+  return { changed, failed: false };
+}
+
+// The reads of the copies overlap: "Odśwież" or a finished move asks while the cycle still waits for another node.
+// What a later one wrote, a failure included, an earlier one does not write over.
+function replicaTurn(instanceId) {
+  state.replicaTurns += 1;
+  const own = state.replicaTurns;
+  return {
+    writes() {
+      if (state.instanceId !== instanceId || state.shell.replicaTurn > own) return false;
+      state.shell.replicaTurn = own;
+      return true;
+    },
+  };
 }
 
 async function refreshReplicas() {
   const instanceId = state.instanceId;
   if (!instanceId || !state.topicsLoaded) return;
+  const turn = replicaTurn(instanceId);
   let all;
   try {
     all = await busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, ''));
   } catch {
+    // The last copies stay on the screen, but neither the header nor the page under it vouches for them any more.
+    if (!turn.writes()) return;
+    state.shell.replicasUnread = true;
+    state.shell.replicaTopics = state.shell.replicaTopics?.map((t) => ({ ...t, unread: true })) ?? null;
+    paintShell();
+    if (state.view?.kind === 'topic-detail' || (!state.view && (state.tab === 'overview' || state.tab === 'replication'))) renderPanel();
     return;
   }
-  const topicsChanged = await syncTopicList(instanceId);
+  const { changed: topicsChanged, failed: topicsUnread } = await syncTopicList(instanceId, turn);
   if (state.instanceId !== instanceId) return;
   const names = state.topics.map((t) => t.name);
   const listed = all?.nodes || [];
@@ -1223,13 +1413,16 @@ async function refreshReplicas() {
   // A topic's `__dlq.` partitions move with it and weigh into what a node leads, so they are read too, but
   // only where the leadership card is shown (two nodes); a topic without unprocessed messages has none.
   const withDlq = listed.length >= 2;
-  const partitionsOf = (topic) => busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, topic)).then((r) => r?.partitions || [], () => []);
+  const partitionsOf = (topic) => busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, topic)).then(
+    (r) => ({ partitions: r?.partitions || [], unread: false }),
+    (err) => ({ partitions: [], unread: loadErrorKind(err) !== 'denied' }),
+  );
   const perTopic = await Promise.all(names.map(async (topic) => ({
     topic,
-    partitions: await partitionsOf(topic),
-    dlqPartitions: withDlq ? await partitionsOf(`__dlq.${topic}`) : [],
+    ...await partitionsOf(topic),
+    dlqPartitions: withDlq ? (await partitionsOf(`__dlq.${topic}`)).partitions : [],
   })));
-  if (state.instanceId !== instanceId) return;
+  if (!turn.writes()) return;
   // A node that stopped a moment ago is still "reachable" for the mesh; the partitions and heartbeats say otherwise.
   const nodes = markSilent(listed, perTopic);
   const since = state.shell.reachableSince;
@@ -1249,8 +1442,11 @@ async function refreshReplicas() {
     dlqPartitions: overlayLeaderRows(t.dlqPartitions, answers.get(`__dlq.${t.topic}`), localId, nodes),
   }));
   const publish = (view) => {
+    rememberNodes(nodes);
     state.shell.nodes = nodes;
+    state.shell.replication = all?.replication || null;
     state.shell.replicaTopics = view;
+    state.shell.replicasUnread = topicsUnread || view.some((t) => t.unread);
     state.shell.replicaLags = laggingReplicas(view, nodes);
   };
   const repaint = (full) => {
@@ -1291,7 +1487,7 @@ async function refreshReplicas() {
       read: (nodeId) => busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, ''), { targetNodeId: nodeId, timeoutMs: REMOTE_READ_MS }),
     }),
   ]);
-  if (state.instanceId !== instanceId) return;
+  if (!turn.writes()) return;
   state.shell.leaderAnswers = answers;
   publish(overlaid(answers));
   state.shell.failovers = history.failovers;
@@ -1395,7 +1591,7 @@ function openCreator() {
         : T(`topics.created_text_${plan.kind === 'single' ? 'single' : 'plain'}`);
       state.topicsNotice = { tone: 'success', title: T('topics.created_title', { name }), text };
       await loadTopics();
-      refreshStats();
+      restartStats();
     },
   });
 }
@@ -1458,7 +1654,15 @@ async function openTopicDeleteWindowNow(name) {
         policyCount: policies.status === 'fulfilled' ? (policies.value?.policies || []).length : null,
       };
     },
-    remove: () => busCall('busTopicDeleteRequest', { instanceId: requireInstanceId(instanceId), name }),
+    remove: async () => {
+      try {
+        await busCall('busTopicDeleteRequest', { instanceId: requireInstanceId(instanceId), name, generation: topic.generation });
+      } catch (err) {
+        // Another topic has the name by now: the next window is to be opened on that one.
+        if (busErrorCode(err?.message) === 'topic_created_again' && state.instanceId === instanceId) loadTopics();
+        throw err;
+      }
+    },
     describeError: describeBusError,
     onDeleted: async () => {
       if (state.instanceId !== instanceId) return;
@@ -1467,7 +1671,7 @@ async function openTopicDeleteWindowNow(name) {
       state.tab = 'topics';
       renderPanel();
       await loadTopics();
-      refreshStats();
+      restartStats();
     },
   });
 }
@@ -1488,6 +1692,7 @@ function openTopicDetail(name, section = DEFAULT_SECTION) {
     accessTurn += 1;
     state.hiding = freshHiding(name);
     hidingTurn += 1;
+    state.topicJournal = freshTopicJournal(name);
     state.justMoved = new Set();
     state.unprocessed.sectionShown = LIST_STEP;
   }
@@ -1496,6 +1701,7 @@ function openTopicDetail(name, section = DEFAULT_SECTION) {
   loadTopicDetail(name);
   ensureBridgeDetails();
   ensureUnprocessed();
+  if (state.view.section === 'journal') loadTopicJournal(name);
 }
 
 function closeTopicDetail() {
@@ -1508,6 +1714,7 @@ function closeTopicDetail() {
   accessTurn += 1;
   state.hiding = freshHiding();
   hidingTurn += 1;
+  state.topicJournal = freshTopicJournal();
   state.schemaCheck = { topic: null, key: null, problem: null };
   state.justMoved = new Set();
 }
@@ -1574,7 +1781,74 @@ function currentSection() {
   return effectiveSection(state.view.section, state.detail.access);
 }
 
+// Which journal bridges the topic can be recorded in; only its administrators with `bus.bridge` see them.
+async function loadTopicJournal(name) {
+  const instanceId = state.instanceId;
+  const current = () => state.instanceId === instanceId && state.view?.kind === 'topic-detail' && state.view.name === name;
+  const next = freshTopicJournal(name);
+  try {
+    const reply = await busCall('busLogSourcesRequest', { instanceId: requireInstanceId(instanceId), topic: name });
+    next.sources = reply.sources || [];
+    next.keySinceMs = reply.keySearchSinceMs != null ? Number(reply.keySearchSinceMs) : null;
+  } catch (err) {
+    if (loadErrorKind(err) === 'denied') next.denied = true;
+    else next.error = describeBusError(err);
+  }
+  if (!current()) return;
+  state.topicJournal = next;
+  // The routes come from the bridges' stored settings, read through the list.
+  if (next.sources?.length) await loadBridges();
+  if (current()) await ensureBridgeDetails();
+  if (current()) renderPanel();
+}
+
+// Writes the card's choice: the route on the chosen bridge first, then it is taken from the others.
+async function saveTopicJournal({ set, removals }) {
+  const name = state.view?.name;
+  const done = [];
+  try {
+    if (set) {
+      const detail = await bridgeCall.get(set.bridgeId);
+      await bridgeCall.routeSet(detail, set.route);
+      done.push(set.bridgeId);
+    }
+    for (const { bridgeId, routeId } of removals) {
+      const detail = await bridgeCall.get(bridgeId);
+      await bridgeCall.routeRemove(detail, routeId);
+      done.push(bridgeId);
+    }
+  } catch (err) {
+    state.bridgeDetails.delete(set?.bridgeId);
+    for (const id of done) state.bridgeDetails.delete(id);
+    loadTopicJournal(name);
+    return describeBridgeError(err);
+  }
+  for (const id of done) state.bridgeDetails.delete(id);
+  state.detailNotice = { section: 'journal', tone: 'success', title: T('journal_topic.saved'), text: '' };
+  await loadTopicJournal(name);
+  return null;
+}
+
+function openJournalOfTopic(topic, bridgeId) {
+  setTab('journal');
+  state.journalView?.show({ topic, bridgeId });
+}
+
+// "Dodaj zasadę ukrywania dla tego klucza": the topic's rules, with the add window opened on the key of the journal bridge.
+function addRuleForJournalKey(name, bridgeId) {
+  const keyUid = state.bridgeDetails.get(bridgeId)?.keyUid;
+  const source = state.topicJournal.sources?.find((s) => s.bridgeId === bridgeId);
+  state.view.section = 'hiding';
+  state.detailNotice = null;
+  if (keyUid) {
+    pendingPreview = { topic: name, action: { kind: 'hiding-add', subject: { subjectType: 'api_key', subjectId: keyUid, label: source?.name || '', bridgeName: source?.name || '' } } };
+  }
+  renderPanel();
+  loadTopicHiding(name);
+}
+
 const detailContext = {
+  save: (plan) => saveTopicJournal(plan),
   view() {
     const sh = state.shell;
     return {
@@ -1588,6 +1862,8 @@ const detailContext = {
       capabilities: state.capabilities,
       nodes: sh.nodes || [],
       replicaTopics: sh.replicaTopics,
+      replicasUnread: sh.replicasUnread,
+      replication: sh.replication,
       replicaLags: sh.replicaLags,
       lagSeries: sh.lagSeries,
       notice: state.detailNotice,
@@ -1599,6 +1875,7 @@ const detailContext = {
       bridges: state.bridges.denied ? null : state.bridges.list,
       bridgeDetails: state.bridgeDetails,
       hidingData: state.hiding.topic === state.view.name ? state.hiding : null,
+      journalData: { ...state.topicJournal, details: state.bridgeDetails, rows: state.bridges.list },
       schemaProblem: state.schemaCheck.topic === state.view.name ? state.schemaCheck.problem : null,
       instanceId: state.instanceId,
       instanceLabel: state.instanceLabel,
@@ -1619,7 +1896,11 @@ const detailContext = {
       state.unprocessed.sectionShown = LIST_STEP;
       renderPanel();
       ensureUnprocessed();
-    } else if (action.kind === 'unp-view') openUnprocessedWindow('view', name, action.key);
+      if (section === 'journal') loadTopicJournal(name);
+    } else if (action.kind === 'journal-open') openJournalOfTopic(name, action.bridgeId);
+    else if (action.kind === 'journal-add-rule') addRuleForJournalKey(name, action.bridgeId);
+    else if (action.kind === 'journal-add-bridge') openBridgeCreator('message_log');
+    else if (action.kind === 'unp-view') openUnprocessedWindow('view', name, action.key);
     else if (action.kind === 'unp-retry') openUnprocessedWindow('retry', name, action.key);
     else if (action.kind === 'unp-discard') openUnprocessedWindow('discard', name, action.key);
     else if (action.kind === 'unp-retry-all') openUnprocessedRetryAll(name, 'topic');
@@ -1629,6 +1910,7 @@ const detailContext = {
     else if (action.kind === 'delete') openTopicDeleteWindow(name);
     else if (action.kind === 'change') openTopicSettings(name, action.card);
     else if (action.kind === 'transfer') openPartitionTransfer(name, action.partition, 'topic');
+    else if (action.kind === 'fill-copies') openFillCopiesWindow(name);
     else if (action.kind === 'group') openConsumer(action.group, name);
     else if (action.kind === 'retry') { state.detailError = null; renderPanel(); loadTopicDetail(name); }
     else if (action.kind === 'access-reload') loadTopicAccess(name);
@@ -1752,7 +2034,7 @@ async function openAccessWindow(name, action, button) {
   const keyCtx = {
     where,
     instanceLabel: state.instanceLabel,
-    orgName: state.capabilities.orgName,
+    orgName: capabilityOrgName(),
     origin: window.location.origin,
     describeError: describeBusError,
     onSaved,
@@ -1900,15 +2182,17 @@ async function loadTopicHiding(name) {
   renderPanel();
 }
 
-// A preview asked for from outside the topic's page (a bridge's "Podgląd jak widzi mostek"), opened when its data is in.
+// A window of the data-hiding rules asked for from outside them (a bridge's "Podgląd jak widzi mostek", the journal
+// card's rule for the bridge's key), opened when the section's data is in.
 let pendingPreview = null;
 
 function runPendingPreview() {
   const pending = pendingPreview;
   if (!pending || state.view?.kind !== 'topic-detail' || state.view.name !== pending.topic) return;
   if (state.detail?.access?.canAdmin !== true || state.hiding.topic !== pending.topic || !state.hiding.policies) return;
+  if (pending.action.kind === 'hiding-add' && !state.hiding.schemaSettled) return;
   pendingPreview = null;
-  openHidingWindow(pending.topic, { kind: 'hiding-preview', subject: pending.subject });
+  openHidingWindow(pending.topic, pending.action);
 }
 
 function openHidingWindow(name, action) {
@@ -1977,7 +2261,7 @@ function openHidingWindow(name, action) {
     },
   };
   if (action.kind === 'hiding-add') {
-    if (source.mode !== 'blocked') openHidingAdd(ctx);
+    if (source.mode !== 'blocked') openHidingAdd({ ...ctx, initialSubject: action.subject || null });
     return;
   }
   const row = rules.find((r) => r.key === action.rule);
@@ -1994,7 +2278,7 @@ async function openHashKeyWindow(name) {
   if (!canAdmin() || state.view?.name !== name) return;
   const instanceId = requireInstanceId(state.instanceId);
   const still = () => state.instanceId === instanceId && state.view?.name === name;
-  const orgName = state.capabilities?.orgName || null;
+  const orgName = capabilityOrgName();
   const fail = (err) => {
     if (!still()) return;
     state.detailNotice = { section: 'hiding', tone: 'danger', title: T('hiding.key.failed_title'), text: describeBusError(err) };
@@ -2093,6 +2377,46 @@ async function openPartitionTransfer(topic, partition, from) {
   });
 }
 
+// The leading node counts the copies that hold its log, asks them to agree to the new one and only then changes the set:
+// a few seconds at worst, and an answer given up on early would leave the outcome unknown.
+const FILL_STEP_TIMEOUT_MS = 20_000;
+
+// "Uzupełnij kopie" from a topic's Partycje i kopie (R1): each short partition's change goes to the node that leads it,
+// the only one that may add copies; the result lands as a note on the section.
+function openFillCopiesWindow(topic) {
+  if (state.detail?.access?.canAdmin !== true) return;
+  const partitions = (state.shell.replicaTopics || []).find((r) => r.topic === topic)?.partitions || [];
+  const short = shortOfCopies([{ topic, partitions }])[0];
+  if (!short) return;
+  const instanceId = state.instanceId;
+  const nodes = state.shell.nodes || [];
+  const localId = nodes.find((n) => n.isLocal)?.nodeId || null;
+  const atNode = (nodeId) => (nodeId && nodeId !== localId ? { targetNodeId: nodeId } : {});
+  openFillCopies({
+    topic,
+    plan: fillPlan(short.partitions, nodes),
+    nodes,
+    fill: (step) => busCall(
+      'busReassignRequest',
+      { instanceId: requireInstanceId(instanceId), topic, partition: step.partition, replicas: step.replicas, expectedLeaderEpoch: step.leaderEpoch },
+      { timeoutMs: FILL_STEP_TIMEOUT_MS, ...atNode(step.leaderNodeId) },
+    ),
+    readRow: async (run) => {
+      const answer = await busCall('busReplicaListRequest', buildReplicaListRequest(instanceId, topic), { timeoutMs: REMOTE_READ_MS, ...atNode(run.leaderNodeId) });
+      return (answer.partitions || []).find((p) => Number(p.partition) === run.partition) || null;
+    },
+    describeError: describeBusError,
+    onDone: async ({ filled }) => {
+      if (state.instanceId !== instanceId) return;
+      if (state.view?.name === topic) {
+        state.detailNotice = { section: 'partitions', tone: 'success', title: T('partitions.filled_title'), text: T('partitions.filled_text', { count: fmtCount(filled.length), n: filled.length, topic }) };
+      }
+      renderPanel();
+      await refreshReplicas();
+    },
+  });
+}
+
 // A short "checking" line while the leader is asked (a second click meanwhile opens nothing).
 function toastBusy(text) {
   const el = document.createElement('div');
@@ -2182,6 +2506,7 @@ const replicationContext = {
     return {
       nodes: shellNodes(),
       replicaTopics: sh.replicaTopics,
+      replicasUnread: sh.replicasUnread,
       failovers: sh.failovers,
       failoversIncomplete: sh.failoversIncomplete,
       topics: state.topics,
@@ -2450,7 +2775,7 @@ async function toggleConsumerPause(group, topic, pause) {
     toast(title, 'success');
   }
   renderPanel();
-  await Promise.all([refreshStats(), loadGroups()]);
+  await Promise.all([restartStats(), loadGroups()]);
 }
 
 function openConsumerMove(partition) {
@@ -2480,7 +2805,7 @@ function openConsumerMove(partition) {
       state.consumerNotice = { section: 'position', tone: 'success', title: T('move.done_title'), text: movedText({ partition: p, after, waiting: null }) };
       renderPanel();
       await loadConsumer(key);
-      refreshStats();
+      restartStats();
       if (!here()) return;
       // What waits comes from the answer after the move, not from the numbers
       // the window opened with: the consumer may have read on meanwhile.
@@ -2653,7 +2978,7 @@ async function afterUnprocessedChange(topic, surface, notice) {
   const before = unprocessedTurns.get(topic) || 0;
   // The fresh snapshot usually starts the topic's reload itself (its count
   // moved); only a change the count does not show asks again here.
-  await refreshStats();
+  await restartStats();
   if (state.instanceId !== instanceId) return;
   if ((unprocessedTurns.get(topic) || 0) > before) await unprocessedLoads.get(topic);
   else await loadUnprocessedTopic(topic);
@@ -2710,7 +3035,7 @@ function openUnprocessedWindow(kind, topic, key) {
       maxAttempts,
       nowMs,
       bridges: bridgesWithRoutes(),
-      retry: async () => Number((await busCall('busDlqRetryRequest', coords))?.accepted),
+      retry: async () => Number((await dlqCall('busDlqRetryRequest', coords))?.accepted),
       describeError: describeBusError,
       describeDetail: describeBusDetail,
       onDone: (accepted) => afterUnprocessedChange(topic, surface, accepted === 0
@@ -2721,7 +3046,7 @@ function openUnprocessedWindow(kind, topic, key) {
     openDiscardOne({
       rec,
       topic,
-      discard: () => busCall('busDlqDiscardRequest', coords),
+      discard: () => dlqCall('busDlqDiscardRequest', coords),
       bridges: bridgesWithRoutes(),
       describeError: describeBusError,
       onDone: () => afterUnprocessedChange(topic, surface, { tone: 'success', title: T('unprocessed.discard.done_title'), text: T('unprocessed.discard.done_text', { what }) }),
@@ -2744,7 +3069,7 @@ function openUnprocessedRetryAll(topic, from) {
     plan,
     consumers,
     maxAttempts: unprocessedMaxAttempts(topic),
-    retryAll: () => busCall('busDlqRetryAllRequest', { instanceId: requireInstanceId(instanceId), sourceTopic: topic, maxRecords: plan.batch }, { timeoutMs: RETRY_ALL_TIMEOUT_MS }),
+    retryAll: () => dlqCall('busDlqRetryAllRequest', { instanceId: requireInstanceId(instanceId), sourceTopic: topic, maxRecords: plan.batch }, { timeoutMs: RETRY_ALL_TIMEOUT_MS }),
     describeError: describeBusError,
     describeDetail: describeBusDetail,
     onDone: (resp) => {
@@ -2909,7 +3234,7 @@ let bridgeListTurn = 0;
 let bridgePolicyKey = '';
 
 const bridgeCall = bridgeApi({ call: busCall, instanceId: () => requireInstanceId(state.instanceId) });
-const bridgeNodeName = (id) => nodeNamer(state.shell.nodes || [])(id);
+const bridgeNodeName = (id, label = '') => (id ? statsNodeName(id, label) : label);
 
 function describeBridgeError(err) {
   if (/\bbus\.bridge_changed\b/.test(String(err?.message))) loadBridgeDetail({ force: true });
@@ -2932,7 +3257,7 @@ async function loadBridges() {
       if (!before || Number(b.reportedAtMs) > Number(before.reportedAtMs)) bridges.prev.set(b.bridgeId, { reportedAtMs: b.reportedAtMs, msgsTotal: b.msgsTotal });
     }
     for (const id of [...bridges.rates.keys()]) if (!list.some((b) => b.bridgeId === id)) { bridges.rates.delete(id); bridges.prev.delete(id); }
-    bridges.list = list.map((b) => Bridge.rowWhileStarting(b, bridges.starting.get(b.bridgeId)));
+    bridges.list = list.map((b) => Bridge.rowWhileStarting(Bridge.rowAsShown(b), bridges.starting.get(b.bridgeId)));
     bridges.blockers = answer.blockers || [];
     bridges.error = null;
     bridges.denied = false;
@@ -3003,12 +3328,15 @@ async function nodeEnvironmentNow() {
   return String(resp?.kind || '');
 }
 
-async function openBridgeCreator() {
+async function openBridgeCreator(initialKind = null) {
   const nodeEnvironment = await nodeEnvironmentNow();
   openBridgeWizard({
     instanceLabel: state.instanceLabel,
     api: bridgeCall,
     kinds: state.capabilities.bridgeKinds || [],
+    initialKind,
+    call: busCall,
+    instanceId: () => requireInstanceId(state.instanceId),
     topics: userTopics(state.topics).map((t) => t.name).sort(),
     topicEnvironment: bridgeTopicEnvironment,
     nodeEnvironment,
@@ -3144,6 +3472,7 @@ const bridgeContext = {
       errorKind: b.error ? (/bridge_not_found/.test(String(b.error.message)) ? 'gone' : loadErrorKind(b.error)) : null,
       notice: b.notice,
       nodeName: bridgeNodeName,
+      allTopics: userTopics(state.topics).map((t) => t.name).sort(),
       instanceLabel: state.instanceLabel,
       nowMs: Date.now(),
     };
@@ -3154,7 +3483,8 @@ const bridgeContext = {
     if (kind === 'back') { setTab('bridges'); return; }
     if (kind === 'retry') { state.bridge.error = null; renderPanel(); loadBridgeDetail({ force: true }); return; }
     if (kind === 'section' || kind === 'goto-routes' || kind === 'goto-dlq') {
-      const section = kind === 'goto-routes' ? 'routes' : kind === 'goto-dlq' ? 'dlq' : action.section;
+      const routesSection = detail?.config?.kind === 'message_log' ? 'topics' : 'routes';
+      const section = kind === 'goto-routes' ? routesSection : kind === 'goto-dlq' ? 'dlq' : action.section;
       if (!BRIDGE_SECTIONS.includes(section) || section === state.view.section) return;
       state.view.section = section;
       state.bridge.notice = null;
@@ -3167,15 +3497,21 @@ const bridgeContext = {
       setTab('topics');
       if (kind === 'preview' && detail?.keyUid) {
         // The preview opens by itself on the bridge's key once the topic's rules have loaded.
-        pendingPreview = { topic: action.topic, subject: { subjectType: 'api_key', subjectId: detail.keyUid, label: detail.config.name, bridgeName: detail.config.name } };
+        pendingPreview = { topic: action.topic, action: { kind: 'hiding-preview', subject: { subjectType: 'api_key', subjectId: detail.keyUid, label: detail.config.name, bridgeName: detail.config.name } } };
       }
       openTopicDetail(action.topic, kind === 'open-dlq' ? 'dlq' : 'hiding');
       return;
     }
+    if (kind === 'journal-topic') { setTab('topics'); openTopicDetail(action.topic, 'journal'); return; }
     if (!detail) return;
     const common = { api: bridgeCall, detail, describeError: describeBridgeError };
     const done = (key) => (result) => afterBridgeChange(result, key);
-    if (kind === 'test') openTestWindow(common);
+    const journal = { call: busCall, instanceId: state.instanceId };
+    if (kind === 'journal-script') {
+      const { schema, table, username } = Bridge.connectionDraftFromConfig(detail.config);
+      openScriptWindow({ ...journal, schema, table, role: username, describeError: describeBridgeError });
+    } else if (kind === 'journal-table') openJournalTableWindow({ ...common, ...journal, onDone: done('journal_table') });
+    else if (kind === 'test') openTestWindow(common);
     else if (kind === 'pause') openPauseWindow({ ...common, onDone: done('paused') });
     else if (kind === 'enable') openEnableWindow({ ...common, onDone: done('enabled') });
     else if (kind === 'key-disable') {
@@ -3224,7 +3560,7 @@ const bridgeContext = {
         onDone: (removal) => {
           const name = detail.config.name;
           setTab('bridges');
-          state.bridges.notice = { tone: 'success', title: I18n.t('tentabus_bridges.notice.deleted', { name }), text: [I18n.t('tentabus_bridges.notice.deleted_text', { rights: removal?.rightsRemoved ?? 0, r: removal?.rightsRemoved ?? 0, policies: removal?.policiesRemoved ?? 0, p: removal?.policiesRemoved ?? 0 }), Bridge.consumersRemovedText(removal?.consumersRemoved)].filter(Boolean).join(' ') };
+          state.bridges.notice = { tone: 'success', title: I18n.t('tentabus_bridges.notice.deleted', { name }), text: [I18n.t('tentabus_bridges.notice.deleted_text', { rights: removal?.rightsRemoved ?? 0, r: removal?.rightsRemoved ?? 0, policies: removal?.policiesRemoved ?? 0, p: removal?.policiesRemoved ?? 0 }), Bridge.consumersRemovedText(removal?.consumersRemoved), removal?.cursorRemoved ? I18n.t('tentabus_bridges.notice.deleted_cursor') : ''].filter(Boolean).join(' ') };
           loadBridges();
         },
       });

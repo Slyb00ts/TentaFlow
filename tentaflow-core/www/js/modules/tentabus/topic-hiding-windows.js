@@ -32,7 +32,7 @@ import { schemaFormatLabel } from '/js/modules/tentabus/schemas.js';
 import { directoryLoader, pickLabel } from '/js/modules/tentabus/topic-access.js';
 import {
   SUBJECT_KINDS, DIRECTIONS, ANY_ID, whoTitle, whoSub, fieldPhrase, ruleFacts, actionOptions, blankForm, formFromRule, serializeForm,
-  parseForm, formProblem, typedProblems, readActionList, buildPolicyRequest, ruleImpact, policyKey, closesTopicToKeys, binaryWarnings, staleFields,
+  parseForm, formProblem, typedProblems, readActionList, buildPolicyRequest, ruleImpact, policyKey, closesTopicToKeys, keysClosedWithout, binaryWarnings, staleFields,
 } from '/js/modules/tentabus/topic-hiding.js';
 import '/js/components/tf-segmented.js';
 import '/js/components/tf-select.js';
@@ -257,19 +257,23 @@ const savedNotice = (result, title, text) => (result.changed
  * "Dodaj zasadę". `ctx` = `{ instanceId, topic, format, source, rules (the
  * stored rows), fieldActions (what the server's capabilities offer),
  * directory({ kind, query }), setPolicy(request),
- * describeError, onSaved(notice) }`; the notice carries a `tone` when it is
- * not a success.
+ * describeError, onSaved(notice), initialSubject? }`; the notice carries a
+ * `tone` when it is not a success. `initialSubject` (`{ subjectType,
+ * subjectId, label }`) is chosen when the window opens (a journal bridge's key).
  */
 export function openHidingAdd(ctx) {
   const { topic, source, format } = ctx;
   const taken = new Set(ctx.rules.map(policyKey));
-  let kind = 'group';
+  const initial = ctx.initialSubject || null;
+  const initialValue = initial ? `${initial.subjectType}:${initial.subjectId}` : '';
+  let kind = initial ? initial.subjectType : 'group';
   let direction = 'read';
   let query = '';
   let found = { entries: null, truncated: false, error: null };
   const subjectOf = (value) => {
     if (value === `any:${ANY_ID}`) return { subjectType: 'any', subjectId: ANY_ID, label: T('hiding.everyone'), memberCount: null };
-    const e = (found.entries || []).find((x) => `${x.subjectType}:${x.subjectId}` === value);
+    const e = (found.entries || []).find((x) => `${x.subjectType}:${x.subjectId}` === value)
+      || (value === initialValue ? initial : null);
     return e ? { subjectType: e.subjectType, subjectId: e.subjectId, label: e.label, memberCount: e.memberCount ?? null } : null;
   };
   const free = (subject) => !taken.has(`${subject.subjectType}:${subject.subjectId}:${direction}`);
@@ -318,10 +322,12 @@ export function openHidingAdd(ctx) {
           sync();
           return;
         }
-        const options = found.entries ? found.entries.filter((e) => free(e)) : [];
+        const listed = found.entries ? found.entries.filter((e) => free(e)) : [];
+        const preset = initial && kind === initial.subjectType && found.entries && free(initial) ? initial : null;
+        const options = preset && !listed.some((e) => `${e.subjectType}:${e.subjectId}` === initialValue) ? [preset, ...listed] : listed;
         select.setAttribute('label', T(`access.grant.pick.${kind}`));
         // Nobody is chosen for the administrator: the first name of a list is not a decision.
-        select.setOptions([{ value: '', label: T('hiding.add.choose') }, ...options.map((e) => ({ value: `${e.subjectType}:${e.subjectId}`, label: pickLabel(e) }))], '');
+        select.setOptions([{ value: '', label: T('hiding.add.choose') }, ...options.map((e) => ({ value: `${e.subjectType}:${e.subjectId}`, label: pickLabel(e) }))], preset ? initialValue : '');
         select.toggleAttribute('disabled', options.length === 0);
         let text;
         if (found.error) text = ctx.describeError(found.error);
@@ -373,6 +379,7 @@ export function openHidingAdd(ctx) {
       if (closesTopicToKeys({ rules: ctx.rules, subjectType: subject.subjectType, direction: d.direction })) {
         lines.push(T('hiding.impact.keys_closed', { action: T(`hiding.direction_do.${d.direction}`) }));
       }
+      if (subject.subjectType === 'api_key') lines.push(T('hiding.impact.key_only'));
       return lines;
     },
     save: (d) => {
@@ -485,8 +492,7 @@ export function removeImpact(row, source, topic, rules) {
   const lines = [];
   if (row.subjectType === 'any') {
     lines.push(T(`hiding.remove.impact_any_${row.direction}`, { topic }));
-    const othersRemain = rules.some((r) => r.direction === row.direction && r.key !== row.key);
-    if (othersRemain) lines.push(T('hiding.remove.impact_keys', { action: T(`hiding.direction_do.${row.direction}`) }));
+    if (keysClosedWithout(row, rules)) lines.push(T('hiding.remove.impact_keys', { action: T(`hiding.direction_do.${row.direction}`) }));
   } else {
     lines.push(T(`hiding.remove.impact_${row.direction}_${row.subjectType}`, { who, topic }));
   }

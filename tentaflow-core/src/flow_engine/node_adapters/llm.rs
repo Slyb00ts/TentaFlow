@@ -21,6 +21,9 @@ use crate::flow_engine::node_adapter::{
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use futures::stream::{BoxStream, StreamExt};
 
+mod doris;
+pub(crate) mod spoken;
+
 const NODE_TYPE: &str = "llm";
 
 /// What the grace iteration (`loop_final_pass`) tells the model. Phrased like
@@ -38,6 +41,25 @@ jego pytania i mówisz wprost, czego nie udało się ustalić.";
 pub struct LlmNodeAdapter;
 
 impl LlmNodeAdapter {
+    fn is_doris(envelope: &FlowEnvelope) -> bool {
+        envelope.meta.get("assistant_name").and_then(|v| v.as_str()) == Some("doris")
+    }
+
+    fn spoken_avatar(envelope: &FlowEnvelope) -> bool {
+        envelope.wants_output_audio() && envelope.meta.contains_key("assistant_voice")
+    }
+
+    fn dialogue(envelope: &FlowEnvelope) -> spoken::Dialogue {
+        let messages = &envelope.context.messages;
+        let continued = messages.iter().any(|m| m.role == ChatRole::Assistant);
+        let announced = Self::live_tail(envelope, messages)
+            .iter()
+            .rev()
+            .take_while(|m| m.role != ChatRole::User)
+            .any(|m| m.role == ChatRole::Tool);
+        spoken::Dialogue::new(continued, announced)
+    }
+
     pub fn new() -> Self {
         Self
     }
@@ -263,6 +285,15 @@ impl LlmNodeAdapter {
                 sections.push(inline);
             }
         }
+        if Self::spoken_avatar(envelope) {
+            sections.push("To rozmowa głosowa. Odpowiadaj naturalnie i zwięźle, zwykle w dwóch do czterech krótkich zdaniach. Wyniki wyszukiwania streść własnymi słowami. Bez tabel, nagłówków, Markdown, cudzysłowów, adresów URL i emoji. Liczby i jednostki wymawiaj słownie. Przed pierwszym wywołaniem narzędzia krótko potwierdź czynność, na przykład „Jasne, już szukam.”. Potem nie komentuj kroków ani oczekiwania na agentów.");
+            if envelope.context.messages.iter().any(|m| m.role == ChatRole::Assistant) {
+                sections.push("Rozmowa już trwa. Nie witaj się ponownie. Przejdź od razu do odpowiedzi.");
+            }
+        }
+        if Self::is_doris(envelope) {
+            sections.push("Jako Doris mówisz o sobie w rodzaju żeńskim przez całą odpowiedź, także po użyciu narzędzi i w końcowych pytaniach. Przykłady: „Czy chcesz, żebym poszukała szczegółów?”, „Mogłabym sprawdzić”, „Już to zrobiłam”. Możesz też zapytać „Czy mam poszukać szczegółów?”. Zachowaj oryginalną formę cytatów i nie zmieniaj rodzaju innych osób.");
+        }
         if !sections.is_empty() {
             out.push(ChatMessage::system(sections.join("\n\n")));
         }
@@ -270,6 +301,23 @@ impl LlmNodeAdapter {
 
         if let Some(user) = Self::payload_user_message(envelope, &out) {
             out.push(user);
+        }
+        let is_doris = Self::is_doris(envelope);
+        // Old replies can teach the model to narrate gestures again. Clean
+        // only the replay copy, leaving stored transcripts and user quotes intact.
+        if Self::spoken_avatar(envelope) || is_doris {
+            for message in &mut out {
+                if message.role == ChatRole::Assistant && message.tool_calls.is_none() {
+                    if let ChatMessageContent::Text(text) = &mut message.content {
+                        if is_doris {
+                            *text = doris::Agreement::default().push(text, true);
+                        }
+                        if Self::spoken_avatar(envelope) {
+                            *text = spoken::Dialogue::default().push(text, true, false);
+                        }
+                    }
+                }
+            }
         }
         if Self::is_final_pass(envelope) {
             Self::append_final_pass_note(&mut out);
@@ -844,7 +892,13 @@ impl NodeAdapter for LlmNodeAdapter {
 
         let request = Self::build_llm_request(node, envelope, ctx)?;
         let budget = request.max_tokens;
-        let response = Self::execute_chat_with_retry(node, ctx, request).await?;
+        let mut response = Self::execute_chat_with_retry(node, ctx, request).await?;
+        if Self::is_doris(envelope) {
+            response.content = doris::Agreement::default().push(&response.content, true);
+        }
+        if Self::spoken_avatar(envelope) {
+            response.content = Self::dialogue(envelope).push(&response.content, true, !response.tool_calls.is_empty());
+        }
 
         ctx.usage_sink.record(&node.id, response.usage);
         if ctx.progress.wants_io() {
@@ -1022,9 +1076,44 @@ impl StreamProducerAdapter for LlmNodeAdapter {
             .stream_chat(request)
             .await
             .map_err(|e| dispatcher_failure("stream_chat failed", e))?;
-        Ok(adapter_stream
-            .map(|res| res.map(EnvelopeDelta::Llm))
-            .boxed())
+        let envelope = inputs.first().map(|input| &*input.envelope).unwrap_or(&ctx.initial_envelope);
+        let is_doris = Self::is_doris(envelope);
+        let dialogue = Self::spoken_avatar(envelope).then(|| Self::dialogue(envelope));
+        if !is_doris && dialogue.is_none() {
+            return Ok(adapter_stream.map(|res| res.map(EnvelopeDelta::Llm)).boxed());
+        }
+        // Filter before the executor forks the same delta to persistence,
+        // the chat transcript and speech synthesis. Preserve tool and usage frames.
+        let mut stream = adapter_stream;
+        Ok(async_stream::try_stream! {
+            let mut replies = std::collections::BTreeMap::new();
+            while let Some(item) = stream.next().await {
+                let mut chunk = item?;
+                let (agreement, reply) = replies.entry(chunk.choice_index)
+                    .or_insert_with(|| (is_doris.then(doris::Agreement::default), dialogue.clone()));
+                let tool = !chunk.tool_calls.is_empty();
+                let finished = chunk.finish_reason.is_some();
+                if let Some(gate) = agreement {
+                    chunk.text_delta = gate.push(&chunk.text_delta, finished || tool);
+                }
+                if let Some(gate) = reply {
+                    chunk.text_delta = gate.push(&chunk.text_delta, finished, tool);
+                    chunk.flush_speech = tool && !chunk.text_delta.is_empty();
+                }
+                yield EnvelopeDelta::Llm(chunk);
+            }
+            for (choice_index, (mut agreement, mut reply)) in replies {
+                let mut text_delta = agreement.as_mut().map(|gate| gate.push("", true)).unwrap_or_default();
+                if let Some(gate) = &mut reply {
+                    text_delta = gate.push(&text_delta, true, false);
+                }
+                if !text_delta.is_empty() {
+                    yield EnvelopeDelta::Llm(crate::flow_engine::envelope::LlmStreamChunk {
+                        choice_index, text_delta, ..Default::default()
+                    });
+                }
+            }
+        }.boxed())
     }
 }
 

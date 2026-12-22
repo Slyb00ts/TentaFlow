@@ -20,9 +20,12 @@
 //     the `code_editor` i18n namespace).
 //   Methods : getSelection() -> {from:{line,ch}, to:{line,ch}, text},
 //     setSelection(from, to), replaceSelection(text), gotoLine(line /*1-based*/),
-//     openSearch(withReplace), markClean(), foldAll(), unfoldAll(), focus().
+//     openSearch(withReplace), markClean(), foldAll(), unfoldAll(), focus(),
+//     markLines(from, to) (1-based block mark, null clears); property
+//     scrollLine (1-based, fractional) reads and sets the scroll position.
 //   Events  : "change" (debounced; detail {value, dirty}),
-//     "selection-change" (detail {from, to, text}), "save" (detail {value}).
+//     "selection-change" (detail {from, to, text}), "save" (detail {value}),
+//     "scroll-change" (the viewport scrolled).
 //
 // Example:
 //   const ed = document.createElement('tf-code-editor');
@@ -1289,6 +1292,11 @@ const STYLE = `
 .rect { position: absolute; top: 0; height: 100%; }
 .rect.sel { background: color-mix(in srgb, var(--accent-1) 28%, transparent); }
 .rect.cur-line { left: 0 !important; width: 100% !important; background: color-mix(in srgb, var(--text) 5%, transparent); }
+.rect.marked {
+  left: 0 !important; width: 100% !important;
+  background: color-mix(in srgb, var(--accent-1) 10%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent-1);
+}
 .rect.match { background: color-mix(in srgb, var(--warning) 30%, transparent); border-radius: 2px; }
 .rect.match-active { background: color-mix(in srgb, var(--warning) 55%, transparent); outline: 1px solid var(--warning); border-radius: 2px; }
 .rect.bracket { outline: 1px solid var(--accent-1); border-radius: 2px; background: var(--accent-glow); }
@@ -1355,6 +1363,10 @@ export class TfCodeEditor extends HTMLElement {
     this._states = [''];       // tokenizer state BEFORE each line
     this._statesValidTo = 0;   // states[0.._statesValidTo] are valid
     this._tokCache = new Map();
+    // Wrapped segments per line index, valid for the text, width and tab
+    // size they were cut for: every visible segment of one long line reads
+    // them, so cutting the line again per segment would be quadratic.
+    this._segCache = new Map();
     this._docGen = 0;
     this._cleanGen = 0;
 
@@ -1363,6 +1375,7 @@ export class TfCodeEditor extends HTMLElement {
     this._head = { line: 0, ch: 0 };
     this._goalX = null;        // preserved x for vertical caret movement
     this._bracket = null;      // [{line,ch},{line,ch}] matched bracket pair
+    this._marked = null;       // [first, last] 0-based lines of markLines()
 
     // --- folding ---
     this._folds = [];          // active folds {start, end} (hidden: start+1..end)
@@ -1423,6 +1436,10 @@ export class TfCodeEditor extends HTMLElement {
     }
     this._ro = new ResizeObserver(() => { this._onResize(); });
     this._ro.observe(this._scroller);
+    // An editor that grows with its content scrolls with the page or an
+    // ancestor: its visible rows change without a scroll of its own.
+    window.addEventListener('scroll', this._onScroll, { passive: true, capture: true });
+    window.addEventListener('resize', this._onScroll, { passive: true });
     this._unsubLang = I18n.subscribe(() => this._refreshLabels());
     this._scheduleRender();
   }
@@ -1430,6 +1447,8 @@ export class TfCodeEditor extends HTMLElement {
   disconnectedCallback() {
     this._ro?.disconnect();
     this._ro = null;
+    window.removeEventListener('scroll', this._onScroll, { capture: true });
+    window.removeEventListener('resize', this._onScroll);
     this._unsubLang?.();
     this._unsubLang = null;
     clearTimeout(this._changeTimer);
@@ -1556,6 +1575,7 @@ export class TfCodeEditor extends HTMLElement {
     this._states = [''];
     this._statesValidTo = 0;
     this._tokCache.clear();
+    this._segCache.clear();
     this._expLen = this._lines.map(() => -1);
     this._folds = [];
     this._foldableDirty = true;
@@ -1645,6 +1665,38 @@ export class TfCodeEditor extends HTMLElement {
   }
 
   markClean() { this._cleanGen = this._docGen; }
+
+  /// Marks lines `from`..`to` (1-based, inclusive) as one block, e.g. the
+  /// source of what a preview shows highlighted; `null` clears the mark.
+  markLines(from, to = from) {
+    const next = Number.isInteger(from) && from > 0 ? [from - 1, Math.max(from, to | 0) - 1] : null;
+    if (String(next) === String(this._marked)) return;
+    this._marked = next;
+    this._scheduleRender();
+  }
+
+  /// Scroll position as a 1-based line, fractional within a wrapped line
+  /// (a preview pane follows it); setting it scrolls there.
+  get scrollLine() {
+    if (!this._scroller) return 1;
+    if (this._layoutDirty) this._rebuildLayout();
+    const y = this._scroller.scrollTop;
+    const row = Math.max(0, Math.min(this._totalRows - 1, Math.floor(y / LINE_H)));
+    const { line } = this._rowToLine(row);
+    const start = this._lineToRow(line);
+    const span = Math.max(1, this._lineToRow(line + 1) - start) * LINE_H;
+    return line + 1 + Math.max(0, Math.min(1, (y - start * LINE_H) / span));
+  }
+
+  set scrollLine(value) {
+    if (!this._scroller) return;
+    if (this._layoutDirty) this._rebuildLayout();
+    const v = Math.max(1, Number(value) || 1);
+    const line = Math.min(this._lines.length - 1, Math.floor(v) - 1);
+    const start = this._lineToRow(line);
+    const span = Math.max(1, this._lineToRow(line + 1) - start);
+    this._scroller.scrollTop = (start + span * (v - Math.floor(v))) * LINE_H;
+  }
 
   focus() { this._input?.focus({ preventScroll: true }); }
 
@@ -1822,19 +1874,40 @@ export class TfCodeEditor extends HTMLElement {
 
   _lineToRow(line) { return this._rowStart[Math.max(0, Math.min(line, this._lines.length))]; }
 
-  // Segment boundaries (original char indices) for a wrapped line.
-  _segBreaks(lineIdx) {
+  // Segments of a line: boundaries (original char indices) and the
+  // expanded column each starts at; one segment when wrapping is off.
+  _segments(lineIdx) {
     const text = this._lines[lineIdx];
-    if (!this.wrap) return [0];
+    if (!this.wrap) return { breaks: [0], starts: [0] };
     const ts = this.tabSize, cols = this._cols;
-    const breaks = [0];
-    let col = 0;
+    const cached = this._segCache.get(lineIdx);
+    if (cached && cached.text === text && cached.cols === cols && cached.ts === ts) return cached;
+    const breaks = [0], starts = [0];
+    let col = 0, abs = 0;
     for (let i = 0; i < text.length; i++) {
-      const w = text[i] === '\t' ? ts - (col % ts) : 1;
-      if (col + w > cols && col > 0) { breaks.push(i); col = 0; }
+      const w = text[i] === '\t' ? ts - (abs % ts) : 1;
+      if (col + w > cols && col > 0) { breaks.push(i); starts.push(abs); col = 0; }
       col += w;
+      abs += w;
     }
-    return breaks;
+    const seg = { text, cols, ts, breaks, starts };
+    this._segCache.set(lineIdx, seg);
+    return seg;
+  }
+
+  _segBreaks(lineIdx) { return this._segments(lineIdx).breaks; }
+
+  // Expanded column where the segment starting at `segStart` begins.
+  _prefixCol(lineIdx, segStart) {
+    if (segStart === 0) return 0;
+    const { breaks, starts } = this._segments(lineIdx);
+    let lo = 0, hi = breaks.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (breaks[mid] <= segStart) lo = mid; else hi = mid - 1;
+    }
+    if (breaks[lo] === segStart) return starts[lo];
+    return this._expand(this._lines[lineIdx].slice(0, segStart)).length;
   }
 
   _posToRowX(pos) {
@@ -1849,8 +1922,7 @@ export class TfCodeEditor extends HTMLElement {
     let seg = 0;
     while (seg + 1 < breaks.length && breaks[seg + 1] <= ch) seg++;
     const segStart = breaks[seg];
-    const prefixExpanded = this._expand(text.slice(0, segStart));
-    const inSeg = this._expand(text.slice(segStart, ch), prefixExpanded.length);
+    const inSeg = this._expand(text.slice(segStart, ch), this._prefixCol(line, segStart));
     return { row: baseRow + seg, x: PAD_X + this._textWidth(inSeg) };
   }
 
@@ -1865,7 +1937,7 @@ export class TfCodeEditor extends HTMLElement {
     const breaks = this._segBreaks(line);
     const segStart = breaks[Math.min(seg, breaks.length - 1)];
     const segEnd = seg + 1 < breaks.length ? breaks[seg + 1] : text.length;
-    const prefixCol = this._expand(text.slice(0, segStart)).length;
+    const prefixCol = this._prefixCol(line, segStart);
     // binary search for the closest column
     let lo = segStart, hi = segEnd;
     while (lo < hi) {
@@ -1888,7 +1960,12 @@ export class TfCodeEditor extends HTMLElement {
     });
   }
 
-  _onScroll() { this._scheduleRender(); }
+  _onScroll() {
+    this._scheduleRender();
+    // Scroll events do not leave the shadow root; a host following the
+    // position (a preview) hears this one.
+    this.dispatchEvent(new CustomEvent('scroll-change'));
+  }
 
   _render() {
     if (!this.isConnected) return;
@@ -1921,10 +1998,16 @@ export class TfCodeEditor extends HTMLElement {
     this._content.style.height = `${totalH}px`;
     this._gutter.style.height = `${totalH}px`;
 
+    // Rows drawn: the scroller's own window, cut to what the browser window
+    // shows of it, so an editor as tall as its content (a 20 MB note is
+    // half a million lines) draws a screenful, not every line.
     const st = this._scroller.scrollTop;
-    const vh = this._scroller.clientHeight;
-    const first = Math.max(0, Math.floor(st / LINE_H) - OVERSCAN);
-    const last = Math.min(this._totalRows - 1, Math.ceil((st + vh) / LINE_H) + OVERSCAN);
+    const rect = this._scroller.getBoundingClientRect();
+    const top = Math.max(st, st - rect.top);
+    const bottom = Math.max(top, Math.min(st + this._scroller.clientHeight, st + window.innerHeight - rect.top));
+    const vh = bottom - top;
+    const first = Math.max(0, Math.floor(top / LINE_H) - OVERSCAN);
+    const last = Math.min(this._totalRows - 1, Math.ceil(bottom / LINE_H) + OVERSCAN);
     const need = Math.max(0, last - first + 1);
 
     // ensure tokenizer states cover the visible range
@@ -2054,7 +2137,7 @@ export class TfCodeEditor extends HTMLElement {
       const txt = div._txt;
       txt.textContent = '';
       const toks = this._tokensFor(line);
-      const prefixCol = segStart > 0 ? this._expand(text.slice(0, segStart)).length : 0;
+      const prefixCol = this._prefixCol(line, segStart);
       let pos = segStart, col = prefixCol;
       const emit = (from, to, cls) => {
         if (to <= from) return;
@@ -2095,6 +2178,7 @@ export class TfCodeEditor extends HTMLElement {
 
     // --- background layer: current line, selection, search, bracket ---
     const rects = [];
+    if (this._marked && line >= this._marked[0] && line <= this._marked[1]) rects.push(['marked', 0, 0]);
     if (selEmpty && this._head.line === line && caretRX.row === row) {
       rects.push(['cur-line', 0, 0]);
     }
@@ -2102,7 +2186,7 @@ export class TfCodeEditor extends HTMLElement {
       const a = selFrom.line === line ? Math.max(selFrom.ch, segStart) : segStart;
       const b = selTo.line === line ? Math.min(selTo.ch, segEnd) : segEnd;
       if (b >= a) {
-        const prefixCol = this._expand(text.slice(0, segStart)).length;
+        const prefixCol = this._prefixCol(line, segStart);
         const x1 = PAD_X + this._textWidth(this._expand(text.slice(segStart, a), prefixCol));
         let x2 = PAD_X + this._textWidth(this._expand(text.slice(segStart, b), prefixCol));
         // selection spilling past the line end marks the newline
@@ -2117,7 +2201,7 @@ export class TfCodeEditor extends HTMLElement {
         const mt = this._matches[m];
         const a = Math.max(mt.start, segStart), b = Math.min(mt.end, segEnd);
         if (b <= a) continue;
-        const prefixCol = this._expand(text.slice(0, segStart)).length;
+        const prefixCol = this._prefixCol(line, segStart);
         const x1 = PAD_X + this._textWidth(this._expand(text.slice(segStart, a), prefixCol));
         const x2 = PAD_X + this._textWidth(this._expand(text.slice(segStart, b), prefixCol));
         rects.push([m === this._activeMatch ? 'match-active' : 'match', x1, x2 - x1]);
@@ -2126,7 +2210,7 @@ export class TfCodeEditor extends HTMLElement {
     if (this._bracket) {
       for (const bp of this._bracket) {
         if (bp.line !== line || bp.ch < segStart || bp.ch >= segEnd) continue;
-        const prefixCol = this._expand(text.slice(0, segStart)).length;
+        const prefixCol = this._prefixCol(line, segStart);
         const x1 = PAD_X + this._textWidth(this._expand(text.slice(segStart, bp.ch), prefixCol));
         const x2 = PAD_X + this._textWidth(this._expand(text.slice(segStart, bp.ch + 1), prefixCol));
         rects.push(['bracket', x1, x2 - x1]);
@@ -2707,7 +2791,7 @@ export class TfCodeEditor extends HTMLElement {
     const breaks = this._segBreaks(line);
     const segStart = breaks[Math.min(seg, breaks.length - 1)];
     const segEnd = seg + 1 < breaks.length ? breaks[seg + 1] : text.length;
-    const prefixCol = this._expand(text.slice(0, segStart)).length;
+    const prefixCol = this._prefixCol(line, segStart);
     const rel = x - PAD_X;
     let lo = segStart, hi = segEnd;
     while (lo < hi) {

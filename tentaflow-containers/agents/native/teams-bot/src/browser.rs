@@ -18,7 +18,7 @@ use tentaflow_protocol::{
 use tokio::sync::Mutex;
 
 use crate::config::MeetingConfig;
-use crate::dom_observer::{self, DomObserver, RosterSnapshotJson, SpeakerState};
+use crate::dom_observer::{self, CallEndedTx, DomObserver, RosterSnapshotJson};
 use crate::quic_server::RouterClient;
 
 /// Uchwyt do opcjonalnego RouterClient współdzielonego z main.rs - gdy None,
@@ -75,7 +75,7 @@ const AUDIO_BRIDGE_JS: &str = include_str!("browser_inject.js");
 
 // Embed ES modules so the meeting avatar uses the dashboard renderer without
 // reaching an authenticated TentaFlow HTTP endpoint from the Teams origin.
-fn face_bootstrap_script() -> String {
+fn face_bootstrap_script(doris: bool) -> String {
     use base64::Engine;
 
     let module_url = |source: &str| {
@@ -93,12 +93,18 @@ fn face_bootstrap_script() -> String {
     let component = include_str!("../../../../../tentaflow-core/www/js/components/tf-face.js")
         .replace("'/js/data/face-data.js'", &format!("'{data}'"))
         .replace("'/js/data/face-edges.js'", &format!("'{edges}'"));
+    let portrait = if doris {
+        let url = module_url(include_str!("../../../../../tentaflow-core/www/js/data/doris.js"));
+        format!(", import('{url}')")
+    } else {
+        String::new()
+    };
     let face = module_url(&component);
     let speech = module_url(include_str!(
         "../../../../../tentaflow-core/www/js/lib/face-speech.js"
     ));
     format!(
-        "if (window.top === window.self && /^https?:/.test(location.href) && !window.__tentaflowFaceReady) {{ window.__tentaflowFaceReady = Promise.all([import('{face}'), import('{speech}')]); }}"
+        "if (window.top === window.self && /^https?:/.test(location.href) && !window.__tentaflowFaceReady) {{ window.__tentaflowFaceReady = Promise.all([import('{face}'), import('{speech}'){portrait}]); }}"
     )
 }
 
@@ -106,7 +112,9 @@ fn face_bootstrap_script() -> String {
 /// user_data_dir - bez tego Chromium przy drugim launch'u blokuje sie na
 /// "profile locked". Cookies sesji laduje `join_meeting` na juz otwartej
 /// stronie (`load_auth_cookies`), zanim padnie nawigacja do Teams.
-pub async fn launch_chromium() -> Result<Browser> {
+/// The receiver resolves when the DevTools connection ends: Chromium exited
+/// or crashed, so the page and everything the bot does through it is gone.
+pub async fn launch_chromium() -> Result<(Browser, tokio::sync::oneshot::Receiver<()>)> {
     let instance_id = uuid::Uuid::new_v4().to_string();
     // std::env::temp_dir() - przenosne miedzy linux (/tmp), macOS (/var/folders/...)
     // i Windows (C:\Users\<user>\AppData\Local\Temp). Docker dziala dalej tak samo
@@ -132,6 +140,10 @@ pub async fn launch_chromium() -> Result<Browser> {
         r#"{"profile":{"content_settings":{"exceptions":{"media_stream_mic":{"*,*":{"setting":1}},"media_stream_camera":{"*,*":{"setting":2}},"notifications":{"*,*":{"setting":2}},"loopback_network":{"https://teams.microsoft.com:443,*":{"setting":1},"https://teams.live.com:443,*":{"setting":1}}}}}}"#,
     ).ok();
 
+    let chrome_log = user_data_dir_path
+        .join("chrome_debug.log")
+        .to_string_lossy()
+        .to_string();
     let chrome_exe = find_chromium_executable()
         .ok_or_else(|| anyhow::anyhow!(
             "Nie znaleziono Chromium/Chrome - zainstaluj przeglądarkę (Chromium, Google Chrome, Brave lub Edge)"
@@ -160,8 +172,19 @@ pub async fn launch_chromium() -> Result<Browser> {
         .window_size(1920, 1080)
         .user_data_dir(user_data_dir)
         .arg("use-fake-ui-for-media-stream")
-        .arg("autoplay-policy=no-user-gesture-required")
-        .arg("enable-features=MediaStreamTrackGenerator")
+        // The page only ever gets our synthetic tracks (getUserMedia is
+        // overridden in browser_inject.js). Fake devices keep Chrome from
+        // opening the host's real camera and microphone if a code path ever
+        // bypasses that override - on macOS that access is gated by TCC.
+        .arg("use-fake-device-for-media-stream")
+        .arg(("autoplay-policy", "no-user-gesture-required"))
+        // Tuple form: chromiumoxide merges values of one key, so this joins
+        // its default `enable-features` list instead of emitting a second
+        // `--enable-features` switch that Chrome would ignore or prefer.
+        // SharedArrayBuffer: Teams decodes call audio in a worklet that needs
+        // it, and the headless shell leaves it off (page logged
+        // "SharedArrayBuffer is not defined" and the call dropped).
+        .arg(("enable-features", "MediaStreamTrackGenerator,SharedArrayBuffer"))
         // /dev/shm na hostach kontenerowych / niektorych deployach ma tylko
         // 64 MB. Headless=new + user_data_dir z preferences potrafi tam
         // alokowac wiecej, blokujac sie zanim Chrome zdazy wypisac DevTools
@@ -178,33 +201,52 @@ pub async fn launch_chromium() -> Result<Browser> {
         // `use-angle=swiftshader-webgl` - bez tego Chrome 148 loguje
         // `gl=none,angle=none not found in allowed implementations` i GPU
         // process exit-uje.
-        .arg("use-gl=angle")
-        .arg("use-angle=swiftshader-webgl")
-        .arg("disable-blink-features=AutomationControlled")
+        .arg(("use-gl", "angle"))
+        .arg(("use-angle", "swiftshader-webgl"))
+        .arg(("disable-blink-features", "AutomationControlled"))
         .arg("ignore-certificate-errors")
+        // Chromium's own log in the profile: the only trace left when the
+        // browser exits by itself (no crash report on a clean exit).
+        .arg("enable-logging")
+        .arg(("log-file", chrome_log.as_str()))
+        .arg(("v", "0"))
         // Wymuszamy Linux Chromium UA zeby Teams nie serwowal wariantu
         // launcher.html z `msLaunch=true&directDl=true` ktory na macOS/Windows
         // probuje odpalic handler protokolu `msteams://` i zawiesza navigation
         // na 30s+. Docker dziala bo Linux Chromium dostaje wariant launchera
         // bez deeplinkow do desktop app.
-        .arg("user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36")
+        .arg(("user-agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"))
         // Blokuje dialog "Open in app" dla zarejestrowanych protokolow
         // (msteams://, zoommtg:// itp.) na realnym Chrome poza Dockerem.
-        .arg("disable-features=ExternalProtocolDialog")
+        .arg(("disable-features", "ExternalProtocolDialog"))
         .build()
         .map_err(|e| anyhow::anyhow!("Błąd konfiguracji Chromium: {}", e))?;
 
     let (browser, mut handler) = Browser::launch(browser_config).await?;
 
     // Handler zdarzen przegladarki - uruchomiony w tle
+    let (gone_tx, gone_rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
+        // An error item is one message the handler could not process (Chrome
+        // ships CDP events chromiumoxide does not know); the stream ends only
+        // when the connection is gone. Breaking on the first error stopped
+        // driving the connection while Chrome was still in the meeting.
         while let Some(event) = handler.next().await {
-            if event.is_err() {
-                tracing::warn!("Zdarzenie przegladarki zakonczylo sie bledem");
-                break;
+            if let Err(e) = event {
+                tracing::debug!("CDP handler error: {e}");
             }
         }
+        tracing::warn!("Polaczenie CDP z Chromium zakonczone");
+        let _ = gone_tx.send(());
     });
+
+    // A headless browser exits with its last tab. Teams may close or replace
+    // the meeting tab on its own; this blank tab keeps Chromium (and with it
+    // the bot's control over the call) alive until the bot closes it.
+    browser
+        .new_page("about:blank")
+        .await
+        .map_err(|e| anyhow::anyhow!("Błąd otwarcia karty podtrzymującej: {}", e))?;
 
     // Force-grant camera, microphone and the related media-capture permissions
     // for Teams' origins. Without this navigator.permissions.query returned
@@ -240,7 +282,7 @@ pub async fn launch_chromium() -> Result<Browser> {
         tracing::info!("Camera/microphone permissions granted for Teams origins");
     }
 
-    Ok(browser)
+    Ok((browser, gone_rx))
 }
 
 /// Wczytuje cookies sesji Teams z `config.auth_cookies_path` (JSON array w
@@ -334,7 +376,7 @@ pub async fn join_meeting(
     config: &MeetingConfig,
     router: &RouterHandle,
     meeting_key: &str,
-    speaker_state: SpeakerState,
+    call_ended_tx: CallEndedTx,
     roster_snapshot: RosterSnapshotJson,
 ) -> Result<(Page, DomObserver)> {
     use chromiumoxide::cdp::browser_protocol::page::SetBypassCspParams;
@@ -361,20 +403,21 @@ pub async fn join_meeting(
     page.evaluate_on_new_document(bridge_port_js).await
         .map_err(|e| anyhow::anyhow!("Błąd evaluate_on_new_document(bridgePort): {}", e))?;
 
-    page.evaluate_on_new_document(format!("{}\n{}", face_bootstrap_script(), AUDIO_BRIDGE_JS)).await
-        .map_err(|e| anyhow::anyhow!("Błąd evaluate_on_new_document: {}", e))?;
-    tracing::info!(bridge_port, "Zarejestrowano init script (audio bridge) dla wszystkich dokumentow");
-
-    // Bot display name dostepny dla JS (uzywany przez detector active speakera
-    // do filtrowania wlasnego tile'a). Cudzyslowy w nazwie escapowane na wszelki
-    // wypadek - ofertujemy raw string a nie JSON.stringify zeby uniknac
-    // serde_json zaleznosci tutaj.
+    // The bot's display name, so the page never takes the bot's own tile for
+    // a participant (roster, speaker tracking). Registered before the bridge
+    // script, which reads it.
     let bot_name_js = format!(
-        "window.__tentaflowBotName = \"{}\";",
-        config.bot_name.replace('\\', "\\\\").replace('"', "\\\"")
+        "window.__tentaflowBotName = {};",
+        serde_json::to_string(&config.bot_name)?
     );
     page.evaluate_on_new_document(bot_name_js).await
         .map_err(|e| anyhow::anyhow!("Błąd evaluate_on_new_document(botName): {}", e))?;
+
+    let doris = std::env::var("TENTAFLOW_ASSISTANT").as_deref() == Ok("doris");
+    page.evaluate_on_new_document(format!("{}\n{}", face_bootstrap_script(doris), AUDIO_BRIDGE_JS)).await
+        .map_err(|e| anyhow::anyhow!("Błąd evaluate_on_new_document: {}", e))?;
+    tracing::info!(bridge_port, "Zarejestrowano init script (audio bridge) dla wszystkich dokumentow");
+
 
     // Push-based DOM event bridge - registers `__tentaflowEvent` binding and
     // spawns a tokio task that forwards JS-side MutationObserver events to
@@ -386,7 +429,7 @@ pub async fn join_meeting(
         router.clone(),
         meeting_key.to_string(),
         config.bot_name.clone(),
-        speaker_state,
+        call_ended_tx,
         roster_snapshot,
     )
     .await?;

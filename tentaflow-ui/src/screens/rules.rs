@@ -1,5 +1,5 @@
 // =============================================================================
-// Rules - reguly PII, Fast Path, TTS Cleaning (jak web Rules tabs)
+// Rules - reguly PII i TTS Cleaning (jak web Rules tabs)
 // =============================================================================
 
 use eframe::egui;
@@ -10,7 +10,6 @@ use crate::widgets;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum RulesTab {
     Pii,
-    FastPath,
     TtsCleaning,
 }
 
@@ -23,8 +22,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
         // Tab selector
         let current_tab = ui.memory_mut(|m| *m.data.get_temp_mut_or_default::<u8>(egui::Id::new("rules_tab")));
         let tab = match current_tab {
-            1 => RulesTab::FastPath,
-            2 => RulesTab::TtsCleaning,
+            1 => RulesTab::TtsCleaning,
             _ => RulesTab::Pii,
         };
 
@@ -32,11 +30,8 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             if ui.selectable_label(tab == RulesTab::Pii, "PII Rules").clicked() {
                 ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("rules_tab"), 0u8));
             }
-            if ui.selectable_label(tab == RulesTab::FastPath, "Fast Path").clicked() {
-                ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("rules_tab"), 1u8));
-            }
             if ui.selectable_label(tab == RulesTab::TtsCleaning, "TTS Cleaning").clicked() {
-                ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("rules_tab"), 2u8));
+                ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("rules_tab"), 1u8));
             }
         });
         ui.separator();
@@ -44,7 +39,6 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             match tab {
                 RulesTab::Pii => pii_tab(ui, state),
-                RulesTab::FastPath => fast_path_tab(ui, state),
                 RulesTab::TtsCleaning => tts_cleaning_tab(ui, state),
             }
         });
@@ -121,88 +115,6 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                 });
             if !open {
                 ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("pii_modal"), false));
-            }
-        }
-
-        // ── Fast Path Create modal ──
-        let fp_modal_open = ui.memory_mut(|m| *m.data.get_temp_mut_or_default::<bool>(egui::Id::new("fp_modal")));
-        if fp_modal_open {
-            let mut open = true;
-            egui::Window::new("Dodaj wzorzec Fast Path")
-                .collapsible(false)
-                .resizable(false)
-                .default_width(400.0)
-                .open(&mut open)
-                .show(&ctx, |ui| {
-                    let mut module: String = ui.memory_mut(|m| m.data.get_temp_mut_or_default::<String>(egui::Id::new("fp_new_module")).clone());
-                    let mut pattern_type: String = ui.memory_mut(|m| m.data.get_temp_mut_or_default::<String>(egui::Id::new("fp_new_pattern_type")).clone());
-                    let mut pattern: String = ui.memory_mut(|m| m.data.get_temp_mut_or_default::<String>(egui::Id::new("fp_new_pattern")).clone());
-                    let mut match_type: String = ui.memory_mut(|m| m.data.get_temp_mut_or_default::<String>(egui::Id::new("fp_new_match_type")).clone());
-                    let mut result_json: String = ui.memory_mut(|m| m.data.get_temp_mut_or_default::<String>(egui::Id::new("fp_new_result_json")).clone());
-                    let mut priority: String = ui.memory_mut(|m| {
-                        let v = m.data.get_temp_mut_or_default::<String>(egui::Id::new("fp_new_priority")).clone();
-                        if v.is_empty() { "0".to_string() } else { v }
-                    });
-
-                    ui.label("Moduł:");
-                    ui.text_edit_singleline(&mut module);
-                    ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_new_module"), module));
-
-                    ui.label("Typ wzorca:");
-                    ui.text_edit_singleline(&mut pattern_type);
-                    ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_new_pattern_type"), pattern_type));
-
-                    ui.label("Wzorzec:");
-                    ui.text_edit_singleline(&mut pattern);
-                    ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_new_pattern"), pattern));
-
-                    ui.label("Typ dopasowania:");
-                    ui.text_edit_singleline(&mut match_type);
-                    ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_new_match_type"), match_type));
-
-                    ui.label("Wynik (JSON):");
-                    ui.text_edit_singleline(&mut result_json);
-                    ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_new_result_json"), result_json));
-
-                    ui.label("Priorytet:");
-                    ui.text_edit_singleline(&mut priority);
-                    ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_new_priority"), priority));
-
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Dodaj").clicked() {
-                            let module_val: String = ui.memory(|m| m.data.get_temp(egui::Id::new("fp_new_module")).unwrap_or_default());
-                            let pattern_type_val: String = ui.memory(|m| m.data.get_temp(egui::Id::new("fp_new_pattern_type")).unwrap_or_default());
-                            let pattern_val: String = ui.memory(|m| m.data.get_temp(egui::Id::new("fp_new_pattern")).unwrap_or_default());
-                            let match_type_val: String = ui.memory(|m| m.data.get_temp(egui::Id::new("fp_new_match_type")).unwrap_or_default());
-                            let result_json_val: String = ui.memory(|m| m.data.get_temp(egui::Id::new("fp_new_result_json")).unwrap_or_default());
-                            let priority_val: String = ui.memory(|m| m.data.get_temp(egui::Id::new("fp_new_priority")).unwrap_or_default());
-                            let priority_num = priority_val.parse::<i64>().unwrap_or(0);
-                            state.read().unwrap_or_else(|e| e.into_inner()).send_command(UiCommand::CreateFastPath {
-                                module: module_val,
-                                pattern_type: pattern_type_val,
-                                pattern: pattern_val,
-                                match_type: match_type_val,
-                                result_json: result_json_val,
-                                priority: priority_num,
-                            });
-                            ui.memory_mut(|m| {
-                                m.data.insert_temp(egui::Id::new("fp_new_module"), String::new());
-                                m.data.insert_temp(egui::Id::new("fp_new_pattern_type"), String::new());
-                                m.data.insert_temp(egui::Id::new("fp_new_pattern"), String::new());
-                                m.data.insert_temp(egui::Id::new("fp_new_match_type"), String::new());
-                                m.data.insert_temp(egui::Id::new("fp_new_result_json"), String::new());
-                                m.data.insert_temp(egui::Id::new("fp_new_priority"), String::new());
-                                m.data.insert_temp(egui::Id::new("fp_modal"), false);
-                            });
-                        }
-                        if ui.button("Anuluj").clicked() {
-                            ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_modal"), false));
-                        }
-                    });
-                });
-            if !open {
-                ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_modal"), false));
             }
         }
 
@@ -372,58 +284,6 @@ fn pii_tab(ui: &mut egui::Ui, state: &SharedAppState) {
     }
 }
 
-fn fast_path_tab(ui: &mut egui::Ui, state: &SharedAppState) {
-    // Add button
-    if ui.button("+ Dodaj wzorzec Fast Path").clicked() {
-        ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_modal"), true));
-    }
-    ui.add_space(8.0);
-
-    let s = state.read().unwrap_or_else(|e| e.into_inner());
-    if s.fast_path_patterns.is_empty() {
-        widgets::empty_table(ui, "Brak wzorców Fast Path");
-    } else {
-        egui_extras::TableBuilder::new(ui)
-            .striped(true)
-            .column(egui_extras::Column::auto().at_least(120.0))
-            .column(egui_extras::Column::auto().at_least(150.0))
-            .column(egui_extras::Column::auto().at_least(150.0))
-            .column(egui_extras::Column::auto().at_least(60.0))
-            .column(egui_extras::Column::auto().at_least(60.0))
-            .column(egui_extras::Column::auto().at_least(60.0))
-            .header(22.0, |mut header| {
-                header.col(|ui| { ui.strong("Nazwa"); });
-                header.col(|ui| { ui.strong("Wzorzec"); });
-                header.col(|ui| { ui.strong("Odpowiedź"); });
-                header.col(|ui| { ui.strong("Priorytet"); });
-                header.col(|ui| { ui.strong("Aktywny"); });
-                header.col(|ui| { ui.strong("Akcje"); });
-            })
-            .body(|mut body| {
-                for pat in &s.fast_path_patterns {
-                    body.row(26.0, |mut row| {
-                        row.col(|ui| { ui.label(&pat.name); });
-                        row.col(|ui| { ui.label(RichText::new(&pat.pattern).monospace().size(11.0)); });
-                        row.col(|ui| { ui.label(&pat.response); });
-                        row.col(|ui| { ui.label(pat.priority.to_string()); });
-                        row.col(|ui| {
-                            let color = if pat.is_active { Color32::from_rgb(34, 197, 94) } else { Color32::from_rgb(239, 68, 68) };
-                            ui.colored_label(color, if pat.is_active { "Tak" } else { "Nie" });
-                        });
-                        row.col(|ui| {
-                            ui.horizontal(|ui| {
-                                let _ = ui.small_button("\u{270F}");
-                                if ui.small_button("\u{2716}").clicked() {
-                                    state.read().unwrap_or_else(|e| e.into_inner()).send_command(UiCommand::DeleteFastPath(pat.id));
-                                }
-                            });
-                        });
-                    });
-                }
-            });
-    }
-}
-
 fn tts_cleaning_tab(ui: &mut egui::Ui, state: &SharedAppState) {
     // Add button
     if ui.button("+ Dodaj regułę TTS").clicked() {
@@ -466,7 +326,7 @@ fn tts_cleaning_tab(ui: &mut egui::Ui, state: &SharedAppState) {
                             ui.horizontal(|ui| {
                                 let _ = ui.small_button("\u{270F}");
                                 if ui.small_button("\u{2716}").clicked() {
-                                    state.read().unwrap_or_else(|e| e.into_inner()).send_command(UiCommand::DeleteTtsRule(rule.id));
+                                    state.read().unwrap_or_else(|e| e.into_inner()).send_command(UiCommand::DeleteTtsRule(rule.id.clone()));
                                 }
                             });
                         });

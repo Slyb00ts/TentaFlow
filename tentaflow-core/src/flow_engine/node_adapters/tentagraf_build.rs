@@ -54,9 +54,19 @@ struct FlowEmbedder<'a> {
 #[async_trait]
 impl TextEmbedder for FlowEmbedder<'_> {
     async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+        let bound = self.ctx.knowledge.as_ref().and_then(|s| s.addon_ingest());
+        if let Some(doc) = bound {
+            let key = format!("graph:{}", doc.model);
+            let cached = doc.cache.embeddings(&key, texts)?;
+            if cached.iter().all(Option::is_some) {
+                return Ok(cached.into_iter().flatten().collect());
+            }
+        }
         let n = self
             .calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut provenance = self.ctx.provenance();
+        provenance.exact_model |= bound.is_some();
         let request = EmbeddingsRequest {
             model: self.model.clone(),
             inputs: texts.to_vec(),
@@ -67,7 +77,7 @@ impl TextEmbedder for FlowEmbedder<'_> {
             user_id: self.ctx.user_id.clone(),
             user_role: self.ctx.user_role.clone(),
             flow_depth: self.ctx.subflow_depth,
-            provenance: self.ctx.provenance(),
+            provenance,
         };
         let timeout = self.timeout;
         let model = self.model.clone();
@@ -143,6 +153,7 @@ impl TentaGrafBuildNodeAdapter {
         doc_id: &str,
         fragments: &[Value],
         embedding: EmbeddingIdentity,
+        extract: bool,
     ) -> Result<DocumentInput> {
         let mut input = Vec::with_capacity(fragments.len());
         for (i, fragment) in fragments.iter().enumerate() {
@@ -171,22 +182,28 @@ impl TentaGrafBuildNodeAdapter {
                 .map(|v| v.as_f64().map(|f| f as f32))
                 .collect::<Option<Vec<f32>>>()
                 .ok_or_else(|| bad("has a non-numeric embedding"))?;
-            let openie = fragment
-                .get("openie")
-                .ok_or_else(|| bad("has no OpenIE result - `tentagraf_openie` must come first"))?;
-            input.push(FragmentInput {
-                chunk_index: index as i64,
-                ref_id,
-                text,
-                embedding,
-                openie: FragmentOpenIe::Extracted {
+            let openie = if extract {
+                let openie = fragment.get("openie").ok_or_else(|| {
+                    bad("has no OpenIE result - `tentagraf_openie` must come first")
+                })?;
+                FragmentOpenIe::Extracted {
                     extractor_id: openie
                         .get("extractor_id")
                         .and_then(|v| v.as_str())
                         .ok_or_else(|| bad("has no extractor id"))?
                         .to_string(),
-                    extraction: parse_extraction(openie).ok_or_else(|| bad("has a malformed OpenIE result"))?,
-                },
+                    extraction: parse_extraction(openie)
+                        .ok_or_else(|| bad("has a malformed OpenIE result"))?,
+                }
+            } else {
+                FragmentOpenIe::NotApplicable
+            };
+            input.push(FragmentInput {
+                chunk_index: index as i64,
+                ref_id,
+                text,
+                embedding,
+                openie,
             });
         }
         Ok(DocumentInput {
@@ -258,20 +275,22 @@ impl NodeAdapter for TentaGrafBuildNodeAdapter {
             // that has a graph row is touched, so a source without a graph
             // gets no write.
             if dense_written(envelope) {
-                let doc_id = document_id(node, envelope, NODE_TYPE)?;
+                let doc_id = document_id(source, node, envelope, NODE_TYPE)?;
                 source.require_write(NODE_TYPE)?;
-                let withdrawn = tentagraf::withdraw(&source.database()?, source.source_id(), &doc_id)
-                    .await
-                    .map_err(|e| anyhow!("TentaGraf: {e}"))?;
+                let withdrawn =
+                    tentagraf::withdraw(&source.database()?, source.source_id(), &doc_id)
+                        .await
+                        .map_err(|e| anyhow!("TentaGraf: {e}"))?;
                 if withdrawn {
-                    out.meta.insert("tentagraf_status".into(), json!("withdrawn"));
+                    out.meta
+                        .insert("tentagraf_status".into(), json!("withdrawn"));
                 }
             }
             return Ok(out);
         }
         source.require_write(NODE_TYPE)?;
 
-        let doc_id = document_id(node, envelope, NODE_TYPE)?;
+        let doc_id = document_id(source, node, envelope, NODE_TYPE)?;
         let alias = node
             .config
             .get("model")
@@ -286,11 +305,18 @@ impl NodeAdapter for TentaGrafBuildNodeAdapter {
                 target_model: target_model(&alias),
                 alias: alias.clone(),
             },
+            source.addon_ingest().is_none_or(|doc| doc.extract_graph()),
         )?;
+        if let Some(doc) = source.addon_ingest() {
+            anyhow::ensure!(
+                document.embedding.target_model == doc.model,
+                "different graph embedding model"
+            );
+        }
         let embedder = FlowEmbedder {
             node,
             ctx,
-            model: alias,
+            model: source.addon_ingest().map_or(alias, |doc| doc.model.clone()),
             timeout: Duration::from_secs(setting_usize(
                 node,
                 "call_timeout_secs",
@@ -304,9 +330,17 @@ impl NodeAdapter for TentaGrafBuildNodeAdapter {
         // Taken before any transaction: every writer of this store waits here,
         // never inside SQLite's lock.
         let gate = tentagraf::write_gate(source.source_id()).await;
-        let report = tentagraf::build_document(&db, &gate, document, &embedder, &Self::settings(node))
-            .await
-            .map_err(|e| anyhow!("TentaGraf: {e}"))?;
+        let report =
+            tentagraf::build_document(&db, &gate, document, &embedder, &Self::settings(node))
+                .await
+                .map_err(|e| anyhow!("TentaGraf: {e}"))?;
+        if let Some(doc) = source.addon_ingest() {
+            doc.cache.remember_graph(
+                &*db.read()?,
+                &format!("graph:{}", doc.model),
+                doc.extract_graph(),
+            )?;
+        }
         drop(gate);
 
         out.meta.insert("tentagraf_status".into(), json!("ready"));

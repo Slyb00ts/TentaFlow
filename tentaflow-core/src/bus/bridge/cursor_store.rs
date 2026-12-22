@@ -98,7 +98,7 @@ struct Tail {
 
 /// The position of one partition of a source: the offset the next record to
 /// read has. Everything before it is in TentaBus.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CursorPosition {
     pub topic: String,
     pub partition: i32,
@@ -106,6 +106,15 @@ pub struct CursorPosition {
     /// The source's timestamp (ms) of the last record behind `next_offset`,
     /// 0 when none was read yet.
     pub last_ts_ms: i64,
+    /// A fingerprint of the record behind `next_offset` (its key, headers and
+    /// start of its value: what compaction never rewrites), `None` when none
+    /// was kept (a cursor written before it existed, nothing read yet). The
+    /// timestamp alone cannot tell the record again: a log cleaner rewrites
+    /// the time of a topic that stamps the append time.
+    pub identity: Option<u32>,
+    /// The leader epoch of the partition the last time it was looked at. A
+    /// topic made again starts at epoch 0 again.
+    pub leader_epoch: Option<i32>,
 }
 
 /// Who moved the read position by hand, written by the administrator's reset.
@@ -171,12 +180,15 @@ impl CursorRecord {
         let positions = wire
             .positions
             .iter()
-            .map(|&(topic, partition, next_offset, last_ts_ms)| {
+            .enumerate()
+            .map(|(at, &(topic, partition, next_offset, last_ts_ms))| {
                 Some(CursorPosition {
                     topic: wire.topics.get(usize::try_from(topic).ok()?)?.clone(),
                     partition,
                     next_offset,
                     last_ts_ms,
+                    identity: wire.extras.get(at).and_then(|e| e.0),
+                    leader_epoch: wire.extras.get(at).and_then(|e| e.1),
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -206,6 +218,11 @@ struct Wire {
     /// `(topic index, partition, next offset, timestamp ms)`.
     #[serde(rename = "p", default)]
     positions: Vec<(u32, i32, i64, i64)>,
+    /// Per position, in the same order: `(identity, leader epoch)`. A field
+    /// of its own (not a longer position) so that a record without it, from
+    /// before it existed, still reads: its positions have neither.
+    #[serde(rename = "f", default, skip_serializing_if = "Vec::is_empty")]
+    extras: Vec<(Option<u32>, Option<i32>)>,
     #[serde(rename = "w")]
     written_at_ms: i64,
     #[serde(rename = "n", default, skip_serializing_if = "String::is_empty")]
@@ -238,12 +255,26 @@ impl From<&CursorRecord> for Wire {
                 )
             })
             .collect();
+        let extras = if record
+            .positions
+            .iter()
+            .any(|p| p.identity.is_some() || p.leader_epoch.is_some())
+        {
+            record
+                .positions
+                .iter()
+                .map(|p| (p.identity, p.leader_epoch))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Self {
             v: record.v,
             route_id: record.route_id.clone(),
             epoch: record.epoch,
             topics,
             positions,
+            extras,
             written_at_ms: record.written_at_ms,
             node: record.node.clone(),
             reset: record.reset.clone(),
@@ -718,6 +749,7 @@ mod tests {
             partition,
             next_offset,
             last_ts_ms: 0,
+            ..CursorPosition::default()
         }
     }
 
@@ -867,11 +899,59 @@ mod tests {
                 partition: p,
                 next_offset: 1_234_567_890,
                 last_ts_ms: 1_733_000_000_000,
+                ..CursorPosition::default()
             })
             .collect();
         let encoded = record(1, positions, 1_733_000_000_000).encode();
         assert!(encoded.len() < 10_500, "{} bytes", encoded.len());
         assert_eq!(CursorRecord::decode(&encoded).unwrap().positions.len(), 256);
+    }
+
+    #[test]
+    fn a_record_of_256_partitions_with_a_fingerprint_and_an_epoch_each_is_still_small() {
+        let positions: Vec<CursorPosition> = (0..256)
+            .map(|p| CursorPosition {
+                topic: "orders".to_string(),
+                partition: p,
+                next_offset: 1_234_567_890,
+                last_ts_ms: 1_733_000_000_000,
+                identity: Some(4_000_000_000),
+                leader_epoch: Some(12),
+            })
+            .collect();
+        let encoded = record(1, positions.clone(), 1_733_000_000_000).encode();
+        assert!(encoded.len() < 15_000, "{} bytes", encoded.len());
+        assert_eq!(CursorRecord::decode(&encoded).unwrap().positions, positions);
+    }
+
+    #[test]
+    fn a_record_written_before_fingerprints_existed_still_reads_without_them() {
+        // The exact shape the first format wrote: no `f` field.
+        let old = br#"{"v":1,"r":"r1","e":2,"t":["orders"],"p":[[0,0,5,4000],[0,1,7,0]],"w":9}"#;
+        let decoded = CursorRecord::decode(old).expect("an old record reads");
+        assert_eq!(decoded.positions.len(), 2);
+        assert_eq!(decoded.positions[0].next_offset, 5);
+        assert_eq!(decoded.positions[0].last_ts_ms, 4000);
+        assert!(decoded
+            .positions
+            .iter()
+            .all(|p| p.identity.is_none() && p.leader_epoch.is_none()));
+        // Written again without them, it is the old shape (no new field).
+        assert!(!String::from_utf8(decoded.encode())
+            .unwrap()
+            .contains("\"f\""));
+    }
+
+    #[test]
+    fn a_position_keeps_what_it_has_of_the_fingerprint_and_the_epoch_one_by_one() {
+        let mut with = position("t", 0, 5);
+        with.identity = Some(77);
+        with.leader_epoch = Some(3);
+        let mut epoch_only = position("t", 1, 6);
+        epoch_only.leader_epoch = Some(0);
+        let bare = position("t", 2, 7);
+        let wrote = record(1, vec![with, epoch_only, bare], 1);
+        assert_eq!(CursorRecord::decode(&wrote.encode()).unwrap(), wrote);
     }
 
     #[test]

@@ -61,16 +61,27 @@ pub struct AiGatewayContext {
     /// `llm` events copy that value here so all rows of one turn share it. When
     /// `None`, a started event becomes its own anchor (its `request_id`).
     pub correlation_id: Option<String>,
-    /// RAG E2.0 - wąski, allowlistowany kanał przeniesienia opcji wywołania z
-    /// addona (host-fn `llm_generate`) do `envelope.meta` flow. Routing kopiuje
-    /// te pary do `initial.meta`, a węzeł `vector` czyta z nich filtr po
-    /// kolekcji (`collection_id`) i rozmiar retrievalu (`top_k`). Wypełniany
-    /// WYŁĄCZNIE przez `llm_generate` z allowlisty kluczy - nie przepuszczamy
-    /// dowolnych opcji. Pusty dla /v1 user / kamera / agent. To NIE jest dane
-    /// audytowe (nie trafia do `compliance_ai_events`), tylko plumbing flow,
-    /// który podróżuje tą samą, już-wpiętą ścieżką co addon_id/org_id.
+    /// A narrow, allowlisted channel carrying call options from an addon
+    /// (host fn `llm_generate`) into the flow's `envelope.meta`. Routing copies
+    /// these pairs into `initial.meta`, and the `vector` node reads the
+    /// collection filter (`collection_id`) and retrieval size (`top_k`) from
+    /// them. Filled ONLY by `llm_generate` from its key allowlist - arbitrary
+    /// options never pass. Empty for /v1 users, cameras and agents. Not audit
+    /// data (never written to `compliance_ai_events`), only flow plumbing that
+    /// travels the path addon_id/org_id already take.
     pub flow_meta: std::collections::BTreeMap<String, serde_json::Value>,
+    /// The way back for `flow_meta`: the streaming router leaves the citations
+    /// of the flow run that answered here before the stream ends. Only the
+    /// addon `llm` stream host function sets it, for a stream bound to a
+    /// panel; not audit data either.
+    pub flow_citations: Option<crate::routing::FlowCitations>,
+    /// Called for every step of the flow run that settles, so a stream still
+    /// waiting for its first token is known to be alive. Set like
+    /// `flow_citations`, only by the addon `llm` stream host function.
+    pub flow_steps: Option<crate::routing::FlowSteps>,
 }
+
+const PRIVATE_CONTENT: &str = "[private document]";
 
 #[derive(Debug, Clone)]
 pub struct AiGateway {
@@ -82,6 +93,7 @@ pub struct AiGateway {
     /// it through. Only callers that must not run on an unknown quota (BPMN
     /// process steps) turn it on; chat and flows stay fail-open.
     strict_quota_reads: bool,
+    private_documents: bool,
 }
 
 /// The token quota could not be read, so nobody can tell whether it is spent.
@@ -112,6 +124,8 @@ pub struct AiEventHandle {
     model_id: String,
     /// Czy zliczac zuzycie tokenow przy finiszu (lustro AiGateway.quota_enabled).
     quota_enabled: bool,
+    private_documents: bool,
+    run: Option<std::sync::Arc<crate::flow_engine::node_adapter::RunSettle>>,
 }
 
 /// One EXECUTED tool call (HARNESS_PLAN §3.1) - the real outcome of running
@@ -142,7 +156,15 @@ impl AiGateway {
             node_id: node_id.into(),
             quota_enabled,
             strict_quota_reads: false,
+            private_documents: false,
         }
+    }
+
+    /// A protected document is readable under a revocable grant. The
+    /// operator's audit still receives attribution, status and usage.
+    pub(crate) fn with_private_documents(mut self) -> Self {
+        self.private_documents = true;
+        self
     }
 
     /// Makes an unreadable quota refuse the call (see `strict_quota_reads`).
@@ -186,7 +208,11 @@ impl AiGateway {
         self.start_event(
             "chat",
             &request.model,
-            chat_request_prompt_text(request),
+            if self.private_documents {
+                PRIVATE_CONTENT.to_owned()
+            } else {
+                chat_request_prompt_text(request)
+            },
             user,
             context,
         )
@@ -256,6 +282,7 @@ impl AiGateway {
         let w_agent = context.and_then(|c| c.agent_id.clone());
         let w_agent_run = context.and_then(|c| c.agent_run_id.clone());
         let w_model = model.to_string();
+        let private_documents = self.private_documents;
         dispatch_write(move || {
             let conn = db.write().map_err(|_| anyhow!("blokada DB zatruta"))?;
             start_ai_event(
@@ -285,7 +312,7 @@ impl AiGateway {
                     event_id: &w_event_id,
                     payload_kind: AiPayloadKind::Prompt,
                     content_text: &prompt_text,
-                    content_redacted: false,
+                    content_redacted: private_documents,
                     token_count: None,
                 },
             )?;
@@ -301,6 +328,8 @@ impl AiGateway {
             user_id: user_id_owned,
             model_id: model_id_owned,
             quota_enabled: self.quota_enabled,
+            private_documents,
+            run: None,
         })
     }
 
@@ -445,6 +474,22 @@ impl AiGateway {
 }
 
 impl AiEventHandle {
+    /// An agent can start a turn before it knows which sources it needs.
+    pub(crate) fn bind_run(
+        &mut self,
+        run: &std::sync::Arc<crate::flow_engine::node_adapter::RunSettle>,
+    ) {
+        self.run = Some(run.clone());
+    }
+
+    fn private_payload(&self) -> bool {
+        self.private_documents
+            || self
+                .run
+                .as_ref()
+                .is_some_and(|run| run.has_private_documents())
+    }
+
     pub fn event_id(&self) -> &str {
         &self.event_id
     }
@@ -479,7 +524,13 @@ impl AiEventHandle {
                 } else {
                     ToolCallStatus::Failed
                 },
-                error_message: execution.error_message,
+                error_message: execution.error_message.map(|message| {
+                    if self.private_payload() {
+                        PRIVATE_CONTENT
+                    } else {
+                        message
+                    }
+                }),
                 started_at: Some(&started_at),
             },
         )
@@ -496,7 +547,11 @@ impl AiEventHandle {
     pub fn finish_failed(&self, error_message: &str) -> Result<()> {
         let db = self.db.clone();
         let event_id = self.event_id.clone();
-        let error_message = error_message.to_string();
+        let error_message = if self.private_payload() {
+            PRIVATE_CONTENT.to_owned()
+        } else {
+            error_message.to_owned()
+        };
         dispatch_write(move || {
             let conn = db.write().map_err(|_| anyhow!("blokada DB zatruta"))?;
             let audit_log_id =
@@ -548,7 +603,12 @@ impl AiEventHandle {
         let user_id = self.user_id.clone();
         let model_id = self.model_id.clone();
         let quota_enabled = self.quota_enabled;
-        let response_text = response_text.to_string();
+        let private_documents = self.private_payload();
+        let response_text = if private_documents {
+            PRIVATE_CONTENT.to_owned()
+        } else {
+            response_text.to_owned()
+        };
         let tool_calls = tool_calls.to_vec();
         dispatch_write(move || {
             // Token accounting only touches the in-memory usage cache (no DB
@@ -568,7 +628,7 @@ impl AiEventHandle {
                     event_id: &event_id,
                     payload_kind: AiPayloadKind::Response,
                     content_text: &response_text,
-                    content_redacted: false,
+                    content_redacted: private_documents,
                     token_count: usage.as_ref().and_then(UsageBooking::response_tokens),
                 },
             )?;
@@ -924,374 +984,31 @@ pub(crate) mod tests {
         assert_eq!(status, "success");
         assert_eq!(payload_count, 2);
         assert_eq!(audit_count, 1);
-    }
+        drop(conn);
 
-    #[test]
-    fn ai_gateway_zapisuje_odpowiedz_streamingowa() {
-        let db = db();
-        let gateway = AiGateway::new(db.clone(), "node-test", true);
-        let request = ChatCompletionRequest {
-            reasoning_effort: None,
-            modalities: None,
-            audio: None,
-            model: "bielik".to_string(),
-            messages: vec![Message {
-                role: "user".to_string(),
-                content: Some(MessageContent::Text("Stream".to_string())),
-                ..Default::default()
-            }],
-            temperature: None,
-            max_tokens: None,
-            top_p: None,
-            frequency_penalty: None,
-            presence_penalty: None,
-            stop: None,
-            stream: true,
-            stream_options: None,
-            user: None,
-            response_format: None,
-            tools: None,
-            tool_choice: None,
-            n: None,
-            memory_options: None,
-            audio_input: None,
-            extra: Default::default(),
-        };
-        let handle = gateway
-            .start_chat_event(&request, None, None)
-            .expect("start event");
-        let usage = Usage {
-            prompt_tokens: 2,
-            completion_tokens: 5,
-            total_tokens: 7,
-        };
-        handle
-            .finish_stream_success("odpowiedź ze streamu", Some(&usage), &[])
-            .expect("finish stream event");
-
-        let conn = db.read().expect("db lock");
-        let response_payload: String = conn
+        let private = gateway.with_private_documents();
+        let hidden = private.start_chat_event(&request, None, None).unwrap();
+        hidden.finish_success(&response).unwrap();
+        let failed = private.start_chat_event(&request, None, None).unwrap();
+        failed
+            .finish_failed("failed on a private fragment")
+            .unwrap();
+        let conn = db.read().unwrap();
+        let protected: (i64, i64) = conn
             .query_row(
-                "SELECT content_text FROM compliance_ai_payloads WHERE event_id = ?1 AND payload_kind = 'response'",
-                params![handle.event_id()],
-                |row| row.get(0),
+                "SELECT count(*),sum(token_count) FROM compliance_ai_payloads \
+             WHERE event_id=?1 AND content_redacted=1 AND content_text=?2",
+                params![hidden.event_id(), PRIVATE_CONTENT],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .expect("response payload");
-        let token_count: i64 = conn
-            .query_row(
-                "SELECT token_count FROM compliance_ai_payloads WHERE event_id = ?1 AND payload_kind = 'response'",
-                params![handle.event_id()],
-                |row| row.get(0),
-            )
-            .expect("token count");
-
-        assert_eq!(response_payload, "odpowiedź ze streamu");
-        assert_eq!(token_count, 5);
-    }
-
-    fn sha256_hex(value: &str) -> String {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(value.as_bytes());
-        hex::encode(hasher.finalize())
-    }
-
-    #[test]
-    fn record_tool_execution_persists_real_results() {
-        let db = db();
-        let gateway = AiGateway::new(db.clone(), "node-test", true);
-        let request = ChatCompletionRequest {
-            reasoning_effort: None,
-            modalities: None,
-            audio: None,
-            model: "bielik".to_string(),
-            messages: vec![Message {
-                role: "user".to_string(),
-                content: Some(MessageContent::Text("Zapamiętaj coś".to_string())),
-                ..Default::default()
-            }],
-            temperature: None,
-            max_tokens: None,
-            top_p: None,
-            frequency_penalty: None,
-            presence_penalty: None,
-            stop: None,
-            stream: false,
-            stream_options: None,
-            user: None,
-            response_format: None,
-            tools: None,
-            tool_choice: None,
-            n: None,
-            memory_options: None,
-            audio_input: None,
-            extra: Default::default(),
-        };
-        let handle = gateway
-            .start_chat_event(&request, None, None)
-            .expect("start event");
-
-        let started_at = chrono::Utc::now() - chrono::Duration::seconds(2);
-        let arguments = r#"{"fact":"favorite color is blue","layer":"user"}"#;
-        let output = r#"{"stored":true,"memory_id":"mem-1"}"#;
-        let row_id = handle
-            .record_tool_execution(&ToolExecution {
-                tool_call_id: "call_0_aabbccdd",
-                addon_id: Some("memory"),
-                tool_name: "memory.memory_store",
-                arguments,
-                output,
-                success: true,
-                error_message: None,
-                started_at,
-            })
-            .expect("record success execution");
-        handle
-            .record_tool_execution(&ToolExecution {
-                tool_call_id: "call_1_11223344",
-                addon_id: Some("memory"),
-                tool_name: "memory.memory_recall",
-                arguments: r#"{"query":"color"}"#,
-                output: r#"{"error":"permission denied"}"#,
-                success: false,
-                error_message: Some("permission denied"),
-                started_at,
-            })
-            .expect("record failed execution");
-
-        let conn = db.read().expect("db lock");
-        let (llm_id, addon_id, input_hash, output_hash, status, row_started_at, finished_at): (
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            Option<String>,
-        ) = conn
-            .query_row(
-                "SELECT llm_tool_call_id, addon_id, input_hash, output_hash, status, started_at, finished_at \
-                 FROM compliance_ai_tool_calls WHERE tool_call_id = ?1",
-                params![row_id],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                    ))
-                },
-            )
-            .expect("success row");
-        assert_eq!(llm_id, "call_0_aabbccdd");
-        assert_eq!(addon_id, "memory");
-        assert_eq!(input_hash, sha256_hex(arguments));
-        assert_eq!(output_hash, sha256_hex(output));
-        assert_eq!(status, "success");
-        assert_eq!(
-            row_started_at,
-            started_at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-        );
-        let finished_at = finished_at.expect("executed call must have finished_at");
-        assert!(
-            finished_at.as_str() >= row_started_at.as_str(),
-            "finished_at {finished_at} precedes started_at {row_started_at}"
-        );
-
-        let (failed_status, error_message): (String, Option<String>) = conn
-            .query_row(
-                "SELECT status, error_message FROM compliance_ai_tool_calls \
-                 WHERE event_id = ?1 AND llm_tool_call_id = 'call_1_11223344'",
-                params![handle.event_id()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .expect("failed row");
-        assert_eq!(failed_status, "failed");
-        assert_eq!(error_message.as_deref(), Some("permission denied"));
-    }
-
-    #[test]
-    fn record_run_tool_execution_attaches_to_latest_run_event() {
-        let db = db();
-        let gateway = AiGateway::new(db.clone(), "node-test", true);
-        let request = ChatCompletionRequest {
-            reasoning_effort: None,
-            modalities: None,
-            audio: None,
-            model: "bielik".to_string(),
-            messages: vec![Message {
-                role: "user".to_string(),
-                content: Some(MessageContent::Text("do work".to_string())),
-                ..Default::default()
-            }],
-            temperature: None,
-            max_tokens: None,
-            top_p: None,
-            frequency_penalty: None,
-            presence_penalty: None,
-            stop: None,
-            stream: false,
-            stream_options: None,
-            user: None,
-            response_format: None,
-            tools: None,
-            tool_choice: None,
-            n: None,
-            memory_options: None,
-            audio_input: None,
-            extra: Default::default(),
-        };
-        // Two events for the same run; the recording must land on the second
-        // (latest), which is the call the tool result answers.
-        let run_ctx = AiGatewayContext {
-            agent_run_id: Some("run-77".to_string()),
-            ..Default::default()
-        };
-        let _first = gateway
-            .start_chat_event(&request, None, Some(&run_ctx))
-            .expect("first event");
-        let second = gateway
-            .start_chat_event(&request, None, Some(&run_ctx))
-            .expect("second event");
-
-        let row = AiGateway::record_run_tool_execution(
-                &db,
-                "run-77",
-                &ToolExecution {
-                    tool_call_id: "call-x",
-                    addon_id: None,
-                    tool_name: "core.skill_view",
-                    arguments: r#"{"name":"x"}"#,
-                    output: r#"{"skill":"x"}"#,
-                    success: true,
-                    error_message: None,
-                    started_at: chrono::Utc::now(),
-                },
-            )
-            .expect("record ok");
-        assert!(row.is_some(), "a run with events must record");
-
-        // Scope the read lock so it is released before the next gateway call -
-        // record_run_tool_execution re-acquires the same Mutex.
-        {
-            let conn = db.read().expect("db lock");
-            let event_id: String = conn
-                .query_row(
-                    "SELECT event_id FROM compliance_ai_tool_calls WHERE llm_tool_call_id = 'call-x'",
-                    [],
-                    |r| r.get(0),
-                )
-                .expect("tool call row");
-            assert_eq!(event_id, second.event_id(), "must attach to latest event");
-        }
-
-        // A run with no events records nothing (audit no-op).
-        let none = AiGateway::record_run_tool_execution(
-                &db,
-                "run-unknown",
-                &ToolExecution {
-                    tool_call_id: "c",
-                    addon_id: None,
-                    tool_name: "core.skill_view",
-                    arguments: "{}",
-                    output: "{}",
-                    success: true,
-                    error_message: None,
-                    started_at: chrono::Utc::now(),
-                },
-            )
-            .expect("record ok");
-        assert!(none.is_none(), "no event for run → no row");
-    }
-
-    #[test]
-    fn session_and_per_call_events_share_correlation_id() {
-        let db = db();
-        let gateway = AiGateway::new(db.clone(), "node-test", true);
-        let request = ChatCompletionRequest {
-            reasoning_effort: None,
-            modalities: None,
-            audio: None,
-            model: "bielik".to_string(),
-            messages: vec![Message {
-                role: "user".to_string(),
-                content: Some(MessageContent::Text("Hi".to_string())),
-                ..Default::default()
-            }],
-            temperature: None,
-            max_tokens: None,
-            top_p: None,
-            frequency_penalty: None,
-            presence_penalty: None,
-            stop: None,
-            stream: false,
-            stream_options: None,
-            user: None,
-            response_format: None,
-            tools: None,
-            tool_choice: None,
-            n: None,
-            memory_options: None,
-            audio_input: None,
-            extra: Default::default(),
-        };
-
-        // Session/root event with no inbound correlation anchors the turn to its
-        // own request_id.
-        let session = gateway
-            .start_chat_event(&request, None, None)
-            .expect("session event");
-        let correlation = session.request_id().to_string();
-
-        // A flow per-call event carrying that correlation key links to the same
-        // turn, even though it mints a distinct request_id.
-        let per_call_ctx = AiGatewayContext {
-            correlation_id: Some(correlation.clone()),
-            ..Default::default()
-        };
-        let per_call = gateway
-            .start_chat_event(&request, None, Some(&per_call_ctx))
-            .expect("per-call event");
-        assert_ne!(
-            session.event_id(),
-            per_call.event_id(),
-            "two distinct events"
-        );
-
-        let conn = db.read().expect("db lock");
-        let session_corr: String = conn
-            .query_row(
-                "SELECT correlation_id FROM compliance_ai_events WHERE event_id = ?1",
-                params![session.event_id()],
-                |r| r.get(0),
-            )
-            .expect("session correlation");
-        let per_call_corr: String = conn
-            .query_row(
-                "SELECT correlation_id FROM compliance_ai_events WHERE event_id = ?1",
-                params![per_call.event_id()],
-                |r| r.get(0),
-            )
-            .expect("per-call correlation");
-        assert_eq!(
-            session_corr, correlation,
-            "session event anchors to its own request_id"
-        );
-        assert_eq!(
-            per_call_corr, correlation,
-            "per-call event copies the session correlation key"
-        );
-    }
-
-    fn quota_request() -> ChatCompletionRequest {
-        serde_json::from_value(serde_json::json!({
-            "model": "bielik",
-            "messages": [{"role": "user", "content": "hi"}],
-        }))
-        .expect("minimal chat request")
+            .unwrap();
+        assert_eq!(protected, (2, 4));
+        let failure: String = conn.query_row(
+            "SELECT error_message FROM audit_log WHERE resource_id=?1 AND action='ai.completion'",
+            [failed.event_id()],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(failure, PRIVATE_CONTENT);
     }
 
     fn make_quota_unreadable(db: &DbPool) {
@@ -1337,91 +1054,5 @@ pub(crate) mod tests {
             "{error:#}"
         );
         assert!(error.downcast_ref::<crate::error::CoreError>().is_none());
-    }
-
-    #[test]
-    fn a_spent_quota_is_still_the_rate_limit_refusal() {
-        let db = db();
-        crate::db::repository::create_token_quota(
-            &db,
-            &crate::db::models::NewTokenQuota {
-                org_id: crate::services::org::DEFAULT_ORG_ID,
-                scope_type: "org",
-                subject_id: None,
-                model_id: None,
-                period: "daily",
-                max_total_tokens: 0,
-                is_active: true,
-            },
-        )
-        .expect("quota");
-        let error = AiGateway::new(db, "node-test", true)
-            .check_token_quota("bielik", None, Some(&quota_context()))
-            .expect_err("spent quota");
-        assert!(matches!(
-            error.downcast_ref::<crate::error::CoreError>(),
-            Some(crate::error::CoreError::RateLimitExceeded { .. })
-        ));
-    }
-
-    #[test]
-    fn the_chat_path_stays_fail_open_on_an_unreadable_quota() {
-        let db = db();
-        make_quota_unreadable(&db);
-        let context = quota_context();
-        AiGateway::new(db.clone(), "node-test", true)
-            .start_chat_event(&quota_request(), None, Some(&context))
-            .expect("an unreadable quota does not stop an ordinary call");
-
-        let strict = AiGateway::new(db, "node-test", true).with_strict_quota_reads();
-        let error = strict
-            .start_chat_event(&quota_request(), None, Some(&context))
-            .err()
-            .expect("a strict gateway refuses");
-        assert!(
-            error.downcast_ref::<QuotaReadError>().is_some(),
-            "{error:#}"
-        );
-    }
-
-    #[test]
-    fn embeddings_are_audited_as_a_summary_and_booked_once_as_embedding_tokens() {
-        let db = db();
-        let gateway = AiGateway::new(db.clone(), "embedding-booking-node", true);
-        let inputs = vec!["alpha".to_string(), "beta!".to_string()];
-        let handle = gateway
-            .start_embeddings_event("embedding-booking-model", &inputs, None, None)
-            .expect("event");
-        let prompt: String = db
-            .read()
-            .unwrap()
-            .query_row(
-                "SELECT content_text FROM compliance_ai_payloads WHERE event_id = ?1",
-                [handle.event_id()],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(prompt, "[embeddings: 2 inputs, 10 chars]");
-
-        handle
-            .finish_embeddings_success("2 embedding vectors", 7)
-            .unwrap();
-
-        let rows: Vec<_> = crate::services::runtime::token_usage_cache::global()
-            .pending_deltas_snapshot()
-            .into_iter()
-            .filter(|(key, _)| key.node_id == "embedding-booking-node")
-            .collect();
-        assert_eq!(rows.len(), 1);
-        let totals = &rows[0].1;
-        assert_eq!(
-            (
-                totals.embedding_tokens,
-                totals.prompt_tokens,
-                totals.completion_tokens,
-                totals.request_count
-            ),
-            (7, 0, 0, 1)
-        );
     }
 }

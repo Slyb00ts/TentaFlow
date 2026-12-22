@@ -33,6 +33,7 @@ use tentaflow_protocol::project_studio::{
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
 
 use super::HandlerContext;
+use crate::project_studio::citations::Evidence;
 use crate::project_studio::models::{
     source_write_area, ActivityRecord, CaseListItem, EnvironmentRecord, GenerationRunRecord,
     IngestJobRecord, MemberInput, ProjectRecord, RunCounts, RunItemRecord, RunRecord,
@@ -1164,6 +1165,14 @@ pub async fn project_studio_dispatch(
             creator_grant_set_v1(ctx, user_id, *granted)
         }
         P::SourcesListRequest { project_id } => sources_list_v1(ctx, project_id),
+        P::NotesListRequest {
+            project_id,
+            search,
+            offset,
+            limit,
+        } => notes_list(ctx, project_id, search, *offset, *limit)
+            .await
+            .map(|(NotesPage { notes, total }, _)| ps(P::NotesListResponse { notes, total })),
         P::SourceUploadChunkRequest {
             project_id,
             upload_id,
@@ -1237,7 +1246,7 @@ pub async fn project_studio_dispatch(
             before_id,
             limit,
         } => activity_list_v1(ctx, project_id, *before_id, *limit),
-        P::ChatsListRequest { project_id } => chats_list_v1(ctx, project_id),
+        P::ChatsListRequest { project_id } => chats_list_v1(ctx, project_id).await,
         P::ChatCreateRequest { project_id, title } => chat_create_v1(ctx, project_id, title),
         P::ChatRenameRequest {
             project_id,
@@ -1253,14 +1262,19 @@ pub async fn project_studio_dispatch(
             chat_id,
             before_message_id,
             limit,
-        } => chat_history_v1(
-            ctx,
-            project_id,
-            chat_id,
-            before_message_id.as_deref(),
-            *limit,
-        ),
-        P::KnowledgeGraphRequest { project_id, limit } => knowledge_graph_v1(ctx, project_id, *limit),
+        } => {
+            chat_history_v1(
+                ctx,
+                project_id,
+                chat_id,
+                before_message_id.as_deref(),
+                *limit,
+            )
+            .await
+        }
+        P::KnowledgeGraphRequest { project_id, limit } => {
+            knowledge_graph_v1(ctx, project_id, *limit)
+        }
         P::TentaGrafStatusRequest { project_id } => tentagraf_status_v1(ctx, project_id),
         P::TentaGrafBuildRequest { project_id, scope } => {
             tentagraf_build_v1(ctx, project_id, scope).await
@@ -1304,9 +1318,12 @@ pub async fn project_studio_dispatch(
         P::TagDeleteRequest { project_id, tag_id } => tag_delete_v1(ctx, project_id, tag_id),
         // Stream requests are served by dedicated stream handlers over
         // subscribe, never by the request/response path.
-        P::IngestStreamRequest { .. } | P::ChatStreamRequest { .. } => Err(
-            ProtocolError::bad_request("use streaming subscribe for this variant"),
-        ),
+        P::IngestStreamRequest { .. }
+        | P::ChatStreamRequest { .. }
+        | P::ChatAccessWatchRequest { .. }
+        | P::NotesWatchRequest { .. } => Err(ProtocolError::bad_request(
+            "use streaming subscribe for this variant",
+        )),
         // ---- F2: manual tests, runs, tasks, generation, notifications ----
         P::CasesListRequest {
             project_id,
@@ -2087,6 +2104,9 @@ pub async fn project_studio_dispatch(
         | P::CreatorGrantsListResponse { .. }
         | P::CreatorGrantSetResult { .. }
         | P::SourcesListResponse { .. }
+        | P::NotesListResponse { .. }
+        | P::NotesChanges { .. }
+        | P::ChatVisibility { .. }
         | P::SourceUploadChunkResponse { .. }
         | P::SourceCreateResponse { .. }
         | P::SourceUpdateResponse { .. }
@@ -2339,6 +2359,10 @@ register_project_studio_variant!(
 register_project_studio_variant!(
     "ProjectStudioSourcesListRequest",
     "tentaflow_ws_handler_ps_sources_list"
+);
+register_project_studio_variant!(
+    "ProjectStudioNotesListRequest",
+    "tentaflow_ws_handler_ps_notes_list"
 );
 register_project_studio_variant!(
     "ProjectStudioSourceUploadChunkRequest",
@@ -3536,6 +3560,57 @@ fn creator_grant_set_v1(
 // Knowledge sources
 // =============================================================================
 
+#[derive(PartialEq)]
+pub(super) struct NotesPage {
+    pub notes: Vec<tentaflow_protocol::project_studio::ProjectNoteInfo>,
+    pub total: u32,
+}
+
+pub(super) async fn notes_list(
+    ctx: &HandlerContext,
+    project_id: &str,
+    search: &str,
+    offset: u32,
+    limit: u32,
+) -> Result<(NotesPage, crate::addon::knowledge::project::Access), ProtocolError> {
+    let org = require_read(ctx)?;
+    if search.len() > 1024 {
+        return Err(ProtocolError::bad_request("search too long"));
+    }
+    // The knowledge service checks membership without the app admin override
+    // before and after resolving the user's document grants.
+    let (mut notes, access) =
+        crate::addon::knowledge::project::project_notes(&org.org_id, &org.user_id, project_id)
+            .await
+            .map_err(|e| {
+                if crate::project_studio::knowledge::require_member(
+                    &org.org_id,
+                    project_id,
+                    &org.user_id,
+                )
+                .is_err()
+                {
+                    not_found()
+                } else {
+                    db_error("project_notes", e)
+                }
+            })?;
+    let query = search.trim().to_lowercase();
+    if !query.is_empty() {
+        notes.retain(|note| {
+            note.title.to_lowercase().contains(&query)
+                || note.author.to_lowercase().contains(&query)
+        });
+    }
+    let total = notes.len() as u32;
+    let notes = notes
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit.clamp(1, 100) as usize)
+        .collect();
+    Ok((NotesPage { notes, total }, access))
+}
+
 fn sources_list_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody, ProtocolError> {
     let org = require_read(ctx)?;
     let (_record, _access) = require_project(
@@ -4655,12 +4730,16 @@ fn chat_to_wire(chat: crate::project_studio::models::ChatRecord) -> ChatInfo {
         chat_id: chat.chat_id,
         title: chat.title,
         last_message_preview: String::new(),
+        preview_message_id: String::new(),
         created_at: chat.created_at,
         updated_at: chat.updated_at,
     }
 }
 
-fn chats_list_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody, ProtocolError> {
+async fn chats_list_v1(
+    ctx: &HandlerContext,
+    project_id: &str,
+) -> Result<MessageBody, ProtocolError> {
     let org = require_read(ctx)?;
     let (_record, _access) = require_project(
         ctx,
@@ -4671,30 +4750,59 @@ fn chats_list_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody, 
     )?;
     let rows =
         repository::list_chats(project_id, &org.user_id).map_err(|e| db_error("chats_list", e))?;
-    // Previews come from conversation_messages in the CORE db by session_id.
-    let mut chats = Vec::with_capacity(rows.len());
-    for chat in rows {
-        let preview = last_message_preview(ctx, &chat.session_id);
-        let mut wire = chat_to_wire(chat);
-        wire.last_message_preview = preview;
-        chats.push(wire);
+    let previews = {
+        // A single indexed lookup per session and one batched grant check
+        // keep the cost independent of the number of cited fragments.
+        let sessions: Vec<_> = rows.iter().map(|chat| &chat.session_id).collect();
+        let sessions = serde_json::to_string(&sessions).map_err(|e| db_error("chat_ids", e))?;
+        let conn = ctx.state.db.read().map_err(|e| db_error("chat_db", e))?;
+        let mut stmt = conn.prepare(
+            "SELECT s.key, m.role, substr(COALESCE(m.content,''), 1, 120), m.id, m.payload_kind, m.payload_ref \
+             FROM json_each(?1) s JOIN conversation_messages m ON m.id = ( \
+               SELECT id FROM conversation_messages WHERE session_id = s.value AND document_access IS NULL \
+               AND role IN ('user','assistant') ORDER BY seq DESC LIMIT 1)",
+        ).map_err(|e| db_error("chat_previews", e))?;
+        let previews = stmt
+            .query_map([sessions], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                    Evidence::from_row(row)?,
+                ))
+            })
+            .map_err(|e| db_error("chat_previews", e))?;
+        previews
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| db_error("chat_previews", e))?
+    };
+    let visible = Evidence::visible(
+        &org.org_id,
+        &org.user_id,
+        project_id,
+        previews.iter().map(|(_, _, _, _, evidence)| evidence),
+    )
+    .await;
+    let (_, access) = require_project(
+        ctx,
+        org,
+        project_id,
+        ProjectArea::Chat,
+        ProjectPermissionLevel::Read,
+    )?;
+    let mut chats: Vec<_> = rows.into_iter().map(chat_to_wire).collect();
+    for (index, role, text, id, evidence) in previews {
+        if evidence.allows(&visible) && (role == "user" || access.can_read_linked_notes) {
+            if let Some(chat) = usize::try_from(index).ok().and_then(|i| chats.get_mut(i)) {
+                chat.last_message_preview = text;
+                if role == "assistant" {
+                    chat.preview_message_id = id.to_string();
+                }
+            }
+        }
     }
     Ok(ps(ProjectStudioPayload::ChatsListResponse { chats }))
-}
-
-fn last_message_preview(ctx: &HandlerContext, session_id: &str) -> String {
-    let Ok(conn) = ctx.state.db.read() else {
-        return String::new();
-    };
-    conn.query_row(
-        "SELECT COALESCE(content, '') FROM conversation_messages \
-         WHERE session_id = ?1 AND role IN ('user','assistant') \
-         ORDER BY seq DESC LIMIT 1",
-        rusqlite::params![session_id],
-        |row| row.get::<_, String>(0),
-    )
-    .map(|s| s.chars().take(120).collect())
-    .unwrap_or_default()
 }
 
 fn chat_create_v1(
@@ -4763,7 +4871,7 @@ fn chat_delete_v1(
     Ok(ps(ProjectStudioPayload::ChatDeleteResult { ok }))
 }
 
-fn chat_history_v1(
+async fn chat_history_v1(
     ctx: &HandlerContext,
     project_id: &str,
     chat_id: &str,
@@ -4792,41 +4900,62 @@ fn chat_history_v1(
         ),
         None => None,
     };
-    let conn = ctx
-        .state
-        .db
-        .read()
-        .map_err(|e| ProtocolError::internal(format!("core db read: {e}")))?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, role, COALESCE(content, ''), COALESCE(citations_json, ''), created_at \
-             FROM conversation_messages \
-             WHERE session_id = ?1 AND role IN ('user','assistant') \
-               AND (?2 IS NULL OR id < ?2) \
-             ORDER BY id DESC LIMIT ?3",
-        )
-        .map_err(|e| ProtocolError::internal(format!("history query: {e}")))?;
-    let rows = stmt
-        .query_map(
-            rusqlite::params![chat.session_id, before, (limit as i64) + 1],
-            |row| {
-                Ok(ChatMessageWire {
-                    message_id: row.get::<_, i64>(0)?.to_string(),
-                    role: row.get(1)?,
-                    content: row.get(2)?,
-                    citations_json: row.get(3)?,
-                    created_at: row.get(4)?,
-                })
-            },
-        )
-        .map_err(|e| ProtocolError::internal(format!("history query: {e}")))?;
-    let mut messages: Vec<ChatMessageWire> = rows
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|e| ProtocolError::internal(format!("history rows: {e}")))?;
-    let has_more = messages.len() as u32 > limit;
-    messages.truncate(limit as usize);
-    // Newest-first from SQL → chronological for the UI.
-    messages.reverse();
+    let mut rows = {
+        let conn = ctx.state.db.read().map_err(|e| db_error("chat_db", e))?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, role, COALESCE(content, ''), COALESCE(citations_json, ''), created_at, \
+                        payload_kind, payload_ref \
+                 FROM conversation_messages \
+                 WHERE session_id = ?1 AND document_access IS NULL AND role IN ('user','assistant') \
+                   AND (?2 IS NULL OR id < ?2) \
+                 ORDER BY id DESC LIMIT ?3",
+            )
+            .map_err(|e| db_error("chat_history", e))?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![chat.session_id, before, (limit as i64) + 1],
+                |row| {
+                    Ok((
+                        ChatMessageWire {
+                            message_id: row.get::<_, i64>(0)?.to_string(),
+                            role: row.get(1)?,
+                            content: row.get(2)?,
+                            citations_json: row.get(3)?,
+                            created_at: row.get(4)?,
+                        },
+                        Evidence::from_row(row)?,
+                    ))
+                },
+            )
+            .map_err(|e| db_error("chat_history", e))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| db_error("chat_history", e))?
+    };
+    let has_more = rows.len() as u32 > limit;
+    rows.truncate(limit as usize);
+    let visible = Evidence::visible(
+        &org.org_id,
+        &org.user_id,
+        project_id,
+        rows.iter().map(|(_, evidence)| evidence),
+    )
+    .await;
+    let (_, access) = require_project(
+        ctx,
+        org,
+        project_id,
+        ProjectArea::Chat,
+        ProjectPermissionLevel::Read,
+    )?;
+    let messages = rows
+        .into_iter()
+        .rev()
+        .filter(|(message, evidence)| {
+            evidence.allows(&visible) && (message.role == "user" || access.can_read_linked_notes)
+        })
+        .map(|(message, _)| message)
+        .collect();
     Ok(ps(ProjectStudioPayload::ChatHistoryResponse {
         messages,
         has_more,

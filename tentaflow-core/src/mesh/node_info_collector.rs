@@ -860,6 +860,7 @@ pub fn collect_node_info(node_id: &str) -> NodeInfo {
         // behind the create gate - and a peer must never be offered a mode
         // this node's gate would then refuse.
         docker_available: Some(crate::code_studio::container_runtime_available()),
+        sync_features: crate::sync::runtime::SYNC_FEATURES,
     }
 }
 

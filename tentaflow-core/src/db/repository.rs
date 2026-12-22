@@ -10,16 +10,18 @@ use rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, HashMap};
 
 /// Pozyskuje polaczenie z puli (writer pod pelne read+write).
+/// The `DbError` stays in the chain, so a caller can tell an unavailable
+/// database from what a query answered.
 fn acquire(pool: &DbPool) -> Result<parking_lot::MutexGuard<'_, rusqlite::Connection>> {
     pool.write()
-        .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))
+        .map_err(|e| anyhow::Error::new(e).context("Błąd blokady bazy"))
 }
 
 /// Pooled read-only connection. Plain SELECT helpers use it so a list or lookup
 /// never queues behind the one process-wide writer mutex held by a slow write.
 fn acquire_read(pool: &DbPool) -> Result<crate::db::ReadGuard<'_>> {
     pool.read()
-        .map_err(|e| anyhow::anyhow!("Błąd połączenia odczytu: {}", e))
+        .map_err(|e| anyhow::Error::new(e).context("Błąd połączenia odczytu"))
 }
 
 /// Public connection handle for the baseline-adopt path, which drives its whole
@@ -59,6 +61,29 @@ mod core_sync_repository_tests {
             |row| row.get(0),
         )
         .expect("capture id")
+    }
+
+    #[test]
+    fn assistant_preferences_are_account_scoped_and_independent_of_language() {
+        let db = setup_db();
+        let alice = create_user_account(&db, "alice", "hash", "Alice", "a@example.com").unwrap();
+        let bob = create_user_account(&db, "bob", "hash", "Bob", "b@example.com").unwrap();
+        update_user_preferences(&db, &alice, Some("pl"), None).unwrap();
+        update_user_preferences(&db, &alice, None, Some("doris")).unwrap();
+        assert_eq!(get_user_preferred_language(&db, &alice).unwrap().as_deref(), Some("pl"));
+        update_user_preferences(&db, &alice, Some("de"), None).unwrap();
+        assert!(update_user_preferences(&db, &alice, Some("fr"), Some("other")).is_err());
+        assert_eq!(get_user_assistant(&db, &alice).unwrap().as_deref(), Some("doris"));
+        assert_eq!(get_user_preferred_language(&db, &alice).unwrap().as_deref(), Some("de"));
+        assert_eq!(get_user_assistant(&db, &bob).unwrap(), None);
+        let id = transcripts::get_or_create_session(&db, "test-call", None, None).unwrap();
+        let choice = get_user_assistant(&db, &alice).unwrap();
+        transcripts::update_session_pipeline(
+            &db, id, "stt", "llm", "voxcpm2", "flow", choice.as_deref(),
+        ).unwrap();
+        update_user_preferences(&db, &alice, None, Some("jarvis")).unwrap();
+        let session = transcripts::get_session(&db, id).unwrap().unwrap();
+        assert_eq!(session.assistant.as_deref(), Some("doris"));
     }
 
     #[test]
@@ -122,6 +147,76 @@ mod core_sync_repository_tests {
             get_sync_permission_epoch(&db, crate::services::org::DEFAULT_ORG_ID).expect("epoch");
         assert!(after_acl > after_role);
     }
+
+    /// Regression (W11): who a node acts for and what an account may do are not
+    /// scoped to an organization, and their change left the cached sync targets of
+    /// every organization but the default one.
+    #[test]
+    fn an_account_or_assignment_change_moves_the_epoch_of_every_organization() {
+        let db = setup_db();
+        let org = crate::services::org::repo::create_organization(
+            &db, "Other", "other", None, None, None, None,
+        )
+        .expect("organization")
+        .org_id;
+        let user = create_user_account(&db, "u", "hash", "U", "u@example.com").expect("account");
+        upsert_sync_node_identity(
+            &db, "n1", "key", "ed25519", "n", "server", "trusted", None, "standard",
+        )
+        .expect("node");
+        crate::services::org::repo::add_membership(&db, &org, &user, "role-org-admin", "system")
+            .expect("membership");
+        let org_admin = || is_user_org_admin_with_conn(&db.read().unwrap(), &user, &org).unwrap();
+        assert!(org_admin());
+        let mut seen = get_sync_permission_epoch(&db, &org).expect("epoch");
+        let mut moved = |what: &str| {
+            let now = get_sync_permission_epoch(&db, &org).expect("epoch");
+            let moved = now > seen;
+            seen = now;
+            (!moved).then(|| what.to_string())
+        };
+        let mut still = Vec::new();
+        assign_node_to_user(&db, "n1", &user, "primary", None).expect("assign");
+        still.extend(moved("assign"));
+        revoke_node_user_assignment(&db, "n1", &user, "primary").expect("revoke");
+        still.extend(moved("revoke"));
+        let group = create_group(&db, "Editors", "").expect("group");
+        add_user_to_group(&db, &group, &user).expect("membership");
+        still.extend(moved("join group"));
+        upsert_permission(&db, "notes", "group", &group, "collab", "deny", None)
+            .expect("group permission");
+        still.extend(moved("group permission"));
+        remove_user_from_group(&db, &group, &user).expect("leave");
+        still.extend(moved("leave group"));
+        upsert_permission_default(&db, "notes", "collab", "deny", None).expect("default");
+        still.extend(moved("permission default"));
+        set_user_role(&db, &user, "admin").expect("role");
+        still.extend(moved("admin flag"));
+        set_user_role(&db, &user, "user").expect("role");
+        still.extend(moved("admin flag off"));
+        upsert_sync_node_identity(
+            &db,
+            "n1",
+            "key",
+            "ed25519",
+            "n",
+            "server",
+            "trusted",
+            Some(&user),
+            "standard",
+        )
+        .expect("owner");
+        still.extend(moved("owner"));
+        update_user_account(&db, &user, "U", "u@example.com", false).expect("deactivate");
+        still.extend(moved("deactivation"));
+        assert!(!org_admin(), "an inactive account administers nothing");
+        // Without a membership there, whose own end would move the epoch.
+        crate::services::org::repo::remove_membership(&db, &org, &user).expect("remove");
+        still.extend(moved("membership"));
+        delete_user_account(&db, &user, None).expect("delete");
+        still.extend(moved("delete"));
+        assert!(still.is_empty(), "epoch left behind by: {still:?}");
+    }
 }
 
 /// Mapowanie wiersza na DbPrompt
@@ -180,20 +275,6 @@ fn row_to_pii_rule(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbPiiRule> {
     })
 }
 
-/// Mapowanie wiersza na DbFastPathPattern
-fn row_to_fast_path_pattern(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbFastPathPattern> {
-    Ok(DbFastPathPattern {
-        id: row.get(0)?,
-        module: row.get(1)?,
-        pattern_type: row.get(2)?,
-        pattern: row.get(3)?,
-        match_type: row.get(4)?,
-        result_json: row.get(5)?,
-        is_active: row.get(6)?,
-        priority: row.get(7)?,
-    })
-}
-
 /// Mapowanie wiersza na DbTtsCleaningRule
 fn row_to_tts_rule(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbTtsCleaningRule> {
     Ok(DbTtsCleaningRule {
@@ -204,6 +285,9 @@ fn row_to_tts_rule(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbTtsCleaningRul
         language: row.get(4)?,
         is_active: row.get(5)?,
         priority: row.get(6)?,
+        match_mode: row.get(7)?,
+        case_insensitive: row.get(8)?,
+        description: row.get(9)?,
     })
 }
 
@@ -424,7 +508,7 @@ pub fn get_or_create_api_key_pepper(
         logical: 0,
         node_id: crate::sync::runtime::core_hlc_now().node_id,
     };
-    store_shared_secret(pool, API_KEY_PEPPER_KEY, &hex, cipher, &floor)?;
+    store_shared_secret(pool, API_KEY_PEPPER_KEY, &hex, cipher, Some(&floor))?;
     Ok(pepper.to_vec())
 }
 
@@ -916,7 +1000,10 @@ fn sync_permission_epoch_key(org_id: &str) -> String {
     format!("sync.permission_epoch:{org_id}")
 }
 
-fn bump_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &str) -> Result<u64> {
+pub(crate) fn bump_sync_permission_epoch_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+) -> Result<u64> {
     let key = sync_permission_epoch_key(org_id);
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?1, '1') \
@@ -928,7 +1015,74 @@ fn bump_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &st
     read_sync_permission_epoch_with_conn(conn, org_id)
 }
 
-fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &str) -> Result<u64> {
+/// The epoch of every organization: what an account may do, whom a node acts for
+/// and which nodes are trusted are not scoped to one. The default organization
+/// has an epoch also where an adopted baseline left it without a row.
+pub(crate) fn bump_every_sync_permission_epoch_with_conn(
+    conn: &rusqlite::Connection,
+) -> Result<()> {
+    let mut org_ids: std::collections::BTreeSet<String> = {
+        let mut stmt = conn.prepare_cached("SELECT org_id FROM organizations")?;
+        let ids = stmt.query_map([], |row| row.get(0))?;
+        ids.collect::<rusqlite::Result<_>>()?
+    };
+    org_ids.insert(crate::services::org::DEFAULT_ORG_ID.to_string());
+    for org_id in &org_ids {
+        bump_sync_permission_epoch_with_conn(conn, org_id)?;
+    }
+    Ok(())
+}
+
+/// Set once `bump_permission_epochs_once_for_core_policy_fallback` has run here.
+const CORE_POLICY_FALLBACK_EPOCHS_KEY: &str = "sync.core_policy_fallback_epochs_bumped";
+
+/// Once per node, at start: moves the permission epoch of every organization
+/// but the default one.
+///
+/// Before an organization without core sync policies of its own fell back to
+/// those of the default organization (`get_effective_sync_policy_with_conn`),
+/// its core operations had no target. A peer that pulled the chain holds them
+/// as redacted placeholders, and nothing sends them again: the authority-side
+/// backfill looks only at organizations whose epoch moved. Moving their epochs
+/// once makes it check those operations against today's targets and send them
+/// in full, and the receiver upgrades its placeholder. The default organization
+/// had its policies all along, so its epoch stays: moving it would send its
+/// whole history to every peer again. The marker keeps the next start from
+/// doing it again. Answers whether the epochs moved.
+pub fn bump_permission_epochs_once_for_core_policy_fallback(pool: &DbPool) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let done: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM settings WHERE key = ?1)",
+        rusqlite::params![CORE_POLICY_FALLBACK_EPOCHS_KEY],
+        |row| row.get(0),
+    )?;
+    if done {
+        return Ok(false);
+    }
+    let org_ids: Vec<String> = {
+        let mut stmt = tx.prepare("SELECT org_id FROM organizations WHERE org_id <> ?1")?;
+        let ids = stmt.query_map(
+            rusqlite::params![crate::services::org::DEFAULT_ORG_ID],
+            |row| row.get(0),
+        )?;
+        ids.collect::<rusqlite::Result<_>>()?
+    };
+    for org_id in &org_ids {
+        bump_sync_permission_epoch_with_conn(&tx, org_id)?;
+    }
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, '1')",
+        rusqlite::params![CORE_POLICY_FALLBACK_EPOCHS_KEY],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
+pub(crate) fn read_sync_permission_epoch_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+) -> Result<u64> {
     let key = sync_permission_epoch_key(org_id);
     let value = conn
         .query_row(
@@ -936,21 +1090,52 @@ fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &st
             rusqlite::params![key],
             |row| row.get::<_, String>(0),
         )
-        .optional()?
-        .unwrap_or_else(|| "0".to_string());
+        .optional()?;
+    parse_sync_permission_epoch(value)
+}
+
+fn parse_sync_permission_epoch(value: Option<String>) -> Result<u64> {
     value
+        .as_deref()
+        .unwrap_or("0")
         .parse::<u64>()
         .map_err(|e| anyhow::anyhow!("Nieprawidłowa epoka permissions sync: {}", e))
 }
 
-pub fn bump_sync_permission_epoch(pool: &DbPool, org_id: &str) -> Result<u64> {
-    let conn = acquire(pool)?;
-    bump_sync_permission_epoch_with_conn(&conn, org_id)
+pub fn get_sync_permission_epoch(pool: &DbPool, org_id: &str) -> Result<u64> {
+    let conn = acquire_read(pool)?;
+    read_sync_permission_epoch_with_conn(&conn, org_id)
 }
 
-pub fn get_sync_permission_epoch(pool: &DbPool, org_id: &str) -> Result<u64> {
-    let conn = acquire(pool)?;
-    read_sync_permission_epoch_with_conn(&conn, org_id)
+/// A single SQLite snapshot binds the absence of relevant rules to the
+/// commit epoch. SQL checks tables, while rooms also resolve both logical
+/// document IDs and physical row IDs.
+pub(crate) fn sql_policy_snapshot(
+    pool: &DbPool,
+    org_id: &str,
+    addon_id: &str,
+    include_documents: bool,
+) -> Result<(u64, bool)> {
+    let conn = acquire_read(pool)?;
+    let (value, configured) = conn
+        .prepare_cached(
+            "SELECT (SELECT value FROM settings WHERE key = ?1),
+                    EXISTS(SELECT 1 FROM sync_policies WHERE org_id = ?2 AND addon_id = ?3
+                           AND is_enabled = 1 AND (?4 OR resource_id = ''))",
+        )?
+        .query_row(
+            rusqlite::params![
+                sync_permission_epoch_key(org_id),
+                org_id,
+                addon_id,
+                include_documents
+            ],
+            |row| Ok((row.get(0)?, row.get::<_, bool>(1)?)),
+        )?;
+    // Only core resources can inherit policies from the default org.
+    let inherited = addon_id == crate::sync::core_registry::CORE_SYNC_ADDON_ID
+        && org_id != crate::services::org::DEFAULT_ORG_ID;
+    Ok((parse_sync_permission_epoch(value)?, configured || inherited))
 }
 
 /// Odczytuje setting z automatycznym deszyfrowaniem (jesli klucz jest wrazliwy)
@@ -1019,6 +1204,14 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     // TentaNas: the platform admin's list of internal alert collectors every
     // node's forwarding may reach (`tentanas::forward::ALLOWLIST_SETTING`).
     "tentanas.forward_allowlist",
+    // TentaBus traffic statistics (`metrics::traffic::settings`): the recording
+    // switch, where the history goes and how long it is kept. One edit rules
+    // every node.
+    "stats.enabled",
+    "stats.storage",
+    "stats.pg_bridge",
+    "stats.retention_minute_hours",
+    "stats.retention_hour_days",
 ];
 
 /// Prefixes of per-instance non-secret keys that replicate fleet-wide: a key
@@ -1059,19 +1252,8 @@ fn stamp_shared_secret_version_tx(
     key: &str,
     hlc: &crate::sync::ledger::HybridLogicalTimestamp,
 ) -> Result<()> {
-    tx.execute(
-        "INSERT INTO core_resource_versions (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT(resource_type, resource_id) DO UPDATE SET \
-         hlc_wall = excluded.hlc_wall, hlc_logical = excluded.hlc_logical, hlc_node = excluded.hlc_node",
-        rusqlite::params![
-            crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE,
-            key,
-            hlc.wall_time_ms,
-            hlc.logical as i64,
-            hlc.node_id,
-        ],
-    )?;
+    let kind = crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE;
+    crate::sync::core_materializer::write_resource_version(tx, kind, key, hlc)?;
     Ok(())
 }
 
@@ -1079,24 +1261,10 @@ fn shared_secret_version_tx(
     tx: &rusqlite::Transaction<'_>,
     key: &str,
 ) -> Result<Option<crate::sync::ledger::HybridLogicalTimestamp>> {
-    let version = tx
-        .query_row(
-            "SELECT hlc_wall, hlc_logical, hlc_node FROM core_resource_versions \
-             WHERE resource_type = ?1 AND resource_id = ?2",
-            rusqlite::params![
-                crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE,
-                key
-            ],
-            |row| {
-                Ok(crate::sync::ledger::HybridLogicalTimestamp {
-                    wall_time_ms: row.get(0)?,
-                    logical: row.get::<_, i64>(1)? as u32,
-                    node_id: row.get(2)?,
-                })
-            },
-        )
-        .optional()?;
-    Ok(version)
+    let kind = crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE;
+    Ok(crate::sync::core_materializer::stored_resource_version(
+        tx, kind, key,
+    )?)
 }
 
 /// Stores a fleet-wide secret locally and versions the write. The secret is NOT
@@ -1109,21 +1277,16 @@ pub fn set_shared_secret_setting_secure(
     value: &str,
     cipher: &crate::crypto::SettingsCipher,
 ) -> Result<()> {
-    store_shared_secret(
-        pool,
-        key,
-        value,
-        cipher,
-        &crate::sync::runtime::core_hlc_now(),
-    )
+    store_shared_secret(pool, key, value, cipher, None)
 }
 
+/// `version` is the one to store the value under, `None` for a write made now.
 fn store_shared_secret(
     pool: &DbPool,
     key: &str,
     value: &str,
     cipher: &crate::crypto::SettingsCipher,
-    hlc: &crate::sync::ledger::HybridLogicalTimestamp,
+    version: Option<&crate::sync::ledger::HybridLogicalTimestamp>,
 ) -> Result<()> {
     if !is_shared_secret_setting_key(key) {
         anyhow::bail!("setting nie jest syncowalnym sekretem: {}", key);
@@ -1138,7 +1301,13 @@ fn store_shared_secret(
          ON CONFLICT(key) DO UPDATE SET value = ?2, updated_at = datetime('now')",
         rusqlite::params![key, encrypted],
     )?;
-    stamp_shared_secret_version_tx(&tx, key, hlc)?;
+    match version {
+        Some(version) => stamp_shared_secret_version_tx(&tx, key, version)?,
+        None => {
+            let kind = crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE;
+            crate::sync::core_materializer::stamp_local_write(&tx, kind, key)?;
+        }
+    }
     tx.commit()?;
     Ok(())
 }
@@ -1357,23 +1526,30 @@ pub fn get_user_preferred_language(pool: &DbPool, user_id: &str) -> Result<Optio
     Ok(result)
 }
 
-/// Ustawia preferowany jezyk uzytkownika. `lang = None` czysci preferencje.
-/// Zwraca blad gdy `lang` nie nalezy do `SUPPORTED_USER_LANGUAGES`.
-pub fn set_user_preferred_language(pool: &DbPool, user_id: &str, lang: Option<&str>) -> Result<()> {
-    if let Some(code) = lang {
-        if !SUPPORTED_USER_LANGUAGES.contains(&code) {
-            return Err(anyhow::anyhow!(
-                "Nieobsługiwany kod języka: '{}' (dozwolone: {:?})",
-                code,
-                SUPPORTED_USER_LANGUAGES
-            ));
-        }
-    }
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE user_accounts SET preferred_language = ?1 WHERE id = ?2",
-        rusqlite::params![lang, user_id],
+pub fn get_user_assistant(pool: &DbPool, user_id: &str) -> Result<Option<String>> {
+    Ok(acquire_read(pool)?.query_row(
+        "SELECT preferred_assistant FROM user_accounts WHERE id = ?1",
+        [user_id],
+        |row| row.get(0),
+    )?)
+}
+
+pub fn update_user_preferences(
+    pool: &DbPool,
+    user_id: &str,
+    language: Option<&str>,
+    assistant: Option<&str>,
+) -> Result<()> {
+    // A language-only request can clear the language. Assistant-only saves leave it intact.
+    let changed = acquire(pool)?.execute(
+        "UPDATE user_accounts SET
+            preferred_language = CASE WHEN ?2 IS NULL AND ?3 IS NOT NULL
+                THEN preferred_language ELSE ?2 END,
+            preferred_assistant = COALESCE(?3, preferred_assistant)
+         WHERE id = ?1",
+        rusqlite::params![user_id, language, assistant],
     )?;
+    anyhow::ensure!(changed == 1, "Unknown user account");
     Ok(())
 }
 
@@ -4767,7 +4943,11 @@ fn sync_explicit_share_core_id(
     )
 }
 
-fn node_user_assignment_core_id(node_id: &str, user_id: &str, assignment_mode: &str) -> String {
+pub(crate) fn node_user_assignment_core_id(
+    node_id: &str,
+    user_id: &str,
+    assignment_mode: &str,
+) -> String {
     crate::sync::resource_id::composite_resource_id(&[node_id, user_id, assignment_mode])
 }
 
@@ -4839,7 +5019,7 @@ fn flow_version_changed_fields(
     fields
 }
 
-fn flow_binding_changed_fields(
+pub(crate) fn flow_binding_changed_fields(
     flow_id: &str,
     model_pattern: &str,
     priority: i64,
@@ -5280,14 +5460,112 @@ fn compliance_processor_fields(
     fields
 }
 
-/// Re-emits the CURRENT state of every core-synced table as a fresh INSERT
+/// Sets aside the version of every row before the reseed writes them again.
+/// Returns the last capture of the journal so far.
+fn reseed_remember_versions(tx: &rusqlite::Transaction<'_>) -> Result<i64> {
+    // A version of time zero predates the clock and orders nothing.
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS temp.reseed_versions;
+         CREATE TEMP TABLE reseed_versions (
+             resource_type TEXT NOT NULL, resource_id TEXT NOT NULL,
+             hlc_wall INTEGER NOT NULL, hlc_logical INTEGER NOT NULL, hlc_node TEXT NOT NULL,
+             PRIMARY KEY (resource_type, resource_id)
+         ) WITHOUT ROWID;
+         INSERT INTO temp.reseed_versions
+             SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node
+             FROM core_resource_versions WHERE hlc_wall > 0;",
+    )?;
+    Ok(tx.query_row(
+        "SELECT COALESCE(MAX(rowid), 0) FROM __tentaflow_core_sync_captures",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
+/// Gives the captures after `first_capture`, and the rows they restate, the
+/// versions set aside by [`reseed_remember_versions`]. Restating a row is no
+/// change of it: with the time of the rebuild it would outrank a change made
+/// elsewhere that this node has not seen yet.
+fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64) -> Result<()> {
+    // The operation goes out under this node's id. With the instant of another
+    // node's write it could win the tie against that very write, or against the
+    // removal a baseline brought the version of, so it goes just below.
+    const AT_VERSION: &str = "SET hlc_wall = v.hlc_wall \
+             - (v.hlc_node <> c.hlc_node AND v.hlc_logical = 0), \
+         hlc_logical = CASE WHEN v.hlc_node = c.hlc_node THEN v.hlc_logical \
+             WHEN v.hlc_logical = 0 THEN 4294967295 ELSE v.hlc_logical - 1 END";
+    tx.execute(
+        &format!(
+            "UPDATE __tentaflow_core_sync_captures AS c {AT_VERSION} \
+             FROM temp.reseed_versions AS v WHERE c.rowid > ?1 \
+               AND v.resource_type = c.resource_type AND v.resource_id = c.resource_id"
+        ),
+        [first_capture],
+    )?;
+    tx.execute_batch(
+        "INSERT OR REPLACE INTO core_resource_versions \
+             (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
+             SELECT resource_type, resource_id, hlc_wall, hlc_logical, hlc_node \
+             FROM temp.reseed_versions;
+         DROP TABLE temp.reseed_versions;",
+    )?;
+    // The only update the reseed states about a node is its operator flag,
+    // which has a place of its own in the order.
+    tx.execute(
+        &format!(
+            "UPDATE __tentaflow_core_sync_captures AS c {AT_VERSION} \
+             FROM core_resource_versions AS v WHERE c.rowid > ?1 \
+               AND c.resource_type = 'core.sync_node' AND c.action = 'update' \
+               AND v.resource_type = ?2 AND v.resource_id = c.resource_id"
+        ),
+        rusqlite::params![
+            first_capture,
+            crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE
+        ],
+    )?;
+    Ok(())
+}
+
+/// The memberships this node ended, of a group or an organization with a user
+/// account, while both of them stay, as the ids of the two. A baseline import
+/// ends some (`core_baseline::end_members`), and the reset of the ledger drops
+/// the operation of any other, so the reseed states them for the nodes that
+/// still have them. `parents` and `members` are given with their column of the
+/// group or organization.
+fn ended_memberships(
+    tx: &rusqlite::Transaction<'_>,
+    resource_type: &str,
+    (parents, parent_id): (&str, &str),
+    (members, member_parent): (&str, &str),
+) -> Result<Vec<(String, String)>> {
+    let own = crate::sync::core_materializer::local_stamp(tx)?.node_id;
+    let mut stmt = tx.prepare(&format!(
+        "SELECT p.{parent_id}, u.id FROM temp.reseed_versions v \
+         JOIN {parents} p \
+           ON substr(v.resource_id, 1, length(p.{parent_id}) + 1) = p.{parent_id} || ':' \
+         JOIN user_accounts u ON u.id = substr(v.resource_id, length(p.{parent_id}) + 2) \
+         WHERE v.resource_type = ?1 AND v.hlc_node = ?2 \
+           AND NOT EXISTS (SELECT 1 FROM {members} m \
+                           WHERE m.{member_parent} = p.{parent_id} AND m.user_id = u.id)"
+    ))?;
+    let rows = stmt.query_map([resource_type, own.as_str()], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// Re-emits the CURRENT state of every core-synced table as an INSERT
 /// capture, one per live row, through the canonical capture path
-/// (`record_core_capture_for_org_tx`). Each capture mints a fresh monotonic HLC
-/// and inherits the live baseline epoch, so the baseline reset replicates the
-/// present snapshot - not the historical write journal - with strictly
-/// increasing, distinct timestamps. The reset wipes the ledger first, so this is
-/// idempotent: a re-run after a crash simply re-emits the same snapshot into an
-/// empty outbox. Returns the number of captures written.
+/// (`record_core_capture_for_org_tx`), and the memberships this node ended as
+/// removals (`ended_memberships`). Each capture inherits the live baseline
+/// epoch, so the baseline reset replicates the present snapshot - not the
+/// historical write journal. A row keeps the time of its last real change where
+/// this node knows it (`reseed_at_stored_versions`), so a node that missed a
+/// later change does not bring the older state back to the others. The bus
+/// kinds, published after the loop below, still get a fresh time. The reset
+/// wipes the ledger first, so this is idempotent: a re-run after a crash simply
+/// re-emits the same snapshot into an empty outbox. Returns the number of
+/// captures written.
 ///
 /// Reseed must reproduce the exact `(resource_id, changed_fields)` shape the live
 /// repository writes, because peers materialize these operations through the same
@@ -5298,10 +5576,11 @@ fn compliance_processor_fields(
 /// once, so no resource is duplicated.
 pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
     use crate::sync::core_registry::{CoreSyncResourceKind as K, CORE_SYNC_DESCRIPTORS};
-    use crate::sync::runtime::SqlWriteAction::{Insert, Update};
+    use crate::sync::runtime::SqlWriteAction::{Delete, Insert, Update};
 
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let first_capture = reseed_remember_versions(&tx)?;
     let mut emitted = 0usize;
     // Bus rows are read here (harmless SELECTs inside the tx already held)
     // but published AFTER this function drops its `acquire(pool)` guard -
@@ -5319,7 +5598,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             K::Organization => {
                 let mut stmt = tx.prepare(
                     "SELECT org_id, name, slug, contact_email, dpo_contact, \
-                            retention_policy_json, status FROM organizations",
+                            retention_policy_json, status, created_at FROM organizations",
                 )?;
                 let rows = stmt
                     .query_map([], |r| {
@@ -5331,10 +5610,11 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                             r.get::<_, Option<String>>(4)?,
                             r.get::<_, Option<String>>(5)?,
                             r.get::<_, String>(6)?,
+                            r.get::<_, String>(7)?,
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
-                for (org_id, name, slug, email, dpo, retention, status) in rows {
+                for (org_id, name, slug, email, dpo, retention, status, created_at) in rows {
                     let fields = organization_reseed_fields(
                         &name,
                         &slug,
@@ -5342,6 +5622,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         dpo.as_deref(),
                         retention.as_deref(),
                         &status,
+                        &created_at,
                     );
                     record_core_capture_for_org_tx(
                         &tx,
@@ -5433,6 +5714,23 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                     )?;
                     emitted += 1;
                 }
+                let ended = ended_memberships(
+                    &tx,
+                    descriptor.resource_type,
+                    ("user_groups", "id"),
+                    ("group_members", "group_id"),
+                )?;
+                for (group_id, user_id) in ended {
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        group_member_resource_id(&group_id, &user_id),
+                        Delete,
+                        group_member_changed_fields(&group_id, &user_id),
+                        None,
+                    )?;
+                    emitted += 1;
+                }
             }
             K::Role => {
                 let mut stmt = tx.prepare("SELECT role_id, name, permissions_json FROM roles")?;
@@ -5479,10 +5777,33 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         &tx,
                         descriptor.kind,
                         &org_id,
-                        crate::sync::resource_id::composite_resource_id(&[&org_id, &user_id]),
+                        crate::sync::resource_id::org_membership_resource_id(&org_id, &user_id),
                         Insert,
                         fields,
-                        Some(user_id),
+                        // Nobody made this write now, and the row may name an
+                        // account that is gone, which the journal refuses.
+                        None,
+                    )?;
+                    emitted += 1;
+                }
+                let ended = ended_memberships(
+                    &tx,
+                    descriptor.resource_type,
+                    ("organizations", "org_id"),
+                    ("org_memberships", "org_id"),
+                )?;
+                for (org_id, user_id) in ended {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("org_id".to_string(), field_string(&org_id));
+                    fields.insert("user_id".to_string(), field_string(&user_id));
+                    record_core_capture_for_org_tx(
+                        &tx,
+                        descriptor.kind,
+                        &org_id,
+                        crate::sync::resource_id::org_membership_resource_id(&org_id, &user_id),
+                        Delete,
+                        fields,
+                        None,
                     )?;
                     emitted += 1;
                 }
@@ -5519,9 +5840,38 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         field_optional_string(owner.as_deref()),
                     );
                     fields.insert("sync_profile".to_string(), field_string(&profile));
-                    fields.insert("operator".to_string(), field_bool(operator));
-                    record_core_capture_tx(&tx, descriptor.kind, node_id, Insert, fields, owner)?;
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        node_id.clone(),
+                        Insert,
+                        fields,
+                        owner.clone(),
+                    )?;
                     emitted += 1;
+                    // The operator flag is ordered apart from the row, so it is
+                    // stated apart, at the time it was set
+                    // (`reseed_at_stored_versions`).
+                    let flag = crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE;
+                    let set_at = crate::sync::core_materializer::stored_resource_version(
+                        &tx, flag, &node_id,
+                    )?;
+                    if operator || set_at.is_some() {
+                        let now = record_core_capture_tx(
+                            &tx,
+                            descriptor.kind,
+                            node_id.clone(),
+                            Update,
+                            BTreeMap::from([("operator".to_string(), field_bool(operator))]),
+                            owner,
+                        )?;
+                        if set_at.is_none() {
+                            crate::sync::core_materializer::write_resource_version(
+                                &tx, flag, &node_id, &now,
+                            )?;
+                        }
+                        emitted += 1;
+                    }
                 }
             }
             K::UserIdentityKey => {
@@ -5559,15 +5909,16 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         key_id,
                         Insert,
                         fields,
-                        Some(user_id),
+                        None,
                     )?;
                     emitted += 1;
                 }
             }
             K::NodeUserAssignment => {
+                // An ended assignment is not restated: an Insert says it is active.
                 let mut stmt = tx.prepare(
                     "SELECT node_id, user_id, assignment_mode, created_by \
-                     FROM node_user_assignments",
+                     FROM node_user_assignments WHERE valid_until IS NULL",
                 )?;
                 let rows = stmt
                     .query_map([], |r| {
@@ -5638,7 +5989,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         sync_user_org_profile_core_id(&org_id, &user_id),
                         Insert,
                         fields,
-                        Some(user_id),
+                        None,
                     )?;
                     emitted += 1;
                 }
@@ -6073,7 +6424,17 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
+                let own_host_settings = format!(
+                    "{}{}",
+                    s3::S3_NODE_SETTINGS_PREFIX,
+                    crate::s3::local_node_id()
+                );
                 for (addon_id, key, value) in rows {
+                    // The S3 host settings of another node are that node's
+                    // to write: what this one holds may be out of date.
+                    if key.starts_with(s3::S3_NODE_SETTINGS_PREFIX) && key != own_host_settings {
+                        continue;
+                    }
                     record_core_capture_tx(
                         &tx,
                         descriptor.kind,
@@ -6371,6 +6732,35 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                     )?;
                     emitted += 1;
                 }
+            }
+            K::SttCorrection => {
+                for row in select_stt_corrections(&tx)? {
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        row.id.clone(),
+                        Insert,
+                        stt_correction_changed_fields(&stt_write_of(&row)),
+                        None,
+                    )?;
+                    emitted += 1;
+                }
+            }
+            K::TtsReadingRule => {
+                for row in select_tts_rules(&tx)? {
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        row.id.clone(),
+                        Insert,
+                        tts_rule_changed_fields(&tts_write_of(&row)),
+                        None,
+                    )?;
+                    emitted += 1;
+                }
+            }
+            K::DocumentFile | K::DocumentBrandKit | K::DocumentPurpose | K::DocumentTemplate => {
+                emitted += crate::documents::store::reseed(&tx, descriptor.kind)?;
             }
             K::ComplianceDataCategory => {
                 let mut stmt = tx.prepare(
@@ -7202,6 +7592,9 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             K::BusBridge => {
                 bus_bridges_to_publish = bus_bridges::bus_bridges_all_tx(&tx)?;
             }
+            K::S3Bucket | K::S3AccessKey => {
+                emitted += s3::s3_reseed_tx(&tx, descriptor.kind, &crate::s3::local_node_id())?;
+            }
             K::BusSchemaVersion => {
                 let mut stmt = tx.prepare(&format!(
                     "SELECT {BUS_SCHEMA_VERSION_COLUMNS} FROM bus_schema_versions \
@@ -7318,6 +7711,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
         }
     }
 
+    reseed_at_stored_versions(&tx, first_capture)?;
     tx.commit()?;
     // Release the writer-mutex guard before the immediate-publish calls
     // below re-acquire it (see the K::BusTopic doc above) - `conn` must not
@@ -7485,6 +7879,11 @@ pub(crate) fn addon_instance_changed_fields(
     let mut f = BTreeMap::new();
     f.insert("name".to_string(), field_string(&row.name));
     f.insert("display_name".to_string(), field_string(&row.display_name));
+    // After the catalog fix an owner can still deliberately type the package
+    // id. Distinguish that choice from a pending pre-migration capture.
+    if row.display_name == row.package_id {
+        f.insert("explicit_display_name".to_string(), FieldValue::Bool(true));
+    }
     f.insert("version".to_string(), field_string(&row.version));
     f.insert("package_id".to_string(), field_string(&row.package_id));
     f.insert(
@@ -7538,6 +7937,7 @@ fn organization_reseed_fields(
     dpo_contact: Option<&str>,
     retention_policy_json: Option<&str>,
     status: &str,
+    created_at: &str,
 ) -> BTreeMap<String, crate::sync::ledger::FieldValue> {
     let mut fields = BTreeMap::new();
     fields.insert("name".to_string(), field_string(name));
@@ -7555,6 +7955,7 @@ fn organization_reseed_fields(
         field_optional_string(retention_policy_json),
     );
     fields.insert("status".to_string(), field_string(status));
+    fields.insert("created_at".to_string(), field_string(created_at));
     fields
 }
 
@@ -7590,16 +7991,22 @@ pub(crate) fn record_core_capture_for_org_tx(
     actor_user_id: Option<String>,
 ) -> Result<crate::sync::ledger::HybridLogicalTimestamp> {
     let resource_id = resource_id.into();
-    // Mint the HLC inside this write transaction so the capture row, the ledger
-    // operation drained from it, and the local resource-version index all share
-    // one timestamp - the originating instant of this write.
-    let hlc = crate::sync::runtime::core_hlc_now();
-    let epoch = crate::sync::runtime::core_epoch();
+    // The HLC is minted inside this write transaction so the capture row, the
+    // ledger operation drained from it, and the local resource-version index all
+    // share one timestamp - the originating instant of this write. The version
+    // is what the HLC-LWW gate on the receive side rejects an older inbound edit
+    // by; insert-only and always-monotonic tables get one too, which is harmless.
     let descriptor = crate::sync::core_registry::descriptor_for_kind(kind);
+    let hlc = crate::sync::core_materializer::stamp_local_write(
+        tx,
+        descriptor.resource_type,
+        &resource_id,
+    )?;
+    let epoch = crate::sync::runtime::core_epoch();
     let capture = crate::sync::core_capture::CoreWriteCapture::new(
         kind,
         org_id,
-        resource_id.clone(),
+        resource_id,
         action,
         changed_fields,
         actor_user_id,
@@ -7607,23 +8014,6 @@ pub(crate) fn record_core_capture_for_org_tx(
         epoch,
     );
     crate::sync::core_capture::record_core_write_capture(tx, &capture)?;
-    // Stamp the local resource version so the HLC-LWW gate on the receive side
-    // has a baseline, and a future inbound edit older than this local write is
-    // rejected. Insert-only / always-monotonic tables still get a row; the
-    // comparison is harmless for them.
-    tx.execute(
-        "INSERT INTO core_resource_versions (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT(resource_type, resource_id) DO UPDATE SET \
-         hlc_wall = excluded.hlc_wall, hlc_logical = excluded.hlc_logical, hlc_node = excluded.hlc_node",
-        rusqlite::params![
-            descriptor.resource_type,
-            resource_id,
-            hlc.wall_time_ms,
-            hlc.logical as i64,
-            hlc.node_id.clone(),
-        ],
-    )?;
     Ok(hlc)
 }
 
@@ -7675,7 +8065,7 @@ fn group_changed_fields(
     fields
 }
 
-fn group_member_resource_id(group_id: &str, user_id: &str) -> String {
+pub(crate) fn group_member_resource_id(group_id: &str, user_id: &str) -> String {
     format!("{}:{}", group_id, user_id)
 }
 
@@ -9117,7 +9507,7 @@ const AGENT_COLS: &str = "id, name, display_name, description, system_prompt, mo
 pub const AGENT_ON_CHILD_COMPLETE_VALUES: &[&str] = &["notify", "continue"];
 
 const AGENT_RUN_COLS: &str = "id, agent_id, parent_run_id, flow_execution_id, user_id, org_id, \
-     status, prompt, result, exit_reason, iterations, total_tokens, prompt_tokens, \
+     status, prompt, CASE WHEN document_access IS NULL THEN result END, exit_reason, iterations, total_tokens, prompt_tokens, \
      completion_tokens, model, run_log, last_heartbeat_at, started_at, finished_at, created_at, \
      origin, actor_kind, actor_id, actor_user_id, correlation_id";
 
@@ -9496,6 +9886,26 @@ pub fn get_agent_run(pool: &DbPool, id: &str) -> Result<Option<DbAgentRun>> {
     Ok(result)
 }
 
+/// Protected replies never appear in ordinary run projections, including
+/// administrator views. The caller must validate the references before use.
+pub(crate) fn protected_agent_result(
+    pool: &DbPool,
+    run_id: &str,
+    org: &str,
+    user: &str,
+) -> Result<Option<(String, String)>> {
+    let conn = acquire_read(pool)?;
+    Ok(conn
+        .query_row(
+            "SELECT result, document_access FROM agent_runs \
+         WHERE id = ?1 AND user_id = ?2 AND COALESCE(org_id, ?4) = ?3 AND status = 'completed' \
+         AND document_access IS NOT NULL AND result IS NOT NULL",
+            rusqlite::params![run_id, user, org, crate::services::org::DEFAULT_ORG_ID],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 /// Applies a lifecycle/counter update to a run. `started_at`/`finished_at` are
 /// stamped from the flags so the caller never races the wall clock per field;
 /// `last_heartbeat_at` always advances (the watchdog reads it). Returns the
@@ -9518,6 +9928,7 @@ pub fn update_agent_run_status(
         "UPDATE agent_runs SET \
          status = CASE WHEN ?12 AND status = 'cancelled' THEN status ELSE ?2 END, \
          result = CASE WHEN ?12 AND status = 'cancelled' THEN result ELSE COALESCE(?3, result) END, \
+         document_access = CASE WHEN ?12 AND status = 'cancelled' THEN document_access ELSE COALESCE(?13, document_access) END, \
          exit_reason = CASE WHEN ?12 AND status = 'cancelled' THEN exit_reason ELSE COALESCE(?4, exit_reason) END, \
          iterations = COALESCE(?5, iterations), \
          total_tokens = COALESCE(?6, total_tokens), \
@@ -9541,6 +9952,7 @@ pub fn update_agent_run_status(
             update.set_started as i64,
             update.set_finished as i64,
             update.keep_cancelled as i64,
+            update.document_access,
         ],
         |row| row.get::<_, String>(0),
         )
@@ -9655,8 +10067,9 @@ pub fn list_agent_runs_by_parent(pool: &DbPool, parent_run_id: &str) -> Result<V
 
 // --- Agent mailbox (runtime, not synced - Harness §3.6 level 2) ---
 
-const AGENT_MAILBOX_COLS: &str =
-    "id, run_id, target_session_id, target_agent_id, payload, created_at, delivered_at";
+const AGENT_MAILBOX_COLS: &str = "id, run_id, target_session_id, target_agent_id, payload, \
+    created_at, delivered_at, EXISTS(SELECT 1 FROM agent_runs r \
+    WHERE r.id = agent_mailbox.run_id AND r.document_access IS NOT NULL)";
 
 fn row_to_agent_mailbox(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbAgentMailbox> {
     Ok(DbAgentMailbox {
@@ -9667,6 +10080,7 @@ fn row_to_agent_mailbox(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbAgentMail
         payload: row.get(4)?,
         created_at: row.get(5)?,
         delivered_at: row.get(6)?,
+        document_protected: row.get(7)?,
     })
 }
 
@@ -9688,6 +10102,18 @@ pub fn enqueue_mailbox(pool: &DbPool, entry: &NewAgentMailboxEntry<'_>) -> Resul
         ],
     )?;
     Ok(())
+}
+
+/// A client-provided conversation id alone cannot establish ownership.
+pub fn session_has_pending_result(pool: &DbPool, session: &str, user: &str) -> Result<bool> {
+    let conn = acquire_read(pool)?;
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_mailbox m JOIN agent_runs r ON r.id=m.run_id
+         WHERE m.target_session_id=?1 AND m.delivered_at IS NULL AND r.user_id=?2
+         AND r.status='completed')",
+        rusqlite::params![session, user],
+        |row| row.get(0),
+    )?)
 }
 
 /// Undelivered entries addressed to a chat session, oldest first - drained by
@@ -9759,7 +10185,7 @@ pub fn mark_mailbox_delivered_for_run(pool: &DbPool, run_id: &str) -> Result<usi
 pub fn redact_agent_run(pool: &DbPool, id: &str) -> Result<bool> {
     let conn = acquire(pool)?;
     let rows = conn.execute(
-        "UPDATE agent_runs SET prompt = '', result = NULL, run_log = NULL WHERE id = ?1",
+        "UPDATE agent_runs SET prompt = '', result = NULL, run_log = NULL, document_access = NULL WHERE id = ?1",
         rusqlite::params![id],
     )?;
     Ok(rows > 0)
@@ -9803,7 +10229,7 @@ pub fn purge_agent_runtime_before(
     )?;
     let runs = tx.execute(
         &format!(
-            "UPDATE agent_runs SET prompt = '', result = NULL, run_log = NULL \
+            "UPDATE agent_runs SET prompt = '', result = NULL, run_log = NULL, document_access = NULL \
              WHERE finished_at IS NOT NULL AND finished_at < ?3 \
                AND status IN ({terminal}) \
                AND {org_match} \
@@ -11598,112 +12024,39 @@ pub fn list_model_pricing(
     Ok(rows)
 }
 
-// --- Fast Path Patterns ---
-
-const FAST_PATH_COLS: &str =
-    "id, module, pattern_type, pattern, match_type, result_json, is_active, priority";
-
-pub fn list_fast_path_patterns(
-    pool: &DbPool,
-    offset: i64,
-    limit: i64,
-) -> Result<Vec<DbFastPathPattern>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM fast_path_patterns ORDER BY module, priority DESC LIMIT ?1 OFFSET ?2",
-        FAST_PATH_COLS
-    ))?;
-    let rows = stmt
-        .query_map(rusqlite::params![limit, offset], row_to_fast_path_pattern)?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(rows)
-}
-
-pub fn list_fast_path_patterns_by_module(
-    pool: &DbPool,
-    module: &str,
-) -> Result<Vec<DbFastPathPattern>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM fast_path_patterns WHERE module = ?1 AND is_active = 1 ORDER BY priority DESC", FAST_PATH_COLS
-    ))?;
-    let rows = stmt
-        .query_map(rusqlite::params![module], row_to_fast_path_pattern)?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(rows)
-}
-
-pub fn get_fast_path_pattern(pool: &DbPool, id: i64) -> Result<Option<DbFastPathPattern>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM fast_path_patterns WHERE id = ?1",
-        FAST_PATH_COLS
-    ))?;
-    let result = stmt
-        .query_row(rusqlite::params![id], row_to_fast_path_pattern)
-        .optional()?;
-    Ok(result)
-}
-
-pub fn create_fast_path_pattern(
-    pool: &DbPool,
-    module: &str,
-    pattern_type: &str,
-    pattern: &str,
-    match_type: &str,
-    result_json: &str,
-    priority: i64,
-) -> Result<i64> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO fast_path_patterns (module, pattern_type, pattern, match_type, result_json, priority) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![module, pattern_type, pattern, match_type, result_json, priority],
-    )?;
-    Ok(conn.last_insert_rowid())
-}
-
-pub fn update_fast_path_pattern(pool: &DbPool, params: &UpdateFastPathPattern<'_>) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE fast_path_patterns SET module = ?2, pattern_type = ?3, pattern = ?4, match_type = ?5, result_json = ?6, is_active = ?7, priority = ?8 WHERE id = ?1",
-        rusqlite::params![params.id, params.module, params.pattern_type, params.pattern, params.match_type, params.result_json, params.is_active, params.priority],
-    )?;
-    Ok(())
-}
-
-pub fn delete_fast_path_pattern(pool: &DbPool, id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "DELETE FROM fast_path_patterns WHERE id = ?1",
-        rusqlite::params![id],
-    )?;
-    Ok(())
-}
-
 // --- TTS Cleaning Rules ---
 
-const TTS_RULE_COLS: &str = "id, rule_type, pattern, replacement, language, is_active, priority";
+const TTS_RULE_COLS: &str = "id, rule_type, pattern, replacement, language, is_active, priority, match_mode, case_insensitive, description";
 
-pub fn list_tts_cleaning_rules(
-    pool: &DbPool,
-    offset: i64,
-    limit: i64,
-) -> Result<Vec<DbTtsCleaningRule>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM tts_cleaning_rules ORDER BY priority LIMIT ?1 OFFSET ?2",
-        TTS_RULE_COLS
-    ))?;
-    let rows = stmt
-        .query_map(rusqlite::params![limit, offset], row_to_tts_rule)?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(rows)
+/// Replicated field set of a `tts_cleaning_rules` row.
+fn tts_rule_changed_fields(
+    rule: &TtsCleaningRuleWrite<'_>,
+) -> BTreeMap<String, crate::sync::ledger::FieldValue> {
+    use crate::sync::ledger::FieldValue;
+    let mut fields = BTreeMap::new();
+    fields.insert("rule_type".to_string(), field_string(rule.rule_type));
+    fields.insert("pattern".to_string(), field_string(rule.pattern));
+    fields.insert("replacement".to_string(), field_string(rule.replacement));
+    fields.insert("match_mode".to_string(), field_string(rule.match_mode));
+    fields.insert(
+        "case_insensitive".to_string(),
+        FieldValue::Bool(rule.case_insensitive),
+    );
+    fields.insert("language".to_string(), field_string(rule.language));
+    fields.insert(
+        "description".to_string(),
+        field_optional_string(rule.description),
+    );
+    fields.insert("priority".to_string(), FieldValue::I64(rule.priority));
+    fields.insert("is_active".to_string(), FieldValue::Bool(rule.is_active));
+    fields
 }
 
-pub fn list_tts_cleaning_rules_active(pool: &DbPool) -> Result<Vec<DbTtsCleaningRule>> {
+/// Every rule, in the order the cleaner applies them (highest priority first).
+pub fn list_tts_cleaning_rules(pool: &DbPool) -> Result<Vec<DbTtsCleaningRule>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM tts_cleaning_rules WHERE is_active = 1 ORDER BY priority",
+        "SELECT {} FROM tts_cleaning_rules ORDER BY priority DESC, id",
         TTS_RULE_COLS
     ))?;
     let rows = stmt
@@ -11712,49 +12065,348 @@ pub fn list_tts_cleaning_rules_active(pool: &DbPool) -> Result<Vec<DbTtsCleaning
     Ok(rows)
 }
 
-pub fn get_tts_cleaning_rule(pool: &DbPool, id: i64) -> Result<Option<DbTtsCleaningRule>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM tts_cleaning_rules WHERE id = ?1",
-        TTS_RULE_COLS
-    ))?;
-    let result = stmt
-        .query_row(rusqlite::params![id], row_to_tts_rule)
-        .optional()?;
-    Ok(result)
+/// Another rule of the same type already reading this text. The table has no
+/// UNIQUE index on purpose: two nodes adding the same rule at once must both
+/// replicate (a duplicate is harmless), so the check lives on the write path.
+fn tts_rule_duplicate(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    rule: &TtsCleaningRuleWrite<'_>,
+) -> Result<bool> {
+    Ok(tx
+        .query_row(
+            "SELECT 1 FROM tts_cleaning_rules WHERE rule_type = ?1 AND pattern = ?2 AND id <> ?3",
+            rusqlite::params![rule.rule_type, rule.pattern, id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
 }
 
+/// Returns `None` when a rule of the same type already has this pattern.
 pub fn create_tts_cleaning_rule(
     pool: &DbPool,
-    rule_type: &str,
-    pattern: &str,
-    replacement: Option<&str>,
-    language: &str,
-    priority: i64,
-) -> Result<i64> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO tts_cleaning_rules (rule_type, pattern, replacement, language, priority) VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![rule_type, pattern, replacement, language, priority],
+    rule: &TtsCleaningRuleWrite<'_>,
+) -> Result<Option<String>> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let id = uuid::Uuid::new_v4().to_string();
+    if tts_rule_duplicate(&tx, &id, rule)? {
+        return Ok(None);
+    }
+    tx.execute(
+        "INSERT INTO tts_cleaning_rules (id, rule_type, pattern, replacement, match_mode, case_insensitive, language, description, priority, is_active) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        rusqlite::params![id, rule.rule_type, rule.pattern, rule.replacement, rule.match_mode, rule.case_insensitive, rule.language, rule.description, rule.priority, rule.is_active],
     )?;
-    Ok(conn.last_insert_rowid())
+    record_core_capture_tx(
+        &tx,
+        crate::sync::core_registry::CoreSyncResourceKind::TtsReadingRule,
+        id.clone(),
+        crate::sync::runtime::SqlWriteAction::Insert,
+        tts_rule_changed_fields(rule),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(Some(id))
 }
 
-pub fn update_tts_cleaning_rule(pool: &DbPool, params: &UpdateTtsCleaningRule<'_>) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE tts_cleaning_rules SET rule_type = ?2, pattern = ?3, replacement = ?4, language = ?5, is_active = ?6, priority = ?7 WHERE id = ?1",
-        rusqlite::params![params.id, params.rule_type, params.pattern, params.replacement, params.language, params.is_active, params.priority],
-    )?;
-    Ok(())
+/// What an update of a speech rule found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleUpdate {
+    Saved,
+    NotFound,
+    Duplicate,
 }
 
-pub fn delete_tts_cleaning_rule(pool: &DbPool, id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
+pub fn update_tts_cleaning_rule(
+    pool: &DbPool,
+    id: &str,
+    rule: &TtsCleaningRuleWrite<'_>,
+) -> Result<RuleUpdate> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    if tts_rule_duplicate(&tx, id, rule)? {
+        return Ok(RuleUpdate::Duplicate);
+    }
+    let changed = tx.execute(
+        "UPDATE tts_cleaning_rules SET rule_type = ?2, pattern = ?3, replacement = ?4, match_mode = ?5, case_insensitive = ?6, language = ?7, description = ?8, priority = ?9, is_active = ?10 WHERE id = ?1",
+        rusqlite::params![id, rule.rule_type, rule.pattern, rule.replacement, rule.match_mode, rule.case_insensitive, rule.language, rule.description, rule.priority, rule.is_active],
+    )?;
+    if changed == 0 {
+        return Ok(RuleUpdate::NotFound);
+    }
+    record_core_capture_tx(
+        &tx,
+        crate::sync::core_registry::CoreSyncResourceKind::TtsReadingRule,
+        id.to_string(),
+        crate::sync::runtime::SqlWriteAction::Update,
+        tts_rule_changed_fields(rule),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(RuleUpdate::Saved)
+}
+
+pub fn delete_tts_cleaning_rule(pool: &DbPool, id: &str) -> Result<bool> {
+    delete_speech_rule(
+        pool,
         "DELETE FROM tts_cleaning_rules WHERE id = ?1",
-        rusqlite::params![id],
+        crate::sync::core_registry::CoreSyncResourceKind::TtsReadingRule,
+        id,
+    )
+}
+
+fn delete_speech_rule(
+    pool: &DbPool,
+    sql: &str,
+    kind: crate::sync::core_registry::CoreSyncResourceKind,
+    id: &str,
+) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let changed = tx.execute(sql, rusqlite::params![id])?;
+    if changed > 0 {
+        let mut fields = BTreeMap::new();
+        fields.insert("id".to_string(), field_string(id));
+        record_core_capture_tx(
+            &tx,
+            kind,
+            id.to_string(),
+            crate::sync::runtime::SqlWriteAction::Delete,
+            fields,
+            None,
+        )?;
+    }
+    tx.commit()?;
+    Ok(changed > 0)
+}
+
+// --- STT Corrections ---
+
+const STT_CORRECTION_COLS: &str = "id, heard, replacement, match_mode, case_insensitive, language, description, priority, is_active, use_count, last_used_at";
+
+/// Replicated field set of an `stt_corrections` row. The usage counter and
+/// its timestamp are what THIS node transcribed, so they never travel.
+fn stt_correction_changed_fields(
+    rule: &SttCorrectionWrite<'_>,
+) -> BTreeMap<String, crate::sync::ledger::FieldValue> {
+    use crate::sync::ledger::FieldValue;
+    let mut fields = BTreeMap::new();
+    fields.insert("heard".to_string(), field_string(rule.heard));
+    fields.insert("replacement".to_string(), field_string(rule.replacement));
+    fields.insert("match_mode".to_string(), field_string(rule.match_mode));
+    fields.insert(
+        "case_insensitive".to_string(),
+        FieldValue::Bool(rule.case_insensitive),
+    );
+    fields.insert("language".to_string(), field_string(rule.language));
+    fields.insert(
+        "description".to_string(),
+        field_optional_string(rule.description),
+    );
+    fields.insert("priority".to_string(), FieldValue::I64(rule.priority));
+    fields.insert("is_active".to_string(), FieldValue::Bool(rule.is_active));
+    fields
+}
+
+fn row_to_stt_correction(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbSttCorrection> {
+    Ok(DbSttCorrection {
+        id: row.get(0)?,
+        heard: row.get(1)?,
+        replacement: row.get(2)?,
+        match_mode: row.get(3)?,
+        case_insensitive: row.get(4)?,
+        language: row.get(5)?,
+        description: row.get(6)?,
+        priority: row.get(7)?,
+        is_active: row.get(8)?,
+        use_count: row.get(9)?,
+        last_used_at: row.get(10)?,
+    })
+}
+
+/// Every correction, in the order they are applied (highest priority first).
+pub fn list_stt_corrections(pool: &DbPool) -> Result<Vec<DbSttCorrection>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {} FROM stt_corrections ORDER BY priority DESC, created_at, id",
+        STT_CORRECTION_COLS
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_stt_correction)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn create_stt_correction(pool: &DbPool, rule: &SttCorrectionWrite<'_>) -> Result<String> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let id = uuid::Uuid::new_v4().to_string();
+    tx.execute(
+        "INSERT INTO stt_corrections (id, heard, replacement, match_mode, case_insensitive, language, description, priority, is_active) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        rusqlite::params![id, rule.heard, rule.replacement, rule.match_mode, rule.case_insensitive, rule.language, rule.description, rule.priority, rule.is_active],
     )?;
+    record_core_capture_tx(
+        &tx,
+        crate::sync::core_registry::CoreSyncResourceKind::SttCorrection,
+        id.clone(),
+        crate::sync::runtime::SqlWriteAction::Insert,
+        stt_correction_changed_fields(rule),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Returns false when no correction has `id`.
+pub fn update_stt_correction(
+    pool: &DbPool,
+    id: &str,
+    rule: &SttCorrectionWrite<'_>,
+) -> Result<bool> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let changed = tx.execute(
+        "UPDATE stt_corrections SET heard = ?2, replacement = ?3, match_mode = ?4, case_insensitive = ?5, language = ?6, description = ?7, priority = ?8, is_active = ?9, updated_at = datetime('now') WHERE id = ?1",
+        rusqlite::params![id, rule.heard, rule.replacement, rule.match_mode, rule.case_insensitive, rule.language, rule.description, rule.priority, rule.is_active],
+    )?;
+    if changed > 0 {
+        record_core_capture_tx(
+            &tx,
+            crate::sync::core_registry::CoreSyncResourceKind::SttCorrection,
+            id.to_string(),
+            crate::sync::runtime::SqlWriteAction::Update,
+            stt_correction_changed_fields(rule),
+            None,
+        )?;
+    }
+    tx.commit()?;
+    Ok(changed > 0)
+}
+
+pub fn delete_stt_correction(pool: &DbPool, id: &str) -> Result<bool> {
+    delete_speech_rule(
+        pool,
+        "DELETE FROM stt_corrections WHERE id = ?1",
+        crate::sync::core_registry::CoreSyncResourceKind::SttCorrection,
+        id,
+    )
+}
+
+/// Settings key marking that the speech rules written before they replicated
+/// were captured.
+const SPEECH_RULES_LEDGER_BACKFILL_KEY: &str = "speech_rules_ledger_backfill";
+
+/// One-shot capture of the STT corrections and TTS reading rules an upgraded
+/// node already holds, so they reach its peers. A factory TTS rule still
+/// equal to what migration 231 wrote is skipped: every node has that same row
+/// under the same id, and capturing it again at upgrade time would let a late
+/// upgrader overwrite a peer's newer edit of it.
+pub fn backfill_speech_rule_captures(pool: &DbPool) -> Result<usize> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let done: Option<String> = tx
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            rusqlite::params![SPEECH_RULES_LEDGER_BACKFILL_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if done.is_some() {
+        return Ok(0);
+    }
+    let mut emitted = 0usize;
+    for row in select_stt_corrections(&tx)? {
+        record_core_capture_tx(
+            &tx,
+            crate::sync::core_registry::CoreSyncResourceKind::SttCorrection,
+            row.id.clone(),
+            crate::sync::runtime::SqlWriteAction::Insert,
+            stt_correction_changed_fields(&stt_write_of(&row)),
+            None,
+        )?;
+        emitted += 1;
+    }
+    for row in select_tts_rules(&tx)? {
+        if crate::db::migrations::is_factory_tts_rule(&row) {
+            continue;
+        }
+        record_core_capture_tx(
+            &tx,
+            crate::sync::core_registry::CoreSyncResourceKind::TtsReadingRule,
+            row.id.clone(),
+            crate::sync::runtime::SqlWriteAction::Insert,
+            tts_rule_changed_fields(&tts_write_of(&row)),
+            None,
+        )?;
+        emitted += 1;
+    }
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, '1')",
+        rusqlite::params![SPEECH_RULES_LEDGER_BACKFILL_KEY],
+    )?;
+    tx.commit()?;
+    Ok(emitted)
+}
+
+fn select_stt_corrections(tx: &rusqlite::Transaction<'_>) -> Result<Vec<DbSttCorrection>> {
+    let mut stmt = tx.prepare(&format!(
+        "SELECT {STT_CORRECTION_COLS} FROM stt_corrections"
+    ))?;
+    let rows = stmt
+        .query_map([], row_to_stt_correction)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn select_tts_rules(tx: &rusqlite::Transaction<'_>) -> Result<Vec<DbTtsCleaningRule>> {
+    let mut stmt = tx.prepare(&format!("SELECT {TTS_RULE_COLS} FROM tts_cleaning_rules"))?;
+    let rows = stmt
+        .query_map([], row_to_tts_rule)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+fn stt_write_of(row: &DbSttCorrection) -> SttCorrectionWrite<'_> {
+    SttCorrectionWrite {
+        heard: &row.heard,
+        replacement: &row.replacement,
+        match_mode: &row.match_mode,
+        case_insensitive: row.case_insensitive,
+        language: &row.language,
+        description: row.description.as_deref(),
+        priority: row.priority,
+        is_active: row.is_active,
+    }
+}
+
+fn tts_write_of(row: &DbTtsCleaningRule) -> TtsCleaningRuleWrite<'_> {
+    TtsCleaningRuleWrite {
+        rule_type: &row.rule_type,
+        pattern: &row.pattern,
+        replacement: row.replacement.as_deref().unwrap_or(""),
+        match_mode: &row.match_mode,
+        case_insensitive: row.case_insensitive,
+        language: &row.language,
+        description: row.description.as_deref(),
+        priority: row.priority,
+        is_active: row.is_active,
+    }
+}
+
+/// Adds the hits of one transcription to each correction's usage counter.
+pub fn record_stt_correction_hits(pool: &DbPool, hits: &[(String, u64)]) -> Result<()> {
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    {
+        let mut stmt = tx.prepare_cached(
+            "UPDATE stt_corrections SET use_count = use_count + ?2, last_used_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1",
+        )?;
+        for (id, count) in hits {
+            stmt.execute(rusqlite::params![id, *count as i64])?;
+        }
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -12090,14 +12742,28 @@ const USER_ACCOUNT_COLS: &str =
     "id, username, password_hash, display_name, email, is_active, is_admin, must_change_password, \
      sso_provider, sso_subject, last_login_at, created_at, updated_at, role";
 
+/// Whether an account role is the administrator's; an error for what is no role.
+fn is_admin_role(role: &str) -> Result<bool> {
+    match role {
+        "user" | "power_user" => Ok(false),
+        "admin" => Ok(true),
+        _ => anyhow::bail!("Nieprawidłowa rola: {}", role),
+    }
+}
+
+/// The role in the default organization an account starts with.
+fn first_org_role(account_role: &str) -> &'static str {
+    match account_role {
+        "admin" => "role-org-admin",
+        "power_user" => "role-org-operator",
+        _ => "role-org-viewer",
+    }
+}
+
 /// Ustaw role usera. Akceptuje tylko 'user' | 'power_user' | 'admin'.
 /// is_admin jest synchronizowany automatycznie (role='admin' → is_admin=1).
 pub fn set_user_role(pool: &DbPool, user_id: &str, role: &str) -> Result<()> {
-    let role = match role {
-        "user" | "power_user" | "admin" => role,
-        _ => anyhow::bail!("Nieprawidłowa rola: {}", role),
-    };
-    let is_admin = role == "admin";
+    let is_admin = is_admin_role(role)?;
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
     let rows_affected = tx.execute(
@@ -12119,7 +12785,7 @@ pub fn set_user_role(pool: &DbPool, user_id: &str, role: &str) -> Result<()> {
             fields,
             None,
         )?;
-        bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
     }
     tx.commit()?;
     Ok(())
@@ -12154,22 +12820,117 @@ pub fn create_user_account(
 ) -> Result<String> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let account = NewUserAccount {
+        username,
+        password_hash,
+        display_name,
+        email,
+        role: "user",
+    };
+    let id = insert_user_account_tx(&tx, &account)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+pub struct NewUserAccount<'a> {
+    pub username: &'a str,
+    pub password_hash: &'a str,
+    pub display_name: &'a str,
+    pub email: &'a str,
+    /// `user`, `power_user` or `admin`.
+    pub role: &'a str,
+}
+
+fn insert_user_account_tx(
+    tx: &rusqlite::Transaction<'_>,
+    account: &NewUserAccount<'_>,
+) -> Result<String> {
+    let is_admin = is_admin_role(account.role)?;
     let id = uuid::Uuid::new_v4().to_string();
     tx.execute(
-        "INSERT INTO user_accounts (id, username, password_hash, display_name, email) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![id, username, password_hash, display_name, email],
+        "INSERT INTO user_accounts \
+         (id, username, password_hash, display_name, email, role, is_admin) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![
+            id,
+            account.username,
+            account.password_hash,
+            account.display_name,
+            account.email,
+            account.role,
+            is_admin
+        ],
     )?;
+    let mut fields = user_account_changed_fields(
+        Some(account.username),
+        Some(account.display_name),
+        Some(account.email),
+        Some(true),
+    );
+    fields.insert("role".to_string(), field_string(account.role));
+    fields.insert("is_admin".to_string(), field_bool(is_admin));
     record_core_capture_tx(
-        &tx,
+        tx,
         crate::sync::core_registry::CoreSyncResourceKind::UserAccount,
         id.clone(),
         crate::sync::runtime::SqlWriteAction::Insert,
-        user_account_changed_fields(Some(username), Some(display_name), Some(email), Some(true)),
+        fields,
         None,
     )?;
+    if is_admin {
+        bump_every_sync_permission_epoch_with_conn(tx)?;
+    }
+    Ok(id)
+}
+
+/// Creates an account with what it may do: its role, its membership of the
+/// default organization and its groups. Without that membership a session has no
+/// organization, and everything scoped to one refuses it. Nothing is written
+/// when any part of the request is wrong.
+pub fn create_user_account_with_rights(
+    pool: &DbPool,
+    account: &NewUserAccount<'_>,
+    group_ids: &[String],
+) -> Result<String> {
+    use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID};
+    let mut conn = acquire(pool)?;
+    let tx = conn.transaction()?;
+    let id = insert_user_account_tx(&tx, account)?;
+    let org_role = first_org_role(account.role);
+    org_repo::add_membership_tx(&tx, DEFAULT_ORG_ID, &id, org_role, "system")?;
+    for group_id in group_ids {
+        add_user_to_group_tx(&tx, group_id, &id)
+            .map_err(|e| anyhow::anyhow!("group '{group_id}': {e}"))?;
+    }
     tx.commit()?;
     Ok(id)
+}
+
+/// The first membership of an account that has just been activated: the backfill
+/// of v236 passed it over. One that has or had a membership anywhere gets none,
+/// since somebody has already decided about it.
+fn add_first_membership_tx(tx: &rusqlite::Transaction<'_>, user_id: &str) -> Result<bool> {
+    let undecided: Option<String> = tx
+        .query_row(
+            "SELECT role FROM user_accounts WHERE id = ?1 \
+             AND NOT EXISTS (SELECT 1 FROM org_memberships WHERE user_id = ?1) \
+             AND NOT EXISTS (SELECT 1 FROM core_resource_versions \
+                             WHERE resource_type = 'core.org_membership' \
+                               AND substr(resource_id, -length(?1) - 1) = ':' || ?1)",
+            [user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(role) = undecided else {
+        return Ok(false);
+    };
+    Ok(crate::services::org::repo::add_membership_tx(
+        tx,
+        crate::services::org::DEFAULT_ORG_ID,
+        user_id,
+        first_org_role(&role),
+        "system",
+    )?)
 }
 
 /// Pobiera uzytkownika po nazwie z tabeli user_accounts.
@@ -12247,6 +13008,14 @@ pub fn update_user_account(
 ) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let was_active: Option<bool> = tx
+        .query_row(
+            "SELECT is_active FROM user_accounts WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let mut joined = false;
     let rows_affected = tx.execute(
         "UPDATE user_accounts SET display_name = ?1, email = ?2, is_active = ?3, \
          updated_at = datetime('now') WHERE id = ?4",
@@ -12261,9 +13030,16 @@ pub fn update_user_account(
             user_account_changed_fields(None, Some(display_name), Some(email), Some(is_active)),
             None,
         )?;
-        bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+        if was_active != Some(is_active) {
+            bump_every_sync_permission_epoch_with_conn(&tx)?;
+            joined = is_active && add_first_membership_tx(&tx, id)?;
+        }
     }
     tx.commit()?;
+    drop(conn);
+    if joined {
+        crate::services::org::repo::membership_changed(crate::services::org::DEFAULT_ORG_ID, id);
+    }
     Ok(())
 }
 
@@ -12276,6 +13052,7 @@ pub fn update_user_account(
 pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    let mut left_orgs = Vec::new();
     let rows_affected = tx.execute(
         "DELETE FROM user_accounts WHERE id = ?1",
         rusqlite::params![id],
@@ -12289,6 +13066,8 @@ pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Resu
         crate::provider_accounts::repository::forget_user_tx(&tx, id, actor)?;
         // Same reasoning for org positions: the person no longer holds any.
         crate::services::org_structure::end_user_assignments_everywhere_tx(&tx, id, actor)?;
+        // `org_memberships` has no FK to this table either.
+        left_orgs = crate::services::org::repo::remove_account_memberships_tx(&tx, id)?;
         let mut fields = BTreeMap::new();
         fields.insert("id".to_string(), field_string(id));
         record_core_capture_tx(
@@ -12299,9 +13078,13 @@ pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Resu
             fields,
             None,
         )?;
-        bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
     }
     tx.commit()?;
+    drop(conn);
+    for org_id in &left_orgs {
+        crate::services::org::repo::membership_changed(org_id, id);
+    }
     Ok(())
 }
 
@@ -12391,13 +13174,24 @@ pub fn group_member_counts(pool: &DbPool) -> Result<std::collections::HashMap<St
 pub fn add_user_to_group(pool: &DbPool, group_id: &str, user_id: &str) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
+    add_user_to_group_tx(&tx, group_id, user_id)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn add_user_to_group_tx(
+    tx: &rusqlite::Transaction<'_>,
+    group_id: &str,
+    user_id: &str,
+) -> Result<()> {
     let rows_affected = tx.execute(
         "INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?1, ?2)",
         rusqlite::params![group_id, user_id],
     )?;
     if rows_affected > 0 {
+        bump_every_sync_permission_epoch_with_conn(tx)?;
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::GroupMember,
             group_member_resource_id(group_id, user_id),
             crate::sync::runtime::SqlWriteAction::Insert,
@@ -12405,7 +13199,6 @@ pub fn add_user_to_group(pool: &DbPool, group_id: &str, user_id: &str) -> Result
             None,
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 
@@ -12418,6 +13211,7 @@ pub fn remove_user_from_group(pool: &DbPool, group_id: &str, user_id: &str) -> R
         rusqlite::params![group_id, user_id],
     )?;
     if rows_affected > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
         record_core_capture_tx(
             &tx,
             crate::sync::core_registry::CoreSyncResourceKind::GroupMember,
@@ -12650,7 +13444,7 @@ pub fn list_org_user_names(pool: &DbPool, org_id: &str) -> Result<Vec<(String, S
 
 /// Whether `user_id` is an active member of `org_id`.
 pub fn is_active_org_member(pool: &DbPool, org_id: &str, user_id: &str) -> Result<bool> {
-    let conn = acquire(pool)?;
+    let conn = acquire_read(pool)?;
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM user_accounts u \
          JOIN org_memberships m ON m.user_id = u.id \
@@ -12889,6 +13683,7 @@ pub fn update_group(pool: &DbPool, id: &str, name: &str, description: &str) -> R
         rusqlite::params![name, description, id],
     )?;
     if rows_affected > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
         record_core_capture_tx(
             &tx,
             crate::sync::core_registry::CoreSyncResourceKind::UserGroup,
@@ -12946,6 +13741,7 @@ pub fn delete_group(pool: &DbPool, id: &str) -> Result<()> {
         rusqlite::params![id],
     )?;
     if rows_affected > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
         // Same reason as `delete_user_account`: an account grant naming a group
         // that no longer exists would stay in the table as an access rule
         // pointing at nothing.
@@ -12968,26 +13764,6 @@ pub fn delete_group(pool: &DbPool, id: &str) -> Result<()> {
 // =============================================================================
 // Addon Permissions (tabela addon_permissions - migracja 14)
 // =============================================================================
-
-/// Ustawia (INSERT OR REPLACE) uprawnienie addonu (boolean: przyznane/nieprzyznane).
-pub fn set_addon_permission(
-    pool: &DbPool,
-    addon_id: &str,
-    subject_type: &str,
-    subject_id: i64,
-    permission_id: &str,
-    granted: bool,
-) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO addon_permissions (addon_id, subject_type, subject_id, permission_id, granted) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT(addon_id, subject_type, subject_id, permission_id) \
-         DO UPDATE SET granted = excluded.granted",
-        rusqlite::params![addon_id, subject_type, subject_id, permission_id, granted as i32],
-    )?;
-    Ok(())
-}
 
 /// Pobiera wszystkie uprawnienia danego addonu.
 pub fn get_addon_permissions(pool: &DbPool, addon_id: &str) -> Result<Vec<AddonPermission>> {
@@ -13114,7 +13890,7 @@ pub fn log_audit_tx(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn log_audit_conn(
+pub(crate) fn log_audit_conn(
     conn: &rusqlite::Connection,
     user_id: Option<&str>,
     addon_id: Option<&str>,
@@ -13902,7 +14678,9 @@ pub fn delete_sso_provider(pool: &DbPool, id: i64) -> Result<()> {
 // SSO Users - tworzenie i wyszukiwanie uzytkownikow SSO
 // =============================================================================
 
-/// Tworzy uzytkownika z logowaniem SSO (bez hasla).
+/// Creates an account that logs in through SSO (no password), as a viewer of
+/// the default organization: without a membership its session has no organization
+/// and every request filtered by one is refused.
 pub fn create_user_account_sso(
     pool: &DbPool,
     username: &str,
@@ -13938,6 +14716,8 @@ pub fn create_user_account_sso(
         user_account_changed_fields(Some(username), Some(display_name), Some(email), Some(true)),
         None,
     )?;
+    let org_id = crate::services::org::DEFAULT_ORG_ID;
+    crate::services::org::repo::add_membership_tx(&tx, org_id, &id, "role-org-viewer", "system")?;
     tx.commit()?;
     Ok(id)
 }
@@ -14142,12 +14922,16 @@ pub fn update_trusted_node_addresses(pool: &DbPool, node_id: &str, addresses: &s
 
 /// Usuwa zaufany node z bazy
 pub fn remove_trusted_node(pool: &DbPool, node_id: &str) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "DELETE FROM trusted_nodes WHERE node_id = ?1",
-        rusqlite::params![node_id],
-    )?;
-    Ok(())
+    with_writer_tx(pool, |tx| {
+        tx.execute(
+            "DELETE FROM trusted_nodes WHERE node_id = ?1",
+            rusqlite::params![node_id],
+        )?;
+        // What the node said of the organizations it cleared is not shown once
+        // it is out of the mesh.
+        erasures::forget_unshown_finished_tx(tx)?;
+        Ok(())
+    })
 }
 
 /// Zwraca ostatni utrwalony czas udanego polaczenia (`peer_persisted.last_seen_ms`,
@@ -14299,16 +15083,7 @@ pub fn ensure_trusted_nodes_in_sync_identity(pool: &DbPool) -> Result<usize> {
     // promptly - the same machinery that already backfills permission grants. Only
     // bump when a row actually changed, so a steady-state restart is a no-op.
     if changed > 0 {
-        let org_ids: Vec<String> = {
-            let mut stmt = conn.prepare("SELECT org_id FROM organizations ORDER BY org_id ASC")?;
-            let ids = stmt
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            ids
-        };
-        for org_id in org_ids {
-            bump_sync_permission_epoch_with_conn(&conn, &org_id)?;
-        }
+        bump_every_sync_permission_epoch_with_conn(&conn)?;
     }
     Ok(changed)
 }
@@ -14375,6 +15150,14 @@ pub fn ensure_local_node_in_sync_identity(
          WHERE settings.value <> ?2",
         rusqlite::params![LOCAL_NODE_ID_SETTING, node_id],
     )?;
+    // What was written before this installation had an id was stamped under the
+    // placeholder, and is about to be sent under this id.
+    for table in ["core_resource_versions", "__tentaflow_core_sync_captures"] {
+        conn.execute(
+            &format!("UPDATE {table} SET hlc_node = ?1 WHERE hlc_node = ?2"),
+            [node_id, crate::sync::runtime::UNIDENTIFIED_NODE],
+        )?;
+    }
     // `operator = 1` on the row a node creates for ITSELF is the bootstrap of the
     // organization's operator list: a fresh install has exactly one node, and its
     // admin has to be able to act somewhere. It grants nothing on any other node
@@ -14551,7 +15334,7 @@ pub fn upsert_sync_node_identity(
         fields,
         owner_user_id.map(|id| id.to_string()),
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -14825,7 +15608,7 @@ pub fn assign_node_to_user(
         fields,
         created_by.map(|id| id.to_string()),
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -14861,9 +15644,28 @@ pub fn revoke_node_user_assignment(
         fields,
         None,
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, crate::services::org::DEFAULT_ORG_ID)?;
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
+}
+
+/// A peer can act for a member only during its active assignment.
+pub(crate) fn node_assigned_to_member(
+    pool: &DbPool,
+    node_id: &str,
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool> {
+    let conn = acquire_read(pool)?;
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM node_user_assignments a \
+         JOIN user_accounts u ON u.id = a.user_id \
+         JOIN org_memberships m ON m.user_id = u.id \
+         WHERE a.node_id = ?1 AND m.org_id = ?2 AND u.id = ?3 AND u.is_active = 1 \
+           AND julianday(a.valid_from) <= julianday('now') AND a.valid_until IS NULL)",
+        rusqlite::params![node_id, org_id, user_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Lista aktywnych przypisan danego node/device.
@@ -15082,6 +15884,25 @@ pub fn upsert_sync_resource_acl(
     bump_sync_permission_epoch_with_conn(&tx, org_id)?;
     tx.commit()?;
     Ok(())
+}
+
+/// A table-wide authority check covers every row only when no logical
+/// or physical resource has an override. The caller must fence the scan
+/// with the same permission epoch that covered this lookup.
+pub(crate) fn has_sync_row_rules(
+    pool: &DbPool,
+    org_id: &str,
+    addon_id: &str,
+    resource_type: &str,
+) -> Result<bool> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM sync_resource_acl
+          WHERE org_id=?1 AND addon_id=?2 AND resource_type=?3 AND resource_id<>'')
+        OR EXISTS(SELECT 1 FROM sync_policies
+          WHERE org_id=?1 AND addon_id=?2 AND resource_type IN (?3,'') AND resource_id<>'' AND is_enabled=1)",
+    )?;
+    Ok(stmt.query_row([org_id, addon_id, resource_type], |row| row.get(0))?)
 }
 
 /// Pobiera metadata dostepu zasobu.
@@ -15528,8 +16349,11 @@ fn is_user_org_admin_with_conn(
             rusqlite::params![user_id],
             |row| row.get::<_, bool>(0),
         )
-        .optional()?
-        .unwrap_or(false);
+        .optional()?;
+    // Neither flag nor membership counts for an account that is not active.
+    let Some(is_admin) = is_admin else {
+        return Ok(false);
+    };
     if is_admin {
         return Ok(true);
     }
@@ -15706,9 +16530,29 @@ pub fn upsert_sync_policy(
         fields,
         None,
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, org_id)?;
+    bump_sync_policy_epochs_with_conn(&tx, org_id, addon_id)?;
     tx.commit()?;
     Ok(())
+}
+
+/// What a changed sync policy, local or applied from a peer, moves. A core
+/// policy of the default organization is also the policy of every organization
+/// without core policies of its own (`get_effective_sync_policy_with_conn`), so
+/// it moves every epoch: their cached targets go, and a wider policy sends
+/// their operations to the nodes it now lets in. Any other policy moves the
+/// epoch of its own organization.
+pub(crate) fn bump_sync_policy_epochs_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+    addon_id: &str,
+) -> Result<()> {
+    if org_id == crate::services::org::DEFAULT_ORG_ID
+        && addon_id == crate::sync::core_registry::CORE_SYNC_ADDON_ID
+    {
+        bump_every_sync_permission_epoch_with_conn(conn)
+    } else {
+        bump_sync_permission_epoch_with_conn(conn, org_id).map(|_| ())
+    }
 }
 
 /// Pobiera najbardziej szczegolna aktywna polityke dla zasobu.
@@ -15777,7 +16621,55 @@ pub fn list_sync_targets_for_resource(
     }
 }
 
+/// The policy of the organization itself wins. `ensure_default_core_sync_policies`
+/// seeds the core policies for the default organization only, so a core resource
+/// of another organization that has no policy of its own for it (enabled or not)
+/// takes the default organization's one: an organization made in the console then
+/// reaches the same nodes as the default one. Sender (`list_sync_targets_for_resource`)
+/// and receiver (`peer_target_allowed`) both decide here, so they agree without
+/// any rows of their own.
 fn get_effective_sync_policy_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+    addon_id: &str,
+    resource_type: &str,
+    resource_id: &str,
+) -> Result<Option<SyncPolicy>> {
+    if let Some(policy) =
+        enabled_org_sync_policy_with_conn(conn, org_id, addon_id, resource_type, resource_id)?
+    {
+        return Ok(Some(policy));
+    }
+    if addon_id != crate::sync::core_registry::CORE_SYNC_ADDON_ID
+        || org_id == crate::services::org::DEFAULT_ORG_ID
+    {
+        return Ok(None);
+    }
+    let has_disabled_own: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM sync_policies \
+             WHERE org_id = ?1 \
+               AND addon_id = ?2 \
+               AND (resource_type = ?3 OR resource_type = '') \
+               AND (resource_id = ?4 OR resource_id = ''))",
+        )?
+        .query_row(
+            rusqlite::params![org_id, addon_id, resource_type, resource_id],
+            |row| row.get(0),
+        )?;
+    if has_disabled_own {
+        return Ok(None);
+    }
+    enabled_org_sync_policy_with_conn(
+        conn,
+        crate::services::org::DEFAULT_ORG_ID,
+        addon_id,
+        resource_type,
+        resource_id,
+    )
+}
+
+fn enabled_org_sync_policy_with_conn(
     conn: &rusqlite::Connection,
     org_id: &str,
     addon_id: &str,
@@ -16055,7 +16947,9 @@ pub fn create_default_addon_resource_limits(pool: &DbPool, addon_id: &str) -> Re
 // =============================================================================
 
 /// Dodaje node do listy revoked. `revoked_at` is the fleet-wide revocation
-/// time (UTC `%Y-%m-%d %H:%M:%S`); a repeated revocation moves it forward.
+/// time (UTC `%Y-%m-%d %H:%M:%S`); a repeated revocation moves it forward,
+/// compared as times, and a stored one that is no such time gives way to it
+/// (audit R6).
 pub fn add_revoked_node(
     pool: &DbPool,
     node_id: &str,
@@ -16067,7 +16961,9 @@ pub fn add_revoked_node(
         "INSERT INTO revoked_nodes (node_id, revoked_by, revoked_at) VALUES (?1, ?2, ?3) \
          ON CONFLICT(node_id) DO UPDATE SET \
              revoked_by = excluded.revoked_by, \
-             revoked_at = MAX(revoked_at, excluded.revoked_at)",
+             revoked_at = CASE WHEN datetime(revoked_at) IS NULL \
+                 OR datetime(excluded.revoked_at) > datetime(revoked_at) \
+                 THEN excluded.revoked_at ELSE revoked_at END",
         rusqlite::params![node_id, revoked_by, revoked_at],
     )?;
     Ok(())
@@ -16503,6 +17399,7 @@ pub mod transcripts {
         pub llm_alias: Option<String>,
         pub tts_alias: Option<String>,
         pub flow_id: Option<String>,
+        pub assistant: Option<String>,
     }
 
     #[derive(Debug, Clone, Serialize)]
@@ -16554,7 +17451,7 @@ pub mod transcripts {
          s.backend_stt_model, s.backend_tts_model, s.backend_summarization_model, \
          s.backend_diarization_model, s.backend_streaming_latency_ms, \
          s.backend_enrolled_speakers, s.backend_total_participants, \
-         s.stt_alias, s.llm_alias, s.tts_alias, s.flow_id";
+         s.stt_alias, s.llm_alias, s.tts_alias, s.flow_id, s.assistant";
 
     fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
         Ok(SessionRow {
@@ -16589,6 +17486,7 @@ pub mod transcripts {
             llm_alias: row.get(28)?,
             tts_alias: row.get(29)?,
             flow_id: row.get(30)?,
+            assistant: row.get(31)?,
         })
     }
 
@@ -16772,13 +17670,14 @@ pub mod transcripts {
         llm_alias: &str,
         tts_alias: &str,
         flow_id: &str,
+        assistant: Option<&str>,
     ) -> Result<()> {
         let conn = pool.write().unwrap();
         conn.execute(
             "UPDATE meeting_sessions
-             SET stt_alias = ?2, llm_alias = ?3, tts_alias = ?4, flow_id = ?5
+             SET stt_alias = ?2, llm_alias = ?3, tts_alias = ?4, flow_id = ?5, assistant = ?6
              WHERE id = ?1",
-            rusqlite::params![id, stt_alias, llm_alias, tts_alias, flow_id],
+            rusqlite::params![id, stt_alias, llm_alias, tts_alias, flow_id, assistant],
         )?;
         Ok(())
     }
@@ -17070,20 +17969,49 @@ pub mod transcripts {
         out
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_meeting_summary(
         pool: &DbPool,
         session_id: i64,
         decisions_text: &str,
         summary_text: &str,
         model: &str,
+        stage: &str,
+        decision_sources: &[i64],
+        items: &[tentaflow_protocol::MeetingActionItemData],
     ) -> Result<i64> {
-        let conn = pool.write().unwrap();
-        conn.execute(
-            "INSERT INTO meeting_summaries (session_id, decisions_text, summary_text, model)
-             VALUES (?1, ?2, ?3, ?4)",
-            rusqlite::params![session_id, decisions_text, summary_text, model],
+        let sources = serde_json::to_string(decision_sources)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let mut conn = pool.write().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO meeting_summaries
+             (session_id, decisions_text, summary_text, model, stage, decision_sources)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            rusqlite::params![session_id, decisions_text, summary_text, model, stage, sources],
         )?;
-        Ok(conn.last_insert_rowid())
+        let id = tx.last_insert_rowid();
+        // Keep manual status independent of the model's view of current commitments.
+        tx.execute(
+            "UPDATE meeting_action_items SET in_current_notes=0
+             WHERE session_id=?1 AND in_current_notes=1",
+            [session_id],
+        )?;
+        for item in items {
+            let hash = action_item_content_hash(&item.owner, &item.task);
+            tx.execute(
+                "INSERT INTO meeting_action_items
+                 (session_id, owner, task, deadline, content_hash, source_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(session_id, content_hash) DO UPDATE SET
+                 deadline=excluded.deadline, source_ms=excluded.source_ms, in_current_notes=1,
+                 updated_at=CASE WHEN deadline IS NOT excluded.deadline OR source_ms IS NOT excluded.source_ms
+                                 THEN datetime('now') ELSE updated_at END",
+                rusqlite::params![session_id, item.owner, item.task, item.deadline, hash, item.source_ms],
+            )?;
+        }
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn list_summaries_for_meeting(
@@ -17093,7 +18021,7 @@ pub mod transcripts {
     ) -> Result<Vec<DbMeetingSummary>> {
         let conn = pool.read().unwrap();
         let mut stmt = conn.prepare_cached(
-            "SELECT id, session_id, created_at, decisions_text, summary_text, model
+            "SELECT id, session_id, created_at, decisions_text, summary_text, model, stage, decision_sources
              FROM meeting_summaries
              WHERE session_id = ?1
              ORDER BY created_at DESC, id DESC
@@ -17101,6 +18029,9 @@ pub mod transcripts {
         )?;
         let rows = stmt.query_map(rusqlite::params![session_id, limit as i64], |row| {
             Ok(DbMeetingSummary {
+                stage: row.get(6)?,
+                decision_sources: serde_json::from_str(&row.get::<_, String>(7)?)
+                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(7, rusqlite::types::Type::Text, Box::new(e)))?,
                 id: row.get(0)?,
                 session_id: row.get(1)?,
                 created_at: row.get(2)?,
@@ -17112,35 +18043,6 @@ pub mod transcripts {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Wstawia action item lub aktualizuje istniejacy (po content_hash). Przy
-    /// konflikcie nadpisuje `deadline` i odswieza `updated_at`. Zwraca id wiersza.
-    pub fn upsert_meeting_action_item(
-        pool: &DbPool,
-        session_id: i64,
-        owner: &str,
-        task: &str,
-        deadline: Option<&str>,
-    ) -> Result<i64> {
-        let hash = action_item_content_hash(owner, task);
-        let conn = pool.write().unwrap();
-        conn.execute(
-            "INSERT INTO meeting_action_items
-                (session_id, owner, task, deadline, content_hash)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(session_id, content_hash) DO UPDATE SET
-                deadline = excluded.deadline,
-                updated_at = datetime('now')",
-            rusqlite::params![session_id, owner, task, deadline, hash],
-        )?;
-        let id: i64 = conn.query_row(
-            "SELECT id FROM meeting_action_items
-             WHERE session_id = ?1 AND content_hash = ?2",
-            rusqlite::params![session_id, hash],
-            |row| row.get(0),
-        )?;
-        Ok(id)
-    }
-
     pub fn list_action_items_for_meeting(
         pool: &DbPool,
         session_id: i64,
@@ -17149,6 +18051,7 @@ pub mod transcripts {
         let conn = pool.read().unwrap();
         let map_row = |row: &rusqlite::Row| -> rusqlite::Result<DbMeetingActionItem> {
             Ok(DbMeetingActionItem {
+                source_ms: row.get(9)?,
                 id: row.get(0)?,
                 session_id: row.get(1)?,
                 owner: row.get(2)?,
@@ -17164,9 +18067,9 @@ pub mod transcripts {
             Some(s) => {
                 let mut stmt = conn.prepare_cached(
                     "SELECT id, session_id, owner, task, deadline, status,
-                            content_hash, created_at, updated_at
+                            content_hash, created_at, updated_at, source_ms
                      FROM meeting_action_items
-                     WHERE session_id = ?1 AND status = ?2
+                     WHERE session_id = ?1 AND in_current_notes = 1 AND status = ?2
                      ORDER BY created_at DESC, id DESC",
                 )?;
                 let iter = stmt.query_map(rusqlite::params![session_id, s], map_row)?;
@@ -17175,9 +18078,9 @@ pub mod transcripts {
             None => {
                 let mut stmt = conn.prepare_cached(
                     "SELECT id, session_id, owner, task, deadline, status,
-                            content_hash, created_at, updated_at
+                            content_hash, created_at, updated_at, source_ms
                      FROM meeting_action_items
-                     WHERE session_id = ?1
+                     WHERE session_id = ?1 AND in_current_notes = 1
                      ORDER BY created_at DESC, id DESC",
                 )?;
                 let iter = stmt.query_map(rusqlite::params![session_id], map_row)?;
@@ -17367,6 +18270,7 @@ pub fn set_addon_visibility(
             None,
         )?;
     }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -17377,11 +18281,16 @@ pub fn set_addon_visibility(
 /// a newer HLC and overwrite an admin's earlier "hidden" edit fleet-wide (LWW).
 pub fn seed_addon_visibility(pool: &DbPool, addon_id: &str, group_id: &str) -> Result<()> {
     let conn = acquire(pool)?;
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let changed = tx.execute(
         "INSERT INTO addon_visibility (addon_id, group_id, visible) VALUES (?1, ?2, 1) \
          ON CONFLICT(addon_id, group_id) DO NOTHING",
         rusqlite::params![addon_id, group_id],
     )?;
+    if changed > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -17447,6 +18356,7 @@ pub fn set_addon_admin_only(pool: &DbPool, addon_id: &str, admin_only: bool) -> 
         )
         .optional()?;
     if let Some(row) = row {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
         record_core_capture_tx(
             &tx,
             crate::sync::core_registry::CoreSyncResourceKind::AddonInstance,
@@ -17638,36 +18548,30 @@ pub fn is_addon_visible_to_user(pool: &DbPool, addon_id: &str, user_id: &str) ->
         .optional()?
         .unwrap_or(0);
     if admin_only != 0 {
-        let is_admin: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM group_members ugm \
-                 JOIN user_groups g ON g.id = ugm.group_id \
-                 WHERE ugm.user_id = ?1 AND g.name = 'admins'",
-                rusqlite::params![user_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
+        let is_admin: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM group_members ugm \
+             JOIN user_groups g ON g.id = ugm.group_id \
+             WHERE ugm.user_id = ?1 AND g.name = 'admins'",
+            rusqlite::params![user_id],
+            |row| row.get(0),
+        )?;
         return Ok(is_admin > 0);
     }
-    let any_rule: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM addon_visibility WHERE addon_id = ?1",
-            rusqlite::params![addon_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
+    let any_rule: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM addon_visibility WHERE addon_id = ?1",
+        rusqlite::params![addon_id],
+        |row| row.get(0),
+    )?;
     if any_rule == 0 {
         return Ok(true);
     }
-    let matched: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM addon_visibility v \
-             JOIN group_members ugm ON ugm.group_id = v.group_id \
-             WHERE v.addon_id = ?1 AND ugm.user_id = ?2 AND v.visible = 1",
-            rusqlite::params![addon_id, user_id],
-            |row| row.get(0),
-        )
-        .unwrap_or(0);
+    let matched: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM addon_visibility v \
+         JOIN group_members ugm ON ugm.group_id = v.group_id \
+         WHERE v.addon_id = ?1 AND ugm.user_id = ?2 AND v.visible = 1",
+        rusqlite::params![addon_id, user_id],
+        |row| row.get(0),
+    )?;
     Ok(matched > 0)
 }
 
@@ -17980,6 +18884,7 @@ pub fn upsert_permission(
             None,
         )?;
     }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -18032,6 +18937,7 @@ pub fn upsert_permission_default(
             None,
         )?;
     }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -18043,12 +18949,17 @@ pub fn upsert_permission_default(
 /// permission never blocks seeding the others.
 pub fn seed_permission_default(pool: &DbPool, addon_id: &str, permission_id: &str) -> Result<()> {
     let conn = acquire(pool)?;
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let changed = tx.execute(
         "INSERT INTO addon_permission_defaults (addon_id, permission_id, grant_mode) \
          VALUES (?1, ?2, 'allow') \
          ON CONFLICT(addon_id, permission_id) DO NOTHING",
         rusqlite::params![addon_id, permission_id],
     )?;
+    if changed > 0 {
+        bump_every_sync_permission_epoch_with_conn(&tx)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -18217,14 +19128,11 @@ fn log_audit_full_conn(
 /// Pobiera email uzytkownika po id (do wzbogacenia wpisow audytowych o target_user_email).
 pub fn get_user_email_by_id(pool: &DbPool, user_id: &str) -> Result<Option<String>> {
     let conn = acquire_read(pool)?;
-    let v: Option<String> = conn
-        .query_row(
-            "SELECT email FROM user_accounts WHERE id = ?1",
-            rusqlite::params![user_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(v)
+    Ok(conn.query_row(
+        "SELECT NULLIF(trim(email), '') FROM user_accounts WHERE id = ?1",
+        [user_id],
+        |row| row.get::<_, Option<String>>(0),
+    ).optional()?.flatten())
 }
 
 /// Rozwiazuje efektywne uprawnienie: admin_only > user explicit > group explicit > default > deny.
@@ -18246,15 +19154,13 @@ pub fn resolve_permission(
         .optional()?
         .unwrap_or(0);
     if admin_only != 0 {
-        let is_admin: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM group_members ugm \
+        let is_admin: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM group_members ugm \
                  JOIN user_groups g ON g.id = ugm.group_id \
                  WHERE ugm.user_id = ?1 AND g.name = 'admins'",
-                rusqlite::params![user_id],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
+            rusqlite::params![user_id],
+            |row| row.get(0),
+        )?;
         return Ok((is_admin > 0, "admin_only".to_string()));
     }
     // 2. user explicit (allow/deny)
@@ -18284,8 +19190,7 @@ pub fn resolve_permission(
         .query_map(rusqlite::params![addon_id, user_id, permission_id], |row| {
             row.get(0)
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .collect::<rusqlite::Result<_>>()?;
     if grants.iter().any(|g| g == "deny") {
         return Ok((false, "group".to_string()));
     }
@@ -19052,12 +19957,27 @@ pub fn get_addon_enabled(pool: &DbPool, addon_id: &str) -> Result<Option<bool>> 
 pub fn set_addon_enabled(pool: &DbPool, addon_id: &str, enabled: bool) -> Result<bool> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
-    let rows = tx.execute(
+    let current: Option<bool> = tx
+        .query_row(
+            "SELECT is_enabled FROM addons WHERE addon_id = ?1",
+            rusqlite::params![addon_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match current {
+        None => return Ok(false),
+        // Nothing to write or replicate: every node that applied the op
+        // would swap the runtime and reset its panels for a flag that did
+        // not change.
+        Some(current) if current == enabled => return Ok(true),
+        Some(_) => {}
+    }
+    tx.execute(
         "UPDATE addons SET is_enabled = ?2, updated_at = datetime('now') WHERE addon_id = ?1",
         rusqlite::params![addon_id, enabled as i64],
     )?;
     // Replicate the enable/disable to the mesh - bundled instances only.
-    if rows > 0 && addon_is_syncable_tx(&tx, addon_id)? {
+    if addon_is_syncable_tx(&tx, addon_id)? {
         let mut fields = BTreeMap::new();
         fields.insert(
             "is_enabled".to_string(),
@@ -19072,8 +19992,9 @@ pub fn set_addon_enabled(pool: &DbPool, addon_id: &str, enabled: bool) -> Result
             None,
         )?;
     }
+    bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
-    Ok(rows > 0)
+    Ok(true)
 }
 
 /// Column list (aliased `a.`) for an addon-instance sync snapshot - single
@@ -19197,6 +20118,21 @@ pub fn upsert_addon_config_value(
 ) -> Result<()> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    upsert_addon_config_value_tx(&tx, addon_id, key, value, is_secret, updated_by)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// [`upsert_addon_config_value`] joined to a caller's transaction, so a
+/// setting commits together with the audit row that records it.
+pub fn upsert_addon_config_value_tx(
+    tx: &rusqlite::Transaction<'_>,
+    addon_id: &str,
+    key: &str,
+    value: &str,
+    is_secret: bool,
+    updated_by: Option<&str>,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO addon_config (addon_id, key, value, is_secret, updated_by, updated_at) \
          VALUES (?1, ?2, ?3, ?4, ?5, datetime('now')) \
@@ -19210,7 +20146,7 @@ pub fn upsert_addon_config_value(
     // Replicate NON-secret config of bundled instances (secrets stay node-local
     // by design). If a previously-synced key flips to secret, emit a Delete so
     // peers drop the now-secret value instead of keeping a stale plaintext copy.
-    if addon_is_syncable_tx(&tx, addon_id)? {
+    if addon_is_syncable_tx(tx, addon_id)? {
         use crate::sync::core_registry::CoreSyncResourceKind::AddonConfig;
         use crate::sync::runtime::SqlWriteAction::{Delete, Insert};
         // Both actions carry addon_id+key (apply_addon_config reads them from the
@@ -19224,7 +20160,7 @@ pub fn upsert_addon_config_value(
             (Insert, addon_config_changed_fields(addon_id, key, value))
         };
         record_core_capture_tx(
-            &tx,
+            tx,
             AddonConfig,
             addon_config_resource_id(addon_id, key),
             action,
@@ -19232,7 +20168,6 @@ pub fn upsert_addon_config_value(
             updated_by.map(String::from),
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 
@@ -19243,16 +20178,27 @@ pub fn upsert_addon_config_value(
 pub fn delete_addon_config_value(pool: &DbPool, addon_id: &str, key: &str) -> Result<bool> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
+    let removed = delete_addon_config_value_tx(&tx, addon_id, key)?;
+    tx.commit()?;
+    Ok(removed)
+}
+
+/// [`delete_addon_config_value`] on the caller's transaction.
+pub fn delete_addon_config_value_tx(
+    tx: &rusqlite::Transaction<'_>,
+    addon_id: &str,
+    key: &str,
+) -> Result<bool> {
     let removed = tx.execute(
         "DELETE FROM addon_config WHERE addon_id = ?1 AND key = ?2",
         rusqlite::params![addon_id, key],
     )?;
-    if removed > 0 && addon_is_syncable_tx(&tx, addon_id)? {
+    if removed > 0 && addon_is_syncable_tx(tx, addon_id)? {
         let mut fields = BTreeMap::new();
         fields.insert("addon_id".to_string(), field_string(addon_id));
         fields.insert("key".to_string(), field_string(key));
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::AddonConfig,
             addon_config_resource_id(addon_id, key),
             crate::sync::runtime::SqlWriteAction::Delete,
@@ -19260,7 +20206,6 @@ pub fn delete_addon_config_value(pool: &DbPool, addon_id: &str, key: &str) -> Re
             None,
         )?;
     }
-    tx.commit()?;
     Ok(removed > 0)
 }
 
@@ -19273,6 +20218,15 @@ pub fn list_addon_config_prefixed(
     prefix: &str,
 ) -> Result<Vec<(String, String, String)>> {
     let conn = acquire_read(pool)?;
+    list_addon_config_prefixed_conn(&conn, addon_id, prefix)
+}
+
+/// [`list_addon_config_prefixed`] on a caller's connection or transaction.
+pub fn list_addon_config_prefixed_conn(
+    conn: &rusqlite::Connection,
+    addon_id: &str,
+    prefix: &str,
+) -> Result<Vec<(String, String, String)>> {
     let mut stmt = conn.prepare_cached(
         "SELECT key, value, updated_at FROM addon_config \
          WHERE addon_id = ?1 AND is_secret = 0 AND key LIKE ?2 || '%' ORDER BY key",
@@ -20294,15 +21248,35 @@ pub mod resource_permissions {
             .write()
             .map_err(|_| anyhow::anyhow!("resource_permissions: db lock poisoned"))?;
         let tx = conn.unchecked_transaction()?;
-        let affected = tx.execute(
+        clear_with_action_tx(
+            &tx,
+            resource_type,
+            resource_id,
+            subject_type,
+            subject_id,
+            action,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// [`clear_with_action`] inside the caller's transaction.
+    pub(crate) fn clear_with_action_tx(
+        tx: &rusqlite::Transaction<'_>,
+        resource_type: &str,
+        resource_id: &str,
+        subject_type: &str,
+        subject_id: &str,
+        action: &str,
+    ) -> Result<()> {
+        tx.execute(
             "DELETE FROM resource_permissions
              WHERE resource_type = ?1 AND resource_id = ?2
                AND subject_type = ?3 AND subject_id = ?4 AND action = ?5",
             rusqlite::params![resource_type, resource_id, subject_type, subject_id, action],
         )?;
-        let _ = affected;
         super::record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::ResourcePermission,
             super::resource_permission_resource_id_for_action(
                 resource_type,
@@ -20322,7 +21296,6 @@ pub mod resource_permissions {
             ),
             None,
         )?;
-        tx.commit()?;
         Ok(())
     }
 
@@ -20372,6 +21345,51 @@ pub mod resource_permissions {
             )?;
         }
         Ok(removed.len())
+    }
+
+    /// Writes every row of one resource to the sync ledger again inside the
+    /// caller's transaction, as if it were set now. Returns how many.
+    pub(crate) fn publish_resource_tx(
+        tx: &rusqlite::Transaction<'_>,
+        resource_type: &str,
+        resource_id: &str,
+    ) -> Result<usize> {
+        let rows: Vec<(String, String, String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT subject_type, subject_id, action, access_level FROM resource_permissions
+                 WHERE resource_type = ?1 AND resource_id = ?2",
+            )?;
+            let rows = stmt
+                .query_map(rusqlite::params![resource_type, resource_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for (subject_type, subject_id, action, access_level) in &rows {
+            super::record_core_capture_tx(
+                tx,
+                crate::sync::core_registry::CoreSyncResourceKind::ResourcePermission,
+                super::resource_permission_resource_id_for_action(
+                    resource_type,
+                    resource_id,
+                    subject_type,
+                    subject_id,
+                    action,
+                ),
+                crate::sync::runtime::SqlWriteAction::Insert,
+                super::resource_permission_changed_fields(
+                    resource_type,
+                    resource_id,
+                    subject_type,
+                    subject_id,
+                    action,
+                    Some(access_level),
+                ),
+                None,
+            )?;
+        }
+        Ok(rows.len())
     }
 
     /// Removes every row of one subject, of every resource type, inside the
@@ -21426,7 +22444,8 @@ pub struct CameraRow {
     pub camera_id: String,
     pub owner_addon_id: String,
     pub display_name: String,
-    pub vendor: String,
+    /// The column's CHECK constraint keeps it inside this vocabulary.
+    pub vendor: tentaflow_sdk_spec::CameraVendor,
     pub url: String,
     pub profile: String,
     pub target_fps: i64,
@@ -21435,8 +22454,10 @@ pub struct CameraRow {
     pub analysis_fps: i64,
     pub resolution_width: Option<i64>,
     pub resolution_height: Option<i64>,
-    pub retention_class: String,
-    pub status: String,
+    /// The column's CHECK constraint keeps it inside this vocabulary.
+    pub retention_class: tentaflow_sdk_spec::RetentionClass,
+    /// The column's CHECK constraint keeps it inside this vocabulary.
+    pub status: tentaflow_sdk_spec::CameraRunStatus,
     pub status_message: Option<String>,
     pub fps_actual: Option<f64>,
     pub last_frame_at: Option<i64>,
@@ -21473,7 +22494,7 @@ pub struct CameraPatch {
     pub analysis_fps: Option<i64>,
     pub resolution_width: Option<Option<i64>>,
     pub resolution_height: Option<Option<i64>>,
-    pub retention_class: Option<String>,
+    pub retention_class: Option<tentaflow_sdk_spec::RetentionClass>,
     pub profile: Option<String>,
     /// Per-camera analysis Flow id. Tri-state: `None` = untouched,
     /// `Some(None)` = clear (NULL), `Some(Some(id))` = assign.
@@ -21496,6 +22517,24 @@ pub struct CameraPatch {
     pub depth_camera_offset_m: Option<[f64; 3]>,
 }
 
+/// A text column whose CHECK constraint names exactly the variants of `T`; a
+/// value outside them is a row written around the schema and fails the read.
+#[cfg(feature = "camera")]
+fn camera_enum_column<T>(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+    parse: fn(&str) -> Option<T>,
+) -> rusqlite::Result<T> {
+    let text: String = row.get(index)?;
+    parse(&text).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            format!("unexpected camera column value '{text}'").into(),
+        )
+    })
+}
+
 #[cfg(feature = "camera")]
 fn row_to_camera(row: &rusqlite::Row<'_>) -> rusqlite::Result<CameraRow> {
     Ok(CameraRow {
@@ -21503,14 +22542,18 @@ fn row_to_camera(row: &rusqlite::Row<'_>) -> rusqlite::Result<CameraRow> {
         camera_id: row.get(1)?,
         owner_addon_id: row.get(2)?,
         display_name: row.get(3)?,
-        vendor: row.get(4)?,
+        vendor: camera_enum_column(row, 4, tentaflow_sdk_spec::CameraVendor::from_name)?,
         url: row.get(5)?,
         profile: row.get(6)?,
         target_fps: row.get(7)?,
         resolution_width: row.get(8)?,
         resolution_height: row.get(9)?,
-        retention_class: row.get(10)?,
-        status: row.get(11)?,
+        retention_class: camera_enum_column(
+            row,
+            10,
+            tentaflow_sdk_spec::RetentionClass::from_name,
+        )?,
+        status: camera_enum_column(row, 11, tentaflow_sdk_spec::CameraRunStatus::from_name)?,
         status_message: row.get(12)?,
         fps_actual: row.get(13)?,
         last_frame_at: row.get(14)?,
@@ -21968,7 +23011,7 @@ pub fn list_camera_grants(
     pool: &DbPool,
     camera_id: &str,
     org_id: &str,
-) -> Result<Vec<(String, String, String)>> {
+) -> Result<Vec<(String, tentaflow_sdk_spec::CameraGrantLevel, String)>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare(
         "SELECT grantee_addon_id, level, created_by FROM camera_grants \
@@ -21978,7 +23021,7 @@ pub fn list_camera_grants(
         .query_map(rusqlite::params![camera_id, org_id], |r| {
             Ok((
                 r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
+                camera_enum_column(r, 1, tentaflow_sdk_spec::CameraGrantLevel::from_name)?,
                 r.get::<_, String>(2)?,
             ))
         })?
@@ -23016,9 +24059,9 @@ pub fn update_camera(
         sets.push("resolution_height = ?");
         params.push(Box::new(v));
     }
-    if let Some(v) = patch.retention_class.as_ref() {
+    if let Some(v) = patch.retention_class {
         sets.push("retention_class = ?");
-        params.push(Box::new(v.clone()));
+        params.push(Box::new(v.as_str()));
     }
     if let Some(v) = patch.profile.as_ref() {
         sets.push("profile = ?");
@@ -23607,6 +24650,7 @@ fn row_to_conversation_message(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbCo
         node_id: row.get(11)?,
         created_at: row.get(12)?,
         citations_json: row.get(13)?,
+        document_access: row.get(14)?,
     })
 }
 
@@ -23635,8 +24679,8 @@ pub fn insert_conversation_messages(
         let affected = tx.execute(
             "INSERT OR IGNORE INTO conversation_messages
                 (session_id, seq, role, content, reasoning_content, tool_calls,
-                 tool_call_id, name, payload_ref, payload_kind, node_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 tool_call_id, name, payload_ref, payload_kind, node_id, document_access)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             rusqlite::params![
                 session_id,
                 next_seq,
@@ -23649,6 +24693,7 @@ pub fn insert_conversation_messages(
                 m.payload_ref,
                 m.payload_kind,
                 m.node_id,
+                m.document_access,
             ],
         )?;
         inserted += affected;
@@ -23671,7 +24716,7 @@ pub fn recent_conversation_messages(
     let mut stmt = conn.prepare_cached(
         "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
                 tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
-                citations_json
+                citations_json, document_access
          FROM (
             SELECT * FROM conversation_messages
             WHERE session_id = ?1
@@ -23702,7 +24747,7 @@ pub fn conversation_messages_with_first(
     let mut stmt = conn.prepare_cached(
         "SELECT id, session_id, seq, role, content, reasoning_content, tool_calls,
                 tool_call_id, name, payload_ref, payload_kind, node_id, created_at,
-                citations_json
+                citations_json, document_access
          FROM conversation_messages
          WHERE session_id = ?1
            AND (seq IN (SELECT seq FROM conversation_messages WHERE session_id = ?1
@@ -23741,6 +24786,7 @@ pub fn append_project_chat_message(
     role: &str,
     content: &str,
     citations_json: Option<&str>,
+    document_refs: &str,
 ) -> Result<i64> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
@@ -23750,9 +24796,17 @@ pub fn append_project_chat_message(
         |r| r.get(0),
     )?;
     tx.execute(
-        "INSERT INTO conversation_messages (session_id, seq, role, content, citations_json) \
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params![session_id, next_seq, role, content, citations_json],
+        "INSERT INTO conversation_messages \
+            (session_id, seq, role, content, citations_json, payload_kind, payload_ref) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 'project_chat', ?6)",
+        rusqlite::params![
+            session_id,
+            next_seq,
+            role,
+            content,
+            citations_json,
+            document_refs
+        ],
     )?;
     let id = tx.last_insert_rowid();
     tx.commit()?;
@@ -25201,6 +26255,13 @@ pub struct DbBusTopic {
     /// update; `None` for a topic created before v176.
     #[serde(default)]
     pub created_by: Option<String>,
+    /// `majority` | `available` (migration v238, `topics::AckGuarantee`).
+    /// `None` only in a row from a peer on a build before v238, which must
+    /// leave the stored value alone (`core_materializer::apply_bus_topic`):
+    /// that build cannot change it, and a new topic from it gets the column
+    /// default, `majority`.
+    #[serde(default)]
+    pub ack_guarantee: Option<String>,
 }
 
 fn map_bus_topic_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusTopic> {
@@ -25232,6 +26293,7 @@ fn map_bus_topic_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusTopic> {
         generation: row.get::<_, i64>(24)? as u64,
         description: Some(row.get(25)?),
         created_by: row.get(26)?,
+        ack_guarantee: Some(row.get(27)?),
     })
 }
 
@@ -25239,7 +26301,12 @@ const BUS_TOPIC_COLUMNS: &str = "instance_id, org_id, name, partitions, retentio
     retention_bytes, cleanup_policy, delivery, idempotency_key, dedup_window_ms, \
     max_delivery_attempts, retry_backoff_ms, schema_id, validation, content_type, \
     replication_factor, acks, durability, max_inline_bytes, compression, environment, \
-    created_at_ms, updated_at_ms, durability_class, generation, description, created_by";
+    created_at_ms, updated_at_ms, durability_class, generation, description, created_by, \
+    ack_guarantee";
+
+/// The field of a topic's Delete with the instant of the delete, in milliseconds
+/// (`bus_topic_erasures.deleted_at_ms`). A build that does not know it ignores it.
+pub const TOPIC_DELETED_AT_FIELD: &str = "deleted_at_ms";
 
 /// Builds the `core.bus_topic` capture for one `bus_topics` row: the composite
 /// resource id and the one-field `row_json` payload. Split out of
@@ -25306,12 +26373,24 @@ pub(crate) fn bus_topic_write_capture(
 /// this process has no sync runtime (sync disabled, or a unit test that only
 /// opened a DB) - a single-node broker is a supported configuration, so a
 /// missing ledger is not a failed write.
+///
+/// A Delete says when the topic was deleted: a node that was off may be told of
+/// it much later than that (`announce_bus_topic_delete`), and what the others
+/// counted since is not the deleted topic's.
 pub(crate) fn publish_bus_topic_capture(
     pool: &DbPool,
     row: &DbBusTopic,
     action: crate::sync::runtime::SqlWriteAction,
 ) -> Result<Option<crate::sync::ledger::OperationId>> {
-    let capture = bus_topic_write_capture(row, action)?;
+    let mut capture = bus_topic_write_capture(row, action)?;
+    if matches!(action, crate::sync::runtime::SqlWriteAction::Delete) {
+        if let Some(at) = erasures::topic_deleted_at(pool, row)? {
+            capture.changed_fields.insert(
+                TOPIC_DELETED_AT_FIELD.to_string(),
+                crate::sync::ledger::FieldValue::I64(at),
+            );
+        }
+    }
     let resource_id = capture.resource_id.clone();
     let hlc = capture.hlc.clone();
     let Some(recorded) = crate::sync::runtime::record_core_capture(capture)? else {
@@ -25321,9 +26400,13 @@ pub(crate) fn publish_bus_topic_capture(
         crate::sync::core_registry::CoreSyncResourceKind::BusTopic,
     );
     let conn = acquire(pool)?;
+    // Not when a later incarnation has the name by now (a delete that is told
+    // late, `announce_bus_topic_delete`): its own ops are ordered by the stamp,
+    // and one made elsewhere before this instant would be refused here alone.
     conn.execute(
         "INSERT INTO core_resource_versions (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM bus_topics \
+             WHERE instance_id = ?6 AND org_id = ?7 AND name = ?8 AND generation > ?9) \
          ON CONFLICT(resource_type, resource_id) DO UPDATE SET \
          hlc_wall = excluded.hlc_wall, hlc_logical = excluded.hlc_logical, hlc_node = excluded.hlc_node",
         rusqlite::params![
@@ -25332,6 +26415,10 @@ pub(crate) fn publish_bus_topic_capture(
             hlc.wall_time_ms,
             hlc.logical as i64,
             hlc.node_id,
+            row.instance_id,
+            row.org_id,
+            row.name,
+            row.generation as i64,
         ],
     )?;
     // The op id is returned for the round-trip test
@@ -25374,6 +26461,11 @@ pub fn bus_dlq_topic_create(pool: &DbPool, row: &DbBusTopic, source: &str) -> Re
     Ok(bus_topic_insert(pool, row, Some(source))?.is_some())
 }
 
+/// The organization is deleted: nothing of it is written any more.
+#[derive(Debug, thiserror::Error)]
+#[error("organization {0} is deleted")]
+pub struct OrganizationDeleted(pub String);
+
 /// `None` when `parent` is named and missing (nothing written).
 fn bus_topic_insert(
     pool: &DbPool,
@@ -25381,6 +26473,10 @@ fn bus_topic_insert(
     parent: Option<&str>,
 ) -> Result<Option<RemovedTopicRules>> {
     let created = with_writer_tx(pool, |tx| {
+        // Asked in the transaction that inserts: the status may have turned
+        // `deleted` after the caller last looked, and a topic created behind it
+        // would outlive the organization.
+        erasures::refuse_if_deleted_tx(tx, &row.org_id)?;
         if let Some(parent) = parent {
             let exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM bus_topics \
@@ -25396,7 +26492,7 @@ fn bus_topic_insert(
             &format!(
                 "INSERT INTO bus_topics ({BUS_TOPIC_COLUMNS}) VALUES \
                  (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,\
-                  ?23,?24,?25,?26,?27)"
+                  ?23,?24,?25,?26,?27,COALESCE(?28,'majority'))"
             ),
             rusqlite::params![
                 row.instance_id,
@@ -25426,6 +26522,7 @@ fn bus_topic_insert(
                 row.generation as i64,
                 row.description.as_deref().unwrap_or_default(),
                 row.created_by,
+                row.ack_guarantee,
             ],
         )?;
         let removed = delete_topic_rules_tx(tx, &row.instance_id, &row.org_id, &row.name)?;
@@ -25520,7 +26617,8 @@ pub fn bus_topic_update_checked(
          max_delivery_attempts=?11, retry_backoff_ms=?12, schema_id=?13, validation=?14, \
          content_type=?15, replication_factor=?16, acks=?17, durability=?18, \
          max_inline_bytes=?19, compression=?20, environment=?21, updated_at_ms=?22, \
-         durability_class=?23, description=COALESCE(?24, description) \
+         durability_class=?23, description=COALESCE(?24, description), \
+         ack_guarantee=COALESCE(?26, ack_guarantee) \
          WHERE instance_id=?1 AND org_id=?2 AND name=?3 \
            AND NOT (?25 = 1 \
              AND EXISTS (SELECT 1 FROM bus_schema_subjects s \
@@ -25559,6 +26657,7 @@ pub fn bus_topic_update_checked(
             row.durability_class,
             row.description,
             i64::from(refuse_binary_under_rules),
+            row.ack_guarantee,
         ],
     )?;
     if changed == 0 && refuse_binary_under_rules {
@@ -25598,17 +26697,33 @@ pub fn bus_topic_get(
     .map_err(Into::into)
 }
 
-/// Deletes one topic row and publishes the matching `core.bus_topic` Delete
-/// op. The row is read first because `apply_bus_topic` decodes `row_json`
-/// before it dispatches on the action - the payload it needs in order to
-/// re-derive the composite key it deletes by. A row that is already gone
+/// One incarnation `bus_topic_delete` removed, with what went with it.
+#[derive(Debug)]
+pub struct DeletedTopic {
+    pub name: String,
+    pub generation: u64,
+    pub deleted_at_ms: i64,
+    pub assignments: usize,
+    pub rules: RemovedTopicRules,
+}
+
+/// The topic has another incarnation than the one that was to be deleted.
+#[derive(Debug, thiserror::Error)]
+#[error("topic '{0}' was created again since")]
+pub struct TopicCreatedAgain(pub String);
+
+/// Deletes a topic with its dead-letter topic (`__dlq.<name>`) and publishes the
+/// matching `core.bus_topic` Delete ops. The rows are read first because
+/// `apply_bus_topic` decodes `row_json` before it dispatches on the action - the
+/// payload it needs in order to re-derive the composite key it deletes by. A row
+/// that is already gone
 /// (the caller checked, then lost the race) deletes zero rows and publishes
 /// nothing: there is nothing left for a peer to agree with us about.
 ///
 /// The local `DELETE` commits unconditionally before the capture is
-/// attempted, and a capture failure is logged rather than propagated -
-/// same house style as the bulk `bus_partition_assignments_delete_by_
-/// instance` below ("already deleted locally"). Once the local row is
+/// attempted, and a capture failure is logged rather than propagated: the
+/// delete leaves a note that the others are still to be told, and the erasure
+/// worker tells them (`announce_bus_topic_delete`). Once the local row is
 /// gone there is no state left to roll the delete back from, so returning
 /// `Err` here would misreport a delete that already succeeded as a failed
 /// call; the caller would see an error for an operation it cannot retry
@@ -25623,61 +26738,135 @@ pub fn bus_topic_get(
 /// the name (and therefore has seen the topic's Delete) writes its new rules
 /// with a later HLC than every cleanup op.
 ///
-/// Returns what went with the topic (nothing when the row was already gone),
-/// for the caller's audit row - the replicated removals carry no actor.
+/// `expected` is the incarnation the caller saw: a request that comes again after
+/// the topic was made again deletes nothing (`TopicCreatedAgain`), not even the
+/// dead-letter topic. `None` deletes whatever has the name.
+///
+/// The name is free from here on, so everything keyed by it alone goes in the
+/// one transaction: a topic made again right after finds no placement and no
+/// dead-letter topic of the deleted one, and nothing has to look for them later.
+///
+/// Returns what was removed, the dead-letter topic first (nothing when the row
+/// was already gone): the caller clears its data by these incarnations and writes
+/// the audit row - the replicated removals carry no actor.
 pub fn bus_topic_delete(
     pool: &DbPool,
     instance_id: &str,
     org_id: &str,
     name: &str,
-) -> Result<RemovedTopicRules> {
+    expected: Option<u64>,
+) -> Result<Vec<DeletedTopic>> {
+    // Before the transaction: taking a stamp writes it down.
+    let deleted_at_ms = crate::sync::runtime::core_hlc_now().wall_time_ms;
     // Row, delete, tombstone and the rules keyed by the topic land together
     // or not at all: a delete without the tombstone that orders it
     // (`core_materializer::bus_topic_op_wins`) would let an older
     // incarnation's late ops back in.
     let removed = with_writer_tx(pool, |tx| {
-        let row: Option<DbBusTopic> = tx
-            .query_row(
-                &format!(
-                    "SELECT {BUS_TOPIC_COLUMNS} FROM bus_topics \
-                     WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3"
-                ),
-                rusqlite::params![instance_id, org_id, name],
-                map_bus_topic_row,
-            )
-            .optional()?;
-        let Some(row) = row else { return Ok(None) };
-        tx.execute(
-            "DELETE FROM bus_topics WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3",
-            rusqlite::params![instance_id, org_id, name],
-        )?;
-        crate::sync::core_materializer::record_bus_topic_tombstone(
-            tx,
-            instance_id,
-            org_id,
-            name,
-            row.generation,
-        )
-        .map_err(|e| anyhow::anyhow!("bus topic tombstone: {e}"))?;
-        let rules = delete_topic_rules_tx(tx, instance_id, org_id, name)?;
-        Ok(Some((row, rules)))
+        let Some(row) = topic_row_tx(tx, instance_id, org_id, name)? else {
+            return Ok(Vec::new());
+        };
+        if expected.is_some_and(|seen| seen != row.generation) {
+            return Err(anyhow::Error::new(TopicCreatedAgain(name.to_string())));
+        }
+        let dead_letters = if name.starts_with(crate::bus::dlq::DLQ_TOPIC_PREFIX) {
+            None
+        } else {
+            topic_row_tx(
+                tx,
+                instance_id,
+                org_id,
+                &crate::bus::dlq::dlq_topic_name(name),
+            )?
+        };
+        dead_letters
+            .into_iter()
+            .chain([row])
+            .map(|row| {
+                let deleted = delete_topic_row_tx(tx, &row, deleted_at_ms)?;
+                Ok((row, deleted))
+            })
+            .collect::<Result<Vec<_>>>()
     })?;
-    let Some((row, rules)) = removed else {
-        return Ok(RemovedTopicRules::default());
-    };
-    publish_removed_field_policies(pool, &rules.field_policies);
-    if rules.acl_entries > 0 {
-        crate::services::bus_authorizer::bump_acl_generation();
+    let mut deleted = Vec::with_capacity(removed.len());
+    for (row, gone) in removed {
+        publish_removed_field_policies(pool, &gone.rules.field_policies);
+        if gone.rules.acl_entries > 0 {
+            crate::services::bus_authorizer::bump_acl_generation();
+        }
+        if let Err(e) = announce_bus_topic_delete(pool, &row) {
+            tracing::warn!(
+                instance_id, org_id, topic = %row.name, error = %e,
+                "bus_topic_delete: the other nodes were not told of the delete; will retry"
+            );
+        }
+        deleted.push(gone);
     }
-    if let Err(e) =
-        publish_bus_topic_capture(pool, &row, crate::sync::runtime::SqlWriteAction::Delete)
-    {
-        tracing::warn!(
-            instance_id, org_id, topic = name, error = %e,
-            "bus_topic_delete: capture publish failed; already deleted locally"
-        );
-    }
-    Ok(rules)
+    Ok(deleted)
+}
+
+fn topic_row_tx(
+    tx: &rusqlite::Transaction<'_>,
+    instance_id: &str,
+    org_id: &str,
+    name: &str,
+) -> Result<Option<DbBusTopic>> {
+    Ok(tx
+        .query_row(
+            &format!(
+                "SELECT {BUS_TOPIC_COLUMNS} FROM bus_topics \
+                 WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3"
+            ),
+            rusqlite::params![instance_id, org_id, name],
+            map_bus_topic_row,
+        )
+        .optional()?)
+}
+
+/// The part of `bus_topic_delete` that is one topic.
+fn delete_topic_row_tx(
+    tx: &rusqlite::Transaction<'_>,
+    row: &DbBusTopic,
+    deleted_at_ms: i64,
+) -> Result<DeletedTopic> {
+    let key = rusqlite::params![row.instance_id, row.org_id, row.name];
+    tx.execute(
+        "DELETE FROM bus_topics WHERE instance_id = ?1 AND org_id = ?2 AND name = ?3",
+        key,
+    )?;
+    crate::sync::core_materializer::record_bus_topic_tombstone(
+        tx,
+        &row.instance_id,
+        &row.org_id,
+        &row.name,
+        row.generation,
+        deleted_at_ms,
+    )
+    .map_err(|e| anyhow::anyhow!("bus topic tombstone: {e}"))?;
+    erasures::topic_erasure_announce_tx(tx, row)?;
+    // Direct-SQL cleanup, bypassing the ledger: the other nodes drop the
+    // placements when they apply the topic's Delete.
+    let assignments = tx.execute(
+        "DELETE FROM bus_partition_assignments \
+         WHERE instance_id = ?1 AND org_id = ?2 AND topic = ?3",
+        key,
+    )?;
+    Ok(DeletedTopic {
+        name: row.name.clone(),
+        generation: row.generation,
+        deleted_at_ms,
+        assignments,
+        rules: delete_topic_rules_tx(tx, &row.instance_id, &row.org_id, &row.name)?,
+    })
+}
+
+/// Tells the other nodes of the delete of `row` and notes that they were told.
+/// `bus::erasure` does it again while the note is missing: a node that stopped
+/// between the delete and this would leave the topic on every other one. Telling
+/// them twice is harmless, a delete names the incarnation it removes.
+pub(crate) fn announce_bus_topic_delete(pool: &DbPool, row: &DbBusTopic) -> Result<()> {
+    publish_bus_topic_capture(pool, row, crate::sync::runtime::SqlWriteAction::Delete)?;
+    erasures::topic_erasure_announced(pool, row)
 }
 
 /// Backs `bus::topics::list_topics`, which nothing calls yet - kept for the
@@ -25846,6 +27035,47 @@ pub fn bus_group_list_all(pool: &DbPool) -> Result<Vec<DbBusGroup>> {
     Ok(rows)
 }
 
+/// Deletes the topic rows of an instance (of one org of it), each with the
+/// tombstone that orders its delete - without it a late op of a deleted topic
+/// would bring the row back here - and the mark that its data is still to go.
+fn delete_topics_returning(
+    pool: &DbPool,
+    instance_id: &str,
+    org_id: Option<&str>,
+) -> Result<Vec<DbBusTopic>> {
+    let deleted_at_ms = crate::sync::runtime::core_hlc_now().wall_time_ms;
+    with_writer_tx(pool, |tx| {
+        let rows = tx
+            .prepare(&format!(
+                "DELETE FROM bus_topics WHERE instance_id = ?1 AND (?2 IS NULL OR org_id = ?2) \
+                 RETURNING {BUS_TOPIC_COLUMNS}"
+            ))?
+            .query_map(rusqlite::params![instance_id, org_id], map_bus_topic_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for row in &rows {
+            crate::sync::core_materializer::record_bus_topic_tombstone(
+                tx,
+                instance_id,
+                &row.org_id,
+                &row.name,
+                row.generation,
+                deleted_at_ms,
+            )
+            .map_err(|e| anyhow::anyhow!("bus topic tombstone: {e}"))?;
+            resource_permissions::delete_resource_tx(
+                tx,
+                "topic",
+                &crate::services::bus_authorizer::topic_acl_resource_id(
+                    instance_id,
+                    &row.org_id,
+                    &row.name,
+                ),
+            )?;
+        }
+        Ok(rows)
+    })
+}
+
 /// Deletes every `bus_topics` row for `(instance_id, org_id)`, returning how
 /// many rows were removed. Part of the RODO/GDPR org-deletion path (review
 /// M1 coordinator decision #9): does not touch anything on disk under
@@ -25873,17 +27103,7 @@ pub fn bus_topics_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) 
     // re-`acquire`s the same non-reentrant writer mutex this function's own
     // `conn` would still be holding otherwise), so captures are published
     // for exactly the rows this call actually deleted.
-    let rows = {
-        let conn = acquire(pool)?;
-        let mut stmt = conn.prepare(&format!(
-            "DELETE FROM bus_topics WHERE instance_id = ?1 AND org_id = ?2 \
-             RETURNING {BUS_TOPIC_COLUMNS}"
-        ))?;
-        let rows = stmt
-            .query_map(rusqlite::params![instance_id, org_id], map_bus_topic_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        rows
-    };
+    let rows = delete_topics_returning(pool, instance_id, Some(org_id))?;
     for row in &rows {
         // Best-effort, same convention as every other capture call in this
         // purge path (`bus::purge_org`'s `reassign` calls, `bus_assignment_
@@ -25911,16 +27131,7 @@ pub fn bus_topics_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) 
 /// uninstall must remove all of it, not just whatever happens to sit under
 /// `DEFAULT_ORG_ID`. Returns how many topics were removed.
 pub fn bus_topics_delete_by_instance(pool: &DbPool, instance_id: &str) -> Result<usize> {
-    let rows = {
-        let conn = acquire(pool)?;
-        let mut stmt = conn.prepare(&format!(
-            "DELETE FROM bus_topics WHERE instance_id = ?1 RETURNING {BUS_TOPIC_COLUMNS}"
-        ))?;
-        let rows = stmt
-            .query_map(rusqlite::params![instance_id], map_bus_topic_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        rows
-    };
+    let rows = delete_topics_returning(pool, instance_id, None)?;
     for row in &rows {
         if let Err(e) =
             publish_bus_topic_capture(pool, row, crate::sync::runtime::SqlWriteAction::Delete)
@@ -26289,24 +27500,6 @@ pub fn bus_assignment_upsert(pool: &DbPool, row: &DbBusPartitionAssignment) -> R
     Ok(())
 }
 
-/// Direct-SQL cleanup, bypassing the ledger - see this section's header
-/// comment (same exception `bus_topics_delete_by_org` documents). Returns
-/// how many rows were removed.
-pub fn bus_assignment_delete_by_topic(
-    pool: &DbPool,
-    instance_id: &str,
-    org_id: &str,
-    topic: &str,
-) -> Result<usize> {
-    let conn = acquire(pool)?;
-    let count = conn.execute(
-        "DELETE FROM bus_partition_assignments \
-         WHERE instance_id = ?1 AND org_id = ?2 AND topic = ?3",
-        rusqlite::params![instance_id, org_id, topic],
-    )?;
-    Ok(count)
-}
-
 /// Direct-SQL cleanup, bypassing the ledger - RODO/GDPR org-deletion path,
 /// same exception as `bus_topics_delete_by_org`/`bus_groups_delete_by_org`.
 /// `instance_id`-scoped, same reasoning as `bus_topics_delete_by_org`.
@@ -26475,6 +27668,8 @@ pub struct DbBusFieldPolicy {
 }
 
 pub mod bus_bridges;
+pub mod erasures;
+pub mod s3;
 
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \
      direction, fields_json, required_fields_json, created_at_ms, updated_at_ms, \
@@ -27064,13 +28259,15 @@ pub fn bus_field_hash_key_list(pool: &DbPool) -> Result<Vec<DbBusFieldHashKey>> 
 /// with the read of the stored row `decide` is shown - so two writers (a
 /// rotation, an adoption from a peer, a lazy creation on a read) cannot both
 /// decide against the same stored key. `decide` returns `None` to leave the
-/// row alone. Reports the row that was written.
+/// row alone. Reports the row that was written. Refused for a deleted
+/// organization, whose key goes with its data.
 pub fn bus_field_hash_key_write(
     pool: &DbPool,
     org_id: &str,
     decide: impl FnOnce(Option<&DbBusFieldHashKey>) -> Result<Option<DbBusFieldHashKey>>,
 ) -> Result<Option<DbBusFieldHashKey>> {
     with_writer_tx(pool, |tx| {
+        erasures::refuse_if_deleted_tx(tx, org_id)?;
         let current = tx
             .query_row(
                 &format!(
@@ -27186,6 +28383,7 @@ fn map_bus_quota_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusQuota> {
 /// every column except the PK is overwritten.
 pub fn bus_quota_set(pool: &DbPool, row: &DbBusQuota) -> Result<()> {
     let conn = acquire(pool)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)?;
     conn.execute(
         &format!(
             "INSERT INTO bus_org_quotas ({BUS_QUOTA_COLUMNS}) VALUES \
@@ -27400,6 +28598,7 @@ pub(crate) fn publish_bus_schema_subject_capture(
 /// created it, and its row, deprecations included, must not be overwritten.
 pub fn bus_schema_subject_insert(pool: &DbPool, row: &DbBusSchemaSubject) -> Result<bool> {
     let conn = acquire(pool)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)?;
     clear_bus_schema_subject_tombstone(
         &conn,
         &row.instance_id,
@@ -27862,6 +29061,8 @@ pub fn bus_schema_version_insert(
     row: &DbBusSchemaVersion,
 ) -> std::result::Result<(), BusSchemaVersionInsertError> {
     let conn = acquire(pool).map_err(BusSchemaVersionInsertError::Other)?;
+    erasures::refuse_if_deleted_tx(&conn, &row.org_id)
+        .map_err(BusSchemaVersionInsertError::Other)?;
     let insert_result = conn.execute(
         &format!(
             "INSERT INTO bus_schema_versions ({BUS_SCHEMA_VERSION_COLUMNS}) VALUES \
@@ -28238,6 +29439,7 @@ pub mod bus_test_support {
                 generation INTEGER NOT NULL DEFAULT 0,
                 description TEXT NOT NULL DEFAULT '',
                 created_by TEXT,
+                ack_guarantee TEXT NOT NULL DEFAULT 'majority',
                 PRIMARY KEY (instance_id, org_id, name)
             );
             CREATE TABLE IF NOT EXISTS bus_groups (
@@ -28395,6 +29597,7 @@ mod bus_repository_tests {
             generation: 0,
             description: Some(String::new()),
             created_by: None,
+            ack_guarantee: None,
         }
     }
 
@@ -28608,6 +29811,55 @@ mod bus_repository_tests {
         );
     }
 
+    /// A node that stops between a delete and telling the others finds the note
+    /// of it later. By then the name may belong to a new topic, whose own order
+    /// the late delete must not move.
+    #[test]
+    fn a_delete_nobody_was_told_of_is_told_later_and_leaves_a_later_topic_alone() {
+        let _guard = locked_ledger_fixture();
+        let node = fresh_db();
+        let (org, name) = ("org-late", "orders.deleted-untold");
+        let removed = DbBusTopic {
+            generation: 10,
+            ..topic_row(T1, org, name)
+        };
+        let told = || resource_watermark(&node, "core.bus_topic", &[T1, org, name]);
+        let note = || {
+            erasures::topic_erasures_due(&node, T1, i64::MAX)
+                .unwrap()
+                .remove(0)
+                .announce_json
+        };
+        let stopped_before_telling =
+            || erasures::topic_erasure_announce_tx(&acquire(&node).unwrap(), &removed).unwrap();
+        bus_topic_create(&node, &removed).unwrap();
+        bus_topic_delete(&node, T1, org, name, None).unwrap();
+        assert_eq!(note(), None, "the others were told at once");
+
+        stopped_before_telling();
+        let left: DbBusTopic = serde_json::from_str(&note().unwrap()).unwrap();
+        assert_eq!(left.generation, 10);
+        let before = told();
+        announce_bus_topic_delete(&node, &left).unwrap();
+        assert!(told() > before);
+        assert_eq!(note(), None);
+
+        bus_topic_create(
+            &node,
+            &DbBusTopic {
+                generation: 20,
+                ..topic_row(T1, org, name)
+            },
+        )
+        .unwrap();
+        stopped_before_telling();
+        let before = told();
+        announce_bus_topic_delete(&node, &left).unwrap();
+        assert_eq!(told(), before);
+        assert_eq!(note(), None);
+        assert!(bus_topic_get(&node, T1, org, name).unwrap().is_some());
+    }
+
     /// The `core_resource_versions` HLC watermark for one resource, if a
     /// capture through the immediate-publish path (`publish_bus_topic_
     /// capture`/`SqliteLedgerAssignmentStore::propose` - the ONLY writers
@@ -28658,5 +29910,226 @@ mod bus_repository_tests {
         // error.
         assert_eq!(bus_topics_delete_by_org(&db, T1, "org-1").unwrap(), 0);
         assert_eq!(bus_groups_delete_by_org(&db, "org-1").unwrap(), 0);
+    }
+}
+
+#[cfg(test)]
+mod org_membership_lifecycle_tests {
+    use super::*;
+    use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID as ORG};
+    use crate::sync::core_materializer::OPERATOR_VERSION_RESOURCE_TYPE;
+    use crate::sync::ledger::HybridLogicalTimestamp;
+    use std::path::Path;
+
+    fn memory_db() -> DbPool {
+        crate::db::init(Path::new(":memory:")).expect("test db")
+    }
+
+    fn role_of(db: &DbPool, user_id: &str) -> Option<String> {
+        let role = org_repo::get_user_role_in_org(db, user_id, ORG).expect("role");
+        role.map(|role| role.role_id)
+    }
+
+    type Stamp = (i64, i64, String);
+
+    /// Action and HLC of the captures of one resource, oldest first.
+    fn captures(db: &DbPool, resource_type: &str, id: &str) -> Vec<(String, Stamp)> {
+        let conn = db.read().expect("db");
+        let mut stmt = conn
+            .prepare(
+                "SELECT action, hlc_wall, hlc_logical, hlc_node \
+                 FROM __tentaflow_core_sync_captures \
+                 WHERE resource_type = ?1 AND resource_id = ?2 ORDER BY rowid",
+            )
+            .expect("prepare");
+        let rows = stmt.query_map([resource_type, id], |row| {
+            Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
+        });
+        rows.expect("captures")
+            .map(|row| row.expect("row"))
+            .collect()
+    }
+
+    fn actions(db: &DbPool, resource_type: &str, id: &str) -> Vec<String> {
+        captures(db, resource_type, id)
+            .into_iter()
+            .map(|(action, _)| action)
+            .collect()
+    }
+
+    /// Regression (W11): every start gave each active account a membership, so
+    /// one an administrator had removed came back with the next restart. An
+    /// account gets its membership once, with the account.
+    #[test]
+    fn a_removed_membership_stays_removed_across_a_restart() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("restart.db");
+        let db = crate::db::init(&path).expect("first start");
+        let admin = get_user_account_by_username(&db, "admin")
+            .expect("read")
+            .expect("admin")
+            .id;
+        assert_eq!(role_of(&db, &admin).as_deref(), Some("role-org-admin"));
+        let sso = create_user_account_sso(&db, "w11-sso", "SSO", "w11@x.io", "oidc", "subject")
+            .expect("sso account");
+        assert_eq!(role_of(&db, &sso).as_deref(), Some("role-org-viewer"));
+        let sso_id = format!("{ORG}:{sso}");
+        assert_eq!(actions(&db, "core.org_membership", &sso_id), ["insert"]);
+
+        for user in [&admin, &sso] {
+            assert!(org_repo::remove_membership(&db, ORG, user).expect("remove"));
+        }
+        drop(db);
+        let db = crate::db::init(&path).expect("restart");
+        assert_eq!(role_of(&db, &admin), None);
+        assert_eq!(role_of(&db, &sso), None);
+
+        // An account that waited for its activation gets one then, and an account
+        // an administrator took out does not.
+        let waiting = create_user_account(&db, "w11-waiting", "hash", "w", "").expect("account");
+        for active in [false, true] {
+            for user in [&waiting, &sso] {
+                update_user_account(&db, user, "w", "", active).expect("update");
+            }
+            let expected = active.then_some("role-org-viewer");
+            assert_eq!(role_of(&db, &waiting).as_deref(), expected);
+            assert_eq!(role_of(&db, &sso), None);
+        }
+        let waiting_id = format!("{ORG}:{waiting}");
+        assert_eq!(actions(&db, "core.org_membership", &waiting_id), ["insert"]);
+    }
+
+    /// Regression (W11): a deleted account left its memberships behind, and the
+    /// reseed named that account as the author of their capture, which the
+    /// journal refuses: the reseed was rolled back after the ledger was wiped.
+    #[test]
+    fn a_deleted_account_leaves_no_membership_and_no_reseed_fails_on_one() {
+        use crate::services::rbac::PermissionMatrix;
+        let db = memory_db();
+        let account = |name: &str| {
+            let id = create_user_account(&db, name, "hash", name, "").expect("account");
+            org_repo::add_membership(&db, ORG, &id, "role-org-viewer", "system").expect("member");
+            id
+        };
+        let (leaver, author) = (account("w11-leaver"), account("w11-author"));
+        let matrix = PermissionMatrix::global();
+        assert!(matrix.has_permission(&db, &leaver, ORG, "org.read").is_ok());
+        db.write()
+            .expect("db")
+            .execute(
+                "INSERT INTO legal_documents (id, org_id, variant, generated_at, \
+                 generated_by_user_id, content_hash, pdf_path) VALUES (?1, ?2, 'short', 1, ?3, ?4, '')",
+                rusqlite::params![uuid::Uuid::new_v4().to_string(), ORG, author, "a".repeat(64)],
+            )
+            .expect("legal document");
+
+        delete_user_account(&db, &leaver, None).expect("delete");
+        assert_eq!(role_of(&db, &leaver), None);
+        assert!(matrix
+            .has_permission(&db, &leaver, ORG, "org.read")
+            .is_err());
+        let removed = actions(&db, "core.org_membership", &format!("{ORG}:{leaver}"));
+        assert_eq!(removed, ["insert", "delete"]);
+
+        // A document keeps its author's id and holds neither the account nor the
+        // membership.
+        delete_user_account(&db, &author, None).expect("delete an author of documents");
+        assert_eq!(role_of(&db, &author), None);
+        let named: String = db
+            .read()
+            .expect("db")
+            .query_row("SELECT generated_by_user_id FROM legal_documents", [], |row| {
+                row.get(0)
+            })
+            .expect("document");
+        assert_eq!(named, author);
+        reseed_core_state_from_current_rows(&db).expect("reseed");
+    }
+
+    /// Regression (W11): a write without the sync runtime (the CLI) stamped its
+    /// own lower clock over the version of a row whose last write came from a
+    /// node with a clock ahead, and every other replica refused it as older. The
+    /// stamp names the node that signs the operation, or the replica that wins a
+    /// tie is not the same everywhere.
+    #[test]
+    fn a_local_write_is_stamped_above_the_stored_version() {
+        let db = memory_db();
+        ensure_local_node_in_sync_identity(&db, "this-node", "key", "linux").expect("identity");
+        let user = create_user_account(&db, "w11-clock", "hash", "c", "").expect("account");
+        org_repo::add_membership(&db, ORG, &user, "role-org-viewer", "system").expect("member");
+        let group = create_group(&db, "w11-clock", "").expect("group");
+        upsert_sync_node_identity(
+            &db, "w11-node", "key", "ed25519", "n", "server", "trusted", None, "standard",
+        )
+        .expect("node");
+        let secret = SHARED_SECRET_SETTING_KEYS[0];
+        let rows = [
+            ("core.org_membership", format!("{ORG}:{user}")),
+            ("core.group_member", group_member_resource_id(&group, &user)),
+            (OPERATOR_VERSION_RESOURCE_TYPE, "w11-node".to_string()),
+            (
+                crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE,
+                secret.to_string(),
+            ),
+        ];
+        let ahead = HybridLogicalTimestamp {
+            wall_time_ms: crate::sync::runtime::now_ms() + 3_600_000,
+            logical: 7,
+            node_id: "zz-fast-clock".to_string(),
+        };
+        {
+            let mut conn = db.write().expect("db");
+            let tx = conn.transaction().expect("tx");
+            for (kind, id) in &rows {
+                crate::sync::core_materializer::upsert_resource_version(&tx, kind, id, &ahead)
+                    .expect("stored version");
+            }
+            tx.commit().expect("commit");
+        }
+
+        assert!(org_repo::remove_membership(&db, ORG, &user).expect("remove"));
+        add_user_to_group(&db, &group, &user).expect("add to group");
+        let operator = SyncNodeProfileUpdate {
+            node_kind: None,
+            operator: Some(true),
+        };
+        update_sync_node_profile(&db, "w11-node", &operator, None).expect("operator");
+        let cipher = crate::crypto::SettingsCipher::new(&[3; 32]);
+        set_shared_secret_setting_secure(&db, secret, "value", &cipher).expect("secret");
+
+        let version = |kind: &str, id: &str| -> Stamp {
+            let conn = db.read().expect("db");
+            conn.query_row(
+                "SELECT hlc_wall, hlc_logical, hlc_node FROM core_resource_versions \
+                 WHERE resource_type = ?1 AND resource_id = ?2",
+                [kind, id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("version")
+        };
+        let wrong: Vec<_> = rows
+            .iter()
+            .map(|(kind, id)| (kind, version(kind, id)))
+            .filter(|(_, (wall, logical, node))| {
+                (*wall, *logical) <= (ahead.wall_time_ms, 7)
+                    || node == crate::sync::runtime::UNIDENTIFIED_NODE
+            })
+            .collect();
+        assert!(wrong.is_empty(), "stamped below or for nobody: {wrong:?}");
+        for (kind, id) in [
+            &rows[0],
+            &rows[1],
+            &("core.sync_node", "w11-node".to_string()),
+        ] {
+            let (_, captured) = captures(&db, kind, id).pop().expect("capture");
+            assert_eq!(captured, version(kind, id), "{kind}");
+        }
+        let (_, operator) = captures(&db, "core.sync_node", "w11-node")
+            .pop()
+            .expect("capture");
+        assert_eq!(
+            operator,
+            version(OPERATOR_VERSION_RESOURCE_TYPE, "w11-node")
+        );
     }
 }

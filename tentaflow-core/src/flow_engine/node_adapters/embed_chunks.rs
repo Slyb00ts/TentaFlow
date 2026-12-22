@@ -144,47 +144,73 @@ impl NodeAdapter for EmbedChunksNodeAdapter {
             .or_else(|| envelope.meta.get("dimensions").and_then(|v| v.as_u64()))
             .map(|n| n as u32);
 
-        // Jeden batch-call na cały dokument - dispatcher przyjmuje listę tekstów
-        // i zwraca wektor per tekst (cardinality 1:1), więc nie potrzeba pętli
-        // per-chunk z osobnym requestem.
-        let texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
-        let req = EmbeddingsRequest {
-            model,
-            inputs: texts,
-            dimensions,
-            encoding_format: None,
-            user: None,
-            extra: serde_json::Map::new(),
-            user_id: ctx.user_id.clone(),
-            user_role: ctx.user_role.clone(),
-            flow_depth: ctx.subflow_depth,
-            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
-            provenance: ctx.provenance(),
+        let texts: Vec<_> = chunks.iter().map(|c| c.text.clone()).collect();
+        let bound = ctx.knowledge.as_ref().and_then(|s| s.addon_ingest());
+        let cache_key = bound.map(|d| format!("{}:{dimensions:?}", d.model));
+        let cached = match (bound, &cache_key) {
+            (Some(doc), Some(key)) => {
+                anyhow::ensure!(
+                    model == DEFAULT_MODEL,
+                    "unexpected embedding alias for addon source"
+                );
+                doc.cache.embeddings(key, &texts)?
+            }
+            _ => vec![None; texts.len()],
         };
-
-        let response = ctx
-            .embeddings
-            .embed(req)
-            .await
-            .map_err(|e| dispatcher_failure("embed_chunks: dispatcher failed", e))?;
-
-        if response.vectors.len() != chunks.len() {
-            return Err(anyhow!(
+        let missing: Vec<_> = texts
+            .iter()
+            .zip(&cached)
+            .filter(|(_, vector)| vector.is_none())
+            .map(|(text, _)| text.clone())
+            .collect();
+        let mut fresh = if missing.is_empty() {
+            Vec::new()
+        } else {
+            let count = missing.len();
+            // The cache belongs to the target chosen at ingest start.
+            // Re-resolving its alias here could store another model's vectors.
+            let mut provenance = ctx.provenance();
+            provenance.exact_model |= bound.is_some();
+            let req = EmbeddingsRequest {
+                model: bound.map_or(model, |doc| doc.model.clone()),
+                inputs: missing,
+                dimensions,
+                encoding_format: None,
+                user: None,
+                extra: serde_json::Map::new(),
+                user_id: ctx.user_id.clone(),
+                user_role: ctx.user_role.clone(),
+                flow_depth: ctx.subflow_depth,
+                provenance,
+            };
+            let response = ctx
+                .embeddings
+                .embed(req)
+                .await
+                .map_err(|e| dispatcher_failure("embed_chunks: dispatcher failed", e))?;
+            anyhow::ensure!(
+                response.vectors.len() == count,
                 "embed_chunks: backend zwrócił {} wektorów dla {} chunków",
                 response.vectors.len(),
-                chunks.len()
-            ));
+                count
+            );
+            ctx.usage_sink.record(&node.id, response.usage);
+            response.vectors
         }
-        if response.vectors.iter().any(|v| v.is_empty()) {
+        .into_iter();
+        let vectors: Vec<_> = cached
+            .into_iter()
+            .map(|vector| vector.unwrap_or_else(|| fresh.next().expect("verified batch size")))
+            .collect();
+        if vectors.iter().any(|v| v.is_empty()) {
             return Err(anyhow!("embed_chunks: backend zwrócił pusty wektor"));
         }
         // A non-finite component cannot travel as a JSON number; dropping it
         // would hand `store` (and TentaGraf) a vector of a different width
         // that still looks valid. One width per document, too: two would put
         // the fragments of one file into two embedding spaces.
-        let dim = response.vectors[0].len();
-        if let Some(i) = response
-            .vectors
+        let dim = vectors[0].len();
+        if let Some(i) = vectors
             .iter()
             .position(|v| v.len() != dim || v.iter().any(|f| !f.is_finite()))
         {
@@ -194,13 +220,15 @@ impl NodeAdapter for EmbedChunksNodeAdapter {
             ));
         }
 
-        ctx.usage_sink.record(&node.id, response.usage);
+        if let (Some(doc), Some(key)) = (bound, cache_key) {
+            doc.cache.remember_chunks(&key, &texts, &vectors)?;
+        }
 
         // Składamy z powrotem {index,text,embedding} w kolejności wejścia - store
         // czyta `embedding` jako tablicę liczb (store.parse_chunks).
         let out_chunks: Vec<serde_json::Value> = chunks
             .into_iter()
-            .zip(response.vectors)
+            .zip(vectors)
             .map(|(chunk, vector)| {
                 let embedding: Vec<serde_json::Value> =
                     vector.into_iter().map(serde_json::Value::from).collect();

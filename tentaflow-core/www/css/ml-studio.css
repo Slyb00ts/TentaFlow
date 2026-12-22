@@ -3034,3 +3034,33 @@
 @media (max-width: 640px) {
   .ml-studio-job-progress { min-width: 0; }
 }
+
+.ml-speech, .ml-speech #speech-clips, .ml-speech #speech-runs {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.ml-speech .card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ml-speech .ml-speech-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.ml-speech .ml-speech-text {
+  white-space: pre-wrap;
+  margin: 0;
+  line-height: 1.5;
+}
+.ml-speech audio {
+  width: min(100%, 440px);
+  height: 36px;
+}
+.ml-speech tf-select, .ml-speech tf-input {
+  max-width: 100%;
+}

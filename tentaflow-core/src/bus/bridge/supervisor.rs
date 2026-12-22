@@ -58,7 +58,7 @@ use super::{pump_in, pump_out, BRIDGE_ORIGIN};
 
 /// How long one pump gets to end after it was told to stop, before it is
 /// dropped at its next await point.
-const PUMP_STOP_BUDGET: Duration = Duration::from_secs(1);
+pub(crate) const PUMP_STOP_BUDGET: Duration = Duration::from_secs(1);
 /// How long the sources get to drop what they keep for a route that is gone.
 const DISCARD_BUDGET: Duration = Duration::from_secs(3);
 /// Ticks on which a group deleted by a removal is deleted once more.
@@ -81,6 +81,11 @@ pub struct SupervisorConfig {
     /// How long a consumer group must be seen as an orphan, tick after tick,
     /// before it is deleted.
     pub orphan_grace: Duration,
+    /// How long after a change of the bridge a secret that has not reached
+    /// this node is awaited: the secrets travel apart from the bridge row and
+    /// come to the other nodes a little later, so until then the bridge is
+    /// waiting, not refused. Past it the secret is reported missing.
+    pub secret_wait: Duration,
 }
 
 impl Default for SupervisorConfig {
@@ -94,6 +99,7 @@ impl Default for SupervisorConfig {
             replication_required: None,
             wait_warn_after: Duration::from_secs(5 * 60),
             orphan_grace: Duration::from_secs(10 * 60),
+            secret_wait: Duration::from_secs(2 * 60),
         }
     }
 }
@@ -196,6 +202,11 @@ struct State {
     idle_backlog: HashMap<(String, String, String), u64>,
     /// When the idle backlog was last read (every `status_every`).
     idle_read_at: Option<Instant>,
+    /// Bridges waiting for a secret that has not reached this node, by
+    /// `(org, bridge)`: the `updated_at_ms` of the version waited on and when
+    /// this supervisor first saw it wait. Bounds the wait by the local
+    /// monotonic clock, whatever the writer's clock stamped on the row.
+    secret_awaited_since: HashMap<(String, String), (i64, Instant)>,
     /// Start offsets of groups that never committed, found once and kept.
     new_group_starts: crate::bus::NewGroupStarts,
     /// Groups deleted a moment ago with the ticks left to delete them once
@@ -245,6 +256,17 @@ fn login_needs_password(auth: &serde_json::Map<String, serde_json::Value>) -> bo
         None => has_user,
         Some(_) => false,
     }
+}
+
+/// Whether `cfg` is a message journal that writes to a file of this node (no
+/// host to connect to).
+pub(crate) fn journal_is_local(cfg: &BridgeConfig) -> bool {
+    cfg.kind == BridgeKind::MessageLog
+        && cfg
+            .endpoint
+            .get("backend")
+            .and_then(serde_json::Value::as_str)
+            == Some(super::journal::BACKEND_SQLITE)
 }
 
 /// Every out pump's group starts with this (`pump::out_group`).
@@ -379,6 +401,7 @@ impl BridgeSupervisor {
                 guard = this.instance_lock.clone().lock_owned() => guard,
                 _ = this.cancel.cancelled() => return,
             };
+            this.forget_deleted_bridges().await;
             while !this.cancel.is_cancelled() {
                 this.reconcile_once().await;
                 this.housekeeping().await;
@@ -494,8 +517,13 @@ impl BridgeSupervisor {
             return;
         }
         let this = self.clone();
-        let rows = match blocking(move || {
-            store::list_instance(this.svc.db(), this.svc.instance_id())
+        let rows = match blocking(move || -> anyhow::Result<_> {
+            let mut rows = store::list_instance(this.svc.db(), this.svc.instance_id())?;
+            // The bridges of a deleted organization end as deleted ones do, and
+            // none starts again after a restart of the node.
+            let deleted = crate::db::repository::erasures::deleted_org_ids(this.svc.db())?;
+            rows.retain(|row| !deleted.contains(&row.org_id));
+            Ok(rows)
         })
         .await
         {
@@ -522,6 +550,7 @@ impl BridgeSupervisor {
         let gone: Vec<((String, String), Entry)> = {
             let mut state = self.state.lock();
             state.purging.retain(|org| orgs_with_rows.contains(org));
+            state.secret_awaited_since.retain(|k, _| seen.contains(k));
             let keys: Vec<_> = state
                 .bridges
                 .keys()
@@ -1025,7 +1054,12 @@ impl BridgeSupervisor {
         row: &DbBusBridge,
         cfg: &BridgeConfig,
     ) -> Result<(Arc<SharedConnection>, Option<i64>), String> {
-        let hosts = parse_hosts(&cfg.endpoint)?;
+        // A journal that writes to a file of this node connects to no host.
+        let hosts = if journal_is_local(cfg) {
+            Vec::new()
+        } else {
+            parse_hosts(&cfg.endpoint)?
+        };
         let mut secrets: BTreeMap<String, BridgeSecret> = BTreeMap::new();
         if let Some(cipher) = &self.cipher {
             for name in SECRET_NAMES {
@@ -1049,7 +1083,20 @@ impl BridgeSupervisor {
             && login_needs_password(&cfg.auth)
             && !secrets.contains_key("password")
         {
-            return Err(status::coded_detail("secret_missing", "secret=password"));
+            let known = store::secret_known(
+                self.svc.db(),
+                &row.instance_id,
+                &row.org_id,
+                &row.bridge_id,
+                "password",
+            )
+            .map_err(|e| format!("secret 'password' cannot be read: {e}"))?;
+            let code = if known {
+                "secret_missing"
+            } else {
+                "secret_awaited"
+            };
+            return Err(status::coded_detail(code, "secret=password"));
         }
         let settings = TlsSettings::from_json(&cfg.tls).map_err(|e| e.to_string())?;
         let built = tls::build_client_config(&settings, secrets.get("client_key_pem"))
@@ -1104,6 +1151,49 @@ impl BridgeSupervisor {
         Ok((conn, cert_expires))
     }
 
+    /// The state of a bridge whose connection cannot be built, by the detail of
+    /// why. A secret that has not reached this node keeps a bridge changed in
+    /// the last `secret_wait` waiting (`idle`, `secret_awaited`): a login
+    /// refusal shown meanwhile would send the operator after a password that
+    /// is fine. Past the wait, or for a secret that was cleared, it is missing.
+    ///
+    /// The change time comes from the writer's clock. A row stamped ahead of
+    /// this node's clock counts as changed just now, never in the future, and
+    /// the wait also ends `secret_wait` after this supervisor first saw that
+    /// version wait, so a clock behind the writer's cannot stretch it.
+    fn unbuilt_state(&self, row: &DbBusBridge, detail: String) -> (BridgeState, String) {
+        let key = (row.org_id.clone(), row.bridge_id.clone());
+        let Some(facts) = detail.strip_prefix("~secret_awaited") else {
+            self.state.lock().secret_awaited_since.remove(&key);
+            let state = if detail.starts_with("~secret_missing") {
+                BridgeState::AccessRefused
+            } else {
+                BridgeState::ConfigInvalid
+            };
+            return (state, detail);
+        };
+        let wait_ms = i64::try_from(self.config.secret_wait.as_millis()).unwrap_or(i64::MAX);
+        let changed_ago_ms = now_ms().saturating_sub(row.updated_at_ms).max(0);
+        let waited = {
+            let mut st = self.state.lock();
+            let since = st
+                .secret_awaited_since
+                .entry(key)
+                .or_insert((row.updated_at_ms, Instant::now()));
+            if since.0 != row.updated_at_ms {
+                *since = (row.updated_at_ms, Instant::now());
+            }
+            since.1.elapsed()
+        };
+        if changed_ago_ms < wait_ms && waited < self.config.secret_wait {
+            return (BridgeState::Idle, detail);
+        }
+        (
+            BridgeState::AccessRefused,
+            status::coded_detail("secret_missing", facts.trim_start()),
+        )
+    }
+
     async fn run_bridge(
         self: &Arc<Self>,
         key: &(String, String),
@@ -1126,13 +1216,12 @@ impl BridgeSupervisor {
                 return;
             };
             let (conn, cert_expires_ms) = match built {
-                Ok(built) => built,
+                Ok(built) => {
+                    self.state.lock().secret_awaited_since.remove(key);
+                    built
+                }
                 Err(detail) => {
-                    let state = if detail.starts_with("~secret_missing") {
-                        BridgeState::AccessRefused
-                    } else {
-                        BridgeState::ConfigInvalid
-                    };
+                    let (state, detail) = self.unbuilt_state(row, detail);
                     self.block(key, row, state, Some(detail)).await;
                     return;
                 }
@@ -1222,7 +1311,11 @@ impl BridgeSupervisor {
         else {
             return;
         };
-        let limits = PumpLimits::from_json(cfg.limits.as_ref());
+        let limits = if cfg.kind == BridgeKind::MessageLog {
+            super::journal::pump_limits(cfg.limits.as_ref())
+        } else {
+            PumpLimits::from_json(cfg.limits.as_ref())
+        };
         let identity = WireIdentity::new(&row.instance_id, &row.bridge_id);
         let Ok(instance_id) = BusInstanceId::parse(&row.instance_id) else {
             return;
@@ -1322,6 +1415,12 @@ impl BridgeSupervisor {
                             // the creation of its bridge, not at the end of
                             // a topic that may hold what it was retrying.
                             created_at_ms: route.created_at_ms.or(Some(row.created_at_ms)),
+                            journal: (cfg.kind == BridgeKind::MessageLog).then(|| {
+                                super::journal::JournalRoute::of_route(
+                                    &route.external,
+                                    &route.topic,
+                                )
+                            }),
                         },
                         direction: route.direction,
                     },
@@ -1717,6 +1816,18 @@ impl BridgeSupervisor {
         }
     }
 
+    /// The rows of bridges deleted while nothing ran here, or while the process
+    /// that was writing them ended.
+    async fn forget_deleted_bridges(&self) {
+        let svc = self.svc.clone();
+        let _ = blocking(move || {
+            if let Err(e) = status::forget_deleted(svc.db(), svc.instance_id(), svc.local_db()) {
+                tracing::warn!(error = %e, "bridges: local rows of deleted bridges not removed");
+            }
+        })
+        .await;
+    }
+
     /// Local state rows (on change) and the per-minute samples.
     async fn record_local(&self, sample: bool) {
         let ts = now_ms();
@@ -1774,6 +1885,7 @@ impl BridgeSupervisor {
             return;
         }
         let db = self.svc.local_db().clone();
+        let (platform, instance_id) = (self.svc.db().clone(), self.svc.instance_id().to_string());
         let _ = blocking(move || {
             for (bridge, route, ok, error) in writes {
                 if let Err(e) = status::write_state(&db, &bridge, &route, ok, error.as_ref()) {
@@ -1786,6 +1898,11 @@ impl BridgeSupervisor {
                 }
             }
             let _ = status::prune_samples(&db, ts);
+            // A bridge deleted while this was on its way had its rows removed
+            // just before they were written again.
+            if let Err(e) = status::forget_deleted(&platform, &instance_id, &db) {
+                tracing::debug!(error = %e, "bridges: local rows of deleted bridges not removed");
+            }
         })
         .await;
     }

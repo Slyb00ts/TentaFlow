@@ -21,8 +21,8 @@ use crate::bus::instance::BusInstanceId;
 use crate::bus::topics::{self, TopicOptions};
 use crate::bus::{
     AckOutcome, BusAction, BusAuthorizer, BusCallContext, BusInitConfig, BusService,
-    BusServiceError, PartitionRole, PublishBatch, PublishRecord, ReplError, ReplicationCoordinator,
-    ReplicationSnapshot, DEFAULT_PUBLISH_ACK_TIMEOUT,
+    BusServiceError, Departure, PartitionRole, PublishBatch, PublishRecord, ReplError,
+    ReplicationCoordinator, ReplicationSnapshot, WriteTerm, DEFAULT_PUBLISH_ACK_TIMEOUT,
 };
 use crate::db::repository::bus_bridges::DbBusBridge;
 use crate::db::DbPool;
@@ -69,6 +69,8 @@ pub struct Roles {
     /// While set, every write is refused at preflight (a retryable failure:
     /// the role itself still reads as leader).
     fail_preflight: std::sync::atomic::AtomicBool,
+    /// While set, writes to this `(topic, partition)` are refused at preflight.
+    fail_partition: parking_lot::Mutex<Option<(String, u32)>>,
     /// Runs once, inside the next write that reaches its acknowledgement wait:
     /// a test uses it to change something DURING a batch.
     on_await: parking_lot::Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -77,6 +79,8 @@ pub struct Roles {
     writes: std::sync::atomic::AtomicUsize,
     /// The topics the replicated assignments name (`instance_assignments`).
     assigned: parking_lot::Mutex<Vec<String>>,
+    /// While set, the assignments cannot be read.
+    assignments_unreadable: std::sync::atomic::AtomicBool,
 }
 
 impl Roles {
@@ -85,15 +89,33 @@ impl Roles {
             default: parking_lot::Mutex::new(PartitionRole::Leader { epoch: 1 }),
             per: parking_lot::Mutex::new(HashMap::new()),
             fail_preflight: std::sync::atomic::AtomicBool::new(false),
+            fail_partition: parking_lot::Mutex::new(None),
             on_await: parking_lot::Mutex::new(None),
             writes: std::sync::atomic::AtomicUsize::new(0),
             assigned: parking_lot::Mutex::new(Vec::new()),
+            assignments_unreadable: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+    /// While set, reading the cluster's assignments fails.
+    pub fn fail_assignments(&self, fail: bool) {
+        self.assignments_unreadable
+            .store(fail, std::sync::atomic::Ordering::SeqCst);
     }
     /// The cluster's assignments hold a placement of `topic`, whatever this
     /// node's own rows say.
     pub fn assign(&self, topic: &str) {
         self.assigned.lock().push(topic.to_string());
+    }
+    /// While `fail` is set every write is refused at preflight.
+    pub fn fail_writes(&self, fail: bool) {
+        self.fail_preflight
+            .store(fail, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// While set, writes to this partition of `topic` (and no other) are
+    /// refused at preflight; `None` ends it.
+    pub fn fail_partition(&self, which: Option<(&str, u32)>) {
+        *self.fail_partition.lock() =
+            which.map(|(topic, partition)| (topic.to_string(), partition));
     }
     pub fn once_during_write(&self, hook: impl FnOnce() + Send + 'static) {
         *self.on_await.lock() = Some(Box::new(hook));
@@ -130,6 +152,11 @@ impl ReplicationCoordinator for Roles {
         if self
             .fail_preflight
             .load(std::sync::atomic::Ordering::SeqCst)
+            || self
+                .fail_partition
+                .lock()
+                .as_ref()
+                .is_some_and(|(t, p)| t == topic && *p == partition)
         {
             return Err(ReplError::NotAReplica {
                 topic: topic.to_string(),
@@ -146,13 +173,14 @@ impl ReplicationCoordinator for Roles {
             }),
         }
     }
-    fn await_acks(
+    fn await_acks_rule(
         &self,
         _org: &str,
         _topic: &str,
         _partition: u32,
         next_offset: u64,
-        _acks: topics::Acks,
+        _rule: topics::WriteRule,
+        _term: WriteTerm,
         _timeout: Duration,
     ) -> Result<AckOutcome, ReplError> {
         self.writes
@@ -168,13 +196,20 @@ impl ReplicationCoordinator for Roles {
     }
     fn note_offset_commit(&self, _: &str, _: &str, _: &str, _: u32, _: u64, _: u32) {}
     fn note_dlq_handled(&self, _: &str, _: &str, _: u32, _: u64) {}
-    fn evict_node_from_replica_sets(&self, _: &str, _: &'static str) -> Result<u32, ReplError> {
-        Ok(0)
+    fn leave_replica_sets(&self, _: Duration) -> Result<Departure, ReplError> {
+        Ok(Departure::default())
     }
     fn transfer_leader(&self, _: &str, _: &str, _: u32, _: &str) -> Result<u32, ReplError> {
         Ok(0)
     }
-    fn reassign(&self, _: &str, _: &str, _: Option<u32>, _: &[String]) -> Result<u32, ReplError> {
+    fn add_replicas(
+        &self,
+        _: &str,
+        _: &str,
+        _: u32,
+        _: u32,
+        _: &[String],
+    ) -> Result<u32, ReplError> {
         Ok(0)
     }
     fn snapshot(&self, _: &str, _: Option<&str>) -> ReplicationSnapshot {
@@ -186,6 +221,15 @@ impl ReplicationCoordinator for Roles {
     fn instance_assignments(
         &self,
     ) -> Result<Vec<crate::bus::replication::assignment::PartitionAssignment>, ReplError> {
+        if self
+            .assignments_unreadable
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(ReplError::NoAssignment {
+                topic: String::new(),
+                partition: 0,
+            });
+        }
         Ok(self
             .assigned
             .lock()
@@ -275,6 +319,7 @@ pub fn fast_supervisor_config() -> SupervisorConfig {
         replication_required: Some(false),
         wait_warn_after: Duration::from_secs(300),
         orphan_grace: Duration::from_millis(150),
+        secret_wait: Duration::from_secs(300),
     }
 }
 
@@ -374,7 +419,8 @@ impl Fixture {
             user_id: Some("admin-1"),
             node_id: Some("node-test"),
         };
-        let created = store::create_bridge(&db, INSTANCE, ORG, &config, actor).expect("bridge");
+        let created =
+            store::create_bridge(&db, INSTANCE, ORG, &config, actor, &[]).expect("bridge");
         let row = store::set_enabled(&db, INSTANCE, ORG, &created.bridge_id, true, actor)
             .expect("enable");
         let driver = MockDriver::new();
@@ -450,6 +496,7 @@ impl Fixture {
                 external: route.external.clone(),
                 mapping: RouteMapping::parse(&route.mapping, &route.loop_guard, &route.on_reject)
                     .expect("mapping"),
+                journal: None,
             },
             limits: PumpLimits::default(),
         }
@@ -495,6 +542,28 @@ impl Fixture {
                 seq: None,
             })
             .collect();
+        sync(|| {
+            self.svc
+                .publish(
+                    &admin_ctx(),
+                    topic,
+                    PublishBatch {
+                        partition,
+                        producer: None,
+                        records,
+                    },
+                )
+                .expect("publish")
+        });
+    }
+
+    /// `publish` of records the test built itself (a key, headers).
+    pub fn publish_records(
+        &self,
+        topic: &str,
+        partition: Option<u32>,
+        records: Vec<PublishRecord>,
+    ) {
         sync(|| {
             self.svc
                 .publish(

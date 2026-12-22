@@ -1,77 +1,19 @@
 // =============================================================================
 // File: modules/chat-audio.js - AudioPipeline (mic VAD + STT + LLM streaming +
 // TTS + barge-in) for Chat audio mode. Owns the user microphone + AudioContext;
-// emits user utterances to chat.js, consumes assistant deltas back, queues TTS
-// sentence-by-sentence. Caller drives the LLM stream subscription itself -
+// emits user utterances to chat.js and plays the TTS audio chunks of the answer
+// gaplessly. Caller drives the LLM stream subscription itself -
 // AudioPipeline does not import ApiBinary so it stays UI-only.
 // =============================================================================
 
-// SentenceBuffer akumuluje tokeny streamingu z LLM i wypluwa kompletne zdania
-// dopiero gdy wykryje sygnal konca (kropka, !, ?, … z whitespace lub EOL z
-// nastepnym duza litera). Skroty (np. tj. dr. mr. inc. itp.) i liczby z
-// kropka (3.14) nie powinny byc rozpoznawane jako koniec zdania - heurystyka
-// na bazie blacklisty + sasiadujacej cyfry. drain() flushuje reszte na koniec
-// streamu (np. zdanie bez konczacej interpunkcji).
-import { PCM_WORKLET_SRC, floatToWav, rmsOf } from '../lib/mic-capture.js';
+import { openMicSource, floatToWav, rmsOf } from '../lib/mic-capture.js';
 import { FaceSpeechAnalyser } from '../lib/face-speech.js';
 
-const SENTENCE_END_RE = /[.!?…]/g;
-const ABBREV_BLOCKLIST = /\b(np|tj|dr|mr|mrs|ms|inc|etc|por|str|vs|ok|tzn|prof|sb|im|tj)$/i;
-const MIN_SENTENCE_CHARS = 4;
-
-export class SentenceBuffer {
-  constructor() {
-    this.buf = '';
-  }
-
-  push(token) {
-    if (typeof token !== 'string' || token.length === 0) return [];
-    this.buf += token;
-    return this._flushSentences();
-  }
-
-  _flushSentences() {
-    const out = [];
-    let lastEnd = 0;
-    SENTENCE_END_RE.lastIndex = 0;
-    let m;
-    while ((m = SENTENCE_END_RE.exec(this.buf)) !== null) {
-      const idx = m.index;
-      const next = this.buf[idx + 1];
-      // Wymagamy whitespace/EOL/EOF za znakiem konca - w przeciwnym razie
-      // mozemy byc w srodku liczby (3.14) albo URLa.
-      if (next !== undefined && !/\s/.test(next)) continue;
-      const before = this.buf.slice(lastEnd, idx);
-      // Nie tnij na skrótach typu „np.", „dr." - sprawdzamy tylko gdy znak to
-      // kropka (skróty z ! lub ? sa pomijalne).
-      if (m[0] === '.' && ABBREV_BLOCKLIST.test(before)) continue;
-      const sentence = this.buf.slice(lastEnd, idx + 1).trim();
-      if (sentence.length >= MIN_SENTENCE_CHARS) {
-        out.push(sentence);
-        lastEnd = idx + 1;
-      }
-    }
-    if (lastEnd > 0) this.buf = this.buf.slice(lastEnd);
-    return out;
-  }
-
-  drain() {
-    const rest = this.buf.trim();
-    this.buf = '';
-    return rest.length >= 1 ? [rest] : [];
-  }
-
-  reset() {
-    this.buf = '';
-  }
-}
-
-// The same split the TTS queue uses, so the transcript shows sentence k while
-// the k-th audio chunk plays.
-export function splitSentences(text) {
-  const buf = new SentenceBuffer();
-  return [...buf.push(String(text || '')), ...buf.drain()];
-}
+// Keep enough PCM for a scheduling stall before starting or resuming.
+// A short answer is flushed as soon as its stream ends.
+const PCM_PREROLL_MS = 640;
+const PCM_BLOCK_MS = 480;
+const PCM_LOW_WATER_MS = 200;
 
 // Parametry akustyczne. Komentarze WHY:
 // - DEFAULT_RMS_THRESHOLD: 0.012 to RMS dla cichego pokoju z mikrofonem
@@ -108,7 +50,6 @@ const STATES = {
   TRANSCRIBING: 'transcribing',
   THINKING: 'thinking',
   SPEAKING: 'speaking',
-  ERROR: 'error',
 };
 
 const FACE_MODE = {
@@ -117,7 +58,6 @@ const FACE_MODE = {
   transcribing: 'think',
   thinking: 'think',
   speaking: 'speak',
-  error: 'idle',
 };
 
 export class AudioPipeline {
@@ -134,8 +74,8 @@ export class AudioPipeline {
     this.onUtteranceAudio = opts.onUtteranceAudio || (() => {});
     this.onStateChange = opts.onStateChange || (() => {});
     // Live transcript hooks: the VAD edge (the user started / stopped talking)
-    // and every scheduled TTS chunk with its real audio duration, so the UI can
-    // follow the sentence being spoken without guessing from text length alone.
+    // and every scheduled TTS chunk with its text and real audio duration, so
+    // the UI can follow the words being spoken.
     this.onVadChange = opts.onVadChange || (() => {});
     this.onPlaybackChunk = opts.onPlaybackChunk || (() => {});
     this.onError = opts.onError || (() => {});
@@ -150,10 +90,9 @@ export class AudioPipeline {
     this.speakerMuted = false;
 
     // Audio graph
-    this.mediaStream = null;
+    this.mic = null;
     this.audioCtx = null;
-    this.workletNode = null;
-    this.sourceNode = null;
+    this.pendingMic = null;
     this.analyser = null;
 
     // Bufor PCM (Float32Array per ramka). Trzymamy tail wzgledem max ramek
@@ -179,18 +118,18 @@ export class AudioPipeline {
     // Barge-in
     this.bargeInSpeechMs = 0;
 
-    // LLM stream + TTS queue
-    this.sentenceBuf = new SentenceBuffer();
+    // TTS queue
     // Surowe chunki audio (WAV bytes) z flow. Planujemy je na osi czasu
     // AudioContext (gapless) zamiast <audio>+onended (zawodne: latencja grafu,
     // niepewny onended -> nakladanie + leak RAF).
     this.ttsQueue = [];
     this.streamComplete = false;
+    this.pendingPcm = null;
     this.ttsSources = new Set(); // aktywne AudioBufferSourceNode
+    this.pcmTimeline = null;
     this.ttsNextStartTime = 0; // kursor planowania na audioCtx.currentTime
     this.ttsPumping = false; // serializacja decode'u kolejki
     this.ttsGen = 0; // bump przy stop/barge-in - porzuca chunk dekodowany w locie
-    this.ttsChunkIndex = 0; // kolejnosc chunka w biezacej odpowiedzi (== zdanie w transkrypcie)
     this.ttsGain = null; // master gain (mute speakera) -> analyser -> destination
     this.ttsAbortController = null;
     this.sttAbortController = null;
@@ -212,70 +151,24 @@ export class AudioPipeline {
   // ---- Lifecycle ---------------------------------------------------------
 
   async start() {
-    if (this.state !== STATES.IDLE) return;
-    let stream;
+    if (this.state !== STATES.IDLE || this.pendingMic) return;
+    const pending = openMicSource({ onFrame: (frame) => this._onWorkletFrame(frame) });
+    this.pendingMic = pending;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          channelCount: 1,
-        },
-      });
-    } catch (err) {
-      this._setState(STATES.ERROR);
-      throw err;
-    }
-    this.mediaStream = stream;
-
-    // Browser dyktuje sample rate AudioContext'u - typowo 48000 na desktopie,
-    // 44100 na niektorych mobile. floatToWav() resamplowuje do 16k przy
-    // wysylce STT. Probowalismy `sampleRate: 16000` w konstruktorze, ale
-    // Safari ignoruje ten hint i mieszanie rate'ow w grafie wybucha errorem.
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) {
-      this._setState(STATES.ERROR);
-      throw new Error('AudioContext not supported');
-    }
-    this.audioCtx = new Ctx();
-    this.frameSampleRate = this.audioCtx.sampleRate;
-
-    // AudioWorklet jest standardem od ~2018 (Chrome 66, Firefox 76, Safari
-    // 14.1). Brak wsparcia = zglaszamy blad, nie ma sensu robic ScriptProc
-    // fallback w 2026. ScriptProcessorNode jest deprecated od dekady.
-    if (!this.audioCtx.audioWorklet) {
-      this._setState(STATES.ERROR);
-      throw new Error('AudioWorklet not supported');
-    }
-
-    const blob = new Blob([PCM_WORKLET_SRC], { type: 'application/javascript' });
-    const url = URL.createObjectURL(blob);
-    try {
-      await this.audioCtx.audioWorklet.addModule(url);
+      const mic = await pending;
+      // The user can leave chat while the permission dialog is open.
+      if (this.pendingMic !== pending) {
+        mic.close();
+        return;
+      }
+      this.mic = mic;
+      this.audioCtx = mic.audioCtx;
+      this.analyser = mic.analyser;
+      this.frameSampleRate = mic.frameSampleRate;
+      if (this.muted) this.mute(true);
     } finally {
-      URL.revokeObjectURL(url);
+      if (this.pendingMic === pending) this.pendingMic = null;
     }
-
-    this.sourceNode = this.audioCtx.createMediaStreamSource(stream);
-    this.workletNode = new AudioWorkletNode(this.audioCtx, 'pcm-collector');
-    this.workletNode.port.onmessage = (e) => this._onWorkletFrame(e.data);
-
-    // Equalizer-style analyser dla face listen amplitude - szybciej niz
-    // liczyc RMS na kazdej ramce worklet'a, mamy time-domain getter.
-    this.analyser = this.audioCtx.createAnalyser();
-    this.analyser.fftSize = 1024;
-    this.analyser.smoothingTimeConstant = 0.6;
-
-    this.sourceNode.connect(this.workletNode);
-    this.sourceNode.connect(this.analyser);
-    // Worklet musi byc podlaczony do destination zeby process() byl wywolywany
-    // (specyfikacja: leaf node bez output'u nie jest tickowany w niektorych
-    // przegladarkach). Podlaczamy przez gain=0, zeby nie bylo audio feedbacku.
-    const muteGain = this.audioCtx.createGain();
-    muteGain.gain.value = 0;
-    this.workletNode.connect(muteGain).connect(this.audioCtx.destination);
-
     this._setState(STATES.LISTENING);
     this._startRaf();
   }
@@ -286,37 +179,17 @@ export class AudioPipeline {
     this._abortStt();
     this._stopActiveTts(true);
     this.ttsQueue = [];
-    this.sentenceBuf.reset();
     this.streamComplete = false;
 
-    if (this.workletNode) {
-      try { this.workletNode.port.onmessage = null; this.workletNode.disconnect(); } catch { /* ignore */ }
-      this.workletNode = null;
-    }
-    if (this.sourceNode) {
-      try { this.sourceNode.disconnect(); } catch { /* ignore */ }
-      this.sourceNode = null;
-    }
-    if (this.analyser) {
-      try { this.analyser.disconnect(); } catch { /* ignore */ }
-      this.analyser = null;
-    }
-    if (this.audioCtx) {
-      try { this.audioCtx.close(); } catch { /* ignore */ }
-      this.audioCtx = null;
-    }
-    // audioCtx zamkniety - persistent graf TTS (gain/analyser) jest martwy.
-    // Zerujemy, zeby `_ensureTtsGraph` odtworzyl go po kolejnym start().
+    this.pendingMic = null;
+    this.mic?.close();
+    this.mic = null;
+    this.audioCtx = null;
+    this.analyser = null;
     this.ttsGain = null;
     this.ttsAnalyser = null;
+    this.pcmTimeline = null;
     this.ttsNextStartTime = 0;
-    if (this.mediaStream) {
-      for (const t of this.mediaStream.getTracks()) {
-        try { t.stop(); } catch { /* ignore */ }
-      }
-      this.mediaStream = null;
-    }
-
     this.pcmFrames = [];
     this.pcmTotalSamples = 0;
     this.vadInSpeech = false;
@@ -331,7 +204,6 @@ export class AudioPipeline {
     this._abortStt();
     this._stopActiveTts(true);
     this.ttsQueue = [];
-    this.sentenceBuf.reset();
     this.streamComplete = false;
     this.bargeInAbort();
     this._resetVad();
@@ -344,7 +216,6 @@ export class AudioPipeline {
   interruptBot() {
     this._stopActiveTts(true);
     this.ttsQueue = [];
-    this.sentenceBuf.reset();
     this.streamComplete = false;
     this.bargeInAbort();
     this._setState(STATES.LISTENING);
@@ -352,21 +223,22 @@ export class AudioPipeline {
 
   mute(muted) {
     this.muted = !!muted;
-    if (this.mediaStream) {
-      for (const t of this.mediaStream.getAudioTracks()) t.enabled = !this.muted;
+    if (this.mic) {
+      for (const t of this.mic.mediaStream.getAudioTracks()) t.enabled = !this.muted;
     }
     if (this.muted) {
-      // Wyczyscic VAD zeby po unmute nie wylecial natychmiast end-of-utterance
-      // z dawno nagromadzonej "ciszy".
       this._resetVad();
+      this.pttActive = false;
       this.faceHandle.setListenAmplitude(0);
-      // Mic OFF = twarz biala (idle) + brak zielonych paskow. FSM zostaje w
-      // LISTENING, ale wizualnie pokazujemy ze nie nasluchujemy.
-      this.faceHandle.setMode('idle');
-    } else {
-      // Mic ON - wroc do trybu zgodnego z aktualnym stanem FSM.
-      this.faceHandle.setMode(FACE_MODE[this.state] || 'idle');
+      this.onVadChange(false);
     }
+    this._syncFaceMode();
+  }
+
+  // Muting disables only the input. The output analyser still drives the mouth.
+  _syncFaceMode() {
+    const inactive = this.suspended || (this.muted && this.state === STATES.LISTENING);
+    this.faceHandle.setMode(inactive ? 'idle' : FACE_MODE[this.state]);
   }
 
   // Server link lost / back: stop everything in flight without touching the
@@ -377,15 +249,12 @@ export class AudioPipeline {
       this._abortStt();
       this._stopActiveTts(true);
       this.ttsQueue = [];
-      this.sentenceBuf.reset();
       this.streamComplete = false;
       this._resetVad();
       this.faceHandle.setListenAmplitude(0);
-      this.faceHandle.setMode('idle');
       this.onVadChange(false);
-    } else if (!this.muted) {
-      this.faceHandle.setMode(FACE_MODE[this.state] || 'idle');
     }
+    this._syncFaceMode();
   }
 
   toggleSpeaker() {
@@ -422,19 +291,66 @@ export class AudioPipeline {
   // playAudioChunk dla każdego audio chunka i finishResponse na końcu stream'u.
   // Tekst trafia do bąbla po stronie chat.js, nie tutaj.
 
-  playAudioChunk(bytes, mime) {
-    if (!bytes || bytes.length === 0) return;
-    if (this.state === STATES.THINKING || this.state === STATES.TRANSCRIBING) {
-      this._setState(STATES.SPEAKING);
+  // `text` is the slice of the answer the chunk speaks; the transcript follows it.
+  playAudioChunk(bytes, mime, text, sampleRate) {
+    if (!this.audioCtx || !bytes || bytes.byteLength === 0) return;
+    if (mime !== 'audio/pcm') {
+      this._flushPcm();
+      this._enqueueAudio({ bytes, mime: mime || 'audio/wav', text: text || '' });
+      return;
     }
-    // A `Vec<u8>` field is a CBOR array of integers, not a byte string, so the
-    // codec hands it over as a plain Array; decodeAudioData needs real bytes.
-    const view = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes);
-    this._enqueueAudio({ bytes: view, mime: mime || 'audio/wav' });
+    const data = bytes instanceof ArrayBuffer
+      ? new Uint8Array(bytes)
+      : new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (!data.length || data.length % 2 || !Number.isInteger(sampleRate) || sampleRate <= 0) {
+      this.onError(new Error('Invalid PCM16 audio frame'));
+      return;
+    }
+    // Never join two synthesis passes: each has its own transcript timeline.
+    if (text || (this.pendingPcm && this.pendingPcm.sampleRate !== sampleRate)) this._flushPcm();
+    const block = this.pendingPcm ??= { frames: [], length: 0, text, sampleRate, timer: null };
+    block.frames.push(data);
+    block.length += data.length;
+    const bufferedMs = (this.ttsNextStartTime - this.audioCtx.currentTime) * 1000;
+    const targetMs = bufferedMs <= 0 ? PCM_PREROLL_MS : PCM_BLOCK_MS;
+    if (block.length * 1000 >= targetMs * sampleRate * 2 ||
+        (bufferedMs > 0 && bufferedMs < PCM_LOW_WATER_MS)) {
+      this._flushPcm();
+    } else if (bufferedMs <= 0 && block.timer === null) {
+      // A brief acknowledgement can be shorter than preroll while tools run.
+      block.timer = setTimeout(() => this._flushPcm(), PCM_PREROLL_MS);
+    } else if (bufferedMs > 0 && block.timer === null) {
+      // A stalled connection may not deliver another frame before playback
+      // reaches this block. Schedule what we have before the queue runs dry.
+      block.timer = setTimeout(() => this._flushPcm(), bufferedMs - PCM_LOW_WATER_MS);
+    }
+  }
+
+  _flushPcm() {
+    const block = this.pendingPcm;
+    if (!block) return;
+    clearTimeout(block.timer);
+    this.pendingPcm = null;
+    const bytes = new Uint8Array(block.length);
+    let offset = 0;
+    for (const frame of block.frames) {
+      bytes.set(frame, offset);
+      offset += frame.length;
+    }
+    this._enqueueAudio({ bytes, mime: 'audio/pcm', sampleRate: block.sampleRate, text: block.text });
+  }
+
+  beginBackgroundResponse() {
+    if (this.state !== STATES.LISTENING || this.suspended || this.vadInSpeech || this.pttActive) return false;
+    this.streamComplete = false;
+    this._setState(STATES.THINKING);
+    return true;
   }
 
   finishResponse() {
+    this._flushPcm();
     this.streamComplete = true;
+    if (!this.ttsPumping && this.pcmTimeline) this.pcmTimeline.complete = true;
     if (this.ttsSources.size === 0 && this.ttsQueue.length === 0 && !this.ttsPumping) {
       // Pusta odpowiedź albo całe audio już odtworzone - wracamy do listen.
       this._setState(STATES.LISTENING);
@@ -628,7 +544,6 @@ export class AudioPipeline {
     const wav = floatToWav(merged, this.frameSampleRate, 16000);
     this._setState(STATES.THINKING);
     this.streamComplete = false;
-    this.ttsChunkIndex = 0;
     this.onUtteranceAudio(wav, this.frameSampleRate >= 16000 ? 16000 : this.frameSampleRate);
   }
 
@@ -731,13 +646,21 @@ export class AudioPipeline {
         }
         let audioBuffer;
         try {
-          // decodeAudioData chce ArrayBuffer i go „odbiera" - dajemy zawsze
-          // swieza kopie. `bytes` moze byc Uint8Array (widok) lub ArrayBuffer.
           const b = item.bytes;
-          const ab = b instanceof ArrayBuffer
-            ? b.slice(0)
-            : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
-          audioBuffer = await this.audioCtx.decodeAudioData(ab);
+          const view = b instanceof ArrayBuffer
+            ? new DataView(b)
+            : new DataView(b.buffer, b.byteOffset, b.byteLength);
+          if (item.mime === 'audio/pcm') {
+            audioBuffer = this.audioCtx.createBuffer(1, view.byteLength / 2, item.sampleRate);
+            const samples = audioBuffer.getChannelData(0);
+            for (let i = 0; i < samples.length; i++) {
+              samples[i] = view.getInt16(i * 2, true) / 32768;
+            }
+          } else {
+            // decodeAudioData takes ownership of its input.
+            const copy = view.buffer.slice(view.byteOffset, view.byteOffset + view.byteLength);
+            audioBuffer = await this.audioCtx.decodeAudioData(copy);
+          }
         } catch (err) {
           this.onError(err);
           continue;
@@ -754,36 +677,53 @@ export class AudioPipeline {
         src.connect(gain);
 
         const now = this.audioCtx.currentTime;
-        const startAt = Math.max(now, this.ttsNextStartTime);
+        // Reserve one frame of jitter tolerance at startup, never between frames.
+        const pcm = item.mime === 'audio/pcm';
+        const startAt = this.ttsNextStartTime > now
+          ? this.ttsNextStartTime : now + (pcm ? 0.08 : 0);
         src.start(startAt);
         this.ttsNextStartTime = startAt + audioBuffer.duration;
         this.ttsSources.add(src);
-        this.onPlaybackChunk({
-          index: this.ttsChunkIndex,
-          startsInMs: Math.max(0, (startAt - now) * 1000),
-          durationMs: audioBuffer.duration * 1000,
-        });
-        this.ttsChunkIndex += 1;
-
+        if (pcm && item.text) {
+          if (this.pcmTimeline) this.pcmTimeline.complete = true;
+          this.pcmTimeline = { startAt, durationMs: 0, complete: false };
+        }
+        if (pcm && this.pcmTimeline) {
+          this.pcmTimeline.durationMs = (this.ttsNextStartTime - this.pcmTimeline.startAt) * 1000;
+        }
         this._setState(STATES.SPEAKING);
+        if (item.text) {
+          this.onPlaybackChunk({
+            text: item.text,
+            startsInMs: Math.max(0, (startAt - now) * 1000),
+            durationMs: audioBuffer.duration * 1000,
+            timeline: pcm ? this.pcmTimeline : null,
+          });
+        }
+
         this._startTtsAmpRaf();
 
         src.onended = () => {
           this.ttsSources.delete(src);
           try { src.disconnect(); } catch { /* ignore */ }
-          // Cala odpowiedz odtworzona - zaden source nie gra i nic nie czeka.
-          if (
-            this.ttsSources.size === 0 &&
-            this.ttsQueue.length === 0 &&
-            !this.ttsPumping &&
-            this.streamComplete
-          ) {
+          if (this.ttsSources.size || this.ttsQueue.length || this.ttsPumping) return;
+          if (this.streamComplete) {
             this._setState(STATES.LISTENING);
+          } else {
+            // Keep the turn open while the agent works. Ignore short network stalls.
+            setTimeout(() => {
+              if (gen === this.ttsGen && !this.streamComplete && !this.ttsSources.size &&
+                  !this.ttsQueue.length && !this.pendingPcm && !this.ttsPumping &&
+                  this.state === STATES.SPEAKING) {
+                this._setState(STATES.THINKING);
+              }
+            }, PCM_PREROLL_MS);
           }
         };
       }
     } finally {
       this.ttsPumping = false;
+      if (this.streamComplete && this.pcmTimeline) this.pcmTimeline.complete = true;
       // Jesli kolejka pusta, nic nie gra, a stream skonczony - wroc do listen
       // (gdy ostatni `onended` wyscignal `ttsPumping=false`).
       if (
@@ -798,8 +738,9 @@ export class AudioPipeline {
   }
 
   _stopActiveTts(_drop) {
+    clearTimeout(this.pendingPcm?.timer);
+    this.pendingPcm = null;
     this.ttsGen = (this.ttsGen + 1) | 0;
-    this.ttsChunkIndex = 0;
     if (this.ttsAbortController) {
       try { this.ttsAbortController.abort(); } catch { /* ignore */ }
       this.ttsAbortController = null;
@@ -808,6 +749,7 @@ export class AudioPipeline {
       try { src.onended = null; src.stop(); src.disconnect(); } catch { /* ignore */ }
     }
     this.ttsSources.clear();
+    this.pcmTimeline = null;
     this.ttsNextStartTime = 0;
     this._stopTtsAmpRaf();
   }
@@ -853,7 +795,7 @@ export class AudioPipeline {
       this._stopTtsAmpRaf();
     }
     this.state = next;
-    this.faceHandle.setMode(FACE_MODE[next] || 'idle');
+    this._syncFaceMode();
     this.onStateChange(next);
   }
 }

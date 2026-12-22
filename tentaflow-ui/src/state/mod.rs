@@ -328,21 +328,10 @@ pub struct PiiRule {
 /// Regula czyszczenia TTS
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TtsCleaningRule {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     pub pattern: String,
     pub replacement: String,
-    pub priority: i32,
-    pub is_active: bool,
-}
-
-/// Wzorzec Fast Path
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct FastPathPattern {
-    pub id: i64,
-    pub name: String,
-    pub pattern: String,
-    pub response: String,
     pub priority: i32,
     pub is_active: bool,
 }
@@ -479,11 +468,7 @@ pub enum UiCommand {
 
     // --- TTS Cleaning Rules ---
     CreateTtsRule { rule_type: String, pattern: String, replacement: String, language: String, priority: i64 },
-    DeleteTtsRule(i64),
-
-    // --- Fast Path Patterns ---
-    CreateFastPath { module: String, pattern_type: String, pattern: String, match_type: String, result_json: String, priority: i64 },
-    DeleteFastPath(i64),
+    DeleteTtsRule(String),
 
     // --- Settings ---
     SetSetting { key: String, value: String },
@@ -552,7 +537,6 @@ pub struct AppState {
     // Rules
     pub pii_rules: Vec<PiiRule>,
     pub tts_cleaning_rules: Vec<TtsCleaningRule>,
-    pub fast_path_patterns: Vec<FastPathPattern>,
 
     // Settings
     pub settings: Vec<SettingEntry>,

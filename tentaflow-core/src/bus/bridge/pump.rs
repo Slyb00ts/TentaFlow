@@ -10,8 +10,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::bus::{BusCallContext, BusService};
 
+use crate::metrics::traffic::{self, StatsCell, TrafficKind};
+
 use super::backoff::{Backoff, Clock};
 use super::driver::{AccessState, DriverError, DriverRoute, ErrorClass, SharedConnection};
+use super::journal::{JournalOrigin, JournalRoute};
 use super::mapping::{RouteMapping, WireIdentity};
 use super::status::{BridgeState, PumpStats};
 
@@ -110,6 +113,10 @@ pub struct RouteRuntime {
     pub mapping: RouteMapping,
     /// When the route was added; see `BridgeRoute::created_at_ms`.
     pub created_at_ms: Option<i64>,
+    /// `Some` for a route of a message journal (`BridgeKind::MessageLog`):
+    /// the pump then reads as a journal (`JournalRead`) and hands the driver
+    /// the record metadata instead of mapping the message.
+    pub journal: Option<JournalRoute>,
 }
 
 /// Everything a pump runs on.
@@ -185,6 +192,20 @@ fn external_label(external: &serde_json::Value, destination: Option<&str>) -> St
 }
 
 impl PumpEnv {
+    /// The route's statistics cell for `kind` (`BridgeOut` or `BridgeIn`), keyed
+    /// by `bridge_id`, `route_id` and the topic of the route: who may see the
+    /// traffic is decided by the topic it went through, so a route moved to
+    /// another topic starts a new key. Taken once per pump run (a change of
+    /// the route restarts the pump).
+    pub fn traffic_cell(&self, kind: TrafficKind) -> Arc<StatsCell> {
+        traffic::recorder().cell(
+            kind,
+            self.ctx.instance_id.as_str(),
+            &self.ctx.org_id,
+            &traffic::subject(&[&self.bridge_id, &self.route.route_id, &self.route.topic]),
+        )
+    }
+
     /// Where the dead letters of this route say they came from.
     pub fn dlq_origin(&self, direction: &'static str) -> crate::bus::dlq::BridgeDlqOrigin {
         crate::bus::dlq::BridgeDlqOrigin {
@@ -206,6 +227,25 @@ impl PumpEnv {
 
     pub fn now_ms(&self) -> i64 {
         crate::bus::now_ms()
+    }
+
+    /// The node id the rows of a journal carry as `logged_by`: the one of the
+    /// replication coordinator once there is one.
+    pub fn node_id(&self) -> String {
+        self.svc
+            .replication()
+            .map(|c| c.local_node_id())
+            .filter(|id| !id.is_empty())
+            .unwrap_or_else(|| "local".to_string())
+    }
+
+    /// Who writes the rows of a journal route.
+    pub fn journal_origin(&self) -> Arc<JournalOrigin> {
+        Arc::new(JournalOrigin {
+            source_id: self.ctx.instance_id.as_str().to_string(),
+            org_id: self.ctx.org_id.clone(),
+            node_id: self.node_id(),
+        })
     }
 
     pub fn group(&self) -> String {

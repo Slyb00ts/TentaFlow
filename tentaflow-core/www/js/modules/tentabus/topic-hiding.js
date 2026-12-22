@@ -38,6 +38,7 @@
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { patchHtml, setAttr, setRowsIfChanged } from '/js/lib/dom-patch.js';
+import { orgDisplayName } from '/js/lib/org-name.js';
 import { T, fmtCount, fmtDate, fmtDayTime, contentKind, declaresBinary } from '/js/modules/tentabus/format.js';
 import { schemaKind, schemaFormatLabel } from '/js/modules/tentabus/schemas.js';
 import { showHidden } from '/js/modules/tentabus/hidden-characters.js';
@@ -796,13 +797,27 @@ const phrases = (source, names) => names.map((n) => fieldPhrase(source, n)).join
 const minus = (list, other) => list.filter((n) => !other.includes(n));
 
 /**
+ * Whether a rule closes a topic to the API keys that have no rule of their
+ * own: one for chosen people, groups or addons. The rule of a key concerns
+ * that key only and closes nothing, like on the server
+ * (`field_policies::resolve`).
+ */
+const restrictsKeys = (r) => r.subjectType !== 'any' && r.subjectType !== 'api_key';
+
+/**
  * Whether saving a rule for chosen people, groups or addons closes the topic
- * to systems with an API key: the first rule of a direction that is not the
- * rule for everyone (`bus.key_needs_topic_wide_rule`). `rules` = the stored
- * rows.
+ * to systems with an API key and no rule of their own: the first such rule of
+ * a direction that has no rule for everyone (`bus.key_needs_topic_wide_rule`).
+ * `rules` = the stored rows.
  */
 export function closesTopicToKeys({ rules, subjectType, direction }) {
-  return subjectType !== 'any' && !rules.some((r) => r.direction === direction);
+  const own = rules.filter((r) => r.direction === direction);
+  return restrictsKeys({ subjectType }) && !own.some((r) => r.subjectType === 'any' || restrictsKeys(r));
+}
+
+/** Whether a direction keeps rules that close it to keys once its rule for everyone is gone; `row` = that rule. */
+export function keysClosedWithout(row, rules) {
+  return rules.some((r) => r.direction === row.direction && restrictsKeys(r));
 }
 
 /**
@@ -998,14 +1013,15 @@ export function keyButtonProblem(info) {
 }
 
 /**
- * Directions that have rules for chosen subjects and none for everyone: a
- * system with an API key meets only the rule for everyone, so the topic is
- * closed to keys for that direction (`bus.key_needs_topic_wide_rule`).
+ * Directions that have rules for chosen people, groups or addons and none for
+ * everyone: a system with an API key and no rule of its own meets only the
+ * rule for everyone, so the topic is closed to such keys for that direction
+ * (`bus.key_needs_topic_wide_rule`). Rules of keys close nothing.
  */
 export function directionsClosedToKeys(rows) {
   return DIRECTIONS.filter((d) => {
     const own = rows.filter((r) => r.direction === d);
-    return own.length > 0 && !own.some((r) => r.subjectType === 'any');
+    return own.some(restrictsKeys) && !own.some((r) => r.subjectType === 'any');
   });
 }
 
@@ -1019,7 +1035,7 @@ function paintKeyCard(host, view, data, blocked) {
   const card = host.querySelector('[data-role="key-card"]');
   card.hidden = blocked;
   const canAdmin = view.capabilities?.canAdmin === true;
-  const lines = keyNote({ canAdmin, orgName: view.capabilities?.orgName || null, key: data.hashKey ?? null });
+  const lines = keyNote({ canAdmin, orgName: view.capabilities?.orgName ? orgDisplayName(view.capabilities.orgId, view.capabilities.orgName) : null, key: data.hashKey ?? null });
   patchHtml(card.querySelector('[data-role="key-text"]'), lines.map((l) => `<div>${escapeHtml(l)}</div>`).join(''));
   const info = data.hashKey?.info ?? null;
   const button = card.querySelector('[data-role="key-button"]');

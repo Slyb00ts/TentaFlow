@@ -14,28 +14,28 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  componentDeepEqual,
+  renderEffect,
 } from './component-renderer.js';
-import { resolveBindRef, subscribeBindRef, formatValue } from './bind-resolver.js';
+import { resolveBindRef, subscribeBindRef, formatValue, assertValueFormat, tagBoundEdits } from './bind-resolver.js';
 import { renderIcon } from './icon-renderer.js';
+import { TONES } from './data-chart-shared.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Walidatory wspolne
 // =============================================================================
 
-const TONES = new Set(['neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted']);
 const DENSITIES = new Set(['compact', 'default', 'comfortable']);
 const KV_LAYOUTS = new Set(['stacked', 'horizontal', 'grid']);
 const SPACING_TOKENS = new Set(['zero', 'xxs', 'xs', 'sm', 'md', 'lg', 'xl', 'xxl']);
 const BADGE_VARIANTS = new Set(['solid', 'soft', 'outline', 'pulse', 'dot']);
-const CHIP_VARIANTS = new Set(['solid', 'soft', 'outline', 'removable', 'selectable', 'toggle']);
+const CHIP_VARIANTS = new Set(['solid', 'soft', 'outline', 'removable', 'selectable', 'toggle', 'raised']);
 const TAG_SIZES = new Set(['xs', 'sm', 'md']);
 const STAT_SIZES = new Set(['sm', 'md', 'lg']);
 const TREND_DIRECTIONS = new Set(['up', 'down', 'flat']);
-const VALUE_FORMAT_KINDS = new Set([
-  'number', 'currency', 'percent', 'bytes', 'duration',
-  'date', 'time', 'datetime', 'relative', 'plain',
-]);
-const ACTION_ID_RE = /^[a-z0-9_-]{1,64}$/;
 const KV_ITEM_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 
 // Map SDK tone names to tf-stat-card accent attribute values
@@ -93,21 +93,6 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
   }
 }
 
-/// Eager ValueFormat probe
-function assertValueFormat(fmt, ctx, locale) {
-  if (fmt == null) return;
-  if (typeof fmt !== 'object' || Array.isArray(fmt)) {
-    throw new TypeError(`${ctx}: ValueFormat must be object`);
-  }
-  if (typeof fmt.kind !== 'string' || !VALUE_FORMAT_KINDS.has(fmt.kind)) {
-    throw new TypeError(`${ctx}: ValueFormat.kind invalid: ${fmt.kind}`);
-  }
-  try {
-    formatValue(0, fmt, locale);
-  } catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
-  }
-}
 
 function applyReactiveText(element, bindRef, ctx, valueFormat) {
   const apply = () => {
@@ -184,11 +169,7 @@ function parseKvItem(raw, ctx, locale) {
       case 1: it.value = v; break;
       case 2: if (v != null) it.hint = v; break;
       case 3: if (v != null) it.icon = v; break;
-      case 4: if (v != null) {
-        const aid = requireString(v, `${ctx}.action_id`);
-        if (!ACTION_ID_RE.test(aid)) throw new TypeError(`${ctx}.action_id: invalid grammar`);
-        it.action_id = aid;
-      } break;
+      case 4: if (v != null) it.action_id = requireString(v, `${ctx}.action_id`); break;
       case 5: if (v != null) {
         assertValueFormat(v, `${ctx}.format`, locale);
         it.format = v;
@@ -491,19 +472,13 @@ function renderBadge(component, ctx) {
   if (label == null) throw new TypeError('Badge.label is required');
   const iconRaw = ctx.readField(component.fields, 3);
   const count = ctx.readField(component.fields, 4);
-  // `max` bounds the count overflow badge (e.g. "99+"); it is only meaningful
-  // when a count is present. A plain label/pill badge carries no count and its
-  // encoded default max (0) must not reject the whole badge.
-  const max = count != null
-    ? (() => {
-        const m = requireU32(ctx.readField(component.fields, 5), 'Badge.max');
-        if (m === 0) throw new TypeError('Badge.max must be > 0');
-        return m;
-      })()
-    : 0;
+  // `max` bounds the count overflow badge (e.g. "99+"); its limit applies
+  // only beside a count (a label badge carries the encoded default 0).
+  const max = requireU32(ctx.readField(component.fields, 5), 'Badge.max');
+  checkLimits('Badge', { count, max });
   const pulse = requireBool(ctx.readField(component.fields, 6), 'Badge.pulse');
 
-  const TONE_MAP = { neutral: 'accent', primary: 'accent', success: 'success', warning: 'warning', critical: 'danger', info: 'info', muted: 'accent' };
+  const TONE_MAP = { neutral: 'accent', primary: 'accent', success: 'success', warning: 'warning', critical: 'danger', info: 'info', muted: 'accent', tag: 'accent' };
   const wrapper = document.createElement('tf-badge');
   wrapper.setAttribute('tone', TONE_MAP[tone] || 'accent');
   // Reflect the variant + pulse flag so the generic tf-badge CSS can render the
@@ -549,7 +524,8 @@ function renderBadge(component, ctx) {
 // =============================================================================
 
 export const CHIP_TAG = 0x020B;
-const CHIP_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
+const CHIP_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+const CHIP_PREFIX_KEYS = new Set([0, 1]);
 
 function renderChip(component, ctx) {
   assertOnlyKnownFields(component.fields, CHIP_FIELD_KEYS, 'Chip');
@@ -567,13 +543,27 @@ function renderChip(component, ctx) {
   const removable = requireBool(ctx.readField(component.fields, 6), 'Chip.removable');
   const dotRaw = ctx.readField(component.fields, 7);
   const dotTone = dotRaw == null ? null : requireEnum(dotRaw, TONES, 'Chip.dot');
+  // ChipPrefix {0: text, 1?: tone}: a short mark before the label (the `#`
+  // of a tag) in its own colour.
+  const prefixRaw = ctx.readField(component.fields, 8);
+  let prefix = null;
+  if (prefixRaw != null) {
+    if (!Array.isArray(prefixRaw)) throw new TypeError('Chip.prefix must be ChipPrefix');
+    assertOnlyKnownFields(prefixRaw, CHIP_PREFIX_KEYS, 'Chip.prefix');
+    const prefixTone = ctx.readField(prefixRaw, 1);
+    prefix = {
+      text: requireString(ctx.readField(prefixRaw, 0), 'Chip.prefix.text'),
+      tone: prefixTone == null ? null : requireEnum(prefixTone, TONES, 'Chip.prefix.tone'),
+    };
+    checkLimits('ChipPrefix', { text: prefix.text }, 'Chip.prefix');
+  }
 
   // Map SDK tone to tf-chip status
   const TONE_TO_STATUS = {
     neutral: 'neutral', primary: 'accent', success: 'ok', warning: 'warn',
-    critical: 'err', info: 'info', muted: 'neutral',
+    critical: 'err', info: 'info', muted: 'neutral', tag: 'neutral',
   };
-  const wrapper = document.createElement('tf-chip');
+  const wrapper = ctx.host ?? document.createElement('tf-chip');
   wrapper.setAttribute('status', TONE_TO_STATUS[tone] || 'info');
   // SDK Chips carry content labels (names, filters), not status codes, so they
   // keep their given casing instead of the legacy status-pill uppercase.
@@ -586,41 +576,77 @@ function renderChip(component, ctx) {
       : (typeof iconRaw === 'string' ? iconRaw : '');
     if (iconName) wrapper.setAttribute('icon', String(iconName).replace(/_/g, '-'));
   }
+  if (prefix != null) {
+    wrapper.setAttribute('prefix', prefix.text);
+    if (prefix.tone != null) wrapper.setAttribute('prefix-tone', prefix.tone);
+  }
   if (dotTone != null) {
     wrapper.setAttribute('dot', '');
     wrapper.setAttribute('dot-tone', dotTone);
   }
-  if (avatarRaw != null) {
+  if (avatarRaw != null && !ctx.host) {
     const avatar = renderAvatarRef(avatarRaw, 'Chip.avatar');
     avatar.setAttribute('slot', 'lead');
     wrapper.appendChild(avatar);
   }
-  if (variant === 'toggle' || variant === 'selectable') {
+  // `raised`: the bordered chip on the raised background (a tag in the
+  // Notatki sidebar); it is a button when the addon handles its click.
+  if (variant === 'raised') wrapper.setAttribute('variant', 'raised');
+  const clicked = (component.handlers || []).some(([kind]) => kind === 'click');
+  if (variant === 'toggle' || variant === 'selectable' || (variant === 'raised' && clicked)) {
     wrapper.setAttribute('clickable', '');
   }
   if (removable) wrapper.setAttribute('removable', '');
 
-  // Reactive label via tf-chip label attribute
-  const applyLabel = () => {
+  const applyLabel = (initial = false) => {
     const v = resolveBindRef(label, ctx.store);
-    wrapper.setAttribute('label', v != null ? String(v) : '');
+    const text = v != null ? String(v) : '';
+    if (initial || wrapper.getAttribute('label') !== text) wrapper.setAttribute('label', text);
   };
-  applyLabel();
+  applyLabel(true);
   if (typeof label === 'object' && label != null) {
-    ctx.registerCleanup(subscribeBindRef(label, ctx.store, applyLabel));
+    ctx.registerCleanup(subscribeBindRef(label, ctx.store, () => applyLabel()));
   }
 
   if (selectedBind != null) {
     const apply = () => {
       const sel = resolveBindRef(selectedBind, ctx.store) === true;
-      if (sel) wrapper.setAttribute('active', '');
-      else wrapper.removeAttribute('active');
+      wrapper.toggleAttribute('active', sel);
     };
     apply();
     ctx.registerCleanup(subscribeBindRef(selectedBind, ctx.store, apply));
+
+    // A chip with a selected state is a toggle: its click carries the state
+    // the user asked for (`selected`), so the addon sets it instead of
+    // flipping a flag. Core may drop a queued earlier call of the same action,
+    // and two flips collapsed into one would land on the wrong state. A bound
+    // state is also written optimistically, so a second quick click reads the
+    // first one's result and asks for the opposite. Capture runs before
+    // the SDK handlers even when a new binding replaces this listener.
+    const onToggleClick = (e) => {
+      if (e.__tfReemit) return;
+      const target = e.target;
+      if (target && target.closest && target.closest('.tf-chip__remove')) return;
+      e.stopImmediatePropagation();
+      const next = resolveBindRef(selectedBind, ctx.store) !== true;
+      const ce = new CustomEvent('click', { bubbles: false, detail: { selected: next } });
+      ce.__tfReemit = true;
+      if (selectedBind.kind === 'bound') tagBoundEdits(ce, [[selectedBind.path, next]]);
+      wrapper.dispatchEvent(ce);
+    };
+    wrapper.addEventListener('click', onToggleClick, true);
+    ctx.registerCleanup(() => wrapper.removeEventListener('click', onToggleClick, true));
+  } else if (ctx.host) {
+    wrapper.removeAttribute('active');
   }
 
   return wrapper;
+}
+
+function updateChip(prev, next, _el, ctx) {
+  // The lead slot is consumed when tf-chip first connects.
+  if (!componentDeepEqual(ctx.readField(prev.fields, 4), ctx.readField(next.fields, 4))) return false;
+  return ctx.rehost(next);
 }
 
 /// AvatarRef inline render
@@ -639,14 +665,13 @@ function renderAvatarRef(ref, ctx) {
     for (const k of Object.keys(ref)) {
       if (k !== 'kind' && k !== 'ref') throw new TypeError(`${ctx}: unexpected key '${k}' for image`);
     }
-    if (typeof ref.ref !== 'string' || ref.ref.length === 0) {
-      throw new TypeError(`${ctx}.ref required for image`);
-    }
+    if (typeof ref.ref !== 'string') throw new TypeError(`${ctx}.ref must be a string`);
+    checkLimits('AvatarRef.Image', { ref_: ref.ref }, ctx);
     if (!SAFE_AVATAR_SRC.test(ref.ref)) {
-      throw new TypeError(`${ctx}.ref: only https:// or data:image/* allowed`);
+      throw new DisplayError(`${ctx}.ref: only https:// or data:image/* allowed`);
     }
     const img = document.createElement('img');
-    img.setAttribute('src', ref.ref);
+    renderEffect(() => img.setAttribute('src', ref.ref));
     img.setAttribute('alt', '');
     img.setAttribute('loading', 'lazy');
     img.classList.add('tf-avatar-ref__img');
@@ -655,9 +680,8 @@ function renderAvatarRef(ref, ctx) {
     for (const k of Object.keys(ref)) {
       if (k !== 'kind' && k !== 'initials') throw new TypeError(`${ctx}: unexpected key '${k}' for initials`);
     }
-    if (typeof ref.initials !== 'string' || ref.initials.length === 0) {
-      throw new TypeError(`${ctx}.initials required`);
-    }
+    if (typeof ref.initials !== 'string') throw new TypeError(`${ctx}.initials must be a string`);
+    checkLimits('AvatarRef.Initials', { initials: ref.initials }, ctx);
     const ini = document.createElement('span');
     ini.classList.add('tf-avatar-ref__initials');
     ini.textContent = ref.initials.slice(0, 3);
@@ -713,5 +737,6 @@ export function registerDataStatLabelsRenderers() {
   if (!lookupComponentRenderer(STAT_TAG)) registerComponentRenderer(STAT_TAG, renderStat);
   if (!lookupComponentRenderer(BADGE_TAG)) registerComponentRenderer(BADGE_TAG, renderBadge);
   if (!lookupComponentRenderer(CHIP_TAG)) registerComponentRenderer(CHIP_TAG, renderChip);
+  if (!lookupComponentUpdater(CHIP_TAG)) registerComponentUpdater(CHIP_TAG, updateChip);
   if (!lookupComponentRenderer(TAG_TAG)) registerComponentRenderer(TAG_TAG, renderTag);
 }

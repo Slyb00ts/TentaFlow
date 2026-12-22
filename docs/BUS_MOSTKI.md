@@ -2,7 +2,10 @@
 
 Dokument dla administratorów, którzy łączą topiki TentaBus z systemem poza
 TentaFlow. Dziś działają mostki **MQTT** (3.1.1 i 5) i **RabbitMQ** (AMQP
-0-9-1). Mostek Kafka jest planowany (ostatni rozdział). Opisane jest to, co jest
+0-9-1) oraz mostek **„Dziennik komunikatów”**, który nie łączy z brokerem, tylko
+zapisuje wykaz wiadomości w PostgreSQL albo SQLite (opis w osobnym dokumencie:
+`docs/BUS_STATYSTYKI_DZIENNIK.md`; dane osobowe: `docs/BUS_RODO_STATYSTYKI_DZIENNIK.md`).
+Mostek Kafka jest planowany (ostatni rozdział). Opisane jest to, co jest
 w kodzie i w interfejsie w dniu pisania; liczby i nazwy z ekranów są cytowane
 dosłownie. Zakres wspólny dla obu rodzajów opisują rozdziały ogólne, a to, co
 dotyczy tylko jednego z nich, jest oznaczone („MQTT”, „RabbitMQ”) albo ma
@@ -968,8 +971,11 @@ wiadomość” = „Porzuć” zamiast kopii liczy porzucenie i zostawia błąd 
 Zmiany i zdarzenia mostka trafiają do dziennika audytu (łańcuch haszy) i do
 sekcji „Dziennik” (kolumny „Kiedy”, „Co”, „Kto”, „Szczegóły”; 50 najnowszych,
 z ostatnich 200 000 wpisów audytu: bardzo spokojny mostek może pokazywać krótszą
-historię). **Audytu pojedynczych wiadomości nie ma**: ślad wiadomości to
-nagłówki (`tf-msg-id`, `ext.src_id`, `tf.actor_kind`, `tf.origin`) i log segmentu.
+historię). **Mostki MQTT i RabbitMQ nie audytują pojedynczych wiadomości**: ich
+ślad to nagłówki (`tf-msg-id`, `ext.src_id`, `tf.actor_kind`, `tf.origin`) i log
+segmentu. Wykaz pojedynczych wiadomości (metadane, opcjonalnie treść) prowadzi
+osobny mostek „Dziennik komunikatów”: `docs/BUS_STATYSTYKI_DZIENNIK.md`,
+rozdział „Dziennik komunikatów”.
 
 | Akcja (`bus.bridge.…`) | Napis w „Dzienniku” | Kiedy |
 | --- | --- | --- |
@@ -991,6 +997,14 @@ nagłówki (`tf-msg-id`, `ext.src_id`, `tf.actor_kind`, `tf.origin`) i log segme
 | `delivery_failed` | „Odłożono niedostarczone wiadomości” | `count` = wiadomości odłożonych do „Nieprzetworzonych” |
 | `data_gap` | „Utracono wiadomości (retencja topiku)” | `count` = wiadomości pominiętych; to jest strata |
 | `loop_dropped` | „Pominięto wiadomość z pętli” | `count` |
+| `content_mode` | „Zmieniono tryb treści w dzienniku” | mostek „Dziennik komunikatów”: zmiana trybu trasy (metadane, treść po maskowaniu, pełna treść) |
+| `full_content_confirmed` / `full_content_withdrawn` | „Potwierdzono zapis pełnej treści w dzienniku” / „Cofnięto zapis pełnej treści w dzienniku” | potwierdzenie przez wpisanie nazwy tematu i jego cofnięcie |
+
+Poza akcjami mostka audyt zapisuje jeszcze `bus.log.browse` (przeglądanie
+dziennika komunikatów: kto, kiedy, z jakimi filtrami; bez treści i klucza),
+`bus.log.maintenance` (usunięcie partycji dziennika przez utrzymanie) i
+`bus.stats.settings_update` (zmiana ustawień statystyk). Opis:
+`docs/BUS_STATYSTYKI_DZIENNIK.md`.
 
 Wpisy `state`, `delivery_retry`, `delivery_failed`, `data_gap` i `loop_dropped`
 są **okienkowane**: pierwsze zdarzenie jest zapisane od razu, kolejne zlewają się
@@ -1170,6 +1184,11 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
   topiku źródłowego). Traktuj je jak dane źródłowe: retencja, dostęp i
   usuwanie według polityki topiku. Wyjątek: wiadomość z zewnątrz większa niż
   limit trafia do kolejki bez treści.
+- **Dziennik komunikatów** (osobny mostek) może, po jawnym włączeniu na karcie
+  tematu, trzymać treść wiadomości w PostgreSQL albo w pliku SQLite, a jego
+  metadane (nadawca, identyfikator korelacji, skrót klucza) mogą pośrednio
+  identyfikować osobę. Co dokładnie, gdzie, jak długo, kto to widzi i jak
+  usunąć: `docs/BUS_RODO_STATYSTYKI_DZIENNIK.md`.
 - **Logi i audyt** nie zawierają treści wiadomości ani sekretów. Teksty błędów
   są budowane ze stałych kodów, nie z tego, co odesłał serwer (serwer mógłby
   zacytować wysłane dane). Błąd wyrażenia mapowania pokazuje wyrażenie i rodzaj
@@ -1199,7 +1218,10 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
 - **Aktualizuj wszystkie nody razem.** Wersja z mostkami dodaje migrację bazy
   rdzenia **216** (`bus_bridges`, wraz z przebudową tabeli reguł ukrywania pól
   o podmiot `api_key`), zasób księgi zmian `core.bus_bridge` i nowe tabele w
-  lokalnej bazie `tentabus.db` (krok 4). Stary node (zachowanie wersji sprzed
+  lokalnej bazie `tentabus.db` (krok 4). Dziennik komunikatów dodaje migrację
+  **222** (rodzaj mostka `message_log`, `bus_bridges_message_log_kind`); format mesh
+  statystyk i dziennika (`WIRE_VERSION` 5) wymaga tej samej wersji na wszystkich
+  nodach (rozdział „Aktualizacja klastra” w `docs/BUS_STATYSTYKI_DZIENNIK.md`). Stary node (zachowanie wersji sprzed
   mostków) nie zna zasobu mostka i odrzuca replikowane reguły pól dla klucza
   (zapisuje konflikt w skrzynce), a jego ekran kluczy nie chroni kluczy mostków.
 - Dlatego tworzenie mostka jest blokowane, dopóki każdy node nie zgłosi w
@@ -1213,8 +1235,373 @@ Trasa „na zewnątrz” bez wiadomości odpytuje topik coraz rzadziej (od 50 ms
   tworzeniu.
 - Uprawnienie `bus.bridge` pojawia się w katalogu uprawnień istniejącej instancji
   po odświeżeniu manifestu aplikacji; do czasu nadania jest domyślnie odmowne.
-- Wykres „Ostatnie 24 godziny” i dziennik czytane są z tego noda (próbki są
-  lokalne), a stan z raportów wszystkich nodów.
+- Wykres „Ostatnie 24 godziny” i dziennik zdarzeń mostka czytane są z tego noda
+  (próbki są lokalne), a stan z raportów wszystkich nodów. (Statystyki ruchu i
+  dziennik komunikatów to co innego: konsola łączy je z wielu nodów.)
+
+## Statystyki ruchu we wspólnym PostgreSQL
+
+Gdy statystyki busa zapisują się do wspólnej bazy (Statystyki → Ustawienia,
+miejsce zapisu PostgreSQL, wybrany mostek dziennika), node najpierw zapisuje
+wszystko w swoim pliku `traffic-stats.db`, a wysyłka przenosi zakończone minuty
+i godziny do dwóch tabel w schemacie mostka: `traffic_minute` i `traffic_hour`.
+Obie mają partycje dzienne `<tabela>_pYYYYMMDD` (dzień UTC, `bucket_ms` w
+milisekundach) i partycję `<tabela>_default`. Układ schematu to 2: wiersz `-2`
+w `<schemat>.schema_version`, tej samej tabeli, w której dziennik trzyma swoją
+wersję.
+
+Rozmiary w wierszach statystyk (kolumny `bytes`, `records`, `size_max` i
+histogram rozmiarów) mają różny zakres. `bytes` i `records` obejmują każdą
+policzoną publikację, także odrzuconą (np. `PayloadTooLarge`), bo paczka jest
+liczona przed sprawdzeniem limitu. `size_max` i histogram (z którego konsola
+liczy p50 i p95) obejmują tylko rekordy przyjęte. Średni rozmiar w konsoli i w
+eksporcie CSV (`size_avg_kb`) to `bytes` podzielone przez `records`, więc
+obejmuje także odrzucone i może być większy od maksimum; konsola oznacza taki
+wiersz gwiazdką. Przykład: limit 4096 B, przyjęte 1024 B i 3072 B, odrzucone
+8192 B daje 12 288 B, 3 rekordy, średnią 4096 B i maksimum 3072 B.
+
+- **Tryb `managed`.** Node sam zakłada albo przenosi schemat i partycje. Rola
+  mostka musi móc tworzyć w schemacie (a przy nowym schemacie w bazie) i być
+  właścicielem tabel statystyk.
+- **Tryb `external`.** Administrator uruchamia skrypt z „Pokaż skrypt SQL”.
+  Node niczego nie zmienia. Przy połączeniu sprawdza, co zastał, a utrzymanie co
+  godzinę tylko patrzy i zgłasza brak jutrzejszej partycji (`partition_missing`).
+- **Nazwy w schemacie.** Statystyki potrzebują nazw `traffic_minute`,
+  `traffic_hour`, `traffic_stats_minute`, `traffic_stats_hour` i ich
+  `_default`. Swoją tabelę rozpoznają po układzie, nie po nazwie: tabela
+  partycjonowana zakresem według jednej kolumny `bucket_ms` typu `bigint`, z
+  wszystkimi kolumnami statystyk. Tabeli innego układu pod tymi nazwami (np.
+  dziennika komunikatów nazwanego `traffic_stats_minute`) nigdy nie przenoszą,
+  nie zmieniają jej nazwy i jej nie usuwają, tylko odmawiają schematu (sekcja
+  „Nazwa statystyk zajęta przez inną tabelę”). Nowy mostek dziennika nie
+  przyjmie tabeli o tych nazwach, o nazwie od nich pochodnej (np.
+  `traffic_minute_default`) ani `schema_version` (odmowa zapisu
+  `table_reserved`, także przy zmianie schematu albo tabeli). Mostek, który już
+  pisze do takiej tabeli, działa dalej.
+
+### Skrypt trybu zewnętrznego
+
+- **Kto go uruchamia.** Rola, która ma:
+  - `CREATE` na bazie (skrypt zaczyna od `CREATE SCHEMA IF NOT EXISTS`, a
+    PostgreSQL sprawdza to prawo, zanim zobaczy, że schemat już jest);
+  - `CREATE` na schemacie oraz `USAGE` na nim z opcją dalszego nadawania
+    (`WITH GRANT OPTION`), chyba że jest właścicielem schematu;
+  - własność tabel statystyk, które już są w schemacie;
+  - `SELECT` i `INSERT` na `<schemat>.schema_version` oraz
+    `SELECT (version)` na niej `WITH GRANT OPTION`, chyba że jest jej
+    właścicielem. Tę tabelę dzieli dziennik komunikatów i zwykle należy do
+    roli, która uruchomiła skrypt dziennika.
+
+  Najprościej: właściciel schematu i `schema_version` (rola, która uruchomiła
+  skrypt dziennika) z prawem `CREATE` na bazie.
+- **Sprawdzenie praw przed `COMMIT`.** `GRANT` prawa, które wykonawca ma bez
+  opcji dalszego nadawania, kończy się tylko ostrzeżeniem („no privileges were
+  granted”). Dlatego na końcu skrypt sprawdza prawa, które rola mostka ma
+  naprawdę (`has_schema_privilege`, `has_table_privilege` dla każdego prawa
+  osobno, `has_column_privilege`). Gdy któregoś brakuje, kończy się błędem
+  SQLSTATE `42501` z listą brakujących praw i podpowiedzią, a nic się nie
+  zmienia.
+- Cały skrypt to jedna transakcja (`BEGIN` ... `COMMIT`). Gdy jedno polecenie
+  się nie powiedzie, nic się nie zmienia. Dotyczy to także klienta, który po
+  błędzie wykonuje dalsze polecenia (psql bez `ON_ERROR_STOP`): dalsze polecenia
+  kończą się błędem „current transaction is aborted”, a `COMMIT` cofa całość.
+  Skrypt można uruchamiać ponownie. Uruchamiać go osobno, w zwykłym poziomie
+  izolacji (`READ COMMITTED`), nie wewnątrz otwartej transakcji klienta.
+- Najpierw bierze blokadę doradczą statystyk schematu, tę samą, którą nody biorą
+  przy zakładaniu partycji i przenoszeniu schematu. Potem odmawia schematu
+  nowszego układu (SQLSTATE `TFS01`), zanim cokolwiek zmieni, a następnie
+  schematu, w którym nazwę statystyk zajmuje cudza tabela (SQLSTATE `TFS03`).
+- Tabele układu 1 (`traffic_stats_minute`, `traffic_stats_hour`) rozpoznaje po
+  układzie, nie po nazwie, i przenosi pod nowe nazwy razem z wierszami,
+  partycjami i indeksem. Pod starymi nazwami zostają tabele bez kolumn, więc
+  node starszej wersji niczego z nich nie odczyta i niczego do nich nie
+  zapisze. Przed przeniesieniem skrypt blokuje starą
+  tabelę: partycja dołączona w tym czasie przez inne zadanie przechodzi razem z
+  nią. Każda partycja musi być w schemacie swojej tabeli i obejmować dokładnie
+  dzień UTC, którego datę ma w nazwie (albo być partycją DEFAULT
+  `<tabela>_default`). Partycję w innym schemacie, o dacie, której nie ma, o
+  zakresie innego dnia albo dłuższym niż dzień skrypt odrzuca (`TFS02`), bo
+  utrzymanie usuwa partycje według daty z nazwy.
+- Zakłada partycje od dziś do trzech dni naprzód. Wiersze tych dni, które leżą w
+  partycji DEFAULT, przechodzą do nowej partycji.
+- **Okno serwisowe przy dużej partycji DEFAULT.** Przeniesienie wierszy z
+  DEFAULT nie przechodzi przez node, ale `ATTACH PARTITION` może przejrzeć
+  całą partycję DEFAULT i dołączaną tabelę. Do tego dochodzą zapis WAL,
+  indeksy i blokady trzymane do `COMMIT`. Przy dużej partycji DEFAULT
+  zaplanować okno serwisowe i miejsce na dysku, a czas zmierzyć na kopii bazy.
+  Skrypt obejmuje dni od dnia, w którym go wygenerowano, więc generować go
+  ponownie tuż przed uruchomieniem.
+- Wersję układu zapisuje na końcu, dopiero gdy tabele są takie, jakich układ
+  wymaga.
+- Nadaje roli mostka tylko to, czego wysyłka i odczyt potrzebują:
+  - `USAGE` na schemacie;
+  - `INSERT, SELECT` na `traffic_minute` i `traffic_hour`;
+  - `SELECT (version)` na `schema_version`. Node czyta układ przy każdym
+    połączeniu, więc bez tego prawa się nie połączy (`permission_denied`).
+
+  Rola mostka nie dostaje prawa tworzenia ani zmiany tabel.
+- Następne partycje dzienne zakłada zadanie administratora (cron, pg_partman)
+  pod nowymi nazwami: `traffic_minute_pYYYYMMDD` i `traffic_hour_pYYYYMMDD`,
+  zakres od północy do północy UTC w milisekundach. Po przeniesieniu zadanie
+  ustawione na stare nazwy kończy się błędem, bo stara nazwa to tabela bez
+  kolumn. Trzeba je przestawić na nowe nazwy razem z uruchomieniem skryptu.
+- **Kolejność blokad w zadaniach administratora.** Nody, utrzymanie i skrypt
+  biorą najpierw blokadę doradczą statystyk, potem tabelę minut, potem tabelę
+  godzin. Zadanie administratora, które zmienia tabele statystyk (partycje,
+  usuwanie, przenoszenie), robi to samo w jednej transakcji:
+
+  ```sql
+  BEGIN;
+  SELECT pg_advisory_xact_lock(hashtext('<schemat>.traffic_stats'));
+  -- dopiero teraz polecenia na traffic_minute, potem na traffic_hour
+  COMMIT;
+  ```
+
+  Zadanie, które najpierw trzyma blokadę tabeli, a potem prosi o blokadę
+  doradczą, może zakleszczyć się z nodem. Limit oczekiwania na blokadę (5 s)
+  obowiązuje tylko sesje noda. Zadanie administratora ustawia własny
+  `lock_timeout`.
+
+### Odmowy
+
+| Alarm noda | Znaczenie | Co zrobić |
+|---|---|---|
+| `table_missing` | Tabel nie ma albo skrypt tej wersji jeszcze nie działał (brak wpisu układu 2). Także wtedy, gdy rola mostka nie może odczytać `schema_version`, którą założył dziennik, a tabel statystyk nie ma | Uruchomić skrypt. |
+| `permission_denied` | Tabele są, ale rola mostka nie ma któregoś z praw z listy wyżej, np. nie odczyta układu (`SELECT (version)`) | Uruchomić skrypt tej wersji. |
+| `stats_schema_newer` | Schemat zapisała nowsza wersja | Zaktualizować node. |
+| `stats_schema_conflict` | Schematu ta wersja sama nie przeniesie. Nic nie zostało zmienione | Uruchomić skrypt: kończy się błędem `TFS02` z opisem i podpowiedzią. Dalej sekcja „Odmowa TFS02”. |
+| `stats_name_taken` | Nazwę potrzebną statystykom zajmuje tabela, która nie jest tabelą statystyk (np. dziennik komunikatów o takiej nazwie). Nic nie zostało zmienione | Sekcja „Nazwa statystyk zajęta przez inną tabelę”. Niczego nie usuwać. |
+| `stats_maintenance_failed` ze szczegółem `partition:partition_mismatch` | Partycja nowej tabeli nie jest dniem UTC ze swojej nazwy (inny schemat, inny zakres, data, której nie ma). Utrzymanie jej nie usuwa i nie liczy jako dnia | Zmienić nazwę albo zakres zadania, które ją założyło. Dane w niej zostają. |
+
+Błędy skryptu:
+
+| SQLSTATE | Znaczenie |
+|---|---|
+| `TFS01` | Schemat nowszego układu. Nic nie zostało zmienione. Zaktualizować nody i użyć skryptu nowszej wersji. |
+| `TFS02` | Schemat, którego skrypt sam nie przeniesie. Nic nie zostało zmienione. Sekcja „Odmowa TFS02”. |
+| `TFS03` | Nazwę potrzebną statystykom zajmuje cudza tabela, komunikat ją wymienia. Nic nie zostało zmienione. Sekcja „Nazwa statystyk zajęta przez inną tabelę”. |
+| `42501` | Rola mostka nie dostałaby któregoś z praw, bo wykonawca nie może go nadać. Nic nie zostało zmienione. Wykonawca jak w „Kto go uruchamia”. |
+
+### Nazwa statystyk zajęta przez inną tabelę
+
+Skrypt kończy się błędem `TFS03`, a node zgłasza `stats_name_taken`, gdy w
+schemacie statystyk jedną z ich nazw (`traffic_minute`, `traffic_hour`,
+`traffic_stats_minute`, `traffic_stats_hour` albo ich `_default`) zajmuje
+tabela, która nie ma układu statystyk, np. dziennik komunikatów nazwany
+`traffic_stats_minute`. Komunikat skryptu wymienia tę tabelę. Nic nie zostało
+zmienione. Statystyki nigdy nie przenoszą, nie zmieniają nazwy i nie usuwają
+cudzej tabeli, a w schemacie nie ma ich obiektów do usunięcia, więc procedury
+z sekcji „Odmowa TFS02” tu nie stosować. Do wyboru:
+
+- Statystyki w innym schemacie: w Statystyki → Ustawienia wybrać połączenie
+  (mostek dziennika) z innym schematem i uruchomić skrypt statystyk dla tego
+  schematu.
+- Inna nazwa tamtej tabeli. Dla dziennika komunikatów to nazwa tabeli w
+  ustawieniach jego mostka: dziennik zaczyna wtedy pisać do nowej tabeli, a
+  dotychczasowa zostaje z danymi pod starą nazwą, dopóki administrator jej nie
+  przeniesie albo nie usunie.
+
+Mostek dziennika, który już pisze do tabeli pod nazwą statystyk, działa dalej
+bez zmian. Nie da się tylko trzymać statystyk w jego schemacie.
+
+### Odmowa TFS02
+
+Aktualizacja jest wspierana tylko z wersji sprzed statystyk ruchu we wspólnej
+bazie (decyzja 15 planu TB-05). Schemat, którego skrypt nie przenosi, zostawiła
+wersja testowa albo ręczna zmiana, np. historia pod starą i nową nazwą, tabela
+godzin przeniesiona, a minut nie, partycja w innym schemacie albo o zakresie
+innego dnia. Takiego schematu się nie naprawia. Statystyki w nim usuwa się i
+zakłada od nowa.
+
+Procedura usuwa tylko to, co rozpoznaje jako statystyki:
+
+- tabelę `traffic_minute`, `traffic_hour`, `traffic_stats_minute` albo
+  `traffic_stats_hour`, która ma układ statystyk: jest partycjonowana zakresem
+  według jednej kolumny `bucket_ms` typu `bigint` i ma wszystkie kolumny
+  statystyk. PostgreSQL usuwa razem z nią tabele do niej przyłączone, czyli jej
+  partycje, także te w innych schematach;
+- tabelę bez kolumn pod starą nazwą (`traffic_stats_minute`,
+  `traffic_stats_hour` i ich `_default`), którą zostawia przeniesienie układu
+  1;
+- ujemne wpisy w `schema_version` (wersje statystyk).
+
+Nie usuwa tabeli innego układu, nawet pod nazwą statystyk (np. dziennika
+komunikatów nazwanego `traffic_stats_minute`), ani samodzielnej tabeli o nazwie
+partycji statystyk (`<tabela>_pYYYYMMDD`, `<tabela>_default`), która nie jest
+przyłączona do tabeli statystyk. Nie zmienia dodatnich wpisów w
+`schema_version` (wersji dziennika). Gdy tabela pod nazwą statystyk ma klucz
+`bucket_ms bigint` albo wszystkie kolumny statystyk, ale nie oba naraz, nie
+wiadomo, czym jest: procedura przerywa wtedy transakcję bez zmian, a
+administrator sprawdza tę tabelę ręcznie.
+
+1. Zatrzymać każdy node, który zapisuje statystyki do tego schematu (miejsce
+   zapisu PostgreSQL z tym mostkiem), i zadania, które zakładają partycje
+   statystyk.
+2. Sprawdzić, co procedura zrobi z każdą tabelą pod nazwą statystyk. Kolumna
+   `reset`: `drop ...` usunie, `keep ...` zostawi, `abort ...` przerwie
+   transakcję:
+
+   ```sql
+   WITH statistics(cols) AS (
+     VALUES (ARRAY['org_id text', 'instance_id text', 'kind text', 'subject text', 'node_id text',
+                   'bucket_ms bigint', 'calls bigint', 'records bigint', 'errors bigint', 'bytes bigint',
+                   'size_max bigint', 'dur_sum_us bigint', 'dur_max_us bigint', 'size_hist bytea',
+                   'dur_hist bytea', 'hist_version smallint', 'shipped_at timestamp with time zone'])
+   ), candidate AS (
+     SELECT c.oid, c.relname::text AS tbl, c.relkind,
+            (SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+               FROM pg_partitioned_table pt
+               JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum = pt.partattrs[0]
+              WHERE pt.partrelid = c.oid AND pt.partstrat = 'r' AND pt.partnatts = 1) AS part_key,
+            ARRAY(SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                    FROM pg_attribute a
+                   WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS cols
+       FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = '<schemat>' AND NOT c.relispartition
+        AND c.relname ~ '^traffic_(stats_)?(minute|hour)(_p[0-9]{8}|_default)?$'
+   ), verdict AS (
+     SELECT t.oid, CASE
+              WHEN t.tbl ~ '^traffic_(stats_)?(minute|hour)$' AND t.part_key = 'bucket_ms bigint'
+                   AND t.cols @> s.cols THEN 'drop with its partitions'
+              WHEN t.tbl ~ '^traffic_stats_(minute|hour)(_default)?$' AND t.relkind = 'r'
+                   AND cardinality(t.cols) = 0 THEN 'drop (a table without columns)'
+              WHEN t.tbl ~ '^traffic_(stats_)?(minute|hour)$'
+                   AND (t.part_key = 'bucket_ms bigint' OR t.cols @> s.cols) THEN 'abort: check it by hand'
+              ELSE 'keep: not a table of the statistics'
+            END AS reset
+       FROM candidate t CROSS JOIN statistics s
+   ), listed AS (
+     SELECT v.oid, v.reset FROM verdict v
+     UNION ALL
+     SELECT i.inhrelid, 'drop as a partition of ' || v.oid::regclass::text
+       FROM verdict v JOIN pg_inherits i ON i.inhparent = v.oid
+      WHERE v.reset = 'drop with its partitions'
+   )
+   SELECT n.nspname::text AS schema_name, c.relname::text AS table_name, l.reset
+     FROM listed l JOIN pg_class c ON c.oid = l.oid JOIN pg_namespace n ON n.oid = c.relnamespace
+    ORDER BY 1, 2;
+   ```
+
+3. Uruchomić jedną transakcję: blokada doradcza statystyk, usunięcie tego, co
+   podgląd oznaczył `drop`, i ujemnych wpisów w `schema_version`. Rola, która
+   ją uruchamia, potrzebuje:
+   - własności tabel, które usuwa (tabel statystyk i tabel bez kolumn).
+     Partycje PostgreSQL usuwa razem z ich tabelą bez osobnego sprawdzania
+     praw;
+   - `USAGE` na schemacie;
+   - `DELETE` oraz `SELECT (version)` (albo `SELECT`) na
+     `<schemat>.schema_version`: warunek `version < 0` czyta tę kolumnę. Gdy
+     tabela należy do właściciela dziennika, nadaje je on, np.
+     `GRANT SELECT (version), DELETE ON "<schemat>".schema_version TO <rola>`.
+
+   Najprościej: rola, która uruchomiła skrypt statystyk, z tymi prawami do
+   `schema_version`.
+
+   ```sql
+   BEGIN;
+   SELECT pg_advisory_xact_lock(hashtext('<schemat>.traffic_stats'));
+   DO $$
+   DECLARE
+     statistics CONSTANT text[] := ARRAY['org_id text', 'instance_id text', 'kind text', 'subject text',
+       'node_id text', 'bucket_ms bigint', 'calls bigint', 'records bigint', 'errors bigint', 'bytes bigint',
+       'size_max bigint', 'dur_sum_us bigint', 'dur_max_us bigint', 'size_hist bytea', 'dur_hist bytea',
+       'hist_version smallint', 'shipped_at timestamp with time zone'];
+     tbl text; rel oid; rel_kind "char"; part_key text; cols text[];
+   BEGIN
+     FOREACH tbl IN ARRAY ARRAY['traffic_minute', 'traffic_stats_minute', 'traffic_stats_minute_default',
+                                'traffic_hour', 'traffic_stats_hour', 'traffic_stats_hour_default'] LOOP
+       SELECT c.oid, c.relkind INTO rel, rel_kind
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = '<schemat>' AND c.relname = tbl AND NOT c.relispartition;
+       CONTINUE WHEN NOT FOUND;
+       SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod) INTO part_key
+         FROM pg_partitioned_table pt
+         JOIN pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum = pt.partattrs[0]
+        WHERE pt.partrelid = rel AND pt.partstrat = 'r' AND pt.partnatts = 1;
+       cols := ARRAY(SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                       FROM pg_attribute a
+                      WHERE a.attrelid = rel AND a.attnum > 0 AND NOT a.attisdropped);
+       IF tbl !~ '_default$' AND part_key = 'bucket_ms bigint' AND cols @> statistics THEN
+         RAISE NOTICE 'dropping % with its partitions', rel::regclass;
+         EXECUTE format('DROP TABLE %s', rel::regclass);
+       ELSIF tbl ~ '^traffic_stats_' AND rel_kind = 'r' AND cardinality(cols) = 0 THEN
+         RAISE NOTICE 'dropping % (a table without columns)', rel::regclass;
+         EXECUTE format('DROP TABLE %s', rel::regclass);
+       ELSIF tbl !~ '_default$' AND (part_key = 'bucket_ms bigint' OR cols @> statistics) THEN
+         RAISE EXCEPTION '% looks like a table of the statistics but is not one: check it by hand; nothing was dropped', rel::regclass;
+       ELSE
+         RAISE NOTICE 'keeping %: not a table of the statistics', rel::regclass;
+       END IF;
+     END LOOP;
+   END $$;
+   DELETE FROM "<schemat>".schema_version WHERE version < 0;
+   COMMIT;
+   ```
+
+   Dziennik zostaje bez zmian: jego tabela, partycje, widok `<tabela>_json` i
+   jego wpis w `schema_version` (dodatnia wersja), także gdy nosi nazwę
+   statystyk. Nie używać `CASCADE` i nie usuwać obiektów dziennika. Gdy
+   `DROP` odmawia z powodu obiektu zależnego od tabeli statystyk (np. własnego
+   widoku na niej), cała transakcja cofa się bez zmian. Taki obiekt należy do
+   administratora, który decyduje, co z nim zrobić.
+4. W trybie `external` uruchomić skrypt ponownie. W trybie `managed` nody same
+   założą schemat przy pierwszym połączeniu.
+5. Uruchomić nody.
+
+**Co przepada.** Cała historia statystyk w tym schemacie: minuty i godziny
+wszystkich nodów, pod starymi i nowymi nazwami. Nody nie wysyłają ponownie
+tego, co już wysłały: znaczniki wysyłki w ich plikach należą do bazy i
+schematu, które się nie zmieniły. Wysyłają tylko to, czego jeszcze nie
+wysłały, np. minuty policzone przed zatrzymaniem. Pliki nodów nadal trzymają
+własne minuty (48 h) i godziny, ale w trybie PostgreSQL konsola czyta wysłany
+zakres ze wspólnej bazy, więc tej historii nie pokaże. Node, którego nie
+zatrzymano, traci razem z historią to, co wysłał przed usunięciem. To, co
+próbuje wysłać później, czeka w jego pliku (`table_missing`) i idzie do bazy po
+ponownym uruchomieniu skryptu.
+
+**Tabele, których procedura nie usuwa.** Samodzielna tabela o nazwie partycji
+statystyk (np. odłączona partycja `traffic_minute_default` albo tabela
+`traffic_minute_pYYYYMMDD`, gdy partycja tego dnia leży w innym schemacie)
+zostaje z danymi. Podgląd pokazuje ją jako `keep`. Gdy skrypt po procedurze
+nadal odmawia z jej powodu, administrator sprawdza, co zawiera, i sam zmienia
+jej nazwę albo ją usuwa.
+
+**Partycja o innej nazwie.** Gdy jedynym powodem odmowy jest nazwa partycji
+starej tabeli, a partycja obejmuje dokładnie jeden dzień UTC w schemacie swojej
+tabeli, wystarczy zmienić jej nazwę na `traffic_stats_minute_pYYYYMMDD` (data
+dnia, od którego zaczyna się zakres) i uruchomić skrypt ponownie.
+
+### Aktualizacja i wersje mieszane
+
+- **Skąd aktualizujemy.** Tylko z wersji sprzed statystyk ruchu we wspólnej
+  bazie (decyzja 15 planu TB-05). Schemat zakłada wtedy skrypt (`external`)
+  albo pierwszy node nowej wersji (`managed`). Wersje pośrednie z okresu prac
+  (układ 1 w PostgreSQL, mesh statystyk w wersji 4) nie zostały wydane.
+  Przeniesienie układu 1 zostaje, ale nie ma przepisów naprawy schematów, które
+  zostawiły w połowie, ani wsparcia klastrów mieszanych z tymi wersjami.
+  Schemat, którego skrypt nie przenosi: sekcja „Odmowa TFS02”.
+- **Kolejność.** W trybie `external` najpierw skrypt, potem nody, albo
+  odwrotnie. Do czasu skryptu nowa wersja mówi `table_missing`. W obu
+  przypadkach minuty czekają w plikach nodów.
+- **Okno 48 godzin.** W trybie PostgreSQL plik noda trzyma minuty 48 godzin.
+  Node, który dłużej nie może wysyłać, traci najstarsze minuty (alarm
+  `buffer_overrun`), a godziny zostają. Skrypt i aktualizację wszystkich nodów
+  trzeba zamknąć w 48 godzinach.
+- **Mesh.** Nody wymieniają statystyki tylko w tej samej wersji formatu mesh
+  (5) i odmawiają sobie w obie strony z nodami każdej innej wersji. Konsola
+  pokazuje node innej wersji na liście brakujących z powodem „Node odmówił
+  odpowiedzi.”, bez numeru wersji. Nody tej samej wersji nadal odpowiadają
+  sobie, a ze wspólnej bazy konsola widzi także to, co brakujący node wysłał
+  wcześniej. Nody wymieniać razem.
+- **Przeglądarka.** Otwarta strona zostaje przy swoim kodzie do odświeżenia.
+  - Strona nowsza niż serwer (np. powrót serwera do starszej wersji przy
+    otwartej stronie): strumień statystyk staje i nie pyta serwera ponownie,
+    także po „Odśwież” i przy zmianie zakładki. Nagłówek mówi „Strona nowsza niż
+    serwer”, a Przegląd i Statystyki proszą o odświeżenie strony (F5), także
+    gdy pokazują wcześniejsze dane. Trzeba odświeżyć stronę.
+  - Strona starsza niż serwer (otwarta przed aktualizacją) działa dalej, ale
+    może liczyć powtórzony Przegląd jako nową próbkę wykresu tempa. Po
+    aktualizacji trzeba odświeżyć stronę.
 
 ## Diagnostyka
 
@@ -1228,6 +1615,7 @@ mostka ma pierwszeństwo przed stanem trasy.
 | „Działa” | mostek pracuje |
 | „Gotowy” (`idle`) | ten node nie ma nic do zrobienia dla trasy (nie prowadzi jej partycji albo nie jest liderem partycji 0) |
 | „Uruchamia się…” | do ok. 20 s po „Włącz”, zanim nody zgłoszą raport |
+| „Czeka na sekret” (`idle` z kodem `secret_awaited`) | hasło mostka nie dotarło jeszcze na ten node: sekrety idą do pozostałych nodów osobno, chwilę po mostku. Nic nie trzeba robić, mostek połączy się sam. Gdy sekret nie dotrze w ciągu 2 minut od zmiany mostka, stan zmienia się na „Odmowa logowania” z kodem `secret_missing`; hasło usunięte z mostka daje ten stan od razu |
 | „Wstrzymany” (`bridge_disabled`) | mostek wyłączony; „Włącz” |
 | „Ponawia połączenie” (`reconnecting`) | brak połączenia z serwerem lub zapis do topiku odrzucony; „Sprawdź połączenie”, sprawdź adres i port |
 | „Odmowa logowania” (`access_refused`) | serwer odmawia logowania (3 razy z rzędu; próba co 10 min); „Zmień hasło” albo „Zmień połączenie”. Z kodem `secret_missing` brakuje hasła: „Brakuje sekretu „hasło”, bez którego mostek się nie połączy.” |
@@ -1416,7 +1804,9 @@ klienta” bez zabezpieczenia „Szyfrowane z certyfikatem klienta”.
 
 Eksport Zabbix (szablon `tentaflow-core/assets/zabbix-template.xml`, grupa szablonów „Templates/Applications”)
 ma 14 metryk mostków. To agregaty na instancję busa z etykietą `bus_instance`, bez
-etykiet mostka ani trasy (bez LLD per mostek).
+etykiet mostka ani trasy (bez LLD per mostek). Reguła wykrywania „TentaBus instances”
+znajduje instancje busa działające na nodzie i tworzy dla każdej osobny zestaw pozycji
+(klucz `tentaflow_bus_...[<instancja>]`), który czyta tylko próbkę swojej instancji.
 
 Stan:
 
@@ -1447,6 +1837,18 @@ Liczniki (rosnące, Zabbix liczy z nich tempo):
 Liczniki nie maleją po usunięciu trasy, usunięciu mostka ani po wyłączeniu
 i ponownym włączeniu instancji. Zerują się dopiero po restarcie procesu.
 
+Opóźnienia (p95, z mierników statystyk ruchu, nie z mostków):
+
+- `tentaflow_bus_publish_latency_p95_us[<instancja>]` i
+  `tentaflow_bus_consume_latency_p95_us[<instancja>]` - p95 czasu publikacji i
+  dostarczenia w mikrosekundach z ostatnich pięciu pełnych minut i bieżącej;
+  0, gdy nic nie zmierzono.
+- `tentaflow_flow_latency_p95_us` (na hoście) - p95 czasu przepływów.
+- `tentaflow_traffic_stats_overflowed_total` - ile razy licznik statystyk
+  zrzucił klucz do „Pozostałe” (limit 10 000 kluczy).
+
+Statystyki ruchu, ich zapis i eksport: `docs/BUS_STATYSTYKI_DZIENNIK.md`.
+
 Wskaźniki chwilowe:
 
 - `tentaflow_bus_bridge_out_lag_max` - największa liczba rekordów, które trasa
@@ -1457,15 +1859,133 @@ Wskaźniki chwilowe:
 - `tentaflow_bus_bridge_in_inflight_bytes` - bajty trzymane przez trasy
   „z zewnątrz” między odczytem z serwera a zapisem do busa.
 
+Usuwanie danych (na hoście, z wyzwalaczami w szablonie):
+
+- `tentaflow_erasures_failing` - ile usuniętych organizacji i topików ma na tym
+  nodzie dane, których nie udało się jeszcze usunąć. Wyzwalacz (wysoki) zapala się,
+  gdy wartość jest większa od zera; node ponawia próby sam.
+- `tentaflow_erasure_databases_waiting` - ile baz PostgreSQL w trybie `external`
+  czeka na potwierdzenie, że administrator bazy wykonał skrypt. Wyzwalacz
+  (ostrzeżenie) zapala się po dobie.
+
 Wszystkie wartości są lokalne dla noda: opisują trasy, które ten node obsługuje.
 Node, który nie prowadzi partycji trasy, nie zwiększa jej liczników. Obraz całej
 siatki to suma po nodach, którą Zabbix liczy per host.
 
-Wyzwalacz w szablonie: „TentaBus bridge not running for more than 5 minutes”
-(priorytet wysoki), wyrażenie `min(/TentaFlow Node/tentaflow_bus_bridges_failing,5m)>0`.
-Przy więcej niż jednej instancji busa na nodzie pozycje szablonu nie rozróżniają
-instancji (tak jak pozostałe metryki busa). Szczegóły pojedynczego mostka są
-w interfejsie (sekcja „Stan”), a zdarzenia w „Dzienniku” i audycie.
+Wyzwalacz w szablonie, osobny dla każdej instancji busa: „TentaBus <instancja>: bridge
+not running for more than {$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}” (priorytet wysoki), wyrażenie
+`min(/TentaFlow Node/tentaflow_bus_bridges_failing[{#BUS_INSTANCE}],{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR})>0`.
+Makro `{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}` ma w szablonie wartość `5m`. Przy dzienniku
+komunikatów, gdzie już kilka minut bez bazy jest istotne, ustaw na hoście krótszy czas,
+np. `1m` (pozycje są czytane co minutę, więc krótszy czas niż `1m` to jedna próbka).
+Szczegóły pojedynczego mostka są w interfejsie (sekcja „Stan”), a zdarzenia w „Dzienniku”
+i audycie.
+
+Szablon jest w formacie XML Zabbiksa 6.0 i importuje się do 6.0 bez zmian (Konfiguracja -
+Szablony - Import albo `configuration.import` w API). Sprawdzone na Zabbiksie 6.0.49.
+Test `the_template_uses_only_constants_the_xml_of_zabbix_6_0_takes` pilnuje, żeby
+szablon używał tylko stałych, które przyjmuje import 6.0.
+
+Połączenie z nodem jest zawsze weryfikowane (`verify_peer` i `verify_host` = YES na
+pozycji `tentaflow_metrics_raw`). W 6.0 te pola nie przyjmują makra, więc szablon nie ma
+już makra `{$TENTAFLOW.METRICS.TLS_VERIFY}`. Jeśli node ma certyfikat samopodpisany,
+zaimportuj go do zaufanych CA serwera (lub proxy) Zabbiksa. Kto świadomie chce
+połączenia bez weryfikacji, klonuje szablon i w klonie ustawia NO na tej pozycji.
+
+### Przejście ze starego szablonu (pozycje bez instancji)
+
+Wcześniejsze wersje szablonu miały jedną pozycję na host dla każdej metryki busa.
+Klucz nie miał argumentu, np. `tentaflow_bus_topic_count` albo
+`tentaflow_bus_bridges_failing`, i wyzwalacz „TentaBus bridge not running for more than
+5 minutes” był na `tentaflow_bus_bridges_failing`. Obecny szablon tworzy te pozycje dla
+każdej instancji busa przez regułę wykrywania `tentaflow_bus_instance_discovery`. Mają
+one klucz z instancją, np. `tentaflow_bus_topic_count[<instancja>]`.
+
+Tamte wersje nie importowały się do 6.0. Import odrzucał:
+
+- typ `DEPENDENT_ITEM` (6.0 zna tylko `DEPENDENT`);
+- `uuid` przy makrach;
+- grupę bez `uuid`;
+- makro w `verify_peer` i `verify_host`.
+
+Jeśli taki szablon jest w Zabbiksie, ktoś go poprawił ręcznie. Poniższe zachowanie
+sprawdziłem na Zabbiksie 6.0.49. Był tam szablon z commita 544f3eae3, poprawiony w tych
+czterech miejscach, i host, który zbierał dane z jedną instancją busa. Na niego zaimportowałem
+obecny szablon, a potem drugi raz go zaimportowałem do pustego Zabbiksa.
+
+- **Pozycje węzła** (`tentaflow_metrics_raw`, `tentaflow_cpu_usage_percent` itd.) mają w
+  obu wersjach ten sam `uuid` i klucz. Import aktualizuje je w miejscu: zostaje ten sam
+  itemid i cała historia.
+- **Stara pozycja bez argumentu przy dwóch lub więcej instancjach busa** przestaje działać.
+  Wzorzec Prometheus pasuje wtedy do kilku linii i Zabbix oznacza pozycję jako
+  nieobsługiwaną („multiple matching metrics found”). Przy jednej instancji działa dalej.
+- **Import z wyłączonym „Usuń brakujące”** (`deleteMissing: false` dla pozycji i
+  wyzwalaczy):
+  - Stare pozycje i stary wyzwalacz zostają na szablonie i na hostach, z tym samym itemid
+    i historią.
+  - Obok nich reguła wykrywania tworzy pozycje i wyzwalacze dla każdej instancji. Dzieje się
+    to po pierwszej wartości pozycji `tentaflow_metrics_raw`, czyli najpóźniej po minucie.
+  - Przy jednej instancji jeden problem z mostkiem daje wtedy dwa zdarzenia: ze starego
+    wyzwalacza i z „TentaBus <instancja>: bridge not running for more than 5m” (wartość
+    makra `{$TENTAFLOW.BUS.BRIDGE_FAILING_FOR}`).
+- **Import z włączonym „Usuń brakujące”**:
+  - Stare pozycje i stary wyzwalacz znikają od razu z szablonu i ze wszystkich hostów.
+    Pozycje dla instancji i pozycje węzła zostają nietknięte.
+  - Historia i trendy nie przechodzą na nowe pozycje. W Zabbiksie należą one do itemid, a
+    pozycje `...[<instancja>]` mają nowe itemid i zaczynają od zera.
+  - Zabbix zapisuje usunięte pozycje w tabeli `housekeeper` (history, history_uint,
+    history_str, history_text, history_log, trends, trends_uint, events). Housekeeper
+    kasuje ich wiersze przy najbliższym przebiegu: domyślnie co godzinę, a od razu po
+    `zabbix_server -R housekeeper_execute`. Tak samo znikają zdarzenia starego wyzwalacza.
+- **Makro `{$TENTAFLOW.METRICS.TLS_VERIFY}`** znika z szablonu przy każdym imporcie
+  obecnej wersji, niezależnie od „Usuń brakujące”. Wartość tego makra ustawiona na hoście
+  nic już nie zmienia. Host, który miał `NO` i łączy się z certyfikatem samopodpisanym, po
+  imporcie przestaje odczytywać `tentaflow_metrics_raw`, a z nią wszystkie pozycje
+  szablonu. Przed importem zaimportuj certyfikat noda do zaufanych CA Zabbiksa albo użyj
+  klona szablonu (patrz wyżej).
+- **Wykresy, pulpity, mapy, raporty i akcje**: szablon nie ma własnych wykresów ani
+  pulpitów. Wszystko, co zbudowano na starych pozycjach lub na starym wyzwalaczu, trzeba
+  przepiąć ręcznie na pozycje `...[<instancja>]` i nowe wyzwalacze. Zabbix nie robi tego
+  sam, a po usunięciu starych pozycji te elementy tracą swoje dane.
+
+Historia nie przechodzi między starym a nowym kluczem w żadną stronę. Pozycja
+`tentaflow_bus_bridges_failing` i pozycja `tentaflow_bus_bridges_failing[<instancja>]` to
+dla Zabbiksa dwie różne pozycje z osobnymi itemid. Nowa zaczyna bez historii i bez trendów,
+a historia starej znika razem z nią. Powrót do starego szablonu nie przywraca jej z nowych
+pozycji.
+
+Zalecana kolejność:
+
+1. **Zaufanie do certyfikatu noda.** Pozycję `tentaflow_metrics_raw` odpytuje serwer
+   Zabbiksa albo proxy, które obsługuje host. Ten proces musi ufać certyfikatowi noda:
+   certyfikat CA (albo sam certyfikat samopodpisany) trafia do zaufanych CA systemu na
+   maszynie serwera lub proxy (np. `update-ca-trust` albo `update-ca-certificates`), a
+   potem serwer lub proxy trzeba uruchomić ponownie. Dotyczy to każdego hosta, który
+   dotąd miał na hoście makro `{$TENTAFLOW.METRICS.TLS_VERIFY}` = `NO`.
+2. **Zgodność nazwy hosta.** `verify_host` = YES porównuje nazwę z makra
+   `{$TENTAFLOW.METRICS.URL}` z nazwami w certyfikacie noda (SAN). Adres w makrze musi być
+   jedną z tych nazw. Adres IP przechodzi tylko wtedy, gdy certyfikat ma ten adres jako
+   SAN typu IP. Sprawdź to przed importem, np. `curl -sS -o /dev/null -w '%{http_code}'
+   -H 'Authorization: Bearer <token>' <URL>` uruchomionym z maszyny serwera lub proxy:
+   ma zwrócić 200 bez opcji `-k`.
+3. **Przepięcie wykresów, pulpitów i alarmów.** Własne wykresy, pulpity, mapy, raporty,
+   wyzwalacze zależne i akcje (powiadomienia, eskalacje) przepnij na klucze
+   `...[<instancja>]` i na nowe wyzwalacze „TentaBus <instancja>: ...”. Zabbix nie zrobi
+   tego sam.
+4. **Ochrona historii.** Jeśli historia starych pozycji jest potrzebna dłużej, wyeksportuj
+   ją przed krokiem 6 (`history.get` i `trend.get` w API albo eksport z „Najnowszych
+   danych”). Po usunięciu starych pozycji housekeeper ją skasuje.
+5. **Import z wyłączonym „Usuń brakujące”.** Zaimportuj obecny szablon z
+   `deleteMissing: false` dla pozycji i wyzwalaczy. Potem **sprawdź surową metrykę**: w
+   „Najnowszych danych” pozycja `tentaflow_metrics_raw` każdego hosta ma świeżą wartość i
+   nie jest „nieobsługiwana” (w API `item.get` z `state` = 0 i bez `error`). Błąd w
+   rodzaju „SSL certificate problem” albo „SSL: no alternative certificate subject name
+   matches” oznacza krok 1 albo 2. Najpóźniej po minucie reguła wykrywania tworzy
+   pozycje `...[<instancja>]`; sprawdź, że mają wartości.
+   - Przy jednej instancji busa stare pozycje zbierają dalej, a ich historia zostaje.
+6. **Import z włączonym „Usuń brakujące”.** Dopiero gdy krok 5 pokazał wartości na
+   nowych pozycjach, zaimportuj szablon ponownie z włączonym „Usuń brakujące” dla pozycji
+   i wyzwalaczy.
 
 ## Wydajność i gwarancje (pomiary)
 
@@ -1549,7 +2069,8 @@ ją zmierzono, a sam sufit zależy od brokera, sieci i rozmiaru wiadomości.
 
 - **Brak natywnego nasłuchu MQTT**: TentaBus nie jest brokerem MQTT i nie
   przyjmuje połączeń klientów MQTT; potrzebny jest zewnętrzny broker.
-- **Brak audytu pojedynczej wiadomości**: patrz „Dziennik i audyt”.
+- **Brak audytu pojedynczej wiadomości w mostkach MQTT i RabbitMQ**: patrz
+  „Dziennik i audyt” (wykaz wiadomości daje mostek „Dziennik komunikatów”).
 - **Brak przekształcania treści**: mostek nie zmienia formatu ani nie filtruje po
   treści. Użyj przepływu `bus_consume`, `bus_transform`, `bus_publish` na topiku
   pośrednim.

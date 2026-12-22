@@ -22,8 +22,8 @@ mod tests {
         FilterChipDef, IconRef, MenuItem, SegmentOption, SelectValue,
     };
     use crate::protocol::ui::tokens::{
-        ButtonGroupOrientation, ButtonSize, ButtonVariant, Density, FabPosition, FabSize,
-        FilterChipsMode, LinkUnderline, MenuPlacement, SegmentSize, Tone,
+        ButtonGroupOrientation, ButtonIconPosition, ButtonSize, ButtonVariant, Density,
+        FabPosition, FabSize, FilterChipsMode, LinkUnderline, MenuPlacement, SegmentSize, Tone,
     };
     use crate::protocol::value::Value;
 
@@ -64,6 +64,7 @@ mod tests {
             disabled: None,
             loading: None,
             density: Density::Comfortable,
+            icon_position: None,
         }
         .into_component("b")
         .unwrap()
@@ -82,6 +83,7 @@ mod tests {
             disabled: None,
             loading: None,
             density: Density::Compact,
+            icon_position: Some(ButtonIconPosition::Top),
         };
         rt(
             v,
@@ -171,6 +173,12 @@ mod tests {
                 divider_after: false,
             }],
             placement: MenuPlacement::BottomStart,
+            selected_path: Some(StatePath {
+                segments: vec![
+                    PathSegment::Key("__ui".into()),
+                    PathSegment::Key("sort".into()),
+                ],
+            }),
         };
         rt(
             v,

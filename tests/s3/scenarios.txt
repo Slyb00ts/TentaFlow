@@ -1,0 +1,130 @@
+# Scenarios of scripts/s3-gates.sh, per stage (prefix g1., g2., g3., g5., restore., cluster.).
+# A driver prints `RESULT <id> PASS|FAIL|BLOCKED [note]` for each listed id;
+# a listed id without a RESULT line is a FAIL (did not run).
+# `<id> BLOCKED <wave> <reason>` = needs a later wave of the plan; reported, not run.
+# `<id> ONLY <mode>[,<mode>] <reason>` = judged only in those modes; in the
+# others it is reported as BLOCKED with the mode and not run. A mode is an
+# S3_SERVER (`tentaflow`), an S3_PAB setting (`@pab-on`, any server) or both
+# (`tentaflow@pab-off`).
+
+# ---- G1 ceph/s3-tests (ratchet: s3tests-pass.txt, exclusions: s3tests-excluded.txt)
+g1.ratchet
+
+# ---- G2 general clients
+g2.boto3.https-default
+g2.boto3.https-when-required
+g2.boto3.http-default
+g2.boto3.http-when-required
+g2.awscli.cp-multipart
+g2.awscli.cp-when-required
+g2.awscli.cp-http
+g2.awscli.sync
+g2.awscli.presign
+g2.awscli.s3api-versioning
+g2.awscli.s3api-retention
+g2.awscli.s3api-legal-hold
+g2.rclone.copy
+g2.rclone.sync
+g2.rclone.check-download
+g2.rclone.lsf
+g2.s3cmd.put-get-ls-del
+g2.s3cmd.sync
+g2.s3cmd.info
+g2.mc.cp
+g2.mc.mirror
+g2.mc.ls
+g2.mc.share-download
+g2.mc.ls-versions
+g2.mc.version-enable
+g2.mc.retention
+g2.mc.legalhold
+
+# ---- G5 negative
+g5.bad-secret
+g5.unknown-key
+g5.stale-signature
+g5.expired-presign
+g5.anonymous-get
+g5.anonymous-put
+g5.double-authorization
+g5.foreign-bucket            ONLY tentaflow bucket ACL of the core (StaticPlatform allows every signed key)
+g5.disabled-key              ONLY tentaflow key lifecycle of the core
+g5.quota
+g5.object-lock
+g5.policy-deny
+g5.policy-malformed
+g5.public-access-block       ONLY @pab-off sets a policy for everyone, which the instance switch refuses
+g5.policy-grant              ONLY tentaflow a bucket policy grants what the core's ACL does not (StaticPlatform allows every signed key)
+g5.sse-s3-default
+g5.sse-c
+g5.sts-session-policy
+g5.sts-bad-token
+g5.sts-no-chaining
+# S3-6 audit fixes
+g5.policy-strict
+g5.policy-no-lock-bypass     ONLY tentaflow a policy grant (Grant::NeedsPolicy) exists only with the core's ACL
+g5.sse-c-list-parts
+g5.sse-c-plain-reads
+g5.policy-rechecks
+g5.sts-token-rules
+g5.sts-plain-http
+g5.sts-revoked               ONLY tentaflow STS switch and revocations through the node API
+g5.key-bundle                ONLY tentaflow key bundle export and import through the node API
+g5.volume-encryption         ONLY tentaflow bucket security answer of the node API
+g5.pab-instance-default      ONLY @pab-on the installation default: the instance switch on
+g5.pab-existing-policy       ONLY tentaflow@pab-on switching it on silences a public policy stored before
+# S3-6-2 re-check fixes
+g5.legal-hold-off            ONLY tentaflow only a person removes a legal hold (P18), never a service key or a policy grant
+
+# ---- G3 lakehouse (tests/s3/g3/run.sh; plan section 17 steps 2-3)
+g3.expected-model
+g3.lakekeeper-warehouse
+g3.trino-write
+g3.trino-maintenance
+g3.spark-s3fileio-read
+g3.spark-merge-rewrite
+g3.trino-reads-spark
+g3.pyiceberg-read
+g3.pyiceberg-append
+g3.trino-reads-pyiceberg
+g3.spark-reads-pyiceberg
+g3.spark-s3a-read
+g3.spark-s3a-magic-committer
+# STS (S3-6): warehouse tfs3sts, engines without S3 keys, vended credentials
+g3.sts-warehouse
+g3.sts-trino-write
+g3.sts-spark-merge
+g3.sts-pyiceberg-append
+g3.sts-scope
+g3.sts-trino-reads
+
+# ---- Restore into a fresh node (S3_SERVER=tentaflow S3_STAGES=restore; plan section 18.3)
+restore.seed                 ONLY tentaflow objects, locks and the key bundle on the first node
+restore.identity             ONLY tentaflow a volume of another instance is refused, the status says why (P14)
+restore.claim                ONLY tentaflow the volume is claimed with a typed confirmation
+restore.b4-intent            ONLY tentaflow a finished sweeper pass over the empty registry keeps a bucket an interrupted delete marked (B4)
+restore.adopt                ONLY tentaflow bucket trees are reported, never removed, and registered again with the name typed (P12); the delete mark goes
+restore.keys-import          ONLY tentaflow the bundle brings the KEKs, a new STS key is made (P15)
+restore.restart              ONLY tentaflow the instance restarts with no orphan left; the sweeper pass of each start finished
+restore.rewrap               ONLY tentaflow the data keys of the copy move from the imported KEKs to the node's own
+restore.read                 ONLY tentaflow every version reads back with the same bytes
+restore.locks                ONLY tentaflow legal hold and retention as before, locked versions refuse deletion
+restore.upload               ONLY tentaflow an upload started before the copy completes on the restored node
+restore.sweeper              ONLY tentaflow only the exact paths listed before the start went (parts of the completed upload, the delete mark); no data file, database or open upload part
+
+# ---- One instance on three nodes (S3_SERVER=tentaflow S3_STAGES=cluster; plan section 9.3, S3-8)
+cluster.joining              ONLY tentaflow a paired node becomes a host by its settings alone and starts with the keys of the first host
+cluster.placement            ONLY tentaflow a bucket goes to the chosen node or the one with room; a node that is no host is named in the refusal
+cluster.forwarding           ONLY tentaflow objects through a node that does not keep the bucket, byte for byte
+cluster.rights-on-home       ONLY tentaflow rights, locks, quota, access log and audit apply on the home node, with the caller's address
+cluster.console              ONLY tentaflow the console's messages about a bucket of another node, its audit, and a key made on one node used on another
+cluster.broken-client        ONLY tentaflow a client gone in the middle of a forwarded upload leaves nothing visible
+cluster.entry-killed         ONLY tentaflow the entry node killed in the middle of an upload and a download
+cluster.home-killed          ONLY tentaflow the home node killed in the middle of an upload and a download
+cluster.names                ONLY tentaflow one bucket name made on two nodes at once, and while they cannot see each other
+cluster.name-given-back      ONLY tentaflow a bucket name one host refuses is free on the others at once
+cluster.stalled              ONLY tentaflow a client that reads none of its 64 downloads holds up nobody else and loses them
+cluster.crowd                ONLY tentaflow more unread downloads of several clients than the line carries hold up nobody else
+cluster.unpaired             ONLY tentaflow a node that was never paired gets no answer, key or secret, whatever its database says
+cluster.mesh-removal         ONLY tentaflow a host removed from the mesh in the middle of work loses its open connections and gets no new secret
+cluster.removal              ONLY tentaflow a host that is gone for good is removed with its settings, its buckets are named

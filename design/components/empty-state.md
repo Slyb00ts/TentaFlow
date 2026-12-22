@@ -51,8 +51,8 @@ wyników wyszukiwania / błąd / offline).
 
 ## Rozmiary
 
-Brak tokenu rozmiaru - ikona jest zawsze 48×48px (stroke 1.5, sprite
-`icons.svg`), niezależnie od wariantu; warianty zmieniają tylko `padding`
+Brak tokenu rozmiaru - ikona jest zawsze 48×48px (sprite strony
+`i-*`), niezależnie od wariantu; warianty zmieniają tylko `padding`
 kontenera (patrz wyżej). Przycisk akcji dziedziczy rozmiar domyślny
 `tf-button` (`control.height.md`, 36px) - sam `tf-empty-state` go nie zmienia.
 
@@ -74,8 +74,8 @@ kontenera (patrz wyżej). Przycisk akcji dziedziczy rozmiar domyślny
   `Button`).
 - Animacje: brak - `attributeChangedCallback` po prostu podmienia
   `textContent`/`display` bez przejść.
-- Zdarzenia/API: atrybuty `icon` (nazwa symbolu w `icons.svg`, bez prefiksu
-  `i-`), `title`, `message`. Brak customowych eventów - akcja emituje własny
+- Zdarzenia/API: atrybuty `icon` (nazwa symbolu sprite'a strony, bez prefiksu
+  `i-`; `snake_case` zamieniany na kebab), `title`, `message`. Brak customowych eventów - akcja emituje własny
   event/handler (np. klik `<tf-button>`), `tf-empty-state` go nie
   przechwytuje ani nie re-emituje.
   Protokół: pola `icon` (`IconRef`), `heading` (`BindRef<tstr>`, wymagane -

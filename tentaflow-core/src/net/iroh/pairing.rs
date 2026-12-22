@@ -240,7 +240,16 @@ impl PairingHandler {
         mut recv: iroh::endpoint::RecvStream,
     ) -> anyhow::Result<Option<PairingContactHints>> {
         let transport_node_id = hex::encode(connection_remote_id.as_bytes());
-        let request: PairingFirstContactRequest = read_cbor_frame(&mut recv, "request").await?;
+        let mut request: PairingFirstContactRequest = read_cbor_frame(&mut recv, "request").await?;
+        // Stored as contact hints, also while the pairing is pending, and
+        // dialled once it is accepted: what the peer says goes through the same
+        // guard as what an administrator types.
+        (request.sender_addresses, request.sender_relay_url) =
+            crate::mesh::admin_ops::guarded_contact(
+                &request.sender_addresses,
+                &request.sender_relay_url,
+            )
+            .await;
 
         let (response, trusted_hints) = self.verify_request(&request, &transport_node_id);
         write_cbor_frame(&mut send, &response, "response").await?;

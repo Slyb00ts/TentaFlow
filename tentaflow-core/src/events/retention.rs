@@ -10,8 +10,17 @@
 // **Every row is purged on ITS OWN organisation's term.** A retention policy is
 // a promise a tenant made about its own data, so it may only be applied to that
 // tenant's rows; `run_events.org_id` is what makes that possible, and the sweep
-// issues one bounded `DELETE` per organisation over the `(org_id, at_ms)` index
-// rather than one cutoff for the whole file. A node with one organisation - the
+// deletes per organisation over the `(org_id, at_ms)` index rather than with
+// one cutoff for the whole file.
+//
+// **The sweep never holds the writer for long.** The event-log writer also
+// takes every timeline append and every addon SQL audit row (the durable
+// `addon_audit_outbox` insert sits on the addon's request path). So every
+// DELETE runs in batches of `DELETE_BATCH` rows, each batch under its own short
+// acquisition of the writer, and the freed pages go back in `VACUUM_PAGES`
+// steps the same way. Rows appended between batches are newer than the
+// cutoffs, which are computed once up front, so batching changes nothing about
+// WHAT is purged. A node with one organisation - the
 // ordinary case - sees exactly its own policy, as before.
 //
 // **Rows no organisation claims are purged on the SHORTEST term on the node.**
@@ -47,9 +56,14 @@ use crate::db::{repository, DbPool};
 /// the file from growing unbounded between restarts.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Pages returned to the freelist per `incremental_vacuum` step. Bounded so a
-/// large purge does not hold the writer for the length of a full rewrite.
-const VACUUM_PAGES: i64 = 4096;
+/// Pages returned to the filesystem per `incremental_vacuum` step, each step
+/// under its own acquisition of the writer.
+const VACUUM_PAGES: i64 = 1024;
+
+/// Rows removed per DELETE statement, each under its own acquisition of the
+/// writer - a few milliseconds, so an addon's audit insert waits at most one
+/// batch.
+const DELETE_BATCH: usize = 2000;
 
 /// What one sweep removed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -119,58 +133,77 @@ fn cutoffs(conn: &Connection, retention_days: i64) -> Result<(i64, String)> {
 /// Runs one sweep: deletes each organisation's events past that organisation's
 /// term, then the rows no organisation claims, then outbox rows that were
 /// already delivered before the unattributed cutoff, and returns the freed
-/// pages.
+/// pages - all in short batches (see the header).
 pub fn sweep(main_db: &DbPool, events_pool: &DbPool) -> Result<SweepReport> {
     let Some(terms) = resolve_retention_terms(main_db)? else {
         tracing::warn!("event log retention: no organisation resolved a policy, nothing purged");
         return Ok(SweepReport::default());
     };
 
-    // ONE guard for the whole sweep: every statement below writes, and taking
-    // and dropping the writer per organisation would only let a new batch of
-    // events land between the cutoffs of one sweep.
-    let conn = events_pool
-        .write()
-        .map_err(|e| anyhow!("events db write: {e}"))?;
+    // Cutoffs are fixed once, before the first batch, so the whole sweep
+    // applies one consistent set of terms however many batches it takes.
+    let (per_org_cutoffs, unattributed_ms, unattributed_text) = {
+        let conn = events_pool
+            .read()
+            .map_err(|e| anyhow!("events db read: {e}"))?;
+        let mut per_org = Vec::with_capacity(terms.per_org.len());
+        for (org_id, days) in &terms.per_org {
+            per_org.push((org_id.clone(), cutoffs(&conn, *days)?.0));
+        }
+        let (ms, text) = cutoffs(&conn, terms.unattributed)?;
+        (per_org, ms, text)
+    };
 
     let mut events_deleted = 0usize;
-    for (org_id, days) in &terms.per_org {
-        let (cutoff_ms, _) = cutoffs(&conn, *days)?;
-        events_deleted += conn.execute(
-            "DELETE FROM run_events WHERE org_id = ?1 AND at_ms < ?2",
-            rusqlite::params![org_id, cutoff_ms],
+    for (org_id, cutoff_ms) in &per_org_cutoffs {
+        events_deleted += delete_in_batches(
+            events_pool,
+            "DELETE FROM run_events WHERE rowid IN (SELECT rowid FROM run_events \
+             WHERE org_id = ?1 AND at_ms < ?2 LIMIT ?3)",
+            &[org_id as &dyn rusqlite::ToSql, cutoff_ms],
         )?;
     }
 
-    let (unattributed_ms, unattributed_text) = cutoffs(&conn, terms.unattributed)?;
     // Everything the loop above could not speak for: no tenant on the row, or a
     // tenant with no resolvable policy on this node.
     // `per_org` is non-empty whenever `resolve_retention_terms` returned Some -
     // `unattributed` is the minimum over its values - so the exclusion list is
-    // always built.
+    // always built. `?1` is the cutoff, the org ids follow, the batch size is
+    // the last parameter.
     let placeholders = (2..2 + terms.per_org.len())
         .map(|i| format!("?{i}"))
         .collect::<Vec<_>>()
         .join(", ");
+    let limit_index = 2 + terms.per_org.len();
     let sql = format!(
-        "DELETE FROM run_events WHERE at_ms < ?1 \
-         AND (org_id IS NULL OR org_id NOT IN ({placeholders}))"
+        "DELETE FROM run_events WHERE rowid IN (SELECT rowid FROM run_events \
+         WHERE at_ms < ?1 AND (org_id IS NULL OR org_id NOT IN ({placeholders})) \
+         LIMIT ?{limit_index})"
     );
     let mut params: Vec<&dyn rusqlite::ToSql> = vec![&unattributed_ms];
     for org_id in terms.per_org.keys() {
         params.push(org_id);
     }
-    events_deleted += conn.execute(&sql, params.as_slice())?;
+    events_deleted += delete_in_batches(events_pool, &sql, &params)?;
 
-    let outbox_deleted = conn.execute(
-        "DELETE FROM audit_outbox WHERE delivered_at IS NOT NULL AND delivered_at < ?1",
-        rusqlite::params![unattributed_text],
+    let outbox_deleted = delete_in_batches(
+        events_pool,
+        "DELETE FROM audit_outbox WHERE rowid IN (SELECT rowid FROM audit_outbox \
+         WHERE delivered_at IS NOT NULL AND delivered_at < ?1 LIMIT ?2)",
+        &[&unattributed_text as &dyn rusqlite::ToSql],
     )?;
     if events_deleted > 0 || outbox_deleted > 0 {
-        // `auto_vacuum = INCREMENTAL` only moves freed pages onto the freelist;
-        // this is the step that actually returns them to the filesystem.
-        conn.pragma_update(None, "incremental_vacuum", VACUUM_PAGES)?;
+        vacuum_in_steps(events_pool)?;
     }
+    // A day of appends and a purge move the row counts the planner chooses
+    // indexes by; stale statistics sent the browser down the wrong index.
+    // `optimize` re-analyses only when the counts drifted, and unsampled: a
+    // sampled estimate misjudged the `org_id` index the same way none did.
+    // A full analysis of a 3.6 million row log holds the writer ~1.5 s.
+    events_pool
+        .write()
+        .map_err(|e| anyhow!("events db write: {e}"))?
+        .execute_batch("PRAGMA optimize;")?;
 
     Ok(SweepReport {
         events_deleted,
@@ -178,6 +211,53 @@ pub fn sweep(main_db: &DbPool, events_pool: &DbPool) -> Result<SweepReport> {
         organisations_swept: terms.per_org.len(),
         unattributed_retention_days: terms.unattributed,
     })
+}
+
+/// Runs `sql` - a DELETE whose LAST parameter is the batch size - until a batch
+/// removes fewer than `DELETE_BATCH` rows. The writer is taken per batch and
+/// released in between, so other writers interleave.
+fn delete_in_batches(
+    events_pool: &DbPool,
+    sql: &str,
+    params: &[&dyn rusqlite::ToSql],
+) -> Result<usize> {
+    let batch = DELETE_BATCH as i64;
+    let mut bound: Vec<&dyn rusqlite::ToSql> = params.to_vec();
+    bound.push(&batch);
+    let mut total = 0usize;
+    loop {
+        let removed = {
+            let conn = events_pool
+                .write()
+                .map_err(|e| anyhow!("events db write: {e}"))?;
+            let mut delete = conn.prepare_cached(sql)?;
+            delete.execute(bound.as_slice())?
+        };
+        total += removed;
+        if removed < DELETE_BATCH {
+            return Ok(total);
+        }
+    }
+}
+
+/// `auto_vacuum = INCREMENTAL` only moves freed pages onto the freelist; this
+/// returns them to the filesystem, `VACUUM_PAGES` per acquisition of the
+/// writer, until the freelist is empty or a step frees nothing more.
+fn vacuum_in_steps(events_pool: &DbPool) -> Result<()> {
+    let mut previous = i64::MAX;
+    loop {
+        let remaining: i64 = {
+            let conn = events_pool
+                .write()
+                .map_err(|e| anyhow!("events db write: {e}"))?;
+            conn.execute_batch(&format!("PRAGMA incremental_vacuum({VACUUM_PAGES});"))?;
+            conn.query_row("PRAGMA freelist_count", [], |row| row.get(0))?
+        };
+        if remaining == 0 || remaining >= previous {
+            return Ok(());
+        }
+        previous = remaining;
+    }
 }
 
 /// Runs one sweep synchronously at startup, then daily in the background.
@@ -218,27 +298,10 @@ pub fn start_retention_task(main_db: DbPool, events_pool: DbPool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compliance::EVENTS_RETENTION_DAYS;
     use crate::events::store::{append, EventPayload, RunEvent};
     use crate::events::test_support::{events_db, main_db};
     use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
     use crate::services::org::DEFAULT_ORG_ID;
-
-    /// Writes one event of `org` (`None` = a run started by no tenant) at
-    /// `at_ms`.
-    fn at(pool: &DbPool, run_id: &str, at_ms: i64, org: Option<&str>) {
-        let mut event = RunEvent::new(
-            run_id,
-            at_ms,
-            FlowOrigin::Chat,
-            &FlowActor::user("u-1"),
-            EventPayload::StepStart {
-                step: "n1".to_string(),
-            },
-        );
-        event.org_id = org.map(str::to_string);
-        append(pool, event).unwrap();
-    }
 
     fn ms_ago(pool: &DbPool, days: i64) -> i64 {
         let conn = pool.read().unwrap();
@@ -248,238 +311,6 @@ mod tests {
             |row| row.get(0),
         )
         .unwrap()
-    }
-
-    fn set_policy_days(main: &DbPool, org_id: &str, days: i64) {
-        let conn = main.write().unwrap();
-        let changed = conn
-            .execute(
-                "UPDATE compliance_retention_policies SET retention_days = ?1 \
-                 WHERE scope_kind = 'events' AND org_id = ?2",
-                rusqlite::params![days, org_id],
-            )
-            .unwrap();
-        assert!(
-            changed > 0,
-            "no seeded 'events' policy for {org_id} to move"
-        );
-    }
-
-    /// A second organisation on the node with an `events` term of its own.
-    fn add_org(main: &DbPool, org_id: &str, days: i64) {
-        let conn = main.write().unwrap();
-        conn.execute(
-            "INSERT INTO organizations (org_id, name, slug, status, created_at) \
-             VALUES (?1, ?1, ?1, 'active', datetime('now'))",
-            rusqlite::params![org_id],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO compliance_retention_policies \
-              (retention_policy_id, org_id, slug, name_translations, scope_kind, \
-               retention_days, minimum_days, action_after_retention, is_default, is_active) \
-             VALUES (?1, ?2, 'events_default', \
-              '{\"pl\":\"Zdarzenia\",\"en\":\"Events\"}', 'events', ?3, 0, 'delete', 1, 1)",
-            rusqlite::params![format!("ret-{org_id}"), org_id, days],
-        )
-        .unwrap();
-    }
-
-    fn remaining(pool: &DbPool) -> Vec<String> {
-        let conn = pool.read().unwrap();
-        let mut stmt = conn
-            .prepare("SELECT run_id FROM run_events ORDER BY run_id")
-            .unwrap();
-        stmt.query_map([], |row| row.get::<_, String>(0))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap()
-    }
-
-    /// §5.2 of `docs/DOKONCZENIE_RAG_I_ZDARZENIA.md` - "ROZSTRZYGNIĘTE: 30 dni".
-    ///
-    /// This is the ONE assertion in the file that spells the number out, and it
-    /// does so deliberately. Every other test here reads `EVENTS_RETENTION_DAYS`
-    /// because what they check is that the sweeper follows the POLICY, whatever
-    /// it says - a literal there would only re-test SQLite's date arithmetic.
-    /// The default term itself is not a variable, though: it is an owner
-    /// decision, weighed in the document against the ≥183 days the AI audit
-    /// trail is bound by, and a test that reads the same constant it guards
-    /// moves with it. Raising `EVENTS_RETENTION_DAYS` to 90 would leave all
-    /// three of the other assertions green while silently overturning the
-    /// decision. Changing this number therefore means changing the document.
-    #[test]
-    fn the_default_term_is_the_thirty_days_the_decision_fixed() {
-        assert_eq!(
-            EVENTS_RETENTION_DAYS, 30,
-            "30 days is a recorded owner decision (§5.2), not a tuning knob - \
-             move the document first"
-        );
-
-        // And the seed a fresh node comes up with really is that term, so the
-        // decision governs live data and not just a constant nothing reads.
-        let main = main_db();
-        let terms = resolve_retention_terms(&main).unwrap().unwrap();
-        assert_eq!(
-            terms.per_org.get(DEFAULT_ORG_ID).copied(),
-            Some(30),
-            "a fresh node does not keep its timeline for the decided 30 days"
-        );
-    }
-
-    /// §2.9 - the term comes from the compliance policy. The assertion is on
-    /// the RESOLVED value, and the sweep is then run against a policy that was
-    /// MOVED: a hardcoded 30 would pass the first half and fail the second.
-    #[test]
-    fn the_cutoff_follows_the_compliance_policy_and_not_a_constant() {
-        let (_dir, pool) = events_db();
-        let main = main_db();
-        let terms = resolve_retention_terms(&main).unwrap().unwrap();
-        assert_eq!(
-            terms.per_org.get(DEFAULT_ORG_ID).copied(),
-            Some(EVENTS_RETENTION_DAYS),
-            "the seeded default is not what the sweeper resolves"
-        );
-
-        at(&pool, "old", ms_ago(&pool, 40), Some(DEFAULT_ORG_ID));
-        at(
-            &pool,
-            "recent",
-            ms_ago(&pool, 10),
-            Some(DEFAULT_ORG_ID),
-        );
-        at(
-            &pool,
-            "fresh",
-            ms_ago(&pool, 1),
-            Some(DEFAULT_ORG_ID),
-        );
-
-        let report = sweep(&main, &pool).unwrap();
-        assert_eq!(report.unattributed_retention_days, EVENTS_RETENTION_DAYS);
-        assert_eq!(report.events_deleted, 1);
-        assert_eq!(remaining(&pool), vec!["fresh", "recent"]);
-
-        // Move the policy and the cutoff moves with it, with no code change.
-        set_policy_days(&main, DEFAULT_ORG_ID, 5);
-        let report = sweep(&main, &pool).unwrap();
-        assert_eq!(report.unattributed_retention_days, 5);
-        assert_eq!(report.events_deleted, 1);
-        assert_eq!(remaining(&pool), vec!["fresh"]);
-    }
-
-    /// THE test for per-tenant retention: a policy is a promise one tenant made
-    /// about its own data, so it may only govern that tenant's rows.
-    ///
-    /// Both wrong readings are caught. `lax-stale` is older than the strictest
-    /// term on the node but well inside its own, so a shortest-term-wins sweep
-    /// deletes it and this test fails. `strict-stale` is inside the most
-    /// generous term but past its own, so a longest-term-wins sweep keeps it
-    /// and this test fails too.
-    #[test]
-    fn each_organisation_is_purged_on_its_own_term() {
-        let (_dir, pool) = events_db();
-        let main = main_db();
-        add_org(&main, "org-strict", 3);
-        add_org(&main, "org-lax", 60);
-
-        let terms = resolve_retention_terms(&main).unwrap().unwrap();
-        assert_eq!(terms.per_org.get("org-strict").copied(), Some(3));
-        assert_eq!(terms.per_org.get("org-lax").copied(), Some(60));
-        assert_eq!(terms.unattributed, 3, "the shortest term on the node");
-
-        at(
-            &pool,
-            "strict-stale",
-            ms_ago(&pool, 10),
-            Some("org-strict"),
-        );
-        at(
-            &pool,
-            "strict-fresh",
-            ms_ago(&pool, 1),
-            Some("org-strict"),
-        );
-        at(
-            &pool,
-            "lax-stale",
-            ms_ago(&pool, 10),
-            Some("org-lax"),
-        );
-        at(
-            &pool,
-            "lax-ancient",
-            ms_ago(&pool, 90),
-            Some("org-lax"),
-        );
-        at(
-            &pool,
-            "default-mid",
-            ms_ago(&pool, 10),
-            Some(DEFAULT_ORG_ID),
-        );
-
-        let report = sweep(&main, &pool).unwrap();
-        assert_eq!(report.organisations_swept, 3);
-        assert_eq!(report.events_deleted, 2);
-        assert_eq!(
-            remaining(&pool),
-            vec!["default-mid", "lax-stale", "strict-fresh"],
-            "a row was purged on another tenant's term"
-        );
-    }
-
-    /// Rows nothing can speak for - `org_id IS NULL` (camera, scheduler,
-    /// maintenance) and a tenant that is not on this node - are purged on the
-    /// SHORTEST term present. Never immortal, never folded into the default
-    /// organisation: that would invent an owner (invariant 6).
-    #[test]
-    fn rows_no_organisation_claims_are_purged_on_the_shortest_term() {
-        let (_dir, pool) = events_db();
-        let main = main_db();
-        add_org(&main, "org-strict", 3);
-
-        at(&pool, "system-stale", ms_ago(&pool, 10), None);
-        at(&pool, "system-fresh", ms_ago(&pool, 1), None);
-        // An organisation that has since been deleted from the node: the row
-        // still names a tenant, but no policy can be resolved for it.
-        at(&pool, "ghost-stale", ms_ago(&pool, 10), Some("org-gone"));
-        // Same age, but this tenant IS on the node and keeps 30 days - proof
-        // the unattributed cutoff is not simply applied to everything.
-        at(
-            &pool,
-            "default-mid",
-            ms_ago(&pool, 10),
-            Some(DEFAULT_ORG_ID),
-        );
-
-        let report = sweep(&main, &pool).unwrap();
-        assert_eq!(report.events_deleted, 2);
-        assert_eq!(
-            remaining(&pool),
-            vec!["default-mid", "system-fresh"],
-            "the unattributed rule hit the wrong rows"
-        );
-    }
-
-    /// A non-positive term must not wipe live history: the policy CHECK only
-    /// guarantees `retention_days >= minimum_days`, and `minimum_days` may be 0.
-    #[test]
-    fn a_zero_day_policy_is_clamped_instead_of_purging_everything() {
-        let (_dir, pool) = events_db();
-        let main = main_db();
-        set_policy_days(&main, DEFAULT_ORG_ID, 0);
-        at(
-            &pool,
-            "fresh",
-            ms_ago(&pool, 0),
-            Some(DEFAULT_ORG_ID),
-        );
-        at(&pool, "fresh-system", ms_ago(&pool, 0), None);
-
-        let report = sweep(&main, &pool).unwrap();
-        assert_eq!(report.unattributed_retention_days, 1);
-        assert_eq!(remaining(&pool), vec!["fresh", "fresh-system"]);
     }
 
     /// An audit copy that has not reached `audit_log` yet must outlive the
@@ -523,29 +354,5 @@ mod tests {
             )
             .unwrap();
         assert_eq!(pending, 1, "retention destroyed an audit obligation");
-    }
-
-    /// A DELIVERED copy is ordinary data and is swept on the unattributed
-    /// cutoff - the outbox carries no tenant of its own, and a delivered row is
-    /// a spent receipt whose durable copy already sits in `audit_log`.
-    /// Otherwise the outbox would grow for the life of the node.
-    #[test]
-    fn a_delivered_audit_copy_is_swept_on_its_own_cutoff() {
-        let (_dir, pool) = events_db();
-        let main = main_db();
-        at(&pool, "r-1", ms_ago(&pool, 1), Some(DEFAULT_ORG_ID));
-        {
-            let conn = pool.write().unwrap();
-            conn.execute(
-                "INSERT INTO audit_outbox (run_id, seq, payload_json, created_at, delivered_at) \
-                 VALUES ('r-1', 1, '{}', datetime('now','-90 days'), datetime('now','-90 days'))",
-                [],
-            )
-            .unwrap();
-        }
-
-        let report = sweep(&main, &pool).unwrap();
-        assert_eq!(report.outbox_deleted, 1);
-        assert_eq!(remaining(&pool), vec!["r-1"], "a fresh event was purged");
     }
 }

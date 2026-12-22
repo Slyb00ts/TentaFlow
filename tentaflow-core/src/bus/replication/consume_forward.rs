@@ -395,7 +395,11 @@ impl BusService {
         // Opened once for the whole call: opening a consumer writes the group
         // row and replicates it, which every 50 ms pass must not repeat.
         let mut local: Option<ConsumerHandle> = None;
+        // Waiting, for the statistics, is everything from the end of the first
+        // empty pass to the start of the pass that returns.
+        let mut first_pass = true;
         loop {
+            let pass_started = std::time::Instant::now();
             let mut collected: Vec<FetchedRecordMeta> = Vec::new();
             let mut bytes_left = max_bytes;
             for leg in &legs {
@@ -457,7 +461,14 @@ impl BusService {
             if !collected.is_empty() || std::time::Instant::now() >= deadline {
                 return Ok(collected);
             }
+            let waiting_since = if first_pass {
+                std::time::Instant::now()
+            } else {
+                pass_started
+            };
             std::thread::sleep(Duration::from_millis(50));
+            crate::metrics::traffic::note_pull_wait(waiting_since.elapsed());
+            first_pass = false;
         }
     }
 
@@ -573,6 +584,10 @@ impl BusService {
             leader_node_id: Some(leader.to_string()),
             leader_epoch: epoch,
         };
+        if max_wait_ms > 0 {
+            // The leader waits for data on its own, out of this node's sight.
+            crate::metrics::traffic::note_pull_wait_hidden();
+        }
         let sender_cfg = self.topic_config(&ctx.org_id, topic)?;
         let request = ConsumeForward {
             instance_id: ctx.instance_id.as_str().to_string(),

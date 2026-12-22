@@ -14,4 +14,5 @@ incremental_variants = 5
 [nested_targets]
 target-browser-wasm = 10
 target-addon-wasm = 10
+target-addon-client-wasm = 5
 target-meeting-bot = 20

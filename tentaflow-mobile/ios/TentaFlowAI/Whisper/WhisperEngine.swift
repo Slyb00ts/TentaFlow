@@ -194,7 +194,9 @@ public final class MLXWhisperEngine {
     ///   - `eval` na koniec kazdego okna - pamiec GPU jest zwalniana
     ///     przed nastepnym chunkiem zeby dlugie nagrania (>>30 min) sie
     ///     nie blokowaly na limicie cache.
-    public func transcribe(pcm: [Float], language: String) -> String? {
+    /// `language` nil = jezyk, ktory model stawia najwyzej w pierwszym oknie,
+    /// zachowany dla calego nagrania (nigdy wymuszony angielski).
+    public func transcribe(pcm: [Float], language: String?) -> String? {
         guard let model, let tokenizer else {
             print("[MLXWhisper] Brak zaladowanego modelu")
             return nil
@@ -210,6 +212,8 @@ public final class MLXWhisperEngine {
         // model wpadly w nieskonczona petle gdy halucynuje "<|0.00|>" jako
         // ostatni token (zdarza sie na pustych odcinkach).
         let minSeekSamples = sampleRate
+        // Kod, ktorego tokenizer nie zna (np. "auto"), to brak jezyka - nigdy angielski.
+        var resolvedLanguage = language.flatMap { tokenizer.languageTokens[$0] == nil ? nil : $0 }
         while offset < total {
             let end = min(offset + windowSamples, total)
             let slice = Array(pcm[offset ..< end])
@@ -217,11 +221,14 @@ public final class MLXWhisperEngine {
             let padded = WhisperAudio.padOrTrim(samples)
             let mel = WhisperAudio.logMelSpectrogram(samples: padded, nMels: model.config.nMels)
             eval(mel)
+            let windowLanguage = resolvedLanguage
+                ?? WhisperDecoder.detectLanguage(model: model, tokenizer: tokenizer, mel: mel)
+            resolvedLanguage = windowLanguage
             let result = WhisperDecoder.transcribe(
                 model: model,
                 tokenizer: tokenizer,
                 mel: mel,
-                language: language
+                language: windowLanguage
             )
             // Whisper standardowy filter ciszy: gdy `<|nospeech|>` dominuje
             // i avgLogprob jest niski, calkowicie ignorujemy okno (zamiast
@@ -309,7 +316,7 @@ public func MLXWhisper_unloadModel(context: UnsafeMutableRawPointer?) {
 
 /// `pcmPtr`: Float32 array of mono 16kHz samples in [-1, 1].
 /// `nSamples`: liczba probek (max 480_000 = 30s; wieksze sa przycinane).
-/// `language`: dwuliterowy kod ISO ("en", "pl", ...). NULL → "en".
+/// `language`: dwuliterowy kod ISO ("en", "pl", ...). NULL = wykryty z nagrania.
 /// Zwraca strdup-owany C-string z transkrypcja (caller wola free()).
 @_cdecl("MLXWhisper_transcribe")
 public func MLXWhisper_transcribe(
@@ -320,7 +327,7 @@ public func MLXWhisper_transcribe(
 ) -> UnsafeMutablePointer<CChar>? {
     guard let pcmPtr, nSamples > 0, let ctx = context else { return nil }
     let engine = Unmanaged<MLXWhisperEngine>.fromOpaque(ctx).takeUnretainedValue()
-    let lang = language.flatMap { String(cString: $0) } ?? "en"
+    let lang = language.flatMap { String(cString: $0) }
     let buffer = UnsafeBufferPointer(start: pcmPtr, count: Int(nSamples))
     let pcm = Array(buffer)
     guard let text = engine.transcribe(pcm: pcm, language: lang) else { return nil }

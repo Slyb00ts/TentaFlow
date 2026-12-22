@@ -92,6 +92,7 @@ pub struct BackendClient {
     /// The request fields the engine behind this client accepts
     /// (`[engine.accepted_request_fields]`); `None` sends requests as they are.
     accepted_fields: Option<crate::services::manifest::AcceptedRequestFields>,
+    tentaforge_chat: bool,
     /// The engine reads WAV alone (`[engine] transcription_wav`): an upload is
     /// decoded and sent as 16 kHz mono WAV.
     transcription_wav: bool,
@@ -379,6 +380,7 @@ impl BackendClient {
             infer_url,
             request_overrides,
             accepted_fields: None,
+            tentaforge_chat: false,
             transcription_wav: false,
             limiter: None,
             codex_creds: tokio::sync::RwLock::new(None),
@@ -394,6 +396,7 @@ impl BackendClient {
     /// its requests: the fields it accepts (the rest is dropped before a
     /// request is sent) and whether it reads WAV alone.
     pub fn for_engine(mut self, engine: Option<&crate::services::manifest::Engine>) -> Self {
+        self.tentaforge_chat = engine.is_some_and(|engine| engine.id == "tentaforge");
         self.accepted_fields = engine.and_then(|engine| engine.accepted_request_fields.clone());
         self.transcription_wav = engine.is_some_and(|engine| engine.transcription_wav);
         self
@@ -477,6 +480,15 @@ impl BackendClient {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&kv.value_json) {
                 obj.insert(kv.key.clone(), v);
             }
+        }
+        // The Qwen4 template rejects TentaFlow's "none" spelling with HTTP 400.
+        if self.tentaforge_chat
+            && obj.get("model").and_then(|v| v.as_str()).is_some_and(|name| {
+                name.to_ascii_lowercase().contains("qwen4")
+            })
+            && obj.get("reasoning_effort").and_then(|v| v.as_str()) == Some("none")
+        {
+            obj.insert("reasoning_effort".into(), "off".into());
         }
     }
 
@@ -1315,10 +1327,30 @@ impl BackendClient {
         &self,
         request: &crate::api::openai::types::TTSRequest,
     ) -> Result<Vec<u8>> {
+        let (response, _slot, _probe) = self.send_speech(request, false).await?;
+        let audio_bytes = response.bytes().await.map_err(|e| {
+            self.circuit_breaker.record_failure();
+            CoreError::BackendError {
+                backend_url: self.url.clone(),
+                message: format!("Audio speech body read: {}", e),
+                source: Some(e.into()),
+            }
+        })?;
+
+        self.circuit_breaker.record_success();
+        debug!("audio_speech response: {} bajtow audio", audio_bytes.len());
+        Ok(audio_bytes.to_vec())
+    }
+
+    async fn send_speech(
+        &self,
+        request: &TTSRequest,
+        stream: bool,
+    ) -> Result<(reqwest::Response, Option<ServicePermit>, CallGuard)> {
         // The slot comes first: a request that gave up waiting for one must not
         // have used up a half-open probe of the breaker.
-        let _slot = self.acquire_slot().await?;
-        let _probe = self.check_circuit_breaker()?;
+        let slot = self.acquire_slot().await?;
+        let probe = self.check_circuit_breaker()?;
 
         let url = &self.audio_speech_url;
         let mut body = serde_json::json!({
@@ -1346,13 +1378,49 @@ impl BackendClient {
         // xtts itd.) konsumuja extra fields w body POST do
         // `/v1/audio/speech`.
         self.apply_chat_overrides(&mut body);
-        Self::retain_accepted(
-            &mut body,
-            self.accepted_fields
-                .as_ref()
-                .and_then(|accepted| accepted.speech.as_deref()),
-        );
-
+        // A VoxCPM2 voice is a reference recording. Only explicit, installed
+        // profiles may be read, never a path supplied by a caller.
+        let speech_fields = self
+            .accepted_fields
+            .as_ref()
+            .and_then(|accepted| accepted.speech.as_deref());
+        if speech_fields.is_some_and(|fields| fields.iter().any(|f| f == "reference_audio"))
+            && matches!(body["model"].as_str(), Some("voxcpm2" | "voxcpm2-q4-k"))
+            && matches!(
+                request.voice.as_str(),
+                "M1" | "M2" | "M3" | "M4" | "M5" | "F5" | "jarvis" | "darkman"
+            )
+        {
+            use base64::Engine as _;
+            let installed;
+            let wav: &[u8] = match request.voice.as_str() {
+                "F5" => include_bytes!("voices/F5.wav"),
+                "M5" => include_bytes!("voices/M5.wav"),
+                voice => {
+                    let path = crate::paths::models_root()
+                        .join("engine-assets/tentaforge-tts/voxcpm2")
+                        .join(format!("{voice}.wav"));
+                    installed = tokio::fs::read(path).await.map_err(|error| CoreError::ConfigError {
+                        message: format!("Cannot read VoxCPM2 voice {voice}"),
+                        source: error.into(),
+                    })?;
+                    &installed
+                }
+            };
+            body["reference_audio"] = base64::engine::general_purpose::STANDARD.encode(wav).into();
+            // The same noise seed keeps successive sentences on the auditioned voice.
+            body["seed"] = 42.into();
+        }
+        if stream {
+            anyhow::ensure!(
+                speech_fields.is_some_and(|fields| fields.iter().any(|f| f == "stream"))
+                    && matches!(body["model"].as_str(), Some("voxcpm2" | "voxcpm2-q4-k")),
+                "Backend does not support VoxCPM2 PCM streaming"
+            );
+            body["stream"] = true.into();
+            body["response_format"] = "pcm".into();
+        }
+        Self::retain_accepted(&mut body, speech_fields);
         debug!(
             "audio_speech POST {} (model={}, input_len={}, voice={})",
             url,
@@ -1384,18 +1452,55 @@ impl BackendClient {
             return Err(self.status_error(status, message).into());
         }
 
-        let audio_bytes = response.bytes().await.map_err(|e| {
-            self.circuit_breaker.record_failure();
-            CoreError::BackendError {
-                backend_url: self.url.clone(),
-                message: format!("Audio speech body read: {}", e),
-                source: Some(e.into()),
-            }
-        })?;
+        Ok((response, slot, probe))
+    }
 
-        self.circuit_breaker.record_success();
-        debug!("audio_speech response: {} bajtow audio", audio_bytes.len());
-        Ok(audio_bytes.to_vec())
+    pub(crate) async fn stream_voxcpm(
+        &self,
+        request: &TTSRequest,
+    ) -> Result<futures::stream::BoxStream<'static, Result<Vec<u8>>>> {
+        let (mut response, slot, probe) = self.send_speech(request, true).await?;
+        let mime = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or_default();
+        if mime.split(';').next() != Some("audio/pcm") {
+            self.circuit_breaker.record_failure();
+            anyhow::bail!("Expected VoxCPM2 audio/pcm, received {mime}");
+        }
+        let breaker = self.circuit_breaker.clone();
+        Ok(Box::pin(async_stream::try_stream! {
+            // HTTP reads may split a sample. Emit 80 ms of mono PCM16 at 48 kHz
+            // per frame and hold the service slot until EOF or cancellation.
+            let (_slot, _probe) = (slot, probe);
+            const FRAME: usize = 7_680;
+            let mut pending = Vec::with_capacity(FRAME);
+            let mut emitted = false;
+            while let Some(bytes) = response.chunk().await.map_err(|e| {
+                breaker.record_failure();
+                e
+            })? {
+                let mut rest = bytes.as_ref();
+                while !rest.is_empty() {
+                    let (part, tail) = rest.split_at(rest.len().min(FRAME - pending.len()));
+                    pending.extend_from_slice(part);
+                    rest = tail;
+                    if pending.len() == FRAME {
+                        emitted = true;
+                        yield std::mem::replace(&mut pending, Vec::with_capacity(FRAME));
+                    }
+                }
+            }
+            if pending.len() % 2 != 0 || (!emitted && pending.is_empty()) {
+                breaker.record_failure();
+                Err(anyhow::anyhow!("Empty or misaligned VoxCPM2 PCM stream"))?;
+            }
+            breaker.record_success();
+            if !pending.is_empty() {
+                yield pending;
+            }
+        }))
     }
 
     /// Wysyla vision request do backendu (image understanding/OCR).

@@ -23,6 +23,7 @@ import {
   assertOnlyKnownFields,
 } from './data-chart-shared.js';
 import { renderIcon } from './icon-renderer.js';
+import { checkLimits } from './ui-limits.js';
 import { BUTTON_TAG } from './action-button-renderer.js';
 import { STAT_CARD_TAG } from './data-stat-labels-renderer.js';
 import { SEGMENTED_CONTROL_TAG } from './action-bars-renderer.js';
@@ -42,7 +43,7 @@ const BADGE_TONE_TO_TF = {
 // renderer in data-stat-labels-renderer.js uses).
 const CHIP_TONE_TO_STATUS = {
   neutral: 'info', primary: 'accent', success: 'ok',
-  warning: 'warn', critical: 'err', info: 'info', muted: 'info',
+  warning: 'warn', critical: 'err', info: 'info', muted: 'info', tag: 'info',
 };
 
 function assertComponentTag(c, expectedTag, parent, field) {
@@ -496,11 +497,14 @@ const STAT_GROUP_FIELD_KEYS = new Set([0, 1, 2]);
 function renderStatGroup(component, ctx) {
   assertOnlyKnownFields(component.fields, STAT_GROUP_FIELD_KEYS, 'StatGroup');
 
+  // An absent `stats` is its default, an empty list, and the catalog's
+  // 2-6 bounds it like a sent one.
   const statsRaw = ctx.readField(component.fields, 0) || [];
   const columnsRaw = ctx.readField(component.fields, 1);
   const density = requireEnum(ctx.readField(component.fields, 2), DENSITIES, 'StatGroup.density');
 
   assertComponentArrayTag(statsRaw, STAT_CARD_TAG, 'StatGroup', 'stats');
+  checkLimits('StatGroup', { stats: statsRaw, columns: columnsRaw });
 
   const columns = columnsRaw == null ? statsRaw.length : requireU8(columnsRaw, 'StatGroup.columns');
 

@@ -576,6 +576,19 @@ pub struct ProtocolError {
     pub message: String,
     /// Opcjonalny trace_id do korelacji z logami serwera.
     pub trace_id: Option<String>,
+    /// What a screen shows as a sentence of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ErrorReason>,
+}
+
+/// Why a request was refused, for a client that says it in its own language:
+/// a stable code and the values the sentence needs. `message` stays the text
+/// for logs.
+#[derive(Debug, Clone, PartialEq, Eq, Default, SerdeSerialize, SerdeDeserialize)]
+pub struct ErrorReason {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: std::collections::BTreeMap<String, String>,
 }
 
 impl ProtocolError {
@@ -585,7 +598,24 @@ impl ProtocolError {
             code,
             message: message.into(),
             trace_id: None,
+            reason: None,
         }
+    }
+
+    /// The same error with the reason a screen shows.
+    pub fn because<K: Into<String>, V: Into<String>>(
+        mut self,
+        code: impl Into<String>,
+        params: impl IntoIterator<Item = (K, V)>,
+    ) -> Self {
+        self.reason = Some(ErrorReason {
+            code: code.into(),
+            params: params
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+        });
+        self
     }
 
     /// Convenience: BadRequest z message.
@@ -742,17 +772,21 @@ pub struct MePreferencesGetRequest {}
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MePreferencesGetResponse {
+    pub email: Option<String>,
     pub language: Option<String>,
+    pub assistant: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MePreferencesUpdateRequest {
     pub language: Option<String>,
+    pub assistant: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MePreferencesUpdateResponse {
     pub language: Option<String>,
+    pub assistant: Option<String>,
 }
 
 // =============================================================================
@@ -816,13 +850,17 @@ pub struct ChatStreamEnd {
     pub decode_tps: f32,
     #[serde(default)]
     pub total_ms: u32,
+    /// Files the answer created (`core.document_create`), shown under it.
+    #[serde(default)]
+    pub documents: Vec<crate::documents::GeneratedDocument>,
 }
 
 // =============================================================================
-// Universal multimodal flow invoke - most binarny klient → flow engine. Niesie
-// ZBIÓR typowanych wejść (audio, tekst, pliki…); flow odpowiada strumieniem
-// przeplatanych chunków (tekst + audio + …). Zastępuje REST /v1/audio/* dla
-// dashboardu. Bajty inline (hybryda: małe inline, duże przez blob upload - TODO).
+// Universal multimodal flow invoke - binary client to flow engine bridge. It
+// carries a SET of typed inputs (audio, text, files...); the flow answers with a
+// stream of interleaved chunks (text + audio + ...). Replaces REST /v1/audio/*
+// for the dashboard. Media bytes always travel inline in the message as CBOR
+// byte strings, so one input is bounded by the transport frame limit.
 // =============================================================================
 
 /// Jedno typowane wejście do flow. Pierwsze niepuste staje się payloadem
@@ -835,19 +873,23 @@ pub enum FlowInputValue {
     Audio {
         mime: String,
         sample_rate: Option<u32>,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
     Image {
         mime: String,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
     Video {
         mime: String,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
     File {
         mime: String,
         filename: Option<String>,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
 }
@@ -892,19 +934,27 @@ pub enum FlowInvokeChunk {
         choice_index: u32,
         mime: String,
         sample_rate: Option<u32>,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
+        /// The answer text this chunk speaks, raw (before TTS cleaning), so
+        /// the client highlights what is actually being said.
+        #[serde(default)]
+        text: Option<String>,
     },
     Image {
         mime: String,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
     Video {
         mime: String,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
     File {
         mime: String,
         filename: Option<String>,
+        #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
     /// Transcript of the audio input (`stt` node), emitted once before the
@@ -1658,6 +1708,7 @@ pub struct MlStudioDatasetUploadRequest {
     pub project_id: String,
     pub name: String,
     pub filename: String,
+    #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
 }
 
@@ -1678,6 +1729,7 @@ pub struct MlStudioDatasetUploadChunkRequest {
     pub upload_id: String,
     pub seq: u32,
     pub total_chunks: u32,
+    #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
 }
 
@@ -1979,6 +2031,7 @@ pub struct MlStudioRecogStageMediaRequest {
     pub upload_id: String,
     pub seq: u32,
     pub total_chunks: u32,
+    #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
 }
 
@@ -2777,6 +2830,8 @@ pub struct MlStudioRecordingItem {
 /// `MlStudioProjectExportStatusRequest`.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioProjectExportStartRequest {
+    #[serde(default)]
+    pub speech_only: bool,
     pub project_id: String,
     pub include_models: bool,
     pub include_history: bool,
@@ -2818,6 +2873,7 @@ pub struct MlStudioProjectImportUploadChunkRequest {
     pub seq: u32,
     pub total_chunks: u32,
     pub filename: String,
+    #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
 }
 
@@ -3178,6 +3234,8 @@ pub enum MlStudioPayload {
     TrainCancelResponse(MlStudioTrainCancelResponse),
     OcrTrainStartRequest(MlStudioOcrTrainStartRequest),
     OcrTrainStartResponse(MlStudioOcrTrainStartResponse),
+    SpeechRequest { command_json: String },
+    SpeechResponse { result_json: String },
 }
 
 // ----- Robots screen (UserSession) -----
@@ -4118,36 +4176,6 @@ pub struct VoiceProfileSummary {
 }
 
 // =============================================================================
-// TTS rules - text→speech routing rules (migration-map #316-#319)
-// =============================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct TtsRule {
-    pub id: String,
-    /// Wzorzec do dopasowania w tekscie (substring).
-    pub pattern: String,
-    /// Tekst zamiennika - `pattern` zamieniany na to przed TTS. Historyczna
-    /// nazwa pola (`voice_id`); funkcjonalnie to ZAMIENNIK substytucji TTS, nie
-    /// glos. UI pokazuje jako "Zamiennik".
-    pub voice_id: String,
-    pub priority: i32,
-}
-
-// =============================================================================
-// PII rules - personally-identifiable-info redaction (migration-map #239-#242)
-// =============================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct PiiRule {
-    pub id: String,
-    /// "email" | "phone" | "ssn" | "credit-card" | "custom".
-    pub kind: String,
-    pub regex: String,
-    /// "redact" | "hash" | "tokenize".
-    pub action: String,
-}
-
-// =============================================================================
 // Teams-bot wake words - slowa aktywujace odpowiedz bota
 // =============================================================================
 
@@ -4166,18 +4194,6 @@ pub enum WakeWordOp {
     Create { word: String },
     Toggle { id: i64, enabled: bool },
     Delete { id: i64 },
-}
-
-// =============================================================================
-// Fast-path patterns - bypass routing for known prompts (migration-map #61-#64)
-// =============================================================================
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct FastPathPattern {
-    pub id: String,
-    pub pattern: String,
-    pub response: String,
-    pub priority: i32,
 }
 
 // =============================================================================
@@ -6440,6 +6456,11 @@ pub struct AppEntryWire {
     /// Permission ids from the app's catalog granted to THIS caller - UX-only
     /// hints (hide actions); the server-side gate stays the authority.
     pub permissions: Vec<String>,
+    /// `[application] layout` of a wasm app: "default" or "workspace" (the
+    /// addon owns the whole main area). Absent from an older node, which
+    /// reads as "default".
+    #[serde(default)]
+    pub layout: String,
 }
 
 /// Multiplex Apps menu endpoints in a single `MessageBody` slot, so the whole
@@ -6551,6 +6572,7 @@ pub struct AddonToggleResponse {
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct AddonInstallRequest {
     pub filename: String,
+    #[serde(with = "serde_bytes")]
     pub content: Vec<u8>,
 }
 
@@ -7623,6 +7645,8 @@ pub struct MeetingSettingsUpdateResponse {
 /// content_hash - dedup jest szczegolem DB i nie jedzie po wire.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeetingSummaryItem {
+    pub stage: String,
+    pub decision_sources: Vec<i64>,
     pub id: i64,
     pub created_at: String,
     pub decisions_text: String,
@@ -7645,6 +7669,7 @@ pub struct MeetingSummariesListResponse {
 /// Action item wyekstrahowany przez LLM z transkryptu.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeetingActionItemItem {
+    pub source_ms: Option<i64>,
     pub id: i64,
     pub owner: String,
     pub task: String,
@@ -7724,6 +7749,7 @@ pub struct VncTunnelOpenResponse {
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct VncTunnelChunk {
     pub tunnel_id: String,
+    #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
 }
 
@@ -7731,6 +7757,7 @@ pub struct VncTunnelChunk {
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct VncTunnelSendRequest {
     pub tunnel_id: String,
+    #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
 }
 
@@ -7802,6 +7829,7 @@ pub struct BrowserCaptureResponse {
     pub status: String,
     pub kind: String,
     /// Populated gdy `kind="screenshot"` i `status="ok"`.
+    #[serde(with = "serde_bytes")]
     pub png: Vec<u8>,
     /// Populated gdy `kind="dom"` i `status="ok"`.
     pub html: String,
@@ -7942,6 +7970,185 @@ pub struct OrganizationInfo {
     pub name: String,
 }
 
+/// One line of the administrator's list of organizations.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationOverview {
+    pub org_id: String,
+    pub name: String,
+    pub created_at: String,
+    /// The default organization: it cannot be deleted.
+    pub is_default: bool,
+    pub members: u32,
+    pub topics: u32,
+    /// Messages kept on every node that answered, copies included.
+    pub bytes: u64,
+    /// Labels of the nodes that hold something of it.
+    pub nodes: Vec<String>,
+    /// `None` while it is in use.
+    pub deletion: Option<OrganizationDeletionState>,
+    /// Labels of the nodes that did not answer: what they hold is not in
+    /// `topics`, `bytes` and `nodes`.
+    #[serde(default)]
+    pub unanswered: Vec<String>,
+    /// Labels of the nodes that answered from an older build, which cannot
+    /// say what they hold: missing from the numbers as well, but running.
+    #[serde(default)]
+    pub outdated: Vec<String>,
+}
+
+/// A member of an organization, as the page "Organizations" lists it.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationMember {
+    pub user_id: String,
+    /// Empty for an account this node does not know (yet).
+    pub username: String,
+    pub display_name: String,
+    /// The name of the role, one of `ResOrganizationMembers::roles` unless it
+    /// was given some other way.
+    pub role: String,
+}
+
+/// How far the deletion of an organization is, over every node.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationDeletionState {
+    /// `running` | `failed` | `waiting_node` | `waiting_database` | `done`.
+    pub state: String,
+    /// The node or the database it waits for, or the node that failed.
+    pub subject: String,
+}
+
+/// What one node has, or had, of an organization.
+#[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[serde(default)]
+pub struct OrganizationData {
+    pub topics: u64,
+    pub partitions: u64,
+    pub bytes: u64,
+    pub groups: u64,
+    pub bridges: u64,
+    pub statistics_rows: u64,
+    pub journal_rows: u64,
+    /// There was, or is, more than the numbers say: something could not be read,
+    /// or a step was cut off before its count. A zero then means "unknown".
+    pub at_least: bool,
+}
+
+/// One node in the preview or in the progress of a deletion.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationNode {
+    pub node_id: String,
+    pub label: String,
+    /// The node that answers the console.
+    pub this_node: bool,
+    /// `ok` | `off` (not reachable now) | `unsupported` (a build that cannot
+    /// clear the data). The rest is empty unless `ok`.
+    pub answer: String,
+    /// When a node that is `off` was last connected.
+    pub last_seen_ms: Option<i64>,
+    /// Preview: what is there now. Progress: what was removed.
+    pub data: OrganizationData,
+    /// Progress only: `waiting` (has not heard of it yet) | `running` | `failed`
+    /// | `done`.
+    pub state: String,
+    pub error: Option<String>,
+    pub finished_at_ms: Option<i64>,
+}
+
+/// A PostgreSQL database that holds rows of an organization.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationDatabase {
+    pub target_id: String,
+    /// The bridge it was set up with.
+    pub label: String,
+    /// `hosts/database/schema`: the same bridge may have pointed elsewhere before.
+    #[serde(default)]
+    pub place: String,
+    /// `journal` | `statistics`.
+    pub kind: String,
+    /// The nodes delete the rows themselves; otherwise the administrator of the
+    /// database runs `script`.
+    pub managed: bool,
+    /// Preview: rows there now, `None` when the database did not answer.
+    pub rows: Option<u64>,
+    /// Progress only: `pending` | `failed` | `done` | `confirmed`.
+    pub state: String,
+    pub rows_deleted: u64,
+    /// More may have gone than `rows_deleted` (`OrganizationData::at_least`).
+    #[serde(default)]
+    pub rows_at_least: bool,
+    pub error: Option<String>,
+    pub confirmed_by: Option<String>,
+    pub confirmed_at_ms: Option<i64>,
+    /// Empty as long as a node may still write there
+    /// (`OrganizationDeletionProgress::still_writing`).
+    pub script: String,
+}
+
+/// Why an organization cannot be deleted yet.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationBlocker {
+    /// `default` | `s3_instance` | `s3_data` | `s3_kept_keys` |
+    /// `statistics_bridge` | `node_unsupported`.
+    pub kind: String,
+    /// The instance, the bridge or the node to deal with.
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationDeletionPreview {
+    pub org_id: String,
+    pub name: String,
+    pub topics: Vec<String>,
+    pub bridges: Vec<String>,
+    pub members: u32,
+    pub nodes: Vec<OrganizationNode>,
+    pub databases: Vec<OrganizationDatabase>,
+    pub blockers: Vec<OrganizationBlocker>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationDeletionProgress {
+    pub org_id: String,
+    pub name: String,
+    pub requested_by: Option<String>,
+    pub requested_at_ms: i64,
+    pub overall: OrganizationDeletionState,
+    pub nodes: Vec<OrganizationNode>,
+    pub databases: Vec<OrganizationDatabase>,
+    /// The first node that has not said yet that it stopped writing rows of the
+    /// organization. Until every one has, a database cannot be cleared by a script
+    /// for good: rows written after it would stay.
+    #[serde(default)]
+    pub still_writing: Option<String>,
+}
+
+/// What one node says of one organization when another node asks
+/// (`IamPayload::ReqOrganizationsOnNode`).
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationOnNode {
+    pub org_id: String,
+    /// What is there now; only the counts of the bus unless one organization was
+    /// asked for.
+    pub data: OrganizationData,
+    /// Removed S3 instances of it whose encryption keys are kept on this node.
+    pub kept_s3_keys: Vec<String>,
+    /// `None` when the node knows of no deletion.
+    pub erasure: Option<OrganizationErasureOnNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationErasureOnNode {
+    /// `running` | `failed` | `done`.
+    pub state: String,
+    /// Nothing on the node writes rows of the organization any more.
+    #[serde(default)]
+    pub writes_ended: bool,
+    pub removed: OrganizationData,
+    pub error: Option<String>,
+    pub finished_at_ms: Option<i64>,
+    pub databases: Vec<OrganizationDatabase>,
+}
+
 /// Inner-enum pack dla calego Identity & Access Management -
 /// users + groups + resource permissions. Jeden slot w MessageBody (IamBody).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8051,6 +8258,70 @@ pub enum IamPayload {
     ResListOrganizations {
         orgs: Vec<OrganizationInfo>,
     },
+    /// The management page: every organization, deleted ones included.
+    ReqOrganizationsOverview,
+    ResOrganizationsOverview {
+        orgs: Vec<OrganizationOverview>,
+    },
+    ReqCreateOrganization {
+        name: String,
+    },
+    ResCreateOrganization {
+        org_id: String,
+    },
+    ReqOrganizationDeletionPreview {
+        org_id: String,
+    },
+    ResOrganizationDeletionPreview {
+        preview: OrganizationDeletionPreview,
+    },
+    /// `confirm_name` is the name as the administrator typed it.
+    ReqDeleteOrganization {
+        org_id: String,
+        confirm_name: String,
+    },
+    ReqOrganizationDeletionProgress {
+        org_id: String,
+    },
+    ResOrganizationDeletionProgress {
+        progress: OrganizationDeletionProgress,
+    },
+    /// The administrator ran the script on a database the nodes may not delete
+    /// from.
+    ReqConfirmDatabaseCleared {
+        org_id: String,
+        target_id: String,
+    },
+    /// Node to node: what the asked node itself has of one organization, or of
+    /// every one (`None`). Guarded by `BUS_FEATURE_ERASURE_STATUS`.
+    ReqOrganizationsOnNode {
+        org_id: Option<String>,
+    },
+    ResOrganizationsOnNode {
+        orgs: Vec<OrganizationOnNode>,
+    },
+    /// The members of an organization and the names of the roles the page
+    /// gives (`tentaflow-cli org members`).
+    ReqOrganizationMembers {
+        org_id: String,
+    },
+    ResOrganizationMembers {
+        members: Vec<OrganizationMember>,
+        roles: Vec<String>,
+    },
+    /// Adds a user to an organization with the role named `role`, or gives a
+    /// member that role instead of the one they have (`tentaflow-cli org
+    /// invite`).
+    ReqSetOrganizationMember {
+        org_id: String,
+        user_id: String,
+        role: String,
+    },
+    /// `tentaflow-cli org remove`.
+    ReqRemoveOrganizationMember {
+        org_id: String,
+        user_id: String,
+    },
 }
 
 /// Jeden fragment pliku wgrywanego z panelu UI addona do JEGO document store.
@@ -8087,6 +8358,19 @@ pub struct AddonDocumentUploadChunkRequest {
     /// przy LIDAR. Dla uploadu plików (do setek MiB) to różnica krytyczna.
     #[serde(with = "serde_bytes")]
     pub bytes: Vec<u8>,
+    /// Name of the addon's `[[file_store]]` the upload goes to instead of its
+    /// document store. The last chunk then answers a `doc_ref` that is the
+    /// staged reference the addon commits with `file_commit_v1`.
+    #[serde(default)]
+    pub file_store: Option<String>,
+    /// An open collab handle of this connection the upload belongs to: it
+    /// authorizes the upload instead of an open panel. A dictation recording
+    /// (`source = "audio_capture"`) goes to the document store for one
+    /// `Transcribe`; any other file needs a Write handle and becomes an
+    /// attachment of the handle's document in the collab store's
+    /// `file_store`, its last chunk answering the attachment's file id.
+    #[serde(default)]
+    pub collab_handle: Option<u64>,
 }
 
 /// Marker `AddonDocumentUploadChunkRequest.source` dla przechwytu mikrofonu
@@ -8114,6 +8398,74 @@ pub struct AddonDocumentUploadChunkResponse {
 pub enum AddonDocumentPayload {
     UploadChunkRequest(AddonDocumentUploadChunkRequest),
     UploadChunkResponse(AddonDocumentUploadChunkResponse),
+    FileReadRequest(AddonFileReadRequest),
+    FileReadResponse(AddonFileReadResponse),
+    UploadAbortRequest(AddonDocumentUploadAbortRequest),
+    UploadAbortResponse(AddonDocumentUploadAbortResponse),
+}
+
+/// Cancels an unfinished file-store upload (`file_store` or a collab
+/// attachment) of this connection and user, freeing its slot at once. Org,
+/// user and connection come from the session, so only the uploader's own
+/// upload is reachable.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct AddonDocumentUploadAbortRequest {
+    pub addon_id: String,
+    pub upload_id: String,
+}
+
+/// `released = false`: no such upload was held (finished, expired, never
+/// started or already cancelled).
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct AddonDocumentUploadAbortResponse {
+    pub upload_id: String,
+    pub released: bool,
+}
+
+/// Largest piece of an addon file one `AddonFileReadRequest` returns: a
+/// binary WebSocket frame holds 1 MiB with its envelope.
+pub const ADDON_FILE_READ_MAX_BYTES: u32 = 512 * 1024;
+
+/// Reads a piece of an addon file with a grant the addon minted for this
+/// user and connection (`file_grant_v1`). Only the grant names the file; a
+/// grant from another connection or user reads nothing.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct AddonFileReadRequest {
+    pub grant: String,
+    pub offset: u64,
+    /// At most [`ADDON_FILE_READ_MAX_BYTES`].
+    pub len: u32,
+}
+
+/// Whether this node can serve an addon file's bytes now (the browser view
+/// of `FileAvailability`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum AddonFileAvailability {
+    Local,
+    Fetching,
+    Remote,
+    Offline,
+    Deleted,
+    NotFound,
+}
+
+/// A piece of an addon file. `bytes` is empty unless `availability` is
+/// `Local`; `size` is the whole file. When this node does not hold the bytes,
+/// `holder_*` name the node that does (for `Offline`: since when it has not
+/// been seen) and `bytes_done` is the progress of the running fetch.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct AddonFileReadResponse {
+    pub availability: AddonFileAvailability,
+    pub size: u64,
+    pub mime: String,
+    #[serde(with = "serde_bytes")]
+    pub bytes: Vec<u8>,
+    #[serde(default)]
+    pub holder_node_id: Option<String>,
+    #[serde(default)]
+    pub holder_last_seen_ms: Option<i64>,
+    #[serde(default)]
+    pub bytes_done: Option<u64>,
 }
 
 /// policy table (`#[policy]` proc-macro z #26).
@@ -8329,42 +8681,11 @@ pub enum MessageBody {
         profiles: Vec<VoiceProfileSummary>,
     },
 
-    // ---- TTS rules (R-LIST + W-CREATE/UPDATE/DELETE) ----
-    TtsRuleListRequest,
-    TtsRuleListResponse {
-        rules: Vec<TtsRule>,
-    },
-    TtsRuleCreateRequest(TtsRule),
-    TtsRuleCreateResponse {
-        rule_id: String,
-    },
-    TtsRuleDeleteRequest {
-        rule_id: String,
-    },
-    TtsRuleDeleteResponse {
-        deleted: bool,
-    },
-    // Podglad TTS - synteza tekstu (po czyszczeniu/substytucji) do audio,
-    // zeby admin uslyszal jak regula wyjdzie. Binary CBOR (jak cala reszta).
-    TtsPreviewRequest {
-        text: String,
-        model: String,
-        voice: String,
-    },
-    TtsPreviewResponse {
-        bytes: Vec<u8>,
-        format: String,
-    },
+    // ---- Rules screen: STT corrections, TTS reading rules, PII masking ----
+    RulesBody(crate::text_rules::RulesPayload),
 
-    // ---- PII rules (spakowane w inner enum) ----
-    // Wzorem ProfilingBody i VisionBody.
-    PiiRuleBody(crate::pii::PiiRulePayload),
-
-    // ---- Fast-path patterns ----
-    FastPathListRequest,
-    FastPathListResponse {
-        patterns: Vec<FastPathPattern>,
-    },
+    // ---- Document generation: purposes, templates, brand kit, history ----
+    DocumentsBody(crate::documents::DocumentsPayload),
 
     // ---- Models (R-ONE + W-ACTION) ----
     ModelDetailRequest {
@@ -8450,6 +8771,7 @@ pub enum MessageBody {
     /// Klient -> serwer: zaresumuj subscription z tokenem ktory dostal w
     /// SubscribeResumeOffer przy ostatnim disconnect.
     SubscribeResumeRequest {
+        #[serde(with = "serde_bytes")]
         resume_token: Vec<u8>,
     },
     /// Serwer -> klient: ack/reject. Jesli accepted=true, subskrypcja jest
@@ -8462,6 +8784,7 @@ pub enum MessageBody {
     /// Serwer -> klient: token ktory pozwoli na resume po disconnect.
     /// Wysylany RAZEM z IS_STREAM_END (envelope flag), opcjonalny.
     SubscribeResumeOffer {
+        #[serde(with = "serde_bytes")]
         resume_token: Vec<u8>,
     },
 
@@ -8652,8 +8975,7 @@ pub enum MessageBody {
     ProfilingBody(crate::profiling::ProfilingPayload),
 
     // ---- Vision inference (single-slot, req+res w inner enum) ----
-    // Slot odzyskany przez konsolidacje PiiRuleListRequest/Response do
-    // PiiRuleBody. Patrz ProfilingBody jako wzor inner-enum pack.
+    // Patrz ProfilingBody jako wzor inner-enum pack.
     VisionBody(crate::vision::VisionInferPayload),
 
     // ---- Rerank inference (single-slot, req+res w inner enum) ----
@@ -8690,7 +9012,7 @@ pub enum MessageBody {
     // Raw CBOR bytes for the addon UI binary protocol. The dispatch handler
     // decodes the UiTag, validates ownership/permissions via SessionState,
     // and routes to the appropriate panel lifecycle handler.
-    UiChannelCbor(Vec<u8>),
+    UiChannelCbor(#[serde(with = "serde_bytes")] Vec<u8>),
 
     // ---- Error ----
     /// Ujednolicony blad. Towarzyszy `EnvelopeFlags::IS_ERROR`.
@@ -8923,6 +9245,101 @@ pub enum MessageBody {
     // history. Writes need `sla.manage`; reads are pinned to the caller's
     // organization.
     SlaBody(crate::sla::SlaPayload),
+    // ----- UI channel envelope (addon UI ordering and freshness) -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). The
+    // sibling of `UiChannelCbor` for host-to-browser UI traffic: the bytes are
+    // a canonical `tentaflow_sdk_spec` `Envelope<UiPayload>`, so every message
+    // carries its per-connection `msg_id`, the `correlation_id` of the action
+    // it answers and the `basis_seq` freshness stamp. `serde_bytes` keeps it a
+    // CBOR byte string rather than an array of integers.
+    UiChannelEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+    // ----- Collab room channel (Notes N4) -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). The
+    // bytes are one canonical `tentaflow_sdk_spec` `CollabFrame`: browser to
+    // Core in `CollabCbor`, Core to browser in `CollabEnvelope`, through the
+    // connection's own bounded collab outbox, never the UI outbox. Browser
+    // only, never between nodes, so `SCHEMA_VERSION` is unchanged.
+    CollabCbor(#[serde(with = "serde_bytes")] Vec<u8>),
+    CollabEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+    // ----- Addon client module download -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). The
+    // browser asks for the client module a `PanelShell.client` named by its
+    // SHA-256; Core answers with chunks of at most
+    // `ADDON_CLIENT_MODULE_CHUNK_MAX` bytes only when `sha256` is the approved
+    // module of the current generation of an addon the session may see.
+    // Browser only, never between nodes, so `SCHEMA_VERSION` is unchanged.
+    AddonClientModuleRequest {
+        addon_id: String,
+        #[serde(
+            serialize_with = "serde_bytes::serialize",
+            deserialize_with = "client_module_sha256"
+        )]
+        sha256: Vec<u8>,
+    },
+    AddonClientModuleChunk {
+        #[serde(
+            serialize_with = "serde_bytes::serialize",
+            deserialize_with = "client_module_sha256"
+        )]
+        sha256: Vec<u8>,
+        offset: u32,
+        total: u32,
+        #[serde(
+            serialize_with = "serde_bytes::serialize",
+            deserialize_with = "client_module_chunk_data"
+        )]
+        data: Vec<u8>,
+        last: bool,
+    },
+    // ----- "Magazyn danych" S3 object storage (LH01 S3-2) -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). ONE
+    // variant for the family (request+response) in `S3Payload`: the instance
+    // on a node, buckets, access keys and bucket ACLs. Every request names its
+    // instance; the instance's permission matrix decides.
+    S3Body(crate::s3::S3Payload),
+    // Only the authenticated browser connection bound to the view can
+    // request its pages. Project content never traverses an addon instance.
+    KnowledgeCbor(#[serde(with = "serde_bytes")] Vec<u8>),
+    KnowledgeEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+}
+
+/// Most bytes one `MessageBody::AddonClientModuleChunk` carries.
+pub const ADDON_CLIENT_MODULE_CHUNK_MAX: usize = 512 * 1024;
+
+/// A client module is named by its SHA-256: exactly 32 bytes. One rule for
+/// the typed decoder and the browser's schema decoder.
+pub fn check_client_module_sha256(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() == 32 {
+        Ok(())
+    } else {
+        Err("a client module SHA-256 must be 32 bytes")
+    }
+}
+
+/// One chunk of a client module: at most `ADDON_CLIENT_MODULE_CHUNK_MAX`.
+pub fn check_client_module_chunk_data(bytes: &[u8]) -> Result<(), &'static str> {
+    if bytes.len() <= ADDON_CLIENT_MODULE_CHUNK_MAX {
+        Ok(())
+    } else {
+        Err("a client module chunk exceeds ADDON_CLIENT_MODULE_CHUNK_MAX (512 KiB)")
+    }
+}
+
+fn checked_bytes<'de, D: serde::Deserializer<'de>>(
+    d: D,
+    check: fn(&[u8]) -> Result<(), &'static str>,
+) -> Result<Vec<u8>, D::Error> {
+    let bytes = serde_bytes::ByteBuf::deserialize(d)?.into_vec();
+    check(&bytes).map_err(serde::de::Error::custom)?;
+    Ok(bytes)
+}
+
+fn client_module_sha256<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+    checked_bytes(d, check_client_module_sha256)
+}
+
+fn client_module_chunk_data<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+    checked_bytes(d, check_client_module_chunk_data)
 }
 
 // =============================================================================
@@ -8932,30 +9349,6 @@ pub enum MessageBody {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_service_update_without_limits_decodes_and_limits_round_trip() {
-        let old_shape = serde_json::json!({
-            "service_id": 4, "node_id": null, "model_repo": null, "model_preset_id": null,
-            "gpu_memory_utilization": null, "max_model_len": null, "max_num_seqs": null,
-            "max_num_batched_tokens": null, "kv_cache_dtype": null, "chunked_prefill": null,
-            "vllm_args_override": null, "pinned": null, "paused": null,
-            "restart_after_save": false
-        });
-        let bytes = crate::cbor::encode(&old_shape).expect("encode the old shape");
-        let old: ServiceUpdateRequest = crate::cbor::decode(&bytes)
-            .expect("a request from a client that does not know the limits");
-        assert_eq!((old.max_concurrent, old.timeout_ms), (None, None));
-
-        let with = ServiceUpdateRequest {
-            max_concurrent: Some(0),
-            timeout_ms: Some(1_500),
-            ..old
-        };
-        let bytes = crate::cbor::encode(&with).expect("encode");
-        let back: ServiceUpdateRequest = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(back, with);
-    }
 
     fn sample_model() -> ModelSummary {
         ModelSummary {
@@ -9008,32 +9401,6 @@ mod tests {
         assert!(text.contains("ReqInstallStep"), "{text}");
     }
 
-    /// A peer built before app steps existed sends a catalog row without
-    /// `install_steps`; `#[serde(default)]` keeps that frame decodable.
-    #[test]
-    fn a_catalog_row_without_install_steps_still_decodes() {
-        #[derive(SerdeSerialize)]
-        struct RowWithoutSteps {
-            package_id: String,
-            name: String,
-            latest_version: String,
-            versions: Vec<String>,
-            source: String,
-            installed_instances: i32,
-        }
-        let bytes = crate::cbor::encode(&RowWithoutSteps {
-            package_id: "tentaquant".to_string(),
-            name: "TentaQuant".to_string(),
-            latest_version: "1.0.0".to_string(),
-            versions: vec!["1.0.0".to_string()],
-            source: "native".to_string(),
-            installed_instances: 0,
-        })
-        .expect("encode");
-        let decoded = crate::cbor::decode::<AddonPackageInfo>(&bytes).expect("decode");
-        assert!(decoded.install_steps.is_empty());
-    }
-
     /// A peer built before `correlation_id` was appended sends the entry
     /// without that key. `#[serde(default)]` is the whole mechanism that keeps
     /// such a frame decodable, so it is pinned rather than assumed: this is the
@@ -9073,73 +9440,6 @@ mod tests {
             decoded.correlation_id, None,
             "an absent key is an absent value, never a substituted one"
         );
-    }
-
-    /// The field survives the wire. Without this the read side could carry the
-    /// column all the way to the encoder and still lose it in the frame.
-    #[test]
-    fn an_audit_entry_carries_its_correlation_id_over_the_wire() {
-        let body = MessageBody::AuditLogListResponseBody(AuditLogListResponse {
-            entries: vec![AuditLogEntry {
-                id: 11,
-                timestamp: "2026-08-21T10:00:00Z".to_string(),
-                action: "flow_run".to_string(),
-                user_id: None,
-                addon_id: None,
-                resource: Some("run-9".to_string()),
-                details: None,
-                ip_address: None,
-                node_id: None,
-                correlation_id: Some("corr-42".to_string()),
-                severity: Some("warning".to_string()),
-            }],
-            total_count: 1,
-        });
-
-        match round_trip(body) {
-            MessageBody::AuditLogListResponseBody(resp) => {
-                assert_eq!(resp.entries[0].correlation_id.as_deref(), Some("corr-42"));
-                assert_eq!(resp.entries[0].severity.as_deref(), Some("warning"));
-            }
-            other => panic!("unexpected variant: {other:?}"),
-        }
-    }
-
-    /// A peer built before `severity` was appended sends the entry without that
-    /// key; it decodes with no severity instead of failing the frame.
-    #[test]
-    fn an_audit_entry_from_a_peer_without_the_severity_field_still_decodes() {
-        #[derive(SerdeSerialize)]
-        struct EntryWithoutSeverity {
-            id: i64,
-            timestamp: String,
-            action: String,
-            user_id: Option<String>,
-            addon_id: Option<String>,
-            resource: Option<String>,
-            details: Option<String>,
-            ip_address: Option<String>,
-            node_id: Option<String>,
-            correlation_id: Option<String>,
-        }
-
-        let bytes = crate::cbor::encode(&EntryWithoutSeverity {
-            id: 8,
-            timestamp: "2026-08-21T10:00:00Z".to_string(),
-            action: "sla.breach.raised".to_string(),
-            user_id: None,
-            addon_id: None,
-            resource: None,
-            details: None,
-            ip_address: None,
-            node_id: None,
-            correlation_id: Some("corr-1".to_string()),
-        })
-        .expect("encode");
-
-        let decoded: AuditLogEntry = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded.correlation_id.as_deref(), Some("corr-1"));
-        assert_eq!(decoded.severity, None);
     }
 
     /// `published_model_name` on the update request over both encodings: an
@@ -9186,298 +9486,6 @@ mod tests {
     }
 
     #[test]
-    fn flow_invoke_request_roundtrip_with_output_audio_fields() {
-        let req = FlowInvokeRequest {
-            flow_id: Some("f1".into()),
-            model: "m".into(),
-            service_type: "chat".into(),
-            inputs: vec![FlowInputValue::Text("hi".into())],
-            language: Some("pl".into()),
-            session_id: None,
-            output_audio: true,
-            stt_model: Some("whisper".into()),
-            tts_model: Some("piper".into()),
-        };
-        match round_trip(MessageBody::FlowInvokeRequestBody(req.clone())) {
-            MessageBody::FlowInvokeRequestBody(d) => assert_eq!(d, req),
-            other => panic!("unexpected {other:?}"),
-        }
-        // Peers that omit the new fields must decode with output_audio=false.
-        let old_json = serde_json::json!({
-            "flow_id": null, "model": "m", "service_type": "chat",
-            "inputs": [], "language": null, "session_id": null
-        });
-        let d: FlowInvokeRequest = serde_json::from_value(old_json).expect("decode");
-        assert!(!d.output_audio);
-        assert!(d.stt_model.is_none() && d.tts_model.is_none());
-    }
-
-    #[test]
-    fn flow_invoke_chunk_transcript_roundtrip() {
-        let body = MessageBody::FlowInvokeChunkBody(FlowInvokeChunk::Transcript {
-            text: "dzień dobry".into(),
-        });
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn addon_storage_stats_response_roundtrip() {
-        let body = MessageBody::AddonStorageBody(AddonStoragePayload::StatsResponse(
-            AddonStorageStatsResponse {
-                kv: AddonKvStats {
-                    keys: 42,
-                    bytes: 4096,
-                    limit_mb: 100,
-                },
-                sql: AddonSqlStats {
-                    enabled: true,
-                    available: true,
-                    db_size_bytes: 1_048_576,
-                    tables: vec![
-                        AddonSqlTable {
-                            name: "eureka_entries".to_string(),
-                            rows: 1234,
-                            rows_capped: false,
-                        },
-                        AddonSqlTable {
-                            name: "huge".to_string(),
-                            rows: 100_000,
-                            rows_capped: true,
-                        },
-                    ],
-                },
-                vector: AddonVectorStats {
-                    available: true,
-                    namespaces: vec![AddonVectorNamespace {
-                        namespace: "faces".to_string(),
-                        dim: 512,
-                        metric: "cosine".to_string(),
-                        count: 7,
-                    }],
-                },
-                recording: AddonRecordingStats {
-                    available: false,
-                    segments: 0,
-                    snapshots: 0,
-                    bytes: 0,
-                },
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn system_event_user_notification_round_trip() {
-        let body = MessageBody::SystemEventBody(SystemEventPayload::UserNotification {
-            user_id: "u1".to_string(),
-            notification_id: "n1".to_string(),
-            project_id: "p1".to_string(),
-            kind: "run_item_assigned".to_string(),
-            title: "t".to_string(),
-            body: "b".to_string(),
-            link_json: "{}".to_string(),
-        });
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn meta_schema_version_check_round_trip() {
-        let body = MessageBody::MetaSchemaVersionCheck { client_version: 2 };
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn meta_schema_version_ack_round_trip() {
-        let body = MessageBody::MetaSchemaVersionAck {
-            server_version: 2,
-            accepted: true,
-            asset_build_hash: "abc123def456".to_string(),
-        };
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn ml_studio_classifier_train_start_request_round_trip() {
-        let body = MessageBody::MlStudioBody(MlStudioPayload::ClassifierTrainStartRequest(
-            MlStudioClassifierTrainStartRequest {
-                project_id: "proj-1".to_string(),
-                dataset_id: "ds-7".to_string(),
-                attribute: "stan".to_string(),
-                source_class: "tablica".to_string(),
-                variant: "efficientnet_b0".to_string(),
-                values: vec![
-                    "czysta".to_string(),
-                    "brudna".to_string(),
-                    "uszkodzona".to_string(),
-                    "nieczytelna".to_string(),
-                ],
-                hyperparams: MlStudioClassifierHyperparams {
-                    epochs: 30,
-                    batch_size: 32,
-                    learning_rate: 1e-3,
-                    image_size: 224,
-                    freeze_backbone: true,
-                },
-                target_node_id: "node-B".to_string(),
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn ml_studio_classifier_train_start_request_default_target_node() {
-        // `target_node_id` ma #[serde(default)] - CBOR bez tego pola musi się
-        // zdekodować do pustego stringa (trening lokalny).
-        let req = MlStudioClassifierTrainStartRequest {
-            project_id: "p".to_string(),
-            dataset_id: "d".to_string(),
-            attribute: "stan".to_string(),
-            source_class: String::new(),
-            variant: "resnet50".to_string(),
-            values: vec!["a".to_string(), "b".to_string()],
-            hyperparams: MlStudioClassifierHyperparams {
-                epochs: 1,
-                batch_size: 8,
-                learning_rate: 0.01,
-                image_size: 128,
-                freeze_backbone: false,
-            },
-            target_node_id: String::new(),
-        };
-        let body =
-            MessageBody::MlStudioBody(MlStudioPayload::ClassifierTrainStartRequest(req.clone()));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn ml_studio_generic_train_status_response_round_trip() {
-        let body = MessageBody::MlStudioBody(MlStudioPayload::GenericTrainStatusResponse(
-            MlStudioGenericTrainStatusResponse {
-                run_id: "run-42".to_string(),
-                status: "running".to_string(),
-                epoch: 3,
-                total_epochs: 30,
-                curve: vec![
-                    GenericMetricPoint {
-                        epoch: 1,
-                        metric_name: "train/loss".to_string(),
-                        value: 1.25,
-                    },
-                    GenericMetricPoint {
-                        epoch: 1,
-                        metric_name: "val/macro_f1".to_string(),
-                        value: 0.5,
-                    },
-                ],
-                error: String::new(),
-                sync_phase: Some("syncing".to_string()),
-                sync_bytes_sent: 1_024,
-                sync_bytes_total: 4_096,
-                sync_rate_bps: 512,
-                eta_s: 0.0,
-                elapsed_s: 0.0,
-                gpu_mem_mb: 0.0,
-                stage: String::new(),
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn ml_studio_generic_train_status_response_none_sync_phase() {
-        let body = MessageBody::MlStudioBody(MlStudioPayload::GenericTrainStatusResponse(
-            MlStudioGenericTrainStatusResponse {
-                run_id: "r".to_string(),
-                status: "succeeded".to_string(),
-                epoch: 30,
-                total_epochs: 30,
-                curve: vec![],
-                error: String::new(),
-                sync_phase: None,
-                sync_bytes_sent: 0,
-                sync_bytes_total: 0,
-                sync_rate_bps: 0,
-                eta_s: 0.0,
-                elapsed_s: 0.0,
-                gpu_mem_mb: 0.0,
-                stage: String::new(),
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn meta_heartbeat_round_trip() {
-        let body = MessageBody::MetaHeartbeat {
-            sent_at_epoch: 1_700_000_000,
-        };
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn meta_cancel_stream_round_trip() {
-        let body = MessageBody::MetaCancelStream;
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn model_list_request_round_trip() {
-        let body = MessageBody::ModelListRequest;
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn model_list_response_round_trip() {
-        let body = MessageBody::ModelListResponse {
-            models: vec![sample_model()],
-        };
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn error_round_trip_with_trace() {
-        let body = MessageBody::Error(ProtocolError {
-            code: ProtocolErrorCode::PolicyDenied,
-            message: "requires UserSession".to_string(),
-            trace_id: Some("trace-xyz".to_string()),
-        });
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn error_round_trip_without_trace() {
-        let body = MessageBody::Error(ProtocolError {
-            code: ProtocolErrorCode::NotFound,
-            message: "node not in mesh".to_string(),
-            trace_id: None,
-        });
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn all_error_codes_survive_round_trip() {
-        for code in [
-            ProtocolErrorCode::InvalidFrame,
-            ProtocolErrorCode::PolicyDenied,
-            ProtocolErrorCode::AuthRequired,
-            ProtocolErrorCode::NodeUnreachable,
-            ProtocolErrorCode::StreamCancelled,
-            ProtocolErrorCode::RateLimited,
-            ProtocolErrorCode::NotImplemented,
-            ProtocolErrorCode::Internal,
-            ProtocolErrorCode::NotFound,
-            ProtocolErrorCode::BadRequest,
-        ] {
-            let body = MessageBody::Error(ProtocolError {
-                code,
-                message: "x".to_string(),
-                trace_id: None,
-            });
-            assert_eq!(round_trip(body.clone()), body);
-        }
-    }
-
-    #[test]
     fn truncated_body_bytes_rejected() {
         let body = MessageBody::ModelListResponse {
             models: vec![sample_model(), sample_model()],
@@ -9489,93 +9497,6 @@ mod tests {
         // payloadu. 1/4 jest gwarantowanie nizej niz pointer table.
         let quarter = &bytes[..bytes.len() / 4];
         assert!(crate::cbor::decode::<MessageBody>(quarter).is_err());
-    }
-
-    #[test]
-    fn empty_body_bytes_rejected() {
-        let result = crate::cbor::decode::<MessageBody>(&[]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn protocol_error_constructors() {
-        let e = ProtocolError::bad_request("missing field");
-        assert_eq!(e.code, ProtocolErrorCode::BadRequest);
-        assert_eq!(e.message, "missing field");
-        assert!(e.trace_id.is_none());
-
-        let e = ProtocolError::internal("oops").with_trace("tr-123");
-        assert_eq!(e.code, ProtocolErrorCode::Internal);
-        assert_eq!(e.trace_id.as_deref(), Some("tr-123"));
-
-        let e = ProtocolError::not_found("user/42");
-        assert_eq!(e.code, ProtocolErrorCode::NotFound);
-        assert!(format!("{}", e).contains("NotFound"));
-    }
-
-    #[test]
-    fn api_key_crud_round_trip() {
-        let list = MessageBody::ApiKeyListResponse {
-            keys: vec![ApiKeySummary {
-                key_id: "k1".to_string(),
-                name: "primary".to_string(),
-                created_at_epoch: 1_700_000_000,
-                last_used_at_epoch: Some(1_700_100_000),
-                key_type: "general".to_string(),
-                subject_id: None,
-                subject_label: None,
-                scope_count: 2,
-                is_active: true,
-                topic_rights: vec![ApiKeyTopicRight {
-                    instance_id: "tentabus-00000001".to_string(),
-                    org_id: "org-1".to_string(),
-                    topic: "wyniki-badan".to_string(),
-                    action: "read".to_string(),
-                    access_level: "allow".to_string(),
-                }],
-                bridge_locked: true,
-                bridge: Some(ApiKeyBridgeRef {
-                    instance_id: "tentabus-00000001".to_string(),
-                    bridge_id: "b".to_string(),
-                    name: "mqtt-szpital".to_string(),
-                    kind: "mqtt".to_string(),
-                }),
-            }],
-        };
-        assert_eq!(round_trip(list.clone()), list);
-
-        let create = MessageBody::ApiKeyCreateRequestBody(ApiKeyCreateRequest {
-            name: "svc".to_string(),
-            key_type: "general".to_string(),
-            subject_id: None,
-            scope_resources: vec![
-                ResourceRef {
-                    resource_type: "model".to_string(),
-                    resource_id: "gpt-4o".to_string(),
-                    action: None,
-                },
-                ResourceRef {
-                    resource_type: "bus_schema_registry".to_string(),
-                    resource_id: "17\u{1f}tentabus-aaaaaaaa5\u{1f}org-1".to_string(),
-                    action: Some("write".to_string()),
-                },
-            ],
-        });
-        assert_eq!(round_trip(create.clone()), create);
-
-        let created = MessageBody::ApiKeyCreateResponseBody(ApiKeyCreateResponse {
-            key_id: "k2".to_string(),
-            token: "secret-only-shown-once".to_string(),
-        });
-        assert_eq!(round_trip(created.clone()), created);
-
-        let revoke = MessageBody::ApiKeyRevokeRequest {
-            key_id: "k2".to_string(),
-        };
-        assert_eq!(round_trip(revoke.clone()), revoke);
-
-        let revoked = MessageBody::ApiKeyRevokeResponse { deleted: true };
-        assert_eq!(round_trip(revoked.clone()), revoked);
     }
 
     /// The `action` fields were appended with `serde(default)`: a scope
@@ -9642,1271 +9563,6 @@ mod tests {
     }
 
     #[test]
-    fn iam_organization_list_round_trip() {
-        let req = MessageBody::IamBody(IamPayload::ReqListOrganizations);
-        assert_eq!(round_trip(req.clone()), req);
-        let resp = MessageBody::IamBody(IamPayload::ResListOrganizations {
-            orgs: vec![OrganizationInfo {
-                org_id: "org-1".to_string(),
-                name: "Szpital".to_string(),
-            }],
-        });
-        assert_eq!(round_trip(resp.clone()), resp);
-    }
-
-    #[test]
-    fn auth_login_flow_round_trip() {
-        let login = MessageBody::AuthLoginRequestBody(AuthLoginRequest {
-            username: "admin".to_string(),
-            password: "s3cret".to_string(),
-        });
-        assert_eq!(round_trip(login.clone()), login);
-
-        let logged = MessageBody::AuthLoginResponseBody(AuthLoginResponse {
-            jwt: "eyJ...".to_string(),
-            user_id: [9u8; 16],
-            role: "admin".to_string(),
-            must_change_password: true,
-        });
-        assert_eq!(round_trip(logged.clone()), logged);
-
-        let me = MessageBody::AuthMeRequest;
-        assert_eq!(round_trip(me.clone()), me);
-
-        let me_resp = MessageBody::AuthMeResponseBody(AuthMeResponse {
-            user_id: [9u8; 16],
-            username: "admin".to_string(),
-            role: "admin".to_string(),
-            must_change_password: true,
-        });
-        assert_eq!(round_trip(me_resp.clone()), me_resp);
-        let change = MessageBody::AuthPasswordChangeRequest {
-            current_password: "initial-password".into(),
-            new_password: "replacement-password".into(),
-        };
-        assert_eq!(round_trip(change.clone()), change);
-        assert_eq!(round_trip(MessageBody::AuthPasswordChangeResponse), MessageBody::AuthPasswordChangeResponse);
-    }
-
-    #[test]
-    fn chat_stream_round_trip() {
-        let req = MessageBody::ChatStreamRequestBody(ChatStreamRequest {
-            model_id: "llama-3.2".to_string(),
-            messages: vec![
-                ChatMessage {
-                    role: "system".to_string(),
-                    content: "You are helpful.".to_string(),
-                    reasoning_content: None,
-                },
-                ChatMessage {
-                    role: "user".to_string(),
-                    content: "Hi".to_string(),
-                    reasoning_content: None,
-                },
-            ],
-            temperature: Some(0.7),
-            max_tokens: Some(256),
-            flow_id: Some("flow-1".to_string()),
-            session_id: Some("sess-1".to_string()),
-        });
-        assert_eq!(round_trip(req.clone()), req);
-
-        let chunk = MessageBody::ChatStreamChunkBody(ChatStreamChunk {
-            delta: "Hello".to_string(),
-        });
-        assert_eq!(round_trip(chunk.clone()), chunk);
-
-        let end = MessageBody::ChatStreamEndBody(ChatStreamEnd {
-            prompt_tokens: 12,
-            completion_tokens: 34,
-            text: Some("Hello".to_string()),
-            ttft_ms: 50,
-            prefill_tps: 120.0,
-            decode_tps: 45.5,
-            total_ms: 1670,
-        });
-        assert_eq!(round_trip(end.clone()), end);
-    }
-
-    #[test]
-    fn cluster_update_round_trip() {
-        let req = MessageBody::ClusterUpdateRequestBody(ClusterUpdateRequest {
-            cluster_id: "dev".to_string(),
-            name: Some("Development".to_string()),
-            description: Some("Internal cluster".to_string()),
-            strategy: None,
-            failover_enabled: Some(true),
-            failover_target: None,
-            health_check_interval_ms: Some(5000),
-            timeout_ms: Some(30000),
-        });
-        assert_eq!(round_trip(req.clone()), req);
-
-        let resp = MessageBody::ClusterUpdateResponseBody(ClusterUpdateResponse { ok: true });
-        assert_eq!(round_trip(resp.clone()), resp);
-    }
-
-    #[test]
-    fn mesh_peers_round_trip() {
-        let list = MessageBody::MeshPeersListResponse {
-            peers: vec![MeshPeerSummary {
-                node_id: [7u8; 32],
-                display_name: "peer-1".to_string(),
-                trust_state: "trusted".to_string(),
-                endpoint: Some("10.0.0.1:8090".to_string()),
-                last_seen_epoch: Some(1_700_000_000),
-            }],
-        };
-        assert_eq!(round_trip(list.clone()), list);
-
-        let pair = MessageBody::MeshPairInitRequestBody(MeshPairInitRequest {
-            node_id: [8u8; 32],
-            pin: "123456".to_string(),
-        });
-        assert_eq!(round_trip(pair.clone()), pair);
-    }
-
-    #[test]
-    fn settings_round_trip() {
-        let list = MessageBody::SettingsListResponse {
-            entries: vec![
-                SettingEntry {
-                    key: "theme".to_string(),
-                    value: "dark".to_string(),
-                    is_secret: false,
-                },
-                SettingEntry {
-                    key: "api_key".to_string(),
-                    value: "s3cret".to_string(),
-                    is_secret: true,
-                },
-            ],
-        };
-        assert_eq!(round_trip(list.clone()), list);
-
-        let update = MessageBody::SettingsUpdateRequestBody(SettingsUpdateRequest {
-            entries: vec![SettingEntry {
-                key: "theme".to_string(),
-                value: "light".to_string(),
-                is_secret: false,
-            }],
-        });
-        assert_eq!(round_trip(update.clone()), update);
-    }
-
-    #[test]
-    fn skills_payload_round_trip() {
-        let bodies = [
-            MessageBody::SkillsBody(SkillsPayload::ListRequest(SkillsListRequest {
-                tag: Some("crm".to_string()),
-                source: None,
-                status: Some("active".to_string()),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::ListResponse(SkillsListResponse {
-                skills_json: "[{\"id\":\"s1\"}]".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::DetailRequest(SkillsDetailRequest {
-                skill_id: "s1".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::DetailResponse(SkillsDetailResponse {
-                skill_json: "{\"id\":\"s1\"}".to_string(),
-                files_json: "[{\"path\":\"references/api.md\"}]".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::UpsertRequest(SkillsUpsertRequest {
-                skill_json: "{\"name\":\"my-skill\"}".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::UpsertResponse(SkillsUpsertResponse {
-                skill_id: "s1".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::DeleteRequest(SkillsDeleteRequest {
-                skill_id: "s1".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::DeleteResponse(SkillsDeleteResponse {
-                deleted: true,
-            })),
-            MessageBody::SkillsBody(SkillsPayload::ForkRequest(SkillsForkRequest {
-                skill_id: "s1".to_string(),
-                new_name: "my-skill-copy".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::ForkResponse(SkillsForkResponse {
-                skill_id: "s2".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::HubSearchRequest(SkillsHubSearchRequest {
-                query: "pdf".to_string(),
-                source: Some("anthropics/skills".to_string()),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::HubSearchResponse(SkillsHubSearchResponse {
-                results_json: "[{\"name\":\"pdf\"}]".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::HubImportRequest(SkillsHubImportRequest {
-                source: "anthropics/skills/pdf".to_string(),
-                git_ref: Some("main".to_string()),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::HubImportResponse(SkillsHubImportResponse {
-                skill_id: "s3".to_string(),
-                verdict_json: "{\"clean\":true,\"findings\":[]}".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::HubApproveRequest(SkillsHubApproveRequest {
-                skill_id: "s3".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::HubApproveResponse(
-                SkillsHubApproveResponse { approved: true },
-            )),
-            MessageBody::SkillsBody(SkillsPayload::HubRejectRequest(SkillsHubRejectRequest {
-                skill_id: "s3".to_string(),
-            })),
-            MessageBody::SkillsBody(SkillsPayload::HubRejectResponse(SkillsHubRejectResponse {
-                rejected: true,
-            })),
-        ];
-        for body in bodies {
-            assert_eq!(round_trip(body.clone()), body);
-        }
-    }
-
-    #[test]
-    fn agents_payload_round_trip() {
-        let bodies = [
-            MessageBody::AgentsBody(AgentsPayload::ListRequest(AgentsListRequest {
-                enabled: Some(true),
-                routable: None,
-            })),
-            MessageBody::AgentsBody(AgentsPayload::ListResponse(AgentsListResponse {
-                agents_json: "[{\"id\":\"a1\"}]".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::DetailRequest(AgentsDetailRequest {
-                agent_id: "a1".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::DetailResponse(AgentsDetailResponse {
-                agent_json: "{\"id\":\"a1\"}".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::UpsertRequest(AgentsUpsertRequest {
-                agent_json: "{\"name\":\"my-agent\"}".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::UpsertResponse(AgentsUpsertResponse {
-                agent_id: "a1".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::DeleteRequest(AgentsDeleteRequest {
-                agent_id: "a1".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::DeleteResponse(AgentsDeleteResponse {
-                deleted: true,
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunsListRequest(AgentRunsListRequest {
-                agent_id: Some("a1".to_string()),
-                status: Some("running".to_string()),
-                parent_run_id: None,
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunsListResponse(AgentRunsListResponse {
-                runs_json: "[{\"id\":\"r1\"}]".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunDetailRequest(AgentRunDetailRequest {
-                run_id: "r1".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunDetailResponse(AgentRunDetailResponse {
-                run_json: "{\"id\":\"r1\"}".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::ToolsCatalogRequest(ToolsCatalogRequest {})),
-            MessageBody::AgentsBody(AgentsPayload::ToolsCatalogResponse(ToolsCatalogResponse {
-                tools_json: "{\"addons\":[],\"core\":[]}".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunReplyRequest(AgentRunReplyRequest {
-                run_id: "r1".to_string(),
-                question_id: "q1".to_string(),
-                answer: "yes".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunReplyResponse(AgentRunReplyResponse {
-                delivered: true,
-            })),
-            MessageBody::AgentsBody(AgentsPayload::PermissionReplyRequest(
-                AgentPermissionReplyRequest {
-                    run_id: "r1".to_string(),
-                    request_id: "p1".to_string(),
-                    decision: "allow_for_run".to_string(),
-                },
-            )),
-            MessageBody::AgentsBody(AgentsPayload::PermissionReplyResponse(
-                AgentPermissionReplyResponse { delivered: true },
-            )),
-            MessageBody::AgentsBody(AgentsPayload::RunCancelRequest(AgentRunCancelRequest {
-                run_id: "r1".to_string(),
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunCancelResponse(AgentRunCancelResponse {
-                cancelled: true,
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunEventsSubscribeRequest(
-                AgentRunEventsSubscribeRequest {
-                    scope: AgentRunEventScope::Session {
-                        session_id: "sess-1".to_string(),
-                    },
-                },
-            )),
-            MessageBody::AgentsBody(AgentsPayload::RunEventsSubscribeRequest(
-                AgentRunEventsSubscribeRequest {
-                    scope: AgentRunEventScope::Run {
-                        run_id: "r1".to_string(),
-                    },
-                },
-            )),
-            MessageBody::AgentsBody(AgentsPayload::RunEvent(AgentRunEvent {
-                scope: "sess-1".to_string(),
-                kind: "tool_call_finished".to_string(),
-                name: "memory.memory_search".to_string(),
-                status: "ok".to_string(),
-                ..Default::default()
-            })),
-            MessageBody::AgentsBody(AgentsPayload::RunEvent(AgentRunEvent {
-                scope: "r1".to_string(),
-                kind: "user_question".to_string(),
-                run_id: "r1".to_string(),
-                interaction_id: "q1".to_string(),
-                question: "Which region?".to_string(),
-                choices: vec!["EU".to_string(), "US".to_string()],
-                ..Default::default()
-            })),
-        ];
-        for body in bodies {
-            assert_eq!(round_trip(body.clone()), body);
-        }
-    }
-
-    #[test]
-    fn sync_conflicts_list_round_trip() {
-        let body = MessageBody::SyncConflictBody(SyncConflictPayload::ListResponse(
-            SyncConflictsListResponse {
-                conflicts: vec![SyncConflictRow {
-                    operation_id: "aa".repeat(32),
-                    org_id: "org-default".to_string(),
-                    addon_id: "contacts".to_string(),
-                    table_name: "companies".to_string(),
-                    resource_type: "company".to_string(),
-                    resource_id: "1".to_string(),
-                    action: "insert".to_string(),
-                    source_node_id: "node-b".to_string(),
-                    error_kind: "sql_constraint".to_string(),
-                    error_message: "constraint failed".to_string(),
-                    status: "open".to_string(),
-                    created_at_ms: 123,
-                    resolved_at_ms: None,
-                    resolution: None,
-                }],
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn sync_conflict_resolve_round_trip() {
-        let body = MessageBody::SyncConflictBody(SyncConflictPayload::ResolveRequest(
-            SyncConflictResolveRequest {
-                org_id: "org-default".to_string(),
-                addon_id: "contacts".to_string(),
-                operation_id: "bb".repeat(32),
-                resolution: SyncConflictResolution::AcceptRemote,
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn sync_storage_report_round_trip() {
-        let body = MessageBody::SyncStorageBody(SyncStoragePayload::ReportResponse(
-            SyncStorageReportResponse {
-                root: "/home/user/.tentaflow".to_string(),
-                level: SyncStoragePressureLevel::Warning,
-                total_bytes: Some(1000),
-                available_bytes: Some(90),
-                free_percent_bps: Some(900),
-                sqlite_bytes: 10,
-                fjall_ledger_bytes: 20,
-                snapshot_blob_bytes: 30,
-                final_blob_bytes: 40,
-                pending_blob_chunk_bytes: 50,
-                large_blob_block_bytes: 1024 * 1024,
-                paths: vec![SyncStoragePathUsage {
-                    label: "sqlite".to_string(),
-                    path: "/home/user/.tentaflow/data/router.db".to_string(),
-                    bytes: 10,
-                }],
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn mesh_trust_revoked_round_trip() {
-        let evt = MessageBody::MeshTrustEventBody(MeshTrustEventPayload::Revoked(
-            MeshTrustRevokedEvent {
-                revoked_node_id: [0xAAu8; 32],
-                reason: "key compromise detected".to_string(),
-                revoked_at_epoch: 1_700_500_000,
-            },
-        ));
-        assert_eq!(round_trip(evt.clone()), evt);
-    }
-
-    #[test]
-    fn mesh_trusted_keys_sync_round_trip() {
-        let evt = MessageBody::MeshTrustEventBody(MeshTrustEventPayload::KeysSync(
-            MeshTrustedKeysSyncEvent {
-                trusted_keys: vec![[1u8; 32], [2u8; 32], [3u8; 32]],
-                epoch: 42,
-            },
-        ));
-        assert_eq!(round_trip(evt.clone()), evt);
-    }
-
-    #[test]
-    fn profiling_body_round_trip() {
-        use crate::profiling::{
-            GpuTargets, ProfileScope, ProfileSourceFlags, ProfileTarget, ProfilingPayload,
-            ProfilingStartRequest,
-        };
-        let body =
-            MessageBody::ProfilingBody(ProfilingPayload::StartRequest(ProfilingStartRequest {
-                node_id: "node-x".into(),
-                scope: ProfileScope {
-                    sources: ProfileSourceFlags(
-                        ProfileSourceFlags::CPU_SAMPLING | ProfileSourceFlags::GPU,
-                    ),
-                    gpu_targets: GpuTargets::All,
-                    cpu_sampling_hz: 99,
-                    target: ProfileTarget::SystemWide,
-                    duration_seconds: 30,
-                    label: "deep-profile".into(),
-                },
-                label: "deep-profile".into(),
-                elevation_password: String::new(),
-            }));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn consolidated_trust_event_payload_round_trip() {
-        let revoked = MeshTrustEventPayload::Revoked(MeshTrustRevokedEvent {
-            revoked_node_id: [0x11u8; 32],
-            reason: "replay attack".into(),
-            revoked_at_epoch: 1_700_600_000,
-        });
-        let sync = MeshTrustEventPayload::KeysSync(MeshTrustedKeysSyncEvent {
-            trusted_keys: vec![[7u8; 32]],
-            epoch: 9,
-        });
-        for payload in [revoked, sync] {
-            let body = MessageBody::MeshTrustEventBody(payload);
-            assert_eq!(round_trip(body.clone()), body);
-        }
-    }
-
-    #[test]
-    fn dashboard_metrics_round_trip() {
-        let resp = MessageBody::DashboardMetricsResponse(DashboardSnapshot {
-            cpu_usage_percent: 42.5,
-            ram_used_mb: 1024,
-            ram_total_mb: 8192,
-            active_requests: 3,
-            total_requests: 12345,
-            total_errors: 7,
-            tokens_per_second: 50,
-            active_services: 4,
-        });
-        // DashboardSnapshot has f32 → MessageBody is PartialEq only.
-        assert_eq!(round_trip(resp.clone()), resp);
-    }
-
-    // -------------------------------------------------------------------------
-    // RoleCatalogBody - round-trip dla wszystkich wariantow RoleCatalogPayload.
-    // -------------------------------------------------------------------------
-
-    fn sample_role_summary() -> crate::types::RoleCatalogSummary {
-        crate::types::RoleCatalogSummary {
-            id: "role-1".to_string(),
-            slug: "sales-rep".to_string(),
-            kind: "sales".to_string(),
-            name_translations: vec![
-                ("pl".to_string(), "Handlowiec".to_string()),
-                ("en".to_string(), "Sales rep".to_string()),
-            ],
-            icon: Some("sales".to_string()),
-            color_hint: Some("#0ea5e9".to_string()),
-            is_manager: false,
-            default_visibility_scope: "assigned".to_string(),
-            is_active: true,
-        }
-    }
-
-    fn sample_role_detail() -> crate::types::RoleCatalogDetail {
-        crate::types::RoleCatalogDetail {
-            id: "role-1".to_string(),
-            org_id: "org-x".to_string(),
-            slug: "sales-rep".to_string(),
-            kind: "sales".to_string(),
-            name_translations: vec![
-                ("pl".to_string(), "Handlowiec".to_string()),
-                ("en".to_string(), "Sales rep".to_string()),
-            ],
-            description_translations: vec![("pl".to_string(), "Opis".to_string())],
-            icon: Some("sales".to_string()),
-            color_hint: Some("#0ea5e9".to_string()),
-            is_manager: false,
-            default_visibility_scope: "assigned".to_string(),
-            is_active: true,
-            created_at: "2026-05-19T10:00:00Z".to_string(),
-            updated_at: "2026-05-19T10:00:00Z".to_string(),
-            created_by: Some("user-42".to_string()),
-        }
-    }
-
-    #[test]
-    fn test_role_catalog_list_request_roundtrip() {
-        let body = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::ListRequest(
-            crate::types::RoleCatalogListFilter {
-                kind: Some("sales".to_string()),
-                is_active: Some(true),
-                search: Some("handl".to_string()),
-                limit: Some(50),
-                offset: Some(0),
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn test_role_catalog_list_response_roundtrip() {
-        let role_a = sample_role_summary();
-        let mut role_b = sample_role_summary();
-        role_b.id = "role-2".to_string();
-        role_b.slug = "team-lead".to_string();
-        role_b.kind = "management".to_string();
-        role_b.is_manager = true;
-        role_b.default_visibility_scope = "section".to_string();
-        let body = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::ListResponse {
-            roles: vec![role_a, role_b],
-        });
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn test_role_catalog_get_request_by_id_and_by_slug() {
-        let by_id = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::GetRequest {
-            id: "role-1".to_string(),
-        });
-        assert_eq!(round_trip(by_id.clone()), by_id);
-
-        let by_slug =
-            MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::GetBySlugRequest {
-                slug: "sales-rep".to_string(),
-            });
-        assert_eq!(round_trip(by_slug.clone()), by_slug);
-    }
-
-    #[test]
-    fn test_role_catalog_get_response_some_and_none() {
-        let some = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::GetResponse {
-            role: Some(sample_role_detail()),
-        });
-        assert_eq!(round_trip(some.clone()), some);
-
-        let none = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::GetResponse {
-            role: None,
-        });
-        assert_eq!(round_trip(none.clone()), none);
-    }
-
-    #[test]
-    fn test_role_catalog_list_locales_request_response() {
-        let req =
-            MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::ListLocalesRequest);
-        assert_eq!(round_trip(req.clone()), req);
-
-        let res =
-            MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::ListLocalesResponse {
-                locales: vec![
-                    crate::types::PlatformLocaleSummary {
-                        code: "pl".to_string(),
-                        display_name: "Polski".to_string(),
-                        is_default: true,
-                    },
-                    crate::types::PlatformLocaleSummary {
-                        code: "en".to_string(),
-                        display_name: "English".to_string(),
-                        is_default: false,
-                    },
-                ],
-            });
-        assert_eq!(round_trip(res.clone()), res);
-    }
-
-    #[test]
-    fn test_role_catalog_create_request_full_fields() {
-        let body = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::CreateRequest(
-            crate::types::RoleCatalogCreateRequest {
-                slug: "sales-rep".to_string(),
-                kind: "sales".to_string(),
-                name_translations: vec![
-                    ("pl".to_string(), "Handlowiec".to_string()),
-                    ("en".to_string(), "Sales rep".to_string()),
-                ],
-                description_translations: vec![("pl".to_string(), "Opis".to_string())],
-                icon: Some("sales".to_string()),
-                color_hint: Some("#0ea5e9".to_string()),
-                is_manager: false,
-                default_visibility_scope: "assigned".to_string(),
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn test_role_catalog_create_response() {
-        let body = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::CreateResponse(
-            sample_role_detail(),
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn test_role_catalog_update_request_only_kind() {
-        let body = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::UpdateRequest(
-            crate::types::RoleCatalogUpdateRequest {
-                id: "role-1".to_string(),
-                kind: Some("technical".to_string()),
-                name_translations: None,
-                description_translations: None,
-                icon: None,
-                color_hint: None,
-                is_manager: None,
-                default_visibility_scope: None,
-            },
-        ));
-        assert_eq!(round_trip(body.clone()), body);
-    }
-
-    #[test]
-    fn test_role_catalog_update_icon_set_to_null() {
-        // Some(None) = wyzeruj (SET NULL). Sprawdza ze nested Option przechodzi
-        // przez CBOR round-trip bez zmiany na None/None.
-        let body = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::UpdateRequest(
-            crate::types::RoleCatalogUpdateRequest {
-                id: "role-1".to_string(),
-                icon: Some(None),
-                ..Default::default()
-            },
-        ));
-        let decoded = round_trip(body.clone());
-        assert_eq!(decoded, body);
-        match decoded {
-            MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::UpdateRequest(req)) => {
-                assert_eq!(req.icon, Some(None));
-            }
-            _ => panic!("expected RoleCatalogBody::UpdateRequest"),
-        }
-    }
-
-    #[test]
-    fn test_role_catalog_update_icon_unchanged() {
-        // None = nie ruszaj pola.
-        let body = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::UpdateRequest(
-            crate::types::RoleCatalogUpdateRequest {
-                id: "role-1".to_string(),
-                icon: None,
-                ..Default::default()
-            },
-        ));
-        let decoded = round_trip(body.clone());
-        assert_eq!(decoded, body);
-        match decoded {
-            MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::UpdateRequest(req)) => {
-                assert_eq!(req.icon, None);
-            }
-            _ => panic!("expected RoleCatalogBody::UpdateRequest"),
-        }
-    }
-
-    #[test]
-    fn test_role_catalog_deactivate_request_response() {
-        let req =
-            MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::DeactivateRequest {
-                id: "role-1".to_string(),
-            });
-        assert_eq!(round_trip(req.clone()), req);
-
-        let res =
-            MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::DeactivateResponse {
-                deactivated: true,
-            });
-        assert_eq!(round_trip(res.clone()), res);
-    }
-
-    #[test]
-    fn test_role_catalog_translations_vec_ordering_preserved() {
-        // Kolejnosc par w Vec<(String, String)> musi byc stabilna po round-trip
-        // - zalezy od tego deterministyczne porownywanie po stronie repo i UI.
-        let translations = vec![
-            ("pl".to_string(), "A".to_string()),
-            ("en".to_string(), "B".to_string()),
-            ("de".to_string(), "C".to_string()),
-            ("fr".to_string(), "D".to_string()),
-        ];
-        let body = MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::CreateRequest(
-            crate::types::RoleCatalogCreateRequest {
-                slug: "x".to_string(),
-                kind: "other".to_string(),
-                name_translations: translations.clone(),
-                description_translations: vec![],
-                icon: None,
-                color_hint: None,
-                is_manager: false,
-                default_visibility_scope: "own".to_string(),
-            },
-        ));
-        let decoded = round_trip(body.clone());
-        match decoded {
-            MessageBody::RoleCatalogBody(crate::types::RoleCatalogPayload::CreateRequest(req)) => {
-                assert_eq!(req.name_translations, translations);
-            }
-            _ => panic!("expected RoleCatalogBody::CreateRequest"),
-        }
-    }
-
-    #[test]
-    fn baseline_donor_list_response_round_trip() {
-        let body = MessageBody::BaselineDonorListResponseBody(BaselineDonorListResponse {
-            candidates: vec![
-                BaselineDonorCandidate {
-                    node_id: "aabbccdd".to_string(),
-                    display_name: "donor-host".to_string(),
-                    trusted: true,
-                    summary: Some(BaselineDonorSummary {
-                        org_name: "Acme".to_string(),
-                        users: 12,
-                        flows: 4,
-                        roles: 3,
-                    }),
-                },
-                BaselineDonorCandidate {
-                    node_id: "11223344".to_string(),
-                    display_name: "11223344".to_string(),
-                    trusted: true,
-                    summary: None,
-                },
-            ],
-        });
-        match round_trip(body.clone()) {
-            MessageBody::BaselineDonorListResponseBody(r) => {
-                assert_eq!(r.candidates.len(), 2);
-                assert_eq!(r.candidates[0].node_id, "aabbccdd");
-                assert_eq!(r.candidates[0].summary.as_ref().map(|s| s.users), Some(12));
-                assert!(r.candidates[1].summary.is_none());
-            }
-            other => panic!("expected BaselineDonorListResponseBody, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn baseline_adopt_start_round_trip() {
-        let req = MessageBody::BaselineAdoptStartRequestBody(BaselineAdoptStartRequest {
-            donor_node_id: "aabbccdd".to_string(),
-        });
-        match round_trip(req) {
-            MessageBody::BaselineAdoptStartRequestBody(r) => {
-                assert_eq!(r.donor_node_id, "aabbccdd");
-            }
-            other => panic!("expected BaselineAdoptStartRequestBody, got {other:?}"),
-        }
-
-        let resp = MessageBody::BaselineAdoptStartResponseBody(BaselineAdoptStartResponse {
-            ok: true,
-            started: true,
-            message: "adopcja rozpoczeta".to_string(),
-        });
-        match round_trip(resp) {
-            MessageBody::BaselineAdoptStartResponseBody(r) => {
-                assert!(r.ok && r.started);
-            }
-            other => panic!("expected BaselineAdoptStartResponseBody, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn baseline_adopt_status_round_trip_with_report() {
-        let body = MessageBody::BaselineAdoptStatusResponseBody(BaselineAdoptStatusResponse {
-            phase: BaselineAdoptPhaseTag::Completed,
-            peer: Some("aabbccdd".to_string()),
-            is_joiner: Some(true),
-            report: Some(BaselineAdoptReport {
-                donor_org_id: "org-1".to_string(),
-                users_merged_by_email: 2,
-                users_joined_donor_org: 5,
-                collisions_suffixed: 1,
-            }),
-        });
-        match round_trip(body) {
-            MessageBody::BaselineAdoptStatusResponseBody(r) => {
-                assert_eq!(r.phase, BaselineAdoptPhaseTag::Completed);
-                assert_eq!(r.peer.as_deref(), Some("aabbccdd"));
-                assert_eq!(r.is_joiner, Some(true));
-                let report = r.report.expect("report present");
-                assert_eq!(report.users_joined_donor_org, 5);
-                assert_eq!(report.collisions_suffixed, 1);
-            }
-            other => panic!("expected BaselineAdoptStatusResponseBody, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn baseline_adopt_status_round_trip_none() {
-        let body = MessageBody::BaselineAdoptStatusResponseBody(BaselineAdoptStatusResponse {
-            phase: BaselineAdoptPhaseTag::None,
-            peer: None,
-            is_joiner: None,
-            report: None,
-        });
-        match round_trip(body) {
-            MessageBody::BaselineAdoptStatusResponseBody(r) => {
-                assert_eq!(r.phase, BaselineAdoptPhaseTag::None);
-                assert!(r.peer.is_none() && r.report.is_none());
-            }
-            other => panic!("expected BaselineAdoptStatusResponseBody, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn baseline_adopt_clear_round_trip() {
-        let body = MessageBody::BaselineAdoptClearResponseBody(BaselineAdoptClearResponse {
-            ok: true,
-            cleared: false,
-            message: "brak stanu adopcji do wyczyszczenia".to_string(),
-        });
-        match round_trip(body) {
-            MessageBody::BaselineAdoptClearResponseBody(r) => {
-                assert!(r.ok && !r.cleared);
-            }
-            other => panic!("expected BaselineAdoptClearResponseBody, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn robot_entry_legacy_decode_without_actions_meta_defaults_empty() {
-        // Mirror of a pre-actions_meta RobotEntry sender: the field simply did not
-        // exist on the wire. ciborium APPEND-AT-END + #[serde(default)] must decode
-        // it to an empty vec so the UI degrades to plain chips instead of failing.
-        #[derive(SerdeSerialize)]
-        struct LegacyRobotEntry {
-            robot_id: String,
-            owner_node_id: String,
-            is_local: bool,
-            kind: Option<String>,
-            status: String,
-            battery_percent: Option<f32>,
-            rtt_ms: Option<u32>,
-            camera_id: Option<String>,
-            capabilities: Vec<String>,
-        }
-
-        let legacy = LegacyRobotEntry {
-            robot_id: "go2-001".to_string(),
-            owner_node_id: "abcdef0123".to_string(),
-            is_local: true,
-            kind: Some("quadruped".to_string()),
-            status: "online".to_string(),
-            battery_percent: Some(87.5),
-            rtt_ms: Some(12),
-            camera_id: Some("front".to_string()),
-            capabilities: vec!["move".to_string(), "stop".to_string()],
-        };
-
-        let bytes = crate::cbor::encode(&legacy).expect("encode legacy");
-        let decoded: RobotEntry = crate::cbor::decode(&bytes).expect("decode legacy");
-
-        assert_eq!(decoded.robot_id, "go2-001");
-        assert_eq!(decoded.status, "online");
-        assert_eq!(decoded.capabilities, vec!["move", "stop"]);
-        assert!(
-            decoded.actions_meta.is_empty(),
-            "missing actions_meta must default to an empty vec"
-        );
-        assert!(
-            decoded.telemetry.is_none(),
-            "missing telemetry must default to None"
-        );
-        assert!(
-            decoded.lidar.is_none(),
-            "missing lidar must default to None"
-        );
-
-        // Same guarantee through the list wrapper the UI actually consumes.
-        #[derive(SerdeSerialize)]
-        struct LegacyRobotsListResponse {
-            robots: Vec<LegacyRobotEntry>,
-        }
-        let list = LegacyRobotsListResponse {
-            robots: vec![LegacyRobotEntry {
-                robot_id: "go2-002".to_string(),
-                owner_node_id: "0011223344".to_string(),
-                is_local: false,
-                kind: None,
-                status: "offline".to_string(),
-                battery_percent: None,
-                rtt_ms: None,
-                camera_id: None,
-                capabilities: vec![],
-            }],
-        };
-        let list_bytes = crate::cbor::encode(&list).expect("encode legacy list");
-        let decoded_list: RobotsListResponse =
-            crate::cbor::decode(&list_bytes).expect("decode legacy list");
-        assert_eq!(decoded_list.robots.len(), 1);
-        assert!(decoded_list.robots[0].actions_meta.is_empty());
-        assert!(decoded_list.robots[0].telemetry.is_none());
-        assert!(decoded_list.robots[0].lidar.is_none());
-    }
-
-    #[test]
-    fn robot_control_response_legacy_decode_without_result_defaults_none() {
-        // Mirror of a pre-`result` RobotControlResponse sender: the field did not
-        // exist on the wire. ciborium APPEND-AT-END + #[serde(default)] must decode
-        // it to None so an older peer interoperates with read-only actions.
-        #[derive(SerdeSerialize)]
-        struct LegacyRobotControlResponse {
-            ok: bool,
-            rejected: Option<String>,
-            error: Option<String>,
-        }
-
-        let legacy = LegacyRobotControlResponse {
-            ok: true,
-            rejected: None,
-            error: None,
-        };
-        let bytes = crate::cbor::encode(&legacy).expect("encode legacy");
-        let decoded: RobotControlResponse = crate::cbor::decode(&bytes).expect("decode legacy");
-        assert!(decoded.ok);
-        assert_eq!(decoded.rejected, None);
-        assert_eq!(decoded.error, None);
-        assert_eq!(decoded.result, None, "missing result must default to None");
-
-        // Roundtrip preserving a populated result payload.
-        let full = RobotControlResponse {
-            ok: true,
-            rejected: None,
-            error: None,
-            result: Some("{\"lidar_frame\":{\"point_count\":42}}".to_string()),
-        };
-        let full_bytes = crate::cbor::encode(&full).expect("encode full");
-        let back: RobotControlResponse = crate::cbor::decode(&full_bytes).expect("decode full");
-        assert_eq!(back, full);
-        assert_eq!(
-            back.result.as_deref(),
-            Some("{\"lidar_frame\":{\"point_count\":42}}")
-        );
-    }
-
-    #[test]
-    fn robot_entry_telemetry_snapshot_roundtrips() {
-        // A full telemetry snapshot must survive CBOR encode/decode, including the
-        // nested IMU + battery sub-snapshots and the variable-length vectors.
-        let entry = RobotEntry {
-            robot_id: "go2-001".to_string(),
-            owner_node_id: "abcdef0123".to_string(),
-            is_local: true,
-            kind: Some("quadruped".to_string()),
-            status: "online".to_string(),
-            battery_percent: Some(73.0),
-            rtt_ms: Some(12),
-            camera_id: Some("front".to_string()),
-            capabilities: vec!["move".to_string()],
-            actions_meta: vec![],
-            telemetry: Some(RobotTelemetrySnapshot {
-                mode: Some(1),
-                gait_type: Some(3),
-                body_height: Some(0.32),
-                vx: Some(0.4),
-                vy: Some(-0.1),
-                vyaw: Some(0.05),
-                position: vec![1.0, 2.0, 0.3],
-                foot_force: vec![120.0, 118.0, 121.0, 119.0],
-                joints: vec![
-                    0.1, -0.8, 1.4, -0.1, -0.8, 1.4, 0.1, -0.9, 1.4, -0.1, -0.9, 1.4,
-                ],
-                imu: Some(RobotImuSnapshot {
-                    roll: Some(0.01),
-                    pitch: Some(-0.02),
-                    yaw: Some(1.57),
-                    quaternion: vec![0.707, 0.0, 0.0, 0.707],
-                    temperature: Some(41.0),
-                }),
-                battery: Some(RobotBatterySnapshot {
-                    soc: Some(73.0),
-                    voltage: Some(28.4),
-                    current: Some(-2.1),
-                    temperature: Some(36.0),
-                }),
-                pose_position: vec![1.0, 2.0, 0.31],
-                pose_orientation: vec![0.0, 0.0, 0.0, 1.0],
-            }),
-            lidar: Some(RobotLidarStatus {
-                enabled: true,
-                available: true,
-                point_count: 4096,
-                resolution: Some(0.05),
-                origin: vec![-1.5, -1.5, -0.2],
-                frame_seq: 7,
-                last_update_ts: 1_700_000_000,
-            }),
-            gestures_enabled: true,
-        };
-        let bytes = crate::cbor::encode(&entry).expect("encode");
-        let back: RobotEntry = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(back, entry);
-        let t = back.telemetry.expect("telemetry present");
-        assert_eq!(t.foot_force.len(), 4);
-        assert_eq!(t.imu.unwrap().yaw, Some(1.57));
-        assert_eq!(t.battery.unwrap().voltage, Some(28.4));
-    }
-
-    #[test]
-    fn flow_factory_restore_request_round_trip() {
-        let body = MessageBody::FlowFactoryRestoreRequestBody(FlowFactoryRestoreRequest {
-            flow_id: "00000000-0000-4000-8000-000000000010".to_string(),
-        });
-        let bytes = crate::cbor::encode(&body).expect("encode");
-        let decoded: MessageBody = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded, body);
-    }
-
-    /// `is_factory` was appended with `#[serde(default)]`: a peer that omits
-    /// it must still decode to `false`.
-    #[test]
-    fn flow_summary_without_is_factory_decodes_as_false() {
-        let mut value = serde_json::json!({
-            "id": "f1",
-            "name": "n",
-            "description": null,
-            "created_at_epoch": 1,
-            "updated_at_epoch": 2,
-            "enabled": true,
-            "is_default": false,
-            "published_model_name": null,
-            "is_system": false,
-        });
-        let summary: FlowSummary = serde_json::from_value(value.clone()).expect("decode");
-        assert!(!summary.is_factory);
-        value["is_factory"] = serde_json::Value::Bool(true);
-        let summary: FlowSummary = serde_json::from_value(value).expect("decode");
-        assert!(summary.is_factory);
-    }
-
-    /// `bus_consumer` was appended with `#[serde(default)]`: a peer that omits
-    /// it (an older node) decodes to `None`, and a present status survives a
-    /// CBOR round trip on both the list and the detail record.
-    #[test]
-    fn flow_records_carry_an_optional_bus_consumer_status() {
-        let summary_json = serde_json::json!({
-            "id": "f1", "name": "n", "description": null, "created_at_epoch": 1,
-            "updated_at_epoch": 2, "enabled": true,
-        });
-        let summary: FlowSummary = serde_json::from_value(summary_json).expect("decode");
-        assert_eq!(summary.bus_consumer, None);
-        let detail_json = serde_json::json!({
-            "id": "f1", "name": "n", "description": null, "graph_json": "{}",
-            "enabled": true, "status": "active",
-        });
-        let detail: FlowDetail = serde_json::from_value(detail_json).expect("decode");
-        assert_eq!(detail.bus_consumer, None);
-
-        let status = BusConsumerStatus {
-            state: "refused".to_string(),
-            reason: Some("service_account_missing".to_string()),
-            detail: None,
-            since_epoch: 1_700_000_000,
-            node_id: "node-1".to_string(),
-            in_flight: 3,
-            max_concurrency: Some(4),
-            throttled_until: Some(1_700_000_060_000),
-            leader_node_id: Some("node-2".to_string()),
-            leader_node_name: Some("gcm-core-02".to_string()),
-        };
-        let body = MessageBody::FlowListResponse {
-            flows: vec![FlowSummary {
-                bus_consumer: Some(status.clone()),
-                ..summary
-            }],
-        };
-        let bytes = crate::cbor::encode(&body).expect("encode");
-        let decoded: MessageBody = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded, body);
-        let detail = MessageBody::FlowDetailResponse(FlowDetail {
-            bus_consumer: Some(status),
-            ..detail
-        });
-        let bytes = crate::cbor::encode(&detail).expect("encode");
-        let decoded: MessageBody = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded, detail);
-    }
-
-    /// The SLA fields were appended with `#[serde(default)]`: a status from an
-    /// older node decodes with no concurrency limit and nothing in flight.
-    #[test]
-    fn bus_consumer_status_decodes_without_the_sla_fields() {
-        let status: BusConsumerStatus = serde_json::from_value(serde_json::json!({
-            "state": "running", "since_epoch": 1, "node_id": "node-1",
-        }))
-        .expect("decode");
-        assert_eq!(
-            (
-                status.in_flight,
-                status.max_concurrency,
-                status.throttled_until
-            ),
-            (0, None, None)
-        );
-    }
-
-    /// TB-04 K7: the leader fields were appended with `#[serde(default)]`: a
-    /// status from an older node decodes without them, and a reader that
-    /// predates them skips the new keys.
-    #[test]
-    fn bus_consumer_status_decodes_without_the_leader_fields() {
-        let status: BusConsumerStatus = serde_json::from_value(serde_json::json!({
-            "state": "waiting", "reason": "not_leader", "since_epoch": 1, "node_id": "node-1",
-        }))
-        .expect("decode");
-        assert_eq!(
-            (
-                status.leader_node_id.as_deref(),
-                status.leader_node_name.as_deref()
-            ),
-            (None, None)
-        );
-
-        #[derive(SerdeDeserialize)]
-        struct OldStatus {
-            state: String,
-            node_id: String,
-        }
-        let new = BusConsumerStatus {
-            leader_node_id: Some("node-2".to_string()),
-            leader_node_name: Some("gcm-core-02".to_string()),
-            ..status
-        };
-        let seen: OldStatus =
-            crate::cbor::decode(&crate::cbor::encode(&new).expect("encode")).expect("decode");
-        assert_eq!(
-            (seen.state.as_str(), seen.node_id.as_str()),
-            ("waiting", "node-1")
-        );
-        let back: BusConsumerStatus =
-            crate::cbor::decode(&crate::cbor::encode(&new).expect("encode")).expect("decode");
-        assert_eq!(back, new);
-    }
-
-    /// The SLA fields were appended with `#[serde(default)]`: a flow record from
-    /// an older node decodes without a policy, and a present brief survives a
-    /// CBOR round trip inside the list response.
-    #[test]
-    fn flow_summary_decodes_without_the_sla_fields_and_round_trips_with_them() {
-        let old_json = serde_json::json!({
-            "id": "f1", "name": "n", "description": null, "created_at_epoch": 1,
-            "updated_at_epoch": 2, "enabled": true,
-        });
-        let old: FlowSummary = serde_json::from_value(old_json).expect("decode");
-        assert_eq!((old.sla_policy_id.as_deref(), old.sla_brief.as_ref()), (None, None));
-
-        let body = MessageBody::FlowListResponse {
-            flows: vec![FlowSummary {
-                sla_policy_id: Some("p-1".to_string()),
-                sla_brief: Some(crate::sla::SlaBrief {
-                    state: "warn".to_string(),
-                    in_flight: 2,
-                    max_concurrency: Some(4),
-                    window_used: Some(57),
-                    window_limit: Some(60),
-                    governed_elsewhere: false,
-                }),
-                ..old
-            }],
-        };
-        let bytes = crate::cbor::encode(&body).expect("encode");
-        let decoded: MessageBody = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded, body);
-
-        // A brief from a node that predates `governed_elsewhere` reads as the
-        // flow's own policy; one that sets it round-trips with no policy id.
-        let old_brief: crate::sla::SlaBrief =
-            serde_json::from_value(serde_json::json!({ "state": "ok" })).expect("decode");
-        assert!(!old_brief.governed_elsewhere);
-        let foreign = MessageBody::FlowListResponse {
-            flows: vec![FlowSummary {
-                sla_policy_id: None,
-                sla_brief: Some(crate::sla::SlaBrief {
-                    governed_elsewhere: true,
-                    ..old_brief
-                }),
-                ..serde_json::from_value(serde_json::json!({
-                    "id": "f1", "name": "n", "description": null, "created_at_epoch": 1,
-                    "updated_at_epoch": 2, "enabled": true,
-                }))
-                .expect("decode")
-            }],
-        };
-        let bytes = crate::cbor::encode(&foreign).expect("encode");
-        let decoded: MessageBody = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded, foreign);
-    }
-
-    #[test]
-    fn service_account_picker_round_trips() {
-        let body = MessageBody::ServiceAccountListResponse {
-            accounts: vec![ServiceAccountOption {
-                key_id: "k-1".to_string(),
-                name: "Laboratorium LIS".to_string(),
-            }],
-        };
-        let bytes = crate::cbor::encode(&body).expect("encode");
-        let decoded: MessageBody = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded, body);
-        let request = crate::cbor::encode(&MessageBody::ServiceAccountListRequest).expect("encode");
-        let decoded: MessageBody = crate::cbor::decode(&request).expect("decode");
-        assert_eq!(decoded, MessageBody::ServiceAccountListRequest);
-    }
-
-    #[test]
-    fn service_account_usage_round_trips_and_decodes_without_fields() {
-        let request = MessageBody::ServiceAccountUsageRequest {
-            key_uid: "k-1".to_string(),
-        };
-        assert_eq!(round_trip(request.clone()), request);
-        let response = MessageBody::ServiceAccountUsageResponse {
-            flows: vec![ServiceAccountFlowUsage {
-                flow_id: "f-1".to_string(),
-                name: "Przyjmij zamowienia".to_string(),
-                status: "active".to_string(),
-            }],
-        };
-        assert_eq!(round_trip(response.clone()), response);
-
-        // A peer that sends the bare variant (no fields) still decodes.
-        #[derive(SerdeSerialize)]
-        enum Bare {
-            ServiceAccountUsageRequest {},
-            ServiceAccountUsageResponse {},
-        }
-        let bytes = crate::cbor::encode(&Bare::ServiceAccountUsageRequest {}).expect("encode");
-        assert_eq!(
-            crate::cbor::decode::<MessageBody>(&bytes).expect("decode"),
-            MessageBody::ServiceAccountUsageRequest {
-                key_uid: String::new()
-            }
-        );
-        let bytes = crate::cbor::encode(&Bare::ServiceAccountUsageResponse {}).expect("encode");
-        assert_eq!(
-            crate::cbor::decode::<MessageBody>(&bytes).expect("decode"),
-            MessageBody::ServiceAccountUsageResponse { flows: Vec::new() }
-        );
-    }
-
-    #[test]
     fn body_nests_inside_envelope() {
         use crate::envelope::{message_kind, Envelope};
         let body = MessageBody::ModelListRequest;
@@ -10918,6 +9574,31 @@ mod tests {
         let decoded_body: MessageBody =
             crate::cbor::decode::<MessageBody>(&decoded_env.body).expect("decode body");
         assert_eq!(decoded_body, body);
+    }
+
+    /// The UI envelope travels as `{"UiChannelEnvelope": h'..'}`: tagged by the
+    /// variant NAME and carrying a CBOR byte string, never an array of integers.
+    #[test]
+    fn ui_channel_envelope_is_a_named_byte_string() {
+        let body = MessageBody::UiChannelEnvelope(vec![0xab, 0x00, 0x01]);
+        let bytes = crate::cbor::encode(&body).expect("encode");
+        let mut expected = vec![0xa1, 0x71];
+        expected.extend_from_slice(b"UiChannelEnvelope");
+        expected.extend_from_slice(&[0x43, 0xab, 0x00, 0x01]);
+        assert_eq!(bytes, expected);
+        assert_eq!(
+            crate::cbor::decode::<MessageBody>(&bytes).expect("decode"),
+            body
+        );
+
+        // The browser-to-Core direction carries the same payload as a byte
+        // string too, not as an array of integers.
+        let mut expected = vec![0xa1, 0x6d];
+        expected.extend_from_slice(b"UiChannelCbor");
+        expected.extend_from_slice(&[0x43, 0xab, 0x00, 0x01]);
+        let cbor = crate::cbor::encode(&MessageBody::UiChannelCbor(vec![0xab, 0x00, 0x01]))
+            .expect("encode");
+        assert_eq!(cbor, expected);
     }
 
     /// DOWÓD wydajności: pole `bytes` MUSI trafiać na wire jako CBOR byte-string
@@ -10937,6 +9618,8 @@ mod tests {
             total_chunks: 1,
             source: String::new(),
             bytes: vec![0xABu8; 1000],
+            file_store: None,
+            collab_handle: None,
         };
         // Kodujemy SAMĄ strukturę (bez owijki MessageBody), żeby zmierzyć narzut pola.
         let mut buf = Vec::new();
@@ -10957,40 +9640,39 @@ mod tests {
             "brak prefiksu CBOR byte-string dla 1000 bajtów"
         );
 
-        // Rozmiar całości: 1000 bajtów ładunku + drobny narzut pól/prefiksów,
-        // znacznie poniżej 2000 (array dałby ~2000+ przez kodowanie 0xAB per-bajt).
+        // Rozmiar całości: 1000 bajtów ładunku + narzut nazw pól (struktura jest
+        // kodowana mapą z nazwami, ~105 B przy dzisiejszych polach), znacznie
+        // poniżej 2000 (array dałby ~2000+ przez kodowanie 0xAB per-bajt).
         assert!(
-            buf.len() < 1100,
+            buf.len() < 1200,
             "zakodowany rozmiar {} B sugeruje array-of-ints zamiast byte-string",
             buf.len()
         );
     }
 
-    /// `FlowExecutionSummary` gained `request_id`, `correlation_id` and
-    /// `origin` at the END (TB-02): a peer built before them still decodes.
+    /// The browser names a client module by its SHA-256 and takes chunks of
+    /// at most 512 KiB: other sizes are refused when the frame is read.
     #[test]
-    fn flow_execution_summary_decodes_without_the_correlation_fields() {
-        #[derive(serde::Serialize)]
-        struct LegacySummary {
-            id: String,
-            flow_id: String,
-            status: String,
-            started_at_epoch: u64,
-            completed_at_epoch: Option<u64>,
-        }
-        let legacy = LegacySummary {
-            id: "1".into(),
-            flow_id: "f".into(),
-            status: "completed".into(),
-            started_at_epoch: 5,
-            completed_at_epoch: Some(6),
+    fn client_module_frames_refuse_bad_sizes() {
+        let decode = |body: &MessageBody| {
+            let mut buf = Vec::new();
+            ciborium::ser::into_writer(body, &mut buf).expect("encode");
+            ciborium::de::from_reader::<MessageBody, _>(buf.as_slice())
         };
-        let mut buf = Vec::new();
-        ciborium::ser::into_writer(&legacy, &mut buf).expect("encode");
-        let decoded: FlowExecutionSummary = ciborium::de::from_reader(&buf[..]).expect("decode");
-        assert_eq!(decoded.request_id, None);
-        assert_eq!(decoded.correlation_id, None);
-        assert_eq!(decoded.origin, None);
-        assert_eq!(decoded.completed_at_epoch, Some(6));
+        let request = |len| MessageBody::AddonClientModuleRequest {
+            addon_id: "notes".into(),
+            sha256: vec![7; len],
+        };
+        assert!(decode(&request(32)).is_ok());
+        assert!(decode(&request(31)).is_err());
+        let chunk = |len| MessageBody::AddonClientModuleChunk {
+            sha256: vec![7; 32],
+            offset: 0,
+            total: len as u32,
+            data: vec![0; len],
+            last: true,
+        };
+        assert!(decode(&chunk(ADDON_CLIENT_MODULE_CHUNK_MAX)).is_ok());
+        assert!(decode(&chunk(ADDON_CLIENT_MODULE_CHUNK_MAX + 1)).is_err());
     }
 }

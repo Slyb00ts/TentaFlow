@@ -13,6 +13,7 @@ import {
   lookupComponentRenderer,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, tagBoundEdit, tagBoundEdits } from './bind-resolver.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 const DATE_STYLES = new Set(['short', 'medium', 'long', 'full']);
 const TIME_STYLES = new Set(['short', 'medium', 'long']);
@@ -38,19 +39,19 @@ function requireString(v, ctx) {
 }
 function requireIsoDate(v, ctx) {
   if (typeof v !== 'string' || !ISO_DATE_RE.test(v)) {
-    throw new TypeError(`${ctx}: expected ISO date YYYY-MM-DD, got ${JSON.stringify(v)}`);
+    throw new DisplayError(`${ctx}: expected ISO date YYYY-MM-DD, got ${JSON.stringify(v)}`);
   }
   return v;
 }
 function requireIsoLocalDt(v, ctx) {
   if (typeof v !== 'string' || !ISO_LOCAL_DT_RE.test(v)) {
-    throw new TypeError(`${ctx}: expected ISO local datetime YYYY-MM-DDTHH:MM[:SS], got ${JSON.stringify(v)}`);
+    throw new DisplayError(`${ctx}: expected ISO local datetime YYYY-MM-DDTHH:MM[:SS], got ${JSON.stringify(v)}`);
   }
   return v;
 }
 function requireTimezone(v, ctx) {
   if (typeof v !== 'string' || !TZ_RE.test(v)) {
-    throw new TypeError(`${ctx}: expected IANA timezone (Region/City or UTC), got ${JSON.stringify(v)}`);
+    throw new DisplayError(`${ctx}: expected IANA timezone (Region/City or UTC), got ${JSON.stringify(v)}`);
   }
   return v;
 }
@@ -272,9 +273,7 @@ function renderDatePicker(component, ctx) {
 
   const minDate = minDateRaw == null ? null : requireIsoDate(minDateRaw, 'DatePicker.min_date');
   const maxDate = maxDateRaw == null ? null : requireIsoDate(maxDateRaw, 'DatePicker.max_date');
-  if (minDate != null && maxDate != null && minDate > maxDate) {
-    throw new TypeError('DatePicker.min_date must be <= max_date');
-  }
+  checkLimits('DatePicker', { min_date: minDate, max_date: maxDate });
   const locale = localeRaw == null ? null : requireString(localeRaw, 'DatePicker.locale');
   const disabledDates = disabledDatesRaw == null ? null : (() => {
     if (!Array.isArray(disabledDatesRaw)) throw new TypeError('DatePicker.disabled_dates: expected Array<string>');
@@ -303,7 +302,7 @@ function renderDatePicker(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('DatePicker.a11y.label must resolve to non-blank string');
+      throw new DisplayError('DatePicker.a11y.label must resolve to non-blank string');
     }
   }
 
@@ -410,9 +409,7 @@ function renderDateRangePicker(component, ctx) {
 
   const minDate = minDateRaw == null ? null : requireIsoDate(minDateRaw, 'DateRangePicker.min_date');
   const maxDate = maxDateRaw == null ? null : requireIsoDate(maxDateRaw, 'DateRangePicker.max_date');
-  if (minDate != null && maxDate != null && minDate > maxDate) {
-    throw new TypeError('DateRangePicker.min_date must be <= max_date');
-  }
+  checkLimits('DateRangePicker', { min_date: minDate, max_date: maxDate });
   const locale = localeRaw == null ? null : requireString(localeRaw, 'DateRangePicker.locale');
   const disabledDates = disabledDatesRaw == null ? null : (() => {
     if (!Array.isArray(disabledDatesRaw)) throw new TypeError('DateRangePicker.disabled_dates: expected Array<string>');
@@ -424,9 +421,7 @@ function renderDateRangePicker(component, ctx) {
     return presetsRaw.map((p, i) => parseRangePreset(p, `DateRangePicker.presets[${i}]`));
   })();
   const maxRangeDays = maxRangeDaysRaw == null ? null : requireU16(maxRangeDaysRaw, 'DateRangePicker.max_range_days');
-  if (maxRangeDays != null && maxRangeDays === 0) {
-    throw new TypeError('DateRangePicker.max_range_days must be > 0 if set');
-  }
+  checkLimits('DateRangePicker', { max_range_days: maxRangeDays });
 
   const wrapper = document.createElement('div');
   wrapper.classList.add('tf-daterange');
@@ -466,7 +461,7 @@ function renderDateRangePicker(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('DateRangePicker.a11y.label must resolve to non-blank string');
+      throw new DisplayError('DateRangePicker.a11y.label must resolve to non-blank string');
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
@@ -610,7 +605,7 @@ function renderTimePicker(component, ctx) {
   const precision = requireEnum(ctx.readField(component.fields, 1), TIME_PRECISIONS, 'TimePicker.precision');
   const format = requireEnum(ctx.readField(component.fields, 2), TIME_STYLES, 'TimePicker.format');
   const stepMinutes = requireU16(ctx.readField(component.fields, 3), 'TimePicker.step_minutes');
-  if (stepMinutes === 0) throw new TypeError('TimePicker.step_minutes must be > 0');
+  checkLimits('TimePicker', { step_minutes: stepMinutes });
   const labelBind = ctx.readField(component.fields, 4);
 
   const wrapper = document.createElement('div');
@@ -641,7 +636,7 @@ function renderTimePicker(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('TimePicker.a11y.label must resolve to non-blank string');
+      throw new DisplayError('TimePicker.a11y.label must resolve to non-blank string');
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
@@ -690,7 +685,7 @@ function renderDateTimePicker(component, ctx) {
   const timeFormat = requireEnum(ctx.readField(component.fields, 5), TIME_STYLES, 'DateTimePicker.time_format');
   const precision = requireEnum(ctx.readField(component.fields, 6), TIME_PRECISIONS, 'DateTimePicker.time_precision');
   const stepMinutes = requireU16(ctx.readField(component.fields, 7), 'DateTimePicker.step_minutes');
-  if (stepMinutes === 0) throw new TypeError('DateTimePicker.step_minutes must be > 0');
+  checkLimits('DateTimePicker', { step_minutes: stepMinutes });
   const localeRaw = ctx.readField(component.fields, 8);
   const fdow = requireEnum(ctx.readField(component.fields, 9), DAY_OF_WEEK, 'DateTimePicker.first_day_of_week');
   const placeholderBind = ctx.readField(component.fields, 10);
@@ -698,9 +693,7 @@ function renderDateTimePicker(component, ctx) {
 
   const minDt = minDtRaw == null ? null : requireIsoLocalDt(minDtRaw, 'DateTimePicker.min_datetime');
   const maxDt = maxDtRaw == null ? null : requireIsoLocalDt(maxDtRaw, 'DateTimePicker.max_datetime');
-  if (minDt != null && maxDt != null && minDt > maxDt) {
-    throw new TypeError('DateTimePicker.min_datetime must be <= max_datetime');
-  }
+  checkLimits('DateTimePicker', { min_datetime: minDt, max_datetime: maxDt });
   const locale = localeRaw == null ? null : requireString(localeRaw, 'DateTimePicker.locale');
   const timezone = timezoneRaw == null ? null : requireTimezone(timezoneRaw, 'DateTimePicker.timezone');
 
@@ -737,7 +730,7 @@ function renderDateTimePicker(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('DateTimePicker.a11y.label must resolve to non-blank string');
+      throw new DisplayError('DateTimePicker.a11y.label must resolve to non-blank string');
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);

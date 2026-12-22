@@ -543,7 +543,6 @@ mod tests {
     use crate::protocol::frame::address::NodeAddress;
     use crate::protocol::frame::auth::Auth;
     use crate::protocol::frame::channel::{channels, Kind};
-    use crate::protocol::frame::compress::decompress_body;
     use crate::protocol::frame::envelope::{MessageId, Priority, MESSAGE_ID_LEN, NODE_ID_LEN};
     use crate::protocol::frame::sign::{public_key_bytes, verify_envelope};
     use ed25519_dalek::SigningKey;

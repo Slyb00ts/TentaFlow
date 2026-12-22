@@ -287,6 +287,9 @@ fn publish_failure_reason(error: &bus::BusServiceError, target: &str) -> String 
             format!("no {action} permission on topic {topic}")
         }
         bus::BusServiceError::TopicNotFound { name } => format!("topic {name} not found"),
+        bus::BusServiceError::OrganizationDeleted { .. } => {
+            "the organization is deleted".to_string()
+        }
         bus::BusServiceError::QuotaExceeded { .. }
         | bus::BusServiceError::QuotaRequestTooLarge { .. } => "org quota exceeded".to_string(),
         bus::BusServiceError::NotLeader { .. }
@@ -376,6 +379,7 @@ mod tests {
             schema_rejected: 0,
             schema_dropped: 1,
             fenced: 0,
+            records: vec![bus::RecordPlace::Dropped],
         };
         record_publish_outcome(&mut out, &dropped);
         assert_eq!(out.meta["bus_publish_schema_dropped"], serde_json::json!(1));

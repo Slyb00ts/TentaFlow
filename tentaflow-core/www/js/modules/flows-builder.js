@@ -14,6 +14,7 @@ import { FlowConfig } from '/js/modules/flows-builder/config.js';
 import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
 import { TfWindow } from '/js/components/tf-window.js';
+import { topOverlay } from '/js/components/overlay-stack.js';
 import { I18n } from '/js/i18n.js';
 import { getNodeDisplayTitle } from '/js/modules/flows-builder/node-i18n.js';
 import { nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
@@ -575,17 +576,18 @@ const FlowBuilderScreen = {
         }
       };
       paletteToggle.addEventListener('click', () => state.setPaletteOpen(!paletteEl.classList.contains('open')));
-      // The drawer answers Escape only when nothing sits above it: a dialog, an
-      // open menu or a select takes that key for itself, and this listener runs
-      // first (capture), so it must not steal it. A dialog or a select holds the
-      // focus, so the key is the drawer's only when it comes from the drawer, its
-      // button, the canvas or the page itself, and no menu is open.
+      // The drawer answers Escape only when nothing sits above it: a window or
+      // dialog (the overlay stack's top, which takes the key even with focus
+      // fallen to the page), an open menu or a select takes that key for
+      // itself, and this listener runs first (capture), so it must not steal
+      // it. A select holds the focus, so the key is the drawer's only when it
+      // comes from the drawer, its button, the canvas or the page itself.
       const canvasWrap = root.querySelector('[data-role="canvas-wrap"]');
       const closeDrawerOnEscape = (event) => {
         if (event.key !== 'Escape' || !paletteToggle.offsetParent || !paletteEl.classList.contains('open')) return;
         const origin = event.composedPath()[0];
         const own = origin === document.body || paletteEl.contains(origin) || canvasWrap.contains(origin);
-        if (!own || document.querySelector('tf-menu[open], tf-modal[open]')) return;
+        if (!own || document.querySelector('tf-menu[open]') || topOverlay()) return;
         event.stopPropagation();
         state.setPaletteOpen(false, { restoreFocus: true });
       };
@@ -1907,28 +1909,19 @@ const FlowBuilderScreen = {
     const foot = document.createElement('div');
     foot.innerHTML = `<tf-button variant="ghost" data-action="close">${escapeHtml(I18n.t('flows_builder.close'))}</tf-button>`;
 
-    const win = document.createElement('tf-window');
-    win.setAttribute('title', I18n.t('flows_builder.history_title'));
-    win.setAttribute('icon', 'clock');
-    win.setAttribute('buttons', 'close');
-    win.setAttribute('width', '520');
-    win.setAttribute('initial-x', 'center');
-    win.setAttribute('initial-y', 'center');
-    const bWrap = document.createElement('div'); bWrap.slot = 'body'; bWrap.appendChild(body);
-    const fWrap = document.createElement('div'); fWrap.slot = 'footer'; fWrap.appendChild(foot);
-    win.appendChild(bWrap); win.appendChild(fWrap);
-    const backdrop = document.createElement('div');
-    backdrop.className = 'tf-window-backdrop';
-    document.body.appendChild(backdrop);
-    document.body.appendChild(win);
-    const cleanup = () => { if (win.isConnected) win.remove(); if (backdrop.isConnected) backdrop.remove(); };
-
-    win.addEventListener('action', (ev) => {
-      if (ev.detail?.action === 'close') cleanup();
+    // Its footer button closes it like Escape, the header button and the
+    // backdrop do.
+    TfWindow.open({
+      title: I18n.t('flows_builder.history_title'),
+      icon: 'clock',
+      body,
+      footer: foot,
+      buttons: 'close',
+      draggable: false,
+      width: 520,
+      modal: true,
     });
-    foot.addEventListener('click', (ev) => {
-      if (ev.target.closest('[data-action="close"]')) cleanup();
-    });
+    const win = body.closest('tf-window');
     body.addEventListener('click', async (ev) => {
       const btn = ev.target.closest('[data-action="restore"]');
       if (!btn) return;
@@ -1949,7 +1942,7 @@ const FlowBuilderScreen = {
           versionId: String(versionId),
         });
         toast(I18n.t('flows_builder.restore_success'), 'success');
-        cleanup();
+        win.close(true);
         // Reload builder
         openFlowBuilder(s.flowId);
       } catch (err) {

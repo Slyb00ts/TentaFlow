@@ -1,9 +1,7 @@
 # =============================================================================
 # File: addons/notes/Cargo.toml
-# Purpose: Notes addon crate (WASM cdylib) - notes CRUD with ACL shares, the
-#          three-column panel (list | editor | links) rendered via ui_v1 and
-#          the auto-graph analysis pipeline (embeddings, entities, note links,
-#          entity merge, vector outbox).
+# Purpose: Collaborative notes, sharing, vault import and export, and a
+#          knowledge source for Core. The workspace runs in client.wasm.
 # =============================================================================
 [package]
 name = "tentaflow-addon-notes"
@@ -13,14 +11,26 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+client = ["tentaflow-addon-sdk/client"]
+
 [dependencies]
+hex = { workspace = true, features = ["alloc"] }
+serde = { workspace = true, features = ["derive"] }
 tentaflow-addon-sdk = { workspace = true }
 tentaflow-sdk-spec = { workspace = true }
-minicbor = { workspace = true, features = ["alloc"] }
+minicbor = { workspace = true, features = ["alloc", "derive"] }
 serde_json = { workspace = true, default-features = true }
-serde = { workspace = true, features = ["derive"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+hmac = { workspace = true }
+pulldown-cmark = { workspace = true }
+serde_yaml_ng = { workspace = true }
+sha2 = { workspace = true }
+urlencoding = { workspace = true }
 
 [dev-dependencies]
 # Native-only: exercises the pure SQL string builders + their bind-param order
 # against a real in-memory SQLite (host fns are unavailable on the test target).
-rusqlite = { workspace = true, features = ["bundled"] }
+# `hooks`: the authorizer that mirrors Core's local-table classification.
+rusqlite = { workspace = true, features = ["bundled", "hooks"] }

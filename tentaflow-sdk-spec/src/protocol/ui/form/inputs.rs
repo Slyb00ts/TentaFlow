@@ -6,6 +6,7 @@
 use super::super::super::value::Value;
 use super::super::bind::{BindRef, StatePath};
 use super::super::component::{Component, FieldMap};
+use super::super::icon_name::IconName;
 use super::super::inline::IconRef;
 use super::super::tokens::{
     AutocompleteHint, InputMode, InputSize, InputType, InputVariant, SearchVariant,
@@ -16,6 +17,7 @@ use super::super::typed_field::{
 };
 use super::super::validation::ValidationRule;
 use super::super::value_format::ValueFormat;
+use crate::protocol::ui::handler::ActionLane;
 
 #[inline]
 fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Component {
@@ -339,13 +341,21 @@ pub struct SearchBox {
     pub variant: SearchVariant,
     pub shortcut_hint: Option<String>,
     pub on_search_action_id: Option<String>,
+    /// Lane the host runs `on_search_action_id` on. Absent = serial and not
+    /// written, like a handler's lane.
+    pub lane: Option<ActionLane>,
+    /// Control height, like `Input.size`. Absent = md.
+    pub size: Option<InputSize>,
+    /// Leading icon (e.g. `filter` for a box that narrows a list). Absent =
+    /// the magnifier.
+    pub icon: Option<IconName>,
 }
 
 impl SearchBox {
     pub const TAG: u16 = 0x0307;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(6);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(7);
         e.push((0, encode_to_value(&self.bind_path)?));
         e.push((1, encode_to_value(&self.placeholder)?));
         e.push((2, encode_to_value(&self.debounce_ms)?));
@@ -355,6 +365,15 @@ impl SearchBox {
         }
         if let Some(v) = &self.on_search_action_id {
             e.push((5, encode_to_value(v)?));
+        }
+        if let Some(v) = &self.lane {
+            e.push((6, encode_to_value(v)?));
+        }
+        if let Some(v) = &self.size {
+            e.push((7, encode_to_value(v)?));
+        }
+        if let Some(v) = &self.icon {
+            e.push((8, encode_to_value(v)?));
         }
         Ok(component(Self::TAG, id, e))
     }
@@ -368,6 +387,9 @@ impl SearchBox {
         let mut variant = None;
         let mut shortcut_hint = None;
         let mut on_search_action_id = None;
+        let mut lane = None;
+        let mut size = None;
+        let mut icon = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => bind_path = Some(decode_from_value(v)?),
@@ -376,6 +398,9 @@ impl SearchBox {
                 3 => variant = Some(decode_from_value(v)?),
                 4 => shortcut_hint = Some(decode_from_value(v)?),
                 5 => on_search_action_id = Some(decode_from_value(v)?),
+                6 => lane = Some(decode_from_value(v)?),
+                7 => size = Some(decode_from_value(v)?),
+                8 => icon = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("SearchBox", *other)),
             }
         }
@@ -387,6 +412,9 @@ impl SearchBox {
             variant: variant.ok_or_else(|| missing_field("SearchBox", "variant"))?,
             shortcut_hint,
             on_search_action_id,
+            lane,
+            size,
+            icon,
         })
     }
 }
@@ -467,19 +495,25 @@ pub struct MentionInput {
     pub trigger_chars: Vec<String>,
     pub mention_action_id: String,
     pub placeholder: Option<BindRef>,
+    /// Lane the host runs `mention_action_id` on. Absent = serial and not
+    /// written, like a handler's lane.
+    pub lane: Option<ActionLane>,
 }
 
 impl MentionInput {
     pub const TAG: u16 = 0x0309;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(5);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(6);
         e.push((0, encode_to_value(&self.bind_path)?));
         e.push((1, encode_to_value(&self.mentions_path)?));
         e.push((2, encode_to_value(&self.trigger_chars)?));
         e.push((3, encode_to_value(&self.mention_action_id)?));
         if let Some(v) = &self.placeholder {
             e.push((4, encode_to_value(v)?));
+        }
+        if let Some(v) = &self.lane {
+            e.push((5, encode_to_value(v)?));
         }
         Ok(component(Self::TAG, id, e))
     }
@@ -492,6 +526,7 @@ impl MentionInput {
         let mut trigger_chars = None;
         let mut mention_action_id = None;
         let mut placeholder = None;
+        let mut lane = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => bind_path = Some(decode_from_value(v)?),
@@ -499,6 +534,7 @@ impl MentionInput {
                 2 => trigger_chars = Some(decode_from_value(v)?),
                 3 => mention_action_id = Some(decode_from_value(v)?),
                 4 => placeholder = Some(decode_from_value(v)?),
+                5 => lane = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("MentionInput", *other)),
             }
         }
@@ -511,6 +547,7 @@ impl MentionInput {
             mention_action_id: mention_action_id
                 .ok_or_else(|| missing_field("MentionInput", "mention_action_id"))?,
             placeholder,
+            lane,
         })
     }
 }

@@ -78,23 +78,31 @@ pub fn create_engine() -> Result<WasmEngine> {
     let engine = WasmEngine::new(&config)
         .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć silnika Wasmtime: {e}"))?;
 
-    // Steady epoch ticker: jeden detached watek bije epoke co EPOCH_TICK_MS.
-    // Dzieki temu KAZDE wywolanie ustawia WLASNY wzgledny deadline
-    // (`set_epoch_deadline(ticks)`) i trapuje wylacznie po swoim czasie -
-    // koniec z dawnym wzorcem "watek-per-call wola increment_epoch raz", ktory
-    // trapowal WSZYSTKIE instancje z deadline ≤ current (cross-trap miedzy
-    // niezwiazanymi addonami). Ticker zyje do konca procesu (Engine to Arc;
-    // klon w watku utrzymuje go przy zyciu - to celowe, jeden silnik = jeden
-    // ticker).
+    // Steady epoch ticker: one detached thread advances the epoch every
+    // EPOCH_TICK_MS, so every call sets its OWN relative deadline
+    // (`set_epoch_deadline(ticks)`) and traps only after its own time - no
+    // thread per call bumping the epoch once and trapping every instance with
+    // an earlier deadline. The ticker lives until the process ends (the
+    // engine clone keeps it alive on purpose: one engine, one ticker).
     let ticker_engine = engine.clone();
     if let Err(e) = std::thread::Builder::new()
         .name("wasm-epoch-ticker".to_string())
-        .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(EPOCH_TICK_MS));
-            ticker_engine.increment_epoch();
+        .spawn(move || {
+            let mut schedule = EpochSchedule::new(std::time::Instant::now());
+            loop {
+                if let Some(wait) = schedule
+                    .next_tick()
+                    .checked_duration_since(std::time::Instant::now())
+                {
+                    std::thread::sleep(wait);
+                }
+                for _ in 0..schedule.advance(std::time::Instant::now()) {
+                    ticker_engine.increment_epoch();
+                }
+            }
         })
     {
-        warn!("nie udalo sie wystartowac epoch tickera: {e} - timeouty WASM nieaktywne");
+        warn!("epoch ticker did not start: {e} - WASM call deadlines are inactive");
     }
 
     info!(
@@ -102,6 +110,51 @@ pub fn create_engine() -> Result<WasmEngine> {
     );
 
     Ok(engine)
+}
+
+/// Ticks the epoch ticker may emit at one wake-up to catch up with the wall
+/// clock. A sleep overshoots by a few ms (~40% of a period on a loaded
+/// macOS), and catching that up keeps a 2 s deadline at ~2.0 s instead of
+/// the ~2.9 s that counting sleeps gave. A longer gap is a stall (a
+/// suspended process, a starved thread): replaying it would trap every
+/// in-flight call at once, so the time beyond this is dropped instead.
+const EPOCH_MAX_CATCH_UP_TICKS: u64 = 5;
+
+/// Wall-clock schedule of the epoch ticker: the ticks due by `now` since an
+/// anchor, at most [`EPOCH_MAX_CATCH_UP_TICKS`] per wake-up.
+struct EpochSchedule {
+    anchor: std::time::Instant,
+    ticks: u64,
+}
+
+impl EpochSchedule {
+    fn new(anchor: std::time::Instant) -> Self {
+        Self { anchor, ticks: 0 }
+    }
+
+    fn period() -> std::time::Duration {
+        std::time::Duration::from_millis(EPOCH_TICK_MS)
+    }
+
+    /// When the next tick is due.
+    fn next_tick(&self) -> std::time::Instant {
+        self.anchor + Self::period() * (self.ticks + 1) as u32
+    }
+
+    /// Ticks to emit at `now`. After a stall the anchor moves forward, so the
+    /// periods the stall swallowed are never emitted later either.
+    fn advance(&mut self, now: std::time::Instant) -> u64 {
+        let elapsed = now.saturating_duration_since(self.anchor);
+        let due = (elapsed.as_millis() / u128::from(EPOCH_TICK_MS)) as u64;
+        let behind = due.saturating_sub(self.ticks);
+        if behind > EPOCH_MAX_CATCH_UP_TICKS {
+            let skipped = behind - EPOCH_MAX_CATCH_UP_TICKS;
+            self.anchor += Self::period() * skipped as u32;
+        }
+        let emit = behind.min(EPOCH_MAX_CATCH_UP_TICKS);
+        self.ticks += emit;
+        emit
+    }
 }
 
 /// Rozdzielczosc steady epoch tickera (ms). Per-call deadline jest zaokraglany
@@ -124,9 +177,47 @@ pub fn set_call_epoch_deadline(store: &mut WasmStore<AddonState>, timeout_ms: Op
     }
 }
 
+/// Arms a call that another thread may cut off: at every epoch tick the
+/// store checks `interrupt` and the wall-clock deadline (`timeout_ms` from
+/// now, `None` = none), so either stops the guest within about one tick
+/// (`EPOCH_TICK_MS`) with the same trap as [`set_call_epoch_deadline`].
+/// [`clear_call_epoch_deadline`] disarms it.
+pub fn set_call_interrupt(
+    store: &mut WasmStore<AddonState>,
+    interrupt: crate::addon::CallInterrupt,
+    timeout_ms: Option<u64>,
+) {
+    let until =
+        timeout_ms.map(|ms| std::time::Instant::now() + std::time::Duration::from_millis(ms));
+    store.epoch_deadline_callback(move |_| {
+        if interrupt.is_raised() || until.is_some_and(|u| std::time::Instant::now() >= u) {
+            Ok(wasmtime::UpdateDeadline::Interrupt)
+        } else {
+            Ok(wasmtime::UpdateDeadline::Continue(1))
+        }
+    });
+    store.set_epoch_deadline(1);
+}
+
+/// Error a guest call returns (`TypedFunc::call`).
+pub type WasmError = wasmtime::Error;
+
+/// Whether a guest call stopped because its epoch deadline passed. Only a
+/// running guest is interrupted: a host function the guest called keeps
+/// running and the trap fires at the guest's next check after it returns.
+pub fn is_deadline_trap(error: &WasmError) -> bool {
+    matches!(
+        error.downcast_ref::<wasmtime::Trap>(),
+        Some(wasmtime::Trap::Interrupt)
+    )
+}
+
 /// Czysci per-call deadline (po zakonczeniu wywolania) - store wraca do "nigdy",
 /// wiec moze byc bezpiecznie reuzyty / oddany do puli bez ryzyka trapu.
 pub fn clear_call_epoch_deadline(store: &mut WasmStore<AddonState>) {
+    // Drops a `set_call_interrupt` callback: an interrupt raised after the
+    // call must not reach the worker's next call.
+    store.epoch_deadline_trap();
     store.set_epoch_deadline(u64::MAX / 4);
 }
 
@@ -146,6 +237,112 @@ pub fn compile_module(engine: &WasmEngine, wasm_bytes: &[u8]) -> Result<WasmModu
     );
 
     Ok(module)
+}
+
+// =============================================================================
+// Guest WASI context
+// =============================================================================
+
+/// WASI context of an addon instance whose stderr goes to the log. A Rust
+/// guest prints its panic message there right before the `unreachable` trap;
+/// with WASI's default sink that text was lost and a failed call showed only
+/// a backtrace of unnamed functions.
+pub fn guest_wasi(addon_id: &str) -> wasmtime_wasi::p1::WasiP1Ctx {
+    wasmtime_wasi::WasiCtxBuilder::new()
+        .stderr(GuestStderr {
+            addon_id: addon_id.into(),
+            pending: Default::default(),
+        })
+        .build_p1()
+}
+
+/// Longest stderr line logged; the rest of a longer line is dropped.
+const GUEST_STDERR_LINE_MAX: usize = 1024;
+
+/// Line-buffered guest stderr. Clones share the buffer, since WASI asks for a
+/// fresh stream handle per use.
+#[derive(Clone)]
+struct GuestStderr {
+    addon_id: std::sync::Arc<str>,
+    pending: std::sync::Arc<parking_lot::Mutex<Vec<u8>>>,
+}
+
+impl GuestStderr {
+    fn push(&self, bytes: &[u8]) {
+        let mut pending = self.pending.lock();
+        for &b in bytes {
+            if b == b'\n' {
+                self.emit(&pending);
+                pending.clear();
+            } else if pending.len() < GUEST_STDERR_LINE_MAX {
+                pending.push(b);
+            }
+        }
+    }
+
+    fn emit(&self, line: &[u8]) {
+        let text = String::from_utf8_lossy(line);
+        let text = text.trim_end();
+        if !text.is_empty() {
+            warn!(addon = %self.addon_id, "guest stderr: {text}");
+        }
+    }
+}
+
+impl wasmtime_wasi::cli::IsTerminal for GuestStderr {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
+impl wasmtime_wasi::cli::StdoutStream for GuestStderr {
+    fn p2_stream(&self) -> Box<dyn wasmtime_wasi::p2::OutputStream> {
+        Box::new(self.clone())
+    }
+    fn async_stream(&self) -> Box<dyn tokio::io::AsyncWrite + Send + Sync> {
+        Box::new(self.clone())
+    }
+}
+
+impl wasmtime_wasi::p2::OutputStream for GuestStderr {
+    fn write(&mut self, bytes: bytes::Bytes) -> wasmtime_wasi::p2::StreamResult<()> {
+        self.push(&bytes);
+        Ok(())
+    }
+    fn flush(&mut self) -> wasmtime_wasi::p2::StreamResult<()> {
+        Ok(())
+    }
+    fn check_write(&mut self) -> wasmtime_wasi::p2::StreamResult<usize> {
+        Ok(64 * 1024)
+    }
+}
+
+#[wasmtime_wasi::async_trait]
+impl wasmtime_wasi::p2::Pollable for GuestStderr {
+    async fn ready(&mut self) {}
+}
+
+impl tokio::io::AsyncWrite for GuestStderr {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.push(buf);
+        std::task::Poll::Ready(Ok(buf.len()))
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
 }
 
 // =============================================================================
@@ -245,4 +442,48 @@ pub fn instantiate(
     linker
         .instantiate(store, module)
         .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć instancji WASM: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// Wakes that overshoot every sleep by 40% still emit one tick per
+    /// period of wall time: a 2 s deadline (200 ticks) passes at ~2.0 s.
+    #[test]
+    fn overshooting_sleeps_keep_the_wall_clock_rate() {
+        let start = Instant::now();
+        let mut schedule = EpochSchedule::new(start);
+        let mut now = start;
+        let mut ticks = 0;
+        while ticks < 200 {
+            let target = schedule.next_tick();
+            now = target.max(now) + ms(EPOCH_TICK_MS * 4 / 10);
+            ticks += schedule.advance(now);
+        }
+        let took = now - start;
+        assert!(
+            took >= ms(2000) && took < ms(2020),
+            "200 ticks after {took:?}"
+        );
+    }
+
+    /// A stall is not replayed: the wake-up after it emits at most the
+    /// catch-up cap, and the ticker then goes on one tick per period.
+    #[test]
+    fn a_stall_emits_at_most_the_catch_up_cap() {
+        let start = Instant::now();
+        let mut schedule = EpochSchedule::new(start);
+        assert_eq!(schedule.advance(start + ms(10)), 1);
+        let after_stall = start + ms(5_010);
+        assert_eq!(schedule.advance(after_stall), EPOCH_MAX_CATCH_UP_TICKS);
+        assert_eq!(schedule.next_tick(), after_stall + ms(EPOCH_TICK_MS));
+        assert_eq!(schedule.advance(after_stall + ms(EPOCH_TICK_MS)), 1);
+        assert_eq!(schedule.advance(after_stall + ms(EPOCH_TICK_MS)), 0);
+    }
 }

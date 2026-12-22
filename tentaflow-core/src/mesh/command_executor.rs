@@ -220,7 +220,12 @@ impl MeshCommandExecutor {
             return CommandResponse::fail(refusal);
         }
 
-        if matches!(command, MeshCommandType::ProfilingActiveInfo(_)) {
+        // A file fetch sends one range per 4 MiB; one info line per file
+        // comes from its open.
+        if matches!(
+            command,
+            MeshCommandType::ProfilingActiveInfo(_) | MeshCommandType::AddonFileRange { .. }
+        ) {
             debug!(
                 from = %from_node_id,
                 command = ?command,
@@ -688,6 +693,33 @@ impl MeshCommandExecutor {
             } => {
                 self.handle_app_route_op(from_node_id, assertion, payload_cbor)
                     .await
+            }
+            MeshCommandType::AddonFileOpen {
+                assertion,
+                request_cbor,
+            } => {
+                self.handle_addon_file_open(from_node_id, assertion, request_cbor)
+                    .await
+            }
+            MeshCommandType::AddonFileRange {
+                session_id,
+                offset,
+                len,
+            } => {
+                let from = from_node_id.to_string();
+                let served = tokio::task::spawn_blocking(move || {
+                    crate::addon::files::serve::range(&from, &session_id, offset, len)
+                })
+                .await;
+                let (bytes, error) = match served {
+                    Ok(Ok(bytes)) => (bytes, None),
+                    Ok(Err(error)) => (Vec::new(), Some(error)),
+                    Err(e) => return CommandResponse::fail(format!("file range task failed: {e}")),
+                };
+                CommandResponse::ok(MeshCommandResponsePayload::AddonFileRangeResult {
+                    bytes,
+                    error,
+                })
             }
             MeshCommandType::CodeStudioAssertionKeysPush { keys } => {
                 let accepted = crate::code_studio::assertion::ingest_peer_keys(from_node_id, &keys);
@@ -1473,6 +1505,31 @@ impl MeshCommandExecutor {
         }
         CommandResponse::ok(MeshCommandResponsePayload::AppRouteOpResult {
             payload_cbor,
+            error,
+        })
+    }
+
+    /// Open an addon file this node holds for the actor of the assertion
+    /// (Notes N4 P4d). `addon::files::serve` decides; this is the plumbing.
+    async fn handle_addon_file_open(
+        &self,
+        from_node_id: &str,
+        assertion: tentaflow_protocol::mesh::SessionAssertion,
+        request_cbor: Vec<u8>,
+    ) -> CommandResponse {
+        let Some(ctx) = self.service_action_ctx().await else {
+            return CommandResponse::fail("addon file mesh context is not initialized");
+        };
+        let opened =
+            crate::addon::files::serve::open(from_node_id, assertion, request_cbor, &ctx.iroh)
+                .await;
+        let (session_id, size, error) = match opened {
+            Ok((session, size)) => (session.to_vec(), size, None),
+            Err(error) => (Vec::new(), 0, Some(error)),
+        };
+        CommandResponse::ok(MeshCommandResponsePayload::AddonFileOpenResult {
+            session_id,
+            size,
             error,
         })
     }
@@ -3471,6 +3528,12 @@ mod tests {
                 direction TEXT NOT NULL CHECK(direction IN ('outgoing','incoming')),
                 expires_at TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE TABLE IF NOT EXISTS revoked_nodes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                node_id TEXT NOT NULL UNIQUE,
+                revoked_by TEXT,
+                revoked_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
             ",
         )

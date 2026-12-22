@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
 
-const { drawBridgeDetail } = await import('./bridge-detail.js');
+const { drawBridgeDetail, attentionAlerts } = await import('./bridge-detail.js');
+const M = await import('./bridge-model.js');
 
 const norm = (s) => String(s).replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
 const bridge = (o = {}) => ({ bridgeId: 'b1', name: 'mqtt-szpital', kind: 'mqtt', environment: 'prod', enabled: true, keyUid: 'K1', address: 'mqtt.szpital.local:8883', extraHosts: 0, tlsMode: 'server', routesOut: 1, routesIn: 1, state: 'running', stateSinceMs: 1_000, stateDetail: '', hostingNodes: 2, lagTotal: 0, msgsTotal: 10, reportedAtMs: 1000, lastError: null, ...o });
@@ -53,4 +54,11 @@ test('the routes table says how many messages an in route skipped, and rewrites 
   draw(12, 3);
   assert.match(norm(body.textContent), /Pominięto jako powtórki: 12/);
   assert.match(norm(body.textContent), /Pominięto po przesunięciu miejsca czytania: 3/);
+});
+
+test('a bridge waiting for its password says so and does not ask for a new one', () => {
+  const summary = M.rowAsShown(bridge({ state: 'idle', stateDetailCode: 'secret_awaited', stateDetail: 'secret=password' }));
+  const alerts = attentionAlerts({ detail: detail(), summary, figures: new Map(), nowMs: 2_000_000 });
+  assert.deepEqual(alerts.map((a) => [a.tone, a.title, a.actions.length]), [['info', 'Mostek czeka na sekret', 0]]);
+  assert.equal(alerts[0].text, 'Sekret „hasło” jeszcze nie dotarł na ten node. Sekrety docierają na pozostałe nody chwilę po mostku. Mostek połączy się sam, gdy sekret dotrze.');
 });

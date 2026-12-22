@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::{anyhow, Result};
 use dashmap::DashMap;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tracing::{info, warn};
 
 use crate::db::DbPool;
@@ -134,7 +134,10 @@ pub fn open_for_package(
 /// `db::init` for the main file: WAL, a writer plus a read pool so reads never
 /// queue behind writes.
 fn open_at(addon_id: &str, path: &Path, migrate: Migrate) -> Result<DbPool> {
-    info!("native app '{addon_id}': opening content database {}", path.display());
+    info!(
+        "native app '{addon_id}': opening content database {}",
+        path.display()
+    );
     let conn = Connection::open(path)?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;\
@@ -188,6 +191,12 @@ fn checkpoint(addon_id: &str, pool: &DbPool) {
 /// versions in `app_schema_version` and applies each pending `(version, sql)`
 /// step in its own transaction. Apps declare their steps as a static slice
 /// and call this from their `Migrate` fn.
+///
+/// Two connections may open one file at once (another process, a restart that
+/// overlaps the old one): a pending step is applied under the write lock
+/// (`BEGIN IMMEDIATE`) and only when the version read again under it still
+/// says so, so the one that waited finds the step done instead of running it
+/// on what the other already changed.
 pub fn run_versioned_migrations(conn: &Connection, app: &str, steps: &[(i64, &str)]) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS app_schema_version (
@@ -195,22 +204,27 @@ pub fn run_versioned_migrations(conn: &Connection, app: &str, steps: &[(i64, &st
             applied_at TEXT NOT NULL DEFAULT (datetime('now'))
         );",
     )?;
-    let current: i64 = conn.query_row(
-        "SELECT COALESCE(MAX(version), 0) FROM app_schema_version",
-        [],
-        |row| row.get(0),
-    )?;
-    for (version, sql) in steps {
-        if *version > current {
-            info!("native app '{app}': content db migration {version}");
-            let tx = conn.unchecked_transaction()?;
-            tx.execute_batch(sql)?;
-            tx.execute(
-                "INSERT INTO app_schema_version (version) VALUES (?1)",
-                rusqlite::params![version],
-            )?;
-            tx.commit()?;
+    let applied = |conn: &Connection| -> rusqlite::Result<i64> {
+        conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM app_schema_version",
+            [],
+            |row| row.get(0),
+        )
+    };
+    // Versions only grow: what is applied now stays applied.
+    let current = applied(conn)?;
+    for (version, sql) in steps.iter().filter(|(version, _)| *version > current) {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        if *version <= applied(&tx)? {
+            continue;
         }
+        info!("native app '{app}': content db migration {version}");
+        tx.execute_batch(sql)?;
+        tx.execute(
+            "INSERT INTO app_schema_version (version) VALUES (?1)",
+            rusqlite::params![version],
+        )?;
+        tx.commit()?;
     }
     Ok(())
 }
@@ -224,7 +238,10 @@ mod tests {
             conn,
             "test-app",
             &[
-                (1, "CREATE TABLE things (id INTEGER PRIMARY KEY, name TEXT NOT NULL);"),
+                (
+                    1,
+                    "CREATE TABLE things (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+                ),
                 (2, "ALTER TABLE things ADD COLUMN note TEXT;"),
             ],
         )
@@ -256,7 +273,11 @@ mod tests {
     fn a_singleton_database_lives_where_the_lifecycle_put_it_whoever_asks() {
         let singleton = native_section(true);
         for org in ["org-a", "org-b", crate::services::org::DEFAULT_ORG_ID] {
-            assert_eq!(data_dir_org(&singleton, org), crate::services::org::DEFAULT_ORG_ID, "{org}");
+            assert_eq!(
+                data_dir_org(&singleton, org),
+                crate::services::org::DEFAULT_ORG_ID,
+                "{org}"
+            );
         }
         // A multi-instance package is not changed by this rule.
         assert_eq!(data_dir_org(&native_section(false), "org-b"), "org-b");

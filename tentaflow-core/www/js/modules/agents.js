@@ -186,6 +186,13 @@ const CORE_TOOL_GROUPS = [
     subKey: 'tools_core_skills_sub',
     names: ['core.skill_view'],
   },
+  {
+    id: 'documents',
+    icon: 'file-text',
+    titleKey: 'tools_core_documents',
+    subKey: 'tools_core_documents_sub',
+    names: ['core.document_purposes', 'core.document_create'],
+  },
 ];
 
 const state = {
@@ -590,7 +597,11 @@ function wireGridEvents() {
     const more = e.target.closest('[data-more]');
     if (more) {
       e.stopPropagation();
-      more.parentElement?.querySelector('[data-card-menu]')?.toggle();
+      const menu = more.parentElement?.querySelector('[data-card-menu]');
+      if (menu) {
+        menu.anchor = more;
+        menu.toggle();
+      }
       return;
     }
     const tryBtn = e.target.closest('[data-try]');
@@ -627,7 +638,7 @@ function wireGridEvents() {
 
   // Menu items are declarative; resolve actions here so each re-render keeps a
   // single listener instead of rebinding per menu.
-  host.addEventListener('tf-menu-action', (e) => {
+  host.addEventListener('action', (e) => {
     const action = e.detail?.action;
     const card = e.target.closest('[data-agent-id]');
     if (!card) return;

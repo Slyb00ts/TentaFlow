@@ -23,8 +23,9 @@ import {
   lookupComponentRenderer,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
-import { ApiBinary } from '../protocol/api-binary-shim.js';
+import { uploadAddonFile } from '../lib/addon-files.js';
 import { I18n } from '../i18n.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // Fragment uploadu (256 KiB) - mieści się z zapasem w pojedynczej ramce WS i
 // pasuje do rozmiaru kawałka odczytu w document store host-fn.
@@ -136,7 +137,7 @@ function fileMatchesAnyAccept(file, patterns) {
 // =============================================================================
 
 export const FILE_INPUT_TAG = 0x0318;
-const FILE_INPUT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const FILE_INPUT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
 function renderFileInput(component, ctx) {
   assertOnlyKnownFields(component.fields, FILE_INPUT_FIELD_KEYS, 'FileInput');
@@ -149,7 +150,6 @@ function renderFileInput(component, ctx) {
   const accept = acceptRaw.map((s, i) => requireString(s, `FileInput.accept[${i}]`));
   const maxSizeBytes = requireU64(ctx.readField(component.fields, 2), 'FileInput.max_size_bytes');
   const maxFiles = requireU8(ctx.readField(component.fields, 3), 'FileInput.max_files');
-  if (maxFiles === 0) throw new TypeError('FileInput.max_files must be > 0');
   const multiple = requireBool(ctx.readField(component.fields, 4), 'FileInput.multiple');
   const dragAndDrop = requireBool(ctx.readField(component.fields, 5), 'FileInput.drag_and_drop');
   const captureRaw = ctx.readField(component.fields, 6);
@@ -159,11 +159,12 @@ function renderFileInput(component, ctx) {
   );
   const labelBind = ctx.readField(component.fields, 8);
   const hintBind = ctx.readField(component.fields, 9);
+  const storeRaw = ctx.readField(component.fields, 11);
+  const cancelWhen = ctx.readField(component.fields, 12);
+  const fileStore = storeRaw == null ? null : requireString(storeRaw, 'FileInput.file_store');
+  if (fileStore === '') throw new DisplayError('FileInput.file_store must name a store');
 
-  // multiple=false but max_files>1 is contradictory - enforce consistency.
-  if (!multiple && maxFiles > 1) {
-    throw new TypeError('FileInput.multiple=false requires max_files=1');
-  }
+  checkLimits('FileInput', { max_files: maxFiles, multiple });
 
   const wrapper = document.createElement('div');
   wrapper.classList.add('tf-file-input-field');
@@ -189,7 +190,7 @@ function renderFileInput(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('FileInput.a11y.label must resolve to non-blank string');
+      throw new DisplayError('FileInput.a11y.label must resolve to non-blank string');
     }
     const applyAria = () => {
       const v = resolveBindRef(component.a11y.label, ctx.store);
@@ -247,9 +248,17 @@ function renderFileInput(component, ctx) {
   renderStoreFiles();
   ctx.registerCleanup(ctx.store.subscribe(bindPath, renderStoreFiles));
 
+  // The SDK exposes UploadError to WASM. A rejected selection must reach
+  // that same handler before any bytes have left the browser.
+  wrapper.addEventListener('reject', (e) => {
+    wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_error', {
+      bubbles: false, detail: e.detail,
+    }));
+  });
+
   // FileList validation → emit 'files_selected' with metadata or 'reject'.
   // Zwraca tablicę zwalidowanych `File` (do uploadu) albo `null` przy odrzuceniu.
-  const validateAndEmit = (files) => {
+  const validateAndEmit = (files, selectionId) => {
     if (!files || files.length === 0) return null;
     const arr = Array.from(files);
     if (arr.length > maxFiles) {
@@ -300,6 +309,7 @@ function renderFileInput(component, ctx) {
         detail: {
           value: meta,
           kind: 'files',
+          selection_id: selectionId,
           upload_action_id: uploadActionId,
         },
       })
@@ -311,11 +321,10 @@ function renderFileInput(component, ctx) {
   // instancji; serwer i tak waliduje własność (org z sesji + otwarty panel).
   const addonId = ctx.store && ctx.store.addon_id;
 
-  // Token przerwania bieżącej sekwencji uploadu. Tworzymy nowy obiekt na każdą
-  // sekwencję `uploadFiles`; ustawienie `.aborted` (cleanup renderera albo nowy
-  // wybór plików) przerywa pętlę MIĘDZY fragmentami - nie wysyłamy kolejnych i
-  // nie startujemy następnego pliku. Współdzielony obiekt (nie goła zmienna), bo
-  // stara sekwencja musi widzieć przerwanie nawet gdy ruszyła już nowa.
+  // Abort controller of the running upload sequence, new for every
+  // `uploadFiles`; aborting it (renderer cleanup or a new pick) stops the
+  // piece in flight and starts no further file. A per-sequence object, so an
+  // old sequence sees its abort even after a new one started.
   let activeUpload = null;
 
   // Signature (name:size list) of the selection currently being uploaded.
@@ -324,130 +333,94 @@ function renderFileInput(component, ctx) {
   // this guard the second run aborts the upload the first one started and the
   // multi-file pick silently truncates to whatever raced through first.
   let activeSig = null;
+  if (cancelWhen != null) {
+    ctx.registerCleanup(subscribeBindRef(cancelWhen, ctx.store, () => {
+      if (resolveBindRef(cancelWhen, ctx.store) !== true) return;
+      activeUpload?.abort();
+      activeSig = null;
+    }));
+  }
   const fileSig = (files) =>
     files && files.length
       ? Array.from(files).map((f) => `${f.name}:${f.size}`).join('|')
       : '';
 
-  // Generyczny chunked upload JEDNEGO pliku do document store addona. Czytamy
-  // PER FRAGMENT (`file.slice(start, end).arrayBuffer()`) - nigdy nie buforujemy
-  // całego pliku w RAM, więc upload setek MiB nie wywala karty (anty-OOM). Każdy
-  // fragment 256 KiB → AddonDocumentUploadChunkRequest. Emituje `upload_progress`
-  // (pasek), a na końcu `upload_complete` z `doc_ref` (eventDispatcher przekaże
-  // to do addona jako action params {doc_ref, filename, mime, name, size}) albo
-  // `upload_error`. Bajtów NIE wkładamy w detail eventu.
-  const uploadOne = async (file, token) => {
+  // Chunked upload of ONE file into the addon's document store
+  // (lib/addon-files.js: one piece in memory at a time). Emits
+  // `upload_progress`, then `upload_complete` with `doc_ref` (the
+  // eventDispatcher hands it to the addon as action params {doc_ref,
+  // filename, mime, name, size}) or `upload_error`. Bytes never enter an
+  // event detail.
+  const uploadOne = async (file, token, selection) => {
     const filename = file.name || 'plik';
     const mime = file.type || 'application/octet-stream';
     const total = typeof file.size === 'number' ? file.size : Number(file.size || 0);
-    const uploadId = (globalThis.crypto && globalThis.crypto.randomUUID
-      && globalThis.crypto.randomUUID())
-      || `up-${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
-    // total_chunks = ceil(size/CHUNK); pusty plik to wciąż jeden fragment (0 B),
-    // żeby serwer dostał i sfinalizował blob.
-    const totalChunks = Math.max(1, Math.ceil(total / UPLOAD_CHUNK_SIZE));
+    const emit = (name, detail) => wrapper.dispatchEvent(
+      new (globalThis.CustomEvent || globalThis.Event)(name, { bubbles: false, detail: { ...detail, ...selection } }),
+    );
     try {
-      let docRef = null;
-      for (let seq = 0; seq < totalChunks; seq += 1) {
-        if (token.aborted) return false;
-        const start = seq * UPLOAD_CHUNK_SIZE;
-        const end = Math.min(start + UPLOAD_CHUNK_SIZE, total);
-        // Odczyt JEDNEGO wycinka - slice jest leniwy (widok na plik), arrayBuffer
-        // materializuje tylko ten fragment. `slice` zwalniany po wysłaniu.
-        let slice;
-        try {
-          slice = new Uint8Array(await file.slice(start, end).arrayBuffer());
-        } catch (err) {
-          if (token.aborted) return false;
-          wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_error', {
-            bubbles: false,
-            detail: { filename, name: filename, mime, reason: 'read_failed', message: String(err && err.message) },
-          }));
-          return false;
-        }
-        if (token.aborted) return false;
-        const resp = await ApiBinary.one('addonDocumentUploadChunkRequest', {
-          addonId,
-          uploadId,
-          filename,
-          mime,
-          seq,
-          totalChunks,
-          bytes: slice,
-        });
-        if (token.aborted) return false;
-        const sent = end;
-        wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_progress', {
-          bubbles: false,
-          detail: {
+      const docRef = await uploadAddonFile({
+        addonId,
+        fileStore,
+        blob: file,
+        filename,
+        mime,
+        chunkBytes: UPLOAD_CHUNK_SIZE,
+        signal: token.signal,
+        onProgress: (sent) => {
+          if (token.signal.aborted) return;
+          emit('upload_progress', {
             filename, name: filename, mime,
             sent_bytes: sent, total_bytes: total,
             percent: total > 0 ? Math.round((sent / total) * 100) : 100,
-          },
-        }));
-        if (resp && (resp.docRef != null || resp.doc_ref != null)) {
-          docRef = resp.docRef ?? resp.doc_ref;
-        }
-      }
-      if (docRef == null) {
-        wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_error', {
-          bubbles: false,
-          detail: { filename, name: filename, mime, reason: 'no_doc_ref' },
-        }));
-        return false;
-      }
-      // upload_complete - detail trafia do addona jako action params przez
-      // eventDispatcher (component-renderer applyEventHandlers nasłuchuje tej
-      // nazwy EventKind na wrapperze). Kształt zgodny z kontraktem addona.
-      wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_complete', {
-        bubbles: false,
-        detail: {
-          doc_ref: docRef,
-          filename,
-          mime,
-          name: filename,
-          size: total,
+          });
         },
-      }));
+      });
+      if (token.signal.aborted) return false;
+      // upload_complete - its detail reaches the addon as action params
+      // (component-renderer applyEventHandlers listens for this EventKind on
+      // the wrapper).
+      emit('upload_complete', { doc_ref: docRef, filename, mime, name: filename, size: total });
       return true;
     } catch (err) {
-      if (token.aborted) return false;
-      wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_error', {
-        bubbles: false,
-        detail: { filename, name: filename, mime, reason: 'upload_failed', message: String(err && err.message) },
-      }));
+      if (token.signal.aborted) return false;
+      const reason = err?.code === 'read_failed' ? 'read_failed'
+        : err?.code === 'no_reference' ? 'no_doc_ref'
+          : 'upload_failed';
+      const detail = { filename, name: filename, mime, reason };
+      if (reason !== 'no_doc_ref') detail.message = String(err && err.message);
+      emit('upload_error', detail);
       return false;
     }
   };
 
-  // Sekwencyjny upload listy plików: jeden plik na raz (await), łatwiejszy postęp
-  // i mniejsze ryzyko przepełnienia bufora WS. Nowy wybór plików abortuje
-  // poprzednią sekwencję (patrz onChange). Błąd JEDNEGO pliku PRZERYWA sekwencję
-  // (już wyemitował `upload_error`) - świadomy wybór: kolejne pliki często zależą
-  // od poprzednich (np. komplet dokumentów), a ciche kontynuowanie po błędzie
-  // ukryłoby częściowy upload przed addonem.
-  const uploadFiles = async (arr) => {
+  // One selection can outlive an upload_complete handler. Its id also lets
+  // a client discard replies already queued when the user stopped it.
+  const uploadFiles = async (arr, selectionId) => {
     if (!addonId) {
       wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_error', {
         bubbles: false,
-        detail: { reason: 'no_addon_context' },
+        detail: { reason: 'no_addon_context', selection_id: selectionId, selection_last: true },
       }));
       return;
     }
     // Przerwij ewentualną trwającą sekwencję przed startem nowej.
-    if (activeUpload) activeUpload.aborted = true;
-    const token = { aborted: false };
+    if (activeUpload) activeUpload.abort();
+    const token = new AbortController();
     activeUpload = token;
-    for (const f of arr) {
-      if (token.aborted) return;
+    for (const [index, f] of arr.entries()) {
+      if (token.signal.aborted) return;
       // A single file's failure must NOT drop the remaining files - bulk document
       // uploads are independent. uploadOne already emitted `upload_error` for the
       // failed one; keep going so the rest still upload.
-      await uploadOne(f, token);
+      await uploadOne(f, token, { selection_id: selectionId, selection_last: index === arr.length - 1 });
     }
     // Sequence finished cleanly: clear the signature so re-picking the same
     // files later is treated as a fresh, legitimate upload.
-    if (!token.aborted) activeSig = null;
+    if (activeUpload === token) {
+      activeSig = null;
+      activeUpload = null;
+    }
   };
 
   // tf-file-input emits a bubbling 'change' with detail {files}. Block the
@@ -476,13 +449,14 @@ function renderFileInput(component, ctx) {
     // Duplicate `change` for the SAME selection (tf-file-input fires twice):
     // ignore it so it doesn't abort the in-flight upload started by the first.
     const sig = fileSig(files);
-    if (sig && sig === activeSig && activeUpload && !activeUpload.aborted) return;
+    if (sig && sig === activeSig && activeUpload && !activeUpload.signal.aborted) return;
     // Genuinely new selection: abort any in-flight sequence (user changed intent).
-    if (activeUpload) activeUpload.aborted = true;
+    if (activeUpload) activeUpload.abort();
     activeSig = sig || null;
-    const validated = validateAndEmit(files);
+    const selectionId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    const validated = validateAndEmit(files, selectionId);
     if (validated && validated.length > 0) {
-      void uploadFiles(validated);
+      void uploadFiles(validated, selectionId);
       return;
     }
     activeSig = null;
@@ -502,7 +476,7 @@ function renderFileInput(component, ctx) {
   // Cleanup renderera (panel zamknięty / przerenderowany) przerywa upload -
   // pętla nie wyśle kolejnych fragmentów po zwolnieniu kontekstu.
   ctx.registerCleanup(() => {
-    if (activeUpload) activeUpload.aborted = true;
+    if (activeUpload) activeUpload.abort();
   });
 
   return wrapper;
@@ -535,9 +509,7 @@ function renderColorPicker(component, ctx) {
     if (!Array.isArray(allowedTokensRaw)) {
       throw new TypeError('ColorPicker.allowed_tokens: expected Array<ColorToken>');
     }
-    if (allowedTokensRaw.length === 0) {
-      throw new TypeError('ColorPicker.allowed_tokens cannot be empty array');
-    }
+    checkLimits('ColorPicker', { allowed_tokens: allowedTokensRaw });
     return allowedTokensRaw.map((t, i) => requireEnum(t, COLOR_TOKENS, `ColorPicker.allowed_tokens[${i}]`));
   })();
   if (variant === 'tokens_only' && allowedTokens == null) {
@@ -557,7 +529,7 @@ function renderColorPicker(component, ctx) {
     }
     const initial = resolveBindRef(component.a11y.label, ctx.store);
     if (typeof initial !== 'string' || initial.trim().length === 0) {
-      throw new TypeError('ColorPicker.a11y.label must resolve to non-blank string');
+      throw new DisplayError('ColorPicker.a11y.label must resolve to non-blank string');
     }
   }
 

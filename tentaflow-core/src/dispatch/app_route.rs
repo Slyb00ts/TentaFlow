@@ -142,6 +142,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "BusFieldPolicyPreviewRequest",
     "BusGroupDetailRequest",
     "BusGroupListRequest",
+    "BusLogSourcesRequest",
     "BusQuotaGetRequest",
     "BusReplicaListRequest",
     "BusSchemaDerivedGetRequest",
@@ -150,6 +151,9 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "BusSchemaGetRequest",
     "BusSchemaSubjectListRequest",
     "BusSchemaVersionListRequest",
+    "BusStatsExternalScriptRequest",
+    "BusStatsQueryRequest",
+    "BusStatsSettingsGetRequest",
     "BusStatsSnapshotRequest",
     "BusTopicDetailRequest",
     "BusTopicListRequest",
@@ -172,7 +176,12 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "ContainerListRequest",
     "DeploymentListRequest",
     "DeploymentStatusRequest",
-    "FastPathListRequest",
+    "DocumentsBrandKitGetRequest",
+    "DocumentsGeneratedListRequest",
+    "DocumentsGeneratedReadRequest",
+    "DocumentsPurposesListRequest",
+    "DocumentsTemplateInspectRequest",
+    "DocumentsTemplatesListRequest",
     "FlowDetailRequest",
     "FlowExecutionsListRequest",
     "FlowListRequest",
@@ -181,6 +190,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "FlowVersionListRequest",
     "HubEngineListRequest",
     "HubModelSearchRequest",
+    "IamOrganizationsOnNodeRequest",
     "LegalDocumentsListRequest",
     "MapDeviceListRequest",
     "MapSceneListRequest",
@@ -208,7 +218,6 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "OrgStructureHandoverListRequest",
     "OrgStructureHistoryListRequest",
     "OrgStructureMemberListRequest",
-    "PiiRuleListRequest",
     "ProcessDefinitionGetRequest",
     "ProcessDefinitionListRequest",
     "ProcessInstanceGetRequest",
@@ -240,6 +249,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "ProjectStudioKbSearchRequest",
     "ProjectStudioMembersListRequest",
     "ProjectStudioMlLinksListRequest",
+    "ProjectStudioNotesListRequest",
     "ProjectStudioNotificationsListRequest",
     "ProjectStudioProjectExportStatusRequest",
     "ProjectStudioProjectGetRequest",
@@ -280,6 +290,31 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "RobotsListRequest",
     "RoleCatalogGetRequest",
     "RoleCatalogListRequest",
+    "RulesListRequest",
+    "S3AclListRequest",
+    "S3BucketAccessGetRequest",
+    "S3BucketConfigGetRequest",
+    "S3BucketEventsGetRequest",
+    "S3BucketListRequest",
+    "S3BucketRightsRequest",
+    "S3BucketSecurityGetRequest",
+    "S3CertificateGetRequest",
+    "S3HostListRequest",
+    "S3InstanceOverviewRequest",
+    "S3KeyListRequest",
+    "S3KeyRightsRequest",
+    "S3NodeStatusRequest",
+    "S3ObjectHeadRequest",
+    "S3ObjectListRequest",
+    "S3ObjectPurgeStatusRequest",
+    "S3ObjectVersionListRequest",
+    "S3QuotaListRequest",
+    "S3RemovedInstanceKeysListRequest",
+    "S3SecurityGetRequest",
+    "S3SharedBucketListRequest",
+    "S3SpaceTemplateListRequest",
+    "S3SubjectFindRequest",
+    "S3VolumeOrphansRequest",
     "SchedulerJobsListRequest",
     "SchedulerRunsListRequest",
     "ServiceAccountListRequest",
@@ -334,11 +369,10 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "TentaVmJobGetRequest",
     "TentaVmJobsListRequest",
     "TlsStatusRequest",
-    "TtsRuleListRequest",
     "VoiceProfileListRequest",
 ];
 
-fn is_read_only_variant(variant: &str) -> bool {
+pub(crate) fn is_read_only_variant(variant: &str) -> bool {
     READ_ONLY_VARIANTS.binary_search(&variant).is_ok()
 }
 
@@ -445,6 +479,12 @@ pub async fn forward_to_node(
             "a forwarded request cannot be forwarded again",
         ));
     }
+    let decoded = decode_body(&body_cbor).ok();
+    // A journal browse goes only to a node whose build vets it (TB-05 D3):
+    // an older executor would answer rows of every topic and audit nothing.
+    if let Some(body) = &decoded {
+        crate::dispatch::bus::check_forward_target(node_id, body).await?;
+    }
     let org = ctx.org_context.as_ref().ok_or_else(|| {
         ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
     })?;
@@ -482,8 +522,9 @@ pub async fn forward_to_node(
     })
     .map_err(|e| remote_proxy::assertion_denied(&e))?;
 
-    let variant = decode_body(&body_cbor)
-        .map(|body| crate::dispatch::variant_name_of(&body))
+    let variant = decoded
+        .as_ref()
+        .map(crate::dispatch::variant_name_of)
         .unwrap_or("unknown");
 
     let response = iroh

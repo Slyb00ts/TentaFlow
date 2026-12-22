@@ -17,14 +17,15 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  rehostUpdate,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
+import { TONES } from './data-chart-shared.js';
 
 const BUTTON_VARIANTS = new Set([
   'primary', 'secondary', 'tertiary', 'ghost', 'destructive', 'link',
-]);
-const TONES = new Set([
-  'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
 ]);
 const BUTTON_SIZES = new Set(['xs', 'sm', 'md', 'lg']);
 const DENSITIES = new Set(['compact', 'default', 'comfortable']);
@@ -58,7 +59,8 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
 // =============================================================================
 
 export const BUTTON_TAG = 0x0401;
-const BUTTON_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+const BUTTON_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+const ICON_POSITIONS = new Set(['leading', 'top']);
 
 // SDK variant → tf-button variant attribute
 const VARIANT_MAP = {
@@ -107,8 +109,12 @@ function renderButton(component, ctx) {
     DENSITIES,
     'Button.density'
   );
+  const iconPositionRaw = ctx.readField(component.fields, 10);
+  const iconPosition = iconPositionRaw == null
+    ? 'leading'
+    : requireEnum(iconPositionRaw, ICON_POSITIONS, 'Button.icon_position');
 
-  const btn = document.createElement('tf-button');
+  const btn = ctx.host ?? document.createElement('tf-button');
   btn.setAttribute('variant', VARIANT_MAP[variant] || 'primary');
   // Tone is passed as an attribute; tf-button maps it onto the inner .tf-btn so
   // only the real button is painted (host stays layout-neutral).
@@ -126,6 +132,9 @@ function renderButton(component, ctx) {
   if (iconTrailingRaw != null && iconTrailingRaw.kind === 'named' && iconTrailingRaw.name) {
     btn.setAttribute('trailing-icon', iconTrailingRaw.name);
   }
+  // A rehosted button may have been `top` before.
+  if (iconPosition === 'top') btn.setAttribute('icon-position', 'top');
+  else btn.removeAttribute('icon-position');
 
   // Label binding - reactive label attribute on tf-button.
   const applyLabel = () => {
@@ -182,4 +191,5 @@ export function registerActionButtonRenderer() {
   if (!lookupComponentRenderer(BUTTON_TAG)) {
     registerComponentRenderer(BUTTON_TAG, renderButton);
   }
+  if (!lookupComponentUpdater(BUTTON_TAG)) registerComponentUpdater(BUTTON_TAG, rehostUpdate);
 }

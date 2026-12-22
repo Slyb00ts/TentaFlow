@@ -43,13 +43,18 @@ pub struct Text {
     /// this bind and shows a semantic streaming caret; addon declares this
     /// intent instead of animating a cursor with its own CSS.
     pub streaming: Option<BindRef>,
+    /// Ranges of `content` the renderer marks as matches: an array of
+    /// `[start, len]` pairs counted in Unicode scalar values of the displayed
+    /// text. Overlapping or out-of-range pairs are clipped by the renderer.
+    /// A bind so list templates can take the ranges from `__item`.
+    pub highlights: Option<BindRef>,
 }
 
 impl Text {
     pub const TAG: u16 = 0x0201;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut entries: Vec<(u8, Value)> = Vec::with_capacity(8);
+        let mut entries: Vec<(u8, Value)> = Vec::with_capacity(9);
         entries.push((0, encode_to_value(&self.content)?));
         entries.push((1, encode_to_value(&self.style)?));
         if let Some(t) = &self.tone {
@@ -70,6 +75,9 @@ impl Text {
         if let Some(s) = &self.streaming {
             entries.push((7, encode_to_value(s)?));
         }
+        if let Some(h) = &self.highlights {
+            entries.push((8, encode_to_value(h)?));
+        }
         Ok(component(Self::TAG, id, entries))
     }
 
@@ -84,6 +92,7 @@ impl Text {
         let mut max_lines = None;
         let mut format = None;
         let mut streaming = None;
+        let mut highlights = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => content = Some(decode_from_value(v)?),
@@ -94,6 +103,7 @@ impl Text {
                 5 => max_lines = Some(decode_from_value(v)?),
                 6 => format = Some(decode_from_value(v)?),
                 7 => streaming = Some(decode_from_value(v)?),
+                8 => highlights = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Text", *other)),
             }
         }
@@ -106,6 +116,7 @@ impl Text {
             max_lines,
             format,
             streaming,
+            highlights,
         })
     }
 }

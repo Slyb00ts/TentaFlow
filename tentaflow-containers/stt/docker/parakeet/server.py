@@ -24,6 +24,37 @@ app = FastAPI()
 _asr_model: Optional["nemo_asr.models.ASRModel"] = None
 
 
+def language_refusal(language: Optional[str]) -> Optional[JSONResponse]:
+    """Refuses a language the model cannot be held to. Parakeet takes no
+    language argument: the multilingual v3 identifies the language itself,
+    so an explicit one is refused rather than silently answered in whatever
+    it detected; the other checkpoints only ever produce English."""
+    if not language or language == "auto":
+        return None
+    if "parakeet-tdt-0.6b-v3" in MODEL_NAME:
+        code = "language_not_enforceable"
+        message = (
+            f"model {MODEL_NAME} detects the language itself and cannot be "
+            f"held to '{language}'"
+        )
+    elif language.lower() == "en":
+        return None
+    else:
+        code = "unsupported_language"
+        message = f"model {MODEL_NAME} transcribes English only, not '{language}'"
+    return JSONResponse(
+        status_code=400,
+        content={
+            "error": {
+                "message": message,
+                "type": "invalid_request_error",
+                "param": "language",
+                "code": code,
+            }
+        },
+    )
+
+
 def get_model():
     global _asr_model
     if _asr_model is None:
@@ -56,6 +87,9 @@ async def transcribe(
     language: Optional[str] = Form(None),
     response_format: Optional[str] = Form("json"),
 ):
+    refusal = language_refusal(language)
+    if refusal is not None:
+        return refusal
     data = await file.read()
     # zapisz do tmp WAV zeby NeMo zjadl dowolny format
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:

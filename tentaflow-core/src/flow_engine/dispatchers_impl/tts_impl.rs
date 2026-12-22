@@ -17,6 +17,7 @@ use crate::flow_engine::blob_store::BlobStore;
 use crate::flow_engine::dispatchers::{TtsDispatcher, TtsRequest, TtsResponse, TtsStreamChunk};
 use crate::flow_engine::envelope::FinishReason;
 use crate::services::runtime::context::ExecutionContext as RuntimeContext;
+use crate::services::runtime::executor::TtsOutput;
 
 /// Etap 3c: 100 ms PCM @ 16 kHz mono i16 = 16_000 * 0.1 * 2 bajty = 3200.
 /// Spójne z legacy `routing/tts.rs::TTS_STREAM_CHUNK_BYTES`. Mniejsze
@@ -34,11 +35,8 @@ impl TtsDispatcherImpl {
     pub fn new(runtime: ModelRuntimeSlot, blobs: Arc<dyn BlobStore>) -> Self {
         Self { runtime, blobs }
     }
-}
 
-#[async_trait]
-impl TtsDispatcher for TtsDispatcherImpl {
-    async fn synthesize(&self, req: TtsRequest) -> Result<TtsResponse> {
+    async fn execute(&self, req: TtsRequest, stream_pcm: bool) -> Result<TtsOutput> {
         if req.text.is_empty() {
             return Err(anyhow!("TtsDispatcher: empty text"));
         }
@@ -58,17 +56,26 @@ impl TtsDispatcher for TtsDispatcherImpl {
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.private_documents = provenance.private_documents;
         let runtime = self
             .runtime
             .read()
             .as_ref()
             .cloned()
             .ok_or_else(|| anyhow!("TtsDispatcher: ModelRuntimeExecutor not wired"))?;
-        let result = runtime
-            .execute_tts(api_req, &mut rctx)
+        runtime
+            .execute_tts(api_req, &mut rctx, stream_pcm)
             .await
-            .map_err(|e| super::dispatcher_failure("TtsDispatcher", e.into_anyhow()))?;
+            .map_err(|e| super::dispatcher_failure("TtsDispatcher", e.into_anyhow()))
+    }
+}
 
+#[async_trait]
+impl TtsDispatcher for TtsDispatcherImpl {
+    async fn synthesize(&self, req: TtsRequest) -> Result<TtsResponse> {
+        let TtsOutput::Complete(result) = self.execute(req, false).await? else {
+            anyhow::bail!("Expected a complete TTS response");
+        };
         let mime = format_to_mime(&result.format);
         let blob_ref = self.blobs.put(result.bytes, &mime).await?;
 
@@ -79,17 +86,43 @@ impl TtsDispatcher for TtsDispatcherImpl {
         })
     }
 
-    /// Etap 3c: streaming TTS. Backend blocking syntezuje całość, my
-    /// tniemy buffer na chunki ~100ms PCM (`TTS_STREAM_CHUNK_BYTES`)
-    /// i emitujemy. WAV header strip dla PCM container - pierwszy
-    /// chunk niesie cały RIFF nagłówek, kolejne to surowe PCM.
-    /// Cancel via `req.cancel_token`: między chunkami sprawdzamy
-    /// `is_cancelled()`; klient disconnect → wcześniejszy EOF.
+    /// VoxCPM2 delivers PCM while decoding. Other engines provide complete files.
     async fn stream_synthesize(
         &self,
         req: TtsRequest,
     ) -> Result<BoxStream<'static, Result<TtsStreamChunk>>> {
         let cancel = req.cancel_token.clone();
+        if matches!(req.model.as_str(), "voxcpm2" | "voxcpm2-q4-k") {
+            use futures::StreamExt;
+            let TtsOutput::Pcm(mut frames) = self.execute(req, true).await? else {
+                anyhow::bail!("Expected a VoxCPM2 stream");
+            };
+            return Ok(Box::pin(async_stream::try_stream! {
+                while let Some(frame) = tokio::select! {
+                    _ = cancel.cancelled() => None,
+                    frame = frames.next() => frame,
+                } {
+                    yield TtsStreamChunk {
+                        choice_index: 0,
+                        bytes_delta: frame?,
+                        mime: "audio/pcm".into(),
+                        sample_rate: Some(48_000),
+                        finish_reason: None,
+                        text: None,
+                    };
+                }
+                if !cancel.is_cancelled() {
+                    yield TtsStreamChunk {
+                        choice_index: 0,
+                        bytes_delta: Vec::new(),
+                        mime: "audio/pcm".into(),
+                        sample_rate: Some(48_000),
+                        finish_reason: Some(FinishReason::Stop),
+                        text: None,
+                    };
+                }
+            }));
+        }
         let response = self.synthesize(req).await?;
         let mut bytes = self.blobs.get(&response.audio).await?;
 
@@ -120,6 +153,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
                 mime,
                 sample_rate,
                 finish_reason: Some(FinishReason::Stop),
+                text: None,
             };
             return Ok(Box::pin(futures::stream::once(async move { Ok(chunk) })));
         }
@@ -137,6 +171,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
                     } else {
                         None
                     },
+                    text: None,
                 })
             },
         ));

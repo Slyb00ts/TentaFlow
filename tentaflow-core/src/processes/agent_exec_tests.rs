@@ -61,6 +61,7 @@ impl BackgroundFlowRunner for ScriptedRunner {
         _deadline: Option<std::time::Instant>,
         _cancel: CancellationToken,
         _progress: Arc<dyn ProgressSink>,
+        _settle: Arc<crate::flow_engine::node_adapter::RunSettle>,
         scope: String,
     ) -> anyhow::Result<AgentFlowOutcome> {
         {

@@ -22,6 +22,7 @@ import {
   requireEnum, requireBool, requireU16, assertOnlyKnownFields,
   parseChartSeries, parseChartAxis, parseChartLegend, parseChartTooltip,
 } from './data-chart-shared.js';
+import { checkLimits } from './ui-limits.js';
 
 export const LINE_CHART_TAG = 0x0216;
 const LINE_CHART_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7]);
@@ -98,16 +99,9 @@ export function bridgeChartEvents(el, pairs) {
 
 export function parseLineChartLikeSeries(component, ctx, name) {
   const seriesRaw = ctx.readField(component.fields, 0);
-  if (!Array.isArray(seriesRaw) || seriesRaw.length === 0) {
-    throw new TypeError(`${name}.series: expected non-empty Array<ChartSeries>`);
-  }
-  const series = seriesRaw.map((s, i) => parseChartSeries(s, `${name}.series[${i}]`));
-  const seenIds = new Set();
-  for (const s of series) {
-    if (seenIds.has(s.id)) throw new TypeError(`${name}.series: duplicate id '${s.id}'`);
-    seenIds.add(s.id);
-  }
-  return series;
+  if (!Array.isArray(seriesRaw)) throw new TypeError(`${name}.series: expected Array<ChartSeries>`);
+  checkLimits(name, { series: seriesRaw });
+  return seriesRaw.map((s, i) => parseChartSeries(s, `${name}.series[${i}]`));
 }
 
 function renderLineChart(component, ctx) {
@@ -129,7 +123,7 @@ function renderLineChart(component, ctx) {
   const zoom = requireEnum(ctx.readField(component.fields, 5), CHART_ZOOM_MODES, 'LineChart.zoom');
   const brush = requireBool(ctx.readField(component.fields, 6), 'LineChart.brush');
   const heightPx = requireU16(ctx.readField(component.fields, 7), 'LineChart.height_px');
-  if (heightPx === 0) throw new TypeError('LineChart.height_px must be > 0');
+  checkLimits('LineChart', { height_px: heightPx });
 
   const el = document.createElement('tf-line-chart');
   el.locale = ctx.locale;

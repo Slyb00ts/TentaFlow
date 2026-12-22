@@ -111,6 +111,7 @@
 
 /* Podsumowanie. */
 .meet-summary-text {
+  white-space: pre-line;
   font-size: 13.5px; line-height: 1.65;
   color: var(--text-2);
 }
@@ -131,6 +132,16 @@
   width: 6px; height: 6px; border-radius: 50%;
   background: var(--accent-2);
 }
+.meet-note-actions {
+  margin: 0;
+  padding-inline-start: 22px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.meet-note-actions li { padding: 6px 0; }
+.meet-note-actions li::marker { color: var(--accent-2); font-weight: 600; }
 .meet-summary-update {
   font-size: 11px; color: var(--text-3);
   margin-top: 14px;

@@ -124,7 +124,7 @@ impl WorkerFleet {
     /// (e.g. the worker count shrank), caches the mapping and registers the
     /// relay stream factories. Returns `None` for cameras that stay local.
     pub fn claim_persisted(self: &Arc<Self>, pool: &DbPool, row: &CameraRow) -> Option<u32> {
-        if row.vendor == "webrtc" {
+        if row.vendor == tentaflow_sdk_spec::CameraVendor::Webrtc {
             return None;
         }
         let slot = match row.vision_worker_slot {

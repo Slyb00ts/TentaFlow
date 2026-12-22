@@ -13,27 +13,44 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::flow_engine::node_adapter::ExecutionContext;
+
 use crate::db::models::{DbConversationMessage, NewConversationMessage};
 use crate::flow_engine::envelope::{ChatMessage, ChatMessageContent, ChatRole, MessagePart};
 
 #[async_trait]
 pub trait ConversationHistoryStore: Send + Sync {
     /// Pobierz ostatnie `limit` wiadomości dla sesji. Pusta lista gdy brak.
-    async fn recent(&self, session_id: &str, limit: u32) -> Result<Vec<ChatMessage>>;
+    async fn recent(
+        &self,
+        session_id: &str,
+        limit: u32,
+        ctx: Option<&ExecutionContext>,
+    ) -> Result<Vec<ChatMessage>>;
 
     /// Number of stored messages of the session.
     async fn count(&self, session_id: &str) -> Result<u64>;
 
     /// The session's first message and its newest `newest` messages, oldest
     /// first, each with its position and the fragments it cites.
-    async fn conversation(&self, session_id: &str, newest: u32) -> Result<Vec<StoredMessage>>;
+    async fn conversation(
+        &self,
+        session_id: &str,
+        newest: u32,
+        ctx: Option<&ExecutionContext>,
+    ) -> Result<Vec<StoredMessage>>;
 
     /// Dopisz pojedynczą wiadomość do historii (durable).
     async fn append(&self, session_id: &str, message: ChatMessage) -> Result<()>;
 
     /// Dopisz całą deltę tury jednym transakcyjnym batchem (durable,
     /// idempotentny na retry przez UNIQUE(session_id, seq)).
-    async fn append_batch(&self, session_id: &str, messages: &[ChatMessage]) -> Result<()>;
+    async fn append_batch(
+        &self,
+        session_id: &str,
+        messages: &[ChatMessage],
+        ctx: Option<&ExecutionContext>,
+    ) -> Result<()>;
 }
 
 /// One stored message of a conversation as a whole-conversation reader sees it.
@@ -138,6 +155,7 @@ impl EncodedMessage {
             payload_ref: self.payload_ref.as_deref(),
             payload_kind: self.payload_kind,
             node_id: self.node_id.as_deref(),
+            document_access: None,
         }
     }
 }

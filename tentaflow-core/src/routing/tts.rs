@@ -72,7 +72,7 @@ impl Router {
         // mangled prosody. The router cleans here (not the executor)
         // because the rules are DB-backed and per-deployment.
         let cleaned_input = if let Some(ref db) = self.db {
-            crate::tts::clean_cache::clean(&request.input, db)
+            crate::tts::clean_cache::clean(&request.input, request.language.as_deref(), db)
         } else {
             request.input.clone()
         };

@@ -5,6 +5,8 @@
 
 import './_dom-test-harness.js';
 import '../components/tf-tree.js';
+import '../components/tf-button.js';
+import '../components/tf-menu.js';
 import { StateStore } from './state-store.js';
 import {
   ComponentRenderer,
@@ -16,6 +18,11 @@ import {
 } from './data-tree-empty-renderer.js';
 
 const results = [];
+// tf-menu adopts controls.css in its shadow root when the tree is mounted.
+globalThis.Document = window.Document;
+const hostFetch = globalThis.fetch;
+globalThis.fetch = (url, init) => hostFetch(
+  url === '/css/controls.css' ? new URL('../../css/controls.css', import.meta.url) : url, init);
 function test(name, fn) {
   try { fn(); results.push({ name, ok: true }); }
   catch (err) { results.push({ name, ok: false, err }); }
@@ -75,6 +82,83 @@ test('Tree renderuje flat root nodes', () => {
   ]));
   assertEq(el.querySelector('.tf-tree').getAttribute('role'), 'tree');
   assertEq(el.querySelectorAll('.tf-tree__node').length, 2);
+});
+
+test('Tree parent chains break at the smallest cycle id and flatten in preorder at level 16', () => {
+  setup();
+  const store = makeStore();
+  const entry = (parent_id, position = 'x') => ({ parent_id, position, label: 'item' });
+  const nodes = {
+    '0': entry('z'), z: entry('Z'), Z: entry('z'), a: entry('missing'), self: entry('self', 'Z'),
+  };
+  // Store the deepest node first so the first parent walk must cover the entire chain.
+  for (let i = 11999; i >= 0; i--) nodes['n' + i] = entry(i ? 'n' + (i - 1) : null, 'A');
+  nodes.last = entry('n14', 'B');
+  store.applySnapshot({ entries: [{ path: PATH('nodes'), value: nodes }], state_revision: 0 });
+  const wrapper = makeEngine(store).render(comp(TREE_TAG, [
+    [0, PATH('nodes')], [1, { kind: 'literal', value: [] }], [3, 'default'], [4, false],
+  ]));
+  const roots = wrapper.querySelector('tf-tree').nodes;
+  assertEq(roots.map(n => n.id), ['n0', 'self', 'Z', 'a']);
+  assertEq(roots[2].children[0].children[0].id, '0');
+  let list = roots;
+  for (let i = 0; i < 15; i++) list = list[0].children;
+  assertEq([list[0].id, list.at(-2).id, list.at(-1).id, list.length], ['n15', 'n11999', 'last', 11986]);
+  assert(list.every(n => !n.children));
+});
+
+test('Tree merges and moves keep the focused controls and route the menu to the live row', () => {
+  setup();
+  const store = makeStore();
+  const path = PATH('nodes');
+  const a = { label: 'A', position: 'a', count: 1n, icon: { kind: 'named', name: 'folder' }, menu: ['edit'] };
+  const b = { label: 'B', position: 'b', count: 2n, menu: [] };
+  store.applySnapshot({ entries: [{ path, value: { a, b } }], state_revision: 0 });
+  const items = ['edit', 'remove'].map(id => [[0, id], [1, { kind: 'literal', value: id }], [5, false], [7, false]]);
+  const host = makeEngine(store).render(comp(TREE_TAG, [
+    [0, path], [1, { kind: 'literal', value: ['b'] }], [3, 'with_icons'], [4, false], [5, items],
+  ]));
+  document.body.appendChild(host);
+  const picks = [];
+  host.addEventListener('contextmenu', e => picks.push(e.detail));
+  const menu = host.querySelector('tf-menu');
+  const tree = host.querySelector('tf-tree');
+  const row = tree.querySelector('[data-node-id=a] .tf-tree__row');
+  const icon = row.querySelector('.tf-tree__icon');
+  const count = row.querySelector('.tf-tree__count').firstChild;
+  const trigger = row.querySelector('.tf-tree__more');
+  const control = trigger.querySelector('button');
+  control.focus();
+  const observer = new window.MutationObserver(() => {});
+  observer.observe(tree, { subtree: true, childList: true, characterData: true, attributes: true });
+  const merge = value => ({ path, op: { kind: 'merge_map', value } });
+  const remove = id => ({ path: PATH('nodes', id), op: { kind: 'delete' } });
+  let rev = 0;
+  const patch = (...ops) => assert(store.applyPatch({ base_revision: rev, new_revision: ++rev, ops }));
+  patch(merge({ a: { ...a, count: 3n } }), { path: PATH('nodes', 'a', 'count'), op: { kind: 'set', value: 4n } });
+  const mutations = observer.takeRecords();
+  assertEq(mutations.map(m => m.type), ['characterData']);
+  assert(mutations[0].target === count && count.data === '4');
+  patch(merge({ a: { ...a, count: 4n } }));
+  assertEq(observer.takeRecords().length, 0);
+  observer.disconnect();
+  patch(merge({ a: { ...a, parent_id: 'b' }, c: { ...b, position: 'c' } }));
+  assert(tree.querySelector('[data-node-id=b] [data-node-id=a] .tf-tree__row') === row);
+  assert(row.querySelector('.tf-tree__icon') === icon && document.activeElement === control);
+  assertEq(row.parentNode.getAttribute('data-depth'), '1');
+  control.click();
+  assert(menu.hasAttribute('open'));
+  patch(merge({ a: { ...a, parent_id: 'b', label: 'Renamed', menu: ['remove'] } }), remove('c'));
+  assert(menu.querySelector('[action=edit]').hidden);
+  menu.querySelector('[action=remove] [role=menuitem]').click();
+  assertEq(picks, [{ node_id: 'a', node_label: 'Renamed', id: 'remove' }]);
+  patch(remove('b'));
+  assert(tree.querySelector('[data-depth="0"] .tf-tree__row') === row);
+  control.click();
+  patch(remove('a'));
+  assert(!menu.hasAttribute('open'));
+  menu.querySelector('[action=remove] [role=menuitem]').click();
+  assertEq(picks.length, 1);
 });
 
 test('Tree expanded node pokazuje children', () => {
@@ -199,6 +283,46 @@ test('Tree selected_id BindRef → aria-selected highlight', () => {
   ]));
   const b = el.querySelector('[data-node-id=b]');
   assertEq(b.getAttribute('aria-selected'), 'true');
+});
+
+// Every click on a note's folder used to rebuild the whole tree.
+test('Tree selection moves the mark and the tab stop, and keeps every row', () => {
+  setup();
+  const store = makeStore();
+  store.applySnapshot({
+    entries: [
+      { path: PATH('nodes'), value: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }] },
+      { path: PATH('exp'), value: [] },
+      { path: PATH('sel'), value: 'a' },
+    ],
+    state_revision: 0, truncated: false,
+  });
+  const el = makeEngine(store).render(comp(TREE_TAG, [
+    [0, PATH('nodes')], [1, { kind: 'bound', path: PATH('exp') }],
+    [2, { kind: 'bound', path: PATH('sel') }], [3, 'default'], [4, false],
+  ]));
+  const rows = [...el.querySelectorAll('.tf-tree__row')];
+  const marked = () => [...el.querySelectorAll('[aria-selected="true"]')].map((n) => n.getAttribute('data-node-id'));
+  const stops = () => rows.map((r) => r.getAttribute('tabindex')).join();
+  assertEq(marked().join(), 'a');
+  assertEq(stops(), '0,-1,-1');
+  store.applyPatch({ base_revision: 0, new_revision: 1, ops: [{ path: PATH('sel'), op: { kind: 'set', value: 'c' } }] });
+  assert([...el.querySelectorAll('.tf-tree__row')].every((r, i) => r === rows[i]));
+  assertEq(marked().join(), 'c');
+  assertEq(stops(), '-1,-1,0');
+  document.body.appendChild(el);
+  rows[2].focus();
+  const tree = el.querySelector('tf-tree');
+  tree.nodes = [{ id: 'a', children: [{ id: 'child' }] }, { id: 'b', count: 2 }, { id: 'c', label: 'C' }];
+  tree.expandedIds = ['a'];
+  const child = el.querySelector('[data-node-id=child]');
+  assert(child);
+  tree.nodes = [{ id: 'a', children: [{ id: 'child' }] }, { id: 'b', count: 3 }, { id: 'c', label: 'C' }];
+  assert(el.querySelector('[data-node-id=child]') === child);
+  assertEq(rows[1].querySelector('.tf-tree__count').textContent, '3');
+  tree.expandedIds = [];
+  assert(!child.isConnected && document.activeElement === rows[2]);
+  el.remove();
 });
 
 test('Tree lazy_load=true + has_children=true bez children renderuje caret', () => {

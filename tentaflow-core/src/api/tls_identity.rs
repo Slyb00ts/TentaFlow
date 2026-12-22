@@ -2,7 +2,7 @@
 // File: api/tls_identity.rs - per-installation HTTPS certificate (rcgen)
 //
 // Generates an EC P-256 self-signed certificate into `<data>/tls/{cert,key}.pem`
-// on first start, with SANs covering localhost, the hostname, every local IP
+// on first start, with SANs covering localhost, the hostname, local addresses
 // and `[server.tls] extra_sans`. The certificate is regenerated when the
 // desired SAN set is no longer covered (IPs changed). The certificate embedded
 // in the binary is only an emergency fallback when the data dir is unusable.
@@ -69,8 +69,8 @@ impl std::fmt::Display for San {
     }
 }
 
-/// Desired SAN set for this host: localhost, hostname, loopback, every address
-/// of every interface that is up (IPv4 and IPv6), plus `extra_sans`.
+/// Include active interface addresses except scoped IPv6 link-local addresses.
+/// Explicit hostnames and `extra_sans` are always considered separately.
 pub fn desired_sans(hostname: &str, extra_sans: &[String]) -> BTreeSet<San> {
     let mut sans = BTreeSet::new();
     sans.insert(San::Dns("localhost".into()));
@@ -92,7 +92,11 @@ pub fn desired_sans(hostname: &str, extra_sans: &[String]) -> BTreeSet<San> {
             sans.insert(San::Ip(IpAddr::V4(net.addr())));
         }
         for net in &iface.ipv6 {
-            sans.insert(San::Ip(IpAddr::V6(net.addr())));
+            // macOS rotates link-local addresses on peer interfaces. Including
+            // them would invalidate browser trust on unrelated Wi-Fi restarts.
+            if !net.addr().is_unicast_link_local() {
+                sans.insert(San::Ip(IpAddr::V6(net.addr())));
+            }
         }
     }
     for extra in extra_sans {

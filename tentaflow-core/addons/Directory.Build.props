@@ -16,6 +16,9 @@
     <PackageReference Include="runtime.$(NETCoreSdkRuntimeIdentifier).Microsoft.DotNet.ILCompiler.LLVM" Version="$(IlcLlvmVersion)" />
   </ItemGroup>
 
+  <!-- [ServerFn] exports and server_fns.cbor (SPEC §3.8). -->
+  <Import Project="$(MSBuildThisFileDirectory)../../tentaflow-sdk-dotnet/TentaFlow.Sdk/build/TentaFlow.ServerFns.targets" />
+
   <Target Name="TentaflowCheckIlcLlvmVersion" BeforeTargets="CollectPackageReferences;Restore">
     <Error Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(IlcLlvmVersion)', '^[0-9]+\.[0-9]+\.[0-9]+[-.0-9A-Za-z]*$'))"
            Text="DOTNET_ILCOMPILER_LLVM_VERSION is missing or malformed in $(TentaflowVersionsFile)." />

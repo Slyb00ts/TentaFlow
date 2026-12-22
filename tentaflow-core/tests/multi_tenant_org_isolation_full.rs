@@ -327,7 +327,6 @@ fn audit_log_for_addon_in_org_a_carries_org_id_a() {
         oauth_refresh_guard: Arc::new(
             tentaflow_core::addon::oauth_refresh_guard::OAuthRefreshGuard::new(),
         ),
-        ui_panels: None,
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         wasi: wasmtime_wasi::WasiCtxBuilder::new().build_p1(),
     };

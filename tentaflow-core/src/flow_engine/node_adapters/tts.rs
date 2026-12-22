@@ -2,16 +2,15 @@
 // Plik: flow_engine/node_adapters/tts.rs
 // Opis: TtsNodeAdapter - JEDEN node TTS obsługujący oba tryby:
 //   * blocking (NodeAdapter): cały tekst → audio za jednym razem.
-//   * streaming (StreamingNodeAdapter): konsumuje stream LLM, buforuje tokeny w
-//     całe zdania, czyści (ctx.tts_cleaning) i syntetyzuje audio per zdanie -
-//     pierwsze audio dociera po pierwszym zdaniu (niska latencja). W tym czasie
-//     już zbiera kolejne zdanie. `forward_text=true` przepuszcza też oryginalny
-//     tekst (do bąbla) obok audio. Oba tryby robią cleaning, więc osobny node
-//     `tts_clean` nie jest wymagany przy używaniu samego TTS.
+//   * streaming: batch speech independently of the forwarded text stream.
+//     VoxCPM2 needs continuous context across sentences to preserve timbre.
+//     Both modes clean the text before synthesis.
 // Tekst źródłowy trafia do artifacts['source_text'] (blocking) dla downstream.
 // Gdy envelope.meta[META_OUTPUT_AUDIO] != "true" node jest przezroczysty:
 // tekst/delty LLM płyną 1:1 bez cleaningu i bez rozwiązywania modelu TTS.
 // =============================================================================
+
+mod tempo;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
@@ -19,7 +18,6 @@ use futures::stream::{BoxStream, StreamExt};
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc;
-use tracing::debug;
 
 use crate::flow_engine::dispatchers::TtsRequest;
 use crate::flow_engine::envelope::{
@@ -38,6 +36,44 @@ const SENTENCE_TERMINATORS: &[char] = &['.', '!', '?', '…', ';', '\n'];
 
 /// Maks znaków bufora przed forced flush gdy zdanie nie ma terminatora.
 const DEFAULT_MAX_BUFFER_CHARS: usize = 1000;
+
+/// Byte length of the longest prefix of `buffer` that ends a sentence: a
+/// terminator followed by whitespace, or a newline. A terminator with nothing
+/// after it yet is not an end: model tokens cut "mamom.pl" or "3.14" after the
+/// dot, and synthesizing at that point spoke half a word in each chunk.
+fn sentence_prefix_len(buffer: &str) -> usize {
+    let mut end = 0;
+    let mut chars = buffer.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '\n' {
+            end = i + 1;
+        } else if SENTENCE_TERMINATORS.contains(&c) {
+            if let Some(&(_, next)) = chars.peek() {
+                if next.is_whitespace() {
+                    end = i + c.len_utf8();
+                }
+            }
+        }
+    }
+    end
+}
+
+/// Independent VoxCPM2 calls reset speaker context even with the same reference
+/// and seed. Bound the wait for long replies while keeping short ones intact.
+fn voxcpm_prefix_len(buffer: &str, limit: usize, finished: bool) -> usize {
+    let Some((end, _)) = buffer.char_indices().nth(limit) else {
+        return if finished { buffer.len() } else { 0 };
+    };
+    let prefix = &buffer[..end];
+    let sentence = sentence_prefix_len(prefix);
+    if sentence > 0 {
+        return sentence;
+    }
+    prefix
+        .rfind(char::is_whitespace)
+        .filter(|&i| i > 0)
+        .unwrap_or(end)
+}
 
 pub struct TtsNodeAdapter;
 
@@ -84,6 +120,15 @@ impl TtsNodeAdapter {
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
+    }
+
+    fn pick_voice(node: &FlowNode, envelope: &FlowEnvelope, model: &str) -> Option<String> {
+        if matches!(model, "voxcpm2" | "voxcpm2-q4-k") {
+            if let Some(voice) = envelope.meta.get("assistant_voice").and_then(|v| v.as_str()) {
+                return Some(voice.to_owned());
+            }
+        }
+        Self::pick_optional_str(node, envelope, "voice")
     }
 
     fn pick_optional_f32(node: &FlowNode, envelope: &FlowEnvelope, key: &str) -> Option<f32> {
@@ -160,18 +205,20 @@ impl NodeAdapter for TtsNodeAdapter {
             }
         };
 
+        let language = Self::pick_optional_str(node, envelope, "language");
         let cleaned = ctx
             .tts_cleaning
-            .clean(&text)
+            .clean(&text, language.as_deref())
             .await
             .map_err(|e| anyhow!("tts adapter cleaning: {e}"))?;
 
+        let model = Self::pick_model(node, envelope)?;
         let req = TtsRequest {
-            model: Self::pick_model(node, envelope)?,
+            voice: Self::pick_voice(node, envelope, &model),
+            model,
             text: cleaned,
-            voice: Self::pick_optional_str(node, envelope, "voice"),
             format: Self::pick_optional_str(node, envelope, "format"),
-            language: Self::pick_optional_str(node, envelope, "language"),
+            language,
             speed: Self::pick_optional_f32(node, envelope, "speed"),
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
@@ -206,10 +253,8 @@ impl NodeAdapter for TtsNodeAdapter {
     }
 }
 
-/// Streaming: LLM stream → audio per zdanie. Buforuje text_delta do granicy
-/// zdania, czyści i syntetyzuje, emituje `EnvelopeDelta::Audio`. `forward_text`
-/// dodatkowo przepuszcza oryginalne delty tekstu (do bąbla). Cancel sprawdzany
-/// przed każdym blocking await.
+/// Forward text independently so waiting for a complete VoxCPM2 utterance
+/// never delays the transcript.
 #[async_trait]
 impl StreamingNodeAdapter for TtsNodeAdapter {
     fn stream_input_kind(&self) -> EnvelopeDeltaKind {
@@ -231,20 +276,34 @@ impl StreamingNodeAdapter for TtsNodeAdapter {
         if !seed_envelope.wants_output_audio() {
             return Ok(upstream);
         }
+        let model = Self::pick_model(node, &seed_envelope)?;
+        let continuous = matches!(model.as_str(), "voxcpm2" | "voxcpm2-q4-k");
+        // Bound each pass below the 2,000-patch (~160 s) decoding budget
+        // for typical Polish speech, leaving room for pauses.
+        // Dense model names and numbers destabilize long VoxCPM2 generations.
+        const VOXCPM_LIMIT: usize = 360;
         let max_buffer_chars = node
             .config
             .get("max_buffer_chars")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
-            .unwrap_or(DEFAULT_MAX_BUFFER_CHARS);
+            .unwrap_or(if continuous {
+                VOXCPM_LIMIT
+            } else {
+                DEFAULT_MAX_BUFFER_CHARS
+            });
         let forward_text = node
             .config
             .get("forward_text")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
 
-        let model = Self::pick_model(node, &seed_envelope)?;
-        let voice = Self::pick_optional_str(node, &seed_envelope, "voice");
+        let voice = Self::pick_voice(node, &seed_envelope, &model);
+        // VoxCPM2 accepts speed but emits identical PCM. Stretch only the
+        // selected assistant, leaving voice previews and other models alone.
+        let spoken = seed_envelope.meta.contains_key("assistant_voice");
+        let slow_doris = continuous
+            && seed_envelope.meta.get("assistant_voice").and_then(|v| v.as_str()) == Some("F5");
         let format = Self::pick_optional_str(node, &seed_envelope, "format");
         let language = Self::pick_optional_str(node, &seed_envelope, "language");
         let speed = Self::pick_optional_f32(node, &seed_envelope, "speed");
@@ -309,234 +368,140 @@ impl StreamingNodeAdapter for TtsNodeAdapter {
             (upstream, None)
         };
 
-        let stream = futures::stream::unfold(
-            (
-                upstream,
-                HashMap::<u32, String>::new(),
-                max_buffer_chars,
-                false, // eof
-                false, // emitted_final
-            ),
-            move |(mut upstream, mut buffers, max_chars, mut eof, mut emitted_final)| {
-                let model = model.clone();
-                let voice = voice.clone();
-                let format = format.clone();
-                let language = language.clone();
-                let user_id = user_id.clone();
-                let user_role = user_role.clone();
-                let provenance = provenance.clone();
-                let cancel = cancel.clone();
-                let tts = tts.clone();
-                let cleaning = cleaning.clone();
-                let blobs = blobs.clone();
-                async move {
-                    loop {
-                        if cancel.is_cancelled() {
-                            return None;
-                        }
-                        if eof {
-                            if let Some(idx) = buffers.keys().next().copied() {
-                                let text = buffers.remove(&idx).unwrap();
-                                if !text.is_empty() {
-                                    match synthesize_chunk(
-                                        &text,
-                                        &model,
-                                        voice.clone(),
-                                        format.clone(),
-                                        language.clone(),
-                                        speed,
-                                        user_id.clone(),
-                                        user_role.clone(),
-                                        provenance.clone(),
-                                        cancel.clone(),
-                                        &tts,
-                                        &cleaning,
-                                        &blobs,
-                                        false,
-                                        idx,
-                                    )
-                                    .await
-                                    {
-                                        Ok(Some(audio)) => {
-                                            return Some((
-                                                Ok(EnvelopeDelta::Audio(audio)),
-                                                (upstream, buffers, max_chars, eof, emitted_final),
-                                            ));
-                                        }
-                                        Ok(None) => continue,
-                                        Err(e) => {
-                                            return Some((
-                                                Err(e),
-                                                (upstream, buffers, max_chars, eof, emitted_final),
-                                            ));
-                                        }
-                                    }
+        let stopped = cancel.clone().cancelled_owned();
+        let stream = async_stream::try_stream! {
+            let mut upstream = upstream;
+            let mut buffers = HashMap::<u32, String>::new();
+            let mut emitted_final = false;
+            loop {
+                let (idx, finished, flush) = match upstream.next().await.transpose()? {
+                    Some(EnvelopeDelta::Llm(chunk)) => {
+                        buffers.entry(chunk.choice_index).or_default().push_str(&chunk.text_delta);
+                        (chunk.choice_index, chunk.finish_reason.is_some(), chunk.flush_speech)
+                    }
+                    Some(other) => {
+                        yield other;
+                        continue;
+                    }
+                    None => {
+                        // Some producers end at EOF without a final delta.
+                        let Some(idx) = buffers.keys().next().copied() else { break };
+                        (idx, true, true)
+                    }
+                };
+                let mut buffer = buffers.remove(&idx).unwrap_or_default();
+                while !buffer.is_empty() {
+                    let ready = if continuous {
+                        voxcpm_prefix_len(&buffer, max_buffer_chars.clamp(1, VOXCPM_LIMIT), finished || flush)
+                    } else if finished || flush || buffer.len() >= max_buffer_chars {
+                        buffer.len()
+                    } else {
+                        sentence_prefix_len(&buffer)
+                    };
+                    if ready == 0 {
+                        buffers.insert(idx, buffer);
+                        break;
+                    }
+                    let rest = buffer.split_off(ready);
+                    let text = std::mem::replace(&mut buffer, rest);
+                    let speech = if spoken { super::llm::spoken::for_synthesis(&text) } else { text.clone() };
+                    let cleaned = cleaning.clean(&speech, language.as_deref()).await
+                        .map_err(|e| anyhow!("tts streaming cleaning: {e}"))?;
+                    if cleaned.trim().is_empty() {
+                        continue;
+                    }
+                    let req = TtsRequest {
+                        model: model.clone(),
+                        text: cleaned,
+                        voice: voice.clone(),
+                        format: format.clone(),
+                        language: language.clone(),
+                        speed,
+                        user_id: user_id.clone(),
+                        user_role: user_role.clone(),
+                        cancel_token: cancel.clone(),
+                        provenance: provenance.clone(),
+                    };
+                    if continuous {
+                        let mut frames = tts.stream_synthesize(req).await?;
+                        let mut transcript = Some(text);
+                        let mut tempo = slow_doris.then(tempo::SpeechTempo::default);
+                        while let Some(frame) = frames.next().await {
+                            let mut audio = frame?;
+                            if let Some(processor) = &mut tempo {
+                                if audio.bytes_delta.len() % 2 != 0 || audio.sample_rate != Some(48_000) {
+                                    Err(anyhow!("Expected 48 kHz PCM16 from VoxCPM2"))?;
                                 }
+                                audio.bytes_delta = processor.process(&audio.bytes_delta, audio.finish_reason.is_some());
+                            }
+                            if audio.bytes_delta.is_empty() {
                                 continue;
                             }
-                            if !emitted_final {
-                                emitted_final = true;
-                                let final_chunk = AudioStreamChunk {
-                                    choice_index: 0,
-                                    bytes_delta: Vec::new(),
-                                    mime: format.clone().unwrap_or_else(|| "audio/wav".into()),
-                                    sample_rate: None,
-                                    finish_reason: Some(FinishReason::Stop),
-                                };
-                                return Some((
-                                    Ok(EnvelopeDelta::Audio(final_chunk)),
-                                    (upstream, buffers, max_chars, eof, emitted_final),
-                                ));
-                            }
-                            return None;
+                            audio.choice_index = idx;
+                            audio.text = transcript.take();
+                            audio.finish_reason = None;
+                            yield EnvelopeDelta::Audio(audio);
                         }
-                        match upstream.next().await {
-                            Some(Ok(EnvelopeDelta::Llm(chunk))) => {
-                                let idx = chunk.choice_index;
-                                let buffer = buffers.entry(idx).or_default();
-                                buffer.push_str(&chunk.text_delta);
-                                let has_terminator = chunk
-                                    .text_delta
-                                    .chars()
-                                    .any(|c| SENTENCE_TERMINATORS.contains(&c));
-                                let over_cap = buffer.len() >= max_chars;
-                                let has_finish = chunk.finish_reason.is_some();
-                                if has_terminator || over_cap || has_finish {
-                                    let drained = std::mem::take(buffer);
-                                    if drained.is_empty() {
-                                        continue;
-                                    }
-                                    match synthesize_chunk(
-                                        &drained,
-                                        &model,
-                                        voice.clone(),
-                                        format.clone(),
-                                        language.clone(),
-                                        speed,
-                                        user_id.clone(),
-                                        user_role.clone(),
-                                        provenance.clone(),
-                                        cancel.clone(),
-                                        &tts,
-                                        &cleaning,
-                                        &blobs,
-                                        has_finish,
-                                        idx,
-                                    )
-                                    .await
-                                    {
-                                        Ok(Some(audio)) => {
-                                            if has_finish {
-                                                emitted_final = true;
-                                            }
-                                            return Some((
-                                                Ok(EnvelopeDelta::Audio(audio)),
-                                                (upstream, buffers, max_chars, eof, emitted_final),
-                                            ));
-                                        }
-                                        Ok(None) => continue,
-                                        Err(e) => {
-                                            return Some((
-                                                Err(e),
-                                                (upstream, buffers, max_chars, eof, emitted_final),
-                                            ));
-                                        }
-                                    }
-                                }
-                                continue;
-                            }
-                            Some(Ok(other)) => {
-                                return Some((
-                                    Ok(other),
-                                    (upstream, buffers, max_chars, eof, emitted_final),
-                                ));
-                            }
-                            Some(Err(e)) => {
-                                return Some((
-                                    Err(e),
-                                    (upstream, buffers, max_chars, eof, emitted_final),
-                                ));
-                            }
-                            None => {
-                                eof = true;
-                                continue;
-                            }
-                        }
+                    } else {
+                        let response = tts.synthesize(req).await?;
+                        let bytes = blobs.get(&response.audio).await?;
+                        let last = finished && buffer.is_empty();
+                        emitted_final |= last;
+                        yield EnvelopeDelta::Audio(AudioStreamChunk {
+                            choice_index: idx,
+                            bytes_delta: bytes,
+                            mime: response.mime,
+                            sample_rate: response.sample_rate,
+                            finish_reason: last.then_some(FinishReason::Stop),
+                            text: Some(text),
+                        });
                     }
                 }
-            },
-        );
-
-        match text_stream {
-            Some(text) => Ok(futures::stream::select(text, stream.boxed()).boxed()),
-            None => Ok(stream.boxed()),
-        }
+            }
+            if !emitted_final {
+                yield EnvelopeDelta::Audio(AudioStreamChunk {
+                    choice_index: 0,
+                    bytes_delta: Vec::new(),
+                    mime: if continuous { "audio/pcm".into() } else { format.unwrap_or_else(|| "audio/wav".into()) },
+                    sample_rate: continuous.then_some(48_000),
+                    finish_reason: Some(FinishReason::Stop),
+                    text: None,
+                });
+            }
+        };
+        let audio: BoxStream<'static, Result<EnvelopeDelta>> = stream.boxed();
+        let output = match text_stream {
+            Some(text) => futures::stream::select(text, audio).boxed(),
+            None => audio,
+        };
+        Ok(output.take_until(stopped).boxed())
     }
 }
 
-/// Helper - clean + synthesize + zwróć AudioStreamChunk z bytes.
-#[allow(clippy::too_many_arguments)]
-async fn synthesize_chunk(
-    text: &str,
-    model: &str,
-    voice: Option<String>,
-    format: Option<String>,
-    language: Option<String>,
-    speed: Option<f32>,
-    user_id: Option<String>,
-    user_role: Option<String>,
-    // §2.5 - the streaming node's own stamp, cloned per chunk.
-    provenance: crate::flow_engine::dispatcher::CallProvenance,
-    cancel: tokio_util::sync::CancellationToken,
-    tts: &Arc<dyn crate::flow_engine::dispatchers::TtsDispatcher>,
-    cleaning: &Arc<dyn crate::flow_engine::dispatchers::TtsCleaningStore>,
-    blobs: &Arc<dyn crate::flow_engine::blob_store::BlobStore>,
-    is_final: bool,
-    choice_index: u32,
-) -> Result<Option<AudioStreamChunk>> {
-    if cancel.is_cancelled() {
-        return Ok(None);
+#[cfg(test)]
+mod tests {
+    use super::{sentence_prefix_len, voxcpm_prefix_len};
+
+    #[test]
+    fn voxcpm_keeps_sentences_together_and_splits_long_replies_losslessly() {
+        let reply = "Cześć.\nJak się masz? Jeszcze jedno zdanie.";
+        assert_eq!(voxcpm_prefix_len(reply, 64, false), 0);
+        assert_eq!(voxcpm_prefix_len(reply, 64, true), reply.len());
+        let split = voxcpm_prefix_len(reply, 24, true);
+        assert_eq!(&reply[..split], "Cześć.\nJak się masz?");
+        assert_eq!(
+            voxcpm_prefix_len(&reply[split..], 24, true),
+            reply.len() - split
+        );
     }
-    let cleaned = cleaning
-        .clean(text)
-        .await
-        .map_err(|e| anyhow!("tts streaming cleaning: {e}"))?;
-    if cleaned.trim().is_empty() {
-        debug!("tts streaming: skip empty cleaned chunk");
-        return Ok(None);
+
+    /// A dot the model's tokens put at the end of a delta inside a word
+    /// ("Mamy-mamom." + "pl") was spoken as two halves in two audio chunks.
+    #[test]
+    fn a_sentence_ends_only_where_whitespace_follows_its_terminator() {
+        assert_eq!(sentence_prefix_len("Strona Mamy-mamom."), 0);
+        let text = "Strona Mamy-mamom.pl, ok. Dalej";
+        assert_eq!(&text[..sentence_prefix_len(text)], "Strona Mamy-mamom.pl, ok.");
+        assert_eq!(sentence_prefix_len("Lista:\n- jeden"), "Lista:\n".len());
     }
-    if cancel.is_cancelled() {
-        return Ok(None);
-    }
-    let req = TtsRequest {
-        model: model.to_string(),
-        text: cleaned,
-        voice,
-        format: format.clone(),
-        language,
-        speed,
-        user_id,
-        user_role,
-        cancel_token: cancel.clone(),
-        provenance,
-    };
-    let response = tts
-        .synthesize(req)
-        .await
-        .map_err(|e| anyhow!("tts streaming synthesize: {e}"))?;
-    let bytes = blobs
-        .get(&response.audio)
-        .await
-        .map_err(|e| anyhow!("tts streaming blob fetch: {e}"))?;
-    Ok(Some(AudioStreamChunk {
-        choice_index,
-        bytes_delta: bytes,
-        mime: response.mime,
-        sample_rate: response.sample_rate,
-        finish_reason: if is_final {
-            Some(FinishReason::Stop)
-        } else {
-            None
-        },
-    }))
 }

@@ -11,20 +11,17 @@
 //     3: inline_structs   (array<InlineEntry>),
 //     4: tagged_unions    (array<UnionEntry>),
 //   }
-//   UnionEntry = {
-//     0: name (tstr), 1: discriminator_key (tstr),
-//     2: variants (array<VariantEntry>),
-//   }
+//   UnionEntry = { 0: name (tstr), 1: variants (array<VariantEntry>) }
 //   VariantEntry = {
-//     0: rust_name (tstr), 1: wire_kind (tstr),
-//     2: fields (array<FieldEntry>),
+//     0: rust_name (tstr), 1: name (tstr), 2: discriminant (u16),
+//     3: fields (array<FieldEntry>),
 //   }
 //   ComponentEntry = {
 //     0: tag (u16), 1: name (tstr), 2: section (tstr),
 //     3: fields (array<FieldEntry>), 4: handlers (array<tstr>),
 //   }
 //   EnumEntry = { 0: name (tstr), 1: variants (array<EnumVariant>) }
-//   EnumVariant = { 0: rust_name (tstr), 1: wire (tstr) }
+//   EnumVariant = { 0: rust_name (tstr), 1: name (tstr), 2: number (u16) }
 //   InlineEntry = { 0: name (tstr), 1: fields (array<FieldEntry>) }
 //   FieldEntry = {
 //     0: key (u8), 1: name (tstr), 2: wire (tstr),

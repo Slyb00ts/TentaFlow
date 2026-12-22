@@ -34,7 +34,6 @@ pub mod org_history;
 pub mod org_structure;
 pub mod org_structure_cover;
 pub mod org_structure_handover;
-pub mod pii;
 pub mod profiling;
 pub mod processes;
 pub mod project_studio;
@@ -42,10 +41,13 @@ pub mod provider_account;
 pub mod map;
 pub mod robot_cloud;
 pub mod sla;
+pub mod s3;
 pub mod storage;
 pub mod stream;
 pub mod tentanas;
 pub mod tentavm;
+pub mod documents;
+pub mod text_rules;
 pub mod tentaquant;
 pub mod token_usage;
 pub mod types;
@@ -68,16 +70,17 @@ pub use bus::{
     BusLeaderMoveResultWire, BusLeaderMoveWire, BusMessagePreviewWire, BusMessagesBrowseResultWire,
     BusOffsetResetMode, BusPartitionInfoWire, BusPartitionOffsetWire, BusPartitionReplicaWire,
     BusPayload, BusQuotaWire, BusRecordSchemaWire, BusReplicaLagWire, BusReplicaNodeWire,
-    BusSchemaSubjectWire, BusSchemaVersionWire, BusStatsSnapshotWire, BusSubjectWire,
-    BusTopicAccessWire, BusTopicConfigWire, BusTopicDlqSeriesWire, BusTopicOptionsWire,
-    BusTopicStatsWire, BusTopicSummaryWire,
+    BusReplicationStatusWire, BusSchemaSubjectWire, BusSchemaVersionWire, BusStatsSnapshotWire,
+    BusSubjectWire, BusTopicAccessWire, BusTopicConfigWire, BusTopicDlqSeriesWire,
+    BusTopicOptionsWire, BusTopicStatsWire, BusTopicSummaryWire,
 };
 pub use bus::{
     BusBridgeBlockerWire, BusBridgeConfigWire, BusBridgeCursorResetWire, BusBridgeDetailWire,
     BusBridgeErrorWire, BusBridgeFactWire, BusBridgeHistoryPointWire, BusBridgeJournalEntryWire,
     BusBridgeNodeStatusWire, BusBridgeRemovalWire, BusBridgeRouteStatusWire, BusBridgeRouteWire,
     BusBridgeSecretInputWire, BusBridgeSecretValue, BusBridgeSecretWire,
-    BusBridgeSourcePositionWire, BusBridgeSummaryWire, BusBridgeTestStepWire,
+    BusBridgeSourcePositionWire, BusBridgeSummaryWire, BusBridgeTestStepWire, BusLogCursorWire,
+    BusLogNodeWire, BusLogRowWire, BusLogSourceWire,
 };
 pub use camera::{
     CameraAddOnvifRequest, CameraAddOnvifResponse, CameraAdminPayload, CameraDetectionsFrame,
@@ -132,8 +135,14 @@ pub use message_body::{
     AddonDetailRequest,
     AddonDetailResponse,
     AddonDocumentPayload,
+    AddonDocumentUploadAbortRequest,
+    AddonDocumentUploadAbortResponse,
     AddonDocumentUploadChunkRequest,
     AddonDocumentUploadChunkResponse,
+    AddonFileAvailability,
+    AddonFileReadRequest,
+    AddonFileReadResponse,
+    ADDON_FILE_READ_MAX_BYTES,
     AddonInfo,
     AddonInstallRequest,
     AddonInstallResponse,
@@ -380,7 +389,7 @@ pub use message_body::{
     DeploymentSummary,
     EngineRecommendRequest,
     EngineRecommendResponse,
-    FastPathPattern,
+    ErrorReason,
     FlowCreateRequest,
     FlowDetail,
     FlowExecutionSummary,
@@ -683,9 +692,19 @@ pub use message_body::{
     NgcStatusResponse,
     NimCatalogListResponse,
     NimContainerEntry,
+    OrganizationBlocker,
+    OrganizationData,
+    OrganizationDatabase,
+    OrganizationDeletionPreview,
+    OrganizationDeletionProgress,
+    OrganizationDeletionState,
+    OrganizationErasureOnNode,
     OrganizationInfo,
+    OrganizationMember,
+    OrganizationNode,
+    OrganizationOnNode,
+    OrganizationOverview,
     PermissionEntry,
-    PiiRule,
     PromptDetail,
     PromptSummary,
     ProtocolError,
@@ -815,7 +834,6 @@ pub use message_body::{
     TranslatePayload,
     TranslateRequest,
     TranslateResponse,
-    TtsRule,
     UserInfo,
     UserOAuthAccountRow,
     UsersListResponse,
@@ -861,7 +879,14 @@ pub use model_metrics::{
     ModelMetricsFilterWire, ModelMetricsPayload, ModelMetricsRowWire, ModelNodeServiceRowWire,
     ModelPricingWire,
 };
-pub use pii::PiiRulePayload;
+pub use documents::{
+    BrandColors, BrandFont, BrandKit, BrandLogo, DocumentPurpose, DocumentTemplate,
+    DocumentsPayload, FieldIssue, GeneratedDocument, GroupRef, LayoutBox, PptxLayout,
+    TemplateCheck, TemplateReport, UploadKind,
+};
+pub use text_rules::{
+    PiiMaskRule, RewriteSegment, RuleDraft, RuleSet, RulesPayload, SttCorrection, TtsReadingRule,
+};
 pub use profiling::{
     ClockSamples, CollectorRunInfo, CollectorStatus, CounterKind, DriftReport, EventCategory,
     EventPayload, Frame, GpuTargets, GpuVendor, PowerDomain, ProfileReportV2, ProfileScope,

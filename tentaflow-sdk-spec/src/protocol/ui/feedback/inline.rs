@@ -12,6 +12,7 @@ use super::super::typed_field::{
     decode_from_value, encode_to_value, ensure_no_duplicate_keys, ensure_ref_tag_decode,
     ensure_ref_tag_encode, ensure_tag, missing_field, unknown_field, IntoComponentError,
 };
+use crate::protocol::ui::handler::ActionLane;
 
 #[inline]
 fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Component {
@@ -245,13 +246,16 @@ pub struct Toast {
     pub icon: Option<IconRef>,
     pub action_label: Option<String>,
     pub action_id: Option<String>,
+    /// Lane the host runs `action_id` on. Absent = serial and not
+    /// written, like a handler's lane.
+    pub lane: Option<ActionLane>,
 }
 
 impl Toast {
     pub const TAG: u16 = 0x0504;
 
     pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
-        let mut e: Vec<(u8, Value)> = Vec::with_capacity(6);
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(7);
         e.push((0, encode_to_value(&self.tone)?));
         e.push((1, encode_to_value(&self.title)?));
         if let Some(v) = &self.body {
@@ -266,6 +270,9 @@ impl Toast {
         if let Some(v) = &self.action_id {
             e.push((5, encode_to_value(v)?));
         }
+        if let Some(v) = &self.lane {
+            e.push((6, encode_to_value(v)?));
+        }
         Ok(component(Self::TAG, id, e))
     }
 
@@ -278,6 +285,7 @@ impl Toast {
         let mut icon = None;
         let mut action_label = None;
         let mut action_id = None;
+        let mut lane = None;
         for (k, v) in &c.fields.0 {
             match k {
                 0 => tone = Some(decode_from_value(v)?),
@@ -286,6 +294,7 @@ impl Toast {
                 3 => icon = Some(decode_from_value(v)?),
                 4 => action_label = Some(decode_from_value(v)?),
                 5 => action_id = Some(decode_from_value(v)?),
+                6 => lane = Some(decode_from_value(v)?),
                 other => return Err(unknown_field("Toast", *other)),
             }
         }
@@ -296,6 +305,7 @@ impl Toast {
             icon,
             action_label,
             action_id,
+            lane,
         })
     }
 }

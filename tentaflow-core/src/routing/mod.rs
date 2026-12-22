@@ -146,6 +146,131 @@ pub(crate) fn start_recording(
     }
 }
 
+/// Carries the calling addon's identity and its call options into a flow run,
+/// on the blocking and the streaming chat path alike: the `vector` / `store`
+/// nodes take their space from `meta.addon_id` and filter by
+/// `envelope.meta["collection_id"]`, so a path that skipped this would search
+/// the wrong space, or the whole instance instead of one collection.
+///
+/// Nothing here comes from the addon's own words: `AiGatewayContext` is filled
+/// only by Core - `addon_id` / `org_id` from the host-verified addon state, and
+/// `flow_meta` from the `llm` host functions' allowlist (`collection_id`,
+/// `top_k`). An identity the run already carries (an authenticated user's
+/// organisation) is kept, and a key the request seeded wins over a flow
+/// option, so the context can fill gaps but never replace what Core set.
+pub(crate) fn apply_caller_scope(
+    initial: &mut FlowEnvelope,
+    meta: &mut FlowRequestMeta,
+    context: Option<&crate::compliance::ai_gateway::AiGatewayContext>,
+) {
+    let Some(ctx) = context else {
+        return;
+    };
+    if meta.addon_id.is_none() {
+        meta.addon_id = ctx.addon_id.clone();
+    }
+    if meta.org_id.is_none() {
+        meta.org_id = ctx.org_id.clone();
+    }
+    for (key, value) in &ctx.flow_meta {
+        initial
+            .meta
+            .entry(key.clone())
+            .or_insert_with(|| value.clone());
+    }
+}
+
+/// Called once for every step (block) of a flow run that settles, so a caller
+/// waiting on a stream can tell a run still working through its blocks
+/// (retrieval, rerank, a research agent) from one that hangs. Only Core
+/// creates it: the addon `llm` stream host function, for a stream that may be
+/// bound to a panel.
+#[derive(Clone)]
+pub struct FlowSteps(std::sync::Arc<dyn Fn() + Send + Sync>);
+
+impl FlowSteps {
+    pub fn new(on_step: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(on_step))
+    }
+
+    /// Wraps the run's progress sink so every settled step also calls this.
+    /// Only an existing sink is wrapped: a run without one is one nothing may
+    /// record, and a sink's presence is what puts a run on the Events log.
+    pub(crate) fn observe(
+        &self,
+        inner: std::sync::Arc<dyn crate::flow_engine::dispatchers::progress::ProgressSink>,
+    ) -> std::sync::Arc<dyn crate::flow_engine::dispatchers::progress::ProgressSink> {
+        std::sync::Arc::new(StepWatch {
+            inner,
+            steps: self.clone(),
+        })
+    }
+}
+
+impl std::fmt::Debug for FlowSteps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FlowSteps")
+    }
+}
+
+/// The run's own sink, unchanged, plus a call per settled step.
+struct StepWatch {
+    inner: std::sync::Arc<dyn crate::flow_engine::dispatchers::progress::ProgressSink>,
+    steps: FlowSteps,
+}
+
+impl crate::flow_engine::dispatchers::progress::ProgressSink for StepWatch {
+    fn emit(&self, scope: &str, event: crate::flow_engine::dispatchers::progress::ProgressEvent) {
+        if matches!(
+            event,
+            crate::flow_engine::dispatchers::progress::ProgressEvent::NodeFinished { .. }
+        ) {
+            (self.steps.0)();
+        }
+        self.inner.emit(scope, event);
+    }
+
+    fn wants_io(&self) -> bool {
+        self.inner.wants_io()
+    }
+}
+
+/// The citations of the flow run that answered a streamed chat call, handed
+/// back to the caller that asked for them. A blocking caller gets them inside
+/// the answer (`output` node, `{answer, citations}`), but a stream carries only
+/// text deltas, and the citations exist only once the run has finished. The
+/// streaming router fills this before the stream ends, so a caller that read
+/// the stream to its end finds them here.
+///
+/// Only Core creates it (the addon `llm` stream host function puts one into
+/// its `AiGatewayContext`); nothing an addon sends can fill or read it.
+#[derive(Debug, Clone, Default)]
+pub struct FlowCitations(std::sync::Arc<parking_lot::Mutex<Option<serde_json::Value>>>);
+
+impl FlowCitations {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Keeps `meta["rag_citations"]` of a finished run when it is a list,
+    /// an empty one included: an answer given no fragment still has its
+    /// references checked against that empty list.
+    pub(crate) fn publish(&self, meta: &std::collections::BTreeMap<String, serde_json::Value>) {
+        if let Some(citations) = meta
+            .get(crate::flow_engine::node_adapters::tool_exec::RAG_CITATIONS_META)
+            .filter(|v| v.is_array())
+        {
+            *self.0.lock() = Some(citations.clone());
+        }
+    }
+
+    /// The citations of the run, once; `None` when the run named none (a plain
+    /// model, a flow that is not a search) or has not finished.
+    pub fn take(&self) -> Option<serde_json::Value> {
+        self.0.lock().take()
+    }
+}
+
 /// Buduje seed envelope + per-request meta z `ChatCompletionRequest`. Trigger
 /// adapter konsumuje envelope (model + messages + payload), dispatcher
 /// wzbogaca meta o user_id/role gdy ACL'em chroniony.
@@ -1072,5 +1197,155 @@ mod recording_org_tests {
         assert!(!records_call(FlowOrigin::Chat, Some(&nested)));
         assert!(records_call(FlowOrigin::Chat, None));
         assert!(!records_call(FlowOrigin::Bus, None));
+    }
+}
+
+#[cfg(test)]
+mod caller_scope_tests {
+    use super::*;
+    use crate::compliance::ai_gateway::AiGatewayContext;
+    use serde_json::json;
+
+    fn run() -> (FlowEnvelope, FlowRequestMeta) {
+        (
+            FlowEnvelope::empty(),
+            FlowRequestMeta::new("req-1", FlowOrigin::Addon, FlowActor::system()),
+        )
+    }
+
+    fn addon_context() -> AiGatewayContext {
+        AiGatewayContext {
+            addon_id: Some("rag".into()),
+            org_id: Some("org-addon".into()),
+            flow_meta: [
+                ("collection_id".to_string(), json!("col-1")),
+                ("top_k".to_string(), json!(5)),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// An addon's run searches its own space and only the collection it
+    /// named: identity and scope reach the run exactly as the context holds them.
+    #[test]
+    fn the_addon_identity_and_its_collection_reach_the_run() {
+        let (mut initial, mut meta) = run();
+        apply_caller_scope(&mut initial, &mut meta, Some(&addon_context()));
+        assert_eq!(meta.addon_id.as_deref(), Some("rag"));
+        assert_eq!(meta.org_id.as_deref(), Some("org-addon"));
+        assert_eq!(initial.meta.get("collection_id"), Some(&json!("col-1")));
+        assert_eq!(initial.meta.get("top_k"), Some(&json!(5)));
+    }
+
+    /// The context fills gaps only: an identity Core already put on the run
+    /// and a key the request seeded stay as they were.
+    #[test]
+    fn the_context_never_replaces_what_the_run_already_carries() {
+        let (mut initial, mut meta) = run();
+        meta.addon_id = Some("caller".into());
+        meta.org_id = Some("org-user".into());
+        initial.meta.insert("model".into(), json!("m"));
+        initial.meta.insert("collection_id".into(), json!("seeded"));
+        let mut context = addon_context();
+        context
+            .flow_meta
+            .insert("model".into(), json!("other-model"));
+        apply_caller_scope(&mut initial, &mut meta, Some(&context));
+        assert_eq!(meta.addon_id.as_deref(), Some("caller"));
+        assert_eq!(meta.org_id.as_deref(), Some("org-user"));
+        assert_eq!(initial.meta.get("model"), Some(&json!("m")));
+        assert_eq!(initial.meta.get("collection_id"), Some(&json!("seeded")));
+    }
+
+    /// A caller without a gateway context (`/v1`, camera, agent) keeps a run
+    /// with no addon identity and no collection filter.
+    #[test]
+    fn no_context_leaves_the_run_untouched() {
+        let (mut initial, mut meta) = run();
+        apply_caller_scope(&mut initial, &mut meta, None);
+        assert!(meta.addon_id.is_none());
+        assert!(meta.org_id.is_none());
+        assert!(initial.meta.is_empty());
+    }
+
+    #[derive(Default)]
+    struct Recorded {
+        events: parking_lot::Mutex<Vec<String>>,
+    }
+
+    impl crate::flow_engine::dispatchers::progress::ProgressSink for Recorded {
+        fn emit(
+            &self,
+            scope: &str,
+            event: crate::flow_engine::dispatchers::progress::ProgressEvent,
+        ) {
+            self.events.lock().push(format!("{scope}:{event:?}"));
+        }
+
+        fn wants_io(&self) -> bool {
+            true
+        }
+    }
+
+    /// Every settled step is reported, and the run's own sink still gets every
+    /// event and keeps deciding whether content is stored.
+    #[test]
+    fn flow_steps_count_settled_steps_and_keep_the_runs_sink() {
+        use crate::flow_engine::dispatchers::progress::ProgressEvent;
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = std::sync::Arc::clone(&count);
+        let steps = FlowSteps::new(move || {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        let inner = std::sync::Arc::new(Recorded::default());
+        let sink = steps.observe(inner.clone());
+        assert!(sink.wants_io());
+        sink.emit(
+            "run-1",
+            ProgressEvent::NodeStarted {
+                node_id: "retrieve".into(),
+                node_type: "vector".into(),
+            },
+        );
+        sink.emit(
+            "run-1",
+            ProgressEvent::NodeFinished {
+                node_id: "retrieve".into(),
+                status: "ok".into(),
+            },
+        );
+        sink.emit(
+            "run-1",
+            ProgressEvent::NodeFinished {
+                node_id: "rerank".into(),
+                status: "ok".into(),
+            },
+        );
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(inner.events.lock().len(), 3);
+    }
+
+    #[test]
+    fn flow_citations_keep_a_list_and_hand_it_over_once() {
+        let sink = FlowCitations::new();
+        let reader = sink.clone();
+        let mut meta = std::collections::BTreeMap::new();
+        meta.insert("rag_citations".to_string(), json!([{"doc_id": "d1"}]));
+        sink.publish(&meta);
+        assert_eq!(reader.take(), Some(json!([{"doc_id": "d1"}])));
+        assert_eq!(reader.take(), None, "handed over once");
+
+        // An empty list is still a search flow's answer; a run that named no
+        // citations, or something that is not a list, publishes nothing.
+        meta.insert("rag_citations".to_string(), json!([]));
+        sink.publish(&meta);
+        assert_eq!(reader.take(), Some(json!([])));
+        meta.insert("rag_citations".to_string(), json!("not a list"));
+        sink.publish(&meta);
+        assert_eq!(reader.take(), None);
+        sink.publish(&std::collections::BTreeMap::new());
+        assert_eq!(reader.take(), None);
     }
 }

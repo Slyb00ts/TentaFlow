@@ -19,8 +19,8 @@
 
 use minicbor::Encode;
 use tentaflow_sdk_spec::{
-    GpuOut, NodeResourcesInput, NodeResourcesOut, ServiceInfoOut, ServiceListInput,
-    ServiceListOutput,
+    GpuOut, NodeResourcesInput, NodeResourcesOut, ServiceInfoOut, ServiceKind, ServiceListInput,
+    ServiceListOutput, ServiceStatus,
 };
 
 use super::abi_helpers::{write_output_with_retry_semantics, PayloadKind};
@@ -114,21 +114,42 @@ pub fn service_list_v1(
         }
     };
 
-    let filtered: Vec<ServiceInfoOut> = visible
+    let filtered = filter_services(visible, &input);
+
+    let out = ServiceListOutput { services: filtered };
+    audit_service(caller.data(), "service.list", "ok", None);
+    write_services_output(&memory, &mut caller, &out, out_ptr, out_cap, out_len_ptr)
+}
+
+/// Projects the visible services onto the wire, applying the optional filters.
+/// A row whose category or status is outside the wire vocabulary (a newer
+/// peer's) cannot be described to the addon and is left out with a warning.
+fn filter_services(
+    visible: Vec<tentaflow_protocol::ServiceInfo>,
+    input: &ServiceListInput,
+) -> Vec<ServiceInfoOut> {
+    visible
         .into_iter()
-        .filter(|s| match input.kind.as_deref() {
-            Some(k) => s.category == k,
-            None => true,
-        })
-        .filter(|s| match input.status.as_deref() {
-            Some(st) => s.status == st,
-            None => true,
-        })
-        .filter(|s| match input.node_id.as_deref() {
-            Some(nid) => s.node_id == nid,
-            None => true,
-        })
-        .map(|s| {
+        .filter_map(|s| {
+            let (Some(kind), Some(status)) = (
+                ServiceKind::from_name(&s.category),
+                ServiceStatus::from_name(&s.status),
+            ) else {
+                tracing::warn!(
+                    service_id = s.id,
+                    node_id = %s.node_id,
+                    category = %s.category,
+                    status = %s.status,
+                    "service_list: row outside the wire vocabulary left out"
+                );
+                return None;
+            };
+            if input.kind.is_some_and(|k| k != kind)
+                || input.status.is_some_and(|st| st != status)
+                || input.node_id.as_deref().is_some_and(|n| n != s.node_id)
+            {
+                return None;
+            }
             let mut caps: Vec<String> = s
                 .models
                 .iter()
@@ -136,22 +157,18 @@ pub fn service_list_v1(
                 .collect();
             caps.sort();
             caps.dedup();
-            ServiceInfoOut {
+            Some(ServiceInfoOut {
                 service_id: format!("{}:{}", s.node_id, s.id),
                 service_local_id: s.id,
-                display_name: s.display_name.clone(),
-                kind: s.category.clone(),
-                status: s.status.clone(),
-                node_id: s.node_id.clone(),
+                display_name: s.display_name,
+                kind,
+                status,
+                node_id: s.node_id,
                 endpoint: s.endpoint_url.as_deref().map(sanitize_endpoint_url),
                 capabilities: caps,
-            }
+            })
         })
-        .collect();
-
-    let out = ServiceListOutput { services: filtered };
-    audit_service(caller.data(), "service.list", "ok", None);
-    write_services_output(&memory, &mut caller, &out, out_ptr, out_cap, out_len_ptr)
+        .collect()
 }
 
 /// Strips userinfo (`user:pass@`) and query-string from a service endpoint
@@ -316,74 +333,10 @@ fn audit_service(state: &AddonState, action: &str, result: &str, reason: Option<
 // =============================================================================
 
 /// Re-exports the internal logic under a stable name so integration tests
-/// can drive permission gating + filtering without standing up a WASM Store.
+/// can drive the local node projection without standing up a WASM Store.
 /// Marked `#[doc(hidden)]` - not part of the addon-facing API.
 #[doc(hidden)]
 pub mod test_api {
-    use crate::services::mesh_registry::MeshServicesRegistry;
-    use tentaflow_protocol::ServiceInfo as RegistryServiceInfo;
-
-    #[doc(hidden)]
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct ServiceListItem {
-        pub service_id: String,
-        pub service_local_id: i64,
-        pub display_name: String,
-        pub kind: String,
-        pub status: String,
-        pub node_id: String,
-        pub endpoint: Option<String>,
-        pub capabilities: Vec<String>,
-    }
-
-    /// Pure-functional core of `service_list_v1`: filter `visible` against
-    /// the three optional predicates and project to the wire shape.
-    #[doc(hidden)]
-    pub fn filter_services(
-        visible: Vec<RegistryServiceInfo>,
-        kind: Option<&str>,
-        status: Option<&str>,
-        node_id: Option<&str>,
-    ) -> Vec<ServiceListItem> {
-        visible
-            .into_iter()
-            .filter(|s| kind.map_or(true, |k| s.category == k))
-            .filter(|s| status.map_or(true, |st| s.status == st))
-            .filter(|s| node_id.map_or(true, |n| s.node_id == n))
-            .map(|s| {
-                let mut caps: Vec<String> = s
-                    .models
-                    .iter()
-                    .flat_map(|m| m.capabilities.clone())
-                    .collect();
-                caps.sort();
-                caps.dedup();
-                ServiceListItem {
-                    service_id: format!("{}:{}", s.node_id, s.id),
-                    service_local_id: s.id,
-                    display_name: s.display_name.clone(),
-                    kind: s.category.clone(),
-                    status: s.status.clone(),
-                    node_id: s.node_id.clone(),
-                    endpoint: s.endpoint_url.as_deref().map(super::sanitize_endpoint_url),
-                    capabilities: caps,
-                }
-            })
-            .collect()
-    }
-
-    /// Convenience: snapshot the registry then filter. Mirrors the
-    /// non-permission path of `service_list_v1`.
-    #[doc(hidden)]
-    pub fn list_from_registry(
-        registry: &MeshServicesRegistry,
-        kind: Option<&str>,
-        status: Option<&str>,
-        node_id: Option<&str>,
-    ) -> Vec<ServiceListItem> {
-        filter_services(registry.visible_services(), kind, status, node_id)
-    }
-
     /// Materialise local node resources. Mirrors the same call path the
     /// host function takes (`collect_node_info` + `collect_fast_metrics`)
     /// minus the WASM ABI shell.
@@ -440,44 +393,6 @@ pub struct GpuOutPublic {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn service_list_input_roundtrips_filters() {
-        let input = ServiceListInput {
-            kind: Some("llm".into()),
-            status: Some("running".into()),
-            node_id: Some("n1".into()),
-        };
-        let mut buf = Vec::new();
-        minicbor::encode(&input, &mut buf).unwrap();
-        let decoded: ServiceListInput = minicbor::decode(&buf).unwrap();
-        assert_eq!(decoded.kind.as_deref(), Some("llm"));
-        assert_eq!(decoded.status.as_deref(), Some("running"));
-        assert_eq!(decoded.node_id.as_deref(), Some("n1"));
-    }
-
-    #[test]
-    fn service_list_output_roundtrips_minimal_shape() {
-        let out = ServiceListOutput {
-            services: vec![ServiceInfoOut {
-                service_id: "n1:7".to_string(),
-                service_local_id: 7,
-                display_name: "yolo".into(),
-                kind: "vision".into(),
-                status: "running".into(),
-                node_id: "n1".into(),
-                endpoint: Some("http://127.0.0.1:8000".into()),
-                capabilities: vec!["detect".into()],
-            }],
-        };
-        let mut buf = Vec::new();
-        minicbor::encode(&out, &mut buf).unwrap();
-        let decoded: ServiceListOutput = minicbor::decode(&buf).unwrap();
-        assert_eq!(decoded.services.len(), 1);
-        assert_eq!(decoded.services[0].service_id, "n1:7");
-        assert_eq!(decoded.services[0].kind, "vision");
-        assert_eq!(decoded.services[0].capabilities, vec!["detect".to_string()]);
-    }
 
     #[test]
     fn node_resources_input_roundtrips_node_id() {

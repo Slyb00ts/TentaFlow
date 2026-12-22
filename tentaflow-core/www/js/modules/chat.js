@@ -26,6 +26,7 @@ import { AudioPipeline } from '/js/modules/chat-audio.js';
 import { createAudioView } from '/js/modules/chat-audio-view.js';
 import '/js/components/tf-agent-activity.js';
 import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
+import { downloadGenerated, openGeneratedPdf, formatTag, formatSize } from '/js/lib/generated-documents.js';
 
 const STORAGE_KEY = 'tentaflow_chat_conversations_v1';
 // The seeded "Default Chat" flow (db/seed.rs) - the same id on every node.
@@ -48,6 +49,8 @@ const USER_BUBBLE_MAX = 640;
 const USER_BUBBLE_PADDING_PX = 28;
 const FENCE_HEADER_PX = 30;
 const THINK_COLLAPSED_PX = 40;
+// One generated-file card under an answer (name, size line, buttons, gap).
+const DOCUMENT_CARD_PX = 72;
 
 let conversations = [];
 let activeConvId = null;
@@ -83,6 +86,7 @@ let offLifecycle = null;
 
 let audioView = null;
 let faceHandle = null;
+let assistantPortrait = null;
 let audioPipeline = null;
 let audioUi = { state: 'idle', text: '' };
 let escKeyHandler = null;
@@ -303,6 +307,29 @@ function attachmentChips(msg) {
   return `<div class="chat-msg__files">${chips}</div>`;
 }
 
+// Files the answer created (core.document_create), one card each.
+function documentCards(msg) {
+  if (!msg.documents?.length) return '';
+  const cards = msg.documents.map((d, i) => {
+    const sub = [formatSize(d.sizeBytes, lang()), d.purposeName].filter(Boolean).join(' · ');
+    const open = d.format === 'pdf'
+      ? `<tf-button variant="secondary" size="sm" icon="eye" data-act="doc-open" data-doc="${i}">${escapeHtml(t('doc_open'))}</tf-button>`
+      : '';
+    return `
+      <div class="chat-doc">
+        <div class="chat-doc__info">
+          <div class="chat-doc__name">${formatTag(d.format)}<span>${escapeHtml(d.fileName)}</span></div>
+          <div class="chat-doc__sub">${escapeHtml(sub)}</div>
+        </div>
+        <div class="chat-doc__btns">
+          <tf-button variant="primary" size="sm" icon="download" data-act="doc-download" data-doc="${i}">${escapeHtml(t('doc_download'))}</tf-button>
+          ${open}
+        </div>
+      </div>`;
+  }).join('');
+  return `<div class="chat-docs">${cards}</div>`;
+}
+
 function metaChips(msg) {
   const p = msg.perf || {};
   const chips = [];
@@ -395,6 +422,7 @@ function renderMessage(index, msg) {
         <div class="chat-msg__who">${whoLine(msg)}</div>
         <div class="chat-msg__txt">${bodyWithCaret}</div>
         ${waiting}
+        ${streaming ? '' : documentCards(msg)}
         ${msg.failed ? failureBox(msg) : ''}
         ${streaming || (!chips && !acts) ? '' : `<div class="chat-msg__meta">${chips}${acts}</div>`}
       </div>
@@ -436,6 +464,7 @@ function itemHeight(msg) {
     maxWidth: Math.max(80, bubbleMax),
     lineHeight: getDefaultLineHeight(),
   });
+  if (!isUser) extra += (msg.documents?.length || 0) * DOCUMENT_CARD_PX;
   const chrome = isUser ? 22 + 24 : 22 + 44;
   // + the 20px gap that is real padding-bottom on .vlist-item.
   return Math.max(64, txt + extra + chrome + 20);
@@ -640,7 +669,10 @@ function applyConnection() {
   updateMetrics();
   if (audioPipeline) audioPipeline.setSuspended(conn.lost);
   syncAudioView();
-  if (!conn.lost) return;
+  if (!conn.lost) {
+    queueMicrotask(presentBackgroundResults);
+    return;
+  }
   if (turn) interruptTurn(turn);
 }
 
@@ -870,7 +902,15 @@ function runTextTurn(conv, userMsg, assistantMsg) {
           assistantMsg.text = end.text;
           tn.fresh = false;
         }
-        if (tn.fresh) {
+        if (Array.isArray(end?.documents) && end.documents.length) {
+          assistantMsg.documents = end.documents.map((d) => ({
+            id: d.id, fileName: d.fileName, format: d.format, title: d.title,
+            sizeBytes: Number(d.sizeBytes) || 0, purposeName: d.purposeName || '',
+          }));
+        }
+        // A small model may end its turn right after creating a file: the file
+        // is the answer then, not an empty one.
+        if (tn.fresh && !assistantMsg.documents?.length) {
           emptyAnswer(tn);
           return;
         }
@@ -884,7 +924,7 @@ function runTextTurn(conv, userMsg, assistantMsg) {
 
 // A voice utterance goes to the flow engine as one FlowInvoke: audio → STT →
 // LLM → TTS, answered with interleaved text and audio chunks.
-function sendVoiceUtterance(wav, sampleRate) {
+function sendVoiceUtterance(wav, sampleRate, text) {
   const conv = ensureActiveConv();
   if (!defaultChatFlow) {
     toast(t('unavailable'), 'error');
@@ -894,8 +934,11 @@ function sendVoiceUtterance(wav, sampleRate) {
 
   // The user bubble starts as a mic placeholder; the flow's `transcript` chunk
   // (emitted before the first assistant token) replaces it with the STT text.
-  const userMsg = { id: nextMsgId++, role: 'user', text: MIC_PLACEHOLDER, ts: Date.now(), via: 'voice' };
-  pushMessage(conv, userMsg);
+  const userMsg = text == null
+    ? { id: nextMsgId++, role: 'user', text: MIC_PLACEHOLDER, ts: Date.now(), via: 'voice' }
+    : null;
+  if (userMsg) pushMessage(conv, userMsg);
+  if (!background.pending.size) background.undelivered = false;
   const assistantMsg = { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, via: 'voice' };
   pushMessage(conv, assistantMsg);
 
@@ -911,6 +954,7 @@ function sendVoiceUtterance(wav, sampleRate) {
       mime: 'audio/wav',
       sampleRate,
       audio: wav,
+      text,
       language: conv.audioConfig?.language || lang(),
       sessionId: conv.id,
       outputAudio: true,
@@ -918,10 +962,11 @@ function sendVoiceUtterance(wav, sampleRate) {
     {
       onChunk: (body) => {
         if (tn.cancelled) return;
-        if (body._variant === 'FlowInvokeChunkBody.Transcript') {
+        if (userMsg && body._variant === 'FlowInvokeChunkBody.Transcript') {
           const text = (body.text || '').trim();
           if (!text) return;
           userMsg.text = text;
+          faceHandle?.reactToSpeech(text);
           if (!conv.renamed && !conv.title) conv.title = titleFrom(text);
           conv.updatedAt = Date.now();
           saveConversations();
@@ -934,7 +979,7 @@ function sendVoiceUtterance(wav, sampleRate) {
           conv.updatedAt = Date.now();
           onStreamTick();
         } else if (body._variant === 'FlowInvokeChunkBody.Audio') {
-          audioPipeline?.playAudioChunk(body.bytes, body.mime);
+          audioPipeline?.playAudioChunk(body.bytes, body.mime, body.text, body.sampleRate);
         }
       },
       onEnd: (end) => {
@@ -1156,6 +1201,13 @@ function onBodyClick(e) {
   const msgId = Number(act.closest('.chat-msg')?.dataset.msgId);
   const msg = activeConv()?.messages.find((m) => m.id === msgId);
   if (!msg) return;
+  if (act.dataset.act === 'doc-download' || act.dataset.act === 'doc-open') {
+    const doc = msg.documents?.[Number(act.dataset.doc)];
+    if (!doc) return;
+    const run = act.dataset.act === 'doc-open' ? openGeneratedPdf : downloadGenerated;
+    run(doc).catch((err) => toast(t('doc_failed', { message: err.message }), 'error'));
+    return;
+  }
   if (act.dataset.act === 'copy') copyText(msg.text || '');
   else if (act.dataset.act === 'regenerate' || act.dataset.act === 'resume') regenerate(msg.id);
 }
@@ -1370,7 +1422,7 @@ function applyMode(conv) {
       onPause: onDockPause,
       onVolume: onDockVolume,
     });
-    faceHandle = FaceBackground.embed(audioView.faceHost, { fullscreen: true, track: 'pointer' });
+    faceHandle = FaceBackground.embed(audioView.faceHost, { fullscreen: true, track: 'pointer', portrait: assistantPortrait });
     faceHandle.setMode('idle');
     audioUi = { state: 'idle', text: '' };
     audioView.render(conv);
@@ -1437,8 +1489,9 @@ async function startAudioPipeline() {
   }
   // The transcription language follows the interface language.
   conv.audioConfig.language = lang();
+  let pipeline;
   try {
-    audioPipeline = new AudioPipeline({
+    pipeline = new AudioPipeline({
       conv,
       faceHandle,
       i18n: I18n,
@@ -1450,13 +1503,18 @@ async function startAudioPipeline() {
         sendVoiceUtterance(wav, sampleRate);
       },
       onStateChange: (state) => {
-        const map = { idle: 'idle', listening: 'listen', transcribing: 'think', thinking: 'think', speaking: 'speak', error: 'idle' };
+        if (state === 'listening') queueMicrotask(presentBackgroundResults);
+        const map = { idle: 'idle', listening: 'listen', transcribing: 'think', thinking: 'think', speaking: 'speak' };
         const ui = map[state] || 'idle';
         if (ui !== 'speak') audioView?.stopSpeech();
         setAudioUi(ui, state === 'transcribing' ? t('audio_state_transcribing') : '');
       },
-      onVadChange: (active) => audioView?.setUserSpeaking(active),
+      onVadChange: (active) => {
+        audioView?.setUserSpeaking(active);
+        if (!active) queueMicrotask(presentBackgroundResults);
+      },
       onPlaybackChunk: (info) => {
+        faceHandle?.reactToSpeech(info.text, true, info.startsInMs);
         const c = activeConv();
         const last = c?.messages[c.messages.length - 1];
         if (last?.role === 'assistant') audioView?.playChunk(info, last);
@@ -1471,18 +1529,27 @@ async function startAudioPipeline() {
         if (turn) stopTurn();
       },
     });
-    await audioPipeline.start();
+    audioPipeline = pipeline;
+    await pipeline.start();
+    if (audioPipeline !== pipeline) return;
     audioPipeline.setSuspended(conn.lost);
     setAudioUi('listen');
   } catch (err) {
+    if (pipeline && audioPipeline !== pipeline) return;
+    pipeline?.stop();
     audioPipeline = null;
     syncAudioView();
-    if (err?.name === 'NotAllowedError') toast(t('audio_mic_denied'), 'error');
-    else if (err?.name === 'NotFoundError') toast(t('audio_no_mic'), 'error');
-    else {
-      console.warn('[audio]', err);
-      toast(t('audio_error'), 'error');
-    }
+    console.warn('[audio] microphone start', err);
+    const reason = {
+      NotAllowedError: 'audio_mic_denied',
+      NotFoundError: 'audio_no_mic',
+      SecurityError: 'audio_mic_secure',
+      MicUnavailable: 'audio_mic_unavailable',
+      NotSupportedError: 'audio_mic_processor',
+      WorkletLoadError: 'audio_mic_load',
+      NotReadableError: 'audio_mic_busy',
+    }[err?.name];
+    toast(reason ? t(reason) : t('audio_mic_start') + ' (' + (err?.name || 'Error') + ')', 'error');
   }
 }
 
@@ -1543,6 +1610,11 @@ let background = { pending: new Set(), spawnTurn: null, undelivered: false };
 // which the next turn reads; a result that arrives while the turn that asked
 // for it is still running was collected by that turn itself.
 function followBackgroundRun(event) {
+  if (event.kind === 'mailbox_ready') {
+    background.undelivered = true;
+    presentBackgroundResults();
+    return;
+  }
   if (event.kind === 'child_spawned' && event.runId) {
     background.pending.add(event.runId);
     background.spawnTurn = turn;
@@ -1552,8 +1624,10 @@ function followBackgroundRun(event) {
     if (turn) turn.delegated = true;
     return;
   }
-  if (event.kind !== 'child_finished' || !background.pending.delete(event.runId)) return;
-  const collected = turn !== null && turn === background.spawnTurn;
+  if (event.kind !== 'child_finished' || !event.runId) return;
+  // A reconnect can lose the spawn event while the worker is still running.
+  const tracked = background.pending.delete(event.runId);
+  const collected = turn !== null && tracked && turn === background.spawnTurn;
   if (event.status === 'completed' && !collected) background.undelivered = true;
   presentBackgroundResults();
 }
@@ -1563,7 +1637,13 @@ function followBackgroundRun(event) {
 function presentBackgroundResults() {
   if (!background.undelivered || background.pending.size > 0 || turn || conn.lost) return;
   const conv = activeConv();
-  if (!conv || conv.mode !== 'text' || !defaultChatFlow) return;
+  if (!conv || !defaultChatFlow) return;
+  if (conv.mode === 'audio') {
+    if (!audioPipeline?.beginBackgroundResponse()) return;
+    sendVoiceUtterance(null, null, t('background_results_prompt'));
+    return;
+  }
+  if (conv.mode !== 'text') return;
   background.undelivered = false;
   const assistantMsg = { id: nextMsgId++, role: 'assistant', text: '', ts: Date.now(), streaming: true, via: 'text' };
   pushMessage(conv, assistantMsg);
@@ -1680,6 +1760,16 @@ const ChatScreen = {
     }
     if (!defaultChatFlow) toast(t('unavailable'), 'error');
 
+    assistantPortrait = null;
+    try {
+      const preferences = await ApiBinary.one('mePreferencesGetRequest');
+      if (preferences.assistant === 'doris') {
+        assistantPortrait = await import('/js/data/doris.js');
+      }
+    } catch (error) {
+      toast(error.message, 'error');
+    }
+
     renderConvList();
     applyMode(activeConv());
     updateInputCounter();
@@ -1691,7 +1781,8 @@ const ChatScreen = {
     // Esc closes the conversation drawer first, then returns audio mode to text -
     // the keyboard way out for anyone who does not find the end-call button.
     escKeyHandler = (e) => {
-      if (e.key !== 'Escape' || document.querySelector('tf-window')) return;
+      // An Escape an open menu (or a field) already took is not for the screen.
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('tf-window')) return;
       if (byId('chat-shell')?.classList.contains('conv-open')) closeDrawer();
       else if (activeConv()?.mode === 'audio') switchMode('text');
     };

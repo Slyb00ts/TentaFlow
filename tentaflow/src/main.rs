@@ -498,50 +498,47 @@ fn flush_logs() {
     drop(LOG_WORKER.lock().unwrap_or_else(|e| e.into_inner()).take());
 }
 
+// Chcemy widziec tylko NASZE logi (iroh_mesh:, mesh:, meeting:, ...), a nic
+// z samego stacka iroh/netwatch/mdns/wgpu. Wszystko z tych modulow spada do
+// `error` albo `off` - w razie realnego bledu dalej zobaczymy, ale nie ma
+// spamu INFO/WARN na kazdy rediscover/dial/relay-retry.
+const BASE_FILTER: &str = "iroh=error,\
+    iroh_base=error,\
+    iroh_quinn=error,\
+    iroh_quinn_proto=error,\
+    iroh_relay=error,\
+    iroh_metrics=error,\
+    swarm_discovery=error,\
+    netwatch=error,\
+    portmapper=error,\
+    mdns_sd=off,\
+    noq_proto=error,\
+    noq_udp=error,\
+    wgpu_hal=error,\
+    wgpu_core=error,\
+    mainline=error,\
+    rumqttc::v5::state=error";
+
+/// The full filter: the user's level, then our quieting of the network
+/// stack, then the core caps on libraries that log secrets, so the caps win
+/// over anything RUST_LOG says.
+fn filter_directives(user_level: &str) -> String {
+    format!(
+        "{user_level},{BASE_FILTER},{}",
+        tentaflow_core::util::log_filter::SENSITIVE_LOG_DIRECTIVES
+    )
+}
+
 fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()> {
     use tracing_subscriber::{fmt, EnvFilter};
 
-    // Chcemy widziec tylko NASZE logi (iroh_mesh:, mesh:, meeting:, ...), a nic
-    // z samego stacka iroh/netwatch/mdns/wgpu. Wszystko z tych modulow spada do
-    // `error` albo `off` - w razie realnego bledu dalej zobaczymy, ale nie ma
-    // spamu INFO/WARN na kazdy rediscover/dial/relay-retry.
-    const BASE_FILTER: &str = "iroh=error,\
-        iroh_base=error,\
-        iroh_quinn=error,\
-        iroh_quinn_proto=error,\
-        iroh_relay=error,\
-        iroh_metrics=error,\
-        swarm_discovery=error,\
-        netwatch=error,\
-        portmapper=error,\
-        mdns_sd=off,\
-        noq_proto=error,\
-        noq_udp=error,\
-        wgpu_hal=error,\
-        wgpu_core=error,\
-        mainline=error,\
-        rumqttc::v5::state=error,\
-        lapin=warn,\
-        lapin::returned_messages=error,\
-        rskafka=warn";
     // `rumqttc::v5::state` warns "UnsubAck ... NoSubscriptionExisted" for every
     // wake-up UNSUBSCRIBE of the MQTT bridge (tf-wake/..., by design). Only
     // that module is lowered; the rest of rumqttc keeps its warnings.
     //
-    // lapin (the AMQP bridge) logs a message the broker returned WITH its
-    // payload and headers (`returned_messages.rs`: `warn!(?message, ..)`), and
-    // at trace level whole frames (`channels.rs`: `trace!(frame=?f, ..)`, the
-    // writes of `io_loop.rs`), bodies included. Bridge payloads are medical
-    // data, so lapin is held at `warn` and its returned-message module at
-    // `error` (nothing in lapin logs there above `warn`, so it goes silent; the
-    // driver reports an unroutable message itself, without its content).
-    // RUST_LOG=trace, or `lapin=trace`, WOULD expose the bodies: that is why
-    // these directives are appended after RUST_LOG below, where they win.
-    // lapin's info and debug lines (connection closed, channel created,
-    // heartbeat) are not used by anything here.
-    // rskafka (the Kafka bridge) is held at `warn` the same way: its debug and
-    // trace lines carry the cluster metadata, the text of the SASL exchange
-    // and the positions of the records that are read.
+    // Libraries that log secrets or medical data (lapin, rskafka, s3s) are
+    // capped by `SENSITIVE_LOG_DIRECTIVES` from core, which the desktop app
+    // appends too; it goes last so that RUST_LOG=trace cannot lift the caps.
     // RUST_LOG MOZE byc ustawione w srodowisku - wtedy uzytkownik dostaje
     // kontrole nad poziomem, ale BASE_FILTER dokladamy ZAWSZE zeby iroh/noq
     // spam nie wrocil tylnymi drzwiami. Directives sa wstawiane PRZED
@@ -555,8 +552,7 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
             "info".to_string()
         }
     });
-    let filter_str = format!("{},{}", user_level, BASE_FILTER);
-    let filter = EnvFilter::new(filter_str);
+    let filter = EnvFilter::new(filter_directives(&user_level));
 
     // Non-blocking writer: logi ida przez bufor + watek tla zamiast
     // synchronicznego zapisu na stdout (pty). Watek requestu nigdy nie blokuje
@@ -1063,4 +1059,44 @@ fn run_init_config(output: &PathBuf, bind: Option<&str>, no_mesh: bool, force: b
     std::fs::write(output, toml_str)?;
     println!("Wrote configuration: {}", output.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod log_filter_tests {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::EnvFilter;
+
+    fn enabled(user_level: &str, target_debug: fn() -> bool) -> bool {
+        let filter = EnvFilter::new(super::filter_directives(user_level));
+        let subscriber = tracing_subscriber::registry().with(filter);
+        tracing::subscriber::with_default(subscriber, target_debug)
+    }
+
+    /// Audit W4: `--verbose` or `RUST_LOG=debug`/`trace` never turns on the
+    /// s3s debug lines that print responses (an AssumeRole answer carries a
+    /// session secret) and expected signatures; s3s keeps its `info` lines.
+    #[test]
+    fn s3s_debug_stays_off_whatever_rust_log_says() {
+        fn service_debug() -> bool {
+            tracing::enabled!(target: "s3s::service", tracing::Level::DEBUG)
+        }
+        fn signature_debug() -> bool {
+            tracing::enabled!(target: "s3s::ops::signature", tracing::Level::DEBUG)
+        }
+        fn s3s_info() -> bool {
+            tracing::enabled!(target: "s3s::service", tracing::Level::INFO)
+        }
+        fn own_debug() -> bool {
+            tracing::enabled!(target: "tentaflow_core::s3", tracing::Level::DEBUG)
+        }
+        // A directive naming a module below `s3s` (`s3s::service=debug`) is
+        // more specific and still wins: that is an operator asking for exactly
+        // those lines, not a general debug level.
+        for level in ["debug", "trace", "s3s=trace", "s3s=debug"] {
+            assert!(!enabled(level, service_debug), "{level}");
+            assert!(!enabled(level, signature_debug), "{level}");
+        }
+        assert!(enabled("info", s3s_info));
+        assert!(enabled("debug", own_debug));
+    }
 }

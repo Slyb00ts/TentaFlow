@@ -31,9 +31,11 @@ function getCtx() {
     masterGain.gain.value = userVolume;
     masterGain.connect(ctx.destination);
   }
-  // Odblokowanie po user-gesture (polityka autoplay Chrome/Safari).
   if (ctx.state === 'suspended') {
-    try { ctx.resume(); } catch (e) { /* ignored */ }
+    // Gecko rejects pending autoplay requests when their page goes away.
+    ctx.resume().catch((error) => {
+      if (error.name !== 'InvalidStateError') console.warn('[sfx] audio resume failed', error);
+    });
   }
   return ctx;
 }

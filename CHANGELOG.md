@@ -6,6 +6,68 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ## [Unreleased]
 
+### Uwagi do aktualizacji
+
+- Migracje v238 (`bus_topic_ack_guarantee`), v239 (`erasure_jobs`) i v240
+  (`s3_cluster`). Bazę testową, która przeszła przez roboczą migrację 238
+  `s3_cluster`, trzeba założyć od nowa.
+- Węzły można aktualizować po jednym, także gdy są organizacje inne niż
+  domyślna. Węzeł ze starą wersją zapisuje rdzeń takiej organizacji tylko jako
+  rekord zastępczy, więc jej nie widzi. Po aktualizacji, przy pierwszym
+  połączeniu z innym zaktualizowanym węzłem, dostaje od niego jeden raz pełne
+  operacje w miejsce rekordów zastępczych. Organizacja pojawia się na nim, gdy
+  zaktualizowany jest on i węzeł, który ją ma; nie trzeba zatrzymywać
+  pozostałych węzłów.
+- Organizacja bez własnych zasad synchronizacji replikuje rdzeń według zasad
+  organizacji domyślnej, czyli na każdy zaufany węzeł tego samego środowiska.
+  Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
+- Nowy węzeł nadal nie przyjmie stanu bazowego od dawcy, który ma więcej niż
+  jedną aktywną organizację.
+- Węzeł przyłączany do sieci przejmuje wersje wierszy dawcy. Przepływ,
+  powiązanie modelu, grupa i wpis dostępu, które dawca usunął później, niż
+  węzeł je zmienił, znikają też na nim. Konto usunięte u dawcy znika na
+  przyłączanym węźle razem z członkostwami, kluczami, przypisaniami do węzłów
+  i udostępnieniami. Konto i grupa zmienione tam po usunięciu zostają, ale na
+  wszystkich węzłach bez uprawnień: grupa bez członków, a konto bez członkostwa
+  w organizacji i w grupach. Nadaje je ponownie administrator. Import, po którym
+  węzeł straciłby ostatniego aktywnego administratora, jest odrzucany. Przepływ
+  zmieniony po usunięciu u dawcy wraca do niego z powiązaniami modeli i historią
+  (`SYNC-FINDINGS.md`, punkty 23 do 25).
+
+### S3
+
+- Serwer S3 w TentaFlow (`tentaflow-s3`): podpisy SigV4, wysyłka wieloczęściowa,
+  adresy podpisane z góry, wersje obiektów, blokada obiektów, cykl życia,
+  limity, CORS i reguły dostępu do bucketów.
+- Tryb klastra: jedna instancja S3 obsługiwana przez kilka węzłów, nowy host
+  wymaga zatwierdzenia, żądania do obiektów z innego węzła są przekazywane
+  do węzła, który je przechowuje (v240).
+- Konsola S3: buckety, pliki, klucze programów, dostęp, sprzątanie, ochrona,
+  etykiety i CORS. Gdy dwie osoby zmieniają to samo, okno pokazuje obie wersje
+  i pozwala wybrać. Okno nowego bucketu z danymi pacjentów ostrzega przed
+  dyskiem bez szyfrowania.
+
+### TentaBus
+
+- Replikacja partycji między węzłami: lider wybierany z epokami i trwałą
+  obietnicą głosu, zestawy kopii i ich zmiana zapisywana w ledgerze, węzeł
+  opuszczający zestaw czeka, aż pozostałe kopie znają nowy skład, a nowy lider
+  nie ucina potwierdzonych zapisów. Gwarancja zapisu topiku (`acks`) zapisana
+  w bazie (v238).
+- Usuwanie topiku i organizacji: jedna transakcja z generacją topiku, dane
+  usuwane na każdym węźle po jego potwierdzeniu, także statystyki i dzienniki
+  mostków w PostgreSQL; dla zewnętrznej bazy skrypt dla administratora.
+  Postęp i brakujące serwery widać w konsoli.
+- Konsola: strona „Organizacje” (zakładanie, usuwanie z postępem na każdym
+  serwerze), karta „Zapis i kopie”, kreator topiku, alerty replikacji i okno
+  „Uzupełnij kopie”. Topiki wewnętrzne (`__`) nie liczą się do organizacji.
+
+### Bezpieczeństwo
+
+- Osłona adresów przy parowaniu i `mesh_connect` ocenia adres IPv4 zapisany
+  jako IPv6 (`::ffff:127.0.0.1`) jak adres IPv4, więc nie przepuszcza pętli
+  zwrotnej.
+
 ## [0.6.0-beta] - 2026-12-07
 
 Wydanie po 0.4.0-beta.1 (wersji 0.5 nie wydawano). Poniżej najpierw uwagi do

@@ -28,6 +28,7 @@ mod tests {
     use super::*;
     use crate::protocol::ui::bind::{BindRef, PathSegment, StatePath};
     use crate::protocol::ui::component::{Component, FieldMap};
+    use crate::protocol::ui::handler::ActionLane;
     use crate::protocol::ui::inline::{
         DatePreset, DatePresetResolve, RadioCardOption, RadioOption, RangePreset, RangePresetRange,
         SelectGroup, SelectOption, SelectValue, SliderMark,
@@ -138,6 +139,9 @@ mod tests {
             variant: SearchVariant::Default,
             shortcut_hint: Some("Ctrl+K".into()),
             on_search_action_id: Some("doSearch".into()),
+            lane: Some(ActionLane::Latest),
+            size: None,
+            icon: None,
         };
         rt(
             v,
@@ -171,6 +175,7 @@ mod tests {
             trigger_chars: vec!["@".into()],
             mention_action_id: "resolveMention".into(),
             placeholder: None,
+            lane: None,
         };
         rt(
             v,
@@ -292,6 +297,7 @@ mod tests {
             min_search_chars: 2,
             remote_search: false,
             remote_action_id: None,
+            lane: None,
         };
         rt(
             v,
@@ -310,6 +316,7 @@ mod tests {
             debounce_ms: 200,
             placeholder: None,
             label: None,
+            lane: Some(ActionLane::Latest),
         };
         rt(
             v,
@@ -587,8 +594,11 @@ mod tests {
             drag_and_drop: true,
             capture: Some(FileCapture::Environment),
             upload_action_id: "uploadFile".into(),
+            file_store: Some("media".into()),
+            cancel_when: None,
             label: None,
             hint: None,
+            lane: Some(ActionLane::Serial),
         };
         rt(
             v,

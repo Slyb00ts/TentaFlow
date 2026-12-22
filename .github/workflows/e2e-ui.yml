@@ -7,16 +7,12 @@
 
 name: E2E UI Tests
 
+# Runs for a release only, next to release.yml, or by hand.
 on:
-  pull_request:
-    paths:
-      - 'tentaflow-core/www/**'
-      - 'tentaflow-core/src/api/**'
-      - 'tentaflow/**'
-      - 'tentaflow-protocol/**'
-      - 'tentaflow-protocol-wasm/**'
-      - 'tentaflow-codec-core/**'
-      - 'tests/e2e/**'
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
 
 jobs:
   e2e-ui:
@@ -30,6 +26,8 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown,wasm32-wasip1
 
       - name: Install GStreamer system deps
         run: |
@@ -40,7 +38,7 @@ jobs:
           # unwinder is used by nothing we build; removing it is the way out.
           sudo apt-get remove -y libunwind-14-dev || true
           sudo apt-get install -y \
-            libgstreamer1.0-dev \
+            sqlite3 libgstreamer1.0-dev \
             libgstreamer-plugins-base1.0-dev \
             libgstreamer-plugins-bad1.0-dev \
             gstreamer1.0-tools \
@@ -58,9 +56,13 @@ jobs:
             ~/.cargo/git
             target_shared
             target-addon-wasm
+            target-addon-client-wasm
             target-browser-wasm
             target-meeting-bot
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Install browser bindings toolchain
+        run: cargo install wasm-bindgen-cli --version "$(python3 scripts/workspace-version.py wasm-bindgen)" --locked
 
       - name: Build tentaflow release
         working-directory: tentaflow
@@ -94,7 +96,12 @@ jobs:
 
       - name: Run UI e2e tests
         working-directory: tests/e2e
-        run: npm run test:ui
+        env:
+          TENTAFLOW_E2E_BINARY: ${{ github.workspace }}/target_shared/release/tentaflow
+        run: |
+          test -x "$TENTAFLOW_E2E_BINARY"
+          npm run test:ui -- --workers=1 --project=addon-ordering --project=notes-client \
+            --project=notes-editor --project=notes-sharing --project=notes-vault
 
       - name: Upload Playwright report
         if: always()

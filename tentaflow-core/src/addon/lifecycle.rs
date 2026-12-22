@@ -16,6 +16,8 @@ use super::{
 };
 use crate::db::DbPool;
 
+pub(super) mod retired;
+
 // =============================================================================
 // install - instalacja addonu
 // =============================================================================
@@ -38,6 +40,7 @@ pub fn install(addon_dir: &Path, db: &DbPool) -> Result<AddonManifest> {
     let manifest_content = std::fs::read_to_string(&manifest_path)
         .map_err(|e| anyhow::anyhow!("Nie udało się odczytać manifest.toml: {e}"))?;
 
+    reject_external_artifacts(addon_dir, &manifest_content)?;
     let manifest = parse_manifest_toml(&manifest_content)
         .map_err(|e| anyhow::anyhow!("Nie udało się sparsować manifest.toml: {e}"))?;
 
@@ -58,6 +61,46 @@ pub fn install(addon_dir: &Path, db: &DbPool) -> Result<AddonManifest> {
     )
 }
 
+fn reject_external_artifacts(dir: &Path, manifest: &str) -> Result<()> {
+    use tentaflow_addon_wasm_check::BUNDLED_ONLY;
+    if toml::from_str::<toml::Table>(manifest)?.contains_key("client") {
+        bail!(BUNDLED_ONLY);
+    }
+    use tentaflow_sdk_spec::protocol::ui::client_module::{
+        CLIENT_FNS_FILE, CLIENT_WASM_FILE, SERVER_FNS_FILE,
+    };
+    for file in [CLIENT_WASM_FILE, SERVER_FNS_FILE, CLIENT_FNS_FILE] {
+        if dir.join(file).try_exists()? {
+            bail!(BUNDLED_ONLY);
+        }
+    }
+    // A package can name a different main module or even be native. The
+    // reserved server filename cannot carry client exports in either case.
+    let server = dir.join("addon.wasm");
+    if server.try_exists()? {
+        if !server.canonicalize()?.starts_with(dir.canonicalize()?) {
+            bail!("addon.wasm outside package");
+        }
+        tentaflow_addon_wasm_check::reject_external_code(&std::fs::read(server)?)?;
+    }
+    Ok(())
+}
+
+fn validate_package_code(
+    bytes: &[u8],
+    bundle: Option<&super::bundled::BundledAddon>,
+) -> Result<()> {
+    use tentaflow_addon_wasm_check as check;
+    let descriptor = match bundle {
+        Some(b) if b.wasm_bytes == bytes => b.server_fns_cbor,
+        _ => {
+            check::reject_external_code(bytes)?;
+            &[]
+        }
+    };
+    check::validate_server(bytes, descriptor)
+}
+
 /// Catalog-only upload: materialize an uploaded package into the store + catalog
 /// (+ replicate its bytes as a blob) WITHOUT creating an instance. Re-uploading
 /// the same version overwrites the package files; a new version is added to the
@@ -71,6 +114,7 @@ pub fn install_package_to_catalog(addon_dir: &Path, db: &DbPool) -> Result<(Stri
         bail!("Brak pliku manifest.toml w {:?}", addon_dir);
     }
     let manifest_content = std::fs::read_to_string(&manifest_path)?;
+    reject_external_artifacts(addon_dir, &manifest_content)?;
     reject_retired_sections(&manifest_content)?;
     let manifest = parse_manifest_toml(&manifest_content)?;
     let package_id = manifest.addon_id.clone();
@@ -136,7 +180,13 @@ pub fn install_instance(
     {
         let pkg_manifest = parse_manifest_toml(&pkg.manifest_json)?;
         if pkg_manifest.is_native() {
-            return install_native_instance(db, &pkg.manifest_json, package_id, package_version, name);
+            return install_native_instance(
+                db,
+                &pkg.manifest_json,
+                package_id,
+                package_version,
+                name,
+            );
         }
     }
 
@@ -368,12 +418,14 @@ pub fn teardown_plan(addon_id: &str, db: &DbPool) -> Result<Vec<PlannedTeardown>
         manifest.is_native(),
         crate::addon::native_apps::hooks_for(&row.package_id),
     ) {
-        (true, Some(hooks)) => (hooks.teardown_plan)(&crate::addon::native_apps::NativeAppContext {
-            db,
-            addon_id,
-            org_id,
-            data_dir,
-        })?,
+        (true, Some(hooks)) => {
+            (hooks.teardown_plan)(&crate::addon::native_apps::NativeAppContext {
+                db,
+                addon_id,
+                org_id,
+                data_dir,
+            })?
+        }
         _ => vec![crate::addon::native_apps::TeardownEntry {
             path: data_dir,
             kind: "data_dir",
@@ -439,6 +491,7 @@ pub fn uninstall_instance(addon_id: &str, db: &DbPool) -> Result<()> {
 
 fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
     let org_id = crate::services::org::DEFAULT_ORG_ID;
+    let mut keeps_unknown_data = false;
     // Native apps run their teardown hook FIRST: the plan goes to the log
     // (audit of what is removed vs kept), then the hook cleans app state
     // living OUTSIDE the data dir. A hook failure aborts the uninstall - no
@@ -447,11 +500,16 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
         let manifest = parse_manifest_toml(&row.manifest_json)?;
         if manifest.is_native() {
             if let Some(hooks) = crate::addon::native_apps::hooks_for(&row.package_id) {
+                keeps_unknown_data = hooks.keeps_unknown_data;
                 for p in teardown_plan(addon_id, db)? {
                     info!(
                         "native app '{}' teardown: {} {:?} ({}, {} bytes)",
                         addon_id,
-                        if p.entry.removed { "removing" } else { "keeping" },
+                        if p.entry.removed {
+                            "removing"
+                        } else {
+                            "keeping"
+                        },
                         p.entry.path,
                         p.entry.description,
                         p.size_bytes
@@ -474,29 +532,44 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
     // Czysci tylko katalog instancji (orgs/<org>/addons/<addon_id>/), nigdy
     // wspoldzielonego store'u pakietow.
     crate::addon::native_apps::teardown_status::phase(addon_id, "data_dir");
-    crate::addon::storage_sql::close_addon_db(org_id, addon_id);
+    crate::addon::storage_sql::close_addon_dbs(addon_id);
     // The native content database must be closed before its file goes away
     // (an open WAL handle would otherwise keep the directory alive on Windows).
     crate::addon::app_db::close(addon_id);
-    if let Ok(dir) = crate::addon::fs_sandbox::addon_data_dir(org_id, addon_id) {
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).map_err(|e| {
-                anyhow::anyhow!("nie udało się usunąć danych instancji {:?}: {e}", dir)
-            })?;
-        }
+    let dirs = crate::addon::fs_sandbox::addon_data_dirs_in_all_orgs(addon_id)
+        .map_err(|e| anyhow::anyhow!("katalogi danych instancji: {e:?}"))?;
+    for dir in dirs {
+        crate::addon::native_apps::remove_instance_data_dir(addon_id, &dir, keeps_unknown_data)
+            .map_err(|e| anyhow::anyhow!("nie udało się usunąć danych instancji {:?}: {e}", dir))?;
     }
     // RAG E1.3 (Bug 3): skasuj wpis muteksu instancji z document store, żeby mapa
     // `instance_locks()` nie rosła w nieskończoność dla usuwanych instancji.
-    crate::addon::host_functions::document::forget_instance_lock(org_id, addon_id);
+    crate::addon::host_functions::document::forget_instance_locks(addon_id);
     uninstall(addon_id, db)
 }
 
 /// Generuje unikalny addon_id instancji w formie `{package_id}-{8hex}`.
 fn unique_instance_id(db: &DbPool, package_id: &str) -> Result<String> {
-    for _ in 0..8 {
+    unique_instance_id_from(db, package_id, || {
         let suffix = uuid::Uuid::new_v4().simple().to_string();
-        let candidate = format!("{}-{}", package_id, &suffix[..8]);
-        if crate::db::repository::get_addon(db, &candidate)?.is_none() {
+        format!("{}-{}", package_id, &suffix[..8])
+    })
+}
+
+/// [`unique_instance_id`] with the candidates given. An id is taken while
+/// an instance has it, and also while keys of a removed S3 instance of
+/// that id are kept, or their purge is still passed between nodes: a new
+/// instance under it would inherit them (review S3-6-3 W17).
+fn unique_instance_id_from(
+    db: &DbPool,
+    package_id: &str,
+    mut next: impl FnMut() -> String,
+) -> Result<String> {
+    for _ in 0..8 {
+        let candidate = next();
+        if crate::db::repository::get_addon(db, &candidate)?.is_none()
+            && !crate::db::repository::s3::s3_instance_id_retained(db, &candidate)?
+        {
             return Ok(candidate);
         }
     }
@@ -879,6 +952,22 @@ fn install_core(
     // Fail-fast validation before any DB write - materialize recompiles+registers.
     let _ = compile_flow_templates(&manifest, addon_dir)?;
 
+    // Translation tables go into every PanelShell: a table the loader would
+    // reject at runtime (bad name, shape or size) fails the install instead,
+    // with the same rules the build applies to bundled addons.
+    crate::addon::i18n_tables::read_tables(addon_dir).map_err(|e| {
+        anyhow::anyhow!(
+            "Addon '{}': translation tables rejected: {e}",
+            manifest.addon_id
+        )
+    })?;
+
+    let bundle = if materialize {
+        None
+    } else {
+        super::bundled::local_bundle(package_id, package_version)
+    };
+    validate_package_code(&wasm_bytes, bundle)?;
     let wasm_size = wasm_bytes.len() as i64;
 
     // Materializuj pakiet do wersjonowanego store'u packages/{id}/{version}/.
@@ -996,7 +1085,20 @@ fn install_core(
     // reconcile path. Runs after COMMIT so a fallible step never leaves the
     // `addons` row half-materialized in the same tx. The pre-tx flow compile
     // above already fail-fast-validated the templates before any DB write.
-    materialize_addon_derived_state(db, &manifest, &package_dir)?;
+    if let Err(e) = materialize_addon_derived_state(db, &manifest, &package_dir) {
+        // The instance was created by this call and only this call may take
+        // it out again, so the next install does not hit "already installed".
+        tracing::error!(
+            "addon '{}': install failed while materializing ({e}) - rollback install",
+            manifest.addon_id,
+        );
+        crate::addon::storage_sql::close_addon_db(
+            crate::services::org::DEFAULT_ORG_ID,
+            &manifest.addon_id,
+        );
+        let _ = uninstall(&manifest.addon_id, db);
+        return Err(e);
+    }
     seed_permission_defaults(db, &manifest)?;
 
     info!(
@@ -1174,6 +1276,9 @@ pub(crate) fn materialize_addon_derived_state(
     register_engine_flows(db, manifest, package_dir)?;
     materialize_addon_skill(db, manifest, package_dir);
     materialize_addon_aliases(db, manifest)?;
+    if manifest.knowledge_sources.iter().any(|id| id == "notes") {
+        retired::reconcile(db, Some(&manifest.addon_id));
+    }
     Ok(())
 }
 
@@ -1620,7 +1725,15 @@ pub(crate) fn materialize_synced_addon_package(
             .map_err(|e| anyhow::anyhow!("unpack package: {e}"))?;
         let manifest_toml = std::fs::read_to_string(staging.join("manifest.toml"))
             .map_err(|e| anyhow::anyhow!("read synced manifest.toml: {e}"))?;
+        reject_external_artifacts(&staging, &manifest_toml)?;
         let manifest = parse_manifest_toml(&manifest_toml)?;
+        if !manifest.is_native() {
+            let wasm = staging.join(&manifest.wasm_file).canonicalize()?;
+            if !wasm.starts_with(staging.canonicalize()?) {
+                bail!("wasm_file outside package");
+            }
+            validate_package_code(&std::fs::read(wasm)?, None)?;
+        }
         // The blob id is untrusted metadata - the extracted manifest is the
         // truth. Refuse a mismatch (e.g. blob 'a:1' carrying manifest for 'b:2').
         if manifest.addon_id != package_id || manifest.version != version {
@@ -1682,64 +1795,103 @@ fn copy_package_into_store(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Otwiera per-addon SQLite i aplikuje migracje z `<bundle>/<migrations_dir>/`.
-/// Wywolywane tylko gdy `manifest.storage.sql == true`. Migration fail =
-/// install fail z rollbackiem: czyscimy zarejestrowanego addona z core DB
-/// oraz purgujemy pool, zeby kolejna proba install nie kolidowala.
+/// Prepares the addon's SQL storage at install and update, in the default
+/// organization (other organizations are prepared when the addon first
+/// serves them, [`prepare_org_sql_storage`]). Called only when
+/// `manifest.storage.sql == true`. An error is returned as is: only the path
+/// that created the instance may take it out again ([`install_core`]); an
+/// update or a reconcile keeps the existing install.
 fn apply_addon_sql_migrations(
     manifest: &AddonManifest,
     addon_dir: &Path,
     db: &DbPool,
 ) -> Result<()> {
-    let storage = manifest.storage.as_ref().expect("checked by caller");
-    let migrations_dir = storage.migrations_dir.as_str();
-
-    if storage.encryption == "at-rest" {
+    if manifest.storage.as_ref().is_some_and(|s| s.encryption == "at-rest") {
         // F1a: deklaracja akceptowana, ale SQLCipher integracja przyjdzie w F8.
         tracing::warn!(
             "addon '{}': [storage].encryption='at-rest' - F1a nie wymusza szyfrowania (planowane F8 SQLCipher)",
             manifest.addon_id
         );
     }
+    prepare_org_sql_storage(manifest, addon_dir, db, crate::services::org::DEFAULT_ORG_ID)
+        .map_err(|e| e.context(format!("addon '{}': błąd migracji SQL", manifest.addon_id)))
+}
 
-    // F2 P1.b - install runs under `org-default` during P1.b. Per-tenant
-    // install (lifecycle::install_for_org) lands in P1.c together with the
-    // CLI surface; until then every install is owned by `org-default`,
-    // matching the v32 backfill for `addons.org_id`.
-    let org_id = crate::services::org::DEFAULT_ORG_ID;
-    match crate::addon::migrations::apply_migrations(
+/// An addon store error as the caller reports it: a database (the core one or
+/// the addon's own) that did not answer, busy or on a failing disk, is an
+/// outage of the node, [`crate::addon::AddonStoreUnavailable`], which blames
+/// no package; any other code is the package's.
+fn addon_store_error(addon_id: &str, what: &str, e: crate::addon::errors::AbiError) -> anyhow::Error {
+    if e == crate::addon::errors::AbiError::Timeout {
+        return crate::addon::AddonStoreUnavailable {
+            addon_id: addon_id.to_owned(),
+            reason: format!("{what}: the database did not answer"),
+        }
+        .into();
+    }
+    anyhow::anyhow!("addon '{addon_id}': {what} (code {})", e.as_i32())
+}
+
+/// Makes the addon's SQL storage of `org_id` ready for guest code: the
+/// store declarations recorded and the bundle's migrations applied, each at
+/// most once per organization. Idempotent; a no-op without `[storage] sql`.
+pub(crate) fn prepare_org_sql_storage(
+    manifest: &AddonManifest,
+    addon_dir: &Path,
+    db: &DbPool,
+    org_id: &str,
+) -> Result<()> {
+    let Some(storage) = manifest.storage.as_ref().filter(|s| s.sql) else {
+        return Ok(());
+    };
+    // Declared before the migrations run: a migration commits per file, and
+    // any write between the commit creating a local table and this record
+    // would have been captured (or a replicated write to it applied). Naming a
+    // table that does not exist yet classifies nothing.
+    crate::addon::storage_sql::set_addon_local_tables(
+        org_id,
+        &manifest.addon_id,
+        &manifest.local_tables,
+    )
+    .map_err(|e| addon_store_error(&manifest.addon_id, "cannot record [[local_table]]", e))?;
+    let collab_tables: Vec<String> = manifest
+        .collab_store
+        .iter()
+        .flat_map(|decl| decl.core_tables().map(str::to_string))
+        .collect();
+    crate::addon::storage_sql::set_addon_collab_tables(org_id, &manifest.addon_id, &collab_tables)
+        .map_err(|e| addon_store_error(&manifest.addon_id, "cannot record [[collab_store]]", e))?;
+    crate::addon::storage_sql::set_addon_file_stores(
+        org_id,
+        &manifest.addon_id,
+        &manifest.file_stores,
+    )
+    .map_err(|e| addon_store_error(&manifest.addon_id, "cannot record [[file_store]]", e))?;
+    let applied = crate::addon::migrations::apply_migrations(
         &manifest.addon_id,
         &manifest.version,
-        migrations_dir,
+        storage.migrations_dir.as_str(),
         addon_dir,
         db,
         org_id,
-    ) {
-        Ok(n) => {
-            info!(
-                "addon '{}': SQL storage gotowy ({} migracji zaaplikowanych w tej sesji)",
-                manifest.addon_id, n
-            );
-            Ok(())
-        }
-        Err(e) => {
-            // Rollback rejestracji addonu - usuwamy go z DB i zamykamy pool,
-            // zeby kolejny install_addon nie trafil na "addon juz istnieje".
-            tracing::error!(
-                "addon '{}': migracje SQL FAILED ({}) - rollback install",
-                manifest.addon_id,
-                e.as_i32()
-            );
-            crate::addon::storage_sql::close_addon_db(org_id, &manifest.addon_id);
-            // Usun z DB (best-effort, install i tak juz failuje).
-            let _ = uninstall(&manifest.addon_id, db);
-            bail!(
-                "addon '{}': błąd migracji SQL (kod {})",
-                manifest.addon_id,
-                e.as_i32()
-            );
-        }
+    )
+    .map_err(|e| addon_store_error(&manifest.addon_id, "SQL migrations", e))?;
+    if let Some(decl) = &manifest.collab_store {
+        verify_collab_store_schema(org_id, &manifest.addon_id, decl)?;
     }
+    for decl in &manifest.file_stores {
+        verify_file_store_schema(org_id, &manifest.addon_id, decl)?;
+    }
+    info!(
+        "addon '{}' ({org_id}): SQL storage gotowy ({applied} migracji zaaplikowanych w tej sesji)",
+        manifest.addon_id
+    );
+    // A replicated write that named a table or column this schema lacked may
+    // apply now.
+    if applied > 0 {
+        crate::sync::runtime::addon_schema_changed(&manifest.addon_id);
+    }
+    Ok(())
 }
 
 // =============================================================================
@@ -1813,8 +1965,29 @@ pub fn sync_manifest_metadata(db: &crate::db::DbPool, manifest: &AddonManifest) 
         keep_ids.push(entry.permission_id);
     }
 
-    // `keep_ids` carries the synthetic entry too, so the diff-delete below never
-    // removes it.
+    // A declared local capability that needs the admin's approval gets a
+    // catalog row too, so the matrix has a default cell to allow it. Like
+    // "llm" it is catalogued, never granted.
+    let mut sort_order = keep_ids.len() as i32;
+    for kind in manifest.local_capabilities.iter().flatten() {
+        let Some((display_name, description)) = kind.approval_label() else {
+            continue;
+        };
+        let entry = repository::DbAddonPermissionCatalogEntry {
+            addon_id: addon_id.clone(),
+            permission_id: kind.permission_id(),
+            display_name: display_name.to_string(),
+            description: description.to_string(),
+            risk: "medium".to_string(),
+            sort_order,
+        };
+        sort_order += 1;
+        repository::upsert_permission_catalog(db, &entry)?;
+        keep_ids.push(entry.permission_id);
+    }
+
+    // `keep_ids` carries the synthetic entries too, so the diff-delete below
+    // never removes them.
     repository::delete_permission_catalog_missing(db, addon_id, &keep_ids)?;
 
     // 2. OAuth providers - upsert deklaracji
@@ -1904,8 +2077,8 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
         "addon_resource_limits",
         "addon_config",
         "addon_network_rules",
-        // Bez tego ponowny install innej wersji o tej samej nazwie pliku
-        // migracji ale roznym hashu trafia na "hash mismatch" guard.
+        // Dotyczy bazy, ktorej wlasciciel znika. A data.db that stays behind
+        // keeps its own record of what ran in it.
         "addon_migrations_applied",
     ];
 
@@ -2119,12 +2292,12 @@ fn upgrade_core(
     // every fallible step.
     let new_compiled_flows = compile_flow_templates(&new_manifest, new_dir)?;
 
-    // Size is captured from the WASM file on disk; metadata() avoids reading
-    // the module contents twice (install() does a full read for validation,
-    // upgrade() trusts the lifecycle path traversal check above).
-    let wasm_size = std::fs::metadata(&wasm_path)
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
+    let wasm = std::fs::read(&wasm_path)?;
+    validate_package_code(
+        &wasm,
+        super::bundled::local_bundle(package_id, package_version),
+    )?;
+    let wasm_size = wasm.len() as i64;
 
     let platforms_json = serde_json::to_string(&new_manifest.platforms)?;
 
@@ -2140,7 +2313,7 @@ fn upgrade_core(
     let new_skill_md = std::fs::read_to_string(new_dir.join("SKILL.md")).ok();
 
     let old_version: String = {
-        let conn = db.read().unwrap();
+        let conn = db.read()?;
         conn.query_row(
             "SELECT version FROM addons WHERE addon_id = ?1",
             rusqlite::params![addon_id],
@@ -2250,6 +2423,9 @@ fn upgrade_core(
     // add/drop typed columns on collections that already exist so a declared
     // schema change in `[[vector_namespace]].fields` is applied on upgrade.
     reconcile_vector_namespaces(db, &new_manifest);
+    if package_id == "notes" {
+        retired::reconcile(db, Some(addon_id));
+    }
 
     // F1c P5 - atomically swap compiled flows: drop every previous-version
     // entry for this addon and publish the new set under a single write lock,
@@ -2418,8 +2594,14 @@ pub fn rebind_instance_connection(
         )?;
         sync_network_rules(&tx, addon_id, &manifest.network_rules)?;
         for rule in &manifest.network_rules {
-            let allowed = policy.allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(&rule.host));
-            let blocked = policy.blocked_hosts.iter().any(|h| h.eq_ignore_ascii_case(&rule.host));
+            let allowed = policy
+                .allowed_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(&rule.host));
+            let blocked = policy
+                .blocked_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(&rule.host));
             if allowed && !blocked {
                 tx.execute(
                     "UPDATE addon_network_rules \
@@ -2590,9 +2772,14 @@ fn validate_manifest(manifest: &AddonManifest) -> Result<()> {
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' || c == '+')
     {
-        bail!("addon.version contains disallowed characters (allowed: a-z, 0-9, '.', '-', '_', '+')");
+        bail!(
+            "addon.version contains disallowed characters (allowed: a-z, 0-9, '.', '-', '_', '+')"
+        );
     }
-    for (field, value) in [("addon.id", &manifest.addon_id), ("addon.version", &manifest.version)] {
+    for (field, value) in [
+        ("addon.id", &manifest.addon_id),
+        ("addon.version", &manifest.version),
+    ] {
         if value.chars().all(|c| c == '.') {
             bail!("{field} must not be a dot-only path segment");
         }
@@ -2791,7 +2978,7 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         .and_then(|v| v.as_str())
         .map(String::from);
 
-    let declared_permissions = top
+    let declared_permissions: Vec<AddonDeclaredPermission> = top
         .get("permission")
         .and_then(|v| v.as_array())
         .map(|arr| {
@@ -3114,6 +3301,19 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
                     .get("description_key")
                     .and_then(|x| x.as_str())
                     .map(String::from),
+                layout: match tbl.get("layout") {
+                    None => crate::addon::AppLayout::default(),
+                    Some(toml::Value::String(value)) => crate::addon::AppLayout::parse(value)
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "application.layout '{value}' unknown, expected \"default\" or \"workspace\""
+                            )
+                        })?,
+                    Some(other) => bail!(
+                        "application.layout must be a string (got {})",
+                        other.type_str()
+                    ),
+                },
             };
             section.validate()?;
             Some(section)
@@ -3142,6 +3342,24 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
     let runtime_overrides = parse_runtime_section(top.get("runtime"))?;
     let robot = parse_robot_section(top.get("robot"));
     let install_steps = crate::addon::install_steps::parse_install_steps(top.get("install_step"))?;
+    let local_capabilities = parse_local_capabilities(top.get("local_capabilities"))?;
+    let local_tables = parse_local_tables(top.get("local_table"), storage.as_ref())?;
+    let knowledge_sources =
+        parse_knowledge_sources(top.get("knowledge_source"), &declared_permissions)?;
+    let file_stores = parse_file_stores(
+        top.get("file_store"),
+        storage.as_ref(),
+        &local_tables,
+        &declared_permissions,
+    )?;
+    let collab_store = parse_collab_store(
+        top.get("collab_store"),
+        storage.as_ref(),
+        &local_tables,
+        &declared_permissions,
+        &file_stores,
+        &aliases,
+    )?;
 
     crate::addon::manifest::validate_manifest_extensions(
         storage.as_ref(),
@@ -3235,9 +3453,550 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         runtime_overrides,
         robot,
         install_steps,
+        local_capabilities,
+        local_tables,
+        collab_store,
+        file_stores,
+        knowledge_sources,
     };
     validate_platform_contract(&manifest)?;
     Ok(manifest)
+}
+
+/// Parses `[local_capabilities]`: one key, `declarations`, listing distinct
+/// `LocalAction` kinds by their wire name (`"confirm"`, `"copy"`). An unknown
+/// kind, key or duplicate is an error, so a typo cannot silently drop a
+/// capability the addon relies on. `None` when the table is absent.
+pub(crate) fn parse_local_capabilities(
+    value: Option<&toml::Value>,
+) -> Result<Option<Vec<crate::addon::permissions::LocalActionKind>>> {
+    use crate::addon::permissions::LocalActionKind;
+    let Some(value) = value else { return Ok(None) };
+    let table = value
+        .as_table()
+        .ok_or_else(|| anyhow::anyhow!("[local_capabilities] must be a TOML table"))?;
+    if let Some(key) = table.keys().find(|key| key.as_str() != "declarations") {
+        bail!("[local_capabilities] has unknown key '{key}', expected only 'declarations'");
+    }
+    let entries = match table.get("declarations") {
+        None => return Ok(Some(Vec::new())),
+        Some(toml::Value::Array(entries)) => entries,
+        Some(other) => bail!(
+            "local_capabilities.declarations must be an array of strings (got {})",
+            other.type_str()
+        ),
+    };
+    let mut kinds = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let name = entry.as_str().ok_or_else(|| {
+            anyhow::anyhow!(
+                "local_capabilities.declarations entries must be strings (got {})",
+                entry.type_str()
+            )
+        })?;
+        let kind = LocalActionKind::from_name(name).ok_or_else(|| {
+            anyhow::anyhow!(
+                "local_capabilities.declarations: unknown kind '{name}', expected one of: {}",
+                LocalActionKind::ALL
+                    .iter()
+                    .map(|k| k.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+        if kinds.contains(&kind) {
+            bail!("local_capabilities.declarations lists '{name}' twice");
+        }
+        kinds.push(kind);
+    }
+    Ok(Some(kinds))
+}
+
+/// Parses `[[local_table]]`: tables of the addon's SQL database whose rows
+/// belong to this node only (derived indexes, per-node clocks). Each entry has
+/// exactly one key, `name`, a plain SQL identifier. Names are compared
+/// case-insensitively, as SQLite does.
+pub(crate) fn parse_local_tables(
+    value: Option<&toml::Value>,
+    storage: Option<&crate::addon::manifest::StorageConfig>,
+) -> Result<Vec<String>> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("[[local_table]] must be an array of tables"))?;
+    if !entries.is_empty() && !storage.is_some_and(|storage| storage.sql) {
+        bail!("[[local_table]] needs [storage] sql = true");
+    }
+    let mut names: Vec<String> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let table = entry
+            .as_table()
+            .ok_or_else(|| anyhow::anyhow!("[[local_table]] entries must be tables"))?;
+        if let Some(key) = table.keys().find(|key| key.as_str() != "name") {
+            bail!("[[local_table]] has unknown key '{key}', expected only 'name'");
+        }
+        let name = table
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("[[local_table]] needs a string 'name'"))?;
+        let valid = name.len() <= 64
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            bail!("[[local_table]] name '{name}' is not a plain SQL identifier");
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower.starts_with("sqlite_") || lower.starts_with("__tentaflow_") {
+            bail!("[[local_table]] name '{name}' is reserved");
+        }
+        if names.iter().any(|known| known.eq_ignore_ascii_case(name)) {
+            bail!("[[local_table]] lists '{name}' twice");
+        }
+        names.push(name.to_string());
+    }
+    Ok(names)
+}
+
+fn parse_knowledge_sources(
+    value: Option<&toml::Value>,
+    permissions: &[AddonDeclaredPermission],
+) -> Result<Vec<String>> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("[[knowledge_source]] must be an array of tables"))?;
+    if !entries.is_empty() && !permissions.iter().any(|p| p.id == "knowledge.read") {
+        bail!("[[knowledge_source]] requires the knowledge.read permission");
+    }
+    let mut sources = Vec::with_capacity(entries.len());
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries {
+        let id = entry
+            .as_table()
+            .filter(|table| table.len() == 1)
+            .and_then(|table| table.get("id"))
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("[[knowledge_source]] requires only a string id"))?;
+        crate::addon::fs_sandbox::validate_addon_id(id)
+            .map_err(|_| anyhow::anyhow!("invalid knowledge_source.id '{id}'"))?;
+        if !seen.insert(id) {
+            bail!("duplicate knowledge_source.id '{id}'");
+        }
+        sources.push(id.to_owned());
+    }
+    Ok(sources)
+}
+
+/// Parses `[[collab_store]]`: the addon's collaboratively edited documents
+/// (Notes N4). Core owns the room and the update table; the addon owns the
+/// parent rows and reads the materialization. One store per addon:
+/// `collab_open_v1` names a document, not a store.
+pub(crate) fn parse_collab_store(
+    value: Option<&toml::Value>,
+    storage: Option<&crate::addon::manifest::StorageConfig>,
+    local_tables: &[String],
+    permissions: &[AddonDeclaredPermission],
+    file_stores: &[crate::addon::files::FileStoreDecl],
+    aliases: &[crate::addon::manifest::AliasSpec],
+) -> Result<Option<crate::collab::CollabStoreDecl>> {
+    const KEYS: &[&str] = &[
+        "name",
+        "parent_table",
+        "updates_table",
+        "doc_column",
+        "file_store",
+        "stt_alias",
+        "versions_table",
+    ];
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("[[collab_store]] must be an array of tables"))?;
+    let entry = match entries.as_slice() {
+        [] => return Ok(None),
+        [entry] => entry,
+        _ => bail!("[[collab_store]] may be declared once"),
+    };
+    if !storage.is_some_and(|storage| storage.sql) {
+        bail!("[[collab_store]] needs [storage] sql = true");
+    }
+    if !permissions.iter().any(|p| p.id == "collab") {
+        bail!("[[collab_store]] needs a [[permission]] with id = \"collab\"");
+    }
+    let table = entry
+        .as_table()
+        .ok_or_else(|| anyhow::anyhow!("[[collab_store]] entries must be tables"))?;
+    if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
+        bail!("[[collab_store]] has unknown key '{key}'");
+    }
+    let identifier = |key: &str| -> Result<Option<String>> {
+        let Some(raw) = table.get(key) else {
+            return Ok(None);
+        };
+        let name = raw
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("collab_store.{key} must be a string"))?;
+        let valid = name.len() <= 64
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            bail!("collab_store.{key} '{name}' is not a plain SQL identifier");
+        }
+        let lower = name.to_ascii_lowercase();
+        if lower.starts_with("sqlite_") || lower.starts_with("__tentaflow_") {
+            bail!("collab_store.{key} '{name}' is reserved");
+        }
+        Ok(Some(name.to_string()))
+    };
+    let required = |key: &str| -> Result<String> {
+        identifier(key)?.ok_or_else(|| anyhow::anyhow!("[[collab_store]] needs '{key}'"))
+    };
+    let decl = crate::collab::CollabStoreDecl {
+        name: required("name")?,
+        parent_table: required("parent_table")?,
+        updates_table: required("updates_table")?,
+        doc_column: required("doc_column")?,
+        file_store: identifier("file_store")?,
+        stt_alias: match table.get("stt_alias") {
+            None => None,
+            Some(raw) => Some(
+                raw.as_str()
+                    .ok_or_else(|| anyhow::anyhow!("collab_store.stt_alias must be a string"))?
+                    .to_string(),
+            ),
+        },
+        versions_table: identifier("versions_table")?,
+    };
+    if let Some(store) = &decl.file_store {
+        if !file_stores.iter().any(|f| &f.name == store) {
+            bail!("collab_store.file_store '{store}' names no [[file_store]]");
+        }
+    }
+    if let Some(alias) = &decl.stt_alias {
+        // Dictation runs in Core under the addon's own alias, so the alias,
+        // its method and both permissions the instance must hold are part of
+        // the manifest the admin approved.
+        if !aliases
+            .iter()
+            .any(|a| &a.id == alias && a.methods.iter().any(|m| m == "stt"))
+        {
+            bail!("collab_store.stt_alias '{alias}' names no [[alias]] with method \"stt\"");
+        }
+        for needed in ["stt", "audio.capture"] {
+            if !permissions.iter().any(|p| p.id == needed) {
+                bail!("collab_store.stt_alias needs a [[permission]] with id = \"{needed}\"");
+            }
+        }
+    }
+    let tables: Vec<&str> = std::iter::once(decl.parent_table.as_str())
+        .chain(decl.core_tables())
+        .collect();
+    for (i, name) in tables.iter().enumerate() {
+        if tables[..i].iter().any(|t| t.eq_ignore_ascii_case(name)) {
+            bail!("[[collab_store]] names table '{name}' twice");
+        }
+        if local_tables.iter().any(|t| t.eq_ignore_ascii_case(name)) {
+            bail!("[[collab_store]] table '{name}' is a [[local_table]]; it must replicate");
+        }
+    }
+    Ok(Some(decl))
+}
+
+/// Checks that the tables of a `[[collab_store]]` exist after the migrations
+/// with the columns Core reads and writes, so a broken declaration refuses
+/// the install instead of failing on the first keystroke.
+fn verify_collab_store_schema(
+    org_id: &str,
+    addon_id: &str,
+    decl: &crate::collab::CollabStoreDecl,
+) -> Result<()> {
+    let pool = crate::addon::storage_sql::open_addon_db(org_id, addon_id)
+        .map_err(|e| addon_store_error(addon_id, "database", e))?;
+    let conn = pool.get().map_err(|e| addon_store_error(addon_id, "database", e))?;
+    let columns = |table: &str| -> Result<Vec<String>> {
+        let mut stmt = conn.prepare("SELECT lower(name) FROM pragma_table_info(?1)")?;
+        let names = stmt
+            .query_map([table], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(names)
+    };
+    if columns(&decl.parent_table)?.is_empty() {
+        bail!(
+            "addon '{addon_id}': collab_store.parent_table '{}' does not exist",
+            decl.parent_table
+        );
+    }
+    let have = columns(&decl.updates_table)?;
+    let doc_column = decl.doc_column.to_ascii_lowercase();
+    for needed in crate::collab::store::UPDATE_COLUMNS
+        .iter()
+        .copied()
+        .chain(std::iter::once(doc_column.as_str()))
+    {
+        if !have.iter().any(|c| c == needed) {
+            bail!(
+                "addon '{addon_id}': collab_store.updates_table '{}' lacks column '{needed}'",
+                decl.updates_table
+            );
+        }
+    }
+    if let Some(versions) = &decl.versions_table {
+        let have = columns(versions)?;
+        for needed in crate::collab::versions::VERSION_COLUMNS
+            .iter()
+            .copied()
+            .chain(std::iter::once(doc_column.as_str()))
+        {
+            if !have.iter().any(|c| c == needed) {
+                bail!("addon '{addon_id}': collab_store.versions_table '{versions}' lacks column '{needed}'");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Parses `[[file_store]]`: stores of files whose metadata rows Core writes
+/// into the named table and whose bytes Core keeps (P4d). The addon reads
+/// the table and decides access by `scope_column` (`on_file_access`).
+pub(crate) fn parse_file_stores(
+    value: Option<&toml::Value>,
+    storage: Option<&crate::addon::manifest::StorageConfig>,
+    local_tables: &[String],
+    permissions: &[AddonDeclaredPermission],
+) -> Result<Vec<crate::addon::files::FileStoreDecl>> {
+    use crate::addon::files::{
+        FileStoreDecl, StoreMode, FILE_MAX_BYTES, FILE_REPLICATE_MAX_BYTES, FILE_STORES_PER_ADDON,
+    };
+    const KEYS: &[&str] = &[
+        "name",
+        "table",
+        "scope_column",
+        "mode",
+        "replicate_max_bytes",
+        "max_file_bytes",
+        "mime_allow",
+    ];
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("[[file_store]] must be an array of tables"))?;
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    if entries.len() > FILE_STORES_PER_ADDON {
+        bail!("[[file_store]] may be declared at most {FILE_STORES_PER_ADDON} times");
+    }
+    if !storage.is_some_and(|storage| storage.sql) {
+        bail!("[[file_store]] needs [storage] sql = true");
+    }
+    for needed in ["file.read", "file.write"] {
+        if !permissions.iter().any(|p| p.id == needed) {
+            bail!("[[file_store]] needs a [[permission]] with id = \"{needed}\"");
+        }
+    }
+    let mut decls: Vec<FileStoreDecl> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let table = entry
+            .as_table()
+            .ok_or_else(|| anyhow::anyhow!("[[file_store]] entries must be tables"))?;
+        if let Some(key) = table.keys().find(|key| !KEYS.contains(&key.as_str())) {
+            bail!("[[file_store]] has unknown key '{key}'");
+        }
+        let identifier = |key: &str| -> Result<String> {
+            let name = table
+                .get(key)
+                .ok_or_else(|| anyhow::anyhow!("[[file_store]] needs '{key}'"))?
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("file_store.{key} must be a string"))?;
+            let valid = name.len() <= 64
+                && name
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid {
+                bail!("file_store.{key} '{name}' is not a plain SQL identifier");
+            }
+            let lower = name.to_ascii_lowercase();
+            if lower.starts_with("sqlite_") || lower.starts_with("__tentaflow_") {
+                bail!("file_store.{key} '{name}' is reserved");
+            }
+            Ok(name.to_string())
+        };
+        let bytes = |key: &str, default: u64, max: u64| -> Result<u64> {
+            let Some(raw) = table.get(key) else {
+                return Ok(default);
+            };
+            let n = raw
+                .as_integer()
+                .ok_or_else(|| anyhow::anyhow!("file_store.{key} must be an integer"))?;
+            if n <= 0 || n as u64 > max {
+                bail!("file_store.{key} must be between 1 and {max}");
+            }
+            Ok(n as u64)
+        };
+        let mode = match table.get("mode") {
+            None => StoreMode::Auto,
+            Some(raw) => raw.as_str().and_then(StoreMode::parse).ok_or_else(|| {
+                anyhow::anyhow!("file_store.mode must be replicated, on_demand or auto")
+            })?,
+        };
+        let mime_allow = match table.get("mime_allow") {
+            None => Vec::new(),
+            Some(raw) => raw
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("file_store.mime_allow must be an array"))?
+                .iter()
+                .map(|v| {
+                    let mime = v
+                        .as_str()
+                        .ok_or_else(|| anyhow::anyhow!("file_store.mime_allow holds strings"))?
+                        .to_ascii_lowercase();
+                    let well_formed = mime.len() <= 127
+                        && mime.split_once('/').is_some_and(|(major, minor)| {
+                            !major.is_empty()
+                                && !minor.is_empty()
+                                && !minor.contains('/')
+                                && (major != "*" || minor == "*")
+                        })
+                        && mime.bytes().all(|b| b.is_ascii_graphic());
+                    if !well_formed {
+                        bail!("file_store.mime_allow entry '{mime}' is not type/subtype");
+                    }
+                    Ok(mime)
+                })
+                .collect::<Result<Vec<_>>>()?,
+        };
+        let decl = FileStoreDecl {
+            name: identifier("name")?,
+            table: identifier("table")?,
+            scope_column: identifier("scope_column")?,
+            mode,
+            replicate_max_bytes: bytes(
+                "replicate_max_bytes",
+                FILE_REPLICATE_MAX_BYTES,
+                FILE_REPLICATE_MAX_BYTES,
+            )?,
+            max_file_bytes: bytes("max_file_bytes", FILE_REPLICATE_MAX_BYTES, FILE_MAX_BYTES)?,
+            mime_allow,
+        };
+        if decl.mode == StoreMode::Replicated && decl.max_file_bytes > decl.replicate_max_bytes {
+            bail!(
+                "file_store '{}': a replicated store cannot take files above replicate_max_bytes",
+                decl.name
+            );
+        }
+        if decls
+            .iter()
+            .any(|d| d.name == decl.name || d.table.eq_ignore_ascii_case(&decl.table))
+        {
+            bail!("[[file_store]] '{}' repeats a name or table", decl.name);
+        }
+        if local_tables
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(&decl.table))
+        {
+            bail!(
+                "[[file_store]] table '{}' is a [[local_table]]; it must replicate",
+                decl.table
+            );
+        }
+        decls.push(decl);
+    }
+    Ok(decls)
+}
+
+/// Checks that each file store table exists after the migrations with the
+/// columns Core writes, so a broken declaration refuses the install instead
+/// of failing on the first upload. A column the addon adds on top must be
+/// nullable or have a default, because Core's INSERT never names it.
+fn verify_file_store_schema(
+    org_id: &str,
+    addon_id: &str,
+    decl: &crate::addon::files::FileStoreDecl,
+) -> Result<()> {
+    let pool = crate::addon::storage_sql::open_addon_db(org_id, addon_id)
+        .map_err(|e| addon_store_error(addon_id, "database", e))?;
+    let conn = pool.get().map_err(|e| addon_store_error(addon_id, "database", e))?;
+    // (name, declared type, notnull, has default, pk position)
+    let columns: Vec<(String, String, bool, bool, i64)> = conn
+        .prepare(
+            "SELECT lower(name), upper(type), \"notnull\", dflt_value IS NOT NULL, pk \
+             FROM pragma_table_info(?1)",
+        )?
+        .query_map([&decl.table], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let label = format!(
+        "addon '{addon_id}': file_store '{}' table '{}'",
+        decl.name, decl.table
+    );
+    if columns.is_empty() {
+        bail!("{label} does not exist");
+    }
+    let scope = decl.scope_column.to_ascii_lowercase();
+    let expected = crate::addon::files::STORE_COLUMNS
+        .iter()
+        .copied()
+        .chain(std::iter::once((scope.as_str(), "TEXT")));
+    for (name, ty) in expected {
+        let Some((_, have_ty, notnull, _, pk)) = columns.iter().find(|c| c.0 == name) else {
+            bail!("{label} lacks column '{name}'");
+        };
+        if have_ty != ty {
+            bail!("{label} column '{name}' must be {ty}");
+        }
+        if name == "id" && *pk != 1 {
+            bail!("{label} must have 'id' as its primary key");
+        }
+        if name == "deleted_at" && *notnull {
+            bail!("{label} column 'deleted_at' must be nullable");
+        }
+    }
+    if columns.iter().filter(|c| c.4 > 0).count() != 1 {
+        bail!("{label} must have 'id' alone as its primary key");
+    }
+    for (name, _, notnull, has_default, _) in &columns {
+        let core_written = *name == scope
+            || crate::addon::files::STORE_COLUMNS
+                .iter()
+                .any(|c| c.0 == name);
+        if !core_written && *notnull && !has_default {
+            bail!("{label} column '{name}' is NOT NULL without a default");
+        }
+    }
+    Ok(())
+}
+
+/// `[local_capabilities]` of a stored manifest, without parsing the rest of
+/// it (the permission checker reads every installed addon's on refresh).
+pub(crate) fn local_capabilities_of_manifest(
+    manifest_toml: &str,
+) -> Result<Option<Vec<crate::addon::permissions::LocalActionKind>>> {
+    let parsed: toml::Value =
+        toml::from_str(manifest_toml).map_err(|e| anyhow::anyhow!("invalid TOML: {e}"))?;
+    parse_local_capabilities(parsed.get("local_capabilities"))
 }
 
 /// Parses the optional `[native]` section (app-platform native packages).
@@ -3263,7 +4022,10 @@ fn parse_native_section(
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
         routes,
-        db_file: tbl.get("db_file").and_then(|x| x.as_str()).map(String::from),
+        db_file: tbl
+            .get("db_file")
+            .and_then(|x| x.as_str())
+            .map(String::from),
         i18n_namespace: tbl
             .get("i18n_namespace")
             .and_then(|x| x.as_str())
@@ -3284,7 +4046,9 @@ fn parse_native_section(
 
 /// Parses `[[uses_app]]` dependency declarations.
 fn parse_uses_apps(value: Option<&toml::Value>) -> Result<Vec<crate::addon::UsesAppDecl>> {
-    let Some(v) = value else { return Ok(Vec::new()) };
+    let Some(v) = value else {
+        return Ok(Vec::new());
+    };
     let arr = v
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("uses_app must be an array of tables ([[uses_app]])"))?;
@@ -3308,7 +4072,9 @@ fn parse_uses_apps(value: Option<&toml::Value>) -> Result<Vec<crate::addon::Uses
 
 /// Parses `[[uses_service]]` engine dependency declarations.
 fn parse_uses_services(value: Option<&toml::Value>) -> Result<Vec<crate::addon::UsesServiceDecl>> {
-    let Some(v) = value else { return Ok(Vec::new()) };
+    let Some(v) = value else {
+        return Ok(Vec::new());
+    };
     let arr = v.as_array().ok_or_else(|| {
         anyhow::anyhow!("uses_service must be an array of tables ([[uses_service]])")
     })?;
@@ -3864,31 +4630,8 @@ pub(crate) fn engine_flow_published_name(addon_id: &str, engine_flow_id: &str) -
     format!("{addon_id}:{engine_flow_id}")
 }
 
-/// Klucz instancyjnego KV (durable), pod którym instancja zapisuje nazwę swojego
-/// published query-flow. Addon czyta go przez SDK `state_get`, więc nie musi znać
-/// własnego `addon_id` - odbiera gotową nazwę modelu do wyzwolenia flow.
-const ENGINE_FLOW_STATE_KEY: &str = "engine_flow_model";
-
-/// Prefiks klucza KV (durable), pod którym instancja zapisuje published-name
-/// KAŻDEGO swojego engine-flow indywidualnie (`engine_flow_model:<id>`). Pierwszy
-/// flow ma dodatkowo skrót `engine_flow_model` (legacy, query). Addon wołający
-/// konkretny flow (np. `ingest`) odczytuje jego nazwę przez `engine_flow_model:ingest`,
-/// bo `flow_model_bindings` matchuje po dokładnym `{addon_id}:{id}`, a nie po
-/// literalnym aliasie modelu.
-const ENGINE_FLOW_STATE_KEY_PREFIX: &str = "engine_flow_model:";
-
-/// Rejestruje wszystkie `[[engine_flow]]` instancji jako published modele
-/// flow_engine. Dla każdego flow: wczytuje JSON z katalogu addona, WALIDUJE go
-/// przez rejestr adapterów (R1–R10), wstawia/aktualizuje wiersz `flows` z
-/// unikalną-per-instancję `published_model_name` oraz wiązanie
-/// `flow_model_bindings` (model_pattern == published name) tak, by
-/// `route_chat_completion(model=<nazwa>)` rozwiązał się na ten flow. Nazwa
-/// PIERWSZEGO engine-flow trafia do durable KV instancji (`engine_flow_model`),
-/// żeby addon mógł ją odczytać bez znajomości własnego addon_id.
-///
-/// Idempotentny (install + mesh reconcile + upgrade): istniejący flow o tej
-/// nazwie jest najpierw usuwany (kasuje też wiązanie przez ON DELETE CASCADE +
-/// jawnie), a potem tworzony od nowa ze świeżego JSON.
+/// Install, reconcile and upgrade publish each validated engine flow under
+/// the same instance-specific model name the state ABI derives from the manifest.
 fn register_engine_flows(db: &DbPool, manifest: &AddonManifest, addon_dir: &Path) -> Result<()> {
     let addon_id = &manifest.addon_id;
 
@@ -3992,21 +4735,6 @@ fn register_engine_flows(db: &DbPool, manifest: &AddonManifest, addon_dir: &Path
         let flow_id =
             crate::db::repository::register_engine_flow_atomic(db, &params, &published_name, 100)?;
 
-        // Per-flow published-name do durable KV (`engine_flow_model:<id>`), żeby
-        // addon mógł wyzwolić KONKRETNY engine-flow (np. ingest) bez znajomości
-        // własnego addon_id i bez zgadywania, który flow jest „pierwszy".
-        let per_id_key = format!("{ENGINE_FLOW_STATE_KEY_PREFIX}{}", spec.id);
-        if let Err(e) = crate::addon::state_store::AddonStateStore::global().set(
-            addon_id,
-            &per_id_key,
-            published_name.clone().into_bytes(),
-            crate::addon::state_store::Tier::Durable,
-        ) {
-            tracing::warn!(
-                "engine_flow: nie udało się zapisać '{per_id_key}' do KV instancji '{addon_id}': {e}"
-            );
-        }
-
         tracing::info!(
             "engine_flow '{}' instancji '{}' zarejestrowany jako model '{}' (flow_id={})",
             spec.id,
@@ -4016,53 +4744,12 @@ fn register_engine_flows(db: &DbPool, manifest: &AddonManifest, addon_dir: &Path
         );
     }
 
-    // Zapisz nazwę PIERWSZEGO engine-flow do durable KV instancji, żeby addon
-    // odczytał ją bez znajomości własnego addon_id (SDK `state_get`).
-    if let Some(first) = manifest.engine_flows.first() {
-        let published_name = engine_flow_published_name(addon_id, &first.id);
-        if let Err(e) = crate::addon::state_store::AddonStateStore::global().set(
-            addon_id,
-            ENGINE_FLOW_STATE_KEY,
-            published_name.into_bytes(),
-            crate::addon::state_store::Tier::Durable,
-        ) {
-            tracing::warn!(
-                "engine_flow: nie udało się zapisać nazwy modelu do KV instancji '{}': {e}",
-                addon_id
-            );
-        }
-        // Install nie startuje instancji, więc durable write powyżej siedzi tylko
-        // w RAM jako dirty i czeka na periodyczny flush (2 s) albo flush-na-stopie.
-        // Jeśli proces/shard zniknie wcześniej (reinstall, restart przed tickiem),
-        // engine_flow_model przepada i query-flow staje się nieosiągalny mimo
-        // istniejącego wiązania. Install to rzadkie zdarzenie, więc flushujemy ten
-        // klucz synchronicznie - gwarancja trwałości natychmiast po rejestracji.
-        if let Err(e) = crate::addon::state_flusher::flush_addon(
-            db.as_ref(),
-            crate::addon::state_store::AddonStateStore::global(),
-            addon_id,
-        ) {
-            tracing::warn!(
-                "engine_flow: synchroniczny flush KV instancji '{}' nieudany: {e}",
-                addon_id
-            );
-        }
-    }
-
     // Świeży flow w katalogu modeli + invalidacja cache resolvera.
     crate::flow_engine::dispatcher::global_flow_dispatcher().map(|d| d.invalidate_cache());
     Ok(())
 }
 
-/// Usuwa wszystkie engine-flow instancji (wiersze `flows` + wiązania) przy
-/// uninstall. Inwariant izolacji: kasuje WYŁĄCZNIE flow tej instancji (po jej
-/// unikalnych published-name `{addon_id}:{id}`), nie rusza flow innej instancji
-/// tego samego pakietu (inny `addon_id` => inna nazwa). `manifest` instancji
-/// niesie listę `[[engine_flow]]`; gdy go nie ma (np. uszkodzony wpis), funkcja
-/// jest no-opem.
-/// Kasuje flowy addona, ktorych NIE MA juz w jego manifescie: wiersz flow,
-/// wiazanie modelu i klucz KV z published-name. Best-effort - blad sprzatania nie
-/// moze wywrocic instalacji, wiec kazdy krok tylko ostrzega.
+/// Remove obsolete flows and their model bindings without blocking installation.
 fn prune_stale_engine_flows(db: &DbPool, manifest: &AddonManifest) {
     let addon_id = &manifest.addon_id;
     let desired: std::collections::HashSet<String> = manifest
@@ -4077,7 +4764,6 @@ fn prune_stale_engine_flows(db: &DbPool, manifest: &AddonManifest) {
             return;
         }
     };
-    let store = crate::addon::state_store::AddonStateStore::global();
     for published_name in existing {
         if desired.contains(&published_name) {
             continue;
@@ -4097,19 +4783,6 @@ fn prune_stale_engine_flows(db: &DbPool, manifest: &AddonManifest) {
             }
             Ok(None) => {}
             Err(e) => tracing::warn!("engine_flow prune: lookup '{published_name}': {e}"),
-        }
-        // KV trzyma published-name pod `engine_flow_model:<local_id>`; local_id to
-        // czesc po dwukropku.
-        if let Some(local) = published_name.split_once(':').map(|(_, l)| l) {
-            store.delete(addon_id, &format!("{ENGINE_FLOW_STATE_KEY_PREFIX}{local}"));
-        }
-        // Legacy skrot wskazujacy PIERWSZY flow - jesli wskazywal usuwany, znika.
-        if store
-            .get(addon_id, ENGINE_FLOW_STATE_KEY)
-            .and_then(|b| String::from_utf8(b).ok())
-            .is_some_and(|v| v == published_name)
-        {
-            store.delete(addon_id, ENGINE_FLOW_STATE_KEY);
         }
     }
 }
@@ -4461,6 +5134,48 @@ fn sync_network_rules(
 mod tests {
     use super::*;
 
+    /// Addon authors start from the SDK template, so Core must accept its
+    /// manifest as it is.
+    #[test]
+    fn sdk_template_manifest_is_accepted() {
+        let manifest =
+            parse_manifest_toml(include_str!("../../addon-sdk/template/manifest.toml")).unwrap();
+        validate_manifest(&manifest).unwrap();
+    }
+
+    #[test]
+    fn upload_and_mesh_refuse_client_code_before_materialization() {
+        use tentaflow_addon_wasm_check::BUNDLED_ONLY;
+        let db = fresh_db();
+        let package = tempfile::tempdir().unwrap();
+        let dir = package.path();
+        std::fs::write(dir.join("manifest.toml"), BASE_MANIFEST).unwrap();
+        std::fs::write(dir.join("client.wasm"), minimal_wasm_bytes()).unwrap();
+        assert_eq!(
+            install_package_to_catalog(dir, &db)
+                .unwrap_err()
+                .to_string(),
+            BUNDLED_ONLY
+        );
+        std::fs::remove_file(dir.join("client.wasm")).unwrap();
+        let wasm = wat::parse_str(r#"(module (func (export "tf_srv__save")))"#).unwrap();
+        std::fs::write(dir.join("addon.wasm"), wasm).unwrap();
+        let blob = tempfile::NamedTempFile::new().unwrap();
+        let gzip = flate2::write::GzEncoder::new(blob.as_file(), flate2::Compression::fast());
+        let mut archive = tar::Builder::new(gzip);
+        archive.append_dir_all(".", dir).unwrap();
+        archive.into_inner().unwrap().finish().unwrap();
+        assert_eq!(
+            materialize_synced_addon_package(&db, "addon-package:m:1.0.0", blob.path())
+                .unwrap_err()
+                .to_string(),
+            BUNDLED_ONLY
+        );
+        assert!(crate::db::repository::get_addon_package(&db, "m", "1.0.0")
+            .unwrap()
+            .is_none());
+    }
+
     /// A package still declaring `[[graph_collection]]` is refused by name on
     /// every admission path, while the same manifest stored for an instance
     /// installed before the removal still parses (upgrade and uninstall read it).
@@ -4474,18 +5189,137 @@ mod tests {
              data_class = \"C\"\n";
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("manifest.toml"), manifest).unwrap();
-        std::fs::write(tmp.path().join("addon.wasm"), b"\0asm\x01\0\0\0").unwrap();
+        std::fs::write(tmp.path().join("addon.wasm"), minimal_wasm_bytes()).unwrap();
 
-        let catalog = install_package_to_catalog(tmp.path(), &db).unwrap_err().to_string();
+        let catalog = install_package_to_catalog(tmp.path(), &db)
+            .unwrap_err()
+            .to_string();
         assert!(catalog.contains("[[graph_collection]]"), "{catalog}");
         let installed = install(tmp.path(), &db).unwrap_err().to_string();
         assert!(installed.contains("[[graph_collection]]"), "{installed}");
-        assert!(crate::db::repository::get_addon_package(&db, "legacy-rag", "1.0.0")
+        assert!(
+            crate::db::repository::get_addon_package(&db, "legacy-rag", "1.0.0")
+                .unwrap()
+                .is_none()
+        );
+        assert!(crate::db::repository::get_addon(&db, "legacy-rag")
             .unwrap()
             .is_none());
-        assert!(crate::db::repository::get_addon(&db, "legacy-rag").unwrap().is_none());
 
-        assert_eq!(parse_manifest_toml(manifest).unwrap().addon_id, "legacy-rag");
+        assert_eq!(
+            parse_manifest_toml(manifest).unwrap().addon_id,
+            "legacy-rag"
+        );
+    }
+
+    /// A package whose translation tables the runtime loader would reject
+    /// is refused at install with the build's rules, before any DB row.
+    #[test]
+    fn a_package_with_an_invalid_translation_table_is_refused() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        let manifest = "[addon]\nid = \"bad-texts\"\nname = \"Bad\"\nversion = \"1.0.0\"\n\
+             wasm_file = \"addon.wasm\"\n";
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("manifest.toml"), manifest).unwrap();
+        std::fs::write(tmp.path().join("addon.wasm"), minimal_wasm_bytes()).unwrap();
+        let i18n = tmp.path().join("i18n");
+        std::fs::create_dir_all(&i18n).unwrap();
+        std::fs::write(i18n.join("en.json"), r#"{"a.title": {"nested": "x"}}"#).unwrap();
+
+        let err = install(tmp.path(), &db).unwrap_err().to_string();
+        assert!(err.contains("translation tables rejected"), "{err}");
+        assert!(err.contains("en.json"), "{err}");
+        assert!(crate::db::repository::get_addon(&db, "bad-texts")
+            .unwrap()
+            .is_none());
+
+        std::fs::write(i18n.join("en.json"), r#"{"a.title": "Texts"}"#).unwrap();
+        std::fs::write(i18n.join("Polish.json"), r#"{"a.title": "x"}"#).unwrap();
+        let err = install(tmp.path(), &db).unwrap_err().to_string();
+        assert!(err.contains("Polish.json"), "{err}");
+    }
+
+    const BASE_MANIFEST: &str =
+        "[addon]\nid = \"m\"\nname = \"M\"\nversion = \"1.0.0\"\nwasm_file = \"addon.wasm\"\n";
+
+    #[test]
+    fn application_layout_parses_and_rejects_unknown_values() {
+        use crate::addon::AppLayout;
+        let parse = |layout: &str| {
+            parse_manifest_toml(&format!(
+                "{BASE_MANIFEST}\n[application]\nentry_panel = \"main\"\ntitle = \"M\"\nicon = \"grid\"\n{layout}"
+            ))
+        };
+        let layout_of = |m: AddonManifest| m.application.expect("[application]").layout;
+        assert_eq!(layout_of(parse("").unwrap()), AppLayout::Default);
+        assert_eq!(
+            layout_of(parse("layout = \"workspace\"\n").unwrap()),
+            AppLayout::Workspace
+        );
+        assert_eq!(
+            layout_of(parse("layout = \"default\"\n").unwrap()),
+            AppLayout::Default
+        );
+        let err = parse("layout = \"fullscreen\"\n").unwrap_err().to_string();
+        assert!(err.contains("fullscreen"), "{err}");
+        assert!(parse("layout = 1\n").is_err());
+    }
+
+    #[test]
+    fn local_capabilities_parse_and_reject_unknown_values() {
+        use crate::addon::permissions::LocalActionKind as K;
+        let parse = |table: &str| parse_manifest_toml(&format!("{BASE_MANIFEST}\n{table}"));
+        assert_eq!(parse("").unwrap().local_capabilities, None);
+        assert_eq!(
+            parse("[local_capabilities]\ndeclarations = [\"confirm\", \"copy\"]\n")
+                .unwrap()
+                .local_capabilities,
+            Some(vec![K::Confirm, K::Copy])
+        );
+        assert_eq!(
+            parse("[local_capabilities]\n").unwrap().local_capabilities,
+            Some(vec![])
+        );
+        for bad in [
+            "[local_capabilities]\ndeclarations = [\"Copy\"]\n",
+            "[local_capabilities]\ndeclarations = [\"teleport\"]\n",
+            "[local_capabilities]\ndeclarations = [\"copy\", \"copy\"]\n",
+            "[local_capabilities]\ndeclarations = \"copy\"\n",
+            "[local_capabilities]\ndeclarations = []\nextra = true\n",
+        ] {
+            assert!(parse(bad).is_err(), "accepted: {bad}");
+        }
+        // A top-level key must come before the first table.
+        assert!(parse_manifest_toml(&format!("local_capabilities = 3\n{BASE_MANIFEST}")).is_err());
+    }
+
+    /// Review S3-6-3 W17: an id whose removed S3 instance left keys, a
+    /// removal record or a purge record is not given to a new instance: it
+    /// would inherit those keys. The next candidate is.
+    #[test]
+    fn an_id_with_kept_s3_keys_is_not_given_again() {
+        let db = fresh_db();
+        let cipher = crate::crypto::SettingsCipher::new(&[3u8; 32]);
+        crate::s3::security::create_first(&db, &cipher, "s3-0000dead", "kek").unwrap();
+        db.write()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at, org_trusted) \
+                     VALUES ('s3-0000aaaa', 'org-default', 1, 1); \
+                 INSERT INTO s3_removed_instance_purges (instance_id, purged_at, purged_by) \
+                     VALUES ('s3-0000f00d', 1, 'n1');",
+            )
+            .unwrap();
+        for taken in ["s3-0000dead", "s3-0000aaaa", "s3-0000f00d"] {
+            let mut candidates = [taken, "s3-0000beef"].into_iter().map(String::from);
+            assert_eq!(
+                unique_instance_id_from(&db, "s3", || candidates.next().unwrap()).unwrap(),
+                "s3-0000beef",
+                "{taken}"
+            );
+        }
     }
 
     #[test]
@@ -4516,8 +5350,10 @@ mod tests {
         let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
         let package = "[addon]\nid = \"robot\"\nname = \"Robot\"\nversion = \"1.0.0\"\nwasm_file = \"addon.wasm\"\n\n\
              [[network_rule]]\nid = \"signaling\"\nhost = \"${ip}\"\nport = 9991\nprotocol = \"tcp\"\n";
-        crate::db::repository::upsert_addon_package(&db, "robot", "1.0.0", "Robot", package, "h", "bundled")
-            .unwrap();
+        crate::db::repository::upsert_addon_package(
+            &db, "robot", "1.0.0", "Robot", package, "h", "bundled",
+        )
+        .unwrap();
         let mut config = std::collections::BTreeMap::new();
         config.insert("ip".to_string(), "192.168.0.190".to_string());
         let instance = rewrite_manifest_for_instance(package, ADDON, "Pies", &config).unwrap();
@@ -4543,8 +5379,15 @@ mod tests {
             None,
         )
         .unwrap();
-        crate::db::repository::upsert_addon_config_value(&db, ADDON, "ip", "192.168.0.190", false, None)
-            .unwrap();
+        crate::db::repository::upsert_addon_config_value(
+            &db,
+            ADDON,
+            "ip",
+            "192.168.0.190",
+            false,
+            None,
+        )
+        .unwrap();
         (db, ADDON)
     }
 
@@ -4562,35 +5405,75 @@ mod tests {
     #[test]
     fn rebind_moves_rule_to_new_ip_and_waits_for_approval() {
         let (db, addon) = rebind_fixture(&["192.168.0.190"]);
-        assert!(rebind_instance_connection(&db, addon, None).unwrap().is_none(), "unchanged config");
+        assert!(
+            rebind_instance_connection(&db, addon, None)
+                .unwrap()
+                .is_none(),
+            "unchanged config"
+        );
 
-        crate::db::repository::upsert_addon_config_value(&db, addon, "ip", "192.168.50.250", false, None)
-            .unwrap();
-        let manifest = rebind_instance_connection(&db, addon, Some("admin")).unwrap().expect("rule moved");
+        crate::db::repository::upsert_addon_config_value(
+            &db,
+            addon,
+            "ip",
+            "192.168.50.250",
+            false,
+            None,
+        )
+        .unwrap();
+        let manifest = rebind_instance_connection(&db, addon, Some("admin"))
+            .unwrap()
+            .expect("rule moved");
         assert_eq!(manifest.network_rules[0].host, "192.168.50.250");
         let rule = signaling_rule(&db, addon);
         assert_eq!(rule.host, "192.168.50.250");
-        assert!(!rule.approved, "a moved target is not approved by the save itself");
-        let stored = crate::db::repository::get_addon(&db, addon).unwrap().unwrap().manifest_json;
+        assert!(
+            !rule.approved,
+            "a moved target is not approved by the save itself"
+        );
+        let stored = crate::db::repository::get_addon(&db, addon)
+            .unwrap()
+            .unwrap()
+            .manifest_json;
         assert!(stored.contains("192.168.50.250") && !stored.contains("192.168.0.190"));
     }
 
     #[test]
     fn rebind_approves_host_already_on_the_allow_list() {
         let (db, addon) = rebind_fixture(&["192.168.0.190", "192.168.50.250"]);
-        crate::db::repository::upsert_addon_config_value(&db, addon, "ip", "192.168.50.250", false, None)
-            .unwrap();
-        rebind_instance_connection(&db, addon, Some("admin")).unwrap().expect("rule moved");
+        crate::db::repository::upsert_addon_config_value(
+            &db,
+            addon,
+            "ip",
+            "192.168.50.250",
+            false,
+            None,
+        )
+        .unwrap();
+        rebind_instance_connection(&db, addon, Some("admin"))
+            .unwrap()
+            .expect("rule moved");
         assert!(signaling_rule(&db, addon).approved);
     }
 
     #[test]
     fn rebind_rejects_a_host_carrying_a_port() {
         let (db, addon) = rebind_fixture(&[]);
-        crate::db::repository::upsert_addon_config_value(&db, addon, "ip", "10.0.0.1:80", false, None)
-            .unwrap();
+        crate::db::repository::upsert_addon_config_value(
+            &db,
+            addon,
+            "ip",
+            "10.0.0.1:80",
+            false,
+            None,
+        )
+        .unwrap();
         assert!(rebind_instance_connection(&db, addon, None).is_err());
-        assert_eq!(signaling_rule(&db, addon).host, "192.168.0.190", "nothing half-applied");
+        assert_eq!(
+            signaling_rule(&db, addon).host,
+            "192.168.0.190",
+            "nothing half-applied"
+        );
     }
 
     /// rewrite_manifest_for_instance nadpisuje [addon].id i [addon].name, a manifest
@@ -4679,8 +5562,7 @@ mod tests {
     }
 
     fn minimal_wasm_bytes() -> Vec<u8> {
-        // Minimal valid WASM module header: magic "\0asm" + version 1.
-        vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
+        tentaflow_addon_wasm_check::stamp(b"\0asm\x01\0\0\0").unwrap()
     }
 
     /// Świeża baza in-memory z migracjami + seedem - do testów rejestracji flow.
@@ -5517,6 +6399,55 @@ slot = "sidebar"
         assert_eq!(fm.body, "Body\r\n");
     }
 
+    fn local_tables_of(toml_text: &str, sql: bool) -> Result<Vec<String>> {
+        let value: toml::Value = toml::from_str(toml_text).expect("toml");
+        let storage: crate::addon::manifest::StorageConfig =
+            toml::from_str(&format!("sql = {sql}")).expect("storage");
+        parse_local_tables(value.get("local_table"), Some(&storage))
+    }
+
+    #[test]
+    fn local_tables_parse_plain_identifiers_only() {
+        assert_eq!(
+            local_tables_of(
+                "[[local_table]]\nname = \"note_fts\"\n[[local_table]]\nname = \"Feed_Clock\"\n",
+                true
+            )
+            .expect("valid"),
+            vec!["note_fts", "Feed_Clock"]
+        );
+        assert!(local_tables_of("", true).expect("none").is_empty());
+        for (text, needle) in [
+            (
+                "[[local_table]]\nname = \"a\"\nsync = false\n",
+                "unknown key 'sync'",
+            ),
+            (
+                "[[local_table]]\nname = \"1x\"\n",
+                "not a plain SQL identifier",
+            ),
+            (
+                "[[local_table]]\nname = \"a b\"\n",
+                "not a plain SQL identifier",
+            ),
+            ("[[local_table]]\nname = \"__tentaflow_x\"\n", "reserved"),
+            ("[[local_table]]\nname = \"sqlite_stat1\"\n", "reserved"),
+            (
+                "[[local_table]]\nname = \"a\"\n[[local_table]]\nname = \"A\"\n",
+                "twice",
+            ),
+            ("[[local_table]]\n", "needs a string 'name'"),
+            ("local_table = \"a\"\n", "array of tables"),
+        ] {
+            let err = local_tables_of(text, true).expect_err(text).to_string();
+            assert!(err.contains(needle), "{text}: {err}");
+        }
+        let err = local_tables_of("[[local_table]]\nname = \"a\"\n", false)
+            .expect_err("needs sql")
+            .to_string();
+        assert!(err.contains("[storage] sql = true"), "{err}");
+    }
+
     fn skill_test_manifest(addon_id: &str) -> AddonManifest {
         let toml = format!(
             "[addon]\nid = \"{addon_id}\"\nname = \"Skill Test\"\nversion = \"0.1.0\"\nwasm_file = \"addon.wasm\"\ndescription = \"Manifest description\"\n"
@@ -5810,9 +6741,15 @@ slot = "sidebar"
             let dir = crate::addon::bundled::package_dir("aliaspkg", "1.0.0");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("manifest.toml"), manifest).unwrap();
-            std::fs::write(dir.join("addon.wasm"), b"\0asm\x01\0\0\0").unwrap();
+            std::fs::write(dir.join("addon.wasm"), minimal_wasm_bytes()).unwrap();
             crate::db::repository::upsert_addon_package(
-                &db, "aliaspkg", "1.0.0", "Alias Pkg", manifest, "h", "bundled",
+                &db,
+                "aliaspkg",
+                "1.0.0",
+                "Alias Pkg",
+                manifest,
+                "h",
+                "bundled",
             )
             .unwrap();
             let config = std::collections::BTreeMap::new();
@@ -5837,7 +6774,11 @@ slot = "sidebar"
                     .unwrap();
                 rows
             };
-            assert_eq!(rows, vec![first.clone()], "no orphan row of the failed install");
+            assert_eq!(
+                rows,
+                vec![first.clone()],
+                "no orphan row of the failed install"
+            );
 
             let owner: String = db
                 .read()
@@ -5850,7 +6791,10 @@ slot = "sidebar"
                     |row| row.get(0),
                 )
                 .unwrap();
-            assert_eq!(owner, first, "the failed install must not take the alias over");
+            assert_eq!(
+                owner, first,
+                "the failed install must not take the alias over"
+            );
         });
     }
 }

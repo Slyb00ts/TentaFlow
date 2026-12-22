@@ -274,3 +274,28 @@ test('schedule renders a long unbroken definition name and untrusted markup as t
 // ---- Run diagram: token overlay in the instance window (B4.2) ----
 
 const tokens = (model, fields) => ({ instanceRevision: 11, notModified: false, version: 2, processId: model.processId, tokens: [], takenEdgeIds: [], visitedNodeIds: [], truncated: false, ...fields });
+
+// Regression (round 25 #3): the palette drawer took Escape (in the capture
+// phase, stopping it) unless a tf-modal was open, so under a modal window with
+// focus fallen to the page the key closed the drawer, not the window.
+test('the open palette drawer leaves Escape to a modal window above it', async () => {
+  fixtures({ processDefinitionGetRequest: { definition: definition('drawer'), startCatalog: [] }, processOptionsRequest: { ...options, serviceBlocks, serviceAgents } });
+  const shell = document.createElement('div');
+  shell.dataset.role = 'shell';
+  shell.innerHTML = builder.render({ mode: 'bpmn' });
+  document.body.append(shell);
+  await builder.mount({ flowId: 'drawer', mode: 'bpmn' });
+  const toggle = shell.querySelector('[data-role="palette-toggle"]');
+  const drawer = shell.querySelector('[data-role="palette"]');
+  // A narrow screen shows the drawer's button; layout is not computed here.
+  Object.defineProperty(toggle, 'offsetParent', { configurable: true, get: () => document.body });
+  click(toggle);
+  assert.equal(drawer.classList.contains('open'), true);
+  TfWindow.open({ title: 'Question', body: 'Sure?', modal: true });
+  const win = document.querySelector('tf-window[modal]');
+  await flush(1);
+  document.activeElement?.blur?.();
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true }));
+  assert.equal(drawer.classList.contains('open'), true, 'the drawer under the window stays');
+  assert.equal(win._closing, true, 'the window took the key');
+});

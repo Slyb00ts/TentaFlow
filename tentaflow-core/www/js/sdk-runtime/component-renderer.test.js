@@ -645,6 +645,47 @@ test('Engine attaches click handler and emits via dispatcher', () => {
   assertEq(dispatcher.emitted[0].addon_id, 'a');
 });
 
+test('two_way tags its bound edit before the handler of the same event reads it', () => {
+  setup();
+  const store = makeStore();
+  const seen = [];
+  const dispatcher = {
+    // The dispatcher reads the edits at emit time, exactly like addon-app.
+    emit(evt) { seen.push((evt.dom_event && evt.dom_event.__tfBoundEdits) || []); },
+  };
+  const engine = makeEngine(store, dispatcher);
+  const title = [{ kind: 'key', value: 'title' }];
+  const el = engine.render(comp(SPACER_TAG, [[0, 'md'], [1, 'x']], {
+    bind: { kind: 'two_way', path: title },
+    handlers: [['change', { kind: 'backend', action_id: 'save', params: {} }]],
+  }));
+  el.dispatchEvent(new window.CustomEvent('change', { detail: { value: 'New' } }));
+  assertEq(seen, [[{ path: title, value: 'New' }]]);
+});
+
+test('a both handler reaches runLocal with the firing element and the bound edits', () => {
+  setup();
+  const store = makeStore();
+  const calls = [];
+  const engine = new ComponentRenderer({
+    store,
+    eventDispatcher: makeDispatcher(),
+    locale: 'en-US',
+    runLocal: (handler, detail, opts) => { calls.push({ handler, detail, opts }); },
+  });
+  const title = [{ kind: 'key', value: 'title' }];
+  const handler = { kind: 'both', action_id: 'save', params: {}, optimistic: [] };
+  const el = engine.render(comp(SPACER_TAG, [[0, 'md'], [1, 'x']], {
+    bind: { kind: 'two_way', path: title },
+    handlers: [['change', handler]],
+  }));
+  el.dispatchEvent(new window.CustomEvent('change', { detail: { value: 'New' } }));
+  assertEq(calls.length, 1);
+  assert(calls[0].handler === handler);
+  assert(calls[0].opts.target === el, 'the firing element (its slot is the action touch)');
+  assertEq(calls[0].opts.boundEdits, [{ path: title, value: 'New' }]);
+});
+
 test('Engine rejects unknown EventKind not in spec whitelist', () => {
   setup();
   const engine = makeEngine();

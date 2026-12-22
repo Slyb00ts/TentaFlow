@@ -167,6 +167,18 @@ impl AliasResolver {
         let entry = lookup_entry(snapshot, req.requested_model)
             .ok_or_else(|| ResolveError::UnknownModel(req.requested_model.to_string()))?;
 
+        // A model authorized before a catalog refresh must not resolve
+        // into a new alias or a published flow under the same name.
+        if ctx.exact_model
+            && matches!(
+                req.required_surface,
+                ServiceSurface::Chat | ServiceSurface::Embeddings
+            )
+            && !matches!(entry.kind, CatalogEntryKind::ServiceModel { .. })
+        {
+            return Err(ResolveError::UnknownModel(req.requested_model.to_owned()));
+        }
+
         // Strategy is anchored on the root entry - alias-of-alias still
         // honors the root's choice; aliases without an explicit value
         // default to FirstAvailable inside `from_db`.
@@ -620,6 +632,41 @@ mod tests {
 
     fn resolver_for(local: &str) -> AliasResolver {
         AliasResolver::new_with_static_id(Arc::new(LiveHandlesCache::new()), local.to_string())
+    }
+
+    #[test]
+    fn pinned_mesh_inference_cannot_follow_a_rebound_catalog_name() {
+        let mut flow = alias("model", "unused", &[], Strategy::FirstAvailable);
+        flow.kind = CatalogEntryKind::Flow {
+            flow_id: "workflow".into(),
+            published_name: "model".into(),
+        };
+        flow.service_surfaces.push(ServiceSurface::Embeddings);
+        let snap = snapshot(vec![
+            flow,
+            alias("alias", "model", &[], Strategy::FirstAvailable),
+        ]);
+        let resolver = resolver_for("local");
+        let metadata = [(
+            super::super::context::MESH_EXACT_MODEL_HEADER.into(),
+            "1".into(),
+        )];
+        for name in ["model", "alias"] {
+            for surface in [ServiceSurface::Chat, ServiceSurface::Embeddings] {
+                let req = ResolveRequest {
+                    required_surface: surface,
+                    ..chat_request(name)
+                };
+                assert!(resolver
+                    .resolve(&req, &snap, &mut ExecutionContext::mesh_reverse(None))
+                    .is_ok());
+                let mut pinned = ExecutionContext::mesh_reverse(Some(&metadata));
+                assert!(matches!(
+                    resolver.resolve(&req, &snap, &mut pinned),
+                    Err(ResolveError::UnknownModel(_))
+                ));
+            }
+        }
     }
 
     fn chat_request<'a>(model: &'a str) -> ResolveRequest<'a> {

@@ -393,6 +393,42 @@ export function retryAllPlan({ total, records, hasMore }) {
   return { retryable, atWrite, batch, rest: retryable - batch, exact: !hasMore };
 }
 
+// "Ponów", "Ponów wszystkie" and "Odrzuć" act on the node that leads the partitions; the page may be served by another one.
+// That node refuses before it changes anything (`bus.not_leader`, `bus.dlq_retry_source_not_leader`, with
+// `leader_node_id=<id>` when it knows the leader), so the action is sent on to the node it names. The code must open the
+// server's message (after the `protocol error <code>: ` the socket client puts in front): the same code quoted later, as the
+// cause of an action that already changed something (`bus.partial_publish: ... before failing: bus.not_leader: ...`), is
+// no refusal before a change and is never sent on.
+const LEADER_REFUSAL = /^(?:protocol error [^:\n]*: )?bus\.(?:not_leader|dlq_retry_source_not_leader):[^\n]*?\bleader_node_id=([A-Za-z0-9._-]+)/;
+
+/** The node a refusal names as the leader, or `null` when it is no leader refusal or names none. */
+export function refusalLeader(err) {
+  const m = LEADER_REFUSAL.exec(String(err?.message ?? err ?? ''));
+  return m ? m[1] : null;
+}
+
+/**
+ * Runs `send(nodeId)` (`null` = the node serving the page) where the partitions are led: a leader refusal sends it again
+ * to the node it names. Each named node is sent to at most once, so the bound is the set of explicit targets, not the set
+ * of nodes: the serving node is asked first without its id, so it can be asked once more when a refusal names it (serving
+ * A, then B, then A by name is three sends). Partitions led by different nodes (one "Ponów wszystkie" needs them all on one
+ * node) end with the last refusal, never in a loop.
+ */
+export async function atPartitionLeader(send) {
+  const asked = new Set();
+  let target = null;
+  for (;;) {
+    try {
+      return await send(target);
+    } catch (err) {
+      const leader = refusalLeader(err);
+      if (!leader || asked.has(leader)) throw err;
+      asked.add(leader);
+      target = leader;
+    }
+  }
+}
+
 /** Consumers reading `topic` in the stats snapshot (the broker's own `tf-*` excluded); a bridge's group by its bridge and route. */
 export function topicConsumers(stats, topic) {
   return [...new Set((stats?.groups || []).filter((g) => g.topic === topic && !String(g.group).startsWith('tf-')).map((g) => g.displayLabel || g.group))].sort();

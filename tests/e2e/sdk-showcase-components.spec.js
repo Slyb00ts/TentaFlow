@@ -11,13 +11,9 @@
 //              and asserted to round-trip (state patch / toast / result text).
 //              A structured per-component report is attached to the run.
 //
-//              The catalog emits one sample per implemented SDK component
-//              (140 implemented = 152 catalog tags - 12 known-missing). Six
-//              page-level overlay components (Modal/Drawer/Popover/Sheet/
-//              GateScreen/ConfirmationDialog) have renderers but are not sampled
-//              inline, so the inline catalog covers 134 samples; the overlay
-//              open/close round-trip is verified via the Refresh action and the
-//              "overlay never blocks the page" assertion.
+//              Of 158 tags, 146 have renderers. The 138 inline samples include
+//              the interactive graph. Page-level overlays and the domain
+//              views that require live permissions have separate scenarios.
 // =============================================================================
 
 const { test, expect } = require('@playwright/test');
@@ -57,9 +53,8 @@ const PERMISSIONS = [
 // component in its section.
 const CATALOG_TABS = ['molecules', 'layout', 'data', 'form', 'action', 'feedback', 'specialized'];
 
-// Total implemented SDK components (catalog tags minus KNOWN_MISSING). Used for
-// the final rendered X/140 headline count.
-const TOTAL_IMPLEMENTED = 140;
+// Keep in sync with component-registry-completeness.test.js.
+const TOTAL_IMPLEMENTED = 146;
 
 // Page-level overlay components that have renderers but are intentionally not
 // sampled inline (OVERLAY_NOT_SAMPLED in catalog.rs). They are counted as
@@ -67,6 +62,8 @@ const TOTAL_IMPLEMENTED = 140;
 const OVERLAY_NOT_SAMPLED = [
   'Modal', 'Drawer', 'Popover', 'Sheet', 'GateScreen', 'ConfirmationDialog',
 ];
+// These run against real Notes handles and ACLs in notes-graph / notes-sharing.
+const LIVE_DOMAIN_VIEWS = ['KnowledgeView', 'ShareDialog'];
 
 let proc;
 let addonId;
@@ -301,7 +298,7 @@ const INTERACTIVE_TAGS = new Set([
   'tf-toggle', 'tf-chip', 'tf-filter-chips', 'tf-segmented', 'tf-input',
   'tf-textarea', 'tf-searchbox', 'tf-combobox', 'tf-mention-input',
   'tf-tag-input', 'tf-slider', 'tf-select', 'tf-multiselect', 'tf-menu',
-  'tf-datepicker', 'tf-file-input', 'tf-color-input',
+  'tf-datepicker', 'tf-file-input', 'tf-color-input', 'tf-relation-graph',
 ]);
 
 // =============================================================================
@@ -373,10 +370,43 @@ test.describe('sdk-showcase - every catalog component renders', () => {
 
     expect(notUpgraded, `samples that did not upgrade:\n${notUpgraded.join('\n')}`).toEqual([]);
     expect(blank, `samples that rendered blank:\n${blank.join('\n')}`).toEqual([]);
-    // Inline catalog covers 140 implemented minus 6 page-level overlays = 134.
     expect(totalRendered, 'unexpected rendered sample count').toBe(totalExpected);
-    expect(totalExpected).toBe(TOTAL_IMPLEMENTED - OVERLAY_NOT_SAMPLED.length);
+    expect(totalExpected).toBe(TOTAL_IMPLEMENTED - OVERLAY_NOT_SAMPLED.length - LIVE_DOMAIN_VIEWS.length);
     assertNoConsoleErrors(errors, 'after rendering all catalog tabs');
+  });
+
+  test('RelationGraph keeps the same canvas and source data when searching and filtering', async ({ page }) => {
+    const errors = collectConsoleErrors(page);
+    await loginAsAdmin(page, { port: PORT });
+    await openPanelFromAppsMenu(page);
+    await waitForShell(page);
+    await switchToCatalogTab(page, 'data');
+    const graph = page.locator('[data-component-id="catalog-data"] tf-relation-graph[controls]');
+    await graph.scrollIntoViewIfNeeded();
+    await expect(graph).toBeVisible();
+    const canvas = await graph.locator('.tf-graph-overlay').elementHandle();
+    const labels = await page.evaluate(async () => {
+      const { I18n } = await import('/js/i18n.js');
+      const counts = edges => I18n.t('relationGraph.counts', { nodes: 6, edges });
+      return { bridge: I18n.t('relationGraph.kinds.bridge'), all: counts(6), filtered: counts(4) };
+    });
+    const count = graph.locator('.tf-graph-counts');
+    await expect(count).toHaveText(labels.all);
+    const search = graph.locator('tf-searchbox input');
+    await search.fill('helios');
+    await expect(graph.locator('.tf-graph-row:visible')).toHaveCount(1);
+    await search.press('Enter');
+    await expect(graph.locator('.tf-graph-detail .tf-graph-title')).toHaveText('Helios');
+    await graph.locator('tf-button[icon=filter]').click();
+    const bridge = graph.locator('.tf-graph-filters tf-toggle').filter({ hasText: labels.bridge });
+    await bridge.getByRole('switch').click();
+    await expect(count).toHaveText(labels.filtered);
+    expect(await graph.evaluate(el => [el.nodes.length, el.edges.length, el.selectedNodeId])).toEqual([6, 6, 'lab']);
+    await bridge.getByRole('switch').click();
+    await expect(count).toHaveText(labels.all);
+    expect(await canvas.evaluate(el => el.isConnected)).toBe(true);
+    assertNoConsoleErrors(errors, 'after filtering graph data in place');
+    recordResult('RelationGraph', { rendered: 'yes', interactive: 'yes', eventVerified: 'yes' });
   });
 
   test('interactive catalog samples accept a real interaction without throwing', async ({ page }) => {

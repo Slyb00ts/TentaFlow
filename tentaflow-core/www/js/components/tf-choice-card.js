@@ -34,13 +34,10 @@
 //          </tf-choice-group>
 // =============================================================================
 
+import { safeIconName } from './icon-name.js';
+
 const PILL_TONES = new Set(['ok', 'warn', 'err', 'info', 'accent', 'neutral']);
 const FEATURE_TONES = new Set(['ok', 'warn', 'err', 'info', 'accent', 'muted']);
-
-function safeIconName(value) {
-  const text = String(value || '').trim();
-  return /^[a-z0-9_-]{1,64}$/i.test(text) ? text : '';
-}
 
 function iconSvg(name, className) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

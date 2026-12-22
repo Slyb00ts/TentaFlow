@@ -6,6 +6,9 @@
 //       an app card).
 // =============================================================================
 
+import { patchHtml, setText } from '../lib/dom-patch.js';
+import { safeIconName } from './icon-name.js';
+
 class TfEmptyState extends HTMLElement {
   static get observedAttributes() {
     return ['icon', 'title', 'message', 'badge'];
@@ -24,8 +27,8 @@ class TfEmptyState extends HTMLElement {
     this._update();
   }
 
-  attributeChangedCallback() {
-    if (this._root) this._update();
+  attributeChangedCallback(_name, before, after) {
+    if (this._root && before !== after) this._update();
   }
 
   _build() {
@@ -76,8 +79,8 @@ class TfEmptyState extends HTMLElement {
     if (this._slottedIcon) {
       this._iconEl.style.display = '';
     } else if (icon) {
-      this._iconEl.innerHTML =
-        `<svg width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="/img/icons.svg#icon-${icon}"/></svg>`;
+      patchHtml(this._iconEl,
+        `<svg width="48" height="48" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${safeIconName(icon)}"/></svg>`);
       this._iconEl.style.display = '';
     } else {
       this._iconEl.style.display = 'none';
@@ -85,10 +88,10 @@ class TfEmptyState extends HTMLElement {
 
     this._root.classList.toggle('tf-empty-state--badge', this.hasAttribute('badge'));
 
-    this._titleEl.textContent = title;
+    setText(this._titleEl, title);
     this._titleEl.style.display = title ? '' : 'none';
 
-    this._msgEl.textContent = message;
+    setText(this._msgEl, message);
     this._msgEl.style.display = message ? '' : 'none';
 
     // Hide actions slot if empty

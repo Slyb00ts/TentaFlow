@@ -28,16 +28,18 @@ use base64::Engine;
 use tokio::sync::OnceCell;
 use tracing::warn;
 
+use tentaflow_sdk_spec::protocol::value_json::{json_to_value, value_to_json};
 use tentaflow_sdk_spec::{
-    CameraAddInput, CameraAddOutput, CameraAnalysisFlowOut, CameraAnalysisFlowsOut,
-    CameraCredentialsRotateInput, CameraCredentialsRotateOut, CameraCvPipelineDeleteOut,
-    CameraCvPipelineIdInput, CameraCvPipelineOut, CameraCvPipelineSaveInput,
-    CameraCvPipelineSaveOut, CameraCvPipelineSummary, CameraCvPipelinesOut, CameraDiscoverOut,
-    CameraGrantInfo, CameraGrantInput, CameraGrantListInput, CameraGrantListOut, CameraGrantOut,
-    CameraHealthOut, CameraIdInput, CameraInfoOut, CameraListOut, CameraRemoveOut,
-    CameraRevokeInput, CameraSnapshotOut, CameraTestConnectionInput, CameraTestConnectionOut,
-    CameraUpdateInput, CameraZonesOut, CameraZonesSetInput, DiscoveredCameraOut,
-    LocalCameraDeviceOut, LocalCameraDevicesOut,
+    CameraAccessLevel, CameraAddInput, CameraAddOutput, CameraAnalysisFlowOut,
+    CameraAnalysisFlowsOut, CameraCredentialsRotateInput, CameraCredentialsRotateOut,
+    CameraCvPipelineDeleteOut, CameraCvPipelineIdInput, CameraCvPipelineOut,
+    CameraCvPipelineSaveInput, CameraCvPipelineSaveOut, CameraCvPipelineSummary,
+    CameraCvPipelinesOut, CameraDiscoverOut, CameraGrantInfo, CameraGrantInput,
+    CameraGrantListInput, CameraGrantListOut, CameraGrantOut, CameraHealthOut, CameraIdInput,
+    CameraInfoOut, CameraListOut, CameraRemoveOut, CameraRevokeInput, CameraRunStatus,
+    CameraSnapshotOut, CameraTestConnectionInput, CameraTestConnectionOut, CameraUpdateInput,
+    CameraVendor, CameraZonesOut, CameraZonesSetInput, DiscoveredCameraOut, LocalCameraDeviceOut,
+    LocalCameraDevicesOut,
 };
 
 use super::abi_helpers::{enforce_payload_size, PayloadKind};
@@ -78,37 +80,18 @@ const PERM_CAMERAS_SNAPSHOT: &str = "cameras.snapshot";
 /// RTSP URI from the device-service URL and persists the derivation
 /// (`onvif_url` + `onvif_profile_token`) so a later credentials rotation
 /// can re-resolve without re-running discovery.
-const ADDABLE_VENDORS: &[&str] = &[
-    "fake_file",
-    "rtsp",
-    "onvif",
-    "local_camera",
-    "v4l2",
-    "mjpeg",
+const ADDABLE_VENDORS: &[CameraVendor] = &[
+    CameraVendor::FakeFile,
+    CameraVendor::Rtsp,
+    CameraVendor::Onvif,
+    CameraVendor::LocalCamera,
+    CameraVendor::V4l2,
+    CameraVendor::Mjpeg,
 ];
 
 /// Vendors `camera_test_connection_v1` knows how to probe. ONVIF is included
 /// - we probe its device-service HTTP endpoint as a reachability check.
-const TESTABLE_VENDORS: &[&str] = &[
-    "fake_file",
-    "rtsp",
-    "onvif",
-    "local_camera",
-    "v4l2",
-    "mjpeg",
-];
-
-fn vendor_addable(v: &str) -> bool {
-    ADDABLE_VENDORS.iter().any(|s| *s == v)
-}
-
-fn vendor_testable(v: &str) -> bool {
-    TESTABLE_VENDORS.iter().any(|s| *s == v)
-}
-
-fn retention_class_valid(rc: &str) -> bool {
-    matches!(rc, "A" | "B" | "C" | "Unclassified")
-}
+const TESTABLE_VENDORS: &[CameraVendor] = ADDABLE_VENDORS;
 
 /// Accepted AI analysis frame rates. The UI offers a fixed ladder
 /// (1/5/10/15/unlimited), but the host also tolerates any value in `0..=30`
@@ -125,8 +108,6 @@ fn analysis_fps_valid(fps: u32) -> bool {
 const MAX_DISPLAY_NAME: usize = 256;
 const MAX_URL: usize = 4096;
 const MAX_PROFILE: usize = 128;
-const MAX_VENDOR: usize = 64;
-const MAX_RETENTION_CLASS: usize = 32;
 const MAX_CREDENTIALS_B64: usize = 16 * 1024;
 
 /// camera_id format: `cam_<uuid-v4>`. The UUID portion is the standard 36-char
@@ -289,7 +270,7 @@ async fn hydrate_supervisor_from_db(sup: &Arc<CameraIngestSupervisor>) {
         // Backed (WebRTC) cameras have no live track after a restart - the
         // channel that fed them is gone. Hard-delete the stale row instead of
         // trying to bring up a dead session; the addon re-registers on reconnect.
-        if row.vendor == "webrtc" {
+        if row.vendor == CameraVendor::Webrtc {
             let _ = crate::db::repository::delete_camera_hard(
                 &pool,
                 &row.owner_addon_id,
@@ -310,7 +291,7 @@ async fn hydrate_supervisor_from_db(sup: &Arc<CameraIngestSupervisor>) {
         };
         let cfg = CameraConfig {
             camera_id: row.camera_id.clone(),
-            vendor: row.vendor.clone(),
+            vendor: row.vendor.as_str().to_string(),
             url: row.url.clone(),
             target_fps: row.target_fps.max(1) as u32,
             resolution,
@@ -331,7 +312,9 @@ async fn hydrate_supervisor_from_db(sup: &Arc<CameraIngestSupervisor>) {
             }
             Err(e) => warn!(
                 "camera_ingest: failed to hydrate camera_id={} vendor={}: {}",
-                row.camera_id, row.vendor, e
+                row.camera_id,
+                row.vendor.as_str(),
+                e
             ),
         }
     }
@@ -368,7 +351,7 @@ pub async fn apply_privacy_to_addon_cameras(
     };
     let cameras: Vec<String> = list_cameras_for_addon(db, addon_id, None)?
         .into_iter()
-        .filter(|row| row.vendor == "webrtc")
+        .filter(|row| row.vendor == CameraVendor::Webrtc)
         .map(|row| row.camera_id)
         .collect();
     let mut applied = 0;
@@ -465,23 +448,24 @@ pub fn camera_register_backed_v1(
 
     // Robot cameras are anonymized per the owning addon's settings; an invalid
     // setting refuses the camera rather than guessing it means "off".
-    let privacy = match crate::services::camera_ingest::privacy_options::PrivacyOptions::for_robot_addon(
-        &db, &addon_id,
-    ) {
-        Ok(p) => p,
-        Err(e) => {
-            warn!("camera.register_backed: privacy options unreadable: {e}");
-            audit(
-                caller.data(),
-                "camera.register_backed",
-                None,
-                RiskClass::A,
-                "error",
-                Some("privacy_options_invalid"),
-            );
-            return AbiError::Operation.as_i32();
-        }
-    };
+    let privacy =
+        match crate::services::camera_ingest::privacy_options::PrivacyOptions::for_robot_addon(
+            &db, &addon_id,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                warn!("camera.register_backed: privacy options unreadable: {e}");
+                audit(
+                    caller.data(),
+                    "camera.register_backed",
+                    None,
+                    RiskClass::A,
+                    "error",
+                    Some("privacy_options_invalid"),
+                );
+                return AbiError::Operation.as_i32();
+            }
+        };
     let camera_id = format!("cam_{}", uuid::Uuid::new_v4());
     let cfg = CameraConfig {
         camera_id: camera_id.clone(),
@@ -640,7 +624,7 @@ pub fn camera_register_pushed_v1(
         .ok()
         .and_then(|rows| {
             rows.into_iter()
-                .find(|r| r.vendor == "webrtc" && r.url.starts_with("phone:"))
+                .find(|r| r.vendor == CameraVendor::Webrtc && r.url.starts_with("phone:"))
                 .map(|r| r.camera_id)
         });
     let camera_id = existing
@@ -649,23 +633,24 @@ pub fn camera_register_pushed_v1(
 
     // Robot cameras are anonymized per the owning addon's settings; an invalid
     // setting refuses the camera rather than guessing it means "off".
-    let privacy = match crate::services::camera_ingest::privacy_options::PrivacyOptions::for_robot_addon(
-        &db, &addon_id,
-    ) {
-        Ok(p) => p,
-        Err(e) => {
-            warn!("camera.register_pushed: privacy options unreadable: {e}");
-            audit(
-                caller.data(),
-                "camera.register_pushed",
-                None,
-                RiskClass::A,
-                "error",
-                Some("privacy_options_invalid"),
-            );
-            return AbiError::Operation.as_i32();
-        }
-    };
+    let privacy =
+        match crate::services::camera_ingest::privacy_options::PrivacyOptions::for_robot_addon(
+            &db, &addon_id,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                warn!("camera.register_pushed: privacy options unreadable: {e}");
+                audit(
+                    caller.data(),
+                    "camera.register_pushed",
+                    None,
+                    RiskClass::A,
+                    "error",
+                    Some("privacy_options_invalid"),
+                );
+                return AbiError::Operation.as_i32();
+            }
+        };
     // The H.264 channel: native encoder → FFI → tx → appsrc. A few seconds of access
     // units buffered; latest-wins drop under backpressure (live video).
     let (tx, rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(120);
@@ -798,10 +783,7 @@ pub struct RgbFrame {
 /// freshest frame is not newer than `newer_than_ms`: the download from the GPU is
 /// the expensive part, so a frame the caller already has is never fetched again.
 #[cfg(feature = "camera")]
-pub async fn latest_rgb_frame_global(
-    camera_id: &str,
-    newer_than_ms: u64,
-) -> Option<RgbFrame> {
+pub async fn latest_rgb_frame_global(camera_id: &str, newer_than_ms: u64) -> Option<RgbFrame> {
     use crate::services::camera_ingest::fakefile::{nv12_frame_to_rgb24, DetectFrameFormat};
     let (crops, w, h, captured_ms, pts_ns, crops_format, _detect, crops_device) =
         latest_frame_global(camera_id).await?;
@@ -925,14 +907,14 @@ const ONVIF_RESOLVE_TIMEOUT_MS: u32 = 10_000;
 // Helpers - status mapping + audit + io
 // =============================================================================
 
-fn status_to_str(s: crate::services::camera_ingest::CameraStatus) -> &'static str {
-    use crate::services::camera_ingest::CameraStatus::*;
+fn wire_status(s: crate::services::camera_ingest::CameraStatus) -> CameraRunStatus {
+    use crate::services::camera_ingest::CameraStatus;
     match s {
-        Offline => "offline",
-        Starting => "starting",
-        Online => "online",
-        Error => "error",
-        Stopping => "stopping",
+        CameraStatus::Offline => CameraRunStatus::Offline,
+        CameraStatus::Starting => CameraRunStatus::Starting,
+        CameraStatus::Online => CameraRunStatus::Online,
+        CameraStatus::Error => CameraRunStatus::Error,
+        CameraStatus::Stopping => CameraRunStatus::Stopping,
     }
 }
 
@@ -1041,7 +1023,7 @@ fn worker_fleet_health(
 }
 
 async fn build_camera_info(sup: &CameraIngestSupervisor, row: CameraRow) -> CameraInfoOut {
-    let mut status = row.status.clone();
+    let mut status = row.status;
     let mut status_message = row.status_message.clone();
     let mut fps_actual = row.fps_actual;
     let mut last_frame_at = row.last_frame_at;
@@ -1053,7 +1035,7 @@ async fn build_camera_info(sup: &CameraIngestSupervisor, row: CameraRow) -> Came
         Err(_) => worker_fleet_health(&row.camera_id),
     };
     if let Some(h) = health {
-        status = status_to_str(h.status).to_string();
+        status = wire_status(h.status);
         status_message = h.status_message;
         fps_actual = h.fps_actual.map(|v| v as f64);
         last_frame_at = h.last_frame_at.map(|v| v as i64);
@@ -1126,26 +1108,6 @@ fn validate_url(url: &str) -> Result<(), &'static str> {
 fn validate_profile(profile: &str) -> Result<(), &'static str> {
     if !profile_valid(profile) {
         return Err("profile_invalid");
-    }
-    Ok(())
-}
-
-fn validate_vendor(v: &str) -> Result<(), &'static str> {
-    if v.is_empty() || v.len() > MAX_VENDOR {
-        return Err("vendor_length");
-    }
-    if !vendor_addable(v) {
-        return Err("unsupported_vendor");
-    }
-    Ok(())
-}
-
-fn validate_retention(rc: &str) -> Result<(), &'static str> {
-    if rc.len() > MAX_RETENTION_CLASS {
-        return Err("retention_class_too_long");
-    }
-    if !retention_class_valid(rc) {
-        return Err("invalid_retention_class");
     }
     Ok(())
 }
@@ -1580,21 +1542,16 @@ pub fn camera_add_v1(
         );
         return AbiError::Operation.as_i32();
     }
-    if let Err(reason) = validate_vendor(&input.vendor) {
-        let err = if reason == "unsupported_vendor" {
-            AbiError::CameraVendorUnsupported
-        } else {
-            AbiError::Operation
-        };
+    if !ADDABLE_VENDORS.contains(&input.vendor) {
         audit(
             caller.data(),
             "camera.add",
             None,
             RiskClass::A,
             "denied",
-            Some(reason),
+            Some("unsupported_vendor"),
         );
-        return err.as_i32();
+        return AbiError::CameraVendorUnsupported.as_i32();
     }
     if let Err(reason) = validate_url(&input.url) {
         audit(
@@ -1615,17 +1572,6 @@ pub fn camera_add_v1(
             RiskClass::A,
             "denied",
             Some("target_fps_out_of_range"),
-        );
-        return AbiError::Operation.as_i32();
-    }
-    if let Err(reason) = validate_retention(&retention_class) {
-        audit(
-            caller.data(),
-            "camera.add",
-            None,
-            RiskClass::A,
-            "denied",
-            Some(reason),
         );
         return AbiError::Operation.as_i32();
     }
@@ -1673,7 +1619,7 @@ pub fn camera_add_v1(
     // SOAP UsernameToken digest and the RTSP connector at session start.
     let onvif_url_to_persist;
     let onvif_token_to_persist;
-    if input.vendor == "onvif" {
+    if input.vendor == CameraVendor::Onvif {
         let Some(blob) = credentials_blob.as_deref() else {
             audit(
                 caller.data(),
@@ -1736,7 +1682,7 @@ pub fn camera_add_v1(
     // ONVIF cameras are streamed as RTSP (the derived URI), so the
     // supervisor vendor is rewritten to `rtsp` while the DB row preserves
     // `onvif` for UI and re-derivation lookups.
-    let session_vendor = if input.vendor == "onvif" {
+    let session_vendor = if input.vendor == CameraVendor::Onvif {
         "rtsp"
     } else {
         input.vendor.as_str()
@@ -1793,13 +1739,13 @@ pub fn camera_add_v1(
         &camera_id,
         &addon_id,
         &input.display_name,
-        &input.vendor,
+        input.vendor.as_str(),
         &input.url,
         target_fps as i64,
         analysis_fps as i64,
         res_w,
         res_h,
-        &retention_class,
+        retention_class.as_str(),
         &profile,
         credentials_blob.as_deref(),
         onvif_url_to_persist.as_deref(),
@@ -1838,7 +1784,7 @@ pub fn camera_add_v1(
     );
     let out = CameraAddOutput {
         camera_id: camera_id.clone(),
-        status: "starting".to_string(),
+        status: CameraRunStatus::Starting,
     };
     write_cbor_capped(
         &memory,
@@ -1988,7 +1934,11 @@ pub fn camera_list_accessible_v1(
             let mut info = build_camera_info(&sup, r).await;
             let is_owner = owner == addon_id;
             info.owner_addon_id = Some(owner);
-            info.access_level = Some(if is_owner { "owner" } else { "granted" }.to_string());
+            info.access_level = Some(if is_owner {
+                CameraAccessLevel::Owner
+            } else {
+                CameraAccessLevel::Granted
+            });
             // The url can embed credentials (e.g. rtsp://user:pass@host) - never
             // expose it to a non-owner grantee.
             if !is_owner {
@@ -2061,11 +2011,6 @@ fn authorize_grant_admin(
     }
 }
 
-/// Allowlisted grant levels. v1 supports cross-addon read only.
-fn grant_level_valid(level: &str) -> bool {
-    matches!(level, "read")
-}
-
 // =============================================================================
 // Host function: camera_grant_v1
 // =============================================================================
@@ -2128,17 +2073,6 @@ pub fn camera_grant_v1(
         );
         return AbiError::Operation.as_i32();
     }
-    if !grant_level_valid(&input.level) {
-        audit(
-            caller.data(),
-            "camera.grant",
-            Some(&input.camera_id),
-            RiskClass::A,
-            "denied",
-            Some("level_invalid"),
-        );
-        return AbiError::Operation.as_i32();
-    }
     if input.grantee_addon_id.is_empty() || input.grantee_addon_id.len() > 256 {
         audit(
             caller.data(),
@@ -2189,7 +2123,7 @@ pub fn camera_grant_v1(
         &caller.data().db.clone(),
         &input.camera_id,
         &input.grantee_addon_id,
-        &input.level,
+        input.level.as_str(),
         &org,
         &created_by,
     )
@@ -2286,17 +2220,6 @@ pub fn camera_revoke_v1(
         );
         return AbiError::Operation.as_i32();
     }
-    if !grant_level_valid(&input.level) {
-        audit(
-            caller.data(),
-            "camera.revoke",
-            Some(&input.camera_id),
-            RiskClass::A,
-            "denied",
-            Some("level_invalid"),
-        );
-        return AbiError::Operation.as_i32();
-    }
     match authorize_grant_admin(caller.data(), &input.camera_id) {
         Ok(true) => {}
         Ok(false) => {
@@ -2331,7 +2254,7 @@ pub fn camera_revoke_v1(
         &caller.data().db.clone(),
         &input.camera_id,
         &input.grantee_addon_id,
-        &input.level,
+        input.level.as_str(),
         &org,
     ) {
         Ok(n) => n,
@@ -2708,7 +2631,11 @@ pub fn camera_get_v1(
         },
     };
     info.owner_addon_id = Some(owner);
-    info.access_level = Some(if is_owner { "owner" } else { "granted" }.to_string());
+    info.access_level = Some(if is_owner {
+        CameraAccessLevel::Owner
+    } else {
+        CameraAccessLevel::Granted
+    });
     // The url can embed credentials (e.g. rtsp://user:pass@host) - never expose
     // it to a non-owner grantee.
     if !is_owner {
@@ -2737,11 +2664,18 @@ pub fn camera_get_v1(
 // Host functions: camera_zones_get_v1 / camera_zones_set_v1
 // =============================================================================
 
+/// A JSON column read back as a wire `Value`. `None` for a row that is not
+/// JSON: Core wrote it, so that row is corrupt.
+fn json_text_to_value(text: &str) -> Option<tentaflow_sdk_spec::Value> {
+    let json = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    json_to_value(&json).ok()
+}
+
 /// Reject anything the analysis engine could not parse back into polygons.
 /// Storing malformed JSON would silently disable zone gating for the camera,
 /// so the host validates the shape instead of trusting the addon.
-fn zones_json_valid(raw: &str) -> bool {
-    let parsed: Vec<Vec<(f32, f32)>> = match serde_json::from_str(raw) {
+fn zones_valid(zones: &serde_json::Value) -> bool {
+    let parsed: Vec<Vec<(f32, f32)>> = match serde_json::from_value(zones.clone()) {
         Ok(v) => v,
         Err(_) => return false,
     };
@@ -2839,8 +2773,21 @@ pub fn camera_zones_get_v1(
             return AbiError::Operation.as_i32();
         }
     }
-    let zones_json = match camera_zones_json(&db, &input.camera_id) {
-        Ok(v) => v,
+    let zones = match camera_zones_json(&db, &input.camera_id) {
+        Ok(text) => match json_text_to_value(&text) {
+            Some(v) => v,
+            None => {
+                audit(
+                    caller.data(),
+                    "camera.zones.get",
+                    Some(&input.camera_id),
+                    RiskClass::B,
+                    "error",
+                    Some("zones_unreadable"),
+                );
+                return AbiError::Operation.as_i32();
+            }
+        },
         Err(_) => {
             audit(
                 caller.data(),
@@ -2863,7 +2810,7 @@ pub fn camera_zones_get_v1(
     );
     let out = CameraZonesOut {
         camera_id: input.camera_id,
-        zones_json,
+        zones,
     };
     write_cbor_capped(
         &memory,
@@ -2934,17 +2881,20 @@ pub fn camera_zones_set_v1(
         );
         return AbiError::Operation.as_i32();
     }
-    if !zones_json_valid(&input.zones_json) {
-        audit(
-            caller.data(),
-            "camera.zones.set",
-            Some(&input.camera_id),
-            RiskClass::B,
-            "denied",
-            Some("zones_json_invalid"),
-        );
-        return AbiError::Operation.as_i32();
-    }
+    let zones_json = match value_to_json(&input.zones) {
+        Ok(json) if zones_valid(&json) => json.to_string(),
+        _ => {
+            audit(
+                caller.data(),
+                "camera.zones.set",
+                Some(&input.camera_id),
+                RiskClass::B,
+                "denied",
+                Some("zones_invalid"),
+            );
+            return AbiError::Operation.as_i32();
+        }
+    };
     let addon_id = caller.data().addon_id.clone();
     let db = caller.data().db.clone();
     let org = caller.data().org_id.clone();
@@ -2975,7 +2925,7 @@ pub fn camera_zones_set_v1(
             return AbiError::Operation.as_i32();
         }
     }
-    if set_camera_zones_json(&db, &input.camera_id, &input.zones_json).is_err() {
+    if set_camera_zones_json(&db, &input.camera_id, &zones_json).is_err() {
         audit(
             caller.data(),
             "camera.zones.set",
@@ -2996,7 +2946,7 @@ pub fn camera_zones_set_v1(
     );
     let out = CameraZonesOut {
         camera_id: input.camera_id,
-        zones_json: input.zones_json,
+        zones: input.zones,
     };
     write_cbor_capped(
         &memory,
@@ -3276,10 +3226,21 @@ pub fn camera_cv_pipeline_get_v1(
             return AbiError::Operation.as_i32();
         }
     };
+    let Some(pipeline) = json_text_to_value(&row.1) else {
+        audit(
+            caller.data(),
+            "camera.cv_pipeline_get",
+            Some(&input.id),
+            RiskClass::B,
+            "error",
+            Some("pipeline_unreadable"),
+        );
+        return AbiError::Operation.as_i32();
+    };
     let out = CameraCvPipelineOut {
         id: input.id,
         name: row.0,
-        pipeline_json: row.1,
+        pipeline,
     };
     write_cbor_capped(
         &memory,
@@ -3420,9 +3381,38 @@ pub fn camera_cv_pipeline_save_v1(
         None => uuid::Uuid::new_v4().to_string(),
     };
 
+    // The column holds JSON; a pipeline without a JSON form is refused in
+    // band like any other invalid pipeline.
+    let pipeline_json = match value_to_json(&input.pipeline) {
+        Ok(json) => json.to_string(),
+        Err(e) => {
+            audit(
+                caller.data(),
+                "camera.cv_pipeline_save",
+                Some(&id),
+                RiskClass::A,
+                "denied",
+                Some("pipeline_no_json_form"),
+            );
+            let out = CameraCvPipelineSaveOut {
+                id: None,
+                error: Some(format!("pipeline has no JSON form: {e}")),
+            };
+            return write_cbor_capped(
+                &memory,
+                &mut caller,
+                &out,
+                out_ptr,
+                out_cap,
+                out_len_ptr,
+                PayloadKind::ServiceCall,
+            );
+        }
+    };
+
     // Alias-grant gate (P1): a pipeline may only reference aliases GRANTED to
     // the calling addon - before the repository even sees the payload.
-    match cv_pipeline_alias_grants_ok(&db, &addon_id, &input.pipeline_json) {
+    match cv_pipeline_alias_grants_ok(&db, &addon_id, &pipeline_json) {
         Ok(Ok(())) => {}
         Ok(Err(reason)) => {
             audit(
@@ -3464,7 +3454,7 @@ pub fn camera_cv_pipeline_save_v1(
         &db,
         &id,
         input.name.trim(),
-        &input.pipeline_json,
+        &pipeline_json,
         org_id.as_deref(),
     ) {
         Ok(()) => {
@@ -3746,19 +3736,6 @@ pub fn camera_update_v1(
             return AbiError::Operation.as_i32();
         }
     }
-    if let Some(rc) = input.retention_class.as_ref() {
-        if let Err(reason) = validate_retention(rc) {
-            audit(
-                caller.data(),
-                "camera.update",
-                Some(&input.camera_id),
-                RiskClass::A,
-                "denied",
-                Some(reason),
-            );
-            return AbiError::Operation.as_i32();
-        }
-    }
     if let Some(n) = input.display_name.as_ref() {
         if let Err(reason) = validate_display_name(n) {
             audit(
@@ -3933,7 +3910,7 @@ pub fn camera_update_v1(
         analysis_fps: input.analysis_fps.map(|v| v as i64),
         resolution_width: input.resolution_width.map(|v| Some(v as i64)),
         resolution_height: input.resolution_height.map(|v| Some(v as i64)),
-        retention_class: input.retention_class.clone(),
+        retention_class: input.retention_class,
         profile: input.profile.clone(),
         analysis_flow_id,
         cv_pipeline_id,
@@ -4340,7 +4317,7 @@ pub fn camera_snapshot_v1(
         camera_id: snap.camera_id,
         width: snap.width,
         height: snap.height,
-        pixel_format: "rgb24".to_string(),
+        pixel_format: tentaflow_sdk_spec::PixelFormat::Rgb24,
         timestamp_unix_ms: snap.timestamp_unix_ms,
         data_b64,
     };
@@ -4466,7 +4443,7 @@ pub fn camera_health_v1(
             Err(_) => {
                 return CameraHealthOut {
                     camera_id: row.camera_id.clone(),
-                    status: row.status.clone(),
+                    status: row.status,
                     status_message: row.status_message.clone().unwrap_or_default(),
                     fps_actual: row.fps_actual.unwrap_or(0.0),
                     last_frame_at: row.last_frame_at.unwrap_or(0),
@@ -4484,7 +4461,7 @@ pub fn camera_health_v1(
         match live {
             Some(h) => CameraHealthOut {
                 camera_id: h.camera_id,
-                status: status_to_str(h.status).to_string(),
+                status: wire_status(h.status),
                 status_message: h.status_message.unwrap_or_default(),
                 fps_actual: h.fps_actual.unwrap_or(0.0) as f64,
                 last_frame_at: h.last_frame_at.map(|v| v as i64).unwrap_or(0),
@@ -4493,7 +4470,7 @@ pub fn camera_health_v1(
             },
             None => CameraHealthOut {
                 camera_id: row.camera_id.clone(),
-                status: row.status.clone(),
+                status: row.status,
                 status_message: "session missing".to_string(),
                 fps_actual: row.fps_actual.unwrap_or(0.0),
                 last_frame_at: row.last_frame_at.unwrap_or(0),
@@ -4647,17 +4624,6 @@ pub fn camera_test_connection_v1(
             return e.as_i32();
         }
     };
-    if input.vendor.is_empty() || input.vendor.len() > MAX_VENDOR {
-        audit(
-            caller.data(),
-            "camera.test_connection",
-            None,
-            RiskClass::A,
-            "denied",
-            Some("vendor_length"),
-        );
-        return AbiError::Operation.as_i32();
-    }
     if let Err(reason) = validate_url(&input.url) {
         audit(
             caller.data(),
@@ -4669,7 +4635,7 @@ pub fn camera_test_connection_v1(
         );
         return AbiError::Operation.as_i32();
     }
-    if !vendor_testable(&input.vendor) {
+    if !TESTABLE_VENDORS.contains(&input.vendor) {
         audit(
             caller.data(),
             "camera.test_connection",
@@ -4680,7 +4646,7 @@ pub fn camera_test_connection_v1(
         );
         let out = CameraTestConnectionOut {
             ok: false,
-            message: format!("vendor '{}' not supported", input.vendor),
+            message: format!("vendor '{}' not supported", input.vendor.as_str()),
         };
         return write_cbor_capped(
             &memory,
@@ -4754,12 +4720,12 @@ pub fn camera_test_connection_v1(
         },
         "local_camera" | "v4l2" => {
             match crate::services::camera_ingest::local::validate_local_source(
-                &input.vendor,
+                input.vendor.as_str(),
                 &input.url,
             ) {
                 Ok(()) => CameraTestConnectionOut {
                     ok: true,
-                    message: format!("{} source accepted", input.vendor),
+                    message: format!("{} source accepted", input.vendor.as_str()),
                 },
                 Err(e) => CameraTestConnectionOut {
                     ok: false,
@@ -4903,7 +4869,10 @@ pub fn camera_credentials_rotate_v1(
     // is local filesystem playback (no auth); other unknown vendors are
     // rejected explicitly to avoid storing dead blobs against them. mjpeg
     // uses the same `user:pass` blob (fed to souphttpsrc user-id/user-pw).
-    if row.vendor != "rtsp" && row.vendor != "onvif" && row.vendor != "mjpeg" {
+    if row.vendor != CameraVendor::Rtsp
+        && row.vendor != CameraVendor::Onvif
+        && row.vendor != CameraVendor::Mjpeg
+    {
         audit(
             caller.data(),
             "camera.credentials_rotate",
@@ -4914,7 +4883,7 @@ pub fn camera_credentials_rotate_v1(
         );
         let out = CameraCredentialsRotateOut {
             rotated: false,
-            reason: format!("vendor '{}' has no credentials field", row.vendor),
+            reason: format!("vendor '{}' has no credentials field", row.vendor.as_str()),
         };
         return write_cbor_capped(
             &memory,
@@ -4934,7 +4903,7 @@ pub fn camera_credentials_rotate_v1(
     // endpoint, not the stream itself). Re-derive BEFORE persisting the blob
     // so a bad rotation cannot leave the row pointing at a stream the new
     // password cannot reach.
-    let (rotated_url, rotated_profile_token) = if row.vendor == "onvif" {
+    let (rotated_url, rotated_profile_token) = if row.vendor == CameraVendor::Onvif {
         let onvif_url = match row.onvif_url.as_deref() {
             Some(u) => u,
             None => {
@@ -5003,7 +4972,7 @@ pub fn camera_credentials_rotate_v1(
 
     // For ONVIF, update the derived URL + (possibly refreshed) profile token
     // alongside the credential rotation so the row stays self-consistent.
-    if row.vendor == "onvif" {
+    if row.vendor == CameraVendor::Onvif {
         if let Err(_) = set_camera_onvif_resolved(
             &db,
             &addon_id,
@@ -5030,7 +4999,7 @@ pub fn camera_credentials_rotate_v1(
     // independent disconnect - which on a healthy RTSP feed never happens.
     // For ONVIF rows the supervisor still runs the session as `rtsp` against
     // the derived URI (matches camera_add_v1's session_vendor translation).
-    let session_vendor = if row.vendor == "onvif" {
+    let session_vendor = if row.vendor == CameraVendor::Onvif {
         "rtsp"
     } else {
         row.vendor.as_str()
@@ -5168,21 +5137,16 @@ pub(crate) fn camera_add_core(state: &AddonState, raw_input: &[u8]) -> i32 {
         );
         return AbiError::Operation.as_i32();
     }
-    if let Err(reason) = validate_vendor(&input.vendor) {
-        let err = if reason == "unsupported_vendor" {
-            AbiError::CameraVendorUnsupported
-        } else {
-            AbiError::Operation
-        };
+    if !ADDABLE_VENDORS.contains(&input.vendor) {
         audit(
             state,
             "camera.add",
             None,
             RiskClass::A,
             "denied",
-            Some(reason),
+            Some("unsupported_vendor"),
         );
-        return err.as_i32();
+        return AbiError::CameraVendorUnsupported.as_i32();
     }
     if let Err(reason) = validate_url(&input.url) {
         audit(
@@ -5203,17 +5167,6 @@ pub(crate) fn camera_add_core(state: &AddonState, raw_input: &[u8]) -> i32 {
             RiskClass::A,
             "denied",
             Some("target_fps_out_of_range"),
-        );
-        return AbiError::Operation.as_i32();
-    }
-    if let Err(reason) = validate_retention(&retention_class) {
-        audit(
-            state,
-            "camera.add",
-            None,
-            RiskClass::A,
-            "denied",
-            Some(reason),
         );
         return AbiError::Operation.as_i32();
     }
@@ -5258,7 +5211,7 @@ pub(crate) fn camera_add_core(state: &AddonState, raw_input: &[u8]) -> i32 {
     // URL with the SOAP-derived RTSP URI before the supervisor session starts.
     let onvif_url_to_persist;
     let onvif_token_to_persist;
-    if input.vendor == "onvif" {
+    if input.vendor == CameraVendor::Onvif {
         let Some(blob) = credentials_blob.as_deref() else {
             audit(
                 state,
@@ -5314,7 +5267,7 @@ pub(crate) fn camera_add_core(state: &AddonState, raw_input: &[u8]) -> i32 {
     let res_w = input.resolution_width.map(|v| v as i64);
     let res_h = input.resolution_height.map(|v| v as i64);
 
-    let session_vendor = if input.vendor == "onvif" {
+    let session_vendor = if input.vendor == CameraVendor::Onvif {
         "rtsp"
     } else {
         input.vendor.as_str()
@@ -5375,13 +5328,13 @@ pub(crate) fn camera_add_core(state: &AddonState, raw_input: &[u8]) -> i32 {
         &camera_id,
         &addon_id,
         &input.display_name,
-        &input.vendor,
+        input.vendor.as_str(),
         &input.url,
         target_fps as i64,
         analysis_fps as i64,
         res_w,
         res_h,
-        &retention_class,
+        retention_class.as_str(),
         &profile,
         credentials_blob.as_deref(),
         onvif_url_to_persist.as_deref(),

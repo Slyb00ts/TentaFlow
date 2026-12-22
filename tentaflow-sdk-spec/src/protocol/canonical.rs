@@ -110,6 +110,94 @@ pub fn validate_canonical(bytes: &[u8]) -> Result<(), CanonicalError> {
     Ok(())
 }
 
+/// Whether every array, map, tag and indefinite string in `bytes` nests at
+/// most `MAX_NESTING_DEPTH` levels deep. Unlike `validate_canonical` this
+/// accepts any well-formed CBOR (addons are not held to the canonical
+/// profile on host-function inputs), and it walks the bytes with an explicit
+/// stack instead of recursion, so a decoder that recurses per level can be
+/// fed only input this has passed. Malformed input that this scan cannot
+/// walk returns `false`; the caller refuses it as the decoder would.
+pub fn within_nesting_limit(bytes: &[u8]) -> bool {
+    const INDEFINITE: u64 = u64::MAX;
+    // Items still to read in every open container, innermost last.
+    let mut open: Vec<u64> = Vec::new();
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let head = bytes[pos];
+        pos += 1;
+        if head == 0xFF {
+            if open.pop() != Some(INDEFINITE) {
+                return false;
+            }
+            close_finished(&mut open);
+            continue;
+        }
+        if let Some(remaining) = open.last_mut() {
+            if *remaining != INDEFINITE {
+                *remaining -= 1;
+            }
+        }
+        let major = head >> 5;
+        let info = head & 0x1F;
+        let width = match info {
+            0..=23 => 0,
+            24 => 1,
+            25 => 2,
+            26 => 4,
+            27 => 8,
+            31 => 0,
+            _ => return false,
+        };
+        let Some(arg_bytes) = bytes.get(pos..pos + width) else {
+            return false;
+        };
+        pos += width;
+        let arg = if info <= 23 {
+            u64::from(info)
+        } else {
+            arg_bytes
+                .iter()
+                .fold(0u64, |acc, b| (acc << 8) | u64::from(*b))
+        };
+        let indefinite = info == 31;
+        match major {
+            2 | 3 if indefinite => open.push(INDEFINITE),
+            2 | 3 => {
+                let Some(end) = usize::try_from(arg).ok().and_then(|n| pos.checked_add(n)) else {
+                    return false;
+                };
+                if end > bytes.len() {
+                    return false;
+                }
+                pos = end;
+            }
+            4 if indefinite => open.push(INDEFINITE),
+            4 => open.push(arg),
+            5 if indefinite => open.push(INDEFINITE),
+            5 => match arg.checked_mul(2) {
+                Some(items) => open.push(items),
+                None => return false,
+            },
+            6 if indefinite => return false,
+            6 => open.push(1),
+            0 | 1 | 7 if indefinite => return false,
+            _ => {}
+        }
+        if open.len() > MAX_NESTING_DEPTH as usize {
+            return false;
+        }
+        close_finished(&mut open);
+    }
+    true
+}
+
+/// Pops every container whose last item has just been read.
+fn close_finished(open: &mut Vec<u64>) {
+    while open.last() == Some(&0) {
+        open.pop();
+    }
+}
+
 struct Cursor<'a> {
     bytes: &'a [u8],
     pos: usize,

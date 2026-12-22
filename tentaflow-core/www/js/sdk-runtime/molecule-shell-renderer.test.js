@@ -112,13 +112,14 @@ test('AppShell renders collapsible sidebar with tf-button toggle', () => {
     [3, 'md'],
     [4, true],
   ]));
+  document.body.appendChild(el);
   const toggle = el.querySelector('.tf-app-shell__sidebar-toggle');
   assert(toggle != null, 'toggle present');
   assertEq(toggle.tagName, 'TF-BUTTON', 'toggle is tf-button');
-  assertEq(toggle.getAttribute('aria-expanded'), 'true', 'expanded initially');
+  assertEq(toggle.querySelector('button').getAttribute('aria-expanded'), 'true', 'expanded initially');
   toggle.dispatchEvent(new Event('click', { bubbles: true }));
   assert(el.classList.contains('tf-app-shell--sidebar-collapsed'), 'collapsed class after click');
-  assertEq(toggle.getAttribute('aria-expanded'), 'false', 'aria-expanded after click');
+  assertEq(toggle.querySelector('button').getAttribute('aria-expanded'), 'false', 'aria-expanded after click');
 });
 
 test('AppShell without collapsible has no toggle', () => {

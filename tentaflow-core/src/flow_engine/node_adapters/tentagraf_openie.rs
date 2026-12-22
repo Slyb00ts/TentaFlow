@@ -73,7 +73,15 @@ pub(crate) fn writable_source(ctx: &ExecutionContext) -> Option<&KnowledgeScope>
 
 /// The document the run writes: the block's own `doc_id`, else the one the
 /// envelope carries (the `source_files.file_id` of a project file).
-pub(crate) fn document_id(node: &FlowNode, envelope: &FlowEnvelope, block: &str) -> Result<String> {
+pub(crate) fn document_id(
+    source: &KnowledgeScope,
+    node: &FlowNode,
+    envelope: &FlowEnvelope,
+    block: &str,
+) -> Result<String> {
+    if let Some(doc) = source.addon_ingest() {
+        return Ok(doc.doc_id.clone());
+    }
     node.config
         .get("doc_id")
         .and_then(|v| v.as_str())
@@ -259,6 +267,11 @@ impl ChatModel for FlowChatModel<'_> {
             reasoning_effort: model.reasoning_effort.clone(),
             timeout: self.timeout,
         };
+        if let Some(scope) = &self.ctx.knowledge {
+            if let Some(doc) = scope.addon_ingest() {
+                crate::services::knowledge::addon_index::charge_extraction(scope.org_id(), doc)?;
+            }
+        }
         let response = model_call::chat(
             self.node,
             self.envelope,
@@ -351,7 +364,13 @@ impl NodeAdapter for TentaGrafOpenIeNodeAdapter {
             return Ok(out);
         };
 
-        let doc_id = document_id(node, envelope, NODE_TYPE)?;
+        if source
+            .addon_ingest()
+            .is_some_and(|doc| !doc.extract_graph())
+        {
+            return Ok(out);
+        }
+        let doc_id = document_id(source, node, envelope, NODE_TYPE)?;
         let mut fragments = fragments(envelope, NODE_TYPE)?;
         let texts = fragments
             .iter()
@@ -392,10 +411,30 @@ impl NodeAdapter for TentaGrafOpenIeNodeAdapter {
                 3600,
             ) as u64),
         };
-        let db = source.database()?;
-        let outcome = openie::extract(&db, &model, &extractor, &doc_id, &texts, &Self::settings(node))
-            .await
-            .map_err(|e| anyhow!("TentaGraf: {e}"))?;
+        let db = if let Some(doc) = source.addon_ingest() {
+            doc.cache.track_extractions(&texts, &extractor.id())?;
+            doc.cache.db.clone()
+        } else {
+            source.database()?
+        };
+        let outcome = openie::extract(
+            &db,
+            &model,
+            &extractor,
+            &doc_id,
+            &texts,
+            &Self::settings(node),
+        )
+        .await;
+        // The last permitted call may be consumed mid-fragment. The graph
+        // still needs its passages even when extraction resumes tomorrow.
+        if source
+            .addon_ingest()
+            .is_some_and(|doc| !doc.extract_graph())
+        {
+            return Ok(out);
+        }
+        let outcome = outcome.map_err(|e| anyhow!("TentaGraf: {e}"))?;
 
         for (fragment, extraction) in fragments.iter_mut().zip(&outcome.fragments) {
             if let Some(obj) = fragment.as_object_mut() {

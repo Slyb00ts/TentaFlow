@@ -55,9 +55,9 @@
 // Cluster routing (TB-04): a node that does not lead the topic hands the
 // request to the node that does, so both verbs work on any node.
 //
-// * 503 with `Retry-After: 1` - nothing was written or consumed (except a
-//   commit of a topic split between leaders, below), repeating in a moment is
-//   safe: `bus_not_leader`, `bus_not_enough_replicas`,
+// * 503 with `Retry-After: 1` - nothing was written or consumed, so repeating
+//   in a moment is safe (a commit of a topic split between leaders is the
+//   exception, below): `bus_not_leader`, `bus_not_enough_replicas`,
 //   `bus_partition_unavailable` (no leader at the moment, too few in-sync
 //   replicas, no assignment yet; also a topic whose partitions are led by
 //   several nodes, which is transient). The body is fixed text: no node ids,
@@ -65,17 +65,34 @@
 // * 504 without `Retry-After` - the request left this node and may have taken
 //   effect: `bus_forward_outcome_unknown` (no answer from the leader) and
 //   `bus_ack_timeout` (replicas did not acknowledge in time). A write may or
-//   may not be in the log: publish with an idempotency key or a producer
-//   identity before repeating it. An automatic (`commit=auto`) read may have
-//   consumed and committed records the caller never saw: it is at-most-once
-//   when its reply is lost; a manual read commits nothing and is simply
-//   repeated. A commit (idempotent) is repeated with the same body; for a
-//   topic split between leaders a 503 or 504 may have applied part of it, and
-//   repeating the whole body is safe.
+//   may not be in the log, and a repeat may store it twice even with an
+//   idempotency key: the key is recorded only once the replicas confirm the
+//   write. An automatic (`commit=auto`) read may have consumed and committed
+//   records the caller never saw: it is at-most-once when its reply is lost;
+//   a manual read commits nothing and is simply repeated. A commit
+//   (idempotent) is repeated with the same body; for a topic split between
+//   leaders a 503 or 504 may have applied part of it, and repeating the whole
+//   body is safe.
 // * 502 `bus_leader_failure` - the leader failed on its own side; not a state
 //   that passes, so no `Retry-After`.
-// * 500 `internal_error` with `error.acked` - part of a multi-partition batch
-//   landed before the failure; the listed partitions must not be resent.
+// * 500 `bus_partially_published` without `Retry-After` - a partition group
+//   of the batch landed (`error.acked`: in the log and confirmed as the
+//   topic's `acks` requires) or may have (`error.uncertain`: the replicas did
+//   not confirm it, or the leader it went to did not answer) before another
+//   step failed. Whatever failed, the status is 500, which no client of
+//   `clients/bus` repeats: repeating the whole batch stores the `acked`
+//   partitions again. `error.cause` is the code of the failed step and
+//   `error.cause_status` the status it has on its own. A batch whose schema
+//   validation wrote a record to the dead-letter topic fails the same way,
+//   even with nothing of the topic written, and so does a failing batch with
+//   a record the topic's idempotency key dropped as a duplicate.
+//   `error.record_partitions` is the partition of each record of the
+//   request, in order (`null`: not routed to one, or dropped as a
+//   duplicate), and `error.record_states` what became of it: `stored`,
+//   `not_stored` (may be sent again), `uncertain` (the caller's choice),
+//   `dlq` (its copy is in the dead-letter topic: never sent again) or
+//   `duplicate` (its key is already stored, or an earlier record of the
+//   request carries it: never sent again).
 // =============================================================================
 
 use crate::api::openai::server::{OpenAIBody, V1PeerIp};
@@ -308,57 +325,164 @@ pub(crate) fn error_response(
 /// maps the same registry errors the WS surface does.
 pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
     match e {
+        // Part of the batch is in the log, or may be, or went to the topic's
+        // dead-letter topic. The answer is a 500 without `Retry-After`
+        // whatever step failed: the client libraries of `clients/bus` already
+        // deployed repeat a 429 or 503 by its status alone, and repeating the
+        // whole batch stores the `acked` partitions again and writes a second
+        // copy of each dead letter. The body says what failed (`cause` and the
+        // status it has on its own, `cause_status`), which partitions hold
+        // their records (`acked`) or may (`uncertain`), and for each record of
+        // the request its partition (`record_partitions`, `null` when it was
+        // not routed to one or was dropped as a duplicate) and what became of
+        // it (`record_states`), so a client resends exactly the records no
+        // node stored and that are no duplicates.
+        BusServiceError::PartialPublish {
+            acked,
+            uncertain,
+            records,
+            source,
+        } => {
+            let cause = rest_error(source);
+            let body = serde_json::json!({
+                "error": {
+                    "type": PARTIALLY_PUBLISHED,
+                    "message": format!(
+                        "publish partially applied before failing ({}); resend only the records \
+                         whose state is not_stored",
+                        cause.code
+                    ),
+                    "code": PARTIALLY_PUBLISHED,
+                    "cause": cause.code,
+                    "cause_status": cause.status.as_u16(),
+                    "acked": acked
+                        .iter()
+                        .map(|a| serde_json::json!({
+                            "partition": a.partition,
+                            "base_offset": a.base_offset,
+                            "accepted": a.accepted,
+                        }))
+                        .collect::<Vec<_>>(),
+                    "uncertain": uncertain,
+                    "record_partitions": records
+                        .iter()
+                        .map(|fate| match fate {
+                            bus::RecordPlace::Partition(p) => Some(*p),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                    "record_states": bus::record_states(acked, uncertain, records)
+                        .into_iter()
+                        .map(bus::RecordState::as_str)
+                        .collect::<Vec<_>>(),
+                }
+            });
+            json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                serde_json::to_vec(&body).unwrap_or_default(),
+            )
+        }
+        other => rest_error(other).into_response(),
+    }
+}
+
+/// `error.code` of a publish that failed after part of its batch landed or
+/// may have.
+const PARTIALLY_PUBLISHED: &str = "bus_partially_published";
+
+/// What a refusal of the bus answers over REST.
+struct RestError {
+    status: StatusCode,
+    code: &'static str,
+    message: String,
+    /// Seconds of `Retry-After`: set only for a refusal that passes by itself.
+    retry_after_secs: Option<u64>,
+}
+
+impl RestError {
+    fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+            retry_after_secs: None,
+        }
+    }
+
+    fn into_response(self) -> Response<OpenAIBody> {
+        let mut resp = error_response(self.status, self.code, self.message);
+        if let Some(secs) = self.retry_after_secs {
+            resp.headers_mut()
+                .insert("Retry-After", secs.to_string().parse().unwrap());
+        }
+        resp
+    }
+}
+
+fn rest_error(e: &BusServiceError) -> RestError {
+    match e {
         BusServiceError::TopicNotFound { .. } => {
-            error_response(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
+            RestError::new(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
         }
         // PLAN §7.2: the org's `bus.autocreate` ceiling refused the
         // auto-creation this request opted into - a policy denial about the
         // org, the same class as an ACL one, not a malformed request.
         // Package K: data hiding with no topic-wide rule refuses a key.
         BusServiceError::PermissionDenied { .. }
+        | BusServiceError::OrganizationDeleted { .. }
         | BusServiceError::AutocreateDisabled { .. }
         | BusServiceError::KeyNeedsTopicWideRule { .. } => {
-            error_response(StatusCode::FORBIDDEN, "permission_error", e.to_string())
+            RestError::new(StatusCode::FORBIDDEN, "permission_error", e.to_string())
         }
         BusServiceError::QuotaExceeded { retry_after_ms }
-        | BusServiceError::Throttled { retry_after_ms } => {
-            let mut resp = error_response(
+        | BusServiceError::Throttled { retry_after_ms } => RestError {
+            retry_after_secs: Some(u64::from(retry_after_ms / 1000).max(1)),
+            ..RestError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate_limit_error",
                 e.to_string(),
-            );
-            resp.headers_mut().insert(
-                "Retry-After",
-                (retry_after_ms / 1000).max(1).to_string().parse().unwrap(),
-            );
-            resp
-        }
+            )
+        },
         BusServiceError::QuotaRequestTooLarge { .. }
         | BusServiceError::MaxTopicsExceeded { .. }
         | BusServiceError::MaxPartitionsExceeded { .. }
-        | BusServiceError::MaxBytesTotalExceeded { .. } => error_response(
+        | BusServiceError::MaxBytesTotalExceeded { .. } => RestError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "quota_exceeded",
             e.to_string(),
         ),
-        BusServiceError::PayloadTooLarge { .. } => error_response(
+        BusServiceError::PayloadTooLarge { .. } => RestError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "payload_too_large",
             e.to_string(),
         ),
         BusServiceError::TopicAlreadyExists { .. } | BusServiceError::OffsetRegression { .. } => {
-            error_response(StatusCode::CONFLICT, "conflict_error", e.to_string())
+            RestError::new(StatusCode::CONFLICT, "conflict_error", e.to_string())
         }
         // The group exists and is held by an operator: the read is refused
         // until it is resumed, which is neither a server fault nor a retry.
         BusServiceError::GroupPaused { .. } => {
-            error_response(StatusCode::CONFLICT, "bus_group_paused", e.to_string())
+            RestError::new(StatusCode::CONFLICT, "bus_group_paused", e.to_string())
         }
+        // Nothing was written; a retry is refused the same way until the
+        // node runs with a mesh (or the topic keeps one copy).
+        BusServiceError::ReplicationNeedsMesh { .. } => RestError::new(
+            StatusCode::CONFLICT,
+            "bus_replication_needs_mesh",
+            e.to_string(),
+        ),
+        BusServiceError::DlqGuaranteeFixed { .. } => RestError::new(
+            StatusCode::CONFLICT,
+            "bus_dlq_guarantee_fixed",
+            e.to_string(),
+        ),
         BusServiceError::InvalidTopicName { .. }
         | BusServiceError::InvalidTopicConfig { .. }
         | BusServiceError::InvalidArgument(_)
+        | BusServiceError::SchemaInUse { .. }
+        | BusServiceError::SchemaDropsRequiredField { .. }
         | BusServiceError::DedupKeyRequired { .. }
-        | BusServiceError::NotSubscribed { .. } => error_response(
+        | BusServiceError::NotSubscribed { .. } => RestError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
             e.to_string(),
@@ -368,7 +492,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         // the invalid-argument group above, not a server-side error.
         BusServiceError::FieldNotAllowed { .. }
         | BusServiceError::RequiredFieldMissing { .. }
-        | BusServiceError::FieldPolicyPayloadMalformed { .. } => error_response(
+        | BusServiceError::FieldPolicyPayloadMalformed { .. } => RestError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
             e.to_string(),
@@ -376,7 +500,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         // SUM/tentabus/PLAN-F3.md: a bound schema subject/version vanished
         // out from under a topic - loud, not silently ignored.
         BusServiceError::SchemaNotFound { .. } | BusServiceError::SchemaVersionNotFound { .. } => {
-            error_response(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
+            RestError::new(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
         }
         // Same "bad request from this caller" shape as the field-policy
         // group above: a schema-registry write/publish was rejected by
@@ -387,7 +511,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         BusServiceError::SchemaViolation { .. }
         | BusServiceError::SchemaIncompatible { .. }
         | BusServiceError::SchemaCompareTooComplex { .. }
-        | BusServiceError::SchemaRefIdCollision { .. } => error_response(
+        | BusServiceError::SchemaRefIdCollision { .. } => RestError::new(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
             e.to_string(),
@@ -412,39 +536,12 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
         BusServiceError::AckTimeout { .. } => outcome_unknown("bus_ack_timeout", e),
         // The leader of the partition failed on its own side. Not a state
         // that passes, so no `Retry-After`; what failed stays in its log.
-        BusServiceError::RemoteFailure => error_response(
+        BusServiceError::RemoteFailure => RestError::new(
             StatusCode::BAD_GATEWAY,
             "bus_leader_failure",
             client_message(e),
         ),
-        // Part of a multi-partition batch is already in the log, so the
-        // response names exactly what landed: the client must not resend those
-        // records blindly.
-        BusServiceError::PartialPublish { acked, source } => {
-            let body = serde_json::json!({
-                "error": {
-                    "type": "internal_error",
-                    "message": format!(
-                        "publish partially applied before failing: {}",
-                        client_message(source)
-                    ),
-                    "code": "internal_error",
-                    "acked": acked
-                        .iter()
-                        .map(|a| serde_json::json!({
-                            "partition": a.partition,
-                            "base_offset": a.base_offset,
-                            "accepted": a.accepted,
-                        }))
-                        .collect::<Vec<_>>(),
-                }
-            });
-            json_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                serde_json::to_vec(&body).unwrap_or_default(),
-            )
-        }
-        _ => error_response(
+        _ => RestError::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal_error",
             e.to_string(),
@@ -486,22 +583,20 @@ fn client_message(e: &BusServiceError) -> String {
 
 /// 503 with `Retry-After: 1` and the stable `code` of a refusal that wrote
 /// nothing and is worth repeating in a moment.
-fn retryable_unavailable(code: &str, e: &BusServiceError) -> Response<OpenAIBody> {
-    let mut resp = error_response(StatusCode::SERVICE_UNAVAILABLE, code, client_message(e));
-    resp.headers_mut()
-        .insert("Retry-After", "1".parse().unwrap());
-    resp
+fn retryable_unavailable(code: &'static str, e: &BusServiceError) -> RestError {
+    RestError {
+        retry_after_secs: Some(1),
+        ..RestError::new(StatusCode::SERVICE_UNAVAILABLE, code, client_message(e))
+    }
 }
 
-/// 504 for a write that may have landed, with the advice that makes a retry
-/// safe. No `Retry-After`.
-fn outcome_unknown(code: &str, e: &BusServiceError) -> Response<OpenAIBody> {
-    error_response(
+/// 504 for a request that may have taken effect. No `Retry-After`.
+fn outcome_unknown(code: &'static str, e: &BusServiceError) -> RestError {
+    RestError::new(
         StatusCode::GATEWAY_TIMEOUT,
         code,
         format!(
-            "{}. Before retrying, publish with an idempotency key or a producer identity so a \
-             repeat cannot store it twice",
+            "{}. A repeated write may be stored twice, even with an idempotency key",
             client_message(e)
         ),
     )
@@ -1504,17 +1599,29 @@ fn serve_consume<B>(
     // route, so a lost reply just means the same records come back
     // (at-least-once). A caller that needs exactly-once should consume through
     // the mesh/addon path instead.
-    let consumed = tokio::task::block_in_place(|| {
-        svc.consume_once_with(
-            &ctx,
-            &group,
-            topic,
-            max_bytes,
-            max_records as usize,
-            max_wait_ms,
-            commit,
-        )
+    let (consumed, work_us) = tokio::task::block_in_place(|| {
+        crate::metrics::traffic::measure_pull(|| {
+            svc.consume_once_with(
+                &ctx,
+                &group,
+                topic,
+                max_bytes,
+                max_records as usize,
+                max_wait_ms,
+                commit,
+            )
+        })
     });
+    crate::metrics::traffic::record_pull(
+        ctx.instance_id.as_str(),
+        &ctx.org_id,
+        Some(topic),
+        &group,
+        work_us,
+        consumed
+            .as_ref()
+            .map(|records| records.iter().map(|r| r.payload.len() as u64)),
+    );
     let records = match consumed {
         Ok(records) => records,
         Err(BusServiceError::ForwardOutcomeUnknown { leader_node_id }) => {
@@ -1973,6 +2080,11 @@ mod tests {
 
         /// A general key holding exactly `actions` on `orders` in `org-1`.
         fn key(&self, actions: &[&str]) -> String {
+            self.key_on(TOPIC, actions)
+        }
+
+        /// A general key holding exactly `actions` on `topic` in `org-1`.
+        fn key_on(&self, topic: &str, actions: &[&str]) -> String {
             let (_, uid) = crate::db::repository::create_api_key(
                 &self.state.db,
                 &format!("verifier-{}", uuid::Uuid::new_v4()),
@@ -1983,7 +2095,7 @@ mod tests {
                 60,
             )
             .unwrap();
-            let resource_id = topic_acl_resource_id(self.instance.as_str(), ORG, TOPIC);
+            let resource_id = topic_acl_resource_id(self.instance.as_str(), ORG, topic);
             for action in actions {
                 assert!(crate::db::repository::resource_permissions::set_topic_rule(
                     &self.state.db,
@@ -2070,6 +2182,10 @@ mod tests {
                 .await
                 .expect("request task");
                 let status = resp.status();
+                let retry_after = resp
+                    .headers()
+                    .get("Retry-After")
+                    .map(|v| v.to_str().unwrap().to_string());
                 let bytes = resp
                     .into_body()
                     .collect()
@@ -2078,6 +2194,7 @@ mod tests {
                     .to_bytes();
                 Reply {
                     status,
+                    retry_after,
                     json: serde_json::from_slice(&bytes).expect("json body"),
                 }
             })
@@ -2119,6 +2236,10 @@ mod tests {
                         .await
                         .expect("request task");
                 let status = resp.status();
+                let retry_after = resp
+                    .headers()
+                    .get("Retry-After")
+                    .map(|v| v.to_str().unwrap().to_string());
                 let bytes = resp
                     .into_body()
                     .collect()
@@ -2127,6 +2248,7 @@ mod tests {
                     .to_bytes();
                 Reply {
                     status,
+                    retry_after,
                     json: serde_json::from_slice(&bytes).expect("json body"),
                 }
             })
@@ -2152,6 +2274,7 @@ mod tests {
 
     struct Reply {
         status: StatusCode,
+        retry_after: Option<String>,
         json: serde_json::Value,
     }
 
@@ -2351,5 +2474,432 @@ mod tests {
             "the end itself is a valid commit"
         );
         assert_eq!(stored_offset(&fx.svc, &group, TOPIC, 0), 3);
+    }
+
+    /// A publish refused after one partition landed is a 500 without
+    /// `Retry-After`, which no client of `clients/bus` repeats: they repeat a
+    /// 429 or 503 by its status alone and would store the landed partition
+    /// again. The refusal's own status is in the body, with what landed and
+    /// where each record went. The same refusals before anything was written
+    /// keep their status and `Retry-After` (TB-05 O-5).
+    #[test]
+    fn a_publish_refused_after_a_partition_landed_is_a_500_no_client_repeats() {
+        let topic = "orders.split";
+        let not_leader = BusServiceError::NotLeader {
+            leader_node_id: Some("node-b".to_string()),
+            leader_epoch: 1,
+        };
+        let throttled = BusServiceError::Throttled {
+            retry_after_ms: 2000,
+        };
+        // The replicas of node-b's partition did not confirm it in time.
+        let in_doubt = BusServiceError::PartialPublish {
+            acked: Vec::new(),
+            uncertain: vec![1],
+            records: Vec::new(),
+            source: Box::new(BusServiceError::AckTimeout {
+                acked: 1,
+                required: 2,
+            }),
+        };
+        struct Case<'a> {
+            /// Partitions led by `node-b`, which answers with `answer`.
+            remote: &'a [u32],
+            answer: &'a BusServiceError,
+            /// Partitions this node takes writes for; the others refuse them
+            /// as a leader handing them over does (`NotLeader`).
+            open: &'a [u32],
+            status: StatusCode,
+            retry_after: Option<&'a str>,
+            /// `cause` and `cause_status` of a partly applied publish.
+            cause: Option<(&'a str, u16)>,
+            uncertain: &'a [u32],
+            states: &'a [&'a str],
+            /// The answer as recorded in `clients/bus/test/answers`, which
+            /// the client tests parse and `test/fake_node.py` replays.
+            recorded: Option<&'a str>,
+        }
+        let cases = [
+            Case {
+                remote: &[],
+                answer: &not_leader,
+                open: &[0],
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                retry_after: None,
+                cause: Some(("bus_not_leader", 503)),
+                uncertain: &[],
+                states: &["stored", "not_stored", "stored"],
+                recorded: Some(include_str!("../../../clients/bus/test/answers/split.json")),
+            },
+            Case {
+                remote: &[1],
+                answer: &throttled,
+                open: &[0],
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                retry_after: None,
+                cause: Some(("rate_limit_error", 429)),
+                uncertain: &[],
+                states: &["stored", "not_stored", "stored"],
+                recorded: None,
+            },
+            Case {
+                remote: &[1],
+                answer: &in_doubt,
+                open: &[0],
+                status: StatusCode::INTERNAL_SERVER_ERROR,
+                retry_after: None,
+                cause: Some(("bus_ack_timeout", 504)),
+                uncertain: &[1],
+                states: &["stored", "uncertain", "stored"],
+                recorded: Some(include_str!(
+                    "../../../clients/bus/test/answers/uncertain.json"
+                )),
+            },
+            Case {
+                remote: &[],
+                answer: &not_leader,
+                open: &[],
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                retry_after: Some("1"),
+                cause: None,
+                uncertain: &[],
+                states: &[],
+                recorded: None,
+            },
+            Case {
+                remote: &[0, 1],
+                answer: &throttled,
+                open: &[],
+                status: StatusCode::TOO_MANY_REQUESTS,
+                retry_after: Some("2"),
+                cause: None,
+                uncertain: &[],
+                states: &[],
+                recorded: None,
+            },
+        ];
+        for (n, case) in cases.iter().enumerate() {
+            let fx = key_fixture(&format!("cccc700{n}"));
+            let admin = fx.user_ctx("u-admin");
+            fx.svc
+                .create_topic(
+                    &admin,
+                    topic,
+                    TopicOptions {
+                        partitions: Some(2),
+                        content_type: Some("application/json".to_string()),
+                        ..TopicOptions::default()
+                    },
+                )
+                .expect("create topic");
+            // A partition handle is opened with the right to read the topic.
+            fx.grant("u-admin", "bus.read");
+            for partition in case.open {
+                fx.svc
+                    .local_partition(&admin, topic, *partition)
+                    .expect("partition")
+                    .open_leader_writes();
+            }
+            fx.svc.set_replication(bus::tests::rest_publish_coordinator(
+                case.remote,
+                case.answer,
+            ));
+            let writer = fx.key_on(topic, &["write"]);
+            // Keyless records take turns: partitions 0, 1, 0.
+            let body = [1, 2, 3]
+                .map(|id| ndjson(&format!(r#"{{"id":{id}}}"#)))
+                .join("\n");
+
+            let reply = fx.send_to(
+                fx.instance.as_str(),
+                topic,
+                "POST",
+                key_principal(&writer),
+                &format!("org_id={ORG}"),
+                &body,
+            );
+            assert_eq!(reply.status, case.status, "case {n}: {}", reply.json);
+            assert_eq!(reply.retry_after.as_deref(), case.retry_after, "case {n}");
+            let error = &reply.json["error"];
+            match case.cause {
+                Some((cause, cause_status)) => {
+                    assert_eq!(error["code"], PARTIALLY_PUBLISHED, "case {n}");
+                    assert_eq!(error["cause"], cause, "case {n}");
+                    assert_eq!(error["cause_status"], cause_status, "case {n}");
+                    assert_eq!(
+                        error["acked"],
+                        serde_json::json!([{"partition": 0, "base_offset": 0, "accepted": 2}]),
+                        "case {n}"
+                    );
+                    assert_eq!(
+                        error["uncertain"],
+                        serde_json::json!(case.uncertain),
+                        "case {n}"
+                    );
+                    assert_eq!(
+                        error["record_partitions"],
+                        serde_json::json!([0, 1, 0]),
+                        "case {n}"
+                    );
+                    assert_eq!(
+                        error["record_states"],
+                        serde_json::json!(case.states),
+                        "case {n}"
+                    );
+                    if let Some(recorded) = case.recorded {
+                        let recorded: serde_json::Value = serde_json::from_str(recorded).unwrap();
+                        assert_eq!(
+                            reply.json, recorded,
+                            "case {n}: the answer differs from the one recorded in \
+                             clients/bus/test/answers"
+                        );
+                    }
+                    assert!(
+                        !reply.json.to_string().contains("node-b"),
+                        "case {n}: no topology in the answer: {}",
+                        reply.json
+                    );
+                }
+                None => assert_ne!(error["code"], PARTIALLY_PUBLISHED, "case {n}"),
+            }
+        }
+    }
+
+    /// A batch of a topic that drops a record whose `payload.id` it has seen:
+    /// two identical records X and then Y, which take turns on partitions 0,
+    /// 1 and 2. This node writes the first X and drops the second as its
+    /// duplicate; node-b, the leader of partition 2, throttles Y. The second
+    /// X is `duplicate`, not `not_stored`: a client sending it again could
+    /// reach a leader whose dedup store does not know its key and store it
+    /// twice (TB-05 O-5).
+    #[test]
+    fn a_duplicate_in_a_partly_applied_publish_is_never_reported_as_not_stored() {
+        let topic = "orders.dedup";
+        let fx = key_fixture("cccc7200");
+        let admin = fx.user_ctx("u-admin");
+        fx.svc
+            .create_topic(
+                &admin,
+                topic,
+                TopicOptions {
+                    partitions: Some(3),
+                    content_type: Some("application/json".to_string()),
+                    idempotency_key: Some("payload.id".to_string()),
+                    ..TopicOptions::default()
+                },
+            )
+            .expect("create topic");
+        fx.grant("u-admin", "bus.read");
+        for partition in [0, 1] {
+            fx.svc
+                .local_partition(&admin, topic, partition)
+                .expect("partition")
+                .open_leader_writes();
+        }
+        fx.svc.set_replication(bus::tests::rest_publish_coordinator(
+            &[2],
+            &BusServiceError::Throttled {
+                retry_after_ms: 2000,
+            },
+        ));
+        let writer = fx.key_on(topic, &["write"]);
+        let body = [r#"{"id":"x"}"#, r#"{"id":"x"}"#, r#"{"id":"y"}"#]
+            .map(ndjson)
+            .join("\n");
+
+        let reply = fx.send_to(
+            fx.instance.as_str(),
+            topic,
+            "POST",
+            key_principal(&writer),
+            &format!("org_id={ORG}"),
+            &body,
+        );
+        assert_eq!(
+            reply.status,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "{}",
+            reply.json
+        );
+        assert_eq!(reply.retry_after, None);
+        let error = &reply.json["error"];
+        assert_eq!(error["code"], PARTIALLY_PUBLISHED);
+        assert_eq!(error["cause"], "rate_limit_error");
+        assert_eq!(error["cause_status"], 429);
+        assert_eq!(
+            error["acked"],
+            serde_json::json!([{"partition": 0, "base_offset": 0, "accepted": 1}])
+        );
+        assert_eq!(error["record_partitions"], serde_json::json!([0, null, 2]));
+        assert_eq!(
+            error["record_states"],
+            serde_json::json!(["stored", "duplicate", "not_stored"])
+        );
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../clients/bus/test/answers/dedup.json"))
+                .unwrap();
+        assert_eq!(
+            reply.json, recorded,
+            "the answer differs from the one recorded in clients/bus/test/answers"
+        );
+        let stored: Vec<u64> = (0..3)
+            .map(|p| {
+                fx.svc
+                    .local_partition(&admin, topic, p)
+                    .unwrap()
+                    .log_end_offset()
+            })
+            .collect();
+        assert_eq!(stored, vec![1, 0, 0], "one X, on partition 0");
+    }
+
+    /// A batch of a `validation = dlq` topic: its second record breaks the
+    /// schema and is written to the dead-letter topic, then the topic itself
+    /// refuses partition 1 (`open: [0]`), or every partition (`open: []`).
+    /// Whatever the topic stored, the call is a 500 that no client repeats:
+    /// repeating it writes a second copy to the DLQ. The record in the DLQ
+    /// is `dlq`, the refused ones `not_stored`.
+    #[test]
+    fn a_publish_refused_after_a_quarantine_copy_is_a_500_naming_the_dlq_record() {
+        let topic = "orders.checked";
+        let dlq_topic = bus::dlq::dlq_topic_name(topic);
+        let not_leader = BusServiceError::NotLeader {
+            leader_node_id: Some("node-b".to_string()),
+            leader_epoch: 1,
+        };
+        let cases: [(&[u32], &[&str], u64, Option<&str>); 2] = [
+            (
+                &[0],
+                &["stored", "dlq", "not_stored"],
+                1,
+                Some(include_str!("../../../clients/bus/test/answers/dlq.json")),
+            ),
+            (&[], &["not_stored", "dlq", "not_stored"], 0, None),
+        ];
+        for (n, (open, states, stored, recorded)) in cases.into_iter().enumerate() {
+            let fx = key_fixture(&format!("cccc710{n}"));
+            let admin = fx.user_ctx("u-admin");
+            fx.grant("u-admin", "bus.read");
+            bus::schema_registry::registry::register(
+                &fx.state.db,
+                fx.instance.as_str(),
+                ORG,
+                "orders-checked",
+                bus::schema_registry::SchemaType::JsonSchema,
+                r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#,
+                None,
+                None,
+            )
+            .expect("register schema");
+            fx.svc
+                .create_topic(
+                    &admin,
+                    topic,
+                    TopicOptions {
+                        partitions: Some(2),
+                        content_type: Some("application/json".to_string()),
+                        ..TopicOptions::default()
+                    },
+                )
+                .expect("create topic");
+            fx.svc
+                .update_topic(
+                    &admin,
+                    topic,
+                    TopicOptions {
+                        schema_id: Some("orders-checked".to_string()),
+                        validation: Some(bus::topics::ValidationMode::Dlq),
+                        ..TopicOptions::default()
+                    },
+                )
+                .expect("bind schema");
+            let cfg = bus::topics::get_topic(&fx.state.db, fx.svc.instance_id(), ORG, topic)
+                .expect("topic row")
+                .expect("topic");
+            fx.svc
+                .ensure_dlq_topic(&admin, topic, &cfg)
+                .expect("dead-letter topic");
+            let system = BusCallContext {
+                actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+                actor_kind: ActorKind::System,
+                ..admin.clone()
+            };
+            for partition in 0..2 {
+                fx.svc
+                    .local_partition(&system, &dlq_topic, partition)
+                    .expect("DLQ partition")
+                    .open_leader_writes();
+            }
+            for partition in open {
+                fx.svc
+                    .local_partition(&admin, topic, *partition)
+                    .expect("partition")
+                    .open_leader_writes();
+            }
+            fx.svc
+                .set_replication(bus::tests::rest_publish_coordinator(&[], &not_leader));
+            let writer = fx.key_on(topic, &["write"]);
+            // The records kept take turns: partitions 0 and 1.
+            let body = [r#"{"id":"a"}"#, r#"{"status":"no id"}"#, r#"{"id":"c"}"#]
+                .map(ndjson)
+                .join("\n");
+
+            let reply = fx.send_to(
+                fx.instance.as_str(),
+                topic,
+                "POST",
+                key_principal(&writer),
+                &format!("org_id={ORG}"),
+                &body,
+            );
+            assert_eq!(
+                reply.status,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "case {n}: {}",
+                reply.json
+            );
+            assert_eq!(reply.retry_after, None, "case {n}");
+            let error = &reply.json["error"];
+            assert_eq!(error["code"], PARTIALLY_PUBLISHED, "case {n}");
+            assert_eq!(error["cause"], "bus_not_leader", "case {n}");
+            assert_eq!(error["cause_status"], 503, "case {n}");
+            assert_eq!(error["uncertain"], serde_json::json!([]), "case {n}");
+            assert_eq!(
+                error["record_partitions"],
+                serde_json::json!([0, null, 1]),
+                "case {n}"
+            );
+            assert_eq!(
+                error["record_states"],
+                serde_json::json!(states),
+                "case {n}"
+            );
+            if let Some(recorded) = recorded {
+                let recorded: serde_json::Value = serde_json::from_str(recorded).unwrap();
+                assert_eq!(
+                    reply.json, recorded,
+                    "case {n}: the answer differs from the one recorded in \
+                     clients/bus/test/answers"
+                );
+            }
+            let copies: u64 = (0..2)
+                .map(|p| {
+                    fx.svc
+                        .local_partition(&system, &dlq_topic, p)
+                        .unwrap()
+                        .log_end_offset()
+                })
+                .sum();
+            assert_eq!(copies, 1, "case {n}: one quarantine copy");
+            let in_topic: u64 = (0..2)
+                .map(|p| {
+                    fx.svc
+                        .local_partition(&admin, topic, p)
+                        .unwrap()
+                        .log_end_offset()
+                })
+                .sum();
+            assert_eq!(in_topic, stored, "case {n}");
+        }
     }
 }

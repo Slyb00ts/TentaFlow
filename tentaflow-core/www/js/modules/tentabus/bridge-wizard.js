@@ -2,7 +2,9 @@
 //
 // The same window, header, progress rail and footer as "Nowy topik". Six
 // steps: kind and name, connection, routes, data and access, summary,
-// created. Nothing is sent until the summary's "Utwórz mostek": then the
+// created. A message journal has no routes (a topic is switched on from its
+// card): PostgreSQL goes kind, connection, table and retention, summary,
+// created; a SQLite file skips the connection (`journal-bridge.js`). Nothing is sent until the summary's "Utwórz mostek": then the
 // config goes in one `BridgeCreate`, and the secrets (password, client key)
 // follow as `BridgeSecretSet` calls - they are never part of the config. The
 // bridge is created paused; "Włącz mostek" on the last page switches it on.
@@ -13,6 +15,7 @@ import { T } from '/js/modules/tentabus/format.js';
 import * as M from '/js/modules/tentabus/bridge-model.js';
 import { kindCardsHtml, connectionFieldsHtml, wireConnectionFields, routeFieldsHtml, wireRouteFields, labelCells } from '/js/modules/tentabus/bridge-forms.js';
 import { renderTestResult } from '/js/modules/tentabus/bridge-windows.js';
+import { backendCardsHtml, tableFieldsHtml, wireTableFields, openScriptWindow, journalFile } from '/js/modules/tentabus/journal-bridge.js';
 import '/js/components/tf-window.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-input.js';
@@ -21,6 +24,9 @@ import '/js/components/tf-alert.js';
 const { TB } = M;
 const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 const STEPS = ['kind', 'connection', 'routes', 'access', 'summary', 'created'];
+const JOURNAL_STEPS = { postgres: ['kind', 'connection', 'table', 'summary', 'created'], sqlite: ['kind', 'table', 'summary', 'created'] };
+/** What the "table" step checks; the rest of a PostgreSQL journal is checked on "connection". */
+const TABLE_FIELDS = ['table', 'retentionDays', 'maxFileMb'];
 
 /**
  * Opens the wizard. `api` = `bridge-api.js`; `kinds` = `bridge_kinds` of the
@@ -31,8 +37,8 @@ const STEPS = ['kind', 'connection', 'routes', 'access', 'summary', 'created'];
  * node that cannot run a bridge). `onCreated(detail)` runs when the bridge
  * exists (the list reloads); `onOpen(detail)` opens its page.
  */
-export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvironment = null, nodeEnvironment = '', existingNames, blockers = [], nodeName = (id) => id, describeError, onCreated, onOpen, onHiding }) {
-  const firstKind = (kinds || []).includes('mqtt') ? 'mqtt' : (kinds || [])[0] || 'mqtt';
+export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvironment = null, nodeEnvironment = '', existingNames, blockers = [], nodeName = (id) => id, describeError, onCreated, onOpen, onHiding, initialKind = null, call = null, instanceId = () => '' }) {
+  const firstKind = initialKind && (kinds || []).includes(initialKind) ? initialKind : (kinds || []).includes('mqtt') ? 'mqtt' : (kinds || [])[0] || 'mqtt';
   const draft = {
     kind: firstKind,
     name: '',
@@ -62,25 +68,33 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
   const versionNow = () => (draft.kind === 'mqtt' ? draft.connection.version : undefined);
   const loop = () => M.routeLoop(wireRoutes().map(M.asStored), versionNow());
   const connProblems = () => M.connectionProblems(draft.connection);
-  const hasProblems = () => Object.keys(connProblems()).length > 0;
+  const journal = () => draft.kind === 'message_log';
+  const steps = () => (journal() ? JOURNAL_STEPS[draft.connection.backend] : STEPS);
+  const stepName = () => steps()[st.step];
+  const problemsOn = (name) => {
+    const found = Object.keys(connProblems());
+    return found.filter((field) => (name === 'table' ? TABLE_FIELDS.includes(field) : !journal() || !TABLE_FIELDS.includes(field)));
+  };
 
   const canNext = () => {
     if (st.busy) return false;
-    if (st.step === 0) return !nameProblem() && (kinds || []).includes(draft.kind) && !blocked.length;
-    if (st.step === 1) return !hasProblems() && (draft.connection.security !== 'off' || draft.connection.confirmPlain);
-    if (st.step === 2) return draft.routes.length > 0 && !loop() && !st.editing;
+    const name = stepName();
+    if (name === 'kind') return !nameProblem() && (kinds || []).includes(draft.kind) && !blocked.length;
+    if (name === 'connection') return !problemsOn(name).length && (draft.connection.security !== 'off' || draft.connection.confirmPlain);
+    if (name === 'routes') return draft.routes.length > 0 && !loop() && !st.editing;
+    if (name === 'table') return !problemsOn(name).length;
     return true;
   };
 
   const header = () => `
     <div class="install-header">
-      <div class="big-ico">${sprite('network')}</div>
+      <div class="big-ico">${sprite(journal() ? 'database' : 'network')}</div>
       <div class="install-header-meta">
         <h1><span class="mono">${escapeHtml(draft.name || TB('wizard.heading_placeholder'))}</span> <span class="version">${escapeHtml(TB('wizard.instance_tag', { name: instanceLabel }))}</span></h1>
-        <div class="sub">${escapeHtml(TB('wizard.sub'))}</div>
+        <div class="sub">${escapeHtml(TB(journal() ? 'journal.wizard_sub' : 'wizard.sub'))}</div>
       </div>
     </div>
-    <div class="install-progress">${STEPS.map((s, i) => `<div class="install-step ${i === st.step ? 'active' : i < st.step ? 'done' : ''}"><span class="num">${i < st.step ? sprite('check') : i + 1}</span><span class="label">${escapeHtml(TB(`wizard.step_${s}`))}</span></div>`).join('')}</div>`;
+    <div class="install-progress">${steps().map((s, i) => `<div class="install-step ${i === st.step ? 'active' : i < st.step ? 'done' : ''}"><span class="num">${i < st.step ? sprite('check') : i + 1}</span><span class="label">${escapeHtml(TB(s === 'table' && draft.connection.backend === 'sqlite' ? 'wizard.step_file' : `wizard.step_${s}`))}</span></div>`).join('')}</div>`;
 
   const title = (key) => `<h2 class="wizard-section-title">${escapeHtml(TB(`wizard.${key}_title`))}</h2><p class="wizard-section-sub">${escapeHtml(TB(`wizard.${key}_sub`))}</p>`;
 
@@ -92,8 +106,14 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     ${title('kind')}
     ${blockerAlert()}
     ${kindCardsHtml(draft.kind, kinds)}
+    ${journal() ? backendCardsHtml(draft.connection) : ''}
     <div class="tb-name-field"><tf-input data-role="name" label="${escapeAttr(TB('wizard.name'))}" hint="${escapeAttr(TB('wizard.name_hint'))}" value="${escapeAttr(draft.name)}" maxlength="${M.BRIDGE_NAME_MAX}" autocomplete="off" spellcheck="false"></tf-input></div>
-    <div class="tb-will-happen">${sprite('key')}<div>${escapeHtml(TB('wizard.key_info_a'))}<b class="mono" data-role="key-name">${escapeHtml(draft.name || TB('wizard.heading_placeholder'))}</b>${escapeHtml(TB('wizard.key_info_b'))}</div></div>`;
+    <div class="tb-will-happen">${sprite('key')}<div>${escapeHtml(TB(journal() ? 'journal.key_info_a' : 'wizard.key_info_a'))}<b class="mono" data-role="key-name">${escapeHtml(draft.name || TB('wizard.heading_placeholder'))}</b>${escapeHtml(TB(journal() ? 'journal.key_info_b' : 'wizard.key_info_b'))}</div></div>`;
+
+  const stepTable = () => `
+    <h2 class="wizard-section-title">${escapeHtml(TB(draft.connection.backend === 'sqlite' ? 'journal.file_title' : 'journal.table_title'))}</h2>
+    <p class="wizard-section-sub">${escapeHtml(TB(draft.connection.backend === 'sqlite' ? 'journal.file_sub' : 'journal.table_sub'))}</p>
+    ${tableFieldsHtml(draft.connection)}`;
 
   const stepConnection = () => `
     ${title('connection')}
@@ -112,7 +132,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
   const stepRoutes = () => `
     ${title('routes')}
     <div data-role="route-list">${routeListHtml()}</div>
-    <div data-role="loop-error">${loop() ? `<tf-alert tone="danger" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_text'))}"></tf-alert>` : ''}</div>
+    <div data-role="loop-error">${loop() ? `<tf-alert tone="danger" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB(draft.kind === 'kafka' ? 'route.loop_text_kafka' : 'route.loop_text'))}"></tf-alert>` : ''}</div>
     <div class="section-card"><div class="section-card-head"><div class="title">${escapeHtml(TB(st.editing ? 'wizard.route_change_title' : 'wizard.route_add_title'))}</div></div>
       <div class="stack" data-role="route-form">${routeFieldsHtml(draft.routeDraft)}</div>
       <div data-role="route-lack" aria-live="polite"></div>
@@ -140,7 +160,32 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     ${outs.length ? `<tf-alert tone="warning" title="${escapeAttr(TB('access.hiding_title'))}" message="${escapeAttr(TB('access.hiding_text', { topics: outs.join(', ') }))}"></tf-alert>` : ''}`;
   };
 
+  const journalSummary = () => {
+    const c = draft.connection;
+    const sqlite = c.backend === 'sqlite';
+    const rows = [
+      [TB('summary.name'), draft.name],
+      [TB('summary.kind'), M.kindLabel(draft.kind)],
+      ...(sqlite
+        ? [[TB('journal.file_label'), journalFile()], [TB('journal.max_file'), `${c.maxFileMb} MB`]]
+        : [
+          [TB('summary.address'), TB('journal.summary_address', { address: M.draftAddresses(c).join(', '), database: c.database, user: c.username })],
+          [TB('summary.security'), TB(`form.security_${c.security}`)],
+          [TB('journal.table'), TB(`journal.summary_table_${c.schemaMode}`, { table: `${c.schema}.${c.table}` })],
+        ]),
+      [TB('journal.retention'), TB('journal.days', { count: c.retentionDays, n: Number(c.retentionDays) })],
+      [TB('summary.key'), TB('journal.summary_key', { name: draft.name })],
+      [TB('summary.state'), TB('summary.state_paused')],
+    ];
+    return `
+    ${title('summary')}
+    <div class="tb-will-happen">${sprite('info')}<div><b>${escapeHtml(TB('summary.will_happen'))}</b> ${escapeHtml(TB(sqlite ? 'journal.will_sqlite' : 'journal.will_postgres', { name: draft.name }))}</div></div>
+    <div class="tb-kv-grid">${rows.map(([k, v]) => `<div class="k">${escapeHtml(k)}</div><div class="v">${escapeHtml(v)}</div>`).join('')}</div>
+    <div class="muted">${escapeHtml(TB('summary.audit_note'))}</div>`;
+  };
+
   const stepSummary = () => {
+    if (journal()) return journalSummary();
     const c = draft.connection;
     const rights = M.rightsOf(wireRoutes());
     const outs = M.outTopics(wireRoutes());
@@ -167,24 +212,25 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     <div class="tb-created">
       <div class="big-ico ok">${sprite('check')}</div>
       <h2 class="wizard-section-title">${escapeHtml(TB('created.title', { name: draft.name }))}</h2>
-      <p class="wizard-section-sub">${escapeHtml(TB('created.sub'))}</p>
+      <p class="wizard-section-sub">${escapeHtml(TB(journal() ? 'journal.created_sub' : 'created.sub'))}</p>
       ${st.secretFault ? `<tf-alert tone="warning" title="${escapeAttr(TB('created.secret_fault_title'))}" message="${escapeAttr(TB('created.secret_fault_text'))}"></tf-alert>` : ''}
       <div class="tb-will-happen">${sprite('info')}<div>${escapeHtml(TB('created.paused'))}</div></div>
+      ${journal() ? `<div class="tb-will-happen">${sprite('database')}<div>${escapeHtml(TB('journal.created_next'))}</div></div>` : ''}
       ${draft.visibility === 'own' && M.outTopics(wireRoutes()).length ? `<div class="tb-will-happen">${sprite('shield')}<div>${escapeHtml(TB('created.hiding_text'))} <tf-button variant="secondary" size="sm" data-act="hiding">${escapeHtml(TB('created.hiding'))}</tf-button></div></div>` : ''}
     </div>`;
 
-  const bodies = [stepKind, stepConnection, stepRoutes, stepAccess, stepSummary, stepCreated];
+  const bodies = { kind: stepKind, connection: stepConnection, routes: stepRoutes, access: stepAccess, table: stepTable, summary: stepSummary, created: stepCreated };
 
   const footer = () => {
-    if (st.step === 5) {
+    if (stepName() === 'created') {
       return `
       <tf-button variant="ghost" data-act="close">${escapeHtml(TB('created.close'))}</tf-button>
       <tf-button variant="secondary" data-act="open" ${st.busy ? 'disabled' : ''}>${escapeHtml(TB('created.open'))}</tf-button>
       <tf-button variant="primary" icon="play" data-act="enable" ${st.busy ? 'disabled' : ''}>${escapeHtml(TB('created.enable'))}</tf-button>`;
     }
-    const last = st.step === 4;
+    const last = stepName() === 'summary';
     return `
-      ${st.step === 1 ? `<span class="tb-foot-note tb-warn-text" role="status" data-role="test-warn" ${testFailed() ? '' : 'hidden'}>${sprite('alert')}${escapeHtml(TB('wizard.test_failed_warn'))}</span>` : ''}
+      ${stepName() === 'connection' ? `<span class="tb-foot-note tb-warn-text" role="status" data-role="test-warn" ${testFailed() ? '' : 'hidden'}>${sprite('alert')}${escapeHtml(TB('wizard.test_failed_warn'))}</span>` : ''}
       <tf-button variant="ghost" data-act="cancel" ${st.busy ? 'disabled' : ''}>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
       <tf-button variant="ghost" icon="chevron-left" data-act="back" ${st.step === 0 || st.busy ? 'disabled' : ''}>${escapeHtml(I18n.t('common.back'))}</tf-button>
       <tf-button variant="primary" ${last ? 'icon="check"' : 'trailing-icon="chevron-right"'} data-act="next" ${canNext() ? '' : 'disabled'}>${escapeHtml(last ? TB('wizard.create') : I18n.t('common.next'))}</tf-button>`;
@@ -210,7 +256,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     win.innerHTML = `
       <div slot="body">
         ${header()}
-        <div class="install-step-body">${bodies[st.step]()}</div>
+        <div class="install-step-body">${bodies[stepName()]()}</div>
         <div class="tb-window-error" role="alert" data-role="error" ${st.error ? '' : 'hidden'}>${sprite('alert')}<span>${escapeHtml(st.error)}</span></div>
         <div class="tb-window-error" role="alert" data-role="discard" ${st.discard ? '' : 'hidden'}>${sprite('alert')}<span>${escapeHtml(T('settings.discard_confirm'))}</span></div>
       </div>
@@ -231,8 +277,11 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
   }
 
   function wire() {
-    if (st.step === 0) {
-      win.querySelector('[data-role="kind"]')?.addEventListener('change', (e) => { chooseKind(e.detail.value); syncNext(); });
+    const current = stepName();
+    if (current === 'kind') {
+      // Another kind has other fields below the cards and other steps in the rail.
+      win.querySelector('[data-role="kind"]')?.addEventListener('change', (e) => { chooseKind(e.detail.value); draw(); });
+      win.querySelector('[data-role="backend"]')?.addEventListener('change', (e) => { draft.connection.backend = e.detail.value; st.test = null; draw(); });
       const name = win.querySelector('[data-role="name"]');
       const read = () => {
         draft.name = name.value.trim();
@@ -249,13 +298,18 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
       name.addEventListener('input', read);
       name.addEventListener('change', read);
       name.addEventListener('keydown', (e) => { if (e.key === 'Enter' && canNext()) advance(); });
-    } else if (st.step === 1) {
+    } else if (current === 'table') {
+      wireTableFields(win.querySelector('.install-step-body'), draft.connection, {
+        onChange: syncNext,
+        onScript: () => openScriptWindow({ call, instanceId: instanceId(), schema: draft.connection.schema, table: draft.connection.table, role: draft.connection.username, describeError }),
+      });
+    } else if (current === 'connection') {
       const form = win.querySelector('.install-step-body');
       // A result shown for the connection as it was says nothing about the one that is typed now: it goes with the first change.
       wireConnectionFields(form, draft.connection, { portFollowsSecurity: true, onChange: () => { clearTest(); syncNext(); } });
-    } else if (st.step === 3) {
+    } else if (current === 'access') {
       win.querySelector('[data-role="visibility"]')?.addEventListener('change', (e) => { draft.visibility = e.detail.value; draw(); });
-    } else if (st.step === 2) {
+    } else if (current === 'routes') {
       const formRoot = win.querySelector('[data-role="route-form"]');
       const addBtn = win.querySelector('[data-act="route-add"]');
       const lackEl = win.querySelector('[data-role="route-lack"]');
@@ -272,7 +326,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
       const paintLack = () => {
         const why = lack();
         const html = !why ? '' : why.kind === 'loop'
-          ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB('route.loop_cross_text'))}"></tf-alert>`
+          ? `<tf-alert tone="warning" title="${escapeAttr(TB('route.loop_title'))}" message="${escapeAttr(TB(draft.kind === 'kafka' ? 'route.loop_cross_text_kafka' : 'route.loop_cross_text'))}"></tf-alert>`
           : `<div class="muted">${sprite('info')} ${escapeHtml(M.routeLackText(draft.routeDraft, why.name, why.code))}</div>`;
         if (lackEl.__html !== html) { lackEl.__html = html; lackEl.innerHTML = html; }
       };
@@ -325,8 +379,8 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     if (!canNext()) return;
     st.error = '';
     // What is typed in the route form and not added yet would be lost: it is said, not dropped.
-    if (st.step === 2 && M.routeDraftStarted(draft.routeDraft)) { showError(TB('wizard.route_pending')); return; }
-    if (st.step < 4) { st.step += 1; draw(); return; }
+    if (stepName() === 'routes' && M.routeDraftStarted(draft.routeDraft)) { showError(TB('wizard.route_pending')); return; }
+    if (stepName() !== 'summary') { st.step += 1; draw(); return; }
     await create();
   };
 
@@ -342,7 +396,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
         try { await api.secretSet(bridge.bridgeId, secret.name, secret.value); } catch { st.secretFault = true; }
       }
       c.secrets = { password: '', clientKeyPem: '', clientKeyPassword: '' };
-      st.step = 5;
+      st.step = steps().length - 1;
       onCreated?.(bridge);
     } catch (err) {
       st.error = describeError(err);
@@ -362,7 +416,13 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
   const runTest = async () => {
     const out = win.querySelector('[data-role="test-result"]');
     const c = draft.connection;
-    if (hasProblems()) { out.textContent = TB('wizard.test_incomplete'); return; }
+    const lacking = Object.keys(connProblems());
+    if (lacking.length) {
+      // Say what is missing: a client certificate is not an address or a login.
+      const cert = lacking.filter((k) => k === 'cert' || k === 'clientKey').length;
+      out.textContent = TB(cert === 0 ? 'wizard.test_incomplete' : cert === lacking.length ? 'wizard.test_incomplete_cert' : 'wizard.test_incomplete_all');
+      return;
+    }
     out.textContent = TB('wizard.testing');
     const mine = ++st.testTurn;
     const config = M.buildCreateConfig({ name: draft.name, kind: draft.kind, connection: c, routes: [] });
@@ -394,7 +454,7 @@ export function openBridgeWizard({ instanceLabel, api, kinds, topics, topicEnvir
     }
   };
 
-  const dirty = () => st.step > 0 && st.step < 5;
+  const dirty = () => st.step > 0 && stepName() !== 'created';
   const requestClose = () => {
     if (st.busy) return;
     if (dirty() && !st.discard) { st.discard = true; draw(); return; }

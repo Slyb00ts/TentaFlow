@@ -1,0 +1,438 @@
+<!-- ===== File: graf-harness.html - developer bench for shared/graf.js: scale switch, frame-time readout, search, filters ===== -->
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Notatki · Stanowisko testowe grafu</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css?v=1">
+<style>
+  /* Node-kind tokens of the set; notatki.css defines the same values for product screens. */
+  :root {
+    --k-note: #818cf8; --k-person: #60a5fa; --k-org: #f59e0b; --k-topic: #34d399; --k-project: #2dd4bf; --k-tag: #f472b6;
+  }
+  html, body { height: 100%; overflow: hidden; }
+  body { font-size: 13px; }
+  .gh-stage { position: fixed; inset: 0 0 0 332px; }
+  .gh-stage canvas#graf { display: block; width: 100%; height: 100%; }
+  .gh-panel {
+    position: fixed; top: 12px; left: 12px; bottom: 12px; width: 308px; z-index: 2;
+    display: flex; flex-direction: column; gap: 12px; padding: 14px;
+    background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow); overflow-y: auto;
+  }
+  .gh-panel h1 { font-size: 13px; font-weight: 800; color: var(--text); }
+  .gh-panel h1 span { display: block; font-size: 11px; font-weight: 500; color: var(--text-3); margin-top: 2px; }
+  .gh-label { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); margin-bottom: 6px; }
+  .gh-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .gh-panel .segmented { width: 100%; }
+  .gh-panel .segmented button { flex: 1; justify-content: center; }
+  .gh-readout {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px;
+  }
+  .gh-readout div { background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; color: var(--text-2); }
+  .gh-readout b { display: block; font-size: 15px; font-weight: 700; color: var(--text); }
+  .gh-readout .wide { grid-column: 1 / -1; }
+  .gh-search { position: relative; }
+  .gh-search .search-box { width: 100%; }
+  .gh-suggest {
+    position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 3; display: none;
+    background: var(--bg-card); border: 1px solid var(--border-hover); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 4px; max-height: 320px; overflow-y: auto;
+  }
+  .gh-suggest.open { display: block; }
+  .gh-suggest button {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--radius-sm);
+    background: transparent; color: var(--text-2); font-size: 12px; text-align: left; cursor: pointer;
+  }
+  .gh-suggest button.active, .gh-suggest button:hover { background: var(--bg-card-hover); color: var(--text); }
+  .gh-suggest button mark { background: transparent; color: var(--text); font-weight: 800; }
+  .gh-suggest button .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gh-suggest button .kind { font-size: 10px; color: var(--text-3); }
+  .gh-suggest .empty { padding: 8px; font-size: 12px; color: var(--text-3); }
+  .gh-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .gh-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+  .gh-kinds label, .gh-check { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-2); cursor: pointer; }
+  .gh-kinds label span.count { margin-left: auto; font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--text-3); }
+  .gh-panel input[type="checkbox"] { accent-color: var(--accent-1); }
+  .gh-panel select {
+    flex: 1; background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    padding: 6px 8px; font-family: inherit; font-size: 12px;
+  }
+  .gh-panel input[type="range"] { flex: 1; accent-color: var(--accent-1); }
+  .gh-value { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--text-2); min-width: 78px; text-align: right; }
+  .gh-note { font-size: 11px; line-height: 1.5; color: var(--text-3); }
+  .gh-note b { color: var(--text-2); font-weight: 600; }
+  .gh-keys { font-size: 11px; color: var(--text-3); line-height: 1.7; }
+  .gh-keys kbd {
+    font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10px; color: var(--text-2);
+    background: var(--bg-3); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px;
+  }
+</style>
+</head>
+<body>
+<div class="gh-stage"><canvas id="graf" aria-label="Graf powiązań"></canvas></div>
+
+<aside class="gh-panel">
+  <h1>Stanowisko testowe grafu<span>shared/graf.js · WebGL2 + układ w workerze</span></h1>
+
+  <div>
+    <div class="gh-label">Skala</div>
+    <div class="segmented" id="scale">
+      <button data-n="1000">1 000</button>
+      <button data-n="3000" class="active">3 000</button>
+      <button data-n="10000">10 000</button>
+      <button data-n="20000">20 000</button>
+    </div>
+  </div>
+
+  <div>
+    <div class="gh-label">Pomiar (ostatnie 120 klatek)</div>
+    <div class="gh-readout">
+      <div><b id="r-fps">-</b>klatek na sekundę</div>
+      <div><b id="r-frame">-</b>mediana / p95 ms</div>
+      <div><b id="r-nodes">-</b>węzłów widocznych</div>
+      <div><b id="r-edges">-</b>krawędzi widocznych</div>
+      <div class="wide" id="r-layout">Układ: -</div>
+      <div class="wide" id="r-test">Test płynności: nie uruchomiono</div>
+    </div>
+  </div>
+
+  <div class="gh-search">
+    <div class="gh-label">Szukaj w grafie</div>
+    <div class="search-box">
+      <input id="q" type="search" placeholder="Tytuł, osoba, firma, temat, #tag" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="gh-suggest" id="suggest" role="listbox"></div>
+  </div>
+
+  <div>
+    <div class="gh-label">Warstwy</div>
+    <div class="gh-kinds" id="kinds"></div>
+    <label class="gh-check" style="margin-top:8px"><input type="checkbox" id="bridges" checked> Mosty do projektów</label>
+  </div>
+
+  <div>
+    <div class="gh-label">Kolorowanie</div>
+    <div class="gh-row">
+      <select id="colorby">
+        <option value="kind">Rodzaj</option>
+        <option value="group">Folder</option>
+        <option value="owner">Właściciel</option>
+        <option value="project">Projekt</option>
+      </select>
+    </div>
+  </div>
+
+  <div>
+    <div class="gh-label">Oś czasu</div>
+    <div class="gh-row"><input type="range" id="time" min="0" max="730" value="730"><span class="gh-value" id="time-v">-</span></div>
+    <div class="gh-label" style="margin-top:10px">Próg wagi krawędzi</div>
+    <div class="gh-row"><input type="range" id="weight" min="0" max="100" value="0"><span class="gh-value" id="weight-v">0,00</span></div>
+  </div>
+
+  <div>
+    <div class="gh-label">Sterowanie</div>
+    <div class="gh-row">
+      <button class="btn btn-sm" id="fit">Dopasuj</button>
+      <button class="btn btn-sm" id="pause">Wstrzymaj układ</button>
+      <button class="btn btn-sm" id="path" disabled>Ścieżka między zaznaczonymi</button>
+      <button class="btn btn-sm" id="bench">Test płynności</button>
+      <button class="btn btn-sm" id="forget">Policz układ od nowa</button>
+    </div>
+    <div class="gh-note" id="picked" style="margin-top:8px">Zaznacz dwa węzły, żeby wyznaczyć ścieżkę.</div>
+  </div>
+
+  <div class="gh-keys">
+    <kbd>/</kbd> szukaj · <kbd>0</kbd> dopasuj · <kbd>+</kbd> <kbd>-</kbd> powiększenie · strzałki przesuwają · <kbd>Esc</kbd> czyści zaznaczenie ·
+    dwuklik otwiera, a na przypiętym węźle odpina
+  </div>
+</aside>
+
+<!-- data.js is optional: with it the hand-written note titles sit on the biggest note nodes. -->
+<script src="data.js?v=6"></script>
+<script src="graf.js?v=3"></script>
+<script>
+(function () {
+  'use strict';
+
+  var KIND_NAMES = ['Notatki', 'Osoby', 'Firmy', 'Tematy', 'Projekty', 'Tagi'];
+  var KIND_ONE = ['notatka', 'osoba', 'firma', 'temat', 'projekt', 'tag'];
+  var KIND_TOKENS = ['--k-note', '--k-person', '--k-org', '--k-topic', '--k-project', '--k-tag'];
+  var params = new URLSearchParams(location.search);
+  var $ = function (id) { return document.getElementById(id); };
+
+  function fmt(value) { return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ' '); }
+  function ms(value) { return value.toFixed(1).replace('.', ','); }
+
+  var mountOptions = {};
+  if (params.has('rm')) mountOptions.reducedMotion = params.get('rm') === '1';
+  var graph = null;
+  var view = NtGraph.mount($('graf'), mountOptions);
+  var picked = [];
+  var kindsOn = [true, true, true, true, true, true];
+
+  // ----- data ----------------------------------------------------------------------------------
+
+  function load(count) {
+    var t0 = performance.now();
+    graph = NtGraph.generate({ nodes: count, seed: params.has('seed') ? Number(params.get('seed')) : undefined });
+    var t1 = performance.now();
+    view.setData(graph);
+    var t2 = performance.now();
+    picked = [];
+    showPicked();
+    $('pause').dataset.paused = '0';
+    $('pause').textContent = 'Wstrzymaj układ';
+    $('time').min = graph.timeMin;
+    $('time').max = graph.timeMax;
+    $('time').value = graph.timeMax;
+    $('time-v').textContent = NtGraph.dayToIso(graph.timeMax);
+    view.setTime(null);
+    document.querySelectorAll('#scale button').forEach(function (b) { b.classList.toggle('active', Number(b.dataset.n) === count); });
+    window.__grafTimings = { generate: t1 - t0, setData: t2 - t1 };
+  }
+
+  // ----- readouts ------------------------------------------------------------------------------
+
+  view.on('fps', function (p) {
+    if (p.idle) {
+      $('r-fps').textContent = 'bezczynny';
+      return;
+    }
+    $('r-fps').textContent = p.fps.toFixed(0);
+    $('r-frame').textContent = ms(p.median) + ' / ' + ms(p.p95);
+  });
+
+  view.on('stats', function (s) {
+    $('r-nodes').textContent = fmt(s.visibleNodes) + ' / ' + fmt(s.nodes);
+    $('r-edges').textContent = fmt(s.visibleEdges) + ' / ' + fmt(s.edges);
+    for (var k = 0; k < 6; k++) {
+      var el = $('kc-' + k);
+      if (el) el.textContent = fmt(s.kinds[k]);
+    }
+  });
+
+  view.on('layout', function (p) {
+    var text = p.running ? 'liczy · alfa ' + p.alpha.toFixed(3).replace('.', ',') + ' · krok ' + ms(p.ms) + ' ms'
+      : ($('pause').dataset.paused === '1' ? 'wstrzymany' : 'ustabilizowany');
+    $('r-layout').textContent = 'Układ: ' + text + (p.cached ? ' · pozycje z pamięci' : '');
+  });
+
+  // ----- search --------------------------------------------------------------------------------
+
+  var hits = [];
+  var activeHit = 0;
+
+  function renderHits() {
+    var box = $('suggest');
+    box.textContent = '';
+    if ($('q').value.trim() === '') { box.classList.remove('open'); return; }
+    if (hits.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'Brak węzłów o takiej nazwie.';
+      box.appendChild(empty);
+    }
+    hits.forEach(function (hit, index) {
+      var row = document.createElement('button');
+      row.type = 'button';
+      row.setAttribute('role', 'option');
+      if (index === activeHit) row.className = 'active';
+      var dot = document.createElement('span');
+      dot.className = 'gh-dot';
+      dot.style.background = 'var(' + KIND_TOKENS[hit.kind] + ')';
+      var name = document.createElement('span');
+      name.className = 'name';
+      var at = 0;
+      hit.ranges.forEach(function (range) {
+        if (range[0] > at) name.appendChild(document.createTextNode(hit.label.slice(at, range[0])));
+        var strong = document.createElement('mark');
+        strong.textContent = hit.label.slice(range[0], range[1]);
+        name.appendChild(strong);
+        at = range[1];
+      });
+      name.appendChild(document.createTextNode(hit.label.slice(at)));
+      var kind = document.createElement('span');
+      kind.className = 'kind';
+      kind.textContent = KIND_ONE[hit.kind] + (hit.hidden ? ' · ukryty filtrem' : '');
+      row.appendChild(dot);
+      row.appendChild(name);
+      row.appendChild(kind);
+      row.addEventListener('mousedown', function (e) { e.preventDefault(); go(index); });
+      box.appendChild(row);
+    });
+    box.classList.add('open');
+  }
+
+  function go(index) {
+    var hit = hits[index];
+    if (!hit) return;
+    $('suggest').classList.remove('open');
+    $('q').value = hit.label;
+    view.focusNode(hit.id);
+    $('graf').focus({ preventScroll: true });
+  }
+
+  $('q').addEventListener('input', function () {
+    var t0 = performance.now();
+    hits = view.search($('q').value, { limit: 10 });
+    window.__grafSearchMs = performance.now() - t0;
+    activeHit = 0;
+    renderHits();
+  });
+  $('q').addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (hits.length === 0) return;
+      activeHit = (activeHit + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
+      renderHits();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      go(activeHit);
+    } else if (e.key === 'Escape') {
+      $('suggest').classList.remove('open');
+      $('q').blur();
+    }
+  });
+  $('q').addEventListener('focus', function () { if (hits.length > 0 && $('q').value.trim() !== '') renderHits(); });
+  $('q').addEventListener('blur', function () { $('suggest').classList.remove('open'); });
+  view.on('search', function () { $('q').focus(); $('q').select(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === '/' && document.activeElement !== $('q')) { e.preventDefault(); $('q').focus(); $('q').select(); }
+  });
+
+  // ----- filters -------------------------------------------------------------------------------
+
+  KIND_NAMES.forEach(function (name, k) {
+    var label = document.createElement('label');
+    var box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = true;
+    box.addEventListener('change', function () {
+      kindsOn[k] = box.checked;
+      var list = [];
+      for (var i = 0; i < 6; i++) if (kindsOn[i]) list.push(i);
+      view.setFilter({ kinds: list.length === 6 ? null : list });
+    });
+    var dot = document.createElement('span');
+    dot.className = 'gh-dot';
+    dot.style.background = 'var(' + KIND_TOKENS[k] + ')';
+    var text = document.createElement('span');
+    text.textContent = name;
+    var count = document.createElement('span');
+    count.className = 'count';
+    count.id = 'kc-' + k;
+    label.appendChild(box);
+    label.appendChild(dot);
+    label.appendChild(text);
+    label.appendChild(count);
+    $('kinds').appendChild(label);
+  });
+
+  $('bridges').addEventListener('change', function () { view.setFilter({ bridges: $('bridges').checked }); });
+  $('colorby').addEventListener('change', function () { view.setColorBy($('colorby').value); });
+  $('time').addEventListener('input', function () {
+    var day = Number($('time').value);
+    $('time-v').textContent = NtGraph.dayToIso(day);
+    view.setTime(day >= graph.timeMax ? null : day);
+  });
+  $('weight').addEventListener('input', function () {
+    var w = Number($('weight').value) / 100;
+    $('weight-v').textContent = w.toFixed(2).replace('.', ',');
+    view.setFilter({ minWeight: w });
+  });
+
+  // ----- controls ------------------------------------------------------------------------------
+
+  document.querySelectorAll('#scale button').forEach(function (b) {
+    b.addEventListener('click', function () { load(Number(b.dataset.n)); });
+  });
+  $('fit').addEventListener('click', function () { view.fit(); });
+  $('pause').addEventListener('click', function () {
+    var paused = $('pause').dataset.paused === '1';
+    $('pause').dataset.paused = paused ? '0' : '1';
+    $('pause').textContent = paused ? 'Wstrzymaj układ' : 'Wznów układ';
+    if (paused) view.resumeLayout(0.3); else view.pauseLayout();
+  });
+  $('forget').addEventListener('click', function () {
+    NtGraph.clearLayoutCache();
+    load(graph.nodeCount);
+  });
+
+  function showPicked() {
+    $('path').disabled = picked.length < 2;
+    if (picked.length === 0) { $('picked').textContent = 'Zaznacz dwa węzły, żeby wyznaczyć ścieżkę.'; return; }
+    $('picked').textContent = '';
+    picked.forEach(function (id, index) {
+      var b = document.createElement('b');
+      b.textContent = graph.labels[id];
+      if (index > 0) $('picked').appendChild(document.createTextNode(' → '));
+      $('picked').appendChild(b);
+    });
+  }
+
+  view.on('select', function (e) {
+    if (e.id < 0) return;
+    if (picked[picked.length - 1] !== e.id) picked.push(e.id);
+    if (picked.length > 2) picked.shift();
+    showPicked();
+  });
+  view.on('open', function (e) {
+    $('picked').textContent = 'Otwarcie: ' + e.label;
+  });
+
+  $('path').addEventListener('click', function () {
+    var route = view.highlightPath(picked[0], picked[1]);
+    var note = document.createElement('div');
+    note.textContent = route ? 'Ścieżka: ' + (route.length - 1) + ' ' + (route.length === 2 ? 'krok' : 'kroków') + '.' : 'Między tymi węzłami nie ma połączenia w widocznej części grafu.';
+    showPicked();
+    $('picked').appendChild(note);
+  });
+
+  // ----- fluency test: six seconds of scripted camera motion, frame times measured on this page ---
+
+  $('bench').addEventListener('click', runBench);
+
+  function runBench() {
+    var home = view.getView();
+    var samples = [];
+    var start = 0, last = 0, duration = 6000;
+    $('bench').disabled = true;
+    $('r-test').textContent = 'Test płynności: trwa';
+    function frame(now) {
+      if (start === 0) { start = now; last = now; }
+      else { samples.push(now - last); last = now; }
+      var t = (now - start) / duration;
+      if (t >= 1) {
+        samples.sort(function (a, b) { return a - b; });
+        var median = samples[samples.length >> 1];
+        var p95 = samples[Math.min(samples.length - 1, Math.floor(samples.length * 0.95))];
+        var result = { median: median, p95: p95, fps: 1000 / median, frames: samples.length, nodes: graph.nodeCount, edges: graph.edgeCount };
+        window.__grafBench = result;
+        $('r-test').textContent = 'Test płynności: ' + result.fps.toFixed(0) + ' kl./s · mediana ' + ms(median) + ' ms · p95 ' + ms(p95) + ' ms';
+        $('bench').disabled = false;
+        view.setView({ x: home.x, y: home.y, zoom: home.zoom }, { animate: true });
+        return;
+      }
+      // Orbit and breathe: pans across the whole graph while the zoom sweeps from overview to detail.
+      var angle = t * Math.PI * 4;
+      var zoom = home.fitZoom * (1.15 + 1.6 * (0.5 - 0.5 * Math.cos(t * Math.PI * 2)));
+      var reach = 260 / home.fitZoom * Math.sin(t * Math.PI);
+      view.setView({ x: home.x + Math.cos(angle) * reach, y: home.y + Math.sin(angle) * reach, zoom: zoom });
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ?fresh=1 forgets remembered layouts first, so a cold start can be measured on demand.
+  if (params.has('fresh')) NtGraph.clearLayoutCache();
+  window.__graf = view;
+  window.__grafBenchRun = runBench;
+  load(Number(params.get('n')) || 3000);
+})();
+</script>
+</body>
+</html>

@@ -220,6 +220,15 @@ pub fn run(conn: &Connection) -> Result<()> {
     ",
     )?;
 
+    // Local meeting builds used 234–236 before upstream allocated those numbers.
+    // Reconcile only those exact records. Step 243 keeps their data in place.
+    conn.execute(
+        "DELETE FROM _migrations WHERE (version, name) IN
+         ((234,'user_assistant'),(235,'meeting_assistant'),(236,'meeting_minutes'))
+         AND (SELECT MAX(version) FROM _migrations) <= 236",
+        [],
+    )?;
+
     let current_version: i64 = conn.query_row(
         "SELECT COALESCE(MAX(version), 0) FROM _migrations",
         [],
@@ -1388,8 +1397,670 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "tentagraf_saved_rag_flows",
             MigrationStep::Rust(rewire_saved_rag_flows),
         ),
+        (
+            222,
+            "bus_bridges_message_log_kind",
+            MigrationStep::Sql(BUS_BRIDGES_MESSAGE_LOG_KIND),
+        ),
+        (223, "s3_storage", MigrationStep::Sql(S3_STORAGE)),
+        (
+            224,
+            "s3_bucket_compliance_archive",
+            MigrationStep::Sql(S3_BUCKET_COMPLIANCE_ARCHIVE),
+        ),
+        (225, "s3_instance_keys", MigrationStep::Sql(S3_INSTANCE_KEYS)),
+        (
+            226,
+            "addon_migrations_applied_per_org",
+            MigrationStep::Sql(ADDON_MIGRATIONS_APPLIED_PER_ORG),
+        ),
+        (
+            227,
+            "addon_state_per_org",
+            MigrationStep::Sql(ADDON_STATE_PER_ORG),
+        ),
+        (
+            228,
+            "addon_service_orgs",
+            MigrationStep::Sql(ADDON_SERVICE_ORGS),
+        ),
+        (
+            229,
+            "bundled_addon_names",
+            MigrationStep::Rust(restore_bundled_names),
+        ),
+        (
+            230,
+            "speech_text_rules",
+            MigrationStep::Sql(SPEECH_TEXT_RULES),
+        ),
+        (
+            231,
+            "speech_text_rules_sync",
+            MigrationStep::Rust(speech_text_rules_sync),
+        ),
+        (
+            232,
+            "s3_removed_instances_and_host_announcements",
+            MigrationStep::Sql(S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS),
+        ),
+        (233, "document_generation", MigrationStep::Sql(DOCUMENT_GENERATION)),
+        (234, "addon_idempotency", MigrationStep::Sql(ADDON_IDEMPOTENCY)),
+        (
+            235,
+            "addon_reply_erasure",
+            MigrationStep::Sql(ADDON_REPLY_ERASURE),
+        ),
+        (
+            236,
+            "org_membership_backfill",
+            MigrationStep::Sql(ORG_MEMBERSHIP_BACKFILL),
+        ),
+        (
+            237,
+            "legal_documents_author_as_text",
+            MigrationStep::RustSelfManaged(legal_documents_author_as_text),
+        ),
+        (
+            238,
+            "bus_topic_ack_guarantee",
+            MigrationStep::Sql(BUS_TOPIC_ACK_GUARANTEE),
+        ),
+        (239, "erasure_jobs", MigrationStep::Sql(ERASURE_JOBS)),
+        (240, "s3_cluster", MigrationStep::Rust(s3_cluster)),
+        (
+            241,
+            "private_document_access",
+            MigrationStep::Sql(
+                "ALTER TABLE agent_runs ADD COLUMN document_access TEXT;
+                 ALTER TABLE conversation_messages ADD COLUMN document_access TEXT;",
+            ),
+        ),
+        (
+            242,
+            "knowledge_extraction_usage",
+            MigrationStep::Sql(
+                "CREATE TABLE knowledge_extraction_usage (
+                    org_id TEXT NOT NULL, owner TEXT NOT NULL, day INTEGER NOT NULL,
+                    calls INTEGER NOT NULL CHECK(calls>0), PRIMARY KEY(org_id,owner)
+                 ) WITHOUT ROWID;",
+            ),
+        ),
+        (243, "assistant_and_minutes", MigrationStep::Rust(assistant_and_minutes)),
+        (
+            244,
+            "meeting_note_exports",
+            MigrationStep::Sql(
+                "CREATE TABLE meeting_note_exports (
+                    session_id INTEGER PRIMARY KEY REFERENCES meeting_sessions(id) ON DELETE CASCADE,
+                    org_id TEXT NOT NULL, note_id TEXT NOT NULL UNIQUE, addon_id TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0,
+                    published_at TEXT
+                 );
+                 CREATE TABLE meeting_note_attendees (
+                    session_id INTEGER NOT NULL REFERENCES meeting_note_exports(session_id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL REFERENCES user_accounts(id) ON DELETE CASCADE,
+                    email TEXT NOT NULL, PRIMARY KEY(session_id,user_id)
+                 );",
+            ),
+        ),
     ]
 }
+
+fn assistant_and_minutes(conn: &Connection) -> Result<()> {
+    for (table, column, definition) in [
+        ("user_accounts", "preferred_assistant", "TEXT CHECK (preferred_assistant IN ('jarvis','doris'))"),
+        ("meeting_sessions", "assistant", "TEXT CHECK (assistant IN ('jarvis','doris'))"),
+        ("meeting_summaries", "stage", "TEXT NOT NULL DEFAULT 'minute'"),
+        ("meeting_summaries", "decision_sources", "TEXT NOT NULL DEFAULT '[]'"),
+        ("meeting_action_items", "source_ms", "INTEGER"),
+        ("meeting_action_items", "in_current_notes", "INTEGER NOT NULL DEFAULT 1"),
+    ] {
+        if !column_exists(conn, table, column)? {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        }
+    }
+    Ok(())
+}
+
+// v236 - the last backfill of memberships in the default organization. It used to
+// run on every start and gave back what an administrator had removed; since this
+// version every path that creates or activates an account gives it its membership,
+// so an inactive one waits for that. A removal made since the last start has a
+// version and no row, and is left alone. Nothing is captured: every node runs
+// this for itself.
+const ORG_MEMBERSHIP_BACKFILL: &str = r#"
+INSERT OR IGNORE INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by)
+SELECT 'org-default', u.id,
+       CASE
+           WHEN u.is_admin = 1 OR u.role = 'admin' THEN 'role-org-admin'
+           WHEN u.role = 'power_user' THEN 'role-org-operator'
+           ELSE 'role-org-viewer'
+       END,
+       strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), 'system'
+FROM user_accounts u
+WHERE u.is_active = 1 AND NOT EXISTS (
+    SELECT 1 FROM core_resource_versions v
+    WHERE v.resource_type = 'core.org_membership' AND v.resource_id = 'org-default:' || u.id
+);
+"#;
+
+const LEGAL_DOCUMENTS_AUTHOR_AS_TEXT: &str = r#"
+CREATE TABLE legal_documents_237 (
+    id TEXT NOT NULL PRIMARY KEY
+        CHECK (length(id) = 36 AND id LIKE '________-____-____-____-____________'),
+    org_id TEXT NOT NULL REFERENCES organizations(org_id) ON DELETE RESTRICT,
+    variant TEXT NOT NULL CHECK (variant IN ('short','standard','full')),
+    generated_at INTEGER NOT NULL,
+    generated_by_user_id TEXT NOT NULL,
+    content_hash TEXT NOT NULL
+        CHECK (length(content_hash) = 64 AND content_hash GLOB '[0-9a-f]*'),
+    pdf_path TEXT NOT NULL,
+    signed_url_ref TEXT NULL,
+    revoked_at INTEGER NULL
+);
+INSERT INTO legal_documents_237
+    (id, org_id, variant, generated_at, generated_by_user_id, content_hash, pdf_path,
+     signed_url_ref, revoked_at)
+SELECT id, org_id, variant, generated_at, generated_by_user_id, content_hash, pdf_path,
+       signed_url_ref, revoked_at
+FROM legal_documents;
+"#;
+
+const LEGAL_DOCUMENTS_AUTHOR_AS_TEXT_SWAP: &str = r#"
+DROP TABLE legal_documents;
+ALTER TABLE legal_documents_237 RENAME TO legal_documents;
+CREATE INDEX idx_legal_documents_org_id_generated_at
+    ON legal_documents(org_id, generated_at DESC);
+"#;
+
+/// v237 - the author of a legal document is history, not access: the foreign key
+/// to their membership refused to end it, whether an administrator removed it,
+/// the account was deleted or another node said so. SQLite drops a foreign key
+/// only with its table, and the drop must not reach `compliance_documents`,
+/// whose rows refer to the documents.
+fn legal_documents_author_as_text(conn: &Connection, version: i64, name: &str) -> Result<()> {
+    let enforced: i64 = conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
+    conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+    let rebuilt = (|| -> Result<()> {
+        let tx = conn.unchecked_transaction()?;
+        tx.execute_batch(LEGAL_DOCUMENTS_AUTHOR_AS_TEXT)?;
+        let lost: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM (SELECT * FROM legal_documents \
+                                   EXCEPT SELECT * FROM legal_documents_237)",
+            [],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(lost == 0, "legal documents changed by the rebuild: {lost}");
+        tx.execute_batch(LEGAL_DOCUMENTS_AUTHOR_AS_TEXT_SWAP)?;
+        for table in ["legal_documents", "compliance_documents"] {
+            let violations = foreign_key_check_table(&tx, table)?;
+            anyhow::ensure!(
+                violations.is_empty(),
+                "legal documents rebuild: {}",
+                violations.join("; ")
+            );
+        }
+        tx.execute(
+            "INSERT INTO _migrations (version, name) VALUES (?1, ?2)",
+            rusqlite::params![version, name],
+        )?;
+        Ok(tx.commit()?)
+    })();
+    conn.execute_batch(&format!("PRAGMA foreign_keys = {enforced};"))?;
+    rebuilt
+}
+
+// These keys outlive an uninstall and must never cascade with addon or account rows.
+const ADDON_IDEMPOTENCY: &str = r#"
+CREATE TABLE addon_idempotency_floor (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    accept_floor_ms INTEGER NOT NULL
+);
+INSERT INTO addon_idempotency_floor VALUES (1, 0);
+CREATE TABLE addon_idempotency (
+    org_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    addon_id TEXT NOT NULL,
+    function_name TEXT NOT NULL,
+    key BLOB NOT NULL CHECK (length(key) = 16),
+    key_time_ms INTEGER NOT NULL,
+    args_hash BLOB NOT NULL CHECK (length(args_hash) = 32),
+    session_id BLOB NOT NULL CHECK (length(session_id) = 16),
+    bundle_hash TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('running','done','failed','unknown')),
+    result BLOB CHECK (length(result) <= 65536),
+    CHECK ((status = 'done') = (result IS NOT NULL)),
+    PRIMARY KEY (org_id, user_id, addon_id, function_name, key)
+) WITHOUT ROWID;
+CREATE INDEX addon_idempotency_expiry ON addon_idempotency(key_time_ms) WHERE status <> 'running';
+CREATE INDEX addon_idempotency_quota ON addon_idempotency(user_id, addon_id);
+"#;
+
+// Both local operations and sync can delete these rows. Retire running
+// reservations too so a concurrent finish cannot restore the erased data.
+const ADDON_REPLY_ERASURE: &str = r#"
+CREATE TRIGGER erase_user_addon_replies AFTER DELETE ON user_accounts
+BEGIN
+    UPDATE addon_idempotency SET status='unknown', result=NULL
+    WHERE user_id=OLD.id AND status IN ('done','running');
+END;
+CREATE TRIGGER erase_uninstalled_addon_replies AFTER DELETE ON addons
+BEGIN
+    UPDATE addon_idempotency SET status='unknown', result=NULL
+    WHERE addon_id=OLD.addon_id AND status IN ('done','running');
+END;
+UPDATE addon_idempotency SET status='unknown', result=NULL
+WHERE status='done' AND (
+    NOT EXISTS (SELECT 1 FROM user_accounts WHERE id=addon_idempotency.user_id)
+    OR NOT EXISTS (SELECT 1 FROM addons WHERE addon_id=addon_idempotency.addon_id)
+);
+"#;
+
+// Document generation: purposes with their Word/PowerPoint templates, the
+// brand kit and the files they name (templates, fonts, logos) replicate to every
+// node, so a phone writes the same document offline. `document_files` rows are
+// keyed by content hash; their bytes travel as `core.blob` chunks routed like the
+// row. `generated_documents` is node-local history: the bytes stay on the node
+// that wrote them. The default purposes have fixed ids, so every node seeds the
+// same rows and a deleted default never comes back (this rung runs once).
+const DOCUMENT_GENERATION: &str = r#"
+CREATE TABLE IF NOT EXISTS document_files (
+    sha256 TEXT PRIMARY KEY NOT NULL,
+    org_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('template', 'font', 'logo')),
+    file_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    created_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS document_brand_kits (
+    org_id TEXT PRIMARY KEY NOT NULL,
+    kit_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS document_purposes (
+    id TEXT PRIMARY KEY NOT NULL,
+    org_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    instructions TEXT NOT NULL DEFAULT '',
+    skill_name TEXT,
+    formats_json TEXT NOT NULL DEFAULT '["docx","pdf"]',
+    group_ids_json TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_by TEXT
+);
+
+CREATE TABLE IF NOT EXISTS document_templates (
+    id TEXT PRIMARY KEY NOT NULL,
+    org_id TEXT NOT NULL,
+    purpose_id TEXT NOT NULL,
+    format TEXT NOT NULL CHECK (format IN ('docx', 'pptx')),
+    version INTEGER NOT NULL,
+    file_sha256 TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    layout_map_json TEXT NOT NULL DEFAULT '{}',
+    uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+    uploaded_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_document_templates_purpose
+    ON document_templates(purpose_id, format, version);
+
+CREATE TABLE IF NOT EXISTS generated_documents (
+    id TEXT PRIMARY KEY NOT NULL,
+    org_id TEXT NOT NULL,
+    user_id TEXT,
+    purpose_id TEXT,
+    template_id TEXT,
+    format TEXT NOT NULL,
+    title TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    source TEXT NOT NULL,
+    -- Conversation the document was made in, so the chat can show it under
+    -- the answer that produced it.
+    session_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_generated_documents_user
+    ON generated_documents(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_generated_documents_session
+    ON generated_documents(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_generated_documents_created
+    ON generated_documents(created_at);
+
+INSERT OR IGNORE INTO document_purposes
+    (id, org_id, name, description, instructions, formats_json, sort_order)
+VALUES
+    ('doc-purpose-general', 'org-default', 'Dokument ogólny',
+     'Domyślny wygląd, gdy prośba nie pasuje do żadnego innego celu.',
+     'Pisz rzeczowo. Zacznij od krótkiego wstępu, dziel treść nagłówkami, liczby podawaj w tabelach.',
+     '["docx","pdf","pptx","xlsx"]', 900),
+    ('doc-purpose-report', 'org-default', 'Raport',
+     'Raport okresowy z wynikami, porównaniem z planem i wnioskami.',
+     'Sekcje: podsumowanie (najważniejsze liczby jako KPI), wyniki w tabeli z porównaniem do poprzedniego okresu, wykres najważniejszej wielkości, odchylenia z przyczynami, wnioski i działania. Każda liczba z okresem, którego dotyczy.',
+     '["docx","pdf","xlsx"]', 10),
+    ('doc-purpose-presentation', 'org-default', 'Prezentacja',
+     'Prezentacja na spotkanie lub dla klienta.',
+     'Slajd tytułowy, potem jedna myśl na slajd, najwyżej 5 punktów na slajdzie, liczby na wykresie lub w tabeli, slajd zamykający z kolejnymi krokami lub kontaktem.',
+     '["pptx","pdf"]', 20),
+    ('doc-purpose-minutes', 'org-default', 'Protokół ze spotkania',
+     'Uczestnicy, ustalenia i zadania z terminami.',
+     'Sekcje: data i uczestnicy, cel spotkania, omówione tematy, ustalenia (lista), zadania w tabeli: zadanie, osoba odpowiedzialna, termin.',
+     '["docx","pdf"]', 30),
+    ('doc-purpose-memo', 'org-default', 'Notatka',
+     'Krótka notatka służbowa.',
+     'Najwyżej dwie strony: temat w tytule, sedno w pierwszym akapicie, szczegóły w punktach.',
+     '["docx","pdf"]', 40),
+    ('doc-purpose-sheet', 'org-default', 'Zestawienie',
+     'Arkusz z danymi do dalszych obliczeń.',
+     'Jeden arkusz na temat, pierwsza kolumna jako etykieta wiersza, kolumny liczbowe z formatem (currency, percent, integer, number), wiersz sumy tam, gdzie sumowanie ma sens.',
+     '["xlsx"]', 50);
+
+-- The system agent `general` gets the two document tools whatever its tool
+-- list looks like by now: an admin who edited the list for other reasons must
+-- not be left without documents in chat. Running once per database, this never
+-- puts back a tool an admin later removes. A fresh database has no agent row
+-- yet; the seed writes the full list there.
+UPDATE agents SET tools_json = json_insert(tools_json, '$[#]', 'core.document_purposes'),
+                  updated_at = datetime('now')
+ WHERE id = '00000000-0000-4000-8000-000000000014'
+   AND json_valid(tools_json) AND json_type(tools_json) = 'array'
+   AND NOT EXISTS (SELECT 1 FROM json_each(agents.tools_json) WHERE value = 'core.document_purposes');
+UPDATE agents SET tools_json = json_insert(tools_json, '$[#]', 'core.document_create'),
+                  updated_at = datetime('now')
+ WHERE id = '00000000-0000-4000-8000-000000000014'
+   AND json_valid(tools_json) AND json_type(tools_json) = 'array'
+   AND NOT EXISTS (SELECT 1 FROM json_each(agents.tools_json) WHERE value = 'core.document_create');
+"#;
+
+// STT corrections join the TTS reading rules; TTS rules gain an explicit
+// match mode, because plain substring replacement rewrote word endings
+// ("wieczór." -> "wieczóroku") and domains ("mamom.pl."). The fast-path table
+// never had a reader and goes away.
+const SPEECH_TEXT_RULES: &str = r#"
+CREATE TABLE stt_corrections (
+    id TEXT PRIMARY KEY,
+    heard TEXT NOT NULL,
+    replacement TEXT NOT NULL,
+    match_mode TEXT NOT NULL DEFAULT 'words' CHECK(match_mode IN ('words','fragment','regex')),
+    case_insensitive INTEGER NOT NULL DEFAULT 1,
+    language TEXT NOT NULL DEFAULT '*',
+    description TEXT,
+    priority INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    use_count INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+ALTER TABLE tts_cleaning_rules ADD COLUMN match_mode TEXT NOT NULL DEFAULT 'words'
+    CHECK(match_mode IN ('words','fragment','after_number','regex'));
+ALTER TABLE tts_cleaning_rules ADD COLUMN case_insensitive INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tts_cleaning_rules ADD COLUMN description TEXT;
+UPDATE tts_cleaning_rules SET match_mode = 'regex' WHERE rule_type IN ('regex_remove', 'emoji_range');
+UPDATE tts_cleaning_rules SET match_mode = 'after_number' WHERE rule_type = 'abbreviation' AND pattern = 'r.';
+
+DROP TABLE IF EXISTS fast_path_patterns;
+"#;
+
+/// The reading rules every node starts with: (abbreviation, read as, priority).
+const FACTORY_TTS_RULES: &[(&str, &str, i64)] = &[
+    ("np.", "na przykład", 10),
+    ("m.in.", "między innymi", 11),
+    ("itd.", "i tak dalej", 12),
+    ("itp.", "i tym podobne", 13),
+    ("tzw.", "tak zwany", 14),
+    ("tzn.", "to znaczy", 15),
+    ("tj.", "to jest", 16),
+    ("dr.", "doktor", 17),
+    ("mgr.", "magister", 18),
+    ("inż.", "inżynier", 19),
+    ("prof.", "profesor", 20),
+    ("ul.", "ulica", 21),
+    ("al.", "aleja", 22),
+    ("pl.", "plac", 23),
+    ("os.", "osiedle", 24),
+    ("nr.", "numer", 25),
+    ("tel.", "telefon", 26),
+    ("godz.", "godzina", 27),
+    ("min.", "minut", 28),
+    ("sek.", "sekund", 29),
+    ("pkt.", "punkt", 30),
+    ("str.", "strona", 31),
+    ("r.", "roku", 32),
+    ("ok.", "około", 33),
+    ("wg.", "według", 34),
+    ("dot.", "dotyczący", 35),
+    ("ds.", "do spraw", 36),
+    ("ws.", "w sprawie", 37),
+    ("zł.", "złotych", 38),
+    ("tys.", "tysięcy", 39),
+];
+
+/// "r." means "roku" only after a year; elsewhere it ends a word.
+fn factory_tts_match_mode(pattern: &str) -> &'static str {
+    if pattern == "r." {
+        "after_number"
+    } else {
+        "words"
+    }
+}
+
+/// A factory reading rule still exactly as migration 231 wrote it.
+pub(crate) fn is_factory_tts_rule(row: &super::models::DbTtsCleaningRule) -> bool {
+    FACTORY_TTS_RULES
+        .iter()
+        .any(|(pattern, replacement, priority)| {
+            row.id == format!("tts-abbreviation-{pattern}")
+                && row.rule_type == "abbreviation"
+                && row.pattern == *pattern
+                && row.replacement.as_deref() == Some(*replacement)
+                && row.language == "pl"
+                && row.is_active
+                && row.priority == *priority
+                && row.match_mode == factory_tts_match_mode(pattern)
+                && !row.case_insensitive
+                && row.description.is_none()
+        })
+}
+
+/// Makes the speech rules replicable. A reading rule's id becomes text: an
+/// autoincrement differs per node, while a rule an existing node already holds
+/// gets `tts-<type>-<pattern>` - the same id on every node, since a type and
+/// pattern were unique - so the factory rules all nodes seeded alike stay ONE
+/// row per rule across the mesh. The UNIQUE index goes: two nodes adding the
+/// same rule at once must both replicate; the write path checks duplicates.
+/// The factory rules are written here, once, so a rule an admin deleted does
+/// not come back at the next start.
+fn speech_text_rules_sync(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        r#"
+CREATE TABLE tts_cleaning_rules_new (
+    id TEXT PRIMARY KEY,
+    rule_type TEXT NOT NULL CHECK(rule_type IN ('abbreviation','phonetic','emoji_range','regex_remove')),
+    pattern TEXT NOT NULL,
+    replacement TEXT,
+    language TEXT NOT NULL DEFAULT 'pl',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    priority INTEGER NOT NULL DEFAULT 0,
+    match_mode TEXT NOT NULL DEFAULT 'words'
+        CHECK(match_mode IN ('words','fragment','after_number','regex')),
+    case_insensitive INTEGER NOT NULL DEFAULT 0,
+    description TEXT
+);
+INSERT INTO tts_cleaning_rules_new
+    (id, rule_type, pattern, replacement, language, is_active, priority, match_mode, case_insensitive, description)
+SELECT 'tts-' || rule_type || '-' || pattern, rule_type, pattern, replacement, language, is_active,
+       COALESCE(priority, 0), match_mode, case_insensitive, description
+FROM tts_cleaning_rules;
+DROP TABLE tts_cleaning_rules;
+ALTER TABLE tts_cleaning_rules_new RENAME TO tts_cleaning_rules;
+CREATE INDEX idx_tts_rules_active ON tts_cleaning_rules(is_active, priority);
+"#,
+    )?;
+    let mut stmt = conn.prepare(
+        "INSERT OR IGNORE INTO tts_cleaning_rules (id, rule_type, pattern, replacement, language, priority, match_mode) \
+         VALUES (?1, 'abbreviation', ?2, ?3, 'pl', ?4, ?5)",
+    )?;
+    for (pattern, replacement, priority) in FACTORY_TTS_RULES {
+        stmt.execute(rusqlite::params![
+            format!("tts-abbreviation-{pattern}"),
+            pattern,
+            replacement,
+            priority,
+            factory_tts_match_mode(pattern),
+        ])?;
+    }
+    Ok(())
+}
+
+// The package retains its original TOML even when the instance's copy had its
+// name replaced at install time. Use the pinned version, including old bundles
+// that are no longer shipped. Spans let us preserve the rest of the instance.
+fn manifest_addon_name(raw: &str) -> Option<toml::Spanned<String>> {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        addon: Addon,
+    }
+    #[derive(serde::Deserialize)]
+    struct Addon {
+        name: toml::Spanned<String>,
+    }
+    let name = toml::from_str::<Manifest>(raw).ok()?.addon.name;
+    (!name.get_ref().trim().is_empty()).then_some(name)
+}
+
+// Each node repairs its own rows without minting competing full-row ledger
+// writes. The materializer applies the same rule to pre-upgrade captures.
+fn restore_bundled_names(conn: &Connection) -> Result<()> {
+    let packages: Vec<(String, String, String)> = conn
+        .prepare(
+            "SELECT package_id, version, manifest_json FROM addon_packages \
+             WHERE source = 'bundled' AND name = package_id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, version, manifest) in packages {
+        if let Some(name) = manifest_addon_name(&manifest) {
+            conn.execute(
+                "UPDATE addon_packages SET name = ?3 WHERE package_id = ?1 AND version = ?2",
+                rusqlite::params![id, version, name.get_ref()],
+            )?;
+        }
+    }
+    let instances = conn
+        .prepare("SELECT addon_id FROM addons WHERE display_name = package_id")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in instances {
+        restore_bundled_instance_name(conn, &id)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn restore_bundled_instance_name(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    use rusqlite::OptionalExtension;
+
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT a.package_id, p.manifest_json, a.manifest_json FROM addons a \
+             JOIN addon_packages p ON p.package_id = a.package_id AND p.version = a.package_version \
+             WHERE a.addon_id = ?1 AND a.display_name = a.package_id AND p.source = 'bundled'",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((package_id, package, mut instance)) = row else {
+        return Ok(());
+    };
+    let Some(name) = manifest_addon_name(&package) else {
+        return Ok(());
+    };
+    if let Some(old) = manifest_addon_name(&instance).filter(|n| n.get_ref() == &package_id) {
+        let literal = toml::Value::String(name.get_ref().clone()).to_string();
+        instance.replace_range(old.span(), &literal);
+    }
+    conn.execute(
+        "UPDATE addons SET display_name = ?2, \
+         name = CASE WHEN name = package_id THEN ?2 ELSE name END, manifest_json = ?3 \
+         WHERE addon_id = ?1",
+        rusqlite::params![id, name.get_ref(), instance],
+    )?;
+    Ok(())
+}
+
+// Before the service registry, durable state and applied SQL migrations
+// already recorded organizations that had used an addon on this node.
+const ADDON_SERVICE_ORGS: &str = r#"
+CREATE TABLE addon_service_orgs (
+    addon_id TEXT NOT NULL REFERENCES addons(addon_id) ON DELETE CASCADE,
+    org_id TEXT NOT NULL,
+    PRIMARY KEY (addon_id, org_id)
+);
+INSERT INTO addon_service_orgs (addon_id, org_id)
+SELECT active.addon_id, active.org_id FROM (
+    SELECT addon_id, org_id FROM addon_migrations_applied WHERE status = 'success'
+    UNION SELECT addon_id, org_id FROM addon_state
+) AS active JOIN addons USING (addon_id);
+"#;
+
+// The old shard had no ownership column. Move it once to the installation's
+// default organization. Published model names now come from the manifest.
+const ADDON_STATE_PER_ORG: &str = r#"
+CREATE TABLE addon_state_new (
+    addon_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    state_key TEXT NOT NULL,
+    value BLOB NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (addon_id, org_id, state_key)
+);
+INSERT INTO addon_state_new (addon_id, org_id, state_key, value, updated_at)
+SELECT addon_id, 'org-default', state_key, value, updated_at
+FROM addon_state
+WHERE state_key <> 'engine_flow_model' AND state_key NOT GLOB 'engine_flow_model:*';
+DROP TABLE addon_state;
+ALTER TABLE addon_state_new RENAME TO addon_state;
+"#;
+
+/// An addon's SQL storage is one database per organization, so a migration
+/// applied in one organization says nothing about another: the registry is
+/// keyed by organization too. Rows written before belong to the default
+/// organization, the only one installs prepared.
+const ADDON_MIGRATIONS_APPLIED_PER_ORG: &str = r#"
+CREATE TABLE addon_migrations_applied_new (
+    addon_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    migration_name TEXT NOT NULL,
+    migration_hash TEXT NOT NULL,
+    applied_at TEXT NOT NULL DEFAULT (datetime('now')),
+    applied_in_addon_version TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('success', 'failed', 'partial')),
+    error_message TEXT,
+    duration_ms INTEGER,
+    PRIMARY KEY (addon_id, org_id, migration_name)
+);
+INSERT INTO addon_migrations_applied_new
+    (addon_id, org_id, migration_name, migration_hash, applied_at, applied_in_addon_version,
+     status, error_message, duration_ms)
+SELECT addon_id, 'org-default', migration_name, migration_hash, applied_at,
+       applied_in_addon_version, status, error_message, duration_ms
+FROM addon_migrations_applied;
+DROP TABLE addon_migrations_applied;
+ALTER TABLE addon_migrations_applied_new RENAME TO addon_migrations_applied;
+CREATE INDEX idx_addon_migrations_status ON addon_migrations_applied(addon_id, status);
+"#;
 
 /// The search flow without an agent (`core:rag-query`).
 const RETIRED_RAG_QUERY_FLOW_ID: &str = "00000000-0000-4000-8000-000000000051";
@@ -2317,6 +2988,388 @@ fn tentagraf_search_flow(flow: &mut serde_json::Value) -> bool {
     true
 }
 
+/// v223 - "Magazyn danych", the S3 object storage app (SUM/lakehouse/
+/// PLAN-LH01-TENTAFLOW-S3.md section 6.2). `s3_buckets` and `s3_access_keys`
+/// replicate through the ledger (`core.s3_bucket`, `core.s3_access_key`, whole
+/// row as JSON, kept only on nodes that host the instance); neither holds a
+/// secret. `s3_access_key_secrets` is local and travels sealed per recipient
+/// over `SharedSecretsSync`. Bucket ACLs are `resource_permissions` rows with
+/// `resource_type = 's3_bucket'`. Times are milliseconds.
+const S3_STORAGE: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_buckets (
+    instance_id            TEXT NOT NULL,
+    bucket                 TEXT NOT NULL CHECK(length(bucket) BETWEEN 3 AND 63),
+    bucket_id              TEXT NOT NULL,
+    org_id                 TEXT NOT NULL,
+    owner_kind             TEXT NOT NULL CHECK(owner_kind IN ('user','key')),
+    owner_id               TEXT NOT NULL,
+    project_id             TEXT,
+    created_at             INTEGER NOT NULL,
+    versioning             TEXT NOT NULL DEFAULT 'off' CHECK(versioning IN ('off','enabled','suspended')),
+    object_lock_enabled    INTEGER NOT NULL DEFAULT 0 CHECK(object_lock_enabled IN (0,1)),
+    default_retention_json TEXT,
+    lifecycle_json         TEXT,
+    policy_json            TEXT,
+    cors_json              TEXT,
+    sse_default            TEXT NOT NULL DEFAULT 'none' CHECK(sse_default IN ('none','sse-s3')),
+    quota_bytes            INTEGER,
+    quota_objects          INTEGER,
+    tags_json              TEXT,
+    home_node              TEXT NOT NULL,
+    replica_node           TEXT,
+    generation             INTEGER NOT NULL DEFAULT 1,
+    updated_at             INTEGER NOT NULL,
+    PRIMARY KEY (instance_id, bucket)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_s3_buckets_bucket_id ON s3_buckets(bucket_id);
+
+CREATE TABLE IF NOT EXISTS s3_access_keys (
+    access_key_id TEXT PRIMARY KEY,
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK(kind IN ('user','project','service','console')),
+    user_id       TEXT,
+    project_id    TEXT,
+    api_key_uid   TEXT,
+    name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 64),
+    scope_json    TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(scope_json) AND json_type(scope_json) = 'object'),
+    status        TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','inactive')),
+    created_at    INTEGER NOT NULL,
+    created_by    TEXT NOT NULL,
+    expires_at    INTEGER,
+    last_used_at  INTEGER,
+    updated_at    INTEGER NOT NULL,
+    CHECK(kind = 'service' OR user_id IS NOT NULL),
+    CHECK(kind <> 'service' OR api_key_uid IS NOT NULL),
+    CHECK(kind <> 'project' OR project_id IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_s3_access_keys_instance ON s3_access_keys(instance_id);
+
+CREATE TABLE IF NOT EXISTS s3_access_key_secrets (
+    access_key_id    TEXT PRIMARY KEY,
+    instance_id      TEXT NOT NULL,
+    org_id           TEXT NOT NULL,
+    encrypted_secret TEXT NOT NULL,
+    set_at_ms        INTEGER NOT NULL
+);
+"#;
+
+/// v224 - plan decision P4 (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md): a
+/// bucket may hold COMPLIANCE retention only when an administrator marked it
+/// as an archive without personal data, since COMPLIANCE cannot be shortened
+/// and would block erasure under GDPR art. 17. Replicated with the row.
+const S3_BUCKET_COMPLIANCE_ARCHIVE: &str = r#"
+ALTER TABLE s3_buckets ADD COLUMN compliance_archive INTEGER NOT NULL DEFAULT 0
+    CHECK(compliance_archive IN (0,1));
+"#;
+
+/// v238 - what a publish to a TentaBus topic needs beyond its `acks` level
+/// (owner decision R3, 17.12.2026). `majority`: success only once a majority
+/// of every replica the topic is configured with holds the record, never
+/// fewer because the in-sync set shrank - the default for every topic,
+/// existing ones included. `available`: the earlier rule, where at two
+/// replicas a lone leader may acknowledge (a write that can be lost when the
+/// nodes reconnect after a network split).
+const BUS_TOPIC_ACK_GUARANTEE: &str = r#"
+ALTER TABLE bus_topics ADD COLUMN ack_guarantee TEXT NOT NULL DEFAULT 'majority'
+    CHECK(ack_guarantee IN ('majority','available'));
+"#;
+
+/// v239 - what this node still has to erase (TB-08 F5). Every table is local
+/// and never replicated: each node clears its own data and keeps its own
+/// account of it.
+///
+/// `bus_topic_erasures`: deleted topic incarnations whose log, groups, keys and
+/// statistics are still here. Written in the transaction that removes the topic
+/// row, whoever removed it, and keyed by the removed generation, so a topic
+/// created again under the name is never mistaken for the deleted one. `deleted_at_ms`
+/// is when the topic was deleted, whenever this node heard of it: rows other
+/// nodes counted later in the shared statistics may be of a newer topic.
+/// `announce_json` is the removed row while the other nodes are still to be told
+/// of the delete, so a node that stops between the two tells them later.
+///
+/// `org_erasures`: one row per deleted organization, written with the status
+/// `deleted`. It stays after the work is done as the node's account of it.
+/// `writes_ended`: nothing here writes rows of the organization any more.
+/// `counting` is set while a step removes data (a `target_id` of the table below,
+/// or empty for what the node keeps itself) and cleared with the count of it, so
+/// a step cut off in between is known not to have been counted.
+///
+/// `org_erasure_databases`: the PostgreSQL databases this node may have written
+/// rows of the organization to, copied (secrets still sealed) before the
+/// bridges that name them are removed.
+const ERASURE_JOBS: &str = r#"
+CREATE TABLE IF NOT EXISTS bus_topic_erasures (
+    instance_id        TEXT NOT NULL,
+    org_id             TEXT NOT NULL,
+    topic              TEXT NOT NULL,
+    generation         INTEGER NOT NULL,
+    deleted_at_ms      INTEGER NOT NULL,
+    requested_at_ms    INTEGER NOT NULL,
+    announce_json      TEXT,
+    local_done         INTEGER NOT NULL DEFAULT 0,
+    attempts           INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at_ms INTEGER NOT NULL DEFAULT 0,
+    last_error         TEXT,
+    PRIMARY KEY (instance_id, org_id, topic)
+);
+CREATE TABLE IF NOT EXISTS org_erasures (
+    org_id             TEXT PRIMARY KEY NOT NULL,
+    org_name           TEXT NOT NULL,
+    request_id         TEXT NOT NULL,
+    requested_by       TEXT,
+    requested_on_node  TEXT NOT NULL,
+    requested_at_ms    INTEGER NOT NULL,
+    state              TEXT NOT NULL DEFAULT 'pending'
+                       CHECK (state IN ('pending', 'done')),
+    attempts           INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at_ms INTEGER NOT NULL DEFAULT 0,
+    last_error         TEXT,
+    removed_json       TEXT NOT NULL DEFAULT '{}',
+    writes_ended       INTEGER NOT NULL DEFAULT 0,
+    counting           TEXT,
+    finished_at_ms     INTEGER
+);
+CREATE TABLE IF NOT EXISTS org_erasure_databases (
+    org_id          TEXT NOT NULL,
+    target_id       TEXT NOT NULL,
+    kind            TEXT NOT NULL CHECK (kind IN ('journal', 'statistics')),
+    managed         INTEGER NOT NULL CHECK (managed IN (0, 1)),
+    label           TEXT NOT NULL,
+    bridge_json     TEXT NOT NULL,
+    secrets_json    TEXT NOT NULL,
+    state           TEXT NOT NULL DEFAULT 'pending'
+                    CHECK (state IN ('pending', 'done', 'confirmed')),
+    rows_deleted    INTEGER NOT NULL DEFAULT 0,
+    rows_at_least   INTEGER NOT NULL DEFAULT 0,
+    last_error      TEXT,
+    confirmed_by    TEXT,
+    confirmed_at_ms INTEGER,
+    PRIMARY KEY (org_id, target_id)
+);
+"#;
+
+/// v225 - keys of an S3 instance (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md
+/// sections 7.5 and 7.6, S3-6): `kek` wraps the data keys of SSE-S3 objects,
+/// `sts` signs the session credentials of STS AssumeRole. Local like
+/// `s3_access_key_secrets`: the key is sealed with this node's settings cipher
+/// and travels sealed per recipient over `SharedSecretsSync`, only to nodes
+/// that host the instance. A rotated KEK gets `retired_at` and is kept (old
+/// data keys are re-wrapped in the background, never deleted with it).
+const S3_INSTANCE_KEYS: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_instance_keys (
+    instance_id   TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK(kind IN ('kek','sts')),
+    key_id        TEXT NOT NULL CHECK(length(key_id) BETWEEN 1 AND 64),
+    encrypted_key TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    retired_at    INTEGER,
+    PRIMARY KEY (instance_id, kind, key_id)
+);
+"#;
+
+/// v232 - after the second and third audits of S3-6
+/// (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md, owner decisions P13, P17 and
+/// findings N4, N27, N29). All local, never replicated.
+/// `s3_removed_instances`: an instance removed on this node; its keys stay in
+/// `s3_instance_keys` ("keys of a removed instance") until an administrator of
+/// that organization exports and purges them. `org_trusted` 1: the
+/// organization is the one the instance was installed in, recorded when it
+/// was removed; a row that does not vouch for it stays 0, and only platform
+/// administrators see its keys. `s3_removed_instance_purges`: the removed
+/// instances whose keys an administrator purged; each node sends the list to
+/// its peers, which purge their copies too. `s3_host_announcements`: the
+/// first time this node saw a node announce itself as a host of an instance
+/// (a `__s3_node/<node>` settings row), so the console can warn. The hosts
+/// known before this migration are recorded with `seen_at` 0: they are not
+/// news, and a warning about each of them would bury a real one.
+const S3_REMOVED_INSTANCES_AND_HOST_ANNOUNCEMENTS: &str = r#"
+CREATE TABLE IF NOT EXISTS s3_removed_instances (
+    instance_id TEXT PRIMARY KEY,
+    org_id      TEXT NOT NULL,
+    removed_at  INTEGER NOT NULL,
+    org_trusted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS s3_removed_instance_purges (
+    instance_id TEXT PRIMARY KEY,
+    purged_at   INTEGER NOT NULL,
+    purged_by   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS s3_host_announcements (
+    instance_id TEXT NOT NULL,
+    node_id     TEXT NOT NULL,
+    seen_at     INTEGER NOT NULL,
+    PRIMARY KEY (instance_id, node_id)
+);
+INSERT OR IGNORE INTO s3_host_announcements (instance_id, node_id, seen_at)
+    SELECT addon_id, substr(key, 11), 0 FROM addon_config
+    WHERE substr(key, 1, 10) = '__s3_node/' AND length(key) > 10;
+"#;
+
+/// v240 - the cluster mode of an S3 instance (SUM/lakehouse/
+/// PLAN-LH01-TENTAFLOW-S3.md, stage S3-8, findings N36, N39).
+/// `token`: the listing token key, shared by the hosts of an instance.
+/// `registered_at` orders two registrations of one bucket name made apart;
+/// the losing row waits in `s3_bucket_contenders`. Bucket grants are bound to
+/// the registration (`<instance>|id:<bucket id>`), not to the name, so a
+/// bucket never inherits the grants of another one with its name; a grant on
+/// a name nothing is registered under has no bucket to follow and goes.
+/// `s3_pending_key_purges`: a purge of a removed instance's keys a peer
+/// asked for, carried out after a grace period unless it is stopped.
+/// `s3_outbox_audits`: the last audit entry each bucket's outbox delivered.
+/// `s3_deleted_keys`: the ids of deleted access keys, which no row another node
+/// still holds brings back; `status_version` orders the changes of a key's
+/// status over all nodes.
+fn s3_cluster(tx: &Connection) -> Result<()> {
+    tx.execute_batch(S3_CLUSTER)?;
+    s3_grants_by_bucket_id(tx)
+}
+
+/// The grants of a bucket named by its name go over to its id. A database may
+/// hold one grant under both (review S3-8-1 B3): equal ones become one, and
+/// where they differ the denial stays. What is merged that way, or goes
+/// because nothing is registered under the name here, is audited.
+fn s3_grants_by_bucket_id(tx: &Connection) -> Result<()> {
+    use rusqlite::OptionalExtension;
+    type Grant = (i64, String, String, String, String, String);
+    let named: Vec<Grant> = tx
+        .prepare(
+            "SELECT id, resource_id, subject_type, subject_id, action, access_level \
+             FROM resource_permissions \
+             WHERE resource_type = 's3_bucket' AND instr(resource_id, '|id:') = 0 ORDER BY id",
+        )?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, name, subject_type, subject_id, action, level) in named {
+        let target: Option<(String, String)> = tx
+            .query_row(
+                "SELECT instance_id, bucket_id FROM s3_buckets \
+                 WHERE instance_id || '|' || bucket = ?1",
+                [&name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let audit = |what: &str, held: Option<&str>| {
+            crate::db::repository::log_audit_conn(
+                tx,
+                None,
+                name.split_once('|').map(|(instance, _)| instance),
+                what,
+                Some(&format!("s3_bucket:{name}")),
+                Some(
+                    &serde_json::json!({
+                        "subject_type": subject_type,
+                        "subject_id": subject_id,
+                        "action": action,
+                        "by_name": level,
+                        "by_id": held,
+                        "kept": held.map(|_| "deny"),
+                    })
+                    .to_string(),
+                ),
+                None,
+                None,
+            )
+        };
+        let Some((instance_id, bucket_id)) = target else {
+            audit("s3.bucket.acl_dropped", None)?;
+            tx.execute("DELETE FROM resource_permissions WHERE id = ?1", [id])?;
+            continue;
+        };
+        let target = format!("{instance_id}|id:{bucket_id}");
+        let held: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT id, access_level FROM resource_permissions \
+                 WHERE resource_type = 's3_bucket' AND resource_id = ?1 AND subject_type = ?2 \
+                   AND subject_id = ?3 AND action = ?4",
+                [&target, &subject_type, &subject_id, &action],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match held {
+            None => {
+                tx.execute(
+                    "UPDATE resource_permissions SET resource_id = ?2 WHERE id = ?1",
+                    rusqlite::params![id, target],
+                )?;
+            }
+            Some((held_id, held_level)) => {
+                if held_level != level {
+                    audit("s3.bucket.acl_merged", Some(&held_level))?;
+                    tx.execute(
+                        "UPDATE resource_permissions SET access_level = 'deny' WHERE id = ?1",
+                        [held_id],
+                    )?;
+                }
+                tx.execute("DELETE FROM resource_permissions WHERE id = ?1", [id])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+const S3_CLUSTER: &str = r#"
+CREATE TABLE s3_instance_keys_new (
+    instance_id   TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK(kind IN ('kek','sts','token')),
+    key_id        TEXT NOT NULL CHECK(length(key_id) BETWEEN 1 AND 64),
+    encrypted_key TEXT NOT NULL,
+    created_at    INTEGER NOT NULL,
+    retired_at    INTEGER,
+    PRIMARY KEY (instance_id, kind, key_id)
+);
+INSERT INTO s3_instance_keys_new
+    (instance_id, kind, key_id, encrypted_key, created_at, retired_at)
+    SELECT instance_id, kind, key_id, encrypted_key, created_at, retired_at
+    FROM s3_instance_keys;
+DROP TABLE s3_instance_keys;
+ALTER TABLE s3_instance_keys_new RENAME TO s3_instance_keys;
+
+ALTER TABLE s3_buckets ADD COLUMN registered_at INTEGER NOT NULL DEFAULT 0;
+UPDATE s3_buckets SET registered_at = created_at;
+CREATE TABLE IF NOT EXISTS s3_bucket_contenders (
+    bucket_id   TEXT PRIMARY KEY,
+    instance_id TEXT NOT NULL,
+    bucket      TEXT NOT NULL,
+    row_json    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_s3_bucket_contenders_name
+    ON s3_bucket_contenders(instance_id, bucket);
+DELETE FROM core_resource_versions WHERE resource_type = 'core.s3_bucket';
+
+CREATE TABLE IF NOT EXISTS s3_pending_key_purges (
+    instance_id  TEXT PRIMARY KEY,
+    from_node    TEXT NOT NULL,
+    requested_at INTEGER NOT NULL,
+    delete_after INTEGER NOT NULL,
+    stopped_at   INTEGER,
+    stopped_by   TEXT
+);
+CREATE TABLE IF NOT EXISTS s3_outbox_audits (
+    instance_id TEXT NOT NULL,
+    bucket_id   TEXT NOT NULL,
+    last_seq    INTEGER NOT NULL,
+    last_seal   TEXT NOT NULL,
+    PRIMARY KEY (instance_id, bucket_id)
+);
+ALTER TABLE s3_access_keys ADD COLUMN status_version TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS s3_deleted_keys (
+    access_key_id TEXT PRIMARY KEY,
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    deleted_at    INTEGER NOT NULL
+);
+"#;
+
 /// v216 - TentaBus bridges to external brokers (SUM/tentabus/PLAN-M5-MOSTKI.md
 /// section 13). `bus_bridges` is the replicated configuration (never a secret);
 /// `bus_bridge_secrets` is local only and travels sealed over
@@ -2389,6 +3442,45 @@ DROP TABLE bus_field_policies;
 ALTER TABLE bus_field_policies_new RENAME TO bus_field_policies;
 CREATE INDEX IF NOT EXISTS idx_bus_field_policies_lookup
     ON bus_field_policies(instance_id, org_id, topic, direction);
+"#;
+
+/// v222 - the message journal bridge (SUM/tentabus/PLAN-TB05-STATYSTYKI-DZIENNIK.md
+/// sections 3.9 and 3.18): `bus_bridges.kind` may also be `message_log` (one
+/// kind, the backend `postgres` or `sqlite` is a setting of the bridge). SQLite
+/// cannot change a CHECK, so the table is rebuilt: every row and the unique key
+/// index come over unchanged, and `bus_bridge_secrets` (no reference to this
+/// table) is not touched. Safe to run again after an attempt that died half way.
+const BUS_BRIDGES_MESSAGE_LOG_KIND: &str = r#"
+DROP TABLE IF EXISTS bus_bridges_new;
+CREATE TABLE bus_bridges_new (
+    instance_id   TEXT NOT NULL,
+    org_id        TEXT NOT NULL,
+    bridge_id     TEXT NOT NULL,
+    name          TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 48),
+    kind          TEXT NOT NULL CHECK(kind IN ('kafka','mqtt','amqp','message_log')),
+    enabled       INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)),
+    environment   TEXT NOT NULL CHECK(environment IN ('dev','test','prod')),
+    endpoint_json TEXT NOT NULL CHECK(json_valid(endpoint_json) AND json_type(endpoint_json) = 'object'),
+    tls_json      TEXT NOT NULL CHECK(json_valid(tls_json) AND json_type(tls_json) = 'object'),
+    auth_json     TEXT NOT NULL CHECK(json_valid(auth_json) AND json_type(auth_json) = 'object'),
+    limits_json   TEXT CHECK(limits_json IS NULL OR (json_valid(limits_json) AND json_type(limits_json) = 'object')),
+    routes_json   TEXT NOT NULL CHECK(json_valid(routes_json) AND json_type(routes_json) = 'array'),
+    key_uid       TEXT NOT NULL,
+    created_by    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL,
+    generation    INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (instance_id, org_id, bridge_id),
+    UNIQUE (instance_id, org_id, name)
+);
+INSERT INTO bus_bridges_new
+    SELECT instance_id, org_id, bridge_id, name, kind, enabled, environment,
+           endpoint_json, tls_json, auth_json, limits_json, routes_json,
+           key_uid, created_by, created_at_ms, updated_at_ms, generation
+    FROM bus_bridges;
+DROP TABLE bus_bridges;
+ALTER TABLE bus_bridges_new RENAME TO bus_bridges;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bus_bridges_key ON bus_bridges(key_uid);
 "#;
 
 /// The temperature the "Agent Run" harness used to seed on its `llm` node.
@@ -9209,8 +10301,8 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
         t(
             "legal_documents",
             "generated_by_user_id",
-            "composite FK to org_memberships(org_id,user_id); the user_id half is already \
-             org-scoped TEXT, remapped via org_memberships, not user_accounts.id directly",
+            "author kept as plain TEXT: a document outlives the account and the membership \
+             of who generated it (v237 dropped the FK to org_memberships)",
         ),
         t(
             "sync_explicit_shares",
@@ -9419,6 +10511,19 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
              (see SUM/tentabus/POLITYKI-POL.md)",
         ),
         t(
+            "s3_access_keys",
+            "user_id",
+            "the user an S3 key acts as, born TEXT in v223; no declared user_accounts FK - \
+             mesh-materialized rows must tolerate arriving before their account \
+             (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md section 6.2)",
+        ),
+        t(
+            "s3_access_keys",
+            "created_by",
+            "attribution of who created the S3 key, born TEXT in v223; no declared \
+             user_accounts FK, same reason as s3_access_keys.user_id",
+        ),
+        t(
             "bus_bridges",
             "created_by",
             "attribution of who created the bridge, born TEXT in v216; no declared \
@@ -9509,6 +10614,11 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "attribution of the user behind an event; born TEXT in v183, kept after the account row is gone",
         ),
         t(
+            "addon_idempotency",
+            "user_id",
+            "mutation owner stored as TEXT since v234, independent of account deletion",
+        ),
+        t(
             "bpmn_commands",
             "actor_user_id",
             "idempotency-key owner; born TEXT in v183, never held an INTEGER id",
@@ -9542,6 +10652,28 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "bpmn_service_invocations",
             "flow_id",
             "pinned Flow UUID of the invocation; born TEXT in v198, never held an INTEGER id",
+        ),
+        t(
+            "document_files",
+            "created_by",
+            "born TEXT in v233 (user_accounts UUID of the uploader, audit only, no FK): \
+             the row replicates and the uploader may not exist on every node",
+        ),
+        t(
+            "document_brand_kits",
+            "updated_by",
+            "born TEXT in v233: free-text audit attribution of the editing user, no FK",
+        ),
+        t(
+            "document_purposes",
+            "updated_by",
+            "born TEXT in v233: free-text audit attribution of the editing user, no FK",
+        ),
+        t(
+            "generated_documents",
+            "user_id",
+            "born TEXT in v233: user_accounts UUID of the requester, no FK - a file made \
+             by a flow run has no user, and the row outlives a deleted account",
         ),
     ]
 }
@@ -15528,6 +16660,208 @@ mod tests {
         );
     }
 
+    /// A database at v225 with S3 data upgrades to the head with it (review
+    /// S3-6-3 D7), through the per-organization addon rungs 226-229 and the
+    /// speech rungs 230-231 first: the instance keys stay, a host known
+    /// before v232 becomes an announcement seen at 0, the bucket
+    /// grants move from the name to the bucket id, and a removal recorded
+    /// without vouching for its organization reads as untrusted (owner
+    /// decision P17).
+    #[test]
+    fn s3_rows_upgrade_from_v225_with_their_data() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 225);
+        conn.execute_batch(
+            "INSERT INTO addon_config (addon_id, key, value) VALUES \
+                ('s3-0000aaaa', '__s3_node/node-a', '{}'), ('s3-0000aaaa', 'other', 'x'); \
+             INSERT INTO s3_instance_keys \
+                (instance_id, kind, key_id, encrypted_key, created_at, retired_at) VALUES \
+                ('s3-0000aaaa', 'kek', 'k1', 'sealed-1', 1, NULL), \
+                ('s3-0000aaaa', 'sts', 's1', 'sealed-2', 2, 3); \
+             INSERT INTO s3_buckets \
+                (instance_id, bucket, bucket_id, org_id, owner_kind, owner_id, created_at, \
+                 home_node, updated_at) VALUES \
+                ('s3-0000aaaa', 'wyniki', 'b1', 'org-default', 'user', 'u-1', 7, 'node-a', 7); \
+             INSERT INTO resource_permissions \
+                (resource_type, resource_id, subject_type, subject_id, action, access_level) VALUES \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'u-2', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'u-3', 'write', 'deny'), \
+                ('s3_bucket', 's3-0000aaaa|usuniety', 'user', 'u-2', 'admin', 'allow');",
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        // The grants follow the bucket's id; one on a name nobody holds is
+        // gone.
+        let grants: Vec<(String, String, String)> = conn
+            .prepare(
+                "SELECT resource_id, subject_id, access_level FROM resource_permissions \
+                 WHERE resource_type = 's3_bucket' ORDER BY subject_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            grants,
+            vec![
+                ("s3-0000aaaa|id:b1".into(), "u-2".into(), "allow".into()),
+                ("s3-0000aaaa|id:b1".into(), "u-3".into(), "deny".into()),
+            ]
+        );
+        let registered: i64 = conn
+            .query_row("SELECT registered_at FROM s3_buckets", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(registered, 7);
+        let upgraded: Vec<(i64, String)> = conn
+            .prepare("SELECT version, name FROM _migrations WHERE version > 225 ORDER BY version")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            upgraded,
+            vec![
+                (226, "addon_migrations_applied_per_org".into()),
+                (227, "addon_state_per_org".into()),
+                (228, "addon_service_orgs".into()),
+                (229, "bundled_addon_names".into()),
+                (230, "speech_text_rules".into()),
+                (231, "speech_text_rules_sync".into()),
+                (232, "s3_removed_instances_and_host_announcements".into()),
+                (233, "document_generation".into()),
+                (234, "addon_idempotency".into()),
+                (235, "addon_reply_erasure".into()),
+                (236, "org_membership_backfill".into()),
+                (237, "legal_documents_author_as_text".into()),
+                (238, "bus_topic_ack_guarantee".into()),
+                (239, "erasure_jobs".into()),
+                (240, "s3_cluster".into()),
+                (241, "private_document_access".into()),
+                (242, "knowledge_extraction_usage".into()),
+            ]
+        );
+        conn.execute(
+            "INSERT INTO s3_removed_instances (instance_id, org_id, removed_at) \
+             VALUES ('s3-0000bbbb', 'org-default', 5)",
+            [],
+        )
+        .unwrap();
+        let seen: Vec<(String, String, i64)> = conn
+            .prepare("SELECT instance_id, node_id, seen_at FROM s3_host_announcements")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(seen, vec![("s3-0000aaaa".into(), "node-a".into(), 0)]);
+        let keys: Vec<(String, String, Option<i64>)> = conn
+            .prepare("SELECT key_id, encrypted_key, retired_at FROM s3_instance_keys ORDER BY key_id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            keys,
+            vec![
+                ("k1".into(), "sealed-1".into(), None),
+                ("s1".into(), "sealed-2".into(), Some(3)),
+            ]
+        );
+        let removed: (String, i64, i64) = conn
+            .query_row(
+                "SELECT org_id, removed_at, org_trusted FROM s3_removed_instances",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(removed, ("org-default".into(), 5, 0));
+        let purges: i64 = conn
+            .query_row("SELECT COUNT(*) FROM s3_removed_instance_purges", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(purges, 0);
+    }
+
+    /// Review S3-8-1 B3: a database may hold one grant under both names of a
+    /// bucket (its name and its id). Both become one, the denial wins where
+    /// they differ, and no grant goes without an audit entry.
+    #[test]
+    fn s3_grants_held_under_both_bucket_names_become_one() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 233);
+        conn.execute_batch(
+            "INSERT INTO s3_buckets \
+                (instance_id, bucket, bucket_id, org_id, owner_kind, owner_id, created_at, \
+                 home_node, updated_at) VALUES \
+                ('s3-0000aaaa', 'wyniki', 'b1', 'org-default', 'user', 'u-1', 7, 'node-a', 7); \
+             INSERT INTO resource_permissions \
+                (resource_type, resource_id, subject_type, subject_id, action, access_level) VALUES \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'equal', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|id:b1', 'user', 'equal', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'name-denies', 'read', 'deny'), \
+                ('s3_bucket', 's3-0000aaaa|id:b1', 'user', 'name-denies', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'id-denies', 'write', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|id:b1', 'user', 'id-denies', 'write', 'deny'), \
+                ('s3_bucket', 's3-0000aaaa|wyniki', 'user', 'name-only', 'admin', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|id:b1', 'user', 'id-only', 'read', 'allow'), \
+                ('s3_bucket', 's3-0000aaaa|nothing', 'user', 'no-bucket', 'read', 'deny');",
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let grants = || -> Vec<(String, String, String, String)> {
+            conn.prepare(
+                "SELECT resource_id, subject_id, action, access_level FROM resource_permissions \
+                 WHERE resource_type = 's3_bucket' ORDER BY subject_id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let want = [
+            ("equal", "read", "allow"),
+            ("id-denies", "write", "deny"),
+            ("id-only", "read", "allow"),
+            ("name-denies", "read", "deny"),
+            ("name-only", "admin", "allow"),
+        ]
+        .map(|(s, a, l)| ("s3-0000aaaa|id:b1".into(), s.into(), a.into(), l.into()))
+        .to_vec();
+        assert_eq!(grants(), want);
+        let audited = || -> Vec<(String, String)> {
+            conn.prepare(
+                "SELECT action, details FROM audit_log WHERE action LIKE 's3.bucket.acl_%' \
+                 ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let first = audited();
+        for (action, subject) in [
+            ("s3.bucket.acl_merged", "name-denies"),
+            ("s3.bucket.acl_merged", "id-denies"),
+            ("s3.bucket.acl_dropped", "no-bucket"),
+        ] {
+            assert!(
+                first
+                    .iter()
+                    .any(|(a, d)| a == action && d.contains(subject)),
+                "{action} {subject}: {first:?}"
+            );
+        }
+        assert_eq!(first.len(), 3, "{first:?}");
+        // A second start changes nothing.
+        run(&conn).unwrap();
+        assert_eq!(grants(), want);
+        assert_eq!(audited(), first);
+    }
+
     /// The ladder has no gaps and a database at main's v179 upgrades to the head,
     /// applying exactly the org-structure and BPMN rungs after it.
     #[test]
@@ -15537,7 +16871,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 220);
+        assert_eq!(head, 242);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -15558,7 +16892,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 41);
+        assert_eq!(applied_after_179.len(), 63);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -15588,6 +16922,31 @@ mod tests {
         assert_eq!(applied_after_179[38], "knowledge_tool_names");
         assert_eq!(applied_after_179[39], "drop_project_cozo_graph");
         assert_eq!(applied_after_179[40], "drop_graph_collections");
+        assert_eq!(applied_after_179[41], "tentagraf_saved_rag_flows");
+        assert_eq!(applied_after_179[42], "bus_bridges_message_log_kind");
+        assert_eq!(applied_after_179[43], "s3_storage");
+        assert_eq!(applied_after_179[44], "s3_bucket_compliance_archive");
+        assert_eq!(applied_after_179[45], "s3_instance_keys");
+        assert_eq!(applied_after_179[46], "addon_migrations_applied_per_org");
+        assert_eq!(applied_after_179[47], "addon_state_per_org");
+        assert_eq!(applied_after_179[48], "addon_service_orgs");
+        assert_eq!(applied_after_179[49], "bundled_addon_names");
+        assert_eq!(applied_after_179[50], "speech_text_rules");
+        assert_eq!(applied_after_179[51], "speech_text_rules_sync");
+        assert_eq!(
+            applied_after_179[52],
+            "s3_removed_instances_and_host_announcements"
+        );
+        assert_eq!(applied_after_179[53], "document_generation");
+        assert_eq!(applied_after_179[54], "addon_idempotency");
+        assert_eq!(applied_after_179[55], "addon_reply_erasure");
+        assert_eq!(applied_after_179[56], "org_membership_backfill");
+        assert_eq!(applied_after_179[57], "legal_documents_author_as_text");
+        assert_eq!(applied_after_179[58], "bus_topic_ack_guarantee");
+        assert_eq!(applied_after_179[59], "erasure_jobs");
+        assert_eq!(applied_after_179[60], "s3_cluster");
+        assert_eq!(applied_after_179[61], "private_document_access");
+        assert_eq!(applied_after_179[62], "knowledge_extraction_usage");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
@@ -15734,6 +17093,149 @@ mod tests {
         assert_eq!(hashed, "[\"h\"]");
         assert!(index_exists(&conn, "idx_bus_field_policies_lookup"));
         assert!(index_exists(&conn, "idx_bus_bridges_key"));
+    }
+
+    #[test]
+    fn message_log_kind_migration_keeps_bridges_and_secrets() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 221);
+        conn.execute(
+            "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, environment, \
+             endpoint_json, tls_json, auth_json, limits_json, routes_json, key_uid, created_by, \
+             created_at_ms, updated_at_ms, generation) \
+             VALUES ('i1','o1','b1','plant','mqtt',1,'dev','{\"hosts\":[\"h\"]}','{}','{}',NULL,'[]','k1','u1',10,20,3)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bus_bridge_secrets (instance_id, org_id, bridge_id, name, encrypted_value, \
+             hlc_wall_ms, hlc_logical, hlc_node, updated_by) \
+             VALUES ('i1','o1','b1','password','sealed',1,0,'n1','u1')",
+            [],
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let (kind, generation, key_uid, updated): (String, i64, String, i64) = conn
+            .query_row(
+                "SELECT kind, generation, key_uid, updated_at_ms FROM bus_bridges WHERE bridge_id = 'b1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((kind.as_str(), generation, key_uid.as_str(), updated), ("mqtt", 3, "k1", 20));
+        let sealed: String = conn
+            .query_row("SELECT encrypted_value FROM bus_bridge_secrets WHERE name = 'password'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sealed, "sealed");
+        assert!(index_exists(&conn, "idx_bus_bridges_key"));
+        let insert = |kind: &str, id: &str| {
+            conn.execute(
+                "INSERT INTO bus_bridges (instance_id, org_id, bridge_id, name, kind, enabled, environment, \
+                 endpoint_json, tls_json, auth_json, routes_json, key_uid, created_at_ms, updated_at_ms) \
+                 VALUES ('i1','o1',?1,?1,?2,0,'dev','{}','{}','{}','[]',?1,1,1)",
+                rusqlite::params![id, kind],
+            )
+        };
+        insert("message_log", "b2").expect("the journal kind is accepted");
+        assert!(insert("postgres", "b3").is_err(), "any other kind is still refused");
+    }
+
+    /// The backfill of v236 must find everyone who may sign in but those an
+    /// administrator took out; an inactive account gets its membership when it is
+    /// activated.
+    #[test]
+    fn v236_gives_accounts_without_a_membership_one_unless_it_was_removed() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 235);
+        conn.execute_batch(
+            "INSERT INTO user_accounts (id, username, password_hash, is_active, is_admin, role) \
+             VALUES ('u-admin', 'a', '', 1, 1, 'admin'), ('u-power', 'p', '', 1, 0, 'power_user'), \
+                    ('u-user', 'u', '', 1, 0, 'user'), ('u-removed', 'r', '', 1, 0, 'user'), \
+                    ('u-member', 'm', '', 1, 0, 'user'), ('u-inactive', 'i', '', 0, 0, 'user'); \
+             INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
+             VALUES ('org-default', 'u-member', 'role-org-operator', '', 'system'); \
+             INSERT INTO core_resource_versions \
+             (resource_type, resource_id, hlc_wall, hlc_logical, hlc_node) \
+             VALUES ('core.org_membership', 'org-default:u-removed', 1, 0, 'n')",
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT user_id || ' ' || role_id FROM org_memberships ORDER BY user_id")
+            .unwrap();
+        let members: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            members,
+            [
+                "u-admin role-org-admin",
+                "u-member role-org-operator",
+                "u-power role-org-operator",
+                "u-user role-org-viewer"
+            ]
+        );
+    }
+
+    /// A legal document outlives the membership of its author, and the rebuild of
+    /// its table that allows this keeps the document and what refers to it.
+    #[test]
+    fn v237_keeps_legal_documents_and_frees_the_membership_of_their_author() {
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 236);
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; \
+             INSERT INTO org_memberships (org_id, user_id, role_id, granted_at, granted_by) \
+             VALUES ('org-default', 'author', 'role-org-admin', '', 'system');",
+        )
+        .unwrap();
+        let id = "00000000-0000-4000-8000-000000000001";
+        conn.execute(
+            "INSERT INTO legal_documents VALUES (?1, 'org-default', 'full', 5, 'author', ?2, \
+             '/d.pdf', 'ref', 7)",
+            [id, &"a".repeat(64)],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO compliance_documents \
+             (compliance_document_id, org_id, source_legal_document_id, document_type) \
+             VALUES ('c1', 'org-default', ?1, 'rodo')",
+            [id],
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        conn.execute("DELETE FROM org_memberships WHERE user_id = 'author'", [])
+            .expect("the membership of an author can be removed");
+        let kept: String = conn
+            .query_row(
+                "SELECT d.org_id || variant || generated_at || generated_by_user_id || \
+                        length(content_hash) || pdf_path || signed_url_ref || revoked_at || \
+                        c.compliance_document_id \
+                 FROM legal_documents d \
+                 JOIN compliance_documents c ON c.source_legal_document_id = d.id",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "org-defaultfull5author64/d.pdfref7c1");
+        assert!(index_exists(
+            &conn,
+            "idx_legal_documents_org_id_generated_at"
+        ));
+        let mut stmt = conn
+            .prepare(
+                "SELECT \"table\" || on_delete FROM pragma_foreign_key_list('legal_documents') \
+                 UNION ALL SELECT CAST(foreign_keys AS TEXT) FROM pragma_foreign_keys",
+            )
+            .unwrap();
+        let references: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(references, ["organizationsRESTRICT", "1"]);
     }
 
     #[test]

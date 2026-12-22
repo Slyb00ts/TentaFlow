@@ -73,10 +73,9 @@ design/
    Rozmiar body to 13 px; minimalny rozmiar w UI to 10 px (`overline`). Połówki pikseli
    są zabronione.
 3. **Ikony tylko SVG stroke**, viewBox 24, `currentColor`. Zero emoji, zero icon
-   fontów. Dziś istnieją **dwa** niezależne sprite'y (`index.html` `i-*`, 130 symboli,
-   stroke 1.75 - chrome hosta; `www/img/icons.svg` `icon-*`, 143 symbole, stroke 1.5 -
-   protokół addonów); docelowo jeden zestaw o stroke 1.75, plan w
-   [foundations/iconography.md](foundations/iconography.md) i [MIGRATION.md](MIGRATION.md).
+   fontów. Jeden sprite inline w `index.html` (`i-*`, stroke 1.75) obsługuje chrome hosta
+   i protokół addonów (`IconName` → `i-<kebab>`), szczegóły w
+   [foundations/iconography.md](foundations/iconography.md).
 4. **Dark-first, light jako pełnoprawny motyw** - każdy nowy kolor musi mieć wartość w
    obu motywach w `tokens.json` (light ma status *draft* do czasu przeglądu wizualnego).
 5. **Dostępność nie jest opcjonalna**: widoczny fokus (2 px accent, offset 2 px), kontrast

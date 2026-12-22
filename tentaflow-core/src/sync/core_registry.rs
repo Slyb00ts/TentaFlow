@@ -41,6 +41,12 @@ pub enum CoreSyncResourceKind {
     ResourcePermission,
     FlowVersion,
     PiiRule,
+    SttCorrection,
+    TtsReadingRule,
+    DocumentFile,
+    DocumentBrandKit,
+    DocumentPurpose,
+    DocumentTemplate,
     ComplianceDataCategory,
     ComplianceProcessingActivity,
     ComplianceLegalBasis,
@@ -104,6 +110,13 @@ pub enum CoreSyncResourceKind {
     /// broker - connection, routes and the key that acts for it, never a
     /// secret. Materialized into `bus_bridges`, LWW by `updated_at_ms`.
     BusBridge,
+    /// "Magazyn danych" (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md section 6.2):
+    /// a bucket of an S3 instance, whole row as JSON, LWW by HLC. Kept only on
+    /// nodes where the instance is installed.
+    S3Bucket,
+    /// An S3 access key without its secret (the secret travels sealed over
+    /// `SharedSecretsSync`); `last_used_at` stays local.
+    S3AccessKey,
     /// M2 (PLAN-M2 §1c, K-M2-4): `PartitionAssignment` (leader/replicas/
     /// ISR/epoch) as a mesh-wide sync resource, materialized into
     /// `bus_partition_assignments` - a MATERIALIZATION of the ledger
@@ -279,6 +292,8 @@ pub fn is_bus_instance_scoped(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::BusSchemaSubject
             | CoreSyncResourceKind::BusSchemaVersion
             | CoreSyncResourceKind::BusBridge
+            | CoreSyncResourceKind::S3Bucket
+            | CoreSyncResourceKind::S3AccessKey
     )
 }
 
@@ -597,6 +612,67 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,
         partition_suffix: "pii",
+    },
+    // Speech text rules: STT corrections and TTS reading rules. One rule set
+    // for the whole mesh, edited by admins on any node, so both are LWW. The
+    // usage counter of a correction is node-local and is not a field here.
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::SttCorrection,
+        table_name: "stt_corrections",
+        resource_type: "core.stt_correction",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "speech",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::TtsReadingRule,
+        table_name: "tts_cleaning_rules",
+        resource_type: "core.tts_reading_rule",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "speech",
+    },
+    // Document generation: the brand kit, purposes, their DOCX/PPTX templates
+    // and the files those point at (template, font and logo bytes travel as
+    // `core.blob` chunks routed like the `document_files` row). Admin config
+    // edited on any node, so LWW; generated documents stay node-local.
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::DocumentFile,
+        table_name: "document_files",
+        resource_type: "core.document_file",
+        primary_key_column: "sha256",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "documents",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::DocumentBrandKit,
+        table_name: "document_brand_kits",
+        resource_type: "core.document_brand_kit",
+        primary_key_column: "org_id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "documents",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::DocumentPurpose,
+        table_name: "document_purposes",
+        resource_type: "core.document_purpose",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "documents",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::DocumentTemplate,
+        table_name: "document_templates",
+        resource_type: "core.document_template",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "documents",
     },
     // Compliance config (GDPR/RODO catalog). Seeded per-org and editable by
     // org_admin/dpo on any node, so each table is LWW. Runtime AI-audit event
@@ -1095,6 +1171,26 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,
         partition_suffix: "bus",
+    },
+    // S3 rows lead with the instance id like the bus rows, so each instance
+    // has its own ledger partition (`.../s3/instance/<id>`).
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::S3Bucket,
+        table_name: "s3_buckets",
+        resource_type: "core.s3_bucket",
+        primary_key_column: "instance_id,bucket",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "s3",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::S3AccessKey,
+        table_name: "s3_access_keys",
+        resource_type: "core.s3_access_key",
+        primary_key_column: "instance_id,access_key_id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "s3",
     },
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::Cluster,
@@ -1854,6 +1950,8 @@ mod tests {
             CoreSyncResourceKind::BusSchemaSubject,
             CoreSyncResourceKind::BusSchemaVersion,
             CoreSyncResourceKind::BusBridge,
+            CoreSyncResourceKind::S3Bucket,
+            CoreSyncResourceKind::S3AccessKey,
         ] {
             let descriptor = descriptor_for_kind(kind);
             assert!(
@@ -1908,6 +2006,8 @@ mod tests {
             CoreSyncResourceKind::BusSchemaSubject,
             CoreSyncResourceKind::BusSchemaVersion,
             CoreSyncResourceKind::BusBridge,
+            CoreSyncResourceKind::S3Bucket,
+            CoreSyncResourceKind::S3AccessKey,
         ] {
             assert_eq!(
                 bus_instance_id_from_resource_id(kind, &resource_id),

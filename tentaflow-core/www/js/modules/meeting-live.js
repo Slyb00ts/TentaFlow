@@ -9,6 +9,7 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { confirmDialog } from '/js/lib/confirm-dialog.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 
 // Module-scoped state - resetowany w mount().
@@ -256,6 +257,8 @@ async function loadInitialData() {
     state.summaries = sumItems.map((s) => ({
       id: Number(s.id || 0),
       createdAt: String(s.createdAt || ''),
+      stage: s.stage,
+      decisionSources: s.decisionSources,
       decisionsText: String(s.decisionsText || ''),
       summaryText: String(s.summaryText || ''),
       model: String(s.model || ''),
@@ -263,7 +266,7 @@ async function loadInitialData() {
     }));
     const aiItems = Array.isArray(aiResp?.items) ? aiResp.items : [];
     state.actionItems = aiItems.map((a) => ({
-      id: Number(a.id || 0),
+      id: Number(a.id || 0), sourceMs: Number(a.sourceMs || 0),
       owner: String(a.owner || ''),
       task: String(a.task || ''),
       deadline: a.deadline || null,
@@ -304,6 +307,17 @@ async function subscribeLive() {
   }
 }
 
+function participantKeyFor(entry) {
+  if (state.participants.has(entry.speakerId)) return entry.speakerId;
+  const name = String(entry.speakerName || '').trim().toLowerCase();
+  if (name) {
+    for (const [id, p] of state.participants) {
+      if (String(p.speakerName || '').trim().toLowerCase() === name) return id;
+    }
+  }
+  return entry.speakerId;
+}
+
 function applyLiveEvent(timestampMs, type, data) {
   switch (type) {
     case 'TranscriptEntry': {
@@ -325,12 +339,15 @@ function applyLiveEvent(timestampMs, type, data) {
         if (state.latencyHistory.length > 10) state.latencyHistory.shift();
       }
       // Aktywny mowca - update participants map zachowujac wzbogacone
-      // pola (emocje, wiek, plec) z poprzedniego stanu.
+      // pola (emocje, wiek, plec) z poprzedniego stanu. The roster keys a
+      // participant by the Teams tile id, a transcript by the speaker's name,
+      // so the row is found by either.
       if (entry.speakerId) {
-        const prev = state.participants.get(entry.speakerId) || {};
-        state.participants.set(entry.speakerId, {
+        const key = participantKeyFor(entry);
+        const prev = state.participants.get(key) || {};
+        state.participants.set(key, {
           ...prev,
-          speakerId: entry.speakerId,
+          speakerId: key,
           speakerName: entry.speakerName || prev.speakerName || entry.speakerId,
           isEnrolled: entry.isEnrolled || prev.isEnrolled || false,
           status: 'active_now',
@@ -359,7 +376,8 @@ function applyLiveEvent(timestampMs, type, data) {
           speakerId: id,
           speakerName: entry.speakerName || prev.speakerName || id,
           isEnrolled: prev.isEnrolled || false,
-          status: String(entry.status || 'joined'),
+          // A snapshot does not know who is speaking; the transcript does.
+          status: prev.status === 'active_now' ? 'active_now' : String(entry.status || 'joined'),
           lastSpokenAt: entry.lastSpokenAgoSec != null
             ? timestampMs - Number(entry.lastSpokenAgoSec) * 1000
             : prev.lastSpokenAt || 0,
@@ -397,39 +415,17 @@ function applyLiveEvent(timestampMs, type, data) {
         id: 0,
         createdAt: new Date(timestampMs).toISOString(),
         timestampMs,
+        stage: data.stage,
+        decisionSources: data.decisionSources,
         decisionsText: String(data.decisionsText || ''),
         summaryText: String(data.summaryText || ''),
         model: String(data.model || ''),
       });
       state.dirty.add('summary');
-      state.dirty.add('header');
-      break;
-    }
-    case 'ActionItemsUpdate': {
-      const items = Array.isArray(data.items) ? data.items : [];
-      for (const item of items) {
-        const owner = String(item.owner || '');
-        const task = String(item.task || '');
-        const deadline = item.deadline || null;
-        const idx = state.actionItems.findIndex(
-          (a) => a.owner === owner && a.task === task,
-        );
-        if (idx >= 0) {
-          // Live update bez id (DB upsert nadal sie dzieje po stronie routera;
-          // kolejny reload poda id). Deadline moze przyjsc nowszy.
-          state.actionItems[idx].deadline = deadline;
-        } else {
-          state.actionItems.push({
-            id: 0,
-            owner,
-            task,
-            deadline,
-            status: 'pending',
-            createdAt: '',
-            updatedAt: '',
-          });
-        }
-      }
+      state.actionItems = data.items.map((item) => {
+        const old = state.actionItems.find((a) => a.owner === item.owner && a.task === item.task);
+        return { id: old?.id || 0, status: old?.status || 'pending', ...item, sourceMs: Number(item.sourceMs) };
+      });
       state.dirty.add('actions');
       state.dirty.add('header');
       break;
@@ -595,7 +591,7 @@ function renderAll() {
   if (dirty.has('actions')) {
     applyActionsUpdate();
   }
-  if (dirty.has('summary')) {
+  if (dirty.has('summary') || dirty.has('actions')) {
     applySummaryUpdate();
   }
   if (dirty.has('backend')) {
@@ -815,15 +811,6 @@ function applyActionsUpdate() {
   const tabActions = tabsEl?.querySelector('tf-tab[id="actions"]');
   if (tabActions) tabActions.setAttribute('count', String(state.actionItems.length));
 
-  // Sidebar AI summary card - odswiez liste pending action items.
-  const aside = document.querySelector('.meet-side');
-  if (aside) {
-    const cards = aside.querySelectorAll('.tf-section-card');
-    // Drugi card to AI summary (po participants). Zachowawczo zastepujemy
-    // tylko jego markup - dzieki zorzedowanej kolejnosci w renderBody.
-    if (cards[1]) cards[1].outerHTML = renderAiSummaryCard();
-  }
-
   if (state.activeTab === 'actions') {
     const body = byId('meet-live-tab-body');
     if (body) {
@@ -834,9 +821,6 @@ function applyActionsUpdate() {
 }
 
 function applySummaryUpdate() {
-  // Sidebar - ten sam card jak w applyActionsUpdate (AI summary zawiera
-  // decisions + action items). Pojedynczy outerHTML swap to najprostsza
-  // forma, koszt mikroskopijny bo card to ~30 linii markupu.
   const aside = document.querySelector('.meet-side');
   if (aside) {
     const cards = aside.querySelectorAll('.tf-section-card');
@@ -929,6 +913,13 @@ function renderLifecycleChip() {
 function renderBody() {
   const host = byId('meet-live-body');
   if (!host) return;
+  host.onclick = (event) => {
+    const link = event.target.closest('[data-source-ms]');
+    if (!link) return;
+    state.activeTab = 'transcript';
+    renderBody();
+    requestAnimationFrame(() => revealSource(link.dataset.sourceMs));
+  };
   host.innerHTML = `
     <div class="meet-live-grid">
       <section class="meet-main">
@@ -961,7 +952,7 @@ function renderBody() {
 
 function renderActiveTab() {
   if (state.activeTab === 'actions') return renderActionsTab();
-  if (state.activeTab === 'summary') return renderSummaryTab();
+  if (state.activeTab === 'summary') return renderSummaryTab(state.summaries[0], state.actionItems);
   return renderTranscriptTab();
 }
 
@@ -1013,7 +1004,7 @@ function renderTranscriptEntry(entry) {
     ? '<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
     : escapeHtml(initials);
   return `
-    <div class="meet-entry">
+    <div class="meet-entry" data-transcript-ms="${Number(entry.timestampMs)}">
       <div class="${avatarClass}">${avatarContent}</div>
       <div class="meet-entry-body">
         <div class="meet-entry-head">
@@ -1085,7 +1076,7 @@ function renderActionItem(item) {
       <div class="ai-avatar">${escapeHtml(initials)}</div>
       <div class="ai-meta">
         <div class="ai-owner">${escapeHtml(item.owner || '-')}</div>
-        <div class="ai-task">${escapeHtml(item.task || '')}</div>
+        <div class="ai-task">${escapeHtml(item.task || '')} ${sourceLink(item.sourceMs)}</div>
       </div>
       ${deadlineChip}
       <span class="meet-action-status-label">${escapeHtml(statusLabel)}</span>
@@ -1109,7 +1100,7 @@ async function setActionItemStatus(itemId, newStatus, _event) {
       const aiResp = await ApiBinary.one('meetingActionItemsListRequest', { meetingKey: state.meetingKey });
       const items = Array.isArray(aiResp?.items) ? aiResp.items : [];
       state.actionItems = items.map((a) => ({
-        id: Number(a.id || 0),
+        id: Number(a.id || 0), sourceMs: Number(a.sourceMs || 0),
         owner: String(a.owner || ''),
         task: String(a.task || ''),
         deadline: a.deadline || null,
@@ -1146,23 +1137,75 @@ async function setActionItemStatus(itemId, newStatus, _event) {
 
 // --- Summary tab ------------------------------------------------------------
 
-function renderSummaryTab() {
-  const latest = state.summaries[0];
+function sourceLink(value) {
+  const ms = Number(value);
+  return ms > 0 ? `<tf-button size="sm" variant="ghost" data-source-ms="${ms}">${escapeHtml(formatClock(ms))}</tf-button>` : '';
+}
+
+export function revealSource(ms) {
+  const row = document.querySelector(`[data-transcript-ms="${Number(ms)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center' });
+  row.animate([{ backgroundColor: 'rgba(126,112,255,.4)' }, { backgroundColor: 'transparent' }], 2400);
+}
+
+function actionLabel(item) {
+  return [item.owner, item.task, item.deadline, I18n.t('meeting.live.status_' + item.status)]
+    .filter(Boolean).join(' — ');
+}
+
+export function formatMeetingNotes(summary, actions) {
+  const sections = [];
+  if (summary) {
+    sections.push(I18n.t('meeting.tab_summary'), summary.summaryText);
+    const decisions = parseBulletList(summary.decisionsText);
+    if (decisions.length) {
+      sections.push(I18n.t('meeting.live.section_decisions'), decisions.map((text, i) => {
+        const ms = Number(summary.decisionSources?.[i]);
+        return ms ? `[${formatClock(ms)}] ${text}` : text;
+      }).join('\n'));
+    }
+  }
+  if (actions.length) {
+    sections.push(I18n.t('meeting.live.section_action_items'), actions.map((item, index) => {
+      const ms = Number(item.sourceMs);
+      const time = ms ? `[${formatClock(ms)}] ` : '';
+      return `${index + 1}. ${time}${actionLabel(item)}`;
+    }).join('\n'));
+  }
+  return sections.join('\n\n');
+}
+
+function renderNoteActions(actions) {
+  if (!actions.length) return '';
+  const rows = actions.map((item) =>
+    `<li>${escapeHtml(actionLabel(item))} ${sourceLink(item.sourceMs)}</li>`
+  ).join('');
+  return `
+    <hr class="meet-summary-sep">
+    <div class="meet-ai-sub-label">${escapeHtml(I18n.t('meeting.live.section_action_items'))} (${actions.length})</div>
+    <ol class="meet-note-actions">${rows}</ol>
+  `;
+}
+
+export function renderSummaryTab(latest, actions, emptyLabel = 'meeting.live.summary_pending_backend') {
   if (!latest) {
-    return `<div class="users-empty">${escapeHtml(I18n.t('meeting.live.summary_pending_backend'))}</div>`;
+    return `<div class="users-empty">${escapeHtml(I18n.t(emptyLabel))}</div>${renderNoteActions(actions)}`;
   }
   const decisions = parseBulletList(latest.decisionsText);
   const decisionsHtml = decisions.length
-    ? `<ul class="meet-summary-list">${decisions.map((d) => `<li>${escapeHtml(d)}</li>`).join('')}</ul>`
+    ? `<ul class="meet-summary-list">${decisions.map((d, i) => `<li>${escapeHtml(d)} ${sourceLink(latest.decisionSources?.[i])}</li>`).join('')}</ul>`
     : `<div class="meet-summary-text">${escapeHtml(latest.decisionsText || '-')}</div>`;
   const updated = latest.createdAt
     ? `${I18n.t('meeting.live.summary_updated_at')} ${escapeHtml(String(latest.createdAt))}${latest.model ? ' · ' + escapeHtml(latest.model) : ''}`
     : '';
   return `
+    <div class="meet-ai-sub-label">${escapeHtml(I18n.t('meeting.live.stage_' + latest.stage))}</div>
     <div class="meet-summary-text">${escapeHtml(latest.summaryText || '')}</div>
     <hr class="meet-summary-sep">
     <div class="meet-ai-sub-label">${escapeHtml(I18n.t('meeting.live.section_decisions'))}</div>
     ${decisionsHtml}
+    ${renderNoteActions(actions)}
     <div class="meet-summary-update">${updated}</div>
   `;
 }
@@ -1273,21 +1316,21 @@ function renderParticipantRow(p) {
 
 function renderAiSummaryCard() {
   const latest = state.summaries[0];
-  const decisions = latest ? latest.decisionsText : '';
+  const decisions = latest ? latest.decisionsText || '—' : '';
   const decisionsHtml = decisions
     ? `<div class="meet-ai-sub-text">${escapeHtml(decisions)}</div>`
     : `<div class="meet-ai-sub-text" style="color: var(--text-3);">${escapeHtml(I18n.t('meeting.live.summary_pending_backend'))}</div>`;
 
-  const pending = state.actionItems.filter((a) => a.status === 'pending');
-  const actionsHtml = pending.length
-    ? pending.slice(0, 5).map((a) => {
-        const chip = deadlineChipHtml(a.deadline);
+  const actions = state.actionItems;
+  const actionsHtml = actions.length
+    ? actions.map((a) => {
+        const status = I18n.t('meeting.live.status_' + a.status);
         return `
           <div class="meet-ai-action">
             <span class="owner">${escapeHtml(a.owner || '-')}</span>
             <span class="arrow">→</span>
-            <span class="task">${escapeHtml(a.task || '')}</span>
-            ${chip}
+            <span class="task">${escapeHtml(a.task || '')} ${a.deadline ? deadlineChipHtml(a.deadline) : ''} ${sourceLink(a.sourceMs)}</span>
+            <span class="meet-action-status-label">${escapeHtml(status)}</span>
           </div>
         `;
       }).join('')
@@ -1301,7 +1344,7 @@ function renderAiSummaryCard() {
         ${decisionsHtml}
       </div>
       <div class="meet-ai-sub">
-        <div class="meet-ai-sub-label">${escapeHtml(I18n.t('meeting.live.section_action_items'))} (${pending.length})</div>
+        <div class="meet-ai-sub-label">${escapeHtml(I18n.t('meeting.live.section_action_items'))} (${actions.length})</div>
         ${actionsHtml}
       </div>
     </div>
@@ -1623,8 +1666,7 @@ async function onOpenDiag() {
         return;
       }
       if (kind === 'screenshot') {
-        const png = resp.png instanceof Uint8Array ? resp.png : new Uint8Array(resp.png || []);
-        renderScreenshot(png);
+        renderScreenshot(resp.png);
       } else {
         renderDom(String(resp.html ?? ''));
       }
@@ -1646,7 +1688,8 @@ async function onDownloadTranscript() {
     const resp = await ApiBinary.one('meetingTranscriptExportRequest', {
       meetingKey: state.meetingKey,
     });
-    const content = String(resp?.content ?? '');
+    const notes = formatMeetingNotes(state.summaries[0], state.actionItems);
+    const content = [notes, resp?.content].filter(Boolean).join('\n\n');
     if (!content) {
       toast(I18n.t('meeting.live.export_empty'), 'warn');
       return;
@@ -1669,12 +1712,12 @@ async function onDownloadTranscript() {
 
 async function onLeave() {
   if (!state.sessionDetail?.sessionId) return;
-  const confirmed = await confirmDialog(
-    I18n.t('meeting.live.leave_confirm_title'),
-    I18n.t('meeting.live.leave_confirm_body'),
-    I18n.t('meeting.live.leave_confirm_yes'),
-    I18n.t('meeting.live.leave_confirm_no'),
-  );
+  const confirmed = await confirmDialog({
+    title: I18n.t('meeting.live.leave_confirm_title'),
+    lead: I18n.t('meeting.live.leave_confirm_body'),
+    confirmLabel: I18n.t('meeting.live.leave_confirm_yes'),
+    cancelLabel: I18n.t('meeting.live.leave_confirm_no'),
+  });
   if (!confirmed) return;
   try {
     await ApiBinary.one('meetingSessionLeaveRequest', { sessionId: state.sessionDetail.sessionId });
@@ -1692,42 +1735,6 @@ async function onBack() {
   Router.navigate('meeting');
 }
 
-// --- Modal helper -----------------------------------------------------------
-
-function confirmDialog(title, body, yesLabel, noLabel) {
-  return new Promise((resolve) => {
-    const win = document.createElement('tf-window');
-    win.setAttribute('title', title);
-    win.setAttribute('buttons', 'close');
-    win.setAttribute('width', '460');
-    win.setAttribute('initial-x', 'center');
-    win.setAttribute('initial-y', 'center');
-    const bodyEl = document.createElement('div');
-    bodyEl.slot = 'body';
-    bodyEl.innerHTML = `<p style="margin:0; color: var(--text-2); font-size: 13.5px; line-height: 1.55;">${escapeHtml(body)}</p>`;
-    win.appendChild(bodyEl);
-    const foot = document.createElement('div');
-    foot.slot = 'footer';
-    foot.innerHTML = `
-      <tf-button variant="ghost" data-action="cancel">${escapeHtml(noLabel)}</tf-button>
-      <tf-button variant="danger" data-action="confirm">${escapeHtml(yesLabel)}</tf-button>
-    `;
-    win.appendChild(foot);
-    const backdrop = document.createElement('div');
-    backdrop.className = 'tf-window-backdrop';
-    document.body.append(backdrop, win);
-    const cleanup = (result) => {
-      win.remove();
-      backdrop.remove();
-      resolve(result);
-    };
-    win.addEventListener('action', (e) => {
-      const a = e.detail?.action;
-      if (a === 'cancel' || a === 'close') cleanup(false);
-      else if (a === 'confirm') cleanup(true);
-    });
-  });
-}
 
 // --- Utils ------------------------------------------------------------------
 

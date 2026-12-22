@@ -42,6 +42,12 @@ async function serverReachable() {
 }
 let GLOBAL_NEXT_SEQUENCE = 1n;
 
+// One correlation counter for the whole page, shared by every client the page
+// builds (login and logout replace the client). Addon UI uses a request's
+// correlation id as its intent number and compares intents across reconnects,
+// so a fresh client must continue the sequence, never restart it elsewhere.
+let PAGE_CORRELATION_IDS = null;
+
 // Zbakowany w tym buildzie hash frontu (build.rs -> asset-manifest.js). Ladowany
 // leniwie i cache'owany - modul ESM i tak jest cache'owany przez przegladarke.
 // Zwraca null gdy manifestu brak (np. front bez zbudowanego manifestu), co
@@ -209,7 +215,8 @@ export class BinaryWsClient {
   async _connectImpl() {
     await codecReady;
     if (!this.nextCorrelationId) {
-      this.nextCorrelationId = makeCorrelationIdGenerator();
+      PAGE_CORRELATION_IDS ??= makeCorrelationIdGenerator();
+      this.nextCorrelationId = PAGE_CORRELATION_IDS;
     }
 
     if (this.jwtToken && jwtExpired(this.jwtToken)) this._dropToken('expired');
@@ -461,6 +468,18 @@ export class BinaryWsClient {
     }
   }
 
+  /**
+   * Sends a frame on the open transport or rejects: never queued in the
+   * outbox, so a request that must run at most once is not replayed after a
+   * reconnect.
+   */
+  sendOnce(bytes) {
+    if (!this.connected || !this.transport?.isOpen()) {
+      return Promise.reject(new Error('transport not connected'));
+    }
+    return this.transport.send(bytes);
+  }
+
   _drainOutbox() {
     while (this.outbox.length > 0 && this.connected) {
       const frame = this.outbox.shift();
@@ -545,8 +564,12 @@ export class BinaryWsClient {
       const pending = this.pending.get(correlationKey);
       if (pending) {
         this.pending.delete(correlationKey);
+        // `reason` ({ code, params }) is what a screen says in its own words.
         pending.reject(
-          new Error(`protocol error ${body.code ?? 'Unknown'}: ${body.message ?? ''}`),
+          Object.assign(
+            new Error(`protocol error ${body.code ?? 'Unknown'}: ${body.message ?? ''}`),
+            { reason: body.reason ?? null },
+          ),
         );
       } else {
         this.onProtocolError(body);

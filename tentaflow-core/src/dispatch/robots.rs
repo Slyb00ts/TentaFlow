@@ -543,9 +543,10 @@ pub fn robots_geo_anchor_get(
 
 /// Grant `read` on a node-local robot camera to every enabled TentaVision
 /// instance THAT BELONGS TO THE CALLER'S ORG, so the feed appears in the
-/// TentaVision app. The `addons` DB row is org-agnostic; the owning org lives on
-/// the running instance and is read via `AddonManager::instance_org_id`, so a
-/// camera is never granted to a TentaVision instance in another org. The camera
+/// TentaVision app. The `addons` DB row is org-agnostic and the addon's pool is
+/// keyed by org; `AddonManager::serves_org` says whether an instance serves the
+/// caller's org, so a camera is never granted to a TentaVision instance that
+/// serves only another org. The camera
 /// must be active in the caller's org; the grant is idempotent.
 #[cfg(not(feature = "camera"))]
 fn share_local_robot_camera(
@@ -614,12 +615,12 @@ fn share_local_robot_camera(
         }
     };
 
-    // The `addons` row is org-agnostic; the owning org lives on the running
-    // instance. Keep only TentaVision instances whose org matches the caller's so
-    // a camera is never granted across org boundaries.
+    // The `addons` row is org-agnostic. Keep only TentaVision instances that
+    // serve the caller's org so a camera is never granted across org
+    // boundaries.
     let grantees = candidates
         .into_iter()
-        .filter(|addon_id| addon_manager.instance_org_id(addon_id).as_deref() == Some(org_id))
+        .filter(|addon_id| addon_manager.serves_org(addon_id, org_id))
         .collect::<Vec<_>>();
 
     if grantees.is_empty() {

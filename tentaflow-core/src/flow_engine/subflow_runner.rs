@@ -370,6 +370,7 @@ fn wrap_outcome_as_stream(
                     mime,
                     sample_rate,
                     finish_reason: Some(finish),
+                    text: None,
                 }))
             }
             other => {
@@ -380,6 +381,7 @@ fn wrap_outcome_as_stream(
                         .unwrap_or_default(),
                 };
                 Ok(EnvelopeDelta::Llm(LlmStreamChunk {
+                    flush_speech: false,
                     choice_index: 0,
                     text_delta,
                     reasoning_delta: None,

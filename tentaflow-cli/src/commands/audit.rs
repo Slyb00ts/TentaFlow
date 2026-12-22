@@ -51,8 +51,8 @@ fn verify(db_path: Option<PathBuf>) -> anyhow::Result<VerifyReport> {
     let pool = tentaflow_core::db::init(&db_path)
         .map_err(|e| anyhow::anyhow!("open db {}: {e}", db_path.display()))?;
     let conn = pool
-        .lock()
-        .map_err(|e| anyhow::anyhow!("acquire db lock: {e}"))?;
+        .read()
+        .map_err(|e| anyhow::anyhow!("acquire db connection: {e}"))?;
     let report = verify_chain(&conn)
         .map_err(|e| anyhow::anyhow!("verify_chain: {e}"))?;
     Ok(report)

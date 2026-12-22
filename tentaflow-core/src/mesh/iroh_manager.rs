@@ -8,7 +8,7 @@
 // =============================================================================
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ use crate::net::iroh::{
         merge_contact_hints, PairingContactHints, PairingHandler,
     },
     IrohConfig, IrohEndpoint, IrohEndpointError, ALPN_ARTIFACT, ALPN_BASELINE, ALPN_BUS, ALPN_MESH,
-    ALPN_PAIRING,
+    ALPN_PAIRING, ALPN_S3,
 };
 
 /// Typ callbacka do obslugi forward requestow (compat z QuicMeshManager).
@@ -145,7 +145,14 @@ impl CommandWaitResponse {
     }
 }
 
-const MAX_MSG_BYTES: usize = 16 * 1024 * 1024;
+pub(crate) const MAX_MSG_BYTES: usize = 16 * 1024 * 1024;
+/// Encoded bytes of the operations one sync push may carry. Half of the message
+/// limit leaves room for the per-operation wire fields and the signed UFP/2
+/// envelope, so a batch built under this cap always fits one message. It is
+/// also the largest single operation the ledger accepts: a batch always carries
+/// at least one operation, and one that could never fit a message would hold
+/// the head of a target's queue forever.
+pub(crate) const MAX_SYNC_PUSH_BATCH_BYTES: usize = MAX_MSG_BYTES / 2;
 /// Pairing handshakes carry keys, contact hints and a trusted-key list -
 /// kilobytes even for a large fleet.
 const PRE_TRUST_MAX_MSG_BYTES: usize = 256 * 1024;
@@ -440,6 +447,7 @@ struct ActiveConnection {
     /// The incarnation the peer's `Hello` announced on this session (0 until
     /// it arrives, or for a peer that sends none).
     peer_incarnation: Arc<AtomicU64>,
+    document_features: AtomicU8,
     /// A re-check of this session against an incarnation announced while it
     /// was still too young to be silent is scheduled
     /// (`note_bus_incarnation`): one at a time.
@@ -461,6 +469,7 @@ impl ActiveConnection {
             last_rx: Arc::new(parking_lot::Mutex::new(now)),
             probing: Arc::new(AtomicBool::new(false)),
             peer_incarnation: Arc::new(AtomicU64::new(0)),
+            document_features: AtomicU8::new(0),
             recheck_pending: Arc::new(AtomicBool::new(false)),
             incarnation_absent: Arc::new(AtomicBool::new(false)),
         }
@@ -567,6 +576,8 @@ const BUS_INCARNATION_SEND_WAIT: Duration = Duration::from_secs(5);
 struct AnnouncedIncarnation {
     #[serde(default)]
     incarnation: u64,
+    #[serde(default)]
+    document_features: u8,
 }
 
 /// Sends the dialer's tag on `connection`. Best effort: a connection that
@@ -630,6 +641,8 @@ pub struct IrohMeshManager {
     config: IrohMeshConfig,
     connections: Arc<DashMap<String, ActiveConnection>>,
     event_tx: broadcast::Sender<IrohMeshEvent>,
+    collab_tx: mpsc::Sender<(String, u64, Vec<u8>)>,
+    collab_rx: parking_lot::Mutex<Option<mpsc::Receiver<(String, u64, Vec<u8>)>>>,
     shutdown: CancellationToken,
     local_node_id: RwLock<String>,
     next_connection_id: AtomicU64,
@@ -649,8 +662,9 @@ pub struct IrohMeshManager {
     /// means every `ALPN_BUS` accept is closed with `b"bus-disabled"`
     /// rather than silently accepted with nothing to drive it.
     bus_accept_handler: Arc<AsyncRwLock<Option<BusAcceptHandler>>>,
-    /// Weak handles to the `ALPN_BUS` connections this node dialed or accepted,
-    /// per peer. `bus::replication` owns those connections, not this manager,
+    /// Weak handles to the `ALPN_BUS` and `ALPN_S3` connections this node
+    /// dialed or accepted, per peer. `bus::replication` and `s3::cluster` own
+    /// those connections, not this manager,
     /// but a peer that restarts leaves them pointing at an address nobody owns
     /// any more - and iroh keeps such a path active for as long as SOMETHING
     /// holds the connection, which makes every later dial to that peer hang.
@@ -751,6 +765,8 @@ impl IrohMeshManager {
         // subscriber pipeline moze chwilowo byc wolniejszy niz producent
         // eventow. 1024 bylo za malo, przy 100+ peerach Lagged sie zdarzal.
         let (event_tx, _rx) = broadcast::channel(16_384);
+        // At most 8 MiB of room payloads even if the room worker stalls.
+        let (collab_tx, collab_rx) = mpsc::channel(32);
 
         Ok(Arc::new(Self {
             endpoint: Arc::new(endpoint),
@@ -762,6 +778,8 @@ impl IrohMeshManager {
             config,
             connections: Arc::new(DashMap::with_capacity(256)),
             event_tx,
+            collab_tx,
+            collab_rx: parking_lot::Mutex::new(Some(collab_rx)),
             shutdown: CancellationToken::new(),
             local_node_id: RwLock::new(local_id_hex),
             next_connection_id: AtomicU64::new(1),
@@ -1047,6 +1065,7 @@ impl IrohMeshManager {
         IrohMeshManagerRef {
             connections: Arc::clone(&self.connections),
             event_tx: self.event_tx.clone(),
+            collab_tx: self.collab_tx.clone(),
             security: Arc::clone(&self.security),
             replay_guard: Arc::clone(&self.replay_guard),
             forward_handler: Arc::clone(&self.forward_handler),
@@ -1076,7 +1095,17 @@ impl IrohMeshManager {
         // pins the dead address (see `register_connection`'s move branch). If we
         // only checked in the ALPN_MESH arm, that bus connection would re-arm the
         // block we are trying to clear.
-        if self.drop_peer_if_moved(&remote_hex, &connection) {
+        //
+        // An S3 connection is no such sign while the session is alive: it is
+        // dialed in the middle of the peer's life, and a peer with several
+        // addresses may come from one the session never used. Dropping the
+        // session then would cut every transfer and command in flight.
+        let s3_of_a_live_peer = alpn == ALPN_S3
+            && self
+                .connections
+                .get(&remote_hex)
+                .is_some_and(|active| !active.silent());
+        if !s3_of_a_live_peer && self.drop_peer_if_moved(&remote_hex, &connection) {
             connection.close(0u32.into(), b"peer-moved");
             return Ok(());
         }
@@ -1161,17 +1190,14 @@ impl IrohMeshManager {
                         }
                         Ok(crate::sync::baseline_transport::DonorOutcome::RequesterIsDonor) => {
                             let epoch_seen = crate::sync::runtime::core_epoch().counter;
-                            match me.pull_baseline_from_donor(&remote_hex, epoch_seen).await {
-                                Ok(()) => info!(
-                                    donor = %remote_hex,
-                                    "baseline: adopted the fuller requester's baseline"
-                                ),
-                                Err(e) => warn!(
-                                    donor = %remote_hex,
-                                    "baseline: adopt from the fuller requester failed: {}",
-                                    e
-                                ),
-                            }
+                            // The reciprocal dial can also precede NodeInfo
+                            // publishing the freshly trusted peer's address.
+                            super::admin_ops::pull_baseline_with_hint_retry(
+                                &me,
+                                &remote_hex,
+                                epoch_seen,
+                            )
+                            .await;
                         }
                         Err(e) => warn!(peer = %remote_hex, "baseline: donor session blad: {}", e),
                     }
@@ -1279,6 +1305,29 @@ impl IrohMeshManager {
                         connection.close(0u32.into(), b"bus-disabled");
                     }
                 }
+            }
+            // The S3 cluster mode: the same gate as the bus. `s3::cluster`
+            // asks again for every stream and closes the connection of a node
+            // removed from the mesh.
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            a if a == ALPN_S3 => {
+                if !self.security.is_trusted(&remote_hex) {
+                    warn!(peer = %remote_hex, "s3: untrusted peer - rejecting");
+                    connection.close(0u32.into(), b"untrusted");
+                    return Ok(());
+                }
+                if let Err(reason) = bus_accept_env_check(&self.security.db, &remote_hex) {
+                    warn!(peer = %remote_hex, reason = %reason, "s3: env mismatch - rejecting");
+                    connection.close(0u32.into(), b"env-mismatch");
+                    return Ok(());
+                }
+                self.check_silent_session(&remote_hex);
+                self.track_bus_connection(&remote_hex, &connection);
+                tokio::spawn(crate::s3::cluster::serve_connection(
+                    connection,
+                    remote_hex,
+                    Arc::clone(&self.security),
+                ));
             }
             other => {
                 warn!(
@@ -1406,11 +1455,10 @@ impl IrohMeshManager {
         true
     }
 
-    /// A bus connection arrives from a peer whose mesh session has gone silent:
-    /// when the session no longer answers, the peer's process restarted (on
-    /// the same address; a moved one is `drop_peer_if_moved`'s), and the
-    /// session and the bus connections opened toward the process that died are
-    /// dropped now instead of when the mesh redial comes.
+    /// A new bus connection or a live document session can notice a
+    /// silent mesh peer before QUIC's idle timeout. Verify that peer and
+    /// remove the session and its old bus connections only when it no
+    /// longer answers.
     ///
     /// Why now: the restarted peer dials the bus at once, and its mesh dial
     /// follows only after the larger id's grace. Until the old connections are
@@ -1436,27 +1484,34 @@ impl IrohMeshManager {
     /// settles the case without the probes when it differs from the one the
     /// session announced (`note_bus_incarnation`); the probes remain for a peer
     /// that announces none.
-    fn check_silent_session(self: &Arc<Self>, remote_hex: &str) {
-        let (connection, last_heard, probing) = match self.connections.get(remote_hex) {
+    /// Returns true only when the session is already responsive, so a
+    /// caller with a single retry can wait for the probe or a replacement.
+    pub(crate) fn check_silent_session(self: &Arc<Self>, remote_hex: &str) -> bool {
+        let (id, connection, last_heard, probing) = match self.connections.get(remote_hex) {
             Some(active) if active.silent() => (
+                active.id,
                 active.connection.clone(),
                 *active.last_rx.lock(),
                 Arc::clone(&active.probing),
             ),
-            _ => return,
+            Some(_) => return true,
+            None => return false,
         };
         if probing.swap(true, Ordering::SeqCst) {
-            return;
+            return false;
         }
         let me = Arc::clone(self);
         let remote_hex = remote_hex.to_string();
         tokio::spawn(async move {
-            let answers = probe_silent_session(&connection).await;
-            probing.store(false, Ordering::SeqCst);
-            if !answers {
+            let before = connection.stats().udp_rx.datagrams;
+            if !probe_silent_session(&connection).await {
                 me.drop_dead_session(&remote_hex, connection.stable_id(), last_heard);
+            } else if connection.stats().udp_rx.datagrams > before {
+                me.clone_for_spawn().note_rx(&remote_hex, id);
             }
+            probing.store(false, Ordering::SeqCst);
         });
+        false
     }
 
     /// A bus connection from `remote_hex` announced `incarnation`. When the
@@ -1566,7 +1621,7 @@ impl IrohMeshManager {
         );
         info!(
             peer = %remote_hex,
-            "iroh_mesh: polaczenie bus od peera z martwej sesji mesh - zrywam stare polaczenia"
+            "iroh_mesh: dropping an unresponsive mesh session and its old bus connections"
         );
         true
     }
@@ -1738,6 +1793,77 @@ impl IrohMeshManager {
 
     pub fn subscribe(&self) -> broadcast::Receiver<IrohMeshEvent> {
         self.event_tx.subscribe()
+    }
+
+    pub(crate) fn supports_document_feature(&self, peer: &str, feature: u8) -> bool {
+        self.connections
+            .get(peer)
+            .is_some_and(|entry| entry.document_features.load(Ordering::Acquire) & feature != 0)
+    }
+
+    pub(crate) fn collab_connection(&self, peer: &str) -> Option<u64> {
+        self.connections.get(peer).map(|entry| entry.id)
+    }
+
+    pub(crate) async fn open_collab_session(
+        &self,
+        peer: &str,
+        connection_id: u64,
+    ) -> Result<(iroh::endpoint::SendStream, iroh::endpoint::RecvStream)> {
+        let connection = self
+            .connections
+            .get(peer)
+            .filter(|entry| {
+                entry.id == connection_id
+                    && entry.document_features.load(Ordering::Acquire)
+                        & tentaflow_protocol::mesh::MESH_FEATURE_COLLAB_SESSION
+                        != 0
+            })
+            .map(|entry| entry.connection.clone())
+            .context("collab session connection changed")?;
+        anyhow::ensure!(self.security.is_trusted(peer), "untrusted room authority");
+        let (mut send, recv) = connection.open_bi().await?;
+        anyhow::ensure!(
+            self.collab_connection(peer) == Some(connection_id) && self.security.is_trusted(peer),
+            "collab session connection changed"
+        );
+        send.write_all(&[tentaflow_protocol::mesh::MESH_MSG_COLLAB_SESSION])
+            .await?;
+        Ok((send, recv))
+    }
+
+    pub(crate) fn collab_peers(&self) -> std::collections::HashMap<String, u64> {
+        self.connections
+            .iter()
+            .filter(|e| {
+                e.document_features.load(Ordering::Acquire)
+                    & tentaflow_protocol::mesh::MESH_FEATURE_COLLAB_LIVE
+                    != 0
+            })
+            .map(|e| (e.key().clone(), e.id))
+            .collect()
+    }
+
+    pub(crate) fn take_collab_receiver(&self) -> Option<mpsc::Receiver<(String, u64, Vec<u8>)>> {
+        self.collab_rx.lock().take()
+    }
+
+    pub(crate) async fn send_collab(&self, peer: &str, bytes: &[u8]) -> Result<()> {
+        use tentaflow_protocol::mesh::{COLLAB_MAX_BYTES, MESH_MSG_COLLAB};
+
+        anyhow::ensure!(
+            self.security.is_trusted(peer)
+                && self.supports_document_feature(
+                    peer,
+                    tentaflow_protocol::mesh::MESH_FEATURE_COLLAB_LIVE
+                ),
+            "room channel unavailable"
+        );
+        anyhow::ensure!(
+            (1..=COLLAB_MAX_BYTES).contains(&bytes.len()),
+            "invalid room message size"
+        );
+        self.send_ufp2_to_peer(peer, MESH_MSG_COLLAB, bytes).await
     }
 
     pub fn shutdown_token(&self) -> CancellationToken {
@@ -1983,7 +2109,7 @@ impl IrohMeshManager {
     /// Dial uzywa zapisanych trusted contact hints dawcy (adres + relay), bo
     /// pairing juz potwierdzony. Po sukcesie joiner ma stan org dawcy.
     ///
-    /// Wywolywane przez `begin_baseline_adopt_after_confirm` (po confirm) gdy
+    /// Wywolywane przez `arm_baseline_after_confirm` (po confirm) gdy
     /// lokalny nod jest joinerem, oraz przez crash-recovery przy starcie.
     pub async fn pull_baseline_from_donor(
         &self,
@@ -2058,6 +2184,47 @@ impl IrohMeshManager {
         Ok(())
     }
 
+    /// Where a trusted peer is dialed: its contact hints, with the relay as
+    /// the fallback.
+    fn trusted_addr(&self, node_id: &str) -> Result<EndpointAddr> {
+        let hints = load_trusted_contact_hints(&self.security.db, node_id)
+            .map_err(|e| anyhow::anyhow!("load hints: {e}"))?
+            .ok_or_else(|| anyhow::anyhow!("no contact hints for {node_id}"))?;
+        let resolved = hints_with_relay_fallback(
+            self.endpoint.inner(),
+            &hints,
+            self.config.relay_url.as_ref().map(|u| u.as_str()),
+        );
+        endpoint_addr_from_hints(&resolved).map_err(|e| anyhow::anyhow!("addr: {e}"))
+    }
+
+    /// Dials `node_id` on `ALPN_S3` for the S3 cluster mode
+    /// (`s3::cluster`), which keeps the connection and bounds the dial. It is
+    /// tracked with the bus connections, so a peer that came back at another
+    /// address or as a new process does not keep the dead path selected.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    pub async fn connect_s3(&self, node_id: &str) -> Result<Connection> {
+        if !self.security.is_trusted(node_id) {
+            anyhow::bail!("{node_id} is not a trusted peer");
+        }
+        let connection = self
+            .endpoint
+            .connect_with(
+                self.trusted_addr(node_id)?,
+                ALPN_S3,
+                crate::s3::cluster::transport_config(),
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("connect ALPN_S3: {e:#}"))?;
+        self.track_bus_connection(node_id, &connection);
+        tokio::spawn(crate::s3::cluster::close_when_removed(
+            connection.clone(),
+            node_id.to_string(),
+            Arc::clone(&self.security),
+        ));
+        Ok(connection)
+    }
+
     /// Upper bound on a single `ALPN_BUS` dial.
     ///
     /// Deliberately no larger than the replication reconnect loop's backoff
@@ -2077,16 +2244,9 @@ impl IrohMeshManager {
     /// EL), which calls this once per (org, topic, partition, follower)
     /// stream it needs to establish.
     pub async fn connect_bus(&self, node_id: &str) -> Result<iroh::endpoint::Connection> {
-        let hints = load_trusted_contact_hints(&self.security.db, node_id)
-            .map_err(|e| anyhow::anyhow!("bus connect: load hints: {e}"))?
-            .ok_or_else(|| anyhow::anyhow!("bus connect: brak hintów dla {node_id}"))?;
-        let hints_resolved = hints_with_relay_fallback(
-            self.endpoint.inner(),
-            &hints,
-            self.config.relay_url.as_ref().map(|u| u.as_str()),
-        );
-        let addr = endpoint_addr_from_hints(&hints_resolved)
-            .map_err(|e| anyhow::anyhow!("bus connect: addr: {e}"))?;
+        let addr = self
+            .trusted_addr(node_id)
+            .map_err(|e| anyhow::anyhow!("bus connect: {e}"))?;
         // Bounded on purpose. A replication stream's reconnect loop backs off at
         // most 5s between attempts, so an unbounded dial does not merely delay
         // one attempt - it parks the whole loop, and a follower that came back
@@ -3470,6 +3630,7 @@ impl IrohMeshManager {
 struct IrohMeshManagerRef {
     connections: Arc<DashMap<String, ActiveConnection>>,
     event_tx: broadcast::Sender<IrohMeshEvent>,
+    collab_tx: mpsc::Sender<(String, u64, Vec<u8>)>,
     security: Arc<MeshSecurity>,
     replay_guard: Arc<crate::mesh::replay::MeshReplayGuard>,
     forward_handler: Arc<AsyncRwLock<Option<ForwardHandler>>>,
@@ -3482,6 +3643,7 @@ impl IrohMeshManagerRef {
     async fn handle_mesh_bi(
         &self,
         remote_hex: String,
+        connection_id: u64,
         mut send: iroh::endpoint::SendStream,
         mut recv: iroh::endpoint::RecvStream,
     ) -> Result<(), IrohStreamError> {
@@ -3499,6 +3661,28 @@ impl IrohMeshManagerRef {
             return Ok(());
         }
 
+        if disc[0] == tentaflow_protocol::mesh::MESH_MSG_COLLAB_SESSION {
+            let security = self.security.clone();
+            let connections = self.connections.clone();
+            let peer = remote_hex.clone();
+            let current = move || {
+                security.is_trusted(&peer)
+                    && connections
+                        .get(&peer)
+                        .is_some_and(|entry| entry.id == connection_id)
+            };
+            crate::collab::authority::serve(
+                self.security.db.clone(),
+                self.security.ed25519_public_key_hex(),
+                remote_hex,
+                Arc::new(current),
+                send,
+                recv,
+            )
+            .await
+            .map_err(|e| IrohStreamError::Io(e.to_string()))?;
+            return Ok(());
+        }
         let payload = read_forward_payload(&mut recv).await?;
         match disc[0] {
             x if x == tentaflow_protocol::mesh::MESH_MSG_FORWARD_REQ => {
@@ -3620,6 +3804,9 @@ impl IrohMeshManagerRef {
         };
         if let Some(active) = self.connections.get(remote_hex) {
             if active.id == connection_id {
+                active
+                    .document_features
+                    .store(announced.document_features, Ordering::Release);
                 if announced.incarnation == 0 {
                     active.incarnation_absent.store(true, Ordering::SeqCst);
                 } else {
@@ -3700,7 +3887,7 @@ impl IrohMeshManagerRef {
                     let me = self.clone();
                     let rhex = remote_hex.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = me.handle_mesh_bi(rhex, send, recv).await {
+                        if let Err(e) = me.handle_mesh_bi(rhex, connection_id, send, recv).await {
                             debug!("mesh bi handler blad: {}", e);
                         }
                     });
@@ -3929,6 +4116,26 @@ impl IrohMeshManagerRef {
 
         use tentaflow_protocol::mesh::*;
         let event = match frame_type {
+            MESH_MSG_COLLAB => {
+                // Uni streams may finish after a reconnect. Only the current
+                // connection may advertise room state for this peer.
+                if (1..=COLLAB_MAX_BYTES).contains(&payload.len())
+                    && self
+                        .connections
+                        .get(&remote_hex)
+                        .is_some_and(|active| active.id == connection_id)
+                {
+                    // Room reconciliation repairs drops. Waiting here would
+                    // retain one receive task per stream under backpressure.
+                    if let Err(e) = self
+                        .collab_tx
+                        .try_send((remote_hex, connection_id, payload))
+                    {
+                        debug!("mesh: dropping room message: {e}");
+                    }
+                }
+                return Ok(());
+            }
             x if x == MESH_MSG_HEARTBEAT => {
                 self.note_session_incarnation_if_unknown(&remote_hex, connection_id, &payload);
                 IrohMeshEvent::HeartbeatReceived {
@@ -4085,6 +4292,7 @@ impl IrohMeshManagerRef {
                     tentaflow_protocol::mesh::StorageProxyRequestPayload,
                 >(&payload);
                 match parsed {
+                    Ok(p) if p.from_node_id != remote_hex => return Ok(()),
                     Ok(p) => IrohMeshEvent::StorageProxyRequestReceived {
                         from_node_id: remote_hex,
                         payload: p,
@@ -4104,6 +4312,7 @@ impl IrohMeshManagerRef {
                     tentaflow_protocol::mesh::StorageProxyResponsePayload,
                 >(&payload);
                 match parsed {
+                    Ok(p) if p.from_node_id != remote_hex => return Ok(()),
                     Ok(p) => IrohMeshEvent::StorageProxyResponseReceived {
                         from_node_id: remote_hex,
                         payload: p,
@@ -4311,7 +4520,7 @@ fn parse_iroh_node_id_to_pubkey(node_id_hex: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn build_secret_key_from_security(security: &MeshSecurity) -> Result<iroh::SecretKey> {
+pub(crate) fn build_secret_key_from_security(security: &MeshSecurity) -> Result<iroh::SecretKey> {
     // MeshSecurity trzyma signing_key Ed25519; iroh uzywa wlasnego
     // wrapera. Ed25519 secret key 32B wystarcza do obu.
     // Extract bytes via public API - aktualne MeshSecurity nie eksportuje
@@ -4605,6 +4814,7 @@ mod tie_break_tests {
     async fn single_link(
         dialer: &IrohMeshManager,
         target: &IrohMeshManager,
+        accept_on: &tokio::runtime::Handle,
     ) -> (Connection, Connection) {
         let target_id = target.endpoint.id();
         let sockets = target.endpoint.inner().bound_sockets();
@@ -4617,7 +4827,7 @@ mod tie_break_tests {
 
         // Accept task musi wystartowac przed connect, zeby handshake mial kto
         // zapiac po stronie target'a.
-        let accept = tokio::spawn(async move {
+        let accept = accept_on.spawn(async move {
             let incoming = accept_ep.accept().await.expect("incoming");
             let connecting = incoming.accept().expect("accept incoming");
             connecting.await.expect("finalize incoming")
@@ -4656,7 +4866,7 @@ mod tie_break_tests {
         let peer_hex = hex::encode(peer.endpoint.id().as_bytes());
         force_relation(&manager, &peer_hex, true);
 
-        let (out, _inc) = single_link(&manager, &peer).await;
+        let (out, _inc) = single_link(&manager, &peer, &tokio::runtime::Handle::current()).await;
         let result = tokio::time::timeout(
             Duration::from_secs(10),
             manager.register_connection(peer_hex.clone(), out, ConnectionDirection::Outgoing),
@@ -4667,10 +4877,11 @@ mod tie_break_tests {
         assert!(manager.is_connected(&peer_hex).await);
     }
 
-    /// `peer` opens a bus connection to `manager`, which accepts it.
-    async fn bus_connection_from(
+    /// `peer` opens a connection for `alpn` to `manager`, which accepts it.
+    async fn connection_from(
         manager: &Arc<IrohMeshManager>,
         peer: &IrohMeshManager,
+        alpn: &[u8],
     ) -> Connection {
         let target = EndpointAddr::new(manager.endpoint.id()).with_ip_addr(
             manager
@@ -4688,7 +4899,7 @@ mod tie_break_tests {
                 manager.handle_incoming(incoming).await
             })
         };
-        let connection = peer.endpoint.connect(target, ALPN_BUS).await.expect("dial");
+        let connection = peer.endpoint.connect(target, alpn).await.expect("dial");
         accept.await.expect("accept task").expect("handled");
         connection
     }
@@ -4750,7 +4961,99 @@ mod tie_break_tests {
         };
         trust_with_environment(&manager, &peer, other);
 
-        let _connection = bus_connection_from(&manager, &peer).await;
+        let _connection = connection_from(&manager, &peer, ALPN_BUS).await;
         assert!(!bus_connection_announced(&mut events, &peer_hex));
+    }
+
+    #[test]
+    fn collab_mesh_recovers_from_a_silent_authority() {
+        let gateway = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let authority = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let manager = gateway.block_on(make_manager());
+        let peer = authority.block_on(make_manager());
+        let id = hex::encode(peer.endpoint.id().as_bytes());
+        let local = crate::services::environment::get_node_environment(&manager.security.db);
+        trust_with_environment(&manager, &peer, &local.to_string());
+
+        // Driving the peer on a separate current-thread runtime lets us
+        // stop it without sending a close packet or dropping the endpoint.
+        let (session, _far_end) = {
+            let from = manager.clone();
+            let to = peer.clone();
+            let accept_on = authority.handle().clone();
+            authority
+                .block_on(gateway.spawn(async move {
+                    let link = single_link(&from, &to, &accept_on).await;
+                    assert!(probe_silent_session(&link.0).await);
+                    link
+                }))
+                .unwrap()
+        };
+        gateway.block_on(async {
+            let connection = manager
+                .register_connection(id.clone(), session, ConnectionDirection::Outgoing)
+                .await
+                .unwrap();
+            let hello = tentaflow_protocol::mesh::MeshHelloPayload {
+                hostname: peer.node_id(),
+                platform: std::env::consts::ARCH.into(),
+                os_info: std::env::consts::OS.into(),
+                incarnation: peer.incarnation(),
+                document_features: tentaflow_protocol::mesh::MESH_DOCUMENT_FEATURES,
+            };
+            manager.clone_for_spawn().note_session_incarnation(
+                &id,
+                connection,
+                &crate::mesh::cbor::encode(&hello).unwrap(),
+            );
+            let route = crate::collab::authority::Remote::new(
+                manager.security.db.clone(),
+                id.clone(),
+                manager.clone(),
+            )
+            .expect("trusted authority");
+            tokio::time::timeout(Duration::from_secs(16), async {
+                // No panel or browser room is watching the stalled stream.
+                let key = crate::collab::RoomKey {
+                    org_id: "org-default".into(),
+                    addon_id: "notes".into(),
+                    doc_id: "doc".into(),
+                };
+                assert!(route.recheck(key, "author".into()).await.is_err());
+            })
+            .await
+            .expect("the editor must not wait for QUIC's 40 second idle timeout");
+            assert!(manager.collab_connection(&id).is_none());
+        });
+    }
+
+    /// The session held for the peer runs to another address than its new
+    /// connections come from, as with a peer that has several addresses.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_s3_connection_from_another_address_keeps_a_live_session() {
+        let manager = manager_with_bus_handler().await;
+        let (peer, elsewhere) = (make_manager().await, make_manager().await);
+        let peer_hex = hex::encode(peer.endpoint.id().as_bytes());
+        let local = crate::services::environment::get_node_environment(&manager.security.db);
+        trust_with_environment(&manager, &peer, &local.to_string());
+        let (session, _far_end) =
+            single_link(&manager, &elsewhere, &tokio::runtime::Handle::current()).await;
+        manager
+            .register_connection(peer_hex.clone(), session, ConnectionDirection::Outgoing)
+            .await
+            .expect("registered");
+
+        let _s3 = connection_from(&manager, &peer, ALPN_S3).await;
+        assert!(manager.is_connected(&peer_hex).await);
+        // On the bus the same arrival means that the peer restarted.
+        let _bus = connection_from(&manager, &peer, ALPN_BUS).await;
+        assert!(!manager.is_connected(&peer_hex).await);
     }
 }

@@ -7,23 +7,6 @@
 use tentaflow_addon_sdk::prelude::*;
 
 // =============================================================================
-// Bindingi do llm_generate z pelnym ABI (model + opcje)
-// =============================================================================
-
-#[link(wasm_import_module = "tentaflow")]
-extern "C" {
-    fn llm_generate(
-        prompt_ptr: i32, prompt_len: i32,
-        model_ptr: i32, model_len: i32,
-        options_ptr: i32, options_len: i32,
-        out_ptr: i32, out_cap: i32, out_len_ptr: i32,
-    ) -> i32;
-}
-
-/// Rozmiar bufora na odpowiedzi z hosta
-const RESPONSE_BUFFER_SIZE: usize = 262_144; // 256KB - wektory moga byc duze
-
-// =============================================================================
 // Konfiguracja addonu
 // =============================================================================
 
@@ -134,7 +117,7 @@ pub extern "C" fn on_event(_event_ptr: i32, _event_len: i32) -> i32 {
 
 /// Glowny punkt wejscia dla wywolan narzedzi.
 /// ABI: (input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
-/// Input JSON: {"tool": "nazwa", "params": {...}}
+/// Input: CBOR `ToolRequest` (tool, params, user_id).
 #[no_mangle]
 pub extern "C" fn on_request(
     input_ptr: i32,
@@ -143,21 +126,16 @@ pub extern "C" fn on_request(
     out_cap: i32,
     out_len_ptr: i32,
 ) -> i32 {
-    let input_json = read_string(input_ptr, input_len);
-
-    let request: Value = match serde_json::from_str(&input_json) {
-        Ok(v) => v,
+    let request = match read_json_tool_request(input_ptr, input_len) {
+        Ok(request) => request,
         Err(e) => {
             let error = json!({"ok": false, "error": format!("Błąd parsowania requestu: {}", e)});
-            return write_response(out_ptr, out_cap, out_len_ptr, &error);
+            return write_json_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
 
-    let tool_name = request
-        .get("tool")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let params = request.get("params").cloned().unwrap_or(json!({}));
+    let tool_name = request.tool.as_str();
+    let params = request.params;
     let config = load_config();
 
     let result = match tool_name {
@@ -167,7 +145,7 @@ pub extern "C" fn on_request(
         _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
-    write_response(out_ptr, out_cap, out_len_ptr, &result)
+    write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
@@ -191,7 +169,7 @@ fn handle_embed_text(params: &Value, config: &EmbeddingConfig) -> Value {
         .and_then(|v| v.as_str())
         .unwrap_or(&config.task_adapter);
 
-    match generate_embedding(text, mode, task, config) {
+    match generate_embedding(text, mode, config) {
         Ok(vector) => {
             json!({
                 "ok": true,
@@ -236,7 +214,7 @@ fn handle_embed_chunks(params: &Value, config: &EmbeddingConfig) -> Value {
     let mut results = Vec::with_capacity(total_chunks);
 
     for (index, chunk_text) in chunks.iter().enumerate() {
-        match generate_embedding(chunk_text, mode, &config.task_adapter, config) {
+        match generate_embedding(chunk_text, mode, config) {
             Ok(vector) => {
                 results.push(json!({
                     "text": chunk_text,
@@ -289,7 +267,7 @@ fn handle_embed_batch(params: &Value, config: &EmbeddingConfig) -> Value {
             }
         };
 
-        match generate_embedding(text, mode, &config.task_adapter, config) {
+        match generate_embedding(text, mode, config) {
             Ok(vector) => {
                 embeddings.push(json!({
                     "text": text,
@@ -318,120 +296,21 @@ fn handle_embed_batch(params: &Value, config: &EmbeddingConfig) -> Value {
 }
 
 // =============================================================================
-// Generowanie embeddingu - wywolanie llm_generate z pelnym ABI
+// Generowanie embeddingu
 // =============================================================================
 
-/// Wywoluje llm_generate z parametrami specyficznymi dla embeddingów.
-/// Dodaje prefix Query:/Document: i opcje adaptera LoRA.
-fn generate_embedding(
-    text: &str,
-    mode: &str,
-    task: &str,
-    config: &EmbeddingConfig,
-) -> Result<Vec<f64>, String> {
-    // Dodaj prefix w zaleznosci od trybu (asymetryczny retrieval)
+/// Embedding of `text` with the Query:/Document: prefix of asymmetric
+/// retrieval. Core has no task-adapter option, so `task_adapter` only labels
+/// the result.
+fn generate_embedding(text: &str, mode: &str, config: &EmbeddingConfig) -> Result<Vec<f64>, String> {
     let prefixed_text = match mode {
         "query" => format!("Query: {}", text),
         _ => format!("Document: {}", text),
     };
-
-    // Opcje dla llm_generate - Core routuje do serwisu embeddingów
-    let options = json!({
-        "task": "embedding",
-        "dimensions": config.embedding_dimensions,
-        "adapter": task
-    });
-    let options_str = serde_json::to_string(&options)
-        .map_err(|e| format!("Błąd serializacji opcji: {}", e))?;
-
-    let prompt_bytes = prefixed_text.as_bytes();
-    let model_bytes = config.embedding_model.as_bytes();
-    let options_bytes = options_str.as_bytes();
-    let mut buffer = vec![0u8; RESPONSE_BUFFER_SIZE];
-    let mut out_len: i32 = 0;
-
-    let result_code = unsafe {
-        llm_generate(
-            prompt_bytes.as_ptr() as i32,
-            prompt_bytes.len() as i32,
-            model_bytes.as_ptr() as i32,
-            model_bytes.len() as i32,
-            options_bytes.as_ptr() as i32,
-            options_bytes.len() as i32,
-            buffer.as_mut_ptr() as i32,
-            RESPONSE_BUFFER_SIZE as i32,
-            &mut out_len as *mut i32 as i32,
-        )
-    };
-
-    if result_code < 0 {
-        return Err(format!("llm_generate zwrócił błąd: {}", result_code));
-    }
-
-    if out_len <= 0 {
-        return Err("llm_generate zwrócił pustą odpowiedź".to_string());
-    }
-
-    let response_str = String::from_utf8_lossy(&buffer[..out_len as usize]).to_string();
-
-    // Parsuj odpowiedz - oczekujemy JSON z wektorem
-    parse_embedding_response(&response_str)
-}
-
-/// Parsuje odpowiedz z llm_generate - wyciaga wektor embeddingu.
-/// Obsluguje formaty: tablica floatow, obiekt z polem "embedding"/"vector"/"data".
-fn parse_embedding_response(response: &str) -> Result<Vec<f64>, String> {
-    let parsed: Value = serde_json::from_str(response)
-        .map_err(|e| format!("Błąd parsowania odpowiedzi embeddingu: {}", e))?;
-
-    // Przypadek 1: odpowiedz to bezposrednio tablica floatow
-    if let Some(arr) = parsed.as_array() {
-        return extract_float_array(arr);
-    }
-
-    // Przypadek 2: obiekt z polem "embedding"
-    if let Some(arr) = parsed.get("embedding").and_then(|v| v.as_array()) {
-        return extract_float_array(arr);
-    }
-
-    // Przypadek 3: obiekt z polem "vector"
-    if let Some(arr) = parsed.get("vector").and_then(|v| v.as_array()) {
-        return extract_float_array(arr);
-    }
-
-    // Przypadek 4: obiekt z polem "data" -> pierwszy element -> "embedding"
-    if let Some(data) = parsed.get("data") {
-        if let Some(arr) = data.as_array() {
-            if let Some(first) = arr.first() {
-                if let Some(emb) = first.get("embedding").and_then(|v| v.as_array()) {
-                    return extract_float_array(emb);
-                }
-            }
-        }
-        // "data" jest bezposrednio tablica floatow
-        if let Some(arr) = data.as_array() {
-            if arr.first().and_then(|v| v.as_f64()).is_some() {
-                return extract_float_array(arr);
-            }
-        }
-    }
-
-    Err(format!(
-        "Nie udało się wyciągnąć wektora z odpowiedzi: {}",
-        &response[..response.len().min(200)]
-    ))
-}
-
-/// Konwertuje tablice JSON na Vec<f64>
-fn extract_float_array(arr: &[Value]) -> Result<Vec<f64>, String> {
-    let mut result = Vec::with_capacity(arr.len());
-    for (i, val) in arr.iter().enumerate() {
-        match val.as_f64() {
-            Some(f) => result.push(f),
-            None => return Err(format!("Element {} wektora nie jest liczbą: {}", i, val)),
-        }
-    }
-    Ok(result)
+    let dimensions = u32::try_from(config.embedding_dimensions).ok();
+    let vector = embed(&prefixed_text, Some(&config.embedding_model), dimensions)
+        .map_err(|e| format!("llm_generate zwrócił błąd: {}", e))?;
+    Ok(vector.into_iter().map(f64::from).collect())
 }
 
 // =============================================================================
@@ -551,29 +430,4 @@ fn split_into_sentences(text: &str) -> Vec<String> {
     }
 
     sentences
-}
-
-// =============================================================================
-// Helpery - zapis odpowiedzi do bufora wyjsciowego
-// =============================================================================
-
-/// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc
-fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {
-    let response_str = match serde_json::to_string(value) {
-        Ok(s) => s,
-        Err(_) => return 1,
-    };
-
-    let written = write_string(out_ptr, out_cap, out_len_ptr, &response_str);
-    if written < 0 {
-        log::error("Bufor wyjsciowy za maly na odpowiedz");
-        return ABI_OUTPUT_BUFFER_TOO_SMALL;
-    }
-
-    // Zapisz dlugosc odpowiedzi (4 bajty little-endian)
-    let len_bytes = written.to_le_bytes();
-    let dest = unsafe { std::slice::from_raw_parts_mut(out_len_ptr as *mut u8, 4) };
-    dest.copy_from_slice(&len_bytes);
-
-    0
 }

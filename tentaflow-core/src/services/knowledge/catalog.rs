@@ -64,9 +64,28 @@ impl KnowledgeCatalog for ProjectCatalog {
 }
 
 impl KnowledgeScope {
+    pub(crate) fn catalog_for(&self, handle: &str) -> Result<Box<dyn KnowledgeCatalog>> {
+        if self.handle().to_string() == handle || self.source_id() == handle {
+            return self.catalog();
+        }
+        let reader = self
+            .readers()
+            .iter()
+            .find(|r| r.handle().to_string() == handle)
+            .ok_or_else(knowledge::access_denied)?;
+        Ok(Box::new(reader.clone()))
+    }
+
     /// The catalog of this scope's source.
     pub fn catalog(&self) -> Result<Box<dyn KnowledgeCatalog>> {
         match self.kind() {
+            KnowledgeKind::AddonSource => {
+                let reader = self
+                    .readers()
+                    .first()
+                    .ok_or_else(knowledge::access_denied)?;
+                Ok(Box::new(reader.clone()))
+            }
             KnowledgeKind::Project => Ok(Box::new(ProjectCatalog {
                 project_id: self.source_id().to_string(),
                 pool: project_db::open(self.source_id())?,

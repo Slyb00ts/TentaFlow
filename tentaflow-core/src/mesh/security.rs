@@ -32,8 +32,23 @@ use crate::db::{self, DbPool};
 /// proof (HKDF(ECDH(our_x25519, remote_x25519))).
 pub const PUBLIC_KEY_HEX_LEN: usize = 128;
 /// Format of `trusted_nodes.approved_at` and `revoked_nodes.revoked_at` (UTC).
-/// Fixed-width, so plain string comparison orders the two.
+/// Only a time written exactly so counts ([`trust_time`]).
 const TRUST_TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+
+/// A trust time, when it is written exactly in [`TRUST_TIMESTAMP_FORMAT`], as
+/// every node writes its own. chrono also reads fields without leading
+/// zeros, which as text would sort after December: such a time, like one
+/// that cannot be read at all, counts as missing (audits N4, R6).
+fn trust_time(ts: &str) -> Option<chrono::NaiveDateTime> {
+    let parsed = chrono::NaiveDateTime::parse_from_str(ts, TRUST_TIMESTAMP_FORMAT).ok()?;
+    (parsed.format(TRUST_TIMESTAMP_FORMAT).to_string() == ts).then_some(parsed)
+}
+
+/// Is `a` a later trust time than `b`? Compared as times, never as text; a
+/// missing time is later than nothing and nothing is later than it.
+fn later(a: &str, b: &str) -> bool {
+    matches!((trust_time(a), trust_time(b)), (Some(a), Some(b)) if a > b)
+}
 
 const SEAL_NONCE_LEN: usize = 12;
 const SEAL_HKDF_LABEL: &[u8] = b"tentaflow-peer-seal";
@@ -106,13 +121,11 @@ impl MeshSecurity {
             settings_cipher,
         };
 
-        security.load_trusted_from_db()?;
-
-        if let Ok(revoked) = db::repository::list_revoked_nodes(&security.db) {
-            for (node_id, revoked_at) in revoked {
-                security.revoked_nodes.insert(node_id, revoked_at);
-            }
+        // First the revocations: without them nobody can be said to be trusted.
+        for (node_id, revoked_at) in db::repository::list_revoked_nodes(&security.db)? {
+            security.revoked_nodes.insert(node_id, revoked_at);
         }
+        security.load_trusted_from_db()?;
 
         info!(
             target: "mesh::identity",
@@ -190,6 +203,21 @@ impl MeshSecurity {
         let trusted = db::repository::list_trusted_nodes(&self.db)?;
 
         for node in &trusted {
+            // Revoked and trusted at once: this node stopped in the middle of
+            // a removal or of a new pairing. The later decision is finished.
+            let revoked_at = self
+                .revoked_nodes
+                .get(&node.node_id)
+                .map(|e| e.value().clone());
+            if let Some(revoked_at) = revoked_at {
+                if later(&node.approved_at, &revoked_at) {
+                    self.admin_retrust(&node.node_id)?;
+                } else {
+                    warn!(node_id = %node.node_id, "Finishing the removal of a revoked node");
+                    db::repository::remove_trusted_node(&self.db, &node.node_id)?;
+                    continue;
+                }
+            }
             match Self::parse_verifying_key(&node.public_key) {
                 Ok(vk) => {
                     self.trusted_keys.insert(node.node_id.clone(), vk);
@@ -226,10 +254,11 @@ impl MeshSecurity {
 
     /// Wire timestamps are clamped to "now": a future `approved_at` would make
     /// trust expiry never fire, and a future `revoked_at` would block every
-    /// later re-pairing. An unparsable value also lands on "now".
+    /// later re-pairing. An unreadable value ([`trust_time`]) also lands on
+    /// "now".
     fn clamp_wire_timestamp(ts: &str) -> String {
-        match chrono::NaiveDateTime::parse_from_str(ts, TRUST_TIMESTAMP_FORMAT) {
-            Ok(parsed) if parsed <= chrono::Utc::now().naive_utc() => ts.to_string(),
+        match trust_time(ts) {
+            Some(parsed) if parsed <= chrono::Utc::now().naive_utc() => ts.to_string(),
             _ => Self::now_timestamp(),
         }
     }
@@ -274,11 +303,15 @@ impl MeshSecurity {
         hex::encode(self.x25519_public.to_bytes())
     }
 
-    /// Czy node jest zaufany? Sprawdza rowniez flage revoking.
-    /// Dwa DashMap contains_key - kazdy na swoim shardzie, zero read-lock
+    /// Czy node jest zaufany? Sprawdza rowniez flage revoking i liste revoked.
+    /// DashMap contains_key - kazdy na swoim shardzie, zero read-lock
     /// contention z zapisami innych node_id.
+    ///
+    /// A revoked node is never trusted, whatever its key says: the key stays
+    /// until the notification is delivered, and a new pairing takes the
+    /// revocation back as its last step.
     pub fn is_trusted(&self, node_id: &str) -> bool {
-        if self.revoking_nodes.contains_key(node_id) {
+        if self.revoking_nodes.contains_key(node_id) || self.is_revoked(node_id) {
             return false;
         }
         self.trusted_keys.contains_key(node_id)
@@ -706,6 +739,36 @@ impl MeshSecurity {
         Ok(stored)
     }
 
+    /// A revocation a trusted peer passed on. It is kept also for a node this
+    /// one has never heard of: otherwise the next `TrustedKeysSync` of a peer
+    /// that missed it would bring the node in. Returns the time to pass on to
+    /// the other peers when it was news here, `None` when it was known already
+    /// or is older than the pairing of the node.
+    pub fn accept_revocation(
+        &self,
+        node_id: &str,
+        revoked_at: Option<&str>,
+    ) -> Result<Option<String>> {
+        // A time that cannot be read is no time (audit R6).
+        let revoked_at = revoked_at.filter(|at| trust_time(at).is_some());
+        if self.is_stale_revocation(node_id, revoked_at) {
+            return Ok(None);
+        }
+        // Without a time of its own it says nothing new about a revoked node;
+        // taking it for a later revocation would pass it round for ever. A
+        // known time that cannot be read is older than any.
+        let known = self.revoked_nodes.get(node_id).map(|e| e.value().clone());
+        let later = |known: &String| {
+            revoked_at.is_some_and(|at| {
+                trust_time(&Self::clamp_wire_timestamp(at)) > trust_time(known)
+            })
+        };
+        if known.as_ref().is_some_and(|known| !later(known)) {
+            return Ok(None);
+        }
+        self.revoke_trust(node_id, revoked_at).map(Some)
+    }
+
     /// Persists a locally originated revocation WITHOUT dropping the trusted
     /// key yet - the admin flow still needs the key to deliver the signed
     /// TrustRevoked notification, and removes it with `unpair` afterwards.
@@ -720,7 +783,8 @@ impl MeshSecurity {
             .revoked_nodes
             .entry(node_id.to_string())
             .and_modify(|current| {
-                if *current < revoked_at {
+                // One that cannot be read is older than any (audit R6).
+                if trust_time(current) < trust_time(&revoked_at) {
                     *current = revoked_at.clone();
                 }
             })
@@ -734,13 +798,13 @@ impl MeshSecurity {
     /// knock a legitimately re-paired node out of the fleet again. A frame
     /// without a timestamp cannot be ordered and is never treated as stale.
     pub fn is_stale_revocation(&self, node_id: &str, revoked_at: Option<&str>) -> bool {
-        let Some(revoked_at) = revoked_at else {
+        let Some(revoked_at) = revoked_at.filter(|at| trust_time(at).is_some()) else {
             return false;
         };
         let revoked_at = Self::clamp_wire_timestamp(revoked_at);
         matches!(
             db::repository::get_trusted_node_approved_at(&self.db, node_id),
-            Ok(Some(approved_at)) if approved_at > revoked_at
+            Ok(Some(approved_at)) if later(&approved_at, &revoked_at)
         )
     }
 
@@ -778,8 +842,8 @@ impl MeshSecurity {
 
     /// Usuwa node z listy revoked (admin re-trust).
     pub fn admin_retrust(&self, node_id: &str) -> Result<()> {
-        self.revoked_nodes.remove(node_id);
         db::repository::remove_revoked_node(&self.db, node_id)?;
+        self.revoked_nodes.remove(node_id);
         info!(node_id = %node_id, "Admin re-trust - usunieto z revoked");
         Ok(())
     }
@@ -878,11 +942,14 @@ impl MeshSecurity {
         // not seen the revocation yet would otherwise re-add it with its next
         // sync. The one legitimate case is a re-pairing approved elsewhere in
         // the fleet AFTER the revocation - its `approved_at` outranks it, and
-        // the revocation is lifted so the node propagates normally again.
+        // the revocation is lifted so the node propagates normally again. An
+        // empty or unreadable `approved_at` is older than any revocation, not
+        // "now" (audit N4).
         if let Some(revoked_at) = self.revoked_nodes.get(node_id).map(|e| e.value().clone()) {
             let approved_after_revocation = origin_approved_at
+                .filter(|ts| trust_time(ts).is_some())
                 .map(Self::clamp_wire_timestamp)
-                .is_some_and(|approved_at| approved_at > revoked_at);
+                .is_some_and(|approved_at| later(&approved_at, &revoked_at));
             if !approved_after_revocation {
                 bail!("node {} is revoked - mesh sync cannot re-trust it", node_id);
             }
@@ -1067,6 +1134,156 @@ mod tests {
         // node_id niehex / zla dlugosc - reject.
         assert!(sec.add_trusted_key("zz", &pubkey, "host", None).is_err());
         assert!(sec.add_trusted_key("gg".repeat(32).as_str(), &pubkey, "host", None).is_err());
+    }
+
+    const OLD: &str = "2026-01-01 00:00:00";
+    const LATER: &str = "2026-01-02 00:00:00";
+    const LATEST: &str = "2026-01-03 00:00:00";
+
+    /// A node other nodes may know: its id and its public key.
+    fn another_node() -> (String, String) {
+        let key = random_node_key_hex();
+        (key[..64].to_string(), key)
+    }
+
+    /// Audit S3-8-1-3 A4: a revocation is kept for a node this one has never
+    /// heard of, so a peer that missed it cannot bring the node in, and it is
+    /// passed on once, not round and round.
+    #[test]
+    fn the_revocation_of_an_unknown_node_is_kept_and_passed_on_once() {
+        let pool = setup_test_db();
+        let sec = MeshSecurity::new(pool.clone(), test_settings_cipher()).unwrap();
+        let (node, key) = another_node();
+        assert_eq!(
+            sec.accept_revocation(&node, Some(LATER))
+                .unwrap()
+                .as_deref(),
+            Some(LATER)
+        );
+        for again in [Some(LATER), Some(OLD), None] {
+            assert_eq!(sec.accept_revocation(&node, again).unwrap(), None);
+        }
+        assert!(sec.add_trusted_key(&node, &key, "", Some(OLD)).is_err());
+        assert!(!sec.is_trusted(&node));
+        let restarted = MeshSecurity::new(pool, test_settings_cipher()).unwrap();
+        assert!(restarted
+            .add_trusted_key(&node, &key, "", Some(OLD))
+            .is_err());
+        assert_eq!(
+            restarted.get_revoked_nodes(),
+            [(node.clone(), LATER.to_string())]
+        );
+
+        // A later one is news, and so is one without a time about a node that
+        // is trusted.
+        let later = restarted.accept_revocation(&node, Some(LATEST)).unwrap();
+        assert_eq!(later.as_deref(), Some(LATEST));
+        let (other, other_key) = another_node();
+        restarted
+            .add_trusted_key(&other, &other_key, "", Some(OLD))
+            .unwrap();
+        assert!(restarted.accept_revocation(&other, None).unwrap().is_some());
+        assert!(restarted.accept_revocation(&other, None).unwrap().is_none());
+        assert!(!restarted.is_trusted(&other));
+    }
+
+    /// Audit N4: a peer that missed the revocation and names a removed node
+    /// without a time of approval, or with one that cannot be read, does not
+    /// bring it back. An approval after the revocation does.
+    #[test]
+    fn an_approval_without_a_readable_time_does_not_restore_a_revoked_node() {
+        let pool = setup_test_db();
+        let sec = MeshSecurity::new(pool, test_settings_cipher()).unwrap();
+        let (node, key) = another_node();
+        sec.add_trusted_key(&node, &key, "host", Some(OLD)).unwrap();
+        assert!(sec.accept_revocation(&node, Some(LATER)).unwrap().is_some());
+        assert!(!sec.is_trusted(&node));
+        for approved_at in [Some(""), Some("yesterday"), Some("2026-13-45 99:00:00"), None] {
+            assert!(
+                sec.add_trusted_key(&node, &key, "", approved_at).is_err(),
+                "{approved_at:?}"
+            );
+            assert!(!sec.is_trusted(&node) && sec.is_revoked(&node), "{approved_at:?}");
+        }
+        sec.add_trusted_key(&node, &key, "", Some(LATEST)).unwrap();
+        assert!(sec.is_trusted(&node) && !sec.is_revoked(&node));
+    }
+
+    /// Audit R6: trust times are compared as times. One without leading
+    /// zeros, which as text sorts after October, is no time: an approval so
+    /// written does not outrank a later revocation, a revocation so written
+    /// is not news, and a stored one so written gives way to any other.
+    #[test]
+    fn trust_times_are_compared_as_times_not_as_text() {
+        const OCTOBER: &str = "2026-10-01 00:00:00";
+        const SEPTEMBER: &str = "2026-9-1 0:0:0";
+        let pool = setup_test_db();
+        let sec = MeshSecurity::new(pool.clone(), test_settings_cipher()).unwrap();
+        let revoked_at = |sec: &MeshSecurity, node: &str| {
+            let mut revoked = sec.get_revoked_nodes().into_iter();
+            revoked.find(|(n, _)| n == node).map(|(_, at)| at)
+        };
+        let (node, key) = another_node();
+        sec.add_trusted_key(&node, &key, "host", Some(OLD)).unwrap();
+        assert!(sec.accept_revocation(&node, Some(OCTOBER)).unwrap().is_some());
+        assert!(sec.add_trusted_key(&node, &key, "", Some(SEPTEMBER)).is_err());
+        assert!(!sec.is_trusted(&node) && sec.is_revoked(&node));
+        assert_eq!(sec.accept_revocation(&node, Some(SEPTEMBER)).unwrap(), None);
+        assert_eq!(revoked_at(&sec, &node).as_deref(), Some(OCTOBER));
+
+        let (other, _) = another_node();
+        db::repository::add_revoked_node(&pool, &other, None, SEPTEMBER).unwrap();
+        let restarted = MeshSecurity::new(pool.clone(), test_settings_cipher()).unwrap();
+        let news = restarted.accept_revocation(&other, Some(OLD)).unwrap();
+        assert_eq!(news.as_deref(), Some(OLD));
+        assert_eq!(revoked_at(&restarted, &other).as_deref(), Some(OLD));
+        let again = MeshSecurity::new(pool, test_settings_cipher()).unwrap();
+        assert_eq!(revoked_at(&again, &other).as_deref(), Some(OLD));
+        assert_eq!(revoked_at(&again, &node).as_deref(), Some(OCTOBER));
+    }
+
+    /// Audit S3-8-1-3 A4: from the moment its revocation is stored a node is
+    /// not trusted, also when this node stops before the removal is done.
+    #[test]
+    fn a_removal_interrupted_by_a_restart_stays_a_removal() {
+        let pool = setup_test_db();
+        let sec = MeshSecurity::new(pool.clone(), test_settings_cipher()).unwrap();
+        let (node, key) = another_node();
+        sec.add_trusted_key(&node, &key, "host", Some(OLD)).unwrap();
+        assert!(sec.is_trusted(&node));
+        sec.record_revocation(&node).unwrap();
+        assert!(!sec.is_trusted(&node));
+
+        let restarted = MeshSecurity::new(pool, test_settings_cipher()).unwrap();
+        assert!(!restarted.is_trusted(&node));
+        assert!(!restarted.trusted_node_ids_snapshot().contains(&node));
+        // Nor does it recommend the node to others.
+        assert!(restarted.get_all_trusted_keys().is_empty());
+        assert!(restarted.is_revoked(&node));
+    }
+
+    /// Audit S3-8-1-3 A4: a person may pair a revoked node again. The old
+    /// revocation, arriving once more from a peer that missed the pairing,
+    /// changes nothing, and neither does a restart in the middle of it.
+    #[test]
+    fn a_new_pairing_outlives_the_old_revocation() {
+        let pool = setup_test_db();
+        let sec = MeshSecurity::new(pool.clone(), test_settings_cipher()).unwrap();
+        let (node, key) = another_node();
+        sec.accept_revocation(&node, Some(OLD)).unwrap();
+        sec.receive_pairing_request(&node, "123456", &key, Default::default())
+            .unwrap();
+        assert!(!sec.is_trusted(&node));
+        sec.confirm_pairing(&node, &key, "host", "person", Default::default())
+            .unwrap();
+        assert!(sec.is_trusted(&node) && !sec.is_revoked(&node));
+        assert_eq!(sec.accept_revocation(&node, Some(LATER)).unwrap(), None);
+        assert!(sec.is_trusted(&node));
+
+        // Stopped after the key was stored, before the revocation went.
+        db::repository::add_revoked_node(&pool, &node, None, LATER).unwrap();
+        let restarted = MeshSecurity::new(pool, test_settings_cipher()).unwrap();
+        assert!(restarted.is_trusted(&node) && !restarted.is_revoked(&node));
     }
 
     /// Three nodes on separate databases that all trust each other, the way a

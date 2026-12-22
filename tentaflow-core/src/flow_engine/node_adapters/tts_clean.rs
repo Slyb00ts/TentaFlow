@@ -65,7 +65,7 @@ impl NodeAdapter for TtsCleanNodeAdapter {
             _ => return Ok(out),
         };
 
-        let cleaned = ctx.tts_cleaning.clean(&text).await?;
+        let cleaned = ctx.tts_cleaning.clean(&text, None).await?;
         out.payload = FlowValue::Text(cleaned);
         Ok(out)
     }
@@ -106,7 +106,7 @@ impl StreamingNodeAdapter for TtsCleanNodeAdapter {
                         let cleaned = if chunk.text_delta.is_empty() {
                             String::new()
                         } else {
-                            match cleaning.clean(&chunk.text_delta).await {
+                            match cleaning.clean(&chunk.text_delta, None).await {
                                 Ok(c) => c,
                                 Err(e) => {
                                     return Some((Err(anyhow!("tts_clean stream: {e}")), upstream))
@@ -115,6 +115,7 @@ impl StreamingNodeAdapter for TtsCleanNodeAdapter {
                         };
                         Some((
                             Ok(EnvelopeDelta::Llm(LlmStreamChunk {
+                                flush_speech: chunk.flush_speech,
                                 choice_index: chunk.choice_index,
                                 text_delta: cleaned,
                                 finish_reason: chunk.finish_reason,

@@ -276,6 +276,20 @@ struct PendingUpload {
     bytes_so_far: u64,
     /// Unix-ts ostatniej aktywności - podstawa GC (kasuj starsze niż TTL).
     last_activity: u64,
+    /// Who started the upload ([`upload_owner`]); every later chunk must
+    /// come from the same owner, so nobody else can extend, cut short or
+    /// finish it under another identity.
+    owner: String,
+}
+
+/// Owner of an upload: the uploading user and the source marker of a
+/// browser upload, empty for the addon's own `document_put_v1`.
+fn upload_owner(uploader_user_id: &str, source: &str) -> String {
+    if uploader_user_id.is_empty() && source.is_empty() {
+        String::new()
+    } else {
+        format!("{uploader_user_id}\u{0}{source}")
+    }
 }
 
 /// Klucz pending uploadu: (org_id, addon_id, doc_id) - instancja izolowana
@@ -319,14 +333,14 @@ fn instance_lock(org_id: &str, addon_id: &str) -> Arc<Mutex<()>> {
         .clone()
 }
 
-/// Kasuje wpis muteksu instancji z mapy. Wołane przy uninstall instancji
+/// Kasuje wpisy muteksu instancji z mapy, we wszystkich organizacjach. Wołane przy uninstall instancji
 /// (`lifecycle::uninstall_instance`), żeby `instance_locks()` nie rosło w
 /// nieskończoność dla nieistniejących już instancji (Bug 3). Wpis to mały
 /// `Arc<Mutex<()>>`; gdy jakaś operacja akurat trzyma `Arc` (mało prawdopodobne
 /// w trakcie uninstall - instancja jest usuwana), jej guard żyje dalej na
 /// własnym `Arc`, a nowy `instance_lock` po skasowaniu utworzy świeży wpis.
-pub fn forget_instance_lock(org_id: &str, addon_id: &str) {
-    instance_locks().remove(&(org_id.to_string(), addon_id.to_string()));
+pub fn forget_instance_locks(addon_id: &str) {
+    instance_locks().retain(|(_, addon), _| addon != addon_id);
 }
 
 /// Ścieżka pliku „finalizing" dla `doc_id`. Finalizacja renamuje
@@ -660,6 +674,7 @@ fn start_new_upload(
     chunk_len_u64: u64,
     addon_id: &str,
     doc_id: &str,
+    owner: &str,
 ) -> Result<PutOutcome, (&'static str, AbiError)> {
     let (org_id, _, _) = acc_key;
     if pending_count_for_instance(map, org_id, addon_id) >= MAX_PENDING_UPLOADS_PER_INSTANCE {
@@ -697,6 +712,7 @@ fn start_new_upload(
             next_index: 1,
             bytes_so_far: chunk_len_u64,
             last_activity: now_unix(),
+            owner: owner.to_owned(),
         },
     );
     if input.total_chunks == 1 {
@@ -868,6 +884,23 @@ pub fn accept_upload_chunk_host(
     let acc_key = (org_id.to_string(), addon_id.to_string(), doc_id.clone());
     let part_path = partial_path(&dir, &doc_id);
     let chunk_len_u64 = chunk.len() as u64;
+    let owner = upload_owner(uploader_user_id, source);
+
+    // A finished document of another uploader (or source) is never replaced
+    // by an upload that happens to use the same id.
+    if seq == 0 {
+        let previous: Option<(String, String)> = open_registry(&dir)
+            .map_err(|_| ("registry_open_failed", AbiError::Operation))?
+            .query_row(
+                "SELECT uploader_user_id, source FROM documents WHERE doc_id = ?1",
+                rusqlite::params![doc_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        if previous.is_some_and(|(uploader, src)| upload_owner(&uploader, &src) != owner) {
+            return Err(("document_owned_by_another_uploader", AbiError::Permission));
+        }
+    }
 
     let input = DocumentPutInput {
         doc_id: doc_id.clone(),
@@ -900,8 +933,12 @@ pub fn accept_upload_chunk_host(
                     chunk_len_u64,
                     addon_id,
                     &doc_id,
+                    &owner,
                 )
             }
+        } else if map.get(&acc_key).is_some_and(|p| p.owner != owner) {
+            // Another owner's upload: refused without touching it.
+            Err(("upload_owned_by_another_uploader", AbiError::Permission))
         } else {
             let total_pending = total_pending_bytes(&map);
             let matches_seq = matches!(
@@ -1215,6 +1252,7 @@ pub fn document_put_v1(
                     chunk_len_u64,
                     &addon_id,
                     &doc_id,
+                    "",
                 )
             } else {
                 start_new_upload(
@@ -1228,6 +1266,7 @@ pub fn document_put_v1(
                     chunk_len_u64,
                     &addon_id,
                     &doc_id,
+                    "",
                 )
             }
         } else {
@@ -1238,7 +1277,10 @@ pub fn document_put_v1(
                 map.get(&acc_key),
                 Some(p) if p.next_index == input.chunk_index && p.total_chunks == input.total_chunks
             );
-            if !matches_seq {
+            if map.get(&acc_key).is_some_and(|p| !p.owner.is_empty()) {
+                // A browser upload under this id: not the addon's to touch.
+                Err(("upload_owned_by_another_uploader", AbiError::Permission))
+            } else if !matches_seq {
                 if let Some(p) = map.remove(&acc_key) {
                     let _ = std::fs::remove_file(&p.path);
                 }
@@ -2161,7 +2203,7 @@ pub fn document_list_v1(
 pub mod test_api {
     pub use super::{
         accept_upload_chunk_host, blob_path, commit_document_row, current_storage_bytes,
-        document_storage_limit_mb, documents_dir, forget_instance_lock, hash_file_streaming,
+        document_storage_limit_mb, documents_dir, hash_file_streaming,
         open_registry, partial_path, purge_orphan_partials, set_root_override,
         sweep_abandoned_pending, tmp_dir, validate_doc_id, HostUploadOutcome, DOCUMENT_CHUNK_BYTES,
         MAX_PENDING_UPLOADS_PER_INSTANCE, MAX_PENDING_UPLOAD_BYTES, PENDING_TTL_SECS,
@@ -2342,6 +2384,7 @@ mod tests {
                     next_index: 1,
                     bytes_so_far: 15,
                     last_activity: now_unix().saturating_sub(PENDING_TTL_SECS + 10),
+                    owner: String::new(),
                 },
             );
         }
@@ -2377,6 +2420,7 @@ mod tests {
                         next_index: 1,
                         bytes_so_far: 1,
                         last_activity: now_unix(),
+                        owner: String::new(),
                     },
                 );
             }
@@ -2633,6 +2677,7 @@ mod tests {
                 next_index: 1,
                 bytes_so_far: chunk.len() as u64,
                 last_activity: now_unix(),
+                owner: String::new(),
             },
         );
         Ok(())
@@ -3244,6 +3289,42 @@ mod tests {
         // Zwykły dokument (bez markera) widoczny dla każdego usera instancji.
         assert!(read_full_document("org-default", "alpha", &plain_ref, Some("user-b")).is_ok());
 
+        pending_uploads()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        set_root_override(None);
+    }
+
+    /// An upload belongs to the user (and source) that started it: another
+    /// user can neither continue it, nor cut it short, nor replace the
+    /// finished document under the same upload id.
+    #[test]
+    fn host_upload_is_bound_to_its_uploader() {
+        let _lock = override_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempdir().unwrap();
+        let _g = set_root_override(Some(tmp.path().to_path_buf()));
+        let chunk = |seq: u32, user: &str| {
+            accept_upload_chunk_host(
+                "org-default",
+                "alpha",
+                "u-own",
+                "audio/webm",
+                seq,
+                2,
+                b"voice",
+                0,
+                "audio_capture",
+                user,
+            )
+        };
+        chunk(0, "user-a").unwrap();
+        assert!(matches!(chunk(1, "user-b"), Err((_, AbiError::Permission))));
+        assert!(matches!(
+            chunk(1, "user-a"),
+            Ok(HostUploadOutcome::Finalized { .. })
+        ));
+        assert!(matches!(chunk(0, "user-b"), Err((_, AbiError::Permission))));
         pending_uploads()
             .lock()
             .unwrap_or_else(|e| e.into_inner())

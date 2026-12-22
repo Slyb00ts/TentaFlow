@@ -212,6 +212,11 @@ pub struct NodeInfo {
     /// cannot express that third state, which is why this one is an `Option`.
     #[serde(default)]
     pub docker_available: Option<bool>,
+    /// `SYNC_FEATURE_*` bits of the sending node's sync runtime
+    /// (`crate::sync::runtime::SYNC_FEATURES`). A peer built before the field
+    /// sends none, which reads as 0: no feature is ever assumed.
+    #[serde(default)]
+    pub sync_features: u32,
 }
 
 /// Informacje o kontenerze Docker peera
@@ -278,6 +283,9 @@ pub struct HeartbeatMetrics {
     /// process is on the other end. 0: a peer built before this field.
     #[serde(default)]
     pub incarnation: u64,
+    /// A tie-break can leave a session whose initial Hello was missed.
+    #[serde(default)]
+    pub document_features: u8,
 }
 
 /// Broadcast z lista modeli zaladowanych/dostepnych na nodzie. Wysylany co
@@ -1483,6 +1491,7 @@ mod tests {
             supports_process_sandbox: sandbox.0,
             process_sandbox_cause: sandbox.1,
             docker_available,
+            sync_features: crate::sync::runtime::SYNC_FEATURES,
         }
     }
 
@@ -1504,6 +1513,7 @@ mod tests {
                 Some("supports_process_sandbox")
                     | Some("process_sandbox_cause")
                     | Some("docker_available")
+                    | Some("sync_features")
             )
         });
         let mut old_bytes = Vec::new();
@@ -1512,6 +1522,10 @@ mod tests {
         assert_eq!(decoded.supports_process_sandbox, None);
         assert_eq!(decoded.process_sandbox_cause, None);
         assert_eq!(decoded.docker_available, None);
+        // An old peer is never taken for one that applies the default core
+        // policies: the sender would skip sending it again what it holds as
+        // placeholders (TB-08 review, W1).
+        assert_eq!(decoded.sync_features, 0);
 
         let store = MeshPeerStore::new();
         store.update_node_info(&node, &decoded);

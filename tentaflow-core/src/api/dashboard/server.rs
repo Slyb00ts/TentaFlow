@@ -199,7 +199,7 @@ impl DashboardServer {
         self
     }
 
-    /// Ustawia AddonManager - udostepnia ui_panels cache dla Apps menu.
+    /// Ustawia AddonManager - UI actions, panel lifecycle and the Apps menu.
     pub fn with_addon_manager(
         mut self,
         addon_manager: Option<Arc<crate::addon::AddonManager>>,
@@ -539,12 +539,18 @@ fn make_static_response_with_origin(
     // Add security headers for HTML content to prevent framing and clickjacking.
     // CSP with frame-ancestors 'none' + base-uri 'self' + object-src 'none' prevents
     // embedding and restricts object/embed tags. X-Frame-Options is a legacy fallback.
+    // img-src keeps the browser from fetching images off foreign hosts (a note or an
+    // addon embedding `https://tracker/x.png` would reveal who reads it and when);
+    // external images are fetched through Core instead. data: and blob: cover inline
+    // base64 previews, CSS icons and object URLs of attachments and screenshots.
+    // font-src: the dashboard fonts are served from `www/fonts`, so no page asks a
+    // font host who is using it; data: covers fonts inlined by bundled stylesheets.
     if content_type.contains("text/html") {
         builder = builder
             .header("X-Frame-Options", "DENY")
             .header(
                 "Content-Security-Policy",
-                "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+                "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; img-src 'self' data: blob:; font-src 'self' data:",
             );
     }
 
@@ -1031,6 +1037,9 @@ pub fn build_app_state(
                 .clone()
         }
     };
+    if let Some(checker) = &permission_checker {
+        checker.attach_ui_sessions(&ui_sessions);
+    }
     let meeting_manager =
         crate::meeting::MeetingManager::new(db.clone(), Some(service_manager.clone()));
     let live_handles = service_manager.live_handles.clone();
@@ -1060,7 +1069,12 @@ pub fn build_app_state(
             crate::processes::simulation::SimulationRegistry::new(),
         ),
         agent_run_manager: crate::agents::agent_run_manager_global(),
+        page_origin: std::sync::OnceLock::new(),
     });
+    crate::dispatch::ui_channel::install_stream_completion(
+        &state,
+        crate::dispatch::ui_lanes::global(),
+    );
     state
 }
 
@@ -1227,10 +1241,11 @@ pub async fn handle_request(
 
         // Extract (user_id, role) z JWT claims + DB lookup zeby propagowac
         // do dispatch ctx. Role z DB jest Zero Trust (nie z JWT).
-        let (user_id, role) = match extract_ws_user_session(req.headers(), &db, &settings_cipher) {
-            Some((id, r)) => (Some(id), r),
-            None => (None, None),
-        };
+        let (user_id, role, login) =
+            match extract_ws_user_session(req.headers(), &db, &settings_cipher) {
+                Some((id, r, login)) => (Some(id), r, Some(login)),
+                None => (None, None, None),
+            };
 
         // Reuse jwt_secret jako HMAC key dla resume tokens (rotacja sekretu
         // automatycznie unieważnia wszystkie outstanding tokens - pozadane).
@@ -1261,6 +1276,13 @@ pub async fn handle_request(
             port_allocator.clone(),
             mesh_services_registry.clone(),
         );
+        // The page that opens the socket, as the browser names it; a page
+        // cannot choose it.
+        if let Some(page) = req.headers().get(hyper::header::ORIGIN) {
+            if let Ok(page) = page.to_str() {
+                let _ = app_state.page_origin.set(page.to_string());
+            }
+        }
 
         let upgrade = hyper::upgrade::on(&mut req);
 
@@ -1273,6 +1295,7 @@ pub async fn handle_request(
                         io,
                         user_id,
                         role,
+                        login,
                         resume_secret,
                         app_state,
                         client_ip,
@@ -3077,7 +3100,7 @@ fn extract_ws_user_session(
     headers: &hyper::HeaderMap,
     db: &DbPool,
     settings_cipher: &crate::crypto::SettingsCipher,
-) -> Option<(String, Option<String>)> {
+) -> Option<(String, Option<String>, uuid::Uuid)> {
     let jwt_secret = db::repository::get_setting_secure(db, "jwt_secret", settings_cipher)
         .ok()
         .flatten()?;
@@ -3115,7 +3138,7 @@ fn extract_ws_user_session(
         "user".to_string()
     };
 
-    Some((claims.user_id, Some(role)))
+    Some((claims.user_id, Some(role), claims.jti))
 }
 
 /// What one startup reconciliation pass repaired. Returned rather than only
@@ -3377,6 +3400,25 @@ mod tests {
             .expect("active user gets a session");
         assert_eq!(session.0, active_id);
         assert_eq!(session.1.as_deref(), Some("user"));
+        let login = session.2;
+        let mut unsigned =
+            serde_json::to_value(auth::validate_jwt(&active_token, secret).unwrap()).unwrap();
+        unsigned.as_object_mut().unwrap().remove("jti");
+        let missing_login = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &unsigned,
+            &jsonwebtoken::EncodingKey::from_secret(secret.as_bytes()),
+        )
+        .unwrap();
+        assert!(auth::validate_jwt(&missing_login, secret).is_err());
+        let another = auth::generate_jwt(&active_id, "alice", secret, 1, false).unwrap();
+        let login_of = |token| {
+            extract_ws_user_session(&header_map_with_bearer(token), &db, &cipher)
+                .unwrap()
+                .2
+        };
+        assert_eq!(login_of(&active_token), login);
+        assert_ne!(login_of(&another), login);
 
         let bootstrap_token = auth::generate_jwt(&active_id, "alice", secret, 1, true)
             .expect("bootstrap jwt");

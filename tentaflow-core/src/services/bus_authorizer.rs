@@ -55,7 +55,7 @@
 //     key - `Admin` (topic create/delete/config, ACL and data-hiding edits,
 //     auto-creation, DLQ retry/discard, group pause/reset) is refused
 //     whatever rows exist;
-//   * reserved `__`-prefixed topics (the DLQ, `__bus.metrics`) are refused -
+//   * reserved `__`-prefixed topics (the DLQ, `__bus.bridge-status`) are refused -
 //     they are broker infrastructure, never an external system's contract;
 //   * the key must still exist, be active and be a GENERAL key: a user-bound
 //     key reaches the REST as its user, and a revoked key's leftover rows
@@ -81,10 +81,10 @@
 // `<topic>` can administer its DLQ, without a separate ACL row ever having
 // to exist for a topic name nobody edits ACLs on directly.
 //
-// SYSTEM_ACTOR rule (PLAN §8.4/M4 - `__bus.metrics` rollup): unlike DLQ
-// auto-send, which piggybacks on a real caller's own existing Consume
-// rights on a source topic, the metrics rollup timer has no human/addon
-// principal behind it at all - it is `BusService`'s own background thread.
+// SYSTEM_ACTOR rule (PLAN §8.4/M4): unlike DLQ auto-send, which piggybacks
+// on a real caller's own existing Consume rights on a source topic, the
+// bridge status writer has no human/addon principal behind it at all - it
+// is the broker's own background work.
 // `SYSTEM_ACTOR` is a bypass reserved for exactly that case: broker-internal
 // code publishing/consuming a topic under the `__` reserved prefix. It is
 // NOT reachable from any external input - every real dispatch-layer/addon
@@ -699,7 +699,7 @@ mod tests {
             .is_err());
         let as_system = key_ctx("org-1", SYSTEM_ACTOR);
         assert!(auth
-            .authorize(&as_system, BusAction::Consume, "__bus.metrics")
+            .authorize(&as_system, BusAction::Consume, "__bus.bridge-status")
             .is_err());
     }
 }

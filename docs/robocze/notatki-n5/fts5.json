@@ -1,0 +1,80 @@
+{
+  "sqlite": "3.54.0",
+  "sha256_jsonl": "1585f241cb0d5270af3383d7547512db50f0f91b23a329624a29c692593bd81f",
+  "index_seconds": 6.595,
+  "cases": {
+    "private": {
+      "rare": {
+        "n": 2000,
+        "p50_ms": 0.0424,
+        "p95_ms": 0.0909,
+        "p99_ms": 0.1235
+      },
+      "broad": {
+        "n": 200,
+        "p50_ms": 7.4021,
+        "p95_ms": 7.653,
+        "p99_ms": 7.8615
+      },
+      "matches": 5000000,
+      "visible": 25133,
+      "visible_fraction": 0.0050266,
+      "recall_if_filter_after_limit": 0.005
+    },
+    "mixed": {
+      "rare": {
+        "n": 2000,
+        "p50_ms": 0.0432,
+        "p95_ms": 0.0835,
+        "p99_ms": 0.1183
+      },
+      "broad": {
+        "n": 200,
+        "p50_ms": 8.584,
+        "p95_ms": 9.2597,
+        "p99_ms": 9.4233
+      },
+      "matches": 5000000,
+      "visible": 145081,
+      "visible_fraction": 0.0290162,
+      "recall_if_filter_after_limit": 0.005
+    },
+    "narrow": {
+      "rare": {
+        "n": 2000,
+        "p50_ms": 0.0441,
+        "p95_ms": 0.0869,
+        "p99_ms": 0.1091
+      },
+      "broad": {
+        "n": 200,
+        "p50_ms": 8.0128,
+        "p95_ms": 8.3524,
+        "p99_ms": 8.8707
+      },
+      "matches": 5000000,
+      "visible": 50185,
+      "visible_fraction": 0.010037,
+      "recall_if_filter_after_limit": 0.01
+    },
+    "full": {
+      "rare": {
+        "n": 2000,
+        "p50_ms": 0.0449,
+        "p95_ms": 0.1241,
+        "p99_ms": 0.1944
+      },
+      "broad": {
+        "n": 200,
+        "p50_ms": 57.7294,
+        "p95_ms": 79.478,
+        "p99_ms": 105.3248
+      },
+      "matches": 5000000,
+      "visible": 5000000,
+      "visible_fraction": 1.0,
+      "recall_if_filter_after_limit": 1.0
+    }
+  },
+  "mixed_pairs": 39800
+}

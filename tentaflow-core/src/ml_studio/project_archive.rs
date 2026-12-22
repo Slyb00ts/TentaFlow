@@ -503,13 +503,18 @@ fn hex(bytes: &[u8]) -> String {
 // Export
 // ---------------------------------------------------------------------------
 
+pub enum ExportKind {
+    Project(ExportOptions),
+    Speech,
+}
+
 /// Starts an async export of `project_id` into `dest_zip`. Returns the job id used
 /// for progress polling. Rejected when an export of the same project is already
 /// running or the caller is not a member of the project.
 pub fn spawn_export(
     project_id: String,
     owner_user_id: String,
-    opts: ExportOptions,
+    kind: ExportKind,
     dest_zip: PathBuf,
 ) -> Result<String> {
     if super::repository::member_role(&project_id, &owner_user_id)?.is_none() {
@@ -531,16 +536,20 @@ pub fn spawn_export(
         let jid = job_task.clone();
         // Hashing and copying gigabytes is blocking work - keep it off the async worker.
         let result = tokio::task::spawn_blocking(move || {
-            run_export(&job_task, &project_id, opts, &dest_zip)
+            match kind {
+                ExportKind::Project(opts) => export_into(Some(&job_task), &project_id, opts, &dest_zip)
+                    .map(|summary| summary.archive_bytes),
+                ExportKind::Speech => export_speech(&job_task, &project_id, &dest_zip),
+            }
         })
         .await;
         match result {
-            Ok(Ok(summary)) => {
+            Ok(Ok(archive_bytes)) => {
                 update_progress(&jid, |p| {
                     p.status = "succeeded".to_string();
                     p.phase = "writing".to_string();
                     p.files_done = p.files_total;
-                    p.bytes_done = summary.archive_bytes;
+                    p.bytes_done = archive_bytes;
                 });
             }
             Ok(Err(err)) => {
@@ -564,13 +573,45 @@ pub fn spawn_export(
     Ok(job_id)
 }
 
-fn run_export(
-    job_id: &str,
-    project_id: &str,
-    opts: ExportOptions,
-    dest_zip: &Path,
-) -> Result<ExportSummary> {
-    export_into(Some(job_id), project_id, opts, dest_zip)
+fn export_speech(job: &str, project: &str, dest: &Path) -> Result<u64> {
+    let dir = dest.parent().context("missing export directory")?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = tempfile::NamedTempFile::new_in(dir)?;
+    let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(tmp.as_file()));
+    let pool = super::db::pool()?;
+    let clips = {
+        let conn = pool.read()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, revision FROM speech_samples
+             WHERE project_id=?1 AND state='approved' ORDER BY id",
+        )?;
+        let rows = stmt.query_map([project], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if clips.is_empty() {
+        bail!("Brak zatwierdzonych nagrań");
+    }
+    update_progress(job, |p| p.files_total = clips.len() as u64);
+    let mut manifest = Vec::new();
+    for (id, revision) in clips {
+        let (wav, text, ms): (Vec<u8>, String, i64) = pool.read()?.query_row(
+            "SELECT wav, transcript, duration_ms FROM speech_samples
+             WHERE id=?1 AND revision=?2 AND project_id=?3 AND state='approved'",
+            params![id, revision, project],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).context("Zmieniono próbkę podczas eksportu. Ponów eksport.")?;
+        let name = format!("{id}.wav");
+        zip.start_file(&name, stored_options())?;
+        zip.write_all(&wav)?;
+        writeln!(manifest, "{}", json!({
+            "audio_filepath": name, "text": text, "duration": ms as f64 / 1000.0
+        }))?;
+        update_progress(job, |p| p.files_done += 1);
+    }
+    zip.start_file("train.jsonl", deflated_options())?;
+    zip.write_all(&manifest)?;
+    zip.finish()?.flush()?;
+    Ok(tmp.persist(dest)?.metadata()?.len())
 }
 
 /// Writes a self-contained archive of `project_id` to `dest_zip`. Authorization is

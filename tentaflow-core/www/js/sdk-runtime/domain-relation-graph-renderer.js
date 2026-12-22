@@ -10,9 +10,8 @@
 // {node_id}/{edge_id} w detail) idą wprost do dispatcher-a przez
 // applyEventHandlers - komponent JEST root elementem.
 //
-// Spec ref: docs/ADDON_UI_COMPONENT_CATALOG_v1.md §0x0703 + inline.rs
-// GraphNode/GraphEdge. RelationGraph nie ma typed structu w sdk-spec -
-// FieldMap jest walidowany tutaj wg katalogu.
+// Spec ref: docs/ADDON_UI_COMPONENT_CATALOG_v1.md §0x0703, typed struct
+// tentaflow-sdk-spec protocol/ui/domain/graph.rs + inline.rs GraphNode/GraphEdge.
 // =============================================================================
 
 import {
@@ -27,7 +26,7 @@ import {
 
 export const RELATION_GRAPH_TAG = 0x0703;
 
-const RELATION_GRAPH_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
+const RELATION_GRAPH_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6]);
 const GRAPH_LAYOUTS = new Set(['force_directed', 'hierarchical', 'radial', 'manual']);
 
 function requireU32(v, ctx) {
@@ -75,7 +74,7 @@ export function readGraphNodes(store, path) {
     }
     if (seen.has(n.id)) continue;
     seen.add(n.id);
-    out.push({
+    const node = {
       id: n.id,
       label: readLabel(n.label, store),
       nodeType: typeof n.node_type === 'string' ? n.node_type : '',
@@ -83,7 +82,14 @@ export function readGraphNodes(store, path) {
       icon: n.icon ?? null,
       x: finiteOrNull(n.x),
       y: finiteOrNull(n.y),
-    });
+    };
+    for (const key of ['group', 'project', 'owner', 'folder']) {
+      if (typeof n[key] === 'string') node[key] = n[key];
+    }
+    if (Array.isArray(n.tags)) node.tags = n.tags.filter(tag => typeof tag === 'string');
+    if (n.date != null) node.date = finiteOrNull(n.date);
+    if (n.weight != null) node.weight = finiteOrNull(n.weight);
+    out.push(node);
   }
   return out;
 }
@@ -113,6 +119,7 @@ export function readGraphEdges(store, path) {
       weight: finiteOrNull(e.weight),
       tone: toneOrNull(e.tone),
       dashed: e.style === 'dashed',
+      edgeType: typeof e.edge_type === 'string' ? e.edge_type : undefined,
     });
   }
   return out;
@@ -146,6 +153,11 @@ function renderRelationGraph(component, ctx) {
 
   const el = document.createElement('tf-relation-graph');
   el.classList.add('tf-relation-graph');
+  const controls = ctx.readField(component.fields, 6);
+  el.controls = controls == null ? false : requireBool(controls, 'RelationGraph.controls');
+  // This tag delegates navigation through node_click. A second "Open"
+  // action would have no host route without a KnowledgeView handle.
+  el.canOpenNode = () => false;
   el.layout = layout;
   el.interactive = interactive;
   el.maxNodes = maxNodes;

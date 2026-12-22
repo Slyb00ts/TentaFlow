@@ -114,6 +114,9 @@ pub struct ProjectAccessWire {
     pub can_manage_settings: bool,
     #[serde(default)]
     pub ended: bool,
+    /// Knowledge access from membership alone, excluding the app admin override.
+    #[serde(default)]
+    pub can_read_linked_notes: bool,
 }
 
 impl ProjectAccessWire {

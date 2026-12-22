@@ -13,20 +13,27 @@
 // leader re-elected in a new term feeds a follower records of the old one,
 // and those records keep their old epoch here.
 //
-// Crash safety is the ordering at the two call sites, not this file:
-// `Partition` persists an entry for a new epoch BEFORE the first record of
-// that epoch is written (a crash leaves the table claiming at most the one
-// record that was about to land), and trims the table BEFORE a truncate cuts
-// records (a crash leaves the table describing fewer records than the log -
-// an older, never a newer, last epoch). `Partition::open` trims whatever
-// lies past the recovered log end.
+// Crash safety is one rule at the call sites, not this file: the table on disk
+// never lacks the entry of a record on disk. `Partition` persists an entry for
+// a new epoch BEFORE the first record of that epoch is written, and drops
+// entries only AFTER the records they name are durably gone - cut by a
+// truncate, or taken back after a failed append. A crash in between leaves an
+// entry too many, which `Partition::open` handles: one past the recovered log
+// end named records that are gone and goes, one exactly at it is a true claim
+// (below) and stays. The other order would leave records that read as an
+// OLDER epoch than they were written in, and that is not the safe side: a
+// leader whose last record is of that older epoch takes them for its own
+// (`LogPosition::kept_end_in`), and a log that ranks too low lets a candidate
+// without its acknowledged records win.
 //
 // Format, little-endian:
 // `[u32 magic][u16 ver][u32 count]{count × [u32 epoch][u64 start_offset]}[u32 crc32c]`.
 // Written like `partition.meta`: temp file, fsync, rename, directory fsync.
-// A missing or corrupt file reads as an empty table: every record then has
-// epoch 0, which ranks this log below every term and makes the next leader
-// reconcile it to its committed offset - the conservative reading.
+// A missing file is an empty table, every record of epoch 0: a partition that
+// was never replicated, or was last written before this file existed. A file
+// that is there and cannot be read or decoded is an error, and the partition
+// does not open (`read_epochs`): read as epoch 0 too, it would lose elections
+// to logs that lack what this copy acknowledged.
 //
 // CLAIMS. An entry may start exactly at the log end, with no record behind
 // it yet: "this log is a prefix of that epoch's leader chain, and that
@@ -41,10 +48,10 @@
 // restart; only a cut below it (`truncated_to`) or the first record at its
 // offset (`with_record`) replaces it.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::error::{BusError, Result};
+use crate::meta::replace_file;
 
 const MAGIC: u32 = 0x5442_4531; // "TBE1"
 const VERSION: u16 = 1;
@@ -71,7 +78,8 @@ impl EpochTable {
     }
 
     /// The epoch of the record at `offset`: the latest entry starting at or
-    /// before it, `0` before the first entry.
+    /// before it, `0` before the first entry. At the log end, the epoch of the
+    /// claim there, or of the last record without one.
     pub fn epoch_at(&self, offset: u64) -> u32 {
         let idx = self.entries.partition_point(|&(_, start)| start <= offset);
         if idx == 0 {
@@ -116,6 +124,16 @@ impl EpochTable {
         Some((self.entries[idx].1, end))
     }
 
+    /// The entries that hold the records of a log ending at `log_end`, from the
+    /// one with the record right below `offset` on. A claim is left out: it
+    /// holds no record.
+    pub fn records_from(&self, offset: u64, log_end: u64) -> Vec<(u32, u64)> {
+        let starting_below = |end: u64| self.entries.partition_point(|&(_, start)| start < end);
+        let to = starting_below(log_end);
+        let from = starting_below(offset).saturating_sub(1).min(to);
+        self.entries[from..to].to_vec()
+    }
+
     /// The table after a record of `epoch` lands at `offset` (the log
     /// end), or `None` when the table does not change (same epoch as the
     /// last entry). An epoch below the last record's is refused: records of
@@ -143,7 +161,13 @@ impl EpochTable {
                 offset,
             });
         }
-        next.entries.push((epoch, offset));
+        // Under the claim the log may already end in this very epoch (a node
+        // claimed its own term, never wrote in it, and is fed on by a later
+        // leader): its records simply go on. A second entry would end the
+        // epoch at `offset` and make the file unreadable.
+        if next.entries.is_empty() || epoch > last {
+            next.entries.push((epoch, offset));
+        }
         Ok(Some(next))
     }
 
@@ -228,8 +252,14 @@ impl EpochTable {
             let epoch = u32::from_le_bytes(buf[at..at + 4].try_into().unwrap());
             let start = u64::from_le_bytes(buf[at + 4..at + 12].try_into().unwrap());
             if let Some(&(prev_epoch, prev_start)) = entries.last() {
-                if epoch <= prev_epoch || start < prev_start {
+                if epoch < prev_epoch || start < prev_start {
                     return None;
+                }
+                // v0.6.0-beta wrote an epoch twice when its records went on
+                // under a replaced claim (`with_record`). Refusing the file
+                // would keep the partition closed after an upgrade.
+                if epoch == prev_epoch {
+                    continue;
                 }
             }
             entries.push((epoch, start));
@@ -240,46 +270,21 @@ impl EpochTable {
 
 /// Writes `table` to `dir`'s `partition.epochs` atomically.
 pub fn write_epochs(dir: &Path, table: &EpochTable) -> Result<()> {
-    let tmp = tmp_path(dir);
-    let final_path = epochs_path(dir);
-    {
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&tmp)
-            .map_err(|e| BusError::io(&tmp, e))?;
-        f.write_all(&table.encode())
-            .map_err(|e| BusError::io(&tmp, e))?;
-        f.sync_all().map_err(|e| BusError::io(&tmp, e))?;
-    }
-    std::fs::rename(&tmp, &final_path).map_err(|e| BusError::io(&final_path, e))?;
-    std::fs::File::open(dir)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| BusError::io(dir, e))?;
-    Ok(())
+    replace_file(dir, &tmp_path(dir), &epochs_path(dir), &table.encode())
 }
 
-/// Reads `dir`'s `partition.epochs`; a missing or corrupt file is an empty
-/// table (see the module doc for why that is the conservative reading).
-pub fn read_epochs(dir: &Path) -> EpochTable {
+/// Reads `dir`'s `partition.epochs`: an empty table when there is no such
+/// file, an error when there is one that cannot be read or decoded (see the
+/// module doc).
+pub fn read_epochs(dir: &Path) -> Result<EpochTable> {
     let path = epochs_path(dir);
     match std::fs::read(&path) {
-        Ok(bytes) => EpochTable::decode(&bytes).unwrap_or_else(|| {
-            tracing::warn!(
-                path = %path.display(),
-                "partition.epochs is corrupt; every record reads as epoch 0 until rewritten"
-            );
-            EpochTable::default()
+        Ok(bytes) => EpochTable::decode(&bytes).ok_or(BusError::SidecarDamaged {
+            path,
+            lost: "under which leaders its messages were written",
         }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => EpochTable::default(),
-        Err(e) => {
-            tracing::warn!(
-                path = %path.display(), error = %e,
-                "failed to read partition.epochs; every record reads as epoch 0 until rewritten"
-            );
-            EpochTable::default()
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(EpochTable::default()),
+        Err(e) => Err(BusError::io(path, e)),
     }
 }
 
@@ -306,5 +311,35 @@ mod tests {
                 offset: 5
             })
         ));
+    }
+
+    /// A node led term 4 without writing, and the leader of term 5 feeds it
+    /// the records of term 3 it still lacked: one span of term 3, readable
+    /// after a restart.
+    #[test]
+    fn records_that_go_on_under_a_replaced_claim_stay_one_span() {
+        let claimed = table(&[(3, 2)]).with_claim(4, 6).unwrap();
+        let fed = claimed.with_record(3, 6).unwrap().unwrap();
+        assert_eq!(fed, table(&[(3, 2)]));
+        assert_eq!(fed.span_of(3, 8), Some((2, 8)));
+        assert_eq!(EpochTable::decode(&fed.encode()), Some(fed));
+    }
+
+    #[test]
+    fn the_records_from_an_offset_on_begin_with_the_one_below_it() {
+        let t = table(&[(2, 3), (5, 6), (7, 9)]);
+        assert_eq!(t.records_from(6, 12), [(2, 3), (5, 6), (7, 9)]);
+        assert_eq!(t.records_from(7, 12), [(5, 6), (7, 9)]);
+        assert_eq!(t.records_from(12, 12), [(7, 9)]);
+        assert_eq!(t.records_from(2, 12), t.entries(), "epoch 0 has no entry");
+        assert_eq!(t.records_from(9, 9), [(5, 6)], "a claim holds no record");
+        assert_eq!(table(&[]).records_from(0, 0), []);
+    }
+
+    #[test]
+    fn a_file_that_names_an_epoch_twice_reads_as_one_span() {
+        let written = table(&[(3, 2), (3, 6), (4, 8)]).encode();
+        assert_eq!(EpochTable::decode(&written), Some(table(&[(3, 2), (4, 8)])));
+        assert_eq!(EpochTable::decode(&table(&[(3, 2), (2, 6)]).encode()), None);
     }
 }

@@ -6029,8 +6029,13 @@ pub fn ml_studio_project_export_start(
         include_models: payload.include_models,
         include_history: payload.include_history,
     };
+    let export = if payload.speech_only {
+        project_archive::ExportKind::Speech
+    } else {
+        project_archive::ExportKind::Project(opts)
+    };
     let job_id =
-        project_archive::spawn_export(payload.project_id.clone(), org.user_id.clone(), opts, dest)
+        project_archive::spawn_export(payload.project_id.clone(), org.user_id.clone(), export, dest)
             .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
     export_refs()
         .lock()
@@ -6826,4 +6831,27 @@ mod policy_tests {
             "handlers without a matrix gate call: {ungated:?}"
         );
     }
+}
+
+#[handler(variant = "MlStudioSpeechRequest", since = (1, 0))]
+#[policy(UserSession)]
+#[observed]
+pub fn ml_studio_speech(
+    req: &MessageBody,
+    ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    let MessageBody::MlStudioBody(MlStudioPayload::SpeechRequest { command_json }) = req else {
+        return Err(ProtocolError::bad_request("expected MlStudioSpeechRequest"));
+    };
+    let org = require_write(ctx)?;
+    let command = serde_json::from_str::<crate::ml_studio::speech::Command>(command_json)
+        .map_err(|_| ProtocolError::bad_request("Invalid speech command"))?;
+    if let Some(project) = command.project() {
+        require_project_editor(&org.user_id, project)?;
+    }
+    let result = crate::ml_studio::speech::execute(command, &org.user_id, &org.org_id)
+        .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+    Ok(MessageBody::MlStudioBody(MlStudioPayload::SpeechResponse {
+        result_json: result.to_string(),
+    }))
 }

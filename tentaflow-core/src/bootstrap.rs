@@ -79,6 +79,9 @@ pub struct CoreNode {
     /// Set by `start_background_services`; awaited by `shutdown` before the
     /// WAL checkpoint.
     sla_evaluator: Option<tokio::task::JoinHandle<()>>,
+    /// The once-a-minute dump of the traffic statistics; awaited by `shutdown`
+    /// so the last partial minute reaches its file.
+    traffic_stats: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Freezes the process-wide settings taken from the config, opens the core
@@ -163,10 +166,31 @@ pub fn init_core_state(
         error!("Event log initialisation failed: {}", e);
         e
     })?;
-    match db::repository::ensure_default_core_sync_policies(db) {
-        Ok(n) if n > 0 => info!("Sync Ledger zasiał {} domyślnych polityk core", n),
-        Err(e) => error!("Sync Ledger nie zasiał domyślnych polityk core: {}", e),
-        _ => {}
+    let core_policies_seeded = match db::repository::ensure_default_core_sync_policies(db) {
+        Ok(n) => {
+            if n > 0 {
+                info!("Sync Ledger zasiał {} domyślnych polityk core", n);
+            }
+            true
+        }
+        Err(e) => {
+            error!("Sync Ledger nie zasiał domyślnych polityk core: {}", e);
+            false
+        }
+    };
+    // Operations of organizations that had no core sync policy reached peers as
+    // placeholders only; moving their permission epochs once sends them in full.
+    // Without the seeded policies the backfill would find no target and still
+    // move its markers past the new epochs, so the step waits for a start that
+    // seeded them.
+    if core_policies_seeded {
+        match db::repository::bump_permission_epochs_once_for_core_policy_fallback(db) {
+            Ok(true) => info!(
+                "Sync Ledger moved the permission epochs of the organizations once for the core policy fallback"
+            ),
+            Err(e) => error!("Sync Ledger could not move the permission epochs: {}", e),
+            _ => {}
+        }
     }
     crate::bus::schema_registry::registry::warn_about_stored_hidden_characters(db);
     match db::repository::ensure_trusted_nodes_in_sync_identity(db) {
@@ -267,6 +291,14 @@ fn init_sync_ledger(db: &DbPool, mesh_security: &Arc<MeshSecurity>) {
         ),
         Ok(_) => {}
         Err(e) => error!("Sync Ledger model alias backfill failed: {}", e),
+    }
+    match db::repository::backfill_speech_rule_captures(db) {
+        Ok(captured) if captured > 0 => info!(
+            "Sync Ledger captured {} speech rules that predate their replication",
+            captured
+        ),
+        Ok(_) => {}
+        Err(e) => error!("Sync Ledger speech rule backfill failed: {}", e),
     }
     match crate::sync::core_capture::drain_pending_core_captures(db, 1000) {
         Ok(drained) => info!("Sync Ledger drained {} pending core captures", drained),
@@ -475,6 +507,7 @@ pub async fn build_router(
         router,
         supervisor_shutdown,
         sla_evaluator: None,
+        traffic_stats: None,
     })
 }
 
@@ -500,6 +533,7 @@ impl CoreNode {
             warn!("Blad rejestracji natywnych pakietow aplikacji: {}", e);
         }
 
+        crate::addon::server_call::recover(db)?;
         let addon_manager = Arc::new(
             AddonManager::new(db.clone(), self.settings_cipher.clone())
                 .context("Błąd inicjalizacji AddonManager")?,
@@ -515,8 +549,10 @@ impl CoreNode {
         // Said BEFORE the engines start: the mesh (and with it replication)
         // comes up after them, and a bridge must not pump in between as if
         // this were a single node.
+        // Android runs no mesh (`tentaflow-mobile`'s runtime never starts
+        // one), so a mesh enabled in its config is not one to wait for.
         crate::bus::replication::router::set_mesh_expected(
-            self.config.mesh.as_ref().is_some_and(|m| m.enabled),
+            self.config.mesh.as_ref().is_some_and(|m| m.enabled) && !cfg!(target_os = "android"),
         );
         // Native apps have no WASM runtime to re-register; their boot pass
         // runs `hooks.init`/`on_enable` for every enabled instance, so an engine
@@ -548,6 +584,7 @@ impl CoreNode {
         crate::addon::event_publish::init_global(addon_manager.event_bus().clone());
 
         addon_manager.clone().start_event_dispatcher();
+        crate::meeting::notes::start(db, &addon_manager);
 
         if let Some(dispatcher) = router.flow_dispatcher() {
             // From here a node_type "addon.{id}.{block}" gets an
@@ -620,18 +657,22 @@ impl CoreNode {
     /// Starts the mesh pipeline when `[mesh]` enables it and wires the
     /// resulting manager into the router, TentaBus replication, mesh
     /// forwarding and the relays. `startup_timeout` bounds the pipeline start
-    /// for hosts that must not wait on the network; a timeout or an error
-    /// leaves the node running without mesh.
+    /// for hosts that must not wait on the network.
+    ///
+    /// A configured mesh that does not start (a timeout, an error, no QUIC
+    /// manager) is not a single node: the bus partitions here may be replicas
+    /// of partitions a peer leads, so the engines keep refusing them
+    /// (`router::note_mesh_start_failed`) and the start is retried in the
+    /// background with a capped backoff (`router::spawn_mesh_start_retry`).
+    /// A mesh started by a retry serves replication, routing and forwarding;
+    /// the dashboard views that were handed `None` here keep it until the
+    /// next restart. `shutdown` stops the retry and that mesh.
     pub async fn start_mesh(
         &self,
         addon_manager: &Arc<AddonManager>,
         role: &str,
         startup_timeout: Option<Duration>,
     ) -> Option<MeshPipelineHandles> {
-        // `set_mesh_expected(true)` (said before the engines start) holds the
-        // bridges until replication is installed. Every path below that ends
-        // without a QUIC mesh manager is a path on which replication will
-        // never be installed: the node is alone, and the hold is lifted.
         let Some(mesh_config) = self.config.mesh.as_ref() else {
             info!("Brak konfiguracji mesh");
             crate::bus::replication::router::set_mesh_expected(false);
@@ -643,54 +684,120 @@ impl CoreNode {
             return None;
         }
 
-        let pipeline_config = MeshPipelineConfig {
-            node_id: self.local_node_id.clone(),
-            role: role.to_string(),
-            mesh_config: mesh_config.clone(),
-            token_metrics: self.config.token_metrics.clone(),
+        let starter = MeshStarter {
+            pipeline_config: MeshPipelineConfig {
+                node_id: self.local_node_id.clone(),
+                role: role.to_string(),
+                mesh_config: mesh_config.clone(),
+                token_metrics: self.config.token_metrics.clone(),
+            },
+            peer_store: self.peer_store.clone(),
+            db: self.db.clone(),
+            settings_cipher: self.settings_cipher.clone(),
+            mesh_security: self.mesh_security.clone(),
+            mesh_services_registry: self.mesh_services_registry.clone(),
+            router: self.router.clone(),
+            port_allocator: self.port_allocator.clone(),
+            addon_manager: addon_manager.clone(),
         };
-        let pipeline = start_mesh_pipeline(
-            pipeline_config,
+        let pipeline = starter.start_pipeline();
+        let started = match startup_timeout {
+            Some(limit) => match tokio::time::timeout(limit, pipeline).await {
+                Ok(started) => started,
+                Err(_) => Err(format!("mesh pipeline did not start within {limit:?}")),
+            },
+            None => pipeline.await,
+        };
+        let (failure, handles) = match started {
+            Ok(handles) if handles.quic_mesh.is_some() => {
+                if let Some(ref mesh_mgr) = handles.quic_mesh {
+                    starter.attach(mesh_mgr).await;
+                }
+                crate::bus::replication::router::note_mesh_up();
+                return Some(handles);
+            }
+            // The handles of a pipeline without a QUIC manager carry nothing
+            // running; they are still handed back, as before.
+            Ok(handles) => (
+                "mesh pipeline started without a QUIC mesh manager".to_string(),
+                Some(handles),
+            ),
+            Err(e) => (e, None),
+        };
+        let attempts = crate::bus::replication::router::note_mesh_start_failed(&failure);
+        error!(
+            "the configured mesh did not start; the bus partitions of this node stay \
+             unavailable until it does, retrying in the background: {failure}"
+        );
+        let retry = crate::bus::replication::router::spawn_mesh_start_retry(attempts, move || {
+            let starter = starter.clone();
+            async move { starter.retry_once().await }
+        });
+        *MESH_RETRY.lock() = Some(retry);
+        handles
+    }
+}
+
+/// A mesh started by a retry after a failed boot-time start
+/// (`CoreNode::start_mesh`): kept here for the life of the process, stopped by
+/// `CoreNode::shutdown`.
+static LATE_MESH: parking_lot::Mutex<Option<MeshPipelineHandles>> = parking_lot::Mutex::new(None);
+
+/// The background retry of a failed mesh start, aborted by `shutdown`.
+static MESH_RETRY: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>> =
+    parking_lot::Mutex::new(None);
+
+/// What starting the mesh and wiring it in needs, cloned out of `CoreNode` so
+/// the background retry can own it.
+#[derive(Clone)]
+struct MeshStarter {
+    pipeline_config: MeshPipelineConfig,
+    peer_store: MeshPeerStore,
+    db: DbPool,
+    settings_cipher: Arc<SettingsCipher>,
+    mesh_security: Arc<MeshSecurity>,
+    mesh_services_registry: Arc<MeshServicesRegistry>,
+    router: Arc<Router>,
+    port_allocator: Option<Arc<PortAllocator>>,
+    addon_manager: Arc<AddonManager>,
+}
+
+/// One retry attempt may take this long before it counts as failed.
+const MESH_RETRY_ATTEMPT_BUDGET: Duration = Duration::from_secs(60);
+
+impl MeshStarter {
+    async fn start_pipeline(&self) -> std::result::Result<MeshPipelineHandles, String> {
+        start_mesh_pipeline(
+            self.pipeline_config.clone(),
             &self.peer_store,
             Some(self.db.clone()),
             self.settings_cipher.clone(),
             self.mesh_security.clone(),
             self.mesh_services_registry.clone(),
-        );
-        let started = match startup_timeout {
-            Some(limit) => match tokio::time::timeout(limit, pipeline).await {
-                Ok(started) => started,
-                Err(_) => {
-                    warn!("Timeout uruchamiania mesh pipeline; dashboard startuje bez mesh handle");
-                    crate::bus::replication::router::set_mesh_expected(false);
-                    return None;
-                }
-            },
-            None => pipeline.await,
-        };
-        let handles = match started {
-            Ok(handles) => handles,
-            Err(e) => {
-                error!("Blad uruchomienia mesh pipeline: {}", e);
-                crate::bus::replication::router::set_mesh_expected(false);
-                return None;
-            }
-        };
-
-        if let Some(ref mesh_mgr) = handles.quic_mesh {
-            self.attach_mesh_manager(mesh_mgr, addon_manager).await;
-        } else {
-            // A pipeline without a QUIC mesh installs no replication.
-            crate::bus::replication::router::set_mesh_expected(false);
-        }
-        Some(handles)
+        )
+        .await
+        .map_err(|e| format!("mesh pipeline error: {e}"))
     }
 
-    async fn attach_mesh_manager(
-        &self,
-        mesh_mgr: &Arc<IrohMeshManager>,
-        addon_manager: &Arc<AddonManager>,
-    ) {
+    /// One background attempt: a started mesh is wired in and kept in
+    /// `LATE_MESH`; anything else is an error for the retry loop.
+    async fn retry_once(&self) -> std::result::Result<(), String> {
+        let handles = tokio::time::timeout(MESH_RETRY_ATTEMPT_BUDGET, self.start_pipeline())
+            .await
+            .map_err(|_| {
+                format!("mesh pipeline did not start within {MESH_RETRY_ATTEMPT_BUDGET:?}")
+            })??;
+        let Some(mesh_mgr) = handles.quic_mesh.clone() else {
+            handles.shutdown().await;
+            return Err("mesh pipeline started without a QUIC mesh manager".to_string());
+        };
+        self.attach(&mesh_mgr).await;
+        *LATE_MESH.lock() = Some(handles);
+        Ok(())
+    }
+
+    async fn attach(&self, mesh_mgr: &Arc<IrohMeshManager>) {
+        let addon_manager = &self.addon_manager;
         let router = &self.router;
         // Lets requests be forwarded to remote nodes. The node id is the mesh
         // key from the start, so the peer_store entry needs no swap.
@@ -848,7 +955,9 @@ impl CoreNode {
 
         info!("Mesh routing podlaczony do routera");
     }
+}
 
+impl CoreNode {
     /// Starts the metrics collector, the SLA evaluator and the local metrics
     /// refresher, and marks deployments interrupted by an unclean shutdown. A
     /// host that can resume deployments does so AFTER this call.
@@ -871,6 +980,32 @@ impl CoreNode {
             self.local_node_id.clone(),
             self.router.service_manager().shutdown_rx.clone(),
         ));
+
+        // Bytes of deleted addon files leave this node with its own sweep;
+        // fetches of files held elsewhere run on this runtime.
+        crate::addon::files::fetch::install_runtime(tokio::runtime::Handle::current());
+        crate::addon::files::gc::spawn_sweeper(
+            self.db.clone(),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
+
+        // Traffic statistics (TentaBus, flows, bridges) are dumped once a minute
+        // into this node's own `traffic-stats.db`, created by the first dump. The
+        // loop belongs to the process, not to a bus instance.
+        self.traffic_stats = Some(crate::metrics::traffic::service::spawn(
+            self.db.clone(),
+            self.local_node_id.clone(),
+            Some(self.settings_cipher.clone()),
+            self.router.service_manager().shutdown_rx.clone(),
+        ));
+
+        // Removes the data of deleted topics and organizations, starting with what
+        // was deleted while this node was off.
+        crate::services::org::erasure::spawn(
+            self.db.clone(),
+            Some(self.settings_cipher.clone()),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
 
         // Without a running mesh nothing refreshes the local node's live
         // metrics: the heartbeat sender does it only while broadcasting.
@@ -952,6 +1087,19 @@ impl CoreNode {
         mesh: Option<MeshPipelineHandles>,
         mesh_timeout: Option<Duration>,
     ) {
+        // Collab rooms write what was typed in the last batch window and
+        // hand pending materializations to their addons, which must still
+        // run for that. Bounded, so a stuck addon never hangs shutdown.
+        match tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::task::spawn_blocking(|| crate::collab::global().shutdown()),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => warn!("collab flush on shutdown: {}", e),
+            Err(_) => warn!("collab flush on shutdown timed out"),
+        }
         // Cancels the service tick loops and breaks the Arc<AddonManager>
         // cycle held by the event dispatcher; without it the process does not
         // exit.
@@ -989,6 +1137,10 @@ impl CoreNode {
         // observes a half-torn-down leader; every running instance has its
         // own manager. Stopping an instance flushes its pending windowed audit
         // occurrences now, not at the sweeper's next tick.
+        // A mesh still being retried must not come up while the node stops.
+        if let Some(retry) = MESH_RETRY.lock().take() {
+            retry.abort();
+        }
         // The bridges stop reading and acknowledging first: a pump that works
         // while its partitions move only makes duplicates on the other side.
         crate::bus::bridge::supervisor::close_all(SHUTDOWN_BRIDGE_BUDGET).await;
@@ -1019,8 +1171,10 @@ impl CoreNode {
         #[cfg(feature = "camera")]
         crate::addon::host_functions::camera::shutdown_camera_supervisor_global().await;
 
-        // Closes the QUIC endpoint (frees the UDP port) and unregisters mDNS.
-        if let Some(mesh) = mesh {
+        // Closes the QUIC endpoint (frees the UDP port) and unregisters mDNS,
+        // for the mesh started at boot and for one a retry started later.
+        let late_mesh = LATE_MESH.lock().take();
+        for mesh in mesh.into_iter().chain(late_mesh) {
             match mesh_timeout {
                 Some(limit) => {
                     if tokio::time::timeout(limit, mesh.shutdown()).await.is_err() {
@@ -1040,6 +1194,18 @@ impl CoreNode {
                 .is_err()
             {
                 warn!("SLA evaluator did not stop in time; its last audit rows may be lost");
+            }
+        }
+
+        if let Some(traffic_stats) = self.traffic_stats.take() {
+            if tokio::time::timeout(
+                crate::metrics::traffic::service::SHUTDOWN_GRACE,
+                traffic_stats,
+            )
+            .await
+            .is_err()
+            {
+                warn!("Traffic statistics dump did not stop in time; the last minute may be lost");
             }
         }
 

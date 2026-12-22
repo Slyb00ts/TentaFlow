@@ -1,0 +1,263 @@
+/* ===== File: n04.css - N04 Graf: canvas stage, floating search, tools, legend and timeline, filter panel, node details, phone sheets ===== */
+/*
+   Builds on shared/styles.css and shared/notatki.css; colours come from their tokens only.
+   Everything that floats above the canvas carries the shared .nt-float surface (96 % opaque, blurred, bordered),
+   so neither labels nor lines of the graph read through it; panels and sheets are matte.
+   The stage adapts to the width of .nt-work (container ntwork); the phone layout to .screen-frame (ntframe).
+   Motion: opacity, transform and colour only. Every animation has a reduced-motion counterpart at the end.
+*/
+
+@keyframes n04SheetIn { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@keyframes n04TipIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* ----- Mockup-only strip in the screen header ----- */
+.n04-mock-label {
+  font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--warning);
+  padding: 2px 7px; border: 1px dashed color-mix(in srgb, var(--warning) 50%, transparent); border-radius: 6px; white-space: nowrap;
+}
+.n04-fps { font-family: var(--nt-mono); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 196px; justify-content: center; }
+.n04-fps[data-state="idle"] { color: var(--text-3); }
+.n04-fps[data-state="test"] { color: var(--k-topic); border-color: color-mix(in srgb, var(--k-topic) 40%, transparent); }
+
+/* ----- Stage ----- */
+.n04-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: radial-gradient(ellipse at 50% 42%, var(--bg-2), var(--bg) 72%); }
+.n04-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.n04-canvas:focus-visible { outline: 2px solid var(--accent-1); outline-offset: -2px; }
+.n04-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* top row: search, phone filter button, tools (the side-panel toggle lives in the top bar of the shell) */
+.n04-top { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 3; display: flex; align-items: flex-start; gap: 8px; pointer-events: none; }
+.n04-top > * { pointer-events: auto; }
+.n04-top > .n04-spacer { flex: 1; pointer-events: none; }
+.n04-top > .nt-icon-btn { width: 34px; height: 34px; border-radius: 9px; color: var(--text-2); }
+.n04-top > .nt-icon-btn:hover { color: var(--text); }
+
+.n04-search { position: relative; flex: 0 1 320px; min-width: 0; }
+.n04-search-box {
+  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 10px; border-radius: 9px; color: var(--text-3);
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.n04-search-box:focus-within { border-color: var(--accent-1); }
+.n04-search-box .icon { width: 15px; height: 15px; flex-shrink: 0; }
+.n04-search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.n04-search-box input::placeholder { color: var(--text-3); }
+.n04-search-box.has-value kbd { display: none; }
+.n04-search-box.has-value .nt-filter-clear { display: grid; }
+.n04-search[data-pick="true"] .n04-search-box { border-color: var(--k-project); }
+.n04-suggest {
+  position: absolute; top: 40px; left: 0; min-width: 100%; width: max-content; max-width: min(440px, calc(100cqw - 20px)); max-height: 372px;
+  overflow-y: auto; padding: 4px; border-radius: 10px; scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+  animation: ntMenuIn var(--dur) var(--ease-emph) both;
+}
+.n04-suggest[hidden] { display: none; }
+.n04-sug {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; text-align: left;
+}
+.n04-sug .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n04-sug .m { flex-shrink: 0; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-3); }
+.n04-sug mark { background: transparent; color: var(--text); font-weight: 800; }
+.n04-sug.sel, .n04-sug:hover { background: var(--nt-tint-strong); color: var(--text); }
+.n04-sug.is-hidden .t { color: var(--text-3); }
+.n04-sug-empty { padding: 10px; font-size: 12px; color: var(--text-3); }
+.n04-pathbar { margin-top: 6px; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 4px 4px 10px; border-radius: 9px; font-size: 12px; color: var(--text-2); }
+.n04-pathbar[hidden] { display: none; }
+.n04-pathbar .icon { width: 14px; height: 14px; color: var(--k-project); flex-shrink: 0; }
+.n04-pathbar b { color: var(--text); font-weight: 700; white-space: nowrap; }
+.n04-pathbar .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n04-pathbar .nt-icon-btn { width: 24px; height: 24px; }
+
+.n04-tools { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: 10px; }
+.n04-tool {
+  height: 28px; min-width: 28px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 8px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.n04-tool:hover { background: var(--bg-3); color: var(--text); }
+.n04-tool:active { transform: scale(.96); }
+.n04-tool .icon { width: 15px; height: 15px; }
+.n04-tool .icon + .icon, .n04-tool-label + .icon { width: 12px; height: 12px; color: var(--text-3); }
+.n04-tool[aria-pressed="true"] { background: var(--nt-tint); color: var(--text); }
+.n04-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); flex-shrink: 0; }
+.n04-tool[data-state="running"] .n04-dot { background: var(--warning); animation: ntPulse 1.2s ease-in-out infinite; }
+.n04-tool[data-state="paused"] .n04-dot { background: var(--text-3); }
+
+.n04-zoom { position: absolute; top: 54px; right: 10px; z-index: 3; display: flex; flex-direction: column; gap: 2px; padding: 2px; border-radius: 10px; }
+.n04-zoom .n04-tool { padding: 0; }
+
+/* bottom row: legend on the left, timeline centred in what is left; the empty third column keeps it centred */
+.n04-bottom { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 3; display: flex; align-items: flex-end; gap: 10px; pointer-events: none; }
+.n04-bottom > * { pointer-events: auto; }
+.n04-bottom-balance { flex: 0 1 180px; min-width: 0; pointer-events: none; }
+.n04-legend { flex: 0 0 auto; display: flex; flex-direction: column; width: 180px; padding: 5px; border-radius: 10px; }
+.n04-legend:empty { display: none; }
+.n04-leg-title { padding: 3px 6px 4px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.n04-leg {
+  display: flex; align-items: center; gap: 7px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-2); cursor: pointer; font: inherit; font-size: 11px; text-align: left;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+.n04-leg:hover { background: var(--bg-3); color: var(--text); }
+.n04-leg[aria-pressed="true"] { background: var(--nt-tint); color: var(--text); }
+.n04-leg.is-off { opacity: .42; }
+.n04-leg .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n04-leg .n { padding-left: 8px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n04-leg.is-rest { cursor: default; color: var(--text-3); }
+.n04-leg.is-rest:hover { background: transparent; color: var(--text-3); }
+.n04-sw { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: var(--_k, var(--text-3)); }
+
+.n04-timeline { flex: 1 1 0; min-width: 0; max-width: 520px; margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 2px 12px 2px 2px; border-radius: 10px; }
+.n04-timeline .n04-tool { padding: 0; flex-shrink: 0; }
+.n04-timeline .n04-tool .icon { color: var(--text); }
+.n04-range { flex: 1; min-width: 0; height: 18px; margin: 0; accent-color: var(--accent-1); cursor: pointer; }
+.n04-date { flex-shrink: 0; min-width: 76px; text-align: right; font: 500 11px/1 var(--nt-mono); color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+.n04-tip {
+  position: absolute; left: 0; top: 0; z-index: 4; max-width: 280px; padding: 7px 10px; border-radius: 9px; pointer-events: none;
+  font-size: 12px; color: var(--text-2); animation: n04TipIn var(--dur-fast) var(--ease) both;
+}
+.n04-tip[hidden] { display: none; }
+.n04-tip b { display: block; color: var(--text); font-weight: 700; overflow-wrap: anywhere; }
+.n04-tip span { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px; color: var(--text-3); }
+
+.n04-nomatch { z-index: 2; pointer-events: none; }
+.n04-nomatch > * { text-shadow: 0 1px 8px var(--bg); }
+.n04-nomatch .btn { pointer-events: auto; text-shadow: none; }
+
+/* no WebGL2: the nodes as a list, in place of the canvas */
+.n04-fallback { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: 10px; padding: 20px max(20px, calc(50% - 340px)); background: var(--bg); }
+.n04-fallback[hidden] { display: none; }
+.n04-fallback-head { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); }
+.n04-fallback-head .icon { width: 18px; height: 18px; margin-top: 1px; color: var(--info); }
+.n04-fallback-head b { display: block; font-size: 13px; color: var(--text); }
+.n04-fallback-head span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.55; color: var(--text-2); }
+.n04-fallback .nt-filter { flex: 0 0 30px; }
+.n04-stage.is-nogl > .n04-top, .n04-stage.is-nogl > .n04-zoom, .n04-stage.is-nogl > .n04-bottom,
+.n04-stage.is-nogl > .n04-canvas, .n04-stage.is-nogl > .n04-nomatch { display: none; }
+
+/* node list (window and fallback): rows are placed by NT.VList */
+.n04-nodelist {
+  --nt-row: 34px; position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; outline: none; contain: strict;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input); scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+}
+.n04-nodelist:focus-visible { border-color: var(--accent-1); }
+.n04-lrow {
+  position: absolute; left: 0; right: 0; height: var(--nt-row); display: flex; align-items: center; gap: 9px; padding: 0 12px;
+  border-bottom: 1px solid var(--nt-line); color: var(--text-2); cursor: pointer; font-size: 12px;
+}
+.n04-lrow .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n04-lrow .m { flex-shrink: 0; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n04-lrow:hover { background: var(--nt-hover); color: var(--text); }
+.n04-lrow.cursor { background: var(--nt-tint); color: var(--text); box-shadow: inset 2px 0 0 var(--accent-1); }
+.n04-list-count { margin-right: auto; align-self: center; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.nt-page .window.n04-listwin { width: min(540px, 92%); height: min(560px, 86%); }
+.n04-listwin .window-body { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.n04-listwin .nt-filter { flex: 0 0 30px; }
+
+/* ----- Side panel: filters ----- */
+.n04-summary { flex: 0 0 auto; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 11px; line-height: 1.5; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n04-summary b { color: var(--text); font-weight: 700; }
+.n04-hint { margin-top: 7px; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.n04-bridge-box {
+  margin: 10px 10px 2px; padding: 10px 10px 9px; border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--k-project) 34%, transparent); background: color-mix(in srgb, var(--k-project) 7%, transparent);
+}
+.n04-bridge-box .nt-fgroup-title { display: flex; align-items: center; gap: 6px; color: var(--k-project); }
+.n04-bridge-box .nt-fgroup-title .icon { width: 13px; height: 13px; }
+.n04-bridge-box .segmented button { padding: 4px 6px; white-space: nowrap; }
+.nt-fgroup-title .n04-val { float: right; font: 500 11px/1.2 var(--nt-mono); letter-spacing: 0; color: var(--text-2); }
+.nt-check-row .n04-eline { width: 16px; flex-shrink: 0; border-top: 2px solid var(--_e, var(--text-3)); }
+.n04-eline[data-edge="wiki"] { --_e: var(--k-note); }
+.n04-eline[data-edge="mention"] { --_e: var(--text-2); }
+.n04-eline[data-edge="relation"] { --_e: var(--k-topic); }
+.n04-eline[data-edge="similar"] { --_e: var(--text-3); border-top-style: dashed; }
+.n04-eline[data-edge="project"] { --_e: var(--k-project); }
+.n04-eline[data-edge="bridge"] { --_e: var(--k-project); border-top-style: dashed; }
+.n04-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.n04-chip {
+  height: 24px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px 0 3px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--bg-3); color: var(--text-2); cursor: pointer; font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.n04-chip .nt-av { width: 18px; height: 18px; }
+.n04-chip:hover { color: var(--text); border-color: var(--border-hover); }
+.n04-chip[aria-pressed="true"] { color: var(--text); border-color: var(--accent-1); background: var(--nt-tint); }
+.n04-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.n04-dates label { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 11px; color: var(--text-3); }
+.n04-dates input {
+  width: 100%; min-width: 0; height: 28px; padding: 0 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-input);
+  color: var(--text); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; transition: border-color var(--dur-fast) var(--ease);
+}
+.n04-dates input:focus-visible { border-color: var(--accent-1); }
+.nt-fgroup > .n04-range { display: block; width: 100%; }
+
+/* ----- Context panel: node details and neighbourhood ----- */
+.n04-node-head { display: flex; align-items: flex-start; gap: 10px; }
+.n04-node-icon {
+  width: 34px; height: 34px; flex-shrink: 0; display: grid; place-items: center; border-radius: 10px;
+  color: var(--_k, var(--k-note)); background: color-mix(in srgb, var(--_k, var(--k-note)) 16%, var(--bg-3));
+}
+.n04-node-icon .icon { width: 17px; height: 17px; }
+.n04-node-title { font-size: 15px; font-weight: 700; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; }
+.n04-node-kind { margin-top: 2px; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.n04-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.n04-actions .btn { font-size: 11px; padding: 5px 9px; }
+.n04-actions .btn[aria-pressed="true"] { border-color: var(--accent-1); color: var(--text); background: var(--nt-tint); }
+.n04-conn .nt-linkrow > .nt-kdot { margin: 0 2px; }
+.n04-conn-more { margin-top: 2px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--k-note); cursor: pointer; font: inherit; font-size: 11px; font-weight: 700; }
+.n04-conn-more:hover { background: var(--nt-tint); color: var(--text); }
+.n04-hood { display: flex; flex-direction: column; gap: 12px; }
+.n04-hood[hidden] { display: none; }
+.n04-hood .segmented { display: flex; }
+.n04-hood .segmented button { flex: 1; justify-content: center; padding: 4px 8px; font-size: 11px; }
+.n04-hood-name { margin: -2px 0 9px; font-size: 13px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.n04-hood-map { height: 288px; }
+.n04-hood-map canvas { cursor: default; }
+.n04-hood-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.n04-hood-stats div { padding: 7px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); font-size: 11px; color: var(--text-3); }
+.n04-hood-stats b { display: block; font-size: 14px; color: var(--text); font-variant-numeric: tabular-nums; }
+.n04-hood > .btn { align-self: flex-start; }
+.n04-hood > .btn[aria-pressed="true"] { border-color: var(--accent-1); color: var(--text); background: var(--nt-tint); }
+
+/* ----- Narrow work area: labels fold into icons, the timeline takes the bottom edge, the legend sits above it ----- */
+@container ntwork (max-width: 789px) {
+  .n04-tools .n04-tool-label { display: none; }
+  .n04-tools [data-g="layout"] .icon { width: 15px; height: 15px; color: inherit; }
+}
+@container ntwork (max-width: 659px) {
+  .n04-bottom { flex-direction: column; align-items: stretch; gap: 8px; }
+  .n04-bottom-balance { display: none; }
+  .n04-legend { align-self: flex-start; }
+  .n04-timeline { flex: 0 0 auto; max-width: none; margin: 0; }
+}
+@container ntwork (max-width: 519px) {
+  .n04-search-box kbd { display: none; }
+  .n04-legend { display: none; }
+}
+
+/* ----- Phone: the canvas keeps the whole frame; filters and node details are bottom sheets over it.
+   There is no scrim: the graph above a sheet stays live, so a filter shows its effect at once and another
+   node can be tapped without closing the details. ----- */
+@container ntframe (max-width: 719px) {
+  .nt-shell[data-mode="graf"] > .nt-work { display: flex; animation: none; }
+  .nt-shell[data-mode="graf"] > .nt-side, .nt-shell[data-mode="graf"] > .nt-ctx {
+    position: absolute; left: 0; right: 0; bottom: 56px; z-index: 30; flex: none; height: 66%;
+    border-top: 1px solid var(--border-hover); border-radius: 18px 18px 0 0; overflow: hidden; box-shadow: var(--shadow-lg);
+    animation: n04SheetIn var(--dur) var(--ease-emph) both;
+  }
+  .nt-shell[data-mode="graf"] > .nt-ctx { height: 58%; }
+  .n04-top { top: 8px; left: 8px; right: 8px; gap: 6px; }
+  .n04-search { flex: 1 1 0; }
+  .n04-top > .n04-spacer { display: none; }
+  .n04-suggest { max-width: calc(100cqw - 16px); max-height: 300px; }
+  .n04-zoom { top: 50px; right: 8px; }
+  .n04-zoom [data-g="zoom-in"], .n04-zoom [data-g="zoom-out"] { display: none; }
+  .n04-bottom { left: 8px; right: 8px; bottom: 8px; }
+  .n04-tip { display: none; }
+  .n04-fallback { padding: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .n04-suggest, .n04-tip, .n04-tool[data-state="running"] .n04-dot,
+  .nt-shell[data-mode="graf"] > .nt-side, .nt-shell[data-mode="graf"] > .nt-ctx { animation: none !important; }
+}

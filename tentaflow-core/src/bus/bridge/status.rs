@@ -325,6 +325,16 @@ impl PumpStats {
         cell.error_scope = None;
     }
 
+    /// `count` messages the topic set aside (a journal row kept without its
+    /// content): counted as rejected, the last one shown as the last error.
+    pub fn note_rejections(&self, count: u64, code: &str, text: &str, now_ms: i64) {
+        if count == 0 {
+            return;
+        }
+        self.rejected.fetch_add(count - 1, Ordering::Relaxed);
+        self.note_rejection(code, text, now_ms);
+    }
+
     /// Messages the source's retention removed before the pump read them:
     /// lost for good. Counted in `gap_msgs` (never in `errors`, which are
     /// retried) and shown as the last error `code` (`offset_gap` for a
@@ -650,6 +660,41 @@ pub fn delete_local(db: &DbPool, bridge_id: &str) -> Result<()> {
         "DELETE FROM bus_bridge_samples WHERE bridge_id = ?1",
         rusqlite::params![bridge_id],
     )?;
+    Ok(())
+}
+
+/// Removes what this node stored about bridges of the instance that are gone from
+/// the configuration (`platform`), whoever deleted them: an attempt that was cut
+/// off after that, another node, or this one while a state was being written.
+///
+/// What is stored is listed before the configuration is: a bridge is configured
+/// before anything is stored about it, so one created in between is in neither
+/// list or in both, and keeps its history.
+pub fn forget_deleted(platform: &DbPool, instance_id: &str, db: &DbPool) -> Result<()> {
+    let mut gone: std::collections::BTreeSet<String> = {
+        let conn = db.read()?;
+        let mut stmt = conn.prepare(
+            "SELECT bridge_id FROM bus_bridge_state \
+             UNION SELECT bridge_id FROM bus_bridge_samples",
+        )?;
+        let stored = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        stored
+    };
+    #[cfg(test)]
+    crate::bus::erasure::test_hooks::reach("bridge_history_listed", instance_id, "");
+    if gone.is_empty() {
+        return Ok(());
+    }
+    for bridge in
+        crate::db::repository::bus_bridges::bus_bridge_list_instance(platform, instance_id)?
+    {
+        gone.remove(&bridge.bridge_id);
+    }
+    for bridge_id in gone {
+        delete_local(db, &bridge_id)?;
+    }
     Ok(())
 }
 

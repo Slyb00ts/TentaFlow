@@ -84,6 +84,26 @@ test('Text reactive content sync ze store', () => {
   assertEq(el.textContent, 'B');
 });
 
+// Regression: switching tabs in WebKit lost a click now and then - the panel
+// repainted between press and release and replaced the pressed text node.
+test('Text keeps its text node when the same text is applied again', () => {
+  setup();
+  const store = makeStore();
+  const set = (label, revision) => store.applyPatch({
+    base_revision: revision - 1, new_revision: revision,
+    ops: [{ path: PATH('note'), op: { kind: 'set', value: { label } } }],
+  });
+  store.applySnapshot({ entries: [{ path: PATH('note'), value: { label: 'projekt' } }], state_revision: 0, truncated: false });
+  const el = makeEngine(store).render(comp(TEXT_TAG, [
+    [0, { kind: 'bound', path: PATH('note', 'label') }], [1, 'body'],
+  ]));
+  const pressed = el.firstChild;
+  set('projekt', 1);
+  assert(el.firstChild === pressed);
+  set('umowa', 2);
+  assertEq(el.textContent, 'umowa');
+});
+
 test('Text tone+align+wrap dodaje klasy', () => {
   setup();
   const engine = makeEngine();
@@ -119,6 +139,44 @@ test('Text streaming=true dodaje klasę caret, false ją zdejmuje', () => {
     ops: [{ path: PATH('stream'), op: { kind: 'set', value: false } }],
   });
   assert(!el.classList.contains('sdk-text--streaming'), 'caret removed when stream ends');
+});
+
+test('Rebinding a count keeps its styling and content while dropping the old path', () => {
+  setup();
+  const store = makeStore();
+  store.applySnapshot({
+    entries: ['first', 'next'].flatMap((key) => [
+      { path: PATH(key), value: 'Count' },
+      { path: PATH('visible', key), value: true },
+    ]),
+    state_revision: 0, truncated: false,
+  });
+  const engine = makeEngine(store);
+  const label = (key) => comp(TEXT_TAG, [
+    [0, { kind: 'bound', path: PATH(key) }], [1, 'body'],
+    [8, { kind: 'literal', value: [[0, 3]] }],
+  ], { visibility: { visible: { kind: 'bound', path: PATH('visible', key) } } });
+  const first = label('first');
+  const el = engine.render(first);
+  const mark = el.querySelector('mark');
+  assert(mark, 'initial selection');
+  const observer = new window.MutationObserver(() => {});
+  observer.observe(el, { attributes: true, childList: true, subtree: true, characterData: true });
+  assert(engine.update(first, label('next'), el));
+  assertEq(observer.takeRecords().length, 0, 'rebinding rewrote unchanged text or style');
+  observer.disconnect();
+  store.applyPatch({
+    base_revision: 0, new_revision: 1,
+    ops: [{ path: PATH('first'), op: { kind: 'set', value: 'Old' } }],
+  });
+  assertEq(el.textContent, 'Count');
+  store.applyPatch({
+    base_revision: 1, new_revision: 2,
+    ops: [{ path: PATH('next'), op: { kind: 'set', value: 'Counting' } }],
+  });
+  assertEq(el.textContent, 'Counting');
+  assert(el.querySelector('mark') === mark, 'a suffix edit replaced the unchanged highlight');
+  engine.destroy(el);
 });
 
 test('Text bez streaming nie ma klasy caret', () => {
@@ -496,16 +554,17 @@ test('CodeBlock renderuje <pre> z language data-attr', () => {
     [1, 'javascript'], [2, false], [3, false],
   ]));
   assertEq(el.getAttribute('data-language'), 'javascript');
-  assert(el.classList.contains('tf-codeblock--lang-javascript'));
 });
 
-test('CodeBlock invalid language throws', () => {
+// The catalog leaves the language list open; `c++` once failed the panel.
+test('CodeBlock displays any language name', () => {
   setup();
   const engine = makeEngine();
-  assertThrows(() => engine.render(comp(CODE_BLOCK_TAG, [
+  const el = engine.render(comp(CODE_BLOCK_TAG, [
     [0, { kind: 'literal', value: 'x' }],
-    [1, 'Java Script!'], [2, false], [3, false],
-  ])));
+    [1, 'c++'], [2, false], [3, false],
+  ]));
+  assertEq(el.getAttribute('data-language'), 'c++');
 });
 
 test('CodeBlock show_line_numbers=true renderuje gutter z numerami', () => {

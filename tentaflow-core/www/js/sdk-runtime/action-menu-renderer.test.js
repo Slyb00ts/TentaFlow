@@ -163,7 +163,7 @@ test('MenuButton trigger click toggles popup visibility', () => {
   assert(!popup.hasAttribute('open'));
 });
 
-test('MenuButton item click dispatches item_click + closes popup', () => {
+test('MenuButton item click dispatches select { id } + closes popup', () => {
   setup();
   const engine = makeEngine();
   const el = renderMounted(engine,
@@ -173,12 +173,12 @@ test('MenuButton item click dispatches item_click + closes popup', () => {
     ])
   );
   let received = null;
-  el.addEventListener('item_click', (e) => { received = e.detail; });
+  el.addEventListener('select', (e) => { received = e.detail; });
   const trigger = el.querySelector('tf-button');
   clickElement(trigger); // open
   const item1 = el.querySelector('tf-menu-item');
   clickElement(item1);
-  assertEq(received, { item_id: 'save' });
+  assertEq(received, { id: 'save' });
   assert(!el.querySelector('tf-menu').hasAttribute('open'));
 });
 
@@ -273,7 +273,7 @@ test('MenuButton item disabled reactive blocks click', () => {
     ])
   );
   let received = null;
-  el.addEventListener('item_click', (e) => { received = e.detail; });
+  el.addEventListener('select', (e) => { received = e.detail; });
   clickElement(el.querySelector('tf-button'));
   const it = el.querySelector('tf-menu-item');
   assertEq(it.hasAttribute('disabled'), true);
@@ -285,7 +285,7 @@ test('MenuButton item disabled reactive blocks click', () => {
     ops: [{ path: PATH('d'), op: { kind: 'set', value: false } }],
   });
   clickElement(it);
-  assertEq(received, { item_id: 'save' });
+  assertEq(received, { id: 'save' });
 });
 
 test('MenuButton item divider_after renderuje li role=separator', () => {
@@ -356,7 +356,8 @@ test('MenuButton icon-only trigger z a11y.label OK', () => {
       [2, 'ghost'], [3, [item('a', 'A')]], [4, 'bottom_start'],
     ], { a11y: { label: { kind: 'literal', value: 'Więcej opcji' } } })
   );
-  assertEq(el.querySelector('tf-button').getAttribute('aria-label'), 'Więcej opcji');
+  document.body.appendChild(el);
+  assertEq(el.querySelector('tf-button > button').getAttribute('aria-label'), 'Więcej opcji');
 });
 
 test('MenuButton icon-only aria-label removed when a11y.label patched to whitespace', () => {
@@ -374,13 +375,14 @@ test('MenuButton icon-only aria-label removed when a11y.label patched to whitesp
     ], { a11y: { label: { kind: 'bound', path: PATH('lbl') } } })
   );
   const trigger = el.querySelector('tf-button');
-  assertEq(trigger.getAttribute('aria-label'), 'OK label');
+  document.body.appendChild(el);
+  assertEq(trigger.querySelector('button').getAttribute('aria-label'), 'OK label');
   store.applyPatch({
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('lbl'), op: { kind: 'set', value: '   ' } }],
   });
   // Whitespace-only label nie daje accessible name - atrybut usunięty.
-  assertEq(trigger.hasAttribute('aria-label'), false);
+  assertEq(trigger.querySelector('button').hasAttribute('aria-label'), false);
 });
 
 test('Menu rejects duplicate MenuItem.id', () => {
@@ -452,7 +454,7 @@ test('Menu z search=true renderuje input + filtruje items po tekście', () => {
   assertEq(items(), ['a', 'b', 'c']);
 });
 
-test('Menu item click dispatches item_click na wrapper z detail.item_id', () => {
+test('Menu item click dispatches select { id } on the wrapper', () => {
   setup();
   const engine = makeEngine();
   const el = renderMounted(engine,
@@ -462,9 +464,9 @@ test('Menu item click dispatches item_click na wrapper z detail.item_id', () => 
     ])
   );
   let received = null;
-  el.addEventListener('item_click', (e) => { received = e.detail; });
+  el.addEventListener('select', (e) => { received = e.detail; });
   clickElement(el.querySelector('tf-menu-item'));
-  assertEq(received, { item_id: 'save' });
+  assertEq(received, { id: 'save' });
 });
 
 test('Menu item label traktuje HTML jako tekst', () => {

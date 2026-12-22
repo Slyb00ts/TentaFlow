@@ -1,0 +1,16 @@
+[package]
+name = "tentaflow-addon-wasm-check"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+toml.workspace = true
+anyhow.workspace = true
+tentaflow-sdk-spec.workspace = true
+wasmparser.workspace = true
+wasm-encoder.workspace = true
+
+[dev-dependencies]
+wat.workspace = true
+wasmi.workspace = true

@@ -19,6 +19,7 @@ pub mod models;
 pub mod profile;
 pub mod project_archive;
 pub mod repository;
+pub mod speech;
 pub mod train_autogluon;
 pub mod train_classifier;
 pub mod train_llm;

@@ -1125,6 +1125,10 @@ const slaOrg = (payload) => {
   return org == null || org === '' ? null : String(org);
 };
 
+function bodyFrame(correlationId, sequence, body) {
+  return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+}
+
 function slaFrame(correlationId, sequence, body) {
   return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
 }
@@ -1427,10 +1431,10 @@ export const encode = {
     );
   },
 
-  /** MessageBody::MePreferencesUpdateRequest { language }. */
+  /** MessageBody::MePreferencesUpdateRequest { language, assistant }. */
   mePreferencesUpdateRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeMePreferencesUpdateRequest(payload?.language ?? null);
+    const body = requests.encodeMePreferencesUpdateRequest(payload?.language ?? null, payload?.assistant ?? null);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -1459,12 +1463,12 @@ export const encode = {
     correlationId,
     {
       flowId, model, serviceType, mime, sampleRate, audio, language, sessionId,
-      outputAudio, sttModel, ttsModel,
+      outputAudio, sttModel, ttsModel, text,
     },
     sequence = 1,
   ) {
     assertReady();
-    const body = requests.encodeFlowInvokeAudio(
+    const body = requests.encodeFlowInvoke(
       flowId != null ? String(flowId) : undefined,
       model || '',
       serviceType || 'chat',
@@ -1476,6 +1480,7 @@ export const encode = {
       outputAudio === true,
       sttModel ?? undefined,
       ttsModel ?? undefined,
+      text ?? undefined,
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
@@ -2878,71 +2883,149 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
-  // TTS rules
+  // Rules screen (STT corrections, TTS reading rules, PII masking)
   // -------------------------------------------------------------------------
 
-  /** MessageBody::TtsRuleListRequest (unit). */
-  ttsRuleListRequest(correlationId, sequence = 1) {
+  /** RulesBody::ListRequest - every rule of the three sets. */
+  rulesListRequest(correlationId, _payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeTtsRuleListRequest();
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return bodyFrame(correlationId, sequence, requests.encodeRulesListRequest());
   },
 
-  /** MessageBody::TtsRuleCreateRequest(TtsRule) */
-  ttsRuleCreateRequest(correlationId, { id, pattern, voiceId, priority }, sequence = 1) {
+  /** RulesBody::SaveRequest - `set` is Stt | Tts | Pii, `rule` in wire (snake_case) form; empty id creates. */
+  rulesSaveRequest(correlationId, { set, rule }, sequence = 1) {
     assertReady();
-    const body = requests.encodeTtsRuleCreateRequest(id, pattern, voiceId, priority);
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return bodyFrame(correlationId, sequence, requests.encodeRulesSaveRequest(set, rule));
   },
 
-  /** MessageBody::TtsRuleDeleteRequest { ruleId } */
-  ttsRuleDeleteRequest(correlationId, { ruleId }, sequence = 1) {
+  /** RulesBody::DeleteRequest */
+  rulesDeleteRequest(correlationId, { set, id }, sequence = 1) {
     assertReady();
-    const body = requests.encodeTtsRuleDeleteRequest(ruleId);
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return bodyFrame(correlationId, sequence, requests.encodeRulesDeleteRequest(set, String(id)));
   },
 
-  /** MessageBody::TtsPreviewRequest { text, model, voice } - podglad audio TTS */
-  ttsPreviewRequest(correlationId, { text, model, voice }, sequence = 1) {
+  /** RulesBody::PreviewRequest - rewrites `text` with the active rules, `draft` (wire form) in place of its stored rule. */
+  rulesPreviewRequest(correlationId, { set, text, language = null, draft = null }, sequence = 1) {
     assertReady();
-    const body = requests.encodeTtsPreviewRequest(text, model, voice);
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return bodyFrame(correlationId, sequence, requests.encodeRulesPreviewRequest(set, text, language, draft));
+  },
+
+  /** RulesBody::SttTestRequest - raw transcription of `audio` beside the corrected one. */
+  rulesSttTestRequest(correlationId, { audio, filename = 'audio.wav', model, language = null }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeRulesSttTestRequest(audio, filename, model, language));
+  },
+
+  /** RulesBody::SpeakRequest - synthesizes `text` with the reading rules applied. */
+  rulesSpeakRequest(correlationId, { text, model, voice = '' }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeRulesSpeakRequest(text, model, voice));
   },
 
   // -------------------------------------------------------------------------
-  // PII rules
+  // Documents screen (purposes, templates, brand kit, generated files)
   // -------------------------------------------------------------------------
 
-  /** MessageBody::PiiRuleListRequest (unit). */
-  piiRuleListRequest(correlationId, sequence = 1) {
+  /** DocumentsBody::PurposesListRequest - Purposes (all for an admin, usable ones for a user) and groups. */
+  documentsPurposesListRequest(correlationId, _payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodePiiRuleListRequest();
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsPurposesListRequest());
+  },
+
+  /** DocumentsBody::PurposeSaveRequest - `purpose` in wire (snake_case) form; empty id creates. */
+  documentsPurposeSaveRequest(correlationId, { purpose }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsPurposeSaveRequest(purpose));
+  },
+
+  /** DocumentsBody::PurposeDeleteRequest - Deletes a purpose and its templates. */
+  documentsPurposeDeleteRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsPurposeDeleteRequest(String(id)));
+  },
+
+  /** DocumentsBody::TemplatesListRequest - Every template version of a purpose. */
+  documentsTemplatesListRequest(correlationId, { purposeId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplatesListRequest(String(purposeId)));
+  },
+
+  /** DocumentsBody::UploadChunkRequest - One chunk (Uint8Array) of a staged upload. */
+  documentsUploadChunkRequest(correlationId, { uploadId, seq, totalChunks, bytes }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsUploadChunkRequest(uploadId, seq, totalChunks, bytes));
+  },
+
+  /** DocumentsBody::TemplateCommitRequest - Stores a completed upload as a new template version. */
+  documentsTemplateCommitRequest(correlationId, { uploadId, purposeId, format, fileName }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplateCommitRequest(uploadId, purposeId, format, fileName));
+  },
+
+  /** DocumentsBody::TemplateInspectRequest - Compatibility report of a stored template. */
+  documentsTemplateInspectRequest(correlationId, { templateId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplateInspectRequest(String(templateId)));
+  },
+
+  /** DocumentsBody::TemplateLayoutSaveRequest - PPTX role -> layout part map. */
+  documentsTemplateLayoutSaveRequest(correlationId, { templateId, layoutMap }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplateLayoutSaveRequest(String(templateId), layoutMap));
+  },
+
+  /** DocumentsBody::TemplateDeleteRequest - Removes one template version. */
+  documentsTemplateDeleteRequest(correlationId, { templateId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsTemplateDeleteRequest(String(templateId)));
+  },
+
+  /** DocumentsBody::BrandAssetCommitRequest - Stores a completed upload as a font or logo (`kind` Font | Logo). */
+  documentsBrandAssetCommitRequest(correlationId, { uploadId, kind, fileName }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsBrandAssetCommitRequest(uploadId, kind, fileName));
+  },
+
+  /** DocumentsBody::BrandKitGetRequest - The organization's brand kit. */
+  documentsBrandKitGetRequest(correlationId, _payload = {}, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsBrandKitGetRequest());
+  },
+
+  /** DocumentsBody::BrandKitSaveRequest - `kit` in wire (snake_case) form; the reply lists issues, empty = saved. */
+  documentsBrandKitSaveRequest(correlationId, { kit }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsBrandKitSaveRequest(kit));
+  },
+
+  /** DocumentsBody::BrandPreviewRequest - PNG of the first page of a sample PDF in `kit` (may be unsaved). */
+  documentsBrandPreviewRequest(correlationId, { kit, purposeId = null }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsBrandPreviewRequest(kit, purposeId));
+  },
+
+  /** DocumentsBody::SampleRequest - Generates the sample document of a purpose in `format`. */
+  documentsSampleRequest(correlationId, { purposeId, format }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsSampleRequest(String(purposeId), format));
+  },
+
+  /** DocumentsBody::GeneratedListRequest - History of generated files; `all` = everyone's (admin). */
+  documentsGeneratedListRequest(correlationId, { all = false, offset = 0, limit = 50 }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsGeneratedListRequest(!!all, offset, limit));
+  },
+
+  /** DocumentsBody::GeneratedReadRequest - A byte range (max 512 KiB) of a generated file. */
+  documentsGeneratedReadRequest(correlationId, { id, offset = 0, length = 524288 }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsGeneratedReadRequest(String(id), offset, length));
+  },
+
+  /** DocumentsBody::GeneratedDeleteRequest - Deletes a generated file. */
+  documentsGeneratedDeleteRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsGeneratedDeleteRequest(String(id)));
   },
 
   /**
@@ -2987,22 +3070,6 @@ export const encode = {
       typeof topN === 'number' ? topN : undefined,
       returnDocuments === true,
     );
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
-  },
-
-  // -------------------------------------------------------------------------
-  // Fast-path patterns
-  // -------------------------------------------------------------------------
-
-  /** MessageBody::FastPathListRequest (unit). */
-  fastPathListRequest(correlationId, sequence = 1) {
-    assertReady();
-    const body = requests.encodeFastPathListRequest();
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -4156,10 +4223,11 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** BusPayload::TopicDeleteRequest. payload: { instanceId, name }. */
+  /** BusPayload::TopicDeleteRequest. payload: { instanceId, name, generation? } - the topic of that name the administrator saw. */
   busTopicDeleteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeBusTopicDeleteRequest(encode._busInstanceId(payload), String(payload.name ?? ''));
+    const generation = payload.generation ? String(payload.generation) : null;
+    const body = requests.encodeBusTopicDeleteRequest(encode._busInstanceId(payload), String(payload.name ?? ''), generation);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
@@ -4433,6 +4501,24 @@ export const encode = {
     const body = requests.encodeBusReplicaListRequest(
       encode._busInstanceId(payload),
       payload.topic == null ? undefined : String(payload.topic),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::ReassignRequest (Admin - "Uzupełnij kopie"). payload: { topic, partition,
+   * replicas, expectedLeaderEpoch }: the new replica set of one partition, sent to its leading
+   * node (only it may add members), and the leader epoch the plan was made against (the node
+   * refuses a plan made before the copies changed, and any that drops a copy).
+   */
+  busReassignRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusReassignRequest(
+      encode._busInstanceId(payload),
+      String(payload.topic ?? ''),
+      payload.partition == null ? undefined : Number(payload.partition),
+      (payload.replicas || []).map(String),
+      payload.expectedLeaderEpoch == null ? undefined : Number(payload.expectedLeaderEpoch),
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -4897,7 +4983,13 @@ export const encode = {
    * wgrywanego z panelu UI addona do JEGO document store. Klient dzieli plik na
    * części `seq` (0..totalChunks) pod wspólnym `uploadId`; serwer zwraca `docRef`
    * po ostatnim fragmencie. `org` bierze z sesji - NIE jest polem requestu.
-   * payload: { addonId, uploadId, filename, mime, seq, totalChunks, bytes }
+   * `fileStore` sends the upload to that `[[file_store]]` of the addon; the
+   * last chunk then answers a staged reference the addon commits.
+   * `collabHandle` (an open collab handle of this socket) authorizes the
+   * upload instead of an open panel: a dictation recording for `transcribe`,
+   * or an attachment of the handle's document whose file id the last chunk
+   * answers.
+   * payload: { addonId, uploadId, filename, mime, seq, totalChunks, bytes, fileStore?, collabHandle? }
    */
   addonDocumentUploadChunkRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -4912,6 +5004,47 @@ export const encode = {
       Number(payload.totalChunks ?? payload.total_chunks ?? 0),
       String(payload.source ?? ''),
       bytes,
+      payload.fileStore ?? null,
+      payload.collabHandle ?? null,
+    );
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
+  /**
+   * MessageBody::AddonDocumentBody(UploadAbortRequest). Frees the slot of an
+   * unfinished upload of this connection at once instead of after its TTL.
+   * payload: { addonId, uploadId }
+   */
+  addonDocumentUploadAbortRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAddonDocumentUploadAbortRequest(
+      String(payload.addonId ?? ''),
+      String(payload.uploadId ?? ''),
+    );
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
+  /**
+   * MessageBody::AddonDocumentBody(FileReadRequest). Reads up to 512 KiB of an
+   * addon file with a grant the addon minted for this user and connection.
+   * payload: { grant, offset, len }
+   */
+  addonDocumentFileReadRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAddonDocumentFileReadRequest(
+      String(payload.grant ?? ''),
+      Number(payload.offset ?? 0),
+      Number(payload.len ?? 0),
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
@@ -5458,6 +5591,12 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  mlStudioSpeechRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeMlStudioSpeechRequest(payload);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MlStudioBody(SchemaGetRequest) - odczyt schematu rozpoznawania projektu
    * (JSON nieprzezroczysty dla Core). payload: { projectId }. Zwraca schemaJson. */
   mlStudioSchemaGetRequest(correlationId, payload = {}, sequence = 1) {
@@ -5801,6 +5940,7 @@ export const encode = {
       String(payload.projectId ?? payload.project_id ?? ''),
       Boolean(payload.includeModels ?? payload.include_models ?? false),
       Boolean(payload.includeHistory ?? payload.include_history ?? false),
+      Boolean(payload.speechOnly),
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
@@ -6673,6 +6813,13 @@ export const encode = {
     );
   },
 
+  /** Subscribe - an approved addon client module. payload: { addonId, sha256 (Uint8Array) }. Chunks = AddonClientModuleChunk, the last one as the end body. */
+  addonClientModuleRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeAddonClientModuleRequest(String(payload.addonId ?? ''), payload.sha256);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MessageBody::AddonOAuthConfigListRequest - lista konfiguracji (zero secretow). */
   addonOAuthConfigListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -7155,6 +7302,60 @@ export const encode = {
   iamListOrganizationsRequest(correlationId, _payload, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListOrganizationsRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqOrganizationsOverview) - the page "Organizacje", deleted ones included (admin). */
+  iamOrganizationsOverviewRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamOrganizationsOverviewRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqCreateOrganization). */
+  iamCreateOrganizationRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamCreateOrganizationRequest(String(p.name ?? ''));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqOrganizationDeletionPreview) - what every server holds of it. */
+  iamOrganizationDeletionPreviewRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamOrganizationDeletionPreviewRequest(String(p.orgId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqDeleteOrganization); `confirmName` is the name as it was typed. */
+  iamDeleteOrganizationRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamDeleteOrganizationRequest(String(p.orgId), String(p.confirmName ?? ''));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqOrganizationDeletionProgress). */
+  iamOrganizationDeletionProgressRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamOrganizationDeletionProgressRequest(String(p.orgId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqConfirmDatabaseCleared) - the script was run on that database. */
+  iamConfirmDatabaseClearedRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamConfirmDatabaseClearedRequest(String(p.orgId), String(p.targetId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqOrganizationMembers) - the members of one organization and the roles the page gives. */
+  iamOrganizationMembersRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamOrganizationMembersRequest(String(p.orgId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqSetOrganizationMember) - adds the user with the role, or gives a member that role. */
+  iamSetOrganizationMemberRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSetOrganizationMemberRequest(String(p.orgId), String(p.userId), String(p.role));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqRemoveOrganizationMember). */
+  iamRemoveOrganizationMemberRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamRemoveOrganizationMemberRequest(String(p.orgId), String(p.userId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
   iamCreateGroupRequest(correlationId, p, sequence = 1) {
@@ -7727,6 +7928,22 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  projectStudioNotesListRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioNotesListRequest(
+      payload.projectId, payload.search ?? '', payload.offset ?? 0, payload.limit ?? 50,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  projectStudioNotesWatchRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioNotesWatchRequest(
+      payload.projectId, payload.search ?? '', payload.offset ?? 0, payload.limit ?? 50,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MessageBody::ProjectStudioBody(SourcesListRequest). payload: { projectId }. */
   projectStudioSourcesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -8043,6 +8260,12 @@ export const encode = {
       String(payload.projectId ?? payload.project_id ?? ''),
       String(payload.jobId ?? payload.job_id ?? ''),
     );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  projectStudioChatAccessWatchRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioChatAccessWatchRequest(payload.projectId, payload.messageIds);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
@@ -11324,6 +11547,187 @@ export const encode = {
   },
 
   // ===========================================================================
+  // Magazyn danych (S3) - MessageBody::S3Body. Every request names its
+  // instance (`instanceId`) and goes to the node the page talks to; that node
+  // passes a bucket's request on to the node that keeps it. The fields are the
+  // wire's own, in camelCase.
+  // ===========================================================================
+
+  // ----- Buckets -----
+  // wire: S3Body::BucketListRequest
+  s3BucketListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketDeleteRequest
+  s3BucketDeleteRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketDeleteRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketQuotaSetRequest
+  s3BucketQuotaSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketQuotaSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SpaceTemplateListRequest
+  s3SpaceTemplateListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SpaceTemplateListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SpaceCreateRequest
+  s3SpaceCreateRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SpaceCreateRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketPolicySetRequest
+  s3BucketPolicySetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketPolicySetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketSecurityGetRequest
+  s3BucketSecurityGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketSecurityGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketEventsGetRequest
+  s3BucketEventsGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketEventsGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::AclListRequest
+  s3AclListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3AclListRequest, payload, correlationId, sequence);
+  },
+
+  // ----- Nodes and connection -----
+  // wire: S3Body::NodeStatusRequest
+  s3NodeStatusRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3NodeStatusRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::HostListRequest
+  s3HostListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3HostListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::InstanceOverviewRequest
+  s3InstanceOverviewRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3InstanceOverviewRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::CertificateGetRequest
+  s3CertificateGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3CertificateGetRequest, payload, correlationId, sequence);
+  },
+
+  // ----- Keys -----
+  // wire: S3Body::KeyListRequest
+  s3KeyListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeyCreateRequest
+  s3KeyCreateRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyCreateRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeyRotateRequest
+  s3KeyRotateRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyRotateRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeySetStatusRequest
+  s3KeySetStatusRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeySetStatusRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeyDeleteRequest
+  s3KeyDeleteRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyDeleteRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::KeyRightsRequest
+  s3KeyRightsRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3KeyRightsRequest, payload, correlationId, sequence);
+  },
+
+  // ----- Files -----
+  // wire: S3Body::ObjectListRequest
+  s3ObjectListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectVersionListRequest
+  s3ObjectVersionListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectVersionListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectHeadRequest
+  s3ObjectHeadRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectHeadRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectPresignRequest
+  s3ObjectPresignRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectPresignRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectDeleteRequest
+  s3ObjectDeleteRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectDeleteRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectRestoreRequest
+  s3ObjectRestoreRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectRestoreRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectPurgeRequest
+  s3ObjectPurgeRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectPurgeRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectPurgeStatusRequest
+  s3ObjectPurgeStatusRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectPurgeStatusRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectRetentionSetRequest
+  s3ObjectRetentionSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectRetentionSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectLegalHoldSetRequest
+  s3ObjectLegalHoldSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectLegalHoldSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectTagsSetRequest
+  s3ObjectTagsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectTagsSetRequest, payload, correlationId, sequence);
+  },
+
+  // ----- Rights and the settings of a bucket -----
+  // wire: S3Body::BucketRightsRequest
+  s3BucketRightsRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketRightsRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SharedBucketListRequest
+  s3SharedBucketListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SharedBucketListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketConfigGetRequest
+  s3BucketConfigGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketConfigGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketVersioningSetRequest
+  s3BucketVersioningSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketVersioningSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketLockSetRequest
+  s3BucketLockSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketLockSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketCleanupSetRequest
+  s3BucketCleanupSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketCleanupSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketCorsSetRequest
+  s3BucketCorsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketCorsSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketTagsSetRequest
+  s3BucketTagsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketTagsSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketAccessGetRequest
+  s3BucketAccessGetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketAccessGetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketAccessSetRequest
+  s3BucketAccessSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketAccessSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SubjectFindRequest
+  s3SubjectFindRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SubjectFindRequest, payload, correlationId, sequence);
+  },
+
+  // ===========================================================================
   // TentaNas - MessageBody::TentaNasBody. Every request except NodesList is
   // forwarded to the node picked in the header (`targetNodeId`), the fields
   // are the wire's snake_case; `sudoPassword` rides the encrypted mesh in the
@@ -13322,7 +13726,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::BridgeCursorResetRequest (bus.bridge + org Admin) - moves the read position of an `in` route of a Kafka bridge, all its partitions at once. payload: { instanceId, bridgeId, routeId, to: 'earliest' | 'latest' | 'timestamp', atMs } (atMs, in ms, only with 'timestamp'). Answers { routeId, epoch, positions: [{ topic, partition, nextOffset, highWatermark, lastTsMs }] }. Refused with bus.bridge_cursor_unreachable when Kafka cannot be reached (nothing is moved). The status of the route then carries sourcePositions and cursorReset { atMs, userLabel, to }.
+   * BusPayload::BridgeCursorResetRequest (bus.bridge + org Admin) - moves the read position of an `in` route of a Kafka bridge, all its partitions at once. payload: { instanceId, bridgeId, routeId, to: 'earliest' | 'latest' | 'timestamp', atMs, preview } (atMs, in ms, only with 'timestamp'; preview = a dry run that writes nothing and answers epoch 0). Answers { routeId, epoch, positions: [{ topic, partition, nextOffset, highWatermark, lastTsMs }], previous: [the same shape: where the route read from before] }. Refused with bus.bridge_cursor_unreachable when Kafka cannot be reached (nothing is moved). The status of the route then carries sourcePositions and cursorReset { atMs, userLabel, to }.
    */
   busBridgeCursorResetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -13335,7 +13739,124 @@ export const encode = {
       encode._busBridgeRequired(payload, 'routeId'),
       to,
       to === 'timestamp' ? Number(atMs) : null,
+      Boolean(payload.preview),
     );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::LogQueryRequest (bus.log in the instance matrix; an org Admin does not get it for free) - one page of the message journal of a bridge. payload: { instanceId, bridgeId, topic, fromMs, toMs, partition, offset, correlationId, key, payloadState, limit, direction: 'older' | 'newer', cursor, includeContent } - no range = the last hour; limit 0 = 25, at most 100; `key` is the key in clear (the server hashes it, nothing of it is stored or audited); `cursor` is the older/newer cursor of the previous answer (required for 'newer'); payloadState one of none, masked, full, truncated, omitted_binary, omitted_error (full: content the route stores with nothing hidden, masked or hashed). Rows of a topic the caller may not read are not returned; a key is searched among the rows written since the last rotation of the organisation's hash key. Answers { rows: [{ publishedAtMs, topic, generation, partition, offset, sourceId, loggedBy, nodeLabel, keyHash (hex), sizeBytes, contentType, schemaId, correlationId, traceId, producer, headers (JSON text), payloadState, content, contentHidden, contentCut }], older, newer (cursors; null = no further page that way), backend: 'postgres' | 'sqlite', nodesAnswered, nodesMissing: [{ nodeId, nodeLabel, reason }] (SQLite: a non-empty list means a partial answer; reason one of unsupported, unreachable, no_answer, refused, query_failed, key_unavailable, membership_unknown, rights_mismatch (the node answered rows the caller may not read here: its page is left out)), duplicatesRemoved, fromMs, toMs }. Refused with bus.log_environment_mismatch (the journal is of another environment than the node asked), bus.log_node_unsupported (an explicit forward to a node whose build does not vet the rows), bus.log_audit_failed (the browse could not be audited: no page), bus.log_rights_mismatch (PostgreSQL: every node answered rows the caller may not read here), bus.log_secret_unavailable (no node can open the password of the database), bus.log_key_unavailable (no node asked has the key that hashes message keys), bus.log_topic_denied (the topic filter names a topic the caller may not read), bus.log_timeout, bus.log_backend_error, bus.log_journal_config, bus.log_node_timeout, bus.log_not_a_journal, bus.log_invalid_query.
+   */
+  busLogQueryRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogQueryRequest(encode._busInstanceId(payload), {
+      bridgeId: encode._busBridgeRequired(payload, 'bridgeId'),
+      topic: payload.topic,
+      fromMs: payload.fromMs ?? payload.from_ms,
+      toMs: payload.toMs ?? payload.to_ms,
+      partition: payload.partition,
+      offset: payload.offset,
+      correlationId: payload.correlationId ?? payload.correlation_id,
+      key: payload.key,
+      payloadState: payload.payloadState ?? payload.payload_state,
+      limit: payload.limit,
+      direction: payload.direction,
+      cursor: payload.cursor,
+      includeContent: payload.includeContent ?? payload.include_content,
+    });
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::LogExternalScriptRequest (bus.bridge + org Admin) - the SQL script a database administrator runs for a journal in `external` schema mode. payload: { instanceId, schema ('' = tentabus), table ('' = message_log), role }. Answers { script }. Changes nothing; works for a draft that is not saved yet.
+   */
+  busLogExternalScriptRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogExternalScriptRequest(
+      encode._busInstanceId(payload),
+      payload.schema,
+      payload.table,
+      encode._busBridgeRequired(payload, 'role'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::LogSourcesRequest - the journal bridges of the instance. payload: { instanceId,
+   * topic? }. Without a topic it needs bus.log; with one bus.bridge + org Admin, and each source
+   * then says in contentRule whether the topic's content may be stored: ok, needs_rule,
+   * conceals_nothing, key_refused or binary. Answers { sources: [{ bridgeId, name,
+   * backend: 'postgres' | 'sqlite', enabled, contentRule? }], readableTopics?, keySearchSinceMs? }:
+   * readableTopics only without a topic; keySearchSinceMs only while the organization has a hashing key.
+   */
+  busLogSourcesRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusLogSourcesRequest(encode._busInstanceId(payload), payload.topic);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsQueryRequest - traffic statistics of the whole cluster over a range.
+   * payload: { instanceId, fromMs, toMs, scope?: { kinds?, subjectPrefix?, nodes?, groupByNode?,
+   * series?, seriesOf?: [{ kind, subject }] } }. The answer's coveredFromMs is null when the
+   * whole range is kept, else where the kept rows of the range start (older ones are deleted).
+   */
+  busStatsQueryRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsQueryRequest(
+      encode._busInstanceId(payload),
+      payload.scope,
+      payload.fromMs,
+      payload.toMs,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSubscribeRequest - a stream of `StatsEvent` chunks (use
+   * `ApiBinary.subscribe`; the node the browser is connected to only, it cannot be forwarded).
+   * payload: { instanceId, intervalMs? (1000-10000), overview?, live?: { scope?, windowMs? } }.
+   * Refused with bus.stats_too_many_live (the instance answers 8 different live questions at a
+   * time); ends with bus.stats_instance_gone (the instance stopped on this node) or
+   * bus.stats_membership_revoked (the caller left the organization).
+   */
+  busStatsSubscribeRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSubscribeRequest(encode._busInstanceId(payload), payload);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsExternalScriptRequest - the SQL of the shared statistics history for a
+   * database the node does not manage. payload: { instanceId, schema?, role }.
+   */
+  busStatsExternalScriptRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsExternalScriptRequest(
+      encode._busInstanceId(payload),
+      payload.schema,
+      encode._busBridgeRequired(payload, 'role'),
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSettingsGetRequest - where the traffic statistics are kept and how the
+   * sending to PostgreSQL goes (bus.admin + org.admin). payload: { instanceId }.
+   */
+  busStatsSettingsGetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSettingsGetRequest(encode._busInstanceId(payload));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /**
+   * BusPayload::StatsSettingsSetRequest - saves them for every node (platform administrator).
+   * payload: { instanceId, enabled, storage, pgBridgeId?, minuteRetentionHours, hourRetentionDays }.
+   */
+  busStatsSettingsSetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeBusStatsSettingsSetRequest(encode._busInstanceId(payload), payload);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 };
@@ -13667,6 +14188,20 @@ function csPropertyChanges(value) {
     value: csText(c.value),
     inherit: Boolean(c.inherit),
   }));
+}
+
+/** The S3 messages carry no map with keys of its own, so every key of a payload is a field name. */
+function s3Fields(value) {
+  if (Array.isArray(value)) return value.map(s3Fields);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value)
+    .map(([k, v]) => [k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), s3Fields(v)]));
+}
+
+function s3Frame(encodeRequest, payload, correlationId, sequence) {
+  assertReady();
+  const body = encodeRequest(JSON.stringify(s3Fields(payload)));
+  return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
 }
 
 function assertReady() {

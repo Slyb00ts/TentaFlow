@@ -299,7 +299,7 @@ export function behindText(behind) {
 /** The reason word of a partition without a usable leader. */
 export function unavailableText(reason) {
   const key = String(reason || '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-  const known = ['no_isr', 'no_assignment', 'epoch_fenced'];
+  const known = ['no_isr', 'no_assignment', 'epoch_fenced', 'replication_not_started'];
   return T(`partitions.unavailable_${known.includes(key) ? key : 'other'}`);
 }
 
@@ -393,6 +393,245 @@ export function openLeaderTransfer({ topic, partition, choices, blockedNote = ''
     }
     win.close(true);
     onDone?.({ nodeId: target.nodeId, label: target.label });
+  });
+  return win;
+}
+
+// ---------------------------------------------------------------------------
+// "Uzupełnij kopie" (R1): a topic placed while nodes were out of reach holds
+// fewer copies than it is configured with. Each short partition gets the
+// missing copies on nodes that answer, are in the leading node's environment
+// and do not hold one yet, the least loaded first. The partition's leading
+// node runs the change (`ReassignRequest`, audited as `bus.replica.reassign`):
+// only it may add members. The change only ever adds copies, and names the
+// leader epoch it was planned at: the node refuses it if the copies changed
+// since. The node adds one copy at a time (`bus.replica_add_too_many`): a
+// majority of the copies there now has to agree to each step and hold every
+// confirmed message. A new copy first fetches every kept message and counts
+// toward confirmations only once it has caught up, so the next step of a
+// partition waits for that.
+// ---------------------------------------------------------------------------
+
+/**
+ * The copies to add, per short partition (`shortOfCopies(...)[i].partitions`):
+ * `[{ partition, leaderNodeId, leaderEpoch, replicas, added, missing, blocked }]`
+ * - `replicas` the copies there now, `added` the nodes that get one, in the
+ * order they are added, `missing` the copies no node can take now. `blocked`
+ * says why nothing is added: `'unplaced'` (no assignment, so no leader to run
+ * the change) or `'leader_env_unknown'` (the leading node is not among the
+ * listed nodes yet, so a copy could land in another environment; refresh
+ * first); `null` when the plan stands.
+ */
+export function fillPlan(shortPartitions, nodes) {
+  const list = nodes || [];
+  const envOf = new Map(list.map((n) => [n.nodeId, n.environment || '']));
+  const load = (n) => (Number(n.leaderCount) || 0) + (Number(n.followerCount) || 0);
+  return (shortPartitions || []).map((p) => {
+    const env = p.leaderNodeId ? envOf.get(p.leaderNodeId) : undefined;
+    const blocked = !p.leaderNodeId ? 'unplaced' : !env ? 'leader_env_unknown' : null;
+    const want = Math.max(0, Number(p.configured) - p.replicas.length);
+    const added = blocked ? [] : list
+      .filter((n) => n.reachable !== false && !p.replicas.includes(n.nodeId) && (n.environment || '') === env)
+      .sort((a, b) => load(a) - load(b) || String(a.nodeId).localeCompare(String(b.nodeId)))
+      .slice(0, want)
+      .map((n) => n.nodeId);
+    return {
+      partition: p.partition,
+      leaderNodeId: p.leaderNodeId,
+      leaderEpoch: Number(p.leaderEpoch) || 0,
+      replicas: [...p.replicas],
+      added,
+      missing: want - added.length,
+      blocked,
+    };
+  });
+}
+
+/** How often the leading node is asked whether a new copy has caught up. */
+const FILL_POLL_MS = 1000;
+
+/** How long no leading node may confirm the copy just added before the partition's next ones are given up. */
+const FILL_SILENCE_MS = 30_000;
+
+/**
+ * Carries out `plan` (`fillPlan(...)`), one copy at a time: the first missing
+ * copy of every partition, then the second of every partition that lacks one,
+ * and so on. The next copy of a partition waits until the one before it is in
+ * sync in the leading node's own row. Resolves one run per partition that had
+ * something to add: the plan entry with `done` (copies added) and `failure`
+ * (the error that stopped it, or `null`); a failure stops that partition only.
+ *
+ * `fill({ partition, leaderNodeId, leaderEpoch, replicas })` sends one change
+ * (may throw); `readRow(run)` resolves the partition's row as
+ * `run.leaderNodeId` sees it; `onProgress(run, phase)` is called with
+ * `'adding'`, `'waiting'`, `'done'` and `'failed'`; `stopped()` ends
+ * the run before the next step. `silent` is the failure when the leading node
+ * did not confirm the new copy in time.
+ */
+export async function runFill({ plan, fill, readRow, onProgress = () => {}, stopped = () => false, silent = new Error('no answer'), pollMs = FILL_POLL_MS, silenceMs = FILL_SILENCE_MS }) {
+  const runs = plan
+    .filter((e) => e.added.length > 0 && e.leaderNodeId)
+    .map((e) => ({ ...e, replicas: [...e.replicas], done: 0, failure: null }));
+
+  // Takes over the row the last step made, which the next one is planned against.
+  const caughtUp = async (run) => {
+    let heardAt = Date.now();
+    while (!stopped()) {
+      const row = await Promise.resolve().then(() => readRow(run)).catch(() => null);
+      const holds = run.replicas.every((id) => (row?.replicas || []).includes(id));
+      if (row?.leaderNodeId && holds) {
+        heardAt = Date.now();
+        // Only the leading node knows who is in sync: another one's row says who was when the copies changed.
+        if (row.leaderNodeId === run.leaderNodeId && (row.isr || []).includes(run.replicas.at(-1))) {
+          run.leaderEpoch = Number(row.leaderEpoch) || 0;
+          run.replicas = [...row.replicas];
+          return true;
+        }
+      }
+      if (row?.leaderNodeId) run.leaderNodeId = row.leaderNodeId;
+      if (Date.now() - heardAt >= silenceMs) {
+        run.failure = silent;
+        return false;
+      }
+      await new Promise((resolve) => { setTimeout(resolve, pollMs); });
+    }
+    return false;
+  };
+
+  const steps = Math.max(0, ...runs.map((r) => r.added.length));
+  for (let step = 0; step < steps; step += 1) {
+    for (const run of runs) {
+      if (run.failure || step >= run.added.length) continue;
+      if (step > 0) {
+        onProgress(run, 'waiting');
+        const ready = await caughtUp(run);
+        if (run.failure) onProgress(run, 'failed');
+        if (!ready && !run.failure) return runs;
+        if (!ready) continue;
+      }
+      if (stopped()) return runs;
+      onProgress(run, 'adding');
+      const replicas = [...run.replicas, run.added[step]];
+      try {
+        await fill({ partition: run.partition, leaderNodeId: run.leaderNodeId, leaderEpoch: run.leaderEpoch, replicas });
+      } catch (err) {
+        run.failure = err;
+        onProgress(run, 'failed');
+        continue;
+      }
+      run.replicas = replicas;
+      run.done += 1;
+      onProgress(run, run.done < run.added.length ? 'waiting' : 'done');
+    }
+  }
+  return runs;
+}
+
+/**
+ * Opens "Uzupełnij kopie" for `topic`. `plan` = `fillPlan(...)`; `fill` and
+ * `readRow` as `runFill` takes them. The window shows how far each partition
+ * is, can be closed while a new copy catches up (the copies added stay, the
+ * rest is not added), and stays open with what failed. `onDone({ filled })`
+ * runs after it closed, `filled` = the partitions that got a copy.
+ */
+export function openFillCopies({ topic, plan, nodes, fill, readRow, describeError, onDone, pollMs, silenceMs }) {
+  const label = nodeNamer(nodes || []);
+  const doable = plan.filter((e) => e.added.length > 0 && e.leaderNodeId);
+  const win = document.createElement('tf-window');
+  win.className = 'tb-window tb-fill-window';
+  win.setAttribute('title', T('partitions.fill_title', { topic }));
+  win.setAttribute('icon', 'layers');
+  win.setAttribute('buttons', 'close');
+  win.setAttribute('modal', '');
+  win.setAttribute('draggable', '');
+  win.setAttribute('width', '600');
+  win.setAttribute('min-width', '360');
+  win.setAttribute('initial-x', 'center');
+  win.setAttribute('initial-y', 'center');
+  const lineOf = (e) => {
+    const n = fmtCount(e.partition);
+    if (e.blocked === 'unplaced') return T('partitions.fill_unplaced', { partition: n });
+    if (e.blocked === 'leader_env_unknown') return T('partitions.fill_refresh', { partition: n });
+    if (!e.added.length) return T('partitions.fill_none', { partition: n });
+    const nodesText = new Intl.ListFormat(I18n.getLanguage(), { type: 'conjunction' }).format(e.added.map(label));
+    const params = { partition: n, nodes: nodesText, copies: e.added.length };
+    return e.missing > 0
+      ? T('partitions.fill_some', { ...params, count: fmtCount(e.missing), m: e.missing })
+      : T('partitions.fill_line', params);
+  };
+  win.innerHTML = `
+    <div slot="body" class="stack">
+      <div class="tb-explain-box">${escapeHtml(T('partitions.fill_explain', { topic }))}</div>
+      <ul class="tb-fill-list" data-role="plan">${plan.map((e) => `<li data-partition="${escapeAttr(String(e.partition))}">${escapeHtml(lineOf(e))}<span class="tb-fill-progress" data-role="progress" aria-live="polite"></span></li>`).join('')}</ul>
+      <tf-alert tone="warning" data-role="warning" title="${escapeAttr(T('partitions.fill_warning_title'))}" message="${escapeAttr(T('partitions.fill_warning_text'))}"></tf-alert>
+      <div class="tb-window-error" role="alert" data-role="error" hidden>${sprite('alert')}<span></span></div>
+    </div>
+    <div slot="footer">
+      <span class="tb-foot-note">${sprite('file-text')}${escapeHtml(T('partitions.fill_audit'))}</span>
+      <tf-button variant="ghost" data-act="cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="layers" data-act="fill"${doable.length ? '' : ' disabled'}>${escapeHtml(T('partitions.fill_button'))}</tf-button>
+    </div>`;
+  document.body.appendChild(win);
+  const fillBtn = win.querySelector('[data-act="fill"]');
+  const cancel = win.querySelector('[data-act="cancel"]');
+  const filled = new Set();
+  // While a change is being made its outcome is not known, so the window stays; waiting for a copy can be left.
+  let changing = false;
+  let running = false;
+  let stopped = false;
+  const progressOf = (run, phase) => {
+    const params = { step: fmtCount(Math.min(run.done + 1, run.added.length)), total: fmtCount(run.added.length), done: fmtCount(run.done) };
+    if (phase === 'adding') return T('partitions.fill_adding', params);
+    if (phase === 'waiting') return T('partitions.fill_waiting', { ...params, step: params.done });
+    // A partition that failed says so under the list, with the reason.
+    return run.done > 0 ? T('partitions.fill_done', params) : '';
+  };
+  const onProgress = (run, phase) => {
+    if (run.done > 0) filled.add(run.partition);
+    changing = phase === 'adding';
+    cancel.toggleAttribute('disabled', changing);
+    const line = win.querySelector(`li[data-partition="${run.partition}"] [data-role="progress"]`);
+    line.dataset.phase = phase;
+    line.textContent = progressOf(run, phase);
+  };
+  const finish = () => {
+    win.close(true);
+    onDone?.({ filled: [...filled] });
+  };
+  win.addEventListener('close-request', (e) => {
+    if (!running) return;
+    e.preventDefault();
+    if (changing) return;
+    stopped = true;
+    finish();
+  });
+  win.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn || btn.hasAttribute('disabled')) return;
+    if (btn.dataset.act === 'cancel') {
+      stopped = true;
+      if (filled.size) finish();
+      else win.close(true);
+      return;
+    }
+    running = true;
+    fillBtn.setAttribute('disabled', '');
+    cancel.textContent = T('partitions.fill_stop');
+    const errEl = win.querySelector('[data-role="error"]');
+    errEl.hidden = true;
+    const runs = await runFill({ plan, fill, readRow, onProgress, stopped: () => stopped, silent: new Error(T('partitions.fill_unconfirmed')), pollMs, silenceMs });
+    if (stopped) return;
+    running = false;
+    cancel.removeAttribute('disabled');
+    cancel.textContent = I18n.t('common.close');
+    const failed = runs.filter((r) => r.failure);
+    if (failed.length) {
+      const lines = failed.map((r) => T('partitions.fill_failed_line', { partition: fmtCount(r.partition), reason: describeError(r.failure) }));
+      errEl.querySelector('span').textContent = [T('partitions.fill_failed'), ...lines].join(' ');
+      errEl.hidden = false;
+      return;
+    }
+    finish();
   });
   return win;
 }

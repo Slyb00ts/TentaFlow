@@ -7,12 +7,14 @@
 //         admin bypass > user explicit > group explicit > default > deny.
 // =============================================================================
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
+use serde::{Deserialize, Serialize};
+use tentaflow_sdk_spec::protocol::ui::handler::LocalAction;
 use tracing::{debug, warn};
 
 use crate::db::DbPool;
@@ -44,6 +46,203 @@ impl PermissionResult {
     pub fn is_granted(&self) -> bool {
         *self == PermissionResult::Granted
     }
+}
+
+// =============================================================================
+// Local UI capabilities ([B] §10.3.1)
+// =============================================================================
+
+/// Prefix of the catalog permission that approves a local capability for an
+/// addon (`ui.local.copy`). Only the addon's DEFAULT row of the matrix
+/// (`addon_permission_defaults`) counts: the approval is per addon, so a
+/// per-user or per-group row of this permission has no effect.
+pub const LOCAL_CAPABILITY_PERMISSION_PREFIX: &str = "ui.local.";
+
+/// Kind of a client-side `LocalAction`, as the manifest declares it and the
+/// admin approves it. The manifest and the permission id spell it by name;
+/// a UI tree names it by its wire discriminant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalActionKind {
+    ShowModal,
+    HideModal,
+    ToggleSlot,
+    SetState,
+    DeleteState,
+    Toggle,
+    Increment,
+    Navigate,
+    Focus,
+    Scroll,
+    Copy,
+    Confirm,
+    Validate,
+    Debounce,
+    Sequence,
+    Conditional,
+    Noop,
+    ListAdd,
+    ListRemove,
+    ListMove,
+    FlushDebounce,
+    ListReplace,
+}
+
+impl LocalActionKind {
+    pub const ALL: [LocalActionKind; 22] = [
+        Self::ShowModal,
+        Self::HideModal,
+        Self::ToggleSlot,
+        Self::SetState,
+        Self::DeleteState,
+        Self::Toggle,
+        Self::Increment,
+        Self::Navigate,
+        Self::Focus,
+        Self::Scroll,
+        Self::Copy,
+        Self::Confirm,
+        Self::Validate,
+        Self::Debounce,
+        Self::Sequence,
+        Self::Conditional,
+        Self::Noop,
+        Self::ListAdd,
+        Self::ListRemove,
+        Self::ListMove,
+        Self::FlushDebounce,
+        Self::ListReplace,
+    ];
+
+    /// Manifest and permission-id spelling (`"set_state"`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ShowModal => "show_modal",
+            Self::HideModal => "hide_modal",
+            Self::ToggleSlot => "toggle_slot",
+            Self::SetState => "set_state",
+            Self::DeleteState => "delete_state",
+            Self::Toggle => "toggle",
+            Self::Increment => "increment",
+            Self::Navigate => "navigate",
+            Self::Focus => "focus",
+            Self::Scroll => "scroll",
+            Self::Copy => "copy",
+            Self::Confirm => "confirm",
+            Self::Validate => "validate",
+            Self::Debounce => "debounce",
+            Self::Sequence => "sequence",
+            Self::Conditional => "conditional",
+            Self::Noop => "noop",
+            Self::ListAdd => "list_add",
+            Self::ListRemove => "list_remove",
+            Self::ListMove => "list_move",
+            Self::FlushDebounce => "flush_debounce",
+            Self::ListReplace => "list_replace",
+        }
+    }
+
+    /// Parses a manifest declaration (`"set_state"`); `None` for anything else.
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == name)
+    }
+
+    /// Kind of a wire discriminant (`TreeReport::local_actions`); `None` for
+    /// a number this node does not know. The number is resolved through the
+    /// spec's pinned variant table, whose names are the manifest spelling.
+    pub fn from_discriminant(discriminant: u16) -> Option<Self> {
+        LocalAction::META
+            .variants
+            .iter()
+            .find(|v| v.discriminant == discriminant)
+            .and_then(|v| Self::from_name(v.name))
+    }
+
+    /// Kind of an action. Exhaustive on purpose: a new `LocalAction` variant
+    /// must be given a kind (and an approval rule) before Core compiles.
+    pub fn of(action: &LocalAction) -> Self {
+        match action {
+            LocalAction::ShowModal { .. } => Self::ShowModal,
+            LocalAction::HideModal { .. } => Self::HideModal,
+            LocalAction::ToggleSlot { .. } => Self::ToggleSlot,
+            LocalAction::SetState { .. } => Self::SetState,
+            LocalAction::DeleteState { .. } => Self::DeleteState,
+            LocalAction::Toggle { .. } => Self::Toggle,
+            LocalAction::Increment { .. } => Self::Increment,
+            LocalAction::Navigate { .. } => Self::Navigate,
+            LocalAction::Focus { .. } => Self::Focus,
+            LocalAction::Scroll { .. } => Self::Scroll,
+            LocalAction::Copy { .. } => Self::Copy,
+            LocalAction::Confirm { .. } => Self::Confirm,
+            LocalAction::Validate { .. } => Self::Validate,
+            LocalAction::Debounce { .. } => Self::Debounce,
+            LocalAction::Sequence { .. } => Self::Sequence,
+            LocalAction::Conditional { .. } => Self::Conditional,
+            LocalAction::Noop => Self::Noop,
+            LocalAction::ListAdd { .. } => Self::ListAdd,
+            LocalAction::ListRemove { .. } => Self::ListRemove,
+            LocalAction::ListMove { .. } => Self::ListMove,
+            LocalAction::FlushDebounce => Self::FlushDebounce,
+            LocalAction::ListReplace { .. } => Self::ListReplace,
+        }
+    }
+
+    /// Whether a declared use still needs the admin's approval. `Copy` writes
+    /// to the user's clipboard, which the page cannot take back; every other
+    /// kind - `Confirm` included, by the owner's decision - only changes the
+    /// panel itself and is on once declared.
+    pub fn needs_approval(self) -> bool {
+        matches!(self, Self::Copy)
+    }
+
+    /// Catalog permission id of the approval (`ui.local.copy`).
+    pub fn permission_id(self) -> String {
+        format!("{LOCAL_CAPABILITY_PERMISSION_PREFIX}{}", self.name())
+    }
+
+    /// Name and description of the approval in the admin permission matrix;
+    /// `None` for kinds that need no approval.
+    pub fn approval_label(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Copy => Some((
+                "Kopiowanie do schowka z panelu",
+                "Pozwala panelom addonu kopiować tekst do schowka użytkownika bez udziału \
+                 serwera. Zgoda dotyczy całego addonu: liczy się wyłącznie wiersz domyślny.",
+            )),
+            _ => None,
+        }
+    }
+}
+
+/// Kinds an addon may use, given what its manifest declares (`None` = no
+/// `[local_capabilities]` table) and whether the admin approved a kind that
+/// needs it. Without a declaration every kind that needs no approval is on;
+/// a declaration narrows the set to what it lists.
+pub fn approved_local_kinds(
+    declared: Option<&[LocalActionKind]>,
+    admin_approved: impl Fn(LocalActionKind) -> bool,
+) -> HashSet<LocalActionKind> {
+    match declared {
+        None => LocalActionKind::ALL
+            .into_iter()
+            .filter(|k| !k.needs_approval())
+            .collect(),
+        Some(kinds) => kinds
+            .iter()
+            .copied()
+            .filter(|k| !k.needs_approval() || admin_approved(*k))
+            .collect(),
+    }
+}
+
+/// Local capabilities `addon_id` may use in its panels, read through the
+/// process-wide permission checker. Without a checker, or for an addon the
+/// checker has not loaded yet, the addon gets the kinds that need no
+/// approval: what needs one (Copy) stays closed until an approval is read.
+pub fn approved_local_capabilities(addon_id: &str) -> HashSet<LocalActionKind> {
+    global_permission_checker()
+        .map(|checker| checker.approved_local_capabilities(addon_id))
+        .unwrap_or_else(|| approved_local_kinds(None, |_| false))
 }
 
 // =============================================================================
@@ -89,6 +288,9 @@ pub struct PermissionChecker {
     defaults_cache: ArcSwap<HashMap<DefaultKey, PermissionResult>>,
     /// Cache listy adminow (user_id)
     admin_cache: ArcSwap<Vec<String>>,
+    /// `[local_capabilities]` declarations per installed addon (`None` = the
+    /// manifest has no such table). Approvals live in `defaults_cache`.
+    local_declarations: ArcSwap<HashMap<String, Option<Vec<LocalActionKind>>>>,
     /// Licznik trafien cache - monitoring
     cache_hits: AtomicU64,
     /// Licznik odpytan - monitoring
@@ -99,6 +301,19 @@ pub struct PermissionChecker {
     /// (a caller re-checks its own addon; a bump for a different addon is a
     /// harmless spurious re-check).
     generation: AtomicU64,
+    /// Serializes load-then-store across `refresh_all` and `refresh_addon`.
+    /// Without it two refreshes each read the DB and the slower one stores an
+    /// older snapshot over a newer one (a demoted admin keeps the bypass until
+    /// the next background refresh), and `refresh_addon`'s copy of the cache
+    /// can drop a concurrent `refresh_all`. Both functions are synchronous, so
+    /// the guard is never held across an `.await`. Lock order: this guard
+    /// before the DB connection.
+    refresh_lock: parking_lot::Mutex<()>,
+    /// The UI sessions a refresh ends hidden panels on. Every write that can
+    /// hide an addon from a user (visibility, `admin_only`, membership, role)
+    /// refreshes this checker, so this is the one place such a write reaches
+    /// the open panels. Unset (no dashboard served) means nothing to end.
+    ui_sessions: OnceLock<Weak<super::ui_session::SessionRegistry>>,
 }
 
 /// Klucz cache defaults - poziom (addon, permission), bez user_id.
@@ -124,8 +339,9 @@ struct DefaultKey {
 /// tests). Every OTHER `PermissionChecker` built elsewhere in this codebase
 /// (test fixtures, the LLM/HTTP/storage/events host-function helpers that
 /// build their own throwaway instance) is deliberately NOT reachable
-/// through this cell - it exists exclusively so a lifecycle hook can reach
-/// the SAME warm, cached checker `AppState`/dispatch requests already
+/// through this cell - it exists so a lifecycle hook, and a writer of
+/// identity rows that holds no `AppState` (`refresh_global_identity`), can
+/// reach the SAME warm, cached checker `AppState`/dispatch requests already
 /// authorize through, not a second, cold, empty-cache one.
 static GLOBAL_PERMISSION_CHECKER: std::sync::OnceLock<
     parking_lot::RwLock<std::sync::Weak<PermissionChecker>>,
@@ -150,6 +366,35 @@ pub fn global_permission_checker() -> Option<Arc<PermissionChecker>> {
     global_permission_checker_cell().read().upgrade()
 }
 
+/// Reloads the process checker after an account, role or group membership
+/// changed through a path that holds no `AppState` (replicated identity rows,
+/// SSO auto-provisioning). Must run after the write committed: `refresh_all`
+/// reads through its own connection.
+pub fn refresh_global_identity() {
+    if let Some(checker) = global_permission_checker() {
+        checker.refresh_all();
+    }
+}
+
+/// Runs `refresh_all` on the given checker when dropped, so a request that
+/// wrote identity rows refreshes the cache on every exit path, including an
+/// early `?` after some of its writes already committed.
+pub struct RefreshOnDrop<'a>(Option<&'a PermissionChecker>);
+
+impl<'a> RefreshOnDrop<'a> {
+    pub fn new(checker: Option<&'a PermissionChecker>) -> Self {
+        Self(checker)
+    }
+}
+
+impl Drop for RefreshOnDrop<'_> {
+    fn drop(&mut self) {
+        if let Some(checker) = self.0 {
+            checker.refresh_all();
+        }
+    }
+}
+
 impl PermissionChecker {
     /// Tworzy nowy PermissionChecker z podana baza danych
     pub fn new(db: DbPool) -> Self {
@@ -158,9 +403,27 @@ impl PermissionChecker {
             cache: ArcSwap::from_pointee(HashMap::with_capacity(256)),
             defaults_cache: ArcSwap::from_pointee(HashMap::new()),
             admin_cache: ArcSwap::from_pointee(Vec::new()),
+            local_declarations: ArcSwap::from_pointee(HashMap::new()),
             cache_hits: AtomicU64::new(0),
             cache_lookups: AtomicU64::new(0),
             generation: AtomicU64::new(0),
+            refresh_lock: parking_lot::Mutex::new(()),
+            ui_sessions: OnceLock::new(),
+        }
+    }
+
+    /// Binds the UI sessions this checker's refreshes end hidden panels on.
+    /// A node serves one registry; a second bind keeps the first.
+    pub fn attach_ui_sessions(&self, registry: &Arc<super::ui_session::SessionRegistry>) {
+        let _ = self.ui_sessions.set(Arc::downgrade(registry));
+    }
+
+    /// Ends the panels a refreshed matrix no longer lets their session see,
+    /// after the refresh dropped its own connection and lock: the visibility
+    /// lookups take a read connection of their own.
+    fn unload_hidden_panels(&self, addon: Option<&str>) {
+        if let Some(registry) = self.ui_sessions.get().and_then(Weak::upgrade) {
+            registry.unload_hidden_panels(&self.db, addon);
         }
     }
 
@@ -232,14 +495,40 @@ impl PermissionChecker {
         self.admin_cache.load().iter().any(|a| a == user_id)
     }
 
-    /// Zaladuj WSZYSTKIE uprawnienia z DB do cache.
-    /// Wywolywane przy starcie i co 5 minut w tle.
+    /// Local capabilities `addon_id` may use in its panels: its manifest
+    /// declarations, with each kind that needs approval kept only when the
+    /// addon's default row of the matrix allows it. From cache, like `check`;
+    /// an addon the cache does not know yet (installed since the last
+    /// refresh) gets the kinds that need no approval.
+    pub fn approved_local_capabilities(&self, addon_id: &str) -> HashSet<LocalActionKind> {
+        let declarations = self.local_declarations.load();
+        let Some(declared) = declarations.get(addon_id) else {
+            return approved_local_kinds(None, |_| false);
+        };
+        let defaults = self.defaults_cache.load();
+        approved_local_kinds(declared.as_deref(), |kind| {
+            defaults.get(&DefaultKey {
+                addon_id: addon_id.to_string(),
+                permission_id: kind.permission_id(),
+            }) == Some(&PermissionResult::Granted)
+        })
+    }
+
+    /// Reloads the whole cache (at start, every 5 minutes and after every
+    /// identity or RBAC write), then ends the open panels it hides.
     pub fn refresh_all(&self) {
+        if self.reload_all() {
+            self.unload_hidden_panels(None);
+        }
+    }
+
+    fn reload_all(&self) -> bool {
+        let _serialized = self.refresh_lock.lock();
         let conn = match self.db.read() {
             Ok(c) => c,
             Err(e) => {
                 warn!("refresh_all: nie mozna zablokowac DB: {}", e);
-                return;
+                return false;
             }
         };
 
@@ -251,11 +540,13 @@ impl PermissionChecker {
 
         // Zaladuj defaults
         let new_defaults = Self::load_all_defaults(&conn);
+        let new_declarations = Self::load_local_declarations(&conn, None);
 
         // Zamien cache atomowo (swap)
         self.admin_cache.store(Arc::new(admins));
         self.cache.store(Arc::new(new_cache));
         self.defaults_cache.store(Arc::new(new_defaults));
+        self.local_declarations.store(Arc::new(new_declarations));
 
         // `admin_cache` is only ever reloaded here, never in `refresh_addon`
         // - an admin demotion/promotion changes every effective permission
@@ -263,21 +554,30 @@ impl PermissionChecker {
         // counter a per-addon refresh does.
         self.generation.fetch_add(1, Ordering::Release);
         debug!("Cache uprawnien odswiezony (refresh_all)");
+        true
     }
 
-    /// Odswierz uprawnienia jednego addonu.
-    /// Wywolywane natychmiast po zmianie z UI.
+    /// Reloads one addon's entries after an edit of its matrix, visibility or
+    /// instance row, then ends the open panels of it that the edit hid.
     pub fn refresh_addon(&self, addon_id: &str) {
+        if self.reload_addon(addon_id) {
+            self.unload_hidden_panels(Some(addon_id));
+        }
+    }
+
+    fn reload_addon(&self, addon_id: &str) -> bool {
+        let _serialized = self.refresh_lock.lock();
         let conn = match self.db.read() {
             Ok(c) => c,
             Err(e) => {
                 warn!("refresh_addon: nie mozna zablokowac DB: {}", e);
-                return;
+                return false;
             }
         };
 
         let addon_entries = Self::load_addon_permissions(&conn, addon_id);
         let addon_defaults = Self::load_addon_defaults(&conn, addon_id);
+        let addon_declarations = Self::load_local_declarations(&conn, Some(addon_id));
 
         // Zaktualizuj wpisy w cache dla tego addonu - COW: kopiuj, zmien, zamien
         let mut new_cache = (**self.cache.load()).clone();
@@ -290,8 +590,15 @@ impl PermissionChecker {
         new_defaults.extend(addon_defaults);
         self.defaults_cache.store(Arc::new(new_defaults));
 
+        // An uninstalled addon has no row, so it leaves the map here too.
+        let mut new_declarations = (**self.local_declarations.load()).clone();
+        new_declarations.remove(addon_id);
+        new_declarations.extend(addon_declarations);
+        self.local_declarations.store(Arc::new(new_declarations));
+
         self.generation.fetch_add(1, Ordering::Release);
         debug!("Cache uprawnien odswiezony dla addonu '{}'", addon_id);
+        true
     }
 
     /// Uruchom background task odswiezajacy cache co 5 minut.
@@ -378,6 +685,48 @@ impl PermissionChecker {
     ) -> HashMap<CacheKey, PermissionResult> {
         let raw = Self::query_addon_raw_entries(conn, addon_id);
         Self::resolve_permissions(raw)
+    }
+
+    /// `[local_capabilities]` declarations of every installed addon, or of
+    /// `only` when given. A manifest that no longer parses declares nothing,
+    /// so the addon keeps no local capability (fail closed).
+    fn load_local_declarations(
+        conn: &rusqlite::Connection,
+        only: Option<&str>,
+    ) -> HashMap<String, Option<Vec<LocalActionKind>>> {
+        let mut map = HashMap::new();
+        let rows: Vec<(String, String)> = match conn
+            .prepare("SELECT addon_id, manifest_json FROM addons WHERE ?1 IS NULL OR addon_id = ?1")
+        {
+            Ok(mut stmt) => match stmt.query_map(rusqlite::params![only], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            }) {
+                Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
+                Err(e) => {
+                    warn!("load_local_declarations: blad zapytania: {}", e);
+                    return map;
+                }
+            },
+            Err(e) => {
+                warn!(
+                    "load_local_declarations: blad przygotowania zapytania: {}",
+                    e
+                );
+                return map;
+            }
+        };
+        for (addon_id, manifest) in rows {
+            let declared = match crate::addon::lifecycle::local_capabilities_of_manifest(&manifest)
+            {
+                Ok(declared) => declared,
+                Err(e) => {
+                    warn!(addon = %addon_id, "local capabilities unreadable: {e}");
+                    Some(Vec::new())
+                }
+            };
+            map.insert(addon_id, declared);
+        }
+        map
     }
 
     /// Laduje defaults dla WSZYSTKICH addonow z tabeli addon_permission_defaults.
@@ -627,6 +976,72 @@ mod tests {
 
         // Dokladne dopasowanie
         pattern == resource
+    }
+
+    /// Confirm is on once declared (owner decision), Copy only with the
+    /// admin's approval; no declaration = every kind that needs none.
+    #[test]
+    fn approved_local_kinds_follow_declaration_and_approval() {
+        use LocalActionKind as K;
+        let none = approved_local_kinds(None, |_| true);
+        assert!(none.contains(&K::Confirm) && none.contains(&K::SetState));
+        assert!(!none.contains(&K::Copy), "an undeclared Copy stays off");
+        assert_eq!(none.len(), LocalActionKind::ALL.len() - 1);
+
+        let declared = [K::Confirm, K::Copy];
+        assert_eq!(
+            approved_local_kinds(Some(&declared), |_| false),
+            HashSet::from([K::Confirm])
+        );
+        assert_eq!(
+            approved_local_kinds(Some(&declared), |k| k == K::Copy),
+            HashSet::from([K::Confirm, K::Copy])
+        );
+        assert!(approved_local_kinds(Some(&[]), |_| true).is_empty());
+    }
+
+    /// The checker reads declarations from the stored manifest and the
+    /// approval from the addon's default row.
+    #[test]
+    fn checker_approves_copy_only_through_the_default_row() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        let manifest = "[addon]\nid = \"clip\"\nname = \"Clip\"\nversion = \"1.0.0\"\n\n\
+             [local_capabilities]\ndeclarations = [\"confirm\", \"copy\"]\n";
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO addons (addon_id, name, version, manifest_json, is_enabled) \
+                 VALUES ('clip', 'Clip', '1.0.0', ?1, 1)",
+                rusqlite::params![manifest],
+            )
+            .unwrap();
+        let checker = PermissionChecker::new(db.clone());
+        checker.refresh_all();
+        assert_eq!(
+            checker.approved_local_capabilities("clip"),
+            HashSet::from([LocalActionKind::Confirm])
+        );
+        // Unknown to the cache: no Copy, the rest of the defaults.
+        assert_eq!(
+            checker.approved_local_capabilities("missing"),
+            approved_local_kinds(None, |_| false)
+        );
+
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO addon_permission_defaults (addon_id, permission_id, grant_mode) \
+                 VALUES ('clip', 'ui.local.copy', 'allow')",
+                [],
+            )
+            .unwrap();
+        checker.refresh_addon("clip");
+        assert_eq!(
+            checker.approved_local_capabilities("clip"),
+            HashSet::from([LocalActionKind::Confirm, LocalActionKind::Copy])
+        );
     }
 
     #[test]
@@ -978,11 +1393,15 @@ platforms = []
         std::fs::write(tmp_dir.join("manifest.toml"), manifest_content)
             .expect("Nie udalo sie zapisac manifestu");
 
-        // Minimalny plik WASM (magic number + pusty modul)
-        let wasm_bytes: Vec<u8> = vec![
-            0x00, 0x61, 0x73, 0x6D, // magic: \0asm
-            0x01, 0x00, 0x00, 0x00, // wersja 1
-        ];
+        // An empty module carrying only the wire revision section that every
+        // uploaded addon needs.
+        const REV_SECTION: &[u8] = b"tentaflow.wire_rev";
+        let mut wasm_bytes: Vec<u8> = vec![0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00];
+        wasm_bytes.push(0x00);
+        wasm_bytes.push((1 + REV_SECTION.len() + 4) as u8);
+        wasm_bytes.push(REV_SECTION.len() as u8);
+        wasm_bytes.extend_from_slice(REV_SECTION);
+        wasm_bytes.extend_from_slice(&tentaflow_sdk_spec::ADDON_WIRE_REV.to_le_bytes());
         std::fs::write(tmp_dir.join("addon.wasm"), &wasm_bytes)
             .expect("Nie udalo sie zapisac WASM");
 

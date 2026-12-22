@@ -45,7 +45,9 @@ import { StateStore } from './state-store.js';
 import {
   ComponentRenderer,
   _clearComponentRendererRegistry,
+  containerUpdater,
   registerComponentRenderer,
+  registerComponentUpdater,
 } from './component-renderer.js';
 import { SlotManager } from './slot-manager.js';
 
@@ -106,10 +108,10 @@ function comp(text) {
   };
 }
 
-function makeSlotManager(storeOverride) {
+function makeSlotManager(storeOverride, overlaySlots) {
   const store = storeOverride || makeStore();
   const renderer = makeRenderer(store);
-  return { sm: new SlotManager({ store, componentRenderer: renderer }), store };
+  return { sm: new SlotManager({ store, componentRenderer: renderer, overlaySlots }), store };
 }
 
 function setup() {
@@ -171,7 +173,7 @@ test('slot re-push with a stale state_overlay keeps a pending user edit', () => 
   sm.registerSlot('s', el);
   const frag = (text) => ({ ...comp(text), tag: BOUND_TAG });
 
-  store.setLocalEdit(PATH('on'), true);
+  store.setLocalEdit(PATH('on'), true, 1);
   sm.handleSlotContent({
     slot_id: 's', fragment: frag('v1'),
     state_overlay: [{ path: PATH('on'), value: false }],
@@ -393,9 +395,13 @@ test('MutationObserver auto-registers elements with data-slot-id', () => {
   sm.destroy();
 });
 
-test('observe auto-registers dynamic slot so later handleSlotContent renders into it', () => {
+test('a dynamic modal body keeps its declared default across content and clear', () => {
   setup();
-  const { sm } = makeSlotManager();
+  const { sm } = makeSlotManager(makeStore(), [{
+    id: 'modal-body-1',
+    visibility: { kind: 'hidden' },
+    default_state: { kind: 'static', fragment: comp('Picker') },
+  }]);
 
   // Static declared slot exists before observe (mirrors handlePanelShell order).
   const staticSlot = document.createElement('div');
@@ -405,7 +411,6 @@ test('observe auto-registers dynamic slot so later handleSlotContent renders int
 
   sm.observe(document.body);
 
-  // Before observe wires the dynamic slot, handleSlotContent for it warns+returns.
   assert(!sm.hasSlot('modal-body-1'), 'dynamic slot absent before insertion');
 
   // Overlay renderer creates a dynamic container with a new data-slot-id
@@ -415,11 +420,15 @@ test('observe auto-registers dynamic slot so later handleSlotContent renders int
   document.body.appendChild(modalBody);
 
   assert(sm.hasSlot('modal-body-1'), 'dynamic slot should be auto-registered');
+  assertEq(modalBody.textContent, 'Picker');
+  assert(!modalBody.hasAttribute('hidden'), 'the modal owns visibility');
 
   // A later SlotContent for the dynamic slot must render into it, not warn+return.
   sm.handleSlotContent({ slot_id: 'modal-body-1', fragment: comp('Modal body') });
   assertEq(modalBody.children.length, 1, 'dynamic slot received content');
   assertEq(modalBody.children[0].textContent, 'Modal body', 'dynamic slot content text');
+  sm.handleSlotClear({ slot_id: 'modal-body-1' });
+  assertEq(modalBody.textContent, 'Picker');
 
   // Static slot still works (no regression).
   sm.handleSlotContent({ slot_id: 'content', fragment: comp('Static') });
@@ -473,6 +482,77 @@ test('observer re-registers dynamic slot on replaceWith (removals before additio
   assertEq(b.children[0].textContent, 'Modal body', 'B holds the rendered content');
   assertEq(a.children.length, 0, 'stale old element A receives nothing');
 
+  sm.destroy();
+});
+
+// Regression: a renderer without an updater (RichEditor) rebuilt its element on
+// every note switch, and the slot content sent in the same task went into the
+// detached old element, then vanished when the observer dropped that slot.
+test('content sent before the observer sees a replaced slot element lands in the new one', () => {
+  setup();
+  const { sm } = makeSlotManager();
+  // A callback-only observer: the batch must be delivered after the content,
+  // as a browser does at the end of the task, never during replaceWith.
+  let observerCb = null;
+  const RealMO = globalThis.MutationObserver;
+  globalThis.MutationObserver = class {
+    constructor(cb) { observerCb = cb; }
+    observe() {}
+    disconnect() {}
+  };
+  try { sm.observe(document.body); } finally { globalThis.MutationObserver = RealMO; }
+
+  const oldHost = document.createElement('section');
+  oldHost.innerHTML = '<div data-slot-id="meta"></div>';
+  document.body.appendChild(oldHost);
+  sm.registerSlot('meta', oldHost.firstChild);
+
+  const newHost = document.createElement('section');
+  newHost.innerHTML = '<div data-slot-id="meta"></div>';
+  oldHost.replaceWith(newHost);
+  sm.handleSlotContent({ slot_id: 'meta', fragment: comp('Second note') });
+  observerCb([{ addedNodes: [newHost], removedNodes: [oldHost] }]);
+
+  assert(sm.getSlotElement('meta') === newHost.firstChild, 'slot moved to the new element');
+  assertEq(newHost.firstChild.textContent, 'Second note', 'content survives the observer run');
+  sm.destroy();
+});
+
+test('a keyed reorder (insertBefore) keeps a nested dynamic slot and its content', () => {
+  setup();
+  const { sm } = makeSlotManager();
+  let observerCb = null;
+  const RealMO = globalThis.MutationObserver;
+  globalThis.MutationObserver = class extends RealMO {
+    constructor(cb) { super(cb); observerCb = cb; }
+  };
+  try {
+    sm.observe(document.body);
+  } finally {
+    globalThis.MutationObserver = RealMO;
+  }
+  const first = document.createElement('div');
+  const second = document.createElement('div');
+  const nested = document.createElement('div');
+  nested.setAttribute('data-slot-id', 'detail');
+  second.appendChild(nested);
+  document.body.append(first, second);
+  sm.registerSlot('detail', nested);
+  sm.handleSlotContent({ slot_id: 'detail', fragment: comp('Body') });
+  assertEq(nested.children.length, 1);
+
+  // The reorder moves `second` in front of `first`: the browser reports it as
+  // removed and added in one batch, and it is still in the tree afterwards.
+  document.body.insertBefore(second, first);
+  observerCb([{ addedNodes: [], removedNodes: [second] }, { addedNodes: [second], removedNodes: [] }]);
+  assert(sm.getSlotElement('detail') === nested, 'the slot stays registered on the same element');
+  assertEq(nested.children.length, 1, 'its content is not cleared');
+  assertEq(nested.textContent, 'Body');
+
+  // A real removal still unregisters it.
+  second.remove();
+  observerCb([{ addedNodes: [], removedNodes: [second] }]);
+  assertEq(sm.hasSlot('detail'), false);
   sm.destroy();
 });
 
@@ -590,7 +670,7 @@ test('repeated SlotContent before registration overwrites pending (last wins)', 
   sm.destroy();
 });
 
-test('buffered state_overlay is applied when pending content replays', () => {
+test('a buffered fragment writes its state_overlay when it arrives: a later write wins over it on replay', () => {
   setup();
   const store = makeStore();
   const renderer = makeRenderer(store);
@@ -599,15 +679,16 @@ test('buffered state_overlay is applied when pending content replays', () => {
   sm.handleSlotContent({
     slot_id: 'overlay-pending',
     fragment: comp('Body'),
-    state_overlay: [{ path: PATH('title'), value: 'Add camera' }],
+    state_overlay: [{ path: PATH('title'), value: 'earlier' }],
   });
-  assertEq(store.read(PATH('title')), undefined, 'overlay deferred until replay');
+  assertEq(store.read(PATH('title')), 'earlier', 'overlay written in message order');
+  store.applyOverlay([{ path: PATH('title'), value: 'later' }]);
 
   const el = document.createElement('div');
   document.body.appendChild(el);
   sm.registerSlot('overlay-pending', el);
 
-  assertEq(store.read(PATH('title')), 'Add camera', 'overlay applied on replay');
+  assertEq(store.read(PATH('title')), 'later', 'the replay writes no state');
   assertEq(el.children.length, 1, 'fragment rendered on replay');
 
   sm.destroy();
@@ -672,12 +753,12 @@ let leafSubCount = 0;
 
 function registerReconcileRenderers() {
   // Real Stack renderer would import layout-containers; we register a minimal
-  // transparent-container stand-in under the SAME tag (0x0103) so
-  // transparentContainerChildKey(0x0103)===2 applies. Children live in field 2.
+  // transparent-container stand-in under the SAME tag (0x0103) with the same
+  // `containerUpdater(2)`, which is what makes it transparent.
   try {
     registerComponentRenderer(STACK_TAG, (component, ctx) => {
-      const el = document.createElement('div');
-      el.classList.add('tf-stack');
+      const el = ctx.host ?? document.createElement('div');
+      el.className = 'tf-stack';
       // Reflect padding (field 3) into a class so a shell change is observable.
       const padding = ctx.readField(component.fields, 3);
       if (padding != null) el.classList.add(`tf-stack--padding-${padding}`);
@@ -685,6 +766,7 @@ function registerReconcileRenderers() {
       for (const child of children) el.appendChild(ctx.renderChild(child));
       return el;
     });
+    registerComponentUpdater(STACK_TAG, containerUpdater(2));
   } catch { /* already registered */ }
 
   try {
@@ -889,7 +971,7 @@ test('reconcile: removed-child subscription is freed (no leak)', () => {
   assertEq(leafSubCount, 0, 'destroy frees all subscriptions');
 });
 
-test('reconcile: changed container shell replaces the whole subtree', () => {
+test('reconcile: changed container shell is updated in place, children kept', () => {
   setupReconcile();
   const { sm } = makeSlotManager();
   const host = document.createElement('div');
@@ -901,13 +983,15 @@ test('reconcile: changed container shell replaces the whole subtree', () => {
   assert(!rootBefore.classList.contains('tf-stack--padding-lg'), 'no padding yet');
   assertEq(leafSubCount, 1, 'one live sub');
 
-  // Padding (shell field) changed → wrapper class differs → full replace,
-  // old subtree destroyed, fresh one rendered.
+  // Padding (shell field) changed: the container updater re-renders the
+  // shell into the same element and the unchanged child stays.
+  const childBefore = rootBefore.firstChild;
   sm.handleSlotContent({ slot_id: 's', fragment: stack([leafInput(PATH('a'))], 'lg') });
   const rootAfter = host.firstChild;
-  assert(rootAfter !== rootBefore, 'container replaced on shell change');
+  assert(rootAfter === rootBefore, 'container kept on shell change');
+  assert(rootAfter.firstChild === childBefore, 'child kept on shell change');
   assert(rootAfter.classList.contains('tf-stack--padding-lg'), 'new shell class applied');
-  assertEq(leafSubCount, 1, 'old sub freed, new sub registered (net one)');
+  assertEq(leafSubCount, 1, 'one live sub');
   sm.destroy();
 });
 
@@ -996,6 +1080,53 @@ test('reconcile: rejects nested child with duplicate FieldMap key', () => {
     'duplicate key in nested child must be rejected'
   );
   assert(host.firstChild === rootBefore, 'root not replaced on rejected nested child');
+  sm.destroy();
+});
+
+// Round 17 #6: a tree that leaves takes the elements it held waiting for a
+// slot another element holds (two template instances declaring one id) out of
+// the waiting list, whether a component released it or it left the page.
+test('a waiting slot element leaves the waiting list with its tree', () => {
+  setup();
+  const { sm } = makeSlotManager();
+  const root = document.createElement('div');
+  const instance = (n) => {
+    const el = document.createElement('section');
+    el.innerHTML = `<div data-slot-id="dialog-body" data-n="${n}"></div>`;
+    root.appendChild(el);
+    return el;
+  };
+  const holder = instance(1);
+  const released = instance(2);
+  const removed = instance(3);
+  document.body.appendChild(root);
+  sm.observe(root);
+  assertEq(sm.getSlotElement('dialog-body').dataset.n, '1');
+  sm.releaseTree(released);
+  root.removeChild(removed);
+  assertEq(sm._shadowed.size, 0, 'no element waits after its tree left');
+  assert(holder.isConnected, 'the holder stays');
+  sm.destroy();
+});
+
+// Round 18 #1: the holder's tree leaves with a second element declaring the
+// same slot; the slot goes to the element in the tree that stays, and its
+// content is drawn there, not into the tree that left.
+test('a slot leaving with its tree passes to a waiting element outside that tree', () => {
+  setup();
+  const { sm } = makeSlotManager();
+  const root = document.createElement('div');
+  const leaving = document.createElement('section');
+  leaving.innerHTML = '<div data-slot-id="x" data-n="1"></div><div data-slot-id="x" data-n="2"></div>';
+  const kept = document.createElement('section');
+  kept.innerHTML = '<div data-slot-id="x" data-n="3"></div>';
+  root.append(leaving, kept);
+  document.body.appendChild(root);
+  sm.observe(root);
+  sm.releaseTree(leaving);
+  sm.handleSlotContent({ slot_id: 'x', fragment: comp('moved'), state_overlay: null });
+  assertEq(sm.getSlotElement('x')?.dataset.n, '3');
+  assert(kept.textContent.includes('moved'), 'the content is in the tree that stays');
   sm.destroy();
 });
 

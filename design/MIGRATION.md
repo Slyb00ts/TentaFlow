@@ -177,7 +177,7 @@ każda pozycja ma właściciela decyzji „token wygrywa" chyba że zaznaczono i
 |---|---|---|---|
 | szerokość sidebara | `.app { grid-template-columns: 260px 1fr }` (`style.css`) | `layout.sidebar.expanded = 240` | P2: przejść na `var(--sidebar-width)`; 240 zgodne z mockupem `screen-shell-20260423` |
 | topbar | desktop nie ma topbara; nagłówek mobile 52 px | `layout.topbar.height = 56` | spec `patterns/page-anatomy.md` opisuje nagłówek strony, nie globalny topbar; token zostaje dla natywnego shellu |
-| sprite ikon | dwa niezależne: `index.html` `i-*` (130, stroke 1.75) i `img/icons.svg` `icon-*` (143, stroke 1.5); duplikat `i-key` w `index.html` | jeden zestaw, stroke 1.75, `IconName` z sdk-spec | P2: wygenerować oba z jednego źródła (`design/icons/*.svg` → sprite), usunąć duplikat |
+| sprite ikon | jeden: `index.html` `i-*` (`img/icons.svg` usunięty - zewnętrzny `<use>` przy `Cache-Control: no-cache` był rewalidowany przy każdym nowym elemencie); duplikat `i-key` w `index.html` | jeden zestaw, stroke 1.75, `IconName` z sdk-spec | P2: generować sprite z jednego źródła (`design/icons/*.svg`), usunąć duplikat |
 | rozmiary ikon | trzy systemy: `.icon/.icon-lg/.icon-xl` (px), `.tf-icon--size-*` (em), `IconSize` | `control.icon_size` 12/16/20/24/32 | P2: `.tf-icon--size-*` na px z tokena |
 | etykiety osi wykresów | `.tf-chart__axis-label { fill: var(--tf-text-3) }` | `color.dataviz.axis_text = text.secondary` | P2 w `controls.css` |
 | sparkline | 60 px min-width × 32 px (`tf-sparkline.js`) | spec: 60×32 (poprawiono z 60×20 z v1) | brak - token zaktualizowany do kodu |

@@ -442,6 +442,8 @@ fn out(payload: &str) -> OutMessage {
         content_type: None,
         correlation_id: None,
         msg_id: format!("n/t/0/{payload}"),
+        prebuilt: None,
+        record: None,
     }
 }
 

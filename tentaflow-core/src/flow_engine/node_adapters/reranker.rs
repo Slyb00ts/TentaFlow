@@ -339,6 +339,11 @@ impl RerankerNodeAdapter {
             let place: serde_json::Map<String, serde_json::Value> = [
                 "path",
                 "location",
+                "handle",
+                "source_id",
+                "source_name",
+                "source_kind",
+                "author",
                 crate::services::knowledge::PROJECT_ID_KEY,
                 crate::services::knowledge::PROJECT_NAME_KEY,
             ]

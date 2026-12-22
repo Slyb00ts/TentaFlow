@@ -36,6 +36,7 @@ public final class ClientTests {
         errors();
         withFakeServer();
         retryDecisions();
+        partialPublish();
         tlsOptions();
         if (failures > 0) {
             System.err.println(failures + " check(s) failed");
@@ -190,20 +191,79 @@ public final class ClientTests {
     }
 
     static void retryDecisions() {
-        eq(3000L, Retry.delayMs(429, 3, 0, false), "429 honours Retry-After");
-        eq(2000L, Retry.delayMs(503, 2, 4, false), "503 honours Retry-After on the last retry");
-        eq(1000L, Retry.delayMs(503, -1, 0, false), "no Retry-After means 1 s");
-        eq(0L, Retry.delayMs(429, 0, 0, false), "Retry-After 0 means no wait");
-        eq(30000L, Retry.delayMs(429, 120, 0, false), "one wait is capped at 30 s");
-        eq(30000L, Retry.delayMs(429, Long.MAX_VALUE / 2, 0, false), "a huge Retry-After does not overflow");
-        eq(-1L, Retry.delayMs(503, 1, Retry.MAX_RETRIES, false), "the sixth refusal is final");
+        eq(3000L, Retry.delayMs(429, "rate_limit_error", 3, 0, false), "429 honours Retry-After");
+        eq(2000L, Retry.delayMs(503, "bus_not_leader", 2, 4, false), "503 honours Retry-After on the last retry");
+        eq(1000L, Retry.delayMs(503, null, -1, 0, false), "no Retry-After means 1 s");
+        eq(0L, Retry.delayMs(429, "", 0, 0, false), "Retry-After 0 means no wait");
+        eq(30000L, Retry.delayMs(429, "", 120, 0, false), "one wait is capped at 30 s");
+        eq(30000L, Retry.delayMs(429, "", Long.MAX_VALUE / 2, 0, false), "a huge Retry-After does not overflow");
+        eq(-1L, Retry.delayMs(503, "", 1, Retry.MAX_RETRIES, false), "the sixth refusal is final");
         for (int status : new int[] {0, 200, 400, 401, 403, 404, 409, 411, 413, 500, 502}) {
-            eq(-1L, Retry.delayMs(status, 1, 0, false), "no retry for " + status);
-            eq(-1L, Retry.delayMs(status, 1, 0, true), "no retry for " + status + " of a commit");
+            eq(-1L, Retry.delayMs(status, "", 1, 0, false), "no retry for " + status);
+            eq(-1L, Retry.delayMs(status, "", 1, 0, true), "no retry for " + status + " of a commit");
         }
-        eq(-1L, Retry.delayMs(504, 1, 0, false), "a 504 of a read or publish is not retried");
-        eq(1000L, Retry.delayMs(504, -1, 0, true), "a 504 of a commit is retried (idempotent)");
-        eq(4000L, Retry.delayMs(429, 4, 0, true), "429 of a commit too");
+        eq(-1L, Retry.delayMs(504, "", 1, 0, false), "a 504 of a read or publish is not retried");
+        eq(1000L, Retry.delayMs(504, "", -1, 0, true), "a 504 of a commit is retried (idempotent)");
+        eq(4000L, Retry.delayMs(429, "", 4, 0, true), "429 of a commit too");
+        for (int status : new int[] {500, 503, 429, 504}) {
+            eq(-1L, Retry.delayMs(status, PartialPublish.CODE, 1, 0, false), "a partly stored publish is final, " + status);
+            eq(-1L, Retry.delayMs(status, PartialPublish.CODE, 1, 0, true), "a partly stored publish is final, " + status);
+        }
+        oldRetryDecisions();
+    }
+
+    /** The form of earlier releases still answers by the status alone. */
+    @SuppressWarnings("deprecation")
+    static void oldRetryDecisions() {
+        eq(1000L, Retry.delayMs(503, 1, 0, false), "old form: 503");
+        eq(3000L, Retry.delayMs(429, 3, 0, false), "old form: 429");
+        eq(-1L, Retry.delayMs(504, -1, 0, false), "old form: 504 of a publish");
+        eq(1000L, Retry.delayMs(504, -1, 0, true), "old form: 504 of a commit");
+        eq(-1L, Retry.delayMs(500, 1, 0, false), "old form: 500");
+        eq(-1L, Retry.delayMs(503, 1, Retry.MAX_RETRIES, false), "old form: the sixth refusal");
+    }
+
+    /** A partly stored publish as a node answered it (clients/bus/test/answers). */
+    private static TentaBusException recordedAnswer(String name) throws java.io.IOException {
+        String body = java.nio.file.Files.readString(java.nio.file.Path.of("..", "test", "answers", name),
+                StandardCharsets.UTF_8);
+        return TentaBusException.fromResponse(500, body, null);
+    }
+
+    static void partialPublish() throws java.io.IOException {
+        PartialPublish.Fate stored = PartialPublish.Fate.STORED;
+        PartialPublish.Fate notStored = PartialPublish.Fate.NOT_STORED;
+        PartialPublish.Fate uncertain = PartialPublish.Fate.UNCERTAIN;
+        PartialPublish.Fate diverted = PartialPublish.Fate.DIVERTED;
+        PartialPublish.Fate duplicate = PartialPublish.Fate.DUPLICATE;
+        record Case(String file, String cause, int causeStatus, List<PartialPublish.Fate> fates) { }
+        List<Case> cases = List.of(
+                new Case("split.json", "bus_not_leader", 503, List.of(stored, notStored, stored)),
+                new Case("uncertain.json", "bus_ack_timeout", 504, List.of(stored, uncertain, stored)),
+                new Case("dlq.json", "bus_not_leader", 503, List.of(stored, diverted, notStored)),
+                new Case("dedup.json", "rate_limit_error", 429, List.of(stored, duplicate, notStored)));
+        for (Case c : cases) {
+            TentaBusException e = recordedAnswer(c.file());
+            eq(PartialPublish.CODE, e.code(), c.file() + ": code");
+            eq(-1L, Retry.delayMs(e.httpStatus(), e.code(), e.retryAfterSeconds(), 0, false),
+                    c.file() + ": the 500 itself is final");
+            PartialPublish p = PartialPublish.of(e, c.fates().size());
+            eq(c.cause(), p.cause(), c.file() + ": cause");
+            eq(c.causeStatus(), p.causeStatus(), c.file() + ": cause status");
+            eq(c.fates(), p.fates(), c.file() + ": fates");
+            eq(java.util.Collections.nCopies(c.fates().size() + 1, uncertain),
+                    PartialPublish.of(e, c.fates().size() + 1).fates(),
+                    c.file() + ": states that do not match the records sent leave all in doubt");
+        }
+        eq(1000L, Retry.delayMs(503, "bus_not_leader", -1, 0, false), "the records not stored may go again");
+        eq(-1L, Retry.delayMs(504, "bus_ack_timeout", -1, 0, false), "not after a timeout");
+
+        TentaBusException html = new TentaBusException(500, "", PartialPublish.CODE, "", -1, "<html>", null);
+        eq(java.util.Collections.nCopies(2, uncertain), PartialPublish.of(html, 2).fates(),
+                "an unreadable body leaves all in doubt");
+        eq(0, PartialPublish.of(html, 2).causeStatus(), "and nothing to retry by");
+        eq(null, PartialPublish.of(TentaBusException.fromResponse(503,
+                "{\"error\":{\"code\":\"bus_not_leader\"}}", "1"), 1), "any other error is no partial publish");
     }
 
     // ---- TLS ------------------------------------------------------------------

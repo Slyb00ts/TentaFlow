@@ -138,7 +138,7 @@ function renderBreadcrumb(component, ctx) {
     if (labelBind == null) {
       throw new TypeError(`Breadcrumb.items[${itemIdx}].label is required`);
     }
-    // icon and local_action: gracefully ignored (optional decorations)
+    // icon: optional decoration, not rendered by tf-breadcrumb.
     const isCurrentRaw = readInlineField(item, 4);
     const isCurrent = requireBool(
       isCurrentRaw === undefined ? false : isCurrentRaw,
@@ -152,11 +152,15 @@ function renderBreadcrumb(component, ctx) {
     if (isCurrent) {
       itemEl.setAttribute('current', '');
     }
-    if (!isCurrent && actionId != null) {
+    const localAction = readInlineField(item, 3) ?? null;
+    if (actionId != null && localAction != null) {
+      throw new TypeError(`Breadcrumb.items[${itemIdx}]: action_id and local_action are mutually exclusive`);
+    }
+    if (!isCurrent && (actionId != null || localAction != null)) {
       // href makes the component render an <a>; navigation is suppressed in
       // the delegated click handler below and replaced by the SDK action.
       itemEl.setAttribute('href', '#');
-      clickableEntries.push({ actionId, itemIdx });
+      clickableEntries.push({ actionId, localAction, itemIdx });
     }
 
     // Label binding. The component's MutationObserver does not watch item
@@ -187,6 +191,11 @@ function renderBreadcrumb(component, ctx) {
     const anchors = Array.from(root.querySelectorAll('a.tf-breadcrumb-item'));
     const clickEntry = clickableEntries[anchors.indexOf(anchor)];
     if (!clickEntry) return;
+    // A local_action runs on the client and sends nothing.
+    if (clickEntry.localAction != null) {
+      ctx.runLocal({ kind: 'local', action: clickEntry.localAction }, { item_index: clickEntry.itemIdx });
+      return;
+    }
     root.dispatchEvent(
       new (globalThis.CustomEvent || globalThis.Event)('click', {
         bubbles: false,

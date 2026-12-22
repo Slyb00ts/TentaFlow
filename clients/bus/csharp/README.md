@@ -91,8 +91,29 @@ it removes protection against a man in the middle. The example reads
 `bus_partition_unavailable`) mean nothing was done, so any request can simply be
 repeated after the `Retry-After` the exception carries (`RetryAfterSeconds`, -1
 when absent). `504 bus_forward_outcome_unknown` may have been carried out: only a
-commit (idempotent) is repeated. `RetryPolicy.RetryDelayMs(status,
+commit (idempotent) is repeated; repeating a publish may store the records twice,
+even on a topic with an idempotency key. `RetryPolicy.RetryDelayMs(status, code,
 retryAfterSeconds, attempt, isCommit)` makes that decision (wait the header value,
-1 s when absent, at most 30 s, at most 5 retries; -1 = do not retry). The example
-wraps publish, consume and commit in that loop and logs `RETRY status=.. wait_ms=..`
-to stderr.
+1 s when absent, at most 30 s, at most 5 retries; -1 = do not retry; never for the
+code `bus_partially_published`, whatever its status). The example wraps publish,
+consume and commit in that loop and logs `RETRY status=.. wait_ms=..` to stderr.
+The overload of earlier releases without `code` is kept, marked `[Obsolete]`; it
+goes by the status alone.
+
+A publish can fail after part of it was stored: some partitions stored their
+records, a record the topic schema rejected was written to the topic's DLQ, or
+the topic's idempotency key dropped a record as a duplicate. The node answers
+500 `bus_partially_published` without `Retry-After`.
+`PartialPublish.From(exception, count)` reads `error.record_states` into the fate
+of each of the `count` records sent (`RecordFate.Stored`, `NotStored`,
+`Uncertain`, `Diverted` to the DLQ, `Duplicate`), plus `Cause` and `CauseStatus` of the step
+that failed. Send only the `NotStored` records again, and only when
+`RetryPolicy.RetryDelayMs(CauseStatus, Cause, -1, attempt, false)` allows it; the
+example does this and prints `PARTIAL ...` on stderr. A `Diverted` record is never
+sent again: its copy is in the DLQ (the example prints `DLQ n`). Nor is a
+`Duplicate` record: its key is already stored or an earlier record of the call
+carries it, and a resend can reach a partition leader whose dedup store lacks
+the key (the example prints `DUPLICATE n`). `Uncertain`
+records are left to the caller: sending them again may store them twice, and the
+topic's idempotency key does not cover them (the example prints `UNCERTAIN n` and
+exits with 5).

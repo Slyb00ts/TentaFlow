@@ -35,7 +35,7 @@ pub struct AppState {
     pub local_node_id: Arc<str>,
     pub mesh_security: Option<Arc<crate::mesh::security::MeshSecurity>>,
     pub permission_checker: Option<Arc<crate::addon::permissions::PermissionChecker>>,
-    /// AddonManager - udostępnia ui_panels cache dla Apps menu.
+    /// AddonManager - UI actions, panel lifecycle and the Apps menu.
     /// None w testach które nie ładują WASM.
     pub addon_manager: Option<Arc<crate::addon::AddonManager>>,
     pub license: Arc<dyn LicenseChecker>,
@@ -80,6 +80,11 @@ pub struct AppState {
     /// only in tests / headless deploys that never wired the FlowDispatcher;
     /// the sub-agent builtins then refuse with a recoverable tool error.
     pub agent_run_manager: Option<Arc<crate::agents::AgentRunManager>>,
+    /// The origin of the page that opened this WebSocket, as the browser named
+    /// it (`Origin`): the address of this dashboard the person uses. Empty
+    /// for a client that named none and for the state of forwarded requests.
+    /// Links to S3 objects answer pages of it (audit N5).
+    pub page_origin: std::sync::OnceLock<String>,
 }
 
 impl AppState {
@@ -114,6 +119,9 @@ impl AppState {
         let permission_checker = Arc::new(crate::addon::permissions::PermissionChecker::new(
             db.clone(),
         ));
+        let ui_sessions = Arc::new(SessionRegistry::new());
+        crate::addon::ui_session::init_global_registry(ui_sessions.clone());
+        permission_checker.attach_ui_sessions(&ui_sessions);
         Arc::new(Self {
             db,
             router,
@@ -134,16 +142,13 @@ impl AppState {
             port_allocator: None,
             mesh_services_registry: Arc::new(MeshServicesRegistry::new()),
             live_handles,
-            ui_sessions: {
-                let reg = Arc::new(SessionRegistry::new());
-                crate::addon::ui_session::init_global_registry(reg.clone());
-                reg
-            },
+            ui_sessions,
             progress_broker: crate::flow_engine::progress_broker::global_broker(),
             simulation_registry: Arc::new(
                 crate::processes::simulation::SimulationRegistry::new(),
             ),
             agent_run_manager: crate::agents::agent_run_manager_global(),
+            page_origin: std::sync::OnceLock::new(),
         })
     }
 }

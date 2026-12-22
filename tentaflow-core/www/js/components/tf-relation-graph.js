@@ -1,833 +1,822 @@
-// =============================================================================
-// Plik: components/tf-relation-graph.js
-// Opis: Graf powiązań (Domain::RelationGraph 0x0703). Canvas 2D + własny
-//       force-directed layout (O(n²) z chłodzeniem alpha i zamrażaniem po
-//       ustabilizowaniu). Zoom (wheel/pinch), pan (drag tła), drag nodów,
-//       klik noda/krawędzi (CustomEvent node_click / edge_click), wybór z
-//       podświetleniem sąsiedztwa i pulsującymi ringami, etykiety
-//       collision-aware, kolory z tokenów --tf-*.
-// Właściwości: nodes, edges, layout, interactive, maxNodes, selectedNodeId,
-//              reducedMotion.
-// =============================================================================
+// ============ File: tf-relation-graph.js - Interactive relation graph for the SDK and first-party views ============
+//
+// SDK inputs: nodes, edges, layout, interactive, maxNodes, selectedNodeId.
+// Streamed views: setGraph({ nodes, edges, scope }) followed by patchGraph
+// upserts and removals. Node IDs are local to the view. stableKey is an opaque
+// identifier for its position within a user-specific scope. Controls opt in
+// through the controls attribute. All exploration stays inside this element.
 
-import { cssToken } from './shared-styles.js';
+import { I18n } from '../i18n.js';
+import { GraphModel, rememberLayout, withinDates } from './relation-graph/model.js';
+import { graphSurface, readPalette } from './relation-graph/renderer.js';
+import { day, GraphControls } from './relation-graph/controls.js';
 
-// Tone → design-token CSS var (kolor obrysu noda / krawędzi).
-const TONE_VAR = {
-  neutral: '--tf-text-3',
-  primary: '--tf-accent-1',
-  success: '--tf-success',
-  warning: '--tf-warning',
-  critical: '--tf-danger',
-  info: '--tf-info',
-  muted: '--tf-text-3',
-};
+const LAYOUTS = ['force_directed', 'hierarchical', 'radial', 'manual'];
+const CLICK_SLOP = 4;
+const MAX_NODES = 50000;
 
-// Physics constants - tuned for <2000 nodes at 60fps with plain O(n²)
-// repulsion. Alpha cools each tick; below ALPHA_MIN the layout freezes.
-const REPULSION = 5200;
-const SPRING_LENGTH = 130;
-const SPRING_K = 0.035;
-const CENTER_GRAVITY = 0.015;
-const DAMPING = 0.82;
-const ALPHA_START = 1;
-const ALPHA_DECAY = 0.985;
-const ALPHA_MIN = 0.02;
-const MAX_TICKS = 900;
-// Hard node cap when the consumer does not set one (maxNodes<=0): the force
-// simulation is O(n²) per tick and freezes the tab on thousands of nodes.
-const DEFAULT_MAX_NODES = 500;
-
-const ENTRY_DURATION_MS = 420;
-const ENTRY_STAGGER_MS = 14;
-const PULSE_PERIOD_MS = 2600;
-const CLICK_SLOP_PX = 4;
-const EDGE_HIT_PX = 6;
-const LABEL_MIN_ZOOM = 0.55;
-
-// Deterministic per-id pseudo-random in [0,1) - stable initial positions so
-// the same graph always settles into a similar shape.
-function idNoise(id, salt) {
-  let h = 0x811c9dc5 ^ salt;
-  for (let i = 0; i < id.length; i += 1) {
-    h ^= id.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
+// Index only the delta. A change to one link should not allocate two
+// additional full-size ID maps before the new adjacency is constructed.
+function mergeRows(rows, upserts, deleted, endpoints) {
+  if (!deleted.size && !upserts.length && !endpoints?.size) return rows;
+  const pending = new Map(upserts.map(row => [row.id, row]));
+  const next = [];
+  for (const row of rows) {
+    if (deleted.has(row.id)) continue;
+    if (endpoints?.size && (endpoints.has(row.sourceId) || endpoints.has(row.targetId))) continue;
+    next.push(pending.get(row.id) ?? row);
+    pending.delete(row.id);
   }
-  return ((h >>> 0) % 100000) / 100000;
-}
-
-// Spring easing for the entry animation (overshoot like --tf-spring-snappy).
-function springEase(t) {
-  if (t >= 1) return 1;
-  return 1 - Math.pow(1 - t, 3) * Math.cos(t * Math.PI * 1.2);
-}
-
-// BFS depth map from a start node over an undirected adjacency list.
-function bfsDepths(startId, adjacency) {
-  const depth = new Map([[startId, 0]]);
-  const queue = [startId];
-  while (queue.length) {
-    const cur = queue.shift();
-    for (const next of adjacency.get(cur) || []) {
-      if (!depth.has(next)) {
-        depth.set(next, depth.get(cur) + 1);
-        queue.push(next);
-      }
-    }
-  }
-  return depth;
+  for (const row of pending.values()) next.push(row);
+  return next;
 }
 
 export class TfRelationGraph extends HTMLElement {
+  static get observedAttributes() { return ['controls']; }
+
   constructor() {
     super();
     this._nodes = [];
     this._edges = [];
+    this._scope = null;
     this._layout = 'force_directed';
     this._interactive = true;
-    this._maxNodes = DEFAULT_MAX_NODES;
+    this._maxNodes = MAX_NODES;
     this._selectedId = null;
-    this._reducedMotion =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
-        : false;
-
-    // Simulation state: id → {x,y,vx,vy,r,degree,node}. Kept across data
-    // updates so incremental changes do not scramble the whole layout.
-    this._sim = new Map();
-    this._edgeList = [];
-    this._neighbors = new Map();
-    this._alpha = 0;
-    this._ticks = 0;
-
-    this._canvas = null;
-    this._ro = null;
-    this._raf = 0;
-    this._entryStartTs = 0;
-    this._colorCache = null;
-
-    // View transform (world → screen): screen = world * k + [x, y].
+    this._hover = -1;
+    this._query = '';
+    this._filters = {};
+    this._colorBy = 'nodeType';
+    this._path = null;
+    this._listMode = false;
+    this._paused = false;
+    this._media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    this._reducedMotion = Boolean(this._media?.matches);
+    this._motionChanged = e => { this.reducedMotion = e.matches; };
+    this._glChanged = available => {
+      this._unavailable = !available;
+      this._syncMode();
+    };
+    this._visible = false;
     this._view = { x: 0, y: 0, k: 1 };
-    this._viewFitted = false;
-
-    // Pointer interaction state.
+    this._size = { w: 800, h: 500, dpr: 1 };
     this._pointers = new Map();
-    this._drag = null;
-    this._pinch = null;
-    this._userMovedView = false;
+    this._raf = 0;
   }
 
   connectedCallback() {
     if (!this._canvas) {
       this._canvas = document.createElement('canvas');
-      this._canvas.style.display = 'block';
-      this._canvas.style.width = '100%';
-      this._canvas.style.height = '100%';
-      this._canvas.style.touchAction = 'none';
-      this.appendChild(this._canvas);
+      this._canvas.className = 'tf-graph-overlay';
+      this._canvas.setAttribute('role', 'img');
+      this._canvas.tabIndex = this.interactive ? 0 : -1;
+      this.append(this._canvas);
       this._bindPointerEvents();
+      this._canvas.addEventListener('keydown', e => this._keyDown(e));
     }
-    if (typeof ResizeObserver !== 'undefined' && !this._ro) {
-      this._ro = new ResizeObserver(() => {
-        this._resizeCanvas();
-        // Container size changed (responsive stacking, panel resize): refit
-        // the camera unless the user already took over pan/zoom.
-        if (!this._userMovedView) this._fitViewIfNeeded(true);
-        this._requestFrame();
-      });
-      this._ro.observe(this);
-    }
-    this._resizeCanvas();
+    this._media?.addEventListener('change', this._motionChanged);
+    this._language = I18n.subscribe(() => this._mountControls());
+    this._ro = new window.ResizeObserver(() => this._resize());
+    this._ro.observe(this);
+    this._io = new window.IntersectionObserver(entries => {
+      const shown = entries.at(-1).isIntersecting;
+      if (shown === this._visible) return;
+      this._visible = shown;
+      if (shown) this._resize();
+      this._syncMode();
+    });
+    this._io.observe(this);
+    this._theme = new window.MutationObserver(() => {
+      this._palette = null;
+      this._requestFrame();
+    });
+    this._theme.observe(document.documentElement, {
+      attributes: true, attributeFilter: ['class', 'data-theme', 'style'],
+    });
     this._rebuild();
+    this._mountControls();
   }
 
   disconnectedCallback() {
-    if (this._ro) {
-      this._ro.disconnect();
-      this._ro = null;
-    }
-    if (this._raf) {
-      cancelAnimationFrame(this._raf);
-      this._raf = 0;
-    }
+    this._media?.removeEventListener('change', this._motionChanged);
+    this._language?.();
+    this._ro?.disconnect();
+    this._io?.disconnect();
+    this._theme?.disconnect();
+    this._visible = false;
+    this._suspend();
+    this._surface?.clients.delete(this._glChanged);
+    this._surface = null;
+    this._ui?.destroy();
+    this._ui = null;
+    rememberLayout(this._scope, this._graph);
   }
 
-  // ---------------------------------------------------------------------------
-  // Public properties
-  // ---------------------------------------------------------------------------
-
-  set nodes(value) {
-    this._nodes = Array.isArray(value) ? value : [];
-    if (this.isConnected) this._rebuild();
+  attributeChangedCallback(name, before, value) {
+    if (before !== value && this._canvas && this.isConnected) this._mountControls();
   }
+
+  get controls() { return this.hasAttribute('controls'); }
+  set controls(on) { this.toggleAttribute('controls', Boolean(on)); }
 
   get nodes() { return this._nodes; }
-
-  set edges(value) {
-    this._edges = Array.isArray(value) ? value : [];
+  set nodes(value) {
+    const nodes = Array.isArray(value) ? value : [];
+    if (this.isConnected && this._graph && nodes.length === this._nodes.length
+        && this._updateNodes(nodes, true)) return;
+    this._nodes = nodes.slice();
     if (this.isConnected) this._rebuild();
   }
 
   get edges() { return this._edges; }
-
-  set layout(value) {
-    const allowed = ['force_directed', 'hierarchical', 'radial', 'manual'];
-    this._layout = allowed.includes(value) ? value : 'force_directed';
-    this._viewFitted = false;
-    if (this.isConnected) this._rebuild();
-  }
-
-  get layout() { return this._layout; }
-
-  set interactive(value) { this._interactive = Boolean(value); }
-
-  get interactive() { return this._interactive; }
-
-  set maxNodes(value) {
-    // 0/invalid is NOT "unlimited": the O(n²) force simulation freezes the tab
-    // on thousands of nodes, so an absent cap falls back to the hard default.
-    const n = Number(value);
-    this._maxNodes = Number.isInteger(n) && n > 0 ? n : DEFAULT_MAX_NODES;
+  set edges(value) {
+    const edges = Array.isArray(value) ? value : [];
+    if (this.isConnected && this._graph && edges.length === this._edges.length
+        && this._updateEdges(edges, [], true)) return;
+    this._edges = edges.slice();
     if (this.isConnected) this._rebuild();
   }
 
   get maxNodes() { return this._maxNodes; }
+  set maxNodes(value) {
+    const n = Number(value);
+    const limit = Number.isInteger(n) && n > 0 ? Math.min(MAX_NODES, n) : MAX_NODES;
+    if (limit === this._maxNodes) return;
+    this._maxNodes = limit;
+    if (this.isConnected) this._rebuild();
+  }
 
-  set selectedNodeId(value) {
-    this._selectedId = typeof value === 'string' && value.length ? value : null;
-    this._requestFrame();
+  get layout() { return this._layout; }
+  set layout(value) {
+    const layout = LAYOUTS.includes(value) ? value : 'force_directed';
+    if (layout === this._layout) return;
+    this._layout = layout;
+    this._manualCamera = false;
+    if (this.isConnected) this._rebuild();
+  }
+
+  get interactive() { return this._interactive; }
+  set interactive(value) {
+    this._interactive = Boolean(value);
+    if (this._canvas) this._canvas.tabIndex = this._interactive ? 0 : -1;
   }
 
   get selectedNodeId() { return this._selectedId; }
-
-  set reducedMotion(value) { this._reducedMotion = Boolean(value); this._requestFrame(); }
+  set selectedNodeId(id) {
+    if (typeof id !== 'string' || (this._graph && !this._sim.has(id))) id = null;
+    if (this._selectedId === id) return;
+    this._selectedId = id;
+    this._flight = null;
+    this._anchor = null;
+    this._ui?.updateSelection();
+    this._invalidate();
+  }
 
   get reducedMotion() { return this._reducedMotion; }
-
-  /// Resets zoom/pan so the whole graph fits the viewport again.
-  fitView() {
-    this._userMovedView = false;
-    this._viewFitted = false;
-    this._fitViewIfNeeded(true);
+  set reducedMotion(value) {
+    if (this._reducedMotion === Boolean(value)) return;
+    this._reducedMotion = Boolean(value);
+    this._stopWorker();
+    this._startWorker();
     this._requestFrame();
   }
 
-  // ---------------------------------------------------------------------------
-  // Data → simulation state
-  // ---------------------------------------------------------------------------
+  get colorBy() { return this._colorBy; }
+  set colorBy(key) {
+    if (!['nodeType', 'group', 'owner', 'project'].includes(key) || this._colorBy === key) return;
+    this._colorBy = key;
+    this._ui?.updateColors();
+    this._requestFrame();
+  }
+
+  get paused() { return this._paused; }
+  set paused(value) {
+    this._paused = Boolean(value);
+    if (this._paused) this._stopWorker();
+    else this._startWorker();
+    this._ui?.updateMode();
+  }
+
+  get listMode() { return this._listMode || Boolean(this._unavailable); }
+  set listMode(value) {
+    this._listMode = Boolean(value);
+    this._syncMode();
+  }
+
+  setGraph({ nodes, edges, scope = null }) {
+    if (scope === this._scope && this.isConnected && this._graph
+        && nodes.length === this._nodes.length && edges.length === this._edges.length
+        && this._updateEdges(edges, nodes, true)) return;
+    if (scope !== this._scope) {
+      rememberLayout(this._scope, this._graph);
+      this._scope = scope;
+      this._graph = null;
+      this._selectedId = null;
+      this._manualCamera = false;
+      this._query = '';
+      this._filters = {};
+      this._ui?.reset();
+    }
+    this._nodes = nodes.slice();
+    this._edges = edges.slice();
+    if (this.isConnected) this._rebuild();
+  }
+
+  nodeById(id) {
+    return this._graph?.nodes[this._sim.get(id)];
+  }
+
+  patchGraph({ nodes = [], edges = [], removeNodes = [], removeEdges = [] }) {
+    if (!removeNodes.length && !removeEdges.length) {
+      if (!nodes.length && !edges.length) return;
+      if (this.isConnected && (edges.length ? this._updateEdges(edges, nodes) : this._updateNodes(nodes))) return;
+    }
+    const removed = new Set(removeNodes);
+    this._nodes = mergeRows(this._nodes, nodes, removed);
+    this._edges = mergeRows(this._edges, edges, new Set(removeEdges), removed);
+    if (this.isConnected) this._rebuild();
+  }
+
+  _updateEdges(edges, nodes, ordered = false) {
+    const g = this._graph;
+    for (let k = 0; k < edges.length; k++) {
+      const e = edges[k];
+      const i = ordered ? k : g.edgeIds.get(e.id);
+      const old = g.edges[i];
+      if (!old || old.id !== e?.id || this._edges[i] !== old || old.edgeType !== e.edgeType
+          || old.sourceId !== e.sourceId || old.targetId !== e.targetId) return false;
+    }
+    if (nodes.length && !this._updateNodes(nodes, ordered)) return false;
+    const max = g.maxWeight;
+    const threshold = this._filters.minWeight;
+    let mask = false, rescan = false;
+    for (let k = 0; k < edges.length; k++) {
+      const e = edges[k];
+      const i = ordered ? k : g.edgeIds.get(e.id);
+      const old = g.edges[i];
+      g.edges[i] = this._edges[i] = e;
+      if (e.weight !== old.weight) {
+        if (threshold != null && ((old.weight ?? 1) >= threshold) !== ((e.weight ?? 1) >= threshold)) mask = true;
+        if (old.weight === max) rescan = true;
+        g.maxWeight = Math.max(g.maxWeight, e.weight ?? 0);
+      }
+      if (e.weight !== old.weight || e.tone !== old.tone || e.dashed !== old.dashed) g.dirtyEdges.add(i);
+    }
+    if (rescan && g.maxWeight === max) {
+      g.maxWeight = 0;
+      for (const edge of g.edges) g.maxWeight = Math.max(g.maxWeight, edge.weight ?? 0);
+    }
+    if (max !== g.maxWeight && this._ui?.panel && !this._ui.panel.hidden) this._ui.buildFilters();
+    if (mask) this.setFilters(this._filters);
+    else if (g.dirtyEdges.size) this._requestFrame();
+    return true;
+  }
+
+  _updateNodes(nodes, ordered = false) {
+    const graph = this._graph;
+    // Saving a document changes its timestamp as well as its label.
+    // Neither change restarts the layout or uploads the edge instances.
+    // Check the whole batch before applying any in-place updates.
+    for (let k = 0; k < nodes.length; k++) {
+      const n = nodes[k];
+      const i = ordered ? k : graph.ids.get(n.id);
+      const old = graph.nodes[i];
+      if (!old || old.id !== n?.id || this._nodes[i] !== old
+          || old.stableKey !== n.stableKey || old.nodeType !== n.nodeType
+          || old.group !== n.group || old.weight !== n.weight
+          || old.x !== n.x || old.y !== n.y) return false;
+    }
+    let labels = false, options = false, mask = false, paint = false;
+    const filters = this._filters;
+    for (let k = 0; k < nodes.length; k++) {
+      const n = nodes[k];
+      const i = ordered ? k : graph.ids.get(n.id);
+      const old = graph.nodes[i];
+      graph.nodes[i] = this._nodes[i] = n;
+      const tags = old.tags?.length !== n.tags?.length || old.tags?.some((tag, j) => tag !== n.tags[j]);
+      const folder = old.folder !== n.folder, owner = old.owner !== n.owner;
+      const project = old.project !== n.project, date = old.date !== n.date;
+      const newDay = date && day(old.date) !== day(n.date);
+      const colored = old.tone !== n.tone || old[this._colorBy] !== n[this._colorBy];
+      if (old.label !== n.label) {
+        labels = true;
+        graph.folded[i] = undefined;
+      }
+      if (tags || folder || owner || project || (newDay && this._ui?.changesTimeline(old.date, n.date))) options = true;
+      if ((tags && filters.tags) || (folder && filters.folders) || (owner && filters.owners)
+          || (project && filters.projects) || (date && withinDates(old.date, filters.from, filters.to)
+            !== withinDates(n.date, filters.from, filters.to))) mask = true;
+      if (colored) paint = true;
+      if (colored || folder || owner || project || newDay || old.label !== n.label
+          || old.docId !== n.docId || old.projectId !== n.projectId) this._ui?.updateNode(n.id);
+    }
+    if (options && this._ui?.panel && !this._ui.panel.hidden) this._ui.buildFilters();
+    if (paint) {
+      graph.colorRevision++;
+      this._ui?.updateColors(false);
+    }
+    if (mask) this.setFilters(filters);
+    else if (labels && this._query) this.search(this._query);
+    else if (labels || paint) this._requestFrame(!paint);
+    return true;
+  }
+
+  // A local graph may start empty or regain its center after a move.
+  // The stream describes available hops. A new scope starts with direct
+  // neighbours, and subsequent updates retain the reader's chosen radius.
+  setNeighborhood(centerId, maxDepth) {
+    if (centerId == null) return;
+    const filters = this._filters;
+    if (filters.centerId === centerId && filters.maxDepth === maxDepth) return;
+    this.setFilters({ ...filters, centerId, maxDepth, depth: Math.min(maxDepth, filters.depth ?? 1) });
+  }
+
+  setFilters(filters = {}) {
+    this._filters = { ...filters };
+    if (!this._graph) return;
+    this._graph.filter(this._filters);
+    this._hover = -1;
+    if (!this._graph.visible[this._sim.get(this._anchor)]) this._anchor = this._flight = null;
+    this._path = null;
+    this._edgeMask = null;
+    this._results = this._graph.search(this._query, 20);
+    this._ui?.updateFilters();
+    this._invalidate();
+  }
+
+  search(query, limit = 20) {
+    this._query = String(query ?? '').trim();
+    this._results = this._graph?.search(this._query, limit) ?? [];
+    this._ui?.updateSearch();
+    this._invalidate();
+    return this._results;
+  }
+
+  focusNode(id) {
+    const i = this._sim?.get(id);
+    if (!this._graph?.visible[i]) return false;
+    this.selectedNodeId = id;
+    this._manualCamera = true;
+    this._anchor = id;
+    this._flight = { index: i, from: this._view, start: performance.now() };
+    this._requestFrame();
+    return true;
+  }
+
+  pinNode(id, pinned = true) {
+    const i = this._sim?.get(id);
+    if (i == null) return;
+    const g = this._graph;
+    const changed = Boolean(g.pinned[i]) !== pinned;
+    if (!changed && !this._worker) return;
+    g.pinned[i] = Number(pinned);
+    if (!pinned) g.warm[i] = 1;
+    if (this._worker) {
+      this._worker.postMessage({
+        type: 'pin', index: i, pinned, x: g.positions[i * 2], y: g.positions[i * 2 + 1],
+      });
+    } else if (!pinned) this._startWorker();
+    if (changed) {
+      if (this._selectedId === id) this._ui?.updateSelection();
+      this._invalidate();
+    }
+  }
+
+  showPath(fromId, toId) {
+    this._path = this._graph?.shortestPath(fromId, toId) ?? null;
+    this._edgeMask = null;
+    this._invalidate();
+    return this._path?.nodes.map(i => this._graph.nodes[i].id) ?? [];
+  }
+
+  fitView() {
+    this._manualCamera = false;
+    this._flight = this._anchor = null;
+    if (this._graph) this._fit();
+    this._requestFrame();
+  }
+
+  zoomBy(factor) {
+    this._zoomAt(this._size.w / 2, this._size.h / 2, factor);
+  }
 
   _rebuild() {
-    let nodes = this._nodes;
-    const cap = this._maxNodes > 0 ? this._maxNodes : DEFAULT_MAX_NODES;
-    if (nodes.length > cap) {
-      nodes = nodes.slice(0, cap);
+    this._stopWorker();
+    this._flight = null;
+    this._path = null;
+    this._edgeMask = null;
+    this._hover = -1;
+    this._drag = this._pinch = null;
+    this._pointers.clear();
+    const selected = this.nodeById(this._selectedId);
+    const g = new GraphModel(this._nodes, this._edges, this._maxNodes, this.layout, this._graph, this._scope);
+    this._graph = g;
+    this._sim = g.ids;
+    this._edgeList = g.edges;
+    if (selected) {
+      // Dense IDs may be reassigned across snapshots of the same view.
+      const i = g.index.get(selected.stableKey ?? selected.id);
+      this._selectedId = g.nodes[i]?.id ?? null;
+      if (this._anchor) this._anchor = this._selectedId;
+    } else if (!this._sim.has(this._selectedId)) {
+      this._selectedId = this._anchor = null;
     }
-    const ids = new Set(nodes.map((n) => n.id));
-    const edges = this._edges.filter(
-      (e) => ids.has(e.sourceId) && ids.has(e.targetId) && e.sourceId !== e.targetId
-    );
+    if (Object.keys(this._filters).length) g.filter(this._filters);
+    this._results = g.search(this._query, 20);
+    this._ui?.updateData();
+    if (!this._manualCamera) this._fit();
+    this._startWorker();
+    this._invalidate();
+  }
 
-    const degree = new Map();
-    const adjacency = new Map();
-    for (const n of nodes) {
-      degree.set(n.id, 0);
-      adjacency.set(n.id, []);
+  _mountControls() {
+    this._canvas.setAttribute('aria-label', I18n.t('relationGraph.canvas'));
+    this._ui?.destroy();
+    this._ui = new GraphControls(this);
+    this._ui.updateData();
+    this._ui.updateMode();
+    this._requestFrame();
+  }
+
+  _syncMode() {
+    if (!this.isConnected || !this._canvas) return;
+    // Do not initialise a graphics context or start a worker when constructing
+    // an editor's hidden context tab.
+    if (this._visible && !this._surface && !this._listMode) {
+      this._surface = graphSurface(this.ownerDocument);
+      this._surface.clients.add(this._glChanged);
+      this._unavailable = !this._surface.gl || this._surface.gl.isContextLost();
     }
-    for (const e of edges) {
-      degree.set(e.sourceId, degree.get(e.sourceId) + 1);
-      degree.set(e.targetId, degree.get(e.targetId) + 1);
-      adjacency.get(e.sourceId).push(e.targetId);
-      adjacency.get(e.targetId).push(e.sourceId);
-    }
-
-    const prev = this._sim;
-    const sim = new Map();
-    const spreadR = 60 + 26 * Math.sqrt(nodes.length);
-    let order = 0;
-    for (const n of nodes) {
-      const old = prev.get(n.id);
-      const angle = idNoise(n.id, 7) * Math.PI * 2;
-      const dist = 40 + idNoise(n.id, 13) * spreadR;
-      const deg = degree.get(n.id);
-      sim.set(n.id, {
-        node: n,
-        x: old ? old.x : Math.cos(angle) * dist,
-        y: old ? old.y : Math.sin(angle) * dist,
-        vx: 0,
-        vy: 0,
-        degree: deg,
-        r: Math.max(9, Math.min(24, 9 + 2.4 * Math.sqrt(deg))),
-        entryOrder: old ? -1 : order,
-      });
-      order += 1;
-    }
-    this._sim = sim;
-    this._edgeList = edges;
-    this._neighbors = adjacency;
-    if (this._selectedId && !sim.has(this._selectedId)) this._selectedId = null;
-
-    this._applyStaticLayout(adjacency, degree);
-
-    if (this._layout === 'force_directed') {
-      this._alpha = ALPHA_START;
-      this._ticks = 0;
-      if (this._reducedMotion) {
-        // prefers-reduced-motion: settle the layout synchronously and render
-        // one static frame instead of animating the simulation. The tick
-        // budget keeps the O(n²) settle under ~10⁸ pair ops for big graphs.
-        const budget = Math.max(60, Math.min(
-          MAX_TICKS,
-          Math.ceil(1e8 / Math.max(1, this._sim.size * this._sim.size))
-        ));
-        let spent = 0;
-        while (this._alpha > 0 && spent < budget) {
-          this._simTick();
-          spent += 1;
-        }
-        this._alpha = 0;
-      }
+    this._canvas.hidden = this.listMode;
+    if (this._visible && !this.listMode) {
+      this._startWorker();
+      this._requestFrame();
     } else {
-      this._alpha = 0;
+      this._suspend();
     }
-    this._entryStartTs = this._now();
-    // Theme tokens may have changed between panel opens; re-read lazily.
-    this._colorCache = null;
-    this._fitViewIfNeeded(false);
+    this._ui?.updateMode();
+  }
+
+  _suspend() {
+    this._stopWorker();
+    if (this._raf) cancelAnimationFrame(this._raf);
+    this._raf = 0;
+    this._surface?.release(this._canvas);
+    this._pointers.clear();
+    this._pinch = this._drag = null;
+  }
+
+  _startWorker() {
+    const g = this._graph;
+    if (this._worker || !this._visible || !g || this.paused || this.listMode
+      || g.layout !== 'force_directed' || !g.warm.includes(1) || g.nodes.length < 2) return;
+    const worker = new Worker(new URL('./relation-graph/layout-worker.js', import.meta.url), { type: 'module' });
+    this._worker = worker;
+    worker.onmessage = ({ data }) => {
+      if (this._worker !== worker) return;
+      const previous = g.positions;
+      const pos = data.positions;
+      // A worker frame may have been queued just before a drag or pin.
+      for (let i = 0; i < g.pinned.length; i++) {
+        if (!g.pinned[i]) continue;
+        pos[i * 2] = previous[i * 2];
+        pos[i * 2 + 1] = previous[i * 2 + 1];
+      }
+      g.positions = pos;
+      g.updateGrid();
+      if (data.done) {
+        this._stopWorker();
+        g.warm.fill(0);
+        rememberLayout(this._scope, g);
+      } else {
+        worker.postMessage({ type: 'recycle', positions: previous }, [previous.buffer]);
+      }
+      if (!this._manualCamera) this._fit();
+      this._requestFrame();
+    };
+    worker.onerror = () => {
+      if (this._worker !== worker) return;
+      this._stopWorker();
+      this._unavailable = true;
+      this._syncMode();
+    };
+    worker.postMessage({
+      type: 'start', positions: g.positions, groups: g.groups, pairs: g.pairs,
+      pinned: g.pinned, warm: g.warm, reducedMotion: this.reducedMotion,
+    });
+  }
+
+  _stopWorker() {
+    this._worker?.terminate();
+    this._worker = null;
+  }
+
+  _resize() {
+    if (!this._visible) return;
+    const w = Math.max(1, this.clientWidth);
+    const h = Math.max(1, this.clientHeight);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this._size = { w, h, dpr };
+    this._canvas.width = Math.round(w * dpr);
+    this._canvas.height = Math.round(h * dpr);
+    if (!this._manualCamera) this._fit();
     this._requestFrame();
   }
 
-  // Static seeds for the non-force layouts. `radial` = BFS rings around the
-  // highest-degree node, `hierarchical` = BFS layers top-down, `manual` =
-  // x/y taken verbatim from node data.
-  _applyStaticLayout(adjacency, degree) {
-    if (this._layout === 'manual') {
-      for (const s of this._sim.values()) {
-        if (typeof s.node.x === 'number' && Number.isFinite(s.node.x)) s.x = s.node.x;
-        if (typeof s.node.y === 'number' && Number.isFinite(s.node.y)) s.y = s.node.y;
-      }
-      return;
+  _fit() {
+    const g = this._graph;
+    if (!g.nodeCount) return;
+    const { w, h } = this._size;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let i = 0; i < g.nodes.length; i++) {
+      if (!g.visible[i]) continue;
+      const x = g.positions[i * 2], y = g.positions[i * 2 + 1], r = g.radii[i];
+      minX = Math.min(minX, x - r);
+      minY = Math.min(minY, y - r);
+      maxX = Math.max(maxX, x + r);
+      maxY = Math.max(maxY, y + r);
     }
-    if (this._layout !== 'radial' && this._layout !== 'hierarchical') return;
-    if (this._sim.size === 0) return;
+    const top = !this.controls && this._filters.centerId != null ? 48 : 0;
+    const height = Math.max(80, h - (this.controls ? 110 : top));
+    const k = Math.min(2, 0.88 * w / Math.max(100, maxX - minX), 0.88 * height / Math.max(100, maxY - minY));
+    this._view = { k, x: w / 2 - (maxX + minX) * k / 2, y: (h + top) / 2 - (maxY + minY) * k / 2 };
+  }
 
-    let rootId = null;
-    let best = -1;
-    for (const [id, d] of degree) {
-      if (d > best) { best = d; rootId = id; }
-    }
-    const depths = bfsDepths(rootId, adjacency);
-    // Disconnected nodes go to the outermost ring/layer.
-    let maxDepth = 0;
-    for (const d of depths.values()) maxDepth = Math.max(maxDepth, d);
-    const outer = maxDepth + 1;
-    const byDepth = new Map();
-    for (const [id, s] of this._sim) {
-      const d = depths.has(id) ? depths.get(id) : outer;
-      if (!byDepth.has(d)) byDepth.set(d, []);
-      byDepth.get(d).push({ id, s });
-    }
-    for (const [d, members] of byDepth) {
-      members.forEach(({ id, s }, i) => {
-        if (this._layout === 'radial') {
-          const radius = d * 120;
-          const angle = (i / members.length) * Math.PI * 2 + idNoise(id, 3) * 0.35;
-          s.x = Math.cos(angle) * radius;
-          s.y = Math.sin(angle) * radius;
-        } else {
-          const width = (members.length - 1) * 140;
-          s.x = i * 140 - width / 2;
-          s.y = d * 130;
+  _zoomAt(x, y, factor) {
+    this._manualCamera = true;
+    this._flight = this._anchor = null;
+    const view = this._view;
+    const k = Math.min(6, Math.max(0.001, view.k * factor));
+    const scale = k / view.k;
+    this._view = { k, x: x - (x - view.x) * scale, y: y - (y - view.y) * scale };
+    this._requestFrame();
+  }
+
+  _hit(x, y) {
+    const v = this._view;
+    return this._graph.pickNode((x - v.x) / v.k, (y - v.y) / v.k, v.k);
+  }
+
+  _select(id, focus = false) {
+    if (!this.interactive) return;
+    if (focus) this.focusNode(id);
+    else this.selectedNodeId = id;
+    this._ui?.select(id);
+    this.dispatchEvent(new CustomEvent(id ? 'node_click' : 'deselect', { detail: id ? { node_id: id } : {} }));
+  }
+
+  _open(id) {
+    if (!this.interactive || !this._graph.visible[this._sim.get(id)]) return;
+    if (this.canOpenNode && !this.canOpenNode(this.nodeById(id))) return;
+    this.dispatchEvent(new CustomEvent('node_open', { detail: { node_id: id } }));
+  }
+
+  _keyDown(e) {
+    if (!this.interactive || e.altKey || e.ctrlKey || e.metaKey) return;
+    const g = this._graph;
+    switch (e.key) {
+      case '0': this.fitView(); break;
+      case '+': case '=': this.zoomBy(1.3); break;
+      case '-': this.zoomBy(1 / 1.3); break;
+      case 'Escape': this._select(null); break;
+      case 'Enter': this._open(this.selectedNodeId); break;
+      case ' ': {
+        const i = this._sim.get(this._selectedId);
+        if (i != null) this.pinNode(this._selectedId, !g.pinned[i]);
+        break;
+      }
+      case '/': this._ui?.focusSearch(); break;
+      case 'l': this.listMode = true; break;
+      case 'ArrowRight': case 'ArrowDown': case 'ArrowLeft': case 'ArrowUp': {
+        const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+        let i = this._sim.get(this._selectedId) ?? (step === 1 ? -1 : 0);
+        for (let k = 0; k < g.nodes.length; k++) {
+          i = (i + step + g.nodes.length) % g.nodes.length;
+          if (!g.visible[i]) continue;
+          this._select(g.nodes[i].id, true);
+          break;
         }
-      });
-    }
-  }
-
-  // ---------------------------------------------------------------------------
-  // Force simulation
-  // ---------------------------------------------------------------------------
-
-  _simTick() {
-    const bodies = [...this._sim.values()];
-    const n = bodies.length;
-    const alpha = this._alpha;
-    for (let i = 0; i < n; i += 1) {
-      const a = bodies[i];
-      for (let j = i + 1; j < n; j += 1) {
-        const b = bodies[j];
-        let dx = a.x - b.x;
-        let dy = a.y - b.y;
-        let d2 = dx * dx + dy * dy;
-        if (d2 < 1) {
-          // Coincident points: nudge apart deterministically.
-          dx = (idNoise(a.node.id, 31) - 0.5) * 2;
-          dy = (idNoise(b.node.id, 37) - 0.5) * 2;
-          d2 = dx * dx + dy * dy + 0.01;
-        }
-        const f = (REPULSION * alpha) / d2;
-        const d = Math.sqrt(d2);
-        const fx = (dx / d) * f;
-        const fy = (dy / d) * f;
-        a.vx += fx; a.vy += fy;
-        b.vx -= fx; b.vy -= fy;
+        break;
       }
+      default: return;
     }
-    for (const e of this._edgeList) {
-      const a = this._sim.get(e.sourceId);
-      const b = this._sim.get(e.targetId);
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const d = Math.sqrt(dx * dx + dy * dy) || 1;
-      const rest = SPRING_LENGTH + a.r + b.r;
-      const f = SPRING_K * (d - rest) * alpha;
-      const fx = (dx / d) * f;
-      const fy = (dy / d) * f;
-      a.vx += fx; a.vy += fy;
-      b.vx -= fx; b.vy -= fy;
-    }
-    for (const s of this._sim.values()) {
-      s.vx -= s.x * CENTER_GRAVITY * alpha;
-      s.vy -= s.y * CENTER_GRAVITY * alpha;
-      if (this._drag && this._drag.kind === 'node' && this._drag.id === s.node.id) {
-        s.vx = 0; s.vy = 0;
-        continue;
-      }
-      s.vx *= DAMPING;
-      s.vy *= DAMPING;
-      s.x += s.vx;
-      s.y += s.vy;
-    }
-    this._ticks += 1;
-    this._alpha *= ALPHA_DECAY;
-    if (this._alpha < ALPHA_MIN || this._ticks > MAX_TICKS) this._alpha = 0;
+    e.preventDefault();
+    e.stopPropagation();
   }
-
-  /// Re-heats the simulation (drag / data change) without restarting layout.
-  _reheat(alpha) {
-    if (this._layout !== 'force_directed') return;
-    this._alpha = Math.max(this._alpha, alpha);
-    this._ticks = 0;
-    this._requestFrame();
-  }
-
-  // ---------------------------------------------------------------------------
-  // View transform
-  // ---------------------------------------------------------------------------
-
-  _fitViewIfNeeded(force) {
-    if ((this._viewFitted && !force) || this._sim.size === 0) return;
-    const w = this.clientWidth || 800;
-    const h = this.clientHeight || 500;
-    let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
-    for (const s of this._sim.values()) {
-      minX = Math.min(minX, s.x - s.r);
-      minY = Math.min(minY, s.y - s.r);
-      maxX = Math.max(maxX, s.x + s.r);
-      maxY = Math.max(maxY, s.y + s.r);
-    }
-    const spanX = Math.max(maxX - minX, 100);
-    const spanY = Math.max(maxY - minY, 100);
-    const k = Math.min(2, Math.min((w * 0.82) / spanX, (h * 0.82) / spanY));
-    this._view = {
-      k,
-      x: w / 2 - ((minX + maxX) / 2) * k,
-      y: h / 2 - ((minY + maxY) / 2) * k,
-    };
-    this._viewFitted = true;
-  }
-
-  _toWorld(px, py) {
-    return {
-      x: (px - this._view.x) / this._view.k,
-      y: (py - this._view.y) / this._view.k,
-    };
-  }
-
-  _zoomAt(px, py, factor) {
-    this._userMovedView = true;
-    const k = Math.max(0.15, Math.min(6, this._view.k * factor));
-    const scale = k / this._view.k;
-    this._view = {
-      k,
-      x: px - (px - this._view.x) * scale,
-      y: py - (py - this._view.y) * scale,
-    };
-    this._requestFrame();
-  }
-
-  // ---------------------------------------------------------------------------
-  // Pointer interaction
-  // ---------------------------------------------------------------------------
 
   _bindPointerEvents() {
     const cv = this._canvas;
-    cv.addEventListener('wheel', (e) => {
-      if (!this._interactive) return;
+    const point = e => {
+      const rect = cv.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    };
+    cv.addEventListener('wheel', e => {
+      if (!this.interactive) return;
       e.preventDefault();
-      const rect = cv.getBoundingClientRect();
-      this._zoomAt(e.clientX - rect.left, e.clientY - rect.top, Math.exp(-e.deltaY * 0.0016));
+      const p = point(e);
+      this._zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0016));
     }, { passive: false });
-
-    cv.addEventListener('pointerdown', (e) => {
-      if (!this._interactive) return;
-      const rect = cv.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      this._pointers.set(e.pointerId, { x: px, y: py });
-      if (typeof cv.setPointerCapture === 'function' && e.pointerId != null) {
-        try { cv.setPointerCapture(e.pointerId); } catch {}
-      }
-      if (this._pointers.size === 2) {
-        // Second finger → switch to pinch, cancel any drag.
-        const pts = [...this._pointers.values()];
-        this._pinch = { dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) };
+    cv.addEventListener('pointerdown', e => {
+      if (!this.interactive || e.button !== 0) return;
+      const p = point(e);
+      this._flight = this._anchor = null;
+      this._pointers.set(e.pointerId, p);
+      if (e.pointerId != null) cv.setPointerCapture?.(e.pointerId);
+      if (this._pointers.size >= 2) {
+        const [a, b] = this._pointers.values();
+        this._pinch = Math.hypot(a.x - b.x, a.y - b.y) || 1;
         this._drag = null;
-        return;
-      }
-      const world = this._toWorld(px, py);
-      const hitNode = this._hitTestNode(world);
-      this._drag = hitNode
-        ? { kind: 'node', id: hitNode.node.id, startPx: px, startPy: py, moved: false }
-        : { kind: 'pan', startPx: px, startPy: py, viewX: this._view.x, viewY: this._view.y, moved: false };
-    });
-
-    cv.addEventListener('pointermove', (e) => {
-      if (!this._interactive) return;
-      const rect = cv.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      if (this._pointers.has(e.pointerId)) this._pointers.set(e.pointerId, { x: px, y: py });
-
-      if (this._pinch && this._pointers.size >= 2) {
-        const pts = [...this._pointers.values()];
-        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
-        const cx = (pts[0].x + pts[1].x) / 2;
-        const cy = (pts[0].y + pts[1].y) / 2;
-        this._zoomAt(cx, cy, dist / this._pinch.dist);
-        this._pinch.dist = dist;
-        return;
-      }
-      if (!this._drag) return;
-      const dx = px - this._drag.startPx;
-      const dy = py - this._drag.startPy;
-      if (Math.hypot(dx, dy) > CLICK_SLOP_PX) this._drag.moved = true;
-      if (this._drag.kind === 'pan') {
-        if (this._drag.moved) this._userMovedView = true;
-        this._view = { k: this._view.k, x: this._drag.viewX + dx, y: this._drag.viewY + dy };
-        this._requestFrame();
-      } else if (this._drag.moved) {
-        const world = this._toWorld(px, py);
-        const s = this._sim.get(this._drag.id);
-        if (s) {
-          s.x = world.x;
-          s.y = world.y;
-          s.vx = 0;
-          s.vy = 0;
-          this._reheat(0.25);
-          this._requestFrame();
-        }
+      } else {
+        this._drag = { ...p, i: this._hit(p.x, p.y), moved: false, from: this._view };
       }
     });
-
-    const endPointer = (e) => {
+    cv.addEventListener('pointermove', e => {
+      if (!this.interactive) return;
+      const p = point(e);
+      if (this._pointers.has(e.pointerId)) this._pointers.set(e.pointerId, p);
+      if (this._pinch) {
+        const [a, b] = this._pointers.values();
+        const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+        this._zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, dist / this._pinch);
+        this._pinch = dist;
+        return;
+      }
+      const drag = this._drag;
+      if (!drag) {
+        this._setHover(this._hit(p.x, p.y));
+        return;
+      }
+      const dx = p.x - drag.x, dy = p.y - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < CLICK_SLOP) return;
+      this._manualCamera = drag.moved = true;
+      const v = drag.from;
+      if (drag.i < 0) {
+        this._view = { x: v.x + dx, y: v.y + dy, k: v.k };
+      } else {
+        const g = this._graph;
+        g.positions[drag.i * 2] = (p.x - v.x) / v.k;
+        g.positions[drag.i * 2 + 1] = (p.y - v.y) / v.k;
+        g.updateGrid();
+        this.pinNode(g.nodes[drag.i].id);
+      }
+      this._requestFrame();
+    });
+    cv.addEventListener('pointerleave', () => this._setHover(-1));
+    const release = e => {
       this._pointers.delete(e.pointerId);
       if (this._pointers.size < 2) this._pinch = null;
-      if (!this._drag) return;
       const drag = this._drag;
       this._drag = null;
-      if (drag.moved) return;
-      // Click (no movement): node → select + node_click; edge → edge_click;
-      // background → deselect.
-      const rect = this._canvas.getBoundingClientRect();
-      const world = this._toWorld(e.clientX - rect.left, e.clientY - rect.top);
-      const hitNode = this._hitTestNode(world);
-      if (hitNode) {
-        this._selectedId = hitNode.node.id;
-        this._requestFrame();
-        this.dispatchEvent(new CustomEvent('node_click', {
-          bubbles: false,
-          detail: { node_id: hitNode.node.id },
-        }));
+      if (!this.interactive || !drag || drag.moved || e.type !== 'pointerup') return;
+      if (drag.i >= 0) {
+        const node = this._graph.nodes[drag.i];
+        if (this.openOnClick && (!this.canOpenNode || this.canOpenNode(node))) this._open(node.id);
+        else this._select(node.id);
         return;
       }
-      const hitEdge = this._hitTestEdge(world);
-      if (hitEdge) {
-        this.dispatchEvent(new CustomEvent('edge_click', {
-          bubbles: false,
-          detail: { edge_id: hitEdge.id },
-        }));
-        return;
-      }
-      if (this._selectedId !== null) {
-        this._selectedId = null;
-        this._requestFrame();
-        // Consumers tracking the selection (BFS depth filters, detail panels)
-        // need to know the background click cleared it.
-        this.dispatchEvent(new CustomEvent('deselect', { bubbles: false, detail: {} }));
-      }
+      const p = point(e);
+      const v = this._view;
+      const edge = this._graph.pickEdge((p.x - v.x) / v.k, (p.y - v.y) / v.k, v.k);
+      if (edge >= 0) {
+        this.dispatchEvent(new CustomEvent('edge_click', { detail: { edge_id: this._edgeList[edge].id } }));
+      } else if (this._selectedId !== null) this._select(null);
     };
-    cv.addEventListener('pointerup', endPointer);
-    cv.addEventListener('pointercancel', endPointer);
-  }
-
-  _hitTestNode(world) {
-    let best = null;
-    let bestD = Infinity;
-    for (const s of this._sim.values()) {
-      const d = Math.hypot(world.x - s.x, world.y - s.y);
-      if (d <= s.r + 4 / this._view.k && d < bestD) {
-        best = s;
-        bestD = d;
-      }
-    }
-    return best;
-  }
-
-  _hitTestEdge(world) {
-    const threshold = EDGE_HIT_PX / this._view.k;
-    let best = null;
-    let bestD = Infinity;
-    for (const e of this._edgeList) {
-      const a = this._sim.get(e.sourceId);
-      const b = this._sim.get(e.targetId);
-      const d = distToSegment(world, a, b);
-      if (d <= threshold && d < bestD) {
-        best = e;
-        bestD = d;
-      }
-    }
-    return best;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Rendering
-  // ---------------------------------------------------------------------------
-
-  _now() {
-    return typeof performance !== 'undefined' ? performance.now() : Date.now();
-  }
-
-  _resizeCanvas() {
-    const cv = this._canvas;
-    if (!cv) return;
-    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    const w = Math.max(1, this.clientWidth || 800);
-    const h = Math.max(1, this.clientHeight || 500);
-    cv.width = Math.round(w * dpr);
-    cv.height = Math.round(h * dpr);
-  }
-
-  _requestFrame() {
-    if (this._raf || !this.isConnected) return;
-    this._raf = requestAnimationFrame(() => {
-      this._raf = 0;
-      this._frame();
+    cv.addEventListener('pointerup', release);
+    cv.addEventListener('pointercancel', release);
+    cv.addEventListener('dblclick', e => {
+      if (this.openOnClick) return;
+      const p = point(e);
+      const i = this._hit(p.x, p.y);
+      if (i >= 0) this._open(this._graph.nodes[i].id);
     });
   }
 
-  _frame() {
-    if (this._alpha > 0) {
-      this._simTick();
-      // Keep the settling graph in view until the user takes over the camera.
-      if (!this._userMovedView) this._fitViewIfNeeded(true);
-    }
-    this._draw();
-    const entryActive = !this._reducedMotion
-      && this._now() - this._entryStartTs < ENTRY_DURATION_MS + this._sim.size * ENTRY_STAGGER_MS;
-    const pulseActive = !this._reducedMotion && this._selectedId !== null;
-    if (this._alpha > 0 || entryActive || pulseActive) this._requestFrame();
+  _setHover(i) {
+    if (this._hover === i) return;
+    this._hover = i;
+    this._canvas.style.cursor = i < 0 ? 'grab' : 'pointer';
+    this._invalidate();
   }
 
-  _colors() {
-    if (this._colorCache) return this._colorCache;
-    const tone = {};
-    for (const [t, cssVar] of Object.entries(TONE_VAR)) tone[t] = cssToken(cssVar, '#6366f1');
-    this._colorCache = {
-      tone,
-      accent1: cssToken('--tf-accent-1', '#6366f1'),
-      accent2: cssToken('--tf-accent-2', '#818cf8'),
-      nodeFill: cssToken('--tf-bg-card', '#141836'),
-      edgeDim: cssToken('--tf-border', '#1f2548'),
-      text: cssToken('--tf-text', '#f5f6ff'),
-      text2: cssToken('--tf-text-2', '#c1c5e0'),
-      text3: cssToken('--tf-text-3', '#6a7196'),
+  _invalidate() {
+    this._state = null;
+    this._requestFrame();
+  }
+
+  _highlights() {
+    const g = this._graph;
+    const flags = g.visible.slice();
+    const selected = this._sim.get(this._selectedId);
+    for (let i = 0; i < flags.length; i++) {
+      if (g.matches[i]) flags[i] |= 8;
+      if (g.pinned[i]) flags[i] |= 32;
+    }
+    for (const i of [selected, this._hover]) {
+      if (!g.visible[i]) continue;
+      flags[i] |= 4;
+      for (let j = g.offsets[i]; j < g.offsets[i + 1]; j++) {
+        const p = g.adj[j];
+        if (g.edgeVisible[p >> 1]) flags[g.pairs[p]] |= 2;
+      }
+    }
+    if (!this._edgeMask) {
+      this._edgeMask = g.edgeVisible;
+      if (this._path) {
+        this._edgeMask = g.edgeVisible.slice();
+        for (const e of this._path.edges) this._edgeMask[e] = 2;
+      }
+    }
+    if (this._path) for (const i of this._path.nodes) flags[i] |= 16;
+    const focus = Boolean(g.visible[selected] || this._hover >= 0 || this._query || this._path);
+    return { nodes: flags, edges: this._edgeMask, focus };
+  }
+
+  _requestFrame(labelsOnly = false) {
+    if (!this._visible || !this.isConnected || this.listMode) return;
+    if (this._raf) {
+      if (!labelsOnly) this._labelsOnly = false;
+      return;
+    }
+    this._labelsOnly = labelsOnly;
+    this._raf = requestAnimationFrame(now => {
+      this._raf = 0;
+      if (!this._surface?.gl || this.listMode) return;
+      // Reuse a still frame underneath the label overlay. A simultaneous
+      // pan, layout tick or edit to an edge always promotes it to a full draw.
+      if (this._labelsOnly && this._surface.graph === this._graph && this._state && this._palette) {
+        this._drawLabels();
+        return;
+      }
+      if (this._flight) {
+        const { from, index, start } = this._flight;
+        const t = this.reducedMotion ? 1 : Math.min(1, Math.max(0, now - start) / 280);
+        const ease = 1 - (1 - t) ** 3;
+        const target = Math.max(1, from.k);
+        const p = this._graph.positions;
+        this._view = {
+          k: from.k + (target - from.k) * ease,
+          x: from.x + (this._size.w / 2 - p[index * 2] * target - from.x) * ease,
+          y: from.y + (this._size.h / 2 - p[index * 2 + 1] * target - from.y) * ease,
+        };
+        if (t >= 1) this._flight = null;
+        else this._requestFrame();
+      } else if (this._anchor) {
+        const i = this._sim.get(this._anchor);
+        const p = this._graph.positions;
+        const k = this._view.k;
+        this._view = { k, x: this._size.w / 2 - p[2 * i] * k, y: this._size.h / 2 - p[2 * i + 1] * k };
+      }
+      this._palette ??= readPalette(this);
+      this._state ??= this._highlights();
+      this._surface.draw(this._canvas, this._graph, this._view, this._size, this._palette, this._colorBy, this._state);
+      this._drawLabels();
+    });
+  }
+
+  _drawLabels() {
+    const g = this._graph;
+    const ctx = this._canvas.getContext('2d');
+    const { w, h, dpr } = this._size;
+    const { k, x, y } = this._view;
+    const palette = this._palette.css;
+    const selected = this._sim.get(this._selectedId);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = palette.bg;
+    ctx.textBaseline = 'middle';
+    const boxes = [];
+    const budget = Math.min(90, 8 + Math.floor(w * h * Math.min(1, k) / 11000));
+    let measured = 0;
+    const label = i => {
+      if (!g.visible[i]) return;
+      const px = g.positions[i * 2] * k + x, py = g.positions[i * 2 + 1] * k + y;
+      if (px < 0 || px > w || py < 0 || py > h) return;
+      const text = g.nodes[i].label;
+      if (!text) return;
+      const active = selected === i || this._hover === i;
+      const highlighted = (this._state.nodes[i] & 30) !== 0;
+      if (!highlighted && this._state.focus) return;
+      measured++;
+      ctx.font = active ? '700 13px system-ui' : '600 12px system-ui';
+      const width = Math.min(ctx.measureText(text).width, Math.max(1, w - 12));
+      const left = Math.max(6, Math.min(px - width / 2, w - width - 6));
+      const offset = Math.max(2, g.radii[i] * k) + 10;
+      const top = py + offset + 10 > h ? py - offset : py + offset;
+      if (boxes.some(b => Math.abs(b.top - top) < 17 && b.right + 5 > left && left + width + 5 > b.left)) return;
+      boxes.push({ left, right: left + width, top });
+      ctx.fillStyle = active || highlighted ? palette.text : palette['text-2'];
+      ctx.strokeText(text, left, top, width);
+      ctx.fillText(text, left, top, width);
     };
-    return this._colorCache;
-  }
-
-  _entryProgress(s) {
-    if (this._reducedMotion || s.entryOrder < 0) return 1;
-    const t = (this._now() - this._entryStartTs - s.entryOrder * ENTRY_STAGGER_MS) / ENTRY_DURATION_MS;
-    if (t <= 0) return 0;
-    return Math.min(1, springEase(t));
-  }
-
-  _draw() {
-    const cv = this._canvas;
-    const g = cv && cv.getContext ? cv.getContext('2d') : null;
-    if (!g) return;
-    const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
-    const w = cv.width / dpr;
-    const h = cv.height / dpr;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, w, h);
-
-    const colors = this._colors();
-    const view = this._view;
-    g.translate(view.x, view.y);
-    g.scale(view.k, view.k);
-
-    const selected = this._selectedId;
-    const neighborSet = new Set();
-    if (selected) {
-      neighborSet.add(selected);
-      for (const nb of this._neighbors.get(selected) || []) neighborSet.add(nb);
+    label(this._hover);
+    if (selected !== this._hover) label(selected);
+    for (const i of g.priority) {
+      if (boxes.length >= budget || measured > budget * 4) break;
+      if (i !== this._hover && i !== selected) label(i);
     }
-    const nowMs = this._now();
-
-    // --- edges ---
-    for (const e of this._edgeList) {
-      const a = this._sim.get(e.sourceId);
-      const b = this._sim.get(e.targetId);
-      const entry = Math.min(this._entryProgress(a), this._entryProgress(b));
-      if (entry <= 0) continue;
-      const touchesSelection = selected
-        && (e.sourceId === selected || e.targetId === selected);
-      const dimmed = selected && !touchesSelection;
-      const weight = typeof e.weight === 'number' && Number.isFinite(e.weight) ? e.weight : 1;
-      const width = Math.max(0.8, Math.min(5, 0.9 + weight * 1.6));
-      const toneColor = e.tone ? colors.tone[e.tone] : null;
-
-      g.save();
-      g.globalAlpha = (dimmed ? 0.16 : touchesSelection ? 0.9 : 0.5) * entry;
-      g.lineWidth = touchesSelection ? width + 0.8 : width;
-      g.strokeStyle = dimmed
-        ? colors.edgeDim
-        : (toneColor || (touchesSelection ? colors.accent2 : colors.edgeDim));
-      if (e.dashed) {
-        g.setLineDash([6, 6]);
-        if (touchesSelection && !this._reducedMotion) {
-          g.lineDashOffset = -(nowMs / 90) % 12;
-        }
-      }
-      g.beginPath();
-      g.moveTo(a.x, a.y);
-      g.lineTo(b.x, b.y);
-      g.stroke();
-
-      // Flowing dash overlay on highlighted solid edges (mockup edge-hl-flow).
-      if (touchesSelection && !e.dashed && !this._reducedMotion) {
-        g.globalAlpha = 0.85 * entry;
-        g.strokeStyle = colors.accent2;
-        g.lineWidth = Math.max(1.4, width * 0.8);
-        g.setLineDash([3, 15]);
-        g.lineDashOffset = -(nowMs / 70) % 18;
-        g.beginPath();
-        g.moveTo(a.x, a.y);
-        g.lineTo(b.x, b.y);
-        g.stroke();
-      }
-      g.restore();
-    }
-
-    // --- nodes ---
-    for (const s of this._sim.values()) {
-      const entry = this._entryProgress(s);
-      if (entry <= 0) continue;
-      const isSelected = s.node.id === selected;
-      const isNeighbor = !isSelected && neighborSet.has(s.node.id);
-      const dimmed = selected && !isSelected && !isNeighbor;
-      const toneColor = s.node.tone ? colors.tone[s.node.tone] : colors.accent1;
-      const r = s.r * (isSelected ? 1.35 : 1) * entry;
-
-      g.save();
-      g.globalAlpha = (dimmed ? 0.3 : 1) * entry;
-
-      if (isSelected && !this._reducedMotion) {
-        // Two staggered pulse rings expanding out of the selected node.
-        for (const phase of [0, 0.5]) {
-          const t = ((nowMs / PULSE_PERIOD_MS) + phase) % 1;
-          g.beginPath();
-          g.arc(s.x, s.y, r * (1 + 1.15 * t), 0, Math.PI * 2);
-          g.strokeStyle = colors.accent2;
-          g.globalAlpha = (1 - t) * 0.75 * entry;
-          g.lineWidth = 1.5;
-          g.stroke();
-        }
-        g.globalAlpha = entry;
-      }
-
-      if (isSelected || isNeighbor) {
-        g.shadowColor = toneColor;
-        g.shadowBlur = isSelected ? 18 : 9;
-      }
-      g.beginPath();
-      g.arc(s.x, s.y, r, 0, Math.PI * 2);
-      g.fillStyle = isSelected ? toneColor : colors.nodeFill;
-      g.fill();
-      g.shadowBlur = 0;
-      g.lineWidth = isSelected ? 1.5 : 2;
-      g.strokeStyle = isSelected ? colors.accent2 : toneColor;
-      g.stroke();
-      g.restore();
-    }
-
-    // --- labels (collision-aware, hidden at low zoom) ---
-    if (view.k >= LABEL_MIN_ZOOM) {
-      const placed = [];
-      const bodies = [...this._sim.values()].sort((a, b) => {
-        const pa = a.node.id === selected ? 2 : neighborSet.has(a.node.id) ? 1 : 0;
-        const pb = b.node.id === selected ? 2 : neighborSet.has(b.node.id) ? 1 : 0;
-        return pb - pa || b.degree - a.degree;
-      });
-      const fontPx = 12 / view.k;
-      for (const s of bodies) {
-        const entry = this._entryProgress(s);
-        if (entry <= 0.3) continue;
-        const isSelected = s.node.id === selected;
-        const dimmed = selected && !isSelected && !neighborSet.has(s.node.id);
-        const label = s.node.label;
-        if (!label) continue;
-        const size = isSelected ? fontPx * 1.25 : fontPx;
-        // The selected node is drawn 1.35x larger - offset its label from the
-        // drawn radius, not the base one, so the text clears the circle.
-        const drawnR = s.r * (isSelected ? 1.35 : 1);
-        g.save();
-        g.font = `${isSelected ? 800 : 600} ${size}px system-ui, sans-serif`;
-        const metrics = g.measureText(label);
-        const lw = metrics.width;
-        const lx = s.x - lw / 2;
-        const ly = s.y + drawnR + size * 1.5;
-        const box = { x: lx - 2, y: ly - size, w: lw + 4, h: size * 1.4 };
-        const collides = placed.some((p) =>
-          box.x < p.x + p.w && box.x + box.w > p.x && box.y < p.y + p.h && box.y + box.h > p.y
-        );
-        if (collides && !isSelected) {
-          g.restore();
-          continue;
-        }
-        placed.push(box);
-        g.globalAlpha = (dimmed ? 0.35 : 1) * entry;
-        g.fillStyle = isSelected ? colors.text : dimmed ? colors.text3 : colors.text2;
-        g.textAlign = 'center';
-        g.fillText(label, s.x, ly);
-        g.restore();
-      }
-    }
-
-    g.setTransform(1, 0, 0, 1, 0, 0);
   }
 }
 
-function distToSegment(p, a, b) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const len2 = dx * dx + dy * dy;
-  if (len2 === 0) return Math.hypot(p.x - a.x, p.y - a.y);
-  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
-  t = Math.max(0, Math.min(1, t));
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
-}
-
-if (!customElements.get('tf-relation-graph')) {
-  customElements.define('tf-relation-graph', TfRelationGraph);
-}
+if (!customElements.get('tf-relation-graph')) customElements.define('tf-relation-graph', TfRelationGraph);

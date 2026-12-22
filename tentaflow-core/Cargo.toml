@@ -103,10 +103,17 @@ num-complex = { workspace = true }
 # wire formats with the unified CBOR envelope). Currently consumed by the
 # mesh::ufp2 submodule for heartbeat (4c2.1); further migrations land in
 # subsequent chunks.
-tentaflow-sdk-spec = { workspace = true }
+tentaflow-addon-wasm-check = { workspace = true }
+tentaflow-sdk-spec = { workspace = true, features = ["json"] }
 
 # Unified SLAM core: server-side shared scene map + GlobalPose from robot poses.
 tentaflow-slam = { workspace = true }
+
+# Collaborative editing rooms (Notes N4): the note converter and the Yjs
+# document it writes. yrs is pinned in the root manifest.
+tentaflow-richdoc = { workspace = true }
+pulldown-cmark = { workspace = true }
+yrs = { workspace = true }
 
 # Direct CBOR codec for the mesh::ufp2 wire bytes (encode/decode of
 # Envelope between iroh streams and sdk-spec types).
@@ -168,7 +175,7 @@ toml = { workspace = true }
 ciborium = { workspace = true }
 
 # Database
-rusqlite = { workspace = true, features = ["bundled", "blob", "backup"] }
+rusqlite = { workspace = true, features = ["bundled", "blob", "backup", "hooks"] }
 fjall = { workspace = true }
 
 # TentaBus (M0 log engine, standalone crate - no workspace, path dep per
@@ -194,6 +201,12 @@ calamine = { workspace = true, default-features = true }
 # Polish Excel saves as "CSV", rust_xlsxwriter writes the XLSX export.
 encoding_rs = { workspace = true }
 rust_xlsxwriter = { workspace = true }
+# Document generation (documents/): Typst lays out PDFs and renders chart
+# images in-process, so the same engine runs on servers and phones.
+typst = { workspace = true }
+typst-layout = { workspace = true }
+typst-pdf = { workspace = true }
+typst-render = { workspace = true }
 
 # Klasyczny ML on-device - smartcore to czysty Rust (drzewa cargo: num/rand,
 # zero C/Python/sys), wiec kompiluje sie tak samo na Androidzie jak na desktopie.
@@ -432,11 +445,18 @@ rumqttc = { workspace = true, features = ["use-rustls-no-provider"] }
 rskafka = { workspace = true, features = ["compression-gzip", "compression-lz4", "compression-snappy", "compression-zstd", "transport-tls"] }
 # System trust roots for bridge TLS (`tls.mode = server` without a custom CA).
 rustls-native-certs = { workspace = true }
+# TentaBus PostgreSQL client (pg/, the message journal). rustls comes from our own
+# ClientConfig (ring, bus/bridge/tls.rs): tokio-postgres-rustls takes it as it is.
+tokio-postgres = { workspace = true }
+tokio-postgres-rustls = { workspace = true }
 # TentaBus AMQP 0-9-1 bridge driver (bus/bridge/amqp.rs). The features come from
 # the workspace entry: `rustls--ring` (never aws-lc) and `rustls-native-certs`, the
 # only path that turns on the async TLS upgrade (`AsyncTcpStream::into_rustls`).
 # The TLS stream is built with our own connector, so lapin's own TLS setup is unused.
 lapin = { workspace = true }
+# "Magazyn danych" native app (src/s3/, plan LH01 K2.1): the S3 engine and its
+# s3s protocol layer. Server-side only, like the TentaBus drivers above.
+tentaflow-s3 = { workspace = true }
 # Off by default. Enabled only by the `wasmi-runtime-test` feature so a Desktop
 # test can instantiate a .NET `wasm32-wasip1` module through the real mobile
 # wasmi backend (regression guard for the WASI preview1 shim). Normal Desktop
@@ -453,8 +473,20 @@ toml = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true, default-features = true }
 walkdir = { workspace = true }
+# Emits www/js/generated/richdoc-schema.js, the editor's only schema source.
+tentaflow-richdoc = { workspace = true }
+# Emits www/js/generated/ui-limits.js, the renderers' only source of value limits.
+tentaflow-addon-wasm-check = { workspace = true }
+# build_client_wasm.rs: drops the linker-only export of client.wasm.
+wasmparser = { workspace = true }
+wasm-encoder = { workspace = true }
+tentaflow-sdk-spec = { workspace = true }
 
 [dev-dependencies]
+tentaflow-ui-validate-wasm = { workspace = true }
+wat = { workspace = true }
+# The protocol simulation stops a partition's disk between two durable steps.
+tentaflow-bus = { workspace = true, features = ["crash-points"] }
 rusqlite = { workspace = true, features = ["bundled", "blob"] }
 wasmtime = { workspace = true }
 tempfile = { workspace = true }

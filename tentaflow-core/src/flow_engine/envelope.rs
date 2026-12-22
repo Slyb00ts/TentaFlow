@@ -370,6 +370,34 @@ pub const META_OUTPUT_AUDIO: &str = "output_audio";
 impl FlowEnvelope {
     pub const SCHEMA_VERSION: u16 = 1;
 
+    pub fn set_assistant(&mut self, assistant: &str) {
+        let (voice, identity) = match assistant {
+            "doris" => (
+                "F5",
+                "Masz na imię Doris. Jesteś asystentką. Gdy mówisz o sobie, konsekwentnie używaj \
+                 rodzaju żeńskiego, np. „zrobiłam”, „sprawdziłam”, „mogłabym”, „jestem gotowa”. \
+                 Twój awatar może zatańczyć, uśmiechnąć się, roześmiać, zdziwić lub okazać złość. \
+                 Na prośbę o taki gest odpowiedz krótko i naturalnie, bez didaskaliów. \
+                 Wypowiadasz tylko słowa, które użytkownik ma usłyszeć. Gesty wykonuje aplikacja \
+                 automatycznie. Nigdy nie opisuj ruchu, mimiki ani awatara w reakcji na polecenie gestu. \
+                 Bez gwiazdek, nawiasów i emoji. Na prośbę o taniec możesz powiedzieć „No dobrze, patrz!”, \
+                 na prośbę o złość „No teraz to już przesada!”.",
+            ),
+            "jarvis" => (
+                "M5",
+                "Masz na imię Jarvis. Jesteś asystentem. Gdy mówisz o sobie, konsekwentnie używaj \
+                 rodzaju męskiego, np. „zrobiłem”, „sprawdziłem”, „mógłbym”, „jestem gotowy”.",
+            ),
+            _ => return,
+        };
+        self.context.system_prompts.push(format!(
+            "{identity} Zachowaj język rozmowy. Ta zasada dotyczy tylko Ciebie. \
+             Zachowaj oryginalną formę cytatów i wypowiedzi innych osób."
+        ));
+        self.meta.insert("assistant_name".into(), assistant.into());
+        self.meta.insert("assistant_voice".into(), voice.into());
+    }
+
     /// Resolves `META_OUTPUT_AUDIO`; only the exact string `"true"` opts in.
     pub fn wants_output_audio(&self) -> bool {
         self.meta
@@ -468,6 +496,8 @@ pub struct LlmStreamChunk {
     /// propaguje wartość z OpenAI streaming response; bridge w
     /// `routing/streaming.rs` propaguje do ChatCompletionChunk.choice_index.
     pub choice_index: u32,
+    /// Speak a completed tool preamble without closing the assistant turn.
+    pub flush_speech: bool,
     pub text_delta: String,
     pub reasoning_delta: Option<String>,
     pub tool_calls: Vec<ToolCallDelta>,
@@ -551,4 +581,9 @@ pub struct AudioStreamChunk {
     pub sample_rate: Option<u32>,
     /// Niesione tylko w terminalnym chunk'u. `None` dla mid-stream.
     pub finish_reason: Option<FinishReason>,
+    /// The text this chunk speaks, as the model wrote it (before TTS
+    /// cleaning). A client follows the answer word by word with it; the TTS
+    /// cuts on its own terminators, so chunk k is not the k-th sentence the
+    /// client would split. `None` when the audio is not a spoken text slice.
+    pub text: Option<String>,
 }

@@ -225,28 +225,60 @@ pub fn addon_toggle(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     };
     validate_addon_id(&payload.addon_id)?;
 
+    // One toggle of the addon at a time, from the read of the old flag to the
+    // native hook: two toggles that both read the old value would otherwise
+    // each act on it, a late disable stopping what a later enable started,
+    // or the hook running for a flip another toggle already made.
+    let toggle_gate = ctx
+        .state
+        .addon_manager
+        .as_ref()
+        .map(|mgr| mgr.toggle_gate(&payload.addon_id));
+    let _toggling = toggle_gate.as_ref().map(|gate| gate.lock());
     let enabled_old =
         repository::get_addon_enabled(&ctx.state.db, &payload.addon_id).map_err(db_err)?;
     let Some(prev) = enabled_old else {
         return Err(ProtocolError::not_found("addon nie istnieje"));
     };
-    let updated = repository::set_addon_enabled(&ctx.state.db, &payload.addon_id, payload.enabled)
-        .map_err(db_err)?;
+    #[cfg(test)]
+    toggle_hooks::after_prev_read();
+    // An addon that cannot start is refused before the flag flips, so it
+    // never shows as enabled while unstartable. A wire revision refusal keeps
+    // the stable prefix the dashboard localizes.
+    if payload.enabled && !prev {
+        if let Some(mgr) = ctx.state.addon_manager.as_ref() {
+            if let Err(e) = mgr.verify_wire_rev(&payload.addon_id) {
+                let message = match e.downcast_ref::<crate::addon::AddonWireRevRefused>() {
+                    Some(refused) => refused.to_string(),
+                    None => format!("addon cannot start: {e:#}"),
+                };
+                return Err(ProtocolError::new(ProtocolErrorCode::Conflict, message));
+            }
+        }
+    }
+    // Through the manager the collab closed marker follows the flag in the
+    // same step, also when the value did not change.
+    let updated = match ctx.state.addon_manager.as_ref() {
+        Some(mgr) => mgr.write_enabled(&payload.addon_id, payload.enabled),
+        None => repository::set_addon_enabled(&ctx.state.db, &payload.addon_id, payload.enabled),
+    }
+    .map_err(db_err)?;
     if !updated {
         return Err(ProtocolError::not_found("addon nie istnieje"));
     }
 
-    // Native apps: run the enable/disable hook only when the flag actually
-    // flipped - a no-op toggle (same value written twice) must not restart
-    // whatever the hook starts/stops. The same holds for a service-mode addon's
-    // background tick, started/stopped below.
+    // The runtime follows every written flag, also an unchanged one: a
+    // repeated value only reconciles (a running service stays, a stopped one
+    // stays stopped).
     let mut message = None;
-    if prev != payload.enabled {
-        if let Some(mgr) = ctx.state.addon_manager.as_ref() {
-            if let Err(e) = mgr.apply_enabled(&payload.addon_id, payload.enabled) {
-                message = Some(format!("zapisano, ale usługa addonu nie ruszyła: {e}"));
-            }
+    if let Some(mgr) = ctx.state.addon_manager.as_ref() {
+        if let Err(e) = mgr.apply_enabled(&payload.addon_id, payload.enabled) {
+            message = Some(format!("zapisano, ale usługa addonu nie ruszyła: {e}"));
         }
+    }
+    // Native apps: run the enable/disable hook only when the flag actually
+    // flipped - a no-op toggle must not restart whatever the hook starts/stops.
+    if prev != payload.enabled {
         if let Ok(Some(addon)) = repository::get_addon(&ctx.state.db, &payload.addon_id) {
             if let Ok(manifest) = crate::addon::lifecycle::parse_manifest_toml(&addon.manifest_json)
             {
@@ -277,6 +309,28 @@ pub fn addon_toggle(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         enabled: payload.enabled,
         message,
     }))
+}
+
+/// A point where a test runs another toggle between this one's read of the
+/// old flag and its write.
+#[cfg(test)]
+mod toggle_hooks {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static AFTER_PREV_READ: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+    }
+
+    /// Runs, once, right after the toggle on this thread read the old flag.
+    pub(super) fn set_after_prev_read(hook: impl FnOnce() + 'static) {
+        AFTER_PREV_READ.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    pub(super) fn after_prev_read() {
+        if let Some(hook) = AFTER_PREV_READ.with(|h| h.borrow_mut().take()) {
+            hook();
+        }
+    }
 }
 
 // =============================================================================
@@ -3090,5 +3144,194 @@ type = "text"
             Some(r#"{"enabled":true}"#)
         );
         assert_eq!(stored(&state, "__share/node-b/forged"), None);
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+mod toggle_tests {
+    use super::*;
+    use crate::addon::{deadline_fixture, AddonManager};
+    use crate::db::DbPool;
+    use crate::dispatch::state::AppState;
+    use std::sync::Arc;
+    use tentaflow_protocol::AddonToggleRequest;
+
+    fn admin_ctx(state: &Arc<AppState>) -> HandlerContext {
+        HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [9u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: state.clone(),
+            origin: crate::dispatch::RequestOrigin::Local,
+            org_context: None,
+        }
+    }
+
+    fn state_with(db: DbPool, manager: AddonManager) -> Arc<AppState> {
+        let mut state = Arc::try_unwrap(AppState::for_test())
+            .ok()
+            .expect("a fresh state has one owner");
+        state.db = db;
+        state.addon_manager = Some(Arc::new(manager));
+        Arc::new(state)
+    }
+
+    fn toggle(state: &Arc<AppState>, addon: &str, enabled: bool) -> AddonToggleResponse {
+        let req = MessageBody::AddonToggleRequestBody(AddonToggleRequest {
+            addon_id: addon.to_string(),
+            enabled,
+        });
+        match addon_toggle(&req, &admin_ctx(state)) {
+            Ok(MessageBody::AddonToggleResponseBody(response)) => response,
+            other => panic!("toggle answered {other:?}"),
+        }
+    }
+
+    fn add_service(db: &DbPool, addon: &str) {
+        db.write()
+            .unwrap()
+            .execute(
+                "UPDATE addons SET manifest_json = manifest_json || \
+                 '\n[service]\nenabled = true\ntick_interval_ms = 20\n' WHERE addon_id = ?1",
+                [addon],
+            )
+            .unwrap();
+    }
+
+    fn stored_flag(db: &DbPool, addon: &str) -> i64 {
+        db.write()
+            .unwrap()
+            .query_row("SELECT is_enabled FROM addons WHERE addon_id = ?1", [addon], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap()
+    }
+
+    /// Regression (rounds 9 and 10): a disable and an enable both read the
+    /// old "disabled". The enable wrote and started the service; the disable
+    /// wrote last but acted on its stale read (skipped the stop, or ran the
+    /// native hook for a flip already made). A toggle now holds the addon's
+    /// toggle gate from its read to its hook, so the enable waits for it.
+    #[test]
+    fn a_toggle_runs_alone_from_its_read_to_its_hook() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = runtime();
+            let _runtime = rt.enter();
+            let addon = "toggle-both-old";
+            let (db, manager) = deadline_fixture::manager(addon);
+            add_service(&db, addon);
+            assert!(manager.write_enabled(addon, false).unwrap());
+            manager.apply_enabled(addon, false).unwrap();
+            let state = state_with(db.clone(), manager);
+            let (enabling, handle) = (state.clone(), rt.handle().clone());
+            let enable = std::sync::Arc::new(std::sync::Mutex::new(None));
+            let spawned = enable.clone();
+            toggle_hooks::set_after_prev_read(move || {
+                let gate = enabling.addon_manager.as_ref().unwrap().toggle_gate(addon);
+                assert!(gate.try_lock().is_none(), "the toggle read the flag outside its gate");
+                *spawned.lock().unwrap() = Some(std::thread::spawn(move || {
+                    let _runtime = handle.enter();
+                    toggle(&enabling, addon, true)
+                }));
+            });
+            toggle(&state, addon, false);
+            let enabled = enable.lock().unwrap().take().unwrap().join().unwrap();
+            assert!(enabled.message.is_none());
+            assert_eq!(stored_flag(&db, addon), 1);
+            assert!(state.addon_manager.as_ref().unwrap().service_running(addon));
+        });
+    }
+
+    /// Regression (round 11): enabling a native app on a node with a running
+    /// addon manager went through the wire revision check, which tried to
+    /// compile a WASM module the app does not have, and refused the enable.
+    #[test]
+    fn a_native_app_enables_with_a_running_manager() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = runtime();
+            let _runtime = rt.enter();
+            let (db, manager) = deadline_fixture::manager("wasm-neighbour");
+            let addon = "native-toggle";
+            db.write()
+                .unwrap()
+                .execute(
+                    "INSERT INTO addons \
+                     (addon_id, name, version, package_id, package_version, runtime, is_enabled, \
+                      manifest_json) \
+                     VALUES (?1, ?1, '1.0.0', ?1, '1.0.0', 'native', 0, ?2)",
+                    rusqlite::params![
+                        addon,
+                        "[addon]\nid = \"native-toggle\"\nname = \"Native\"\nversion = \"1.0.0\"\n\
+                         runtime = \"native\"\nplatforms = []\n\n[application]\nentry_panel = \"main\"\n\
+                         title = \"Native\"\nicon = \"app\"\n\n[native]\nroutes = [\"native-toggle\"]\n"
+                    ],
+                )
+                .unwrap();
+            let state = state_with(db.clone(), manager);
+            let req = MessageBody::AddonToggleRequestBody(AddonToggleRequest {
+                addon_id: addon.to_string(),
+                enabled: true,
+            });
+            let answer = addon_toggle(&req, &admin_ctx(&state));
+            assert!(answer.is_ok(), "the native app was refused: {answer:?}");
+            assert_eq!(stored_flag(&db, addon), 1);
+        });
+    }
+
+    /// Regression (round 9): the flag of a disable was written, then the
+    /// re-read before the stop timed out on the read pool; the apply gave up
+    /// before stopping and the service ran on under a disabled flag.
+    #[test]
+    fn a_disable_stops_the_service_when_the_flag_cannot_be_read_back() {
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let rt = runtime();
+            let _runtime = rt.enter();
+            let addon = "toggle-unreadable";
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("core.db");
+            let writer = rusqlite::Connection::open(&path).unwrap();
+            crate::db::migrations::run(&writer).unwrap();
+            let db: DbPool = Arc::new(crate::db::Db::with_one_reader(
+                writer,
+                &path,
+                std::time::Duration::from_millis(500),
+            ));
+            deadline_fixture::install(&db, addon);
+            add_service(&db, addon);
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db.clone(), cipher).expect("addon manager");
+            manager.apply_enabled(addon, true).unwrap();
+            assert!(manager.service_running(addon));
+            let state = state_with(db.clone(), manager);
+            let held: std::rc::Rc<std::cell::RefCell<Option<Box<dyn std::any::Any>>>> =
+                Default::default();
+            let (reader_db, holder) = (db.clone(), held.clone());
+            toggle_hooks::set_after_prev_read(move || {
+                let connection = loop {
+                    if let Ok(crate::db::ReadGuard::Pooled(c)) = reader_db.read() {
+                        break c;
+                    }
+                };
+                *holder.borrow_mut() = Some(Box::new(connection));
+            });
+            toggle(&state, addon, false);
+            assert!(held.borrow().is_some());
+            assert_eq!(stored_flag(&db, addon), 0);
+            assert!(
+                !state.addon_manager.as_ref().unwrap().service_running(addon),
+                "a disabled addon kept its service"
+            );
+            held.borrow_mut().take();
+        });
     }
 }

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Dokumenty · Generowanie w czacie (D05)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/dokumenty.css?v=1">
+</head>
+<body data-nav="chat">
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">D05</span><h2>Użytkownik prosi o dokument w czacie</h2>
+    <div class="desc">Agent zbiera dane swoimi narzędziami, wybiera cel („Raport miesięczny”) i wywołuje <code class="dk-code">core.document_create</code>. Model pisze tylko treść w neutralnym formacie, silnik w Core składa z niej plik na szablonie klienta. Błąd w treści wraca do modelu jako błąd narzędzia i model go poprawia.</div>
+  </div>
+  <div class="screen-frame">
+    <div class="app">
+      <aside class="sidebar"></aside>
+      <main class="main">
+        <div style="display:flex;gap:24px;align-items:flex-start">
+          <div class="ch-wrap" style="flex:1">
+            <div class="ch-msg user">
+              <div class="av">AK</div>
+              <div class="ch-bubble">Przygotuj raport miesięczny za listopad dla zarządu, w Wordzie. Dodaj wykres planu i wykonania dla oddziałów.</div>
+            </div>
+            <div class="ch-msg bot">
+              <div class="av">TF</div>
+              <div class="ch-bubble">
+                <div class="ch-steps">
+                  <div class="ch-step"><svg class="icon"><use href="#i-check"/></svg>Analityka: wyniki oddziałów <code>2026-11</code> · 4 oddziały</div>
+                  <div class="ch-step"><svg class="icon"><use href="#i-check"/></svg>Projekty „Operacje”: odchylenia i ryzyka · 11 fragmentów</div>
+                  <div class="ch-step"><svg class="icon"><use href="#i-check"/></svg>Skill <code>raport-miesieczny</code> · 4 sekcje</div>
+                  <div class="ch-step"><svg class="icon"><use href="#i-check"/></svg><code>core.document_create</code> · cel „Raport miesięczny”, DOCX v3 · 1 poprawka (tabela bez nagłówka)</div>
+                </div>
+                Raport jest gotowy. Przychód wyniósł 12,8 mln zł, terminowość 94,2%. Jedyne odchylenie powyżej 5% to Gdańsk (+5,4%), opisane w sekcji 3 razem z przyczyną.
+                <div class="ch-att">
+                  <div class="thumb"><div class="page"><div class="hd"><span class="lg">BAŁTYK<b>LOG</b></span><span class="r">r</span></div><h4>Raport</h4><div class="ln"></div><div class="ln" style="width:80%"></div><div class="ln"></div><div class="ln" style="width:60%"></div></div></div>
+                  <div class="info">
+                    <div class="name"><span class="fmt docx">DOCX</span>Raport_listopad_2026.docx</div>
+                    <div class="sub">6 stron · 184 KB · szablon „Raport miesięczny” v3 · brand kit Bałtyk Logistics</div>
+                  </div>
+                  <div class="btns">
+                    <button class="btn btn-primary btn-sm"><svg class="icon"><use href="#i-download"/></svg>Pobierz</button>
+                    <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-eye"/></svg>Podgląd</button>
+                    <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-folder"/></svg>Zapisz w projekcie</button>
+                    <button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-pdf"/></svg>Także PDF</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="ch-msg user">
+              <div class="av">AK</div>
+              <div class="ch-bubble">Zrób z tego jeszcze 5 slajdów na jutrzejsze spotkanie.</div>
+            </div>
+            <div class="ch-msg bot">
+              <div class="av">TF</div>
+              <div class="ch-bubble">
+                <div class="ch-steps">
+                  <div class="ch-step"><svg class="icon"><use href="#i-check"/></svg><code>core.document_create</code> · cel „Prezentacja firmowa”, PPTX v2 · role: tytułowy, treść, wykres, dwie kolumny, zakończenie</div>
+                </div>
+                Prezentacja ma 5 slajdów na szablonie firmowym. Wykres jest obrazem w kolorach marki; dane do niego są w notatkach slajdu 3.
+                <div class="ch-att">
+                  <div class="thumb"><div class="slide title-slide"><div class="t">Listopad</div><div class="band"></div></div></div>
+                  <div class="info">
+                    <div class="name"><span class="fmt pptx">PPTX</span>Wyniki_listopad_2026.pptx</div>
+                    <div class="sub">5 slajdów · 2,3 MB · szablon „Prezentacja firmowa” v2</div>
+                  </div>
+                  <div class="btns">
+                    <button class="btn btn-primary btn-sm"><svg class="icon"><use href="#i-download"/></svg>Pobierz</button>
+                    <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-eye"/></svg>Podgląd</button>
+                    <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-folder"/></svg>Zapisz w projekcie</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="ch-input"><svg class="icon"><use href="#i-sparkles"/></svg>Napisz wiadomość…<button class="btn btn-primary btn-sm"><svg class="icon"><use href="#i-send"/></svg></button></div>
+          </div>
+
+          <div>
+            <div style="font-size:10.5px;color:var(--text-3);text-transform:uppercase;letter-spacing:.07em;font-weight:700;margin-bottom:8px">iPhone · ten sam plik, wygenerowany lokalnie</div>
+            <div class="phone">
+              <div class="ch-msg bot" style="gap:6px">
+                <div class="av" style="width:22px;height:22px;font-size:9px">TF</div>
+                <div class="ch-bubble" style="max-width:100%;font-size:11.5px;padding:8px 10px">
+                  Raport jest gotowy.
+                  <div class="ch-att" style="padding:8px;gap:8px;flex-wrap:nowrap">
+                    <div class="info" style="min-width:0"><div class="name" style="font-size:11.5px"><span class="fmt docx">DOCX</span>Raport_listopad…</div><div class="sub" style="font-size:10px">6 stron · 184 KB</div></div>
+                  </div>
+                </div>
+              </div>
+              <div class="sheet">
+                <div style="font-size:12px;font-weight:700">Raport_listopad_2026.docx</div>
+                <div style="font-size:10.5px;color:var(--text-3)">Udostępnij</div>
+                <div class="apps">
+                  <div><i style="background:#2b579a"></i>Word</div>
+                  <div><i style="background:#4b53bc"></i>Teams</div>
+                  <div><i style="background:#0f9d58"></i>Mail</div>
+                  <div><i style="background:#3d4458"></i>Pliki</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/shell.js?v=1"></script>
+</body>
+</html>

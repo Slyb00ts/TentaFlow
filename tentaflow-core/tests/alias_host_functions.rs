@@ -13,8 +13,8 @@
 //          directly through `repository::create_or_reactivate_model_alias_with_active`.
 // =============================================================================
 
-use serde_json::{json, Value};
 use tentaflow_core::addon::host_functions::aliases::test_api;
+use tentaflow_sdk_spec::AliasOwnerKind;
 use tentaflow_core::db::repository::create_or_reactivate_model_alias_with_active;
 use tentaflow_core::db::DbPool;
 
@@ -105,21 +105,22 @@ fn alias_get_strips_stats_for_cross_addon_caller() {
     insert_alias_call(&db, alias_db_id, "private-stats", "model-p", true, now - 20);
 
     let owner_view = test_api::alias_get_internal(&db, "private-stats", "owner-addon").unwrap();
-    assert_eq!(owner_view["calls_24h"], json!(2));
-    assert_eq!(owner_view["fallback_calls_24h"], json!(1));
-    assert_eq!(owner_view["last_used_target"], json!("model-p"));
-    assert!(owner_view["last_used_at"].as_i64().is_some());
+    assert_eq!(owner_view.calls_24h, 2);
+    assert_eq!(owner_view.fallback_calls_24h, 1);
+    assert_eq!(owner_view.last_used_target.as_deref(), Some("model-p"));
+    assert!(owner_view.last_used_at.is_some());
 
     let stranger_view =
         test_api::alias_get_internal(&db, "private-stats", "snooper-addon").unwrap();
-    assert_eq!(stranger_view["id"], json!("private-stats"));
-    assert_eq!(stranger_view["owner"], json!("addon:owner-addon"));
-    assert_eq!(stranger_view["current_target"], json!("model-p"));
-    assert_eq!(stranger_view["is_active"], json!(true));
-    assert_eq!(stranger_view["calls_24h"], json!(0));
-    assert_eq!(stranger_view["fallback_calls_24h"], json!(0));
-    assert_eq!(stranger_view["last_used_target"], Value::Null);
-    assert_eq!(stranger_view["last_used_at"], Value::Null);
+    assert_eq!(stranger_view.id, "private-stats");
+    assert_eq!(stranger_view.owner_kind, Some(AliasOwnerKind::Addon));
+    assert_eq!(stranger_view.owner_addon_id.as_deref(), Some("owner-addon"));
+    assert_eq!(stranger_view.current_target, "model-p");
+    assert!(stranger_view.is_active);
+    assert_eq!(stranger_view.calls_24h, 0);
+    assert_eq!(stranger_view.fallback_calls_24h, 0);
+    assert_eq!(stranger_view.last_used_target, None);
+    assert_eq!(stranger_view.last_used_at, None);
 }
 
 // =============================================================================
@@ -152,7 +153,6 @@ fn alias_list_available_scoped_to_caller() {
     insert_uses_alias(&db, "b", "b-alias", "auto_granted", false);
 
     let out = test_api::alias_list_available_internal(&db, "a").unwrap();
-    let arr = out["aliases"].as_array().unwrap();
-    assert_eq!(arr.len(), 1);
-    assert_eq!(arr[0]["alias_id"], "a-alias");
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].alias_id, "a-alias");
 }

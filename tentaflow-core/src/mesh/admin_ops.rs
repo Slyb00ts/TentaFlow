@@ -91,23 +91,9 @@ pub fn mirror_trusted_peer_to_registry(
     }
 }
 
-/// Po potwierdzonym parowaniu obie strony decyduja role baseline-adopt i utrwala
-/// single-flight stan adopcji. Gdy lokalny nod jest JOINEREM, zapisuje stan w
-/// fazie `Elected` i (gdy mesh manager dostepny) odpala w tle transport iroh:
-/// dial dawcy na ALPN_BASELINE, sekwencja `BaselineElect` -> `BaselineAck` ->
-/// `BaselineHeader` + `BaselineChunk`*, zlozenie i atomowy import przez
-/// `core_baseline::run_baseline_adopt`. Gdy lokalny nod jest DAWCA, zapisuje
-/// tylko role - to dawca odpowiada na przychodzacy `BaselineElect` snapshotem
-/// (handler ALPN_BASELINE w `iroh_manager`).
-///
-/// Elekcja i stan single-flight sa utrwalane SYNCHRONICZNIE (blokuja split-brain
-/// natychmiast); samo pobranie snapshotu przez joinera idzie w tle (sieciowe,
-/// moze trwac) i jest wznawialne przy starcie z trwalego stanu `Elected`.
-fn begin_baseline_adopt_after_confirm(
-    db: &DbPool,
-    remote_node_id: &str,
-    quic_mesh: &Option<Arc<IrohMeshManager>>,
-) {
+/// Persist the election before network I/O so a failed confirmation
+/// delivery leaves a resumable state. Dial only after the peer can trust us.
+fn arm_baseline_after_confirm(db: &DbPool, remote_node_id: &str) -> Option<u64> {
     use crate::sync::core_baseline::{
         begin_adopt_atomic, BaselinePhase, BaselineRole, BeginOutcome,
     };
@@ -133,33 +119,44 @@ fn begin_baseline_adopt_after_confirm(
         &donor_epoch,
         BaselinePhase::Elected,
     ) {
-        Ok(BeginOutcome::Started) | Ok(BeginOutcome::Resume(_)) => {}
+        Ok(BeginOutcome::Started | BeginOutcome::Resume(_)) => Some(donor_epoch.counter),
         Err(e) => {
             warn!(
                 peer = %remote_node_id,
                 "baseline adopt: atomic election failed (single-flight conflict?): {}",
                 e
             );
-            return;
+            None
         }
     }
+}
 
-    info!(
-        peer = %remote_node_id,
-        "baseline adopt: arming as JOINER - pulling peer baseline in background (donor settled by content)"
-    );
-    if let Some(qm) = quic_mesh.clone() {
-        let donor_node_id = remote_node_id.to_string();
-        let epoch_seen = donor_epoch.counter;
-        tokio::spawn(async move {
-            pull_baseline_with_hint_retry(&qm, &donor_node_id, epoch_seen).await;
-        });
-    } else {
-        warn!(
-            peer = %remote_node_id,
-            "baseline adopt: brak mesh managera - joiner wznowi pull przy starcie"
-        );
-    }
+/// A successful send only queues PairingConfirm. The initiator sends its
+/// trusted keys back after checking the PIN and recording us as trusted.
+/// This is a scheduling signal only. Both ends still check trust on dial.
+async fn wait_for_pairing_reply(
+    mut events: tokio::sync::broadcast::Receiver<crate::mesh::iroh_manager::IrohMeshEvent>,
+    remote: &str,
+    local: &str,
+) {
+    use crate::mesh::iroh_manager::IrohMeshEvent;
+    use tokio::sync::broadcast::error::RecvError;
+
+    // A dropped broadcast must not leave the election idle until restart.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match events.recv().await {
+                Ok(IrohMeshEvent::TrustedKeysSyncReceived { node_id, keys })
+                    if node_id == remote && keys.iter().any(|(id, _, _)| id == local) =>
+                {
+                    break;
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => break,
+            }
+        }
+    })
+    .await;
 }
 
 /// Pulls the donor baseline, retrying with backoff while the donor's contact hints
@@ -171,7 +168,7 @@ fn begin_baseline_adopt_after_confirm(
 /// the retries) falls through to the durable `Elected` state, which the startup resume
 /// finishes - so this only shortens the common "hints arrive late" delay, never replaces
 /// the resume fallback.
-async fn pull_baseline_with_hint_retry(
+pub(super) async fn pull_baseline_with_hint_retry(
     qm: &Arc<IrohMeshManager>,
     donor_node_id: &str,
     epoch_seen: u64,
@@ -181,6 +178,9 @@ async fn pull_baseline_with_hint_retry(
     const BACKOFF_SECS: [u64; 5] = [2, 4, 8, 16, 16];
     let mut attempt = 0usize;
     loop {
+        if !qm.is_trusted(donor_node_id) {
+            return;
+        }
         match qm.pull_baseline_from_donor(donor_node_id, epoch_seen).await {
             Ok(()) => {
                 if attempt > 0 {
@@ -290,9 +290,22 @@ async fn send_pairing_bootstrap(
 }
 
 /// SSRF / hostile-network guard for raw IPs given by the client. Rejects
-/// loopback, unspecified, IPv4 link-local, IPv6 link-local. Mirrors the logic
-/// in `mesh_connect`.
-fn is_safe_remote_ip(ip: IpAddr) -> bool {
+/// loopback, unspecified, IPv4 link-local, IPv6 link-local. Also used by
+/// `mesh_connect`. An IPv4 address written as IPv6 is judged as the IPv4
+/// address it carries too, or it would pass as a plain IPv6 one: the mapped
+/// form (`::ffff:127.0.0.1`), the deprecated compatible one (`::127.0.0.1`)
+/// and the NAT64 prefix (`64:ff9b::/96`), which a translator delivers to the
+/// IPv4 address inside.
+pub(crate) fn is_safe_remote_ip(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    let carried = match ip {
+        IpAddr::V6(v6) => carried_ipv4(v6),
+        IpAddr::V4(_) => None,
+    };
+    is_safe_plain_ip(ip) && carried.is_none_or(|v4| is_safe_plain_ip(IpAddr::V4(v4)))
+}
+
+fn is_safe_plain_ip(ip: IpAddr) -> bool {
     if ip.is_loopback() || ip.is_unspecified() {
         return false;
     }
@@ -304,6 +317,16 @@ fn is_safe_remote_ip(ip: IpAddr) -> bool {
             (seg0 & 0xffc0) != 0xfe80
         }
     }
+}
+
+/// The IPv4 address in the last 32 bits of an IPv4-compatible or NAT64 address.
+fn carried_ipv4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    const NAT64: [u16; 6] = [0x64, 0xff9b, 0, 0, 0, 0];
+    let segments = v6.segments();
+    (segments[..6] == [0; 6] || segments[..6] == NAT64).then(|| {
+        let [.., a, b, c, d] = v6.octets();
+        std::net::Ipv4Addr::new(a, b, c, d)
+    })
 }
 
 fn validate_remote_addresses(addrs: &[String]) -> Result<(), AdminError> {
@@ -324,7 +347,13 @@ fn validate_remote_addresses(addrs: &[String]) -> Result<(), AdminError> {
     Ok(())
 }
 
-fn validate_remote_relay_url(url_str: &str) -> Result<(), AdminError> {
+/// How long the name of a relay has to resolve.
+const RELAY_LOOKUP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A relay is judged by where it leads: a name by every address it resolves to
+/// now, so `localhost` or a foreign name pointing at this machine does not pass.
+/// A name that does not resolve is refused, nothing can be checked of it.
+async fn validate_remote_relay_url(url_str: &str) -> Result<(), AdminError> {
     if url_str.is_empty() {
         return Ok(());
     }
@@ -340,22 +369,69 @@ fn validate_remote_relay_url(url_str: &str) -> Result<(), AdminError> {
             "remote_relay_url must use https scheme",
         ));
     }
-    let host = parsed.host_str().ok_or_else(|| {
-        AdminError::new(AdminErrorKind::BadRequest, "remote_relay_url missing host")
-    })?;
-    // Direct IP literal - apply SSRF guard.
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if !is_safe_remote_ip(ip) {
+    let rejected = || {
+        AdminError::new(
+            AdminErrorKind::BadRequest,
+            "remote_relay_url host rejected (loopback/unspecified/link-local)",
+        )
+    };
+    let ips: Vec<IpAddr> = match parsed.host() {
+        None => {
             return Err(AdminError::new(
                 AdminErrorKind::BadRequest,
-                "remote_relay_url host rejected (loopback/unspecified/link-local)",
-            ));
+                "remote_relay_url missing host",
+            ))
         }
-    } else {
-        // DNS name - apply same charset rules as hostname validation.
-        validate_hostname(host)?;
+        Some(url::Host::Ipv4(v4)) => vec![IpAddr::V4(v4)],
+        Some(url::Host::Ipv6(v6)) => vec![IpAddr::V6(v6)],
+        Some(url::Host::Domain(name)) => {
+            validate_hostname(name)?;
+            let port = parsed.port_or_known_default().unwrap_or(443);
+            let unresolved = || {
+                AdminError::new(
+                    AdminErrorKind::BadRequest,
+                    "remote_relay_url host does not resolve",
+                )
+            };
+            tokio::time::timeout(RELAY_LOOKUP, tokio::net::lookup_host((name, port)))
+                .await
+                .map_err(|_| unresolved())?
+                .map_err(|_| unresolved())?
+                .map(|addr| addr.ip())
+                .collect()
+        }
+    };
+    if ips.is_empty() {
+        return Err(rejected());
+    }
+    if !ips.into_iter().all(is_safe_remote_ip) {
+        return Err(rejected());
     }
     Ok(())
+}
+
+/// What a peer says of where it can be reached, through the guard of what an
+/// administrator types: kept as a contact hint and dialled later, before the
+/// pairing is accepted too. An address that fails is left out, a relay that
+/// fails becomes none.
+pub(crate) async fn guarded_contact(
+    addresses: &[String],
+    relay_url: &str,
+) -> (Vec<String>, String) {
+    let addresses = addresses
+        .iter()
+        .filter(|address| {
+            address
+                .parse::<SocketAddr>()
+                .is_ok_and(|address| is_safe_remote_ip(address.ip()))
+        })
+        .cloned()
+        .collect();
+    let relay_url = match validate_remote_relay_url(relay_url).await {
+        Ok(()) => relay_url.to_string(),
+        Err(_) => String::new(),
+    };
+    (addresses, relay_url)
 }
 
 fn validate_hostname(name: &str) -> Result<(), AdminError> {
@@ -554,7 +630,7 @@ pub async fn initiate_pairing(
 
     // Validate user-controlled transport hints BEFORE any DB write or I/O.
     validate_remote_addresses(remote_addresses)?;
-    validate_remote_relay_url(remote_relay_url)?;
+    validate_remote_relay_url(remote_relay_url).await?;
     validate_hostname(remote_hostname)?;
 
     // Per-node lock closes the TOCTOU window between get_pending_pairing and
@@ -670,7 +746,13 @@ pub async fn initiate_pairing(
                         )
                     })?;
                 send_pairing_bootstrap(qm, security, &remote_hints.node_id, local_node_id).await?;
-                begin_baseline_adopt_after_confirm(&security.db, &remote_hints.node_id, quic_mesh);
+                if let Some(epoch) = arm_baseline_after_confirm(&security.db, remote_node_id) {
+                    let donor = remote_node_id.to_owned();
+                    let qm = Arc::clone(qm);
+                    tokio::spawn(async move {
+                        pull_baseline_with_hint_retry(&qm, &donor, epoch).await;
+                    });
+                }
                 completed = true;
             }
             Ok(PairingAttemptOutcome::Pending) => {
@@ -811,13 +893,7 @@ pub async fn confirm_pairing(
         pending_hints.as_ref(),
     );
 
-    // Receiver-side election: arm the single-flight baseline-adopt state BEFORE any
-    // unreliable network send/bootstrap below. The peer is already trusted and the
-    // pending row is cleared, so if a send fails afterwards the receiver still has a
-    // durable `Elected` row that krok 2 can resume from - instead of a trusted peer
-    // with no adopt state and no retry. `decide_roles` is pure, so both ends compute
-    // the identical donor/joiner split.
-    begin_baseline_adopt_after_confirm(&security.db, remote_node_id, quic_mesh);
+    let armed = arm_baseline_after_confirm(&security.db, remote_node_id);
 
     if let Some(ref qm) = quic_mesh {
         if let Some(ref hints) = pending_hints {
@@ -851,6 +927,7 @@ pub async fn confirm_pairing(
                 ));
             }
         };
+        let replies = armed.map(|epoch| (epoch, qm.subscribe()));
         qm.send_pairing_confirm(remote_node_id, &data)
             .await
             .map_err(|e| {
@@ -865,6 +942,15 @@ pub async fn confirm_pairing(
                 )
             })?;
 
+        if let Some((epoch, events)) = replies {
+            let donor = remote_node_id.to_owned();
+            let local = security.ed25519_public_key_hex();
+            let qm = Arc::clone(qm);
+            tokio::spawn(async move {
+                wait_for_pairing_reply(events, &donor, &local).await;
+                pull_baseline_with_hint_retry(&qm, &donor, epoch).await;
+            });
+        }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         send_pairing_bootstrap(qm, security, remote_node_id, local_node_id).await?;
     }
@@ -1042,6 +1128,89 @@ pub fn retrust(security: &Arc<MeshSecurity>, node_id: &str) -> Result<(), AdminE
 }
 
 #[cfg(test)]
+mod remote_ip_guard_tests {
+    use super::*;
+
+    #[test]
+    fn an_ipv4_address_written_as_ipv6_is_judged_as_ipv4() {
+        for refused in [
+            "[::ffff:127.0.0.1]:7000",
+            "[::ffff:0.0.0.0]:7000",
+            "[::ffff:169.254.1.1]:7000",
+            "127.0.0.1:7000",
+            "[::1]:7000",
+            "[fe80::1]:7000",
+            // Regression (TB-08 review, D6): the compatible form and NAT64.
+            "[::127.0.0.1]:7000",
+            "[::169.254.1.1]:7000",
+            "[64:ff9b::7f00:1]:7000",
+            "[64:ff9b::a9fe:101]:7000",
+            "[64:ff9b::]:7000",
+        ] {
+            let addr: SocketAddr = refused.parse().unwrap();
+            assert!(!is_safe_remote_ip(addr.ip()), "{refused} must be refused");
+            assert!(
+                validate_remote_addresses(&[refused.to_string()]).is_err(),
+                "{refused} must be refused"
+            );
+        }
+        for allowed in [
+            "[::ffff:192.168.1.20]:7000",
+            "192.168.1.20:7000",
+            "[2001:db8::1]:7000",
+            "[64:ff9b::c000:20a]:7000",
+        ] {
+            let addr: SocketAddr = allowed.parse().unwrap();
+            assert!(is_safe_remote_ip(addr.ip()), "{allowed} must pass");
+        }
+    }
+
+    /// Regression (TB-08 review, D6): a relay named by a DNS name passed
+    /// unresolved, `https://localhost/` too, and the addresses a peer gave of
+    /// itself when pairing were kept without any guard.
+    #[tokio::test]
+    async fn a_relay_name_and_the_addresses_of_a_peer_pass_the_same_guard() {
+        for refused in [
+            "https://localhost/",
+            "https://LOCALHOST:8443/",
+            "https://127.0.0.1/",
+            "https://[::1]/",
+            "https://[::127.0.0.1]/",
+            "https://[64:ff9b::7f00:1]/",
+            "https://169.254.10.10/",
+            "https://name-that-does-not-resolve.invalid/",
+        ] {
+            assert!(
+                validate_remote_relay_url(refused).await.is_err(),
+                "{refused} must be refused"
+            );
+        }
+        for allowed in ["", "https://192.0.2.10/", "https://[2001:db8::1]:8443/"] {
+            assert!(
+                validate_remote_relay_url(allowed).await.is_ok(),
+                "{allowed} must pass"
+            );
+        }
+
+        let (addresses, relay_url) = guarded_contact(
+            &[
+                "127.0.0.1:7000".to_string(),
+                "[::127.0.0.1]:7000".to_string(),
+                "[64:ff9b::a9fe:101]:7000".to_string(),
+                "not an address".to_string(),
+                "192.0.2.10:7000".to_string(),
+            ],
+            "https://localhost/",
+        )
+        .await;
+        assert_eq!(addresses, ["192.0.2.10:7000"]);
+        assert_eq!(relay_url, "");
+        let (_, relay_url) = guarded_contact(&[], "https://192.0.2.10/").await;
+        assert_eq!(relay_url, "https://192.0.2.10/");
+    }
+}
+
+#[cfg(test)]
 mod baseline_adopt_admin_tests {
     use super::*;
     use crate::sync::core_baseline::load_adopt_state;
@@ -1054,6 +1223,26 @@ mod baseline_adopt_admin_tests {
 
     fn test_cipher() -> Arc<crate::crypto::SettingsCipher> {
         Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]))
+    }
+
+    #[tokio::test]
+    async fn baseline_waits_for_the_confirmed_peer_to_list_us() {
+        use crate::mesh::iroh_manager::IrohMeshEvent::TrustedKeysSyncReceived;
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        let announce = |peer: &str, listed: &str| {
+            tx.send(TrustedKeysSyncReceived {
+                node_id: peer.into(),
+                keys: vec![(listed.into(), String::new(), String::new())],
+            })
+            .unwrap();
+        };
+        announce("third", "local");
+        announce("remote", "third");
+        let reply = wait_for_pairing_reply(rx, "remote", "local");
+        tokio::pin!(reply);
+        assert!(futures::poll!(&mut reply).is_pending());
+        announce("remote", "local");
+        assert!(futures::poll!(&mut reply).is_ready());
     }
 
     #[test]
@@ -1078,8 +1267,7 @@ pub struct AdoptStartOutcome {
 }
 
 /// Admin-inicjowana adopcja baseline'u od JAWNIE wskazanego dawcy. W odroznieniu
-/// od `begin_baseline_adopt_after_confirm` (auto po pairingu, role z nizszego
-/// node_id) admin podaje dawce explicit: `decide_roles(.., proposed_donor=donor)`
+/// od `arm_baseline_after_confirm` admin podaje dawce explicit: `decide_roles(.., proposed_donor=donor)`
 /// wymusza, ze wskazany peer jest dawca, a lokalny nod joinerem.
 ///
 /// Bezpieczenstwo: dawca MUSI byc zaufanym sparowanym peerem (`is_trusted`);

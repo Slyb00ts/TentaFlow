@@ -17,9 +17,6 @@ import {
 const SECTIONS = ['mine', 'shared', 'lab'];
 const SECTION_ICON = { mine: 'crown', shared: 'share', lab: 'file-text' };
 const CARD_ICON = { mine: 'folder', shared: 'share', lab: 'file-text' };
-// tf-empty-state draws from /img/icons.svg, which is a different set from the
-// inline `#i-` sprite the section heads use - `crown` exists only in the latter.
-const EMPTY_ICON = { mine: 'folder', shared: 'share', lab: 'file-text' };
 const ROLE_TONE = { owner: 'accent', editor: 'ok', viewer: 'info' };
 
 export function matchesProject(project, query) {
@@ -111,7 +108,7 @@ function sectionHtml(section, rows) {
           </div>` : ''}
           ${rows.map((p) => projectCardHtml(p, section)).join('')}
         </div>`
-      : `<tf-empty-state icon="${EMPTY_ICON[section]}" title="${escapeAttr(T('projects.empty_' + section))}" message="${escapeAttr(T('projects.empty_' + section + '_sub'))}"></tf-empty-state>`}`;
+      : `<tf-empty-state icon="${CARD_ICON[section]}" title="${escapeAttr(T('projects.empty_' + section))}" message="${escapeAttr(T('projects.empty_' + section + '_sub'))}"></tf-empty-state>`}`;
 }
 
 // The flat list view of the same rows. An empty result is an empty STATE, not an

@@ -18,6 +18,7 @@ import {
   lookupComponentRenderer,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 // =============================================================================
 // Validators
@@ -27,10 +28,6 @@ const FORM_FIELD_LAYOUTS = new Set(['stacked', 'horizontal']);
 const FORM_LAYOUTS = new Set(['stacked', 'horizontal', 'compact']);
 const SPACING_TOKENS = new Set(['zero', 'xxs', 'xs', 'sm', 'md', 'lg', 'xl', 'xxl']);
 const FORM_VALIDATOR_KINDS = new Set(['all_required', 'any_required', 'match', 'custom']);
-// scope_id grammar: [a-z0-9_-]+ length 1..=64 (mirror test_id).
-const SCOPE_ID_RE = /^[a-z0-9_-]+$/;
-// field_id grammar: same constraints (component id allowlist).
-const FIELD_ID_RE = /^[a-z0-9_-]+$/;
 
 function requireEnum(v, set, ctx) {
   if (typeof v !== 'string' || !set.has(v)) {
@@ -88,18 +85,12 @@ function parseFormValidator(raw, ctx) {
       assertOnlyKnownObjectKeys(raw, new Set(['kind', 'field_ids']), `${ctx}.all_required`);
       const ids = requireArray(raw.field_ids, `${ctx}.field_ids`);
       const out = ids.map((s, i) => requireString(s, `${ctx}.field_ids[${i}]`));
-      for (let i = 0; i < out.length; i++) {
-        if (!FIELD_ID_RE.test(out[i])) throw new TypeError(`${ctx}.field_ids[${i}]: invalid id`);
-      }
       return { kind: 'all_required', field_ids: out };
     }
     case 'any_required': {
       assertOnlyKnownObjectKeys(raw, new Set(['kind', 'field_ids', 'error_message']), `${ctx}.any_required`);
       const ids = requireArray(raw.field_ids, `${ctx}.field_ids`);
       const out = ids.map((s, i) => requireString(s, `${ctx}.field_ids[${i}]`));
-      for (let i = 0; i < out.length; i++) {
-        if (!FIELD_ID_RE.test(out[i])) throw new TypeError(`${ctx}.field_ids[${i}]: invalid id`);
-      }
       if (raw.error_message == null) {
         throw new TypeError(`${ctx}.error_message required (BindRef)`);
       }
@@ -109,15 +100,12 @@ function parseFormValidator(raw, ctx) {
       assertOnlyKnownObjectKeys(raw, new Set(['kind', 'field_a', 'field_b']), `${ctx}.match`);
       const a = requireString(raw.field_a, `${ctx}.field_a`);
       const b = requireString(raw.field_b, `${ctx}.field_b`);
-      if (!FIELD_ID_RE.test(a)) throw new TypeError(`${ctx}.field_a: invalid id`);
-      if (!FIELD_ID_RE.test(b)) throw new TypeError(`${ctx}.field_b: invalid id`);
-      if (a === b) throw new TypeError(`${ctx}.match: field_a must differ from field_b`);
+      if (a === b) throw new DisplayError(`${ctx}.match: field_a must differ from field_b`);
       return { kind: 'match', field_a: a, field_b: b };
     }
     case 'custom': {
       assertOnlyKnownObjectKeys(raw, new Set(['kind', 'id', 'params']), `${ctx}.custom`);
       const id = requireString(raw.id, `${ctx}.id`);
-      if (!FIELD_ID_RE.test(id)) throw new TypeError(`${ctx}.id: invalid id`);
       const params = raw.params == null ? null : raw.params;
       return { kind: 'custom', id, params };
     }
@@ -252,9 +240,7 @@ function renderFormGroup(component, ctx) {
   if (!Array.isArray(childrenRaw)) {
     throw new TypeError('FormGroup.children: expected Array<Component>');
   }
-  if (childrenRaw.length === 0) {
-    throw new TypeError('FormGroup.children must be non-empty');
-  }
+  checkLimits('FormGroup', { children: childrenRaw });
   childrenRaw.forEach((c, i) => assertComponentShape(c, `FormGroup.children[${i}]`));
   const spacing = requireEnum(ctx.readField(component.fields, 5), SPACING_TOKENS, 'FormGroup.spacing');
 
@@ -381,9 +367,7 @@ function renderFormSection(component, ctx) {
   if (!Array.isArray(childrenRaw)) {
     throw new TypeError('FormSection.children: expected Array<Component>');
   }
-  if (childrenRaw.length === 0) {
-    throw new TypeError('FormSection.children must be non-empty');
-  }
+  checkLimits('FormSection', { children: childrenRaw });
   childrenRaw.forEach((c, i) => assertComponentShape(c, `FormSection.children[${i}]`));
   // §5 0x031C defaults: spacing=Lg, divider_top=true.
   const spacingRaw = ctx.readField(component.fields, 3);
@@ -447,14 +431,9 @@ function renderForm(component, ctx) {
   if (!Array.isArray(childrenRaw)) {
     throw new TypeError('Form.children: expected Array<Component>');
   }
-  if (childrenRaw.length === 0) {
-    throw new TypeError('Form.children must be non-empty');
-  }
   childrenRaw.forEach((c, i) => assertComponentShape(c, `Form.children[${i}]`));
   const scopeId = requireString(ctx.readField(component.fields, 1), 'Form.scope_id');
-  if (!SCOPE_ID_RE.test(scopeId) || scopeId.length > 64) {
-    throw new TypeError('Form.scope_id must match [a-z0-9_-]+ length 1..=64');
-  }
+  checkLimits('Form', { children: childrenRaw });
   const validatorsRaw = ctx.readField(component.fields, 2);
   if (!Array.isArray(validatorsRaw)) {
     throw new TypeError('Form.validators: expected Array<FormValidator>');

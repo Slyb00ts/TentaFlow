@@ -1,8 +1,10 @@
 // =============================================================================
 // Plik: tf-table.js
 // Opis: Komponent <tf-table sortable selectable> z <tf-column key="..." label
-//       renderer="text|chip|num" sortable sticky hide-below="900" fill nowrap
-//       width="40%" priority="low">.
+//       renderer="text|chip|num|html|img|node" sortable sticky hide-below="900"
+//       fill nowrap width="40%" priority="low">.
+//       `renderer="node"` places a DOM node the host owns (row[key] is the
+//       node) into the cell as is - the host keeps it live and reuses it.
 //       `hide-below` ukrywa kolumne ponizej podanej szerokosci viewportu
 //       (dozwolone: 480 640 720 900 1024 1180 1280 - regula zyje w controls.css,
 //       a media query nie czyta zmiennej CSS). Komorki zostaja w DOM, wiec stan
@@ -1004,6 +1006,15 @@ class TfTable extends HTMLElement {
         td.innerHTML = next;
         td.__tfHtml = next;
       }
+    } else if (col.renderer === 'node') {
+      // The host keeps the node (bindings, listeners) and hands the same one
+      // back on every render, so it is only moved, never copied or rebuilt.
+      const node = value instanceof Node ? value : null;
+      if (node) {
+        if (td.childNodes.length !== 1 || td.firstChild !== node) td.replaceChildren(node);
+      } else if (td.childNodes.length > 0) {
+        td.replaceChildren();
+      }
     } else if (col.renderer === 'img') {
       // Small inline thumbnail from an image URL cell. An empty value renders a
       // muted em-dash so a missing thumbnail is visible but unobtrusive. The URL
@@ -1080,6 +1091,8 @@ class TfTable extends HTMLElement {
     const key = this._sortKey;
     const dir = this._sortDir === 'asc' ? 1 : -1;
     return this._rows.slice().sort((a, b) => {
+      // A `_pinned` row (a total) stays under the rows it sums, whatever the order.
+      if (a?._pinned || b?._pinned) return Number(Boolean(a?._pinned)) - Number(Boolean(b?._pinned));
       const unwrap = (v) => (v && typeof v === 'object' && 'display' in v && 'value' in v ? v.value : v);
       const va = unwrap(a[key]);
       const vb = unwrap(b[key]);

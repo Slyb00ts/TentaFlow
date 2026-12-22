@@ -10,7 +10,7 @@
 //
 // CRASH-SAFETY MODEL - Durable = WRITE-BEHIND / AT-LEAST-ONCE:
 //   * A durable write lands in RAM immediately and is visible to all instances
-//     of the addon. It is persisted on the NEXT successful flush (≤ the flush
+//     of the addon in that organization. It is persisted on the NEXT successful flush (≤ the flush
 //     interval later).
 //   * `take_dirty` clears a shard's dirty flags BEFORE the DB write. If the DB
 //     write then FAILS, the batch is handed to `store.remark_dirty`, which
@@ -35,7 +35,7 @@ use anyhow::{Context, Result};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
-use crate::addon::state_store::{AddonStateStore, LoadOutcome, TakenBatch};
+use crate::addon::state_store::{AddonStateStore, LoadOutcome, StateScope, TakenBatch};
 use crate::db::Db;
 
 /// Default cadence of the periodic flusher. Bounds the worst-case durable-write
@@ -46,32 +46,31 @@ pub const DEFAULT_FLUSH_INTERVAL: Duration = Duration::from_secs(2);
 /// Per-round flush accounting (observability / tests).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct FlushStats {
-    /// Addons whose batch was persisted successfully this round.
+    /// Organization and addon pairs whose batch was persisted successfully this round.
     pub addons_flushed: usize,
     /// Rows upserted across all addons this round.
     pub upserts: usize,
     /// Rows deleted across all addons this round.
     pub deletes: usize,
-    /// Addons whose DB write failed and were re-marked dirty for retry.
+    /// Organization and addon pairs whose DB write failed and were re-marked dirty for retry.
     pub addons_failed: usize,
 }
 
-/// Persist all pending durable writes once. For each addon with pending work
-/// (`store.dirty_addons()`), takes its dirty batch and applies upserts +
-/// deletes inside ONE transaction. One transaction PER ADDON (bounded by the
-/// addon's dirty set) so a failure rolls back only that addon's batch and the
-/// batch is re-marked dirty for the next round (at-least-once). A failure for
-/// one addon never aborts the others.
-///
-/// Returns aggregate stats. Returns `Err` only on a failure to even acquire the
-/// DB writer; per-addon DB errors are handled in-band (re-mark + count) so the
-/// periodic loop keeps running.
+/// A failed transaction re-arms only its own shard. Other organizations of
+/// the same addon can still flush their pending writes in this round.
 pub fn flush_once(db: &Db, store: &AddonStateStore) -> Result<FlushStats> {
+    flush_scopes(db, store, None)
+}
+
+fn flush_scopes(db: &Db, store: &AddonStateStore, addon_id: Option<&str>) -> Result<FlushStats> {
     let _order = flush_order();
     let mut stats = FlushStats::default();
 
-    for addon_id in store.dirty_addons() {
-        let batch = store.take_dirty(&addon_id);
+    for scope in store.dirty_scopes() {
+        if addon_id.is_some_and(|id| id != scope.addon_id) {
+            continue;
+        }
+        let batch = store.take_dirty(&scope);
         if batch.set().is_empty() {
             // Raced clean between the scan and the take - nothing to do.
             continue;
@@ -91,8 +90,9 @@ pub fn flush_once(db: &Db, store: &AddonStateStore) -> Result<FlushStats> {
             }
             Err(e) => {
                 warn!(
-                    "addon state flush failed for '{}' ({} upserts, {} deletes): {} - re-marking dirty for retry",
-                    batch.addon_id(),
+                    "addon state flush failed for '{}' in '{}' ({} upserts, {} deletes): {} - re-marking dirty for retry",
+                    batch.scope.addon_id,
+                    batch.scope.org_id,
                     batch.set().upserts.len(),
                     batch.set().deletes.len(),
                     e
@@ -108,7 +108,7 @@ pub fn flush_once(db: &Db, store: &AddonStateStore) -> Result<FlushStats> {
 
     if stats.addons_flushed > 0 || stats.addons_failed > 0 {
         debug!(
-            "addon state flush: {} addon(s) flushed ({} upserts, {} deletes), {} failed",
+            "addon state flush: {} shard(s) flushed ({} upserts, {} deletes), {} failed",
             stats.addons_flushed, stats.upserts, stats.deletes, stats.addons_failed
         );
     }
@@ -136,7 +136,7 @@ fn flush_order() -> std::sync::MutexGuard<'static, ()> {
 /// never resurrected. `purge_addon` (the DB DELETE) runs under the same store
 /// drop, so an uninstall is final: no row survives a concurrent flush.
 fn flush_batch(db: &Db, batch: &TakenBatch) -> Result<()> {
-    let addon_id = batch.addon_id();
+    let StateScope { addon_id, org_id } = &batch.scope;
     let updated_at = chrono::Utc::now().timestamp_millis();
     let mut conn = db
         .write()
@@ -148,24 +148,26 @@ fn flush_batch(db: &Db, batch: &TakenBatch) -> Result<()> {
     {
         let mut upsert_stmt = tx
             .prepare_cached(
-                "INSERT INTO addon_state (addon_id, state_key, value, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4) \
-                 ON CONFLICT(addon_id, state_key) \
+                "INSERT INTO addon_state (addon_id, org_id, state_key, value, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT(addon_id, org_id, state_key) \
                  DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
             )
             .context("addon state flush: prepare upsert")?;
         for (key, value) in &batch.set().upserts {
             upsert_stmt
-                .execute(rusqlite::params![addon_id, key, value, updated_at])
+                .execute(rusqlite::params![addon_id, org_id, key, value, updated_at])
                 .context("addon state flush: execute upsert")?;
         }
 
         let mut delete_stmt = tx
-            .prepare_cached("DELETE FROM addon_state WHERE addon_id = ?1 AND state_key = ?2")
+            .prepare_cached(
+                "DELETE FROM addon_state WHERE addon_id = ?1 AND org_id = ?2 AND state_key = ?3",
+            )
             .context("addon state flush: prepare delete")?;
         for key in &batch.set().deletes {
             delete_stmt
-                .execute(rusqlite::params![addon_id, key])
+                .execute(rusqlite::params![addon_id, org_id, key])
                 .context("addon state flush: execute delete")?;
         }
     }
@@ -187,49 +189,31 @@ fn flush_batch(db: &Db, batch: &TakenBatch) -> Result<()> {
 /// addon has nothing pending (returns zeroed stats). On DB failure the batch is
 /// re-marked dirty (the next periodic flush, or a retry, will persist it).
 pub fn flush_addon(db: &Db, store: &AddonStateStore, addon_id: &str) -> Result<FlushStats> {
-    let _order = flush_order();
-    let batch = store.take_dirty(addon_id);
-    if batch.set().is_empty() {
-        return Ok(FlushStats::default());
-    }
-    if batch.is_purged() {
-        return Ok(FlushStats::default());
-    }
-    let mut stats = FlushStats::default();
-    let upserts = batch.set().upserts.len();
-    let deletes = batch.set().deletes.len();
-    match flush_batch(db, &batch) {
-        Ok(()) => {
-            stats.addons_flushed = 1;
-            stats.upserts = upserts;
-            stats.deletes = deletes;
-        }
-        Err(e) => {
-            warn!(
-                "addon state flush_addon failed for '{}': {} - re-marking dirty",
-                addon_id, e
-            );
-            store.remark_dirty(batch);
-            stats.addons_failed = 1;
-        }
-    }
-    Ok(stats)
+    flush_scopes(db, store, Some(addon_id))
 }
 
 /// Seed RAM from the backing store at addon start. SELECTs every persisted row
-/// for `addon_id` and hands them to `store.load_durable`, which enforces the
+/// for the selected scope and hands them to `store.load_durable`, which enforces the
 /// per-value / per-addon caps (a too-large or oversized backing store can never
 /// push RAM past the documented bounds - see `LoadOutcome`). Call BEFORE the
 /// addon's `on_start` so the addon observes its persisted durable state.
-pub fn load_addon(db: &Db, store: &AddonStateStore, addon_id: &str) -> Result<LoadOutcome> {
+pub fn load_addon(
+    db: &Db,
+    store: &AddonStateStore,
+    addon_id: &str,
+    org_id: &str,
+) -> Result<LoadOutcome> {
+    let scope = StateScope::new(addon_id, org_id);
     let conn = db
         .read()
         .map_err(|e| anyhow::anyhow!("addon state load: db reader unavailable: {e}"))?;
     let mut stmt = conn
-        .prepare_cached("SELECT state_key, value FROM addon_state WHERE addon_id = ?1")
+        .prepare_cached(
+            "SELECT state_key, value FROM addon_state WHERE addon_id = ?1 AND org_id = ?2",
+        )
         .context("addon state load: prepare select")?;
     let rows = stmt
-        .query_map(rusqlite::params![addon_id], |row| {
+        .query_map(rusqlite::params![addon_id, org_id], |row| {
             let key: String = row.get(0)?;
             let value: Vec<u8> = row.get(1)?;
             Ok((key, value))
@@ -250,12 +234,12 @@ pub fn load_addon(db: &Db, store: &AddonStateStore, addon_id: &str) -> Result<Lo
                 None
             }
         });
-        store.load_durable(addon_id, iter)
+        store.load_durable(&scope, iter)
     };
     if let Some(e) = row_error {
         // Failed mid-stream: clear the load-once guard so a retried start
         // re-seeds (merge makes the reload idempotent for rows already landed).
-        store.reset_loaded(addon_id);
+        store.reset_loaded(&scope);
         return Err(anyhow::Error::new(e).context("addon state load: read row"));
     }
     Ok(outcome)
@@ -339,6 +323,10 @@ mod tests {
     use rusqlite::Connection;
     use std::sync::Arc;
 
+    fn scope(addon: &str) -> StateScope {
+        StateScope::new(addon, "org-a")
+    }
+
     fn test_db() -> Arc<Db> {
         let conn = Connection::open_in_memory().expect("open in-memory db");
         crate::db::migrations::run(&conn).expect("run migrations");
@@ -361,12 +349,53 @@ mod tests {
     }
 
     #[test]
+    fn same_key_is_isolated_across_organizations_through_flush_and_restore() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrations::run_ladder_up_to(&conn, 226);
+        conn.execute(
+            "INSERT INTO addon_state (addon_id, state_key, value, updated_at) VALUES ('notes', 'key', ?1, 7)",
+            [b"old".as_slice()],
+        ).unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db = Db::from_connection(conn);
+        let a = StateScope::new("notes", crate::services::org::DEFAULT_ORG_ID);
+        let b = StateScope::new("notes", "org-b");
+        let restore = || {
+            let store = AddonStateStore::new();
+            for scope in [&b, &a] {
+                load_addon(&db, &store, &scope.addon_id, &scope.org_id).unwrap();
+            }
+            store
+        };
+        let store = restore();
+        assert_eq!(store.get(&a, "key").as_deref(), Some(b"old".as_slice()));
+        assert!(store.get(&b, "key").is_none());
+        store.set(&a, "key", vec![1], Tier::Durable).unwrap();
+        store.set(&b, "key", vec![2], Tier::Durable).unwrap();
+        assert_eq!(store.get(&a, "key"), Some(vec![1]));
+        assert_eq!(store.get(&b, "key"), Some(vec![2]));
+        assert_eq!(flush_addon(&db, &store, "notes").unwrap().upserts, 2);
+        let store = restore();
+        assert_eq!(store.get(&a, "key"), Some(vec![1]));
+        assert_eq!(store.get(&b, "key"), Some(vec![2]));
+        assert!(store.delete(&a, "key"));
+        assert_eq!(flush_once(&db, &store).unwrap().deletes, 1);
+        let store = restore();
+        assert!(store.get(&a, "key").is_none());
+        assert_eq!(store.get(&b, "key"), Some(vec![2]));
+    }
+
+    #[test]
     fn flush_persists_durable_and_load_recovers() {
         let db = test_db();
         let store = AddonStateStore::new();
 
-        store.set("a", "k1", b"v1".to_vec(), Tier::Durable).unwrap();
-        store.set("a", "k2", b"v2".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k1", b"v1".to_vec(), Tier::Durable)
+            .unwrap();
+        store
+            .set(&scope("a"), "k2", b"v2".to_vec(), Tier::Durable)
+            .unwrap();
 
         let stats = flush_once(&db, &store).unwrap();
         assert_eq!(stats.addons_flushed, 1);
@@ -389,12 +418,12 @@ mod tests {
         // Drop the store, recreate it, load from DB → entries are back.
         drop(store);
         let store2 = AddonStateStore::new();
-        let outcome = load_addon(&db, &store2, "a").unwrap();
+        let outcome = load_addon(&db, &store2, "a", "org-a").unwrap();
         assert_eq!(outcome.loaded, 2);
-        assert_eq!(store2.get("a", "k1"), Some(b"v1".to_vec()));
-        assert_eq!(store2.get("a", "k2"), Some(b"v2".to_vec()));
+        assert_eq!(store2.get(&scope("a"), "k1"), Some(b"v1".to_vec()));
+        assert_eq!(store2.get(&scope("a"), "k2"), Some(b"v2".to_vec()));
         // Loaded entries are clean - nothing to re-flush.
-        assert_eq!(store2.dirty_addons(), Vec::<String>::new());
+        assert_eq!(store2.dirty_scopes(), Vec::<StateScope>::new());
     }
 
     #[test]
@@ -402,21 +431,23 @@ mod tests {
         let db = test_db();
         let store = AddonStateStore::new();
 
-        store.set("a", "k", b"v".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k", b"v".to_vec(), Tier::Durable)
+            .unwrap();
         flush_once(&db, &store).unwrap();
         assert_eq!(rows_for(&db, "a").len(), 1);
 
         // Delete the durable key → tombstone → flush removes the row.
-        assert!(store.delete("a", "k"));
+        assert!(store.delete(&scope("a"), "k"));
         let stats = flush_once(&db, &store).unwrap();
         assert_eq!(stats.deletes, 1);
         assert!(rows_for(&db, "a").is_empty(), "deleted row must be gone");
 
         // A reload sees nothing.
         let store2 = AddonStateStore::new();
-        let outcome = load_addon(&db, &store2, "a").unwrap();
+        let outcome = load_addon(&db, &store2, "a", "org-a").unwrap();
         assert_eq!(outcome.loaded, 0);
-        assert!(store2.get("a", "k").is_none());
+        assert!(store2.get(&scope("a"), "k").is_none());
     }
 
     #[test]
@@ -425,9 +456,11 @@ mod tests {
         let store = AddonStateStore::new();
 
         store
-            .set("a", "eph", b"x".to_vec(), Tier::Ephemeral)
+            .set(&scope("a"), "eph", b"x".to_vec(), Tier::Ephemeral)
             .unwrap();
-        store.set("a", "dur", b"y".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "dur", b"y".to_vec(), Tier::Durable)
+            .unwrap();
 
         let stats = flush_once(&db, &store).unwrap();
         // Only the durable key is written.
@@ -455,22 +488,24 @@ mod tests {
         let good = test_db();
         let store = AddonStateStore::new();
 
-        store.set("a", "k", b"v".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k", b"v".to_vec(), Tier::Durable)
+            .unwrap();
 
         // Flush to the bad DB → fails, batch re-marked dirty.
         let stats = flush_once(&bad, &store).unwrap();
         assert_eq!(stats.addons_failed, 1);
         assert_eq!(stats.addons_flushed, 0);
         // Still dirty → will retry.
-        assert_eq!(store.dirty_addons(), vec!["a".to_string()]);
+        assert_eq!(store.dirty_scopes(), vec![scope("a")]);
         // Value still served from RAM (write-behind never drops the live value).
-        assert_eq!(store.get("a", "k"), Some(b"v".to_vec()));
+        assert_eq!(store.get(&scope("a"), "k"), Some(b"v".to_vec()));
 
         // Flush to the good DB → succeeds, row persisted.
         let stats2 = flush_once(&good, &store).unwrap();
         assert_eq!(stats2.addons_flushed, 1);
         assert_eq!(rows_for(&good, "a"), vec![("k".to_string(), b"v".to_vec())]);
-        assert_eq!(store.dirty_addons(), Vec::<String>::new());
+        assert_eq!(store.dirty_scopes(), Vec::<StateScope>::new());
     }
 
     #[test]
@@ -484,16 +519,20 @@ mod tests {
         let good = test_db();
         let store = AddonStateStore::new();
 
-        store.set("a", "k", b"old".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k", b"old".to_vec(), Tier::Durable)
+            .unwrap();
 
         // Manually take + fail + overwrite + remark, mirroring a flush race.
-        let batch = store.take_dirty("a");
+        let batch = store.take_dirty(&scope("a"));
         // Addon overwrites the key while the (failed) DB write was in flight.
-        store.set("a", "k", b"new".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k", b"new".to_vec(), Tier::Durable)
+            .unwrap();
         store.remark_dirty(batch);
 
         // The newer value must win, both in RAM and once flushed.
-        assert_eq!(store.get("a", "k"), Some(b"new".to_vec()));
+        assert_eq!(store.get(&scope("a"), "k"), Some(b"new".to_vec()));
         let _ = bad; // bad DB only here to document the failed-write origin.
         flush_once(&good, &store).unwrap();
         assert_eq!(
@@ -506,9 +545,15 @@ mod tests {
     fn purge_removes_all_rows() {
         let db = test_db();
         let store = AddonStateStore::new();
-        store.set("a", "k1", b"v1".to_vec(), Tier::Durable).unwrap();
-        store.set("a", "k2", b"v2".to_vec(), Tier::Durable).unwrap();
-        store.set("b", "k", b"vb".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k1", b"v1".to_vec(), Tier::Durable)
+            .unwrap();
+        store
+            .set(&scope("a"), "k2", b"v2".to_vec(), Tier::Durable)
+            .unwrap();
+        store
+            .set(&scope("b"), "k", b"vb".to_vec(), Tier::Durable)
+            .unwrap();
         flush_once(&db, &store).unwrap();
         assert_eq!(rows_for(&db, "a").len(), 2);
         assert_eq!(rows_for(&db, "b").len(), 1);
@@ -525,15 +570,19 @@ mod tests {
     fn flush_addon_targets_single_addon() {
         let db = test_db();
         let store = AddonStateStore::new();
-        store.set("a", "k", b"va".to_vec(), Tier::Durable).unwrap();
-        store.set("b", "k", b"vb".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k", b"va".to_vec(), Tier::Durable)
+            .unwrap();
+        store
+            .set(&scope("b"), "k", b"vb".to_vec(), Tier::Durable)
+            .unwrap();
 
         let stats = flush_addon(&db, &store, "a").unwrap();
         assert_eq!(stats.addons_flushed, 1);
         assert_eq!(rows_for(&db, "a"), vec![("k".to_string(), b"va".to_vec())]);
         // b was not flushed by the targeted call.
         assert!(rows_for(&db, "b").is_empty());
-        assert_eq!(store.dirty_addons(), vec!["b".to_string()]);
+        assert_eq!(store.dirty_scopes(), vec![scope("b")]);
     }
 
     #[test]
@@ -542,8 +591,12 @@ mod tests {
         // would not stop others. Persist two addons in one round.
         let db = test_db();
         let store = AddonStateStore::new();
-        store.set("a", "k", b"1".to_vec(), Tier::Durable).unwrap();
-        store.set("b", "k", b"2".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k", b"1".to_vec(), Tier::Durable)
+            .unwrap();
+        store
+            .set(&scope("b"), "k", b"2".to_vec(), Tier::Durable)
+            .unwrap();
 
         let stats = flush_once(&db, &store).unwrap();
         assert_eq!(stats.addons_flushed, 2);
@@ -557,10 +610,12 @@ mod tests {
     fn purge_during_inflight_flush_leaves_db_empty() {
         let db = test_db();
         let store = AddonStateStore::new();
-        store.set("a", "k", b"v".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope("a"), "k", b"v".to_vec(), Tier::Durable)
+            .unwrap();
 
         // Flusher takes the batch...
-        let batch = store.take_dirty("a");
+        let batch = store.take_dirty(&scope("a"));
         assert!(!batch.set().is_empty());
 
         // ...then uninstall runs: drop the RAM shard and purge the DB rows.
@@ -577,12 +632,12 @@ mod tests {
 
         // A failed-write path would remark - it must not recreate the shard.
         store.remark_dirty(batch);
-        assert!(store.addon_stats("a").is_none());
-        assert!(store.dirty_addons().is_empty());
+        assert!(store.addon_stats(&scope("a")).is_none());
+        assert!(store.dirty_scopes().is_empty());
 
         // A reload sees nothing - uninstall is final.
         let store2 = AddonStateStore::new();
-        let outcome = load_addon(&db, &store2, "a").unwrap();
+        let outcome = load_addon(&db, &store2, "a", "org-a").unwrap();
         assert_eq!(outcome.loaded, 0);
     }
 
@@ -596,7 +651,7 @@ mod tests {
             Arc::new(Db::from_connection(conn))
         };
         let store = AddonStateStore::new();
-        let res = load_addon(&bad, &store, "a");
+        let res = load_addon(&bad, &store, "a", "org-a");
         assert!(res.is_err(), "missing table must surface as a load error");
         // The load-once guard must NOT have stuck (no shard or not-loaded), so a
         // retry against a good DB can seed.
@@ -604,13 +659,13 @@ mod tests {
         good.write()
             .unwrap()
             .execute(
-                "INSERT INTO addon_state (addon_id, state_key, value, updated_at) VALUES ('a','k',?1,0)",
+                "INSERT INTO addon_state (addon_id, org_id, state_key, value, updated_at) VALUES ('a','org-a','k',?1,0)",
                 rusqlite::params![b"v".to_vec()],
             )
             .unwrap();
-        let outcome = load_addon(&good, &store, "a").unwrap();
+        let outcome = load_addon(&good, &store, "a", "org-a").unwrap();
         assert_eq!(outcome.loaded, 1);
-        assert_eq!(store.get("a", "k"), Some(b"v".to_vec()));
+        assert_eq!(store.get(&scope("a"), "k"), Some(b"v".to_vec()));
     }
 
     // FIX 4: a genuinely empty store is Ok (0 rows), not an error.
@@ -618,7 +673,7 @@ mod tests {
     fn load_addon_empty_store_is_ok() {
         let db = test_db();
         let store = AddonStateStore::new();
-        let outcome = load_addon(&db, &store, "never-written").unwrap();
+        let outcome = load_addon(&db, &store, "never-written", "org-a").unwrap();
         assert_eq!(outcome.loaded, 0);
         assert!(!outcome.already_loaded);
     }
@@ -632,6 +687,7 @@ mod tests {
         let store = AddonStateStore::global();
         let addon = "shutdown-drain-test-unique";
         store.drop_addon(addon);
+        store.reopen_addon(addon);
 
         let db_pool: crate::db::DbPool = {
             let conn = Connection::open_in_memory().expect("open mem");
@@ -650,7 +706,9 @@ mod tests {
         );
 
         // Write AFTER the flusher started; no tick will fire before cancel.
-        store.set(addon, "k", b"v".to_vec(), Tier::Durable).unwrap();
+        store
+            .set(&scope(addon), "k", b"v".to_vec(), Tier::Durable)
+            .unwrap();
 
         // Cancel + await the final drain (mirrors AddonManager::shutdown +
         // await_state_flusher_drain).

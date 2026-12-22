@@ -33,6 +33,9 @@ use serde::{Deserialize, Serialize};
 use tentaflow_protocol::environment::NodeEnvironment;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use super::assignment::PartitionAssignment;
+use super::set_change::SetChange;
+
 /// Upper bound on one frame's total wire size (kind byte + both
 /// length-prefixed sections). PLAN-M2 §1b's own number: generous for a
 /// control frame (Hello/Ack/Heartbeat/…, all well under 1 KiB even with
@@ -58,6 +61,11 @@ const KIND_TRANSFER_FORWARD: u8 = 13;
 const KIND_TRANSFER_FORWARD_REPLY: u8 = 14;
 const KIND_COMMIT_FORWARD: u8 = 15;
 const KIND_COMMIT_FORWARD_REPLY: u8 = 16;
+const KIND_STATS_QUERY: u8 = 17;
+const KIND_STATS_QUERY_REPLY: u8 = 18;
+const KIND_SET_CHANGE: u8 = 19;
+const KIND_SET_CHANGE_REPLY: u8 = 20;
+const KIND_REMOVE_COPY: u8 = 21;
 
 /// `ReplHello::bus_features` / `ReplHelloAck::bus_features` bit: this node
 /// accepts `ReplFrame::ProduceForward` on a fresh stream and answers with
@@ -102,6 +110,44 @@ pub const BUS_FEATURE_BRIDGES: u32 = 1 << 4;
 /// replay after a crash may repeat them.
 pub const BUS_FEATURE_STREAM_SEQ: u32 = 1 << 5;
 
+/// `bus_features` bit: this build accepts a bridge of the kind `message_log`
+/// (the message journal, migration 222: the CHECK of `bus_bridges.kind` lists
+/// it). A bridge row of that kind reaches every node of the instance through
+/// the `core.bus_bridge` ledger, and a node without the bit would refuse it at
+/// its CHECK, so such a bridge is created or enabled only when every node
+/// advertises it (`ReplicationCoordinator::node_feature_support`).
+pub const BUS_FEATURE_MESSAGE_LOG: u32 = 1 << 6;
+
+/// `bus_features` bit: this node accepts `ReplFrame::StatsQuery` on a fresh
+/// stream and answers with `StatsQueryReply` (TB-05 S3: the traffic statistics,
+/// topic rates and bridge status of this node, for a console that asks every
+/// node of the instance). Nothing is written by it; a node without the bit is
+/// reported as missing from the answer, not as a failure.
+pub const BUS_FEATURE_STATS_QUERY: u32 = 1 << 7;
+
+/// `bus_features` bit: the message journal browser of this build may be asked
+/// on behalf of another node (TB-05 D3 review fixes): it answers only rows of
+/// topics the caller may read, filtered in the statement before paging, and
+/// audits a relayed request with the node that relayed it. A node without it
+/// answers rows of every topic and skips that audit, so it is neither asked by
+/// a browsing console nor reachable by an explicit forward of the browse.
+pub const BUS_FEATURE_JOURNAL_BROWSE: u32 = 1 << 8;
+
+/// `bus_features` bit: this node accepts `ReplFrame::SetChange` on a fresh
+/// stream, answers with `SetChangeReply`, and keeps what it agreed to
+/// (`set_change::SetChange`): it no longer votes, leads or acknowledges under
+/// the replica set it agreed to leave. A node without it cannot leave an old
+/// set, so a leader changes no set such a node belongs to. It covers
+/// `ReplFrame::RemoveCopy` as well, which came with it.
+pub const BUS_FEATURE_SET_CHANGE: u32 = 1 << 9;
+
+/// `bus_features` bit: this build removes the data of a deleted topic and of a
+/// deleted organization by itself (`bus::erasure`, `services::org::erasure`) and
+/// answers what it has of an organization and how far the removal is
+/// (`IamPayload::ReqOrganizationsOnNode`). An older node keeps the data, so an
+/// organization is not deleted while one is in the mesh.
+pub const BUS_FEATURE_ERASURE_STATUS: u32 = 1 << 10;
+
 /// Removes what only a node with `BUS_FEATURE_STREAM_SEQ` understands from a
 /// forwarded write: the producer and the numbers of the records.
 /// Only a write that carries numbered records is a stream; an ordinary
@@ -136,7 +182,12 @@ pub const BUS_FEATURES_FORWARDING: u32 =
 pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING
     | BUS_FEATURE_COMMIT_FORWARD
     | BUS_FEATURE_BRIDGES
-    | BUS_FEATURE_STREAM_SEQ;
+    | BUS_FEATURE_STREAM_SEQ
+    | BUS_FEATURE_MESSAGE_LOG
+    | BUS_FEATURE_STATS_QUERY
+    | BUS_FEATURE_JOURNAL_BROWSE
+    | BUS_FEATURE_SET_CHANGE
+    | BUS_FEATURE_ERASURE_STATUS;
 
 /// First frame on a new leader->follower replication stream (PLAN-M2 §1b).
 /// Carries both fencing checks a stream establishment needs (PLAN-M2 §1b
@@ -182,6 +233,14 @@ pub struct ReplHello {
     /// that predates it, which is taken to support none of them.
     #[serde(default)]
     pub bus_features: u32,
+    /// `PartitionAssignment::epoch_slots` of the row the leader serves. A
+    /// follower that adopts `replicas` from here ahead of the ledger row has
+    /// to adopt the slots with them: without the slot of a joining node it
+    /// proposes, once elected, a row in which that node can never stand, while
+    /// the others keep deferring to it. Appended: empty from a peer that
+    /// predates it (`PartitionAssignment::slots_of`).
+    #[serde(default)]
+    pub epoch_slots: std::collections::BTreeMap<String, u32>,
 }
 
 /// Follower's response to `ReplHello`. `accepted = false` always carries a
@@ -199,21 +258,29 @@ pub struct ReplHelloAck {
     /// read BEFORE it stamped this Hello's epoch (`follower_epoch` is
     /// after). A log of another epoch than the leader's may diverge from the
     /// leader's chain below the leader's `leo` too, so the leader cuts it
-    /// back to its `hw` (`election::LogPosition::kept_end`). A claim
+    /// where the two part (`election::LogPosition::kept_end_in`). A claim
     /// (`tentaflow_bus::epochs`) is left out: it holds no record, and the
     /// first record the leader feeds at its offset replaces it. Appended:
     /// `None` from a follower that predates it, which is judged by offsets
     /// alone as before.
     #[serde(default)]
     pub follower_log_epoch: Option<u32>,
-    /// The follower's `Partition::committed_offset`, the bound a log of
-    /// another epoch is cut back to. Appended: `None` from a follower that
-    /// predates it, which is judged by `follower_hw`.
+    /// The follower's `Partition::committed_offset`: every record below it is
+    /// on a majority, so no cut reaches there. Appended: `None` from a
+    /// follower that predates it, which is judged by `follower_hw`.
     #[serde(default)]
     pub follower_committed: Option<u64>,
     /// As `ReplHello::bus_features`, for the follower.
     #[serde(default)]
     pub bus_features: u32,
+    /// The epochs of the follower's records from its last committed one on,
+    /// as `(epoch, first offset)` (`Partition::record_epochs_from`). Records
+    /// above the committed offset may be acknowledged too, the follower only
+    /// has not heard of it, and the leader finds here up to where its own log
+    /// holds them. Appended: `None` from a follower that predates it, of which
+    /// the leader knows only the last epoch.
+    #[serde(default)]
+    pub follower_epochs: Option<Vec<(u32, u64)>>,
 }
 
 /// Why a follower refused a `ReplHello` (PLAN-M2 §1b). `Deserialize` is
@@ -256,12 +323,9 @@ pub enum ReplReject {
         theirs: u64,
         ours: u64,
     },
-    /// This node is cutting its own log back to its committed offset after
-    /// stepping down from a term that is over. A stream accepted mid-cut
-    /// would be fed and acknowledged past the cut, and the cut would then
-    /// drop records the leader already counted; the leader retries on its
-    /// normal backoff. An older peer decodes it as `Unknown`, which ends the
-    /// stream the same way.
+    /// The peer is cutting its own log after stepping down from a term that is
+    /// over; the leader retries on its normal backoff. Only builds up to
+    /// v0.6.0-beta send it: a copy no longer cuts its log by itself.
     Reconciling,
     /// A reason this build does not know, because the peer that sent it
     /// runs a NEWER TentaBus that added the variant after this binary was
@@ -580,6 +644,19 @@ pub struct ReplLeoQuery {
     /// `ReplLeoReply::isr_shrink_acked`. Appended.
     #[serde(default)]
     pub leaving_epoch: Option<u32>,
+    /// The replica set the candidate stands on. A replier that agreed to
+    /// leave it, or holds the row of a later set, withholds its vote
+    /// (`ReplLeoReply::withheld`). Appended: `None` from a peer that predates
+    /// it, and in a query that asks for no vote.
+    #[serde(default)]
+    pub candidate_set: Option<ReplicaSetRef>,
+}
+
+/// A replica set and the epoch of the row it came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplicaSetRef {
+    pub epoch: u32,
+    pub replicas: Vec<String>,
 }
 
 /// Everything after `in_isr` is appended. A peer on an older build omits it
@@ -599,7 +676,7 @@ pub struct ReplLeoQuery {
 /// against the stream's term (`BusError::RecordEpochAhead`); the protocol
 /// version is deliberately not bumped, since that would stop replication
 /// between old and new nodes during a rolling upgrade.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplLeoReply {
     pub leo: u64,
     pub hw: u64,
@@ -675,6 +752,52 @@ pub struct ReplLeoReply {
     /// `false` from a peer that predates it.
     #[serde(default)]
     pub isr_shrink_acked: bool,
+    /// The candidate stands on a replica set the replier has left
+    /// (`ReplLeoQuery::candidate_set`): it promised nothing and its answer
+    /// must not count toward a vote. Appended: `false` from a peer that
+    /// predates it.
+    #[serde(default)]
+    pub withheld: bool,
+    /// With `withheld`, the row the replier runs when it is later than the
+    /// candidate's (`ReplLeoQuery::candidate_set`). The candidate's own ledger
+    /// may have refused that row for good, and others may be waiting for the
+    /// candidate: for its log, the best there is, or for its agreement to the
+    /// next set. Appended: `None` from a peer that predates it.
+    #[serde(default)]
+    pub placed: Option<PartitionAssignment>,
+    /// The epoch of the row the replier's own ledger holds for the partition as
+    /// it serves it, 0 with none: what it goes by after a restart, when
+    /// `leader_epoch` may be of a row it has in memory alone. Said to a query
+    /// that asks for no vote. Appended: `None` from a peer that predates it.
+    #[serde(default)]
+    pub ledger_epoch: Option<u32>,
+}
+
+/// The leader of a partition, or a copy completing its change, asks a copy of
+/// the old replica set to leave that set for the one in `change`: the first
+/// frame of a fresh stream. `set_change.rs` states what an agreement means.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplSetChange {
+    pub instance_id: String,
+    /// The sender's environment: the frame-level half of the environment
+    /// fence, as in `ProduceForward`.
+    pub environment: NodeEnvironment,
+    pub change: SetChange,
+}
+
+/// The answer to `ReplSetChange`: one of `agreed`, `placed` and `refused`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplSetChangeReply {
+    /// The replier left the old set for exactly this change, durably.
+    pub agreed: bool,
+    /// The row the replier already runs when it is not older than the one the
+    /// change would publish: the question is settled.
+    pub placed: Option<PartitionAssignment>,
+    /// Why it did not agree, for the log of the node that asked.
+    pub refused: Option<String>,
+    /// A refusal that stands: the replier gave the epoch of the change to a
+    /// candidate, durably, so it can never agree to it.
+    pub never: bool,
 }
 
 /// K-M2-5: consumer-group offset/attempts/discard state, replicated
@@ -792,6 +915,21 @@ pub struct ForwardAck {
     pub accepted: u32,
 }
 
+/// A record of a forwarded publish the leader did not write to its
+/// partition: taken out by schema validation, or dropped as a duplicate by
+/// the topic's idempotency key (`PublishResult::records`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardDiversion {
+    /// Its position in the request: the groups in order, the records of
+    /// each group in order.
+    pub index: u32,
+    /// `quarantined` (its copy is in the dead-letter topic), `dropped` (its
+    /// copy was not written), `duplicate` (its key is already stored, or an
+    /// earlier record of the call carries it) or `unknown`; a value this
+    /// build does not know reads as `unknown`.
+    pub fate: String,
+}
+
 /// `PublishResult` of a forwarded publish.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForwardResult {
@@ -805,6 +943,11 @@ pub struct ForwardResult {
     /// (`PublishResult::fenced`); `0` from a leader that predates it.
     #[serde(default)]
     pub fenced: u32,
+    /// The records schema validation diverted or the idempotency key
+    /// dropped as duplicates. `None` from a leader that predates it, which
+    /// says how many it diverted or dropped but not which.
+    #[serde(default)]
+    pub diverted: Option<Vec<ForwardDiversion>>,
 }
 
 /// A refused or failed forwarded publish. `code` is the stable
@@ -821,9 +964,24 @@ pub struct ForwardError {
     pub texts: Vec<String>,
     #[serde(default)]
     pub numbers: Vec<u64>,
-    /// Partitions that landed before the failure (`PartialPublish`).
+    /// Partitions that landed before the failure (`PartialPublish`). A
+    /// leader that predates `uncertain` lists a partition here before its
+    /// replicas confirmed it, so next to a failure its last entry may never
+    /// have been confirmed.
     #[serde(default)]
     pub acked: Vec<ForwardAck>,
+    /// Partitions that may hold their records without the confirmation their
+    /// `acks` requires (`PartialPublish::uncertain`). `None` from a leader
+    /// that predates it, whose `acked` therefore proves nothing: told apart
+    /// from `Some` of an empty list, which says every partition in `acked`
+    /// was confirmed.
+    #[serde(default)]
+    pub uncertain: Option<Vec<u32>>,
+    /// The records schema validation diverted or the idempotency key dropped
+    /// as duplicates before the failure, as in `ForwardResult::diverted`;
+    /// `None` from a leader that predates it.
+    #[serde(default)]
+    pub diverted: Option<Vec<ForwardDiversion>>,
 }
 
 /// The leader's answer to `ProduceForward`: exactly one of the two is set.
@@ -951,6 +1109,28 @@ pub struct CommitForwardReply {
     pub error: Option<ForwardError>,
 }
 
+/// The question of a console to one node about its statistics, the first frame
+/// of a fresh stream. `request` is the CBOR of `metrics::traffic::cluster::
+/// PeerRequest`: the replication layer does not read it, so the statistics can
+/// change their question without a new frame kind. Read-only; the answering
+/// node never forwards it further.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsQueryForward {
+    pub instance_id: String,
+    /// The sender's environment: the frame-level half of the environment
+    /// fence, as in `ProduceForward`.
+    pub environment: NodeEnvironment,
+    pub request: serde_bytes::ByteBuf,
+}
+
+/// The answer to `StatsQueryForward`: exactly one of the two is set. `reply` is
+/// the CBOR of `metrics::traffic::cluster::PeerReply`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatsQueryReply {
+    pub reply: Option<serde_bytes::ByteBuf>,
+    pub error: Option<ForwardError>,
+}
+
 /// A leadership transfer one node asks of the node that leads the partition,
 /// the first frame of a fresh stream. The leader runs it (and decides whether
 /// it may), so the target is checked against the LIVE ISR and the catch-up of
@@ -995,6 +1175,22 @@ pub struct TransferForwardReply {
     pub error: Option<ForwardError>,
 }
 
+/// A node that is leaving asks the leader of a partition to go on without its
+/// copy (`manager/leaving.rs`), as the first frame of a fresh stream. Which copy
+/// that is says the sender's mesh identity and nothing in the frame. Answered
+/// with a `TransferForwardReply`, whose epoch is the one of the row without the
+/// copy. A peer that predates it is not asked (`BUS_FEATURE_SET_CHANGE`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveCopy {
+    pub instance_id: String,
+    /// The sender's environment: the frame-level half of the environment
+    /// fence, as in `ProduceForward`.
+    pub environment: NodeEnvironment,
+    pub org_id: String,
+    pub topic: String,
+    pub partition: u32,
+}
+
 /// One frame on a replication stream (PLAN-M2 §1b). `Batch` is the only
 /// variant whose payload spans both wire sections: `header` is CBOR, the
 /// batch bytes are `raw`. No `Serialize`/`Deserialize` here - `ReplFrame`
@@ -1025,6 +1221,11 @@ pub enum ReplFrame {
     TransferForwardReply(TransferForwardReply),
     CommitForward(CommitForward),
     CommitForwardReply(CommitForwardReply),
+    StatsQuery(StatsQueryForward),
+    StatsQueryReply(StatsQueryReply),
+    SetChange(ReplSetChange),
+    SetChangeReply(ReplSetChangeReply),
+    RemoveCopy(RemoveCopy),
 }
 
 /// Errors from `read_frame`/`write_frame`. Distinct from
@@ -1079,6 +1280,11 @@ fn encode_parts(frame: &ReplFrame) -> Result<(u8, Vec<u8>, &[u8]), ReplCodecErro
         }
         ReplFrame::CommitForward(v) => (KIND_COMMIT_FORWARD, encode_cbor(v)?, &[][..]),
         ReplFrame::CommitForwardReply(v) => (KIND_COMMIT_FORWARD_REPLY, encode_cbor(v)?, &[][..]),
+        ReplFrame::StatsQuery(v) => (KIND_STATS_QUERY, encode_cbor(v)?, &[][..]),
+        ReplFrame::StatsQueryReply(v) => (KIND_STATS_QUERY_REPLY, encode_cbor(v)?, &[][..]),
+        ReplFrame::SetChange(v) => (KIND_SET_CHANGE, encode_cbor(v)?, &[][..]),
+        ReplFrame::SetChangeReply(v) => (KIND_SET_CHANGE_REPLY, encode_cbor(v)?, &[][..]),
+        ReplFrame::RemoveCopy(v) => (KIND_REMOVE_COPY, encode_cbor(v)?, &[][..]),
     })
 }
 
@@ -1150,6 +1356,11 @@ fn decode_frame(kind: u8, cbor: &[u8], raw: Bytes) -> Result<ReplFrame, ReplCode
         KIND_TRANSFER_FORWARD_REPLY => ReplFrame::TransferForwardReply(decode_cbor(cbor)?),
         KIND_COMMIT_FORWARD => ReplFrame::CommitForward(decode_cbor(cbor)?),
         KIND_COMMIT_FORWARD_REPLY => ReplFrame::CommitForwardReply(decode_cbor(cbor)?),
+        KIND_STATS_QUERY => ReplFrame::StatsQuery(decode_cbor(cbor)?),
+        KIND_STATS_QUERY_REPLY => ReplFrame::StatsQueryReply(decode_cbor(cbor)?),
+        KIND_SET_CHANGE => ReplFrame::SetChange(decode_cbor(cbor)?),
+        KIND_SET_CHANGE_REPLY => ReplFrame::SetChangeReply(decode_cbor(cbor)?),
+        KIND_REMOVE_COPY => ReplFrame::RemoveCopy(decode_cbor(cbor)?),
         other => return Err(ReplCodecError::UnknownKind(other)),
     })
 }
@@ -1323,6 +1534,7 @@ mod tests {
             environment: NodeEnvironment::Prod,
             topic_generation: Some(42),
             bus_features: 0,
+            epoch_slots: [("node-a".to_string(), 0), ("node-c".to_string(), 2)].into(),
         }
     }
 
@@ -1337,6 +1549,7 @@ mod tests {
             follower_log_epoch: None,
             follower_committed: None,
             bus_features: 0,
+            follower_epochs: None,
         }
     }
 
@@ -1469,7 +1682,13 @@ mod tests {
             topic_generation: current.topic_generation,
         };
         match decode_frame(KIND_HELLO, &encode_cbor(&old_hello).unwrap(), Bytes::new()).unwrap() {
-            ReplFrame::Hello(h) => assert_eq!(h, current),
+            ReplFrame::Hello(h) => assert_eq!(
+                h,
+                ReplHello {
+                    epoch_slots: Default::default(),
+                    ..current
+                }
+            ),
             other => panic!("expected Hello, got {other:?}"),
         }
         let old_ack = HelloAckBefore {
@@ -1489,7 +1708,10 @@ mod tests {
         )
         .unwrap()
         {
-            ReplFrame::HelloAck(a) => assert_eq!(a.bus_features, 0),
+            ReplFrame::HelloAck(a) => {
+                assert_eq!(a.bus_features, 0);
+                assert_eq!(a.follower_epochs, None);
+            }
             other => panic!("expected HelloAck, got {other:?}"),
         }
 
@@ -1503,7 +1725,13 @@ mod tests {
         }
         let mut featured_ack = hello_ack(None);
         featured_ack.bus_features = BUS_FEATURE_PRODUCE_FORWARD;
-        assert!(decode_cbor::<HelloAckBefore>(&encode_cbor(&featured_ack).unwrap()).is_ok());
+        featured_ack.follower_epochs = Some(vec![(7, 40), (71, 98)]);
+        let bytes = encode_cbor(&featured_ack).unwrap();
+        assert!(decode_cbor::<HelloAckBefore>(&bytes).is_ok());
+        match decode_frame(KIND_HELLO_ACK, &bytes, Bytes::new()).unwrap() {
+            ReplFrame::HelloAck(a) => assert_eq!(a, featured_ack),
+            other => panic!("expected HelloAck, got {other:?}"),
+        }
     }
 
     fn forward_request() -> ProduceForward {
@@ -1572,9 +1800,14 @@ mod tests {
         assert_eq!(KIND_TRANSFER_FORWARD_REPLY, 14);
         assert_eq!(KIND_COMMIT_FORWARD, 15);
         assert_eq!(KIND_COMMIT_FORWARD_REPLY, 16);
+        assert_eq!(KIND_STATS_QUERY, 17);
+        assert_eq!(KIND_STATS_QUERY_REPLY, 18);
+        assert_eq!(KIND_SET_CHANGE, 19);
+        assert_eq!(KIND_SET_CHANGE_REPLY, 20);
+        assert_eq!(KIND_REMOVE_COPY, 21);
         assert!(matches!(
-            decode_frame(17, &[], Bytes::new()),
-            Err(ReplCodecError::UnknownKind(17))
+            decode_frame(22, &[], Bytes::new()),
+            Err(ReplCodecError::UnknownKind(22))
         ));
     }
 
@@ -1710,6 +1943,10 @@ mod tests {
             isr_shrink_generation: 0,
             isr_shrink_seq: 0,
             leaving_epoch: None,
+            candidate_set: Some(ReplicaSetRef {
+                epoch: 9,
+                replicas: vec!["A".to_string(), "B".to_string()],
+            }),
         });
         assert_eq!(roundtrip(lq.clone()).await, lq);
 
@@ -1729,8 +1966,73 @@ mod tests {
             log_known: false,
             isr_shrink_acked: false,
             bus_features: 0,
+            withheld: true,
+            placed: None,
+            ledger_epoch: Some(6),
         });
         assert_eq!(roundtrip(lr.clone()).await, lr);
+
+        // A build from before every appended field reads the same bytes, and
+        // what it sends says nothing in them.
+        #[derive(Serialize, Deserialize)]
+        struct LeoReplyBefore {
+            leo: u64,
+            hw: u64,
+            leader_epoch: u32,
+            in_isr: bool,
+        }
+        let ReplFrame::LeoReply(current) = &lr else {
+            unreachable!("built above");
+        };
+        let before = decode_cbor::<LeoReplyBefore>(&encode_cbor(current).unwrap()).unwrap();
+        match decode_frame(KIND_LEO_REPLY, &encode_cbor(&before).unwrap(), Bytes::new()).unwrap() {
+            ReplFrame::LeoReply(old) => assert_eq!((old.leo, old.ledger_epoch), (100, None)),
+            other => panic!("expected LeoReply, got {other:?}"),
+        }
+
+        let row = PartitionAssignment {
+            instance_id: "tentabus-00000001".to_string(),
+            org_id: "org".to_string(),
+            topic: "orders".to_string(),
+            partition: 0,
+            leader_node_id: "A".to_string(),
+            replicas: vec!["A".to_string(), "B".to_string()],
+            isr: vec!["A".to_string()],
+            leader_epoch: 64,
+            updated_at_ms: 1,
+            topic_generation: 2,
+            epoch_slots: [("A".to_string(), 0), ("B".to_string(), 1)].into(),
+        };
+        let sc = ReplFrame::SetChange(ReplSetChange {
+            instance_id: "tentabus-00000001".to_string(),
+            environment: NodeEnvironment::Prod,
+            change: SetChange {
+                base_epoch: 3,
+                base_replicas: vec!["A".to_string()],
+                log_epoch: 3,
+                log_end: 17,
+                row: row.clone(),
+            },
+        });
+        assert_eq!(roundtrip(sc.clone()).await, sc);
+        for reply in [
+            ReplSetChangeReply {
+                agreed: true,
+                ..Default::default()
+            },
+            ReplSetChangeReply {
+                placed: Some(row),
+                ..Default::default()
+            },
+            ReplSetChangeReply {
+                refused: Some("promised".to_string()),
+                never: true,
+                ..Default::default()
+            },
+        ] {
+            let frame = ReplFrame::SetChangeReply(reply);
+            assert_eq!(roundtrip(frame.clone()).await, frame);
+        }
 
         let off = ReplFrame::Offsets(ReplOffsets {
             leader_epoch: 7,
@@ -1746,6 +2048,18 @@ mod tests {
             groups_gen: 0,
         });
         assert_eq!(roundtrip(off.clone()).await, off);
+
+        let sq = ReplFrame::StatsQuery(StatsQueryForward {
+            instance_id: "tentabus-00000001".into(),
+            environment: NodeEnvironment::Prod,
+            request: serde_bytes::ByteBuf::from(vec![0u8, 255, 7]),
+        });
+        assert_eq!(roundtrip(sq.clone()).await, sq);
+        let sr = ReplFrame::StatsQueryReply(StatsQueryReply {
+            reply: Some(serde_bytes::ByteBuf::from(vec![1u8, 2, 3])),
+            error: None,
+        });
+        assert_eq!(roundtrip(sr.clone()).await, sr);
     }
 
     async fn encode(frame: &ReplFrame) -> Vec<u8> {

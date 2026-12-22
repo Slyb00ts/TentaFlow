@@ -112,7 +112,7 @@ export const FaceBackground = {
    * geometry in CSS); `track` is the tf-face tracking list ("pointer", "gyro").
    * Returns a handle compatible with the old embed() API.
    */
-  embed(container, { fullscreen = false, track = '' } = {}) {
+  embed(container, { fullscreen = false, track = '', portrait = null } = {}) {
     if (!container || !(container instanceof HTMLElement)) {
       throw new Error('FaceBackground.embed: container must be HTMLElement');
     }
@@ -129,6 +129,7 @@ export const FaceBackground = {
     }
 
     const face = document.createElement('tf-face');
+    if (portrait) face.setPortrait(portrait);
     face.setAttribute('mode', 'idle');
     if (fullscreen) {
       face.setAttribute('fullscreen', '');
@@ -148,7 +149,23 @@ export const FaceBackground = {
 
     // ResizeObserver keeps the size attribute in sync with host
     let resizeObs = null;
-    if (!fullscreen && typeof ResizeObserver !== 'undefined') {
+    if (fullscreen && portrait && typeof ResizeObserver !== 'undefined') {
+      const status = container.querySelector('.stage-top');
+      const controls = container.querySelector('.stage-bottom');
+      const fitStage = () => {
+        const rect = face.getBoundingClientRect();
+        const host = container.getBoundingClientRect();
+        if (!rect.height || !rect.width) return;
+        const top = status ? status.getBoundingClientRect().bottom : host.top;
+        const bottom = controls ? controls.getBoundingClientRect().top : host.bottom;
+        face.setStageBounds(host.width / rect.width, (top - rect.top) / rect.height,
+          (bottom - rect.top) / rect.height);
+      };
+      resizeObs = new ResizeObserver(fitStage);
+      for (const element of [container, face, status, controls]) {
+        if (element) resizeObs.observe(element);
+      }
+    } else if (!fullscreen && typeof ResizeObserver !== 'undefined') {
       resizeObs = new ResizeObserver(() => {
         const cw = container.clientWidth || 360;
         const ch = container.clientHeight || 360;
@@ -167,6 +184,9 @@ export const FaceBackground = {
         container.style.setProperty('--ui-mode', mode);
         container.dataset.uiMode = mode;
       },
+      reactToSpeech(text, reply, delayMs) {
+        face.reactToSpeech(text, reply, delayMs);
+      },
       setSpeechAmplitude(rms, articulation) {
         face.setSpeechAmplitude(rms, articulation);
       },
@@ -174,6 +194,7 @@ export const FaceBackground = {
         const v = Number(rms);
         if (!Number.isFinite(v)) return;
         const clamped = Math.max(0, Math.min(1, v));
+        face.setListenAmplitude(clamped);
         container.style.setProperty('--listen-amp', clamped.toFixed(3));
       },
       destroy() {

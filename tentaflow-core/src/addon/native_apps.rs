@@ -56,23 +56,78 @@ pub struct NativeAppContext<'a> {
 /// rest of the scoped tables.
 pub const NODE_STATUS_KEY_PREFIX: &str = "__node_status/";
 
+/// The row under this node's key.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct NodeStatus {
+    pub status: String,
+    #[serde(default)]
+    pub detail: String,
+    /// The node has not been "ready" for the instance yet, so the app left no
+    /// data here. A failure alone does not say so: a node that ran for months
+    /// records the same "init_error".
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_ready: bool,
+}
+
 /// Records THIS node's reconcile outcome for a native instance
 /// ("ready" | "unsupported" | "init_error"). Best-effort: a status write must
 /// never fail the reconcile that produced it.
 pub fn record_node_status(db: &crate::db::DbPool, addon_id: &str, status: &str, detail: &str) {
-    let node_id =
-        crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
-    let value = serde_json::json!({ "status": status, "detail": detail }).to_string();
-    if let Err(e) = crate::db::repository::upsert_addon_config_value(
-        db,
-        addon_id,
-        &format!("{NODE_STATUS_KEY_PREFIX}{node_id}"),
-        &value,
-        false,
-        None,
-    ) {
+    // A row that cannot be read is no evidence of anything.
+    let not_ready_before = read_node_status(db, addon_id).is_ok_and(|before| {
+        before.is_none_or(|row| row.never_ready || row.status == "unsupported")
+    });
+    let row = NodeStatus {
+        status: status.to_owned(),
+        detail: detail.to_owned(),
+        never_ready: status != "ready" && not_ready_before,
+    };
+    let recorded = serde_json::to_string(&row)
+        .map_err(anyhow::Error::from)
+        .and_then(|value| {
+            crate::db::repository::upsert_addon_config_value(
+                db,
+                addon_id,
+                &local_node_status_key(),
+                &value,
+                false,
+                None,
+            )
+        });
+    if let Err(e) = recorded {
         tracing::warn!("native app '{addon_id}': node status write failed: {e}");
     }
+}
+
+/// The status THIS node recorded for `addon_id`, if any.
+pub fn node_status(db: &crate::db::DbPool, addon_id: &str) -> Option<String> {
+    Some(read_node_status(db, addon_id).ok()??.status)
+}
+
+/// The whole row of [`node_status`], and a failed read told from a missing one.
+pub fn read_node_status(db: &crate::db::DbPool, addon_id: &str) -> Result<Option<NodeStatus>> {
+    let key = local_node_status_key();
+    crate::db::repository::list_addon_config_prefixed(db, addon_id, &key)?
+        .into_iter()
+        .find(|(rest, _, _)| rest.is_empty())
+        .map(|(_, value, _)| serde_json::from_str(&value).map_err(Into::into))
+        .transpose()
+}
+
+/// Drops THIS node's status row of `addon_id` when it records `status`; any
+/// other status is left alone. Best-effort, like [`record_node_status`].
+pub fn clear_node_status(db: &crate::db::DbPool, addon_id: &str, status: &str) {
+    if node_status(db, addon_id).as_deref() == Some(status) {
+        let key = local_node_status_key();
+        if let Err(e) = crate::db::repository::delete_addon_config_value(db, addon_id, &key) {
+            tracing::warn!("addon '{addon_id}': node status clear failed: {e}");
+        }
+    }
+}
+
+fn local_node_status_key() -> String {
+    let node_id = crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
+    format!("{NODE_STATUS_KEY_PREFIX}{node_id}")
 }
 
 /// One entry of the teardown manifest: what uninstall is about to remove (or
@@ -173,6 +228,13 @@ pub struct NativeAppHooks {
     /// (a manifest that declares some while the hook is `None` is refused when
     /// a step is requested, and the registry test catches it at build time).
     pub install_step: Option<fn(&NativeAppContext, &InstallStepRun) -> Result<InstallStepOutcome>>,
+    /// The app's `teardown` removes its own files from the data directory,
+    /// and the platform then removes the directory only when it is empty:
+    /// anything else in it (an S3 volume an administrator put there, its
+    /// buckets under legal hold) is left in place and reported, never
+    /// removed recursively (review S3-6-3 B5). `false` = the platform removes
+    /// the whole directory, as for every app whose state lives only there.
+    pub keeps_unknown_data: bool,
 }
 
 /// n18a's per-node facts that are not paths: see
@@ -203,14 +265,22 @@ pub struct PublishedBlock {
 pub fn record_teardown_blocks(db: &crate::db::DbPool, addon_id: &str, blocks: &[PublishedBlock]) {
     let node_id = crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
     let key = format!("{TEARDOWN_BLOCKS_KEY_PREFIX}{node_id}");
-    let Ok(value) = serde_json::to_string(blocks) else { return };
+    let Ok(value) = serde_json::to_string(blocks) else {
+        return;
+    };
     let current = crate::db::repository::list_addon_config_prefixed(db, addon_id, &key)
         .ok()
-        .and_then(|rows| rows.into_iter().find(|(rest, _, _)| rest.is_empty()).map(|(_, v, _)| v));
+        .and_then(|rows| {
+            rows.into_iter()
+                .find(|(rest, _, _)| rest.is_empty())
+                .map(|(_, v, _)| v)
+        });
     if current.as_deref() == Some(value.as_str()) {
         return;
     }
-    if let Err(e) = crate::db::repository::upsert_addon_config_value(db, addon_id, &key, &value, false, None) {
+    if let Err(e) =
+        crate::db::repository::upsert_addon_config_value(db, addon_id, &key, &value, false, None)
+    {
         tracing::warn!("native app '{addon_id}': teardown blockers not published: {e}");
     }
 }
@@ -224,7 +294,11 @@ pub fn published_teardown_blocks(
     crate::db::repository::list_addon_config_prefixed(db, addon_id, TEARDOWN_BLOCKS_KEY_PREFIX)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|(node, value, _)| serde_json::from_str(&value).ok().map(|blocks| (node, blocks)))
+        .filter_map(|(node, value, _)| {
+            serde_json::from_str(&value)
+                .ok()
+                .map(|blocks| (node, blocks))
+        })
         .collect()
 }
 
@@ -252,7 +326,11 @@ pub struct PeerForTeardown {
 /// `LOST` for a node that never told one (its id is never shown).
 pub fn teardown_ack_word(name: &str) -> String {
     let name = name.trim();
-    if name.is_empty() { "LOST".to_string() } else { name.to_string() }
+    if name.is_empty() {
+        "LOST".to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 /// A node the uninstall proceeds without, for the audit: why it would have
@@ -300,11 +378,20 @@ pub fn peer_teardown_refusal(
         // 3, MAJOR C). It is resolved on that node - its arrays dissolved or
         // moved - not acknowledged. Offline and unknown nodes can be.
         let acknowledgeable = !(reason == "blocked" && node.online);
-        if acknowledgeable && acks.get(&node.node_id).map(|typed| typed.trim()) == Some(expected.as_str()) {
-            acknowledged.push(AcknowledgedPeer { name: expected, reason });
+        if acknowledgeable
+            && acks.get(&node.node_id).map(|typed| typed.trim()) == Some(expected.as_str())
+        {
+            acknowledged.push(AcknowledgedPeer {
+                name: expected,
+                reason,
+            });
             continue;
         }
-        let shown = if node.name.trim().is_empty() { "a node without a name".to_string() } else { node.name.clone() };
+        let shown = if node.name.trim().is_empty() {
+            "a node without a name".to_string()
+        } else {
+            node.name.clone()
+        };
         return Err(match reason {
             "unknown" => format!("refusal:teardown_peer_unknown - {shown} has not published what its teardown would refuse"),
             _ => format!(
@@ -364,7 +451,11 @@ pub mod teardown_status {
     pub fn begin(addon_id: &str) {
         registry().lock().unwrap_or_else(|p| p.into_inner()).insert(
             addon_id.to_string(),
-            Status { state: "running", phase: "app_teardown".to_string(), warnings: Vec::new() },
+            Status {
+                state: "running",
+                phase: "app_teardown".to_string(),
+                warnings: Vec::new(),
+            },
         );
     }
 
@@ -397,7 +488,11 @@ pub mod teardown_status {
     }
 
     pub fn get(addon_id: &str) -> Option<Status> {
-        registry().lock().unwrap_or_else(|p| p.into_inner()).get(addon_id).cloned()
+        registry()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(addon_id)
+            .cloned()
     }
 }
 
@@ -421,6 +516,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: "ml-studio",
@@ -437,6 +533,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: "projekty",
@@ -453,6 +550,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: "code-studio",
@@ -469,6 +567,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: "meeting-bot",
@@ -485,6 +584,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: crate::tentanas::PACKAGE_ID,
@@ -501,6 +601,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: Some(crate::tentanas::native_arm_teardown),
         disarm_teardown: Some(crate::tentanas::native_disarm_teardown),
         install_step: None,
+        keeps_unknown_data: false,
     },
     // TentaVM's hooks are registered even though the package is not in the
     // catalog yet (`catalog_name: None`, the tile needs the UI shell): a hook
@@ -526,6 +627,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: crate::tentaquant::PACKAGE_ID,
@@ -545,6 +647,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: Some(crate::tentaquant::native_install_step),
+        keeps_unknown_data: false,
     },
     NativeAppHooks {
         package_id: crate::bus::native::PACKAGE_ID,
@@ -561,8 +664,108 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
         arm_teardown: None,
         disarm_teardown: None,
         install_step: None,
+        keeps_unknown_data: false,
+    },
+    // "Magazyn danych" (SUM/lakehouse/PLAN-LH01-TENTAFLOW-S3.md): server-side
+    // only, the module is not compiled for iOS and Android.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    NativeAppHooks {
+        package_id: crate::s3::PACKAGE_ID,
+        manifest: include_str!("../s3/app-manifest.toml"),
+        catalog_name: Some("Magazyn danych"),
+        init: crate::s3::native::native_init,
+        on_enable: Some(crate::s3::native::native_on_enable),
+        on_disable: Some(crate::s3::native::native_on_disable),
+        teardown_plan: crate::s3::native::native_teardown_plan,
+        teardown: crate::s3::native::native_teardown,
+        disable_consequences: None,
+        // Never refuses: the instance keys are not deleted by an uninstall
+        // (owner decision P13), so there is nothing to protect by refusing.
+        refusable_teardown: false,
+        teardown_node_info: None,
+        arm_teardown: None,
+        disarm_teardown: None,
+        install_step: None,
+        // The teardown removes the access log and the token key; a volume
+        // placed inside the data directory stays (review S3-6-3 B5).
+        keeps_unknown_data: true,
     },
 ];
+
+/// Removes an instance's data directory after its teardown ran. For an app
+/// whose hooks say `keeps_unknown_data`, only an empty directory goes: one
+/// that still holds files the app does not own (an S3 volume placed there)
+/// is kept, logged and reported in the uninstall dialog (review S3-6-3 B5).
+/// For any other app everything goes except an S3 volume found in the
+/// directory, whatever any settings say now (review S3-6-4 B5): a volume
+/// path that reached it through a link was admitted before. `Ok(false)` =
+/// kept.
+pub fn remove_instance_data_dir(
+    addon_id: &str,
+    dir: &std::path::Path,
+    keeps_unknown_data: bool,
+) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(e),
+        Ok(m) if !m.is_dir() => {
+            std::fs::remove_file(dir)?;
+            return Ok(true);
+        }
+        Ok(_) => {}
+    }
+    let removed = if keeps_unknown_data {
+        match std::fs::remove_dir(dir) {
+            Ok(()) => true,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::DirectoryNotEmpty
+                    || e.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                false
+            }
+            Err(e) => return Err(e),
+        }
+    } else {
+        remove_all_but_volumes(dir)?
+    };
+    if !removed {
+        tracing::warn!(
+            "app '{addon_id}' teardown: data directory {} kept, it holds files \
+             the app does not own",
+            dir.display()
+        );
+        teardown_status::warn(addon_id, "data_dir_kept");
+    }
+    Ok(removed)
+}
+
+/// The system directory of an S3 volume (tentaflow-s3's layout), named here
+/// because the native apps also build where tentaflow-s3 does not.
+const S3_VOLUME_MARKER: &str = ".tfs3";
+
+/// Removes `dir` recursively without following links, except every
+/// directory holding [`S3_VOLUME_MARKER`] and the directories leading to
+/// it. A marker that cannot be checked counts as there. `Ok(false)` =
+/// something was kept.
+fn remove_all_but_volumes(dir: &std::path::Path) -> std::io::Result<bool> {
+    let marker = std::fs::symlink_metadata(dir.join(S3_VOLUME_MARKER));
+    if !matches!(marker, Err(ref e) if e.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(false);
+    }
+    let mut kept = false;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            kept |= !remove_all_but_volumes(&entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    if !kept {
+        std::fs::remove_dir(dir)?;
+    }
+    Ok(!kept)
+}
 
 /// Plan for apps whose whole instance state lives in the data dir (their own
 /// database included - `app_db::close` runs before the wipe).
@@ -800,14 +1003,22 @@ title_key = "test.step.boom"
         run: &InstallStepRun,
     ) -> Result<InstallStepOutcome> {
         STEP_CALLS.fetch_add(1, Ordering::SeqCst);
-        let details = run.values.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        let details = run
+            .values
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let status = match run.step_id {
             "pass" => InstallStepStatus::Ok,
             "warn" => InstallStepStatus::Warning,
             "fail" => InstallStepStatus::Failed,
             other => anyhow::bail!("fixture step '{other}' blew up"),
         };
-        Ok(InstallStepOutcome { status, message: format!("{} finished", run.step_id), details })
+        Ok(InstallStepOutcome {
+            status,
+            message: format!("{} finished", run.step_id),
+            details,
+        })
     }
 
     pub(super) static HOOKS: NativeAppHooks = NativeAppHooks {
@@ -825,6 +1036,7 @@ title_key = "test.step.boom"
         arm_teardown: None,
         disarm_teardown: None,
         install_step: Some(fixture_install_step),
+        keeps_unknown_data: false,
     };
 
     /// A second fixture whose teardown can REFUSE, the way TentaNas's does
@@ -867,6 +1079,7 @@ title_key = "test.step.boom"
         arm_teardown: None,
         disarm_teardown: Some(refusing_disarm),
         install_step: None,
+        keeps_unknown_data: false,
     };
 }
 
@@ -945,7 +1158,14 @@ mod tests {
     use super::*;
 
     fn peer(id: &str, name: &str, status: &str, unpaired: bool) -> PeerForTeardown {
-        PeerForTeardown { node_id: id.into(), name: name.into(), status: status.into(), unpaired, online: false, absent: false }
+        PeerForTeardown {
+            node_id: id.into(),
+            name: name.into(),
+            status: status.into(),
+            unpaired,
+            online: false,
+            absent: false,
+        }
     }
 
     /// MAJOR A of round 2: how the preflight judges each peer, and the two
@@ -954,32 +1174,76 @@ mod tests {
     #[test]
     fn the_preflight_passes_unpaired_and_acknowledged_nodes_only() {
         use std::collections::BTreeMap;
-        let blocked = vec![PublishedBlock { kind: "tentanas_elastic_arrays".into(), count_vars: BTreeMap::new() }];
-        let published: BTreeMap<String, Vec<PublishedBlock>> =
-            [("vega".to_string(), blocked), ("atlas".to_string(), Vec::new())].into_iter().collect();
+        let blocked = vec![PublishedBlock {
+            kind: "tentanas_elastic_arrays".into(),
+            count_vars: BTreeMap::new(),
+        }];
+        let published: BTreeMap<String, Vec<PublishedBlock>> = [
+            ("vega".to_string(), blocked),
+            ("atlas".to_string(), Vec::new()),
+        ]
+        .into_iter()
+        .collect();
         let none = BTreeMap::new();
         // Clean, unsupported and unpaired nodes never hold it back.
-        assert_eq!(peer_teardown_refusal(&published, &[
-            peer("atlas", "atlas", "ready", false),
-            peer("tabbie", "tabbie", "unsupported", false),
-            peer("gone", "gone", "ready", true),
-        ], &none), Ok(vec![]));
-        // Never published, and a last plan that blocks.
-        assert!(peer_teardown_refusal(&published, &[peer("orion", "orion", "unknown", false)], &none)
-            .unwrap_err().starts_with("refusal:teardown_peer_unknown"));
-        assert!(peer_teardown_refusal(&published, &[peer("vega", "vega", "ready", false)], &none)
-            .unwrap_err().starts_with("refusal:teardown_peer_blocked"));
-        // Acknowledged by name: passed and reported; a wrong name is not.
-        let acks: BTreeMap<String, String> =
-            [("vega".to_string(), "vega".to_string()), ("orion".to_string(), "Orion".to_string()), ("x".to_string(), "LOST".to_string())].into_iter().collect();
         assert_eq!(
-            peer_teardown_refusal(&published, &[peer("vega", "vega", "ready", false), peer("x", "", "init_error", false)], &acks),
+            peer_teardown_refusal(
+                &published,
+                &[
+                    peer("atlas", "atlas", "ready", false),
+                    peer("tabbie", "tabbie", "unsupported", false),
+                    peer("gone", "gone", "ready", true),
+                ],
+                &none
+            ),
+            Ok(vec![])
+        );
+        // Never published, and a last plan that blocks.
+        assert!(peer_teardown_refusal(
+            &published,
+            &[peer("orion", "orion", "unknown", false)],
+            &none
+        )
+        .unwrap_err()
+        .starts_with("refusal:teardown_peer_unknown"));
+        assert!(
+            peer_teardown_refusal(&published, &[peer("vega", "vega", "ready", false)], &none)
+                .unwrap_err()
+                .starts_with("refusal:teardown_peer_blocked")
+        );
+        // Acknowledged by name: passed and reported; a wrong name is not.
+        let acks: BTreeMap<String, String> = [
+            ("vega".to_string(), "vega".to_string()),
+            ("orion".to_string(), "Orion".to_string()),
+            ("x".to_string(), "LOST".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            peer_teardown_refusal(
+                &published,
+                &[
+                    peer("vega", "vega", "ready", false),
+                    peer("x", "", "init_error", false)
+                ],
+                &acks
+            ),
             Ok(vec![
-                AcknowledgedPeer { name: "vega".into(), reason: "blocked" },
-                AcknowledgedPeer { name: "LOST".into(), reason: "unknown" },
+                AcknowledgedPeer {
+                    name: "vega".into(),
+                    reason: "blocked"
+                },
+                AcknowledgedPeer {
+                    name: "LOST".into(),
+                    reason: "unknown"
+                },
             ])
         );
-        assert!(peer_teardown_refusal(&published, &[peer("orion", "orion", "ready", false)], &acks).is_err(), "names are retyped exactly");
+        assert!(
+            peer_teardown_refusal(&published, &[peer("orion", "orion", "ready", false)], &acks)
+                .is_err(),
+            "names are retyped exactly"
+        );
         // MAJOR C (round 3): a CONNECTED node that refuses now cannot be
         // acknowledged - only resolved on that node.
         let online_vega = PeerForTeardown {
@@ -991,8 +1255,14 @@ mod tests {
             .starts_with("refusal:teardown_peer_blocked"));
         // An online node that never published (the mesh reaches it, but its
         // record is missing) may still be acknowledged.
-        let online_x = PeerForTeardown { online: true, ..peer("x", "", "init_error", false) };
-        assert_eq!(peer_teardown_refusal(&published, &[online_x], &acks).map(|a| a.len()), Ok(1));
+        let online_x = PeerForTeardown {
+            online: true,
+            ..peer("x", "", "init_error", false)
+        };
+        assert_eq!(
+            peer_teardown_refusal(&published, &[online_x], &acks).map(|a| a.len()),
+            Ok(1)
+        );
     }
 
     /// MAJOR 22: a node's teardown record - the step it is in, what it could
@@ -1007,15 +1277,29 @@ mod tests {
         teardown_status::warn(id, "tentanas_pools_not_exported");
         teardown_status::finish(id, false);
         let failed = teardown_status::get(id).expect("recorded");
-        assert_eq!((failed.state, failed.phase.as_str()), ("failed", "tentanas_pools"), "failed IN the step it reached");
-        assert_eq!(failed.warnings, vec!["tentanas_pools_not_exported"], "a warning is said once");
+        assert_eq!(
+            (failed.state, failed.phase.as_str()),
+            ("failed", "tentanas_pools"),
+            "failed IN the step it reached"
+        );
+        assert_eq!(
+            failed.warnings,
+            vec!["tentanas_pools_not_exported"],
+            "a warning is said once"
+        );
         // A phase after the end changes nothing; a new attempt starts clean.
         teardown_status::phase(id, "data_dir");
-        assert_eq!(teardown_status::get(id).expect("recorded").phase, "tentanas_pools");
+        assert_eq!(
+            teardown_status::get(id).expect("recorded").phase,
+            "tentanas_pools"
+        );
         teardown_status::begin(id);
         teardown_status::finish(id, true);
         let done = teardown_status::get(id).expect("recorded");
-        assert_eq!((done.state, done.phase.as_str(), done.warnings.len()), ("done", "done", 0));
+        assert_eq!(
+            (done.state, done.phase.as_str(), done.warnings.len()),
+            ("done", "done", 0)
+        );
     }
 
     #[test]
@@ -1052,7 +1336,11 @@ mod tests {
                 .iter()
                 .find(|e| e.path == tmp.path())
                 .unwrap_or_else(|| panic!("{}: data dir missing from plan", hooks.package_id));
-            assert!(data_dir.removed, "{}: data dir must be removed", hooks.package_id);
+            assert!(
+                data_dir.removed,
+                "{}: data dir must be removed",
+                hooks.package_id
+            );
             assert!(
                 tmp.path().join("content.db").exists(),
                 "{}: plan must not touch the data dir",
@@ -1132,7 +1420,12 @@ fn benchmark_init(ctx: &NativeAppContext) -> Result<()> {
     // current right after install/reconcile - the first request never pays
     // for it, and a migration failure surfaces as `init_error` node status
     // instead of a failing handler later.
-    crate::addon::app_db::open(ctx.db, ctx.org_id, ctx.addon_id, crate::benchmark::db::migrate)?;
+    crate::addon::app_db::open(
+        ctx.db,
+        ctx.org_id,
+        ctx.addon_id,
+        crate::benchmark::db::migrate,
+    )?;
     tracing::info!(
         "native app '{}': instance initialized at {:?}",
         ctx.addon_id,

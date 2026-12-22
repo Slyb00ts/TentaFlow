@@ -37,6 +37,7 @@
 // the first place.
 
 use anyhow::{anyhow, Result};
+use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
 
 use crate::db::DbPool;
@@ -230,7 +231,7 @@ pub fn load(
                 })
             },
         )
-        .ok();
+        .optional()?;
     let Some(request) = request else {
         return Ok(None);
     };

@@ -20,6 +20,7 @@ pub mod backoff;
 pub mod cursor_reset;
 pub mod cursor_store;
 pub mod driver;
+pub mod journal;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod kafka;
 pub mod mapping;
@@ -129,6 +130,10 @@ fn drivers() -> KindRouter {
             model::BridgeKind::Kafka,
             std::sync::Arc::new(kafka::KafkaDriverFactory::new()),
         ),
+        (
+            model::BridgeKind::MessageLog,
+            std::sync::Arc::new(journal::JournalDriverFactory::new()),
+        ),
     ])
 }
 
@@ -226,7 +231,12 @@ mod kind_router_tests {
         let router = super::drivers();
 
         assert_eq!(router.advertised_kinds(), router.kinds());
-        for kind in [BridgeKind::Mqtt, BridgeKind::Amqp, BridgeKind::Kafka] {
+        for kind in [
+            BridgeKind::Mqtt,
+            BridgeKind::Amqp,
+            BridgeKind::Kafka,
+            BridgeKind::MessageLog,
+        ] {
             assert!(router.advertised_kinds().contains(&kind), "{kind:?}");
         }
     }

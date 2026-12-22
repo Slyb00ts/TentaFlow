@@ -1,7 +1,7 @@
 [addon]
 id = "outlook"
 name = "Microsoft Outlook"
-version = "0.1.0"
+version = "0.1.5"
 description = "Microsoft Outlook integration - read, search and send emails via Graph API."
 category = "communication"
 keywords = ["mail", "email", "inbox", "message", "send", "reply", "attachment", "folder", "compose", "forward"]
@@ -72,12 +72,6 @@ id = "llm.generate"
 display_name = "Generate with LLM"
 description = "Use the LLM to draft and summarize mail."
 risk = "medium"
-
-[[permission]]
-id = "ui.render"
-display_name = "Render UI"
-description = "Show an in-app mail view."
-risk = "low"
 
 [[permission]]
 id = "notifications.send"

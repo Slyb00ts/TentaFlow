@@ -527,6 +527,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     // already carries and add no media of their own.
     "rag_query_seed",
     "rag_followup",
+    "rag_subqueries",
     "vector",
     "reranker",
     "rag_accumulate",
@@ -539,6 +540,8 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "output",
     "condition",
     "combine",
+    // Writes a file from the payload's spec; it adds no media modality.
+    "document_create",
     "pii_filter",
     "tts_clean",
     "sentence_buffer",

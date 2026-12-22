@@ -61,16 +61,16 @@ pub struct StateReset {
     pub new_revision: u64,
 }
 
-string_enum! {
+wire_enum! {
     /// Reason frontend rejects a StatePatch (§6.4).
     pub enum PatchRejectReason {
-        RevisionMismatch = "revision_mismatch",
-        PathOwnershipViolation = "path_ownership_violation",
-        PathOutOfNamespace = "path_out_of_namespace",
-        TypeMismatch = "type_mismatch",
-        ArrayBounds = "array_bounds",
-        DepthExceeded = "depth_exceeded",
-        StructuralLimit = "structural_limit",
+        RevisionMismatch = 0 => "revision_mismatch",
+        PathOwnershipViolation = 1 => "path_ownership_violation",
+        PathOutOfNamespace = 2 => "path_out_of_namespace",
+        TypeMismatch = 3 => "type_mismatch",
+        ArrayBounds = 4 => "array_bounds",
+        DepthExceeded = 5 => "depth_exceeded",
+        StructuralLimit = 6 => "structural_limit",
     }
 }
 

@@ -127,8 +127,7 @@
 .chat-root .tr-item.now.bot .w { opacity: .42; }
 .chat-root .tr-item.now.bot .w.said { opacity: 1; color: var(--text); }
 .chat-root .tr-item.now.bot .w.cur { opacity: 1; color: var(--accent-2); font-weight: 800; }
-.chat-root .tr-item .sent { border-radius: 6px; padding: 1px 3px; transition: background .2s; }
-.chat-root .tr-item .sent.cur { background: var(--accent-glow); box-shadow: inset 2px 0 0 var(--accent-1); padding-left: 6px; }
+.chat-root .tr-item .w.seg { border-radius: 3px; background: var(--accent-glow); box-shadow: 0 0 0 2px var(--accent-glow); }
 .chat-root .tr-item .think-note { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; }
 
 @container chatcq (max-width: 999px) {

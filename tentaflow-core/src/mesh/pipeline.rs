@@ -59,6 +59,7 @@ fn record_discovered_peer(
 }
 
 /// Konfiguracja mesh pipeline
+#[derive(Clone)]
 pub struct MeshPipelineConfig {
     /// Identyfikator tego noda
     pub node_id: String,
@@ -663,6 +664,56 @@ fn spawn_epoch_reconcile_adopts(qm_events: &Arc<IrohMeshManager>) {
     }
 }
 
+pub(crate) async fn receive_sync_push(
+    manager: &Arc<IrohMeshManager>,
+    peer: &str,
+    data: &[u8],
+    room_connection: Option<u64>,
+) {
+    let payload =
+        match crate::mesh::cbor::decode::<tentaflow_protocol::mesh::MeshSyncPushPayload>(data) {
+            Ok(payload) => payload,
+            Err(e) => {
+                warn!(peer, "SyncPush decode error: {}", e);
+                return;
+            }
+        };
+    let node = manager.clone();
+    let source = peer.to_owned();
+    let result = tokio::task::spawn_blocking(move || {
+        if !node.is_trusted(&source) {
+            return Ok(None);
+        }
+        if let Some(connection) = room_connection {
+            if node.collab_connection(&source) != Some(connection)
+                || payload.from_node_id != source
+                || !crate::sync::runtime::live_room_push(&source, connection, &payload)
+            {
+                return Ok(None);
+            }
+        }
+        crate::sync::runtime::handle_push_payload(&source, payload)
+    })
+    .await;
+    match result {
+        Ok(Ok(Some(ack))) => match crate::mesh::cbor::encode(&ack) {
+            Ok(bytes) => {
+                if let Err(e) = manager
+                    .send_ufp2_to_peer(peer, tentaflow_protocol::mesh::MESH_MSG_SYNC_ACK, &bytes)
+                    .await
+                {
+                    warn!(peer, "SyncAck send failed: {}", e);
+                }
+            }
+            Err(e) => warn!(peer, "SyncAck encode error: {}", e),
+        },
+        Ok(Ok(None)) => {}
+        Ok(Err(e)) => warn!(peer, "SyncPush handle failed: {}", e),
+        Err(e) => warn!(peer, "SyncPush worker failed: {}", e),
+    }
+    spawn_epoch_reconcile_adopts(manager);
+}
+
 /// [SCALE] Handler PeerConnected wywolywany w tokio::spawn z per-peer lockiem
 /// w event loopie mesh. Debounce 150ms + send Hello/KnownPeers/NodeInfo +
 /// TrustedKeysSync. 100 peerow na raz daje ~150ms total zamiast 100*150ms
@@ -724,6 +775,7 @@ async fn handle_peer_connected(
             platform: node_info_collector::detect_platform(),
             os_info: local_node_info.os_info.clone(),
             incarnation: qm_events.incarnation(),
+            document_features: tentaflow_protocol::mesh::MESH_DOCUMENT_FEATURES,
         };
         if let Ok(hello_bytes) = crate::mesh::cbor::encode(&hello) {
             if let Err(e) = qm_events.send_hello(&node_id, &hello_bytes).await {
@@ -1094,6 +1146,17 @@ fn spawn_quic_event_handler(
 ) {
     let qm_events = quic_mesh.clone();
     let mut event_rx = quic_mesh.subscribe();
+    // Ledger application can block the main event loop for an entire batch.
+    if let Some(incoming) = quic_mesh.take_collab_receiver() {
+        let manager = quic_mesh.clone();
+        let shutdown = manager.shutdown_token();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = shutdown.cancelled() => {}
+                _ = crate::collab::live::run(manager, incoming) => {}
+            }
+        });
+    }
     // Ends with the loop below: dropped with it, it cancels what is running.
     let command_tasks = Arc::new(crate::mesh::command_tasks::CommandTasks::new());
 
@@ -1634,6 +1697,29 @@ fn spawn_quic_event_handler(
                                         );
                                     }
                                 }
+                            }
+                            // After the environment above: the resend asks the
+                            // same gate as every push, which needs it stamped.
+                            if info.sync_features
+                                & crate::sync::runtime::SYNC_FEATURE_CORE_POLICY_FALLBACK
+                                != 0
+                            {
+                                let peer = node_id.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    match crate::sync::runtime::resend_to_peer_with_core_policy_fallback(&peer) {
+                                        Ok(Some(queued)) if queued > 0 => info!(
+                                            peer_id = %peer,
+                                            queued,
+                                            "Sync Ledger sends again what the peer held as placeholders before its update"
+                                        ),
+                                        Err(e) => warn!(
+                                            peer_id = %peer,
+                                            "Sync Ledger could not send again what the peer held as placeholders: {}",
+                                            e
+                                        ),
+                                        _ => {}
+                                    }
+                                });
                             }
                         }
                         Err(e) => {
@@ -2203,23 +2289,41 @@ fn spawn_quic_event_handler(
                         }
 
                         // Przypadek 2: ktos inny zostal odlaczony - usun TYLKO jego klucz
-                        if sender_trusted
-                            && sec.is_stale_revocation(&revoked_node_id, revoked_at.as_deref())
-                        {
-                            debug!(
-                                "Pominieto TrustRevoked {} od {} - node sparowany ponownie po tej revokacji",
-                                revoked_node_id, node_id
-                            );
-                            continue;
-                        }
-                        if sender_trusted && sec.is_trusted(&revoked_node_id) {
-                            // Durable: a plain unpair would let the next
-                            // TrustedKeysSync from a peer that missed this
-                            // frame re-add the node.
-                            if let Err(e) =
-                                sec.revoke_trust(&revoked_node_id, revoked_at.as_deref())
-                            {
-                                warn!("Blad revoke_trust dla {}: {}", revoked_node_id, e);
+                        if sender_trusted {
+                            // Durable, and also for a node unknown here: a plain
+                            // unpair would let the next TrustedKeysSync from a
+                            // peer that missed this frame re-add the node.
+                            match sec.accept_revocation(&revoked_node_id, revoked_at.as_deref()) {
+                                Ok(Some(stored)) => {
+                                    // The sender may not know every peer of
+                                    // this node.
+                                    let payload = tentaflow_protocol::mesh::TrustRevokedPayload {
+                                        revoked_node_id: revoked_node_id.clone(),
+                                        from_node_id: local_node_id.clone(),
+                                        revoked_at: Some(stored),
+                                    };
+                                    if let Ok(data) = crate::mesh::cbor::encode(&payload) {
+                                        let (qm, sender) = (qm_events.clone(), node_id.clone());
+                                        tokio::spawn(async move {
+                                            qm.broadcast_ufp2_to_trusted(
+                                                tentaflow_protocol::mesh::MESH_MSG_TRUST_REVOKED,
+                                                &data,
+                                                Some(&sender),
+                                            )
+                                            .await;
+                                        });
+                                    }
+                                }
+                                Ok(None) => {
+                                    debug!(
+                                        "Pominieto TrustRevoked {} od {} - znane albo starsze niz parowanie",
+                                        revoked_node_id, node_id
+                                    );
+                                    continue;
+                                }
+                                Err(e) => {
+                                    warn!("Blad revoke_trust dla {}: {}", revoked_node_id, e);
+                                }
                             }
                             crate::services::mesh_keys::sync::forget_peer(&revoked_node_id);
                             // Drop the revoked node's advertised robots so the
@@ -2248,7 +2352,7 @@ fn spawn_quic_event_handler(
                                 None,
                                 Some(&revoked_node_id),
                             );
-                        } else if !sender_trusted && !i_am_revoked {
+                        } else if !i_am_revoked {
                             warn!("Odrzucono TrustRevoked od niezaufanego noda {}", node_id);
                         }
                     }
@@ -2973,38 +3077,7 @@ fn spawn_quic_event_handler(
                         debug!(peer = %from_node_id, "SyncPush od niezaufanego - ignoruje");
                         continue;
                     }
-                    match crate::mesh::cbor::decode::<tentaflow_protocol::mesh::MeshSyncPushPayload>(
-                        &data,
-                    ) {
-                        Ok(payload) => {
-                            match crate::sync::runtime::handle_push_payload(&from_node_id, payload)
-                            {
-                                Ok(Some(ack)) => match crate::mesh::cbor::encode(&ack) {
-                                    Ok(bytes) => {
-                                        if let Err(e) = qm_events
-                                            .send_ufp2_to_peer(
-                                                &from_node_id,
-                                                tentaflow_protocol::mesh::MESH_MSG_SYNC_ACK,
-                                                &bytes,
-                                            )
-                                            .await
-                                        {
-                                            warn!(peer = %from_node_id, "SyncAck send failed: {}", e);
-                                        }
-                                    }
-                                    Err(e) => {
-                                        warn!(peer = %from_node_id, "SyncAck encode error: {}", e)
-                                    }
-                                },
-                                Ok(None) => {}
-                                Err(e) => {
-                                    warn!(peer = %from_node_id, "SyncPush handle failed: {}", e)
-                                }
-                            }
-                            spawn_epoch_reconcile_adopts(&qm_events);
-                        }
-                        Err(e) => warn!(peer = %from_node_id, "SyncPush decode error: {}", e),
-                    }
+                    receive_sync_push(&qm_events, &from_node_id, &data, None).await;
                 }
                 Ok(IrohMeshEvent::SyncAckReceived { from_node_id, data }) => {
                     let is_trusted = match &mesh_security {
@@ -3521,6 +3594,7 @@ impl LocalMetricsSampler {
             profiling_collectors_available,
             // Stamped by the sender that broadcasts it.
             incarnation: 0,
+            document_features: tentaflow_protocol::mesh::MESH_DOCUMENT_FEATURES,
         })
     }
 }
@@ -4260,6 +4334,19 @@ fn spawn_sync_repair_scheduler(qm: Arc<IrohMeshManager>, mesh_security: Arc<Mesh
                 // idle node that missed ops would never ask for them. Once a minute
                 // every connected peer is asked for each chain it may hold past ours.
                 if ticks % ANTI_ENTROPY_EVERY_TICKS == 0 {
+                    // Keys of removed S3 instances a peer asked to remove go
+                    // after their grace period, with or without peers.
+                    let (db, node) = (mesh_security.db.clone(), qm.node_id());
+                    tokio::task::spawn_blocking(move || {
+                        let now = chrono::Utc::now().timestamp_millis();
+                        match crate::db::repository::s3::s3_key_purges_due(&db, &node, now) {
+                            Ok(done) if !done.is_empty() => {
+                                info!("s3: keys of removed instances purged: {}", done.join(", "))
+                            }
+                            Ok(_) => {}
+                            Err(e) => warn!("s3: due key purges failed: {e:#}"),
+                        }
+                    });
                     let authors = mesh_security.trusted_node_ids_snapshot();
                     for peer_id in qm.connected_peers().await {
                         if mesh_security.is_trusted(&peer_id) {
@@ -4319,6 +4406,40 @@ fn spawn_permission_backfill() {
     });
 }
 
+/// Wall-clock ms of the last retention pass; 0 = none yet in this process.
+static SYNC_RETENTION_LAST_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// Minimum spacing of two retention passes. Each pass does bounded work, so a
+/// backlog drains over several passes without holding up a tick.
+const SYNC_RETENTION_INTERVAL_MS: i64 = 60_000;
+/// Inbox entries applied per drain of writes reopened by an addon migration.
+const SCHEMA_REOPEN_DRAIN_LIMIT: usize = 1000;
+
+/// Applies replicated writes an addon migration just made applicable, and
+/// runs the retention pass of the sync bookkeeping once a minute. Both read
+/// and write SQLite and the ledger, so they run on the blocking pool, one at a
+/// time.
+fn spawn_sync_maintenance() {
+    use std::sync::atomic::Ordering;
+    let Some(running) = crate::sync::runtime::begin_maintenance() else {
+        return;
+    };
+    tokio::task::spawn_blocking(move || {
+        let _running = running;
+        if let Err(e) =
+            crate::sync::runtime::apply_reopened_schema_writes(SCHEMA_REOPEN_DRAIN_LIMIT)
+        {
+            warn!("sync repair: applying schema-reopened writes failed: {}", e);
+        }
+        let now = crate::sync::runtime::now_ms();
+        if now - SYNC_RETENTION_LAST_MS.load(Ordering::Acquire) >= SYNC_RETENTION_INTERVAL_MS {
+            SYNC_RETENTION_LAST_MS.store(now, Ordering::Release);
+            if let Err(e) = crate::sync::runtime::run_sync_retention() {
+                warn!("sync repair: retention pass failed: {}", e);
+            }
+        }
+    });
+}
+
 pub(crate) async fn run_sync_repair_scheduler_tick_with<BuildPush, BuildRepairs>(
     qm: &IrohMeshManager,
     mesh_security: &MeshSecurity,
@@ -4350,6 +4471,7 @@ pub(crate) async fn run_sync_repair_scheduler_tick_with<BuildPush, BuildRepairs>
         Err(e) => warn!("sync repair: core capture drain failed: {}", e),
     }
     spawn_permission_backfill();
+    spawn_sync_maintenance();
     let peers = qm.connected_peers().await;
     for peer_id in peers {
         if !mesh_security.is_trusted(&peer_id) {
@@ -4358,14 +4480,17 @@ pub(crate) async fn run_sync_repair_scheduler_tick_with<BuildPush, BuildRepairs>
         match build_push(&peer_id) {
             Ok(Some(payload)) => match crate::mesh::cbor::encode(&payload) {
                 Ok(bytes) => {
-                    if let Err(e) = qm
-                        .send_ufp2_to_peer(
-                            &peer_id,
-                            tentaflow_protocol::mesh::MESH_MSG_SYNC_PUSH,
-                            &bytes,
-                        )
-                        .await
-                    {
+                    let live = bytes.len() + 5 <= tentaflow_protocol::mesh::COLLAB_MAX_BYTES
+                        && qm.collab_connection(&peer_id).is_some_and(|connection| {
+                            crate::sync::runtime::live_room_push(&peer_id, connection, &payload)
+                        });
+                    let sent = if live {
+                        qm.send_collab(&peer_id, &crate::collab::live::encode_push(&bytes))
+                            .await
+                    } else {
+                        qm.send_sync_push(&peer_id, &bytes).await
+                    };
+                    if let Err(e) = sent {
                         debug!(peer = %peer_id, "SyncPush retry send failed: {}", e);
                     }
                 }

@@ -110,7 +110,11 @@ pub async fn prepare_model(
     // under the models root, once: nothing is fetched again and nothing of
     // the engine stays outside the settings' directories.
     if let Some(data) = dirs::data_local_dir() {
-        let old = data.join("tentaflow").join("models").join("mlx-whisper").join(&name);
+        let old = data
+            .join("tentaflow")
+            .join("models")
+            .join("mlx-whisper")
+            .join(&name);
         if let Err(e) = crate::paths::move_in_once(&old, &target) {
             tracing::warn!("[mlx-whisper] {} was not moved: {}", old.display(), e);
         }
@@ -127,7 +131,10 @@ pub async fn prepare_model(
     }
 
     let oai_id = tokenizer_repo_for(mlx_repo_id);
-    info!("[mlx-whisper] {} with the tokenizer of {}", mlx_repo_id, oai_id);
+    info!(
+        "[mlx-whisper] {} with the tokenizer of {}",
+        mlx_repo_id, oai_id
+    );
     // The MLX files are required. Of the tokenizer's files a repository holds
     // only some, and those it lacks are left out.
     let tokenizer = [
@@ -142,7 +149,14 @@ pub async fn prepare_model(
     ];
     let store = crate::hub::model_store::ModelStore::shared();
     store
-        .lay_out(mlx_repo_id, &["config.json", "model.safetensors"], &[], &target, log_sink, "stt")
+        .lay_out(
+            mlx_repo_id,
+            &["config.json", "model.safetensors"],
+            &[],
+            &target,
+            log_sink,
+            "stt",
+        )
         .await
         .map_err(|e| anyhow::anyhow!("download {}: {}", mlx_repo_id, e))?;
     store
@@ -393,7 +407,15 @@ impl SttEngine for MlxWhisperEngine {
         // jak whisper.rs. Konwertujemy na f32 [-1, 1] bo Swift side przyjmuje
         // Float32 bezposrednio.
         let pcm = decode_wav_to_f32(&params.audio_data)?;
-        let lang = params.language.unwrap_or_else(|| "en".to_string());
+        // No language (or "auto") = the bridge detects it from the recording;
+        // a forced default made Whisper answer in that language whatever was
+        // spoken.
+        let lang = params
+            .language
+            .filter(|l| !l.is_empty() && l != "auto")
+            .map(CString::new)
+            .transpose()
+            .context("MLXWhisper: language contains a NUL byte")?;
         let (ctx_addr, transcribe_fn) = {
             let guard = self.bridge.lock().unwrap();
             let b = guard
@@ -402,15 +424,14 @@ impl SttEngine for MlxWhisperEngine {
             (b.context as usize, b.transcribe_fn)
         };
         let pcm_clone = pcm.clone();
-        let lang_clone = lang.clone();
+        let lang_c = lang.clone();
         let raw_text = tokio::task::spawn_blocking(move || -> Option<String> {
-            let lang_c = CString::new(lang_clone).ok()?;
             let n = pcm_clone.len() as i32;
             let ptr = unsafe {
                 transcribe_fn(
                     pcm_clone.as_ptr(),
                     n,
-                    lang_c.as_ptr(),
+                    lang_c.as_ref().map_or(std::ptr::null(), |l| l.as_ptr()),
                     ctx_addr as *mut c_void,
                 )
             };
@@ -449,8 +470,9 @@ impl SttEngine for MlxWhisperEngine {
         };
         Ok(TranscribeResult {
             text,
-            // The Swift bridge decodes with this exact language (no auto path).
-            language: Some(lang),
+            // The bridge reports no detected language, so only a requested
+            // one is known.
+            language: lang.map(|l| l.to_string_lossy().into_owned()),
             duration_seconds: duration_secs,
             segments: vec![segment],
         })

@@ -43,19 +43,11 @@
 // calling them directly from an `async fn` blocks that worker thread for
 // the call's full duration, including the long-poll wait.
 //
-// GDPR/RODO org purge: `BusService::purge_org` hard-deletes
-// everything this module holds for an org (topic/group rows, fjall offset
-// and producer-sequence keys, the on-disk directory). SUM/tentabus/
-// DECYZJE-2026-09-22.md, `C2-purge-org-no-caller`: `services::org::repo::
-// delete_organization`'s row flip (`status = 'deleted'`) is the ONLY place
-// an org's deletion becomes irreversible in this codebase today - no
-// separate two-step hard-delete/compliance-erasure flow exists - so that
-// function now calls `purge_org` for every `running_instances()` entry
-// right after the flip commits, aggregating per-instance failures into one
-// `OrgError::BusPurgeFailed` and auditing every outcome
-// (`bus.org.purge`/`bus.org.purge_failed`) rather than leaving a failed
-// purge silent. See `services::org::repo::purge_bus_data_for_org`'s doc for
-// the retry story.
+// DELETING: a topic goes by its row, an organization by its status
+// (`services::org::repo::delete_organization`), both replicated. Every node then
+// removes what it keeps of it by itself, without a restart and, when it was off,
+// at its next start (`bus::erasure`, `services::org::erasure`).
+// `BusService::purge_org` is the bus part of the latter.
 //
 // PARTITION HANDLE LIFETIME (M1): `open_consumer` opens and keeps a full
 // `Partition` (writer thread + directory flock included, not a read-only
@@ -76,16 +68,11 @@
 // any MAP entry it opened for itself that was not already present before
 // the sweep started, so a periodic system-wide sweep never permanently
 // accumulates a writer thread/flock per partition on a node nobody is
-// otherwise consuming from. Because `ConsumerPartition` keeps its own
-// `Partition` clone (not just a `PartitionReader`), the sweeper removing the
-// SHARED MAP's entry can never silently stop a live consumer: the `Arc` the
-// consumer holds keeps the writer thread and flock alive regardless of what
-// happens to the map, and the consumer's own `Drop` is what actually
-// releases them once it goes away. The only place this matters is
-// `purge_org`/`delete_topic`'s `detach()` call, which must reach a
-// consumer's clone even when the sweeper has already removed it from the
-// map - `BusService::consumer_partitions` is a `Weak`-referenced side
-// registry kept exactly for that (see its own doc).
+// otherwise consuming from. It leaves an entry somebody else holds by then
+// (`BusService::close_if_unused`): `purge_org`/`delete_topic`'s `detach()` must
+// reach every handle that lives - a replica's and a producer's, not only a
+// consumer's - because one that was missed would write its files over those of
+// a topic made again under the name.
 
 mod binary_projection;
 pub mod bridge;
@@ -94,6 +81,7 @@ pub mod correlation;
 pub mod db;
 pub mod dedup;
 pub mod dlq;
+pub mod erasure;
 pub mod field_hash_key;
 pub mod field_policies;
 pub mod groups;
@@ -115,7 +103,7 @@ pub mod topics;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -128,11 +116,14 @@ use crate::auth::actor::ActorKind;
 use crate::db::DbPool;
 use crate::flow_engine::envelope::FlowValue;
 use crate::flow_engine::expr;
+use crate::metrics::traffic::{self, StatsCell};
 use instance::BusInstanceId;
-use replication::forward::{ForwardJob, ForwardTotals, ForwardUnavailable, PublishSource};
+use replication::forward::{
+    ForeignGroup, ForwardJob, ForwardTotals, ForwardUnavailable, PublishSource,
+};
 use replication::frames::{
     CommitForward, CommitForwardReply, ConsumeForward, ConsumeForwardReply, ProduceForward,
-    ProduceForwardReply,
+    ProduceForwardReply, StatsQueryForward, StatsQueryReply,
 };
 
 /// plan-app-platform §7 W4 finding 3: `bus::init`/`bus::global` are a
@@ -176,7 +167,7 @@ fn instances() -> &'static DashMap<BusInstanceId, Arc<BusService>> {
 /// construct-then-insert sequence in `init_instance`, so two concurrent
 /// callers for the SAME instance id can never both pass the "not yet in the
 /// registry" check, both open a second `fjall::Database` over the identical
-/// on-disk directory, and both spawn a duplicate audit-flush/metrics-rollup
+/// on-disk directory, and both spawn a duplicate audit-flush
 /// timer for the loser's now-orphaned `BusService` (reachable in W6: the
 /// boot pass over enabled instances and `reconcile_synced_addon` can both
 /// fire for the same instance). A single process-wide lock rather than a
@@ -199,12 +190,17 @@ pub fn init_instance(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceEr
     }
     let retention_interval = cfg.retention_interval;
     let service = Arc::new(BusService::new(cfg)?);
+    // Before the engine is reachable: on a node with a mesh configured, the
+    // mesh and its coordinator come up after the engines, and nothing may be
+    // served from these copies in between (`ReplicationState::Awaiting`).
+    if replication::router::mesh_expected() {
+        service.await_replication();
+    }
     instances().insert(id, service.clone());
     if let Some(interval) = retention_interval {
         spawn_background_sweeper(Arc::clone(&service), interval);
     }
     spawn_audit_flush_timer(Arc::clone(&service));
-    spawn_metrics_rollup_timer(Arc::clone(&service));
     spawn_lag_history_sampler(Arc::clone(&service));
     *BUS_SERVICE.write() = Some(service.clone());
     Ok(service)
@@ -254,6 +250,20 @@ pub fn stop_instance(id: &BusInstanceId) {
 /// shutdown iterates this instead of the single legacy `bus::global()`.
 pub fn running_instances() -> Vec<Arc<BusService>> {
     instances().iter().map(|e| e.value().clone()).collect()
+}
+
+/// This node was said to be a deliberate single node
+/// (`replication::router::set_mesh_expected(false)`): every engine still
+/// waiting for its coordinator serves its partitions alone. A configured mesh
+/// that failed to start never gets here (`router::note_mesh_start_failed`):
+/// its engines keep refusing. Under `INIT_INSTANCE_LOCK`, so an
+/// engine `init_instance` is constructing either is in the registry by now or
+/// reads the mesh as not expected.
+pub fn release_replication_waits() {
+    let _construction_guard = INIT_INSTANCE_LOCK.lock();
+    for service in running_instances() {
+        service.release_replication_wait();
+    }
 }
 
 /// Any incoming header using this prefix is silently STRIPPED before the
@@ -659,7 +669,7 @@ struct TopicPlacement {
 /// M2 (PLAN-M2 §1e): `create_topic`'s initial replica set for one
 /// partition - always `[leader, ..up to rf-1 nodes from others]`. The leader
 /// is the node the topic's placement chose (`choose_topic_leader`), and its
-/// position 0 is the PREFERRED leader: elections, evictions and
+/// position 0 is the PREFERRED leader: elections, removals of a copy and
 /// `transfer_leader` keep the order of `replicas`, so the node a topic was
 /// placed on stays recognizable after leadership has moved. A later
 /// election/`transfer_leader` can move leadership; this is only the STARTING
@@ -801,6 +811,11 @@ pub enum BusServiceError {
     TopicAlreadyExists { name: String },
     #[error("topic '{name}' not found")]
     TopicNotFound { name: String },
+    /// The organization is deleted (replicated status): every node refuses its
+    /// publishes, reads and new topics, the automatic ones included, before
+    /// and while its data is cleared (`services::org::erasure`).
+    #[error("organization '{org_id}' is deleted")]
+    OrganizationDeleted { org_id: String },
     #[error("permission denied: {action} on topic '{topic}'")]
     PermissionDenied { action: &'static str, topic: String },
     #[error("org quota exceeded, retry after {retry_after_ms} ms")]
@@ -898,6 +913,23 @@ pub enum BusServiceError {
     },
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
+    /// A hard delete of a message pattern topics are bound to. `topics` are
+    /// all of them when the registry answers; a surface passes the refusal
+    /// through [`BusServiceError::naming_only`] before it reaches a caller,
+    /// and `unnamed` then says that some were left out.
+    #[error("invalid argument: {}", schema_in_use_text(.subject, .topics, *.unnamed))]
+    SchemaInUse {
+        subject: String,
+        topics: Vec<String>,
+        unnamed: bool,
+    },
+    /// A new version of a pattern without a field that a write rule of a topic
+    /// bound to it requires. `topic` is `None` once `naming_only` left it out.
+    #[error("invalid argument: {}", schema_drops_field_text(.field, .topic.as_deref()))]
+    SchemaDropsRequiredField {
+        field: String,
+        topic: Option<String>,
+    },
     /// plan-app-platform §7 W4 finding 1: `ctx.instance_id` does not match
     /// the engine `check_instance` ran on. The last-line defence for
     /// "nothing may ever mix" - even a caller that resolved the wrong
@@ -986,6 +1018,10 @@ pub enum BusServiceError {
     /// nothing. The route is removed first.
     #[error("topic '{topic}' is used by a route of bridge '{bridge}'; remove the route first")]
     TopicUsedByBridge { topic: String, bridge: String },
+    /// `delete_topic` refused: the topic the caller saw is gone already and
+    /// another one was made under the name since.
+    #[error("topic '{name}' was created again since; nothing was deleted")]
+    TopicCreatedAgain { name: String },
     /// `dlq_retry`/`dlq_discard` of a DLQ record that was already retried
     /// or discarded, or that a retry is republishing right now. Refused
     /// instead of acted on again: every republish is a new message that
@@ -1035,17 +1071,35 @@ pub enum BusServiceError {
         "partition '{topic}'/{partition} is poisoned by a group-commit fsync failure and accepts no further writes until it is reopened"
     )]
     PartitionPoisoned { topic: String, partition: u32 },
-    /// A multi-partition `publish` (per-record routing) failed
-    /// on a LATER partition group after at least one EARLIER group had
-    /// already been durably appended - `acked` lists exactly what already
-    /// landed (including a partition where the append itself succeeded but
-    /// a later bookkeeping step, e.g. `producer_seq.record`, failed on it;
-    /// `acked` is populated right after the append, not after every
-    /// downstream step). See `PublishResult`'s doc for how narrow "a retry
-    /// is safe" actually is without a producer identity or dedup enabled.
+    /// A `publish` failed partway, after a partition group of the call was
+    /// written or may have been, or after records of it were diverted to the
+    /// dead-letter topic.
+    ///
+    /// `acked` lists the groups whose write met the topic's `acks`: in the
+    /// leader's log and confirmed by the replicas `acks` requires (including
+    /// a partition where a later bookkeeping step, e.g.
+    /// `producer_seq.record`, failed after that). `uncertain` lists the
+    /// partitions that may hold their records without that confirmation: the
+    /// replica wait failed or timed out after the append, or a write handed
+    /// to another leader got no answer. Neither the dedup keys nor the
+    /// producer sequence of an uncertain group were recorded, so a resend
+    /// with the same idempotency key can store it twice. Every other
+    /// partition of the call holds none of its records. Both lists name
+    /// partitions of the call's topic only, never of its dead-letter topic.
+    ///
+    /// `records` is what became of each record of the call, by its position
+    /// in the call (`record_states` tells a client); empty in the error a
+    /// forwarded leader's frame is read into, until the node that forwarded
+    /// the call fills in its own. With nothing in `acked` and no record
+    /// diverted, an unknown outcome (`AckTimeout`, `ForwardOutcomeUnknown`)
+    /// is returned on its own: it already says the call may have landed. See
+    /// `PublishResult`'s doc for how narrow "a retry is safe" is without a
+    /// producer identity or dedup.
     #[error("publish partially applied before failing: {source}")]
     PartialPublish {
         acked: Vec<PartitionAck>,
+        uncertain: Vec<u32>,
+        records: Vec<RecordPlace>,
         #[source]
         source: Box<BusServiceError>,
     },
@@ -1080,6 +1134,17 @@ pub enum BusServiceError {
     /// `acks=leader`. No "unclean leader election" mode.
     #[error("not enough in-sync replicas: isr={isr}, required={required}")]
     NotEnoughReplicas { isr: u32, required: u32 },
+    /// R3: this node runs with no mesh (`ReplicationState::Alone`), so it
+    /// holds the one copy there is, and `topic` asks for `copies`. A topic
+    /// of two or more copies is not made here, not raised to them, and not
+    /// written: a write acknowledged on one disk is lost with it.
+    #[error("'{topic}' needs {copies} copies and this node runs without a mesh, so it holds one")]
+    ReplicationNeedsMesh { topic: String, copies: u32 },
+    /// R3: a dead-letter topic acknowledges a write only on a majority of
+    /// its copies (`dlq::dlq_topic_options`); an update that would weaken
+    /// its guarantee or `acks` is refused.
+    #[error("the write guarantee of the dead-letter topic '{topic}' cannot be weakened")]
+    DlqGuaranteeFixed { topic: String },
     /// `await_acks` timed out waiting for enough replicas before
     /// `publish_ack_timeout_ms` elapsed. The record IS already durable on
     /// this (leader) node's disk - same semantics as `PartialPublish`: a
@@ -1142,6 +1207,12 @@ pub enum BusServiceError {
         topic: String,
         direction: &'static str,
     },
+    /// TB-05 decision 12: a message journal route writes content through the
+    /// read rule of the bridge key, and that rule hides, masks and hashes
+    /// nothing on `topic` - the content would go in whole. Needs the route's
+    /// explicit "store the full content" (`store_full_content_topic`).
+    #[error("the read rule of the bridge key on topic '{topic}' hides, masks and hashes nothing; confirm 'store the full content' on the route")]
+    JournalRuleConcealsNothing { topic: String },
     /// F4 B7: the organization has no hash key yet - no rule of it ever
     /// hashed a field, so there is nothing to rotate.
     #[error("organization '{org_id}' has no field hash key")]
@@ -1200,7 +1271,10 @@ pub enum BusServiceError {
 
 impl From<anyhow::Error> for BusServiceError {
     fn from(e: anyhow::Error) -> Self {
-        BusServiceError::Db(e.to_string())
+        match e.downcast::<crate::db::repository::OrganizationDeleted>() {
+            Ok(deleted) => BusServiceError::OrganizationDeleted { org_id: deleted.0 },
+            Err(e) => BusServiceError::Db(e.to_string()),
+        }
     }
 }
 impl From<fjall::Error> for BusServiceError {
@@ -1408,6 +1482,60 @@ fn schema_error_to_service_error(
     BusServiceError::InvalidArgument(format!("subject '{subject}': {e}"))
 }
 
+/// The refusal to delete a pattern in use. The dashboard recognizes both
+/// phrases (`schema-windows.js` `boundTopics`, `schemas.js` `busRefusalText`):
+/// reword them together.
+pub(crate) fn schema_in_use_text(subject: &str, topics: &[String], unnamed: bool) -> String {
+    let named = format!("is bound by topics: {}", topics.join(", "));
+    let hidden = "is bound by topics the caller may not see";
+    match (unnamed, topics.is_empty()) {
+        (false, _) => format!("schema subject '{subject}' {named}"),
+        (true, true) => format!("schema subject '{subject}' {hidden}"),
+        (true, false) => format!("schema subject '{subject}' {hidden}, and {named}"),
+    }
+}
+
+/// The refusal of a version that drops a required field; the dashboard
+/// recognizes it (`schemas.js` `busRefusalText`).
+pub(crate) fn schema_drops_field_text(field: &str, topic: Option<&str>) -> String {
+    let topic = match topic {
+        Some(topic) => format!("topic '{topic}'"),
+        None => "a topic the caller may not see".to_string(),
+    };
+    format!(
+        "{}: field '{field}' is required by a write rule of {topic}; change the rule first",
+        schema_registry::registry::VERSION_DROPS_REQUIRED_FIELD
+    )
+}
+
+impl BusServiceError {
+    /// The refusal as a caller that may know about only some topics gets it:
+    /// the topics `known` refuses are left out, the fact that they exist stays,
+    /// because the caller has to learn why its change was refused.
+    pub fn naming_only(self, known: impl Fn(&str) -> bool) -> Self {
+        match self {
+            Self::SchemaInUse {
+                subject,
+                mut topics,
+                unnamed,
+            } => {
+                let all = topics.len();
+                topics.retain(|topic| known(topic));
+                Self::SchemaInUse {
+                    unnamed: unnamed || topics.len() < all,
+                    subject,
+                    topics,
+                }
+            }
+            Self::SchemaDropsRequiredField { field, topic } => Self::SchemaDropsRequiredField {
+                field,
+                topic: topic.filter(|topic| known(topic)),
+            },
+            other => other,
+        }
+    }
+}
+
 fn deny(action: BusAction, topic: &str) -> BusServiceError {
     BusServiceError::PermissionDenied {
         action: action.as_str(),
@@ -1494,12 +1622,115 @@ fn max_groups_exceeded(org_id: &str, max: u32, current: u32) -> BusServiceError 
 /// bytes, which every caller of this function already owns a copy of).
 /// Every other variant passes through as `Engine`.
 /// Whether a failed write may nevertheless be in the log: a forwarded write
-/// that got no answer, or one whose replicas did not acknowledge in time.
+/// that got no answer, one whose replicas did not acknowledge in time, or a
+/// partly applied one. `PartialPublish` is only made once a group or a
+/// quarantine copy of the call was appended or may have been, or a record
+/// was found a duplicate of one already stored (`partial_publish`), and the
+/// failure it carries may itself come after the append: a replica wait that
+/// ended `NotEnoughReplicas` because the copies went away under the written
+/// record.
 fn write_may_have_landed(e: &BusServiceError) -> bool {
-    match e {
-        BusServiceError::ForwardOutcomeUnknown { .. } | BusServiceError::AckTimeout { .. } => true,
-        BusServiceError::PartialPublish { source, .. } => write_may_have_landed(source),
-        _ => false,
+    matches!(
+        e,
+        BusServiceError::ForwardOutcomeUnknown { .. }
+            | BusServiceError::AckTimeout { .. }
+            | BusServiceError::PartialPublish { .. }
+    )
+}
+
+/// `source`, met after the groups of `uncertain` partitions may have been
+/// written: carried as a `PartialPublish` with nothing in `acked` until the
+/// publish that wrote the rest of its call adds what it holds
+/// (`partial_publish`).
+fn in_doubt(uncertain: Vec<u32>, source: BusServiceError) -> BusServiceError {
+    if uncertain.is_empty() {
+        return source;
+    }
+    BusServiceError::PartialPublish {
+        acked: Vec::new(),
+        uncertain,
+        records: Vec::new(),
+        source: Box::new(source),
+    }
+}
+
+/// The error a publish answers for `err`, met once the groups in `acks` were
+/// written and with `records` the fate of each record of its call. Wrapped in
+/// `PartialPublish` once a group landed, may have (the `uncertain` an error
+/// carries, `in_doubt`), a record was diverted to the dead-letter topic or
+/// one was dropped as a duplicate: a caller must be able to tell "nothing
+/// happened" from "some of this happened", and which of its records went
+/// where, and must not repeat a call whose dead letters were written, nor
+/// send a duplicate again, which a leader whose dedup store does not know
+/// its key would store. Passed through unchanged when nothing landed
+/// anywhere and nothing was found a duplicate: a failure before any write
+/// keeps its own, simpler type, and so does an unknown outcome with nothing
+/// acked and nothing diverted, which says itself that the call may have
+/// landed.
+fn partial_publish(
+    acks: &[PartitionAck],
+    records: &[RecordPlace],
+    err: BusServiceError,
+) -> BusServiceError {
+    let (uncertain, source) = match err {
+        BusServiceError::PartialPublish {
+            uncertain, source, ..
+        } => (uncertain, *source),
+        other => (Vec::new(), other),
+    };
+    if acks.is_empty()
+        && !records
+            .iter()
+            .any(|fate| diverted_somewhere(fate) || *fate == RecordPlace::Duplicate)
+        && (uncertain.is_empty() || write_may_have_landed(&source))
+    {
+        source
+    } else {
+        BusServiceError::PartialPublish {
+            acked: acks.to_vec(),
+            uncertain,
+            records: records.to_vec(),
+            source: Box::new(source),
+        }
+    }
+}
+
+/// The refusal at the root of `err`, without the partitions a
+/// `PartialPublish` around it names.
+fn root_cause(err: BusServiceError) -> BusServiceError {
+    match err {
+        BusServiceError::PartialPublish { source, .. } => root_cause(*source),
+        other => other,
+    }
+}
+
+/// What became of each of the `count` quarantine copies a dead-letter
+/// publish that failed with `err` was writing, by position: written
+/// (`Quarantined`), not written (`Dropped`) or not known (`Unknown`). The
+/// dead-letter topic is never validated and has no idempotency key, so a
+/// copy is never diverted again nor dropped as a duplicate; one that seems
+/// to be is not known.
+fn quarantine_copy_fates(err: &BusServiceError, count: usize) -> Vec<RecordPlace> {
+    match err {
+        BusServiceError::PartialPublish {
+            acked,
+            uncertain,
+            records,
+            ..
+        } if records.len() == count => record_states(acked, uncertain, records)
+            .into_iter()
+            .map(|state| match state {
+                RecordState::Stored => RecordPlace::Quarantined,
+                RecordState::NotStored => RecordPlace::Dropped,
+                RecordState::Uncertain | RecordState::Dlq | RecordState::Duplicate => {
+                    RecordPlace::Unknown
+                }
+            })
+            .collect(),
+        // Some copies landed or may have, and which is not said.
+        BusServiceError::PartialPublish { .. } => vec![RecordPlace::Unknown; count],
+        e if write_may_have_landed(e) => vec![RecordPlace::Unknown; count],
+        _ => vec![RecordPlace::Dropped; count],
     }
 }
 
@@ -1649,6 +1880,21 @@ impl ReadProjection {
         self.hide_error_text(rec);
     }
 
+    /// The rule applied to one payload alone (a row of a message journal shown
+    /// to a reader). A topic of binary messages has no text a rule could
+    /// project: `None`.
+    fn project_bytes(&self, payload: &Bytes) -> Option<Bytes> {
+        match &self.codec {
+            ReadCodec::Text(format) => Some(field_policies::project_read(
+                &self.policy,
+                *format,
+                payload,
+                self.hash_key.as_deref(),
+            )),
+            ReadCodec::Binary(_) => None,
+        }
+    }
+
     /// What the rule does to a record whose payload is not kept: its headers,
     /// and the id of the full pattern a binary record was written under (it
     /// names a schema the reader may not be allowed to know).
@@ -1772,7 +2018,13 @@ fn map_repl_error(
         | ReplError::TransferBlocked { .. }
         | ReplError::TransferOutcomeUnknown { .. }
         | ReplError::TransferRefused { .. }
-        | ReplError::NodeWithoutForwarding { .. } => BusServiceError::PartitionUnavailable {
+        | ReplError::NodeWithoutForwarding { .. }
+        | ReplError::ReplicaPlanStale { .. }
+        | ReplError::ReplicaRemovalUnsupported { .. }
+        | ReplError::ReplicaAddTooMany { .. }
+        | ReplError::ReplicaAddCopiesNotReady { .. }
+        | ReplError::ReplicaAddNodeOutdated { .. }
+        | ReplError::ReplicaAddUnconfirmed { .. } => BusServiceError::PartitionUnavailable {
             reason: err.to_string(),
         },
         ReplError::NoAssignment { .. }
@@ -1793,6 +2045,45 @@ fn map_repl_error(
     }
 }
 
+/// Who decides this node's role for a partition (`BusService::replication`).
+#[derive(Clone)]
+pub(crate) enum ReplicationState {
+    /// No mesh is configured on this node: every partition it holds is led
+    /// here, alone (RF=1, M1's path).
+    Alone,
+    /// A mesh is configured and its coordinator is not installed yet: at boot
+    /// the engines start before the mesh (`bootstrap.rs`). The copies on this
+    /// disk may be replicas of partitions another node leads, so nothing is
+    /// appended to, read from or committed on them until the coordinator says
+    /// what this node is. Served as a single node instead, a write lands as a
+    /// record no leader wrote, stamped with the epoch the copy last followed,
+    /// and its own append moves the committed offset (`HwTracking::FollowLeo`,
+    /// the open default) to the new log end: the replica then refuses the
+    /// leader's `Truncate` for good, or, where the leader's log is longer,
+    /// keeps the foreign record beside the leader's chain without anyone
+    /// noticing.
+    Awaiting,
+    Installed(Arc<dyn ReplicationCoordinator>),
+}
+
+impl ReplicationState {
+    fn coordinator(&self) -> Option<&Arc<dyn ReplicationCoordinator>> {
+        match self {
+            Self::Installed(coordinator) => Some(coordinator),
+            Self::Alone | Self::Awaiting => None,
+        }
+    }
+}
+
+/// The refusal while the coordinator is not installed: retryable, no leader
+/// known yet - what a partition mid-election answers.
+fn awaiting_replication_error() -> BusServiceError {
+    BusServiceError::NotLeader {
+        leader_node_id: None,
+        leader_epoch: 0,
+    }
+}
+
 /// M2 (PLAN-M2 §1e): consumption is leader-only - `open_consumer`/`fetch`/
 /// `commit` (and every state-changing admin call) refuse with `NotLeader`
 /// when a coordinator is installed and this node's `role()` for `(org, topic,
@@ -1800,16 +2091,18 @@ fn map_repl_error(
 /// use `check_readable_role` instead. A free function, not a method, so both
 /// `BusService` (`open_consumer`) and `ConsumerHandle` (`fetch`, `commit`) - two
 /// different `self` types with no relationship to each other - share the
-/// exact same check. `coordinator: None` is always `Ok(())`: RF=1's consume
-/// path (and any build that never calls `set_replication`) is unaffected.
+/// exact same check. `Alone` is always `Ok(())`: RF=1's consume path is
+/// unaffected; `Awaiting` refuses everything.
 fn check_leader_role(
-    coordinator: &Option<Arc<dyn ReplicationCoordinator>>,
+    replication: &ReplicationState,
     org: &str,
     topic: &str,
     partition: u32,
 ) -> Result<(), BusServiceError> {
-    let Some(coordinator) = coordinator else {
-        return Ok(());
+    let coordinator = match replication {
+        ReplicationState::Alone => return Ok(()),
+        ReplicationState::Awaiting => return Err(awaiting_replication_error()),
+        ReplicationState::Installed(coordinator) => coordinator,
     };
     match coordinator.role(org, topic, partition) {
         PartitionRole::Leader { .. } => Ok(()),
@@ -1846,7 +2139,7 @@ fn majority_leader(roles: impl IntoIterator<Item = PartitionRole>) -> Option<Str
 /// Who answers a read-only view of a partition from this node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReadServedBy {
-    /// This node leads the partition (or no coordinator is installed).
+    /// This node leads the partition (or serves it alone, with no mesh).
     Leader,
     /// This node holds a replica; what it shows is bounded by its own high
     /// watermark and can trail the leader.
@@ -1866,13 +2159,15 @@ enum ReadServedBy {
 /// and field policies are as fresh as that copy, so a right revoked on the
 /// leader can still read here until the change reaches this node.
 fn check_readable_role(
-    coordinator: &Option<Arc<dyn ReplicationCoordinator>>,
+    replication: &ReplicationState,
     org: &str,
     topic: &str,
     partition: u32,
 ) -> Result<ReadServedBy, BusServiceError> {
-    let Some(coordinator) = coordinator else {
-        return Ok(ReadServedBy::Leader);
+    let coordinator = match replication {
+        ReplicationState::Alone => return Ok(ReadServedBy::Leader),
+        ReplicationState::Awaiting => return Err(awaiting_replication_error()),
+        ReplicationState::Installed(coordinator) => coordinator,
     };
     match coordinator.role(org, topic, partition) {
         PartitionRole::Leader { .. } => Ok(ReadServedBy::Leader),
@@ -1886,7 +2181,7 @@ fn check_readable_role(
 /// The offset a read stops at. A leader shows what its high watermark
 /// covers. A replica shows less: under `acks=leader` (and at RF=2) the
 /// leader's watermark runs ahead of any majority, while a replica can be cut
-/// back to its `committed_offset` (`kept_end`), so only what is below that is
+/// back to its `committed_offset` (`kept_end_in`), so only what is below that is
 /// certain to survive a failover.
 fn served_by_of(replica: bool) -> ReadServedBy {
     if replica {
@@ -2161,6 +2456,93 @@ pub struct PartitionAck {
     pub accepted: u32,
 }
 
+/// What became of one record of a `publish` call, by its position in the
+/// call (`PublishResult::records`, `BusServiceError::PartialPublish`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordPlace {
+    /// Routed to this partition of the topic: stored once the partition is
+    /// acknowledged, in doubt while it is uncertain, not written otherwise.
+    Partition(u32),
+    /// Diverted by the topic's schema validation, with its quarantine copy
+    /// written to the dead-letter topic. It never goes to the topic itself,
+    /// and sending it again writes a second copy.
+    Quarantined,
+    /// Diverted by the topic's schema validation, with its quarantine copy
+    /// not written (`PublishResult::schema_dropped`): stored nowhere.
+    Dropped,
+    /// Not known: diverted with a quarantine copy that may or may not have
+    /// been written, or handed to a leader that does not say what became of
+    /// its records although it may have diverted some.
+    Unknown,
+    /// Dropped by the topic's idempotency key (`dedup.rs`): its key is
+    /// already in the dedup store, or an earlier record of the same call
+    /// carries it and stands for it. Not written by this call, and never to
+    /// be sent again: on a topic whose partitions have several leaders a
+    /// resend can land at one whose store does not know the key and be
+    /// stored a second time.
+    Duplicate,
+}
+
+/// The state a client is told of one record of a partly applied publish
+/// (`record_states`), derived from its `RecordPlace` and the partitions that
+/// were acknowledged or are in doubt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordState {
+    /// In the topic, confirmed as its `acks` requires.
+    Stored,
+    /// Written nowhere: it may be sent again.
+    NotStored,
+    /// Maybe written, maybe not: sending it again may store it twice.
+    Uncertain,
+    /// Its quarantine copy is in the dead-letter topic.
+    Dlq,
+    /// Dropped as a duplicate of a record already stored or of an earlier
+    /// record of the same call, which has its own state: never sent again.
+    Duplicate,
+}
+
+impl RecordState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RecordState::Stored => "stored",
+            RecordState::NotStored => "not_stored",
+            RecordState::Uncertain => "uncertain",
+            RecordState::Dlq => "dlq",
+            RecordState::Duplicate => "duplicate",
+        }
+    }
+}
+
+/// The state of each record of a partly applied publish. A partition both
+/// acknowledged and uncertain counts as uncertain: a record is never called
+/// stored on a guess.
+pub fn record_states(
+    acked: &[PartitionAck],
+    uncertain: &[u32],
+    records: &[RecordPlace],
+) -> Vec<RecordState> {
+    records
+        .iter()
+        .map(|fate| match *fate {
+            RecordPlace::Partition(p) if uncertain.contains(&p) => RecordState::Uncertain,
+            RecordPlace::Partition(p) if acked.iter().any(|a| a.partition == p) => {
+                RecordState::Stored
+            }
+            RecordPlace::Partition(_) | RecordPlace::Dropped => RecordState::NotStored,
+            RecordPlace::Quarantined => RecordState::Dlq,
+            RecordPlace::Unknown => RecordState::Uncertain,
+            RecordPlace::Duplicate => RecordState::Duplicate,
+        })
+        .collect()
+}
+
+/// Whether a record of this fate was written somewhere, or may have been,
+/// outside the source topic: a call holding one must never be repeated
+/// whole, even with nothing acknowledged in the topic.
+fn diverted_somewhere(fate: &RecordPlace) -> bool {
+    matches!(fate, RecordPlace::Quarantined | RecordPlace::Unknown)
+}
+
 /// Result of a `publish` call (PLAN §6.1).
 ///
 /// A batch can span more than one partition (per-record routing, decision
@@ -2180,9 +2562,11 @@ pub struct PartitionAck {
 /// that never sets `producer` - a retry after any failure (including a
 /// `PartialPublish`) blindly re-appends every record the caller resends,
 /// producing DUPLICATES in the log, not idempotent no-ops. In that default
-/// configuration, `PartialPublish.acked` is the ONLY source of truth for
-/// "what already landed"; it must be inspected before deciding what (if
-/// anything) is safe to resend.
+/// configuration, `PartialPublish.acked`, `uncertain` and `records` are the
+/// ONLY source of truth for "what already landed"; they must be inspected
+/// before deciding what (if anything) is safe to resend. Neither layer covers
+/// an `uncertain` partition: its keys and sequence are recorded only once its
+/// replicas confirmed the write.
 #[derive(Debug, Clone)]
 pub struct PublishResult {
     /// `true` only when the ENTIRE request was a producer-sequence replay
@@ -2227,6 +2611,12 @@ pub struct PublishResult {
     /// written nor dead-lettered, and not an error, so the caller
     /// acknowledges them to its source.
     pub fenced: u32,
+    /// What became of each record of the call, by its position in it: the
+    /// partition it was routed to, its quarantine, or its drop as a
+    /// duplicate. A leader that took a forwarded call reports the diverted
+    /// and the duplicate ones to the node that forwarded it, which may still
+    /// fail the call and must then say where they went.
+    pub records: Vec<RecordPlace>,
 }
 
 impl PublishResult {
@@ -2285,6 +2675,64 @@ pub struct BridgeWrite {
     /// already had them (`PublishResult::deduplicated`: a replayed source
     /// number or a repeated dedup key). Counted apart from the written.
     pub deduplicated: u32,
+}
+
+/// The records of one source stream, of one epoch, in a batch for
+/// `BusService::publish_lanes_whole`.
+#[derive(Debug, Clone)]
+pub struct StreamRun {
+    pub records: Vec<PublishRecord>,
+    /// The stream the records' `seq` numbers belong to (`None`: unnumbered).
+    pub producer: Option<producer::ProducerIdentity>,
+}
+
+/// What `BusService::publish_lanes_whole` made of one run.
+#[derive(Debug)]
+pub enum LaneOutcome {
+    /// Every record is in the topic or was skipped by the stream's marks.
+    Written { fenced: u32, deduplicated: u32 },
+    /// The topic refused a record of the run before it wrote anything: the
+    /// run is handed back to be walked record by record.
+    Refused(Vec<PublishRecord>),
+    /// The write failed; part of it may be written and marked.
+    Failed(BusServiceError),
+    /// An earlier run of the lane did not finish, so this one was not tried;
+    /// its records come back.
+    NotAttempted(Vec<PublishRecord>),
+}
+
+/// The most threads, beyond the callers' own, that all calls of
+/// `publish_lanes_whole` in the process use at one time.
+const MAX_LANE_THREADS: usize = 8;
+
+/// Threads of `publish_lanes_whole` that run now. A call gets what is free
+/// and does the rest of its lanes on its own thread, so a busy process never
+/// waits for a thread and never spawns more than the cap.
+static LANE_THREADS: AtomicUsize = AtomicUsize::new(0);
+
+struct LaneThreads(usize);
+
+impl LaneThreads {
+    /// Gives back the threads that could not be started.
+    fn keep(&mut self, started: usize) {
+        LANE_THREADS.fetch_sub(self.0 - started, Ordering::AcqRel);
+        self.0 = started;
+    }
+
+    fn take(wanted: usize) -> Self {
+        let mut taken = 0;
+        let _ = LANE_THREADS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |busy| {
+            taken = wanted.min(MAX_LANE_THREADS.saturating_sub(busy));
+            Some(busy + taken)
+        });
+        Self(taken)
+    }
+}
+
+impl Drop for LaneThreads {
+    fn drop(&mut self) {
+        LANE_THREADS.fetch_sub(self.0, Ordering::AcqRel);
+    }
 }
 
 /// What a bridge does with a message of an external system the topic refuses.
@@ -2384,6 +2832,42 @@ pub struct ReaderSchema {
 #[derive(Debug, Clone, Default)]
 pub struct FetchedBatch {
     pub records: Vec<FetchedRecordMeta>,
+    /// Only for a journal read (`JournalRead`): the size of every record's
+    /// payload as it was written, in the order of `records`, also when the
+    /// payload itself was left out or projected. Empty for any other read.
+    pub payload_sizes: Vec<u32>,
+    /// Only for `JournalRead::ContentFull`: the topics of this batch whose
+    /// payload left the bus with nothing hidden, masked or hashed.
+    pub unconcealed_topics: HashSet<String>,
+}
+
+/// How a message journal reads a topic (PLAN-TB05-STATYSTYKI-DZIENNIK 3.9 and
+/// 3.13). In both modes the key of a record leaves the bus only as its keyed
+/// hash (`ConsumerHandle::fetch_up_to`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalRead {
+    /// Metadata only: the payload is cut off here, at the bus, together with
+    /// the headers that are not `tf.*` (only their sizes are kept). Nothing of
+    /// the content leaves the bus, so no read rule of the key is needed (and a
+    /// topic whose other readers have rules does not refuse the key:
+    /// `KeyNeedsTopicWideRule` is about content, and there is none).
+    Metadata,
+    /// The payload as the read rule of the key shows it (hidden, masked or
+    /// hashed fields). The read is refused when the key has no rule on the
+    /// topic: content is never journaled unprojected. The headers that are not
+    /// `tf.*` are cut off as in the metadata mode (a rule covers the payload
+    /// only). The rule must also hide, mask or hash at least one field
+    /// (`field_policies::conceals_anything`): a rule that shows everything lets
+    /// the full content through, which only `ContentFull` may do. A topic of
+    /// binary messages has no readable content here: the payload is left out
+    /// (`omitted_binary`) and only its size stays.
+    Content,
+    /// The administrator confirmed "store the full content" for the route
+    /// (decision 12): the rule of the key, when there is one, still applies and
+    /// still needs no concealing field; a topic without any rule is read as it
+    /// is. A key that is refused for the topic (`KeyNeedsTopicWideRule`) stays
+    /// refused, and binary topics are left out as in `Content`.
+    ContentFull,
 }
 
 /// Where `BusService::read_bridge_cursor` starts reading.
@@ -2502,9 +2986,9 @@ pub const PEEK_MAX_BYTES: usize = 1024 * 1024;
 // this crate test `BusService` with a stub coordinator. `set_replication`
 // is called in production by `bus::replication::init` (once a real
 // `ReplicationManager` has been built for the instance), and by
-// `dispatch::environment`'s `SetKind`/`SetStrictIsolation` handlers, which
-// read it back through the public `replication()` getter below to evict a
-// node from its replica sets on an environment change. `BusService::
+// `dispatch::environment`'s `SetKind` handler, which reads it back through the
+// public `replication()` getter below to take this node's copies out of their
+// replica sets before it changes its environment. `BusService::
 // replication` stays `None` - a no-op for every `ReplicationCoordinator`
 // call site - for any instance that never had replication wired up (RF=1,
 // no mesh), matching the original "no behaviour change" M1 baseline.
@@ -2542,6 +3026,36 @@ pub struct AckOutcome {
     pub acked_nodes: u32,
     pub required: u32,
     pub hw: u64,
+}
+
+/// The term a write was admitted under (`ReplicationCoordinator::
+/// preflight_rule`), carried by the publish from its admission through its
+/// append to its replica wait (`await_acks_rule`). The append lands only
+/// while the partition still recognizes `epoch`; the wait counts
+/// acknowledgements only while the coordinator can prove the log it counts
+/// them in is the one the append went into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WriteTerm {
+    /// The leader epoch the append is stamped with and checked against.
+    pub epoch: u32,
+    /// Coordinator-private mark of one unbroken stretch of this node's
+    /// leadership of the partition; `0` from a coordinator that keeps none.
+    pub leadership: u64,
+    /// The local log's truncation count when the write was admitted: a log
+    /// cut since then may hold another record at the offset waited on.
+    pub truncations: u64,
+}
+
+impl WriteTerm {
+    /// A term known only by its epoch: what a coordinator that keeps no
+    /// continuity marks admits a write under.
+    pub fn at_epoch(epoch: u32) -> Self {
+        Self {
+            epoch,
+            leadership: 0,
+            truncations: 0,
+        }
+    }
 }
 
 /// Error surface for `ReplicationCoordinator` methods (PLAN-M2 §1e).
@@ -2614,8 +3128,93 @@ pub enum ReplError {
     /// other node.
     #[error("node '{node_id}' does not take forwarded requests; leadership cannot move to it")]
     NodeWithoutForwarding { node_id: String },
+    /// A change of a partition's copies was planned against the row of
+    /// `expected_epoch` and the row has changed since: what was planned may
+    /// no longer hold.
+    #[error(
+        "the copies of '{topic}'/{partition} changed since the plan was made (planned at leader \
+         epoch {expected_epoch}, now {leader_epoch})"
+    )]
+    ReplicaPlanStale {
+        topic: String,
+        partition: u32,
+        expected_epoch: u32,
+        leader_epoch: u32,
+    },
+    /// A change of a partition's copies would drop `node_id`, which holds
+    /// one: refused, a copy is only ever added.
+    #[error("the change would remove the copy of '{topic}'/{partition} on '{node_id}'")]
+    ReplicaRemovalUnsupported {
+        topic: String,
+        partition: u32,
+        node_id: String,
+    },
+    /// An addition of more than one copy at once was refused: the old set has
+    /// to agree to each step before the next one starts. Nothing was changed.
+    #[error(
+        "copies of '{topic}'/{partition} are added one at a time, so it can have at most \
+         {max_copies} copies now"
+    )]
+    ReplicaAddTooMany {
+        topic: String,
+        partition: u32,
+        max_copies: u32,
+    },
+    /// Adding a copy or taking one out was refused: of the copies there are
+    /// now only `ready` (the leader among them) answer and hold every record
+    /// the change needs them for, out of `needed`. Without them the cut-off
+    /// part of the old set could go on beside the new one. Nothing was changed.
+    #[error(
+        "only {ready} of the {needed} present copies of '{topic}'/{partition} needed to change \
+         the set are reachable and caught up"
+    )]
+    ReplicaAddCopiesNotReady {
+        topic: String,
+        partition: u32,
+        ready: u32,
+        needed: u32,
+    },
+    /// Adding a copy or taking one out was refused: `node_id` holds a copy now
+    /// and runs a build that cannot take part in changing the set. Nothing was
+    /// changed.
+    #[error(
+        "the copies of '{topic}'/{partition} cannot be changed: node '{node_id}', which holds \
+         one, runs a version that does not support it"
+    )]
+    ReplicaAddNodeOutdated {
+        topic: String,
+        partition: u32,
+        node_id: String,
+    },
+    /// Adding a copy or taking one out was begun and did not complete here. The
+    /// copies settle between themselves whether it happens; the caller must
+    /// read the row again before it asks for anything else.
+    #[error(
+        "a change of the copies of '{topic}'/{partition} was not confirmed; check them before \
+         asking again"
+    )]
+    ReplicaAddUnconfirmed { topic: String, partition: u32 },
     #[error("replication coordinator internal error: {0}")]
     Internal(String),
+}
+
+/// What became of a node's copies when it left its replica sets
+/// (`ReplicationCoordinator::leave_replica_sets`).
+#[derive(Debug, Clone, Default)]
+pub struct Departure {
+    /// How many partitions go on without this node's copy.
+    pub left: u32,
+    /// The partitions whose set still counts it.
+    pub kept: Vec<KeptCopy>,
+}
+
+/// A copy that stays in its replica set although its node is leaving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptCopy {
+    pub org_id: String,
+    pub topic: String,
+    pub partition: u32,
+    pub reason: String,
 }
 
 /// One node's replication-relevant state for the M06 UI (mirrors the wire
@@ -2729,16 +3328,36 @@ pub trait ReplicationCoordinator: Send + Sync {
         partition: u32,
         acks: topics::Acks,
     ) -> Result<u32, ReplError>;
-    /// Blocks (up to `timeout`) until `next_offset` has been acknowledged
-    /// by enough replicas to satisfy `acks`, or returns `AckOutcome`
-    /// reporting how far it got.
-    fn await_acks(
+    /// R3: `preflight` under the topic's whole write rule (`acks`, its
+    /// `AckGuarantee`, its configured replication factor), returning the
+    /// term the write is admitted under. The default judges `acks` alone;
+    /// the replication manager enforces the guarantee.
+    fn preflight_rule(
+        &self,
+        org: &str,
+        topic: &str,
+        partition: u32,
+        rule: topics::WriteRule,
+    ) -> Result<WriteTerm, ReplError> {
+        self.preflight(org, topic, partition, rule.acks)
+            .map(WriteTerm::at_epoch)
+    }
+    /// Blocks (up to `timeout`) until `next_offset` has been acknowledged by
+    /// enough replicas to satisfy the topic's write rule (see
+    /// `preflight_rule`), or returns `AckOutcome` reporting how far it got.
+    /// `term` is what `preflight_rule` admitted the append under: when the
+    /// coordinator cannot show that the log it counts acknowledgements in
+    /// still holds that append at `next_offset`, the outcome falls short of
+    /// `required` - unknown, never a success.
+    #[allow(clippy::too_many_arguments)]
+    fn await_acks_rule(
         &self,
         org: &str,
         topic: &str,
         partition: u32,
         next_offset: u64,
-        acks: topics::Acks,
+        rule: topics::WriteRule,
+        term: WriteTerm,
         timeout: Duration,
     ) -> Result<AckOutcome, ReplError>;
     /// K-M2-5: records a consumer group's offset commit so it can be
@@ -2768,14 +3387,23 @@ pub trait ReplicationCoordinator: Send + Sync {
     fn note_group_rows_changed(&self, org: &str, topic: &str) {
         let _ = (org, topic);
     }
-    /// Removes `node_id` from every replica set it belongs to (PLAN §4.4:
-    /// environment-change fencing) - returns the number of assignments
-    /// touched.
-    fn evict_node_from_replica_sets(
-        &self,
-        node_id: &str,
-        reason: &'static str,
-    ) -> Result<u32, ReplError>;
+    /// Stops everything this node replicates of `topic` up to the incarnation
+    /// `through_generation`, without proposing a row: the topic is deleted and
+    /// its rows are gone or going. A later incarnation is left alone. Returns
+    /// once nothing of it writes here any more.
+    fn forget_topic(&self, org: &str, topic: &str, through_generation: u64) {
+        let _ = (org, topic, through_generation);
+    }
+    /// Takes this node's copies out of every replica set that has another
+    /// one, before the node changes its environment (PLAN §4.4): from the
+    /// change on it cannot be reached by the copies it leaves. Each set goes
+    /// on without it only once the set itself agreed to that
+    /// (`bus::replication::set_change`); where it cannot agree within `budget`
+    /// the copy stays in it and `Departure::kept` says why. Blocking. An error
+    /// means a set is in the middle of a change this node is needed for, or the
+    /// copies it leaves have not received the outcome of one: it must not go
+    /// now.
+    fn leave_replica_sets(&self, budget: Duration) -> Result<Departure, ReplError>;
     /// Admin-triggered leader transfer of one partition; returns the new
     /// leader epoch. It runs on the CURRENT leader, to which a request that
     /// lands on another node is forwarded: only the leader knows its live ISR
@@ -2856,22 +3484,35 @@ pub trait ReplicationCoordinator: Send + Sync {
         let _ = (org, topic, partition, target);
         Ok(())
     }
-    /// Admin-triggered replica-set change, for one partition or (when
-    /// `partition` is `None`) the whole topic; returns the number of
-    /// partitions touched.
-    fn reassign(
+    /// Admin-triggered addition of copies to one partition (R1, "Uzupełnij
+    /// kopie"): `replicas` is the whole new set, planned against the row of
+    /// `expected_epoch`, and must hold every node that has a copy now. A plan
+    /// made against another row is refused (`ReplicaPlanStale`), and so is
+    /// one that drops a copy (`ReplicaRemovalUnsupported`): a copy removed
+    /// before the new ones hold the acknowledged writes could leave a
+    /// majority without them. One copy is added at a time
+    /// (`ReplicaAddTooMany`), and only once enough of the copies there now
+    /// answer, hold the leader's whole log and have agreed to leave the old
+    /// set (`bus::replication::set_change`); otherwise the change is refused
+    /// with nothing changed (`ReplicaAddCopiesNotReady`,
+    /// `ReplicaAddNodeOutdated`) or, once it was begun, reported as not
+    /// confirmed (`ReplicaAddUnconfirmed`). Runs on the partition's leader;
+    /// returns `1` when the new set runs, `0` when the set already held every
+    /// node.
+    fn add_replicas(
         &self,
         org: &str,
         topic: &str,
-        partition: Option<u32>,
+        partition: u32,
+        expected_epoch: u32,
         replicas: &[String],
     ) -> Result<u32, ReplError>;
     /// Rewrites only the ORDER of the replicas of one partition this node
-    /// leads, a new epoch of the same leader. It does nothing, and says so
+    /// leads; its leader and their epoch stay. It does nothing, and says so
     /// with `Ok(None)`, unless the row now held has the same set of nodes
     /// as `order` and is still at `expected_epoch` (the epoch the caller
-    /// planned from): a node evicted or a move made since is not undone.
-    /// `Ok(Some(epoch))` is the epoch the new order was proposed at.
+    /// planned from): a copy taken out or a move made since is not undone.
+    /// `Ok(Some(epoch))` is the epoch of the row with the new order.
     fn reorder_replicas(
         &self,
         org: &str,
@@ -2969,6 +3610,19 @@ pub trait ReplicationCoordinator: Send + Sync {
         let _ = (target, request, timeout, still_valid);
         Err(ForwardUnavailable::Unsupported)
     }
+    /// Hands a statistics question to `target` and waits up to `timeout` for
+    /// its answer (TB-05 S3). Read-only, so a caller may repeat it. Same
+    /// contract as `forward_commit`.
+    fn forward_stats_query(
+        &self,
+        target: &str,
+        request: StatsQueryForward,
+        timeout: Duration,
+        still_valid: &dyn Fn() -> bool,
+    ) -> Result<StatsQueryReply, ForwardUnavailable> {
+        let _ = (target, request, timeout, still_valid);
+        Err(ForwardUnavailable::Unsupported)
+    }
     /// The leader and epoch the cluster-wide assignment of a partition
     /// names, for a node that holds no replica of it (`role` is then
     /// `Unavailable` and says nothing about who leads).
@@ -3025,6 +3679,18 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// coordinator with no view of its peers vouches for none of them.
     fn node_bridge_support(&self, nodes: &[String], probe_within: Duration) -> Vec<NodeForwarding> {
         let _ = probe_within;
+        vec![NodeForwarding::Unknown; nodes.len()]
+    }
+    /// Like `node_bridge_support` for any other `frames::BUS_FEATURE_*` bit
+    /// (`feature`), e.g. `BUS_FEATURE_MESSAGE_LOG`: a bridge kind a node has to
+    /// know before the bridge reaches it. Defaulted to `Unknown` for everything.
+    fn node_feature_support(
+        &self,
+        nodes: &[String],
+        probe_within: Duration,
+        feature: u32,
+    ) -> Vec<NodeForwarding> {
+        let _ = (probe_within, feature);
         vec![NodeForwarding::Unknown; nodes.len()]
     }
     /// How many partitions of this instance each node is the PREFERRED
@@ -3091,74 +3757,89 @@ pub struct PartitionStats {
     pub segments: u32,
 }
 
-/// One-second TUMBLING publish-rate window per (org, topic) - feeds
-/// `BusService::topic_rates` for `StatsSnapshot`'s `msgs_in_per_sec`/
-/// `bytes_in_per_sec` KPIs (PLAN §6.2, follow-up toru P task 3). Guarded by
-/// a single `parking_lot::Mutex` rather than raw atomics - the same shape
-/// `quota::TokenBucket` already uses for the identical `publish` hot path -
-/// because a lock held for a handful of integer ops is not the bottleneck a
-/// lock-free scheme would be worth the complexity for, and every other
-/// per-(org, topic) hot-path structure in this file (`TokenBucket`, dedup
-/// stores) already pays a `DashMap` lookup plus a lock of its own.
-struct RateWindow {
-    window_start_ms: i64,
-    msgs: u64,
+/// How a call of `publish` is counted in the traffic statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Counting {
+    /// As its source decides (`PublishSource::counts_call`): a call this node
+    /// accepted from its caller.
+    BySource,
+    /// Whatever the source: a call of an operator that is no forwarded half
+    /// (`dlq_retry`).
+    Always,
+    /// Not at all: a write inside a walk that is counted once as a whole
+    /// (`publish_each_quarantining`).
+    Never,
+    /// Unless the topic refused the records themselves: the run of a lane that
+    /// the caller walks record by record afterwards, and counts there.
+    UnlessRefused,
+}
+
+/// What a call of `publish` collects for the traffic statistics: the topic's
+/// cell once it is known, what the caller sent, and the sizes of it, which are
+/// added to the cell only when the call is taken (a refused call leaves no
+/// trace in the size histogram). One meter covers the whole call, including its
+/// retry after a leader transfer.
+struct PublishMeter {
+    counting: bool,
+    skip_refusals: bool,
+    started: Option<Instant>,
+    cell: Option<Arc<StatsCell>>,
+    records: u64,
     bytes: u64,
-    last_msgs_per_sec: u64,
-    last_bytes_per_sec: u64,
+    sizes: traffic::SizeTally,
 }
 
-struct RateCounter {
-    state: parking_lot::Mutex<RateWindow>,
-}
-
-impl RateCounter {
-    fn new(now_ms: i64) -> Self {
+impl PublishMeter {
+    fn start(mode: Counting, source: PublishSource<'_>) -> Self {
+        let counts = match mode {
+            Counting::BySource => source.counts_call(),
+            Counting::Always | Counting::UnlessRefused => true,
+            Counting::Never => false,
+        };
+        let counting = counts && traffic::enabled();
         Self {
-            state: parking_lot::Mutex::new(RateWindow {
-                window_start_ms: now_ms,
-                msgs: 0,
-                bytes: 0,
-                last_msgs_per_sec: 0,
-                last_bytes_per_sec: 0,
-            }),
+            counting,
+            skip_refusals: mode == Counting::UnlessRefused,
+            started: counting.then(Instant::now),
+            cell: None,
+            records: 0,
+            bytes: 0,
+            sizes: traffic::SizeTally::new(),
         }
     }
 
-    /// Called once per successful `publish` call (not per record) with the
-    /// accepted record/byte counts for THIS call. Rolls the window forward
-    /// exactly once per call, regardless of how many whole seconds elapsed,
-    /// since a caller that stopped publishing for a while should see the
-    /// PREVIOUS window's real count once, not a synthetic zero window
-    /// inserted for every second nobody called `record`.
-    fn record(&self, now_ms: i64, msgs: u64, bytes: u64) {
-        let mut w = self.state.lock();
-        if now_ms - w.window_start_ms >= 1000 {
-            w.last_msgs_per_sec = w.msgs;
-            w.last_bytes_per_sec = w.bytes;
-            w.window_start_ms = now_ms;
-            w.msgs = 0;
-            w.bytes = 0;
+    /// What one attempt of the call carries, as the caller sent it.
+    fn note_batch(&mut self, records: &[PublishRecord]) {
+        if !self.counting {
+            return;
         }
-        w.msgs += msgs;
-        w.bytes += bytes;
+        self.sizes.clear();
+        self.bytes = 0;
+        for r in records {
+            let len = r.payload.len() as u64;
+            self.sizes.add(len);
+            self.bytes += len;
+        }
+        self.records = records.len() as u64;
     }
 
-    /// Best-effort current rate, read independently of `record` (a topic
-    /// that just went idle must decay to 0 without needing another publish
-    /// to trigger the roll). Within the still-open window this reports the
-    /// PREVIOUS window's rate (the current one is not finished yet); once a
-    /// second window has fully elapsed with no new `record` call, the topic
-    /// is treated as idle and this reports 0.
-    fn rates(&self, now_ms: i64) -> (u64, u64) {
-        let w = self.state.lock();
-        let elapsed = now_ms - w.window_start_ms;
-        if elapsed < 1000 {
-            (w.last_msgs_per_sec, w.last_bytes_per_sec)
-        } else if elapsed < 2000 {
-            (w.msgs, w.bytes)
-        } else {
-            (0, 0)
+    /// Ends the call: one call, the records and bytes the caller sent, failed
+    /// when the call was refused or when records of it were diverted to the
+    /// dead-letter topic. A call refused before its topic was known has no key
+    /// and is not counted.
+    fn finish(self, result: &Result<PublishResult, BusServiceError>) {
+        let (Some(started), Some(cell)) = (self.started, self.cell) else {
+            return;
+        };
+        let dur_us = traffic::elapsed_us(started);
+        match result {
+            Ok(done) => {
+                cell.record_sizes(&self.sizes);
+                let diverted = done.schema_rejected > 0 || done.schema_dropped > 0;
+                cell.record_call(self.records, self.bytes, Some(dur_us), diverted);
+            }
+            Err(e) if self.skip_refusals && is_record_refusal(e) => {}
+            Err(_) => cell.record_call(self.records, self.bytes, Some(dur_us), true),
         }
     }
 }
@@ -3216,8 +3897,9 @@ pub struct BusInitConfig {
     pub partition_handle_lru: Option<usize>,
     /// M2 (PLAN-M2 §1e): how long `publish` blocks in `await_acks` for a
     /// target partition's `acks` policy to be satisfied before returning
-    /// `BusServiceError::AckTimeout` (still wrapped in `PartialPublish` -
-    /// see `publish`'s own comment on that call site). Unused whenever no
+    /// `BusServiceError::AckTimeout` (wrapped in `PartialPublish`, with the
+    /// partition in `uncertain`, when another group of the call landed - see
+    /// `publish`'s own comment on that call site). Unused whenever no
     /// coordinator is installed (`replication` is `None`) - RF=1's publish
     /// path never calls `await_acks` at all. PLAN-M2's own default is 30 s
     /// (`DEFAULT_PUBLISH_ACK_TIMEOUT`); every test in this file that never
@@ -3514,7 +4196,14 @@ pub struct BusService {
     /// `topics::config_generation()` read before it was loaded: a change
     /// another node made, applied here by the sync materializer, moves that
     /// counter and retires every entry at once.
-    topic_config_cache: DashMap<TopicKey, (u64, Arc<topics::TopicConfig>)>,
+    ///
+    /// The third element is the topic's publish statistics cell, set the
+    /// first time `publish` asks for it (`topic_config_with_stats`) and by
+    /// nothing else: it lives here so that `publish`, which looks the config up
+    /// anyway, reaches its counters without a second lookup or an allocation,
+    /// and a topic that is only read never gets one.
+    topic_config_cache:
+        DashMap<TopicKey, (u64, Arc<topics::TopicConfig>, OnceLock<Arc<StatsCell>>)>,
     /// PLAN-F3 §4.2: compiled-validator cache, keyed `(org_id, subject)`.
     /// `resolve_validator` re-reads the subject as soon as its captured
     /// `ResolvedSchema::generation` no longer matches
@@ -3630,7 +4319,7 @@ pub struct BusService {
     /// Shared with every `ConsumerHandle` this service opens - see
     /// `OffsetResets`' doc.
     offset_resets: Arc<OffsetResets>,
-    /// `org_id -> purge count`, bumped by `purge_org`. A `ConsumerHandle`
+    /// `org_id -> purge count`, bumped by `block_org`. A `ConsumerHandle`
     /// snapshots the current count for its org at `open_consumer` time; if
     /// a later `commit`/`seek_to_earliest` observes a different count, the
     /// whole org was purged (GDPR/RODO) after this handle was opened, and
@@ -3657,29 +4346,23 @@ pub struct BusService {
     /// Populated in `open_consumer`'s phase 2, one entry appended per
     /// `(org, topic, partition)` key.
     ///
-    /// Exists ONLY to make `delete_topic`/`purge_org`'s `detach()` reach a
-    /// consumer's clone even after `run_retention_sweep` has already
-    /// removed that key from `partitions` (see the module doc's PARTITION
-    /// HANDLE LIFETIME section) - without it, a consumer opened while a key
-    /// was temporarily absent from `partitions` would hold a partition
-    /// `delete_topic`/`purge_org` can no longer reach through the main map,
-    /// silently serving a deleted/purged org's data. Entries are pruned
+    /// Makes `delete_topic`/`purge_org`'s `detach()` reach a consumer's clone
+    /// whatever became of that key in `partitions` - a consumer they miss
+    /// would silently serve a deleted/purged org's data. Entries are pruned
     /// opportunistically: every push first drops dead (already-upgraded-to-
     /// `None`) weak refs for that key, so this never accumulates one entry
     /// per HISTORICAL `open_consumer` call, only one per still-live handle.
     consumer_partitions: Arc<DashMap<PartitionKey, Vec<tentaflow_bus::WeakPartition>>>,
-    /// Per-(org, topic) publish-rate window (`RateCounter`'s doc) - feeds
-    /// `topic_rates`/`StatsSnapshot`'s `msgs_in_per_sec`/`bytes_in_per_sec`.
-    publish_rates: DashMap<TopicKey, RateCounter>,
     /// M2 (PLAN-M2 §1e): injected replication backend, set once via
-    /// `set_replication` after mesh startup. `None` (the default) means M1
+    /// `set_replication` after mesh startup. `Alone` (the default) means M1
     /// behavior: every `publish`/`open_consumer`/`fetch`/`commit` call runs
-    /// exactly as it did before M2. `parking_lot::RwLock` rather than
-    /// `ArcSwapOption`: `arc_swap::RefCnt` is only implemented for `Arc<T>`
-    /// with `T: Sized` (`arc-swap` 1.7's `ref_cnt.rs`), so it cannot hold
-    /// `Arc<dyn ReplicationCoordinator>` at all; a swap here happens at most
-    /// once per process lifetime, so an uncontended `RwLock` read on the hot
-    /// path costs nothing worth avoiding that for.
+    /// exactly as it did before M2; `Awaiting` refuses them until the
+    /// coordinator is installed (see `ReplicationState`). `parking_lot::RwLock`
+    /// rather than `ArcSwapOption`: `arc_swap::RefCnt` is only implemented for
+    /// `Arc<T>` with `T: Sized` (`arc-swap` 1.7's `ref_cnt.rs`), so it cannot
+    /// hold `Arc<dyn ReplicationCoordinator>` at all; a swap here happens at
+    /// most once per process lifetime, so an uncontended `RwLock` read on the
+    /// hot path costs nothing worth avoiding that for.
     ///
     /// Wrapped in its own `Arc` (wave 2, agent S) - not just the inner
     /// `RwLock` - so `open_consumer` can hand every `ConsumerHandle` a clone
@@ -3688,7 +4371,7 @@ pub struct BusService {
     /// swapped after a handle was opened must be visible to that handle's
     /// next `fetch`/`commit` `role()` check immediately, not only to a
     /// freshly opened one.
-    replication: Arc<parking_lot::RwLock<Option<Arc<dyn ReplicationCoordinator>>>>,
+    replication: Arc<parking_lot::RwLock<ReplicationState>>,
     /// M2 (PLAN-M2 §1e, `create_topic`'s replica placement / `delete_topic`'s
     /// cleanup): the ledger-backed assignment store, set once via
     /// `set_assignment_store` - separate from `replication` because a node
@@ -3749,6 +4432,8 @@ pub struct BusService {
     /// measured a topic just before it was deleted cannot write rows back
     /// after the delete removed them.
     lag_history_lock: parking_lot::Mutex<()>,
+    /// What the other nodes last said about their bridges, per org (TB-05).
+    stats_peer_bridges: replication::stats_forward::PeerBridgeCache,
     /// Test-only synchronization point: if set, taken and invoked exactly
     /// once, right after `open_consumer`'s phase 1 completes (before phase
     /// 2's side effects and the purge-epoch re-check) - lets a test
@@ -3872,22 +4557,30 @@ struct LocalTopicPurge {
 }
 
 /// Whether `dir` looks like a topic's log directory: it holds a partition
-/// directory (`pNNNN`) or an incarnation marker.
-fn holds_a_topic_log(dir: &std::path::Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
+/// directory (`pNNNN`) or an incarnation marker. Only a missing directory
+/// holds nothing: one that cannot be read is an error.
+fn holds_a_topic_log(dir: &std::path::Path) -> std::io::Result<bool> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
     };
-    entries.flatten().any(|entry| {
+    for entry in entries {
+        let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
-            return false;
+            continue;
         };
-        name == TOPIC_INCARNATION_FILE
-            || (entry.file_type().is_ok_and(|t| t.is_dir())
-                && name
-                    .strip_prefix('p')
-                    .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit())))
-    })
+        if name == TOPIC_INCARNATION_FILE
+            || (name
+                .strip_prefix('p')
+                .is_some_and(|n| n.len() == 4 && n.bytes().all(|b| b.is_ascii_digit()))
+                && entry.file_type()?.is_dir())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `<topic_dir>/incarnation`: the `topic_generation` of the incarnation the
@@ -4094,8 +4787,7 @@ impl BusService {
             leader_since: DashMap::new(),
             dedup_expected_rate_per_sec: cfg.dedup_expected_rate_per_sec,
             consumer_partitions: Arc::new(DashMap::new()),
-            publish_rates: DashMap::new(),
-            replication: Arc::new(parking_lot::RwLock::new(None)),
+            replication: Arc::new(parking_lot::RwLock::new(ReplicationState::Alone)),
             assignment_store: parking_lot::RwLock::new(None),
             leader_balance_run: parking_lot::Mutex::new(()),
             leader_return: leader_return::LeaderReturnState::default(),
@@ -4107,6 +4799,7 @@ impl BusService {
             binary_projector,
             lag_trends: DashMap::new(),
             lag_history_lock: parking_lot::Mutex::new(()),
+            stats_peer_bridges: Default::default(),
             #[cfg(test)]
             test_open_consumer_after_phase1: std::sync::Mutex::new(None),
             #[cfg(test)]
@@ -4123,17 +4816,19 @@ impl BusService {
         Ok(svc)
     }
 
-    /// Startup half of migration v173: removes the local state of every
-    /// topic directory whose `bus_topics` row is gone. Builds before v172
-    /// left such directories behind whenever a delete reached a node through
-    /// the ledger - the row went, the log stayed, and a later topic of the
-    /// same name would have reopened it. Runs before anything can open a
-    /// partition, so no handle exists yet.
+    /// Removes the local state of every topic directory whose topic is known to
+    /// be deleted. Builds before v239 left such directories behind whenever a
+    /// delete reached a node through the ledger. Runs before anything can open
+    /// a partition, so no handle exists yet.
     ///
-    /// Conservative on every doubt: a directory whose name is not a valid
-    /// org or topic name, that holds neither a partition directory nor an
-    /// incarnation marker, or whose row cannot be read, is left alone. A
-    /// topic whose row exists is never touched. Each removal is logged.
+    /// A missing row is no proof: a `tentaflow.db` that was restored, replaced
+    /// or has not caught up yet lists no topic either. A directory goes only
+    /// when this node recorded the delete of the incarnation it belongs to
+    /// (`core_materializer::topic_deleted_through`); any other one stays and
+    /// is named in the log. So does one whose name is not a valid org or topic
+    /// name, or that holds neither a partition directory nor an incarnation
+    /// marker. An organization that is deleted is cleared as a whole
+    /// (`services::org::erasure`).
     fn sweep_orphan_topic_dirs(&self) {
         let Ok(orgs) = std::fs::read_dir(&self.bus_dir) else {
             return;
@@ -4146,6 +4841,12 @@ impl BusService {
                 continue;
             };
             if topics::validate_org_id(&org_id).is_err() {
+                continue;
+            }
+            if !matches!(
+                crate::db::repository::erasures::org_is_deleted(&self.db, &org_id),
+                Ok(false)
+            ) {
                 continue;
             }
             let Ok(topic_dirs) = std::fs::read_dir(org.path()) else {
@@ -4163,21 +4864,17 @@ impl BusService {
                 {
                     continue;
                 }
-                if !holds_a_topic_log(&topic_dir.path()) {
+                if !holds_a_topic_log(&topic_dir.path()).unwrap_or(false) {
                     continue;
                 }
-                match crate::db::repository::bus_topic_get(
-                    &self.db,
-                    &self.instance_id,
-                    &org_id,
-                    &name,
-                ) {
-                    Ok(None) => {}
-                    Ok(Some(_)) => continue,
+                match self.log_of_a_deleted_topic(&org_id, &name) {
+                    Ok(true) => {}
+                    Ok(false) => continue,
                     Err(e) => {
                         tracing::warn!(
                             org_id, topic = %name, error = %e,
-                            "bus init: topic row unreadable; its log directory is left alone"
+                            "bus init: the topic of a log directory cannot be read; \
+                             the directory is left alone"
                         );
                         continue;
                     }
@@ -4191,8 +4888,7 @@ impl BusService {
                         ..
                     }) => tracing::info!(
                         org_id, topic = %name, offset_keys_purged, groups_purged,
-                        "bus init: removed the log of a topic deleted before this node \
-                         cleaned up after deletes (no topic row)"
+                        "bus init: removed the log of a topic this node knows is deleted"
                     ),
                     Ok(LocalTopicPurge {
                         log_removed: Err(e),
@@ -4210,6 +4906,36 @@ impl BusService {
         }
     }
 
+    /// Whether the log directory of `name` belongs to an incarnation this node
+    /// recorded the delete of. `false` for a topic that exists and for one
+    /// nothing is known about.
+    fn log_of_a_deleted_topic(&self, org_id: &str, name: &str) -> Result<bool, BusServiceError> {
+        if crate::db::repository::bus_topic_get(&self.db, &self.instance_id, org_id, name)?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        let deleted_through = crate::sync::core_materializer::topic_deleted_through(
+            &self.db,
+            &self.instance_id,
+            org_id,
+            name,
+        )
+        .map_err(|e| BusServiceError::Db(e.to_string()))?;
+        let local = read_topic_incarnation(&self.bus_dir, org_id, name)?;
+        if deleted_through.is_some_and(|deleted| local <= deleted) {
+            return Ok(true);
+        }
+        tracing::warn!(
+            org_id,
+            topic = %name,
+            generation = local,
+            "bus init: a log directory belongs to no topic this node knows, and no delete of it \
+             is recorded here; it is left alone"
+        );
+        Ok(false)
+    }
+
     /// The TentaBus instance every table this service touches is scoped to.
     /// `dispatch/bus.rs` reads this rather than hardcoding its own copy.
     pub fn instance_id(&self) -> &str {
@@ -4218,8 +4944,8 @@ impl BusService {
 
     /// `self.instance_id` re-parsed as a `BusInstanceId` - used only by the
     /// handful of call sites INSIDE this file that build their own
-    /// `BusCallContext` for a broker-internal call (`publish_metrics_
-    /// rollup`) rather than reusing a caller-supplied one. `expect` is safe:
+    /// `BusCallContext` for a broker-internal call (`publish_bridge_status`)
+    /// rather than reusing a caller-supplied one. `expect` is safe:
     /// `self.instance_id` is always `BusInitConfig::instance_id.to_string()`
     /// (`new()`, above), itself already a validated `BusInstanceId`.
     fn typed_instance_id(&self) -> BusInstanceId {
@@ -4288,21 +5014,56 @@ impl BusService {
     ///
     /// Wave 2 (agent S): `publish`/`open_consumer`/`fetch`/`commit`/`peek`
     /// now read `self.replication` - see `role_check`/`preflight_publish`/
-    /// `await_publish_acks` below. `None` (never called, or a build with no
-    /// coordinator wired) keeps every one of those call paths byte-for-byte
-    /// identical to M1 (PLAN-M2 §4.1 A1).
+    /// `await_publish_acks` below. Never called on a node with no mesh
+    /// (`ReplicationState::Alone`), every one of those call paths stays
+    /// byte-for-byte identical to M1 (PLAN-M2 §4.1 A1).
     pub fn set_replication(&self, coordinator: Arc<dyn ReplicationCoordinator>) {
-        *self.replication.write() = Some(coordinator);
+        *self.replication.write() = ReplicationState::Installed(coordinator);
+    }
+
+    /// This engine's partitions wait for the coordinator: a mesh is configured
+    /// and replication is not installed yet (`ReplicationState::Awaiting`).
+    /// Leaves an installed coordinator in place.
+    pub fn await_replication(&self) {
+        let mut state = self.replication.write();
+        if matches!(*state, ReplicationState::Alone) {
+            *state = ReplicationState::Awaiting;
+        }
+    }
+
+    /// No coordinator is coming because this node is a deliberate single node
+    /// (`replication::router::set_mesh_expected(false)`): this engine serves
+    /// its partitions alone again. Never called for a configured mesh that
+    /// failed to start.
+    pub fn release_replication_wait(&self) {
+        let mut state = self.replication.write();
+        if matches!(*state, ReplicationState::Awaiting) {
+            *state = ReplicationState::Alone;
+        }
     }
 
     /// M2 (PLAN-M2 §1f): the ONE read accessor `dispatch/bus.rs`'s
     /// `ReplicaList`/`Reassign`/`LeaderTransfer` handlers need to reach the
-    /// injected coordinator - `None` means M1 behavior (RF=1, `hw == leo`,
-    /// no coordinator ever installed), which those handlers fall back to
+    /// injected coordinator - `None` means no coordinator is installed (RF=1,
+    /// `hw == leo`, or one still awaited), which those handlers fall back to
     /// with an honest single-node snapshot instead of erroring. A cheap
     /// `Arc` clone under an uncontended read lock, same cost profile as
     /// every other `self.replication.read()` this file adds in wave 2.
     pub fn replication(&self) -> Option<Arc<dyn ReplicationCoordinator>> {
+        self.replication.read().coordinator().cloned()
+    }
+
+    /// Whether this engine refuses its partitions because its coordinator is
+    /// still awaited (`ReplicationState::Awaiting`): the diagnostics say so
+    /// instead of showing the engine as a single node.
+    pub fn awaits_replication(&self) -> bool {
+        matches!(*self.replication.read(), ReplicationState::Awaiting)
+    }
+
+    /// Who decides this node's role, for the role checks: unlike
+    /// `replication`, it tells a node with no mesh from one whose coordinator
+    /// is still awaited.
+    fn replication_state(&self) -> ReplicationState {
         self.replication.read().clone()
     }
 
@@ -4362,17 +5123,17 @@ impl BusService {
         });
     }
 
-    /// Detaches every still-live `Partition` this service knows ANY
+    /// Closes every still-live `Partition` this service knows ANY
     /// `ConsumerHandle` is holding, across every org - `shutdown`'s own use
     /// (review finding F1/F3): unlike `detach_consumer_partitions` above
     /// (scoped to one org, used by `delete_topic`/`purge_org`), a full
     /// engine shutdown must reach every entry regardless of which org it
-    /// belongs to.
-    fn detach_all_consumer_partitions(&self) {
+    /// belongs to, and the directories stay (`Partition::close`).
+    fn close_all_consumer_partitions(&self) {
         self.consumer_partitions.retain(|_, weak_parts| {
             for w in weak_parts.iter() {
                 if let Some(part) = w.upgrade() {
-                    part.detach();
+                    part.close();
                 }
             }
             false
@@ -4442,8 +5203,9 @@ impl BusService {
     /// `stop_background_sweeper` - eagerly releases every OTHER resource
     /// this service can reach through `&self`: every cached partition
     /// handle this node opened for `publish`/`open_consumer` (`partitions`
-    /// - each carries its own writer thread + flock, `delete_topic`'s own
-    /// `detach()` loop is the model this reuses), every partition a still-
+    /// - each carries its own writer thread + flock; `Partition::close` writes
+    /// the last of its small files, since a handle somebody still holds writes
+    /// nothing after it), every partition a still-
     /// open `ConsumerHandle` is separately holding (`consumer_partitions`,
     /// weak-tracked precisely so this reaches handles the sweeper already
     /// dropped from `partitions` - see that field's doc), and the hot-path
@@ -4493,10 +5255,10 @@ impl BusService {
         self.sweeper_shutdown.store(true, Ordering::Release);
         self.flush_audit_windows();
         self.partitions.retain(|_, v| {
-            v.detach();
+            v.close();
             false
         });
-        self.detach_all_consumer_partitions();
+        self.close_all_consumer_partitions();
         self.dedup_stores.clear();
         self.round_robin.clear();
         self.topic_config_cache.clear();
@@ -4558,30 +5320,6 @@ impl BusService {
     /// bytes as well.
     fn clear_org_stored_bytes(&self, org_id: &str) {
         self.org_stored_bytes.remove(org_id);
-    }
-
-    /// Stored log bytes of ONE topic, summed over its partitions through the
-    /// engine (`partition_stored_bytes`). Best-effort: a partition that
-    /// cannot be opened is skipped and logged rather than aborting the
-    /// caller, which under-counts - the direction that admits publishes
-    /// rather than locking an org out.
-    ///
-    /// Opens (through `partition_handle`, so it joins any handle already
-    /// open) every partition of the topic, and is therefore an ADMIN-path
-    /// helper only: `delete_topic` calls it while it is about to detach and
-    /// remove those same handles anyway. Never called from `publish`.
-    fn topic_stored_bytes(&self, org_id: &str, topic: &str, cfg: &topics::TopicConfig) -> u64 {
-        let mut total: u64 = 0;
-        for p in 0..cfg.partitions {
-            match self.partition_handle(org_id, topic, p, cfg) {
-                Ok(part) => total = total.saturating_add(partition_stored_bytes(&part)),
-                Err(e) => tracing::warn!(
-                    org_id, topic, partition = p, error = %e,
-                    "topic_stored_bytes: partition unreadable; its bytes stay on the org's storage counter"
-                ),
-            }
-        }
-        total
     }
 
     /// One-shot startup measurement of `org_stored_bytes` for every org that
@@ -4837,25 +5575,59 @@ impl BusService {
         org_id: &str,
         topic: &str,
     ) -> Result<topics::TopicConfig, BusServiceError> {
+        self.cached_topic(org_id, topic, false).map(|(cfg, _)| cfg)
+    }
+
+    /// `topic_config`, with the topic's publish statistics cell. For the
+    /// publish path only: a topic that is merely looked at (a read, the admin
+    /// screens) must not get a key in the recorder.
+    fn topic_config_with_stats(
+        &self,
+        org_id: &str,
+        topic: &str,
+    ) -> Result<(topics::TopicConfig, Arc<StatsCell>), BusServiceError> {
+        self.cached_topic(org_id, topic, true)
+            .map(|(cfg, cell)| (cfg, cell.expect("the cell was asked for")))
+    }
+
+    fn cached_topic(
+        &self,
+        org_id: &str,
+        topic: &str,
+        want_cell: bool,
+    ) -> Result<(topics::TopicConfig, Option<Arc<StatsCell>>), BusServiceError> {
         let key = (org_id.to_string(), topic.to_string());
+        let cell_of = || traffic::recorder().topic_cell(&self.instance_id, org_id, topic);
         // Read before the row: a replicated change committed after this load
         // bumps past it, so the entry cached below is retired on the next call.
         let generation = topics::config_generation();
         if let Some(cached) = self.topic_config_cache.get(&key) {
             if cached.0 == generation {
-                return Ok((*cached.1).clone());
+                let cell = want_cell.then(|| cached.2.get_or_init(cell_of).clone());
+                return Ok(((*cached.1).clone(), cell));
             }
         }
         self.topic_config_db_loads.fetch_add(1, Ordering::Relaxed);
+        // A deleted organization is refused from the moment its status is here,
+        // whether or not its topic rows are gone yet. Every publish, read and
+        // look at a topic passes here, and a status that arrives retires the
+        // cached entries, so the hot path asks nothing.
+        if crate::db::repository::erasures::org_is_deleted(&self.db, org_id)? {
+            return Err(BusServiceError::OrganizationDeleted {
+                org_id: org_id.to_string(),
+            });
+        }
         let cfg =
             topics::get_topic(&self.db, &self.instance_id, org_id, topic)?.ok_or_else(|| {
                 BusServiceError::TopicNotFound {
                     name: topic.to_string(),
                 }
             })?;
+        let slot = OnceLock::new();
+        let cell = want_cell.then(|| slot.get_or_init(cell_of).clone());
         self.topic_config_cache
-            .insert(key, (generation, Arc::new(cfg.clone())));
-        Ok(cfg)
+            .insert(key, (generation, Arc::new(cfg.clone()), slot));
+        Ok((cfg, cell))
     }
 
     /// Removes `topic`'s cached config, if any, so the next `topic_config`
@@ -4905,6 +5677,7 @@ impl BusService {
             }
         });
         self.detach_consumer_partitions(org_id, Some(name));
+        self.wait_for_commits(org_id);
         // Dedup stores are mmapped: dropping the `Arc` here unmaps the file
         // before it is unlinked below, rather than leaving the mapping open
         // against a deleted inode.
@@ -4952,6 +5725,23 @@ impl BusService {
         })
     }
 
+    /// Waits out every commit of `org_id` that is being written. A commit checks
+    /// under its group's mutex that its partition is still attached, so after
+    /// the partitions are detached and this returns no commit can write an
+    /// offset of the deleted topic behind the purge - a topic created again
+    /// under the name would start its groups there and skip records.
+    fn wait_for_commits(&self, org_id: &str) {
+        let locks: Vec<_> = self
+            .commit_locks
+            .iter()
+            .filter(|e| e.key().0 == org_id)
+            .map(|e| Arc::clone(e.value()))
+            .collect();
+        for lock in locks {
+            drop(lock.lock());
+        }
+    }
+
     /// Makes sure the local log of `topic` belongs to incarnation
     /// `topic_generation` before any handle is opened on it from disk -
     /// every such open goes through `partition_handle`, whichever path asks
@@ -4977,6 +5767,31 @@ impl BusService {
         topic_generation: u64,
     ) -> Result<(), BusServiceError> {
         let _incarnation = self.topic_incarnation_lock.lock();
+        // A call that read the topic before its delete reached this node gets
+        // here after the data was removed: without this it would make the
+        // directory of a deleted topic again, with nothing left to remove it.
+        // Asked under the lock the removal holds, and only on the first open
+        // of a topic.
+        match crate::db::repository::bus_topic_get(&self.db, &self.instance_id, org_id, topic)? {
+            Some(row) if row.generation == topic_generation => {}
+            // Made again meanwhile: stamping the asked one would claim the name
+            // for an incarnation that is gone.
+            Some(row) if row.generation > topic_generation => {
+                self.invalidate_topic_config_cache(org_id, topic);
+                return Err(BusServiceError::PartitionUnavailable {
+                    reason: format!(
+                        "topic '{topic}' was asked for incarnation {topic_generation}, \
+                         the topic is at {}",
+                        row.generation
+                    ),
+                });
+            }
+            _ => {
+                return Err(BusServiceError::TopicNotFound {
+                    name: topic.to_string(),
+                })
+            }
+        }
         let local = read_topic_incarnation(&self.bus_dir, org_id, topic)?;
         if local == topic_generation {
             self.topic_incarnations
@@ -4988,7 +5803,12 @@ impl BusService {
         // now would take what the current incarnation already keeps outside
         // the log (a consumer group opened before the first write, a dedup
         // store) with it.
-        if local == 0 && !holds_a_topic_log(&topics::topic_dir(&self.bus_dir, org_id, topic)) {
+        let topic_dir = topics::topic_dir(&self.bus_dir, org_id, topic);
+        let first_open = local == 0
+            && !holds_a_topic_log(&topic_dir).map_err(|e| BusServiceError::PartitionUnavailable {
+                reason: format!("reading the log directory {}: {e}", topic_dir.display()),
+            })?;
+        if first_open {
             write_topic_incarnation(&self.bus_dir, org_id, topic, topic_generation).map_err(
                 |e| BusServiceError::PartitionUnavailable {
                     reason: format!("recording the incarnation of topic '{topic}': {e}"),
@@ -5039,6 +5859,49 @@ impl BusService {
             "bus: dropped the local log of a deleted topic incarnation"
         );
         Ok(())
+    }
+
+    /// A removal of the topic's data that ran between the incarnation check of
+    /// `partition_handle` and its open took every handle there was, not the one
+    /// that open then made - which would keep a directory of the deleted topic,
+    /// without a marker and with nothing left to remove it. The removal drops
+    /// the incarnation this process recorded, so a record that no longer names
+    /// `topic_generation` says it ran; the fresh handle goes then, and with it
+    /// the directory, unless a later incarnation already claimed the name.
+    fn drop_handle_of_a_removed_incarnation(
+        &self,
+        key: &(String, String, u32),
+        topic_generation: u64,
+    ) -> Result<(), BusServiceError> {
+        let (org_id, topic, _) = key;
+        let recorded = |service: &Self| {
+            service
+                .topic_incarnations
+                .get(&(org_id.clone(), topic.clone()))
+                .map(|g| *g)
+        };
+        if recorded(self) == Some(topic_generation) {
+            return Ok(());
+        }
+        let _incarnation = self.topic_incarnation_lock.lock();
+        let now = recorded(self);
+        if now == Some(topic_generation) {
+            return Ok(());
+        }
+        if let Some((_, part)) = self.partitions.remove(key) {
+            part.detach();
+        }
+        let dir = topics::topic_dir(&self.bus_dir, org_id, topic);
+        if now.is_none() && !dir.join(TOPIC_INCARNATION_FILE).exists() {
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(org_id, topic, error = %e, "bus: a directory opened for a deleted topic was not removed");
+                }
+            }
+        }
+        Err(BusServiceError::TopicNotFound {
+            name: topic.clone(),
+        })
     }
 
     /// Stored bytes of every partition this topic has on disk, in the unit
@@ -5107,14 +5970,10 @@ impl BusService {
     /// On a cache MISS, first checks `consumer_partitions` (see that
     /// field's doc) for a still-live `Partition` a `ConsumerHandle` is
     /// already holding for this exact key before opening a fresh one from
-    /// disk. Without this, `run_retention_sweep`'s cleanup - which removes
-    /// a `self.partitions` entry it opened for itself, even when a
-    /// consumer grabbed the SAME key while the sweep was in flight and is
-    /// still holding its own live clone - would leave the NEXT caller
-    /// racing that consumer's still-held directory flock: a fresh
-    /// `Partition::open` on the same directory fails with `PartitionLocked`
-    /// (a real, if transient, outage) instead of transparently rejoining
-    /// the handle that is already open and already accepting writes.
+    /// disk: a second `Partition::open` on the same directory fails with
+    /// `PartitionLocked` (a real outage) for as long as the first handle
+    /// lives. An entry somebody holds does not leave `self.partitions` in the
+    /// first place (`close_if_unused`).
     fn partition_handle(
         &self,
         org_id: &str,
@@ -5132,6 +5991,7 @@ impl BusService {
         if checked != Some(cfg.generation) {
             self.ensure_topic_incarnation(org_id, topic, cfg.generation)?;
         }
+        let mut opened = false;
         let part = {
             let entry = self.partitions.entry(key.clone()).or_try_insert_with(|| {
                 if let Some(live) = self
@@ -5142,6 +6002,7 @@ impl BusService {
                     return Ok(live);
                 }
                 let dir = topics::partition_dir(&self.bus_dir, org_id, topic, partition);
+                opened = true;
                 tentaflow_bus::Partition::open(
                     &dir,
                     tentaflow_bus::RollPolicy::default(),
@@ -5151,6 +6012,9 @@ impl BusService {
             })?;
             entry.clone()
         };
+        if opened {
+            self.drop_handle_of_a_removed_incarnation(&key, cfg.generation)?;
+        }
         // M2 (PLAN-M2 §1e, A9 debt): record this access and, if
         // `partition_handle_lru` is configured, evict idle handles above
         // the cap. `None` - which is every construction in the tree,
@@ -5209,11 +6073,21 @@ impl BusService {
                     PartitionRole::Unavailable { .. } => {}
                 }
             }
-            if self.partitions.remove(&key).is_some() {
+            if self.close_if_unused(&key) {
                 self.partition_access.remove(&key);
                 to_evict -= 1;
             }
         }
+    }
+
+    /// Lets go of the handle of `key` unless somebody else holds it too - a
+    /// replica, a publish, a consumer. The removal of a topic or an organization
+    /// has to reach every handle that lives (`Partition::detach`), and the next
+    /// caller must get that handle: its directory cannot be opened twice.
+    fn close_if_unused(&self, key: &PartitionKey) -> bool {
+        self.partitions
+            .remove_if(key, |_, part| !part.is_shared())
+            .is_some()
     }
 
     /// Opens (or returns the already-open) dedup store for `(org, topic)`.
@@ -6128,7 +7002,7 @@ impl BusService {
     }
 
     /// Get-or-create for a broker-owned internal topic (`__dlq.<topic>`,
-    /// `__bus.metrics`) that ALSO places its partitions.
+    /// `__bus.bridge-status`) that ALSO places its partitions.
     ///
     /// `topics::create_internal_topic` only writes the topic row; the
     /// placement half lives in `BusService::create_topic`, which internal
@@ -6136,7 +7010,7 @@ impl BusService {
     /// was listed in the UI but had zero rows in
     /// `bus_partition_assignments`, so `publish`'s preflight found no
     /// leader and refused every write with `NotLeader (leader_node_id=None,
-    /// leader_epoch=0)`: the metrics rollup failed once a second forever,
+    /// leader_epoch=0)`: the broker's own once-a-second writes failed forever,
     /// and every DLQ write - a consumer's delivery failure and a schema
     /// quarantine alike - landed in the non-fatal error branch instead of
     /// the DLQ. Found on a live node 06.09.2026, 450 refusals in five
@@ -6168,7 +7042,7 @@ impl BusService {
         // Same reason as `create_topic_audited`: an existing incarnation
         // passes straight through, a new one drops a deleted one's log first.
         self.ensure_topic_incarnation(&ctx.org_id, name, cfg.generation)?;
-        self.place_unplaced_partitions(&ctx.org_id, &cfg, env);
+        self.place_unplaced_partitions(&ctx.org_id, &cfg, env, true);
         Ok(cfg)
     }
 
@@ -6186,20 +7060,25 @@ impl BusService {
     /// node.
     /// Best-effort and silent on success: the caller's own audit row (or,
     /// for an internal topic, none) carries what changed.
+    ///
+    /// `lead_unplaced: false` (the pass after replication starts,
+    /// `place_unplaced_topics`) leaves a topic with nothing placed alone and
+    /// returns `false` for it; otherwise returns `true`.
     fn place_unplaced_partitions(
         &self,
         org_id: &str,
         cfg: &topics::TopicConfig,
         env: NodeEnvironment,
-    ) {
+        lead_unplaced: bool,
+    ) -> bool {
         let Some(store) = self.assignment_store() else {
-            return;
+            return true;
         };
         let Some(placement) = self.resolve_topic_placement(org_id, env) else {
-            return;
+            return true;
         };
         if placement.local_node_id.is_empty() {
-            return;
+            return true;
         }
         let existing = match store.list_for_topic(&self.instance_id, org_id, &cfg.name) {
             Ok(rows) => rows,
@@ -6209,14 +7088,14 @@ impl BusService {
                     "topic placement: cannot read existing partition assignments; \
                      leaving placement alone"
                 );
-                return;
+                return true;
             }
         };
         let missing: Vec<u32> = (0..cfg.partitions)
             .filter(|p| !existing.iter().any(|a| a.partition == *p))
             .collect();
         if missing.is_empty() {
-            return;
+            return true;
         }
         let source_rows = cfg
             .name
@@ -6267,6 +7146,7 @@ impl BusService {
                         ));
                     }
                 }
+                None if !lead_unplaced => return false,
                 None => {
                     let leader = &placement.local_node_id;
                     let others = placement_pool(leader, &placement.same_env, leader);
@@ -6282,6 +7162,89 @@ impl BusService {
             org_id, topic = %cfg.name, placed, missing = missing.len(),
             "placed partitions that had no assignment"
         );
+        true
+    }
+
+    /// The partitions of `cfg` that have no assignment row: no node holds a
+    /// copy of them or leads them, as `place_unplaced_topics` leaves a topic
+    /// with nothing placed. Short of every copy the topic is configured
+    /// with, so the replica view and the alarm count them. `None` when it
+    /// cannot be told: no assignment store (no mesh), or its rows could not
+    /// be read.
+    pub fn unplaced_partitions(&self, org_id: &str, cfg: &topics::TopicConfig) -> Option<Vec<u32>> {
+        let store = self.assignment_store()?;
+        let rows = match store.list_for_topic(&self.instance_id, org_id, &cfg.name) {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(
+                    org_id, topic = %cfg.name, error = %e,
+                    "cannot read the partition assignments; partitions without one \
+                     are not counted"
+                );
+                return None;
+            }
+        };
+        Some(
+            (0..cfg.partitions)
+                .filter(|p| !rows.iter().any(|a| a.partition == *p))
+                .collect(),
+        )
+    }
+
+    /// W2: proposes an assignment for every partition of this engine's
+    /// topics that has none, once the assignment store and the coordinator
+    /// are installed (`replication::init`): partitions added or created while
+    /// the engine waited for them, or whose proposal failed. Each follows the
+    /// placement of its topic's other partitions (a dead-letter partition,
+    /// its source's), as `place_unplaced_partitions` does. Idempotent.
+    ///
+    /// A topic with nothing placed at all is not led by this node here: its
+    /// placement may still be on its way through the ledger from the node
+    /// that made it, and a proposal that won over it could cut that node's
+    /// copy. It is named in the log; any change of the topic's settings on
+    /// the node that should lead it places it (`update_topic`). Returns the
+    /// names of such topics.
+    pub fn place_unplaced_topics(&self) -> Vec<String> {
+        if self.assignment_store().is_none() {
+            return Vec::new();
+        }
+        let env = crate::services::environment::get_node_environment(&self.db);
+        let orgs = match crate::db::repository::bus_topic_org_ids(&self.db, &self.instance_id) {
+            Ok(orgs) => orgs,
+            Err(e) => {
+                tracing::warn!(
+                    instance = %self.instance_id, error = %e,
+                    "topic placement: cannot list the organizations with topics; \
+                     partitions without an assignment stay unplaced"
+                );
+                return Vec::new();
+            }
+        };
+        let mut unplaced = Vec::new();
+        for org_id in orgs {
+            let configs = match topics::list_topics(&self.db, &self.instance_id, &org_id) {
+                Ok(configs) => configs,
+                Err(e) => {
+                    tracing::warn!(
+                        org_id, error = %e,
+                        "topic placement: cannot list the topics; their partitions \
+                         without an assignment stay unplaced"
+                    );
+                    continue;
+                }
+            };
+            for cfg in configs {
+                if !self.place_unplaced_partitions(&org_id, &cfg, env, false) {
+                    tracing::warn!(
+                        org_id, topic = %cfg.name,
+                        "topic has no partition placed: not placed here, change its \
+                         settings on the node that should lead it"
+                    );
+                    unplaced.push(format!("{org_id}/{}", cfg.name));
+                }
+            }
+        }
+        unplaced
     }
 
     /// Admin-plane topic creation, audited as `bus.topic.create`. The
@@ -6314,7 +7277,7 @@ impl BusService {
     /// Reserved `__`-prefixed topics never come through here - they are
     /// broker infrastructure created by `ensure_internal_topic`, and
     /// `topics::create_topic`'s user-name validation would reject them
-    /// anyway - so this gate can never stop a DLQ or `__bus.metrics` write.
+    /// anyway - so this gate can never stop a DLQ or `__bus.bridge-status` write.
     pub fn autocreate_topic(
         &self,
         ctx: &BusCallContext,
@@ -6430,6 +7393,30 @@ impl BusService {
             .authorize(ctx, BusAction::Admin, name)
             .map_err(|_| deny(BusAction::Admin, name))?;
         self.enforce_topic_resource_quota(&ctx.org_id, &opts)?;
+        // W2: while the coordinator is awaited no placement can be proposed,
+        // and nothing would place the topic's partitions later: they would
+        // stay without a leader, every write refused. Created once
+        // replication runs instead (retryable).
+        match self.replication_state() {
+            ReplicationState::Awaiting => {
+                return Err(BusServiceError::PartitionUnavailable {
+                    reason: "replication on this node has not started yet; create the topic \
+                             again once it runs"
+                        .to_string(),
+                });
+            }
+            // R3: a node with no mesh holds one copy of everything, so a
+            // topic of more would be acknowledged on one disk.
+            ReplicationState::Alone => {
+                if let Some(copies) = opts.replication_factor.filter(|rf| *rf >= 2) {
+                    return Err(BusServiceError::ReplicationNeedsMesh {
+                        topic: name.to_string(),
+                        copies: copies.min(topics::MAX_REPLICATION_FACTOR),
+                    });
+                }
+            }
+            ReplicationState::Installed(_) => {}
+        }
         opts.created_by = ctx.actor.clone();
         let env = crate::services::environment::get_node_environment(&self.db);
 
@@ -6448,8 +7435,14 @@ impl BusService {
         if let Some(resolved) = self.resolve_topic_placement(&ctx.org_id, env) {
             let requested_rf = opts.replication_factor;
             if requested_rf.is_none() {
+                // R1: the factor the cluster gives it, peers that are down
+                // now included. Placement takes the reachable ones only
+                // (`build_replica_set`), so a shortfall stays visible against
+                // the stored factor - the console and Zabbix alarm on it and
+                // "Uzupełnij kopie" adds the missing replicas - instead of the
+                // factor being lowered to what was placed.
                 opts.replication_factor = Some(default_rf_for_nodes(healthy_node_count(
-                    resolved.same_env.len(),
+                    resolved.same_env.len() + resolved.unreachable.len(),
                 )));
             }
             if !resolved.local_node_id.is_empty() {
@@ -6565,6 +7558,19 @@ impl BusService {
         let before = topics::get_topic(&self.db, &self.instance_id, &ctx.org_id, name)
             .ok()
             .flatten();
+        // R3: a node with no mesh holds one copy, so it raises no topic to
+        // more. A topic that has more from before keeps its setting.
+        if matches!(self.replication_state(), ReplicationState::Alone) {
+            if let Some(copies) = opts.replication_factor.filter(|rf| *rf >= 2) {
+                let copies = copies.min(topics::MAX_REPLICATION_FACTOR);
+                if before.as_ref().map(|b| b.replication_factor) != Some(copies) {
+                    return Err(BusServiceError::ReplicationNeedsMesh {
+                        topic: name.to_string(),
+                        copies,
+                    });
+                }
+            }
+        }
         let cfg = topics::update_topic(
             &self.db,
             &self.instance_id,
@@ -6582,11 +7588,11 @@ impl BusService {
         // failed when the topic was made has none either - any settings
         // change of the topic is the moment to place them all.
         let env = crate::services::environment::get_node_environment(&self.db);
-        self.place_unplaced_partitions(&ctx.org_id, &cfg, env);
+        self.place_unplaced_partitions(&ctx.org_id, &cfg, env, true);
         let durability_detail = match before {
             Some(b) => format!(
                 "partitions={}->{} durability={}->{} durability_class={}->{} \
-                 durability_explicit={}->{} description_changed={}",
+                 durability_explicit={}->{} description_changed={} ack_guarantee={}->{}",
                 b.partitions,
                 cfg.partitions,
                 b.durability.to_wire_string(),
@@ -6596,12 +7602,15 @@ impl BusService {
                 b.durability_explicit(),
                 cfg.durability_explicit(),
                 b.description != cfg.description,
+                b.ack_guarantee.as_str(),
+                cfg.ack_guarantee.as_str(),
             ),
             None => format!(
-                "durability={} durability_class={} durability_explicit={}",
+                "durability={} durability_class={} durability_explicit={} ack_guarantee={}",
                 cfg.durability.to_wire_string(),
                 cfg.durability_class().as_str(),
                 cfg.durability_explicit(),
+                cfg.ack_guarantee.as_str(),
             ),
         };
         let _ = crate::db::repository::log_audit(
@@ -6617,9 +7626,15 @@ impl BusService {
         Ok(cfg)
     }
 
-    /// Deletes the topic's DB row and best-effort removes its on-disk
-    /// directory. Every partition handle this service holds for the topic
-    /// - whether still in `self.partitions` or only reachable through a
+    /// Deletes the topic, and of it what this node keeps. The rows go first, in
+    /// one transaction that frees the name; what is on this node is then removed
+    /// by the incarnation that went (`clear_deleted_topic`), never by the name: a
+    /// flow that publishes meanwhile makes the topic again, and what it was
+    /// acknowledged is the new topic's. `expected` is the incarnation the caller
+    /// saw, if it says (`repository::bus_topic_delete`).
+    ///
+    /// Every partition handle this service holds for the topic - whether still
+    /// in `self.partitions` or only reachable through a
     /// live `ConsumerHandle` via `consumer_partitions` (see that field's
     /// doc: `run_retention_sweep` can have removed the `self.partitions`
     /// entry already) - is `detach()`ed before the directory is removed, so
@@ -6641,171 +7656,53 @@ impl BusService {
     ///
     /// A source topic takes its dead-letter topic (`__dlq.<name>`) with it -
     /// the messages parked there belong to the deleted topic, and a topic
-    /// re-created under the name must not start with them. The DLQ goes
-    /// FIRST, while the source still exists, so a failure leaves a delete
-    /// the caller can simply repeat; a DLQ re-created in between by a
-    /// delivery that ran out of attempts is removed after the source.
-    /// The topic's access entries and data-hiding rules are removed with its
-    /// row (`repository::bus_topic_delete`).
-    pub fn delete_topic(&self, ctx: &BusCallContext, name: &str) -> Result<(), BusServiceError> {
+    /// re-created under the name must not start with them. It goes in the same
+    /// transaction, and a delivery that runs out of attempts after it makes
+    /// none (`repository::bus_dlq_topic_create`). The topic's access entries and
+    /// data-hiding rules are removed with its row.
+    pub fn delete_topic(
+        &self,
+        ctx: &BusCallContext,
+        name: &str,
+        expected: Option<u64>,
+    ) -> Result<(), BusServiceError> {
         self.check_instance(ctx)?;
         topics::validate_org_id(&ctx.org_id)?;
         self.authorizer
             .authorize(ctx, BusAction::Admin, name)
             .map_err(|_| deny(BusAction::Admin, name))?;
-        if name.starts_with(dlq::DLQ_TOPIC_PREFIX) {
-            return self.remove_topic(ctx, name);
-        }
         // A route of a bridge to an external system names the topic: deleting
         // it would leave the route reading or writing nothing. Checked before
         // anything is removed, so the refusal changes nothing.
-        if let Some(bridge) =
-            bridge::store::bridge_using_topic(&self.db, &self.instance_id, &ctx.org_id, name)
-                .map_err(|e| BusServiceError::Db(e.to_string()))?
-        {
-            return Err(BusServiceError::TopicUsedByBridge {
-                topic: name.to_string(),
-                bridge,
-            });
-        }
-        let dlq_name = dlq::dlq_topic_name(name);
-        let dlq_exists = |svc: &Self| -> Result<bool, BusServiceError> {
-            let row = crate::db::repository::bus_topic_get(
-                &svc.db,
-                &svc.instance_id,
-                &ctx.org_id,
-                &dlq_name,
-            )?;
-            Ok(row.is_some())
-        };
-        if dlq_exists(self)? {
-            self.remove_topic(ctx, &dlq_name)?;
-        }
-        self.remove_topic(ctx, name)?;
-        match dlq_exists(self) {
-            Ok(false) => {}
-            Ok(true) => {
-                if let Err(e) = self.remove_topic(ctx, &dlq_name) {
-                    tracing::warn!(
-                        org_id = %ctx.org_id, topic = name, error = %e,
-                        "delete_topic: dead-letter topic re-created during the delete was not removed"
-                    );
-                }
+        if !name.starts_with(dlq::DLQ_TOPIC_PREFIX) {
+            if let Some(bridge) =
+                bridge::store::bridge_using_topic(&self.db, &self.instance_id, &ctx.org_id, name)
+                    .map_err(|e| BusServiceError::Db(e.to_string()))?
+            {
+                return Err(BusServiceError::TopicUsedByBridge {
+                    topic: name.to_string(),
+                    bridge,
+                });
             }
-            Err(e) => tracing::warn!(
-                org_id = %ctx.org_id, topic = name, error = %e,
-                "delete_topic: could not check for a re-created dead-letter topic"
-            ),
         }
-        Ok(())
+        self.remove_topic(ctx, name, expected)
     }
 
-    /// `delete_topic` for one topic, after the caller has been authorized.
-    fn remove_topic(&self, ctx: &BusCallContext, name: &str) -> Result<(), BusServiceError> {
-        // PLAN §7.1 `max_bytes`: measured BEFORE the `bus_topics` row goes,
-        // while `topic_config` can still say how many partitions to sum, and
-        // before the handles are detached below. SUBTRACTED, not "drop the
-        // org's entry": a missing entry reads as zero, so dropping it here
-        // would forgive every OTHER topic of this org at the same time.
-        // `0` when the topic's config cannot be read - the deletion still
-        // proceeds, the counter just keeps bytes it should have released
-        // until the next restart's seed.
-        let released_bytes = match self.topic_config(&ctx.org_id, name) {
-            Ok(cfg) => self.topic_stored_bytes(&ctx.org_id, name, &cfg),
-            // A topic that does not exist is `topics::delete_topic`'s error
-            // to report (it does, a few lines below): nothing to measure and
-            // nothing to warn about here.
-            Err(BusServiceError::TopicNotFound { .. }) => 0,
-            Err(e) => {
-                tracing::warn!(
-                    org_id = %ctx.org_id, topic = name, error = %e,
-                    "delete_topic: topic config unreadable; its bytes stay on the org's storage counter"
-                );
-                0
-            }
-        };
-        let removed_rules = topics::delete_topic(&self.db, &self.instance_id, &ctx.org_id, name)?;
-        // M2 (PLAN-M2 §1e): stop replication and drop this topic's
-        // assignments BEFORE detaching local handles/removing the
-        // directory below - a feeder/follower stream still running against
-        // a directory this call is about to `remove_dir_all` is exactly
-        // the ordering bug `delete_topic`'s own module history (N3-P1-1/
-        // N-P1-1) already fixed once for local handles; the coordinator
-        // side needs the same "stop first" discipline. `reassign(.., None,
-        // &[])` is this file's chosen "stop replicating this topic"
-        // signal (PLAN-M2 §1e's `reassign` doc: `partition: None` already
-        // means "every partition of this topic"; an empty replica set is
-        // not a real placement, so a coordinator implementation must read
-        // it as "tear down every stream for this topic" - documented here
-        // since `ReplicationCoordinator` has no dedicated "stop" method).
-        // Both steps are best-effort: a coordinator/store error must not
-        // block the topic delete itself from completing.
-        if let Some(coordinator) = self.replication() {
-            if let Err(e) = coordinator.reassign(&ctx.org_id, name, None, &[]) {
-                tracing::warn!(
-                    org_id = %ctx.org_id, topic = name, error = %e,
-                    "delete_topic: failed to stop replication before delete"
-                );
-            }
+    /// `delete_topic` after the caller has been authorized.
+    fn remove_topic(
+        &self,
+        ctx: &BusCallContext,
+        name: &str,
+        expected: Option<u64>,
+    ) -> Result<(), BusServiceError> {
+        let deleted =
+            topics::delete_topic(&self.db, &self.instance_id, &ctx.org_id, name, expected)?;
+        #[cfg(test)]
+        erasure::test_hooks::reach("topic_rows_deleted", &ctx.org_id, name);
+        for topic in &deleted {
+            self.clear_deleted_topic(ctx, topic);
         }
-        let assignments_deleted = match crate::db::repository::bus_assignment_delete_by_topic(
-            &self.db,
-            &self.instance_id,
-            &ctx.org_id,
-            name,
-        ) {
-            Ok(n) => n,
-            Err(e) => {
-                tracing::warn!(
-                    org_id = %ctx.org_id, topic = name, error = %e,
-                    "delete_topic: failed to delete partition assignments"
-                );
-                0
-            }
-        };
-        let LocalTopicPurge {
-            offset_keys_purged,
-            producer_seq_keys_purged,
-            discarded_keys_purged,
-            groups_purged,
-            log_removed,
-        } = {
-            let _incarnation = self.topic_incarnation_lock.lock();
-            self.purge_local_topic_state(&ctx.org_id, name)?
-        };
-        // The row is gone and every handle is detached, so the delete has
-        // happened; files that could not be removed now are an orphan
-        // directory the next start's sweep (`sweep_orphan_topic_dirs`)
-        // removes, and a re-created topic purges before its first open.
-        let released_bytes = match log_removed {
-            Ok(()) => released_bytes,
-            Err(e) => {
-                tracing::warn!(
-                    org_id = %ctx.org_id, topic = name, error = %e,
-                    "delete_topic: log directory not removed"
-                );
-                released_bytes.saturating_sub(self.topic_log_bytes(&ctx.org_id, name))
-            }
-        };
-        // The segments measured at the top of this call are gone now.
-        self.sub_org_stored_bytes(&ctx.org_id, released_bytes);
-        let _ = crate::db::repository::log_audit(
-            &self.db,
-            ctx.audit_actor().as_deref(),
-            None,
-            "bus.topic.delete",
-            Some(name),
-            Some(&audit_details(
-                &ctx.org_id,
-                Some(&format!(
-                    "offset_keys_purged={offset_keys_purged} producer_seq_keys_purged={producer_seq_keys_purged} discarded_keys_purged={discarded_keys_purged} groups_purged={groups_purged} assignments_deleted={assignments_deleted} acl_entries_removed={} field_policies_removed={}",
-                    removed_rules.acl_entries,
-                    removed_rules.field_policies.len(),
-                )),
-            )),
-            None,
-            None,
-        );
+        erasure::wake();
         Ok(())
     }
 
@@ -6853,8 +7750,7 @@ impl BusService {
         check_partition_in_range(topic, partition, &cfg)?;
         // Before the group row: a replica holds no row of a group it never
         // served, and "not found" would hide that the leader is elsewhere.
-        let coordinator = self.replication();
-        check_leader_role(&coordinator, &ctx.org_id, topic, partition)?;
+        check_leader_role(&self.replication_state(), &ctx.org_id, topic, partition)?;
         self.require_group_row(&ctx.org_id, group, topic)?;
         // Read straight off the partition: Admin is already authorized, and
         // `partition_stats` would additionally demand Consume.
@@ -6876,8 +7772,18 @@ impl BusService {
         let guard = lock.lock();
         // Again under the lock: leadership may have moved while this call
         // waited for it, and a follower's offset write is never read.
-        let coordinator = self.replication();
-        check_leader_role(&coordinator, &ctx.org_id, topic, partition)?;
+        let replication = self.replication_state();
+        check_leader_role(&replication, &ctx.org_id, topic, partition)?;
+        // And the topic: the removal of a deleted one waits this lock out after
+        // the row is gone (`wait_for_commits`), so an offset is never written
+        // behind it for a topic created again under the name.
+        if crate::db::repository::bus_topic_get(&self.db, &self.instance_id, &ctx.org_id, topic)?
+            .is_none_or(|row| row.generation != cfg.generation)
+        {
+            return Err(BusServiceError::TopicNotFound {
+                name: topic.to_string(),
+            });
+        }
         // `force_commit`, not `commit`: this is the one legitimate
         // path allowed to move an offset BACKWARD, gated on `bus.admin` and
         // audited right below - `commit`'s own monotonicity guard exists
@@ -6893,7 +7799,7 @@ impl BusService {
             partition,
         ));
         drop(guard);
-        if let Some(coordinator) = &coordinator {
+        if let Some(coordinator) = replication.coordinator() {
             coordinator.note_offset_commit(&ctx.org_id, group, topic, partition, offset, 0);
         }
         let _ = crate::db::repository::log_audit(
@@ -6922,6 +7828,17 @@ impl BusService {
         topic: &str,
         batch: PublishBatch,
     ) -> Result<PublishResult, BusServiceError> {
+        self.publish_counted(ctx, topic, batch, Counting::BySource)
+    }
+
+    /// `publish`, counted in the traffic statistics as `counting` says.
+    fn publish_counted(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        batch: PublishBatch,
+        counting: Counting,
+    ) -> Result<PublishResult, BusServiceError> {
         // A write that waited out a leader transfer at `preflight` finds this
         // node a follower when it is let through, and is refused naming the
         // new leader before anything was appended: the one retry sends it
@@ -6929,11 +7846,25 @@ impl BusService {
         // completed. Only a refusal made at `preflight` is retried (a refused
         // forward has had its own second attempt), and not when the new leader
         // is unreachable.
+        //
+        // The two attempts are ONE call in the statistics: one meter, timed
+        // from the first attempt to the end of the second, and only the
+        // outcome of the last one counts.
         let coordinator = self.replication();
         let retry = coordinator.as_ref().map(|_| batch.clone());
+        let mut meter = PublishMeter::start(counting, PublishSource::Local);
         PREFLIGHT_REFUSED.with(|flag| flag.set(false));
-        let first = self.publish_routed(ctx, topic, batch, None, false, PublishSource::Local, None);
-        match (first, coordinator, retry) {
+        let first = self.publish_routed_body(
+            ctx,
+            topic,
+            batch,
+            None,
+            false,
+            PublishSource::Local,
+            None,
+            &mut meter,
+        );
+        let result = match (first, coordinator, retry) {
             (
                 Err(BusServiceError::NotLeader {
                     leader_node_id: Some(leader),
@@ -6944,10 +7875,21 @@ impl BusService {
             ) if PREFLIGHT_REFUSED.with(|flag| flag.replace(false))
                 && coordinator.node_reachable(&leader) =>
             {
-                self.publish_routed(ctx, topic, batch, None, false, PublishSource::Local, None)
+                self.publish_routed_body(
+                    ctx,
+                    topic,
+                    batch,
+                    None,
+                    false,
+                    PublishSource::Local,
+                    None,
+                    &mut meter,
+                )
             }
             (first, ..) => first,
-        }
+        };
+        meter.finish(&result);
+        result
     }
 
     /// `publish` for a write the BROKER makes into `__dlq.<topic>` (the
@@ -6978,8 +7920,69 @@ impl BusService {
     ///
     /// `preassigned` is the partition of each record of `batch`, in order,
     /// chosen by the node that forwarded the call; `None` resolves them here.
+    ///
+    /// Records the call in the topic's publish statistics when this node is
+    /// the one that accepted it from its caller (`PublishSource::counts_call`):
+    /// a call forwarded here, or the local half of a forwarded one, is counted
+    /// by the node that took it in, so the total over a cluster is exact. A
+    /// call is what the caller sent: it counts the records and bytes it was
+    /// given whether it was taken or refused, and is an error when it was
+    /// refused (authorization of an existing topic included) or when records of
+    /// it were diverted to the dead-letter topic. A refusal before the topic is
+    /// known (no such topic) has no key to count under and is not recorded.
     #[allow(clippy::too_many_arguments)]
     fn publish_routed(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        batch: PublishBatch,
+        quarantine_partition: Option<u32>,
+        broker_dead_letter: bool,
+        source: PublishSource<'_>,
+        preassigned: Option<Vec<u32>>,
+    ) -> Result<PublishResult, BusServiceError> {
+        self.publish_routed_counted(
+            ctx,
+            topic,
+            batch,
+            quarantine_partition,
+            broker_dead_letter,
+            source,
+            preassigned,
+            Counting::BySource,
+        )
+    }
+
+    /// `publish_routed`, counted in the traffic statistics as `counting` says.
+    #[allow(clippy::too_many_arguments)]
+    fn publish_routed_counted(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        batch: PublishBatch,
+        quarantine_partition: Option<u32>,
+        broker_dead_letter: bool,
+        source: PublishSource<'_>,
+        preassigned: Option<Vec<u32>>,
+        counting: Counting,
+    ) -> Result<PublishResult, BusServiceError> {
+        let mut meter = PublishMeter::start(counting, source);
+        let result = self.publish_routed_body(
+            ctx,
+            topic,
+            batch,
+            quarantine_partition,
+            broker_dead_letter,
+            source,
+            preassigned,
+            &mut meter,
+        );
+        meter.finish(&result);
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn publish_routed_body(
         &self,
         ctx: &BusCallContext,
         topic: &str,
@@ -6988,9 +7991,11 @@ impl BusService {
         broker_dead_letter: bool,
         source: PublishSource<'_>,
         preassigned: Option<Vec<u32>>,
+        meter: &mut PublishMeter,
     ) -> Result<PublishResult, BusServiceError> {
         self.check_instance(ctx)?;
         topics::validate_org_id(&ctx.org_id)?;
+        meter.note_batch(&batch.records);
         let refusal_note = source.audit_note();
         self.authorizer
             .authorize(ctx, BusAction::Produce, topic)
@@ -7001,6 +8006,14 @@ impl BusService {
                     Some(topic),
                     refusal_note.as_deref(),
                 );
+                // A refusal to publish to a topic that exists is an error of
+                // that topic; one for a name that does not exist has no key.
+                if meter.counting {
+                    meter.cell = self
+                        .topic_config_with_stats(&ctx.org_id, topic)
+                        .ok()
+                        .map(|(_, cell)| cell);
+                }
                 deny(BusAction::Produce, topic)
             })?;
         if batch.records.is_empty() {
@@ -7008,7 +8021,8 @@ impl BusService {
                 "publish batch has no records".to_string(),
             ));
         }
-        let cfg = self.topic_config(&ctx.org_id, topic)?;
+        let (cfg, stats_cell) = self.topic_config_with_stats(&ctx.org_id, topic)?;
+        meter.cell = Some(stats_cell);
         self.check_environment(&cfg)?;
         for r in &batch.records {
             if r.payload.len() > cfg.max_inline_bytes {
@@ -7127,12 +8141,41 @@ impl BusService {
         // audited by its leader only, never twice. Whole-batch refusals
         // (authorization, size, field policy) have been made above, so such a
         // batch is still refused as a whole.
-        let coordinator = self.replication();
+        //
+        // A node still waiting for its coordinator appends nothing: the copy
+        // here may be another leader's replica (`ReplicationState::Awaiting`).
+        // Read once, with the coordinator used below, so a coordinator
+        // installed meanwhile cannot let this call append with no preflight.
+        let replication = self.replication_state();
+        if matches!(replication, ReplicationState::Awaiting) {
+            PREFLIGHT_REFUSED.with(|flag| flag.set(true));
+            return Err(awaiting_replication_error());
+        }
+        // R3: with no mesh the one copy here is all there is, and a write
+        // the topic acknowledges only on two or more would be acknowledged
+        // on this disk alone.
+        if matches!(replication, ReplicationState::Alone) {
+            let copies = cfg.write_rule().copies_required();
+            if copies >= 2 {
+                return Err(BusServiceError::ReplicationNeedsMesh {
+                    topic: topic.to_string(),
+                    copies,
+                });
+            }
+        }
+        let coordinator = replication.coordinator().cloned();
         let mut tags: Option<Vec<u32>> = preassigned;
-        let mut foreign: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
+        let mut foreign: Vec<ForeignGroup> = Vec::new();
         // Where each record kept here sat in the batch as it arrived (a split
         // for forwarding shrinks the batch; fates are told per original record).
         let mut kept_index: Option<Vec<usize>> = None;
+        // What became of each record of the call, by its position in the
+        // call: a partly applied publish names it, so its caller can tell
+        // which records were written and where (`PartialPublish::records`).
+        // Every record gets its partition below before anything is written;
+        // a record schema validation diverts is `Unknown` until its
+        // quarantine copy is written or known not to be.
+        let mut fates: Vec<RecordPlace> = vec![RecordPlace::Unknown; batch.records.len()];
         if tags.is_none() {
             if let Some(coordinator) = &coordinator {
                 if source.may_forward() && coordinator.can_forward_publish() {
@@ -7147,6 +8190,7 @@ impl BusService {
                         .zip(assigned)
                         .enumerate()
                     {
+                        fates[original] = RecordPlace::Partition(partition);
                         let here = *led_here.entry(partition).or_insert_with(|| {
                             matches!(
                                 coordinator.role(&ctx.org_id, topic, partition),
@@ -7158,9 +8202,16 @@ impl BusService {
                             kept_tags.push(partition);
                             kept_at.push(original);
                         } else {
-                            match foreign.iter_mut().find(|(p, _)| *p == partition) {
-                                Some((_, recs)) => recs.push(record),
-                                None => foreign.push((partition, vec![record])),
+                            match foreign.iter_mut().find(|g| g.partition == partition) {
+                                Some(group) => {
+                                    group.records.push(record);
+                                    group.at.push(original);
+                                }
+                                None => foreign.push(ForeignGroup {
+                                    partition,
+                                    records: vec![record],
+                                    at: vec![original],
+                                }),
                             }
                         }
                     }
@@ -7183,6 +8234,8 @@ impl BusService {
         let mut schema_rejected: u32 = 0;
         let mut schema_dropped: u32 = 0;
         let mut pending_quarantine: Vec<PublishRecord> = Vec::new();
+        // The position in the call of each record in `pending_quarantine`.
+        let mut quarantine_at: Vec<usize> = Vec::new();
         if cfg.validation != topics::ValidationMode::Off {
             let subject = cfg
                 .schema_id
@@ -7201,8 +8254,10 @@ impl BusService {
             let compiled = &resolved.compiled;
             let mut kept: Vec<PublishRecord> = Vec::with_capacity(batch.records.len());
             let mut kept_tags: Vec<u32> = Vec::new();
+            let mut kept_at: Vec<usize> = Vec::with_capacity(batch.records.len());
             let record_tags = tags.take();
             let mut violations: Vec<PublishRecord> = Vec::new();
+            let mut violation_at: Vec<usize> = Vec::new();
             // One allowance for the whole batch: per-record budgets would let
             // N hostile records cost N times the per-document cap.
             let mut work = schema_registry::ValidationBudget::for_batch(
@@ -7211,6 +8266,7 @@ impl BusService {
             );
             for (index, mut r) in std::mem::take(&mut batch.records).into_iter().enumerate() {
                 let tag = record_tags.as_ref().map(|t| t[index]);
+                let original = kept_index.as_ref().map_or(index, |at| at[index]);
                 // A document the check gave up on is quarantined or warned
                 // about like a violation, but under its own reason: it is
                 // not known to be invalid.
@@ -7239,6 +8295,7 @@ impl BusService {
                         r.schema_id = resolved.schema_ref_id;
                         kept.push(r);
                         kept_tags.extend(tag);
+                        kept_at.push(original);
                     }
                     Err((reason, detail)) => {
                         // A check that gave up is not a violation: it has
@@ -7272,6 +8329,7 @@ impl BusService {
                                 );
                                 kept.push(r);
                                 kept_tags.extend(tag);
+                                kept_at.push(original);
                             }
                             topics::ValidationMode::Dlq => {
                                 tracing::warn!(
@@ -7294,11 +8352,11 @@ impl BusService {
                                             reason.as_str()
                                         };
                                     dlq::mark_bridge_rejected(&mut copy, bridge_reason);
-                                    dlq::note_bridge_rejection(
-                                        kept_index.as_ref().map_or(index, |at| at[index]),
-                                    );
+                                    dlq::note_bridge_rejection(original);
                                 }
+                                fates[original] = RecordPlace::Unknown;
                                 violations.push(copy);
+                                violation_at.push(original);
                             }
                             topics::ValidationMode::Off => {
                                 unreachable!("guarded by the `cfg.validation != Off` check above")
@@ -7308,8 +8366,10 @@ impl BusService {
                 }
             }
             pending_quarantine = violations;
+            quarantine_at = violation_at;
             batch.records = kept;
             tags = record_tags.map(|_| kept_tags);
+            kept_index = Some(kept_at);
             if batch.records.is_empty() && foreign.is_empty() {
                 // Nothing is left to append, so nothing to wait for first.
                 if !pending_quarantine.is_empty() {
@@ -7318,6 +8378,8 @@ impl BusService {
                         topic,
                         &cfg,
                         std::mem::take(&mut pending_quarantine),
+                        &quarantine_at,
+                        &mut fates,
                         quarantine_partition,
                         source,
                     )?;
@@ -7330,6 +8392,7 @@ impl BusService {
                     schema_rejected,
                     schema_dropped,
                     fenced: 0,
+                    records: fates,
                 });
             }
         }
@@ -7353,7 +8416,7 @@ impl BusService {
             for r in batch
                 .records
                 .iter()
-                .chain(foreign.iter().flat_map(|(_, recs)| recs.iter()))
+                .chain(foreign.iter().flat_map(|g| g.records.iter()))
             {
                 compute_idempotency_dedup_key(expr_text, r, topic)?;
             }
@@ -7373,41 +8436,51 @@ impl BusService {
             Some(tags) => tags,
             None => self.resolve_partitions(&ctx.org_id, topic, &cfg, &batch),
         };
-        let mut groups: Vec<(u32, Vec<PublishRecord>)> = Vec::new();
-        for (record, partition) in batch.records.into_iter().zip(assigned) {
-            match groups.iter_mut().find(|(p, _)| *p == partition) {
-                Some((_, recs)) => recs.push(record),
-                None => groups.push((partition, vec![record])),
+        // Each group keeps the position in the call of each of its records:
+        // a record the loop below drops as a duplicate is told as such by
+        // that position, never as one of its partition.
+        let mut groups: Vec<(u32, Vec<PublishRecord>, Vec<usize>)> = Vec::new();
+        for (index, (record, partition)) in batch.records.into_iter().zip(assigned).enumerate() {
+            let position = kept_index.as_ref().map_or(index, |at| at[index]);
+            fates[position] = RecordPlace::Partition(partition);
+            match groups.iter_mut().find(|(p, _, _)| *p == partition) {
+                Some((_, recs, at)) => {
+                    recs.push(record);
+                    at.push(position);
+                }
+                None => groups.push((partition, vec![record], vec![position])),
             }
         }
 
         // M2 (PLAN-M2 §1e): fail fast, before any append, when this node is
         // not the leader (or lacks enough ISR) for a target partition.
-        // `None` (no coordinator installed - M1, or a build that never
-        // calls `set_replication`) skips this entirely: RF=1's publish path
-        // is byte-for-byte the M1 path (PLAN-M2 §4.1 A1).
+        // `None` (a node with no mesh, refused above while one is awaited)
+        // skips this entirely: RF=1's publish path is byte-for-byte the M1
+        // path (PLAN-M2 §4.1 A1).
         //
-        // The epoch each partition was admitted under travels to its append
-        // (`Partition::append_batch_as_leader`): leadership can move during
-        // the earlier partitions' quorum waits, and a write admitted in one
-        // term must not land in a log that meanwhile belongs to the next.
-        let mut admitted_epochs: Vec<(u32, u32)> = Vec::new();
+        // The term each partition was admitted under travels to its append
+        // (`Partition::append_batch_as_leader`) and on to its replica wait:
+        // leadership can move during the earlier partitions' quorum waits,
+        // and a write admitted in one term must not land in a log that
+        // meanwhile belongs to the next, nor be confirmed by acknowledgements
+        // of a log that took another record at its offset.
+        let mut admitted_terms: Vec<(u32, WriteTerm)> = Vec::new();
         if let Some(coordinator) = &coordinator {
-            for (partition, _) in &groups {
-                let epoch = coordinator
-                    .preflight(&ctx.org_id, topic, *partition, cfg.acks)
+            for (partition, _, _) in &groups {
+                let term = coordinator
+                    .preflight_rule(&ctx.org_id, topic, *partition, cfg.write_rule())
                     .map_err(|e| {
                         PREFLIGHT_REFUSED.with(|flag| flag.set(true));
                         map_repl_error(coordinator, &ctx.org_id, topic, *partition, e)
                     })?;
-                admitted_epochs.push((*partition, epoch));
+                admitted_terms.push((*partition, term));
             }
         }
 
-        let total_records: u32 = groups.iter().map(|(_, recs)| recs.len() as u32).sum();
+        let total_records: u32 = groups.iter().map(|(_, recs, _)| recs.len() as u32).sum();
         let total_bytes: u64 = groups
             .iter()
-            .flat_map(|(_, recs)| recs.iter())
+            .flat_map(|(_, recs, _)| recs.iter())
             .map(|r| r.payload.len() as u64)
             .sum();
         // PLAN §7.1 `max_bytes`: the org-wide STORAGE ceiling, checked
@@ -7452,6 +8525,17 @@ impl BusService {
             return Err(e);
         }
 
+        // Layer 2's persistent store is per-topic, not per-partition, so it
+        // is opened once and shared across every group below. Opened before
+        // the quarantine copies are written: a store that cannot be opened
+        // fails the call with nothing written anywhere, never after a copy
+        // landed in the DLQ with no word of it in the answer.
+        let dedup_handle = if cfg.idempotency_key.is_some() {
+            Some(self.dedup_store(&ctx.org_id, topic, &cfg)?)
+        } else {
+            None
+        };
+
         // The append is admitted: the leader and the ISR are there and the
         // quota is paid. Only now do the violating records go to the DLQ, so
         // a call refused above never leaves quarantine copies behind that its
@@ -7462,18 +8546,13 @@ impl BusService {
                 topic,
                 &cfg,
                 std::mem::take(&mut pending_quarantine),
+                &quarantine_at,
+                &mut fates,
                 quarantine_partition,
                 source,
             )?;
         }
 
-        // Layer 2's persistent store is per-topic, not per-partition, so it
-        // is opened once and shared across every group below.
-        let dedup_handle = if cfg.idempotency_key.is_some() {
-            Some(self.dedup_store(&ctx.org_id, topic, &cfg)?)
-        } else {
-            None
-        };
         // Catches a duplicate key appearing MORE THAN ONCE within this same
         // call, across groups sharing the same dedup store: two-phase
         // dedup (see below) only commits a key to the persistent store
@@ -7507,25 +8586,10 @@ impl BusService {
         let mut total_deduplicated = 0u32;
         let mut total_fenced = 0u32;
         let mut any_replay = false;
-        // Wraps an error observed partway through the loop below in
-        // `PartialPublish` whenever an EARLIER partition group in this same
-        // call already landed durably (`acks` non-empty) - a caller must be
-        // able to tell "nothing happened" from "some of this already
-        // happened". Passed through unchanged when `acks` is still
-        // empty, so a failure on the very first group keeps its original,
-        // simpler error type exactly as before.
-        let wrap_err = |acks: &[PartitionAck], err: BusServiceError| -> BusServiceError {
-            if acks.is_empty() {
-                err
-            } else {
-                BusServiceError::PartialPublish {
-                    acked: acks.to_vec(),
-                    source: Box::new(err),
-                }
-            }
-        };
-
-        for (partition, mut records) in groups {
+        // An error met partway through the loop below goes through
+        // `partial_publish`, with the groups written so far and the fate of
+        // every record of the call.
+        for (partition, mut records, mut at) in groups {
             // Layer 1, per-record mode (PLAN-M5 18.5, variant B): the records
             // of a bridge's source stream carry their source number, and the
             // group drops each one the stream's mark on THIS partition
@@ -7548,7 +8612,7 @@ impl BusService {
                 match self
                     .producer_seq
                     .stream_state(&ctx.org_id, topic, partition, identity)
-                    .map_err(|e| wrap_err(&acks, e))?
+                    .map_err(|e| partial_publish(&acks, &fates, e))?
                 {
                     producer::StreamState::Fenced { .. } => {
                         total_fenced += records.len() as u32;
@@ -7574,17 +8638,29 @@ impl BusService {
                         let mut high = last_seq;
                         let mut regressed = 0u64;
                         let before = records.len();
-                        records.retain(|r| match r.seq {
-                            Some(seq) if high.is_some_and(|high| seq <= high) => {
-                                regressed += u64::from(high != last_seq);
-                                false
+                        // `retain` visits the records once, in order: the
+                        // positions of those kept are kept alongside.
+                        let mut positions = at.iter();
+                        let mut kept_at = Vec::with_capacity(at.len());
+                        records.retain(|r| {
+                            let position = positions.next().copied();
+                            let keep = match r.seq {
+                                Some(seq) if high.is_some_and(|high| seq <= high) => {
+                                    regressed += u64::from(high != last_seq);
+                                    false
+                                }
+                                Some(seq) => {
+                                    high = Some(seq);
+                                    true
+                                }
+                                None => true,
+                            };
+                            if keep {
+                                kept_at.extend(position);
                             }
-                            Some(seq) => {
-                                high = Some(seq);
-                                true
-                            }
-                            None => true,
+                            keep
                         });
+                        at = kept_at;
                         if regressed > 0 {
                             self.stream_seq_regressions_total
                                 .fetch_add(regressed, Ordering::Relaxed);
@@ -7623,7 +8699,7 @@ impl BusService {
                 let outcome = self
                     .producer_seq
                     .check(&ctx.org_id, topic, partition, identity)
-                    .map_err(|e| wrap_err(&acks, e))?;
+                    .map_err(|e| partial_publish(&acks, &fates, e))?;
                 match outcome {
                     producer::CheckOutcome::Duplicate { original_offset } => {
                         any_replay = true;
@@ -7635,8 +8711,9 @@ impl BusService {
                         continue;
                     }
                     producer::CheckOutcome::Fenced { current_epoch } => {
-                        return Err(wrap_err(
+                        return Err(partial_publish(
                             &acks,
+                            &fates,
                             BusServiceError::ProducerFenced { current_epoch },
                         ));
                     }
@@ -7673,14 +8750,18 @@ impl BusService {
                     .as_deref()
                     .expect("dedup_handle implies cfg.idempotency_key is set");
                 let mut kept = Vec::with_capacity(records.len());
-                for r in records {
+                for (r, position) in records.into_iter().zip(at.iter().copied()) {
                     let key = match compute_idempotency_dedup_key(expr_text, &r, topic) {
                         Ok(k) => k,
                         Err(e) => {
-                            return Err(wrap_err(&acks, e));
+                            return Err(partial_publish(&acks, &fates, e));
                         }
                     };
                     if seen_this_call.contains(&key) || store.contains(&key, now) {
+                        // Told by its position, whatever becomes of the
+                        // rest of its group: a duplicate is never one to
+                        // send again (`RecordPlace::Duplicate`).
+                        fates[position] = RecordPlace::Duplicate;
                         total_deduplicated += 1;
                     } else {
                         seen_this_call.insert(key.clone());
@@ -7750,15 +8831,15 @@ impl BusService {
                 rec = rec.with_header("tf.env", node_env.as_str());
                 builder
                     .push(rec)
-                    .map_err(|e| wrap_err(&acks, BusServiceError::Engine(e)))?;
+                    .map_err(|e| partial_publish(&acks, &fates, BusServiceError::Engine(e)))?;
             }
             let wire = builder
                 .build()
-                .map_err(|e| wrap_err(&acks, BusServiceError::Engine(e)))?;
+                .map_err(|e| partial_publish(&acks, &fates, BusServiceError::Engine(e)))?;
 
             let part = self
                 .partition_handle(&ctx.org_id, topic, partition, &cfg)
-                .map_err(|e| wrap_err(&acks, e))?;
+                .map_err(|e| partial_publish(&acks, &fates, e))?;
             // PLAN §7.1 `max_bytes`: the exact number of bytes this append
             // is about to add to the active segment file. `Partition::
             // append_batch` writes this buffer verbatim (the leader path's
@@ -7769,10 +8850,11 @@ impl BusService {
             // report and the same unit `run_retention_sweep` subtracts.
             // Read before `wire` is moved into the append.
             let appended_segment_bytes = wire.len() as u64;
-            let admitted = admitted_epochs
+            let admitted_term = admitted_terms
                 .iter()
                 .find(|(p, _)| *p == partition)
-                .map(|&(_, epoch)| epoch);
+                .map(|&(_, term)| term);
+            let admitted = admitted_term.map(|term| term.epoch);
             // The mark a replica needs to keep the stream's deduplication
             // after a failover travels with the batch: noted by the writer
             // thread once the batch has landed and its group is durable,
@@ -7809,21 +8891,69 @@ impl BusService {
                     None => part.append_batch(wire),
                 },
             }
-            .map_err(|e| wrap_err(&acks, map_engine_error(e, topic, partition)))?;
+            .map_err(|e| partial_publish(&acks, &fates, map_engine_error(e, topic, partition)))?;
             // Credited HERE, not after the loop: these bytes are durably on
             // this leader's disk from this point on, so a later failure in
             // this same call (`await_acks`, the producer-sequence record)
             // must not make the org's storage counter forget them.
             self.add_org_stored_bytes(&ctx.org_id, appended_segment_bytes);
 
-            // Record the ack IMMEDIATELY once the append is durable, before
-            // either the dedup-key commit or the producer-sequence record
-            // below - both of those can still fail, and a caller reading
-            // `PartialPublish.acked` (or a later `PartialPublish` on a LATER
-            // partition group) needs to see every partition that actually
-            // has the data on disk, not just the ones where every
-            // downstream bookkeeping step also succeeded.
+            // M2 (PLAN-M2 §1e): block until enough replicas have
+            // acknowledged `next_offset` to satisfy `cfg.acks`. The group
+            // goes into `acked` only once that holds: a wait that fails or
+            // times out leaves the records on this leader's disk without the
+            // confirmation `acks` promises, and without the dedup keys and
+            // producer sequence recorded below, so a resend can store them
+            // twice. Such a partition is reported as `uncertain` instead.
+            // `None` (no coordinator) skips the wait - RF=1's publish path
+            // never blocks here, exactly like M1.
             let accepted = records.len() as u32;
+            if let Some(coordinator) = &coordinator {
+                let next_offset = append.base_offset + accepted as u64;
+                // Every group was admitted above once a coordinator is
+                // installed. A term of no leadership proves no continuity, so
+                // a missing one could only end the wait as unknown.
+                let term = admitted_term.unwrap_or(WriteTerm::at_epoch(0));
+                let outcome = coordinator
+                    .await_acks_rule(
+                        &ctx.org_id,
+                        topic,
+                        partition,
+                        next_offset,
+                        cfg.write_rule(),
+                        term,
+                        self.publish_ack_timeout,
+                    )
+                    .map_err(|e| {
+                        partial_publish(
+                            &acks,
+                            &fates,
+                            in_doubt(
+                                vec![partition],
+                                map_repl_error(coordinator, &ctx.org_id, topic, partition, e),
+                            ),
+                        )
+                    })?;
+                if outcome.acked_nodes < outcome.required {
+                    return Err(partial_publish(
+                        &acks,
+                        &fates,
+                        in_doubt(
+                            vec![partition],
+                            BusServiceError::AckTimeout {
+                                acked: outcome.acked_nodes,
+                                required: outcome.required,
+                            },
+                        ),
+                    ));
+                }
+            }
+
+            // Recorded before the dedup-key commit and the producer-sequence
+            // record below: both can still fail, and a caller reading
+            // `PartialPublish.acked` must see every partition whose write met
+            // `acks`, not just the ones where every bookkeeping step after it
+            // also succeeded.
             total_accepted += accepted;
             total_accepted_bytes += records.iter().map(|r| r.payload.len() as u64).sum::<u64>();
             acks.push(PartitionAck {
@@ -7832,50 +8962,9 @@ impl BusService {
                 accepted,
             });
 
-            // M2 (PLAN-M2 §1e): block until enough replicas have
-            // acknowledged `next_offset` to satisfy `cfg.acks` - AFTER
-            // `acks.push` above, not before, so a timeout here is reported
-            // through the exact same `wrap_err`/`PartialPublish` machinery
-            // every other mid-loop failure uses: the record for THIS
-            // partition group is already in `acked` (it is durably on this
-            // leader's disk - `append_batch` above already returned `Ok`),
-            // so `AckTimeout` gets wrapped in `PartialPublish` whenever
-            // `acks` is non-empty, which by construction it always is at
-            // this point (this group's own entry was just pushed). `None`
-            // (no coordinator) skips this entirely - RF=1's publish path
-            // never blocks here, exactly like M1.
-            if let Some(coordinator) = &coordinator {
-                let next_offset = append.base_offset + accepted as u64;
-                let outcome = coordinator
-                    .await_acks(
-                        &ctx.org_id,
-                        topic,
-                        partition,
-                        next_offset,
-                        cfg.acks,
-                        self.publish_ack_timeout,
-                    )
-                    .map_err(|e| {
-                        wrap_err(
-                            &acks,
-                            map_repl_error(coordinator, &ctx.org_id, topic, partition, e),
-                        )
-                    })?;
-                if outcome.acked_nodes < outcome.required {
-                    return Err(wrap_err(
-                        &acks,
-                        BusServiceError::AckTimeout {
-                            acked: outcome.acked_nodes,
-                            required: outcome.required,
-                        },
-                    ));
-                }
-            }
-
-            // Only now, after the append is durable, commit the dedup
-            // keys and the producer sequence - ordering unchanged
-            // from before: `record` has always come after a successful
-            // append.
+            // Only now, after the write met `acks`, commit the dedup keys and
+            // the producer sequence: a key recorded for a write that may still
+            // be lost would drop its resend as a repeat.
             if let Some(store) = &dedup_handle {
                 if !pending_keys.is_empty() {
                     let now = now_ms();
@@ -7899,12 +8988,12 @@ impl BusService {
                                 append.base_offset,
                                 cfg.partitions,
                             )
-                            .map_err(|e| wrap_err(&acks, e))?;
+                            .map_err(|e| partial_publish(&acks, &fates, e))?;
                     }
                 } else {
                     self.producer_seq
                         .record(&ctx.org_id, topic, partition, identity, append.base_offset)
-                        .map_err(|e| wrap_err(&acks, e))?;
+                        .map_err(|e| partial_publish(&acks, &fates, e))?;
                 }
             }
         }
@@ -7921,19 +9010,20 @@ impl BusService {
                 deadline: source.deadline(),
                 topic_generation: cfg.generation,
                 partitions: cfg.partitions,
+                diverts: cfg.validation == topics::ValidationMode::Dlq,
             };
             forwarded = self
-                .forward_to_leaders(coordinator, &job, foreign, &mut acks)
-                .map_err(|e| wrap_err(&acks, e))?;
+                .forward_to_leaders(coordinator, &job, foreign, &mut acks, &mut fates)
+                .map_err(|e| partial_publish(&acks, &fates, e))?;
         }
 
+        // The rate of the topic is what its leader appended: records written
+        // here (post-dedup, post-quarantine), whoever accepted the call. It
+        // runs whether or not the statistics record.
         if total_accepted > 0 {
-            self.record_publish_rate(
-                &ctx.org_id,
-                topic,
-                total_accepted as u64,
-                total_accepted_bytes,
-            );
+            if let Some(cell) = &meter.cell {
+                cell.record_rate(now_ms(), total_accepted as u64, total_accepted_bytes);
+            }
         }
         // M2 (PLAN §8.4): `total_records`/`total_bytes` are this whole
         // call's incoming record count/payload bytes (computed above for
@@ -7956,6 +9046,7 @@ impl BusService {
             schema_rejected: schema_rejected + forwarded.schema_rejected,
             schema_dropped: schema_dropped + forwarded.schema_dropped,
             fenced: total_fenced + forwarded.fenced,
+            records: fates,
         })
     }
 
@@ -8034,7 +9125,199 @@ impl BusService {
         })
     }
 
+    /// The records of several source streams written side by side, each run
+    /// by ONE call of `publish`: the part of a bridge write that is safe to do
+    /// concurrently. A lane is the runs of one producer (a run differs from
+    /// the one before it in the epoch, which a call carries once); lanes touch
+    /// different marks, and the runs of a lane go one after the other, so a
+    /// stream is never written out of order. A run that is not `Written` ends
+    /// its lane (the runs behind it are `NotAttempted`).
+    ///
+    /// Nothing here quarantines. A run the topic refuses is handed back
+    /// (`Refused`) untouched, because a dead letter written now, behind a
+    /// failure in another lane, would be written again when the caller
+    /// repeats the batch: the caller walks the refused records in the order
+    /// received and stops at the first failure.
+    ///
+    /// Only for a topic `lanes_may_overlap` allows.
+    pub async fn publish_lanes_whole(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        lanes: Vec<Vec<StreamRun>>,
+        origin: &dlq::BridgeDlqOrigin,
+    ) -> Vec<Vec<LaneOutcome>> {
+        tokio::task::block_in_place(|| {
+            let lane_count = lanes.len();
+            let slots: Vec<parking_lot::Mutex<Option<Vec<StreamRun>>>> = lanes
+                .into_iter()
+                .map(|lane| parking_lot::Mutex::new(Some(lane)))
+                .collect();
+            let written: Vec<parking_lot::Mutex<Vec<LaneOutcome>>> = (0..lane_count)
+                .map(|_| parking_lot::Mutex::new(Vec::new()))
+                .collect();
+            let next = AtomicUsize::new(0);
+            let runtime = tokio::runtime::Handle::try_current().ok();
+            let span = tracing::Span::current();
+            let work = || {
+                let _in_span = span.enter();
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(slot) = slots.get(at) else {
+                        break;
+                    };
+                    let Some(lane) = slot.lock().take() else {
+                        continue;
+                    };
+                    *written[at].lock() = self.publish_lane_whole(ctx, topic, lane, origin);
+                }
+            };
+            let mut helpers = LaneThreads::take(lane_count.saturating_sub(1));
+            std::thread::scope(|scope| {
+                let mut started = 0;
+                for _ in 0..helpers.0 {
+                    // A thread that cannot be started leaves its lanes to the
+                    // others: the caller works through the lanes too.
+                    let spawned = std::thread::Builder::new()
+                        .name("tentabus-bridge-lane".to_string())
+                        .spawn_scoped(scope, || {
+                            let _entered = runtime.as_ref().map(|handle| handle.enter());
+                            work();
+                        });
+                    if spawned.is_ok() {
+                        started += 1;
+                    }
+                }
+                helpers.keep(started);
+                work();
+            });
+            drop(helpers);
+            written.into_iter().map(|slot| slot.into_inner()).collect()
+        })
+    }
+
+    /// Whether the writes of several lanes to `topic` may run side by side. A
+    /// topic with an idempotency key does not: two lanes meet in the key store
+    /// (a key is committed only after its append, so both would write it). A
+    /// topic that diverts schema violations (`validation = dlq`) does not
+    /// either: it writes its dead letters inside the publish, ahead of a
+    /// failure in another lane that makes the caller repeat the batch.
+    pub fn lanes_may_overlap(&self, ctx: &BusCallContext, topic: &str) -> bool {
+        self.topic_config(&ctx.org_id, topic).is_ok_and(|cfg| {
+            cfg.idempotency_key.is_none() && cfg.validation != topics::ValidationMode::Dlq
+        })
+    }
+
+    /// The runs of one lane, in order, until one is not written.
+    fn publish_lane_whole(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        lane: Vec<StreamRun>,
+        origin: &dlq::BridgeDlqOrigin,
+    ) -> Vec<LaneOutcome> {
+        let mut outcomes: Vec<LaneOutcome> = Vec::with_capacity(lane.len());
+        let mut ended = false;
+        for run in lane {
+            if ended {
+                outcomes.push(LaneOutcome::NotAttempted(run.records));
+                continue;
+            }
+            if run.records.is_empty() {
+                outcomes.push(LaneOutcome::Written {
+                    fenced: 0,
+                    deduplicated: 0,
+                });
+                continue;
+            }
+            let answer = dlq::with_bridge_origin(origin, || {
+                // A run the topic refuses is walked record by record by the
+                // caller (`publish_each_quarantining`), which counts it.
+                let answer = self.publish_counted(
+                    ctx,
+                    topic,
+                    PublishBatch {
+                        partition: None,
+                        producer: run.producer.clone(),
+                        records: run.records.clone(),
+                    },
+                    Counting::UnlessRefused,
+                );
+                let diverted = !dlq::take_bridge_rejections().is_empty();
+                (answer, diverted)
+            });
+            let (answer, diverted) = answer;
+            let outcome = match answer {
+                // A topic whose validation changed since `lanes_may_overlap`
+                // diverts records: that is a write behind a possible failure,
+                // so it is not reported as written.
+                Ok(result)
+                    if diverted || result.schema_rejected > 0 || result.schema_dropped > 0 =>
+                {
+                    LaneOutcome::Failed(BusServiceError::PartitionUnavailable {
+                        reason: "the topic's schema validation changed during the write"
+                            .to_string(),
+                    })
+                }
+                Ok(result) => LaneOutcome::Written {
+                    fenced: result.fenced,
+                    deduplicated: result.deduplicated,
+                },
+                Err(e) if is_record_refusal(&e) => LaneOutcome::Refused(run.records),
+                Err(e) => LaneOutcome::Failed(e),
+            };
+            ended = !matches!(outcome, LaneOutcome::Written { .. });
+            outcomes.push(outcome);
+        }
+        outcomes
+    }
+
+    /// `publish_each_quarantining_walk`, counted in the traffic statistics as
+    /// ONE publish of the topic: the writes the walk makes (the whole batch and,
+    /// after a refusal, each record) are no calls of their own.
     fn publish_each_quarantining_blocking(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        records: Vec<PublishRecord>,
+        producer: Option<producer::ProducerIdentity>,
+        on_reject: RejectMode,
+    ) -> BridgeWrite {
+        let counted = (traffic::enabled() && !records.is_empty()).then(|| {
+            (
+                Instant::now(),
+                records
+                    .iter()
+                    .map(|r| r.payload.len() as u64)
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let write = self.publish_each_quarantining_walk(ctx, topic, records, producer, on_reject);
+        if let Some((started, lens)) = counted {
+            // A topic that is not there has no key; nothing was written to it
+            // either.
+            if let Ok((_, cell)) = self.topic_config_with_stats(&ctx.org_id, topic) {
+                let mut sizes = traffic::SizeTally::new();
+                let mut failed = false;
+                for (fate, len) in write.fates.iter().zip(&lens) {
+                    match fate {
+                        RecordFate::Accepted => sizes.add(*len),
+                        _ => failed = true,
+                    }
+                }
+                cell.record_sizes(&sizes);
+                cell.record_call(
+                    lens.len() as u64,
+                    lens.iter().sum(),
+                    Some(traffic::elapsed_us(started)),
+                    failed,
+                );
+            }
+        }
+        write
+    }
+
+    fn publish_each_quarantining_walk(
         &self,
         ctx: &BusCallContext,
         topic: &str,
@@ -8062,7 +9345,7 @@ impl BusService {
                 deduplicated,
             };
         }
-        match self.publish(
+        match self.publish_counted(
             ctx,
             topic,
             PublishBatch {
@@ -8070,6 +9353,7 @@ impl BusService {
                 producer: producer.clone(),
                 records: records.clone(),
             },
+            Counting::Never,
         ) {
             Ok(result) if result.schema_dropped > 0 => {
                 return fail_at(
@@ -8104,7 +9388,7 @@ impl BusService {
         let mut fates = Vec::with_capacity(total);
         for record in records {
             let _ = dlq::take_bridge_rejections();
-            match self.publish(
+            match self.publish_counted(
                 ctx,
                 topic,
                 PublishBatch {
@@ -8112,6 +9396,7 @@ impl BusService {
                     producer: producer.clone(),
                     records: vec![record.clone()],
                 },
+                Counting::Never,
             ) {
                 Ok(result) if result.schema_dropped > 0 => {
                     return fail_at(
@@ -8210,26 +9495,16 @@ impl BusService {
         Ok(())
     }
 
-    /// Records `msgs`/`bytes` ACCEPTED (post-dedup, durably appended) by one
-    /// `publish` call into `topic`'s rate window - see `RateCounter`'s doc.
-    fn record_publish_rate(&self, org_id: &str, topic: &str, msgs: u64, bytes: u64) {
-        let now = now_ms();
-        self.publish_rates
-            .entry((org_id.to_string(), topic.to_string()))
-            .or_insert_with(|| RateCounter::new(now))
-            .record(now, msgs, bytes);
-    }
-
     /// Current publish rate for `(org_id, topic)` - `(msgs_per_sec,
-    /// bytes_per_sec)`, both `0` if the topic has never been published to
-    /// (or has been idle for >= 2 seconds; see `RateCounter::rates`'s doc).
+    /// bytes_per_sec)` of the records appended to the topic's partitions THIS
+    /// node leads, post-dedup and post-quarantine, as of the last whole second;
+    /// `0` for a topic nobody published to (or idle for 2 s). The count is the
+    /// leader's, taken when the records are written, whoever accepted the call
+    /// and whether or not the statistics are recording: the Overview tiles show
+    /// the rate of the topics this node leads, as they always have.
     /// `StatsSnapshot`'s per-topic KPI (PLAN §6.2, follow-up toru P task 3).
     pub fn topic_rates(&self, org_id: &str, topic: &str) -> (u64, u64) {
-        let now = now_ms();
-        self.publish_rates
-            .get(&(org_id.to_string(), topic.to_string()))
-            .map(|c| c.rates(now))
-            .unwrap_or((0, 0))
+        traffic::recorder().publish_rates(&self.instance_id, org_id, topic, now_ms())
     }
 
     /// Read-only partition metadata (earliest/high-watermark offsets, sealed-
@@ -8340,9 +9615,9 @@ impl BusService {
             })?;
         let cfg = self.topic_config(&ctx.org_id, topic)?;
         self.check_environment(&cfg)?;
-        let coordinator = self.replication();
+        let replication = self.replication_state();
         let served_by = (0..cfg.partitions)
-            .map(|p| check_readable_role(&coordinator, &ctx.org_id, topic, p))
+            .map(|p| check_readable_role(&replication, &ctx.org_id, topic, p))
             .collect::<Result<Vec<_>, _>>()?;
         self.read_group_lag(&ctx.org_id, group, topic, &cfg, &served_by)
     }
@@ -8566,8 +9841,11 @@ impl BusService {
 
     /// The Consume check (denial audited, windowed) + topic lookup + Z12
     /// fencing every metadata read of a topic starts with, done once so a
-    /// caller walking all partitions does not repeat it per partition.
-    fn authorized_topic(
+    /// caller walking all partitions does not repeat it per partition. A
+    /// surface that judges a request by the topic's config asks this first:
+    /// what it then refuses with must not tell the config to a caller that may
+    /// not read the topic.
+    pub(crate) fn authorized_topic(
         &self,
         ctx: &BusCallContext,
         topic: &str,
@@ -8690,7 +9968,7 @@ impl BusService {
     /// (`sample_lag_history`), which is what tells "never written" apart
     /// from "just deleted". `None` when a directory exists without a
     /// `partition.meta` (not flushed since M2 - the value is unknown) or
-    /// the open handle is detached.
+    /// with one that cannot be read, or the open handle is detached.
     fn passive_partition_offsets(
         &self,
         org_id: &str,
@@ -8722,7 +10000,7 @@ impl BusService {
         if !dir.exists() {
             return Some((0, 0));
         }
-        let meta = tentaflow_bus::meta::read_meta(&dir)?;
+        let meta = tentaflow_bus::meta::read_meta(&dir).ok().flatten()?;
         let earliest = std::fs::read_dir(&dir)
             .ok()?
             .filter_map(|entry| {
@@ -8746,7 +10024,7 @@ impl BusService {
     /// (`passive_partition_offsets`); a series with any partition that cannot
     /// be read that way is skipped this round rather than sampled partially.
     pub(crate) fn sample_lag_history(&self, now_ms: i64) {
-        let coordinator = self.replication();
+        let replication = self.replication_state();
         let registered = match crate::db::repository::bus_group_list_all(&self.local_db) {
             Ok(rows) => rows,
             Err(e) => {
@@ -8762,7 +10040,7 @@ impl BusService {
             };
             if self.check_environment(&cfg).is_err()
                 || (0..cfg.partitions)
-                    .any(|p| check_readable_role(&coordinator, &row.org_id, &row.topic, p).is_err())
+                    .any(|p| check_readable_role(&replication, &row.org_id, &row.topic, p).is_err())
             {
                 continue;
             }
@@ -8774,7 +10052,7 @@ impl BusService {
                     self.offsets
                         .committed_offset(&row.org_id, &row.group_id, &row.topic, p);
                 let replica = matches!(
-                    check_readable_role(&coordinator, &row.org_id, &row.topic, p),
+                    check_readable_role(&replication, &row.org_id, &row.topic, p),
                     Ok(ReadServedBy::Replica)
                 );
                 match (
@@ -8829,7 +10107,7 @@ impl BusService {
                 let mut complete = true;
                 for p in 0..cfg.partitions {
                     let replica = matches!(
-                        check_readable_role(&coordinator, org_id, &cfg.name, p),
+                        check_readable_role(&replication, org_id, &cfg.name, p),
                         Ok(ReadServedBy::Replica)
                     );
                     let waiting = self
@@ -9030,7 +10308,7 @@ impl BusService {
         // M2 (PLAN-M2 §1e): consumption is leader-only. Read once up front
         // (not per topic/partition) - a coordinator swap mid-call would be
         // no different from one landing a moment before this call started.
-        let coordinator = self.replication();
+        let replication = self.replication_state();
 
         let mut checked: Vec<(
             String,
@@ -9073,7 +10351,7 @@ impl BusService {
                 if only.is_some_and(|only| !only.contains(&p)) {
                     continue;
                 }
-                check_leader_role(&coordinator, &ctx.org_id, topic, p)?;
+                check_leader_role(&replication, &ctx.org_id, topic, p)?;
             }
             let existing_row =
                 crate::db::repository::bus_group_get(&self.local_db, &ctx.org_id, group, topic)?;
@@ -9205,6 +10483,27 @@ impl BusService {
                 name: topics_in.first().cloned().unwrap_or_default(),
             });
         }
+        // Same for a single topic deleted inside this call's window: its data
+        // was removed, the group row written above may have come after that.
+        if let Some(gone) = partitions.iter().find(|cp| cp.reader.is_detached()) {
+            let topic = gone.topic.clone();
+            let _incarnation = self.topic_incarnation_lock.lock();
+            if crate::db::repository::bus_topic_get(
+                &self.db,
+                &self.instance_id,
+                &ctx.org_id,
+                &topic,
+            )?
+            .is_none()
+            {
+                crate::db::repository::bus_groups_delete_by_topic(
+                    &self.local_db,
+                    &ctx.org_id,
+                    &topic,
+                )?;
+            }
+            return Err(BusServiceError::TopicNotFound { name: topic });
+        }
 
         Ok(ConsumerHandle {
             instance_id: self.instance_id.clone(),
@@ -9231,7 +10530,96 @@ impl BusService {
             consume_msgs_total: Arc::clone(&self.consume_msgs_total),
             field_hash_keys: Arc::clone(&self.field_hash_keys),
             binary_projector: Arc::clone(&self.binary_projector),
+            journal: None,
         })
+    }
+
+    /// `open_consumer_scoped` for a message journal: the handle reads as
+    /// `read` says (`JournalRead`). The group, the commits and the leadership
+    /// work exactly as for any consumer.
+    pub(crate) fn open_consumer_journal(
+        &self,
+        ctx: &BusCallContext,
+        group: &str,
+        topics_in: &[String],
+        cfg: ConsumerConfig,
+        only: Option<&[u32]>,
+        read: JournalRead,
+    ) -> Result<ConsumerHandle, BusServiceError> {
+        let mut handle = self.open_consumer_scoped(ctx, group, topics_in, cfg, only)?;
+        handle.journal = Some(read);
+        Ok(handle)
+    }
+
+    /// TB-05 D3: the keyed hash a journal row of `org_id` carries for the key
+    /// `key` (what `fetch_up_to` made of the key when the row was written), so
+    /// the browser can look a message up by the key a person types without the
+    /// key ever reaching a query. `None` while the organization has no hash
+    /// key: no row has a key hash then.
+    pub fn journal_key_hash(&self, org_id: &str, key: &[u8]) -> Option<[u8; 32]> {
+        self.field_hash_keys
+            .for_read(org_id)
+            .map(|hash_key| hash_key.hash_bytes(key))
+    }
+
+    /// TB-05 D3: the topics whose journal rows the caller may see: every topic
+    /// of the organisation the caller may consume (the check of a consumer,
+    /// without the audit row of a denial), and its DLQ. A topic that is gone is
+    /// not one of them: with its rights removed, nothing says who may read it.
+    pub fn journal_readable_topics(
+        &self,
+        ctx: &BusCallContext,
+    ) -> Result<Vec<String>, BusServiceError> {
+        self.check_instance(ctx)?;
+        let mut readable = Vec::new();
+        for cfg in topics::list_topics(&self.db, &self.instance_id, &ctx.org_id)? {
+            if cfg.name.starts_with(topics::RESERVED_PREFIX) {
+                continue;
+            }
+            match self
+                .authorizer
+                .authorize(ctx, BusAction::Consume, &cfg.name)
+            {
+                Ok(()) => {
+                    readable.push(dlq::dlq_topic_name(&cfg.name));
+                    readable.push(cfg.name);
+                }
+                Err(BusServiceError::PermissionDenied { .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(readable)
+    }
+
+    /// TB-05 D3: what the caller may read of the content of a journal row of
+    /// `topic`: `None` when the caller has no right to read the topic or the
+    /// topic is gone or binary; otherwise the payload as the journal holds it,
+    /// passed once more through the caller's OWN read rule (a rule of the caller
+    /// that hides more than the rule of the bridge key hides it here too). A
+    /// payload the journal `cut` cannot be read through a rule, so a caller with
+    /// a rule gets none of it.
+    pub fn journal_content_view(
+        &self,
+        ctx: &BusCallContext,
+        topic: &str,
+        payload: &[u8],
+        cut: bool,
+    ) -> Option<Bytes> {
+        if self.check_instance(ctx).is_err() {
+            return None;
+        }
+        self.authorizer
+            .authorize(ctx, BusAction::Consume, topic)
+            .ok()?;
+        let cfg = self.topic_config(&ctx.org_id, topic).ok()?;
+        let payload = Bytes::copy_from_slice(payload);
+        match self.read_projection(ctx, topic, &cfg) {
+            Ok(Some(_)) if cut => None,
+            Ok(Some(projection)) => projection.project_bytes(&payload),
+            Ok(None) => Some(payload),
+            // A rule that cannot be read hides the content.
+            Err(_) => None,
+        }
     }
 
     // ---- Peek: stateless UI preview read (PLAN §6.2) ----------------------
@@ -9610,7 +10998,8 @@ impl BusService {
                 cfg.partitions
             )));
         }
-        let served_by = check_readable_role(&self.replication(), &ctx.org_id, topic, partition)?;
+        let served_by =
+            check_readable_role(&self.replication_state(), &ctx.org_id, topic, partition)?;
         let part = self.partition_handle(&ctx.org_id, topic, partition, &cfg)?;
         Ok((cfg, part, served_by))
     }
@@ -9661,19 +11050,25 @@ impl BusService {
     // ---- DLQ (PLAN §3.3) --------------------------------------------------
 
     /// Writes the quarantine copies of the records the schema of `topic`
-    /// rejected (`validation = dlq`) to its dead-letter topic, and returns
-    /// how many were diverted and how many were dropped.
+    /// rejected (`validation = dlq`) to its dead-letter topic, sets the fate
+    /// of each in `fates` (they sit at positions `at` of the call), and
+    /// returns how many were diverted and how many were dropped.
     ///
     /// Called once the append of the valid records is admitted
     /// (`preflight`, quota), not before: a publish refused for its leader or
     /// its quota would otherwise leave copies behind that the retry writes
-    /// again. An `Err` is the publish failing, with nothing else written.
+    /// again. An `Err` is the publish failing before anything of `topic` was
+    /// written: as such when no copy was written either, as a
+    /// `PartialPublish` naming every record's fate when a copy may have been.
+    #[allow(clippy::too_many_arguments)]
     fn quarantine_violations(
         &self,
         ctx: &BusCallContext,
         topic: &str,
         cfg: &topics::TopicConfig,
         violations: Vec<PublishRecord>,
+        at: &[usize],
+        fates: &mut [RecordPlace],
         quarantine_partition: Option<u32>,
         source: PublishSource<'_>,
     ) -> Result<(u32, u32), BusServiceError> {
@@ -9699,8 +11094,7 @@ impl BusService {
         // the ENTIRE batch, including records that already passed
         // validation. `SYSTEM_ACTOR` is exactly the
         // documented bypass for broker-internal writes to a `__`
-        // reserved topic (see its doc in `services::bus_authorizer`,
-        // the `__bus.metrics` precedent above).
+        // reserved topic (see its doc in `services::bus_authorizer`).
         //
         // A DLQ-write failure (topic creation, `PermissionDenied`
         // despite the bypass, `PayloadTooLarge` against the DLQ
@@ -9760,54 +11154,75 @@ impl BusService {
                 quarantine_source,
             )
         });
-        match dlq_result {
-            // Counted only once the quarantine copies are written: a
-            // record whose copy failed was dropped, not diverted, and a
-            // caller (`dlq_retry`) must be able to tell the two apart.
-            Ok(_) => Ok((violation_count as u32, 0)),
-            // The copy may have landed: counting it as dropped would
-            // have the caller resend what is already there, and counting
-            // it as diverted would have `dlq_retry` settle a record that
-            // may exist nowhere. The publish fails, with nothing else
-            // written yet, and says so.
-            Err(e) if write_may_have_landed(&e) => {
-                tracing::error!(
-                    org_id = %ctx.org_id, topic, dlq_topic = %dlq_topic,
-                    violation_count, error = %e,
-                    "the quarantine copy of schema-violating records may or may not \
-                     have been written; failing the publish"
-                );
-                self.audit_windowed(
-                    ctx,
-                    "bus.schema.dlq_write_unconfirmed",
-                    Some(topic),
-                    Some(&format!(
-                        "dlq_topic={dlq_topic} violation_count={violation_count} error={e}"
-                    )),
-                );
-                Err(e)
-            }
-            Err(e) => {
-                self.schema_dlq_write_failures_total
-                    .fetch_add(1, Ordering::Relaxed);
-                tracing::error!(
-                    org_id = %ctx.org_id, topic, dlq_topic = %dlq_topic,
-                    violation_count, error = %e,
-                    "failed to write schema-violation records to DLQ; the \
-                     violating records are dropped, valid records in this \
-                     batch still publish"
-                );
-                self.audit_windowed(
-                    ctx,
-                    "bus.schema.dlq_write_failed",
-                    Some(topic),
-                    Some(&format!(
-                        "dlq_topic={dlq_topic} violation_count={violation_count} error={e}"
-                    )),
-                );
-                Ok((0, violation_count as u32))
+        // Counted only once the quarantine copies are written: a record whose
+        // copy failed was dropped, not diverted, and a caller (`dlq_retry`)
+        // must be able to tell the two apart.
+        let (copies, failure) = match dlq_result {
+            Ok(_) => (vec![RecordPlace::Quarantined; violation_count], None),
+            Err(e) => (quarantine_copy_fates(&e, violation_count), Some(e)),
+        };
+        let (mut rejected, mut dropped, mut unknown) = (0u32, 0u32, 0u32);
+        for (&position, fate) in at.iter().zip(copies) {
+            fates[position] = fate;
+            match fate {
+                RecordPlace::Quarantined => rejected += 1,
+                RecordPlace::Dropped => dropped += 1,
+                _ => unknown += 1,
             }
         }
+        let Some(e) = failure else {
+            return Ok((rejected, 0));
+        };
+        if unknown > 0 {
+            // A copy may have landed: counting it as dropped would have the
+            // caller resend what is already there, and counting it as
+            // diverted would have `dlq_retry` settle a record that may exist
+            // nowhere. The publish fails, with nothing of `topic` written yet,
+            // naming the fate of each record; the partitions of the
+            // dead-letter topic are not the topic's and stay out of it.
+            tracing::error!(
+                org_id = %ctx.org_id, topic, dlq_topic = %dlq_topic,
+                violation_count, unknown, error = %e,
+                "the quarantine copy of schema-violating records may or may not \
+                 have been written; failing the publish"
+            );
+            self.audit_windowed(
+                ctx,
+                "bus.schema.dlq_write_unconfirmed",
+                Some(topic),
+                Some(&format!(
+                    "dlq_topic={dlq_topic} violation_count={violation_count} \
+                     unknown={unknown} error={e}"
+                )),
+            );
+            return Err(BusServiceError::PartialPublish {
+                acked: Vec::new(),
+                uncertain: Vec::new(),
+                records: fates.to_vec(),
+                source: Box::new(root_cause(e)),
+            });
+        }
+        if dropped > 0 {
+            self.schema_dlq_write_failures_total
+                .fetch_add(1, Ordering::Relaxed);
+            tracing::error!(
+                org_id = %ctx.org_id, topic, dlq_topic = %dlq_topic,
+                violation_count, dropped, error = %e,
+                "failed to write schema-violation records to DLQ; the \
+                 violating records are dropped, valid records in this \
+                 batch still publish"
+            );
+            self.audit_windowed(
+                ctx,
+                "bus.schema.dlq_write_failed",
+                Some(topic),
+                Some(&format!(
+                    "dlq_topic={dlq_topic} violation_count={violation_count} \
+                     dropped={dropped} error={e}"
+                )),
+            );
+        }
+        Ok((rejected, dropped))
     }
 
     /// Waits, up to `DLQ_PLACEMENT_WAIT`, until every partition of the DLQ
@@ -9869,99 +11284,9 @@ impl BusService {
         self.ensure_internal_topic(ctx, &dlq_name, dlq::dlq_topic_options(source_cfg))
     }
 
-    // ---- Metrics rollup (PLAN §8.4/M4) -------------------------------------
-
-    fn metrics_topic_options() -> topics::TopicOptions {
-        topics::TopicOptions {
-            partitions: Some(1),
-            // PLAN §7.1 default topic retention (7 days).
-            retention_ms: Some(7 * 24 * 3_600_000),
-            durability_class: Some(topics::DurabilityClass::Standard),
-            ..Default::default()
-        }
-    }
-
-    fn ensure_metrics_topic(&self, ctx: &BusCallContext) -> Result<(), BusServiceError> {
-        self.ensure_internal_topic(
-            ctx,
-            topics::METRICS_TOPIC_NAME,
-            Self::metrics_topic_options(),
-        )?;
-        Ok(())
-    }
-
-    /// Collects the node's current `BusMetricsRollup` (the same struct the
-    /// Zabbix exporter builds - `services::metrics_export::collect_bus_metrics`)
-    /// and publishes it as one record on `__bus.metrics`. Called every
-    /// `METRICS_ROLLUP_INTERVAL` by `spawn_metrics_rollup_timer`. This is
-    /// broker-owned, unattributed traffic (no human/addon caller triggered
-    /// it), so it publishes under `SYSTEM_ACTOR` - see that const's doc in
-    /// `services::bus_authorizer` for why this cannot be spoofed from any
-    /// external input path. Best-effort: any failure is logged and
-    /// swallowed rather than propagated, since this must never take down
-    /// the timer thread or block real traffic.
-    ///
-    /// The topic has one partition and one replica, so a node that does not
-    /// lead it hands the record to the leader (`replication::forward`); the
-    /// record's key is this node's id, so the reader can tell the nodes'
-    /// rollups apart.
-    pub fn publish_metrics_rollup(&self) {
-        let ctx = BusCallContext {
-            instance_id: self.typed_instance_id(),
-            org_id: crate::services::org::DEFAULT_ORG_ID.to_string(),
-            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
-            actor_kind: crate::auth::actor::ActorKind::System,
-            correlation_id: None,
-            origin: "bus.metrics.rollup".to_string(),
-        };
-        if let Err(e) = self.ensure_metrics_topic(&ctx) {
-            tracing::warn!("__bus.metrics: ensure topic failed: {e}");
-            return;
-        }
-        // MUST be the single-instance entry point, never `collect_bus_metrics`.
-        // That one returns `Vec<(BusInstanceId, BusMetricsRollup)>` - every
-        // RUNNING instance - and `serde_json::to_vec` is generic over
-        // `Serialize`, so passing it here compiles cleanly while silently
-        // publishing every OTHER instance's rollup onto this engine's own
-        // `__bus.metrics` topic, once a second, and changing the record's
-        // wire shape from an object to an array. Plan §3.7: `__bus.metrics`
-        // stays per-instance - each engine publishes only its own snapshot.
-        let rollup = crate::services::metrics_export::collect_instance_bus_metrics(&self.db, self);
-        let payload = match serde_json::to_vec(&rollup) {
-            Ok(b) => b,
-            Err(e) => {
-                tracing::warn!("__bus.metrics: serialize rollup failed: {e}");
-                return;
-            }
-        };
-        let node_id = self
-            .replication()
-            .map(|c| c.local_node_id())
-            .filter(|id| !id.is_empty());
-        let record = PublishRecord {
-            key: node_id.map(Bytes::from),
-            headers: Vec::new(),
-            payload: Bytes::from(payload),
-            timestamp_ms: now_ms(),
-            schema_id: 0,
-            seq: None,
-        };
-        if let Err(e) = self.publish(
-            &ctx,
-            topics::METRICS_TOPIC_NAME,
-            PublishBatch {
-                partition: None,
-                producer: None,
-                records: vec![record],
-            },
-        ) {
-            tracing::warn!("__bus.metrics: publish failed: {e}");
-        }
-    }
-
     /// Publishes `records` (key, payload) to `__bus.bridge-status` of `org_id`,
-    /// creating the topic on first use. Broker-owned traffic like the metrics
-    /// rollup, so it runs under `SYSTEM_ACTOR`; a node that does not lead the
+    /// creating the topic on first use. Broker-owned traffic, so it runs under
+    /// `SYSTEM_ACTOR`; a node that does not lead the
     /// topic's one partition hands the records to the leader.
     pub fn publish_bridge_status(
         &self,
@@ -10147,7 +11472,7 @@ impl BusService {
     ) -> Result<(), BusServiceError> {
         self.ensure_topic_incarnation(org_id, &cfg.name, cfg.generation)?;
         let env = crate::services::environment::get_node_environment(&self.db);
-        self.place_unplaced_partitions(org_id, cfg, env);
+        self.place_unplaced_partitions(org_id, cfg, env, true);
         Ok(())
     }
 
@@ -10270,7 +11595,7 @@ impl BusService {
             return Ok(false);
         }
         let ctx = self.bridge_internal_ctx(org_id, "bus.bridge.cursor");
-        self.remove_topic(&ctx, &name)?;
+        self.remove_topic(&ctx, &name, None)?;
         Ok(true)
     }
 
@@ -10701,7 +12026,12 @@ impl BusService {
             .ok_or_else(|| {
                 BusServiceError::InvalidArgument(format!("'{dlq_topic}' is not a DLQ topic"))
             })?;
-        check_leader_role(&self.replication(), &ctx.org_id, dlq_topic, dlq_partition)?;
+        check_leader_role(
+            &self.replication_state(),
+            &ctx.org_id,
+            dlq_topic,
+            dlq_partition,
+        )?;
         let handled = || BusServiceError::DlqRecordHandled {
             topic: dlq_topic.to_string(),
             partition: dlq_partition,
@@ -10754,7 +12084,7 @@ impl BusService {
                 }),
         };
         if let Err(BusServiceError::NotLeader { leader_node_id, .. }) = check_leader_role(
-            &self.replication(),
+            &self.replication_state(),
             &ctx.org_id,
             source_topic,
             target_partition,
@@ -10766,7 +12096,7 @@ impl BusService {
             });
         }
         let retry_record = dlq::build_retry_record(&original, dlq_topic, dlq_offset);
-        let result = self.publish_routed(
+        let result = self.publish_routed_counted(
             ctx,
             source_topic,
             PublishBatch {
@@ -10781,9 +12111,11 @@ impl BusService {
             Some(dlq_partition),
             false,
             // This node leads the source partition (checked above); the
-            // retry is never handed to another node.
+            // retry is never handed to another node. It is a call of the
+            // operator, so it counts although it is not forwarded.
             PublishSource::LocalOnly,
             None,
+            Counting::Always,
         )?;
         if !dlq_retry_settled(&result) {
             let (topic, partition, offset) = (dlq_topic.to_string(), dlq_partition, dlq_offset);
@@ -10853,7 +12185,7 @@ impl BusService {
                 "'{dlq_topic}' is not a DLQ topic"
             )));
         }
-        check_leader_role(&self.replication(), &ctx.org_id, dlq_topic, partition)?;
+        check_leader_role(&self.replication_state(), &ctx.org_id, dlq_topic, partition)?;
         // Refused like a second retry: a record already retried or discarded
         // - or being republished right now - is not discarded (and audited)
         // a second time.
@@ -10900,15 +12232,19 @@ impl BusService {
         partition: u32,
     ) -> Result<(), BusServiceError> {
         self.check_instance(ctx)?;
-        check_leader_role(&self.replication(), &ctx.org_id, topic, partition)
+        check_leader_role(&self.replication_state(), &ctx.org_id, topic, partition)
     }
 
-    /// This node's role for one partition. Without a coordinator (RF=1, no
-    /// mesh) every partition is led here, as `check_leader_role` reads it.
+    /// This node's role for one partition. With no mesh (RF=1) every
+    /// partition is led here, as `check_leader_role` reads it; while the
+    /// coordinator is awaited, none is.
     pub fn partition_role(&self, org_id: &str, topic: &str, partition: u32) -> PartitionRole {
-        match self.replication() {
-            Some(coordinator) => coordinator.role(org_id, topic, partition),
-            None => PartitionRole::Leader { epoch: 0 },
+        match self.replication_state() {
+            ReplicationState::Installed(coordinator) => coordinator.role(org_id, topic, partition),
+            ReplicationState::Alone => PartitionRole::Leader { epoch: 0 },
+            ReplicationState::Awaiting => PartitionRole::Unavailable {
+                reason: UnavailableReason::NoAssignment,
+            },
         }
     }
 
@@ -10971,10 +12307,10 @@ impl BusService {
         let Ok(cfg) = self.topic_config(org_id, topic) else {
             return false;
         };
-        let coordinator = self.replication();
+        let replication = self.replication_state();
         (0..cfg.partitions).any(|partition| {
             matches!(
-                check_readable_role(&coordinator, org_id, topic, partition),
+                check_readable_role(&replication, org_id, topic, partition),
                 Ok(ReadServedBy::Replica)
             )
         })
@@ -11001,7 +12337,8 @@ impl BusService {
         partition: u32,
     ) -> Result<ReadWindow, BusServiceError> {
         let stats = self.partition_stats(ctx, topic, partition)?;
-        let served_by = check_readable_role(&self.replication(), &ctx.org_id, topic, partition)?;
+        let served_by =
+            check_readable_role(&self.replication_state(), &ctx.org_id, topic, partition)?;
         let high_watermark = match served_by {
             ReadServedBy::Leader => stats.high_watermark,
             ReadServedBy::Replica => {
@@ -11148,9 +12485,9 @@ impl BusService {
             .authorize(ctx, BusAction::Admin, topic)
             .map_err(|_| deny(BusAction::Admin, topic))?;
         let cfg = self.topic_config(&ctx.org_id, topic)?;
-        let coordinator = self.replication();
+        let replication = self.replication_state();
         for partition in 0..cfg.partitions {
-            check_leader_role(&coordinator, &ctx.org_id, topic, partition)?;
+            check_leader_role(&replication, &ctx.org_id, topic, partition)?;
         }
         let row = self.require_group_row(&ctx.org_id, group, topic)?;
         crate::db::repository::bus_group_upsert(
@@ -11166,7 +12503,7 @@ impl BusService {
         // call, not `fetch`'s hot path - the one extra SQLite read on the
         // very next `fetch` is a non-issue.
         self.group_state.invalidate(&ctx.org_id, group, topic);
-        if let Some(coordinator) = coordinator {
+        if let Some(coordinator) = replication.coordinator() {
             coordinator.note_group_rows_changed(&ctx.org_id, topic);
         }
         let _ = crate::db::repository::log_audit(
@@ -11443,9 +12780,10 @@ impl BusService {
         // last `Partition` clone stops its writer thread and releases its
         // directory flock - see the engine's `Drop for PartitionInner`).
         // A handle that was ALREADY open before this sweep (a live
-        // producer/consumer) is left untouched.
+        // producer/consumer) is left untouched, and so is one that somebody
+        // took meanwhile.
         for key in opened_by_this_sweep {
-            self.partitions.remove(&key);
+            self.close_if_unused(&key);
         }
         // One summary row per sweep, only when something was actually
         // deleted - never per topic or per segment, so a
@@ -11474,6 +12812,27 @@ impl BusService {
 
     // ---- GDPR/RODO org purge ---------------------------------
 
+    /// Ends everything that runs on `org_id` here, at once: every open reader
+    /// and writer of it is refused from now on. What is opened after this is
+    /// refused by the status of the organization (`cached_topic`); this reaches
+    /// what was opened before it.
+    pub(crate) fn block_org(&self, org_id: &str) {
+        // Before the handles are detached (see `purged_orgs`).
+        self.purged_orgs
+            .entry(org_id.to_string())
+            .and_modify(|e| *e += 1)
+            .or_insert(1);
+        self.partitions.retain(|k, v| {
+            if k.0 == org_id {
+                v.detach();
+                false
+            } else {
+                true
+            }
+        });
+        self.detach_consumer_partitions(org_id, None);
+    }
+
     /// Hard-deletes everything TentaBus holds for `org_id`: in-memory caches
     /// (partition handles, dedup stores, topic config, round-robin
     /// counters), `bus_topics`/`bus_groups` rows, every fjall key under
@@ -11484,15 +12843,14 @@ impl BusService {
     /// by a hard-delete/compliance-erasure flow that already runs with full
     /// system privileges, not by a per-request caller.
     ///
-    /// Called by `services::org::repo::delete_organization` for every
-    /// `running_instances()` entry right after its `status = 'deleted'`
-    /// flip commits (`C2-purge-org-no-caller`) - see this file's module doc.
+    /// Called by the erasure of a deleted organization
+    /// (`services::org::erasure`) on every node, for every instance installed
+    /// there, and safe to repeat: an error means something may be left, and the
+    /// erasure runs it again.
     ///
-    /// Best-effort on the on-disk removal (`dir_removed = false` if the
-    /// directory did not exist or could not be removed) - the DB rows and
-    /// fjall keys are the parts a caller can act on if this needs a retry;
-    /// a missing directory is not itself a failure (an org that never wrote
-    /// any bus data has none).
+    /// The directory goes last; one that cannot be removed is an error. A missing
+    /// one is not (`dir_removed = false`): an organization that never wrote has
+    /// none.
     pub fn purge_org(&self, org_id: &str) -> Result<PurgeReport, BusServiceError> {
         // A traversal/reserved org_id must never reach `bus_dir.join` below
         // (`remove_dir_all` on an attacker-chosen path) or collide with the
@@ -11502,7 +12860,9 @@ impl BusService {
         // The bridges of the org go first: their pumps stop (they would read
         // and write the topics removed below), then each bridge is deleted
         // with its key, rights, per-key data-hiding rules and secrets, and
-        // this node's local history of it goes with them. The `br-` groups,
+        // this node's local history goes with them - of every bridge that is
+        // gone, so one whose row went in an attempt that was cut off here, or
+        // with the purge of another node, is not left behind. The `br-` groups,
         // their offsets and the cursor topics follow with the generic removal
         // of groups, offsets and topics further down. This comes BEFORE the
         // `purged_orgs` bump on purpose: a failure here returns an error with
@@ -11523,108 +12883,63 @@ impl BusService {
             }
         };
         let bridges_deleted = removed.len() as u32;
-        for gone in &removed {
-            if let Err(e) = bridge::status::delete_local(&self.local_db, &gone.bridge.bridge_id) {
-                tracing::warn!(
-                    org_id = %org_id, error = %e,
-                    "purge_org: a bridge's local history could not be removed"
-                );
-            }
-        }
+        #[cfg(test)]
+        erasure::test_hooks::reach("org_bridges_deleted", org_id, "");
+        bridge::status::forget_deleted(&self.db, &self.instance_id, &self.local_db)?;
         self.leader_since.retain(|k, _| k.0 != org_id);
 
-        // Bumped before any topic data is touched, so a `ConsumerHandle` opened for this
+        // Before any topic data is touched, so a `ConsumerHandle` opened for this
         // org concurrently with (or racing right after) this call is on the
         // conservative side of the race: it either captured the OLD count
         // (and will be refused by its own epoch check on its next
         // `commit`/`seek_to_earliest`) or the NEW one (nothing to refuse,
-        // since it was opened after the purge already happened).
-        self.purged_orgs
-            .entry(org_id.to_string())
-            .and_modify(|e| *e += 1)
-            .or_insert(1);
+        // since it was opened after the purge already happened). A live
+        // producer or consumer gets a prompt `BusError::PartitionDetached`
+        // instead of racing the `remove_dir_all` below for a raw ENOENT.
+        self.block_org(org_id);
 
-        // M2 (PLAN-M2 §1e): stop replication for every one of this org's
-        // topics BEFORE detaching local handles/removing the directory
-        // below - same ordering rule as `delete_topic`'s own coordinator
-        // call, applied per topic since `reassign` addresses one topic at
-        // a time. Best-effort: listing topics (or a single `reassign`
-        // call) failing must not block the purge itself.
+        let on_disk = topics::org_log_on_disk(&self.bus_dir, org_id);
+        // By name: a topic may have its row only, not opened here yet, and
+        // another its directory only, deleted with its row a moment ago.
+        let mut names = on_disk.topics;
+        names.extend(
+            crate::db::repository::bus_topic_list(&self.db, &self.instance_id, org_id)?
+                .into_iter()
+                .map(|t| t.name),
+        );
+        // Replication ends before the directory goes, and before the incarnation
+        // lock is taken: ending a replica waits for its writer, which may be
+        // waiting for that lock to open a partition.
         if let Some(coordinator) = self.replication() {
-            match crate::db::repository::bus_topic_list(&self.db, &self.instance_id, org_id) {
-                Ok(topics) => {
-                    for t in topics {
-                        if let Err(e) = coordinator.reassign(org_id, &t.name, None, &[]) {
-                            tracing::warn!(
-                                org_id = %org_id, topic = %t.name, error = %e,
-                                "purge_org: failed to stop replication before purge"
-                            );
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        org_id = %org_id, error = %e,
-                        "purge_org: failed to list topics for replication teardown"
-                    );
-                }
+            for name in &names {
+                coordinator.forget_topic(org_id, name, u64::MAX);
             }
         }
-        let assignments_deleted = match crate::db::repository::bus_assignment_delete_by_org(
+        let assignments_deleted = crate::db::repository::bus_assignment_delete_by_org(
             &self.db,
             &self.instance_id,
             org_id,
-        ) {
-            Ok(n) => n as u32,
-            Err(e) => {
-                tracing::warn!(
-                    org_id = %org_id, error = %e,
-                    "purge_org: failed to delete partition assignments"
-                );
-                0
-            }
-        };
+        )? as u32;
 
-        // Drop cached in-process state FIRST so nothing under this process
-        // still holds an open file descriptor/mmap into the directory this
-        // is about to remove. Every partition handle for this org is
-        // `detach()`ed before it is dropped from the map - a live
-        // `ConsumerHandle`/producer that already cloned one of these
-        // (Arc-backed) gets a prompt `BusError::PartitionDetached` on its
-        // next read/write instead of racing the `remove_dir_all` below for
-        // a raw ENOENT (the bug that used to make `fetch` loop forever).
-        self.partitions.retain(|k, v| {
-            if k.0 == org_id {
-                v.detach();
-                false
-            } else {
-                true
-            }
-        });
-        // Reaches partitions a live `ConsumerHandle` is holding that
-        // `run_retention_sweep` had already removed from `self.partitions`
-        // above BEFORE this purge ran - without this, that handle's clone
-        // would survive untouched (see `consumer_partitions`'s doc) and, in
-        // `AtMostOnce` mode, `fetch` would keep committing offsets for an
-        // org this call just erased everywhere else.
-        self.detach_consumer_partitions(org_id, None);
+        // Held until the directory is gone: every first open of a topic takes it
+        // and reads the topic row under it, so none can make a directory behind
+        // the removal.
+        let _incarnation = self.topic_incarnation_lock.lock();
+        crate::db::repository::bus_topics_delete_by_org(&self.db, &self.instance_id, org_id)?;
+        // Once more: what was opened between the block above and the lock.
+        self.block_org(org_id);
+        self.wait_for_commits(org_id);
         self.dedup_stores.retain(|k, _| k.0 != org_id);
         self.topic_config_cache.retain(|k, _| k.0 != org_id);
         self.topic_incarnations.retain(|k, _| k.0 != org_id);
         self.round_robin.retain(|k, _| k.0 != org_id);
-        self.publish_rates.retain(|k, _| k.0 != org_id);
+        traffic::recorder().remove_org(&self.instance_id, org_id);
         self.group_state.remove_org(org_id);
         self.offset_resets.remove_org(org_id);
         self.audit_windows.remove_org(org_id);
         self.commit_locks.retain(|k, _| k.0 != org_id);
         self.quota.remove_org(org_id);
-        // The org's whole log tree is removed below, so zero is the exact
-        // new total, not an "unknown" this would have to re-measure.
-        self.clear_org_stored_bytes(org_id);
 
-        let topics_deleted =
-            crate::db::repository::bus_topics_delete_by_org(&self.db, &self.instance_id, org_id)?
-                as u32;
         // The persisted quota row too (migration v154), not just the
         // in-memory buckets `remove_org` above dropped - otherwise the next
         // restart would replay a purged org's ceiling straight back into the
@@ -11633,7 +12948,10 @@ impl BusService {
         let groups_deleted =
             crate::db::repository::bus_groups_delete_by_org(&self.local_db, org_id)? as u32;
         // The history names the org's groups and topics - erased with them.
-        lag_history::delete_org(&self.local_db, org_id)?;
+        {
+            let _history = self.lag_history_lock.lock();
+            lag_history::delete_org(&self.local_db, org_id)?;
+        }
         self.lag_trends.retain(|(org, _, _), _| org != org_id);
         // Review finding #9: the DB rows themselves (admin schema text,
         // `created_by` attribution) used to survive a purge - `bus_field_
@@ -11682,11 +13000,34 @@ impl BusService {
         let producer_seq_keys_deleted = self.producer_seq.purge_org(org_id)? as u32;
         let discarded_keys_deleted = self.discarded.purge_org(org_id)? as u32;
 
-        let dir = self.bus_dir.join(org_id);
-        let dir_removed = std::fs::remove_dir_all(&dir).is_ok();
+        let dir_removed = match std::fs::remove_dir_all(self.bus_dir.join(org_id)) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => {
+                return Err(BusServiceError::PartitionUnavailable {
+                    reason: format!(
+                        "the log directory of the organization could not be removed: {e}"
+                    ),
+                })
+            }
+        };
+        // The org's whole log tree is gone, so zero is the exact new total, not
+        // an "unknown" this would have to re-measure.
+        self.clear_org_stored_bytes(org_id);
+        // What the deleted topics left to do on this node is done with the rest.
+        crate::db::repository::erasures::topic_erasures_forget(
+            &self.db,
+            &self.instance_id,
+            Some(org_id),
+        )?;
 
         let report = PurgeReport {
-            topics_deleted,
+            topics_deleted: names
+                .iter()
+                .filter(|name| !topics::is_internal(name))
+                .count() as u32,
+            partitions_deleted: on_disk.partitions,
+            bytes_deleted: on_disk.bytes,
             groups_deleted,
             offset_keys_deleted,
             producer_seq_keys_deleted,
@@ -11696,7 +13037,12 @@ impl BusService {
             field_policies_deleted,
             schema_subjects_deleted,
             bridges_deleted,
+            at_least: on_disk.at_least,
         };
+        // Run again after a failure or a restart it finds nothing and says nothing.
+        if report == PurgeReport::default() {
+            return Ok(report);
+        }
         let _ = crate::db::repository::log_audit(
             &self.db,
             None,
@@ -11706,8 +13052,10 @@ impl BusService {
             Some(&audit_details(
                 org_id,
                 Some(&format!(
-                    "topics_deleted={} groups_deleted={} offset_keys_deleted={} producer_seq_keys_deleted={} discarded_keys_deleted={} dir_removed={} assignments_deleted={} field_policies_deleted={} schema_subjects_deleted={} bridges_deleted={}",
+                    "topics_deleted={} partitions_deleted={} bytes_deleted={} groups_deleted={} offset_keys_deleted={} producer_seq_keys_deleted={} discarded_keys_deleted={} dir_removed={} assignments_deleted={} field_policies_deleted={} schema_subjects_deleted={} bridges_deleted={}",
                     report.topics_deleted,
+                    report.partitions_deleted,
+                    report.bytes_deleted,
                     report.groups_deleted,
                     report.offset_keys_deleted,
                     report.producer_seq_keys_deleted,
@@ -11788,6 +13136,10 @@ impl replication::glue::PartitionProvider for BusService {
             .map_err(|e| ReplError::Internal(e.to_string()))
     }
 
+    fn partition_dir(&self, org: &str, topic: &str, partition: u32) -> Option<std::path::PathBuf> {
+        Some(topics::partition_dir(&self.bus_dir, org, topic, partition))
+    }
+
     /// The SAME fjall-backed stores `publish`/`ConsumerHandle::commit`/
     /// `note_delivery_failure` already use - a follower stream applying
     /// `ReplOffsets`/a `Batch.producer` mark writes into the exact keyspace
@@ -11849,12 +13201,21 @@ impl replication::glue::PartitionProvider for BusService {
     fn topic_acks(&self, org: &str, topic: &str) -> Option<topics::Acks> {
         self.topic_config(org, topic).ok().map(|cfg| cfg.acks)
     }
+
+    fn topic_write_rule(&self, org: &str, topic: &str) -> Option<topics::WriteRule> {
+        self.topic_config(org, topic)
+            .ok()
+            .map(|cfg| cfg.write_rule())
+    }
 }
 
 /// Result of one `BusService::purge_org` call (GDPR/RODO).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PurgeReport {
     pub topics_deleted: u32,
+    /// Copies of partitions this node had, and the size of their log files.
+    pub partitions_deleted: u32,
+    pub bytes_deleted: u64,
     pub groups_deleted: u32,
     pub offset_keys_deleted: u32,
     pub producer_seq_keys_deleted: u32,
@@ -11873,6 +13234,9 @@ pub struct PurgeReport {
     /// Bridges to external systems deleted for this org, with their keys,
     /// rights, per-key rules and secrets.
     pub bridges_deleted: u32,
+    /// Some of the log could not be read before it was removed: there was more
+    /// than the topics, partitions and bytes above say.
+    pub at_least: bool,
 }
 
 /// Aggregate result of one `run_retention_sweep` call, across every org and
@@ -11975,7 +13339,7 @@ pub struct ConsumerHandle {
     /// `RwLock`, not a snapshot) - see that field's doc for why. Backs
     /// `fetch`/`commit`'s `role() == Leader` check (PLAN-M2 §1e:
     /// consumption is leader-only in M2).
-    replication: Arc<parking_lot::RwLock<Option<Arc<dyn ReplicationCoordinator>>>>,
+    replication: Arc<parking_lot::RwLock<ReplicationState>>,
     /// Shared with `BusService::consume_msgs_total` - see that field's doc.
     consume_msgs_total: Arc<AtomicU64>,
     /// Shared with `BusService::field_hash_keys`: `fetch` hashes with it when
@@ -11984,9 +13348,33 @@ pub struct ConsumerHandle {
     /// Shared with `BusService::binary_projector`: `fetch` re-encodes a record
     /// of a binary topic under the reader's sub-schema with it.
     binary_projector: Arc<binary_projection::BinaryProjector>,
+    /// `Some` for a message journal's reader (`open_consumer_journal`).
+    journal: Option<JournalRead>,
+}
+
+/// Refuses a partition whose topic was deleted under the handle. For a write of
+/// an offset, asked under the group's commit mutex: the removal detaches first
+/// and then waits that mutex out (`BusService::wait_for_commits`), so no offset
+/// of the deleted topic is written behind it.
+fn check_attached(cp: &ConsumerPartition) -> Result<(), BusServiceError> {
+    if cp.reader.is_detached() {
+        return Err(BusServiceError::TopicNotFound {
+            name: cp.topic.clone(),
+        });
+    }
+    Ok(())
 }
 
 impl ConsumerHandle {
+    /// The generation of `topic` this handle was opened on (a topic made again
+    /// under the same name starts its offsets over under a new generation).
+    pub fn topic_generation(&self, topic: &str) -> Option<u64> {
+        self.partitions
+            .iter()
+            .find(|cp| cp.topic == topic)
+            .map(|cp| cp.topic_generation)
+    }
+
     /// Re-authorizes every subscribed topic when `self.authorizer`'s
     /// permission generation has moved since the last successful check
     /// (PLAN §8.1: "cofnięcie uprawnienia działa w granicach jednego
@@ -12121,6 +13509,7 @@ impl ConsumerHandle {
         }
         let lock = self.commit_lock();
         let _guard = lock.lock();
+        check_attached(cp)?;
         self.apply_offset_resets_locked()?;
         let mut cursor = cp.cursor.lock();
         if cursor.next != from {
@@ -12203,8 +13592,15 @@ impl ConsumerHandle {
         let deadline = Instant::now() + Duration::from_millis(max_wait_ms as u64);
         let partition_count = self.partitions.len().max(1);
         let start = self.next_start.fetch_add(1, Ordering::Relaxed) % partition_count;
+        // The statistics show the work of a read, not its long poll: everything
+        // from the end of the first empty pass to the start of the pass that
+        // returns is waiting.
+        let mut first_pass = true;
         loop {
+            let pass_started = Instant::now();
             let mut records = Vec::new();
+            let mut payload_sizes: Vec<u32> = Vec::new();
+            let mut unconcealed_topics: HashSet<String> = HashSet::new();
             let mut consumed = 0usize;
             for offset in 0..self.partitions.len() {
                 let cp = &self.partitions[(start + offset) % partition_count];
@@ -12315,9 +13711,76 @@ impl ConsumerHandle {
                     // topic's `content_type` is only looked up when a policy
                     // actually exists - the common no-policy case pays for the
                     // policy lookup alone.
+                    //
+                    // A journal reader (`JournalRead`) takes the size first;
+                    // in the metadata mode no rule is looked up at all.
+                    let journal = self.journal;
+                    if journal.is_some() {
+                        payload_sizes = records
+                            .iter()
+                            .map(|r| u32::try_from(r.payload.len()).unwrap_or(u32::MAX))
+                            .collect();
+                    }
                     let mut projections: std::collections::HashMap<String, Option<ReadProjection>> =
                         std::collections::HashMap::new();
+                    // What a topic is as far as its read rule goes. Looked up
+                    // for a journal in a content mode only, once per topic.
+                    let topic_info = |named: &str| -> Result<ReadTopicInfo, BusServiceError> {
+                        Ok(
+                            topics::get_topic(&self.db, &self.instance_id, &self.org_id, named)?
+                                .map(|cfg| ReadTopicInfo::from(&cfg))
+                                .unwrap_or(ReadTopicInfo {
+                                    content_type: String::new(),
+                                    schema_id: None,
+                                }),
+                        )
+                    };
+                    let content_mode = matches!(
+                        journal,
+                        Some(JournalRead::Content | JournalRead::ContentFull)
+                    );
+                    let mut binary_topics: std::collections::HashMap<String, bool> =
+                        std::collections::HashMap::new();
                     for rec in &mut records {
+                        if journal == Some(JournalRead::Metadata) {
+                            rec.payload = Bytes::new();
+                            rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
+                            continue;
+                        }
+                        if content_mode {
+                            let binary = match binary_topics.get(&rec.topic) {
+                                Some(binary) => *binary,
+                                None => {
+                                    let source = rec
+                                        .topic
+                                        .strip_prefix(dlq::DLQ_TOPIC_PREFIX)
+                                        .unwrap_or(&rec.topic);
+                                    let info = topic_info(source)?;
+                                    let binary = matches!(
+                                        field_policies::topic_kind(
+                                            &self.db,
+                                            &self.instance_id,
+                                            &self.org_id,
+                                            &info.content_type,
+                                            info.schema_id.as_deref(),
+                                        )?,
+                                        field_policies::TopicKind::Binary { .. }
+                                            | field_policies::TopicKind::BinaryUnbound
+                                    );
+                                    binary_topics.insert(rec.topic.clone(), binary);
+                                    binary
+                                }
+                            };
+                            if binary {
+                                // Decision 13 (PLAN 3.13): a rule cannot mask
+                                // or hash what has no text, so a binary record
+                                // leaves only its metadata and its size
+                                // (`omitted_binary`), never its payload.
+                                rec.payload = Bytes::new();
+                                rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
+                                continue;
+                            }
+                        }
                         if !projections.contains_key(&rec.topic) {
                             let resolved = ReadProjection::resolve(
                                 &self.db,
@@ -12328,30 +13791,81 @@ impl ConsumerHandle {
                                 self.ctx.actor_kind,
                                 self.ctx.actor.as_deref().unwrap_or(""),
                                 &rec.topic,
-                                |named| {
-                                    Ok(topics::get_topic(
-                                        &self.db,
-                                        &self.instance_id,
-                                        &self.org_id,
-                                        named,
-                                    )?
-                                    .map(|cfg| ReadTopicInfo::from(&cfg))
-                                    .unwrap_or(
-                                        ReadTopicInfo {
-                                            content_type: String::new(),
-                                            schema_id: None,
-                                        },
-                                    ))
-                                },
+                                topic_info,
                             )?;
+                            if content_mode {
+                                // Decision 12: the rule must hide, mask or hash
+                                // something, or the route says it stores the
+                                // full content (a rule that is changed to
+                                // show everything stops the pump).
+                                let conceals = match &resolved {
+                                    Some(projection) => {
+                                        let source = rec
+                                            .topic
+                                            .strip_prefix(dlq::DLQ_TOPIC_PREFIX)
+                                            .unwrap_or(&rec.topic);
+                                        let info = topic_info(source)?;
+                                        field_policies::conceals_anything(
+                                            &self.db,
+                                            &self.instance_id,
+                                            &self.org_id,
+                                            &info.content_type,
+                                            info.schema_id.as_deref(),
+                                            &projection.policy,
+                                        )?
+                                    }
+                                    None => false,
+                                };
+                                if !conceals {
+                                    if journal == Some(JournalRead::ContentFull) {
+                                        unconcealed_topics.insert(rec.topic.clone());
+                                    } else if resolved.is_some() {
+                                        return Err(BusServiceError::JournalRuleConcealsNothing {
+                                            topic: rec.topic.clone(),
+                                        });
+                                    }
+                                }
+                            }
                             projections.insert(rec.topic.clone(), resolved);
                         }
-                        if let Some(projection) = projections.get(&rec.topic).unwrap() {
-                            projection.apply(rec);
+                        match projections.get(&rec.topic).unwrap() {
+                            Some(projection) => projection.apply(rec),
+                            // Content into a journal is never unprojected,
+                            // unless the route says it stores the full content.
+                            None if journal == Some(JournalRead::Content) => {
+                                return Err(BusServiceError::KeyNeedsTopicWideRule {
+                                    topic: rec.topic.clone(),
+                                    direction: "read",
+                                });
+                            }
+                            None => {}
+                        }
+                        if content_mode {
+                            // The rule projects the payload only: the headers
+                            // of the user are never journaled, as in the
+                            // metadata mode (only `tf.*` leaves the bus).
+                            rec.headers.retain(|(name, _)| name.starts_with(b"tf."));
+                        }
+                    }
+                    if journal.is_some() {
+                        // The key leaves the bus as its keyed hash, or not at
+                        // all while the organization has no hash key yet.
+                        let hash_key = self.field_hash_keys.for_read(&self.org_id);
+                        for rec in &mut records {
+                            rec.key = match (rec.key.take(), &hash_key) {
+                                (Some(key), Some(hash_key)) => {
+                                    Some(Bytes::copy_from_slice(&hash_key.hash_bytes(&key)))
+                                }
+                                _ => None,
+                            };
                         }
                     }
                 }
-                return Ok(FetchedBatch { records });
+                return Ok(FetchedBatch {
+                    records,
+                    payload_sizes,
+                    unconcealed_topics,
+                });
             }
             // no notification hook exists on `PartitionReader`/
             // `Partition` to wake this loop when new data lands (the
@@ -12359,7 +13873,14 @@ impl ConsumerHandle {
             // append, not a broadcast a reader could subscribe to) - a
             // bounded poll sleep is the only option available without
             // engine changes (out of this file's ownership).
+            let waiting_since = if first_pass {
+                Instant::now()
+            } else {
+                pass_started
+            };
             std::thread::sleep(Duration::from_millis(max_wait_ms.clamp(1, 5) as u64));
+            traffic::note_pull_wait(waiting_since.elapsed());
+            first_pass = false;
         }
     }
 
@@ -12463,6 +13984,7 @@ impl ConsumerHandle {
                     topic: tp.topic.clone(),
                     partition: tp.partition,
                 })?;
+            check_attached(cp)?;
             self.check_environment(cp)?;
             check_leader_role(&coordinator, &self.org_id, &tp.topic, tp.partition)?;
             if style == CommitStyle::Idempotent {
@@ -12555,7 +14077,7 @@ impl ConsumerHandle {
             // (see `GroupOffsetStore::commit`'s doc); `note_delivery_
             // failure`'s own call site (below) is the one that reports a
             // NON-zero running count.
-            if let Some(coordinator) = &coordinator {
+            if let Some(coordinator) = coordinator.coordinator() {
                 coordinator.note_offset_commit(
                     &self.org_id,
                     &self.group,
@@ -12630,11 +14152,7 @@ impl ConsumerHandle {
             self.check_not_purged(&cp.topic)?;
             self.check_environment(cp)?;
             check_leader_role(&coordinator, &self.org_id, &cp.topic, cp.partition)?;
-            if cp.reader.is_detached() {
-                return Err(BusServiceError::TopicNotFound {
-                    name: cp.topic.clone(),
-                });
-            }
+            check_attached(cp)?;
             let start = first_offset_of_new_group(
                 &cp.reader,
                 created_at_ms,
@@ -12651,7 +14169,7 @@ impl ConsumerHandle {
                 start,
                 now_ms(),
             )?;
-            if let Some(coordinator) = &coordinator {
+            if let Some(coordinator) = coordinator.coordinator() {
                 coordinator.note_offset_commit(
                     &self.org_id,
                     &self.group,
@@ -12693,11 +14211,9 @@ impl ConsumerHandle {
         // exactly the gap `check_not_purged` above does not cover (that
         // guards the ORG-purge race, not a `delete_topic` whose org was
         // never purged at all).
-        if cp.reader.is_detached() {
-            return Err(BusServiceError::TopicNotFound {
-                name: topic.to_string(),
-            });
-        }
+        let lock = self.commit_lock();
+        let _guard = lock.lock();
+        check_attached(cp)?;
         let earliest = cp.reader.earliest_offset();
         self.offsets.commit(
             &self.org_id,
@@ -12730,11 +14246,7 @@ impl ConsumerHandle {
             // partition would otherwise report a frozen, stale watermark
             // instead of the `TopicNotFound` `fetch` already returns for
             // the same condition.
-            if cp.reader.is_detached() {
-                return Err(BusServiceError::TopicNotFound {
-                    name: cp.topic.clone(),
-                });
-            }
+            check_attached(cp)?;
             let hw = cp.reader.high_watermark();
             let l = self
                 .offsets
@@ -12873,24 +14385,6 @@ fn spawn_background_sweeper(service: Arc<BusService>, interval: Duration) {
     });
 }
 
-/// How often `spawn_metrics_rollup_timer` publishes a fresh
-/// `BusMetricsRollup` snapshot to `__bus.metrics` (PLAN §8.4/M4: "1-second
-/// rollups").
-const METRICS_ROLLUP_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Background thread started unconditionally by `bus::init`: every
-/// `METRICS_ROLLUP_INTERVAL`, publishes one `BusMetricsRollup` snapshot to
-/// `__bus.metrics` via `BusService::publish_metrics_rollup`. Same
-/// shutdown-flag shape as `spawn_audit_flush_timer`/`spawn_background_sweeper`.
-fn spawn_metrics_rollup_timer(service: Arc<BusService>) {
-    std::thread::spawn(move || loop {
-        if interruptible_sleep(&service, METRICS_ROLLUP_INTERVAL) {
-            break;
-        }
-        service.publish_metrics_rollup();
-    });
-}
-
 /// Background thread started by `init_instance`: restores the trend cache
 /// from the persisted history, then writes one `lag_history` sampling round
 /// every `lag_history::SAMPLE_INTERVAL`. Same shutdown flag as every other
@@ -12916,7 +14410,7 @@ fn spawn_lag_history_sampler(service: Arc<BusService>) {
 /// `instance(&id)` - dispatch (`BusEnvelope.instance_id`), REST
 /// (`/v1/bus/instances/{id}/...`), addon host functions (`instance_id` or
 /// `sole_enabled_instance`), the flow nodes and reactor (`ConsumeConfig.
-/// instance_id`) and metrics (one rollup per running instance). Do not
+/// instance_id`) and metrics (one set of counters per running instance). Do not
 /// reintroduce it; if a caller genuinely has no instance in hand, resolve
 /// `app_gate::sole_enabled_instance` explicitly so the ambiguous case is an
 /// error the caller must handle rather than a silent pick.
@@ -12976,7 +14470,7 @@ pub fn peek(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     mod leader_balance_tests;
@@ -13288,6 +14782,143 @@ mod tests {
             .unwrap();
         let batch2 = handle2.fetch(1024, 20).unwrap();
         assert!(batch2.records.is_empty());
+    }
+
+    /// O-4 (TB-05): on a node with a mesh configured the engines start
+    /// before the mesh, and a write served in between landed in the local copy
+    /// as if this node were alone - a record no leader wrote, with the
+    /// committed offset moved to it. Until the coordinator is installed the
+    /// engine appends, reads and commits nothing, and answers like a partition
+    /// mid-election - also after a failed mesh start (B1); only a node said to
+    /// be a deliberate single node serves alone again.
+    #[test]
+    fn an_engine_awaiting_its_coordinator_appends_reads_and_commits_nothing() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        let topic = "hl7.adt.ack";
+        svc.create_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let publish_one = |payload: &str| {
+            svc.publish(
+                &ctx,
+                topic,
+                PublishBatch {
+                    partition: None,
+                    producer: None,
+                    records: vec![record(payload)],
+                },
+            )
+        };
+        publish_one("before").unwrap();
+        let handle = svc
+            .open_consumer(
+                &ctx,
+                "relay",
+                &[topic.to_string()],
+                ConsumerConfig {
+                    commit_mode: groups::CommitMode::Explicit,
+                },
+            )
+            .unwrap();
+        let part = svc.local_partition(&ctx, topic, 0).unwrap();
+        assert_eq!((part.log_end_offset(), part.committed_offset()), (1, 1));
+
+        svc.await_replication();
+
+        let refused = |result: Result<(), BusServiceError>, what: &str| {
+            assert!(
+                matches!(
+                    result,
+                    Err(BusServiceError::NotLeader {
+                        leader_node_id: None,
+                        ..
+                    })
+                ),
+                "{what} while the coordinator is awaited: {result:?}"
+            );
+        };
+        refused(publish_one("in the window").map(|_| ()), "a publish");
+        assert_eq!(
+            (part.log_end_offset(), part.committed_offset()),
+            (1, 1),
+            "the local copy took a write before replication was installed"
+        );
+        refused(handle.fetch(1024 * 1024, 10).map(|_| ()), "a fetch");
+        let first = TopicPartition {
+            topic: topic.to_string(),
+            partition: 0,
+        };
+        refused(handle.commit(&[(first, 1)]).map(|_| ()), "a commit");
+        refused(
+            svc.open_consumer(
+                &ctx,
+                "relay-2",
+                &[topic.to_string()],
+                ConsumerConfig {
+                    commit_mode: groups::CommitMode::Explicit,
+                },
+            )
+            .map(|_| ()),
+            "an open_consumer",
+        );
+        assert!(!svc.is_partition_leader("org-1", topic, 0));
+
+        // B1: a configured mesh that fails to start is not a single node.
+        // The router records the failure and asks for no release
+        // (`MeshStateCell::note_start_failed`; a private cell, so the
+        // engines of the other tests are not touched), and the engine keeps
+        // refusing: a write taken now would sit at an offset the leader
+        // fills with another record.
+        let mesh = replication::router::MeshStateCell::new();
+        assert!(
+            !mesh.set_expected(true),
+            "a configured mesh releases nothing"
+        );
+        assert_eq!(mesh.note_start_failed("QUIC bind failed", 1), 1);
+        assert_eq!(mesh.note_start_failed("QUIC bind failed", 2), 2);
+        assert!(mesh.get().expected(), "a failed mesh is still expected");
+        refused(
+            publish_one("after a failed mesh start").map(|_| ()),
+            "a publish after a failed mesh start",
+        );
+        assert_eq!(part.log_end_offset(), 1);
+        // W2: no topic is created meanwhile - nothing could place it.
+        let created = svc.create_topic(
+            &ctx,
+            "hl7.adt.created-while-waiting",
+            topics::TopicOptions {
+                partitions: Some(1),
+                ..Default::default()
+            },
+        );
+        assert!(
+            matches!(created, Err(BusServiceError::PartitionUnavailable { .. })),
+            "a topic created while the coordinator is awaited: {created:?}"
+        );
+        assert!(topics::get_topic(
+            &svc.db,
+            svc.instance_id(),
+            "org-1",
+            "hl7.adt.created-while-waiting"
+        )
+        .unwrap()
+        .is_none());
+
+        // Only a node said to be a deliberate single node serves alone.
+        assert!(
+            mesh.set_expected(false),
+            "a deliberate single node releases"
+        );
+        svc.release_replication_wait();
+        publish_one("alone again").unwrap();
+        assert_eq!(part.log_end_offset(), 2);
     }
 
     #[test]
@@ -14676,6 +16307,13 @@ mod tests {
         let err = svc.purge_org("../escape").unwrap_err();
         assert!(matches!(err, BusServiceError::InvalidArgument(_)));
 
+        // Neither may the bus directory itself: it holds every organization.
+        let other = topics::topic_dir(&svc.bus_dir, "org-2", "orders.new");
+        std::fs::create_dir_all(&other).unwrap();
+        let err = svc.purge_org(".");
+        assert!(other.exists(), "the data of another organization is gone");
+        assert!(matches!(err, Err(BusServiceError::InvalidArgument(_))));
+
         // `_meta` is reserved: it is the real fjall directory this
         // service's own offsets/producer-seq keyspaces live under.
         let err = svc.purge_org("_meta").unwrap_err();
@@ -15050,7 +16688,7 @@ mod tests {
             .unwrap();
         drop(handle);
 
-        svc.delete_topic(&ctx, "orders.reincarnated").unwrap();
+        svc.delete_topic(&ctx, "orders.reincarnated", None).unwrap();
         svc.create_topic(
             &ctx,
             "orders.reincarnated",
@@ -15103,6 +16741,176 @@ mod tests {
         assert_eq!(outcome, producer::CheckOutcome::Fresh);
     }
 
+    /// `test_service` with a topic of one partition, `records` published to it and
+    /// a consumer of it.
+    fn consumed_topic(
+        topic: &str,
+        records: usize,
+    ) -> (tempfile::TempDir, BusService, ConsumerHandle) {
+        let (tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(&ctx, topic, one_partition()).unwrap();
+        publish_to_first(&svc, topic, records);
+        let consumer = svc
+            .open_consumer(
+                &ctx,
+                "workers",
+                &[topic.to_string()],
+                ConsumerConfig {
+                    commit_mode: groups::CommitMode::Explicit,
+                },
+            )
+            .unwrap();
+        (tmp, svc, consumer)
+    }
+
+    fn one_partition() -> topics::TopicOptions {
+        topics::TopicOptions {
+            partitions: Some(1),
+            ..Default::default()
+        }
+    }
+
+    fn publish_to_first(svc: &BusService, topic: &str, records: usize) {
+        for i in 0..records {
+            svc.publish(
+                &test_ctx("org-1"),
+                topic,
+                PublishBatch {
+                    partition: Some(0),
+                    producer: None,
+                    records: vec![record(&format!("{i}"))],
+                },
+            )
+            .unwrap();
+        }
+    }
+
+    /// Regression (B3): a consumer of a deleted topic holds its partition, and
+    /// the writer behind it wrote the epoch, the watermark and the agreement
+    /// marker of the deleted log over those of the topic made again.
+    #[test]
+    fn a_topic_made_again_keeps_its_files_when_a_consumer_of_the_old_one_goes() {
+        let topic = "orders.again";
+        let (_tmp, svc, consumer) = consumed_topic(topic, 5);
+        let ctx = test_ctx("org-1");
+        let dir = topics::partition_dir(&svc.bus_dir, "org-1", topic, 0);
+        let old = &consumer.partitions[0].handle;
+        old.set_leader_epoch(4).unwrap();
+        old.store_set_change(b"agreed").unwrap();
+
+        svc.delete_topic(&ctx, topic, None).unwrap();
+        svc.create_topic(&ctx, topic, one_partition()).unwrap();
+        publish_to_first(&svc, topic, 2);
+        let cfg = svc.topic_config("org-1", topic).unwrap();
+        let new = svc.partition_handle("org-1", topic, 0, &cfg).unwrap();
+        new.flush_meta().unwrap();
+        let meta = || std::fs::read(dir.join("partition.meta")).unwrap();
+        let before = meta();
+
+        drop(consumer);
+        assert_eq!(meta(), before);
+        assert_eq!(
+            tentaflow_bus::meta::read_set_change(&dir).unwrap(),
+            None,
+            "the topic made again never had a change of its set"
+        );
+    }
+
+    /// The sweeper lets go of the partitions it opened, but not of one that
+    /// somebody took meanwhile: a delete could not reach that handle, and nobody
+    /// else could open the partition while it lives.
+    #[test]
+    fn a_partition_handle_in_use_stays_where_a_delete_finds_it() {
+        let topic = "orders.swept";
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(&ctx, topic, one_partition()).unwrap();
+        let cfg = svc.topic_config("org-1", topic).unwrap();
+        let key = ("org-1".to_string(), topic.to_string(), 0);
+        let replica = svc.partition_handle("org-1", topic, 0, &cfg).unwrap();
+
+        assert!(!svc.close_if_unused(&key));
+        publish_to_first(&svc, topic, 1);
+        assert_eq!(replica.log_end_offset(), 1);
+
+        svc.delete_topic(&ctx, topic, None).unwrap();
+        assert!(replica.open_reader().is_detached());
+
+        svc.create_topic(&ctx, topic, one_partition()).unwrap();
+        publish_to_first(&svc, topic, 1);
+        assert!(svc.close_if_unused(&key));
+        assert!(svc.partitions.is_empty());
+    }
+
+    /// A stop of the engine writes the last watermark itself: a consumer still
+    /// open then holds the partition for as long as it likes, and nothing it does
+    /// later reaches the files.
+    #[test]
+    fn a_stopped_engine_leaves_its_watermark_under_an_open_consumer() {
+        let topic = "orders.stopped";
+        let (_tmp, svc, consumer) = consumed_topic(topic, 3);
+        let dir = topics::partition_dir(&svc.bus_dir, "org-1", topic, 0);
+        svc.shutdown();
+        let meta = tentaflow_bus::meta::read_meta(&dir).unwrap().unwrap();
+        assert_eq!(meta.high_watermark, 3);
+
+        std::fs::remove_file(dir.join("partition.meta")).unwrap();
+        drop(consumer);
+        assert!(!dir.join("partition.meta").exists());
+    }
+
+    /// A call that read the topic before its delete and opens a partition after
+    /// the data was removed makes no directory nobody would remove, and does not
+    /// claim the name back from a topic created again.
+    #[test]
+    fn a_call_that_read_a_topic_before_its_delete_opens_nothing_after_it() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        let options = || topics::TopicOptions {
+            partitions: Some(1),
+            ..Default::default()
+        };
+        let publish = |payload: &str| {
+            svc.publish(
+                &ctx,
+                "orders.created",
+                PublishBatch {
+                    partition: Some(0),
+                    producer: None,
+                    records: vec![record(payload)],
+                },
+            )
+        };
+        let generation = || {
+            topics::get_topic(&svc.db, svc.instance_id(), "org-1", "orders.created")
+                .unwrap()
+                .unwrap()
+                .generation
+        };
+        svc.create_topic(&ctx, "orders.created", options()).unwrap();
+        publish("old").unwrap();
+        let old = generation();
+        svc.delete_topic(&ctx, "orders.created", None).unwrap();
+
+        assert!(matches!(
+            svc.ensure_topic_incarnation("org-1", "orders.created", old),
+            Err(BusServiceError::TopicNotFound { .. })
+        ));
+        assert!(!topics::topic_dir(&svc.bus_dir, "org-1", "orders.created").exists());
+
+        svc.create_topic(&ctx, "orders.created", options()).unwrap();
+        publish("new").unwrap();
+        assert!(svc
+            .ensure_topic_incarnation("org-1", "orders.created", old)
+            .is_err());
+        assert_eq!(
+            read_topic_incarnation(&svc.bus_dir, "org-1", "orders.created").unwrap(),
+            generation()
+        );
+        publish("newer").unwrap();
+    }
+
     // =========================================================================
     // M2 replication (PLAN-M2 §1e) - wave 2, agent S
     // =========================================================================
@@ -15121,13 +16929,23 @@ mod tests {
         /// as a leader does that hands the partition over while a write waits.
         preflight_hand_over: parking_lot::Mutex<Option<(ReplError, PartitionRole)>>,
         await_outcome: parking_lot::Mutex<AckOutcome>,
+        /// Overrides `await_outcome` for single partitions.
+        partition_awaits:
+            parking_lot::Mutex<std::collections::HashMap<u32, Result<AckOutcome, ReplError>>>,
+        /// Overrides `await_outcome` for every partition of one topic; wins
+        /// over `partition_awaits`.
+        topic_awaits:
+            parking_lot::Mutex<std::collections::HashMap<String, Result<AckOutcome, ReplError>>>,
+        /// Topics whose replica wait ends `NotEnoughReplicas` with this many
+        /// copies in sync: a write appended, then refused for the copies
+        /// that went away under it.
+        await_short_of_copies: parking_lot::Mutex<std::collections::HashMap<String, u32>>,
         #[allow(clippy::type_complexity)]
         note_offset_commit_calls: parking_lot::Mutex<Vec<(String, String, String, u32, u64, u32)>>,
         note_dlq_handled_calls: parking_lot::Mutex<Vec<(String, String, u32, u64)>>,
         /// Every `note_group_rows_changed` call: organisation and topic.
         note_group_rows_calls: parking_lot::Mutex<Vec<(String, String)>>,
         snapshot: parking_lot::Mutex<ReplicationSnapshot>,
-        reassign_calls: parking_lot::Mutex<Vec<(String, String, Option<u32>)>>,
         local_node_id: parking_lot::Mutex<String>,
         /// Overrides `role` for single partitions.
         partition_roles: parking_lot::Mutex<std::collections::HashMap<u32, PartitionRole>>,
@@ -15150,6 +16968,9 @@ mod tests {
         forward_script: parking_lot::Mutex<std::collections::VecDeque<ForwardStep>>,
         /// Every `forward_publish` call: target and request.
         forward_calls: parking_lot::Mutex<Vec<(String, ProduceForward)>>,
+        /// Nodes `forward_publish` hands the request to, as the transport
+        /// does, instead of following `forward_script`.
+        forward_peers: parking_lot::Mutex<std::collections::HashMap<String, ForwardPeer>>,
         /// How long `forward_publish` keeps the reply pending, asking the
         /// caller's validity check as the real transport does; the call ends
         /// as outcome unknown when the check fails.
@@ -15167,6 +16988,9 @@ mod tests {
         /// What `leader_counts` answers.
         led_counts: parking_lot::Mutex<std::collections::HashMap<String, u32>>,
     }
+
+    /// The node a `forward_publish` to one target reaches.
+    type ForwardPeer = Arc<dyn Fn(ProduceForward) -> ProduceForwardReply + Send + Sync>;
 
     /// One scripted `forward_publish` answer, plus the role changes (and the
     /// assignment-change wake-up) that follow it, as a leader move would.
@@ -15190,16 +17014,19 @@ mod tests {
                     required: 1,
                     hw: 0,
                 }),
+                partition_awaits: parking_lot::Mutex::new(std::collections::HashMap::new()),
+                topic_awaits: parking_lot::Mutex::new(std::collections::HashMap::new()),
+                await_short_of_copies: parking_lot::Mutex::new(std::collections::HashMap::new()),
                 note_offset_commit_calls: parking_lot::Mutex::new(Vec::new()),
                 note_dlq_handled_calls: parking_lot::Mutex::new(Vec::new()),
                 note_group_rows_calls: parking_lot::Mutex::new(Vec::new()),
                 snapshot: parking_lot::Mutex::new(ReplicationSnapshot::default()),
-                reassign_calls: parking_lot::Mutex::new(Vec::new()),
                 local_node_id: parking_lot::Mutex::new(String::new()),
                 down_nodes: parking_lot::Mutex::new(std::collections::HashSet::new()),
                 forwarding: std::sync::atomic::AtomicBool::new(false),
                 forward_script: parking_lot::Mutex::new(std::collections::VecDeque::new()),
                 forward_calls: parking_lot::Mutex::new(Vec::new()),
+                forward_peers: parking_lot::Mutex::new(std::collections::HashMap::new()),
                 forward_hold: parking_lot::Mutex::new(Duration::ZERO),
                 assignment_gen: std::sync::atomic::AtomicU64::new(0),
                 assigned_leaders: parking_lot::Mutex::new(std::collections::HashMap::new()),
@@ -15228,8 +17055,17 @@ mod tests {
         fn set_preflight_err(&self, err: Option<ReplError>) {
             *self.preflight_err.lock() = err;
         }
-        fn set_await_outcome(&self, outcome: AckOutcome) {
-            *self.await_outcome.lock() = outcome;
+        fn set_partition_await(&self, partition: u32, outcome: Result<AckOutcome, ReplError>) {
+            self.partition_awaits.lock().insert(partition, outcome);
+        }
+        fn set_topic_await(&self, topic: &str, outcome: Result<AckOutcome, ReplError>) {
+            self.topic_awaits.lock().insert(topic.to_string(), outcome);
+        }
+        /// Turns forwarding on and has `node` answer what is forwarded to it.
+        fn add_forward_peer(&self, node: &str, peer: ForwardPeer) {
+            self.forwarding
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.forward_peers.lock().insert(node.to_string(), peer);
         }
         fn set_local_node_id(&self, id: &str) {
             *self.local_node_id.lock() = id.to_string();
@@ -15376,16 +17212,31 @@ mod tests {
                 }),
             }
         }
-        fn await_acks(
+        fn await_acks_rule(
             &self,
             _org: &str,
-            _topic: &str,
-            _partition: u32,
+            topic: &str,
+            partition: u32,
             _next_offset: u64,
-            _acks: topics::Acks,
+            _rule: topics::WriteRule,
+            _term: WriteTerm,
             _timeout: Duration,
         ) -> Result<AckOutcome, ReplError> {
-            Ok(*self.await_outcome.lock())
+            if let Some(isr) = self.await_short_of_copies.lock().get(topic) {
+                return Err(ReplError::NotEnoughReplicas {
+                    topic: topic.to_string(),
+                    partition,
+                    isr: *isr,
+                    required: isr + 1,
+                });
+            }
+            if let Some(outcome) = self.topic_awaits.lock().get(topic) {
+                return outcome.clone();
+            }
+            match self.partition_awaits.lock().get(&partition) {
+                Some(outcome) => outcome.clone(),
+                None => Ok(*self.await_outcome.lock()),
+            }
         }
         fn note_offset_commit(
             &self,
@@ -15418,12 +17269,8 @@ mod tests {
                 offset,
             ));
         }
-        fn evict_node_from_replica_sets(
-            &self,
-            _node_id: &str,
-            _reason: &'static str,
-        ) -> Result<u32, ReplError> {
-            Ok(0)
+        fn leave_replica_sets(&self, _budget: Duration) -> Result<Departure, ReplError> {
+            Ok(Departure::default())
         }
         fn transfer_leader(
             &self,
@@ -15434,17 +17281,15 @@ mod tests {
         ) -> Result<u32, ReplError> {
             Ok(0)
         }
-        fn reassign(
+        fn add_replicas(
             &self,
-            org: &str,
-            topic: &str,
-            partition: Option<u32>,
+            _org: &str,
+            _topic: &str,
+            _partition: u32,
+            _expected_epoch: u32,
             _replicas: &[String],
         ) -> Result<u32, ReplError> {
-            self.reassign_calls
-                .lock()
-                .push((org.to_string(), topic.to_string(), partition));
-            Ok(1)
+            Ok(0)
         }
         fn snapshot(&self, _org: &str, _topic: Option<&str>) -> ReplicationSnapshot {
             self.snapshot.lock().clone()
@@ -15513,7 +17358,11 @@ mod tests {
         ) -> Result<ProduceForwardReply, ForwardUnavailable> {
             self.forward_calls
                 .lock()
-                .push((target.to_string(), request));
+                .push((target.to_string(), request.clone()));
+            let peer = self.forward_peers.lock().get(target).cloned();
+            if let Some(peer) = peer {
+                return Ok(peer(request));
+            }
             let Some(step) = self.forward_script.lock().pop_front() else {
                 return Err(ForwardUnavailable::Unsupported);
             };
@@ -15599,36 +17448,83 @@ mod tests {
         assert_eq!(part.log_end_offset(), 0);
     }
 
+    /// A partition group is acknowledged only once its replicas confirmed it.
+    /// One whose wait timed out or failed is on the leader's disk without that
+    /// confirmation (and without its dedup keys and producer sequence): it is
+    /// `uncertain`, never `acked`, so a caller does not count it as stored and
+    /// a client is not told to skip it as stored. A failure of the wait is
+    /// never passed on as the plain refusal it maps to, which says nothing was
+    /// written. On its own, a timeout says the outcome is unknown.
     #[test]
-    fn publish_returns_ack_timeout_wrapped_in_partial_publish_with_record_landed() {
+    fn a_partition_is_acked_only_after_its_replicas_confirmed_it() {
         let (_tmp, svc) = test_service();
         let ctx = test_ctx("org-1");
-        one_partition_topic(&svc, &ctx, "orders.repl-ack-timeout");
-        open_leader_writes(&svc, &ctx, "orders.repl-ack-timeout", 0);
+        let topic = "orders.repl-ack-timeout";
+        svc.create_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                partitions: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        open_leader_writes(&svc, &ctx, topic, 0);
+        open_leader_writes(&svc, &ctx, topic, 1);
         let coord = FakeCoordinator::leader(1);
-        coord.set_await_outcome(AckOutcome {
-            acked_nodes: 1,
-            required: 2,
-            hw: 0,
-        });
-        svc.set_replication(coord);
-
-        let err = svc
-            .publish(
+        coord.set_partition_await(
+            1,
+            Ok(AckOutcome {
+                acked_nodes: 1,
+                required: 2,
+                hw: 0,
+            }),
+        );
+        svc.set_replication(coord.clone());
+        let publish = |partition: Option<u32>, count: usize| {
+            svc.publish(
                 &ctx,
-                "orders.repl-ack-timeout",
+                topic,
                 PublishBatch {
-                    partition: Some(0),
+                    partition,
                     producer: None,
-                    records: vec![record("x")],
+                    records: (0..count).map(|n| record(&format!("r{n}"))).collect(),
                 },
             )
-            .unwrap_err();
-        match err {
-            BusServiceError::PartialPublish { acked, source } => {
-                assert_eq!(acked.len(), 1, "the record IS already on the leader's disk");
-                assert_eq!(acked[0].partition, 0);
-                assert_eq!(acked[0].accepted, 1);
+            .unwrap_err()
+        };
+        let log_end = |partition| {
+            svc.partition_stats(&ctx, topic, partition)
+                .unwrap()
+                .log_end_offset
+        };
+
+        // Keyless records take turns: 0, 1, 0. Partition 0 is confirmed,
+        // partition 1 times out after its append.
+        match publish(None, 3) {
+            BusServiceError::PartialPublish {
+                acked,
+                uncertain,
+                records,
+                source,
+            } => {
+                assert_eq!(
+                    acked
+                        .iter()
+                        .map(|a| (a.partition, a.base_offset, a.accepted))
+                        .collect::<Vec<_>>(),
+                    vec![(0, 0, 2)],
+                    "only the confirmed partition is acked"
+                );
+                assert_eq!(uncertain, vec![1]);
+                assert_eq!(
+                    records,
+                    vec![
+                        RecordPlace::Partition(0),
+                        RecordPlace::Partition(1),
+                        RecordPlace::Partition(0)
+                    ]
+                );
                 assert!(
                     matches!(
                         *source,
@@ -15642,14 +17538,48 @@ mod tests {
             }
             other => panic!("expected PartialPublish{{AckTimeout}}, got {other:?}"),
         }
+        assert_eq!(log_end(1), 1, "the uncertain record is on the leader's disk");
 
-        // The record really did land: a fresh read (no coordinator gating
-        // reads here since this test only exercises `publish`) confirms one
-        // record on disk at offset 0.
-        let stats = svc
-            .partition_stats(&ctx, "orders.repl-ack-timeout", 0)
-            .unwrap();
-        assert_eq!(stats.log_end_offset, 1);
+        // Alone, the timed-out partition is an unknown outcome as such.
+        let alone = publish(Some(1), 1);
+        assert!(
+            matches!(
+                alone,
+                BusServiceError::AckTimeout {
+                    acked: 1,
+                    required: 2
+                }
+            ),
+            "unexpected error: {alone:?}"
+        );
+        assert_eq!(log_end(1), 2);
+
+        // A wait that fails maps to "not the leader", which on its own says
+        // nothing was written: after the append it is uncertain instead.
+        coord.set_partition_await(
+            1,
+            Err(ReplError::EpochFenced {
+                have: 2,
+                requested: 1,
+            }),
+        );
+        match publish(Some(1), 1) {
+            BusServiceError::PartialPublish {
+                acked,
+                uncertain,
+                source,
+                ..
+            } => {
+                assert!(acked.is_empty());
+                assert_eq!(uncertain, vec![1]);
+                assert!(
+                    matches!(*source, BusServiceError::NotLeader { .. }),
+                    "unexpected source: {source:?}"
+                );
+            }
+            other => panic!("expected PartialPublish{{NotLeader}}, got {other:?}"),
+        }
+        assert_eq!(log_end(1), 3);
     }
 
     /// A `bus_groups` row as `open_consumer` would leave it, written
@@ -15696,6 +17626,7 @@ mod tests {
                     schema_rejected: 0,
                     schema_dropped: 0,
                     fenced: 0,
+                    diverted: Some(Vec::new()),
                 }),
                 error: None,
             }),
@@ -15711,6 +17642,23 @@ mod tests {
             }),
             then_roles: Vec::new(),
         }
+    }
+
+    /// The coordinator of a REST publish test (`api::bus_rest`): this node
+    /// leads every partition in term 1 except `remote`, led by `node-b`, which
+    /// answers what is handed to it with `answer`.
+    pub(crate) fn rest_publish_coordinator(
+        remote: &[u32],
+        answer: &BusServiceError,
+    ) -> Arc<dyn ReplicationCoordinator> {
+        let coord = FakeCoordinator::leader(1);
+        if !remote.is_empty() {
+            for partition in remote {
+                coord.set_partition_role(*partition, follower_of("node-b", 1));
+            }
+            coord.script_forwarding(vec![answered_with(answer)]);
+        }
+        coord
     }
 
     fn forwarding_service(topic: &str, partitions: u32) -> (tempfile::TempDir, BusService) {
@@ -15792,6 +17740,83 @@ mod tests {
         assert!(coord.forward_calls.lock().is_empty(), "no second hop");
     }
 
+    /// Two nodes of one cluster: the call a node took in and handed to the
+    /// leader is counted by that node alone, so the cluster's total is the sum
+    /// of what every node accepted from its own callers.
+    #[test]
+    fn a_publish_handed_to_the_leader_is_counted_once() {
+        let topic = "orders.traffic-forwarded";
+        let (_leader_dir, leader) = forwarding_service(topic, 1);
+        leader.set_replication(FakeCoordinator::leader(1));
+        open_leader_writes(&leader, &test_ctx("org-1"), topic, 0);
+        let reply =
+            leader.publish_forwarded("node-a", forward_request_for(&leader, topic, "tester"));
+        assert!(reply.error.is_none(), "{:?}", reply.error);
+
+        let (_entry_dir, entry) = forwarding_service(topic, 1);
+        let coord = FakeCoordinator::leader(1);
+        coord.set_local_node_id("node-a");
+        coord.set_role(follower_of("node-b", 1));
+        coord.script_forwarding(vec![ForwardStep {
+            reply: Ok(reply),
+            then_roles: Vec::new(),
+        }]);
+        entry.set_replication(coord);
+        let landed = fwd_publish(&entry, topic, Some(0), vec![record("x")]).unwrap();
+        assert_eq!(landed.accepted, 1);
+
+        // Both services of this test run as one instance and organisation, so
+        // they share the topic's cell: a leader that counted the forwarded
+        // half too would show two calls.
+        let counted: Vec<_> = traffic::recorder()
+            .snapshot()
+            .into_iter()
+            .filter(|(key, _)| key.kind == traffic::TrafficKind::Publish && key.subject == topic)
+            .collect();
+        assert_eq!(counted.len(), 1);
+        let sample = &counted[0].1;
+        assert_eq!((sample.calls, sample.records, sample.errors), (1, 1, 0));
+        assert_eq!(sample.bytes, 1);
+        assert_eq!(sample.dur_hist.total(), 1);
+    }
+
+    /// A write that waited out a leader transfer is refused at `preflight` and
+    /// sent once more to the new leader: for the statistics that is ONE call,
+    /// timed over both attempts, and not a failed call followed by a good one.
+    #[test]
+    fn the_retry_after_a_leader_transfer_is_one_call_and_no_error() {
+        let topic = "orders.traffic-retried";
+        let (_tmp, svc) = forwarding_service(topic, 1);
+        let coord = FakeCoordinator::leader(1);
+        coord.set_local_node_id("node-a");
+        *coord.preflight_hand_over.lock() = Some((
+            ReplError::NoAssignment {
+                topic: topic.to_string(),
+                partition: 0,
+            },
+            follower_of("node-c", 3),
+        ));
+        coord.script_forwarding(vec![landed(0, 40, 1)]);
+        svc.set_replication(coord.clone());
+
+        let result = fwd_publish(&svc, topic, Some(0), vec![record("x")]).unwrap();
+        assert_eq!(result.accepted, 1);
+        assert_eq!(
+            coord.forward_calls.lock().len(),
+            1,
+            "the retry went to the new leader"
+        );
+
+        let counted: Vec<_> = traffic::recorder()
+            .snapshot()
+            .into_iter()
+            .filter(|(key, _)| key.kind == traffic::TrafficKind::Publish && key.subject == topic)
+            .collect();
+        assert_eq!(counted.len(), 1);
+        let sample = &counted[0].1;
+        assert_eq!((sample.calls, sample.records, sample.errors), (1, 1, 0));
+    }
+
     fn forward_request_for(svc: &BusService, topic: &str, actor: &str) -> ProduceForward {
         ProduceForward {
             instance_id: svc.instance_id().to_string(),
@@ -15823,6 +17848,652 @@ mod tests {
 
     fn forwarded_error(reply: ProduceForwardReply) -> BusServiceError {
         replication::forward::error_from_wire(reply.error.expect("the request is refused"))
+    }
+
+    // ---- what became of each record of a partly applied publish ----------
+
+    /// `topic` of `partitions` partitions on `svc` with schema validation
+    /// `dlq` (schema `orders`, `id` required) and its dead-letter topic made,
+    /// taking writes as leader on `open` and on every DLQ partition.
+    fn dlq_checked_topic(svc: &BusService, topic: &str, partitions: u32, open: &[u32]) {
+        let ctx = test_ctx("org-1");
+        register_schema(svc, "org-1", "orders", SCHEMA_V1_ID_REQUIRED);
+        svc.create_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                partitions: Some(partitions),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        svc.update_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                schema_id: Some("orders".to_string()),
+                validation: Some(topics::ValidationMode::Dlq),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", topic)
+            .unwrap()
+            .unwrap();
+        svc.ensure_dlq_topic(&ctx, topic, &cfg).unwrap();
+        let system_ctx = BusCallContext {
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: crate::auth::actor::ActorKind::System,
+            ..ctx.clone()
+        };
+        for partition in 0..partitions {
+            open_leader_writes(svc, &system_ctx, &dlq::dlq_topic_name(topic), partition);
+        }
+        for partition in open {
+            open_leader_writes(svc, &ctx, topic, *partition);
+        }
+    }
+
+    /// Records in the logs of all partitions of `topic` on `svc`.
+    fn records_in(svc: &BusService, topic: &str) -> u64 {
+        let ctx = test_ctx("org-1");
+        let partitions = svc.topic_config("org-1", topic).unwrap().partitions;
+        (0..partitions)
+            .map(|p| svc.local_partition(&ctx, topic, p).unwrap().log_end_offset())
+            .sum()
+    }
+
+    /// Has `node` answer what `coord` forwards to it with `peer`, a real
+    /// `BusService`, as the transport delivers it. The two services keep
+    /// their own catalogs, so the incarnation of a topic differs between
+    /// them: the request states none (`0`), as a sender predating the check.
+    fn relay_to(coord: &FakeCoordinator, node: &str, peer: &Arc<BusService>) {
+        let peer = Arc::clone(peer);
+        coord.add_forward_peer(
+            node,
+            Arc::new(move |mut request: ProduceForward| {
+                request.topic_generation = 0;
+                request.partitions = 0;
+                peer.publish_forwarded("node-a", request)
+            }),
+        );
+    }
+
+    /// The partitions of `acked` and the state of each record of a partly
+    /// applied publish.
+    fn partial_outcome(err: BusServiceError) -> (Vec<u32>, Vec<u32>, Vec<RecordState>) {
+        match err {
+            BusServiceError::PartialPublish {
+                acked,
+                uncertain,
+                records,
+                ..
+            } => (
+                acked.iter().map(|a| a.partition).collect(),
+                uncertain.clone(),
+                record_states(&acked, &uncertain, &records),
+            ),
+            other => panic!("expected a partly applied publish, got {other:?}"),
+        }
+    }
+
+    /// Node A leads partition 0 and forwards partition 1 to B and partition
+    /// 2 to C, in that order. B quarantines a record and stores the rest of
+    /// its group, then C refuses. The record B diverted is in B's DLQ once
+    /// and is reported as such, not as stored in the topic (B confirmed its
+    /// partition) nor as one to send again.
+    #[test]
+    fn a_record_one_leader_quarantined_is_reported_as_dlq_when_the_next_leader_refuses() {
+        let topic = "orders.events";
+        let dlq_topic = dlq::dlq_topic_name(topic);
+        let (_tmp_a, a) = test_service();
+        let (_tmp_b, b) = test_service();
+        let b = Arc::new(b);
+        dlq_checked_topic(&a, topic, 3, &[0]);
+        dlq_checked_topic(&b, topic, 3, &[1]);
+        b.set_replication(FakeCoordinator::leader(1));
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(1, follower_of("node-b", 1));
+        coord.set_partition_role(2, follower_of("node-c", 1));
+        relay_to(&coord, "node-b", &b);
+        coord.script_forwarding(vec![answered_with(&BusServiceError::Throttled {
+            retry_after_ms: 2000,
+        })]);
+        a.set_replication(coord.clone());
+
+        // Keyless records take turns: partitions 0, 1, 2, 0, 1, 2.
+        let err = fwd_publish(
+            &a,
+            topic,
+            None,
+            vec![
+                record(r#"{"id":"r0"}"#),
+                record(r#"{"status":"r1 breaks the schema"}"#),
+                record(r#"{"id":"r2"}"#),
+                record(r#"{"id":"r3"}"#),
+                record(r#"{"id":"r4"}"#),
+                record(r#"{"id":"r5"}"#),
+            ],
+        )
+        .unwrap_err();
+        let (acked, uncertain, states) = partial_outcome(err);
+        assert_eq!(acked, vec![0, 1]);
+        assert!(uncertain.is_empty());
+        assert_eq!(
+            states,
+            vec![
+                RecordState::Stored,
+                RecordState::Dlq,
+                RecordState::NotStored,
+                RecordState::Stored,
+                RecordState::Stored,
+                RecordState::NotStored,
+            ]
+        );
+        let targets: Vec<String> = coord
+            .forward_calls
+            .lock()
+            .iter()
+            .map(|(target, _)| target.clone())
+            .collect();
+        assert_eq!(targets, vec!["node-b", "node-c"]);
+        assert_eq!(records_in(&b, &dlq_topic), 1, "one quarantine copy, on B");
+        assert_eq!(records_in(&a, &dlq_topic), 0);
+        assert_eq!(records_in(&b, topic), 1);
+        assert_eq!(records_in(&a, topic), 2);
+    }
+
+    /// B writes the quarantine copy of a record, then refuses the rest of
+    /// the group as a leader handing its partition over does (`NotLeader`).
+    /// A refusal like that is asked again at the next leader as a rule; here
+    /// it must not be, or the copy is written twice. The record in the DLQ is
+    /// reported as such and the one B refused as not stored.
+    #[test]
+    fn a_leader_refusing_after_its_quarantine_copy_is_not_asked_again() {
+        let topic = "orders.events";
+        let dlq_topic = dlq::dlq_topic_name(topic);
+        let (_tmp_a, a) = test_service();
+        let (_tmp_b, b) = test_service();
+        let b = Arc::new(b);
+        dlq_checked_topic(&a, topic, 2, &[0]);
+        // B takes the writes of its DLQ, not of partition 1.
+        dlq_checked_topic(&b, topic, 2, &[]);
+        b.set_replication(FakeCoordinator::leader(1));
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(1, follower_of("node-b", 1));
+        relay_to(&coord, "node-b", &b);
+        a.set_replication(coord.clone());
+
+        let err = fwd_publish(
+            &a,
+            topic,
+            None,
+            vec![
+                record(r#"{"id":"r0"}"#),
+                record(r#"{"status":"r1 breaks the schema"}"#),
+                record(r#"{"id":"r2"}"#),
+                record(r#"{"id":"r3"}"#),
+            ],
+        )
+        .unwrap_err();
+        let (acked, uncertain, states) = partial_outcome(err);
+        assert_eq!(acked, vec![0]);
+        assert!(uncertain.is_empty());
+        assert_eq!(
+            states,
+            vec![
+                RecordState::Stored,
+                RecordState::Dlq,
+                RecordState::Stored,
+                RecordState::NotStored,
+            ]
+        );
+        assert_eq!(coord.forward_calls.lock().len(), 1, "B is not asked again");
+        assert_eq!(records_in(&b, &dlq_topic), 1, "one quarantine copy");
+        assert_eq!(records_in(&b, topic), 0);
+        assert_eq!(records_in(&a, topic), 2);
+    }
+
+    /// B appends the quarantine copy of the record forwarded to it, and the
+    /// leader of the DLQ partition loses its role before the replicas
+    /// confirm it. The copy may or may not stay: the record is uncertain, the
+    /// call is not sent again, and the DLQ partition (a number of another
+    /// topic) shows in neither list of the topic.
+    #[test]
+    fn a_quarantine_copy_in_doubt_makes_its_record_uncertain_not_a_partition_of_the_topic() {
+        let topic = "orders.events";
+        let dlq_topic = dlq::dlq_topic_name(topic);
+        let (_tmp_a, a) = test_service();
+        let (_tmp_b, b) = test_service();
+        let b = Arc::new(b);
+        dlq_checked_topic(&a, topic, 2, &[0]);
+        dlq_checked_topic(&b, topic, 2, &[1]);
+        let b_coord = FakeCoordinator::leader(1);
+        b_coord.set_topic_await(
+            &dlq_topic,
+            Err(ReplError::EpochFenced {
+                have: 2,
+                requested: 1,
+            }),
+        );
+        b.set_replication(b_coord);
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(1, follower_of("node-b", 1));
+        relay_to(&coord, "node-b", &b);
+        a.set_replication(coord.clone());
+
+        let err = fwd_publish(
+            &a,
+            topic,
+            None,
+            vec![
+                record(r#"{"id":"r0"}"#),
+                record(r#"{"status":"r1 breaks the schema"}"#),
+            ],
+        )
+        .unwrap_err();
+        let (acked, uncertain, states) = partial_outcome(err);
+        assert_eq!(acked, vec![0]);
+        assert!(uncertain.is_empty(), "no DLQ partition: {uncertain:?}");
+        assert_eq!(states, vec![RecordState::Stored, RecordState::Uncertain]);
+        assert_eq!(coord.forward_calls.lock().len(), 1, "B is not asked again");
+        assert_eq!(records_in(&b, &dlq_topic), 1, "the copy in doubt");
+        assert_eq!(records_in(&a, topic), 1);
+    }
+
+    /// `topic` of `partitions` partitions on `svc` that drops a record whose
+    /// `payload.id` it has seen (`idempotency_key`), taking writes as leader
+    /// on `open`.
+    fn dedup_topic(svc: &BusService, topic: &str, partitions: u32, open: &[u32]) {
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                partitions: Some(partitions),
+                idempotency_key: Some("payload.id".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for partition in open {
+            open_leader_writes(svc, &ctx, topic, *partition);
+        }
+    }
+
+    /// The `id` of every record in the logs of `topic` on `svc`, sorted.
+    fn ids_in(svc: &BusService, topic: &str) -> Vec<String> {
+        let ctx = test_ctx("org-1");
+        let partitions = svc.topic_config("org-1", topic).unwrap().partitions;
+        let mut ids = Vec::new();
+        for partition in 0..partitions {
+            let part = svc.local_partition(&ctx, topic, partition).unwrap();
+            part.set_high_watermark(part.log_end_offset());
+            for batch in part.open_reader().fetch_from_offset(0, 1 << 20).unwrap() {
+                for record in batch.records() {
+                    let payload: serde_json::Value =
+                        serde_json::from_slice(&record.unwrap().payload).unwrap();
+                    ids.push(payload["id"].as_str().unwrap().to_string());
+                }
+            }
+        }
+        ids.sort();
+        ids
+    }
+
+    /// The layout of the review of TB-05 O-5. Four partitions: A leads 0 and
+    /// 1, B leads 2 and 3, and the topic drops a record whose `payload.id`
+    /// it has seen. Two identical records X and then Y go to A without a
+    /// key: X to 0, X to 1, Y to 2. A writes the first X and drops the second
+    /// as its duplicate; B refuses Y as its quota does. The second X is a
+    /// duplicate, never a record to send again: the loop of the client
+    /// examples sends Y alone, which lands on 3, and the topic holds one X.
+    /// Told `not_stored`, X would go to B with Y, and B, whose dedup store
+    /// does not know its key, would store it a second time.
+    #[test]
+    fn a_duplicate_dropped_within_the_call_is_never_sent_again_by_the_client_loop() {
+        let topic = "orders.dedup";
+        let (_tmp_a, a) = test_service();
+        let (_tmp_b, b) = test_service();
+        let b = Arc::new(b);
+        dedup_topic(&a, topic, 4, &[0, 1]);
+        dedup_topic(&b, topic, 4, &[2, 3]);
+        b.set_replication(FakeCoordinator::leader(1));
+        let coord = FakeCoordinator::leader(1);
+        coord.set_partition_role(2, follower_of("node-b", 1));
+        coord.set_partition_role(3, follower_of("node-b", 1));
+        // B refuses the first write it is handed, as its quota does, then
+        // takes every write as `relay_to` delivers it.
+        let throttle = Arc::new(AtomicBool::new(true));
+        let peer = Arc::clone(&b);
+        coord.add_forward_peer(
+            "node-b",
+            Arc::new(move |mut request: ProduceForward| {
+                if throttle.swap(false, Ordering::SeqCst) {
+                    return ProduceForwardReply {
+                        result: None,
+                        error: Some(replication::forward::error_to_wire(
+                            &BusServiceError::QuotaExceeded {
+                                retry_after_ms: 1000,
+                            },
+                        )),
+                    };
+                }
+                request.topic_generation = 0;
+                request.partitions = 0;
+                peer.publish_forwarded("node-a", request)
+            }),
+        );
+        a.set_replication(coord.clone());
+
+        let x = || record(r#"{"id":"x"}"#);
+        let y = || record(r#"{"id":"y"}"#);
+        // The loop of the client examples: send, then send again only the
+        // records whose state is `not_stored`.
+        let mut pending = vec![x(), x(), y()];
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            match fwd_publish(&a, topic, None, pending.clone()) {
+                Ok(_) => {
+                    pending.clear();
+                    break;
+                }
+                Err(err) => {
+                    let (acked, uncertain, states) = partial_outcome(err);
+                    pending = pending
+                        .into_iter()
+                        .zip(&states)
+                        .filter(|(_, state)| **state == RecordState::NotStored)
+                        .map(|(r, _)| r)
+                        .collect();
+                    answers.push((acked, uncertain, states));
+                }
+            }
+        }
+        assert!(pending.is_empty(), "the loop ended with records unsent");
+        let mut ids = ids_in(&a, topic);
+        ids.extend(ids_in(&b, topic));
+        let copies = |id: &str| ids.iter().filter(|stored| *stored == id).count();
+        assert_eq!(copies("x"), 1, "X after the retry of the loop: {ids:?}");
+        assert_eq!(copies("y"), 1, "Y after the retry of the loop: {ids:?}");
+        assert_eq!(
+            answers,
+            vec![(
+                vec![0],
+                Vec::new(),
+                vec![
+                    RecordState::Stored,
+                    RecordState::Duplicate,
+                    RecordState::NotStored,
+                ],
+            )]
+        );
+        let targets: Vec<Vec<u32>> = coord
+            .forward_calls
+            .lock()
+            .iter()
+            .map(|(_, request)| request.groups.iter().map(|g| g.partition).collect())
+            .collect();
+        assert_eq!(targets, vec![vec![2], vec![3]], "only Y is sent again");
+        assert_eq!(ids_in(&a, topic), vec!["x"]);
+        assert_eq!(ids_in(&b, topic), vec!["y"]);
+    }
+
+    /// A leader that took a forwarded request says which of its records it
+    /// dropped as duplicates, and the call reports them as such when it
+    /// fails: after the leader stored the rest of its request and another
+    /// leader refused, after the leader itself failed later in its request,
+    /// and for a leader of v0.6.0-beta, which names no record but says how
+    /// many it dropped. A leads 0; the records a, X, X, c go to 0, 1, 2 and
+    /// 3.
+    #[test]
+    fn a_duplicate_a_forwarded_leader_dropped_is_reported_as_such() {
+        let topic = "orders.dedup-fwd";
+        let throttled = BusServiceError::Throttled {
+            retry_after_ms: 2000,
+        };
+        // B leads `b_leads` and takes writes for `b_open`, or answers
+        // `b_reply`; C leads the other partitions of 1 to 3 and refuses.
+        let send = |b_leads: &[u32], b_open: &[u32], b_reply: Option<ProduceForwardReply>| {
+            let (_tmp_a, a) = test_service();
+            let (_tmp_b, b) = test_service();
+            let b = Arc::new(b);
+            dedup_topic(&a, topic, 4, &[0]);
+            dedup_topic(&b, topic, 4, b_open);
+            b.set_replication(FakeCoordinator::leader(1));
+            let coord = FakeCoordinator::leader(1);
+            for partition in 1..4 {
+                let leader = if b_leads.contains(&partition) {
+                    "node-b"
+                } else {
+                    "node-c"
+                };
+                coord.set_partition_role(partition, follower_of(leader, 1));
+            }
+            let mut script = Vec::new();
+            match b_reply {
+                Some(reply) => script.push(ForwardStep {
+                    reply: Ok(reply),
+                    then_roles: Vec::new(),
+                }),
+                None => relay_to(&coord, "node-b", &b),
+            }
+            script.push(answered_with(&throttled));
+            coord.script_forwarding(script);
+            a.set_replication(coord.clone());
+            let err = fwd_publish(
+                &a,
+                topic,
+                None,
+                vec![
+                    record(r#"{"id":"a"}"#),
+                    record(r#"{"id":"x"}"#),
+                    record(r#"{"id":"x"}"#),
+                    record(r#"{"id":"c"}"#),
+                ],
+            )
+            .unwrap_err();
+            let calls = coord.forward_calls.lock().len();
+            (
+                partial_outcome(err),
+                calls,
+                ids_in(&a, topic),
+                ids_in(&b, topic),
+            )
+        };
+        let reported = vec![
+            RecordState::Stored,
+            RecordState::Stored,
+            RecordState::Duplicate,
+            RecordState::NotStored,
+        ];
+
+        // B stores X on 1 and drops X on 2; C refuses c.
+        let ((acked, uncertain, states), calls, on_a, on_b) = send(&[1, 2], &[1, 2], None);
+        assert_eq!(acked, vec![0, 1]);
+        assert!(uncertain.is_empty());
+        assert_eq!(states, reported);
+        assert_eq!(calls, 2, "B, then C");
+        assert_eq!((on_a, on_b), (vec!["a".to_string()], vec!["x".to_string()]));
+
+        // B stores X on 1, drops X on 2 and refuses c on 3, which it leads
+        // but takes no writes for. Its partition 1 landed: it is not asked
+        // again.
+        let ((acked, uncertain, states), calls, on_a, on_b) = send(&[1, 2, 3], &[1, 2], None);
+        assert_eq!(acked, vec![0, 1]);
+        assert!(uncertain.is_empty());
+        assert_eq!(states, reported);
+        assert_eq!(calls, 1, "B is not asked again");
+        assert_eq!((on_a, on_b), (vec!["a".to_string()], vec!["x".to_string()]));
+
+        // B on v0.6.0-beta stored X on 1, dropped X on 2 and names neither.
+        let old = ProduceForwardReply {
+            result: Some(replication::frames::ForwardResult {
+                duplicate: false,
+                accepted: 1,
+                deduplicated: 1,
+                partitions: vec![replication::frames::ForwardAck {
+                    partition: 1,
+                    base_offset: 0,
+                    accepted: 1,
+                }],
+                schema_rejected: 0,
+                schema_dropped: 0,
+                fenced: 0,
+                diverted: None,
+            }),
+            error: None,
+        };
+        let ((acked, uncertain, states), calls, _, _) = send(&[1, 2], &[], Some(old));
+        assert_eq!(acked, vec![0, 1]);
+        assert!(uncertain.is_empty());
+        assert_eq!(states, reported);
+        assert_eq!(calls, 2, "B, then C");
+    }
+
+    /// A dedup store that cannot be opened fails the call before the
+    /// quarantine copy of a record the schema rejects is written: the call
+    /// answers its own error with nothing written anywhere, not an
+    /// `internal_error` after a copy landed in the DLQ unannounced.
+    #[test]
+    fn a_dedup_store_that_cannot_open_fails_the_call_before_any_quarantine_copy() {
+        let topic = "orders.checked-dedup";
+        let dlq_topic = dlq::dlq_topic_name(topic);
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        dlq_checked_topic(&svc, topic, 1, &[0]);
+        svc.update_topic(
+            &ctx,
+            topic,
+            topics::TopicOptions {
+                idempotency_key: Some("payload.id".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // Another holder of `dedup.bin`: the store's open meets its lock.
+        let dir = topics::topic_dir(&svc.bus_dir, "org-1", topic);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("dedup.bin");
+        let _holder = dedup::MmapDedupStore::open(&path, dedup::DedupConfig::default()).unwrap();
+
+        let err = fwd_publish(
+            &svc,
+            topic,
+            None,
+            vec![
+                record(r#"{"id":"r0"}"#),
+                record(r#"{"status":"r1 breaks the schema"}"#),
+            ],
+        )
+        .unwrap_err();
+        assert!(
+            !matches!(err, BusServiceError::PartialPublish { .. }),
+            "nothing was written: {err:?}"
+        );
+        assert_eq!(records_in(&svc, &dlq_topic), 0, "no quarantine copy");
+        assert_eq!(records_in(&svc, topic), 0);
+    }
+
+    /// The answer of a leader of the released v0.6.0-beta, which lists a
+    /// partition in `acked` before its replicas confirm it and knows neither
+    /// `uncertain` nor `diverted`, encoded as that version encodes it.
+    fn v060_ack_timeout_reply(acked_partition: u32) -> ProduceForwardReply {
+        #[derive(serde::Serialize)]
+        struct V060ForwardError {
+            code: String,
+            message: String,
+            texts: Vec<String>,
+            numbers: Vec<u64>,
+            acked: Vec<replication::frames::ForwardAck>,
+        }
+        #[derive(serde::Serialize)]
+        struct V060Reply {
+            result: Option<replication::frames::ForwardResult>,
+            error: Option<V060ForwardError>,
+        }
+        let reply = V060Reply {
+            result: None,
+            error: Some(V060ForwardError {
+                code: "bus.ack_timeout".to_string(),
+                message: "1 of 2 replicas acknowledged".to_string(),
+                texts: Vec::new(),
+                numbers: vec![1, 2],
+                acked: vec![replication::frames::ForwardAck {
+                    partition: acked_partition,
+                    base_offset: 0,
+                    accepted: 1,
+                }],
+            }),
+        };
+        let mut body = Vec::new();
+        ciborium::ser::into_writer(&reply, &mut body).unwrap();
+        ciborium::de::from_reader(std::io::Cursor::new(body)).unwrap()
+    }
+
+    /// A rolling upgrade: node A of this version leads partition 0, B of
+    /// this version leads partition 1 and C, still on v0.6.0-beta, leads
+    /// partition 2. C's replicas time out after it listed partition 2 as
+    /// acknowledged. Its `acked` proves nothing: partition 2 is uncertain,
+    /// while what A and B confirmed stays stored.
+    #[test]
+    fn an_older_leaders_acked_partition_next_to_a_timeout_is_uncertain() {
+        let topic = "orders.fwd-upgrade";
+        let send = |c_reply: ProduceForwardReply| {
+            let (_tmp, svc) = forwarding_service(topic, 3);
+            let coord = FakeCoordinator::leader(1);
+            coord.set_partition_role(1, follower_of("node-b", 1));
+            coord.set_partition_role(2, follower_of("node-c", 1));
+            coord.script_forwarding(vec![
+                landed(1, 0, 1),
+                ForwardStep {
+                    reply: Ok(c_reply),
+                    then_roles: Vec::new(),
+                },
+            ]);
+            svc.set_replication(coord.clone());
+            open_leader_writes(&svc, &test_ctx("org-1"), topic, 0);
+            let err = fwd_publish(
+                &svc,
+                topic,
+                None,
+                vec![
+                    record(r#"{"id":"r0"}"#),
+                    record(r#"{"id":"r1"}"#),
+                    record(r#"{"id":"r2"}"#),
+                ],
+            )
+            .unwrap_err();
+            assert_eq!(coord.forward_calls.lock().len(), 2, "C is not asked again");
+            partial_outcome(err)
+        };
+
+        let old = v060_ack_timeout_reply(2);
+        let wire = old.error.as_ref().unwrap();
+        assert_eq!(wire.uncertain, None, "an old frame states no `uncertain`");
+        assert_eq!(wire.diverted, None);
+        let (acked, uncertain, states) = send(old.clone());
+        assert_eq!(acked, vec![0, 1]);
+        assert_eq!(uncertain, vec![2]);
+        assert_eq!(
+            states,
+            vec![
+                RecordState::Stored,
+                RecordState::Stored,
+                RecordState::Uncertain,
+            ]
+        );
+
+        // The same answer from a leader that states `uncertain`, even empty,
+        // vouches for its `acked`.
+        let mut new = old;
+        let error = new.error.as_mut().unwrap();
+        error.uncertain = Some(Vec::new());
+        error.diverted = Some(Vec::new());
+        let (acked, uncertain, states) = send(new);
+        assert_eq!(acked, vec![0, 1, 2]);
+        assert!(uncertain.is_empty());
+        assert_eq!(states, vec![RecordState::Stored; 3]);
     }
 
     /// A delete and recreate race: a sender on the old incarnation is refused
@@ -16653,6 +19324,263 @@ mod tests {
         (coord, dlq_topic)
     }
 
+    /// Round 3, blocker 2: a partition with no assignment row has no leader
+    /// and takes no write, yet nothing in the replica view listed it. The
+    /// list of such partitions is what the console's alert and Zabbix count
+    /// as short of copies.
+    #[test]
+    fn the_partitions_without_an_assignment_row_are_named() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        svc.create_topic(
+            &ctx,
+            "orders",
+            topics::TopicOptions {
+                partitions: Some(3),
+                ..Default::default()
+            },
+        )
+        .expect("topic");
+        let cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", "orders")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            svc.unplaced_partitions("org-1", &cfg),
+            None,
+            "without an assignment store there is nothing to compare against"
+        );
+
+        svc.set_assignment_store(Arc::new(
+            replication::assignment::SqliteLedgerAssignmentStore::new(svc.db.clone()),
+        ));
+        assert_eq!(svc.unplaced_partitions("org-1", &cfg), Some(vec![0, 1, 2]));
+        let row = replication::assignment::PartitionAssignment {
+            instance_id: svc.instance_id().to_string(),
+            org_id: "org-1".to_string(),
+            topic: "orders".to_string(),
+            partition: 1,
+            leader_node_id: "A".to_string(),
+            replicas: vec!["A".to_string()],
+            isr: vec!["A".to_string()],
+            leader_epoch: 1,
+            updated_at_ms: 1_000,
+            topic_generation: 0,
+            epoch_slots: Default::default(),
+        };
+        crate::db::repository::bus_assignment_upsert(&svc.db, &row.to_db_row("prod")).unwrap();
+        assert_eq!(svc.unplaced_partitions("org-1", &cfg), Some(vec![0, 2]));
+    }
+
+    /// Round 3, blocker 3: a node run without a mesh holds one copy of
+    /// everything. It makes no topic of two or more copies, raises none to
+    /// them, and writes nothing to a topic that acknowledges only on two or
+    /// more (one from before keeps its setting, and its writes are refused
+    /// with nothing appended). A topic that explicitly accepts fewer copies
+    /// (`available`, `acks=leader`) is still written.
+    #[test]
+    fn a_node_without_a_mesh_refuses_topics_of_two_or_more_copies() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        let refused = svc
+            .create_topic(
+                &ctx,
+                "orders",
+                topics::TopicOptions {
+                    replication_factor: Some(2),
+                    ..Default::default()
+                },
+            )
+            .expect_err("two copies on one node");
+        assert!(
+            matches!(&refused, BusServiceError::ReplicationNeedsMesh { topic, copies: 2 } if topic == "orders"),
+            "{refused:?}"
+        );
+        svc.create_topic(&ctx, "orders", topics::TopicOptions::default())
+            .expect("one copy");
+        let raised = svc
+            .update_topic(
+                &ctx,
+                "orders",
+                topics::TopicOptions {
+                    replication_factor: Some(3),
+                    ..Default::default()
+                },
+            )
+            .expect_err("raised to three copies on one node");
+        assert!(
+            matches!(
+                raised,
+                BusServiceError::ReplicationNeedsMesh { copies: 3, .. }
+            ),
+            "{raised:?}"
+        );
+
+        // A topic of two copies from before.
+        let cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", "orders")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cfg.replication_factor, 1,
+            "the refused update changed nothing"
+        );
+        let mut row = crate::db::repository::DbBusTopic::from(&cfg);
+        row.replication_factor = 2;
+        crate::db::repository::bus_topic_update(&svc.db, &row).unwrap();
+        svc.invalidate_topic_config_cache("org-1", "orders");
+        let kept = svc
+            .update_topic(
+                &ctx,
+                "orders",
+                topics::TopicOptions {
+                    replication_factor: Some(2),
+                    description: Some("kept".to_string()),
+                    ..Default::default()
+                },
+            )
+            .expect("its own factor is no change");
+        assert_eq!(kept.replication_factor, 2);
+        let batch = || PublishBatch {
+            partition: Some(0),
+            producer: None,
+            records: vec![record("x")],
+        };
+        let write = svc
+            .publish(&ctx, "orders", batch())
+            .expect_err("a majority of two copies is two");
+        assert!(
+            matches!(
+                write,
+                BusServiceError::ReplicationNeedsMesh { copies: 2, .. }
+            ),
+            "{write:?}"
+        );
+        assert_eq!(
+            svc.partition_stats(&ctx, "orders", 0)
+                .unwrap()
+                .log_end_offset,
+            0,
+            "nothing appended"
+        );
+
+        svc.update_topic(
+            &ctx,
+            "orders",
+            topics::TopicOptions {
+                ack_guarantee: Some(topics::AckGuarantee::Available),
+                acks: Some(topics::Acks::Leader),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let accepted = svc
+            .publish(&ctx, "orders", batch())
+            .expect("acknowledged on the leader alone, as the topic accepts");
+        assert_eq!(accepted.accepted, 1);
+        svc.update_topic(
+            &ctx,
+            "orders",
+            topics::TopicOptions {
+                acks: Some(topics::Acks::Quorum),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            svc.publish(&ctx, "orders", batch()),
+            Err(BusServiceError::ReplicationNeedsMesh { copies: 2, .. })
+        ));
+    }
+
+    /// Round 3, blocker 5: the quarantine copy of a violating record was
+    /// appended to the dead-letter topic and then fell short of copies
+    /// (`NotEnoughReplicas` after the append, wrapped in `PartialPublish`).
+    /// The copy may be there, so the publish fails as unknown: it is not
+    /// counted as dropped (`schema_dropped`), and the valid record of the
+    /// batch is not written after it.
+    #[test]
+    fn a_quarantine_copy_short_of_copies_after_its_append_fails_the_publish_as_unknown() {
+        let (_tmp, svc) = test_service();
+        let ctx = test_ctx("org-1");
+        register_schema(&svc, "org-1", "orders", SCHEMA_V1_ID_REQUIRED);
+        svc.create_topic(&ctx, "orders.events", topics::TopicOptions::default())
+            .unwrap();
+        svc.update_topic(
+            &ctx,
+            "orders.events",
+            topics::TopicOptions {
+                schema_id: Some("orders".to_string()),
+                validation: Some(topics::ValidationMode::Dlq),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let source_cfg = topics::get_topic(&svc.db, svc.instance_id(), "org-1", "orders.events")
+            .unwrap()
+            .unwrap();
+        let dlq_topic = dlq::dlq_topic_name("orders.events");
+        svc.ensure_dlq_topic(&ctx, "orders.events", &source_cfg)
+            .unwrap();
+        let system_ctx = BusCallContext {
+            actor: Some(crate::services::bus_authorizer::SYSTEM_ACTOR.to_string()),
+            actor_kind: crate::auth::actor::ActorKind::System,
+            ..ctx.clone()
+        };
+        for partition in 0..source_cfg.partitions {
+            open_leader_writes(&svc, &system_ctx, &dlq_topic, partition);
+        }
+        open_leader_writes(&svc, &ctx, "orders.events", 0);
+        let coord = FakeCoordinator::leader(1);
+        coord
+            .await_short_of_copies
+            .lock()
+            .insert(dlq_topic.clone(), 1);
+        svc.set_replication(coord);
+
+        let err = svc
+            .publish(
+                &ctx,
+                "orders.events",
+                PublishBatch {
+                    partition: Some(0),
+                    producer: None,
+                    records: vec![
+                        record(r#"{"id":"ok-1"}"#),
+                        record(r#"{"status":"missing-required-id"}"#),
+                    ],
+                },
+            )
+            .expect_err("the quarantine copy is not confirmed");
+        assert!(
+            matches!(
+                &err,
+                BusServiceError::PartialPublish { source, .. }
+                    if matches!(**source, BusServiceError::NotEnoughReplicas { .. })
+            ),
+            "{err:?}"
+        );
+        assert!(write_may_have_landed(&err), "{err:?}");
+        assert_eq!(
+            svc.schema_dlq_write_failures_total(),
+            0,
+            "not counted as a dropped record"
+        );
+        let in_dead_letters: u64 = (0..source_cfg.partitions)
+            .map(|partition| {
+                svc.partition_stats(&system_ctx, &dlq_topic, partition)
+                    .unwrap()
+                    .log_end_offset
+            })
+            .sum();
+        assert_eq!(in_dead_letters, 1, "the copy is in the dead-letter log");
+        assert_eq!(
+            svc.partition_stats(&ctx, "orders.events", 0)
+                .unwrap()
+                .log_end_offset,
+            0,
+            "nothing else is written after it"
+        );
+    }
+
     #[test]
     fn an_invalid_record_whose_dlq_never_gets_a_leader_fails_the_publish_instead_of_being_dropped()
     {
@@ -17371,7 +20299,7 @@ mod tests {
         )
         .unwrap();
 
-        svc.delete_topic(&ctx, "faktury").unwrap();
+        svc.delete_topic(&ctx, "faktury", None).unwrap();
         let details: String = svc
             .db
             .read()

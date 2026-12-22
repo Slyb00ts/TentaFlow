@@ -89,28 +89,40 @@ fn default_model_path() -> String {
         .unwrap_or_else(|| "models/diarization/embedding.onnx".to_string())
 }
 
-/// Lazy-init WeSpeaker extractor (thread-safe, lazily loaded raz na runtime)
-static EXTRACTOR: OnceLock<Option<EmbeddingExtractor>> = OnceLock::new();
+/// WeSpeaker extractor, loaded on first use. Only a loaded model is kept: the
+/// file arrives from `audio_models::bootstrap` after start-up, and a cached
+/// miss turned diarization off for the whole process when the first segment
+/// came before the download finished.
+static EXTRACTOR: OnceLock<EmbeddingExtractor> = OnceLock::new();
+static EXTRACTOR_MISS_LOGGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 fn extractor() -> Option<&'static EmbeddingExtractor> {
-    EXTRACTOR
-        .get_or_init(|| {
-            let path = default_model_path();
-            match EmbeddingExtractor::new(&path) {
-                Ok(ext) => {
-                    info!("Diarization extractor zaladowany z {}", path);
-                    Some(ext)
-                }
-                Err(e) => {
-                    warn!(
-                        "Nie udalo sie zaladowac diarization model z {}: {} - diarization wylaczone",
-                        path, e
-                    );
-                    None
-                }
+    if let Some(ext) = EXTRACTOR.get() {
+        return Some(ext);
+    }
+    let path = default_model_path();
+    let loaded = if std::path::Path::new(&path).is_file() {
+        EmbeddingExtractor::new(&path).map_err(|e| e.to_string())
+    } else {
+        Err("model file not present yet".to_string())
+    };
+    match loaded {
+        Ok(ext) => {
+            info!("Diarization extractor zaladowany z {}", path);
+            let _ = EXTRACTOR.set(ext);
+            EXTRACTOR.get()
+        }
+        Err(e) => {
+            if !EXTRACTOR_MISS_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                warn!(
+                    "Diarization model {} niedostepny: {} - segmenty bez rozpoznania glosu do czasu jego pojawienia sie",
+                    path, e
+                );
             }
-        })
-        .as_ref()
+            None
+        }
+    }
 }
 
 /// Mapa aktywnych trackerow per meeting_id. Kazdy tracker ma wlasny DB state.

@@ -40,7 +40,7 @@ pub mod schema;
 mod store;
 pub mod synonyms;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};

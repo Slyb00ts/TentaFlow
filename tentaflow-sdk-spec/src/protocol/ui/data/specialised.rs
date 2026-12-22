@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/specialised.rs - CalendarMonth/Image/VisuallyHidden/LiveRegionComponent (catalog §4)
+// File: protocol/ui/data/specialised.rs - CalendarMonth/Image/VisuallyHidden/LiveRegionComponent/Icon (catalog §4)
 // =============================================================================
 //
 // LiveRegionComponent: typed Rust struct for the wire component
@@ -280,6 +280,51 @@ impl LiveRegionComponent {
             tone,
             icon,
             clear_after_ms,
+        })
+    }
+}
+
+// -----------------------------------------------------------------------------
+// 0x0227 - Icon
+// -----------------------------------------------------------------------------
+
+/// A standalone icon (catalog §4 0x0227): a named sprite with its size and
+/// tone, or an addon asset. Without `label` it is decorative and hidden from
+/// assistive technology; with one it is announced as an image of that name.
+/// List, card and tab rows compose it in their templates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Icon {
+    pub glyph: IconRef,
+    pub label: Option<BindRef>,
+}
+
+impl Icon {
+    pub const TAG: u16 = 0x0227;
+
+    pub fn into_component(self, id: impl Into<String>) -> Result<Component, IntoComponentError> {
+        let mut e: Vec<(u8, Value)> = Vec::with_capacity(2);
+        e.push((0, encode_to_value(&self.glyph)?));
+        if let Some(l) = &self.label {
+            e.push((1, encode_to_value(l)?));
+        }
+        Ok(component(Self::TAG, id, e))
+    }
+
+    pub fn try_from_component(c: &Component) -> Result<Self, minicbor::decode::Error> {
+        ensure_tag(c.tag, Self::TAG, "Icon")?;
+        ensure_no_duplicate_keys("Icon", &c.fields.0)?;
+        let mut glyph = None;
+        let mut label = None;
+        for (k, v) in &c.fields.0 {
+            match k {
+                0 => glyph = Some(decode_from_value(v)?),
+                1 => label = Some(decode_from_value(v)?),
+                other => return Err(unknown_field("Icon", *other)),
+            }
+        }
+        Ok(Icon {
+            glyph: glyph.ok_or_else(|| missing_field("Icon", "glyph"))?,
+            label,
         })
     }
 }

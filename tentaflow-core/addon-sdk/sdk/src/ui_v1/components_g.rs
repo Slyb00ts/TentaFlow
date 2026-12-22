@@ -8,13 +8,12 @@
 // under a glob import; alias the module (`use ...::ui_v1 as ui;`) when the
 // same scope also needs the std pointer type.
 
+pub use tentaflow_sdk_spec::fold::{fold, fold_into, FOLD_TABLE};
 pub use tentaflow_sdk_spec::protocol::control::{
     BackpressureSeverity, CborMap, GrantRationale, RateLimitScope, RejectReason, ResumeMode,
     ResumeStatus, SessionEndCode,
 };
-pub use tentaflow_sdk_spec::protocol::ui::a11y::{
-    Accessibility, EventKind, Visibility,
-};
+pub use tentaflow_sdk_spec::protocol::ui::a11y::{Accessibility, EventKind, Visibility};
 pub use tentaflow_sdk_spec::protocol::ui::action::{
     Action, ActionAck, ActionStatus, FieldError, FormFieldMap, FormFieldValue, ParamEntry,
 };
@@ -23,82 +22,83 @@ pub use tentaflow_sdk_spec::protocol::ui::actions::{
     MenuButton, SegmentedControl, WizardFooter,
 };
 pub use tentaflow_sdk_spec::protocol::ui::bind::{
-    BindRef, BindSpec, MAX_STATE_PATH_SEGMENTS, PathSegment, StatePath,
+    roots, BindRef, BindSpec, PathSegment, StatePath, LOCAL_WRITABLE_ROOTS, MAX_STATE_PATH_SEGMENTS,
 };
-pub use tentaflow_sdk_spec::protocol::ui::command::{
-    Command,
+pub use tentaflow_sdk_spec::protocol::ui::collection::{
+    CollectionCursor, CollectionDecl, CollectionDelta, CollectionDeltaError, CollectionDerive,
+    DeltaContinuity, DeltaCursor, COLLECTION_CHUNK_TARGET_BYTES, COLLECTION_DELTA_MAX_ITEMS,
+    COLLECTION_MAX_ITEMS, DERIVED_COUNT_FIELD, PANEL_MAX_COLLECTIONS,
 };
+pub use tentaflow_sdk_spec::protocol::ui::command::Command;
 pub use tentaflow_sdk_spec::protocol::ui::component::{
-    Component, FieldMap, HandlerMap, TEST_ID_MAX_LEN, TestId, TestIdError,
+    Component, FieldMap, HandlerMap, TestId, TestIdError, TEST_ID_MAX_LEN,
 };
 pub use tentaflow_sdk_spec::protocol::ui::data::{
-    AreaChart, Avatar, AvatarGroup, Badge, BarChart, BulletList, CalendarMonth, Chip,
-    CodeBlock, DataDefinitionList, Diff, EmptyCell, Gauge, Heading, Heatmap, Image,
-    JsonViewer, KeyValue, LineChart, List, LiveRegionComponent, Markdown, MonoBlock,
-    Paragraph, PieChart, ProgressBar, RatingDisplay, RichText, Sparkline, StackedBar, Stat,
-    StatCard, Table, Tag, Text, Timeline, Tree, VisuallyHidden,
+    AreaChart, Avatar, AvatarGroup, Badge, BarChart, BulletList, CalendarMonth, Chip, CodeBlock,
+    DataDefinitionList, Diff, EmptyCell, Gauge, Heading, Heatmap, Icon, Image, JsonViewer,
+    KeyValue, LineChart, List, LiveRegionComponent, Markdown, MonoBlock, Paragraph, PieChart,
+    ProgressBar, RatingDisplay, RichText, Sparkline, StackedBar, Stat, StatCard, Table, Tag, Text,
+    Timeline, Tree, VisuallyHidden,
 };
-pub use tentaflow_sdk_spec::protocol::ui::error_code::{
-    ErrorCode,
-};
-pub use tentaflow_sdk_spec::protocol::ui::event::{
-    Event, Topic, TopicSegment,
-};
+pub use tentaflow_sdk_spec::protocol::ui::domain::{KnowledgeView, RelationGraph, ShareDialog};
+pub use tentaflow_sdk_spec::protocol::ui::error_code::ErrorCode;
+pub use tentaflow_sdk_spec::protocol::ui::event::{Event, Topic, TopicSegment};
 pub use tentaflow_sdk_spec::protocol::ui::feedback::{
     Alert, Banner, Callout, ConfirmationDialog, Drawer, GateScreen, Hint, LoadingBar, Modal,
     OfflineBanner, Popover, Sheet, Skeleton, Spinner, Toast,
 };
 pub use tentaflow_sdk_spec::protocol::ui::form::{
-    Autocomplete, Checkbox, ColorPicker, Combobox, CurrencyInput, DatePicker,
-    DateRangePicker, DateTimePicker, FileInput, Form, FormField, FormGroup, FormSection,
-    FormValidator, Input, MentionInput, MultiSelect, NumericInput, Radio, RadioCardGroup,
-    RadioGroup, RangeSlider, SearchBox, Select, Slider, SliderRow, TagInput, Textarea,
-    TimePicker, Toggle,
+    Autocomplete, Checkbox, ColorPicker, Combobox, CurrencyInput, DatePicker, DateRangePicker,
+    DateTimePicker, FileInput, Form, FormField, FormGroup, FormSection, FormValidator, Input,
+    MentionInput, MultiSelect, NumericInput, Radio, RadioCardGroup, RadioGroup, RangeSlider,
+    SearchBox, Select, Slider, SliderRow, TagInput, Textarea, TimePicker, Toggle,
 };
 pub use tentaflow_sdk_spec::protocol::ui::handler::{
-    DEBOUNCE_MAX_MS, FailurePolicy, HANDLER_MAX_RECURSION_DEPTH, HANDLER_MAX_TOTAL_STEPS,
-    Handler, HandlerValidationError, LocalAction, SEQUENCE_MAX_ITEMS,
+    ActionLane, FailurePolicy, Handler, HandlerPathError, HandlerValidationError, LocalAction,
+    DEBOUNCE_MAX_MS, HANDLER_MAX_RECURSION_DEPTH, HANDLER_MAX_TOTAL_STEPS, INCLUDE_STATE_MAX_PATHS,
+    LIST_MAX_LEN, SEQUENCE_MAX_ITEMS,
 };
-pub use tentaflow_sdk_spec::protocol::ui::icon_name::{
-    IconName,
-};
+pub use tentaflow_sdk_spec::protocol::ui::icon_name::IconName;
 pub use tentaflow_sdk_spec::protocol::ui::inline::{
     AccordionItem, AlarmItem, AspectRatio, AvatarRef, BorderEdges, BorderSide, BorderToken,
-    BoxStyle, BreadcrumbItem, ChartAxis, ChartLegend, ChartSeries, ChartTooltip,
-    ContainerWidth, CornerValues, DatePreset, DatePresetResolve, DecisionOption, DefItem,
-    DimensionToken, EdgeValues, FeatureItem, FileMeta, FilterChipDef, Footnote,
+    BoxStyle, BreadcrumbItem, ChartAxis, ChartLegend, ChartSeries, ChartTooltip, ChipPrefix,
+    CollectionQuery, ContainerWidth, CornerValues, DatePreset, DatePresetResolve, DecisionOption,
+    DefItem, DimensionToken, EdgeValues, FeatureItem, FileMeta, FilterChipDef, Footnote,
     GaugeThreshold, GraphEdge, GraphNode, GridChild, GridCol, GridTrack, HeatmapBucket,
-    HeatmapColumn, HeatmapRow, HeatmapScale, IconRef, InboxItem, InlineBadge, InlineChip,
-    KvItem, LogEvent, MapMarker, MenuItem, NavTab, PermissionDef, RadioCardOption,
-    RadioOption, RadiusValue, RangePreset, RangePresetRange, ResponsiveRule, RoleDef,
-    SegmentOption, SelectGroup, SelectOption, SelectValue, SidebarItem, SliderMark,
-    SpaceValue, SplitSize, StackSegment, StepDef, TabItem, TableColumn, TableColumnWidth,
-    TablePagination, TableSort, TimelineItem, Trend, TrendDirection,
+    HeatmapColumn, HeatmapRow, HeatmapScale, I18nArg, IconRef, InboxItem, InlineBadge, InlineChip,
+    KvItem, LogEvent, MapMarker, MatchCase, MenuItem, NavTab, PermissionDef, QueryCondition,
+    QuerySortKey, QuerySortPreset, RadioCardOption, RadioOption, RadiusValue, RangePreset,
+    RangePresetRange, RecordField, ResponsiveRule, RoleDef, SegmentOption, SelectGroup,
+    SelectOption, SelectValue, SidebarItem, SliderMark, SpaceValue, SplitSize, StackSegment,
+    StepDef, TabItem, TableColumn, TableColumnWidth, TablePagination, TableSort, TimelineItem,
+    Trend, TrendDirection,
 };
 pub use tentaflow_sdk_spec::protocol::ui::layout::{
     Accordion, Box, Breadcrumb, Card, Cluster, Collapsible, Divider, Flex, Grid, NavTabs,
     Pagination, ScrollContainer, SectionCard, Sidebar, Spacer, Split, Stack, Tabs, Tooltip,
 };
 pub use tentaflow_sdk_spec::protocol::ui::molecules::{
-    AppShell, EmptyState, ErrorBoundary, Header, Inspector, LoginShell, PageHeader,
-    SectionHeader, StatGroup, Toolbar, WelcomeHero, WizardShell,
+    AppShell, EmptyState, ErrorBoundary, Header, Inspector, LoginShell, PageHeader, SectionHeader,
+    StatGroup, Toolbar, WelcomeHero, WizardShell,
+};
+pub use tentaflow_sdk_spec::protocol::ui::palette::{
+    PaletteBackend, PaletteCommand, PaletteDecl, PaletteSource, PALETTE_MAX_COMMANDS,
+    PALETTE_MAX_RESULTS, PALETTE_MAX_SOURCES, PALETTE_QUERY_PARAM,
 };
 pub use tentaflow_sdk_spec::protocol::ui::panel::{
-    CloseReason, PanelClose, PanelError, PanelOpen, PanelOpenContext, PanelReady,
-    PanelReset, PanelShell, Viewport,
+    ClientModuleRef, ClientUnavailable, CloseReason, I18nTable, PanelClose, PanelError, PanelOpen,
+    PanelOpenContext, PanelReady, PanelReset, PanelShell, PersistField, PersistShape, ServerFnInfo,
+    TemplateDecl, TextTable, UiDecl, Viewport,
 };
-pub use tentaflow_sdk_spec::protocol::ui::patch::{
-    PatchOp, PatchOpKind,
-};
+pub use tentaflow_sdk_spec::protocol::ui::patch::{PatchOp, PatchOpKind};
+pub use tentaflow_sdk_spec::protocol::ui::shortcut::{validate_chord, ChordError, ShortcutDecl};
 pub use tentaflow_sdk_spec::protocol::ui::slot::{
-    CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry,
+    CachePolicy, SlotDecl, SlotDefault, SlotOwner, SlotSemantics, SlotVisibility, StateEntry,
 };
-pub use tentaflow_sdk_spec::protocol::ui::slot_msg::{
-    SlotClear, SlotContent, SlotHide, SlotShow,
-};
+pub use tentaflow_sdk_spec::protocol::ui::slot_msg::{SlotClear, SlotContent, SlotHide, SlotShow};
 pub use tentaflow_sdk_spec::protocol::ui::specialized::{
-    Audio, AudioCapture, Carousel, CodeEditor, FpsCounter, IFrame, ImageGallery,
-    LiveCameraTile, MapView, PdfViewer, StepProgress, Stopwatch, Terminal, VideoStream,
+    Audio, AudioCapture, Carousel, CodeEditor, DocHistory, FpsCounter, IFrame, ImageGallery,
+    LiveCameraTile, MapView, PdfViewer, RichEditor, StepProgress, Stopwatch, Terminal, VideoStream,
     VirtualizedLog,
 };
 pub use tentaflow_sdk_spec::protocol::ui::state::{
@@ -108,52 +108,49 @@ pub use tentaflow_sdk_spec::protocol::ui::tokens::{
     AccordionMode, AlertVariant, AreaStacking, AudioCaptureMode, AudioCaptureVariant,
     AudioControls, AudioVariant, AutocompleteHint, AvatarOverlap, AvatarShape, AvatarSize,
     AvatarStatus, BackgroundToken, BadgeVariant, BannerPosition, BarStacking, BorderColor,
-    BorderLineStyle, BreadcrumbSeparator, Breakpoint, BulletListVariant,
-    ButtonGroupOrientation, ButtonSize, ButtonVariant, CameraStatus, CardVariant,
-    CarouselGestures, ChartAxisScale, ChartLegendAlign, ChartLegendPosition,
-    ChartOrientation, ChartSeriesStyle, ChartZoomMode, CheckboxSize, ChipVariant,
-    CodeEditorTheme, ColorPickerVariant, ColorToken, ColumnRender, CursorToken, DayOfWeek,
-    Density, DiffVariant, DividerOrientation, DividerVariant, DlLayout, DrawerSide,
-    DrawerSize, EmptyCellVariant, EmptyStateVariant, FabPosition, FabSize, FileCapture,
-    FileUploadStatus, FilterChipsMode, FlexAlign, FlexDirection, FlexJustify, FlexWrap,
-    FormFieldLayout, FormLayout, FpsVariant, GateVariant, GaugeVariant,
-    HeatmapLegendPosition, IFrameReferrerPolicy, IFrameSandbox, IconSize, ImageFit,
-    InputMode, InputSize, InputType, InputVariant, KvLayout, LinkTarget, LinkUnderline,
-    LiveRegion, LogLevel, LogVariant, MarkdownBlock, MarkdownFeature, MarkdownMark,
-    MenuPlacement, ModalSize, NavTabsVariant, NavigateTarget, Overflow, PaginationVariant,
-    PdfZoomMode, PieVariant, PopoverPlacement, ProgressOrientation, ProgressSize,
-    ProgressVariant, RadioCardVariant, RadioGroupOrientation, RadiusToken, RatingPrecision,
-    RatingVariant, ScrollBehavior, ScrollOrientation, SearchVariant, SegmentSize,
-    ShadowToken, SheetDetent, SkeletonVariant, SliderRowLayout, SortDirection, SpacerAxis,
-    Spacing, SparklineVariant, SpinnerSize, SpinnerVariant, SplitDivider, SplitOrientation,
-    StatSize, StepProgressVariant, StepStatus, StopwatchVariant, TableSelectMode,
-    TableVariant, TabsVariant, TagSize, TerminalTheme, TextAlign, TextStyle, TextWrap,
-    TileProvider, TimePrecision, TimelineOrientation, TogglePosition, ToggleSize, Tone,
-    TreeVariant, VideoControls,
+    BorderLineStyle, BreadcrumbSeparator, Breakpoint, BulletListVariant, ButtonGroupOrientation,
+    ButtonIconPosition, ButtonSize, ButtonVariant, CameraStatus, CardVariant, CarouselGestures,
+    ChartAxisScale, ChartLegendAlign, ChartLegendPosition, ChartOrientation, ChartSeriesStyle,
+    ChartZoomMode, CheckboxSize, ChipVariant, CodeEditorTheme, ColorPickerVariant, ColorToken,
+    ColumnRender, CursorToken, DayOfWeek, Density, DiffVariant, DividerOrientation, DividerVariant,
+    DlLayout, DrawerSide, DrawerSize, EmptyCellVariant, EmptyStateVariant, FabPosition, FabSize,
+    FileCapture, FileUploadStatus, FilterChipsMode, FlexAlign, FlexDirection, FlexJustify,
+    FlexWrap, FormFieldLayout, FormLayout, FpsVariant, GateVariant, GaugeVariant, GraphLayout,
+    HeatmapLegendPosition, IFrameReferrerPolicy, IFrameSandbox, IconSize, ImageFit, InputMode,
+    InputSize, InputType, InputVariant, KvLayout, LinkTarget, LinkUnderline, ListOrientation,
+    LiveRegion, LogLevel, LogVariant, MarkdownBlock, MarkdownFeature, MarkdownMark, MenuPlacement,
+    ModalSize, NavTabsVariant, NavigateTarget, Overflow, PaginationVariant, PdfZoomMode,
+    PieVariant, PopoverPlacement, ProgressOrientation, ProgressSize, ProgressVariant, QueryOp,
+    RadioCardVariant, RadioGroupOrientation, RadiusToken, RatingPrecision, RatingVariant,
+    ScrollBehavior, ScrollOrientation, SearchVariant, SegmentSize, ShadowToken, SheetDetent,
+    SkeletonVariant, SliderRowLayout, SortDirection, SpacerAxis, Spacing, SparklineVariant,
+    SpinnerSize, SpinnerVariant, SplitDivider, SplitOrientation, StatSize, StepProgressVariant,
+    StepStatus, StopwatchVariant, TableSelectMode, TableVariant, TabsVariant, TagSize,
+    TerminalTheme, TextAlign, TextStyle, TextWrap, TileProvider, TimePrecision,
+    TimelineOrientation, TogglePosition, ToggleSize, Tone, TreeVariant, VideoControls,
 };
 pub use tentaflow_sdk_spec::protocol::ui::typed_field::{
-    IntoComponentError, decode_from_value, encode_to_value,
+    decode_from_value, encode_to_value, IntoComponentError,
 };
 pub use tentaflow_sdk_spec::protocol::ui::ui_payload::{
-    BATCH_MAX_MEMBERS, Batch, BatchMember, UiPayload, UiTag,
+    Batch, BatchMember, UiPayload, UiTag, BATCH_MAX_MEMBERS,
 };
-pub use tentaflow_sdk_spec::protocol::ui::validation::{
-    StateCondition, ValidationRule,
-};
+pub use tentaflow_sdk_spec::protocol::ui::validation::{StateCondition, ValidationRule};
 pub use tentaflow_sdk_spec::protocol::ui::value_format::{
     BytesBase, DateStyle, DateTimeStyle, DurationStyle, TimeStyle, ValueFormat,
 };
-pub use tentaflow_sdk_spec::protocol::value::{
-    Value,
+pub use tentaflow_sdk_spec::protocol::ui::walk::{
+    validate_shell, validate_tree, walk_shell, TreeError, TreeReport, TreeScope,
 };
+pub use tentaflow_sdk_spec::protocol::value::Value;
 
 #[cfg(test)]
 mod catalog_conformance {
     use super::*;
 
-    fn tstr(s: &str) -> Vec<u8> {
+    fn uint(n: u16) -> Vec<u8> {
         let mut b = Vec::new();
-        minicbor::Encoder::new(&mut b).str(s).expect("tstr encode");
+        minicbor::Encoder::new(&mut b).u16(n).expect("uint encode");
         b
     }
 
@@ -219,6 +216,7 @@ mod catalog_conformance {
         assert_eq!(Image::TAG, 0x0224u16, "Image");
         assert_eq!(VisuallyHidden::TAG, 0x0225u16, "VisuallyHidden");
         assert_eq!(LiveRegionComponent::TAG, 0x0226u16, "LiveRegionComponent");
+        assert_eq!(Icon::TAG, 0x0227u16, "Icon");
         assert_eq!(KeyValue::TAG, 0x0207u16, "KeyValue");
         assert_eq!(StatCard::TAG, 0x0208u16, "StatCard");
         assert_eq!(Stat::TAG, 0x0209u16, "Stat");
@@ -302,755 +300,2073 @@ mod catalog_conformance {
         assert_eq!(Stopwatch::TAG, 0x0610u16, "Stopwatch");
         assert_eq!(CodeEditor::TAG, 0x0607u16, "CodeEditor");
         assert_eq!(Terminal::TAG, 0x0608u16, "Terminal");
+        assert_eq!(RichEditor::TAG, 0x0613u16, "RichEditor");
+        assert_eq!(DocHistory::TAG, 0x0614u16, "DocHistory");
         assert_eq!(StepProgress::TAG, 0x060Fu16, "StepProgress");
+        assert_eq!(RelationGraph::TAG, 0x0703u16, "RelationGraph");
+        assert_eq!(KnowledgeView::TAG, 0x070Bu16, "KnowledgeView");
+        assert_eq!(ShareDialog::TAG, 0x070Cu16, "ShareDialog");
     }
 
     #[test]
-    fn enum_wire_names_match_catalog_manifest() {
-        assert_eq!(enc(&Tone::Neutral), tstr("neutral"), "Tone::Neutral");
-        assert_eq!(enc(&Tone::Primary), tstr("primary"), "Tone::Primary");
-        assert_eq!(enc(&Tone::Success), tstr("success"), "Tone::Success");
-        assert_eq!(enc(&Tone::Warning), tstr("warning"), "Tone::Warning");
-        assert_eq!(enc(&Tone::Critical), tstr("critical"), "Tone::Critical");
-        assert_eq!(enc(&Tone::Info), tstr("info"), "Tone::Info");
-        assert_eq!(enc(&Tone::Muted), tstr("muted"), "Tone::Muted");
-        assert_eq!(enc(&ButtonVariant::Primary), tstr("primary"), "ButtonVariant::Primary");
-        assert_eq!(enc(&ButtonVariant::Secondary), tstr("secondary"), "ButtonVariant::Secondary");
-        assert_eq!(enc(&ButtonVariant::Tertiary), tstr("tertiary"), "ButtonVariant::Tertiary");
-        assert_eq!(enc(&ButtonVariant::Ghost), tstr("ghost"), "ButtonVariant::Ghost");
-        assert_eq!(enc(&ButtonVariant::Destructive), tstr("destructive"), "ButtonVariant::Destructive");
-        assert_eq!(enc(&ButtonVariant::Link), tstr("link"), "ButtonVariant::Link");
-        assert_eq!(enc(&BadgeVariant::Solid), tstr("solid"), "BadgeVariant::Solid");
-        assert_eq!(enc(&BadgeVariant::Soft), tstr("soft"), "BadgeVariant::Soft");
-        assert_eq!(enc(&BadgeVariant::Outline), tstr("outline"), "BadgeVariant::Outline");
-        assert_eq!(enc(&BadgeVariant::Pulse), tstr("pulse"), "BadgeVariant::Pulse");
-        assert_eq!(enc(&BadgeVariant::Dot), tstr("dot"), "BadgeVariant::Dot");
-        assert_eq!(enc(&ChipVariant::Solid), tstr("solid"), "ChipVariant::Solid");
-        assert_eq!(enc(&ChipVariant::Soft), tstr("soft"), "ChipVariant::Soft");
-        assert_eq!(enc(&ChipVariant::Outline), tstr("outline"), "ChipVariant::Outline");
-        assert_eq!(enc(&ChipVariant::Removable), tstr("removable"), "ChipVariant::Removable");
-        assert_eq!(enc(&ChipVariant::Selectable), tstr("selectable"), "ChipVariant::Selectable");
-        assert_eq!(enc(&ChipVariant::Toggle), tstr("toggle"), "ChipVariant::Toggle");
-        assert_eq!(enc(&Density::Compact), tstr("compact"), "Density::Compact");
-        assert_eq!(enc(&Density::Default), tstr("default"), "Density::Default");
-        assert_eq!(enc(&Density::Comfortable), tstr("comfortable"), "Density::Comfortable");
-        assert_eq!(enc(&Spacing::Zero), tstr("zero"), "Spacing::Zero");
-        assert_eq!(enc(&Spacing::Xxs), tstr("xxs"), "Spacing::Xxs");
-        assert_eq!(enc(&Spacing::Xs), tstr("xs"), "Spacing::Xs");
-        assert_eq!(enc(&Spacing::Sm), tstr("sm"), "Spacing::Sm");
-        assert_eq!(enc(&Spacing::Md), tstr("md"), "Spacing::Md");
-        assert_eq!(enc(&Spacing::Lg), tstr("lg"), "Spacing::Lg");
-        assert_eq!(enc(&Spacing::Xl), tstr("xl"), "Spacing::Xl");
-        assert_eq!(enc(&Spacing::Xxl), tstr("xxl"), "Spacing::Xxl");
-        assert_eq!(enc(&TextStyle::Display), tstr("display"), "TextStyle::Display");
-        assert_eq!(enc(&TextStyle::Title), tstr("title"), "TextStyle::Title");
-        assert_eq!(enc(&TextStyle::H1), tstr("h1"), "TextStyle::H1");
-        assert_eq!(enc(&TextStyle::H2), tstr("h2"), "TextStyle::H2");
-        assert_eq!(enc(&TextStyle::H3), tstr("h3"), "TextStyle::H3");
-        assert_eq!(enc(&TextStyle::H4), tstr("h4"), "TextStyle::H4");
-        assert_eq!(enc(&TextStyle::BodyLg), tstr("body_lg"), "TextStyle::BodyLg");
-        assert_eq!(enc(&TextStyle::Body), tstr("body"), "TextStyle::Body");
-        assert_eq!(enc(&TextStyle::BodyStrong), tstr("body_strong"), "TextStyle::BodyStrong");
-        assert_eq!(enc(&TextStyle::Caption), tstr("caption"), "TextStyle::Caption");
-        assert_eq!(enc(&TextStyle::CaptionStrong), tstr("caption_strong"), "TextStyle::CaptionStrong");
-        assert_eq!(enc(&TextStyle::Overline), tstr("overline"), "TextStyle::Overline");
-        assert_eq!(enc(&TextStyle::Code), tstr("code"), "TextStyle::Code");
-        assert_eq!(enc(&TextStyle::Mono), tstr("mono"), "TextStyle::Mono");
-        assert_eq!(enc(&TextStyle::Quote), tstr("quote"), "TextStyle::Quote");
-        assert_eq!(enc(&TextAlign::Start), tstr("start"), "TextAlign::Start");
-        assert_eq!(enc(&TextAlign::Center), tstr("center"), "TextAlign::Center");
-        assert_eq!(enc(&TextAlign::End), tstr("end"), "TextAlign::End");
-        assert_eq!(enc(&TextAlign::Justify), tstr("justify"), "TextAlign::Justify");
-        assert_eq!(enc(&TextWrap::Wrap), tstr("wrap"), "TextWrap::Wrap");
-        assert_eq!(enc(&TextWrap::Nowrap), tstr("nowrap"), "TextWrap::Nowrap");
-        assert_eq!(enc(&TextWrap::Balance), tstr("balance"), "TextWrap::Balance");
-        assert_eq!(enc(&TextWrap::Pretty), tstr("pretty"), "TextWrap::Pretty");
-        assert_eq!(enc(&RadiusToken::None), tstr("none"), "RadiusToken::None");
-        assert_eq!(enc(&RadiusToken::Xs), tstr("xs"), "RadiusToken::Xs");
-        assert_eq!(enc(&RadiusToken::Sm), tstr("sm"), "RadiusToken::Sm");
-        assert_eq!(enc(&RadiusToken::Md), tstr("md"), "RadiusToken::Md");
-        assert_eq!(enc(&RadiusToken::Lg), tstr("lg"), "RadiusToken::Lg");
-        assert_eq!(enc(&RadiusToken::Xl), tstr("xl"), "RadiusToken::Xl");
-        assert_eq!(enc(&RadiusToken::Pill), tstr("pill"), "RadiusToken::Pill");
-        assert_eq!(enc(&RadiusToken::Circle), tstr("circle"), "RadiusToken::Circle");
-        assert_eq!(enc(&ShadowToken::None), tstr("none"), "ShadowToken::None");
-        assert_eq!(enc(&ShadowToken::Subtle), tstr("subtle"), "ShadowToken::Subtle");
-        assert_eq!(enc(&ShadowToken::Medium), tstr("medium"), "ShadowToken::Medium");
-        assert_eq!(enc(&ShadowToken::Elevated), tstr("elevated"), "ShadowToken::Elevated");
-        assert_eq!(enc(&ShadowToken::Floating), tstr("floating"), "ShadowToken::Floating");
-        assert_eq!(enc(&ShadowToken::AccentGlow), tstr("accent_glow"), "ShadowToken::AccentGlow");
-        assert_eq!(enc(&SplitDivider::Handle), tstr("handle"), "SplitDivider::Handle");
-        assert_eq!(enc(&SplitDivider::Line), tstr("line"), "SplitDivider::Line");
-        assert_eq!(enc(&SplitDivider::None), tstr("none"), "SplitDivider::None");
-        assert_eq!(enc(&InputVariant::Outlined), tstr("outlined"), "InputVariant::Outlined");
-        assert_eq!(enc(&InputVariant::Ghost), tstr("ghost"), "InputVariant::Ghost");
-        assert_eq!(enc(&Breakpoint::Xs), tstr("xs"), "Breakpoint::Xs");
-        assert_eq!(enc(&Breakpoint::Sm), tstr("sm"), "Breakpoint::Sm");
-        assert_eq!(enc(&Breakpoint::Md), tstr("md"), "Breakpoint::Md");
-        assert_eq!(enc(&Breakpoint::Lg), tstr("lg"), "Breakpoint::Lg");
-        assert_eq!(enc(&Breakpoint::Xl), tstr("xl"), "Breakpoint::Xl");
-        assert_eq!(enc(&Breakpoint::Xxl), tstr("xxl"), "Breakpoint::Xxl");
-        assert_eq!(enc(&IconSize::Xs), tstr("xs"), "IconSize::Xs");
-        assert_eq!(enc(&IconSize::Sm), tstr("sm"), "IconSize::Sm");
-        assert_eq!(enc(&IconSize::Md), tstr("md"), "IconSize::Md");
-        assert_eq!(enc(&IconSize::Lg), tstr("lg"), "IconSize::Lg");
-        assert_eq!(enc(&IconSize::Xl), tstr("xl"), "IconSize::Xl");
-        assert_eq!(enc(&ScrollBehavior::Auto), tstr("auto"), "ScrollBehavior::Auto");
-        assert_eq!(enc(&ScrollBehavior::Smooth), tstr("smooth"), "ScrollBehavior::Smooth");
-        assert_eq!(enc(&ScrollBehavior::Instant), tstr("instant"), "ScrollBehavior::Instant");
-        assert_eq!(enc(&DrawerSide::Left), tstr("left"), "DrawerSide::Left");
-        assert_eq!(enc(&DrawerSide::Right), tstr("right"), "DrawerSide::Right");
-        assert_eq!(enc(&DrawerSide::Top), tstr("top"), "DrawerSide::Top");
-        assert_eq!(enc(&DrawerSide::Bottom), tstr("bottom"), "DrawerSide::Bottom");
-        assert_eq!(enc(&NavigateTarget::NewTab), tstr("new_tab"), "NavigateTarget::NewTab");
-        assert_eq!(enc(&NavigateTarget::SameTab), tstr("same_tab"), "NavigateTarget::SameTab");
-        assert_eq!(enc(&NavigateTarget::SystemBrowser), tstr("system_browser"), "NavigateTarget::SystemBrowser");
-        assert_eq!(enc(&LiveRegion::Off), tstr("off"), "LiveRegion::Off");
-        assert_eq!(enc(&LiveRegion::Polite), tstr("polite"), "LiveRegion::Polite");
-        assert_eq!(enc(&LiveRegion::Assertive), tstr("assertive"), "LiveRegion::Assertive");
-        assert_eq!(enc(&CursorToken::Default), tstr("default"), "CursorToken::Default");
-        assert_eq!(enc(&CursorToken::Pointer), tstr("pointer"), "CursorToken::Pointer");
-        assert_eq!(enc(&CursorToken::Text), tstr("text"), "CursorToken::Text");
-        assert_eq!(enc(&CursorToken::Move), tstr("move"), "CursorToken::Move");
-        assert_eq!(enc(&CursorToken::Grab), tstr("grab"), "CursorToken::Grab");
-        assert_eq!(enc(&CursorToken::Grabbing), tstr("grabbing"), "CursorToken::Grabbing");
-        assert_eq!(enc(&CursorToken::NotAllowed), tstr("not_allowed"), "CursorToken::NotAllowed");
-        assert_eq!(enc(&CursorToken::Crosshair), tstr("crosshair"), "CursorToken::Crosshair");
-        assert_eq!(enc(&CursorToken::ColResize), tstr("col_resize"), "CursorToken::ColResize");
-        assert_eq!(enc(&CursorToken::RowResize), tstr("row_resize"), "CursorToken::RowResize");
-        assert_eq!(enc(&ColorToken::BackgroundDefault), tstr("background_default"), "ColorToken::BackgroundDefault");
-        assert_eq!(enc(&ColorToken::BackgroundSubtle), tstr("background_subtle"), "ColorToken::BackgroundSubtle");
-        assert_eq!(enc(&ColorToken::BackgroundMuted), tstr("background_muted"), "ColorToken::BackgroundMuted");
-        assert_eq!(enc(&ColorToken::SurfaceDefault), tstr("surface_default"), "ColorToken::SurfaceDefault");
-        assert_eq!(enc(&ColorToken::SurfaceRaised), tstr("surface_raised"), "ColorToken::SurfaceRaised");
-        assert_eq!(enc(&ColorToken::SurfaceOverlay), tstr("surface_overlay"), "ColorToken::SurfaceOverlay");
-        assert_eq!(enc(&ColorToken::BorderDefault), tstr("border_default"), "ColorToken::BorderDefault");
-        assert_eq!(enc(&ColorToken::BorderStrong), tstr("border_strong"), "ColorToken::BorderStrong");
-        assert_eq!(enc(&ColorToken::BorderSubtle), tstr("border_subtle"), "ColorToken::BorderSubtle");
-        assert_eq!(enc(&ColorToken::TextDefault), tstr("text_default"), "ColorToken::TextDefault");
-        assert_eq!(enc(&ColorToken::TextMuted), tstr("text_muted"), "ColorToken::TextMuted");
-        assert_eq!(enc(&ColorToken::TextInverse), tstr("text_inverse"), "ColorToken::TextInverse");
-        assert_eq!(enc(&ColorToken::AccentPrimary), tstr("accent_primary"), "ColorToken::AccentPrimary");
-        assert_eq!(enc(&ColorToken::AccentSecondary), tstr("accent_secondary"), "ColorToken::AccentSecondary");
-        assert_eq!(enc(&ColorToken::ToneNeutral), tstr("tone_neutral"), "ColorToken::ToneNeutral");
-        assert_eq!(enc(&ColorToken::ToneSuccess), tstr("tone_success"), "ColorToken::ToneSuccess");
-        assert_eq!(enc(&ColorToken::ToneWarning), tstr("tone_warning"), "ColorToken::ToneWarning");
-        assert_eq!(enc(&ColorToken::ToneCritical), tstr("tone_critical"), "ColorToken::ToneCritical");
-        assert_eq!(enc(&ColorToken::ToneInfo), tstr("tone_info"), "ColorToken::ToneInfo");
-        assert_eq!(enc(&BackgroundToken::None), tstr("none"), "BackgroundToken::None");
-        assert_eq!(enc(&BackgroundToken::Subtle), tstr("subtle"), "BackgroundToken::Subtle");
-        assert_eq!(enc(&BackgroundToken::Muted), tstr("muted"), "BackgroundToken::Muted");
-        assert_eq!(enc(&BackgroundToken::Accent), tstr("accent"), "BackgroundToken::Accent");
-        assert_eq!(enc(&BackgroundToken::Inverse), tstr("inverse"), "BackgroundToken::Inverse");
-        assert_eq!(enc(&FlexAlign::Start), tstr("start"), "FlexAlign::Start");
-        assert_eq!(enc(&FlexAlign::End), tstr("end"), "FlexAlign::End");
-        assert_eq!(enc(&FlexAlign::Center), tstr("center"), "FlexAlign::Center");
-        assert_eq!(enc(&FlexAlign::Baseline), tstr("baseline"), "FlexAlign::Baseline");
-        assert_eq!(enc(&FlexAlign::Stretch), tstr("stretch"), "FlexAlign::Stretch");
-        assert_eq!(enc(&FlexJustify::Start), tstr("start"), "FlexJustify::Start");
-        assert_eq!(enc(&FlexJustify::End), tstr("end"), "FlexJustify::End");
-        assert_eq!(enc(&FlexJustify::Center), tstr("center"), "FlexJustify::Center");
-        assert_eq!(enc(&FlexJustify::SpaceBetween), tstr("space_between"), "FlexJustify::SpaceBetween");
-        assert_eq!(enc(&FlexJustify::SpaceAround), tstr("space_around"), "FlexJustify::SpaceAround");
-        assert_eq!(enc(&FlexJustify::SpaceEvenly), tstr("space_evenly"), "FlexJustify::SpaceEvenly");
-        assert_eq!(enc(&SortDirection::Asc), tstr("asc"), "SortDirection::Asc");
-        assert_eq!(enc(&SortDirection::Desc), tstr("desc"), "SortDirection::Desc");
-        assert_eq!(enc(&FileUploadStatus::Queued), tstr("queued"), "FileUploadStatus::Queued");
-        assert_eq!(enc(&FileUploadStatus::Uploading), tstr("uploading"), "FileUploadStatus::Uploading");
-        assert_eq!(enc(&FileUploadStatus::Complete), tstr("complete"), "FileUploadStatus::Complete");
-        assert_eq!(enc(&FileUploadStatus::Error), tstr("error"), "FileUploadStatus::Error");
-        assert_eq!(enc(&StepStatus::Pending), tstr("pending"), "StepStatus::Pending");
-        assert_eq!(enc(&StepStatus::Current), tstr("current"), "StepStatus::Current");
-        assert_eq!(enc(&StepStatus::Complete), tstr("complete"), "StepStatus::Complete");
-        assert_eq!(enc(&StepStatus::Error), tstr("error"), "StepStatus::Error");
-        assert_eq!(enc(&StepStatus::Skipped), tstr("skipped"), "StepStatus::Skipped");
-        assert_eq!(enc(&SheetDetent::Small), tstr("small"), "SheetDetent::Small");
-        assert_eq!(enc(&SheetDetent::Medium), tstr("medium"), "SheetDetent::Medium");
-        assert_eq!(enc(&SheetDetent::Large), tstr("large"), "SheetDetent::Large");
-        assert_eq!(enc(&SheetDetent::Full), tstr("full"), "SheetDetent::Full");
-        assert_eq!(enc(&ChartSeriesStyle::Solid), tstr("solid"), "ChartSeriesStyle::Solid");
-        assert_eq!(enc(&ChartSeriesStyle::Dashed), tstr("dashed"), "ChartSeriesStyle::Dashed");
-        assert_eq!(enc(&ChartSeriesStyle::Dotted), tstr("dotted"), "ChartSeriesStyle::Dotted");
-        assert_eq!(enc(&ChartAxisScale::Linear), tstr("linear"), "ChartAxisScale::Linear");
-        assert_eq!(enc(&ChartAxisScale::Log), tstr("log"), "ChartAxisScale::Log");
-        assert_eq!(enc(&ChartAxisScale::Time), tstr("time"), "ChartAxisScale::Time");
-        assert_eq!(enc(&ChartAxisScale::Category), tstr("category"), "ChartAxisScale::Category");
-        assert_eq!(enc(&ChartLegendPosition::Top), tstr("top"), "ChartLegendPosition::Top");
-        assert_eq!(enc(&ChartLegendPosition::Bottom), tstr("bottom"), "ChartLegendPosition::Bottom");
-        assert_eq!(enc(&ChartLegendPosition::Left), tstr("left"), "ChartLegendPosition::Left");
-        assert_eq!(enc(&ChartLegendPosition::Right), tstr("right"), "ChartLegendPosition::Right");
-        assert_eq!(enc(&ChartLegendPosition::None), tstr("none"), "ChartLegendPosition::None");
-        assert_eq!(enc(&ChartLegendAlign::Start), tstr("start"), "ChartLegendAlign::Start");
-        assert_eq!(enc(&ChartLegendAlign::Center), tstr("center"), "ChartLegendAlign::Center");
-        assert_eq!(enc(&ChartLegendAlign::End), tstr("end"), "ChartLegendAlign::End");
-        assert_eq!(enc(&ColumnRender::Text), tstr("text"), "ColumnRender::Text");
-        assert_eq!(enc(&ColumnRender::Number), tstr("number"), "ColumnRender::Number");
-        assert_eq!(enc(&ColumnRender::Currency), tstr("currency"), "ColumnRender::Currency");
-        assert_eq!(enc(&ColumnRender::Percent), tstr("percent"), "ColumnRender::Percent");
-        assert_eq!(enc(&ColumnRender::Bytes), tstr("bytes"), "ColumnRender::Bytes");
-        assert_eq!(enc(&ColumnRender::Date), tstr("date"), "ColumnRender::Date");
-        assert_eq!(enc(&ColumnRender::Time), tstr("time"), "ColumnRender::Time");
-        assert_eq!(enc(&ColumnRender::Datetime), tstr("datetime"), "ColumnRender::Datetime");
-        assert_eq!(enc(&ColumnRender::Relative), tstr("relative"), "ColumnRender::Relative");
-        assert_eq!(enc(&ColumnRender::Badge), tstr("badge"), "ColumnRender::Badge");
-        assert_eq!(enc(&ColumnRender::Chip), tstr("chip"), "ColumnRender::Chip");
-        assert_eq!(enc(&ColumnRender::Tag), tstr("tag"), "ColumnRender::Tag");
-        assert_eq!(enc(&ColumnRender::Avatar), tstr("avatar"), "ColumnRender::Avatar");
-        assert_eq!(enc(&ColumnRender::AvatarGroup), tstr("avatar_group"), "ColumnRender::AvatarGroup");
-        assert_eq!(enc(&ColumnRender::Icon), tstr("icon"), "ColumnRender::Icon");
-        assert_eq!(enc(&ColumnRender::Stat), tstr("stat"), "ColumnRender::Stat");
-        assert_eq!(enc(&ColumnRender::Trend), tstr("trend"), "ColumnRender::Trend");
-        assert_eq!(enc(&ColumnRender::Progress), tstr("progress"), "ColumnRender::Progress");
-        assert_eq!(enc(&ColumnRender::Rating), tstr("rating"), "ColumnRender::Rating");
-        assert_eq!(enc(&ColumnRender::Actions), tstr("actions"), "ColumnRender::Actions");
-        assert_eq!(enc(&ColumnRender::Checkbox), tstr("checkbox"), "ColumnRender::Checkbox");
-        assert_eq!(enc(&ColumnRender::Boolean), tstr("boolean"), "ColumnRender::Boolean");
-        assert_eq!(enc(&ColumnRender::CustomTemplate), tstr("custom_template"), "ColumnRender::CustomTemplate");
-        assert_eq!(enc(&EmptyStateVariant::Default), tstr("default"), "EmptyStateVariant::Default");
-        assert_eq!(enc(&EmptyStateVariant::Compact), tstr("compact"), "EmptyStateVariant::Compact");
-        assert_eq!(enc(&EmptyStateVariant::Illustrated), tstr("illustrated"), "EmptyStateVariant::Illustrated");
-        assert_eq!(enc(&FlexDirection::Row), tstr("row"), "FlexDirection::Row");
-        assert_eq!(enc(&FlexDirection::RowReverse), tstr("row_reverse"), "FlexDirection::RowReverse");
-        assert_eq!(enc(&FlexDirection::Column), tstr("column"), "FlexDirection::Column");
-        assert_eq!(enc(&FlexDirection::ColumnReverse), tstr("column_reverse"), "FlexDirection::ColumnReverse");
-        assert_eq!(enc(&FlexWrap::NoWrap), tstr("no_wrap"), "FlexWrap::NoWrap");
-        assert_eq!(enc(&FlexWrap::Wrap), tstr("wrap"), "FlexWrap::Wrap");
-        assert_eq!(enc(&FlexWrap::WrapReverse), tstr("wrap_reverse"), "FlexWrap::WrapReverse");
-        assert_eq!(enc(&SplitOrientation::Horizontal), tstr("horizontal"), "SplitOrientation::Horizontal");
-        assert_eq!(enc(&SplitOrientation::Vertical), tstr("vertical"), "SplitOrientation::Vertical");
-        assert_eq!(enc(&CardVariant::Filled), tstr("filled"), "CardVariant::Filled");
-        assert_eq!(enc(&CardVariant::Outlined), tstr("outlined"), "CardVariant::Outlined");
-        assert_eq!(enc(&CardVariant::Elevated), tstr("elevated"), "CardVariant::Elevated");
-        assert_eq!(enc(&CardVariant::Ghost), tstr("ghost"), "CardVariant::Ghost");
-        assert_eq!(enc(&DividerOrientation::Horizontal), tstr("horizontal"), "DividerOrientation::Horizontal");
-        assert_eq!(enc(&DividerOrientation::Vertical), tstr("vertical"), "DividerOrientation::Vertical");
-        assert_eq!(enc(&DividerVariant::Default), tstr("default"), "DividerVariant::Default");
-        assert_eq!(enc(&DividerVariant::Subtle), tstr("subtle"), "DividerVariant::Subtle");
-        assert_eq!(enc(&DividerVariant::Strong), tstr("strong"), "DividerVariant::Strong");
-        assert_eq!(enc(&DividerVariant::Dashed), tstr("dashed"), "DividerVariant::Dashed");
-        assert_eq!(enc(&SpacerAxis::X), tstr("x"), "SpacerAxis::X");
-        assert_eq!(enc(&SpacerAxis::Y), tstr("y"), "SpacerAxis::Y");
-        assert_eq!(enc(&SpacerAxis::Both), tstr("both"), "SpacerAxis::Both");
-        assert_eq!(enc(&TabsVariant::Default), tstr("default"), "TabsVariant::Default");
-        assert_eq!(enc(&TabsVariant::Pills), tstr("pills"), "TabsVariant::Pills");
-        assert_eq!(enc(&TabsVariant::Underlined), tstr("underlined"), "TabsVariant::Underlined");
-        assert_eq!(enc(&TabsVariant::Boxed), tstr("boxed"), "TabsVariant::Boxed");
-        assert_eq!(enc(&NavTabsVariant::Default), tstr("default"), "NavTabsVariant::Default");
-        assert_eq!(enc(&NavTabsVariant::Underlined), tstr("underlined"), "NavTabsVariant::Underlined");
-        assert_eq!(enc(&NavTabsVariant::Pills), tstr("pills"), "NavTabsVariant::Pills");
-        assert_eq!(enc(&AccordionMode::Single), tstr("single"), "AccordionMode::Single");
-        assert_eq!(enc(&AccordionMode::Multiple), tstr("multiple"), "AccordionMode::Multiple");
-        assert_eq!(enc(&BreadcrumbSeparator::Chevron), tstr("chevron"), "BreadcrumbSeparator::Chevron");
-        assert_eq!(enc(&BreadcrumbSeparator::Slash), tstr("slash"), "BreadcrumbSeparator::Slash");
-        assert_eq!(enc(&BreadcrumbSeparator::Dot), tstr("dot"), "BreadcrumbSeparator::Dot");
-        assert_eq!(enc(&PaginationVariant::Compact), tstr("compact"), "PaginationVariant::Compact");
-        assert_eq!(enc(&PaginationVariant::Full), tstr("full"), "PaginationVariant::Full");
-        assert_eq!(enc(&PaginationVariant::Input), tstr("input"), "PaginationVariant::Input");
-        assert_eq!(enc(&ScrollOrientation::Vertical), tstr("vertical"), "ScrollOrientation::Vertical");
-        assert_eq!(enc(&ScrollOrientation::Horizontal), tstr("horizontal"), "ScrollOrientation::Horizontal");
-        assert_eq!(enc(&ScrollOrientation::Both), tstr("both"), "ScrollOrientation::Both");
-        assert_eq!(enc(&MarkdownMark::Bold), tstr("bold"), "MarkdownMark::Bold");
-        assert_eq!(enc(&MarkdownMark::Italic), tstr("italic"), "MarkdownMark::Italic");
-        assert_eq!(enc(&MarkdownMark::Code), tstr("code"), "MarkdownMark::Code");
-        assert_eq!(enc(&MarkdownMark::Link), tstr("link"), "MarkdownMark::Link");
-        assert_eq!(enc(&MarkdownBlock::Heading), tstr("heading"), "MarkdownBlock::Heading");
-        assert_eq!(enc(&MarkdownBlock::List), tstr("list"), "MarkdownBlock::List");
-        assert_eq!(enc(&MarkdownBlock::CodeBlock), tstr("code_block"), "MarkdownBlock::CodeBlock");
-        assert_eq!(enc(&MarkdownBlock::Blockquote), tstr("blockquote"), "MarkdownBlock::Blockquote");
-        assert_eq!(enc(&MarkdownBlock::Table), tstr("table"), "MarkdownBlock::Table");
-        assert_eq!(enc(&KvLayout::Stacked), tstr("stacked"), "KvLayout::Stacked");
-        assert_eq!(enc(&KvLayout::Horizontal), tstr("horizontal"), "KvLayout::Horizontal");
-        assert_eq!(enc(&KvLayout::Grid), tstr("grid"), "KvLayout::Grid");
-        assert_eq!(enc(&StatSize::Sm), tstr("sm"), "StatSize::Sm");
-        assert_eq!(enc(&StatSize::Md), tstr("md"), "StatSize::Md");
-        assert_eq!(enc(&StatSize::Lg), tstr("lg"), "StatSize::Lg");
-        assert_eq!(enc(&TagSize::Xs), tstr("xs"), "TagSize::Xs");
-        assert_eq!(enc(&TagSize::Sm), tstr("sm"), "TagSize::Sm");
-        assert_eq!(enc(&TagSize::Md), tstr("md"), "TagSize::Md");
-        assert_eq!(enc(&AvatarSize::Xs), tstr("xs"), "AvatarSize::Xs");
-        assert_eq!(enc(&AvatarSize::Sm), tstr("sm"), "AvatarSize::Sm");
-        assert_eq!(enc(&AvatarSize::Md), tstr("md"), "AvatarSize::Md");
-        assert_eq!(enc(&AvatarSize::Lg), tstr("lg"), "AvatarSize::Lg");
-        assert_eq!(enc(&AvatarSize::Xl), tstr("xl"), "AvatarSize::Xl");
-        assert_eq!(enc(&AvatarShape::Circle), tstr("circle"), "AvatarShape::Circle");
-        assert_eq!(enc(&AvatarShape::Rounded), tstr("rounded"), "AvatarShape::Rounded");
-        assert_eq!(enc(&AvatarShape::Square), tstr("square"), "AvatarShape::Square");
-        assert_eq!(enc(&AvatarStatus::Online), tstr("online"), "AvatarStatus::Online");
-        assert_eq!(enc(&AvatarStatus::Offline), tstr("offline"), "AvatarStatus::Offline");
-        assert_eq!(enc(&AvatarStatus::Busy), tstr("busy"), "AvatarStatus::Busy");
-        assert_eq!(enc(&AvatarStatus::Away), tstr("away"), "AvatarStatus::Away");
-        assert_eq!(enc(&AvatarOverlap::Tight), tstr("tight"), "AvatarOverlap::Tight");
-        assert_eq!(enc(&AvatarOverlap::Default), tstr("default"), "AvatarOverlap::Default");
-        assert_eq!(enc(&AvatarOverlap::Loose), tstr("loose"), "AvatarOverlap::Loose");
-        assert_eq!(enc(&BulletListVariant::Bullet), tstr("bullet"), "BulletListVariant::Bullet");
-        assert_eq!(enc(&BulletListVariant::Numbered), tstr("numbered"), "BulletListVariant::Numbered");
-        assert_eq!(enc(&BulletListVariant::Check), tstr("check"), "BulletListVariant::Check");
-        assert_eq!(enc(&BulletListVariant::Icon), tstr("icon"), "BulletListVariant::Icon");
-        assert_eq!(enc(&TimelineOrientation::Vertical), tstr("vertical"), "TimelineOrientation::Vertical");
-        assert_eq!(enc(&TimelineOrientation::Horizontal), tstr("horizontal"), "TimelineOrientation::Horizontal");
-        assert_eq!(enc(&TableVariant::Default), tstr("default"), "TableVariant::Default");
-        assert_eq!(enc(&TableVariant::Striped), tstr("striped"), "TableVariant::Striped");
-        assert_eq!(enc(&TableVariant::Borderless), tstr("borderless"), "TableVariant::Borderless");
-        assert_eq!(enc(&TableVariant::Compact), tstr("compact"), "TableVariant::Compact");
-        assert_eq!(enc(&TableSelectMode::None), tstr("none"), "TableSelectMode::None");
-        assert_eq!(enc(&TableSelectMode::Single), tstr("single"), "TableSelectMode::Single");
-        assert_eq!(enc(&TableSelectMode::Multi), tstr("multi"), "TableSelectMode::Multi");
-        assert_eq!(enc(&TreeVariant::Default), tstr("default"), "TreeVariant::Default");
-        assert_eq!(enc(&TreeVariant::Compact), tstr("compact"), "TreeVariant::Compact");
-        assert_eq!(enc(&TreeVariant::WithIcons), tstr("with_icons"), "TreeVariant::WithIcons");
-        assert_eq!(enc(&EmptyCellVariant::Dash), tstr("dash"), "EmptyCellVariant::Dash");
-        assert_eq!(enc(&EmptyCellVariant::EmDash), tstr("em_dash"), "EmptyCellVariant::EmDash");
-        assert_eq!(enc(&EmptyCellVariant::NA), tstr("n_a"), "EmptyCellVariant::NA");
-        assert_eq!(enc(&EmptyCellVariant::None), tstr("none"), "EmptyCellVariant::None");
-        assert_eq!(enc(&EmptyCellVariant::Loading), tstr("loading"), "EmptyCellVariant::Loading");
-        assert_eq!(enc(&SparklineVariant::Line), tstr("line"), "SparklineVariant::Line");
-        assert_eq!(enc(&SparklineVariant::Area), tstr("area"), "SparklineVariant::Area");
-        assert_eq!(enc(&SparklineVariant::Bar), tstr("bar"), "SparklineVariant::Bar");
-        assert_eq!(enc(&ChartZoomMode::None), tstr("none"), "ChartZoomMode::None");
-        assert_eq!(enc(&ChartZoomMode::X), tstr("x"), "ChartZoomMode::X");
-        assert_eq!(enc(&ChartZoomMode::Y), tstr("y"), "ChartZoomMode::Y");
-        assert_eq!(enc(&ChartZoomMode::Both), tstr("both"), "ChartZoomMode::Both");
-        assert_eq!(enc(&ChartOrientation::Vertical), tstr("vertical"), "ChartOrientation::Vertical");
-        assert_eq!(enc(&ChartOrientation::Horizontal), tstr("horizontal"), "ChartOrientation::Horizontal");
-        assert_eq!(enc(&BarStacking::None), tstr("none"), "BarStacking::None");
-        assert_eq!(enc(&BarStacking::Stacked), tstr("stacked"), "BarStacking::Stacked");
-        assert_eq!(enc(&BarStacking::Percent), tstr("percent"), "BarStacking::Percent");
-        assert_eq!(enc(&AreaStacking::None), tstr("none"), "AreaStacking::None");
-        assert_eq!(enc(&AreaStacking::Stacked), tstr("stacked"), "AreaStacking::Stacked");
-        assert_eq!(enc(&AreaStacking::Percent), tstr("percent"), "AreaStacking::Percent");
-        assert_eq!(enc(&PieVariant::Pie), tstr("pie"), "PieVariant::Pie");
-        assert_eq!(enc(&PieVariant::Donut), tstr("donut"), "PieVariant::Donut");
-        assert_eq!(enc(&HeatmapLegendPosition::TopRight), tstr("top_right"), "HeatmapLegendPosition::TopRight");
-        assert_eq!(enc(&HeatmapLegendPosition::Bottom), tstr("bottom"), "HeatmapLegendPosition::Bottom");
-        assert_eq!(enc(&HeatmapLegendPosition::None), tstr("none"), "HeatmapLegendPosition::None");
-        assert_eq!(enc(&GaugeVariant::Circular), tstr("circular"), "GaugeVariant::Circular");
-        assert_eq!(enc(&GaugeVariant::Arc), tstr("arc"), "GaugeVariant::Arc");
-        assert_eq!(enc(&GaugeVariant::Semi), tstr("semi"), "GaugeVariant::Semi");
-        assert_eq!(enc(&ProgressVariant::Default), tstr("default"), "ProgressVariant::Default");
-        assert_eq!(enc(&ProgressVariant::Striped), tstr("striped"), "ProgressVariant::Striped");
-        assert_eq!(enc(&ProgressVariant::Indeterminate), tstr("indeterminate"), "ProgressVariant::Indeterminate");
-        assert_eq!(enc(&ProgressSize::Xs), tstr("xs"), "ProgressSize::Xs");
-        assert_eq!(enc(&ProgressSize::Sm), tstr("sm"), "ProgressSize::Sm");
-        assert_eq!(enc(&ProgressSize::Md), tstr("md"), "ProgressSize::Md");
-        assert_eq!(enc(&ProgressSize::Lg), tstr("lg"), "ProgressSize::Lg");
-        assert_eq!(enc(&ProgressOrientation::Horizontal), tstr("horizontal"), "ProgressOrientation::Horizontal");
-        assert_eq!(enc(&ProgressOrientation::Vertical), tstr("vertical"), "ProgressOrientation::Vertical");
-        assert_eq!(enc(&RatingVariant::Stars), tstr("stars"), "RatingVariant::Stars");
-        assert_eq!(enc(&RatingVariant::Hearts), tstr("hearts"), "RatingVariant::Hearts");
-        assert_eq!(enc(&RatingVariant::Circles), tstr("circles"), "RatingVariant::Circles");
-        assert_eq!(enc(&RatingVariant::Numeric), tstr("numeric"), "RatingVariant::Numeric");
-        assert_eq!(enc(&RatingPrecision::Full), tstr("full"), "RatingPrecision::Full");
-        assert_eq!(enc(&RatingPrecision::Half), tstr("half"), "RatingPrecision::Half");
-        assert_eq!(enc(&RatingPrecision::Decimal), tstr("decimal"), "RatingPrecision::Decimal");
-        assert_eq!(enc(&DiffVariant::Split), tstr("split"), "DiffVariant::Split");
-        assert_eq!(enc(&DiffVariant::Inline), tstr("inline"), "DiffVariant::Inline");
-        assert_eq!(enc(&DiffVariant::Unified), tstr("unified"), "DiffVariant::Unified");
-        assert_eq!(enc(&MarkdownFeature::Heading), tstr("heading"), "MarkdownFeature::Heading");
-        assert_eq!(enc(&MarkdownFeature::List), tstr("list"), "MarkdownFeature::List");
-        assert_eq!(enc(&MarkdownFeature::CodeBlock), tstr("code_block"), "MarkdownFeature::CodeBlock");
-        assert_eq!(enc(&MarkdownFeature::Blockquote), tstr("blockquote"), "MarkdownFeature::Blockquote");
-        assert_eq!(enc(&MarkdownFeature::Table), tstr("table"), "MarkdownFeature::Table");
-        assert_eq!(enc(&MarkdownFeature::Link), tstr("link"), "MarkdownFeature::Link");
-        assert_eq!(enc(&MarkdownFeature::Image), tstr("image"), "MarkdownFeature::Image");
-        assert_eq!(enc(&MarkdownFeature::Emphasis), tstr("emphasis"), "MarkdownFeature::Emphasis");
-        assert_eq!(enc(&MarkdownFeature::Strong), tstr("strong"), "MarkdownFeature::Strong");
-        assert_eq!(enc(&MarkdownFeature::CodeInline), tstr("code_inline"), "MarkdownFeature::CodeInline");
-        assert_eq!(enc(&LinkTarget::SelfTarget), tstr("self"), "LinkTarget::SelfTarget");
-        assert_eq!(enc(&LinkTarget::BlankViaCommand), tstr("blank_via_command"), "LinkTarget::BlankViaCommand");
-        assert_eq!(enc(&DlLayout::Stacked), tstr("stacked"), "DlLayout::Stacked");
-        assert_eq!(enc(&DlLayout::TwoColumn), tstr("two_column"), "DlLayout::TwoColumn");
-        assert_eq!(enc(&DayOfWeek::Sunday), tstr("sunday"), "DayOfWeek::Sunday");
-        assert_eq!(enc(&DayOfWeek::Monday), tstr("monday"), "DayOfWeek::Monday");
-        assert_eq!(enc(&ImageFit::Cover), tstr("cover"), "ImageFit::Cover");
-        assert_eq!(enc(&ImageFit::Contain), tstr("contain"), "ImageFit::Contain");
-        assert_eq!(enc(&ImageFit::Fill), tstr("fill"), "ImageFit::Fill");
-        assert_eq!(enc(&ImageFit::None), tstr("none"), "ImageFit::None");
-        assert_eq!(enc(&InputType::Text), tstr("text"), "InputType::Text");
-        assert_eq!(enc(&InputType::Email), tstr("email"), "InputType::Email");
-        assert_eq!(enc(&InputType::Password), tstr("password"), "InputType::Password");
-        assert_eq!(enc(&InputType::Url), tstr("url"), "InputType::Url");
-        assert_eq!(enc(&InputType::Phone), tstr("phone"), "InputType::Phone");
-        assert_eq!(enc(&InputType::Number), tstr("number"), "InputType::Number");
-        assert_eq!(enc(&InputType::Search), tstr("search"), "InputType::Search");
-        assert_eq!(enc(&AutocompleteHint::Off), tstr("off"), "AutocompleteHint::Off");
-        assert_eq!(enc(&AutocompleteHint::On), tstr("on"), "AutocompleteHint::On");
-        assert_eq!(enc(&AutocompleteHint::Name), tstr("name"), "AutocompleteHint::Name");
-        assert_eq!(enc(&AutocompleteHint::Email), tstr("email"), "AutocompleteHint::Email");
-        assert_eq!(enc(&AutocompleteHint::Username), tstr("username"), "AutocompleteHint::Username");
-        assert_eq!(enc(&AutocompleteHint::CurrentPassword), tstr("current_password"), "AutocompleteHint::CurrentPassword");
-        assert_eq!(enc(&AutocompleteHint::NewPassword), tstr("new_password"), "AutocompleteHint::NewPassword");
-        assert_eq!(enc(&AutocompleteHint::OneTimeCode), tstr("one_time_code"), "AutocompleteHint::OneTimeCode");
-        assert_eq!(enc(&AutocompleteHint::Tel), tstr("tel"), "AutocompleteHint::Tel");
-        assert_eq!(enc(&AutocompleteHint::Url), tstr("url"), "AutocompleteHint::Url");
-        assert_eq!(enc(&AutocompleteHint::StreetAddress), tstr("street_address"), "AutocompleteHint::StreetAddress");
-        assert_eq!(enc(&AutocompleteHint::PostalCode), tstr("postal_code"), "AutocompleteHint::PostalCode");
-        assert_eq!(enc(&InputMode::None), tstr("none"), "InputMode::None");
-        assert_eq!(enc(&InputMode::Text), tstr("text"), "InputMode::Text");
-        assert_eq!(enc(&InputMode::Tel), tstr("tel"), "InputMode::Tel");
-        assert_eq!(enc(&InputMode::Url), tstr("url"), "InputMode::Url");
-        assert_eq!(enc(&InputMode::Email), tstr("email"), "InputMode::Email");
-        assert_eq!(enc(&InputMode::Numeric), tstr("numeric"), "InputMode::Numeric");
-        assert_eq!(enc(&InputMode::Decimal), tstr("decimal"), "InputMode::Decimal");
-        assert_eq!(enc(&InputMode::Search), tstr("search"), "InputMode::Search");
-        assert_eq!(enc(&InputSize::Sm), tstr("sm"), "InputSize::Sm");
-        assert_eq!(enc(&InputSize::Md), tstr("md"), "InputSize::Md");
-        assert_eq!(enc(&InputSize::Lg), tstr("lg"), "InputSize::Lg");
-        assert_eq!(enc(&SearchVariant::Default), tstr("default"), "SearchVariant::Default");
-        assert_eq!(enc(&SearchVariant::Subtle), tstr("subtle"), "SearchVariant::Subtle");
-        assert_eq!(enc(&SearchVariant::Prominent), tstr("prominent"), "SearchVariant::Prominent");
-        assert_eq!(enc(&ToggleSize::Sm), tstr("sm"), "ToggleSize::Sm");
-        assert_eq!(enc(&ToggleSize::Md), tstr("md"), "ToggleSize::Md");
-        assert_eq!(enc(&ToggleSize::Lg), tstr("lg"), "ToggleSize::Lg");
-        assert_eq!(enc(&TogglePosition::Leading), tstr("leading"), "TogglePosition::Leading");
-        assert_eq!(enc(&TogglePosition::Trailing), tstr("trailing"), "TogglePosition::Trailing");
-        assert_eq!(enc(&CheckboxSize::Sm), tstr("sm"), "CheckboxSize::Sm");
-        assert_eq!(enc(&CheckboxSize::Md), tstr("md"), "CheckboxSize::Md");
-        assert_eq!(enc(&CheckboxSize::Lg), tstr("lg"), "CheckboxSize::Lg");
-        assert_eq!(enc(&RadioGroupOrientation::Horizontal), tstr("horizontal"), "RadioGroupOrientation::Horizontal");
-        assert_eq!(enc(&RadioGroupOrientation::Vertical), tstr("vertical"), "RadioGroupOrientation::Vertical");
-        assert_eq!(enc(&RadioCardVariant::Default), tstr("default"), "RadioCardVariant::Default");
-        assert_eq!(enc(&RadioCardVariant::Compact), tstr("compact"), "RadioCardVariant::Compact");
-        assert_eq!(enc(&RadioCardVariant::Feature), tstr("feature"), "RadioCardVariant::Feature");
-        assert_eq!(enc(&SliderRowLayout::Horizontal), tstr("horizontal"), "SliderRowLayout::Horizontal");
-        assert_eq!(enc(&SliderRowLayout::Compact), tstr("compact"), "SliderRowLayout::Compact");
-        assert_eq!(enc(&TimePrecision::Minute), tstr("minute"), "TimePrecision::Minute");
-        assert_eq!(enc(&TimePrecision::Second), tstr("second"), "TimePrecision::Second");
-        assert_eq!(enc(&FileCapture::User), tstr("user"), "FileCapture::User");
-        assert_eq!(enc(&FileCapture::Environment), tstr("environment"), "FileCapture::Environment");
-        assert_eq!(enc(&ColorPickerVariant::Swatch), tstr("swatch"), "ColorPickerVariant::Swatch");
-        assert_eq!(enc(&ColorPickerVariant::Wheel), tstr("wheel"), "ColorPickerVariant::Wheel");
-        assert_eq!(enc(&ColorPickerVariant::Compact), tstr("compact"), "ColorPickerVariant::Compact");
-        assert_eq!(enc(&ColorPickerVariant::TokensOnly), tstr("tokens_only"), "ColorPickerVariant::TokensOnly");
-        assert_eq!(enc(&FormFieldLayout::Stacked), tstr("stacked"), "FormFieldLayout::Stacked");
-        assert_eq!(enc(&FormFieldLayout::Horizontal), tstr("horizontal"), "FormFieldLayout::Horizontal");
-        assert_eq!(enc(&FormLayout::Stacked), tstr("stacked"), "FormLayout::Stacked");
-        assert_eq!(enc(&FormLayout::Horizontal), tstr("horizontal"), "FormLayout::Horizontal");
-        assert_eq!(enc(&FormLayout::Compact), tstr("compact"), "FormLayout::Compact");
-        assert_eq!(enc(&ButtonSize::Xs), tstr("xs"), "ButtonSize::Xs");
-        assert_eq!(enc(&ButtonSize::Sm), tstr("sm"), "ButtonSize::Sm");
-        assert_eq!(enc(&ButtonSize::Md), tstr("md"), "ButtonSize::Md");
-        assert_eq!(enc(&ButtonSize::Lg), tstr("lg"), "ButtonSize::Lg");
-        assert_eq!(enc(&ButtonGroupOrientation::Horizontal), tstr("horizontal"), "ButtonGroupOrientation::Horizontal");
-        assert_eq!(enc(&ButtonGroupOrientation::Vertical), tstr("vertical"), "ButtonGroupOrientation::Vertical");
-        assert_eq!(enc(&LinkUnderline::Always), tstr("always"), "LinkUnderline::Always");
-        assert_eq!(enc(&LinkUnderline::Hover), tstr("hover"), "LinkUnderline::Hover");
-        assert_eq!(enc(&LinkUnderline::Never), tstr("never"), "LinkUnderline::Never");
-        assert_eq!(enc(&MenuPlacement::BottomStart), tstr("bottom_start"), "MenuPlacement::BottomStart");
-        assert_eq!(enc(&MenuPlacement::BottomEnd), tstr("bottom_end"), "MenuPlacement::BottomEnd");
-        assert_eq!(enc(&MenuPlacement::TopStart), tstr("top_start"), "MenuPlacement::TopStart");
-        assert_eq!(enc(&MenuPlacement::TopEnd), tstr("top_end"), "MenuPlacement::TopEnd");
-        assert_eq!(enc(&MenuPlacement::LeftStart), tstr("left_start"), "MenuPlacement::LeftStart");
-        assert_eq!(enc(&MenuPlacement::LeftEnd), tstr("left_end"), "MenuPlacement::LeftEnd");
-        assert_eq!(enc(&MenuPlacement::RightStart), tstr("right_start"), "MenuPlacement::RightStart");
-        assert_eq!(enc(&MenuPlacement::RightEnd), tstr("right_end"), "MenuPlacement::RightEnd");
-        assert_eq!(enc(&SegmentSize::Sm), tstr("sm"), "SegmentSize::Sm");
-        assert_eq!(enc(&SegmentSize::Md), tstr("md"), "SegmentSize::Md");
-        assert_eq!(enc(&SegmentSize::Lg), tstr("lg"), "SegmentSize::Lg");
-        assert_eq!(enc(&FilterChipsMode::Single), tstr("single"), "FilterChipsMode::Single");
-        assert_eq!(enc(&FilterChipsMode::Multi), tstr("multi"), "FilterChipsMode::Multi");
-        assert_eq!(enc(&FabSize::Sm), tstr("sm"), "FabSize::Sm");
-        assert_eq!(enc(&FabSize::Md), tstr("md"), "FabSize::Md");
-        assert_eq!(enc(&FabSize::Lg), tstr("lg"), "FabSize::Lg");
-        assert_eq!(enc(&FabPosition::BottomRight), tstr("bottom_right"), "FabPosition::BottomRight");
-        assert_eq!(enc(&FabPosition::BottomLeft), tstr("bottom_left"), "FabPosition::BottomLeft");
-        assert_eq!(enc(&FabPosition::Inline), tstr("inline"), "FabPosition::Inline");
-        assert_eq!(enc(&AlertVariant::Default), tstr("default"), "AlertVariant::Default");
-        assert_eq!(enc(&AlertVariant::Filled), tstr("filled"), "AlertVariant::Filled");
-        assert_eq!(enc(&AlertVariant::Outlined), tstr("outlined"), "AlertVariant::Outlined");
-        assert_eq!(enc(&AlertVariant::Soft), tstr("soft"), "AlertVariant::Soft");
-        assert_eq!(enc(&BannerPosition::Top), tstr("top"), "BannerPosition::Top");
-        assert_eq!(enc(&BannerPosition::Inline), tstr("inline"), "BannerPosition::Inline");
-        assert_eq!(enc(&SkeletonVariant::Text), tstr("text"), "SkeletonVariant::Text");
-        assert_eq!(enc(&SkeletonVariant::Circle), tstr("circle"), "SkeletonVariant::Circle");
-        assert_eq!(enc(&SkeletonVariant::Rectangle), tstr("rectangle"), "SkeletonVariant::Rectangle");
-        assert_eq!(enc(&SkeletonVariant::Card), tstr("card"), "SkeletonVariant::Card");
-        assert_eq!(enc(&SkeletonVariant::TableRow), tstr("table_row"), "SkeletonVariant::TableRow");
-        assert_eq!(enc(&SpinnerSize::Xs), tstr("xs"), "SpinnerSize::Xs");
-        assert_eq!(enc(&SpinnerSize::Sm), tstr("sm"), "SpinnerSize::Sm");
-        assert_eq!(enc(&SpinnerSize::Md), tstr("md"), "SpinnerSize::Md");
-        assert_eq!(enc(&SpinnerSize::Lg), tstr("lg"), "SpinnerSize::Lg");
-        assert_eq!(enc(&SpinnerSize::Xl), tstr("xl"), "SpinnerSize::Xl");
-        assert_eq!(enc(&SpinnerVariant::Default), tstr("default"), "SpinnerVariant::Default");
-        assert_eq!(enc(&SpinnerVariant::Ring), tstr("ring"), "SpinnerVariant::Ring");
-        assert_eq!(enc(&SpinnerVariant::Dots), tstr("dots"), "SpinnerVariant::Dots");
-        assert_eq!(enc(&SpinnerVariant::Bars), tstr("bars"), "SpinnerVariant::Bars");
-        assert_eq!(enc(&ModalSize::Xs), tstr("xs"), "ModalSize::Xs");
-        assert_eq!(enc(&ModalSize::Sm), tstr("sm"), "ModalSize::Sm");
-        assert_eq!(enc(&ModalSize::Md), tstr("md"), "ModalSize::Md");
-        assert_eq!(enc(&ModalSize::Lg), tstr("lg"), "ModalSize::Lg");
-        assert_eq!(enc(&ModalSize::Xl), tstr("xl"), "ModalSize::Xl");
-        assert_eq!(enc(&ModalSize::Fullscreen), tstr("fullscreen"), "ModalSize::Fullscreen");
-        assert_eq!(enc(&DrawerSize::Xs), tstr("xs"), "DrawerSize::Xs");
-        assert_eq!(enc(&DrawerSize::Sm), tstr("sm"), "DrawerSize::Sm");
-        assert_eq!(enc(&DrawerSize::Md), tstr("md"), "DrawerSize::Md");
-        assert_eq!(enc(&DrawerSize::Lg), tstr("lg"), "DrawerSize::Lg");
-        assert_eq!(enc(&DrawerSize::Xl), tstr("xl"), "DrawerSize::Xl");
-        assert_eq!(enc(&PopoverPlacement::Top), tstr("top"), "PopoverPlacement::Top");
-        assert_eq!(enc(&PopoverPlacement::TopStart), tstr("top_start"), "PopoverPlacement::TopStart");
-        assert_eq!(enc(&PopoverPlacement::TopEnd), tstr("top_end"), "PopoverPlacement::TopEnd");
-        assert_eq!(enc(&PopoverPlacement::Bottom), tstr("bottom"), "PopoverPlacement::Bottom");
-        assert_eq!(enc(&PopoverPlacement::BottomStart), tstr("bottom_start"), "PopoverPlacement::BottomStart");
-        assert_eq!(enc(&PopoverPlacement::BottomEnd), tstr("bottom_end"), "PopoverPlacement::BottomEnd");
-        assert_eq!(enc(&PopoverPlacement::Left), tstr("left"), "PopoverPlacement::Left");
-        assert_eq!(enc(&PopoverPlacement::LeftStart), tstr("left_start"), "PopoverPlacement::LeftStart");
-        assert_eq!(enc(&PopoverPlacement::LeftEnd), tstr("left_end"), "PopoverPlacement::LeftEnd");
-        assert_eq!(enc(&PopoverPlacement::Right), tstr("right"), "PopoverPlacement::Right");
-        assert_eq!(enc(&PopoverPlacement::RightStart), tstr("right_start"), "PopoverPlacement::RightStart");
-        assert_eq!(enc(&PopoverPlacement::RightEnd), tstr("right_end"), "PopoverPlacement::RightEnd");
-        assert_eq!(enc(&GateVariant::AuthRequired), tstr("auth_required"), "GateVariant::AuthRequired");
-        assert_eq!(enc(&GateVariant::PermissionDenied), tstr("permission_denied"), "GateVariant::PermissionDenied");
-        assert_eq!(enc(&GateVariant::RateLimited), tstr("rate_limited"), "GateVariant::RateLimited");
-        assert_eq!(enc(&GateVariant::Maintenance), tstr("maintenance"), "GateVariant::Maintenance");
-        assert_eq!(enc(&VideoControls::None), tstr("none"), "VideoControls::None");
-        assert_eq!(enc(&VideoControls::Minimal), tstr("minimal"), "VideoControls::Minimal");
-        assert_eq!(enc(&VideoControls::Full), tstr("full"), "VideoControls::Full");
-        assert_eq!(enc(&CameraStatus::Online), tstr("online"), "CameraStatus::Online");
-        assert_eq!(enc(&CameraStatus::Offline), tstr("offline"), "CameraStatus::Offline");
-        assert_eq!(enc(&CameraStatus::Buffering), tstr("buffering"), "CameraStatus::Buffering");
-        assert_eq!(enc(&CameraStatus::Error), tstr("error"), "CameraStatus::Error");
-        assert_eq!(enc(&TileProvider::Osm), tstr("osm"), "TileProvider::Osm");
-        assert_eq!(enc(&TileProvider::Mapbox), tstr("mapbox"), "TileProvider::Mapbox");
-        assert_eq!(enc(&TileProvider::TileServer), tstr("tile_server"), "TileProvider::TileServer");
-        assert_eq!(enc(&CodeEditorTheme::Auto), tstr("auto"), "CodeEditorTheme::Auto");
-        assert_eq!(enc(&CodeEditorTheme::Light), tstr("light"), "CodeEditorTheme::Light");
-        assert_eq!(enc(&CodeEditorTheme::Dark), tstr("dark"), "CodeEditorTheme::Dark");
-        assert_eq!(enc(&TerminalTheme::Default), tstr("default"), "TerminalTheme::Default");
-        assert_eq!(enc(&TerminalTheme::HighContrast), tstr("high_contrast"), "TerminalTheme::HighContrast");
-        assert_eq!(enc(&TerminalTheme::Dim), tstr("dim"), "TerminalTheme::Dim");
-        assert_eq!(enc(&AudioControls::None), tstr("none"), "AudioControls::None");
-        assert_eq!(enc(&AudioControls::Minimal), tstr("minimal"), "AudioControls::Minimal");
-        assert_eq!(enc(&AudioControls::Full), tstr("full"), "AudioControls::Full");
-        assert_eq!(enc(&AudioVariant::Default), tstr("default"), "AudioVariant::Default");
-        assert_eq!(enc(&AudioVariant::Compact), tstr("compact"), "AudioVariant::Compact");
-        assert_eq!(enc(&AudioVariant::Waveform), tstr("waveform"), "AudioVariant::Waveform");
-        assert_eq!(enc(&AudioCaptureMode::PushToTalk), tstr("push_to_talk"), "AudioCaptureMode::PushToTalk");
-        assert_eq!(enc(&AudioCaptureMode::Vad), tstr("vad"), "AudioCaptureMode::Vad");
-        assert_eq!(enc(&AudioCaptureVariant::Standalone), tstr("standalone"), "AudioCaptureVariant::Standalone");
-        assert_eq!(enc(&AudioCaptureVariant::Docked), tstr("docked"), "AudioCaptureVariant::Docked");
-        assert_eq!(enc(&FpsVariant::Minimal), tstr("minimal"), "FpsVariant::Minimal");
-        assert_eq!(enc(&FpsVariant::Detailed), tstr("detailed"), "FpsVariant::Detailed");
-        assert_eq!(enc(&StopwatchVariant::Seconds), tstr("seconds"), "StopwatchVariant::Seconds");
-        assert_eq!(enc(&StopwatchVariant::Minutes), tstr("minutes"), "StopwatchVariant::Minutes");
-        assert_eq!(enc(&StopwatchVariant::Hours), tstr("hours"), "StopwatchVariant::Hours");
-        assert_eq!(enc(&StopwatchVariant::Full), tstr("full"), "StopwatchVariant::Full");
-        assert_eq!(enc(&CarouselGestures::Swipe), tstr("swipe"), "CarouselGestures::Swipe");
-        assert_eq!(enc(&CarouselGestures::ArrowsOnly), tstr("arrows_only"), "CarouselGestures::ArrowsOnly");
-        assert_eq!(enc(&CarouselGestures::None), tstr("none"), "CarouselGestures::None");
-        assert_eq!(enc(&PdfZoomMode::FitWidth), tstr("fit_width"), "PdfZoomMode::FitWidth");
-        assert_eq!(enc(&PdfZoomMode::FitHeight), tstr("fit_height"), "PdfZoomMode::FitHeight");
-        assert_eq!(enc(&PdfZoomMode::Actual), tstr("actual"), "PdfZoomMode::Actual");
-        assert_eq!(enc(&PdfZoomMode::Custom), tstr("custom"), "PdfZoomMode::Custom");
-        assert_eq!(enc(&StepProgressVariant::Horizontal), tstr("horizontal"), "StepProgressVariant::Horizontal");
-        assert_eq!(enc(&StepProgressVariant::Vertical), tstr("vertical"), "StepProgressVariant::Vertical");
-        assert_eq!(enc(&StepProgressVariant::Compact), tstr("compact"), "StepProgressVariant::Compact");
-        assert_eq!(enc(&IFrameSandbox::AllowScripts), tstr("allow-scripts"), "IFrameSandbox::AllowScripts");
-        assert_eq!(enc(&IFrameSandbox::AllowForms), tstr("allow-forms"), "IFrameSandbox::AllowForms");
-        assert_eq!(enc(&IFrameSandbox::AllowPopups), tstr("allow-popups"), "IFrameSandbox::AllowPopups");
-        assert_eq!(enc(&IFrameSandbox::AllowModals), tstr("allow-modals"), "IFrameSandbox::AllowModals");
-        assert_eq!(enc(&IFrameReferrerPolicy::NoReferrer), tstr("no-referrer"), "IFrameReferrerPolicy::NoReferrer");
-        assert_eq!(enc(&IFrameReferrerPolicy::NoReferrerWhenDowngrade), tstr("no-referrer-when-downgrade"), "IFrameReferrerPolicy::NoReferrerWhenDowngrade");
-        assert_eq!(enc(&IFrameReferrerPolicy::Origin), tstr("origin"), "IFrameReferrerPolicy::Origin");
-        assert_eq!(enc(&IFrameReferrerPolicy::OriginWhenCrossOrigin), tstr("origin-when-cross-origin"), "IFrameReferrerPolicy::OriginWhenCrossOrigin");
-        assert_eq!(enc(&IFrameReferrerPolicy::SameOrigin), tstr("same-origin"), "IFrameReferrerPolicy::SameOrigin");
-        assert_eq!(enc(&IFrameReferrerPolicy::StrictOrigin), tstr("strict-origin"), "IFrameReferrerPolicy::StrictOrigin");
-        assert_eq!(enc(&IFrameReferrerPolicy::StrictOriginWhenCrossOrigin), tstr("strict-origin-when-cross-origin"), "IFrameReferrerPolicy::StrictOriginWhenCrossOrigin");
-        assert_eq!(enc(&IFrameReferrerPolicy::UnsafeUrl), tstr("unsafe-url"), "IFrameReferrerPolicy::UnsafeUrl");
-        assert_eq!(enc(&BorderColor::Default), tstr("default"), "BorderColor::Default");
-        assert_eq!(enc(&BorderColor::Hover), tstr("hover"), "BorderColor::Hover");
-        assert_eq!(enc(&BorderColor::Accent), tstr("accent"), "BorderColor::Accent");
-        assert_eq!(enc(&BorderColor::Success), tstr("success"), "BorderColor::Success");
-        assert_eq!(enc(&BorderColor::Warning), tstr("warning"), "BorderColor::Warning");
-        assert_eq!(enc(&BorderColor::Danger), tstr("danger"), "BorderColor::Danger");
-        assert_eq!(enc(&BorderColor::Transparent), tstr("transparent"), "BorderColor::Transparent");
-        assert_eq!(enc(&BorderLineStyle::Solid), tstr("solid"), "BorderLineStyle::Solid");
-        assert_eq!(enc(&BorderLineStyle::Dashed), tstr("dashed"), "BorderLineStyle::Dashed");
-        assert_eq!(enc(&BorderLineStyle::None), tstr("none"), "BorderLineStyle::None");
-        assert_eq!(enc(&Overflow::Visible), tstr("visible"), "Overflow::Visible");
-        assert_eq!(enc(&Overflow::Hidden), tstr("hidden"), "Overflow::Hidden");
-        assert_eq!(enc(&Overflow::Auto), tstr("auto"), "Overflow::Auto");
-        assert_eq!(enc(&Overflow::Scroll), tstr("scroll"), "Overflow::Scroll");
-        assert_eq!(enc(&LogVariant::Compact), tstr("compact"), "LogVariant::Compact");
-        assert_eq!(enc(&LogVariant::Default), tstr("default"), "LogVariant::Default");
-        assert_eq!(enc(&LogVariant::Expanded), tstr("expanded"), "LogVariant::Expanded");
-        assert_eq!(enc(&LogLevel::Trace), tstr("trace"), "LogLevel::Trace");
-        assert_eq!(enc(&LogLevel::Debug), tstr("debug"), "LogLevel::Debug");
-        assert_eq!(enc(&LogLevel::Info), tstr("info"), "LogLevel::Info");
-        assert_eq!(enc(&LogLevel::Warn), tstr("warn"), "LogLevel::Warn");
-        assert_eq!(enc(&LogLevel::Error), tstr("error"), "LogLevel::Error");
-        assert_eq!(enc(&LogLevel::Fatal), tstr("fatal"), "LogLevel::Fatal");
-        assert_eq!(enc(&BytesBase::Si), tstr("1000"), "BytesBase::Si");
-        assert_eq!(enc(&BytesBase::Binary), tstr("1024"), "BytesBase::Binary");
-        assert_eq!(enc(&DurationStyle::Short), tstr("short"), "DurationStyle::Short");
-        assert_eq!(enc(&DurationStyle::Long), tstr("long"), "DurationStyle::Long");
-        assert_eq!(enc(&DurationStyle::Stopwatch), tstr("stopwatch"), "DurationStyle::Stopwatch");
-        assert_eq!(enc(&DateStyle::Short), tstr("short"), "DateStyle::Short");
-        assert_eq!(enc(&DateStyle::Medium), tstr("medium"), "DateStyle::Medium");
-        assert_eq!(enc(&DateStyle::Long), tstr("long"), "DateStyle::Long");
-        assert_eq!(enc(&DateStyle::Full), tstr("full"), "DateStyle::Full");
-        assert_eq!(enc(&TimeStyle::Short), tstr("short"), "TimeStyle::Short");
-        assert_eq!(enc(&TimeStyle::Medium), tstr("medium"), "TimeStyle::Medium");
-        assert_eq!(enc(&TimeStyle::Long), tstr("long"), "TimeStyle::Long");
-        assert_eq!(enc(&DateTimeStyle::Short), tstr("short"), "DateTimeStyle::Short");
-        assert_eq!(enc(&DateTimeStyle::Medium), tstr("medium"), "DateTimeStyle::Medium");
-        assert_eq!(enc(&DateTimeStyle::Long), tstr("long"), "DateTimeStyle::Long");
-        assert_eq!(enc(&DateTimeStyle::Full), tstr("full"), "DateTimeStyle::Full");
-        assert_eq!(enc(&TrendDirection::Up), tstr("up"), "TrendDirection::Up");
-        assert_eq!(enc(&TrendDirection::Down), tstr("down"), "TrendDirection::Down");
-        assert_eq!(enc(&TrendDirection::Flat), tstr("flat"), "TrendDirection::Flat");
-        assert_eq!(enc(&IconName::Add), tstr("add"), "IconName::Add");
-        assert_eq!(enc(&IconName::Alarms), tstr("alarms"), "IconName::Alarms");
-        assert_eq!(enc(&IconName::Alert), tstr("alert"), "IconName::Alert");
-        assert_eq!(enc(&IconName::Apps), tstr("apps"), "IconName::Apps");
-        assert_eq!(enc(&IconName::Arrow), tstr("arrow"), "IconName::Arrow");
-        assert_eq!(enc(&IconName::ArrowDown), tstr("arrow_down"), "IconName::ArrowDown");
-        assert_eq!(enc(&IconName::ArrowLeft), tstr("arrow_left"), "IconName::ArrowLeft");
-        assert_eq!(enc(&IconName::ArrowOut), tstr("arrow_out"), "IconName::ArrowOut");
-        assert_eq!(enc(&IconName::ArrowRight), tstr("arrow_right"), "IconName::ArrowRight");
-        assert_eq!(enc(&IconName::ArrowUp), tstr("arrow_up"), "IconName::ArrowUp");
-        assert_eq!(enc(&IconName::Audit), tstr("audit"), "IconName::Audit");
-        assert_eq!(enc(&IconName::Ban), tstr("ban"), "IconName::Ban");
-        assert_eq!(enc(&IconName::BarChart), tstr("bar_chart"), "IconName::BarChart");
-        assert_eq!(enc(&IconName::Bell), tstr("bell"), "IconName::Bell");
-        assert_eq!(enc(&IconName::Bolt), tstr("bolt"), "IconName::Bolt");
-        assert_eq!(enc(&IconName::Brain), tstr("brain"), "IconName::Brain");
-        assert_eq!(enc(&IconName::Branch), tstr("branch"), "IconName::Branch");
-        assert_eq!(enc(&IconName::Cameras), tstr("cameras"), "IconName::Cameras");
-        assert_eq!(enc(&IconName::Cancel), tstr("cancel"), "IconName::Cancel");
-        assert_eq!(enc(&IconName::Catalog), tstr("catalog"), "IconName::Catalog");
-        assert_eq!(enc(&IconName::ChartLine), tstr("chart_line"), "IconName::ChartLine");
-        assert_eq!(enc(&IconName::Chat), tstr("chat"), "IconName::Chat");
-        assert_eq!(enc(&IconName::Check), tstr("check"), "IconName::Check");
-        assert_eq!(enc(&IconName::ChevronDown), tstr("chevron_down"), "IconName::ChevronDown");
-        assert_eq!(enc(&IconName::ChevronLeft), tstr("chevron_left"), "IconName::ChevronLeft");
-        assert_eq!(enc(&IconName::ChevronRight), tstr("chevron_right"), "IconName::ChevronRight");
-        assert_eq!(enc(&IconName::ChevronUp), tstr("chevron_up"), "IconName::ChevronUp");
-        assert_eq!(enc(&IconName::Chip), tstr("chip"), "IconName::Chip");
-        assert_eq!(enc(&IconName::Clock), tstr("clock"), "IconName::Clock");
-        assert_eq!(enc(&IconName::ClockGlance), tstr("clock_glance"), "IconName::ClockGlance");
-        assert_eq!(enc(&IconName::Close), tstr("close"), "IconName::Close");
-        assert_eq!(enc(&IconName::Cloud), tstr("cloud"), "IconName::Cloud");
-        assert_eq!(enc(&IconName::Cluster), tstr("cluster"), "IconName::Cluster");
-        assert_eq!(enc(&IconName::Code), tstr("code"), "IconName::Code");
-        assert_eq!(enc(&IconName::Collapse), tstr("collapse"), "IconName::Collapse");
-        assert_eq!(enc(&IconName::Copy), tstr("copy"), "IconName::Copy");
-        assert_eq!(enc(&IconName::Core), tstr("core"), "IconName::Core");
-        assert_eq!(enc(&IconName::Cpu), tstr("cpu"), "IconName::Cpu");
-        assert_eq!(enc(&IconName::Cylinder), tstr("cylinder"), "IconName::Cylinder");
-        assert_eq!(enc(&IconName::Danger), tstr("danger"), "IconName::Danger");
-        assert_eq!(enc(&IconName::Dashboard), tstr("dashboard"), "IconName::Dashboard");
-        assert_eq!(enc(&IconName::Database), tstr("database"), "IconName::Database");
-        assert_eq!(enc(&IconName::Delete), tstr("delete"), "IconName::Delete");
-        assert_eq!(enc(&IconName::Desktop), tstr("desktop"), "IconName::Desktop");
-        assert_eq!(enc(&IconName::Docker), tstr("docker"), "IconName::Docker");
-        assert_eq!(enc(&IconName::Document), tstr("document"), "IconName::Document");
-        assert_eq!(enc(&IconName::Download), tstr("download"), "IconName::Download");
-        assert_eq!(enc(&IconName::Edit), tstr("edit"), "IconName::Edit");
-        assert_eq!(enc(&IconName::Evidence), tstr("evidence"), "IconName::Evidence");
-        assert_eq!(enc(&IconName::ExternalLink), tstr("external_link"), "IconName::ExternalLink");
-        assert_eq!(enc(&IconName::Eye), tstr("eye"), "IconName::Eye");
-        assert_eq!(enc(&IconName::EyeOff), tstr("eye_off"), "IconName::EyeOff");
-        assert_eq!(enc(&IconName::Face), tstr("face"), "IconName::Face");
-        assert_eq!(enc(&IconName::File), tstr("file"), "IconName::File");
-        assert_eq!(enc(&IconName::FileText), tstr("file_text"), "IconName::FileText");
-        assert_eq!(enc(&IconName::Filter), tstr("filter"), "IconName::Filter");
-        assert_eq!(enc(&IconName::Flow), tstr("flow"), "IconName::Flow");
-        assert_eq!(enc(&IconName::Folder), tstr("folder"), "IconName::Folder");
-        assert_eq!(enc(&IconName::Globe), tstr("globe"), "IconName::Globe");
-        assert_eq!(enc(&IconName::GlobeGrid), tstr("globe_grid"), "IconName::GlobeGrid");
-        assert_eq!(enc(&IconName::Gpu), tstr("gpu"), "IconName::Gpu");
-        assert_eq!(enc(&IconName::GridRows), tstr("grid_rows"), "IconName::GridRows");
-        assert_eq!(enc(&IconName::Grip), tstr("grip"), "IconName::Grip");
-        assert_eq!(enc(&IconName::Help), tstr("help"), "IconName::Help");
-        assert_eq!(enc(&IconName::Home), tstr("home"), "IconName::Home");
-        assert_eq!(enc(&IconName::HomeSimple), tstr("home_simple"), "IconName::HomeSimple");
-        assert_eq!(enc(&IconName::Host), tstr("host"), "IconName::Host");
-        assert_eq!(enc(&IconName::IfaceLan), tstr("iface_lan"), "IconName::IfaceLan");
-        assert_eq!(enc(&IconName::IfaceLoop), tstr("iface_loop"), "IconName::IfaceLoop");
-        assert_eq!(enc(&IconName::IfaceTb), tstr("iface_tb"), "IconName::IfaceTb");
-        assert_eq!(enc(&IconName::IfaceVirt), tstr("iface_virt"), "IconName::IfaceVirt");
-        assert_eq!(enc(&IconName::IfaceVpn), tstr("iface_vpn"), "IconName::IfaceVpn");
-        assert_eq!(enc(&IconName::IfaceWifi), tstr("iface_wifi"), "IconName::IfaceWifi");
-        assert_eq!(enc(&IconName::Image), tstr("image"), "IconName::Image");
-        assert_eq!(enc(&IconName::Info), tstr("info"), "IconName::Info");
-        assert_eq!(enc(&IconName::Key), tstr("key"), "IconName::Key");
-        assert_eq!(enc(&IconName::LineChart), tstr("line_chart"), "IconName::LineChart");
-        assert_eq!(enc(&IconName::List), tstr("list"), "IconName::List");
-        assert_eq!(enc(&IconName::Lock), tstr("lock"), "IconName::Lock");
-        assert_eq!(enc(&IconName::Locked), tstr("locked"), "IconName::Locked");
-        assert_eq!(enc(&IconName::Logout), tstr("logout"), "IconName::Logout");
-        assert_eq!(enc(&IconName::Management), tstr("management"), "IconName::Management");
-        assert_eq!(enc(&IconName::Max), tstr("max"), "IconName::Max");
-        assert_eq!(enc(&IconName::Meeting), tstr("meeting"), "IconName::Meeting");
-        assert_eq!(enc(&IconName::Message), tstr("message"), "IconName::Message");
-        assert_eq!(enc(&IconName::Mic), tstr("mic"), "IconName::Mic");
-        assert_eq!(enc(&IconName::Min), tstr("min"), "IconName::Min");
-        assert_eq!(enc(&IconName::Model), tstr("model"), "IconName::Model");
-        assert_eq!(enc(&IconName::Models), tstr("models"), "IconName::Models");
-        assert_eq!(enc(&IconName::More), tstr("more"), "IconName::More");
-        assert_eq!(enc(&IconName::Network), tstr("network"), "IconName::Network");
-        assert_eq!(enc(&IconName::NetworkSvg), tstr("network_svg"), "IconName::NetworkSvg");
-        assert_eq!(enc(&IconName::Os), tstr("os"), "IconName::Os");
-        assert_eq!(enc(&IconName::Paperclip), tstr("paperclip"), "IconName::Paperclip");
-        assert_eq!(enc(&IconName::Pause), tstr("pause"), "IconName::Pause");
-        assert_eq!(enc(&IconName::Person), tstr("person"), "IconName::Person");
-        assert_eq!(enc(&IconName::Pi), tstr("pi"), "IconName::Pi");
-        assert_eq!(enc(&IconName::Pin), tstr("pin"), "IconName::Pin");
-        assert_eq!(enc(&IconName::Play), tstr("play"), "IconName::Play");
-        assert_eq!(enc(&IconName::Plus), tstr("plus"), "IconName::Plus");
-        assert_eq!(enc(&IconName::Power), tstr("power"), "IconName::Power");
-        assert_eq!(enc(&IconName::Profiles), tstr("profiles"), "IconName::Profiles");
-        assert_eq!(enc(&IconName::Prompt), tstr("prompt"), "IconName::Prompt");
-        assert_eq!(enc(&IconName::Puzzle), tstr("puzzle"), "IconName::Puzzle");
-        assert_eq!(enc(&IconName::Question), tstr("question"), "IconName::Question");
-        assert_eq!(enc(&IconName::RagDb), tstr("rag_db"), "IconName::RagDb");
-        assert_eq!(enc(&IconName::Ram), tstr("ram"), "IconName::Ram");
-        assert_eq!(enc(&IconName::Record), tstr("record"), "IconName::Record");
-        assert_eq!(enc(&IconName::RecordDot), tstr("record_dot"), "IconName::RecordDot");
-        assert_eq!(enc(&IconName::Refresh), tstr("refresh"), "IconName::Refresh");
-        assert_eq!(enc(&IconName::Registry), tstr("registry"), "IconName::Registry");
-        assert_eq!(enc(&IconName::Rotate), tstr("rotate"), "IconName::Rotate");
-        assert_eq!(enc(&IconName::Rules), tstr("rules"), "IconName::Rules");
-        assert_eq!(enc(&IconName::Save), tstr("save"), "IconName::Save");
-        assert_eq!(enc(&IconName::Search), tstr("search"), "IconName::Search");
-        assert_eq!(enc(&IconName::Send), tstr("send"), "IconName::Send");
-        assert_eq!(enc(&IconName::Services), tstr("services"), "IconName::Services");
-        assert_eq!(enc(&IconName::Settings), tstr("settings"), "IconName::Settings");
-        assert_eq!(enc(&IconName::Settings2), tstr("settings2"), "IconName::Settings2");
-        assert_eq!(enc(&IconName::Share), tstr("share"), "IconName::Share");
-        assert_eq!(enc(&IconName::Shield), tstr("shield"), "IconName::Shield");
-        assert_eq!(enc(&IconName::Sparkle), tstr("sparkle"), "IconName::Sparkle");
-        assert_eq!(enc(&IconName::Speaker), tstr("speaker"), "IconName::Speaker");
-        assert_eq!(enc(&IconName::SpeakerAlt), tstr("speaker_alt"), "IconName::SpeakerAlt");
-        assert_eq!(enc(&IconName::Star), tstr("star"), "IconName::Star");
-        assert_eq!(enc(&IconName::Stop), tstr("stop"), "IconName::Stop");
-        assert_eq!(enc(&IconName::Success), tstr("success"), "IconName::Success");
-        assert_eq!(enc(&IconName::Transform), tstr("transform"), "IconName::Transform");
-        assert_eq!(enc(&IconName::Trash), tstr("trash"), "IconName::Trash");
-        assert_eq!(enc(&IconName::Trend), tstr("trend"), "IconName::Trend");
-        assert_eq!(enc(&IconName::Unlock), tstr("unlock"), "IconName::Unlock");
-        assert_eq!(enc(&IconName::Unlocked), tstr("unlocked"), "IconName::Unlocked");
-        assert_eq!(enc(&IconName::User), tstr("user"), "IconName::User");
-        assert_eq!(enc(&IconName::Users), tstr("users"), "IconName::Users");
-        assert_eq!(enc(&IconName::Vehicle), tstr("vehicle"), "IconName::Vehicle");
-        assert_eq!(enc(&IconName::Video), tstr("video"), "IconName::Video");
-        assert_eq!(enc(&IconName::Volume), tstr("volume"), "IconName::Volume");
-        assert_eq!(enc(&IconName::Warning), tstr("warning"), "IconName::Warning");
-        assert_eq!(enc(&IconName::WorkflowApp), tstr("workflow_app"), "IconName::WorkflowApp");
-        assert_eq!(enc(&IconName::X), tstr("x"), "IconName::X");
-        assert_eq!(enc(&IconName::Zap), tstr("zap"), "IconName::Zap");
-        assert_eq!(enc(&IconName::Zones), tstr("zones"), "IconName::Zones");
-        assert_eq!(enc(&ResumeMode::Replay), tstr("replay"), "ResumeMode::Replay");
-        assert_eq!(enc(&ResumeMode::Snapshot), tstr("snapshot"), "ResumeMode::Snapshot");
-        assert_eq!(enc(&SessionEndCode::UserInitiated), tstr("user_initiated"), "SessionEndCode::UserInitiated");
-        assert_eq!(enc(&SessionEndCode::ServerShutdown), tstr("server_shutdown"), "SessionEndCode::ServerShutdown");
-        assert_eq!(enc(&SessionEndCode::IdleTimeout), tstr("idle_timeout"), "SessionEndCode::IdleTimeout");
-        assert_eq!(enc(&SessionEndCode::ProtocolError), tstr("protocol_error"), "SessionEndCode::ProtocolError");
-        assert_eq!(enc(&SessionEndCode::AuthExpired), tstr("auth_expired"), "SessionEndCode::AuthExpired");
-        assert_eq!(enc(&SessionEndCode::Replaced), tstr("replaced"), "SessionEndCode::Replaced");
-        assert_eq!(enc(&GrantRationale::InitialAdvertise), tstr("initial_advertise"), "GrantRationale::InitialAdvertise");
-        assert_eq!(enc(&GrantRationale::Refill), tstr("refill"), "GrantRationale::Refill");
-        assert_eq!(enc(&GrantRationale::Recovery), tstr("recovery"), "GrantRationale::Recovery");
-        assert_eq!(enc(&BackpressureSeverity::Warn), tstr("warn"), "BackpressureSeverity::Warn");
-        assert_eq!(enc(&BackpressureSeverity::Critical), tstr("critical"), "BackpressureSeverity::Critical");
+    fn enum_wire_numbers_match_catalog_manifest() {
+        assert_eq!(enc(&Tone::Neutral), uint(0), "Tone::Neutral");
+        assert_eq!(enc(&Tone::Primary), uint(1), "Tone::Primary");
+        assert_eq!(enc(&Tone::Success), uint(2), "Tone::Success");
+        assert_eq!(enc(&Tone::Warning), uint(3), "Tone::Warning");
+        assert_eq!(enc(&Tone::Critical), uint(4), "Tone::Critical");
+        assert_eq!(enc(&Tone::Info), uint(5), "Tone::Info");
+        assert_eq!(enc(&Tone::Muted), uint(6), "Tone::Muted");
+        assert_eq!(enc(&Tone::Tag), uint(7), "Tone::Tag");
+        assert_eq!(
+            enc(&ButtonVariant::Primary),
+            uint(0),
+            "ButtonVariant::Primary"
+        );
+        assert_eq!(
+            enc(&ButtonVariant::Secondary),
+            uint(1),
+            "ButtonVariant::Secondary"
+        );
+        assert_eq!(
+            enc(&ButtonVariant::Tertiary),
+            uint(2),
+            "ButtonVariant::Tertiary"
+        );
+        assert_eq!(enc(&ButtonVariant::Ghost), uint(3), "ButtonVariant::Ghost");
+        assert_eq!(
+            enc(&ButtonVariant::Destructive),
+            uint(4),
+            "ButtonVariant::Destructive"
+        );
+        assert_eq!(enc(&ButtonVariant::Link), uint(5), "ButtonVariant::Link");
+        assert_eq!(enc(&BadgeVariant::Solid), uint(0), "BadgeVariant::Solid");
+        assert_eq!(enc(&BadgeVariant::Soft), uint(1), "BadgeVariant::Soft");
+        assert_eq!(
+            enc(&BadgeVariant::Outline),
+            uint(2),
+            "BadgeVariant::Outline"
+        );
+        assert_eq!(enc(&BadgeVariant::Pulse), uint(3), "BadgeVariant::Pulse");
+        assert_eq!(enc(&BadgeVariant::Dot), uint(4), "BadgeVariant::Dot");
+        assert_eq!(enc(&ChipVariant::Solid), uint(0), "ChipVariant::Solid");
+        assert_eq!(enc(&ChipVariant::Soft), uint(1), "ChipVariant::Soft");
+        assert_eq!(enc(&ChipVariant::Outline), uint(2), "ChipVariant::Outline");
+        assert_eq!(
+            enc(&ChipVariant::Removable),
+            uint(3),
+            "ChipVariant::Removable"
+        );
+        assert_eq!(
+            enc(&ChipVariant::Selectable),
+            uint(4),
+            "ChipVariant::Selectable"
+        );
+        assert_eq!(enc(&ChipVariant::Toggle), uint(5), "ChipVariant::Toggle");
+        assert_eq!(enc(&ChipVariant::Raised), uint(6), "ChipVariant::Raised");
+        assert_eq!(enc(&Density::Compact), uint(0), "Density::Compact");
+        assert_eq!(enc(&Density::Default), uint(1), "Density::Default");
+        assert_eq!(enc(&Density::Comfortable), uint(2), "Density::Comfortable");
+        assert_eq!(enc(&Spacing::Zero), uint(0), "Spacing::Zero");
+        assert_eq!(enc(&Spacing::Xxs), uint(1), "Spacing::Xxs");
+        assert_eq!(enc(&Spacing::Xs), uint(2), "Spacing::Xs");
+        assert_eq!(enc(&Spacing::Sm), uint(3), "Spacing::Sm");
+        assert_eq!(enc(&Spacing::Md), uint(4), "Spacing::Md");
+        assert_eq!(enc(&Spacing::Lg), uint(5), "Spacing::Lg");
+        assert_eq!(enc(&Spacing::Xl), uint(6), "Spacing::Xl");
+        assert_eq!(enc(&Spacing::Xxl), uint(7), "Spacing::Xxl");
+        assert_eq!(enc(&TextStyle::Display), uint(0), "TextStyle::Display");
+        assert_eq!(enc(&TextStyle::Title), uint(1), "TextStyle::Title");
+        assert_eq!(enc(&TextStyle::H1), uint(2), "TextStyle::H1");
+        assert_eq!(enc(&TextStyle::H2), uint(3), "TextStyle::H2");
+        assert_eq!(enc(&TextStyle::H3), uint(4), "TextStyle::H3");
+        assert_eq!(enc(&TextStyle::H4), uint(5), "TextStyle::H4");
+        assert_eq!(enc(&TextStyle::BodyLg), uint(6), "TextStyle::BodyLg");
+        assert_eq!(enc(&TextStyle::Body), uint(7), "TextStyle::Body");
+        assert_eq!(
+            enc(&TextStyle::BodyStrong),
+            uint(8),
+            "TextStyle::BodyStrong"
+        );
+        assert_eq!(enc(&TextStyle::Caption), uint(9), "TextStyle::Caption");
+        assert_eq!(
+            enc(&TextStyle::CaptionStrong),
+            uint(10),
+            "TextStyle::CaptionStrong"
+        );
+        assert_eq!(enc(&TextStyle::Overline), uint(11), "TextStyle::Overline");
+        assert_eq!(enc(&TextStyle::Code), uint(12), "TextStyle::Code");
+        assert_eq!(enc(&TextStyle::Mono), uint(13), "TextStyle::Mono");
+        assert_eq!(enc(&TextStyle::Quote), uint(14), "TextStyle::Quote");
+        assert_eq!(enc(&TextStyle::BodySm), uint(15), "TextStyle::BodySm");
+        assert_eq!(
+            enc(&TextStyle::BodySmStrong),
+            uint(16),
+            "TextStyle::BodySmStrong"
+        );
+        assert_eq!(enc(&TextStyle::BodyXs), uint(17), "TextStyle::BodyXs");
+        assert_eq!(
+            enc(&TextStyle::BodyXsStrong),
+            uint(18),
+            "TextStyle::BodyXsStrong"
+        );
+        assert_eq!(
+            enc(&TextStyle::CaptionSemibold),
+            uint(19),
+            "TextStyle::CaptionSemibold"
+        );
+        assert_eq!(enc(&TextAlign::Start), uint(0), "TextAlign::Start");
+        assert_eq!(enc(&TextAlign::Center), uint(1), "TextAlign::Center");
+        assert_eq!(enc(&TextAlign::End), uint(2), "TextAlign::End");
+        assert_eq!(enc(&TextAlign::Justify), uint(3), "TextAlign::Justify");
+        assert_eq!(enc(&TextWrap::Wrap), uint(0), "TextWrap::Wrap");
+        assert_eq!(enc(&TextWrap::Nowrap), uint(1), "TextWrap::Nowrap");
+        assert_eq!(enc(&TextWrap::Balance), uint(2), "TextWrap::Balance");
+        assert_eq!(enc(&TextWrap::Pretty), uint(3), "TextWrap::Pretty");
+        assert_eq!(enc(&RadiusToken::None), uint(0), "RadiusToken::None");
+        assert_eq!(enc(&RadiusToken::Xs), uint(1), "RadiusToken::Xs");
+        assert_eq!(enc(&RadiusToken::Sm), uint(2), "RadiusToken::Sm");
+        assert_eq!(enc(&RadiusToken::Md), uint(3), "RadiusToken::Md");
+        assert_eq!(enc(&RadiusToken::Lg), uint(4), "RadiusToken::Lg");
+        assert_eq!(enc(&RadiusToken::Xl), uint(5), "RadiusToken::Xl");
+        assert_eq!(enc(&RadiusToken::Pill), uint(6), "RadiusToken::Pill");
+        assert_eq!(enc(&RadiusToken::Circle), uint(7), "RadiusToken::Circle");
+        assert_eq!(enc(&ShadowToken::None), uint(0), "ShadowToken::None");
+        assert_eq!(enc(&ShadowToken::Subtle), uint(1), "ShadowToken::Subtle");
+        assert_eq!(enc(&ShadowToken::Medium), uint(2), "ShadowToken::Medium");
+        assert_eq!(
+            enc(&ShadowToken::Elevated),
+            uint(3),
+            "ShadowToken::Elevated"
+        );
+        assert_eq!(
+            enc(&ShadowToken::Floating),
+            uint(4),
+            "ShadowToken::Floating"
+        );
+        assert_eq!(
+            enc(&ShadowToken::AccentGlow),
+            uint(5),
+            "ShadowToken::AccentGlow"
+        );
+        assert_eq!(enc(&SplitDivider::Handle), uint(0), "SplitDivider::Handle");
+        assert_eq!(enc(&SplitDivider::Line), uint(1), "SplitDivider::Line");
+        assert_eq!(enc(&SplitDivider::None), uint(2), "SplitDivider::None");
+        assert_eq!(
+            enc(&InputVariant::Outlined),
+            uint(0),
+            "InputVariant::Outlined"
+        );
+        assert_eq!(enc(&InputVariant::Ghost), uint(1), "InputVariant::Ghost");
+        assert_eq!(enc(&Breakpoint::Xs), uint(0), "Breakpoint::Xs");
+        assert_eq!(enc(&Breakpoint::Sm), uint(1), "Breakpoint::Sm");
+        assert_eq!(enc(&Breakpoint::Md), uint(2), "Breakpoint::Md");
+        assert_eq!(enc(&Breakpoint::Lg), uint(3), "Breakpoint::Lg");
+        assert_eq!(enc(&Breakpoint::Xl), uint(4), "Breakpoint::Xl");
+        assert_eq!(enc(&Breakpoint::Xxl), uint(5), "Breakpoint::Xxl");
+        assert_eq!(enc(&IconSize::Xs), uint(0), "IconSize::Xs");
+        assert_eq!(enc(&IconSize::Sm), uint(1), "IconSize::Sm");
+        assert_eq!(enc(&IconSize::Md), uint(2), "IconSize::Md");
+        assert_eq!(enc(&IconSize::Lg), uint(3), "IconSize::Lg");
+        assert_eq!(enc(&IconSize::Xl), uint(4), "IconSize::Xl");
+        assert_eq!(enc(&ScrollBehavior::Auto), uint(0), "ScrollBehavior::Auto");
+        assert_eq!(
+            enc(&ScrollBehavior::Smooth),
+            uint(1),
+            "ScrollBehavior::Smooth"
+        );
+        assert_eq!(
+            enc(&ScrollBehavior::Instant),
+            uint(2),
+            "ScrollBehavior::Instant"
+        );
+        assert_eq!(enc(&DrawerSide::Left), uint(0), "DrawerSide::Left");
+        assert_eq!(enc(&DrawerSide::Right), uint(1), "DrawerSide::Right");
+        assert_eq!(enc(&DrawerSide::Top), uint(2), "DrawerSide::Top");
+        assert_eq!(enc(&DrawerSide::Bottom), uint(3), "DrawerSide::Bottom");
+        assert_eq!(
+            enc(&NavigateTarget::NewTab),
+            uint(0),
+            "NavigateTarget::NewTab"
+        );
+        assert_eq!(
+            enc(&NavigateTarget::SameTab),
+            uint(1),
+            "NavigateTarget::SameTab"
+        );
+        assert_eq!(
+            enc(&NavigateTarget::SystemBrowser),
+            uint(2),
+            "NavigateTarget::SystemBrowser"
+        );
+        assert_eq!(enc(&LiveRegion::Off), uint(0), "LiveRegion::Off");
+        assert_eq!(enc(&LiveRegion::Polite), uint(1), "LiveRegion::Polite");
+        assert_eq!(
+            enc(&LiveRegion::Assertive),
+            uint(2),
+            "LiveRegion::Assertive"
+        );
+        assert_eq!(enc(&CursorToken::Default), uint(0), "CursorToken::Default");
+        assert_eq!(enc(&CursorToken::Pointer), uint(1), "CursorToken::Pointer");
+        assert_eq!(enc(&CursorToken::Text), uint(2), "CursorToken::Text");
+        assert_eq!(enc(&CursorToken::Move), uint(3), "CursorToken::Move");
+        assert_eq!(enc(&CursorToken::Grab), uint(4), "CursorToken::Grab");
+        assert_eq!(
+            enc(&CursorToken::Grabbing),
+            uint(5),
+            "CursorToken::Grabbing"
+        );
+        assert_eq!(
+            enc(&CursorToken::NotAllowed),
+            uint(6),
+            "CursorToken::NotAllowed"
+        );
+        assert_eq!(
+            enc(&CursorToken::Crosshair),
+            uint(7),
+            "CursorToken::Crosshair"
+        );
+        assert_eq!(
+            enc(&CursorToken::ColResize),
+            uint(8),
+            "CursorToken::ColResize"
+        );
+        assert_eq!(
+            enc(&CursorToken::RowResize),
+            uint(9),
+            "CursorToken::RowResize"
+        );
+        assert_eq!(
+            enc(&ColorToken::BackgroundDefault),
+            uint(0),
+            "ColorToken::BackgroundDefault"
+        );
+        assert_eq!(
+            enc(&ColorToken::BackgroundSubtle),
+            uint(1),
+            "ColorToken::BackgroundSubtle"
+        );
+        assert_eq!(
+            enc(&ColorToken::BackgroundMuted),
+            uint(2),
+            "ColorToken::BackgroundMuted"
+        );
+        assert_eq!(
+            enc(&ColorToken::SurfaceDefault),
+            uint(3),
+            "ColorToken::SurfaceDefault"
+        );
+        assert_eq!(
+            enc(&ColorToken::SurfaceRaised),
+            uint(4),
+            "ColorToken::SurfaceRaised"
+        );
+        assert_eq!(
+            enc(&ColorToken::SurfaceOverlay),
+            uint(5),
+            "ColorToken::SurfaceOverlay"
+        );
+        assert_eq!(
+            enc(&ColorToken::BorderDefault),
+            uint(6),
+            "ColorToken::BorderDefault"
+        );
+        assert_eq!(
+            enc(&ColorToken::BorderStrong),
+            uint(7),
+            "ColorToken::BorderStrong"
+        );
+        assert_eq!(
+            enc(&ColorToken::BorderSubtle),
+            uint(8),
+            "ColorToken::BorderSubtle"
+        );
+        assert_eq!(
+            enc(&ColorToken::TextDefault),
+            uint(9),
+            "ColorToken::TextDefault"
+        );
+        assert_eq!(
+            enc(&ColorToken::TextMuted),
+            uint(10),
+            "ColorToken::TextMuted"
+        );
+        assert_eq!(
+            enc(&ColorToken::TextInverse),
+            uint(11),
+            "ColorToken::TextInverse"
+        );
+        assert_eq!(
+            enc(&ColorToken::AccentPrimary),
+            uint(12),
+            "ColorToken::AccentPrimary"
+        );
+        assert_eq!(
+            enc(&ColorToken::AccentSecondary),
+            uint(13),
+            "ColorToken::AccentSecondary"
+        );
+        assert_eq!(
+            enc(&ColorToken::ToneNeutral),
+            uint(14),
+            "ColorToken::ToneNeutral"
+        );
+        assert_eq!(
+            enc(&ColorToken::ToneSuccess),
+            uint(15),
+            "ColorToken::ToneSuccess"
+        );
+        assert_eq!(
+            enc(&ColorToken::ToneWarning),
+            uint(16),
+            "ColorToken::ToneWarning"
+        );
+        assert_eq!(
+            enc(&ColorToken::ToneCritical),
+            uint(17),
+            "ColorToken::ToneCritical"
+        );
+        assert_eq!(enc(&ColorToken::ToneInfo), uint(18), "ColorToken::ToneInfo");
+        assert_eq!(
+            enc(&BackgroundToken::None),
+            uint(0),
+            "BackgroundToken::None"
+        );
+        assert_eq!(
+            enc(&BackgroundToken::Subtle),
+            uint(1),
+            "BackgroundToken::Subtle"
+        );
+        assert_eq!(
+            enc(&BackgroundToken::Muted),
+            uint(2),
+            "BackgroundToken::Muted"
+        );
+        assert_eq!(
+            enc(&BackgroundToken::Accent),
+            uint(3),
+            "BackgroundToken::Accent"
+        );
+        assert_eq!(
+            enc(&BackgroundToken::Inverse),
+            uint(4),
+            "BackgroundToken::Inverse"
+        );
+        assert_eq!(
+            enc(&BackgroundToken::Surface),
+            uint(5),
+            "BackgroundToken::Surface"
+        );
+        assert_eq!(
+            enc(&BackgroundToken::Raised),
+            uint(6),
+            "BackgroundToken::Raised"
+        );
+        assert_eq!(enc(&FlexAlign::Start), uint(0), "FlexAlign::Start");
+        assert_eq!(enc(&FlexAlign::End), uint(1), "FlexAlign::End");
+        assert_eq!(enc(&FlexAlign::Center), uint(2), "FlexAlign::Center");
+        assert_eq!(enc(&FlexAlign::Baseline), uint(3), "FlexAlign::Baseline");
+        assert_eq!(enc(&FlexAlign::Stretch), uint(4), "FlexAlign::Stretch");
+        assert_eq!(enc(&FlexJustify::Start), uint(0), "FlexJustify::Start");
+        assert_eq!(enc(&FlexJustify::End), uint(1), "FlexJustify::End");
+        assert_eq!(enc(&FlexJustify::Center), uint(2), "FlexJustify::Center");
+        assert_eq!(
+            enc(&FlexJustify::SpaceBetween),
+            uint(3),
+            "FlexJustify::SpaceBetween"
+        );
+        assert_eq!(
+            enc(&FlexJustify::SpaceAround),
+            uint(4),
+            "FlexJustify::SpaceAround"
+        );
+        assert_eq!(
+            enc(&FlexJustify::SpaceEvenly),
+            uint(5),
+            "FlexJustify::SpaceEvenly"
+        );
+        assert_eq!(enc(&SortDirection::Asc), uint(0), "SortDirection::Asc");
+        assert_eq!(enc(&SortDirection::Desc), uint(1), "SortDirection::Desc");
+        assert_eq!(enc(&QueryOp::Eq), uint(0), "QueryOp::Eq");
+        assert_eq!(enc(&QueryOp::Ne), uint(1), "QueryOp::Ne");
+        assert_eq!(enc(&QueryOp::Lt), uint(2), "QueryOp::Lt");
+        assert_eq!(enc(&QueryOp::Lte), uint(3), "QueryOp::Lte");
+        assert_eq!(enc(&QueryOp::Gt), uint(4), "QueryOp::Gt");
+        assert_eq!(enc(&QueryOp::Gte), uint(5), "QueryOp::Gte");
+        assert_eq!(enc(&QueryOp::In), uint(6), "QueryOp::In");
+        assert_eq!(enc(&QueryOp::Contains), uint(7), "QueryOp::Contains");
+        assert_eq!(enc(&QueryOp::Prefix), uint(8), "QueryOp::Prefix");
+        assert_eq!(
+            enc(&FileUploadStatus::Queued),
+            uint(0),
+            "FileUploadStatus::Queued"
+        );
+        assert_eq!(
+            enc(&FileUploadStatus::Uploading),
+            uint(1),
+            "FileUploadStatus::Uploading"
+        );
+        assert_eq!(
+            enc(&FileUploadStatus::Complete),
+            uint(2),
+            "FileUploadStatus::Complete"
+        );
+        assert_eq!(
+            enc(&FileUploadStatus::Error),
+            uint(3),
+            "FileUploadStatus::Error"
+        );
+        assert_eq!(enc(&StepStatus::Pending), uint(0), "StepStatus::Pending");
+        assert_eq!(enc(&StepStatus::Current), uint(1), "StepStatus::Current");
+        assert_eq!(enc(&StepStatus::Complete), uint(2), "StepStatus::Complete");
+        assert_eq!(enc(&StepStatus::Error), uint(3), "StepStatus::Error");
+        assert_eq!(enc(&StepStatus::Skipped), uint(4), "StepStatus::Skipped");
+        assert_eq!(enc(&SheetDetent::Small), uint(0), "SheetDetent::Small");
+        assert_eq!(enc(&SheetDetent::Medium), uint(1), "SheetDetent::Medium");
+        assert_eq!(enc(&SheetDetent::Large), uint(2), "SheetDetent::Large");
+        assert_eq!(enc(&SheetDetent::Full), uint(3), "SheetDetent::Full");
+        assert_eq!(
+            enc(&ChartSeriesStyle::Solid),
+            uint(0),
+            "ChartSeriesStyle::Solid"
+        );
+        assert_eq!(
+            enc(&ChartSeriesStyle::Dashed),
+            uint(1),
+            "ChartSeriesStyle::Dashed"
+        );
+        assert_eq!(
+            enc(&ChartSeriesStyle::Dotted),
+            uint(2),
+            "ChartSeriesStyle::Dotted"
+        );
+        assert_eq!(
+            enc(&ChartAxisScale::Linear),
+            uint(0),
+            "ChartAxisScale::Linear"
+        );
+        assert_eq!(enc(&ChartAxisScale::Log), uint(1), "ChartAxisScale::Log");
+        assert_eq!(enc(&ChartAxisScale::Time), uint(2), "ChartAxisScale::Time");
+        assert_eq!(
+            enc(&ChartAxisScale::Category),
+            uint(3),
+            "ChartAxisScale::Category"
+        );
+        assert_eq!(
+            enc(&ChartLegendPosition::Top),
+            uint(0),
+            "ChartLegendPosition::Top"
+        );
+        assert_eq!(
+            enc(&ChartLegendPosition::Bottom),
+            uint(1),
+            "ChartLegendPosition::Bottom"
+        );
+        assert_eq!(
+            enc(&ChartLegendPosition::Left),
+            uint(2),
+            "ChartLegendPosition::Left"
+        );
+        assert_eq!(
+            enc(&ChartLegendPosition::Right),
+            uint(3),
+            "ChartLegendPosition::Right"
+        );
+        assert_eq!(
+            enc(&ChartLegendPosition::None),
+            uint(4),
+            "ChartLegendPosition::None"
+        );
+        assert_eq!(
+            enc(&ChartLegendAlign::Start),
+            uint(0),
+            "ChartLegendAlign::Start"
+        );
+        assert_eq!(
+            enc(&ChartLegendAlign::Center),
+            uint(1),
+            "ChartLegendAlign::Center"
+        );
+        assert_eq!(
+            enc(&ChartLegendAlign::End),
+            uint(2),
+            "ChartLegendAlign::End"
+        );
+        assert_eq!(enc(&ColumnRender::Text), uint(0), "ColumnRender::Text");
+        assert_eq!(enc(&ColumnRender::Number), uint(1), "ColumnRender::Number");
+        assert_eq!(
+            enc(&ColumnRender::Currency),
+            uint(2),
+            "ColumnRender::Currency"
+        );
+        assert_eq!(
+            enc(&ColumnRender::Percent),
+            uint(3),
+            "ColumnRender::Percent"
+        );
+        assert_eq!(enc(&ColumnRender::Bytes), uint(4), "ColumnRender::Bytes");
+        assert_eq!(enc(&ColumnRender::Date), uint(5), "ColumnRender::Date");
+        assert_eq!(enc(&ColumnRender::Time), uint(6), "ColumnRender::Time");
+        assert_eq!(
+            enc(&ColumnRender::Datetime),
+            uint(7),
+            "ColumnRender::Datetime"
+        );
+        assert_eq!(
+            enc(&ColumnRender::Relative),
+            uint(8),
+            "ColumnRender::Relative"
+        );
+        assert_eq!(enc(&ColumnRender::Badge), uint(9), "ColumnRender::Badge");
+        assert_eq!(enc(&ColumnRender::Chip), uint(10), "ColumnRender::Chip");
+        assert_eq!(enc(&ColumnRender::Tag), uint(11), "ColumnRender::Tag");
+        assert_eq!(enc(&ColumnRender::Avatar), uint(12), "ColumnRender::Avatar");
+        assert_eq!(
+            enc(&ColumnRender::AvatarGroup),
+            uint(13),
+            "ColumnRender::AvatarGroup"
+        );
+        assert_eq!(enc(&ColumnRender::Image), uint(14), "ColumnRender::Image");
+        assert_eq!(enc(&ColumnRender::Icon), uint(15), "ColumnRender::Icon");
+        assert_eq!(enc(&ColumnRender::Stat), uint(16), "ColumnRender::Stat");
+        assert_eq!(enc(&ColumnRender::Trend), uint(17), "ColumnRender::Trend");
+        assert_eq!(
+            enc(&ColumnRender::Progress),
+            uint(18),
+            "ColumnRender::Progress"
+        );
+        assert_eq!(enc(&ColumnRender::Rating), uint(19), "ColumnRender::Rating");
+        assert_eq!(
+            enc(&ColumnRender::Actions),
+            uint(20),
+            "ColumnRender::Actions"
+        );
+        assert_eq!(
+            enc(&ColumnRender::Checkbox),
+            uint(21),
+            "ColumnRender::Checkbox"
+        );
+        assert_eq!(
+            enc(&ColumnRender::Boolean),
+            uint(22),
+            "ColumnRender::Boolean"
+        );
+        assert_eq!(
+            enc(&ColumnRender::CustomTemplate),
+            uint(23),
+            "ColumnRender::CustomTemplate"
+        );
+        assert_eq!(
+            enc(&EmptyStateVariant::Default),
+            uint(0),
+            "EmptyStateVariant::Default"
+        );
+        assert_eq!(
+            enc(&EmptyStateVariant::Compact),
+            uint(1),
+            "EmptyStateVariant::Compact"
+        );
+        assert_eq!(
+            enc(&EmptyStateVariant::Illustrated),
+            uint(2),
+            "EmptyStateVariant::Illustrated"
+        );
+        assert_eq!(enc(&FlexDirection::Row), uint(0), "FlexDirection::Row");
+        assert_eq!(
+            enc(&FlexDirection::RowReverse),
+            uint(1),
+            "FlexDirection::RowReverse"
+        );
+        assert_eq!(
+            enc(&FlexDirection::Column),
+            uint(2),
+            "FlexDirection::Column"
+        );
+        assert_eq!(
+            enc(&FlexDirection::ColumnReverse),
+            uint(3),
+            "FlexDirection::ColumnReverse"
+        );
+        assert_eq!(enc(&FlexWrap::NoWrap), uint(0), "FlexWrap::NoWrap");
+        assert_eq!(enc(&FlexWrap::Wrap), uint(1), "FlexWrap::Wrap");
+        assert_eq!(
+            enc(&FlexWrap::WrapReverse),
+            uint(2),
+            "FlexWrap::WrapReverse"
+        );
+        assert_eq!(
+            enc(&ListOrientation::Vertical),
+            uint(0),
+            "ListOrientation::Vertical"
+        );
+        assert_eq!(
+            enc(&ListOrientation::Horizontal),
+            uint(1),
+            "ListOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&ListOrientation::Wrap),
+            uint(2),
+            "ListOrientation::Wrap"
+        );
+        assert_eq!(
+            enc(&SplitOrientation::Horizontal),
+            uint(0),
+            "SplitOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&SplitOrientation::Vertical),
+            uint(1),
+            "SplitOrientation::Vertical"
+        );
+        assert_eq!(enc(&CardVariant::Filled), uint(0), "CardVariant::Filled");
+        assert_eq!(
+            enc(&CardVariant::Outlined),
+            uint(1),
+            "CardVariant::Outlined"
+        );
+        assert_eq!(
+            enc(&CardVariant::Elevated),
+            uint(2),
+            "CardVariant::Elevated"
+        );
+        assert_eq!(enc(&CardVariant::Ghost), uint(3), "CardVariant::Ghost");
+        assert_eq!(
+            enc(&DividerOrientation::Horizontal),
+            uint(0),
+            "DividerOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&DividerOrientation::Vertical),
+            uint(1),
+            "DividerOrientation::Vertical"
+        );
+        assert_eq!(
+            enc(&DividerVariant::Default),
+            uint(0),
+            "DividerVariant::Default"
+        );
+        assert_eq!(
+            enc(&DividerVariant::Subtle),
+            uint(1),
+            "DividerVariant::Subtle"
+        );
+        assert_eq!(
+            enc(&DividerVariant::Strong),
+            uint(2),
+            "DividerVariant::Strong"
+        );
+        assert_eq!(
+            enc(&DividerVariant::Dashed),
+            uint(3),
+            "DividerVariant::Dashed"
+        );
+        assert_eq!(enc(&SpacerAxis::X), uint(0), "SpacerAxis::X");
+        assert_eq!(enc(&SpacerAxis::Y), uint(1), "SpacerAxis::Y");
+        assert_eq!(enc(&SpacerAxis::Both), uint(2), "SpacerAxis::Both");
+        assert_eq!(enc(&TabsVariant::Default), uint(0), "TabsVariant::Default");
+        assert_eq!(enc(&TabsVariant::Pills), uint(1), "TabsVariant::Pills");
+        assert_eq!(
+            enc(&TabsVariant::Underlined),
+            uint(2),
+            "TabsVariant::Underlined"
+        );
+        assert_eq!(enc(&TabsVariant::Boxed), uint(3), "TabsVariant::Boxed");
+        assert_eq!(
+            enc(&NavTabsVariant::Default),
+            uint(0),
+            "NavTabsVariant::Default"
+        );
+        assert_eq!(
+            enc(&NavTabsVariant::Underlined),
+            uint(1),
+            "NavTabsVariant::Underlined"
+        );
+        assert_eq!(
+            enc(&NavTabsVariant::Pills),
+            uint(2),
+            "NavTabsVariant::Pills"
+        );
+        assert_eq!(
+            enc(&AccordionMode::Single),
+            uint(0),
+            "AccordionMode::Single"
+        );
+        assert_eq!(
+            enc(&AccordionMode::Multiple),
+            uint(1),
+            "AccordionMode::Multiple"
+        );
+        assert_eq!(
+            enc(&BreadcrumbSeparator::Chevron),
+            uint(0),
+            "BreadcrumbSeparator::Chevron"
+        );
+        assert_eq!(
+            enc(&BreadcrumbSeparator::Slash),
+            uint(1),
+            "BreadcrumbSeparator::Slash"
+        );
+        assert_eq!(
+            enc(&BreadcrumbSeparator::Dot),
+            uint(2),
+            "BreadcrumbSeparator::Dot"
+        );
+        assert_eq!(
+            enc(&PaginationVariant::Compact),
+            uint(0),
+            "PaginationVariant::Compact"
+        );
+        assert_eq!(
+            enc(&PaginationVariant::Full),
+            uint(1),
+            "PaginationVariant::Full"
+        );
+        assert_eq!(
+            enc(&PaginationVariant::Input),
+            uint(2),
+            "PaginationVariant::Input"
+        );
+        assert_eq!(
+            enc(&ScrollOrientation::Vertical),
+            uint(0),
+            "ScrollOrientation::Vertical"
+        );
+        assert_eq!(
+            enc(&ScrollOrientation::Horizontal),
+            uint(1),
+            "ScrollOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&ScrollOrientation::Both),
+            uint(2),
+            "ScrollOrientation::Both"
+        );
+        assert_eq!(enc(&MarkdownMark::Bold), uint(0), "MarkdownMark::Bold");
+        assert_eq!(enc(&MarkdownMark::Italic), uint(1), "MarkdownMark::Italic");
+        assert_eq!(enc(&MarkdownMark::Code), uint(2), "MarkdownMark::Code");
+        assert_eq!(enc(&MarkdownMark::Link), uint(3), "MarkdownMark::Link");
+        assert_eq!(
+            enc(&MarkdownBlock::Heading),
+            uint(0),
+            "MarkdownBlock::Heading"
+        );
+        assert_eq!(enc(&MarkdownBlock::List), uint(1), "MarkdownBlock::List");
+        assert_eq!(
+            enc(&MarkdownBlock::CodeBlock),
+            uint(2),
+            "MarkdownBlock::CodeBlock"
+        );
+        assert_eq!(
+            enc(&MarkdownBlock::Blockquote),
+            uint(3),
+            "MarkdownBlock::Blockquote"
+        );
+        assert_eq!(enc(&MarkdownBlock::Table), uint(4), "MarkdownBlock::Table");
+        assert_eq!(enc(&KvLayout::Stacked), uint(0), "KvLayout::Stacked");
+        assert_eq!(enc(&KvLayout::Horizontal), uint(1), "KvLayout::Horizontal");
+        assert_eq!(enc(&KvLayout::Grid), uint(2), "KvLayout::Grid");
+        assert_eq!(enc(&StatSize::Sm), uint(0), "StatSize::Sm");
+        assert_eq!(enc(&StatSize::Md), uint(1), "StatSize::Md");
+        assert_eq!(enc(&StatSize::Lg), uint(2), "StatSize::Lg");
+        assert_eq!(enc(&TagSize::Xs), uint(0), "TagSize::Xs");
+        assert_eq!(enc(&TagSize::Sm), uint(1), "TagSize::Sm");
+        assert_eq!(enc(&TagSize::Md), uint(2), "TagSize::Md");
+        assert_eq!(enc(&AvatarSize::Xs), uint(0), "AvatarSize::Xs");
+        assert_eq!(enc(&AvatarSize::Sm), uint(1), "AvatarSize::Sm");
+        assert_eq!(enc(&AvatarSize::Md), uint(2), "AvatarSize::Md");
+        assert_eq!(enc(&AvatarSize::Lg), uint(3), "AvatarSize::Lg");
+        assert_eq!(enc(&AvatarSize::Xl), uint(4), "AvatarSize::Xl");
+        assert_eq!(enc(&AvatarShape::Circle), uint(0), "AvatarShape::Circle");
+        assert_eq!(enc(&AvatarShape::Rounded), uint(1), "AvatarShape::Rounded");
+        assert_eq!(enc(&AvatarShape::Square), uint(2), "AvatarShape::Square");
+        assert_eq!(enc(&AvatarStatus::Online), uint(0), "AvatarStatus::Online");
+        assert_eq!(
+            enc(&AvatarStatus::Offline),
+            uint(1),
+            "AvatarStatus::Offline"
+        );
+        assert_eq!(enc(&AvatarStatus::Busy), uint(2), "AvatarStatus::Busy");
+        assert_eq!(enc(&AvatarStatus::Away), uint(3), "AvatarStatus::Away");
+        assert_eq!(enc(&AvatarOverlap::Tight), uint(0), "AvatarOverlap::Tight");
+        assert_eq!(
+            enc(&AvatarOverlap::Default),
+            uint(1),
+            "AvatarOverlap::Default"
+        );
+        assert_eq!(enc(&AvatarOverlap::Loose), uint(2), "AvatarOverlap::Loose");
+        assert_eq!(
+            enc(&BulletListVariant::Bullet),
+            uint(0),
+            "BulletListVariant::Bullet"
+        );
+        assert_eq!(
+            enc(&BulletListVariant::Numbered),
+            uint(1),
+            "BulletListVariant::Numbered"
+        );
+        assert_eq!(
+            enc(&BulletListVariant::Check),
+            uint(2),
+            "BulletListVariant::Check"
+        );
+        assert_eq!(
+            enc(&BulletListVariant::Icon),
+            uint(3),
+            "BulletListVariant::Icon"
+        );
+        assert_eq!(
+            enc(&TimelineOrientation::Vertical),
+            uint(0),
+            "TimelineOrientation::Vertical"
+        );
+        assert_eq!(
+            enc(&TimelineOrientation::Horizontal),
+            uint(1),
+            "TimelineOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&TableVariant::Default),
+            uint(0),
+            "TableVariant::Default"
+        );
+        assert_eq!(
+            enc(&TableVariant::Striped),
+            uint(1),
+            "TableVariant::Striped"
+        );
+        assert_eq!(
+            enc(&TableVariant::Borderless),
+            uint(2),
+            "TableVariant::Borderless"
+        );
+        assert_eq!(
+            enc(&TableVariant::Compact),
+            uint(3),
+            "TableVariant::Compact"
+        );
+        assert_eq!(
+            enc(&TableSelectMode::None),
+            uint(0),
+            "TableSelectMode::None"
+        );
+        assert_eq!(
+            enc(&TableSelectMode::Single),
+            uint(1),
+            "TableSelectMode::Single"
+        );
+        assert_eq!(
+            enc(&TableSelectMode::Multi),
+            uint(2),
+            "TableSelectMode::Multi"
+        );
+        assert_eq!(enc(&TreeVariant::Default), uint(0), "TreeVariant::Default");
+        assert_eq!(enc(&TreeVariant::Compact), uint(1), "TreeVariant::Compact");
+        assert_eq!(
+            enc(&TreeVariant::WithIcons),
+            uint(2),
+            "TreeVariant::WithIcons"
+        );
+        assert_eq!(
+            enc(&EmptyCellVariant::Dash),
+            uint(0),
+            "EmptyCellVariant::Dash"
+        );
+        assert_eq!(
+            enc(&EmptyCellVariant::EmDash),
+            uint(1),
+            "EmptyCellVariant::EmDash"
+        );
+        assert_eq!(enc(&EmptyCellVariant::NA), uint(2), "EmptyCellVariant::NA");
+        assert_eq!(
+            enc(&EmptyCellVariant::None),
+            uint(3),
+            "EmptyCellVariant::None"
+        );
+        assert_eq!(
+            enc(&EmptyCellVariant::Loading),
+            uint(4),
+            "EmptyCellVariant::Loading"
+        );
+        assert_eq!(
+            enc(&SparklineVariant::Line),
+            uint(0),
+            "SparklineVariant::Line"
+        );
+        assert_eq!(
+            enc(&SparklineVariant::Area),
+            uint(1),
+            "SparklineVariant::Area"
+        );
+        assert_eq!(
+            enc(&SparklineVariant::Bar),
+            uint(2),
+            "SparklineVariant::Bar"
+        );
+        assert_eq!(enc(&ChartZoomMode::None), uint(0), "ChartZoomMode::None");
+        assert_eq!(enc(&ChartZoomMode::X), uint(1), "ChartZoomMode::X");
+        assert_eq!(enc(&ChartZoomMode::Y), uint(2), "ChartZoomMode::Y");
+        assert_eq!(enc(&ChartZoomMode::Both), uint(3), "ChartZoomMode::Both");
+        assert_eq!(
+            enc(&ChartOrientation::Vertical),
+            uint(0),
+            "ChartOrientation::Vertical"
+        );
+        assert_eq!(
+            enc(&ChartOrientation::Horizontal),
+            uint(1),
+            "ChartOrientation::Horizontal"
+        );
+        assert_eq!(enc(&BarStacking::None), uint(0), "BarStacking::None");
+        assert_eq!(enc(&BarStacking::Stacked), uint(1), "BarStacking::Stacked");
+        assert_eq!(enc(&BarStacking::Percent), uint(2), "BarStacking::Percent");
+        assert_eq!(enc(&AreaStacking::None), uint(0), "AreaStacking::None");
+        assert_eq!(
+            enc(&AreaStacking::Stacked),
+            uint(1),
+            "AreaStacking::Stacked"
+        );
+        assert_eq!(
+            enc(&AreaStacking::Percent),
+            uint(2),
+            "AreaStacking::Percent"
+        );
+        assert_eq!(enc(&PieVariant::Pie), uint(0), "PieVariant::Pie");
+        assert_eq!(enc(&PieVariant::Donut), uint(1), "PieVariant::Donut");
+        assert_eq!(
+            enc(&HeatmapLegendPosition::TopRight),
+            uint(0),
+            "HeatmapLegendPosition::TopRight"
+        );
+        assert_eq!(
+            enc(&HeatmapLegendPosition::Bottom),
+            uint(1),
+            "HeatmapLegendPosition::Bottom"
+        );
+        assert_eq!(
+            enc(&HeatmapLegendPosition::None),
+            uint(2),
+            "HeatmapLegendPosition::None"
+        );
+        assert_eq!(
+            enc(&GaugeVariant::Circular),
+            uint(0),
+            "GaugeVariant::Circular"
+        );
+        assert_eq!(enc(&GaugeVariant::Arc), uint(1), "GaugeVariant::Arc");
+        assert_eq!(enc(&GaugeVariant::Semi), uint(2), "GaugeVariant::Semi");
+        assert_eq!(
+            enc(&ProgressVariant::Default),
+            uint(0),
+            "ProgressVariant::Default"
+        );
+        assert_eq!(
+            enc(&ProgressVariant::Striped),
+            uint(1),
+            "ProgressVariant::Striped"
+        );
+        assert_eq!(
+            enc(&ProgressVariant::Indeterminate),
+            uint(2),
+            "ProgressVariant::Indeterminate"
+        );
+        assert_eq!(enc(&ProgressSize::Xs), uint(0), "ProgressSize::Xs");
+        assert_eq!(enc(&ProgressSize::Sm), uint(1), "ProgressSize::Sm");
+        assert_eq!(enc(&ProgressSize::Md), uint(2), "ProgressSize::Md");
+        assert_eq!(enc(&ProgressSize::Lg), uint(3), "ProgressSize::Lg");
+        assert_eq!(
+            enc(&ProgressOrientation::Horizontal),
+            uint(0),
+            "ProgressOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&ProgressOrientation::Vertical),
+            uint(1),
+            "ProgressOrientation::Vertical"
+        );
+        assert_eq!(enc(&RatingVariant::Stars), uint(0), "RatingVariant::Stars");
+        assert_eq!(
+            enc(&RatingVariant::Hearts),
+            uint(1),
+            "RatingVariant::Hearts"
+        );
+        assert_eq!(
+            enc(&RatingVariant::Circles),
+            uint(2),
+            "RatingVariant::Circles"
+        );
+        assert_eq!(
+            enc(&RatingVariant::Numeric),
+            uint(3),
+            "RatingVariant::Numeric"
+        );
+        assert_eq!(
+            enc(&RatingPrecision::Full),
+            uint(0),
+            "RatingPrecision::Full"
+        );
+        assert_eq!(
+            enc(&RatingPrecision::Half),
+            uint(1),
+            "RatingPrecision::Half"
+        );
+        assert_eq!(
+            enc(&RatingPrecision::Decimal),
+            uint(2),
+            "RatingPrecision::Decimal"
+        );
+        assert_eq!(enc(&DiffVariant::Split), uint(0), "DiffVariant::Split");
+        assert_eq!(enc(&DiffVariant::Inline), uint(1), "DiffVariant::Inline");
+        assert_eq!(enc(&DiffVariant::Unified), uint(2), "DiffVariant::Unified");
+        assert_eq!(
+            enc(&MarkdownFeature::Heading),
+            uint(0),
+            "MarkdownFeature::Heading"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::List),
+            uint(1),
+            "MarkdownFeature::List"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::CodeBlock),
+            uint(2),
+            "MarkdownFeature::CodeBlock"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::Blockquote),
+            uint(3),
+            "MarkdownFeature::Blockquote"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::Table),
+            uint(4),
+            "MarkdownFeature::Table"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::Link),
+            uint(5),
+            "MarkdownFeature::Link"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::Image),
+            uint(6),
+            "MarkdownFeature::Image"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::Emphasis),
+            uint(7),
+            "MarkdownFeature::Emphasis"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::Strong),
+            uint(8),
+            "MarkdownFeature::Strong"
+        );
+        assert_eq!(
+            enc(&MarkdownFeature::CodeInline),
+            uint(9),
+            "MarkdownFeature::CodeInline"
+        );
+        assert_eq!(
+            enc(&LinkTarget::SelfTarget),
+            uint(0),
+            "LinkTarget::SelfTarget"
+        );
+        assert_eq!(
+            enc(&LinkTarget::BlankViaCommand),
+            uint(1),
+            "LinkTarget::BlankViaCommand"
+        );
+        assert_eq!(enc(&DlLayout::Stacked), uint(0), "DlLayout::Stacked");
+        assert_eq!(enc(&DlLayout::TwoColumn), uint(1), "DlLayout::TwoColumn");
+        assert_eq!(enc(&DayOfWeek::Sunday), uint(0), "DayOfWeek::Sunday");
+        assert_eq!(enc(&DayOfWeek::Monday), uint(1), "DayOfWeek::Monday");
+        assert_eq!(enc(&ImageFit::Cover), uint(0), "ImageFit::Cover");
+        assert_eq!(enc(&ImageFit::Contain), uint(1), "ImageFit::Contain");
+        assert_eq!(enc(&ImageFit::Fill), uint(2), "ImageFit::Fill");
+        assert_eq!(enc(&ImageFit::None), uint(3), "ImageFit::None");
+        assert_eq!(enc(&InputType::Text), uint(0), "InputType::Text");
+        assert_eq!(enc(&InputType::Email), uint(1), "InputType::Email");
+        assert_eq!(enc(&InputType::Password), uint(2), "InputType::Password");
+        assert_eq!(enc(&InputType::Url), uint(3), "InputType::Url");
+        assert_eq!(enc(&InputType::Phone), uint(4), "InputType::Phone");
+        assert_eq!(enc(&InputType::Number), uint(5), "InputType::Number");
+        assert_eq!(enc(&InputType::Search), uint(6), "InputType::Search");
+        assert_eq!(
+            enc(&AutocompleteHint::Off),
+            uint(0),
+            "AutocompleteHint::Off"
+        );
+        assert_eq!(enc(&AutocompleteHint::On), uint(1), "AutocompleteHint::On");
+        assert_eq!(
+            enc(&AutocompleteHint::Name),
+            uint(2),
+            "AutocompleteHint::Name"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::Email),
+            uint(3),
+            "AutocompleteHint::Email"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::Username),
+            uint(4),
+            "AutocompleteHint::Username"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::CurrentPassword),
+            uint(5),
+            "AutocompleteHint::CurrentPassword"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::NewPassword),
+            uint(6),
+            "AutocompleteHint::NewPassword"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::OneTimeCode),
+            uint(7),
+            "AutocompleteHint::OneTimeCode"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::Tel),
+            uint(8),
+            "AutocompleteHint::Tel"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::Url),
+            uint(9),
+            "AutocompleteHint::Url"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::StreetAddress),
+            uint(10),
+            "AutocompleteHint::StreetAddress"
+        );
+        assert_eq!(
+            enc(&AutocompleteHint::PostalCode),
+            uint(11),
+            "AutocompleteHint::PostalCode"
+        );
+        assert_eq!(enc(&InputMode::None), uint(0), "InputMode::None");
+        assert_eq!(enc(&InputMode::Text), uint(1), "InputMode::Text");
+        assert_eq!(enc(&InputMode::Tel), uint(2), "InputMode::Tel");
+        assert_eq!(enc(&InputMode::Url), uint(3), "InputMode::Url");
+        assert_eq!(enc(&InputMode::Email), uint(4), "InputMode::Email");
+        assert_eq!(enc(&InputMode::Numeric), uint(5), "InputMode::Numeric");
+        assert_eq!(enc(&InputMode::Decimal), uint(6), "InputMode::Decimal");
+        assert_eq!(enc(&InputMode::Search), uint(7), "InputMode::Search");
+        assert_eq!(enc(&InputSize::Sm), uint(0), "InputSize::Sm");
+        assert_eq!(enc(&InputSize::Md), uint(1), "InputSize::Md");
+        assert_eq!(enc(&InputSize::Lg), uint(2), "InputSize::Lg");
+        assert_eq!(
+            enc(&SearchVariant::Default),
+            uint(0),
+            "SearchVariant::Default"
+        );
+        assert_eq!(
+            enc(&SearchVariant::Subtle),
+            uint(1),
+            "SearchVariant::Subtle"
+        );
+        assert_eq!(
+            enc(&SearchVariant::Prominent),
+            uint(2),
+            "SearchVariant::Prominent"
+        );
+        assert_eq!(enc(&ToggleSize::Sm), uint(0), "ToggleSize::Sm");
+        assert_eq!(enc(&ToggleSize::Md), uint(1), "ToggleSize::Md");
+        assert_eq!(enc(&ToggleSize::Lg), uint(2), "ToggleSize::Lg");
+        assert_eq!(
+            enc(&TogglePosition::Leading),
+            uint(0),
+            "TogglePosition::Leading"
+        );
+        assert_eq!(
+            enc(&TogglePosition::Trailing),
+            uint(1),
+            "TogglePosition::Trailing"
+        );
+        assert_eq!(enc(&CheckboxSize::Sm), uint(0), "CheckboxSize::Sm");
+        assert_eq!(enc(&CheckboxSize::Md), uint(1), "CheckboxSize::Md");
+        assert_eq!(enc(&CheckboxSize::Lg), uint(2), "CheckboxSize::Lg");
+        assert_eq!(
+            enc(&RadioGroupOrientation::Horizontal),
+            uint(0),
+            "RadioGroupOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&RadioGroupOrientation::Vertical),
+            uint(1),
+            "RadioGroupOrientation::Vertical"
+        );
+        assert_eq!(
+            enc(&RadioCardVariant::Default),
+            uint(0),
+            "RadioCardVariant::Default"
+        );
+        assert_eq!(
+            enc(&RadioCardVariant::Compact),
+            uint(1),
+            "RadioCardVariant::Compact"
+        );
+        assert_eq!(
+            enc(&RadioCardVariant::Feature),
+            uint(2),
+            "RadioCardVariant::Feature"
+        );
+        assert_eq!(
+            enc(&SliderRowLayout::Horizontal),
+            uint(0),
+            "SliderRowLayout::Horizontal"
+        );
+        assert_eq!(
+            enc(&SliderRowLayout::Compact),
+            uint(1),
+            "SliderRowLayout::Compact"
+        );
+        assert_eq!(
+            enc(&TimePrecision::Minute),
+            uint(0),
+            "TimePrecision::Minute"
+        );
+        assert_eq!(
+            enc(&TimePrecision::Second),
+            uint(1),
+            "TimePrecision::Second"
+        );
+        assert_eq!(enc(&FileCapture::User), uint(0), "FileCapture::User");
+        assert_eq!(
+            enc(&FileCapture::Environment),
+            uint(1),
+            "FileCapture::Environment"
+        );
+        assert_eq!(
+            enc(&ColorPickerVariant::Swatch),
+            uint(0),
+            "ColorPickerVariant::Swatch"
+        );
+        assert_eq!(
+            enc(&ColorPickerVariant::Wheel),
+            uint(1),
+            "ColorPickerVariant::Wheel"
+        );
+        assert_eq!(
+            enc(&ColorPickerVariant::Compact),
+            uint(2),
+            "ColorPickerVariant::Compact"
+        );
+        assert_eq!(
+            enc(&ColorPickerVariant::TokensOnly),
+            uint(3),
+            "ColorPickerVariant::TokensOnly"
+        );
+        assert_eq!(
+            enc(&FormFieldLayout::Stacked),
+            uint(0),
+            "FormFieldLayout::Stacked"
+        );
+        assert_eq!(
+            enc(&FormFieldLayout::Horizontal),
+            uint(1),
+            "FormFieldLayout::Horizontal"
+        );
+        assert_eq!(enc(&FormLayout::Stacked), uint(0), "FormLayout::Stacked");
+        assert_eq!(
+            enc(&FormLayout::Horizontal),
+            uint(1),
+            "FormLayout::Horizontal"
+        );
+        assert_eq!(enc(&FormLayout::Compact), uint(2), "FormLayout::Compact");
+        assert_eq!(enc(&ButtonSize::Xs), uint(0), "ButtonSize::Xs");
+        assert_eq!(enc(&ButtonSize::Sm), uint(1), "ButtonSize::Sm");
+        assert_eq!(enc(&ButtonSize::Md), uint(2), "ButtonSize::Md");
+        assert_eq!(enc(&ButtonSize::Lg), uint(3), "ButtonSize::Lg");
+        assert_eq!(
+            enc(&ButtonIconPosition::Leading),
+            uint(0),
+            "ButtonIconPosition::Leading"
+        );
+        assert_eq!(
+            enc(&ButtonIconPosition::Top),
+            uint(1),
+            "ButtonIconPosition::Top"
+        );
+        assert_eq!(
+            enc(&ButtonGroupOrientation::Horizontal),
+            uint(0),
+            "ButtonGroupOrientation::Horizontal"
+        );
+        assert_eq!(
+            enc(&ButtonGroupOrientation::Vertical),
+            uint(1),
+            "ButtonGroupOrientation::Vertical"
+        );
+        assert_eq!(
+            enc(&LinkUnderline::Always),
+            uint(0),
+            "LinkUnderline::Always"
+        );
+        assert_eq!(enc(&LinkUnderline::Hover), uint(1), "LinkUnderline::Hover");
+        assert_eq!(enc(&LinkUnderline::Never), uint(2), "LinkUnderline::Never");
+        assert_eq!(
+            enc(&MenuPlacement::BottomStart),
+            uint(0),
+            "MenuPlacement::BottomStart"
+        );
+        assert_eq!(
+            enc(&MenuPlacement::BottomEnd),
+            uint(1),
+            "MenuPlacement::BottomEnd"
+        );
+        assert_eq!(
+            enc(&MenuPlacement::TopStart),
+            uint(2),
+            "MenuPlacement::TopStart"
+        );
+        assert_eq!(
+            enc(&MenuPlacement::TopEnd),
+            uint(3),
+            "MenuPlacement::TopEnd"
+        );
+        assert_eq!(
+            enc(&MenuPlacement::LeftStart),
+            uint(4),
+            "MenuPlacement::LeftStart"
+        );
+        assert_eq!(
+            enc(&MenuPlacement::LeftEnd),
+            uint(5),
+            "MenuPlacement::LeftEnd"
+        );
+        assert_eq!(
+            enc(&MenuPlacement::RightStart),
+            uint(6),
+            "MenuPlacement::RightStart"
+        );
+        assert_eq!(
+            enc(&MenuPlacement::RightEnd),
+            uint(7),
+            "MenuPlacement::RightEnd"
+        );
+        assert_eq!(enc(&SegmentSize::Sm), uint(0), "SegmentSize::Sm");
+        assert_eq!(enc(&SegmentSize::Md), uint(1), "SegmentSize::Md");
+        assert_eq!(enc(&SegmentSize::Lg), uint(2), "SegmentSize::Lg");
+        assert_eq!(
+            enc(&FilterChipsMode::Single),
+            uint(0),
+            "FilterChipsMode::Single"
+        );
+        assert_eq!(
+            enc(&FilterChipsMode::Multi),
+            uint(1),
+            "FilterChipsMode::Multi"
+        );
+        assert_eq!(enc(&FabSize::Sm), uint(0), "FabSize::Sm");
+        assert_eq!(enc(&FabSize::Md), uint(1), "FabSize::Md");
+        assert_eq!(enc(&FabSize::Lg), uint(2), "FabSize::Lg");
+        assert_eq!(
+            enc(&FabPosition::BottomRight),
+            uint(0),
+            "FabPosition::BottomRight"
+        );
+        assert_eq!(
+            enc(&FabPosition::BottomLeft),
+            uint(1),
+            "FabPosition::BottomLeft"
+        );
+        assert_eq!(enc(&FabPosition::Inline), uint(2), "FabPosition::Inline");
+        assert_eq!(
+            enc(&AlertVariant::Default),
+            uint(0),
+            "AlertVariant::Default"
+        );
+        assert_eq!(enc(&AlertVariant::Filled), uint(1), "AlertVariant::Filled");
+        assert_eq!(
+            enc(&AlertVariant::Outlined),
+            uint(2),
+            "AlertVariant::Outlined"
+        );
+        assert_eq!(enc(&AlertVariant::Soft), uint(3), "AlertVariant::Soft");
+        assert_eq!(enc(&BannerPosition::Top), uint(0), "BannerPosition::Top");
+        assert_eq!(
+            enc(&BannerPosition::Inline),
+            uint(1),
+            "BannerPosition::Inline"
+        );
+        assert_eq!(
+            enc(&SkeletonVariant::Text),
+            uint(0),
+            "SkeletonVariant::Text"
+        );
+        assert_eq!(
+            enc(&SkeletonVariant::Circle),
+            uint(1),
+            "SkeletonVariant::Circle"
+        );
+        assert_eq!(
+            enc(&SkeletonVariant::Rectangle),
+            uint(2),
+            "SkeletonVariant::Rectangle"
+        );
+        assert_eq!(
+            enc(&SkeletonVariant::Card),
+            uint(3),
+            "SkeletonVariant::Card"
+        );
+        assert_eq!(
+            enc(&SkeletonVariant::TableRow),
+            uint(4),
+            "SkeletonVariant::TableRow"
+        );
+        assert_eq!(enc(&SpinnerSize::Xs), uint(0), "SpinnerSize::Xs");
+        assert_eq!(enc(&SpinnerSize::Sm), uint(1), "SpinnerSize::Sm");
+        assert_eq!(enc(&SpinnerSize::Md), uint(2), "SpinnerSize::Md");
+        assert_eq!(enc(&SpinnerSize::Lg), uint(3), "SpinnerSize::Lg");
+        assert_eq!(enc(&SpinnerSize::Xl), uint(4), "SpinnerSize::Xl");
+        assert_eq!(
+            enc(&SpinnerVariant::Default),
+            uint(0),
+            "SpinnerVariant::Default"
+        );
+        assert_eq!(enc(&SpinnerVariant::Ring), uint(1), "SpinnerVariant::Ring");
+        assert_eq!(enc(&SpinnerVariant::Dots), uint(2), "SpinnerVariant::Dots");
+        assert_eq!(enc(&SpinnerVariant::Bars), uint(3), "SpinnerVariant::Bars");
+        assert_eq!(enc(&ModalSize::Xs), uint(0), "ModalSize::Xs");
+        assert_eq!(enc(&ModalSize::Sm), uint(1), "ModalSize::Sm");
+        assert_eq!(enc(&ModalSize::Md), uint(2), "ModalSize::Md");
+        assert_eq!(enc(&ModalSize::Lg), uint(3), "ModalSize::Lg");
+        assert_eq!(enc(&ModalSize::Xl), uint(4), "ModalSize::Xl");
+        assert_eq!(
+            enc(&ModalSize::Fullscreen),
+            uint(5),
+            "ModalSize::Fullscreen"
+        );
+        assert_eq!(enc(&DrawerSize::Xs), uint(0), "DrawerSize::Xs");
+        assert_eq!(enc(&DrawerSize::Sm), uint(1), "DrawerSize::Sm");
+        assert_eq!(enc(&DrawerSize::Md), uint(2), "DrawerSize::Md");
+        assert_eq!(enc(&DrawerSize::Lg), uint(3), "DrawerSize::Lg");
+        assert_eq!(enc(&DrawerSize::Xl), uint(4), "DrawerSize::Xl");
+        assert_eq!(
+            enc(&PopoverPlacement::Top),
+            uint(0),
+            "PopoverPlacement::Top"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::TopStart),
+            uint(1),
+            "PopoverPlacement::TopStart"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::TopEnd),
+            uint(2),
+            "PopoverPlacement::TopEnd"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::Bottom),
+            uint(3),
+            "PopoverPlacement::Bottom"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::BottomStart),
+            uint(4),
+            "PopoverPlacement::BottomStart"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::BottomEnd),
+            uint(5),
+            "PopoverPlacement::BottomEnd"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::Left),
+            uint(6),
+            "PopoverPlacement::Left"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::LeftStart),
+            uint(7),
+            "PopoverPlacement::LeftStart"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::LeftEnd),
+            uint(8),
+            "PopoverPlacement::LeftEnd"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::Right),
+            uint(9),
+            "PopoverPlacement::Right"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::RightStart),
+            uint(10),
+            "PopoverPlacement::RightStart"
+        );
+        assert_eq!(
+            enc(&PopoverPlacement::RightEnd),
+            uint(11),
+            "PopoverPlacement::RightEnd"
+        );
+        assert_eq!(
+            enc(&GateVariant::AuthRequired),
+            uint(0),
+            "GateVariant::AuthRequired"
+        );
+        assert_eq!(
+            enc(&GateVariant::PermissionDenied),
+            uint(1),
+            "GateVariant::PermissionDenied"
+        );
+        assert_eq!(
+            enc(&GateVariant::RateLimited),
+            uint(2),
+            "GateVariant::RateLimited"
+        );
+        assert_eq!(
+            enc(&GateVariant::Maintenance),
+            uint(3),
+            "GateVariant::Maintenance"
+        );
+        assert_eq!(enc(&VideoControls::None), uint(0), "VideoControls::None");
+        assert_eq!(
+            enc(&VideoControls::Minimal),
+            uint(1),
+            "VideoControls::Minimal"
+        );
+        assert_eq!(enc(&VideoControls::Full), uint(2), "VideoControls::Full");
+        assert_eq!(enc(&CameraStatus::Online), uint(0), "CameraStatus::Online");
+        assert_eq!(
+            enc(&CameraStatus::Offline),
+            uint(1),
+            "CameraStatus::Offline"
+        );
+        assert_eq!(
+            enc(&CameraStatus::Buffering),
+            uint(2),
+            "CameraStatus::Buffering"
+        );
+        assert_eq!(enc(&CameraStatus::Error), uint(3), "CameraStatus::Error");
+        assert_eq!(enc(&TileProvider::Osm), uint(0), "TileProvider::Osm");
+        assert_eq!(enc(&TileProvider::Mapbox), uint(1), "TileProvider::Mapbox");
+        assert_eq!(
+            enc(&TileProvider::TileServer),
+            uint(2),
+            "TileProvider::TileServer"
+        );
+        assert_eq!(
+            enc(&CodeEditorTheme::Auto),
+            uint(0),
+            "CodeEditorTheme::Auto"
+        );
+        assert_eq!(
+            enc(&CodeEditorTheme::Light),
+            uint(1),
+            "CodeEditorTheme::Light"
+        );
+        assert_eq!(
+            enc(&CodeEditorTheme::Dark),
+            uint(2),
+            "CodeEditorTheme::Dark"
+        );
+        assert_eq!(
+            enc(&TerminalTheme::Default),
+            uint(0),
+            "TerminalTheme::Default"
+        );
+        assert_eq!(
+            enc(&TerminalTheme::HighContrast),
+            uint(1),
+            "TerminalTheme::HighContrast"
+        );
+        assert_eq!(enc(&TerminalTheme::Dim), uint(2), "TerminalTheme::Dim");
+        assert_eq!(enc(&AudioControls::None), uint(0), "AudioControls::None");
+        assert_eq!(
+            enc(&AudioControls::Minimal),
+            uint(1),
+            "AudioControls::Minimal"
+        );
+        assert_eq!(enc(&AudioControls::Full), uint(2), "AudioControls::Full");
+        assert_eq!(
+            enc(&AudioVariant::Default),
+            uint(0),
+            "AudioVariant::Default"
+        );
+        assert_eq!(
+            enc(&AudioVariant::Compact),
+            uint(1),
+            "AudioVariant::Compact"
+        );
+        assert_eq!(
+            enc(&AudioVariant::Waveform),
+            uint(2),
+            "AudioVariant::Waveform"
+        );
+        assert_eq!(
+            enc(&AudioCaptureMode::PushToTalk),
+            uint(0),
+            "AudioCaptureMode::PushToTalk"
+        );
+        assert_eq!(
+            enc(&AudioCaptureMode::Vad),
+            uint(1),
+            "AudioCaptureMode::Vad"
+        );
+        assert_eq!(
+            enc(&AudioCaptureVariant::Standalone),
+            uint(0),
+            "AudioCaptureVariant::Standalone"
+        );
+        assert_eq!(
+            enc(&AudioCaptureVariant::Docked),
+            uint(1),
+            "AudioCaptureVariant::Docked"
+        );
+        assert_eq!(enc(&FpsVariant::Minimal), uint(0), "FpsVariant::Minimal");
+        assert_eq!(enc(&FpsVariant::Detailed), uint(1), "FpsVariant::Detailed");
+        assert_eq!(
+            enc(&StopwatchVariant::Seconds),
+            uint(0),
+            "StopwatchVariant::Seconds"
+        );
+        assert_eq!(
+            enc(&StopwatchVariant::Minutes),
+            uint(1),
+            "StopwatchVariant::Minutes"
+        );
+        assert_eq!(
+            enc(&StopwatchVariant::Hours),
+            uint(2),
+            "StopwatchVariant::Hours"
+        );
+        assert_eq!(
+            enc(&StopwatchVariant::Full),
+            uint(3),
+            "StopwatchVariant::Full"
+        );
+        assert_eq!(
+            enc(&CarouselGestures::Swipe),
+            uint(0),
+            "CarouselGestures::Swipe"
+        );
+        assert_eq!(
+            enc(&CarouselGestures::ArrowsOnly),
+            uint(1),
+            "CarouselGestures::ArrowsOnly"
+        );
+        assert_eq!(
+            enc(&CarouselGestures::None),
+            uint(2),
+            "CarouselGestures::None"
+        );
+        assert_eq!(
+            enc(&PdfZoomMode::FitWidth),
+            uint(0),
+            "PdfZoomMode::FitWidth"
+        );
+        assert_eq!(
+            enc(&PdfZoomMode::FitHeight),
+            uint(1),
+            "PdfZoomMode::FitHeight"
+        );
+        assert_eq!(enc(&PdfZoomMode::Actual), uint(2), "PdfZoomMode::Actual");
+        assert_eq!(enc(&PdfZoomMode::Custom), uint(3), "PdfZoomMode::Custom");
+        assert_eq!(
+            enc(&StepProgressVariant::Horizontal),
+            uint(0),
+            "StepProgressVariant::Horizontal"
+        );
+        assert_eq!(
+            enc(&StepProgressVariant::Vertical),
+            uint(1),
+            "StepProgressVariant::Vertical"
+        );
+        assert_eq!(
+            enc(&StepProgressVariant::Compact),
+            uint(2),
+            "StepProgressVariant::Compact"
+        );
+        assert_eq!(
+            enc(&IFrameSandbox::AllowScripts),
+            uint(0),
+            "IFrameSandbox::AllowScripts"
+        );
+        assert_eq!(
+            enc(&IFrameSandbox::AllowForms),
+            uint(1),
+            "IFrameSandbox::AllowForms"
+        );
+        assert_eq!(
+            enc(&IFrameSandbox::AllowPopups),
+            uint(2),
+            "IFrameSandbox::AllowPopups"
+        );
+        assert_eq!(
+            enc(&IFrameSandbox::AllowModals),
+            uint(3),
+            "IFrameSandbox::AllowModals"
+        );
+        assert_eq!(
+            enc(&IFrameReferrerPolicy::NoReferrer),
+            uint(0),
+            "IFrameReferrerPolicy::NoReferrer"
+        );
+        assert_eq!(
+            enc(&IFrameReferrerPolicy::NoReferrerWhenDowngrade),
+            uint(1),
+            "IFrameReferrerPolicy::NoReferrerWhenDowngrade"
+        );
+        assert_eq!(
+            enc(&IFrameReferrerPolicy::Origin),
+            uint(2),
+            "IFrameReferrerPolicy::Origin"
+        );
+        assert_eq!(
+            enc(&IFrameReferrerPolicy::OriginWhenCrossOrigin),
+            uint(3),
+            "IFrameReferrerPolicy::OriginWhenCrossOrigin"
+        );
+        assert_eq!(
+            enc(&IFrameReferrerPolicy::SameOrigin),
+            uint(4),
+            "IFrameReferrerPolicy::SameOrigin"
+        );
+        assert_eq!(
+            enc(&IFrameReferrerPolicy::StrictOrigin),
+            uint(5),
+            "IFrameReferrerPolicy::StrictOrigin"
+        );
+        assert_eq!(
+            enc(&IFrameReferrerPolicy::StrictOriginWhenCrossOrigin),
+            uint(6),
+            "IFrameReferrerPolicy::StrictOriginWhenCrossOrigin"
+        );
+        assert_eq!(
+            enc(&IFrameReferrerPolicy::UnsafeUrl),
+            uint(7),
+            "IFrameReferrerPolicy::UnsafeUrl"
+        );
+        assert_eq!(enc(&BorderColor::Default), uint(0), "BorderColor::Default");
+        assert_eq!(enc(&BorderColor::Hover), uint(1), "BorderColor::Hover");
+        assert_eq!(enc(&BorderColor::Accent), uint(2), "BorderColor::Accent");
+        assert_eq!(enc(&BorderColor::Success), uint(3), "BorderColor::Success");
+        assert_eq!(enc(&BorderColor::Warning), uint(4), "BorderColor::Warning");
+        assert_eq!(enc(&BorderColor::Danger), uint(5), "BorderColor::Danger");
+        assert_eq!(
+            enc(&BorderColor::Transparent),
+            uint(6),
+            "BorderColor::Transparent"
+        );
+        assert_eq!(
+            enc(&BorderLineStyle::Solid),
+            uint(0),
+            "BorderLineStyle::Solid"
+        );
+        assert_eq!(
+            enc(&BorderLineStyle::Dashed),
+            uint(1),
+            "BorderLineStyle::Dashed"
+        );
+        assert_eq!(
+            enc(&BorderLineStyle::None),
+            uint(2),
+            "BorderLineStyle::None"
+        );
+        assert_eq!(enc(&Overflow::Visible), uint(0), "Overflow::Visible");
+        assert_eq!(enc(&Overflow::Hidden), uint(1), "Overflow::Hidden");
+        assert_eq!(enc(&Overflow::Auto), uint(2), "Overflow::Auto");
+        assert_eq!(enc(&Overflow::Scroll), uint(3), "Overflow::Scroll");
+        assert_eq!(enc(&LogVariant::Compact), uint(0), "LogVariant::Compact");
+        assert_eq!(enc(&LogVariant::Default), uint(1), "LogVariant::Default");
+        assert_eq!(enc(&LogVariant::Expanded), uint(2), "LogVariant::Expanded");
+        assert_eq!(enc(&LogLevel::Trace), uint(0), "LogLevel::Trace");
+        assert_eq!(enc(&LogLevel::Debug), uint(1), "LogLevel::Debug");
+        assert_eq!(enc(&LogLevel::Info), uint(2), "LogLevel::Info");
+        assert_eq!(enc(&LogLevel::Warn), uint(3), "LogLevel::Warn");
+        assert_eq!(enc(&LogLevel::Error), uint(4), "LogLevel::Error");
+        assert_eq!(enc(&LogLevel::Fatal), uint(5), "LogLevel::Fatal");
+        assert_eq!(
+            enc(&GraphLayout::ForceDirected),
+            uint(0),
+            "GraphLayout::ForceDirected"
+        );
+        assert_eq!(
+            enc(&GraphLayout::Hierarchical),
+            uint(1),
+            "GraphLayout::Hierarchical"
+        );
+        assert_eq!(enc(&GraphLayout::Radial), uint(2), "GraphLayout::Radial");
+        assert_eq!(enc(&GraphLayout::Manual), uint(3), "GraphLayout::Manual");
+        assert_eq!(enc(&BytesBase::Si), uint(0), "BytesBase::Si");
+        assert_eq!(enc(&BytesBase::Binary), uint(1), "BytesBase::Binary");
+        assert_eq!(enc(&DurationStyle::Short), uint(0), "DurationStyle::Short");
+        assert_eq!(enc(&DurationStyle::Long), uint(1), "DurationStyle::Long");
+        assert_eq!(
+            enc(&DurationStyle::Stopwatch),
+            uint(2),
+            "DurationStyle::Stopwatch"
+        );
+        assert_eq!(enc(&DateStyle::Short), uint(0), "DateStyle::Short");
+        assert_eq!(enc(&DateStyle::Medium), uint(1), "DateStyle::Medium");
+        assert_eq!(enc(&DateStyle::Long), uint(2), "DateStyle::Long");
+        assert_eq!(enc(&DateStyle::Full), uint(3), "DateStyle::Full");
+        assert_eq!(enc(&TimeStyle::Short), uint(0), "TimeStyle::Short");
+        assert_eq!(enc(&TimeStyle::Medium), uint(1), "TimeStyle::Medium");
+        assert_eq!(enc(&TimeStyle::Long), uint(2), "TimeStyle::Long");
+        assert_eq!(enc(&DateTimeStyle::Short), uint(0), "DateTimeStyle::Short");
+        assert_eq!(
+            enc(&DateTimeStyle::Medium),
+            uint(1),
+            "DateTimeStyle::Medium"
+        );
+        assert_eq!(enc(&DateTimeStyle::Long), uint(2), "DateTimeStyle::Long");
+        assert_eq!(enc(&DateTimeStyle::Full), uint(3), "DateTimeStyle::Full");
+        assert_eq!(
+            enc(&DateTimeStyle::Compact),
+            uint(4),
+            "DateTimeStyle::Compact"
+        );
+        assert_eq!(enc(&TrendDirection::Up), uint(0), "TrendDirection::Up");
+        assert_eq!(enc(&TrendDirection::Down), uint(1), "TrendDirection::Down");
+        assert_eq!(enc(&TrendDirection::Flat), uint(2), "TrendDirection::Flat");
+        assert_eq!(enc(&IconName::Add), uint(0), "IconName::Add");
+        assert_eq!(enc(&IconName::Alarms), uint(1), "IconName::Alarms");
+        assert_eq!(enc(&IconName::Alert), uint(2), "IconName::Alert");
+        assert_eq!(enc(&IconName::Apps), uint(3), "IconName::Apps");
+        assert_eq!(enc(&IconName::Arrow), uint(4), "IconName::Arrow");
+        assert_eq!(enc(&IconName::ArrowDown), uint(5), "IconName::ArrowDown");
+        assert_eq!(enc(&IconName::ArrowLeft), uint(6), "IconName::ArrowLeft");
+        assert_eq!(enc(&IconName::ArrowOut), uint(7), "IconName::ArrowOut");
+        assert_eq!(enc(&IconName::ArrowRight), uint(8), "IconName::ArrowRight");
+        assert_eq!(enc(&IconName::ArrowUp), uint(9), "IconName::ArrowUp");
+        assert_eq!(enc(&IconName::Audit), uint(10), "IconName::Audit");
+        assert_eq!(enc(&IconName::Ban), uint(11), "IconName::Ban");
+        assert_eq!(enc(&IconName::BarChart), uint(12), "IconName::BarChart");
+        assert_eq!(enc(&IconName::Bell), uint(13), "IconName::Bell");
+        assert_eq!(enc(&IconName::Bolt), uint(14), "IconName::Bolt");
+        assert_eq!(enc(&IconName::Brain), uint(15), "IconName::Brain");
+        assert_eq!(enc(&IconName::Branch), uint(16), "IconName::Branch");
+        assert_eq!(enc(&IconName::Cameras), uint(17), "IconName::Cameras");
+        assert_eq!(enc(&IconName::Cancel), uint(18), "IconName::Cancel");
+        assert_eq!(enc(&IconName::Catalog), uint(19), "IconName::Catalog");
+        assert_eq!(enc(&IconName::ChartLine), uint(20), "IconName::ChartLine");
+        assert_eq!(enc(&IconName::Chat), uint(21), "IconName::Chat");
+        assert_eq!(enc(&IconName::Check), uint(22), "IconName::Check");
+        assert_eq!(
+            enc(&IconName::ChevronDown),
+            uint(23),
+            "IconName::ChevronDown"
+        );
+        assert_eq!(
+            enc(&IconName::ChevronLeft),
+            uint(24),
+            "IconName::ChevronLeft"
+        );
+        assert_eq!(
+            enc(&IconName::ChevronRight),
+            uint(25),
+            "IconName::ChevronRight"
+        );
+        assert_eq!(enc(&IconName::ChevronUp), uint(26), "IconName::ChevronUp");
+        assert_eq!(enc(&IconName::Chip), uint(27), "IconName::Chip");
+        assert_eq!(enc(&IconName::Clock), uint(28), "IconName::Clock");
+        assert_eq!(
+            enc(&IconName::ClockGlance),
+            uint(29),
+            "IconName::ClockGlance"
+        );
+        assert_eq!(enc(&IconName::Close), uint(30), "IconName::Close");
+        assert_eq!(enc(&IconName::Cloud), uint(31), "IconName::Cloud");
+        assert_eq!(enc(&IconName::Cluster), uint(32), "IconName::Cluster");
+        assert_eq!(enc(&IconName::Code), uint(33), "IconName::Code");
+        assert_eq!(enc(&IconName::Collapse), uint(34), "IconName::Collapse");
+        assert_eq!(enc(&IconName::Copy), uint(35), "IconName::Copy");
+        assert_eq!(enc(&IconName::Core), uint(36), "IconName::Core");
+        assert_eq!(enc(&IconName::Cpu), uint(37), "IconName::Cpu");
+        assert_eq!(enc(&IconName::Cylinder), uint(38), "IconName::Cylinder");
+        assert_eq!(enc(&IconName::Danger), uint(39), "IconName::Danger");
+        assert_eq!(enc(&IconName::Dashboard), uint(40), "IconName::Dashboard");
+        assert_eq!(enc(&IconName::Database), uint(41), "IconName::Database");
+        assert_eq!(enc(&IconName::Delete), uint(42), "IconName::Delete");
+        assert_eq!(enc(&IconName::Desktop), uint(43), "IconName::Desktop");
+        assert_eq!(enc(&IconName::Docker), uint(44), "IconName::Docker");
+        assert_eq!(enc(&IconName::Document), uint(45), "IconName::Document");
+        assert_eq!(enc(&IconName::Download), uint(46), "IconName::Download");
+        assert_eq!(enc(&IconName::Edit), uint(47), "IconName::Edit");
+        assert_eq!(enc(&IconName::Evidence), uint(48), "IconName::Evidence");
+        assert_eq!(
+            enc(&IconName::ExternalLink),
+            uint(49),
+            "IconName::ExternalLink"
+        );
+        assert_eq!(enc(&IconName::Eye), uint(50), "IconName::Eye");
+        assert_eq!(enc(&IconName::EyeOff), uint(51), "IconName::EyeOff");
+        assert_eq!(enc(&IconName::Face), uint(52), "IconName::Face");
+        assert_eq!(enc(&IconName::File), uint(53), "IconName::File");
+        assert_eq!(enc(&IconName::FileText), uint(54), "IconName::FileText");
+        assert_eq!(enc(&IconName::Filter), uint(55), "IconName::Filter");
+        assert_eq!(enc(&IconName::Flow), uint(56), "IconName::Flow");
+        assert_eq!(enc(&IconName::Folder), uint(57), "IconName::Folder");
+        assert_eq!(enc(&IconName::Globe), uint(58), "IconName::Globe");
+        assert_eq!(enc(&IconName::GlobeGrid), uint(59), "IconName::GlobeGrid");
+        assert_eq!(enc(&IconName::Gpu), uint(60), "IconName::Gpu");
+        assert_eq!(enc(&IconName::GridRows), uint(61), "IconName::GridRows");
+        assert_eq!(enc(&IconName::Grip), uint(62), "IconName::Grip");
+        assert_eq!(enc(&IconName::Help), uint(63), "IconName::Help");
+        assert_eq!(enc(&IconName::Home), uint(64), "IconName::Home");
+        assert_eq!(enc(&IconName::HomeSimple), uint(65), "IconName::HomeSimple");
+        assert_eq!(enc(&IconName::Host), uint(66), "IconName::Host");
+        assert_eq!(enc(&IconName::IfaceLan), uint(67), "IconName::IfaceLan");
+        assert_eq!(enc(&IconName::IfaceLoop), uint(68), "IconName::IfaceLoop");
+        assert_eq!(enc(&IconName::IfaceTb), uint(69), "IconName::IfaceTb");
+        assert_eq!(enc(&IconName::IfaceVirt), uint(70), "IconName::IfaceVirt");
+        assert_eq!(enc(&IconName::IfaceVpn), uint(71), "IconName::IfaceVpn");
+        assert_eq!(enc(&IconName::IfaceWifi), uint(72), "IconName::IfaceWifi");
+        assert_eq!(enc(&IconName::Image), uint(73), "IconName::Image");
+        assert_eq!(enc(&IconName::Info), uint(74), "IconName::Info");
+        assert_eq!(enc(&IconName::Key), uint(75), "IconName::Key");
+        assert_eq!(enc(&IconName::LineChart), uint(76), "IconName::LineChart");
+        assert_eq!(enc(&IconName::List), uint(77), "IconName::List");
+        assert_eq!(enc(&IconName::Lock), uint(78), "IconName::Lock");
+        assert_eq!(enc(&IconName::Locked), uint(79), "IconName::Locked");
+        assert_eq!(enc(&IconName::Logout), uint(80), "IconName::Logout");
+        assert_eq!(enc(&IconName::Management), uint(81), "IconName::Management");
+        assert_eq!(enc(&IconName::Max), uint(82), "IconName::Max");
+        assert_eq!(enc(&IconName::Meeting), uint(83), "IconName::Meeting");
+        assert_eq!(enc(&IconName::Message), uint(84), "IconName::Message");
+        assert_eq!(enc(&IconName::Mic), uint(85), "IconName::Mic");
+        assert_eq!(enc(&IconName::Min), uint(86), "IconName::Min");
+        assert_eq!(enc(&IconName::Model), uint(87), "IconName::Model");
+        assert_eq!(enc(&IconName::Models), uint(88), "IconName::Models");
+        assert_eq!(enc(&IconName::More), uint(89), "IconName::More");
+        assert_eq!(enc(&IconName::Network), uint(90), "IconName::Network");
+        assert_eq!(enc(&IconName::NetworkSvg), uint(91), "IconName::NetworkSvg");
+        assert_eq!(enc(&IconName::Os), uint(92), "IconName::Os");
+        assert_eq!(enc(&IconName::Paperclip), uint(93), "IconName::Paperclip");
+        assert_eq!(enc(&IconName::Pause), uint(94), "IconName::Pause");
+        assert_eq!(enc(&IconName::Person), uint(95), "IconName::Person");
+        assert_eq!(enc(&IconName::Pi), uint(96), "IconName::Pi");
+        assert_eq!(enc(&IconName::Pin), uint(97), "IconName::Pin");
+        assert_eq!(enc(&IconName::Play), uint(98), "IconName::Play");
+        assert_eq!(enc(&IconName::Plus), uint(99), "IconName::Plus");
+        assert_eq!(enc(&IconName::Power), uint(100), "IconName::Power");
+        assert_eq!(enc(&IconName::Profiles), uint(101), "IconName::Profiles");
+        assert_eq!(enc(&IconName::Prompt), uint(102), "IconName::Prompt");
+        assert_eq!(enc(&IconName::Puzzle), uint(103), "IconName::Puzzle");
+        assert_eq!(enc(&IconName::Question), uint(104), "IconName::Question");
+        assert_eq!(enc(&IconName::RagDb), uint(105), "IconName::RagDb");
+        assert_eq!(enc(&IconName::Ram), uint(106), "IconName::Ram");
+        assert_eq!(enc(&IconName::Record), uint(107), "IconName::Record");
+        assert_eq!(enc(&IconName::RecordDot), uint(108), "IconName::RecordDot");
+        assert_eq!(enc(&IconName::Refresh), uint(109), "IconName::Refresh");
+        assert_eq!(enc(&IconName::Registry), uint(110), "IconName::Registry");
+        assert_eq!(enc(&IconName::Rotate), uint(111), "IconName::Rotate");
+        assert_eq!(enc(&IconName::Rules), uint(112), "IconName::Rules");
+        assert_eq!(enc(&IconName::Save), uint(113), "IconName::Save");
+        assert_eq!(enc(&IconName::Search), uint(114), "IconName::Search");
+        assert_eq!(enc(&IconName::Send), uint(115), "IconName::Send");
+        assert_eq!(enc(&IconName::Services), uint(116), "IconName::Services");
+        assert_eq!(enc(&IconName::Settings), uint(117), "IconName::Settings");
+        assert_eq!(enc(&IconName::Settings2), uint(118), "IconName::Settings2");
+        assert_eq!(enc(&IconName::Share), uint(119), "IconName::Share");
+        assert_eq!(enc(&IconName::Shield), uint(120), "IconName::Shield");
+        assert_eq!(enc(&IconName::Sparkle), uint(121), "IconName::Sparkle");
+        assert_eq!(enc(&IconName::Speaker), uint(122), "IconName::Speaker");
+        assert_eq!(
+            enc(&IconName::SpeakerAlt),
+            uint(123),
+            "IconName::SpeakerAlt"
+        );
+        assert_eq!(enc(&IconName::Star), uint(124), "IconName::Star");
+        assert_eq!(enc(&IconName::Stop), uint(125), "IconName::Stop");
+        assert_eq!(enc(&IconName::Success), uint(126), "IconName::Success");
+        assert_eq!(enc(&IconName::Transform), uint(127), "IconName::Transform");
+        assert_eq!(enc(&IconName::Trash), uint(128), "IconName::Trash");
+        assert_eq!(enc(&IconName::Trend), uint(129), "IconName::Trend");
+        assert_eq!(enc(&IconName::Unlock), uint(130), "IconName::Unlock");
+        assert_eq!(enc(&IconName::Unlocked), uint(131), "IconName::Unlocked");
+        assert_eq!(enc(&IconName::User), uint(132), "IconName::User");
+        assert_eq!(enc(&IconName::Users), uint(133), "IconName::Users");
+        assert_eq!(enc(&IconName::Vehicle), uint(134), "IconName::Vehicle");
+        assert_eq!(enc(&IconName::Video), uint(135), "IconName::Video");
+        assert_eq!(enc(&IconName::Volume), uint(136), "IconName::Volume");
+        assert_eq!(enc(&IconName::Warning), uint(137), "IconName::Warning");
+        assert_eq!(
+            enc(&IconName::WorkflowApp),
+            uint(138),
+            "IconName::WorkflowApp"
+        );
+        assert_eq!(enc(&IconName::X), uint(139), "IconName::X");
+        assert_eq!(enc(&IconName::Zap), uint(140), "IconName::Zap");
+        assert_eq!(enc(&IconName::Zones), uint(141), "IconName::Zones");
+        assert_eq!(enc(&IconName::PanelLeft), uint(142), "IconName::PanelLeft");
+        assert_eq!(
+            enc(&IconName::PanelRight),
+            uint(143),
+            "IconName::PanelRight"
+        );
+        assert_eq!(enc(&IconName::Sort), uint(144), "IconName::Sort");
+        assert_eq!(enc(&IconName::Hash), uint(145), "IconName::Hash");
+        assert_eq!(enc(&IconName::Focus), uint(146), "IconName::Focus");
+        assert_eq!(enc(&ResumeMode::Replay), uint(0), "ResumeMode::Replay");
+        assert_eq!(enc(&ResumeMode::Snapshot), uint(1), "ResumeMode::Snapshot");
+        assert_eq!(
+            enc(&SessionEndCode::UserInitiated),
+            uint(0),
+            "SessionEndCode::UserInitiated"
+        );
+        assert_eq!(
+            enc(&SessionEndCode::ServerShutdown),
+            uint(1),
+            "SessionEndCode::ServerShutdown"
+        );
+        assert_eq!(
+            enc(&SessionEndCode::IdleTimeout),
+            uint(2),
+            "SessionEndCode::IdleTimeout"
+        );
+        assert_eq!(
+            enc(&SessionEndCode::ProtocolError),
+            uint(3),
+            "SessionEndCode::ProtocolError"
+        );
+        assert_eq!(
+            enc(&SessionEndCode::AuthExpired),
+            uint(4),
+            "SessionEndCode::AuthExpired"
+        );
+        assert_eq!(
+            enc(&SessionEndCode::Replaced),
+            uint(5),
+            "SessionEndCode::Replaced"
+        );
+        assert_eq!(
+            enc(&GrantRationale::InitialAdvertise),
+            uint(0),
+            "GrantRationale::InitialAdvertise"
+        );
+        assert_eq!(
+            enc(&GrantRationale::Refill),
+            uint(1),
+            "GrantRationale::Refill"
+        );
+        assert_eq!(
+            enc(&GrantRationale::Recovery),
+            uint(2),
+            "GrantRationale::Recovery"
+        );
+        assert_eq!(
+            enc(&BackpressureSeverity::Warn),
+            uint(0),
+            "BackpressureSeverity::Warn"
+        );
+        assert_eq!(
+            enc(&BackpressureSeverity::Critical),
+            uint(1),
+            "BackpressureSeverity::Critical"
+        );
+        assert_eq!(enc(&ActionLane::Serial), uint(0), "ActionLane::Serial");
+        assert_eq!(enc(&ActionLane::Latest), uint(1), "ActionLane::Latest");
+        assert_eq!(enc(&ActionLane::Stream), uint(2), "ActionLane::Stream");
     }
 }
