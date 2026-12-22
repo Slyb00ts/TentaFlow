@@ -26,12 +26,14 @@ import {
 import { measureItemHeight, getDefaultFont, getDefaultLineHeight } from '/js/lib/text-measure.js';
 import { createVirtualList } from '/js/lib/virtual-list.js';
 import { renderMarkdown, extractPlainText } from '/js/lib/md-lite.js';
+import { splitToolText } from '/js/lib/chat-tool-text.js';
 import { DecodeMeter, SessionMetrics, sparkMarkup, fmtRate } from '/js/lib/chat-metrics.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import FaceBackground from '/js/modules/faceBackground.js';
 import { AudioPipeline } from '/js/modules/chat-audio.js';
 import { createAudioView } from '/js/modules/chat-audio-view.js';
 import '/js/components/tf-agent-activity.js';
+import '/js/components/tf-disclosure.js';
 import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
 import { protectionStop } from '/js/lib/protection-stop.js';
 import { downloadGenerated, openGeneratedPdf, formatTag, formatSize } from '/js/lib/generated-documents.js';
@@ -64,6 +66,7 @@ const USER_BUBBLE_MAX = 640;
 const USER_BUBBLE_PADDING_PX = 28;
 const FENCE_HEADER_PX = 30;
 const THINK_COLLAPSED_PX = 40;
+const TOOL_TEXT_COLLAPSED_PX = 46;
 // One generated-file card under an answer (name, size line, buttons, gap).
 const DOCUMENT_CARD_PX = 72;
 
@@ -192,7 +195,7 @@ function closeHistory() {
   menuConvId = null;
   nextMsgId = 1;
   metricsByConv.clear();
-  thinkOpenState.clear();
+  foldOpenState.clear();
   searchFilter = '';
   userInitials = '?';
 }
@@ -383,14 +386,12 @@ function closeDrawer() {
 
 // ---- Message rendering ---------------------------------------------------
 
-// Persisted <think> open state per (msgId, blockIdx): the virtualizer re-renders
-// bubbles on scroll, and without this map a `<details>` would lose `open`.
-const thinkOpenState = new Map();
-
-function getThinkOpenState(key) {
-  if (!key) return undefined;
-  return thinkOpenState.has(key) ? thinkOpenState.get(key) : undefined;
-}
+// Which folds of the answers are open: <think> blocks (keyed by lib/md-lite.js) and tool calls
+// written as text. The virtualizer re-renders bubbles on scroll, and without this map a fold
+// would lose `open`.
+const foldOpenState = new Map();
+const FOLDS = '[data-think-key], [data-fold-key]';
+const foldKey = (el) => el?.dataset?.thinkKey ?? el?.dataset?.foldKey;
 
 function whoLine(msg) {
   const name = msg.role === 'user' ? t('you') : t('assistant');
@@ -459,6 +460,19 @@ function runButton(runId) {
     : '';
 }
 
+// Tool calls the model wrote as text above its answer. Folded, so that the answer is not lost
+// below them; when there is nothing below, they are what the reader gets to see.
+function toolText(msg, { calls, notation }, alone) {
+  const key = `tools-${msg.id}`;
+  const open = foldOpenState.get(key) ?? alone;
+  const about = sentences(t('tool_text_note'), canOpenRuns && t('tool_text_events'));
+  return `
+    <tf-disclosure class="chat-tool-text" data-fold-key="${key}" label="${escapeHtml(t('tool_text', { count: calls }))}"${open ? ' open' : ''}>
+      <p>${escapeHtml(about)}</p>
+      <pre>${escapeHtml(notation.trim())}</pre>
+    </tf-disclosure>`;
+}
+
 // The text of an answer on screen. While a question is asked again, its answer stays in sight
 // until the new one has a first word.
 function shownText(msg) {
@@ -496,7 +510,8 @@ function notice({ tone, icon, title, message }, actions = '') {
 const sentences = (...parts) => parts.filter(Boolean).join(' ');
 
 // What there is to say about an answer that is not simply there; null for one that is.
-function answerState(msg, action) {
+// `notationOnly`: its whole text is tool calls written down.
+function answerState(msg, action, notationOnly) {
   if (msg.check === 'running') return { tone: 'info', title: t('check_running'), message: t('check_running_text') };
   if (msg.check === 'failed') return { tone: 'warning', title: t('check_failed'), message: t('check_failed_text') };
   const after = sentences(msg.unsaved && t('outside'), action === 'anew' && t('ask_anew_hint'));
@@ -515,6 +530,7 @@ function answerState(msg, action) {
     };
   }
   if (msg.stopped) return { tone: 'info', title: t('stopped'), message: after };
+  if (notationOnly && !msg.documents?.length) return { tone: 'warning', title: t('tool_text_only'), message: sentences(t('tool_text_only_text'), after) };
   return null;
 }
 
@@ -582,10 +598,11 @@ function renderMessage(msg) {
       </div>`;
   }
   const conv = activeConv();
-  const text = shownText(msg);
-  const hasText = text.length > 0;
+  const written = splitToolText(shownText(msg), { streaming });
+  const hasText = written.rest.trim().length > 0;
+  const notationOnly = written.calls > 0 && !hasText;
   const body = hasText
-    ? renderMarkdown(text, { streaming, thinkKeyPrefix: String(msg.id), getThinkOpen: getThinkOpenState })
+    ? renderMarkdown(written.rest, { streaming, thinkKeyPrefix: String(msg.id), getThinkOpen: (key) => foldOpenState.get(key) })
     : '';
   const caret = streaming ? '<span class="chat-caret"></span>' : '';
   // The caret has to sit inside the last block, or it lands on a line of its own.
@@ -607,13 +624,14 @@ function renderMessage(msg) {
     ? `<div class="chat-status" role="status" aria-live="polite">${dots}${status}</div>`
     : '';
   const action = quiet ? null : answerAction(conv, msg);
-  const state = quiet ? null : answerState(msg, action);
+  const state = quiet ? null : answerState(msg, action, notationOnly);
   const chips = msg.check || msg.failed ? '' : metaChips(msg);
   return `
     <div class="chat-msg ai${enterClass(msg)}" data-msg-id="${msg.id}">
       <div class="chat-msg__av" aria-hidden="true">${sprite('sparkles')}</div>
       <div class="chat-msg__body">
         <div class="chat-msg__who">${whoLine(msg)}</div>
+        ${written.calls ? toolText(msg, written, notationOnly && !streaming) : ''}
         <div class="chat-msg__txt">${bodyWithCaret}</div>
         ${waiting}
         ${streaming ? '' : documentCards(msg)}
@@ -633,9 +651,9 @@ function itemHeight(msg) {
   const isUser = msg.role === 'user';
   const colWidth = inner - AVATAR_AND_GAP_PX;
   const bubbleMax = isUser ? Math.min(USER_BUBBLE_MAX, colWidth * 0.8) - USER_BUBBLE_PADDING_PX : colWidth;
-  const text = shownText(msg);
+  const { calls, rest: text } = isUser ? { calls: 0, rest: shownText(msg) } : splitToolText(shownText(msg));
 
-  let extra = 0;
+  let extra = calls ? TOOL_TEXT_COLLAPSED_PX : 0;
   let measured = text;
   if (!isUser) {
     extra += Math.floor((text.match(/```/g) || []).length / 2) * FENCE_HEADER_PX;
@@ -673,15 +691,16 @@ function computeInnerWidth(host) {
   return Math.max(80, host.clientWidth - pl - pr);
 }
 
-// Delegated `toggle` listener on <details data-think-key>, bound once per host.
-function ensureThinkToggleListener(host) {
-  if (!host || host.dataset.thinkToggleBound === '1') return;
-  host.dataset.thinkToggleBound = '1';
-  host.addEventListener('toggle', (e) => {
-    const det = e.target;
-    if (!(det instanceof HTMLDetailsElement)) return;
-    const key = det.getAttribute('data-think-key');
-    if (key) thinkOpenState.set(key, det.open);
+// Delegated `toggle` listener of the folds, bound once per host.
+function ensureFoldListener(host) {
+  if (!host || host.dataset.foldToggleBound === '1') return;
+  host.dataset.foldToggleBound = '1';
+  host.addEventListener('toggle', ({ target }) => {
+    const key = foldKey(target);
+    // A fold drawn open reports that too, on every token of an answer being written.
+    if (!key || foldOpenState.get(key) === target.open) return;
+    foldOpenState.set(key, target.open);
+    vlist?.remeasure();
   }, true);
 }
 
@@ -726,7 +745,7 @@ function mountBody() {
 function mountVList(conv) {
   const host = byId('chat-body');
   if (!host) return;
-  ensureThinkToggleListener(host);
+  ensureFoldListener(host);
   listWidth = computeInnerWidth(host);
   destroyList();
   vlist = createVirtualList(host, {
@@ -793,7 +812,13 @@ function onStreamTick() {
   }
   if (!vlist) return;
   const wasPinned = vlist.pinned;
+  // The tail is drawn anew, and a fold the keyboard stands on must not drop it to the page.
+  const focused = foldKey(document.activeElement?.closest(FOLDS));
   vlist.updateTail();
+  if (focused && !document.activeElement?.closest(FOLDS)) {
+    [...byId('chat-body').querySelectorAll(FOLDS)].find((fold) => foldKey(fold) === focused)
+      ?.querySelector('summary')?.focus({ preventScroll: true });
+  }
   showNewPill(!wasPinned);
 }
 

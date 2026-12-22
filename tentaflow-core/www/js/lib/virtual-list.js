@@ -608,6 +608,12 @@ export function createVirtualList(host, opts) {
     pinned = totalHeight - (host.scrollTop + host.clientHeight) < 30;
   }
 
+  // Takes in the height of drawn rows that grew or shrank by themselves (a fold opened by the
+  // reader), without drawing them again. Rows not drawn yet are measured when they are.
+  function remeasure() {
+    if (measureHeights && lastRenderRange.start >= 0) measureRendered(lastRenderRange.start);
+  }
+
   function destroy() {
     resizeObserver.disconnect();
     host.removeEventListener('scroll', onScrollHandler);
@@ -623,6 +629,7 @@ export function createVirtualList(host, opts) {
     append,
     appendBatch,
     updateTail,
+    remeasure,
     scrollToBottom,
     scrollToIndex,
     destroy,

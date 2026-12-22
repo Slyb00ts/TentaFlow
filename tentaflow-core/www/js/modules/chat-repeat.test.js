@@ -287,6 +287,58 @@ test('a question sent right after a stop waits for the word on the answer before
   assert.equal(find('#chat-input').value, 'and the date?');
 });
 
+test('tool calls written as text stand apart from the answer, whole, and never pass for one', async () => {
+  const call = '<tool_call> {"agent_name": "general", "task": {"description": "<img src=x>"}}</tool_call>';
+  const fold = () => find('.chat-msg.ai tf-disclosure');
+  const shown = () => find('.chat-msg.ai .chat-msg__txt').textContent;
+  const copied = [];
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copied.push(text); } } });
+
+  me.orgPermissions = ['events.read'];
+  await write('and the date?');
+  await until(() => sent.length === 1);
+  const tail = () => [...host.querySelectorAll('.chat-msg.ai')].at(-1);
+  chunk({ delta: `${call}\n${call}` });
+  assert.equal(tail().querySelector('tf-disclosure').getAttribute('label'), 'Zapis narzędzi w treści odpowiedzi · 1', 'the line still being written is not taken for a whole one');
+  chunk({ delta: '\nIt is the 5th.' });
+  const summary = tail().querySelector('tf-disclosure summary');
+  assert.equal(summary.textContent, 'Zapis narzędzi w treści odpowiedzi · 2');
+  summary.focus();
+  tail().querySelector('tf-disclosure').open = true;
+  chunk({ delta: ' Of May.' });
+  assert.equal(document.activeElement, tail().querySelector('tf-disclosure summary'), 'the keyboard stays on the fold while the answer grows');
+  server = stands(sent[0].turnId, `${call}\n${call}\nIt is the 5th. Of May.`);
+  end();
+  await settled();
+  assert.deepEqual([tail().querySelector('tf-disclosure').open, tail().querySelector('pre').textContent, tail().querySelector('img')], [true, `${call}\n${call}`, null]);
+  assert.equal(tail().querySelector('.chat-msg__txt').textContent, 'It is the 5th. Of May.');
+  assert.equal(tail().querySelector('tf-alert'), null);
+  tail().querySelector('[data-act="copy"]').click();
+  assert.deepEqual(copied, [`${call}\n${call}\nIt is the 5th. Of May.`]);
+
+  // The same from the history, where the reader may open Events or not.
+  const reopen = (text) => { server = stands('turn-1', text); return open({ ...good, text }); };
+  for (const [rights, about] of [[['events.read'], /widać w Zdarzeniach\.$/], [[], /nie potwierdza, że cokolwiek uruchomiono\.$/]]) {
+    me.orgPermissions = rights;
+    await reopen(`${call}\ngood answer`);
+    assert.deepEqual([fold().open, shown()], [false, 'good answer']);
+    await until(() => about.test(find('.chat-msg.ai .chat-tool-text p').textContent));
+  }
+
+  // With nothing below it the notation is in sight, and said to be no answer.
+  await reopen(call);
+  assert.deepEqual([fold().open, fold().querySelector('pre').textContent, shown()], [true, call, '']);
+  const alert = find('.chat-msg.ai tf-alert');
+  assert.deepEqual([alert.getAttribute('tone'), alert.getAttribute('title')], ['warning', 'Brak właściwej odpowiedzi']);
+  assert.ok(alert.querySelector('[data-act="regenerate"]'));
+
+  // What a person wrote is theirs.
+  await write(`${call}\nwhat is this?`);
+  const question = () => [...host.querySelectorAll('.chat-msg.user')].at(-1);
+  await until(() => question().textContent.includes(call));
+  assert.equal(question().querySelector('tf-disclosure'), null);
+});
+
 test('word about an answer that comes after the account changed reaches nobody else', async () => {
   let tell;
   await press('regenerate');

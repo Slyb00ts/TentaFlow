@@ -260,6 +260,18 @@
 /* Captions of the shared markdown blocks, too dim there for their size. */
 .chat-msg__txt .thinking-head :is(.meta, .chev),
 .chat-msg__txt .code-head :is(.filename, .copy-btn .tf-btn) { color: var(--text-2); }
+/* Tool calls the model wrote as text: a line above the answer, with the whole text inside. */
+.chat-tool-text {
+  margin-bottom: 10px; padding: 0 12px;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.chat-tool-text .tf-disclosure__summary { width: auto; padding: 8px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-tool-text .tf-disclosure__body { margin: 0; padding-bottom: 12px; }
+.chat-tool-text .tf-disclosure__body > p { margin: 0 0 8px; }
+.chat-tool-text .tf-disclosure__body > pre { background: var(--bg); }
+@media (pointer: coarse) {
+  .chat-tool-text .tf-disclosure__summary { padding: 13px 0; }
+}
 .chat-msg__files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
 .chat-msg__files > .chat-file { min-width: 0; max-width: 320px; }
 .chat-msg__files .tf-chip { min-height: 28px; }
@@ -273,7 +285,7 @@
 .chat-file-view:focus-visible { outline: 2px solid var(--accent-1); outline-offset: 4px; }
 .chat-file-view > h3 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
 .chat-file-view > p { margin: 2px 0 10px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
-.chat-file-view > pre {
+.chat-file-view > pre, .chat-tool-text pre {
   margin: 0; padding: 12px;
   background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
   font: 400 12.5px/1.6 var(--font-mono, ui-monospace, 'JetBrains Mono', monospace); color: var(--text);
