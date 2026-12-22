@@ -1901,7 +1901,15 @@ pub fn parse_hf_config_with_override(
         }
     }
 
-    let has_vision = cfg.contains_key("vision_config")
+    // Older vision models keep the image part under a name of their own.
+    let has_vision = [
+        "vision_config",
+        "visual",
+        "img_processor",
+        "mm_vision_tower",
+    ]
+    .iter()
+    .any(|key| cfg.contains_key(*key))
         || architectures
             .iter()
             .any(|a| a.contains("ConditionalGeneration") || a.contains("Vision"));
