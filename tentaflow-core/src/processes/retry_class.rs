@@ -40,7 +40,6 @@ pub(super) fn classify_code(code: &str) -> Option<RetryClass> {
         | "SERVICE_ERROR"
         | "SERVICE_SOURCE_UNREADABLE"
         | "SERVICE_TIMEOUT"
-        | "STALE_WORKER"
         | "TOOL_BUSY"
         | "TOOL_ERROR"
         | "TOOL_UNAVAILABLE"
