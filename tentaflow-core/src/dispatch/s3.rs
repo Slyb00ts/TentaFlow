@@ -94,11 +94,12 @@ mod hosts_tests;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
-mod live;
+pub(crate) mod live;
 mod objects;
 #[cfg(test)]
 mod objects_tests;
 mod rights;
+pub(crate) use rights::known_files;
 #[cfg(test)]
 mod rights_tests;
 mod settings;
@@ -3117,6 +3118,9 @@ enum RequestScope<'a> {
     /// Keys of removed instances: scoped by their recorded organization
     /// (owner decision P17) in the handlers.
     RemovedInstances,
+    /// A bucket by its id: the handler finds its instance, and tells another
+    /// organization no more than of a bucket that is not there.
+    CataloguedBucket,
     Reply,
 }
 
@@ -3199,6 +3203,7 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::RemovedInstanceKeysExportRequest { .. }
         | P::RemovedInstanceKeysPurgeRequest { .. }
         | P::RemovedInstanceKeysPurgeStopRequest { .. } => RequestScope::RemovedInstances,
+        P::ObjectOpenableRequest { .. } => RequestScope::CataloguedBucket,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
@@ -3250,6 +3255,7 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectListResponse { .. }
         | P::ObjectVersionListResponse { .. }
         | P::ObjectHeadResponse { .. }
+        | P::ObjectOpenableResponse { .. }
         | P::ObjectPresignResponse { .. }
         | P::ObjectDeleteResponse { .. }
         | P::ObjectRestoreResponse { .. }
@@ -3584,7 +3590,15 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             bucket,
             key,
             version_id,
-        } => objects::head(ctx, instance_id, bucket, key, version_id.as_deref())?,
+            source_version,
+        } => objects::head(
+            ctx,
+            instance_id,
+            bucket,
+            key,
+            version_id.as_deref(),
+            source_version.as_deref(),
+        )?,
         P::ObjectPresignRequest {
             instance_id,
             bucket,
@@ -3712,6 +3726,11 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             subject_id,
         } => rights::of_bucket(ctx, instance_id, bucket, subject_type, subject_id)?,
         P::SharedBucketListRequest { instance_id } => rights::shared_buckets(ctx, instance_id)?,
+        P::ObjectOpenableRequest {
+            bucket_id,
+            key,
+            source_versions,
+        } => rights::openable(ctx, bucket_id, key, source_versions)?,
         P::KeyRightsRequest {
             instance_id,
             access_key_ids,
@@ -3831,6 +3850,7 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::ObjectListResponse { .. }
         | P::ObjectVersionListResponse { .. }
         | P::ObjectHeadResponse { .. }
+        | P::ObjectOpenableResponse { .. }
         | P::ObjectPresignResponse { .. }
         | P::ObjectDeleteResponse { .. }
         | P::ObjectRestoreResponse { .. }
@@ -4065,6 +4085,10 @@ s3_handler_entry!(
     "tentaflow_ws_handler_s3_shared_bucket_list"
 );
 s3_handler_entry!("S3KeyRightsRequest", "tentaflow_ws_handler_s3_key_rights");
+s3_handler_entry!(
+    "S3ObjectOpenableRequest",
+    "tentaflow_ws_handler_s3_object_openable"
+);
 s3_handler_entry!(
     "S3InstanceOverviewRequest",
     "tentaflow_ws_handler_s3_instance_overview"

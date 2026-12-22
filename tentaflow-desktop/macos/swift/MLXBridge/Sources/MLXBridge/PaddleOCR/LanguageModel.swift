@@ -3,28 +3,45 @@ import MLX
 import MLXNN
 import MLXFast
 
-public class RoPE: Module {
-    let dimensions: Int
-    let traditional: Bool
-    let base: Float
-    let scale: Float
+/// Places of a run of tokens on the time, row and column axes, in this order.
+public typealias TokenPlaces = [[Int]]
 
-    public init(dimensions: Int, traditional: Bool = false, base: Float = 10_000, scale: Float = 1.0) {
-        self.dimensions = dimensions
-        self.traditional = traditional
-        self.base = base
-        self.scale = scale
+/// Rotary positions of the language model (`apply_multimodal_rotary_pos_emb` of the reference).
+/// Each axis turns its own share of the frequencies, so the model sees where on the page a patch
+/// lies. For text the three places are equal, and this is an ordinary RoPE.
+public struct MultimodalRoPE {
+    private let frequencies: [Float]
+    private let axes: [Int]
+
+    public init(headDim: Int, base: Float, sections: [Int]) {
+        self.frequencies = stride(from: 0, to: headDim, by: 2).map {
+            1 / pow(base, Float($0) / Float(headDim))
+        }
+        self.axes = sections.enumerated().flatMap { axis, count in
+            Array(repeating: axis, count: count)
+        }
     }
 
-    public func callAsFunction(_ x: MLXArray, offset: Int = 0) -> MLXArray {
-        MLXFast.RoPE(
-            x,
-            dimensions: dimensions,
-            traditional: traditional,
-            base: base,
-            scale: scale,
-            offset: offset
-        )
+    /// Cosines and sines `[1, 1, tokens, headDim]`.
+    public func callAsFunction(_ places: TokenPlaces, dtype: DType) -> (cos: MLXArray, sin: MLXArray) {
+        let count = places[0].count
+        var angles: [Float] = []
+        angles.reserveCapacity(count * frequencies.count)
+        for token in 0..<count {
+            for (axis, frequency) in zip(axes, frequencies) {
+                angles.append(Float(places[axis][token]) * frequency)
+            }
+        }
+        let half = MLXArray(angles, [1, 1, count, frequencies.count])
+        let full = concatenated([half, half], axis: -1)
+        return (MLX.cos(full).asType(dtype), MLX.sin(full).asType(dtype))
+    }
+
+    static func rotate(_ x: MLXArray, by turn: (cos: MLXArray, sin: MLXArray)) -> MLXArray {
+        let half = x.dim(-1) / 2
+        let turned = concatenated(
+            [-x[.ellipsis, half ..< (2 * half)], x[.ellipsis, 0 ..< half]], axis: -1)
+        return x * turn.cos + turned * turn.sin
     }
 }
 
@@ -66,8 +83,6 @@ public class ERNIEAttention: Module {
     @ModuleInfo(key: "v_proj") var vProj: Linear
     @ModuleInfo(key: "o_proj") var oProj: Linear
 
-    let rope: RoPE
-
     public init(config: PaddleOCRVLTextConfig) {
         self.config = config
         self.numHeads = config.numAttentionHeads
@@ -82,19 +97,12 @@ public class ERNIEAttention: Module {
         self._vProj.wrappedValue = Linear(dim, numKVHeads * headDim, bias: false)
         self._oProj.wrappedValue = Linear(numHeads * headDim, dim, bias: false)
 
-        self.rope = RoPE(
-            dimensions: headDim,
-            traditional: false,
-            base: config.ropeTheta,
-            scale: 1.0
-        )
-
         super.init()
     }
 
     public func callAsFunction(
         _ x: MLXArray,
-        mask: MLXArray?,
+        turn: (cos: MLXArray, sin: MLXArray),
         cache: KVCache?
     ) -> MLXArray {
         let (B, L, _) = (x.dim(0), x.dim(1), x.dim(2))
@@ -107,39 +115,20 @@ public class ERNIEAttention: Module {
         keys = keys.reshaped(B, L, numKVHeads, -1).transposed(0, 2, 1, 3)
         values = values.reshaped(B, L, numKVHeads, -1).transposed(0, 2, 1, 3)
 
-        let offset = cache?.offset ?? 0
-        queries = rope(queries, offset: offset)
-        keys = rope(keys, offset: offset)
+        queries = MultimodalRoPE.rotate(queries, by: turn)
+        keys = MultimodalRoPE.rotate(keys, by: turn)
 
         if let cache = cache {
             (keys, values) = cache.update(keys: keys, values: values)
         }
 
-        if numKVHeads < numHeads {
-            let repeats = numHeads / numKVHeads
-            keys = expandedKVHeads(keys, repeats: repeats)
-            values = expandedKVHeads(values, repeats: repeats)
-        }
+        // The fused kernel never holds the whole square of attention scores, which for a page of
+        // 3600 picture tokens would take close to a gigabyte in every layer.
+        let output = MLXFast.scaledDotProductAttention(
+            queries: queries, keys: keys, values: values, scale: scale,
+            mask: L > 1 ? .causal : .none)
 
-        var scores = matmul(queries, keys.transposed(0, 1, 3, 2)) * scale
-
-        if let mask = mask {
-            scores = scores + mask
-        }
-
-        let weights = softmax(scores, axis: -1)
-        var output = matmul(weights, values)
-
-        output = output.transposed(0, 2, 1, 3).reshaped(B, L, -1)
-
-        return oProj(output)
-    }
-
-    private func expandedKVHeads(_ x: MLXArray, repeats: Int) -> MLXArray {
-        let (B, nKVHeads, L, D) = (x.dim(0), x.dim(1), x.dim(2), x.dim(3))
-        let expanded = x.expandedDimensions(axis: 2)
-        let repeated = MLX.repeated(expanded, count: repeats, axis: 2)
-        return repeated.reshaped(B, nKVHeads * repeats, L, D)
+        return oProj(output.transposed(0, 2, 1, 3).reshaped(B, L, -1))
     }
 }
 
@@ -196,10 +185,10 @@ public class ERNIEDecoderLayer: Module {
 
     public func callAsFunction(
         _ x: MLXArray,
-        mask: MLXArray?,
+        turn: (cos: MLXArray, sin: MLXArray),
         cache: KVCache?
     ) -> MLXArray {
-        var h = selfAttn(inputLayerNorm(x), mask: mask, cache: cache)
+        var h = selfAttn(inputLayerNorm(x), turn: turn, cache: cache)
         h = x + h
         let mlpOutput = mlp(postAttentionLayerNorm(h))
         return h + mlpOutput
@@ -212,9 +201,15 @@ public class ERNIEModelInner: Module {
     @ModuleInfo(key: "norm") var norm: RMSNorm
 
     let config: PaddleOCRVLTextConfig
+    private let rope: MultimodalRoPE
 
     public init(config: PaddleOCRVLTextConfig) {
         self.config = config
+        self.rope = MultimodalRoPE(
+            headDim: config.headDim,
+            base: config.ropeTheta,
+            sections: config.ropeScaling.mropeSection
+        )
 
         self._embedTokens.wrappedValue = Embedding(embeddingCount: config.vocabSize, dimensions: config.hiddenSize)
 
@@ -232,42 +227,31 @@ public class ERNIEModelInner: Module {
     public func callAsFunction(
         _ inputIds: MLXArray,
         cache: [KVCache]?
-    ) -> MLXArray {
+    ) throws -> MLXArray {
         let h = embedTokens(inputIds)
-        return forward(h, cache: cache)
+        return try forward(h, cache: cache)
     }
 
+    /// `places` is given when a picture stands among the tokens or stood before them. Without it
+    /// the tokens are text that follows the cache.
     public func forward(
         _ inputsEmbeds: MLXArray,
+        places: TokenPlaces? = nil,
         cache: [KVCache]?
-    ) -> MLXArray {
+    ) throws -> MLXArray {
         var h = inputsEmbeds
-        let mask = createAttentionMask(h: h, cache: cache)
+        let start = cache?.first?.offset ?? 0
+        let text = Array(start ..< start + h.dim(1))
+        let turn = rope(places ?? [text, text, text], dtype: h.dtype)
 
         for (i, layer) in layers.enumerated() {
-            h = layer(h, mask: mask, cache: cache?[i])
+            h = layer(h, turn: turn, cache: cache?[i])
+            // A prompt holds thousands of tokens of a picture and is evaluated like the vision
+            // tower, layer by layer. A step of the answer is one token.
+            if h.dim(1) > 1 { try checkedEval(h) }
         }
 
         return norm(h)
-    }
-
-    private func createAttentionMask(h: MLXArray, cache: [KVCache]?) -> MLXArray? {
-        let n = h.dim(1)
-        let offset = cache?.first?.offset ?? 0
-
-        if n == 1 {
-            return nil
-        }
-
-        var rinds = MLXArray(Int32(0) ..< Int32(offset + n))
-        var linds = offset != 0 ? MLXArray(Int32(offset) ..< Int32(offset + n)) : rinds
-        linds = linds[0..., .newAxis]
-        rinds = rinds[.newAxis]
-
-        let mask = linds .>= rinds
-        let additiveMask = MLX.where(mask, MLXArray(Float(0)), MLXArray(Float(-1e9)))
-
-        return additiveMask.reshaped(1, 1, n, offset + n)
     }
 
     public func getEmbedding(_ inputIds: MLXArray) -> MLXArray {
@@ -298,8 +282,8 @@ public class ERNIELanguageModel: Module {
     public func callAsFunction(
         _ inputIds: MLXArray,
         cache: [KVCache]?
-    ) -> MLXArray {
-        var out = model(inputIds, cache: cache)
+    ) throws -> MLXArray {
+        var out = try model(inputIds, cache: cache)
         out = computeLogits(out)
         return out
     }
@@ -307,8 +291,8 @@ public class ERNIELanguageModel: Module {
     public func forward(
         inputsEmbeds: MLXArray,
         cache: [KVCache]?
-    ) -> MLXArray {
-        var out = model.forward(inputsEmbeds, cache: cache)
+    ) throws -> MLXArray {
+        var out = try model.forward(inputsEmbeds, cache: cache)
         out = computeLogits(out)
         return out
     }

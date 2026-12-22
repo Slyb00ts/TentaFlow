@@ -69,10 +69,26 @@ natywnie na Apple Silicon.
 
 ### Vision / parsowanie dokumentów (dla `rag-parse`)
 
-- `paddle-ocr-mlx` - PaddleOCR-VL przez MLX, embedded na macOS/iOS. Zwraca tekst z
-  układem strony. Preset: `paddleocr-vl-mlx`.
-- `apple-ocr` - natywny OCR przez Vision (`VNRecognizeTextRequest`), bez modelu na
-  dysku i bez sieci. Preset: `apple-vision-ocr`.
+Stronę czyta wbudowany parser dokumentów albo model czatu, który przyjmuje obraz:
+
+- `paddle-ocr-mlx` - PaddleOCR-VL przez MLX, w procesie TentaFlow na Macu. Preset:
+  `paddleocr-vl-mlx`. Zawsze przepisuje całą stronę i pomija instrukcję z bloku
+  lub agenta; działa tylko limit tokenów. Czyta jedną stronę naraz i tylko na tym
+  węźle, na którym jest wdrożony. W pamięci mieści się jeden taki model: drugie
+  wdrożenie tego silnika zajmuje miejsce pierwszego. W aplikacji na iOS jeszcze
+  nie działa.
+- `qwen3-vl-mlx` - Qwen3-VL przez mlx-vlm (python-bundle). Tylko macOS (nie iOS).
+  Preset: `qwen3-vl-4b-instruct-mlx-4bit` albo większy
+  `qwen3-vl-30b-a3b-instruct-mlx-4bit`.
+
+Autorzy PaddleOCR-VL opisują go jako model czytający wycinki strony po osobnym
+wykryciu układu, a TentaFlow podaje mu całą stronę. Jakość sprawdź na własnych
+dokumentach, zwłaszcza na tabelach i układzie wielokolumnowym. Model, który nie
+doczytał strony, kończy ją błędem, więc warto dodać `qwen3-vl-mlx` jako kolejny
+cel aliasu.
+
+`apple-ocr` rozpoznaje sam tekst na obrazie i nie jest modelem czatu, więc nie
+nadaje się na cel `rag-parse`.
 
 ### Reranker (dla `rag-reranker`, opcjonalny)
 
@@ -93,7 +109,7 @@ edycję i w polu **Primary target** wskaż wdrożony serwis:
 | Alias | Podepnij do |
 |-------|-------------|
 | `rag-embeddings` | `jina-embed-mlx` (lub `jina-embed-gguf`) |
-| `rag-parse` | `paddle-ocr-mlx` (lub `apple-ocr`) |
+| `rag-parse` | `paddle-ocr-mlx` (lub `qwen3-vl-mlx`) |
 | `rag-reranker` | `jina-rerank-mlx` (lub `qwen3-rerank-mlx`) |
 | `rag-llm` | wdrożony model MLX LLM |
 
@@ -139,6 +155,12 @@ protokół):
 - **Alias „Nieaktywny" / flow się nie rozwiązuje** - alias nie ma podpiętego
   modelu (`is_active=0`). Podepnij serwis w „Aliasy & Routing" (pkt 4). Sprawdź
   szczególnie `rag-embeddings` i `rag-parse` (oba wymagane).
+- **`the model did not read the whole page: it reached the token limit`** - strona
+  nie zmieściła się w limicie odpowiedzi. Zwiększ „Maks. tokenów odpowiedzi"
+  agenta, który czyta strony, albo podepnij do `rag-parse` inny model.
+- **`document parser ... is not loaded`** - usługa `paddle-ocr-mlx` jest zatrzymana,
+  jeszcze się ładuje albo jej miejsce zajęło drugie wdrożenie tego silnika.
+  Uruchom ją ponownie w „Serwisach”.
 - **Błąd „brak CUDA" / model nie startuje** - podpięto model nemotron/NVIDIA.
   Na macOS używaj wariantów MLX lub GGUF (pkt 3).
 - **Deep-research / SearXNG** - na macOS SearXNG działa jako `python-bundle`

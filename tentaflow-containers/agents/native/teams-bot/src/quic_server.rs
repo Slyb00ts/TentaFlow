@@ -206,6 +206,33 @@ impl RouterClient {
         }
     }
 
+    /// One step of the bot's own models listening to the meeting.
+    pub async fn hearing(&self, step: HearingStep) -> Result<HearingReply> {
+        let meeting_id = self
+            .current_meeting_id()
+            .ok_or_else(|| anyhow::anyhow!("no meeting to listen to"))?;
+        let request = ModelRequest {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            payload: ModelPayload::Hearing(HearingRequest { meeting_id, step }),
+            stream: false,
+            metadata: None,
+            session_id: None,
+        };
+        match self.send_request(&request).await?.result {
+            ModelResult::Hearing(reply) => Ok(reply),
+            ModelResult::Error(e) => {
+                warn!("Core refused a hearing step: {}", e.message);
+                Ok(HearingReply::Refused)
+            }
+            _ => anyhow::bail!("unexpected reply to a hearing step"),
+        }
+    }
+
+    /// Returns once the connection to Core is gone.
+    pub async fn closed(&self) {
+        self.connection.closed().await;
+    }
+
     /// One flow turn through Core: the speech segment goes out as
     /// `FlowInvoke` (raw 16-bit PCM), Core runs the session's flow (STT → LLM →
     /// TTS) and streams the transcript, the answer text and PCM audio back.
@@ -327,11 +354,18 @@ impl Default for ContainerTransportConfig {
 /// trzymanie jej tutaj nie rywalizuje z main loopem.
 pub type PageSlot = Arc<tokio::sync::Mutex<Option<chromiumoxide::Page>>>;
 
+/// One recognized utterance for the transcript stream.
+pub struct Utterance {
+    /// `None` when Teams did not show who spoke.
+    pub speaker: Option<String>,
+    pub text: String,
+}
+
 /// Serwer iroh meeting bota.
 pub struct MeetingQuicServer {
     config: ContainerTransportConfig,
-    transcript_tx: mpsc::UnboundedSender<(String, String, u64)>,
-    transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, String, u64)>>>,
+    transcript_tx: mpsc::UnboundedSender<Utterance>,
+    transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Utterance>>>,
     router_client: Arc<tokio::sync::Mutex<Option<Arc<RouterClient>>>>,
     meeting_id: MeetingIdSlot,
     command_tx: mpsc::UnboundedSender<MeetingCommand>,
@@ -361,7 +395,7 @@ impl MeetingQuicServer {
         self.page.clone()
     }
 
-    pub fn transcript_sender(&self) -> mpsc::UnboundedSender<(String, String, u64)> {
+    pub fn transcript_sender(&self) -> mpsc::UnboundedSender<Utterance> {
         self.transcript_tx.clone()
     }
 
@@ -455,7 +489,7 @@ impl MeetingQuicServer {
     /// Obsluguje pojedyncze polaczenie od routera.
     async fn handle_connection(
         connection: Connection,
-        transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, String, u64)>>>,
+        transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Utterance>>>,
         router_client_slot: Arc<tokio::sync::Mutex<Option<Arc<RouterClient>>>>,
         meeting_id: MeetingIdSlot,
         command_tx: mpsc::UnboundedSender<MeetingCommand>,
@@ -504,7 +538,7 @@ impl MeetingQuicServer {
     async fn handle_stream(
         mut send: iroh::endpoint::SendStream,
         mut recv: iroh::endpoint::RecvStream,
-        transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, String, u64)>>>,
+        transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Utterance>>>,
         command_tx: mpsc::UnboundedSender<MeetingCommand>,
         page_slot: PageSlot,
     ) -> Result<()> {
@@ -747,14 +781,17 @@ impl MeetingQuicServer {
     async fn handle_streaming_request(
         request: &ModelRequest,
         send: &mut iroh::endpoint::SendStream,
-        transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<(String, String, u64)>>>,
+        transcript_rx: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Utterance>>>,
     ) -> Result<()> {
         let request_id = &request.request_id;
         debug!(request_id = %request_id, "Streaming: start");
 
         let mut rx = transcript_rx.lock().await;
-        while let Some((speaker, text, _timestamp_ms)) = rx.recv().await {
-            let chunk_text = format!("[{}]: {}\n", speaker, text);
+        while let Some(Utterance { speaker, text }) = rx.recv().await {
+            let chunk_text = match speaker {
+                Some(speaker) => format!("[{speaker}]: {text}\n"),
+                None => format!("{text}\n"),
+            };
             let chunk = ModelStreamChunk {
                 request_id: request_id.clone(),
                 chunk: StreamChunkType::TextDelta(chunk_text),

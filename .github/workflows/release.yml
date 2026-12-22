@@ -556,7 +556,7 @@ jobs:
           require "$OUT/tentaflow-coding-agent-bridge"
 
           # No silero_vad.onnx here: nothing in the build produces one, and
-          # Core downloads it (with the wespeaker embedding) on first start into
+          # Core downloads it on first start into
           # <data>/models/audio. `required_assets` only prefers a repo copy when
           # it is running from a source checkout, which an installation is not.
           if [ "${{ matrix.edition }}" = "full" ]; then

@@ -1965,22 +1965,21 @@ export function bridgeConsumerStop(hit) {
 export function groupsWithBridgeLabels(groups, bridges, { dropOrphans = false } = {}) {
   return (groups || []).flatMap((g) => {
     const orphan = orphanBridgeGroup(g.group, bridges);
-    if (orphan) return dropOrphans ? [] : [{ ...g, displayLabel: orphanConsumerLabel(orphan) }];
+    if (orphan) return dropOrphans ? [] : [{ ...g, displayLabel: orphanConsumerLabel() }];
     const hit = bridgeOfGroup(g.group, bridges);
     if (hit) return [{ ...g, displayLabel: bridgeConsumerLabel(hit) }];
-    const raw = /^k:[^.]+\.br-(.+)$/.exec(String(g.group));
-    return [raw ? { ...g, displayLabel: TB('integ.consumers.bridge_generic', { route: raw[1].slice(0, 8) }) } : g];
+    return [/^k:[^.]+\.br-.+$/.test(String(g.group)) ? { ...g, displayLabel: TB('integ.consumers.bridge_generic') } : g];
   });
 }
 
-/** The name of a consumer of a deleted route: "Odbiorca usuniętej trasy e01b9247". */
-export const orphanConsumerLabel = (orphan) => TB('integ.consumers.orphan_label', { route: String(orphan.routeId).slice(0, 8) });
+/** The name of a consumer of a deleted route: nothing about that route is left to name it by. */
+export const orphanConsumerLabel = () => TB('integ.consumers.orphan_label');
 
-/** What a bridge's consumer is called: the bridge and the route it carries ("Mostek x · trasa topik → miejsce"); a route not loaded yet by its short id. */
+/** What a bridge's consumer is called: the bridge and the route it carries ("Mostek x · trasa topik → miejsce"); the bridge alone while its routes are not loaded. */
 export function bridgeConsumerLabel(hit) {
   const route = (hit.bridge.routes || []).find((r) => r.routeId === hit.routeId);
-  const text = route ? `${route.topic} ${route.direction === 'in' ? '←' : '→'} ${routePlace(route)}` : hit.routeId.slice(0, 8);
-  return TB('integ.consumers.label', { bridge: hit.bridge.name, route: text });
+  if (!route) return TB('integ.consumers.label_bridge', { bridge: hit.bridge.name });
+  return TB('integ.consumers.label', { bridge: hit.bridge.name, route: `${route.topic} ${route.direction === 'in' ? '←' : '→'} ${routePlace(route)}` });
 }
 
 /** The topic rights of a general key as the "Zakres" column says them: up to `max` names, then "+N". */

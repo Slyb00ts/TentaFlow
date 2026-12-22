@@ -67,12 +67,14 @@ impl SttDispatcher for SttDispatcherImpl {
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.org_id = provenance.org_id;
+        rctx.lineage = provenance.lineage.unwrap_or_default();
         rctx.private_documents = provenance.private_documents;
         rctx.exact_model = provenance.exact_model;
         if rctx.origin == crate::flow_engine::dispatcher::FlowOrigin::Meeting {
-            if let Some(text) = req.nemotron_transcript {
+            if let Some(recognized) = req.recognized {
                 if let Some(mut capture) = crate::ml_studio::speech::Capture::begin(&rctx, &api_req) {
-                    let primary = text.clone();
+                    let primary = recognized.clone();
                     // The comparison runs off the reply path. Only an opted-in
                     // meeting sends the same audio to the configured STT alias.
                     tokio::spawn(async move {
@@ -87,13 +89,13 @@ impl SttDispatcher for SttDispatcherImpl {
                                 None
                             }
                         };
-                        capture.set_streaming_result(comparison);
-                        capture.save(&primary, Some("pl"));
+                        capture.set_streaming_result(primary.model, comparison);
+                        capture.save(&primary.text, primary.language.as_deref());
                     });
                 }
                 return Ok(SttResponse {
-                    text,
-                    detected_language: Some("pl".into()),
+                    text: recognized.text,
+                    detected_language: recognized.language,
                     ..Default::default()
                 });
             }

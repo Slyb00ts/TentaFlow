@@ -32,6 +32,7 @@ use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
+use crate::bus::evidence::Records;
 use crate::db::{repository, DbPool};
 use crate::flow_engine::dispatcher::DispatchError;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
@@ -54,12 +55,14 @@ pub trait ReactorFlowDispatch: Send + Sync {
     /// Runs `flow_id` with `initial` as the seeded entry envelope, under the
     /// finished child's principal so the reactive run is attributed to the same
     /// caller. Best-effort: a dispatch error is logged by the reactor, never
-    /// propagated to the finishing run.
+    /// propagated to the finishing run. `records` are the bus records `initial`
+    /// was built from; the model calls of the run account for them.
     async fn dispatch(
         &self,
         flow_id: String,
         initial: FlowEnvelope,
         principal: AgentPrincipal,
+        records: Option<Records>,
     ) -> anyhow::Result<()>;
 }
 
@@ -94,12 +97,13 @@ impl ReactorFlowDispatch for FlowDispatcherReactorDispatch {
         flow_id: String,
         initial: FlowEnvelope,
         principal: AgentPrincipal,
+        records: Option<Records>,
     ) -> anyhow::Result<()> {
         let dispatcher = self
             .dispatcher
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("flow dispatcher dropped (shutdown)"))?;
-        let mut meta = reactive_run_meta(uuid::Uuid::new_v4().to_string(), &principal);
+        let mut meta = reactive_run_meta(uuid::Uuid::new_v4().to_string(), &principal, records);
         meta.bus_source = bus_source_of(&initial, &principal);
         let outcome = dispatcher
             .dispatch_by_flow_id_background(
@@ -146,9 +150,13 @@ pub fn bus_source_of(
 /// correlation id. The progress sink puts the run on the `run_events`
 /// timeline (without a sink the run is silent, and a bus-triggered chain
 /// would be invisible in the Events browser).
+///
+/// `records` go to the run's lineage and not to the envelope, which any node of
+/// the run can rewrite.
 pub fn reactive_run_meta(
     request_id: String,
     principal: &AgentPrincipal,
+    records: Option<Records>,
 ) -> crate::flow_engine::dispatcher::FlowRequestMeta {
     let mut meta = crate::flow_engine::dispatcher::FlowRequestMeta::new(
         request_id,
@@ -158,6 +166,7 @@ pub fn reactive_run_meta(
     meta.user_id = principal.user_id.clone();
     meta.org_id = principal.org_id.clone();
     meta.correlation_id = principal.correlation_id.clone();
+    meta.settle.lineage.lock().records = records;
     // A bus-origin run needs no slot of its own: the bus reactor holds the permit
     // of the run it starts, and whatever else runs under that provenance (a
     // sub-agent completion reaction, an agent run the flow started) continues
@@ -377,7 +386,7 @@ skipping reactive dispatch rather than running under a guessed principal",
             let initial = seed_envelope(&event, result.as_deref());
             if let Err(e) = self
                 .dispatch
-                .dispatch(flow_id.clone(), initial, principal.clone())
+                .dispatch(flow_id.clone(), initial, principal.clone(), None)
                 .await
             {
                 tracing::warn!(

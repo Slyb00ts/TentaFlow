@@ -16,9 +16,8 @@
      this screen is read by and the dashboard tokens name none of the eight
      sources, so the four that map onto a semantic token borrow it and the
      other four are declared once here instead of being repeated as literals.
-     The tool teal and the wait hatch mirror tf-run-timeline's own aliases
-     (--tf-rt-tool, --tf-rt-wait-a/-b): a band and the ledger row describing
-     the same record must not drift apart. */
+     The wait hatch mirrors tf-run-timeline's own (--tf-rt-wait-a/-b): a band
+     and the inspector of the same record must not drift apart. */
   --ev-o-code: var(--tf-info);
   --ev-o-api: var(--tf-warning);
   --ev-o-addon: var(--tf-accent-3);
@@ -34,7 +33,6 @@
   --ev-o-bus: #a78bfa;
   --ev-o-process: #34d399;
 
-  --ev-tool: #0e7490;
   --ev-wait-a: #4b5563;
   --ev-wait-b: #374151;
   --ev-wait: repeating-linear-gradient(45deg, var(--ev-wait-a) 0 4px, var(--ev-wait-b) 4px 8px);
@@ -54,33 +52,39 @@
    insertion or attribute change inside it (~2,900 elements per addon click). */
 .main > .ev-shell { height: 100%; }
 .ev-shell {
-  display: grid; grid-template-rows: auto auto minmax(0, 1fr);
+  display: grid; grid-template-rows: auto auto auto minmax(0, 1fr);
   height: 100%; min-height: 0; min-width: 0;
 }
 
-/* ----- Filter bar -----
-   Used together with .tf-toolbar, which already pins the controls to content
-   width; this adds only the band chrome and the sticky behaviour. */
-.ev-bar {
-  padding: 10px var(--ev-gutter); row-gap: 8px;
-  background: var(--tf-bg-2); border-bottom: 1px solid var(--tf-border);
-  position: sticky; top: 0; z-index: 5;
+.ev-top {
+  position: relative;
+  z-index: 5;
+  min-width: 0;
+  background: var(--tf-bg-2);
+  border-bottom: 1px solid var(--tf-border);
 }
-/* Compact fields: the bar carries many filters at once, so the controls match
-   the 30px segmented track rather than the default 38px. */
-.ev-bar .tf-select { min-height: 30px; padding: 5px 30px 5px 12px; font-size: 12px; border-radius: var(--tf-radius-sm); }
-.ev-bar .tf-select-wrap::after { right: 11px; width: 6px; height: 6px; }
-.ev-bar .tf-searchbox { height: 30px; border-radius: var(--tf-radius-sm); }
-.ev-bar .ev-corr-input { flex: 0 1 300px; min-width: 200px; }
-.ev-bar .ev-corr-input input.tf-input { font-family: var(--ev-mono); }
+.ev-tools, .ev-fields, .ev-origins {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.ev-tools { padding: 14px var(--ev-gutter); }
+.ev-tools h1 { font-size: 19px; line-height: 1.25; font-weight: 650; letter-spacing: -.025em; margin: 0; }
+.ev-tools tf-searchbox { flex: 1 1 230px; min-width: 160px; }
+.ev-tools .tf-searchbox { height: 32px; border-radius: var(--tf-radius-sm); }
+.ev-tools tf-segmented { max-width: 100%; }
+.ev-bar { padding: 0 var(--ev-gutter) 14px; }
+.ev-origins { gap: 7px; }
+.ev-fields { margin-top: 12px; }
+.ev-fields tf-combobox { min-width: 0; flex: 1 1 205px; }
+.ev-fields .ev-corr-input { min-width: 180px; flex: 1 1 260px; }
+.ev-fields .ev-corr-input input.tf-input { font-family: var(--ev-mono); }
+
 /* The actor rows carry the API-key binding, which is the whole reason to open
-   this picker; at the toolbar's field width both the name and the binding
-   ellipsize away, so the popover keeps its own width and gives the binding a
-   line of its own. */
+   this picker; the toolbar's field is too narrow for the name and the binding,
+   so the popover keeps its own width. */
 .ev-bar tf-combobox .tf-combobox-popover { right: auto; width: 360px; max-width: 80vw; }
-.ev-bar tf-combobox .tf-combobox-option { flex-wrap: wrap; align-items: baseline; row-gap: 2px; }
-.ev-bar tf-combobox .tf-combobox-option-label { flex: 1 0 100%; white-space: normal; }
-.ev-bar tf-combobox .tf-combobox-option-desc { flex: 1 1 100%; white-space: normal; }
 
 /* ----- Origin colour -----
    .o-* sets `color`, never `background`, so one class tints a bare dot, a chip
@@ -130,49 +134,227 @@
    Layout only: the band chrome, height and interaction cursors belong to
    tf-run-timeline. .ev-plot is the host element itself, so it must not gain a
    second background or border. */
-.ev-timeline { min-width: 0; background: var(--tf-bg-2); }
+.ev-timeline { grid-row: 3; min-width: 0; background: var(--tf-bg-2); }
 .ev-plot { display: block; width: 100%; }
 
 /* ----- Content: ledger + inspector ----- */
-.ev-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; }
+.ev-body { grid-row: 4; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; }
 .ev-body.with-inspector { grid-template-columns: minmax(0, 1fr) var(--ev-inspector-w); }
 .ev-ledger { overflow: auto; min-height: 0; min-width: 0; }
 
-/* A turn boundary is a real break in the conversation, so it is a band across
-   the list rather than an indent - two adjacent requests from different turns
-   must not read as one sequence. */
-.ev-turnhead {
-  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-  padding: 9px var(--ev-gutter);
-  background: var(--tf-bg-3);
-  border-top: 2px solid var(--tf-border-hover); border-bottom: 1px solid var(--tf-border-hover);
-  font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+.ev-drill {
+  grid-row: 2;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px var(--ev-gutter);
+  border-bottom: 1px solid var(--tf-border);
+}
+.ev-path {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
   color: var(--tf-text-2);
-  position: sticky; top: 0; z-index: 2;
-  cursor: pointer;
+  font-size: 12px;
 }
-.ev-turnhead .sub {
-  font-weight: 500; text-transform: none; letter-spacing: 0;
-  color: var(--tf-text-3); display: inline-flex; align-items: center; gap: 6px;
+.ev-path > tf-button { flex: none; }
+/* With nothing chosen it holds a sentence, and a sentence wraps. */
+.ev-path-names { min-width: 0; line-height: 1.4; }
+.ev-path-names ol { display: flex; margin: 0; padding: 0; list-style: none; }
+.ev-path-names li { display: flex; flex: none; align-items: center; }
+.ev-path-names .tf-btn { max-width: 255px; }
+.ev-path-names .tf-btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ev-path-names .tf-btn[aria-current] { color: var(--tf-accent-2); }
+/* A divider stands before a name only when something visible precedes it. */
+.ev-path > tf-button:not([hidden]) ~ .ev-path-names li::before,
+.ev-path-names li:not([hidden]) ~ li::before {
+  content: '›';
+  content: '›' / '';
+  padding: 0 5px;
+  color: var(--tf-text-3);
 }
+/* The name of the chosen row takes the room that is left: more than another name may, or less. */
+.ev-path:not(.is-measured) li:last-child,
+.ev-path:not(.is-measured) li:last-child tf-button { flex: 0 1 auto; min-width: 0; }
+.ev-path:not(.is-measured) li:last-child .tf-btn { max-width: 100%; }
+.ev-path.is-measured .ev-path-names { flex: none; }
+/* The menu stays inside the window however long a name is: 30px are its frame and its distance from the edges. */
+.ev-path .tf-menu-item { box-sizing: border-box; max-width: min(340px, calc(100vw - 30px)); overflow-wrap: anywhere; }
+.ev-shell [hidden] { display: none !important; }
+.ev-ledger {
+  /* What stands beside the name, counted from the right edge of the list and not
+     of the row: a row starts further in with every level, its columns do not. */
+  --ev-columns: calc((100cqi - 2 * var(--ev-gutter)) * .58 - 358px) 132px 130px 96px;
+  container: ev-ledger / inline-size;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.ev-tree-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-height: 34px;
+  padding: 0 var(--ev-gutter);
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) var(--ev-columns);
+  background: var(--tf-bg-2);
+  border-bottom: 1px solid var(--tf-border);
+  color: var(--tf-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .025em;
+}
+.ev-tree-head > span::first-letter { text-transform: uppercase; }
+.ev-tree-head > span:last-child, .ev-tree-duration { text-align: right; }
 
-.ev-row {
-  display: grid; grid-template-columns: 54px 130px 108px minmax(0, 1fr) 84px;
-  gap: 10px; align-items: center; padding: 7px var(--ev-gutter);
-  border-bottom: 1px solid var(--tf-border); font-size: 13px; cursor: pointer;
+/* ----- Tree -----
+   A row is a grid, so a name takes a second line instead of losing its end and
+   what stands beside it keeps to the first. --ev-line is the middle of that
+   first line, where the connector meets the name. The upright part belongs to
+   the node, not to the row, so it runs on past everything open below until the
+   next call of the same level. */
+#events-tree {
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+  --ev-indent: 23px;
+  --ev-elbow: 13px;
 }
-.ev-row:hover { background: var(--tf-bg-card-hover); }
-/* Selection and hover-from-the-timeline are different states and must stay
-   distinguishable: selection is the accent, the coupled hover the softer one. */
-.ev-row[data-sel] { background: var(--tf-accent-glow); box-shadow: inset 2px 0 0 var(--tf-accent-1); }
-.ev-row.hot { background: var(--tf-bg-card-hover); box-shadow: inset 2px 0 0 var(--tf-accent-2); }
-.ev-row .ix { font-family: var(--ev-mono); font-size: 11px; color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
-.ev-row .kind { font-weight: 600; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.ev-row .who { color: var(--tf-text-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ev-row .what { color: var(--tf-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ev-row .ms {
-  text-align: right; font-family: var(--ev-mono); font-size: 12px;
-  color: var(--tf-text-2); font-variant-numeric: tabular-nums;
+#events-tree .tf-tree__node {
+  --ev-start: min(30cqi, calc(var(--tf-tree-depth) * var(--ev-indent)));
+  --ev-line: 19px;
+  --ev-stem: calc(var(--ev-gutter) + var(--ev-start) - var(--ev-elbow) - 3px);
+  position: relative;
+}
+#events-tree .tf-tree__node[data-depth="0"] { --ev-line: 24px; }
+#events-tree .tf-tree__node[data-depth="1"] { --ev-line: 21px; }
+#events-tree .tf-tree__row {
+  position: relative;
+  /* A row brought into view stops below the heading that stays at the top of the list. */
+  scroll-margin-top: 34px;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) var(--ev-columns);
+  align-items: start;
+  gap: 0;
+  min-height: 0;
+  padding: calc(var(--ev-line) - 9px) var(--ev-gutter) calc(var(--ev-line) - 9px) calc(var(--ev-gutter) + var(--ev-start));
+  line-height: 18px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tf-border) 65%, transparent);
+  border-radius: 0;
+  color: var(--tf-text-2);
+}
+#events-tree .tf-tree__caret { height: 18px; margin: 0 7px 0 0; }
+#events-tree .tf-tree__icon { grid-column: 2; margin: -2px 9px -2px 0; }
+#events-tree .tf-tree__label { grid-column: 3; padding-right: 14px; white-space: normal; overflow-wrap: anywhere; }
+#events-tree .tf-tree__node:not([data-depth="0"])::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  left: var(--ev-stem);
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--tf-border-hover);
+  pointer-events: none;
+}
+#events-tree .tf-tree__node:not([data-depth="0"]):last-child::before { bottom: auto; height: calc(var(--ev-line) - 5px); }
+#events-tree .tf-tree__node:not([data-depth="0"]) > .tf-tree__row::before {
+  content: "";
+  position: absolute;
+  left: var(--ev-stem);
+  top: calc(var(--ev-line) - 6px);
+  width: var(--ev-elbow);
+  height: 6px;
+  border: solid var(--tf-border-hover);
+  border-width: 0 0 1px 1px;
+  border-radius: 0 0 0 5px;
+}
+#events-tree .tf-tree__node[data-depth="0"] > .tf-tree__row {
+  background: var(--tf-bg-2);
+  font-weight: 600;
+  color: var(--tf-text);
+}
+#events-tree .tf-tree__node[data-depth="1"] > .tf-tree__row { font-weight: 550; color: var(--tf-text); }
+#events-tree .ev-source {
+  font-size: 11px;
+  letter-spacing: .01em;
+  font-weight: 600;
+  height: auto;
+  width: auto;
+  max-width: 10em;
+  border-radius: 5px;
+  padding: 3px 6px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#events-tree .tf-tree__row:is(.hot,:hover) { background: var(--tf-hover-wash); }
+#events-tree .tf-tree__node[data-ancestor] > .tf-tree__row { color: var(--tf-accent-2); }
+#events-tree .tf-tree__node--selected > .tf-tree__row {
+  background: var(--tf-accent-tint);
+  box-shadow: inset 3px 0 var(--tf-accent-1);
+  color: var(--tf-text);
+}
+#events-tree .tf-tree__metadata, .ev-tree-meta { display: contents; }
+.ev-tree-meta {
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--tf-text-2);
+}
+.ev-tree-meta > span { min-width: 0; overflow-wrap: anywhere; }
+.ev-tree-meta > span:not(:last-child) { padding-right: 12px; }
+.ev-tree-meta > .ev-tree-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* The model of an attempt is never cut. Its version stands beside it or whole on
+   the next line, where the dot between them falls outside and is clipped. */
+.ev-tree-attempt > .ev-tree-detail { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.ev-tree-version { position: relative; }
+.ev-tree-version::before { content: "·"; position: absolute; left: -10px; width: 10px; text-align: center; }
+.ev-tree-when { display: none; color: var(--tf-text); }
+.ev-tree-duration { font: 11px/18px var(--ev-mono); }
+.ev-tree-status[data-tone]::before {
+  content: "";
+  display: inline-block;
+  width: 6px; height: 6px;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--ev-tone, var(--tf-text-3));
+}
+.ev-tree-status[data-tone="ok"] { --ev-tone: var(--tf-success); }
+.ev-tree-status[data-tone="busy"] { --ev-tone: var(--tf-info); }
+.ev-tree-status[data-tone="warn"] { --ev-tone: var(--tf-warning); }
+.ev-tree-status[data-tone="bad"] { --ev-tone: var(--tf-danger); color: var(--tf-danger); }
+.ev-tree-warning .ev-tree-status { color: var(--tf-warning); }
+#events-more { margin: 12px var(--ev-gutter); }
+
+/* Beside the inspector or on a tablet the details move under the name, which
+   keeps the width a deep branch needs, and a conversation or a question says
+   there when it started. */
+@container ev-ledger (max-width: 880px) {
+  #events-tree, .ev-tree-head { --ev-columns: 126px 92px; }
+  #events-tree { --ev-indent: 19px; --ev-elbow: 10px; }
+  .ev-tree-head > span:is(:nth-child(2), :nth-child(4)), .ev-tree-time { display: none; }
+  .ev-tree-meta > .ev-tree-detail { grid-area: 2 / 3; margin-top: 1px; padding-right: 14px; }
+  .ev-tree-meta > .ev-tree-detail:empty { display: none; }
+  .ev-tree-when { display: inline; }
+}
+@container ev-ledger (max-width: 560px) {
+  .ev-tree-head { display: none; }
+  #events-tree { --ev-columns: 0; --ev-indent: 15px; --ev-elbow: 8px; }
+  #events-tree .tf-tree__node { --ev-line: 17px; }
+  #events-tree .tf-tree__row { scroll-margin-top: 0; }
+  #events-tree .tf-tree__metadata { display: block; grid-area: 2 / 2 / auto / -1; }
+  .ev-tree-meta { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 1px; }
+  .ev-tree-meta > span:not(:last-child) { padding-right: 0; }
+  .ev-tree-meta > span:empty { display: none; }
+  .ev-tree-meta > .ev-tree-detail { flex-basis: 100%; }
+  /* On a phone the version is read in the inspector; a screen reader still has it here. */
+  .ev-tree-version { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ev-tree-duration { margin-left: auto; }
 }
 
 /* ----- Inspector ----- */
@@ -180,19 +362,24 @@
   overflow: auto; min-height: 0; min-width: 0;
   background: var(--tf-bg-2); border-left: 1px solid var(--tf-border);
 }
-.ev-insp-head { padding: 14px var(--ev-gutter); border-bottom: 1px solid var(--tf-border); }
-.ev-insp-title { font-size: 15px; font-weight: 700; }
-.ev-insp-sub {
-  font-size: 12px; color: var(--tf-text-3); margin-top: 3px;
-  font-family: var(--ev-mono); overflow-wrap: anywhere;
+.ev-insp-head {
+  position: sticky; top: 0; z-index: 1;
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  padding: 14px var(--ev-gutter); background: var(--tf-bg-2); border-bottom: 1px solid var(--tf-border);
 }
+.ev-insp-head > div { flex: 1; min-width: 0; }
+.ev-insp-head > tf-button { margin: -3px 0; }
+.ev-insp-head > [data-fold] { display: none; margin-right: -8px; }
+.ev-insp-title { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.ev-insp-sub { font-size: 12px; color: var(--tf-text-2); margin-top: 3px; overflow-wrap: anywhere; }
 .ev-kv {
-  display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 12px;
+  display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 7px 12px;
   padding: 12px var(--ev-gutter); margin: 0; font-size: 12.5px;
 }
-.ev-kv dt { color: var(--tf-text-3); }
+.ev-kv dt { color: var(--tf-text-2); }
+.ev-kv dt::first-letter { text-transform: uppercase; }
 .ev-kv dd { margin: 0; color: var(--tf-text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.ev-kv dd .muted { color: var(--tf-text-3); }
+.ev-kv dd .muted { color: var(--tf-text-2); }
 .ev-origin { display: inline-flex; align-items: center; gap: 6px; }
 /* Nested in a section the pair list keeps only its top gap - the section
    already supplies the horizontal gutter. */
@@ -200,17 +387,17 @@
 .ev-sec { padding: 12px var(--ev-gutter); border-top: 1px solid var(--tf-border); }
 .ev-sec h4 {
   font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em;
-  color: var(--tf-text-3); margin: 0 0 7px;
+  color: var(--tf-text-2); margin: 0 0 7px;
 }
+.ev-sec .dg-linked > li:first-child { padding-top: 3px; }
+.ev-sec .dg-linked > li:last-child { padding-bottom: 0; }
+.ev-sec .dg-technical { margin-top: 0; }
+.ev-sec .dg-ids > div { grid-template-columns: minmax(0, 1fr); padding: 5px 0; }
+.ev-sec .dg-ids + .ev-pre { margin-top: 10px; }
+.ev-note { font-size: 12.5px; color: var(--tf-text-2); }
 .ev-sec-actions { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
 .ev-mono { font-family: var(--ev-mono); }
-.ev-corr-id { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-.ev-corr-chip {
-  display: inline-block; max-width: 100%; padding: 3px 10px; font-size: 11.5px;
-  color: var(--tf-text); background: var(--tf-bg-input); border: 1px solid var(--tf-border);
-  border-radius: 999px; overflow-wrap: anywhere;
-}
-.ev-corr-note { font-size: 12px; margin-top: 4px; }
+.ev-corr-note { font-size: 12px; margin-top: 4px; color: var(--tf-text-2); }
 .ev-link { color: var(--tf-accent, var(--tf-text)); text-decoration: underline; margin-left: 6px; }
 .ev-pre {
   background: var(--tf-bg-input); border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm);
@@ -221,51 +408,126 @@
 /* Stored step content: the inspector column is narrow, so the blocks get more
    height than a payload dump and scroll on their own. */
 .ev-pre.ev-io { max-height: 360px; }
-.ev-io-size { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--tf-text-3); margin-left: 6px; }
+.ev-io-size { font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--tf-text-2); }
+h4 > .ev-io-size { margin-left: 6px; }
 .ev-io-note { font-size: 11.5px; color: var(--tf-warning, var(--tf-text-3)); margin-bottom: 8px; }
 /* Chronometry bar: the same TTFT/decode split the timeline draws, restated for
    one record. Segment widths come from the data, so only the fills live here. */
-.ev-track-bar { display: flex; height: 9px; border-radius: 3px; overflow: hidden; margin-top: 4px; }
+.ev-track-bar { display: flex; height: 7px; border-radius: 4px; overflow: hidden; margin: 0 var(--ev-gutter) 14px; }
 .ev-track-bar .ttft { background: var(--ev-wait); }
 .ev-track-bar .decode { background: var(--tf-accent-1); }
-.ev-track-bar .tool { background: var(--ev-tool); }
-.ev-track-bar .err { background: var(--tf-danger); }
 
 /* ----- Empty state ----- */
-.ev-empty { padding: 28px var(--ev-gutter); text-align: center; color: var(--tf-text-3); font-size: 13px; }
+.ev-empty .tf-empty-state-message { color: var(--tf-text-2); }
 
 /* =============================================================================
    Responsive - the inspector stops being a column before the ledger columns
    start colliding, because a 380px aside over a 700px page leaves the ledger
-   unreadable first.
+   unreadable first. A short window is wide enough for both: see the end.
    ============================================================================= */
-@media (max-width: 1020px) {
+@media (max-width: 1020px) and (min-height: 521px) {
   .ev-body.with-inspector {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 45%);
+    grid-template-rows: minmax(0, 1fr) fit-content(48%);
   }
   .ev-inspector { border-left: 0; border-top: 1px solid var(--tf-border); }
-  .ev-row { grid-template-columns: 46px 118px minmax(0, 1fr) 72px; }
-  /* The model/tool name is the one column that can go: the kind cell already
-     carries the origin dot and the detail cell repeats the target. */
-  .ev-row .who { display: none; }
+}
+@media (max-width: 559px), (max-width: 1020px) and (min-height: 521px) {
+  .ev-insp-head > [data-fold] { display: inline-flex; }
+  .is-folded > .ev-inspector > :not(.ev-insp-head) { display: none; }
 }
 
 @media (max-width: 720px) {
   :root { --ev-gutter: 12px; }
-  .ev-bar { row-gap: 6px; }
-  .ev-bar > .ev-chip:last-of-type { margin-left: 0; }
-  /* Two lines per record instead of five columns: index + kind on top, detail
-     and duration under them. */
-  .ev-row {
-    grid-template-columns: 46px minmax(0, 1fr) auto;
-    grid-template-areas: "ix kind ms" ". what what";
-    row-gap: 2px;
+  .ev-tools { padding: 10px var(--ev-gutter); gap: 8px; }
+  .ev-tools tf-searchbox { order: 2; flex-basis: 100%; }
+  .ev-tools tf-segmented { order: 3; }
+  .ev-tools > .ev-chip { order: 4; }
+  #events-filters { margin-inline-start: auto; }
+  .ev-bar { max-height: 32dvh; }
+  .ev-fields tf-combobox { flex-basis: 100%; }
+  .ev-body.with-inspector { grid-template-rows: minmax(0, 1fr) fit-content(55%); }
+}
+
+@media (max-width: 720px), (max-height: 520px) {
+  /* The names stay for a screen reader; the path needs the width more. */
+  .ev-drill { gap: 2px; }
+  .ev-drill > tf-button .tf-btn { width: 36px; padding: 0; justify-content: center; }
+  .ev-drill > tf-button .tf-btn > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ev-path > tf-button .tf-btn.tf-btn-icon { width: 36px; }
+  .ev-path-names .tf-btn { padding-inline: 6px; }
+  .ev-path > tf-button:not([hidden]) ~ .ev-path-names li::before,
+  .ev-path-names li:not([hidden]) ~ li::before { padding: 0 2px; }
+  .ev-bar { overflow-y: auto; overscroll-behavior: contain; }
+  .ev-fields tf-combobox .tf-combobox-popover { position: static; max-height: 20dvh; overflow-y: auto; }
+}
+
+/* ----- A short window: a phone held sideways, a split screen, a page zoomed in -----
+   Height is what it lacks, so one bar stays above the content. Where the window is wide the
+   details stand beside the tree instead of taking its rows, and where it is narrow too they
+   open in the place of the tree. events.js asks the same two sizes. */
+@media (max-height: 520px) {
+  .ev-shell {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    /* The screen's cut-out may be on the side of the details, and the system's bar lies along the bottom. */
+    padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0;
   }
-  .ev-row .ix { grid-area: ix; }
-  .ev-row .kind { grid-area: kind; }
-  .ev-row .ms { grid-area: ms; }
-  .ev-row .what { grid-area: what; white-space: normal; overflow: visible; font-size: 12px; }
-  .ev-kv { grid-template-columns: 84px minmax(0, 1fr); }
-  .ev-body.with-inspector { grid-template-rows: minmax(0, 1fr) minmax(0, 55%); }
+
+  /* Of everything that narrows the page only its button stays, in line with the path. Open, it
+     takes the bar's place under the same button. */
+  .ev-top { grid-area: 1 / 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; }
+  .ev-tools { flex: none; gap: 6px 8px; padding: 4px 0 4px var(--ev-gutter); }
+  .ev-tools > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ev-shell:not(.is-filtering) > .ev-top > .ev-tools > :not(h1, #events-filters) { display: none; }
+  .ev-tools tf-searchbox { flex: 1 1 160px; }
+  .ev-tools > tf-chip { order: 4; }
+  #events-filters { order: -1; margin-inline-start: 0; }
+  .ev-bar { max-height: none; padding-bottom: 8px; }
+  .ev-fields tf-combobox .tf-combobox-popover { max-height: 36dvh; }
+  .ev-drill { grid-area: 1 / 2 / auto / -1; padding: 4px var(--ev-gutter) 4px 8px; background: var(--tf-bg-2); }
+  .is-filtering > .ev-top { grid-column: 1 / -1; justify-content: flex-start; }
+  .is-filtering > .ev-top > .ev-tools { padding-right: var(--ev-gutter); }
+  .is-filtering > .ev-drill { grid-area: 2 / 1 / auto / -1; padding-left: var(--ev-gutter); }
+
+  /* The time axis is as high as all that is left, so it stands in the place of the tree. */
+  .ev-body { display: contents; }
+  .ev-ledger, .ev-timeline { grid-area: 3 / 1 / auto / span 2; }
+  .ev-timeline { min-height: 0; overflow: auto; }
+  .ev-timeline:not([hidden]) + .ev-body > .ev-ledger { display: none; }
+  /* Headings scroll away with what they name; the path keeps saying what is chosen. */
+  .ev-tree-head, .ev-insp-head { position: static; }
+}
+@media (min-width: 560px) and (max-height: 520px) {
+  /* One row of the tree stays in sight under the open filters. */
+  .ev-shell.is-filtering { grid-template-rows: minmax(0, auto) auto minmax(44px, 1fr); }
+  .ev-inspector { grid-area: 3 / 3; width: clamp(272px, 42vw, var(--ev-inspector-w)); }
+  .ev-insp-head { padding-block: 10px; }
+  .ev-kv { grid-template-columns: fit-content(112px) minmax(0, 1fr); }
+}
+@media (max-width: 559px) and (max-height: 520px) {
+  #events-filters .tf-btn { width: 36px; padding: 0; justify-content: center; }
+  #events-filters .tf-btn > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  /* Folded, the details are one line under the tree: what is chosen and the way in. */
+  .ev-inspector { grid-area: 4 / 1 / auto / -1; border-left: 0; border-top: 1px solid var(--tf-border); }
+  .is-folded > .ev-inspector > .ev-insp-head { align-items: center; padding-block: 4px; border-bottom: 0; }
+  .is-folded .ev-insp-title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .is-folded .ev-insp-sub { display: none; }
+  /* Open, they have the whole place, and the way back to the row stays at their top. */
+  .with-inspector:not(.is-folded) > .ev-ledger, .ev-timeline:has(+ .with-inspector:not(.is-folded)) { display: none; }
+  .with-inspector:not(.is-folded) > .ev-inspector { grid-row: 3; display: flex; flex-direction: column; border-top: 0; }
+  .with-inspector:not(.is-folded) > .ev-inspector > * { flex: none; }
+  .with-inspector:not(.is-folded) .ev-insp-head { display: contents; }
+  .with-inspector:not(.is-folded) .ev-insp-head > div { flex: none; padding: 10px var(--ev-gutter) 0; }
+  .with-inspector:not(.is-folded) .ev-insp-head > [data-close] { display: none; }
+  .with-inspector:not(.is-folded) .ev-insp-head > [data-fold] {
+    order: -1; flex: none; position: sticky; top: 0; z-index: 1;
+    margin: 0; padding: 4px calc(var(--ev-gutter) - 10px);
+    background: var(--tf-bg-2); border-bottom: 1px solid var(--tf-border);
+  }
+
+  /* The filters have the whole place as well: under them no row would fit whole. */
+  .ev-shell.is-filtering { grid-template-rows: minmax(0, 1fr) auto; }
+  .is-filtering > .ev-timeline, .ev-shell.is-filtering > .ev-body > * { display: none; }
 }

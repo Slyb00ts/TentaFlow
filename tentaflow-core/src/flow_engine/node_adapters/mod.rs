@@ -53,6 +53,7 @@ pub mod page_detect_pages;
 pub mod patch_review;
 pub mod pdf_rasterize;
 pub mod persist_turn;
+pub mod data_protection;
 pub mod pii_filter;
 pub mod platform_switch;
 pub mod rag_followup;

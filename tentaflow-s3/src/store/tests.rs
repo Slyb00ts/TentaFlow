@@ -2189,6 +2189,7 @@ async fn a_v4_bucket_reads_the_same_after_the_v5_migration() {
              ALTER TABLE bucket_config DROP COLUMN policy;
              ALTER TABLE bucket_config DROP COLUMN public_access_block;
              ALTER TABLE versions DROP COLUMN written_by;
+             ALTER TABLE versions DROP COLUMN object_id;
              PRAGMA user_version = 4;",
         )
         .unwrap();
@@ -4253,6 +4254,7 @@ async fn a_v5_orphan_is_registered_under_a_name_given_by_hand() {
              DROP TABLE audit_outbox;
              ALTER TABLE bucket_config DROP COLUMN policy_principals;
              ALTER TABLE versions DROP COLUMN written_by;
+             ALTER TABLE versions DROP COLUMN object_id;
              PRAGMA user_version = 5;",
         )
         .unwrap();
@@ -4591,4 +4593,106 @@ async fn a_repair_leaves_a_readable_policy_alone() {
     let repaired = e.repair_bucket_policy("b", Some(&mine), None).await;
     repaired.unwrap();
     assert_eq!(text().await.unwrap().as_deref(), Some(mine.as_str()));
+}
+
+/// The host's register of documents tells objects and their contents apart by
+/// these ids: an overwrite is another write of the same object, a name used
+/// again after a deletion is another object, and a file brought back is the
+/// one it was. A database from before the ids were kept follows the same rules.
+#[tokio::test]
+async fn an_object_keeps_its_identity_until_it_is_deleted() {
+    use super::engine::SseRequest;
+    use super::inventory::{After, HeldObject};
+    use super::sse::CustomerKey;
+    async fn held(e: &Engine, id: &str) -> HeldObject {
+        let all = After::Key(String::new());
+        let mut found = e.held_objects("b", id, all, 10).await.unwrap();
+        assert_eq!(found.len(), 1);
+        found.pop().unwrap()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    let id = e
+        .create_bucket("b", &owner(), false)
+        .await
+        .unwrap()
+        .bucket_id;
+    let write = |data: &'static [u8]| {
+        let e = e.clone();
+        async move { e.put_object("b", "k", body(data), put(data)).await.unwrap() }
+    };
+    let read = |write_id: String, limit| {
+        let (e, id) = (e.clone(), id.clone());
+        async move { e.read_held("b", &id, "k", &write_id, limit).await }
+    };
+
+    write(b"first").await;
+    // As a database upgraded from v8 has it.
+    raw_db(&e, &id)
+        .execute("UPDATE versions SET object_id = NULL", [])
+        .unwrap();
+    let first = held(&e, &id).await;
+    let before = e.bucket_mark("b", &id).await.unwrap();
+    write(b"second").await;
+    let second = held(&e, &id).await;
+    assert_ne!(e.bucket_mark("b", &id).await.unwrap(), before);
+    assert_eq!(second.object_id, first.object_id);
+    assert_ne!(second.write_id, first.write_id);
+    // The content of a write that is gone is never another one's.
+    let gone = read(first.write_id.clone(), 100).await;
+    assert!(matches!(gone, Err(Error::NoSuchVersion)));
+    let content = read(second.write_id.clone(), 6).await.unwrap();
+    assert_eq!(content, b"second");
+    let large = read(second.write_id.clone(), 5).await;
+    assert!(matches!(large, Err(Error::EntityTooLarge)));
+
+    let before = e.bucket_mark("b", &id).await.unwrap();
+    e.delete_object("b", "k", None, false, None).await.unwrap();
+    assert_ne!(e.bucket_mark("b", &id).await.unwrap(), before);
+    let keys = || vec!["k".to_string()];
+    assert_eq!(
+        e.held_ids("b", &id, keys()).await.unwrap(),
+        vec![None::<String>]
+    );
+    write(b"second").await;
+    let again = held(&e, &id).await;
+    assert_ne!(again.object_id, second.object_id);
+
+    e.put_bucket_versioning("b", Versioning::Enabled, None)
+        .await
+        .unwrap();
+    write(b"third").await;
+    let third = held(&e, &id).await;
+    assert_eq!(third.object_id, again.object_id);
+    let marker = e.delete_object("b", "k", None, false, None).await.unwrap();
+    assert_eq!(
+        e.held_ids("b", &id, keys()).await.unwrap(),
+        vec![None::<String>]
+    );
+    e.delete_object("b", "k", marker.version_id, false, None)
+        .await
+        .unwrap();
+    assert!(held(&e, &id).await == third);
+
+    let sealed = PutParams {
+        sse: SseRequest::Customer(CustomerKey::from_bytes([7; 32])),
+        ..put(b"sealed")
+    };
+    e.put_object("b", "k", body(b"sealed"), sealed)
+        .await
+        .unwrap();
+    let sealed = held(&e, &id).await;
+    assert!(sealed.customer_key && !third.customer_key);
+    assert!(read(sealed.write_id.clone(), 100).await.is_err());
+    // Later than the last write seen: only what was written since.
+    let since = After::Write(third.modified_ms - 1, String::new());
+    assert_eq!(e.held_objects("b", &id, since, 10).await.unwrap().len(), 1);
+    let none = After::Write(sealed.modified_ms, sealed.key.clone());
+    assert!(e.held_objects("b", &id, none, 10).await.unwrap().is_empty());
+
+    let other = e.held_ids("b", "00ff", keys()).await;
+    assert!(matches!(other, Err(Error::NoSuchBucket)));
+    e.close();
+    let stopped = read(sealed.write_id.clone(), 100).await;
+    assert!(matches!(stopped, Err(Error::Stopped)));
 }

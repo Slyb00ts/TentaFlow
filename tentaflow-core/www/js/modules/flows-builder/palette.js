@@ -32,7 +32,7 @@ function catFor(tpl) {
   if (['memory','conversation_history','session_context','speaker_context','memory_analyzer','persist_turn'].includes(t)) return 'memory';
   if (['condition','switch'].includes(t)) return 'logic';
   if (['template','transform','router'].includes(t)) return 'transform';
-  if (['pii_filter','tts_clean'].includes(t)) return 'filter';
+  if (['data_protection', 'pii_filter', 'tts_clean'].includes(t)) return 'filter';
   if (['output','end'].includes(t)) return 'output';
   // Harness background blocks group under "service" (closest existing category).
   if (['spawn','await_subagents','subagent_status','interval'].includes(t)) return 'service';

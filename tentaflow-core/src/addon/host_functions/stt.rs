@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: addon/host_functions/stt.rs
 // Opis: Host function STT - transkrypcja audio przez te sama sciezke co node
-//       stt flow engine (Router::route_audio_transcription_for_user →
+//       stt flow engine (Router::route_audio_transcription_in_context →
 //       FlowDispatcher → SttDispatcher → executor.execute_stt).
 // Uprawnienia: "stt" (fail-closed, audit log per outcome). Audio inline z
 //       pamieci gościa z limitem PayloadKind::AudioInline (25 MiB).
@@ -177,12 +177,18 @@ pub fn stt_transcribe_v1(
     // Most async→sync jak w llm_generate - TA SAMA sciezka co node stt
     // (FlowDispatcher: jawny flow albo direct STT execution).
     let result = tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(router.route_audio_transcription_for_user(
+        tokio::runtime::Handle::current().block_on(router.route_audio_transcription_in_context(
             request,
             None,
             call_provenance.origin,
             call_provenance.actor_for(&addon_id),
             false,
+            Some(crate::compliance::ai_gateway::AiGatewayContext {
+                parent_run: call_provenance.parent.clone(),
+                caller: Some(call_provenance.caller(&addon_id)),
+                org_id: caller.data().org_id.clone(),
+                ..Default::default()
+            }),
         ))
     });
 

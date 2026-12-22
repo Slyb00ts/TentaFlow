@@ -3,12 +3,14 @@
 // Description: <tf-checkbox> - styled checkbox with checked, indeterminate and
 //              disabled states and an optional second line (`description`)
 //              under the label. Emits 'change' with detail.checked.
+//              `aria-label` replaces the label for screen readers where the
+//              same label repeats in several groups.
 // Example: <tf-checkbox label="Accept terms" checked></tf-checkbox>
 //          <tf-checkbox label="Reads messages" description="Fetches the messages of this topic."></tf-checkbox>
 // =============================================================================
 
 class TfCheckbox extends HTMLElement {
-  static get observedAttributes() { return ['checked', 'label', 'description', 'disabled', 'indeterminate']; }
+  static get observedAttributes() { return ['checked', 'label', 'aria-label', 'description', 'disabled', 'indeterminate']; }
 
   constructor() {
     super();
@@ -78,6 +80,9 @@ class TfCheckbox extends HTMLElement {
     const indeterminate = this.hasAttribute('indeterminate');
 
     this._textEl.textContent = labelText;
+    const name = this.getAttribute('aria-label') || labelText;
+    if (name) this._input.setAttribute('aria-label', name);
+    else this._input.removeAttribute('aria-label');
     const description = this.getAttribute('description') || '';
     this._descEl.textContent = description;
     this._descEl.hidden = !description;

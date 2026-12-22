@@ -106,6 +106,7 @@ pub trait AddonExports: Send + Sync {
     fn transcribe(
         &self,
         addon_id: &str,
+        org_id: &str,
         user_id: &str,
         audio: Vec<u8>,
         mime: &str,

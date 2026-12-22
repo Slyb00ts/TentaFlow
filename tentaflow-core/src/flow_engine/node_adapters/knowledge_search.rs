@@ -138,7 +138,7 @@ impl KnowledgeSearchNodeAdapter {
             .search(
                 &ctx.vectors,
                 Self::user_scope(ctx)?,
-                &query,
+                &ctx.excerpts().question(ctx, &query),
                 &query_vec,
                 &source_ids,
                 top_k,
@@ -147,6 +147,10 @@ impl KnowledgeSearchNodeAdapter {
 
         // Real retrieval hits feed the citations meta the output node and the
         // project chat consume - same channel the `vector` node uses.
+        out.passages.extend(hits.iter().map(|hit| {
+            let text = hit.text.chars().take(knowledge::DEFAULT_SNIPPET_CHARS).collect::<String>();
+            crate::compliance::governance::passages::Passage::selected(hit,&text)
+        }));
         out.meta.insert(
             "rag_citations".to_string(),
             knowledge::citations_json(&hits, knowledge::DEFAULT_SNIPPET_CHARS),
@@ -155,10 +159,12 @@ impl KnowledgeSearchNodeAdapter {
         // appends Text), so the retrieved passages ground the model through
         // `context.system_prompts` - the same channel the `memory` node uses.
         if !hits.is_empty() {
-            out.context.system_prompts.push(knowledge::context_block(
-                &hits,
-                knowledge::DEFAULT_SNIPPET_CHARS,
-            ));
+            let (block, passages) =
+                knowledge::context_block(&hits, knowledge::DEFAULT_SNIPPET_CHARS);
+            let handles = hits.iter().map(|hit| hit.handle.clone()).collect();
+            ctx.protect_documents();
+            ctx.excerpts().quote_parts(ctx, &handles, &block, passages);
+            out.context.system_prompts.push(block);
         }
         out.payload = FlowValue::Json(knowledge::hits_to_json(
             &hits,

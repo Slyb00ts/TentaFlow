@@ -30,7 +30,7 @@
 - The firewall self-check runs on its own thread: its UAC prompt waits for a human, and the
   listeners must not.
 - **Release archives** come from `.github/workflows/build-windows.yml` (called by
-  `release.yml`, and run alone when a Windows build input changes on main), which runs the
+  `release.yml`, or started by hand), which runs the
   developer scripts themselves - `setup.ps1` → `build-all.ps1` → `build.ps1` - so CI proves
   them. `full-cuda13` pairs the CUDA llama.cpp/whisper variant with `--features gpu-vulkan`
   and the CPU ONNX Runtime (`ONNXRUNTIME_GPU=0`, which `build-all.ps1` honours), like the Linux

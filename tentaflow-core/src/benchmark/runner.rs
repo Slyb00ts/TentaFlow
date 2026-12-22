@@ -12,7 +12,7 @@ use crate::db::DbPool;
 
 use super::client::BenchClient;
 use super::db::{finish_benchmark_run, get_benchmark, insert_benchmark_result};
-use super::local::LocalRunner;
+use super::local::BenchmarkRuntime;
 use super::scenarios::{self, VariantOutcome};
 use super::stats;
 use super::types::{
@@ -29,15 +29,13 @@ pub type ProgressFn = Arc<dyn Fn(BenchEvent) + Send + Sync>;
 /// Cancellation: `cancel` is checked between requests; a cancelled run keeps
 /// the results persisted so far and finishes with status 'cancelled'.
 ///
-/// `local` carries the in-process path (see `LocalRunner`); `None` disables
-/// in-process targets with an explicit error rather than a silent skip.
 pub async fn run_benchmark(
     db: DbPool,
     org_id: &str,
     benchmark_id: &str,
     run_id: &str,
     cipher: &SettingsCipher,
-    local: Option<LocalRunner>,
+    runtime: BenchmarkRuntime,
     cancel: Arc<AtomicBool>,
     progress: ProgressFn,
 ) -> Result<()> {
@@ -47,7 +45,7 @@ pub async fn run_benchmark(
         benchmark_id,
         run_id,
         cipher,
-        local,
+        runtime,
         &cancel,
         &progress,
     )
@@ -84,7 +82,7 @@ async fn execute(
     benchmark_id: &str,
     run_id: &str,
     cipher: &SettingsCipher,
-    local: Option<LocalRunner>,
+    runtime: BenchmarkRuntime,
     cancel: &Arc<AtomicBool>,
     progress: &ProgressFn,
 ) -> Result<()> {
@@ -94,7 +92,7 @@ async fn execute(
         serde_json::from_str(&benchmark.config_json).context("invalid benchmark config_json")?;
     anyhow::ensure!(!targets.is_empty(), "benchmark has no targets");
 
-    let client = BenchClient::new(local)?;
+    let client = BenchClient::new(runtime)?;
     let timeout = Duration::from_secs(config.request_timeout_secs.max(1));
 
     for target_rec in &targets {

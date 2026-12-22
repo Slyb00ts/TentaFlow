@@ -61,6 +61,11 @@ pub struct RouteMetadata {
 /// `system` stamp the constructor argument exists to prevent.
 #[derive(Debug, Clone)]
 pub struct ExecutionContext {
+    pub(crate) lineage: crate::compliance::governance::jobs::Lineage,
+    pub(crate) operation_id: String,
+    pub(crate) target_node: Option<String>,
+    pub(crate) forwarded: Option<super::protection::forward::Permit>,
+    pub(crate) task_kind: Option<&'static str>,
     /// User identity for ACL gating. `None` is reserved for internal
     /// callers (addons, reverse mesh, translate) that bypass user-level
     /// ACL by design.
@@ -148,11 +153,27 @@ impl ExecutionContext {
     /// of silently logging `system`. A caller with genuinely no external
     /// provenance passes `FlowOrigin::System` + `FlowActor::system()`
     /// explicitly, which is a statement rather than an omission.
+    pub(crate) fn from_provenance(caller:crate::flow_engine::dispatcher::CallProvenance)->Self{
+        let mut ctx=Self::new(None,caller.origin,caller.actor);
+        ctx.org_id=caller.org_id;
+        ctx.lineage=caller.lineage.unwrap_or_default();
+        ctx.nested_in_run=caller.nested_in_run;
+        ctx.exact_model=caller.exact_model;
+        ctx.task_kind=caller.task_kind;
+        ctx.private_documents=caller.private_documents;
+        ctx
+    }
+
     pub fn new(user: Option<UserContext>, origin: FlowOrigin, actor: FlowActor) -> Self {
         Self {
+            org_id: user.as_ref().and_then(|u| u.org_id.clone()),
             user,
             addon_id: None,
-            org_id: None,
+            lineage: Default::default(),
+            operation_id: crate::compliance::governance::id(),
+            target_node: None,
+            forwarded: None,
+            task_kind: None,
             origin,
             actor,
             hop_count: 0,
@@ -175,6 +196,24 @@ impl ExecutionContext {
         self
     }
 
+    /// Makes the call part of the run an addon was called from and names the addon in its
+    /// evidence. Access keeps following `user` and `actor`: belonging to a run opens nothing the
+    /// addon could not reach alone.
+    pub(crate) fn join_run(
+        &mut self,
+        parent: Option<&crate::flow_engine::dispatchers::ParentRun>,
+        caller: Option<&crate::addon::AddonCaller>,
+    ) {
+        self.nested_in_run = parent.is_some();
+        if let Some(work) = parent.and_then(|parent| parent.work()) {
+            self.lineage = work.lineage.clone();
+            self.private_documents = work.documents.clone();
+        }
+        if let Some(caller) = caller {
+            caller.mark(&mut self.lineage);
+        }
+    }
+
     pub(crate) fn bind_flow(&self, meta: &mut crate::flow_engine::dispatcher::FlowRequestMeta) {
         meta.addon_id = self.addon_id.clone();
         meta.org_id = self.org_id.clone();
@@ -182,6 +221,10 @@ impl ExecutionContext {
         if let Some(input) = &self.private_documents {
             meta.org_id = input.org_id.clone();
             meta.settle = std::sync::Arc::new(input.for_run());
+        }
+        *meta.settle.lineage.lock() = self.lineage.clone();
+        if self.lineage.session.is_some() && !self.lineage.guest {
+            meta.session_id = self.lineage.session.clone();
         }
     }
 
@@ -296,6 +339,172 @@ mod tests {
             }
             other => panic!("expected AliasCycle, got {:?}", other),
         }
+    }
+
+    /// A task has one account and one conversation, and a call recorded under others is refused
+    /// as a conflict. So what an addon does inside a run is recorded as the run's, with the
+    /// sources of its own branch only, while its access stays its own.
+    #[test]
+    fn an_addon_inside_a_run_shares_its_evidence_and_not_its_rights() {
+        use crate::addon::AddonCallProvenance;
+        use crate::auth::actor::ActorKind;
+        use crate::compliance::ai_gateway::AiGatewayContext;
+        use crate::compliance::governance::{
+            catalog,
+            jobs::{Attempt, Evidence, Trace},
+            material::{self, Part},
+            passages::Passage,
+            Error,
+        };
+        use crate::compliance::privacy::inspection::Vault;
+        use crate::flow_engine::dispatcher::FlowRequestMeta;
+        use crate::flow_engine::dispatchers::ParentRun;
+        use crate::flow_engine::envelope::FlowEnvelope;
+        use crate::flow_engine::node_adapter::test_support::stub_ctx;
+
+        const ORG: &str = "org-default";
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        let (_, key) = crate::db::repository::create_api_key(
+            &db,
+            "verifier",
+            "sk-...abcdef",
+            "Import",
+            "general",
+            None,
+            60,
+        )
+        .unwrap();
+        let trace = |ctx: &ExecutionContext| {
+            let org = ctx.org_id.as_deref();
+            Trace::resolve(&db, "node", org, &ctx.actor, ctx.origin, &ctx.lineage).unwrap()
+        };
+        let record = |ctx: &ExecutionContext| {
+            let trace = trace(ctx);
+            let inputs = ctx.lineage.resolve_inputs(&db, &trace).unwrap();
+            let evidence = Evidence {
+                operation_id: ctx.operation_id.clone(),
+                parent_operation: None,
+                kind: "chat".into(),
+                model: "m".into(),
+                version: "1".into(),
+                version_source: "provider".into(),
+                role: "primary".into(),
+                node: "node".into(),
+                inputs: inputs.clone(),
+                personal: "no".into(),
+            };
+            let attempt = Attempt::begin(&db, &trace, evidence).expect("the account of the task");
+            attempt.finish("completed").unwrap();
+            assert_eq!(trace.performer.unwrap().id, ctx.actor.id().unwrap());
+            let who = (trace.actor_kind, trace.actor_id);
+            (trace.task_id, trace.run_id, who, inputs)
+        };
+        let direct = |ctx: &ExecutionContext| {
+            let parts = vec![Part::text("a record of another system")];
+            let handed = material::bind(&db, &trace(ctx), &ctx.lineage, parts).unwrap();
+            handed.len()
+        };
+        let addon = FlowActor::addon("addon-1");
+        // The user the worker was lent to is no reason to record, or refuse, the work of a run
+        // otherwise.
+        let provenance = AddonCallProvenance::addon().on_behalf_of(Some("someone"));
+        let called = |parent: Option<ParentRun>| {
+            let mut ctx = ExecutionContext::new(None, FlowOrigin::Bus, addon.clone())
+                .with_addon_identity(Some("addon-1".into()), Some(ORG.into()));
+            let caller = provenance.caller("addon-1");
+            ctx.join_run(parent.as_ref(), Some(&caller));
+            assert_eq!(ctx.actor, addon);
+            assert!(ctx.user.is_none() && !ctx.is_bus_service_account());
+            assert!(ctx.lineage.grants.is_empty());
+            ctx
+        };
+
+        let mut run = stub_ctx();
+        run.request_id = "run".into();
+        run.session_id = Some("talk".into());
+        run.org_id = Some(ORG.into());
+        run.origin = FlowOrigin::Bus;
+        run.actor_kind = ActorKind::ApiKey;
+        run.actor_id = Some(key.clone());
+        let given = catalog::register(
+            &db,
+            ORG,
+            catalog::Source {
+                kind: "file",
+                namespace: "project",
+                native_id: "offer",
+                name: "offer",
+                owner: None,
+                source_version: "1",
+                digest: &"1".repeat(64),
+                manifest: &serde_json::json!({}),
+            },
+        )
+        .unwrap();
+        run.settle.lineage.lock().inputs.push(given);
+        let fragment = |file: &str| Passage::part("project:p", file, 0, "text", "text");
+        let mut sibling = run.clone();
+        sibling.passages.insert(fragment("sibling"));
+        run.passages.insert(fragment("used"));
+        let own = ExecutionContext::from_provenance(run.provenance());
+        let unmasking = Vault::new(&trace(&own)).unwrap().grant("m".into(), 60);
+        run.settle.lineage.lock().grants.push(unmasking.unwrap());
+
+        let expected = record(&own);
+        assert_eq!(expected.2, ("api_key".to_owned(), key));
+        assert_eq!(expected.3.len(), 2);
+        assert_eq!(direct(&own), 0);
+
+        let block = called(Some(ParentRun::of_block(&run)));
+        assert_eq!(record(&block), expected);
+        assert_eq!(block.lineage.passages, run.passages);
+        assert_eq!(direct(&block), 1);
+
+        // The arguments of a tool are the model's own words.
+        let tool = record(&called(Some(ParentRun::of_tool(&run))));
+        assert_eq!(
+            (&tool.0, &tool.1, &tool.2),
+            (&expected.0, &expected.1, &expected.2)
+        );
+        assert!(tool.3.is_empty());
+
+        // A flow the addon starts, by either way in, and an addon called by that flow.
+        let mut resolved = FlowRequestMeta::new("nested", block.origin, addon.clone());
+        block.bind_flow(&mut resolved);
+        let mut routed = FlowRequestMeta::new("nested", block.origin, addon.clone());
+        let context = AiGatewayContext {
+            parent_run: Some(ParentRun::of_block(&run)),
+            org_id: Some(ORG.into()),
+            ..Default::default()
+        };
+        crate::routing::apply_caller_scope(&mut FlowEnvelope::empty(), &mut routed, Some(&context));
+        for meta in [resolved, routed] {
+            assert_eq!(meta.session_id, None, "the conversation is the run's");
+            let mut nested = stub_ctx();
+            nested.request_id = meta.request_id;
+            nested.org_id = meta.org_id;
+            nested.origin = meta.origin;
+            nested.actor_kind = meta.actor_kind;
+            nested.actor_id = meta.actor_id;
+            nested.settle = meta.settle;
+            let inside = ExecutionContext::from_provenance(nested.provenance());
+            assert_eq!(record(&inside), expected);
+            let deeper = called(Some(ParentRun::of_block(&nested)));
+            assert_eq!(record(&deeper), expected);
+        }
+
+        // Outside a run the same call is a request of that user, who is no member here.
+        let mut alone = called(None);
+        let refused = Trace::resolve(&db, "node", Some(ORG), &addon, alone.origin, &alone.lineage);
+        assert!(matches!(refused, Err(Error::Denied)));
+
+        alone.lineage.behalf = None;
+        let alone = record(&alone);
+        assert_ne!(alone.0, expected.0);
+        assert_eq!(alone.2, ("addon".to_owned(), "addon-1".to_owned()));
+        assert!(alone.1.is_none() && alone.3.is_empty());
     }
 
     /// RAG C2 (bug 1, recursion guard): kontekst zasiany odziedziczoną

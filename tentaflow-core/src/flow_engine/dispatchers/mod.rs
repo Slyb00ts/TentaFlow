@@ -37,7 +37,7 @@ pub use pii_rules::{PiiRule, PiiRulesStore};
 pub use progress::{NoopProgress, ParentRun, ProgressEvent, ProgressSink, SafeFailure};
 pub use prompts::PromptStore;
 pub use rerank::{RerankDispatcher, RerankRequest, RerankResponse, RerankResult};
-pub use stt::{SttDispatcher, SttRequest, SttResponse};
+pub use stt::{Recognition, SttDispatcher, SttRequest, SttResponse};
 pub use tts::{TtsDispatcher, TtsRequest, TtsResponse, TtsStreamChunk};
 pub use tts_cleaning::TtsCleaningStore;
 pub use vision::{VisionClassifyRequest, VisionDispatcher, VisionOcrRequest};

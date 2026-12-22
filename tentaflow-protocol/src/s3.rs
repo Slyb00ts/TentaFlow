@@ -648,6 +648,19 @@ pub struct S3ObjectDetail {
     /// When the cleanup rules delete the current version, and the rule.
     pub expires_at_ms: Option<i64>,
     pub expiry_rule: Option<String>,
+    /// Of this very version. The catalogue reads only current ones, so it may
+    /// know nothing about a previous one.
+    #[serde(default)]
+    pub catalogue: Option<S3CatalogueKey>,
+}
+
+/// What the data catalogue of the organization knows a file by.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3CatalogueKey {
+    pub bucket_id: String,
+    pub native_id: String,
+    /// This write of the file.
+    pub source_version: String,
 }
 
 /// A link that does one thing with one file, as the person it was made for.
@@ -1572,11 +1585,32 @@ pub enum S3Payload {
         bucket: String,
         key: String,
         version_id: Option<String>,
+        /// Instead of `version_id`: the version the data catalogue knows by
+        /// this (`S3CatalogueKey::source_version`). Refused once it is gone;
+        /// no other version is ever shown for it.
+        #[serde(default)]
+        source_version: Option<String>,
     },
     ObjectHeadResponse {
         instance_id: String,
         bucket: String,
         object: S3ObjectDetail,
+    },
+    /// Which versions of a file the caller may open now, asked by the page of
+    /// the data catalogue. It knows the bucket by its id and each version by
+    /// `S3CatalogueKey::source_version`; at most 100 of them.
+    ObjectOpenableRequest {
+        bucket_id: String,
+        key: String,
+        source_versions: Vec<String>,
+    },
+    /// Those that open, with the place to open them in. Why another one does
+    /// not (no right to it, no such version or bucket, a node that is away)
+    /// is not told, and without any the place is empty.
+    ObjectOpenableResponse {
+        instance_id: String,
+        bucket: String,
+        source_versions: Vec<String>,
     },
     /// Links the browser (or whoever gets one) uses without signing in.
     /// `operation`: `download`, `upload`, `upload_start`, `upload_part` (one

@@ -10,7 +10,9 @@
 //     2 run timeline    : iterations, tool calls, compactions, router decisions,
 //                         child spawns. The renderer is reused by Agents → Runs.
 //   Question / permission cards surface when a run enters waiting_user.
-//   Light DOM, i18n-agnostic (host passes a `labels` dict). tf-* primitives only.
+//   Light DOM, i18n-agnostic (host passes a `labels` dict; only a tool's name
+//   comes from lib/tool-names.js unless `labels.tool` knows a better one).
+//   tf-* primitives only.
 //
 //   A run row shows the time it really took and the tokens it really spent, so
 //   the widget must be hydratable from persisted rows (`setRunInfo`) and not
@@ -36,6 +38,8 @@ import '/js/components/tf-chip.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-option-row.js';
+import '/js/components/tf-tooltip.js';
+import { describeTool, keyedNameHtml } from '/js/lib/tool-names.js';
 
 function esc(value) {
   return String(value ?? '')
@@ -142,6 +146,8 @@ const DEFAULT_LABELS = {
   step_node: 'node',
   step_iteration: 'iteration',
   step_tool: 'tool',
+  // Tool key → { name, key }; `key` is empty when the name is the key itself.
+  tool: describeTool,
   step_compaction: 'context compaction',
   step_router: 'router',
   step_child: 'sub-agent',
@@ -152,6 +158,13 @@ const DEFAULT_LABELS = {
   run_status: DEFAULT_RUN_STATUS,
 };
 
+// A block added in the builder has a generated id and an installed addon a hash
+// behind its package name: neither says anything to a reader, so a block is
+// named only by an id somebody gave it and an addon only by its package.
+const GENERATED_NODE_ID = /^n_(?=[0-9a-z]*\d)[0-9a-z]{8,}/;
+const nodeText = (id) => (GENERATED_NODE_ID.test(id ?? '') ? '' : id ?? '');
+const addonText = (id) => String(id ?? '').replace(/-[0-9a-f]{8}$/, '');
+
 // A flat AgentRunEvent → a per-run step the timeline renders. Pure: shared by
 // the widget AND Agents → Runs so both contexts render an identical step.
 function eventToStep(ev, labels) {
@@ -161,14 +174,18 @@ function eventToStep(ev, labels) {
       return { tone: 'accent', kind: l.step_iteration, detail: ev.max ? `${ev.n}/${ev.max}` : String(ev.n) };
     case 'iteration_finished':
       return { tone: 'ok', kind: l.step_iteration, detail: `#${ev.n} ✓` };
-    case 'tool_call_started':
-      return { tone: 'accent', kind: l.step_tool, detail: ev.name };
-    case 'tool_call_finished':
-      return { tone: ev.status === 'ok' ? 'ok' : 'err', kind: l.step_tool, detail: `${ev.name} · ${ev.status}` };
+    case 'tool_call_started': {
+      const { name, key } = l.tool(ev.name);
+      return { tone: 'accent', kind: l.step_tool, detail: name, key };
+    }
+    case 'tool_call_finished': {
+      const { name, key } = l.tool(ev.name);
+      return { tone: ev.status === 'ok' ? 'ok' : 'err', kind: l.step_tool, detail: `${name} · ${ev.status}`, key };
+    }
     case 'map_element':
       return { tone: ev.status === 'ok' ? 'ok' : 'accent', kind: 'map', detail: `${ev.index + 1}/${ev.total} · ${ev.status}` };
     case 'compaction':
-      return { tone: 'info', kind: l.step_compaction, detail: ev.nodeId };
+      return { tone: 'info', kind: l.step_compaction, detail: nodeText(ev.nodeId) };
     case 'router_decision':
       return { tone: 'info', kind: l.step_router, detail: `${ev.selected} - ${ev.reason}` };
     case 'child_spawned':
@@ -177,14 +194,17 @@ function eventToStep(ev, labels) {
       return { tone: TERMINAL_STATUSES.has(ev.status) && ev.status !== 'completed' ? 'warn' : 'ok', kind: l.step_child, detail: runStatusText(ev.status, l) };
     case 'user_question':
       return { tone: 'warn', kind: l.step_question, detail: ev.question };
-    case 'permission_request':
-      return { tone: 'warn', kind: l.step_permission, detail: `${ev.addonId}.${ev.toolName}` };
+    case 'permission_request': {
+      // The key of a tool starts with its addon.
+      const { name, key } = l.tool(ev.toolName);
+      return { tone: 'warn', kind: l.step_permission, detail: name, key };
+    }
     case 'interaction_resolved':
       return { tone: 'info', kind: l.step_resolved, detail: ev.outcome };
     case 'node_started':
-      return { tone: 'accent', kind: l.step_node, detail: ev.nodeType || ev.nodeId };
+      return { tone: 'accent', kind: l.step_node, detail: ev.nodeType || nodeText(ev.nodeId) };
     case 'node_finished':
-      return { tone: ev.status === 'error' ? 'err' : ev.status === 'skipped' ? 'info' : 'ok', kind: l.step_node, detail: `${ev.nodeId} · ${ev.status}` };
+      return { tone: ev.status === 'error' ? 'err' : ev.status === 'skipped' ? 'info' : 'ok', kind: l.step_node, detail: [nodeText(ev.nodeId), ev.status].filter(Boolean).join(' · ') };
     default:
       return { tone: 'info', kind: ev.kind, detail: '' };
   }
@@ -298,7 +318,8 @@ class TfAgentActivity extends HTMLElement {
   }
 
   // Shared step renderer - reused by Agents → Runs (one renderer, two contexts).
-  // `steps` is an array of { tone, kind, detail, ts? }.
+  // `steps` is an array of { tone, kind, detail, key?, ts? }; `key` is the
+  // technical key behind a tool's name in `detail`.
   static renderTimeline(steps, labels) {
     const l = { ...DEFAULT_LABELS, ...(labels || {}) };
     if (!Array.isArray(steps) || !steps.length) {
@@ -307,7 +328,8 @@ class TfAgentActivity extends HTMLElement {
     const items = steps.map((s) => {
       const tone = STATUS_TONE[s.tone] ? s.tone : (s.tone || 'info');
       const ts = s.ts ? `<span class="tf-aa-step-ts">${esc(s.ts)}</span>` : '';
-      const detail = s.detail ? `<span class="tf-aa-step-detail">${esc(s.detail)}</span>` : '';
+      const shown = s.key ? keyedNameHtml(s.detail, s.key, esc(s.detail), -1) : esc(s.detail);
+      const detail = s.detail ? `<span class="tf-aa-step-detail">${shown}</span>` : '';
       return `<li class="tf-aa-step">
         <span class="tf-aa-step-dot tone-${esc(tone)}"></span>
         <span class="tf-aa-step-kind">${esc(s.kind)}</span>
@@ -421,7 +443,7 @@ class TfAgentActivity extends HTMLElement {
       if (run.status === 'waiting_user') run.status = 'running';
     }
 
-    if (ev.kind === 'tool_call_started') run.toolInFlight = ev.name || this._labels.step_tool;
+    if (ev.kind === 'tool_call_started') run.toolInFlight = this._labels.tool(ev.name).name || this._labels.step_tool;
     else if (ev.kind === 'tool_call_finished') run.toolInFlight = '';
     run.lastEventAt = Date.now();
 
@@ -738,9 +760,10 @@ class TfAgentActivity extends HTMLElement {
 
   _renderPermissionCard(run) {
     const p = run.permission;
+    const { name, key } = this._labels.tool(p.toolName);
     return `<div class="tf-aa-card tf-aa-card-perm" data-run="${esc(run.runId)}" data-interaction="${esc(p.interactionId)}">
       <div class="tf-aa-card-head">${esc(runLabel(run))}</div>
-      <div class="tf-aa-card-body">${esc(this._labels.perm_wants)} <strong>${esc(p.toolName)}</strong> ${esc(this._labels.perm_of)} <strong>${esc(p.addonId)}</strong></div>
+      <div class="tf-aa-card-body">${esc(this._labels.perm_wants)} <strong>${key ? keyedNameHtml(name, key) : esc(name)}</strong> ${esc(this._labels.perm_of)} <strong>${esc(addonText(p.addonId))}</strong></div>
       <div class="tf-aa-perm-actions">
         <tf-button variant="ghost" data-perm="deny">${esc(this._labels.perm_deny)}</tf-button>
         <tf-button variant="ghost" data-perm="allow_once">${esc(this._labels.perm_allow_once)}</tf-button>

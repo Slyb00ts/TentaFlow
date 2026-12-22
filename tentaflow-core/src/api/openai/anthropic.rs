@@ -673,11 +673,25 @@ fn error_response(status: StatusCode, error_type: &str, message: String) -> Resp
     json_response(status, bytes)
 }
 
+/// The `error.type` of a refusal of data protection, before a stream or inside it.
+fn protection_error_type(err: &crate::error::CoreError) -> &'static str {
+    match err.status_code() {
+        403 => "permission_error",
+        400..=499 => "invalid_request_error",
+        _ => "api_error",
+    }
+}
+
 /// Error answer for a failed route. A refusal by an SLA policy is a 429 with
 /// `Retry-After` and Anthropic's `rate_limit_error` type; everything else keeps
 /// the generic 500 `api_error`.
 fn route_error_response(e: &anyhow::Error) -> Response<OpenAIBody> {
     match e.downcast_ref::<crate::error::CoreError>() {
+        Some(err @ crate::error::CoreError::DataProtection { .. }) => error_response(
+            StatusCode::from_u16(err.status_code()).unwrap(),
+            protection_error_type(err),
+            err.client_message(),
+        ),
         Some(err @ crate::error::CoreError::Overloaded { .. }) => {
             let response = error_response(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -1208,9 +1222,15 @@ fn anthropic_sse_response(
             }
             Err(e) => {
                 error!("Anthropic SSE chunk: {}", e);
+                let error_type = match e.downcast_ref::<crate::error::CoreError>() {
+                    Some(err @ crate::error::CoreError::DataProtection { .. }) => {
+                        protection_error_type(err)
+                    }
+                    _ => "api_error",
+                };
                 let ev = serde_json::json!({
                     "type": "error",
-                    "error": { "type": "api_error", "message": super::server::stream_error_message(&e) }
+                    "error": { "type": error_type, "message": super::server::stream_error_message(&e) }
                 });
                 vec![Ok(sse_frame("error", &ev))]
             }

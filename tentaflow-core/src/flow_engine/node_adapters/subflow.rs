@@ -159,6 +159,7 @@ impl NodeAdapter for SubflowNodeAdapter {
         out.context = child_final.context;
         out.variables = child_final.variables;
         out.meta = child_final.meta;
+        out.releases = child_final.releases;
 
         let now_ms = ctx.clock.now_ms();
         for (key, value) in child_final.artifacts {

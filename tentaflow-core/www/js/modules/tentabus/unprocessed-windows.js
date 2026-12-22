@@ -19,6 +19,7 @@ import { T, fmtCount, fmtBytes, fmtWhen } from '/js/modules/tentabus/format.js';
 import { parseBlobRefJson } from '/js/modules/tentabus/payload.js';
 import { payloadHtml } from '/js/modules/tentabus/payload-view.js';
 import { recordSchemaHtml, wireRecordSchema } from '/js/modules/tentabus/record-schema.js';
+import { technicalHtml } from '/js/modules/tentabus/message-facts.js';
 import { TB } from '/js/modules/tentabus/bridge-model.js';
 import { reasonLabel, bridgeOriginText, bridgeWhyText, sourceText, attemptsText, receiversText, plainCheckError, groupLabel, RETRY_ALL_MAX } from '/js/modules/tentabus/unprocessed.js';
 import { windowEl, openConfirmWindow } from '/js/modules/tentabus/windows.js';
@@ -34,10 +35,9 @@ function reasonHtml(rec) {
   return escapeHtml(bridgeWhyText(rec.bridge) || reasonLabel(rec.reason));
 }
 
-function consumerHtml(rec, bridges = null) {
+function consumerHtml(rec, bridges = null, groups = null) {
   if (!rec.group) return escapeHtml(T('unprocessed.view.no_consumer'));
-  const { text, raw } = groupLabel(rec.group, bridges);
-  return `<span class="mono" title="${escapeAttr(raw)}">${escapeHtml(text)}</span>`;
+  return `<span class="mono">${escapeHtml(groupLabel(rec.group, bridges, groups))}</span>`;
 }
 
 /** The title a window gives one message: where it sits, or when it was rejected. */
@@ -47,23 +47,23 @@ export function recordTitle(rec, nowMs = Date.now()) {
 }
 
 /** The "label - value" lines of "Pokaż". */
-export function recordFacts(rec, maxAttempts, nowMs = Date.now(), bridges = null) {
+export function recordFacts(rec, maxAttempts, nowMs = Date.now(), bridges = null, groups = null) {
   const when = (ms) => (ms == null ? '-' : escapeHtml(fmtWhen(ms, nowMs)));
   // A message refused on write never reached the topic: there is no partition, number or attempt to name.
   const facts = [
     rec.atWrite
       ? [T('unprocessed.view.k_state'), escapeHtml(T('unprocessed.view.state_at_write'))]
       : [T('unprocessed.view.k_source'), escapeHtml(sourceText(rec))],
-    [T('unprocessed.view.k_consumer'), consumerHtml(rec, bridges)],
+    [T('unprocessed.view.k_consumer'), consumerHtml(rec, bridges, groups)],
     [T('unprocessed.view.k_reason'), reasonHtml(rec)],
   ];
   if (rec.bridge) facts.push([TB('dlq_origin.k_bridge'), escapeHtml(bridgeOriginText(rec.bridge) || '-')]);
   // What the pattern check reports is the validator's own technical text.
   const errorKey = rec.atWrite ? 'unprocessed.view.k_error_at_write' : 'unprocessed.view.k_error';
   if (rec.errorHidden) facts.push([T(errorKey), escapeHtml(T('unprocessed.view.error_hidden'))]);
-  else if (rec.errorMessage) {
+  else if (rec.errorMessage && !rec.withheld) {
     const plain = plainCheckError(rec.errorMessage);
-    facts.push([T(errorKey), plain ? `<span title="${escapeAttr(rec.errorMessage)}">${escapeHtml(plain)}</span>` : escapeHtml(rec.errorMessage)]);
+    facts.push([T(errorKey), plain ? `${escapeHtml(plain)}${technicalHtml([], { extra: `<pre>${escapeHtml(rec.errorMessage)}</pre>` })}` : escapeHtml(rec.errorMessage)]);
   }
   if (!rec.atWrite) facts.push([T('unprocessed.view.k_attempts'), escapeHtml(attemptsText(rec, maxAttempts))]);
   if (rec.atWrite) {
@@ -77,6 +77,7 @@ export function recordFacts(rec, maxAttempts, nowMs = Date.now(), bridges = null
 }
 
 function recordPayloadHtml(rec) {
+  if (rec.withheld) return `<div class="tb-explain-box" data-role="withheld">${escapeHtml(T('unprocessed.view.withheld'))}</div>`;
   const blob = rec.isBlobRef ? parseBlobRefJson(rec.payload) : null;
   if (blob) return `<div class="tb-explain-box">${escapeHtml(T('unprocessed.view.blob', { size: fmtBytes(blob.size_bytes), mime: blob.mime }))}</div>`;
   return payloadHtml(rec.payload, { textBytes: PAYLOAD_PREVIEW_BYTES, emptyText: T('unprocessed.view.body_empty'), role: 'payload', truncated: Boolean(rec.truncated) });
@@ -87,14 +88,14 @@ function recordPayloadHtml(rec) {
  * this reader may see it. `onRetry`/`onDiscard` (an administrator's) open
  * the matching window in its place; `null` leaves the button out.
  */
-export function openUnprocessedView({ rec, maxAttempts, onRetry = null, onDiscard = null, loadRecordSchema = null, binaryTopic = false, describeError = (e) => String(e?.message || e), nowMs = Date.now(), bridges = null }) {
+export function openUnprocessedView({ rec, maxAttempts, onRetry = null, onDiscard = null, loadRecordSchema = null, binaryTopic = false, describeError = (e) => String(e?.message || e), nowMs = Date.now(), bridges = null, groups = null }) {
   const win = windowEl({ title: recordTitle(rec, nowMs), icon: 'eye', width: 720, cls: 'tb-unp-view' });
   win.innerHTML = `
     <div slot="body" class="stack">
-      ${kv(recordFacts(rec, maxAttempts, nowMs, bridges))}
+      ${kv(recordFacts(rec, maxAttempts, nowMs, bridges, groups))}
       <div class="tb-unp-body-head"><b>${escapeHtml(T('unprocessed.view.k_body'))}</b>${rec.truncated ? ` <tf-chip size="sm" variant="outline" status="warn" label="${escapeAttr(T('unprocessed.view.truncated'))}"></tf-chip>` : ''}</div>
       ${recordPayloadHtml(rec)}
-      ${loadRecordSchema && !rec.isBlobRef ? recordSchemaHtml(rec, { empty: !rec.payload?.length, binary: binaryTopic }) : ''}
+      ${loadRecordSchema && !rec.isBlobRef && !rec.withheld ? recordSchemaHtml(rec, { empty: !rec.payload?.length, binary: binaryTopic }) : ''}
       <div class="tb-audit-banner">${sprite('shield')}<span>${escapeHtml(T('unprocessed.view.rules'))} ${escapeHtml(T('unprocessed.view.audit'))}</span></div>
     </div>
     <div slot="footer">
@@ -128,7 +129,7 @@ export function retryImpact({ topic, consumers, maxAttempts }) {
 /** The sentences under "Co się stanie po ponowieniu" of "Ponów wszystkie". */
 export function retryAllImpact({ topic, consumers, plan, maxAttempts }) {
   const lines = [T('unprocessed.retry_all.impact_back', { topic }), receiversText(consumers, plan.batch !== 1)];
-  const left = plan.atWrite + plan.rest;
+  const left = plan.atWrite + plan.withheld + plan.rest;
   lines.push(left > 0
     ? T('unprocessed.retry_all.impact_left', { count: fmtCount(left), n: left })
     : T('unprocessed.retry_all.impact_none_left'));
@@ -137,13 +138,13 @@ export function retryAllImpact({ topic, consumers, plan, maxAttempts }) {
 }
 
 /** "Ponów" of one message. `retry()` answers the server's `accepted`. */
-export function openRetryOne({ rec, topic, consumers, maxAttempts, retry, describeError, describeDetail, onDone, nowMs = Date.now(), bridges = null }) {
+export function openRetryOne({ rec, topic, consumers, maxAttempts, retry, describeError, describeDetail, onDone, nowMs = Date.now(), bridges = null, groups = null }) {
   return openConfirmWindow({
     title: T('unprocessed.retry.title'),
     icon: 'refresh',
     lead: kv([
       [T('unprocessed.view.k_from'), `<span class="mono">${escapeHtml(topic)}</span> · ${escapeHtml(sourceText(rec))}`],
-      [T('unprocessed.view.k_consumer'), consumerHtml(rec, bridges)],
+      [T('unprocessed.view.k_consumer'), consumerHtml(rec, bridges, groups)],
       [T('unprocessed.view.k_reason'), reasonHtml(rec)],
       [T('unprocessed.view.k_when'), escapeHtml(fmtWhen(rec.arrivalMs, nowMs))],
     ]),
@@ -160,9 +161,9 @@ export function openRetryOne({ rec, topic, consumers, maxAttempts, retry, descri
 }
 
 /** "Odrzuć" of one message. */
-export function openDiscardOne({ rec, topic, discard, describeError, onDone, bridges = null }) {
+export function openDiscardOne({ rec, topic, discard, describeError, onDone, bridges = null, groups = null }) {
   const lead = [
-    `<div class="tb-explain-box">${escapeHtml(rec.group ? T('unprocessed.discard.lead_consumer', { group: groupLabel(rec.group, bridges).text }) : T('unprocessed.discard.lead'))}</div>`,
+    `<div class="tb-explain-box">${escapeHtml(rec.group ? T('unprocessed.discard.lead_consumer', { group: groupLabel(rec.group, bridges, groups) }) : T('unprocessed.discard.lead'))}</div>`,
     kv([
       [T('unprocessed.view.k_from'), `<span class="mono">${escapeHtml(topic)}</span> · ${escapeHtml(sourceText(rec))}`],
       [T('unprocessed.view.k_reason'), reasonHtml(rec)],
@@ -192,6 +193,7 @@ export function openRetryAll({ topic, plan, consumers, maxAttempts, retryAll, de
   const lead = [
     `<div class="tb-explain-box">${T(leadKey, { topic: `<b class="mono">${escapeHtml(topic)}</b>`, count: `<b>${escapeHtml(fmtCount(plan.retryable))}</b>`, n: plan.retryable })}</div>`,
     plan.atWrite > 0 ? `<div class="tb-explain-box">${escapeHtml(T('unprocessed.retry_all.at_write', { count: fmtCount(plan.atWrite), n: plan.atWrite }))}</div>` : '',
+    plan.withheld > 0 ? `<div class="tb-explain-box">${escapeHtml(T('unprocessed.retry_all.withheld', { count: fmtCount(plan.withheld), n: plan.withheld }))}</div>` : '',
   ].join('');
   return openConfirmWindow({
     title: T('unprocessed.retry_all.title'),

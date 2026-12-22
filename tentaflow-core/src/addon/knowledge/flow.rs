@@ -17,6 +17,7 @@ use super::{
     reader::Viewer,
     source::{Action, Hit, Listing, Page, SourceReply, PREVIEW},
 };
+use crate::compliance::governance::excerpts::Question;
 use crate::project_studio::{
     citations::Documents,
     knowledge::{access_denied, KnowledgeHit, MAX_SEARCHED_SOURCES},
@@ -159,7 +160,7 @@ impl ReadGrant {
     pub(crate) async fn search(
         &self,
         user: &str,
-        text: &str,
+        question: &Question<'_>,
         vector: &[f32],
         limit: usize,
         include_project: bool,
@@ -176,7 +177,7 @@ impl ReadGrant {
         let input = KnowledgeViewInput {
             source: self.viewer.source.clone(),
             kind: KnowledgeViewKind::Search,
-            query: text.into(),
+            query: question.here(),
             center: None,
             depth: 0,
             limit: limit.try_into()?,
@@ -189,7 +190,7 @@ impl ReadGrant {
         // Keep the gateway permit through retrieval, including after the
         // blocking preparation finishes. Inbound requests use a separate pool.
         let _permit = super::SLOTS.acquire().await?;
-        let query = input.query.clone();
+        let query = question.elsewhere();
         let count = input.limit;
         let mut probe = vector.to_vec();
         let selection = source_ids.to_vec();
@@ -225,8 +226,16 @@ impl ReadGrant {
         let ranked = if let Some(rows) = forwarded {
             rows
         } else {
-            let (ranked, _, _) =
-                query::retrieve(&manager, &self.viewer, &access, &input, probe, source_ids).await?;
+            let (ranked, _, _) = query::retrieve(
+                &manager,
+                &self.viewer,
+                &access,
+                &input,
+                probe,
+                source_ids,
+                &Default::default(),
+            )
+            .await?;
             ranked.into_iter().map(Hit::from).collect()
         };
         let mut hits = Vec::new();
@@ -275,7 +284,7 @@ impl ReadGrant {
                 &self.viewer.org,
                 project,
                 vector,
-                Some(text),
+                Some(&question.here()),
                 source_ids,
                 limit,
             )?;

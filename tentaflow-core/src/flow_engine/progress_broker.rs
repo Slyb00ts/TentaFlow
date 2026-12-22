@@ -93,6 +93,9 @@ pub struct RunProvenance {
     pub session_id: Option<String>,
     /// The bus record that triggered the run, for a `FlowOrigin::Bus` run.
     pub bus_source: Option<crate::events::store::BusRecordRef>,
+    /// The run that executed the same question of the chat first, when this one
+    /// repeats it.
+    pub repeats: Option<String>,
     /// WHAT the run executes, the other half of the accountability question
     /// (§2.8: "which actor, from which origin, against which model"). Minted by
     /// the dispatcher at the same instant as this binding - see
@@ -183,6 +186,17 @@ impl RunProvenance {
             correlation_id: meta.correlation_id.clone(),
             session_id: meta.session_id.clone(),
             bus_source: meta.bus_source.clone(),
+            // A run started on the way to the answer carries the question too,
+            // but it is not an execution of it.
+            repeats: meta
+                .settle
+                .lineage
+                .lock()
+                .turn
+                .as_ref()
+                .filter(|turn| turn.run_id() == meta.request_id)
+                .and_then(|turn| turn.repeats())
+                .map(str::to_owned),
             descriptor,
         }
     }
@@ -220,6 +234,25 @@ enum ScopeProvenance {
     Contested,
 }
 
+/// Called once a run is on the Events log, with the id it is kept under. Only
+/// Core creates it: a dashboard chat stream tells the browser which run its
+/// answer belongs to. A run nothing records never calls it, so nobody is sent
+/// to an entry that does not exist.
+#[derive(Clone)]
+pub struct RunRecorded(Arc<dyn Fn(&str) + Send + Sync>);
+
+impl RunRecorded {
+    pub fn new(on_recorded: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(on_recorded))
+    }
+}
+
+impl std::fmt::Debug for RunRecorded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RunRecorded")
+    }
+}
+
 /// Announces a run to the progress layer: binds its server-minted provenance to
 /// the broadcast scope and attaches the event-log subscriber to that scope.
 ///
@@ -250,7 +283,11 @@ pub fn begin_run(meta: &FlowRequestMeta, descriptor: RunDescriptor) {
         broker.mirror_run_to_session(&scope, &session_scope_key(user_id, session_id));
     }
     broker.bind_run_provenance(&scope, RunProvenance::from_meta(meta, descriptor));
-    if !crate::events::progress_log::attach_scope(&scope) {
+    if crate::events::progress_log::attach_scope(&scope) {
+        if let Some(recorded) = &meta.run_recorded {
+            (recorded.0)(&meta.request_id);
+        }
+    } else {
         // Nothing is watching this scope and nothing will: a headless build
         // that never opened `events.db`, a synchronous test, or a log already
         // shutting down. The subscriber is what releases a binding on its way
@@ -555,6 +592,7 @@ mod tests {
         broker.publish(
             "a",
             ProgressEvent::ToolCallStarted {
+                invocation: crate::flow_engine::dispatchers::progress::StepInvocation::new(),
                 call_id: "test-call".into(),
                 name: "search".into(),
             },
@@ -563,6 +601,7 @@ mod tests {
         assert_eq!(
             got.event,
             ProgressEvent::ToolCallStarted {
+                invocation: crate::flow_engine::dispatchers::progress::StepInvocation::new(),
                 call_id: "test-call".into(),
                 name: "search".into()
             }

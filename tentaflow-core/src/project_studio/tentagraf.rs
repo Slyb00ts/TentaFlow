@@ -13,6 +13,7 @@
 // The model calls go through the platform router with the same aliases,
 // agents and per-call deadline as the flow blocks.
 
+use crate::flow_engine::dispatcher::{CallProvenance, FlowOrigin, FlowActor};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,12 +49,13 @@ pub fn embedding_identity() -> EmbeddingIdentity {
 /// The platform embeddings model behind [`EMBEDDINGS_ALIAS`].
 pub struct RouterEmbedder {
     pub router: Arc<Router>,
+    caller:CallProvenance,
 }
 
 #[async_trait]
 impl TextEmbedder for RouterEmbedder {
     async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        tokio::time::timeout(CALL_TIMEOUT, embed_texts(&self.router, texts.to_vec()))
+        tokio::time::timeout(CALL_TIMEOUT, embed_texts(&self.router, texts.to_vec(),self.caller.clone()))
             .await
             .map_err(|_| anyhow!("embeddings call exceeded {} s", CALL_TIMEOUT.as_secs()))?
     }
@@ -62,7 +64,7 @@ impl TextEmbedder for RouterEmbedder {
 /// The platform chat models of the two OpenIE steps.
 pub struct RouterChatModel {
     router: Arc<Router>,
-    org_id: String,
+    caller: CallProvenance,
     ner_model: String,
     triple_model: String,
 }
@@ -115,12 +117,8 @@ impl ChatModel for RouterChatModel {
             audio_input: None,
             extra: Default::default(),
         };
-        let mut rctx = crate::services::runtime::context::ExecutionContext::new(
-            None,
-            crate::flow_engine::dispatcher::FlowOrigin::Project,
-            crate::flow_engine::dispatcher::FlowActor::system_component("project_studio"),
-        );
-        rctx.org_id = Some(self.org_id.clone());
+        let mut rctx=crate::services::runtime::context::ExecutionContext::from_provenance(self.caller.clone());
+        rctx.task_kind=Some(tentagraf::TASK_KIND);
         // A timeout or a failure of this one call costs only its fragment;
         // an outage, or a timeout spent waiting for the engine to take the
         // call, stays an error the ingest waits for. A call here has no
@@ -195,7 +193,7 @@ pub async fn build_native(
     core_db: &DbPool,
     router: &Arc<Router>,
     project_pool: &DbPool,
-    org_id: &str,
+    caller: CallProvenance,
     project_id: &str,
     model_hint: Option<&str>,
     file_id: &str,
@@ -215,7 +213,7 @@ pub async fn build_native(
             let extractor = extractor(&ner_agent, &ner_model, &triple_agent, &triple_model);
             let model = RouterChatModel {
                 router: router.clone(),
-                org_id: org_id.to_string(),
+                caller: caller.clone(),
                 ner_model,
                 triple_model,
             };
@@ -255,6 +253,7 @@ pub async fn build_native(
             .collect(),
     };
     let embedder = RouterEmbedder {
+        caller,
         router: router.clone(),
     };
     let gate = tentagraf::write_gate(project_id).await;
@@ -523,10 +522,21 @@ pub fn graph_view(project_pool: &DbPool, limit: usize) -> Result<GraphView> {
 pub async fn reembed(
     router: &Arc<Router>,
     project_pool: &DbPool,
+    org_id:&str,
+    job_id:&str,
     project_id: &str,
     only_stale: bool,
 ) -> Result<Option<tentagraf::ReembedReport>> {
+    let job=super::repository::get_ingest_job(project_pool,job_id)?.ok_or_else(||anyhow!("ingest job not found"))?;
+    let mut caller=CallProvenance::new(FlowOrigin::Project,FlowActor::user(job.started_by)).with_org(Some(org_id.into()));
+    caller.lineage=Some(crate::compliance::governance::jobs::Lineage{
+        session:Some(job_id.into()),
+        texts:crate::compliance::governance::material::Texts::Stored,
+        ..Default::default()
+    });
+
     let embedder = RouterEmbedder {
+        caller,
         router: router.clone(),
     };
     let gate = tentagraf::write_gate(project_id).await;

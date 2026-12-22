@@ -11,6 +11,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::compliance::governance::excerpts::Question;
 use crate::flow_engine::envelope::{ChatMessage, FinishReason, FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::model_call::{self, ChatCall};
@@ -107,7 +108,7 @@ struct StoreSearch<'a> {
     filter: Option<&'a Filter>,
     output_fields: &'a [String],
     /// The question's text, for the word search and the TentaGraf.
-    question: Option<&'a str>,
+    question: Option<&'a Question<'a>>,
 }
 
 /// A search hit with its 1-based place in the TentaGraf's passage list of its
@@ -210,7 +211,7 @@ async fn search_documents(
         .search(
             &ctx.vectors,
             user,
-            search.question.unwrap_or_default(),
+            search.question.unwrap_or(&Question::default()),
             search.query,
             &[],
             search.top_k,
@@ -850,6 +851,7 @@ impl VectorNodeAdapter {
                     5,
                     1800,
                 ) as u64),
+                task_kind: Some(crate::services::tentagraf::TASK_KIND),
             },
         };
         let settings = RetrieveSettings {
@@ -966,19 +968,21 @@ impl VectorNodeAdapter {
         let config_filter = parse_filter(node.config.get("filter"))?;
         let filter = Self::merge_collection_filter(config_filter, envelope);
         let output_fields = parse_output_fields(node.config.get("output_fields"));
+        // Search by words beside search by meaning needs the question's
+        // text, which travels with its embedding.
+        let question = envelope
+            .meta
+            .get("rag_query_text")
+            .and_then(|v| v.as_str())
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| ctx.excerpts().question(ctx, text));
         let search = StoreSearch {
             namespace: &namespace,
             top_k: Self::parse_top_k(node, envelope)?,
             query: &query,
             filter: filter.as_ref(),
             output_fields: &output_fields,
-            // Search by words beside search by meaning needs the question's
-            // text, which travels with its embedding.
-            question: envelope
-                .meta
-                .get("rag_query_text")
-                .and_then(|v| v.as_str())
-                .filter(|text| !text.trim().is_empty()),
+            question: question.as_ref(),
         };
 
         let hits = match ctx.knowledge_set.as_deref() {
@@ -1067,7 +1071,7 @@ impl VectorNodeAdapter {
                         org,
                         scope,
                         namespace,
-                        question,
+                        question: question.text,
                         query: search.query,
                         query_model: envelope
                             .meta
@@ -1101,14 +1105,15 @@ impl VectorNodeAdapter {
             .map(|(place, hit)| (hit.ref_id, place + 1))
             .collect();
 
+        let question = search.question.map(Question::here);
         let mut hits = crate::services::vector::doc_vectors::search_namespace(
             &ctx.vectors,
             org,
             scope,
             namespace,
             search.query,
-            search
-                .question
+            question
+                .as_deref()
                 .filter(|_| by_words)
                 .map(crate::services::vector::lexical::encode_query)
                 .as_ref(),
@@ -1134,7 +1139,7 @@ impl VectorNodeAdapter {
             MAX_LOOKUP_PLACES,
         );
         let mut pinned = Vec::new();
-        if let Some(question) = search.question.filter(|_| lookup > 0) {
+        if let Some(question) = question.as_deref().filter(|_| lookup > 0) {
             // A question that names a document ("w regulaminie-a.docx") is
             // answered from it, and in a source of many near-identical
             // documents the same sentence of the others outranks it.

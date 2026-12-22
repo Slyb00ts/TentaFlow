@@ -90,3 +90,38 @@ impl NodeAdapter for VisionParsePagesNodeAdapter {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow_engine::node_adapter::test_support::{stub_ctx, WindowLlm};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    /// Pages once went into the evidence as chat answers, so a rule approved for reading
+    /// documents never applied to them.
+    #[tokio::test]
+    async fn every_page_is_recorded_as_document_reading() {
+        let llm = WindowLlm::new(None, "# Strona");
+        let mut ctx = stub_ctx();
+        ctx.llm = llm.clone();
+        let node: FlowNode =
+            serde_json::from_value(json!({"id": "read", "type": NODE_TYPE})).unwrap();
+        let mut envelope = FlowEnvelope::empty();
+        envelope.payload = FlowValue::Json(json!({"pages": [{"blob_id": "a"}, {"blob_id": "b"}]}));
+        let input = NodeInput {
+            from_node_id: "pdf".into(),
+            from_port: "images".into(),
+            envelope: Arc::new(envelope),
+        };
+        VisionParsePagesNodeAdapter::new()
+            .execute(&node, &[input], &ctx)
+            .await
+            .unwrap();
+        let requests = llm.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        for request in requests.iter() {
+            assert_eq!(request.provenance.task_kind, Some("document.parse"));
+        }
+    }
+}

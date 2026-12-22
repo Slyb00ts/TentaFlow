@@ -78,3 +78,20 @@ test('a guard that throws does not strand the router on the old screen', async (
   assert.equal(await Router.navigate('plain'), true);
   assert.equal(Router.current(), 'plain');
 });
+
+test('the menu names the section on screen, or none when it cannot be told', () => {
+  const lit = (sidebar, id, params = null) => {
+    window.document.body.innerHTML = `<aside class="sidebar">${sidebar.map(([view, instance]) =>
+      `<div class="nav-item${view === 'data-protection' ? ' active' : ''}" data-view="${view}"${instance ? ` data-instance="${instance}"` : ''}></div>`).join('')}</aside>`;
+    Router.highlightNav(id, params);
+    return [...window.document.querySelectorAll('.nav-item.active')].map((el) => el.dataset.instance ?? el.dataset.view);
+  };
+  const one = [['data-protection'], ['flows'], ['ml-studio', 'ml']];
+  const two = [['data-protection'], ['ml-studio', 'a'], ['ml-studio', 'b']];
+  assert.deepEqual(lit(one, 'ml-studio', { projectId: 'p' }), ['ml'], 'a link without the instance finds the only one');
+  assert.deepEqual(lit(two, 'ml-studio', { projectId: 'p' }), [], 'and does not guess between two');
+  assert.deepEqual(lit(two, 'ml-studio', { instance: 'b' }), ['b']);
+  assert.deepEqual(lit(one, 'projekty', { projectId: 'p' }), [], 'the section left behind is not lit');
+  assert.deepEqual(lit(one, 'data-protection', { tab: 'policy' }), ['data-protection']);
+  assert.deepEqual(lit(one, 'flow-builder', { id: 'f' }), ['flows']);
+});

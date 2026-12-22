@@ -57,6 +57,8 @@ impl RerankDispatcher for RerankDispatcherImpl {
             provenance.actor,
         );
         rctx.nested_in_run = provenance.nested_in_run;
+        rctx.org_id = provenance.org_id;
+        rctx.lineage = provenance.lineage.unwrap_or_default();
         rctx.private_documents = provenance.private_documents;
         let runtime = self
             .runtime

@@ -75,6 +75,10 @@
 //   body is safe.
 // * 502 `bus_leader_failure` - the leader failed on its own side; not a state
 //   that passes, so no `Retry-After`.
+// * 409 `bus_environment_mismatch` without `Retry-After` - the topic belongs to
+//   another environment (Dev, Test, Prod) than the node asked: nothing was
+//   written, read or committed, and a repeat is refused the same way. Only a
+//   caller with the right to the topic gets it.
 // * 500 `bus_partially_published` without `Retry-After` - a partition group
 //   of the batch landed (`error.acked`: in the log and confirmed as the
 //   topic's `acks` requires) or may have (`error.uncertain`: the replicas did
@@ -476,6 +480,13 @@ fn rest_error(e: &BusServiceError) -> RestError {
             "bus_dlq_guarantee_fixed",
             e.to_string(),
         ),
+        // Nothing was written or read. No `Retry-After`: only an operator
+        // changes the environment of a node, and a topic keeps its own.
+        BusServiceError::EnvironmentMismatch { .. } => RestError::new(
+            StatusCode::CONFLICT,
+            "bus_environment_mismatch",
+            client_message(e),
+        ),
         BusServiceError::InvalidTopicName { .. }
         | BusServiceError::InvalidTopicConfig { .. }
         | BusServiceError::InvalidArgument(_)
@@ -576,6 +587,11 @@ fn client_message(e: &BusServiceError) -> String {
         }
         BusServiceError::RemoteFailure => {
             "the node that owns the partition failed while serving the request".to_string()
+        }
+        BusServiceError::EnvironmentMismatch { .. } => {
+            "the topic belongs to another environment than this node, so its messages cannot be \
+             read or written here"
+                .to_string()
         }
         other => other.to_string(),
     }
@@ -2663,6 +2679,90 @@ mod tests {
                 None => assert_ne!(error["code"], PARTIALLY_PUBLISHED, "case {n}"),
             }
         }
+    }
+
+    /// A topic of another environment than the node's refuses a write, a read
+    /// and a commit the same way: 409 `bus_environment_mismatch`, no
+    /// `Retry-After`, no environment names. That holds when another node leads
+    /// the topic too: its refusal of a forwarded read or commit would be a 503
+    /// that clients repeat in vain. A key without a right to the topic is told nothing of
+    /// it, and nothing of the topic changes: back in its environment the group
+    /// reads the record from the start, with the headers it was stored with.
+    #[test]
+    fn a_topic_of_another_environment_is_refused_alike_on_write_read_and_commit() {
+        use tentaflow_protocol::environment::NodeEnvironment;
+
+        let fx = key_fixture("cccc7300");
+        let writer = fx.key(&["write"]);
+        let reader = fx.key(&["read"]);
+        let stranger = fx.key(&[]);
+        let group = format!("k:{reader}");
+        publish_ids(&fx, &writer, 1..=1);
+
+        let own = fx.svc.node_environment();
+        let other = match own {
+            NodeEnvironment::Test => NodeEnvironment::Prod,
+            _ => NodeEnvironment::Test,
+        };
+        let switch_to = |environment| {
+            crate::services::environment::set_node_environment(&fx.db(), environment).unwrap();
+            fx.svc.invalidate_environment_cache();
+        };
+        let refused_alike = |case: &str| {
+            let calls = [
+                fx.publish_as(key_principal(&writer), &org_query(), &ndjson(r#"{"id":2}"#)),
+                fx.consume_as(key_principal(&reader), &group_query(&group)),
+                fx.consume_as(key_principal(&reader), &manual_query(&group, "")),
+                fx.commit_as(
+                    key_principal(&reader),
+                    &commit_query(&group),
+                    &commit_body(&[(0, 1)]),
+                ),
+            ];
+            for (n, reply) in calls.iter().enumerate() {
+                assert_eq!(
+                    reply.status,
+                    StatusCode::CONFLICT,
+                    "{case}, call {n}: {}",
+                    reply.json
+                );
+                assert_eq!(reply.retry_after, None, "{case}, call {n}");
+                let error = &reply.json["error"];
+                assert_eq!(
+                    error["code"], "bus_environment_mismatch",
+                    "{case}, call {n}"
+                );
+                let message = error["message"].as_str().expect("message");
+                for hidden in ["PLAN", own.as_str(), other.as_str()] {
+                    assert!(!message.contains(hidden), "{case}, call {n}: {message}");
+                }
+            }
+            let denied = fx.consume_as(key_principal(&stranger), &own_group_query(&stranger));
+            assert_eq!(denied.status, StatusCode::FORBIDDEN, "{case}");
+        };
+
+        switch_to(other);
+        refused_alike("led by this node");
+        assert_eq!(stored_offset(&fx.svc, &group, TOPIC, 0), 0);
+
+        switch_to(own);
+        let kept = fx.consume_as(key_principal(&reader), &manual_query(&group, ""));
+        assert_eq!(ids(&kept), vec![1], "{}", kept.json);
+        let stamped = base64::engine::general_purpose::STANDARD
+            .decode(
+                kept.json["records"][0]["headers"]["tf.env"]
+                    .as_str()
+                    .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(stamped, own.as_str().as_bytes());
+
+        switch_to(other);
+        fx.svc.set_replication(bus::tests::rest_publish_coordinator(
+            &[0],
+            &BusServiceError::RemoteFailure,
+        ));
+        refused_alike("led by another node");
     }
 
     /// A batch of a topic that drops a record whose `payload.id` it has seen:

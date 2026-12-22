@@ -64,11 +64,12 @@ impl DocumentMergeNodeAdapter {
         }
     }
 
-    /// Parsuje jedną stronę z Json `{markdown, blocks:[...]}`. Co najmniej jedno
+    /// Parsuje jedną stronę z Json `{index, markdown, blocks:[...]}`. `index` is its place in
+    /// the document; a page without one counts by its place on the list. Co najmniej jedno
     /// pole musi nieść treść - pusta strona (bez markdown i bez bloków) i tak
     /// scala się czysto (merge pomija puste markdown), ale wymagamy obecności
     /// `markdown` LUB `blocks`, by złapać błędny kształt wejścia.
-    fn parse_page(i: usize, v: &serde_json::Value) -> Result<DocumentParseResponse> {
+    fn parse_page(i: usize, v: &serde_json::Value) -> Result<(u32, DocumentParseResponse)> {
         let markdown = v
             .get("markdown")
             .and_then(|m| m.as_str())
@@ -84,11 +85,20 @@ impl DocumentMergeNodeAdapter {
                 "document_merge: strona[{i}] nie ma ani 'markdown' ani 'blocks'"
             ));
         }
-        Ok(DocumentParseResponse {
+        let index = match v.get("index") {
+            None => i as u32,
+            Some(index) => index
+                .as_u64()
+                .and_then(|index| u32::try_from(index).ok())
+                .ok_or_else(|| anyhow!("document_merge: strona[{i}] ma błędny 'index'"))?,
+        };
+        let page = DocumentParseResponse {
             markdown,
             blocks,
+            page_count: 1,
             usage: None,
-        })
+        };
+        Ok((index, page))
     }
 }
 
@@ -140,13 +150,11 @@ impl NodeAdapter for DocumentMergeNodeAdapter {
             return Err(anyhow!("document_merge: pusta lista 'pages'"));
         }
 
-        // Kolejność stron = kolejność w tablicy (reading-order). Caller (fan-in po
-        // vision-parse / OCR per-strona) MUSI dostarczyć strony posortowane po
-        // indeksie - `merge_page_responses` nadaje numery stron po pozycji w Vec.
-        let mut pages: Vec<DocumentParseResponse> = Vec::with_capacity(pages_json.len());
-        for (i, page) in pages_json.iter().enumerate() {
-            pages.push(Self::parse_page(i, page)?);
-        }
+        let pages = pages_json
+            .iter()
+            .enumerate()
+            .map(|(i, page)| Self::parse_page(i, page))
+            .collect::<Result<Vec<_>>>()?;
 
         let merged = merge_page_responses(pages);
         if merged.markdown.trim().is_empty() {

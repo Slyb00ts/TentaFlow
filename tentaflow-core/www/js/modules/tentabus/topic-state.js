@@ -18,6 +18,7 @@ import { nodeNamer } from '/js/modules/tentabus/node-label.js';
 import { fillPlan } from '/js/modules/tentabus/partitions.js';
 import { replicaNoteHtml } from '/js/modules/tentabus/replica-note.js';
 import { storageFacts } from '/js/modules/tentabus/topic-settings.js';
+import { isHalted, haltedText } from '/js/modules/tentabus/topic-protection.js';
 import '/js/components/tf-stat-card.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
@@ -163,6 +164,9 @@ function alertSkeleton(a, canAdmin) {
   } else if (a.kind === 'schema') {
     go = `data-go="schema" data-subject="${escapeAttr(a.subject)}"`;
     action = T('schemas.hidden.stan_button');
+  } else if (a.kind === 'protection') {
+    go = `data-go="${a.state === 'detector' ? 'protection-settings' : 'protection-open'}"`;
+    action = T(a.state === 'detector' ? 'protection.settings' : 'protection.open');
   } else if (a.kind === 'dlq') {
     go = 'data-go="dlq"';
     action = T(canAdmin ? 'detail.state.act_dlq_admin' : 'detail.state.act_dlq');
@@ -215,6 +219,8 @@ function alertTexts(a, nowMs, canAdmin) {
       };
     case 'schema':
       return { title: T('schemas.hidden.stan_title', { subject: a.subject }), m1: T('schemas.hidden.stan_text', { version: fmtCount(a.version) }), m2: a.places };
+    case 'protection':
+      return { title: T('protection.halted_title'), m1: haltedText(a.state) };
     case 'dlq':
       return {
         title: T('detail.state.alert_dlq_title', { count: fmtCount(a.total), n: a.total }),
@@ -236,7 +242,7 @@ function consumerSkeleton(c) {
     <div class="job-row clickable tb-consumer-row" role="link" tabindex="0" data-go="group" data-group="${escapeAttr(c.group)}">
       <div class="job-ico">${sprite(c.keyGroup ? 'key' : 'users')}</div>
       <div class="job-main">
-        <div class="job-name">${c.keyGroup ? escapeHtml(c.label) : `<span class="mono">${escapeHtml(c.group)}</span>`}</div>
+        <div class="job-name">${c.keyGroup || c.label !== c.group ? escapeHtml(c.label) : `<span class="mono">${escapeHtml(c.group)}</span>`}</div>
         <div class="job-sub" data-role="state"></div>
       </div>
       <div class="tb-lag-cell"><span class="v" data-role="waiting"></span><tf-progress-bar data-role="bar" size="sm"></tf-progress-bar></div>
@@ -277,6 +283,10 @@ export function paintStateSection(host, view) {
   if (view.schemaProblem) {
     const p = view.schemaProblem;
     alerts.unshift({ kind: 'schema', key: `schema:${p.subject}:${p.version}`, tone: 'warning', subject: p.subject, version: p.version, places: p.text });
+  }
+  // Only someone who manages the policy gets `view.protection`; the topic takes no message until the rule works.
+  if (isHalted(view.protection?.state)) {
+    alerts.unshift({ kind: 'protection', key: `protection:${view.protection.state}`, tone: 'warning', state: view.protection.state });
   }
   const alertsHost = host.querySelector('[data-role="alerts"]');
   const canAdmin = Boolean(access?.canAdmin);

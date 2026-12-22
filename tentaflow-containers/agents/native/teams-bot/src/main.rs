@@ -10,9 +10,11 @@ mod audio_ring;
 mod browser;
 mod config;
 mod dom_observer;
+mod hearing;
 mod nemotron;
 mod quic_server;
 mod segmenter;
+mod speakers;
 mod status;
 mod summarizer;
 mod vad;
@@ -26,17 +28,16 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing_subscriber::EnvFilter;
 
-use crate::audio::ChunkSpeaker;
 use crate::config::MeetingConfig;
 use crate::dom_observer::RosterSnapshotJson;
-use crate::quic_server::{MeetingIdSlot, PageSlot};
+use crate::hearing::{Hearing, Listening};
+use crate::quic_server::{MeetingIdSlot, PageSlot, Utterance};
 use crate::segmenter::{Segment, Segmenter, SAMPLE_RATE};
 use crate::summarizer::TranscriptBuffer;
-use tentaflow_protocol::{MeetingEventPayload, LIFECYCLE_CONTAINER_SPAWNED, LIFECYCLE_FAILED};
+use tentaflow_protocol::{
+    HearingModel, MeetingEventPayload, LIFECYCLE_CONTAINER_SPAWNED, LIFECYCLE_FAILED,
+};
 
-/// Speaker embeddings in Core come from WeSpeaker ECAPA-TDNN; they only name
-/// a voice the browser could not attribute.
-const DIARIZATION_MODEL_NAME: &str = "wespeaker-ecapa-tdnn512";
 /// Segments waiting for Core. One turn runs at a time so transcripts keep
 /// their order; past this backlog a new segment is dropped, not queued.
 const TURN_QUEUE: usize = 16;
@@ -44,15 +45,12 @@ const TURN_QUEUE: usize = 16;
 const TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 /// How often the page is checked for an expired Teams sign-in.
 const AUTH_CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
-/// Label of speech the browser could not attribute (Core may still name it
-/// from the voice).
-const UNKNOWN_SPEAKER: &str = "Nieznany";
 
 /// Wysyła jednorazowy MeetingEventPayload::BackendUpdate na start sesji tak,
 /// żeby dashboard pokazał jakie modele są w grze. STT/TTS zna tylko Core
 /// (wiersz sesji) - wysyłamy puste stringi, Core uzupełnia je przed zapisem.
-/// Pola opcjonalne (liczby) zostają `None` - router może je wypełnić przed
-/// broadcastem (enrolled_speakers z voice_profiles, total_participants z rostera).
+/// Opóźnienie i liczbę uczestników zna Core. Osób po głosie nikt nie rozpoznaje,
+/// więc pola o takim modelu i profilach głosu zostają puste.
 async fn send_backend_update(
     router: &Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
     meeting_id: &str,
@@ -76,15 +74,13 @@ async fn send_backend_update(
             ts,
             MeetingEventPayload::BackendUpdate {
                 stt_model: if std::env::var_os("TENTAFLOW_NEMOTRON_MLX").is_some() {
-                    nemotron::MODEL.to_owned()
+                    HearingModel::Recognizer.name().to_owned()
                 } else {
                     String::new()
                 },
                 tts_model: String::new(),
                 summarization_model: config.summarization_alias.clone(),
-                diarization_model: DIARIZATION_MODEL_NAME.to_string(),
                 streaming_latency_ms: None,
-                enrolled_speakers: None,
                 total_participants: None,
             },
         )
@@ -264,8 +260,6 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
-    let decoder = nemotron::Decoder::start().await?;
-
     let config = Arc::new(MeetingConfig::load(&args.config)?);
     tracing::info!(meeting_url = %config.meeting_url, "Konfiguracja zaladowana");
 
@@ -283,6 +277,16 @@ async fn main() -> Result<()> {
     let router_client_handle = quic.router_client_handle();
     let meeting_id_slot = quic.meeting_id_slot();
     let page_slot = quic.page_slot();
+    // Everything that listens is loaded before Core can connect: with the first permission Core
+    // checks that the files it measured are still the ones that were loaded.
+    let hearing = Hearing::new(router_client_handle.clone());
+    let decoder = nemotron::Decoder::start(hearing.clone()).await?;
+    let vad = vad::VadDetector::new(
+        config.vad_model_path.as_deref(),
+        config.chunk_duration_ms,
+        config.silence_threshold_ms,
+    )?;
+    let mut segmenter = Segmenter::new(vad, decoder);
     let mut command_rx = quic.command_receiver().await
         .expect("command_receiver powinien byc dostepny przy pierwszym wywolaniu");
 
@@ -294,7 +298,7 @@ async fn main() -> Result<()> {
     tracing::info!(port = config.transport_port, "Serwer iroh kontenera uruchomiony");
 
     // SKIP_ROUTER_WAIT=1 runs the bot without Core (dev): the browser and the
-    // capture start, turns are skipped.
+    // capture start, but nothing is listened to without Core's permission.
     if std::env::var("SKIP_ROUTER_WAIT").ok().as_deref() != Some("1") {
         tracing::info!("Czekam na polaczenie routera...");
         loop {
@@ -336,6 +340,7 @@ async fn main() -> Result<()> {
         closing: Arc::new(AtomicBool::new(false)),
         config: Arc::clone(&config),
         router: router_client_handle.clone(),
+        hearing: hearing.clone(),
         meeting_id: meeting_id_slot.clone(),
         page_slot: page_slot.clone(),
         roster_snapshot: Arc::new(ArcSwap::from(Arc::new("[]".to_string()))),
@@ -366,12 +371,6 @@ async fn main() -> Result<()> {
         Some(join_session(&shared, &config.meeting_url).await?)
     };
 
-    let mut segmenter = Segmenter::new(vad::VadDetector::new(
-        config.vad_model_path.as_deref(),
-        config.chunk_duration_ms,
-        config.silence_threshold_ms,
-        config.vad_rms_threshold,
-    )?, decoder);
     tracing::info!(
         respond = config.respond_enabled,
         "Pipeline audio uruchomiony (tury flow przez Core)"
@@ -379,6 +378,7 @@ async fn main() -> Result<()> {
 
     let mut auth_check = tokio::time::interval(AUTH_CHECK_INTERVAL);
     auth_check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut heard_under = None;
 
     loop {
         tokio::select! {
@@ -390,7 +390,21 @@ async fn main() -> Result<()> {
                 if is_bot_speaking.load(Ordering::Relaxed) {
                     continue;
                 }
-                for segment in segmenter.push(chunk) {
+                // Speech collected under one permission is not finished under another.
+                let permission = hearing.admit(&chunk.samples);
+                if permission != heard_under {
+                    segmenter.reset();
+                    heard_under = permission;
+                }
+                if permission.is_none() {
+                    bot_status.set_hearing(false);
+                    continue;
+                }
+                let segments = segmenter.push(chunk);
+                if segmenter.vad_failed() {
+                    hearing.failed();
+                }
+                for segment in segments {
                     let job = turn_job(&shared.roster_snapshot, segment);
                     if let Err(mpsc::error::TrySendError::Full(_)) =
                         shared.turn_tx.try_send(TurnCommand::Run(job))
@@ -497,6 +511,7 @@ struct SessionShared {
     closing: Arc<AtomicBool>,
     config: Arc<MeetingConfig>,
     router: Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
+    hearing: Hearing,
     meeting_id: MeetingIdSlot,
     page_slot: PageSlot,
     roster_snapshot: RosterSnapshotJson,
@@ -511,6 +526,7 @@ struct ActiveSession {
     browser: chromiumoxide::browser::Browser,
     browser_gone: tokio::sync::oneshot::Receiver<()>,
     page: chromiumoxide::Page,
+    listening: Listening,
     summarizer: Option<SummarizerHandle>,
     observer: dom_observer::DomObserver,
 }
@@ -561,6 +577,7 @@ async fn join_session(shared: &SessionShared, meeting_url: &str) -> Result<Activ
     };
     *shared.page_slot.lock().await = Some(page.clone());
     tracing::info!("Dolaczono do spotkania");
+    let listening = shared.hearing.start();
 
     let summarizer = spawn_summarizer(
         Arc::clone(&shared.transcript_buffer),
@@ -584,6 +601,7 @@ async fn join_session(shared: &SessionShared, meeting_url: &str) -> Result<Activ
         browser,
         browser_gone,
         page,
+        listening,
         summarizer,
         observer,
     })
@@ -603,6 +621,7 @@ async fn leave_session(
         mut browser,
         browser_gone: _,
         page,
+        listening,
         summarizer,
         observer,
     } = session;
@@ -630,6 +649,8 @@ async fn leave_session(
     if shared.turn_tx.send(TurnCommand::Drain(done)).await.is_err() || drained.await.is_err() {
         tracing::error!("Turn worker stopped before draining transcripts");
     }
+    // Only now: the last segments were still being recognized under it.
+    listening.stop().await;
     if let Some(h) = summarizer {
         h.stop().await;
     }
@@ -682,7 +703,7 @@ async fn spawn_summarizer(
 struct TurnJob {
     transcript: Option<nemotron::Transcript>,
     samples: Vec<i16>,
-    speakers: Vec<ChunkSpeaker>,
+    speaker: Option<String>,
     roster_json: Arc<String>,
     timestamp_ms: u64,
 }
@@ -696,20 +717,20 @@ fn turn_job(roster: &RosterSnapshotJson, segment: Segment) -> TurnJob {
     let Segment {
         transcript,
         samples,
-        speakers,
+        speaker,
         snr_db,
     } = segment;
     tracing::info!(
         samples = samples.len(),
         duration_ms = samples.len() * 1000 / SAMPLE_RATE,
         snr_db,
-        speakers = speakers.len(),
+        speaker_known = speaker.is_some(),
         "Segment mowy gotowy"
     );
     TurnJob {
         transcript,
         samples,
-        speakers,
+        speaker,
         roster_json: roster.load_full(),
         timestamp_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -722,7 +743,7 @@ struct TurnWorker {
     closing: Arc<AtomicBool>,
     config: Arc<MeetingConfig>,
     router: Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
-    transcript_tx: mpsc::UnboundedSender<(String, String, u64)>,
+    transcript_tx: mpsc::UnboundedSender<Utterance>,
     transcript_buffer: Arc<parking_lot::Mutex<TranscriptBuffer>>,
     audio_playback: Arc<audio::AudioPlayback>,
     is_bot_speaking: Arc<AtomicBool>,
@@ -754,28 +775,25 @@ async fn run_turn(worker: &TurnWorker, job: TurnJob) {
     }
     let mut extra_meta: Vec<(String, String)> = Vec::new();
     if let Some(receiver) = job.transcript {
-        let Ok(Ok(text)) = tokio::time::timeout(std::time::Duration::from_secs(20), receiver).await else {
-            tracing::error!("Nemotron did not finalize the current utterance");
+        // Core takes a segment only with the recognition it has on record for it.
+        let Ok(Ok(recognition)) =
+            tokio::time::timeout(std::time::Duration::from_secs(20), receiver).await
+        else {
+            tracing::error!("No recognition on record for the current utterance, dropping it");
             return;
         };
-        extra_meta.push(("nemotron_transcript".into(), text));
+        extra_meta.push(("hearing".into(), recognition.id));
+        extra_meta.push(("recognized_text".into(), recognition.text));
     }
     let turn_id = worker.status.begin_turn();
 
-    // Meeting context for Core: who spoke in this segment (the browser's
-    // names, most heard first), who is in the call, when.
-    let speaker_label = job.speakers.first().map(|s| s.name.clone());
+    // Meeting context for Core: who spoke, if Teams' signals prove it, who is in
+    // the call, when.
     if job.roster_json.as_str() != "[]" {
         extra_meta.push(("roster".to_string(), (*job.roster_json).clone()));
     }
-    if let Some(ref speaker) = speaker_label {
+    if let Some(speaker) = &job.speaker {
         extra_meta.push(("active_speaker".to_string(), speaker.clone()));
-    }
-    if job.speakers.len() > 1 {
-        let names: Vec<&str> = job.speakers.iter().map(|s| s.name.as_str()).collect();
-        if let Ok(json) = serde_json::to_string(&names) {
-            extra_meta.push(("speakers".to_string(), json));
-        }
     }
     extra_meta.push(("timestamp_ms".to_string(), job.timestamp_ms.to_string()));
 
@@ -790,7 +808,7 @@ async fn run_turn(worker: &TurnWorker, job: TurnJob) {
         let gesture = Arc::clone(&gesture);
         let transcript_tx = worker.transcript_tx.clone();
         let transcript_buffer = Arc::clone(&worker.transcript_buffer);
-        let display = speaker_label.clone().unwrap_or_else(|| UNKNOWN_SPEAKER.to_string());
+        let speaker = job.speaker;
         let timestamp_ms = job.timestamp_ms;
         move |text: String| {
             // Metrics only: the utterance is participant speech.
@@ -800,8 +818,13 @@ async fn run_turn(worker: &TurnWorker, job: TurnJob) {
                 "Core zwrocilo transkrypt"
             );
             let _ = gesture.set(status::requested_gesture(&text));
-            let _ = transcript_tx.send((display.clone(), text.clone(), timestamp_ms));
-            transcript_buffer.lock().push(&display, &text, timestamp_ms);
+            transcript_buffer
+                .lock()
+                .push(speaker.as_deref(), &text, timestamp_ms);
+            let _ = transcript_tx.send(Utterance {
+                speaker: speaker.clone(),
+                text,
+            });
         }
     };
     let on_text = {

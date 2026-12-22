@@ -156,6 +156,7 @@ struct DetSession {
 }
 
 pub struct OnnxOcrEngine {
+    artifact_digest: String,
     det_path: PathBuf,
     rec_path: PathBuf,
     cls_path: Option<PathBuf>,
@@ -194,7 +195,14 @@ impl OnnxOcrEngine {
         let dict = load_dictionary(&dict_path)
             .with_context(|| format!("onnx-ocr: słownik {}", dict_path.display()))?;
 
+        let mut components = String::new();
+        for path in [&det_path,&rec_path,&dict_path,&cls_path] {
+            if path != &cls_path || path.exists() {
+                components.push_str(&crate::services::deploy::required_assets::sha256_file(path)?);
+            }
+        }
         Ok(Self {
+            artifact_digest: crate::compliance::governance::digest(components.as_bytes()),
             det_path,
             rec_path,
             cls_path: cls_path.exists().then_some(cls_path),
@@ -660,6 +668,10 @@ impl OnnxOcrEngine {
 }
 
 impl OcrRunner for OnnxOcrEngine {
+    fn model_identity(&self) -> Result<(&'static str, String, &'static str)> {
+        Ok(("PP-OCRv5",self.artifact_digest.clone(),"sha256"))
+    }
+
     fn read_lines(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Result<Vec<String>> {
         self.run_pipeline(crop_rgb, cw, ch)
     }

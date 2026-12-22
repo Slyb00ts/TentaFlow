@@ -11,6 +11,7 @@ pub mod context;
 pub mod executor;
 pub mod local_cv;
 pub mod metrics_worker;
+pub(crate) mod protection;
 pub mod quic_handle;
 pub mod resolver;
 pub mod reverse_listener;

@@ -266,6 +266,9 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "ProjectStudioRunsListRequest",
     "ProjectStudioScheduleRunsListRequest",
     "ProjectStudioSchedulesListRequest",
+    "ProjectStudioSourceFileIndexedTextRequest",
+    "ProjectStudioSourceFileOriginalRequest",
+    "ProjectStudioSourceFilePageRequest",
     "ProjectStudioSourceFilePreviewRequest",
     "ProjectStudioSourceFilesListRequest",
     "ProjectStudioSourcesListRequest",
@@ -307,6 +310,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "S3NodeStatusRequest",
     "S3ObjectHeadRequest",
     "S3ObjectListRequest",
+    "S3ObjectOpenableRequest",
     "S3ObjectPurgeStatusRequest",
     "S3ObjectVersionListRequest",
     "S3QuotaListRequest",
@@ -370,7 +374,6 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "TentaVmJobGetRequest",
     "TentaVmJobsListRequest",
     "TlsStatusRequest",
-    "VoiceProfileListRequest",
 ];
 
 pub(crate) fn is_read_only_variant(variant: &str) -> bool {

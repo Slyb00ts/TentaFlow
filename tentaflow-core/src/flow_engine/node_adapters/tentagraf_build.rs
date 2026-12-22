@@ -67,6 +67,9 @@ impl TextEmbedder for FlowEmbedder<'_> {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut provenance = self.ctx.provenance();
         provenance.exact_model |= bound.is_some();
+        if let Some(lineage) = &mut provenance.lineage {
+            lineage.texts = crate::compliance::governance::material::Texts::Stored;
+        }
         let request = EmbeddingsRequest {
             model: self.model.clone(),
             inputs: texts.to_vec(),

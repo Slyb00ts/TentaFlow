@@ -72,28 +72,61 @@ Wymagania:
 - Zapisuj tylko to, co fragment stwierdza. Liczby, daty i kwoty przepisuj dokładnie.
 - Przeczenie i wyjątek zostają w relacji (\"nie podlega\", \"jest zwolniony z\", \"nie obejmuje\"). Zdanie \"Nie podlegają opłacie przejazdy służbowe\" daje [\"przejazdy służbowe\", \"nie podlegają\", \"opłata\"], nigdy [\"opłata\", \"obejmuje\", \"przejazdy służbowe\"]."];
 
-/// Fragment of the one-shot example shared by both steps.
-pub const EXAMPLE_FRAGMENT: &str = "# Regulamin pracy spółki Norda › Rozdział 2 › § 5
-Spółka Norda z siedzibą w Gdyni zatrudnia Annę Kowalską na stanowisku dyrektor finansowej od 1 marca 2024 r. Anna Kowalska kieruje działem Kontroling, który rozlicza delegacje w systemie Atlas. Ryczałt za nocleg wynosi 150 zł.";
+/// Fragment of the one-shot example shared by both steps. It names no person:
+/// the example travels with every call, so a name in it - invented or not -
+/// makes each indexed fragment a call that carries personal data.
+pub const EXAMPLE_FRAGMENT: &str = "# Regulamin podróży służbowych spółki Norda › Rozdział 2 › § 5
+Spółka Norda z siedzibą w Gdyni prowadzi od 1 marca 2024 r. dział Kontroling, który rozlicza delegacje w systemie Atlas. Ten system dostarcza firma Sigma Soft. Ryczałt za nocleg wynosi 150 zł.";
 
 /// Entities of the example fragment, in the order of the example answer.
 pub const EXAMPLE_ENTITIES: &[&str] = &[
-    "Regulamin pracy spółki Norda",
-    "§ 5 Regulaminu pracy spółki Norda",
+    "Regulamin podróży służbowych spółki Norda",
+    "§ 5 Regulaminu podróży służbowych spółki Norda",
     "Norda",
     "Gdynia",
-    "Anna Kowalska",
     "1 marca 2024 r.",
     "Kontroling",
     "Atlas",
+    "Sigma Soft",
     "150 zł",
 ];
 
 /// Assistant turn of the entity example.
-pub const NER_EXAMPLE_ANSWER: &str = "{\"named_entities\": [\"Regulamin pracy spółki Norda\", \"§ 5 Regulaminu pracy spółki Norda\", \"Norda\", \"Gdynia\", \"Anna Kowalska\", \"1 marca 2024 r.\", \"Kontroling\", \"Atlas\", \"150 zł\"]}";
+pub const NER_EXAMPLE_ANSWER: &str = "{\"named_entities\": [\"Regulamin podróży służbowych spółki Norda\", \"§ 5 Regulaminu podróży służbowych spółki Norda\", \"Norda\", \"Gdynia\", \"1 marca 2024 r.\", \"Kontroling\", \"Atlas\", \"Sigma Soft\", \"150 zł\"]}";
+
+/// The example an earlier build seeded, as its user and assistant turns: it
+/// named a person. Agent parameters still holding exactly this example take the
+/// current one; anything else is an admin's.
+pub const NER_SEEDED_EXAMPLE: [&str; 2] = [
+    "<<<FRAGMENT>>>
+# Regulamin pracy spółki Norda › Rozdział 2 › § 5
+Spółka Norda z siedzibą w Gdyni zatrudnia Annę Kowalską na stanowisku dyrektor finansowej od 1 marca 2024 r. Anna Kowalska kieruje działem Kontroling, który rozlicza delegacje w systemie Atlas. Ryczałt za nocleg wynosi 150 zł.
+<<<FRAGMENT>>>",
+    "{\"named_entities\": [\"Regulamin pracy spółki Norda\", \"§ 5 Regulaminu pracy spółki Norda\", \"Norda\", \"Gdynia\", \"Anna Kowalska\", \"1 marca 2024 r.\", \"Kontroling\", \"Atlas\", \"150 zł\"]}",
+];
 
 /// Assistant turn of the triple example.
 pub const TRIPLES_EXAMPLE_ANSWER: &str = "{\"triples\": [
+  [\"Norda\", \"ma siedzibę w\", \"Gdynia\"],
+  [\"Norda\", \"prowadzi dział\", \"Kontroling\"],
+  [\"Kontroling\", \"działa od\", \"1 marca 2024 r.\"],
+  [\"Kontroling\", \"rozlicza delegacje w\", \"Atlas\"],
+  [\"Sigma Soft\", \"dostarcza\", \"Atlas\"],
+  [\"§ 5 Regulaminu podróży służbowych spółki Norda\", \"określa\", \"ryczałt za nocleg\"],
+  [\"ryczałt za nocleg\", \"wynosi\", \"150 zł\"]
+]}";
+
+/// The triple example an earlier build seeded; see [`NER_SEEDED_EXAMPLE`].
+pub const TRIPLES_SEEDED_EXAMPLE: [&str; 2] = [
+    "Zamień fragment w obiekt JSON z listą trójek.
+Fragment:
+<<<FRAGMENT>>>
+# Regulamin pracy spółki Norda › Rozdział 2 › § 5
+Spółka Norda z siedzibą w Gdyni zatrudnia Annę Kowalską na stanowisku dyrektor finansowej od 1 marca 2024 r. Anna Kowalska kieruje działem Kontroling, który rozlicza delegacje w systemie Atlas. Ryczałt za nocleg wynosi 150 zł.
+<<<FRAGMENT>>>
+
+{\"named_entities\": [\"Regulamin pracy spółki Norda\", \"§ 5 Regulaminu pracy spółki Norda\", \"Norda\", \"Gdynia\", \"Anna Kowalska\", \"1 marca 2024 r.\", \"Kontroling\", \"Atlas\", \"150 zł\"]}",
+    "{\"triples\": [
   [\"Norda\", \"ma siedzibę w\", \"Gdynia\"],
   [\"Norda\", \"zatrudnia\", \"Anna Kowalska\"],
   [\"Anna Kowalska\", \"jest\", \"dyrektor finansowa\"],
@@ -102,7 +135,8 @@ pub const TRIPLES_EXAMPLE_ANSWER: &str = "{\"triples\": [
   [\"Kontroling\", \"rozlicza delegacje w\", \"Atlas\"],
   [\"§ 5 Regulaminu pracy spółki Norda\", \"określa\", \"ryczałt za nocleg\"],
   [\"ryczałt za nocleg\", \"wynosi\", \"150 zł\"]
-]}";
+]}",
+];
 
 /// Extra user turn of the single repair attempt. At temperature 0 asking the
 /// same question again returns the same answer, so the bad answer is replayed
@@ -155,17 +189,29 @@ pub fn filter_user_turn<S: AsRef<str>>(question: &str, candidates: &[[S; 3]]) ->
     )
 }
 
-/// Question of the filter's one-shot example.
-pub const FILTER_EXAMPLE_QUESTION: &str = "Kto kieruje działem, który rozlicza delegacje?";
+/// Question of the filter's one-shot example. The answer takes two facts, so
+/// the example shows a fact kept for the step it adds.
+pub const FILTER_EXAMPLE_QUESTION: &str =
+    "Kto dostarcza system, w którym dział Kontroling rozlicza delegacje?";
 
 /// Candidates of the filter's one-shot example.
 pub const FILTER_EXAMPLE_CANDIDATES: &[[&str; 3]] = &[
     ["Kontroling", "rozlicza delegacje w", "Atlas"],
-    ["Anna Kowalska", "kieruje", "Kontroling"],
+    ["Sigma Soft", "dostarcza", "Atlas"],
     ["Norda", "ma siedzibę w", "Gdynia"],
     ["ryczałt za nocleg", "wynosi", "150 zł"],
-    ["Norda", "zatrudnia", "Anna Kowalska"],
+    ["Norda", "prowadzi dział", "Kontroling"],
 ];
 
 /// Assistant turn of the filter's one-shot example.
-pub const FILTER_EXAMPLE_ANSWER: &str = "{\"fact\": [[\"Kontroling\", \"rozlicza delegacje w\", \"Atlas\"], [\"Anna Kowalska\", \"kieruje\", \"Kontroling\"]]}";
+pub const FILTER_EXAMPLE_ANSWER: &str = "{\"fact\": [[\"Sigma Soft\", \"dostarcza\", \"Atlas\"], [\"Kontroling\", \"rozlicza delegacje w\", \"Atlas\"]]}";
+
+/// The filter example an earlier build seeded; see [`NER_SEEDED_EXAMPLE`].
+pub const FILTER_SEEDED_EXAMPLE: [&str; 2] = [
+    "Pytanie:
+Kto kieruje działem, który rozlicza delegacje?
+
+Fakty kandydujące:
+{\"fact\":[[\"Kontroling\",\"rozlicza delegacje w\",\"Atlas\"],[\"Anna Kowalska\",\"kieruje\",\"Kontroling\"],[\"Norda\",\"ma siedzibę w\",\"Gdynia\"],[\"ryczałt za nocleg\",\"wynosi\",\"150 zł\"],[\"Norda\",\"zatrudnia\",\"Anna Kowalska\"]]}",
+    "{\"fact\": [[\"Kontroling\", \"rozlicza delegacje w\", \"Atlas\"], [\"Anna Kowalska\", \"kieruje\", \"Kontroling\"]]}",
+];

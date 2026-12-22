@@ -144,8 +144,12 @@ impl NodeAdapter for SttNodeAdapter {
         let req = SttRequest {
             model,
             audio: blob_ref.clone(),
-            nemotron_transcript: envelope.meta.get("nemotron_transcript")
-                .and_then(|value| value.as_str()).map(str::to_owned),
+            recognized: ctx
+                .settle
+                .heard
+                .get()
+                .filter(|heard| heard.audio_sha256 == blob_ref.sha256)
+                .map(|heard| heard.recognition.clone()),
             language: language.clone(),
             prompt,
             temperature,
@@ -219,5 +223,75 @@ impl NodeAdapter for SttNodeAdapter {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flow_engine::blob_store::BlobRef;
+    use crate::flow_engine::dispatchers::{Recognition, SttDispatcher, SttResponse};
+    use crate::flow_engine::node_adapter::{test_support::stub_ctx, Heard};
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    struct Recorder(parking_lot::Mutex<Vec<Option<Recognition>>>);
+
+    #[async_trait]
+    impl SttDispatcher for Recorder {
+        async fn transcribe(&self, req: SttRequest) -> Result<SttResponse> {
+            self.0.lock().push(req.recognized);
+            Ok(SttResponse::default())
+        }
+    }
+
+    /// Text taken from `meta` would skip the recognition of the audio, its record and the
+    /// policy, and any block may write there.
+    #[tokio::test]
+    async fn only_core_says_what_a_bot_heard_and_in_which_audio() {
+        let recorder = Arc::new(Recorder::default());
+        let mut ctx = stub_ctx();
+        ctx.stt = recorder.clone();
+        let heard = Recognition {
+            model: "recorded".into(),
+            language: None,
+            text: "heard".into(),
+        };
+        let _ = ctx.settle.heard.set(Heard {
+            audio_sha256: "segment".into(),
+            recognition: heard.clone(),
+        });
+        let node = FlowNode {
+            id: "stt".into(),
+            node_type: NODE_TYPE.into(),
+            config: serde_json::json!({"model": "alias"}),
+            position: None,
+            label: None,
+            region: None,
+        };
+        for sha256 in ["segment", "other"] {
+            let mut envelope = FlowEnvelope::empty();
+            envelope.payload = FlowValue::Audio {
+                blob_ref: BlobRef {
+                    sha256: sha256.into(),
+                    ..Default::default()
+                },
+                mime: "audio/wav".into(),
+                sample_rate: None,
+            };
+            envelope
+                .meta
+                .insert("recognized_text".into(), "planted".into());
+            let input = NodeInput {
+                from_node_id: "trigger".into(),
+                from_port: "full".into(),
+                envelope: Arc::new(envelope),
+            };
+            SttNodeAdapter::new()
+                .execute(&node, &[input], &ctx)
+                .await
+                .unwrap();
+        }
+        assert_eq!(*recorder.0.lock(), [Some(heard), None]);
     }
 }

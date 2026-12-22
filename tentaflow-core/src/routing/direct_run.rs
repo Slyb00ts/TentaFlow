@@ -44,6 +44,8 @@ pub struct DirectRun {
     /// This call's step id. A child of a flow run gets one of its own, so it
     /// cannot collide with the parent's nodes.
     step: String,
+    invocation: String,
+    session: Option<String>,
     /// Closes only the step, not the run: the call is a child of a run that
     /// someone else ends.
     child: bool,
@@ -62,6 +64,15 @@ pub struct DirectRun {
 }
 
 impl DirectRun {
+    pub(crate) fn bind_attempt(&self, lineage:&mut crate::compliance::governance::jobs::Lineage) {
+        lineage.step_id = Some(self.invocation.clone());
+        // A step of another run has the run and the session of that run already.
+        if !self.child {
+            lineage.run_id = Some(self.run_id.clone());
+            lineage.session = self.session.clone();
+        }
+    }
+
     /// Opens the run. `None` when the call is not recorded: an origin that is
     /// not recorded, or a call made inside a run that records nothing.
     ///
@@ -81,6 +92,7 @@ impl DirectRun {
             &request.model,
             "chat",
             request_json(request),
+            request.memory_options.as_ref().and_then(|o|o.session_id.as_deref()),
             origin,
             actor,
             user,
@@ -105,6 +117,7 @@ impl DirectRun {
             &request.model,
             "embedding",
             embeddings_json(request),
+            None,
             origin,
             actor,
             user,
@@ -119,6 +132,7 @@ impl DirectRun {
         model: &str,
         service_type: &str,
         input: String,
+        session: Option<&str>,
         origin: FlowOrigin,
         actor: &FlowActor,
         user: Option<&crate::auth::acl::UserContext>,
@@ -140,19 +154,31 @@ impl DirectRun {
             meta.org_id = u.org_id.clone();
         }
         meta.correlation_id = correlation_id;
+        if let Some((turn, _)) = context.and_then(|ctx| ctx.turn.as_ref()) {
+            turn.bind(&mut meta);
+        }
+        meta.session_id = match origin {
+            FlowOrigin::Api => session.and_then(|id| super::mint_api_session_id(&meta,id)),
+            _ => session.map(str::to_owned),
+        };
         super::start_recording(&mut meta, db, context.and_then(|ctx| ctx.org_id.as_deref()));
+        meta.run_recorded = context.and_then(|ctx| ctx.run_recorded.clone());
         begin_run(&meta, RunDescriptor::resolved(model, service_type, "text"));
         let sink = meta.progress_sink.clone()?;
         let scope = meta.progress_scope();
+        let invocation = crate::flow_engine::dispatchers::progress::StepInvocation::new();
         sink.emit(
             &scope,
             ProgressEvent::NodeStarted {
+                invocation: invocation.clone(),
                 node_id: STEP.into(),
                 node_type: STEP.into(),
             },
         );
         Some(Self {
+            invocation: invocation.id,
             run_id: meta.request_id.clone(),
+            session: meta.session_id.clone(),
             step: STEP.to_string(),
             child: false,
             scope,
@@ -178,15 +204,19 @@ impl DirectRun {
     ) -> Option<Self> {
         let sink = parent.sink.clone()?;
         let step = format!("llm-call-{}", uuid::Uuid::new_v4());
+        let invocation = crate::flow_engine::dispatchers::progress::StepInvocation::new();
         sink.emit(
             &parent.scope,
             ProgressEvent::NodeStarted {
+                invocation: invocation.clone(),
                 node_id: step.clone(),
                 node_type: "llm".into(),
             },
         );
         Some(Self {
+            invocation: invocation.id,
             run_id: String::new(),
+            session: None,
             step,
             child: true,
             scope: parent.scope.clone(),
@@ -217,6 +247,7 @@ impl DirectRun {
             self.output = streamed_output(&self.streamed);
         }
         self.emit(ProgressEvent::NodeModel {
+            call_id: self.invocation.clone(),
             node_id: self.step.clone(),
             requested: Some(self.requested_model.clone()),
             served: self.served_model.clone(),
@@ -226,11 +257,13 @@ impl DirectRun {
         let input = crate::events::step_io::limit_side(std::mem::take(&mut self.input));
         let output = crate::events::step_io::limit_side(std::mem::take(&mut self.output));
         self.emit(ProgressEvent::NodeIo {
+            call_id: self.invocation.clone(),
             node_id: self.step.clone(),
             input: Some(input),
             output: Some(output),
         });
         self.emit(ProgressEvent::NodeFinished {
+            call_id: self.invocation.clone(),
             node_id: self.step.clone(),
             status: step_status.into(),
         });
@@ -340,13 +373,19 @@ pub async fn execute_chat_recorded(
     db: Option<&crate::db::DbPool>,
     attribution: Option<&crate::auth::acl::UserContext>,
 ) -> Result<ChatCompletionResponse, crate::services::runtime::executor::ExecutorError> {
+    if let Some(user) = attribution {
+        if let Some(org) = &user.org_id {
+            if exec_ctx.org_id.as_ref().is_some_and(|other| other != org) {
+                return Err(crate::services::runtime::executor::ExecutorError::Protection("tenant_mismatch"));
+            }
+            exec_ctx.org_id = Some(org.clone());
+        }
+        exec_ctx.lineage.initiator = Some(FlowActor::user(&user.user_id));
+    }
     let context = AiGatewayContext {
         org_id: exec_ctx.org_id.clone(),
         ..Default::default()
     };
-    // `attribution` names the person the work is done for, so the run is theirs
-    // to see (and their organisation's admins'). It is a label on the record
-    // only: it is not the identity the model call is authorised under.
     let actor = match attribution {
         Some(user) => FlowActor::user(user.user_id.clone()),
         None => exec_ctx.actor.clone(),
@@ -360,6 +399,9 @@ pub async fn execute_chat_recorded(
         Some(&context),
         None,
     );
+    if let Some(record)=&run {
+        record.bind_attempt(&mut exec_ctx.lineage);
+    }
     let result = executor.execute_chat(request, exec_ctx).await;
     if let Some(run) = run {
         match &result {

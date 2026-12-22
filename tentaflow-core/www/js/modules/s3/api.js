@@ -1,7 +1,8 @@
 // ===== File: modules/s3/api.js - the questions "Magazyn danych" asks the server =====
 //
-// Every S3 message names its instance. `createApi(instanceId)` binds one, so
-// a page can never ask about another store than the one it shows.
+// Every S3 message of these screens names its instance. `createApi(instanceId)`
+// binds one, so a page can never ask about another store than the one it shows.
+// The data catalogue knows only the id of a bucket, and asks through `openable`.
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { reasonCode } from '/js/modules/s3/errors.js';
@@ -48,6 +49,20 @@ export function createMemory(now = Date.now) {
       return [...out.values()];
     },
   };
+}
+
+/**
+ * The versions of a file that open for me now, each with its place on these screens. `writes` are their
+ * `sourceVersion`s in the data catalogue. The store checks what it checks when one is opened; a version that is not
+ * in the answer does not open, and why is not told.
+ */
+export async function openable(bucketId, key, writes) {
+  const open = new Map();
+  for (let i = 0; i < writes.length; i += 100) {
+    const { instanceId, bucket, sourceVersions } = await ApiBinary.action('s3ObjectOpenableRequest', { bucketId, key, sourceVersions: writes.slice(i, i + 100) });
+    for (const write of sourceVersions) open.set(write, { instance: instanceId, bucket, key, write });
+  }
+  return open;
 }
 
 export function createApi(instanceId) {
@@ -108,7 +123,8 @@ export function createApi(instanceId) {
     findSubjects: (text) => ask('SubjectFind', { text }),
     objects: (bucket, fields) => ask('ObjectList', { bucket, prefix: '', view: 'current', cursor: null, limit: PAGE, ...fields }),
     versions: (bucket, key, cursor = null) => ask('ObjectVersionList', { bucket, key, cursor, limit: 100 }),
-    head: async (bucket, key, versionId = null) => (await ask('ObjectHead', { bucket, key, versionId })).object,
+    /** One version, or the current one; `sourceVersion` names it as the data catalogue does. */
+    head: async (bucket, key, versionId = null, sourceVersion = null) => (await ask('ObjectHead', { bucket, key, versionId, sourceVersion })).object,
     keys: async () => (await ask('KeyList')).keys,
     presign: async (bucket, key, fields) => ask('ObjectPresign', {
       bucket, key, operation: 'download', versionId: null, uploadId: null, partNumbers: [], contentType: null, downloadName: null, ttlSecs: 60, origin: null, ...fields,

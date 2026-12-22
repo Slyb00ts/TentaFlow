@@ -31,6 +31,9 @@ function sprite(id) {
 //   visibilityCache: Map<cacheKey, visibility>   (optimistic mirror)
 const consumerCache = new Map();
 const visibilityCache = new Map();
+// Names of the installed addons, by instance and by package: a manifest names its
+// consumers by package, a grant given here names an instance.
+let addonNames = new Map();
 
 function cacheKey(scope, id) {
   return `${scope}:${String(id)}`;
@@ -104,9 +107,15 @@ function consumerAddonId(c) {
   return c.addonId || '';
 }
 
+function consumerName(addonId) {
+  return addonNames.get(addonId) || I18n.t('services.access_addon_unavailable');
+}
+
+// Only an administrator can give a grant, and the wire carries a bare account
+// number, so the row says the role. A grant without an account proves nothing
+// about who gave it: Core leaves the account out also when a person did.
 function consumerGrantedBy(c) {
-  const by = c.grantedByUserId || '';
-  return by || I18n.t('services.access_consumer_self');
+  return I18n.t(c.grantedByUserId ? 'services.access_by_admin' : 'services.access_by_unknown');
 }
 
 function formatWhen(c) {
@@ -215,7 +224,7 @@ function renderConsumerTable(scope, id, consumers) {
     return `
       <tr data-key="cons-${escapeAttr(addonId)}" class="${state === 'revoked' ? 'svc-access-row-revoked' : ''}">
         <td data-label="${escapeAttr(I18n.t('services.access_col_addon'))}">
-          <span class="svc-access-addon">${sprite('puzzle')}${escapeHtml(addonId)}</span>
+          <span class="svc-access-addon">${sprite('puzzle')}${escapeHtml(consumerName(addonId))}</span>
         </td>
         <td data-label="${escapeAttr(I18n.t('services.access_col_by'))}" class="svc-access-by">${escapeHtml(consumerGrantedBy(c))}</td>
         <td data-label="${escapeAttr(I18n.t('services.access_col_when'))}" class="svc-access-when">${escapeHtml(formatWhen(c))}</td>
@@ -272,7 +281,15 @@ export async function loadConsumers(scope, id, rerender, { onVisibilityChanged }
   if (typeof rerender === 'function') rerender();
   const wire = WIRE[scope];
   try {
-    const resp = await ApiBinary.one(wire.consumerList, { [wire.idKey]: scopeId(scope, id) });
+    const [resp, addons] = await Promise.all([
+      ApiBinary.one(wire.consumerList, { [wire.idKey]: scopeId(scope, id) }),
+      // Without the names the panel still lists and revokes; it only cannot name the addons.
+      ApiBinary.list('addonsListRequest', { arrayKey: 'addons' }).catch(() => []),
+    ]);
+    addonNames = new Map([
+      ...addons.map((a) => [a.packageId, a.name]),
+      ...addons.map((a) => [a.addonId, a.displayName || a.name]),
+    ]);
     const consumers = Array.isArray(resp?.consumers) ? resp.consumers : [];
     consumerCache.set(key, { loading: false, error: null, consumers });
     const vis = String(resp?.visibility ?? '').toLowerCase();
@@ -303,6 +320,7 @@ export function hasConsumerCache(scope, id) {
 export function clearAccessCache() {
   consumerCache.clear();
   visibilityCache.clear();
+  addonNames = new Map();
 }
 
 // ---- Event binding --------------------------------------------------------

@@ -19,7 +19,7 @@ use tentaflow_protocol::{
 use tentaflow_transport::{read_frame, write_frame, write_raw_frame};
 
 use crate::mesh::inference_proxy::{
-    dispatch_reverse_request, dispatch_reverse_stream_request, ReverseCaller,
+    dispatch_reverse_request, dispatch_reverse_stream_request, ReverseCaller, ReverseSource,
 };
 use crate::net::quic::QuicClient;
 use crate::routing::Router;
@@ -172,7 +172,7 @@ async fn serve_stream(
     if request.stream {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
         let producer = tokio::spawn(async move {
-            dispatch_reverse_stream_request(&router, request, tx, Some(&caller)).await;
+            dispatch_reverse_stream_request(&router, request, tx, ReverseSource::Sidecar(&caller)).await;
         });
         while let Some(bytes) = rx.recv().await {
             if let Err(e) = write_raw_frame(&mut send, &bytes).await {
@@ -188,7 +188,7 @@ async fn serve_stream(
         return;
     }
 
-    let response = dispatch_reverse_request(&router, request, Some(&caller)).await;
+    let response = dispatch_reverse_request(&router, request, ReverseSource::Sidecar(&caller)).await;
     if let Err(e) = write_frame(&mut send, &response).await {
         debug!(request_id = %request_id, "reverse stream: response write failed: {e}");
     }

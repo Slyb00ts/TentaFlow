@@ -35,6 +35,9 @@ const makeModule = new Function(
   'toast',
   'document',
   'requestAnimationFrame',
+  'engineName',
+  'methodName',
+  'stageName',
   `${source}\nreturn { openDeployProgressModal, cleanLogLine };`,
 );
 
@@ -98,6 +101,10 @@ class FakeEl {
 
   emit(type, detail) {
     for (const fn of this.listeners.get(type) ?? []) fn(detail);
+  }
+
+  remove() {
+    this.removed = true;
   }
 
   close(force) {
@@ -174,15 +181,23 @@ function mount({ deployId = 'dep-1', summaries = [], engineId = 'teams-bot', esc
     (message, kind) => toasts.push({ message, kind }),
     document,
     (fn) => fn(),
+    () => 'Teams Bot',
+    () => 'Docker',
+    (stage) => (stage ? 'Building the image' : ''),
   );
 
   mod.openDeployProgressModal({ deployId, engineId, deployMethod: 'docker' });
 
   const win = document.body.children[0];
-  const bodyEl = win.children[0];
+  const [bodyEl, footerEl] = win.children;
   return {
     mod,
     win,
+    // What the reader sees without unfolding the technical details.
+    visible: () => `${win.attributes.get('title')} ${bodyEl.innerHTML.split('<tf-disclosure')[0]}`,
+    details: () => bodyEl.innerHTML.split('<tf-disclosure')[1],
+    background: () => footerEl.querySelector('[data-background-btn]'),
+    error: () => bodyEl.querySelector('[data-error-box]'),
     streams,
     toasts,
     statusCalls,
@@ -214,4 +229,25 @@ test('a log line is escaped before it reaches the log box', async (t) => {
   const html = h.rawHtml();
   assert.ok(!html.includes('<img'), 'markup from the build output must not be parsed');
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;'));
+});
+
+test('codes stay in the technical details, and a failed deploy keeps its reason', async (t) => {
+  const deployId = '0f8fad5b-d9cb-469f-a165-70867728950e';
+  const h = mount({ deployId, summaries: [DEPLOYING] });
+  t.after(() => h.dispose());
+  await h.settle();
+  assert.ok(h.visible().includes('Teams Bot'));
+  for (const code of [deployId, 'teams-bot']) {
+    assert.ok(!h.visible().includes(code), `${code} is shown outside the technical details`);
+    assert.ok(h.details().includes(code));
+  }
+  assert.equal(h.phase(), 'Building the image');
+  assert.ok(!h.background().removed);
+
+  h.streams[0].handlers.onEnd({ _variant: 'DeploymentBody.StreamEnd', finalStatus: 'failed', errorMessage: 'disk full' });
+  assert.equal(h.error().textContent, 'disk full');
+  assert.equal(h.error().hidden, false);
+  assert.equal(h.phase(), 'Building the image');
+  assert.equal(h.barWidth(), '10%');
+  assert.ok(h.background().removed, 'nothing is left to go on in the background');
 });

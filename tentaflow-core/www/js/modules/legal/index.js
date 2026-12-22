@@ -11,6 +11,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { copyText } from '/js/lib/clipboard.js';
 
 // Cache podpisanych URL-i z odpowiedzi GenerateResponse. Lista RPC nie zwraca
 // signedUrl, wiec link "Pobierz" dziala tylko dla dokumentów wygenerowanych
@@ -70,19 +71,17 @@ const LegalScreen = {
         <div class="actions" id="legal-actions"></div>
       </div>
 
-      <div class="card" style="padding: 14px; margin-bottom: 14px;">
-        <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
-          <tf-searchbox id="legal-f-search" placeholder="${escapeAttr(I18n.t('legal.filter_placeholder'))}" debounce="200" style="flex: 1 1 200px;"></tf-searchbox>
-          <tf-toggle id="legal-f-revoked" ${includeRevoked ? 'checked' : ''}>${escapeHtml(I18n.t('legal.show_revoked'))}</tf-toggle>
-          <tf-button variant="ghost" icon="refresh" id="legal-refresh">${escapeHtml(I18n.t('legal.refresh'))}</tf-button>
-        </div>
+      <div class="tf-toolbar" style="margin-bottom: 14px;">
+        <tf-searchbox id="legal-f-search" placeholder="${escapeAttr(I18n.t('legal.filter_placeholder'))}" debounce="200"></tf-searchbox>
+        <tf-toggle id="legal-f-revoked" label="${escapeAttr(I18n.t('legal.show_revoked'))}" ${includeRevoked ? 'checked' : ''}></tf-toggle>
+        <span class="tf-toolbar-spacer"></span>
+        <tf-button variant="ghost" size="sm" icon="refresh" id="legal-refresh" title="${escapeAttr(I18n.t('legal.refresh'))}" aria-label="${escapeAttr(I18n.t('legal.refresh'))}"></tf-button>
       </div>
 
       <div class="card" style="padding: 0; overflow: hidden;">
         <tf-table id="legal-table">
           <tf-column key="variant" label="${escapeAttr(I18n.t('legal.col_variant'))}" renderer="chip"></tf-column>
           <tf-column key="generatedAt" label="${escapeAttr(I18n.t('legal.col_generated'))}"></tf-column>
-          <tf-column key="hash" label="${escapeAttr(I18n.t('legal.col_hash'))}" renderer="html"></tf-column>
           <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="chip"></tf-column>
           <tf-column key="actions" label="${escapeAttr(I18n.t('common.actions'))}" renderer="html"></tf-column>
         </tf-table>
@@ -110,14 +109,10 @@ const LegalScreen = {
   },
 };
 
-// Tylko admin / DPO moze generowac i uniewazniac. AuthMeResponse nie zwraca
-// listy permissions, wiec stosujemy role check. Backend dodatkowo wymusza
-// permission `legal.write` - tu chodzi wylacznie o UI gating.
 async function detectWritePermission() {
   try {
     const me = await ApiBinary.one('authMeRequest');
-    const role = String(me?.role || '').toLowerCase();
-    return role === 'admin' || role === 'dpo' || me?.isAdmin === true;
+    return (me?.orgPermissions ?? []).includes('legal.write');
   } catch (_) {
     return false;
   }
@@ -151,7 +146,7 @@ function attachFilterHandlers() {
 function bindTableActions() {
   const table = byId('legal-table');
   if (!table) return;
-  table.addEventListener('click', (ev) => {
+  table.addEventListener('click', async (ev) => {
     const path = ev.composedPath();
     const btn = path.find((el) => el && el.tagName === 'TF-BUTTON' && el.dataset && el.dataset.act);
     if (!btn) return;
@@ -160,12 +155,16 @@ function bindTableActions() {
     if (btn.dataset.act === 'download') {
       const url = signedUrlCache.get(id);
       if (!url) {
-        toast(I18n.t('legal.toast_no_url'), 'warn');
+        toast(I18n.t('legal.download_unavailable_title'), 'warn');
         return;
       }
       window.location.href = url;
+    } else if (btn.dataset.act === 'copy-hash') {
+      const done = await copyText(btn.dataset.digest);
+      toast(I18n.t(done ? 'common.copied' : 'governance.copy_failed'), done ? 'success' : 'error');
     } else if (btn.dataset.act === 'revoke') {
-      openRevokeConfirm(id);
+      const doc = documents.find((d) => String(d.docId) === id);
+      if (doc) openRevokeConfirm(id, `${variantName(doc)}, ${formatDate(doc.generatedAt)}`);
     }
   });
 }
@@ -197,29 +196,29 @@ function isActive(doc) {
 function filterDocuments() {
   if (!filterText) return documents;
   return documents.filter((d) => {
-    const variant = String(d.variant ?? '').toLowerCase();
+    const variant = variantName(d).toLowerCase();
     const dateStr = formatDate(d.generatedAt).toLowerCase();
     return variant.includes(filterText) || dateStr.includes(filterText);
   });
 }
 
+function variantName(doc) {
+  const variant = String(doc.variant ?? '');
+  return VARIANT_LABEL_KEYS[variant] ? I18n.t(VARIANT_LABEL_KEYS[variant]) : variant;
+}
+
 function buildRows() {
   return filterDocuments().map((d) => {
     const docId = String(d.docId ?? '');
-    const variant = String(d.variant ?? '');
-    const variantLabel = VARIANT_LABEL_KEYS[variant] ? I18n.t(VARIANT_LABEL_KEYS[variant]) : variant;
     const generatedAt = formatDate(d.generatedAt);
-    const hashFull = String(d.contentHash ?? '');
-    const hashShort = hashFull.slice(0, 12);
     const active = isActive(d);
     return {
-      variant: { status: 'info', label: variantLabel },
+      variant: { status: 'info', label: variantName(d) },
       generatedAt,
-      hash: `<code title="${escapeAttr(hashFull)}" style="font-family: 'SF Mono', monospace; font-size: 12px;">${escapeHtml(hashShort)}</code>`,
       status: active
         ? { status: 'ok', label: I18n.t('legal.status_active') }
         : { status: 'muted', label: I18n.t('legal.status_revoked') },
-      actions: renderRowActions(docId, active),
+      actions: renderRowActions(docId, active, String(d.contentHash ?? '')),
     };
   });
 }
@@ -240,19 +239,17 @@ function renderTable() {
   table.rows = rows;
 }
 
-function renderRowActions(docId, active) {
+function renderRowActions(docId, active, digest) {
   const hasUrl = signedUrlCache.has(docId);
   const downloadAttr = hasUrl ? '' : 'disabled';
-  const downloadTitle = hasUrl
-    ? I18n.t('legal.download_title')
-    : I18n.t('legal.download_unavailable_title');
+  const downloadTitle = escapeAttr(I18n.t(hasUrl ? 'legal.download_title' : 'legal.download_unavailable_title'));
   const revokeBtn = (canWrite && active)
-    ? `<tf-button variant="ghost" size="sm" data-act="revoke" data-doc-id="${escapeAttr(docId)}">${escapeHtml(I18n.t('legal.revoke'))}</tf-button>`
+    ? `<tf-button variant="ghost" size="sm" icon="ban" data-act="revoke" data-doc-id="${escapeAttr(docId)}" title="${escapeAttr(I18n.t('legal.revoke'))}" aria-label="${escapeAttr(I18n.t('legal.revoke'))}"></tf-button>`
     : '';
-  return `
-    <tf-button variant="ghost" size="sm" data-act="download" data-doc-id="${escapeAttr(docId)}" ${downloadAttr} title="${escapeAttr(downloadTitle)}">${escapeHtml(I18n.t('legal.download'))}</tf-button>
-    ${revokeBtn}
-  `;
+  return `<div style="display: flex; align-items: center; gap: 4px;">
+    <tf-button variant="ghost" size="sm" icon="download" data-act="download" data-doc-id="${escapeAttr(docId)}" ${downloadAttr} title="${downloadTitle}" aria-label="${downloadTitle}"></tf-button>
+    <tf-button variant="ghost" size="sm" icon="copy" data-act="copy-hash" data-doc-id="${escapeAttr(docId)}" data-digest="${escapeAttr(digest)}" title="${escapeAttr(I18n.t('legal.copy_hash'))}" aria-label="${escapeAttr(I18n.t('legal.copy_hash'))}"></tf-button>
+    ${revokeBtn}</div>`;
 }
 
 // Format ISO ms -> date + time in the UI language. Wartosci null/0 -> "-".
@@ -393,7 +390,7 @@ function openGenerateDialog() {
 // Dialog uniewaznienia
 // =============================================================================
 
-function openRevokeConfirm(docId) {
+function openRevokeConfirm(docId, name) {
   if (!canWrite) return;
   let submitInFlight = false;
 
@@ -409,13 +406,9 @@ function openRevokeConfirm(docId) {
 
   const body = document.createElement('div');
   body.slot = 'body';
-  // The id is rendered as <code>, so the sentence is escaped around a marker.
-  const idMarker = '\u0001';
-  const idHtml = `<code style="font-family:'SF Mono',monospace;">${escapeHtml(docId.slice(0, 12))}</code>`;
-  const question = escapeHtml(I18n.t('legal.revoke_question', { id: idMarker })).replace(idMarker, idHtml);
   body.innerHTML = `
     <p style="color: var(--text-2); font-size: 13px;">
-      ${question}
+      ${escapeHtml(I18n.t('legal.revoke_question', { name }))}
     </p>
     <p style="color: var(--text-3); font-size: 12px;">
       ${escapeHtml(I18n.t('legal.revoke_note'))}

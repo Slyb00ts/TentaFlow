@@ -857,8 +857,8 @@ fn operation_intents(
         .collect()
 }
 
-#[derive(PartialEq, Eq)]
-struct FileIdentity {
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct FileIdentity {
     size: u64,
     modified: std::time::SystemTime,
     #[cfg(unix)]
@@ -867,7 +867,7 @@ struct FileIdentity {
     inode: u64,
 }
 
-fn file_identity(path: &Path) -> Result<FileIdentity> {
+pub(super) fn file_identity(path: &Path) -> Result<FileIdentity> {
     let meta = open_regular(path)?.metadata()?;
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;

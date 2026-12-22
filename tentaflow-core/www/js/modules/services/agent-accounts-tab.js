@@ -29,10 +29,12 @@ import {
   engineTile,
   describeError,
   errorText,
+  nodeTitle,
   osLabel,
+  problemHtml,
   scopeChipHtml,
-  shortId,
   statusChipHtml,
+  technicalHtml,
   usedOnLabel,
 } from '/js/modules/agent-accounts.js';
 import { openAccountWindow, openCreateAccountWindow } from '/js/modules/agent-accounts-window.js';
@@ -50,10 +52,8 @@ const state = {
   accounts: [],
   engines: [],
   nodes: [],
-  // The list's own error as `{ message, detail }` - the same shape the account
-  // window renders: the translation (or the node's sentence) in `.aa-error`,
-  // the node's raw English as that element's `title`, the way
-  // `agent-accounts-window.js` keeps its inline errors.
+  // The list's own error as `describeError` gives it, rendered like the inline
+  // errors of the account window.
   error: { message: '', detail: '' },
 };
 
@@ -199,7 +199,7 @@ function paint() {
 function paintAccounts(body) {
   body.innerHTML = `
     ${state.error.message
-      ? `<p class="aa-error" role="alert" title="${escapeAttr(state.error.detail)}">${escapeHtml(state.error.message)}</p>`
+      ? `<div class="aa-error" role="alert">${problemHtml(state.error)}</div>`
       : ''}
     <!-- On a phone the name and the status are what a person scans for; the
          rest waits in the account detail one tap away. -->
@@ -219,7 +219,7 @@ function paintAccounts(body) {
   table.rows = state.accounts.map((account) => ({
     account: `<div class="tf-table__ent">${engineTile(account.engineId)}<div>`
       + `<div class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(account.displayName ?? '')}</div>`
-      + `<div class="tf-table__cell-sub">${escapeHtml(accountSubtitle(account) || shortId(account.accountId))}</div>`
+      + (accountSubtitle(account) ? `<div class="tf-table__cell-sub">${escapeHtml(accountSubtitle(account))}</div>` : '')
       + '</div></div>',
     scope: scopeChipHtml(account.scope),
     credential: credentialKindLabel(account.credentialKind),
@@ -338,7 +338,7 @@ function paintRuntime(body) {
       // The sub-line says what the operator can act on: the operating system
       // this node reported (only a node knows its own), whether it is reachable
       // and how many accounts already have a credential on it.
-      node: `<div class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(node.nodeName ?? '')}</div>`
+      node: `<div class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(nodeTitle(node))}</div>`
         + `<div class="tf-table__cell-sub">${escapeHtml(nodeSubLine(node))}</div>`
         + (gate.ok ? '' : `<div class="tf-table__cell-sub">${escapeHtml(T(gate.reason))}</div>`),
       sandbox: sandboxCell(node),
@@ -400,10 +400,9 @@ function runtimeGate(node) {
 function sandboxCell(node) {
   const chip = sandboxChip(node.sandboxCapable);
   if (node.sandboxCapable !== false || !sandboxRepairable(node.sandboxCause)) return chip;
-  const name = node.nodeName ?? node.nodeId ?? '';
   return `<div class="tf-table__ent">${chip}<tf-button variant="primary" size="sm" icon="shield"
       data-sandbox-repair data-node="${escapeAttr(node.nodeId ?? '')}"
-      title="${escapeAttr(sandboxRepairProblem(name))}">${escapeHtml(I18n.t('sandbox_repair.action'))}</tf-button></div>`;
+      title="${escapeAttr(sandboxRepairProblem(nodeTitle(node)))}">${escapeHtml(I18n.t('sandbox_repair.action'))}</tf-button></div>`;
 }
 
 function sandboxChip(capable) {
@@ -455,9 +454,8 @@ function installCell(node, engineId, entry, gate) {
   } else if (stateName === 'installing') {
     label = `<tf-chip size="sm" status="info" dot label="${escapeAttr(T('install_installing'))}"></tf-chip>`;
   } else if (stateName === 'error') {
-    const reason = entry.lastError ?? '';
-    label = `<tf-chip size="sm" status="err" dot label="${escapeAttr(T('install_error'))}"></tf-chip>`
-      + (reason ? `<div class="tf-table__cell-sub">${escapeHtml(reason)}</div>` : '');
+    label = `<div><tf-chip size="sm" status="err" dot label="${escapeAttr(T('install_error'))}"></tf-chip>`
+      + `${technicalHtml(entry.lastError)}</div>`;
   }
   // `tf-table__ent` is the shared "icon plus text on one line" cell layout from
   // controls.css - the only sheet a shadow root adopts, so this is what a cell
@@ -515,7 +513,7 @@ async function runSandboxRepair(nodeId) {
   if (!node) return;
   const outcome = await repairProcessSandbox({
     nodeId,
-    nodeName: node.nodeName ?? nodeId,
+    nodeName: nodeTitle(node),
     isLocal: node.isLocal === true,
   });
   if (!outcome) return;

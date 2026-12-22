@@ -6,8 +6,8 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use tokio::sync::oneshot;
 
 use super::{
-    cbor_de, cbor_ser, load_config, load_policy, part_from_row, upload_from_row, DataRef,
-    DeleteResult, Deletion, Expects, ObjectRecord, PartRecord, PutResult, RetentionChange,
+    cbor_de, cbor_ser, load_config, load_policy, object_id, part_from_row, upload_from_row,
+    DataRef, DeleteResult, Deletion, Expects, ObjectRecord, PartRecord, PutResult, RetentionChange,
     UploadRecord, VersionSet, WriteCond, UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
@@ -1106,6 +1106,7 @@ fn insert_version(
     retention: Option<Retention>,
     legal_hold: bool,
     written_by: Option<&str>,
+    object_id: Option<&str>,
 ) -> Result<()> {
     let m = &rec.meta;
     let (calg, cty, cval) = match &rec.checksum {
@@ -1122,9 +1123,9 @@ fn insert_version(
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
          expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
          lock_mode, lock_until_ms, legal_hold, tags, sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, \
-         sse_parts, written_by) \
+         sse_parts, written_by, object_id) \
          VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
     )?
     .execute(params![
         rec.key,
@@ -1158,6 +1159,7 @@ fn insert_version(
         sse.and_then(|e| e.key_check.as_deref()),
         sse.and_then(|e| e.parts.as_ref()).map(cbor_ser),
         written_by,
+        object_id,
     ])?;
     tx.prepare_cached(
         "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
@@ -1347,6 +1349,7 @@ fn put(
     let cfg = load_config(tx)?;
     check_cond(tx, &rec.key, cond)?;
     let (retention, hold) = resolve_lock(&cfg, lock, now)?;
+    let object = object_id(tx, &rec.key)?.or_else(|| rec.data_id.clone());
     let replaced = match cfg.versioning {
         Versioning::Enabled => None,
         Versioning::Off | Versioning::Suspended => remove_null(tx, &rec.key, false, now)?.data,
@@ -1358,7 +1361,14 @@ fn put(
         _ => "null".into(),
     };
     rec.is_delete_marker = false;
-    insert_version(tx, &rec, retention, hold, origin.actor.as_deref())?;
+    insert_version(
+        tx,
+        &rec,
+        retention,
+        hold,
+        origin.actor.as_deref(),
+        object.as_deref(),
+    )?;
     refresh_latest(tx, &rec.key, now)?;
     emit(
         tx,
@@ -1485,7 +1495,7 @@ fn delete(
         tags: Vec::new(),
         sse: None,
     };
-    insert_version(tx, &marker, None, false, origin.actor.as_deref())?;
+    insert_version(tx, &marker, None, false, origin.actor.as_deref(), None)?;
     refresh_latest(tx, key, now)?;
     emit(
         tx,

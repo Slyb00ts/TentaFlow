@@ -292,7 +292,10 @@ pub extern "C" fn tentaflow_register_mlx_swift_load_embedder(load_fn: LoadEmbedd
 /// Laduje model embeddingow do slotu embeddera w MLXBridge (osobny od LLM).
 /// Wolane przez embedded deploy embeddingow (jina-embed-mlx) - wymusza
 /// EmbedderModelFactory niezaleznie od heurystyki `1_Pooling`.
+pub(crate) static EMBEDDER_VERSION: parking_lot::RwLock<Option<super::artifact::Version>>=parking_lot::RwLock::new(None);
+
 pub async fn load_embedder_model(model_path: &std::path::Path) -> Result<()> {
+    let version=super::artifact::Version::load(model_path).await?;
     let cb = SWIFT_LOAD_EMBEDDER.get().context(
         "Swift MLX load-embedder callback nie został zarejestrowany (stary libMLXBridge.dylib?)",
     )?;
@@ -312,6 +315,7 @@ pub async fn load_embedder_model(model_path: &std::path::Path) -> Result<()> {
     if result < 0 {
         anyhow::bail!("Swift MLX: błąd ładowania embeddera (kod: {})", result);
     }
+    *EMBEDDER_VERSION.write()=Some(version);
     Ok(())
 }
 

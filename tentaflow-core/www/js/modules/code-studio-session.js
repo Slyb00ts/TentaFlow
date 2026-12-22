@@ -26,6 +26,7 @@ import '/js/components/tf-textarea.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-tabs.js';
 import '/js/components/tf-tooltip.js';
+import { describeTool, keyedNameHtml } from '/js/lib/tool-names.js';
 
 import {
   renderFilePane, renderChangesPane, renderGitPane, renderTerminalPane, renderCommitPane,
@@ -352,7 +353,7 @@ function runInfoOf(run) {
   return {
     // The widget renders this as the row's name: the agent's name, else the
     // kind of run, with its ordinal - the same name the run chain shows.
-    agent: [runName(run, run.runId, kind), run.ordinal ? `#${run.ordinal}` : ''].filter(Boolean).join(' '),
+    agent: [runName(run, kind), run.ordinal ? `#${run.ordinal}` : ''].filter(Boolean).join(' '),
     status: run.status,
     parentRunId: run.parentRunId ?? '',
     startedAt: Number.isNaN(started) ? 0 : started,
@@ -365,11 +366,25 @@ function runInfoOf(run) {
 }
 
 // What a person reads as the run's name: the agent's name the server resolved,
-// else what kind of run it is. `agent_id` is a uuid and is never shown.
-function runName(run, runId, kind = run?.kind) {
+// else what kind of run it is. An id is never shown: a run the list does not
+// carry yet is an agent of this session, and says so.
+function runName(run, kind = run?.kind) {
   if (run?.agentName) return run.agentName;
-  if (kind) return t(`run_kind.${kind}`);
-  return shortId(runId);
+  return kind ? t(`run_kind.${kind}`) : I18n.t('references.kind.agents');
+}
+
+function runById(runId) {
+  return state?.runs?.find((r) => r.runId === runId);
+}
+
+// Who an event names. The event carries an account id; its name comes from the
+// members of the workspace, and an account that is not among them is left out.
+// `policy` is the server's own word for a decision no person took.
+function memberName(userId) {
+  const id = String(userId || '');
+  if (id === 'policy') return id;
+  const name = String(ctx.members.find((m) => m.userId === id)?.displayName ?? '');
+  return name === id ? '' : name;
 }
 
 // C02 - the account a run's CLI actually ran on, as the chip's text.
@@ -458,6 +473,7 @@ export function mountSession(hostEl, context) {
     sessionId: context.sessionId || context.session?.sessionId || '',
     workspace: context.workspace || {},
     session: context.session || {},
+    members: context.members || [],
     isAdmin: context.isAdmin === true,
     onExit: typeof context.onExit === 'function' ? context.onExit : null,
     onNewSession: typeof context.onNewSession === 'function' ? context.onNewSession : null,
@@ -1280,8 +1296,8 @@ function openSubagentTab(runId) {
     stage: 'subagent',
     dot: dotClassFor(run?.status),
     mono: false,
-    label: runName(run, runId),
-    title: runName(run, runId),
+    label: runName(run),
+    title: runName(run),
     sub: run ? `${t(`run_kind.${run.kind}`)} · ${runStatusLabel(run.status)}` : '',
     // C02 - the account this sub-agent's CLI ran on, next to its state. A run
     // that resolved none carries no chip rather than an empty one.
@@ -1494,20 +1510,21 @@ function feedActivity(ev) {
   }
   const runId = ev.runId || ev.p.run_id || '';
   if (!runId) return;
+  const agent = runName(runById(runId), ev.p.kind);
   for (const widget of widgets) {
     switch (ev.kind) {
       case 'run_started':
-        widget.applyEvent({ kind: 'child_spawned', run_id: runId, agent: ev.agentId || ev.p.kind || '' });
+        widget.applyEvent({ kind: 'child_spawned', run_id: runId, agent });
         break;
       case 'run_finished':
         widget.setRunStatus(runId, ev.p.status || 'completed');
         break;
       case 'tool_call':
-        widget.applyEvent({ kind: 'tool_call_started', run_id: runId, agent: ev.agentId, name: ev.p.tool || '' });
+        widget.applyEvent({ kind: 'tool_call_started', run_id: runId, agent, name: ev.p.tool || '' });
         break;
       case 'tool_result':
         widget.applyEvent({
-          kind: 'tool_call_finished', run_id: runId, agent: ev.agentId,
+          kind: 'tool_call_finished', run_id: runId, agent,
           name: state.toolCalls.get(ev.p.call_id)?.name || '', status: ev.p.ok ? 'ok' : 'error',
         });
         break;
@@ -1537,8 +1554,7 @@ function buildEventNode(ev, scope) {
       return toolNode({
         state: ev.p.decision === 'deny' ? 'err' : 'ok', icon: 'shield',
         name: t('event.approval_decided'),
-        arg: `${ev.p.decision || ''} · ${shortId(ev.p.decided_by)}`,
-        argTitle: String(ev.p.decided_by || ''),
+        arg: [ev.p.decision, memberName(ev.p.decided_by)].filter(Boolean).join(' · '),
         meta: [clockOf(ev.at)],
       });
     case 'patch_set_opened': return patchCardNode(ev);
@@ -1605,23 +1621,23 @@ function buildEventNode(ev, scope) {
       return toolNode({
         state: 'wait', icon: 'shield', name: t('event.autonomy_changed'),
         arg: `${t(`autonomy.${ev.p.from}`)} → ${t(`autonomy.${ev.p.to}`)}`,
-        meta: [ev.p.changed_by || '', clockOf(ev.at)],
+        meta: [memberName(ev.p.changed_by), clockOf(ev.at)],
       });
     case 'allowlist_changed':
       return toolNode({
         state: 'wait', icon: 'rules', name: t('event.allowlist_changed'),
         arg: [...(ev.p.added || []).map((x) => `+${x}`), ...(ev.p.removed || []).map((x) => `-${x}`)].join(' '),
-        meta: [ev.p.changed_by || '', clockOf(ev.at)],
+        meta: [memberName(ev.p.changed_by), clockOf(ev.at)],
       });
     case 'member_added':
       return toolNode({
         state: 'ok', icon: 'users', name: t('event.member_added'),
-        arg: `${ev.p.user_id || ''} · ${ev.p.role || ''}`, meta: [clockOf(ev.at)],
+        arg: [memberName(ev.p.user_id), ev.p.role].filter(Boolean).join(' · '), meta: [clockOf(ev.at)],
       });
     case 'workspace_created':
       return toolNode({
         state: 'ok', icon: 'folder', name: t('event.workspace_created'),
-        arg: `${ev.p.exec_mode || ''} · ${ev.p.node_id || ''}`, meta: [clockOf(ev.at)],
+        arg: [ev.p.exec_mode, ctx.workspace.nodeName].filter(Boolean).join(' · '), meta: [clockOf(ev.at)],
       });
     case 'operation_reconciled':
       return toolNode({
@@ -1678,7 +1694,7 @@ function runStartedNode(ev, scope) {
       <div class="ev ev-spawn" data-run="${escapeAttr(runId)}">
         <span class="av">${sprite('brain')}</span>
         <span>
-          <span class="nm">${escapeHtml(runName(state.runs.find((r) => r.runId === runId), runId, kind))}</span>
+          <span class="nm">${escapeHtml(runName(runById(runId), kind))}</span>
           <span class="ds">${escapeHtml(t(`trigger.${trigger}`))}</span>
         </span>
         ${account ? `<tf-chip size="sm" status="accent" label="${escapeAttr(account)}"></tf-chip>` : ''}
@@ -1708,7 +1724,8 @@ function messageNode(ev) {
   return node(`<div class="ev ev-say">${escapeHtml(text)}</div>`);
 }
 
-// `state` is the tone of the row, `pill` the outcome word an operation result
+// `state` is the tone of the row, `key` the technical key behind a tool's
+// `name`, `pill` the outcome word an operation result
 // carries next to its name, `argTitle` the untruncated value behind an argument
 // the row had to shorten, `warn` a full-width sentence the row must not let a
 // reader miss, and `go` a trailing affordance that opens the row's own scene.
@@ -1719,7 +1736,7 @@ function messageNode(ev) {
 // The warning is rendered INSIDE the row rather than as a sibling, because the
 // row's expandable detail is its next sibling: a second node between them would
 // make every second click stack another copy of the detail.
-function toolNode({ state: tone, icon, name, pill, pillTone, arg, argTitle, meta, detail, warn, go }) {
+function toolNode({ state: tone, icon, name, key, pill, pillTone, arg, argTitle, meta, detail, warn, go }) {
   const full = String(arg || '');
   const text = shortenHashes(full);
   const title = argTitle || (text === full ? '' : full);
@@ -1735,7 +1752,7 @@ function toolNode({ state: tone, icon, name, pill, pillTone, arg, argTitle, meta
   const el = node(`
     <div class="ev ev-tool ${escapeAttr(tone || 'ok')}${warn ? ' has-warn' : ''}"${detail ? ' data-detail="1"' : ''}>
       <span class="t-ico">${sprite(icon || 'bolt')}</span>
-      <span class="t-name">${escapeHtml(name || '')}</span>
+      <span class="t-name">${key ? keyedNameHtml(name, key, escapeHtml(name), -1) : escapeHtml(name || '')}</span>
       ${pillHtml}
       <span class="t-arg"${title ? ` title="${escapeAttr(title)}"` : ''}>${escapeHtml(text)}</span>
       <span class="t-meta">${metaHtml}</span>
@@ -1752,7 +1769,7 @@ function toolCallNode(ev) {
   const el = toolNode({
     state: 'run',
     icon: toolIcon(tool),
-    name: tool.replace(/^core\./, ''),
+    ...describeTool(tool),
     arg: toolArgument(ev.p.arguments),
     meta: [clockOf(ev.at)],
   });
@@ -1902,7 +1919,7 @@ function openSubagent(runId) {
   const title = host.querySelector('[data-sub-title]');
   const meta = host.querySelector('[data-sub-meta]');
   const dot = host.querySelector('[data-sub-dot]');
-  if (title) title.textContent = runName(run, runId);
+  if (title) title.textContent = runName(run);
   if (meta) {
     meta.textContent = [
       run ? t(`run_kind.${run.kind}`) : '',
@@ -2102,7 +2119,7 @@ function questionFromToolCall(ev) {
     kind: 'question',
     approvalId: '',
     capability: 'ask_user',
-    who: ev.agentId || t('session.orchestrator'),
+    who: ev.agentId ? runName(runById(ev.runId)) : t('session.orchestrator'),
     question: String(args.question || args.summary || ''),
     detail: String(args.detail || ''),
     mandatory: false,
@@ -2136,7 +2153,7 @@ function askFromApproval(approval) {
     kind: REVIEW_CAPABILITIES.has(capability) ? 'review' : 'approval',
     approvalId: String(approval.approvalId || ''),
     capability,
-    who: runId ? runName(state?.runs?.find((r) => r.runId === runId), runId) : t('session.orchestrator'),
+    who: runId ? runName(runById(runId)) : t('session.orchestrator'),
     question: capabilityQuestion(capability, approval.summary),
     detail: String(approval.detail || ''),
     mandatory,
@@ -2459,7 +2476,7 @@ function renderRunChain() {
       <span class="gnode"><span class="gdot"></span>${index < state.runs.length - 1 ? '<span class="gline"></span>' : ''}</span>
       <span>
         <span class="gmsg">${escapeHtml(t(`run_kind.${run.kind}`))} #${escapeHtml(String(run.ordinal))} - ${escapeHtml(t(`trigger.${run.trigger}`))}</span>
-        <span class="gmeta">${escapeHtml(runName(run, run.runId))} · ${escapeHtml(runStatusLabel(run.status))} · ${escapeHtml(durationOf(run.startedAt, run.finishedAt))}</span>
+        <span class="gmeta">${escapeHtml(runName(run))} · ${escapeHtml(runStatusLabel(run.status))} · ${escapeHtml(durationOf(run.startedAt, run.finishedAt))}</span>
         ${run.note ? `<span class="gmeta">${escapeHtml(run.note)}</span>` : ''}
       </span>
     </div>

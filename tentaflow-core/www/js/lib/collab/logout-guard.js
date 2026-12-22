@@ -4,7 +4,9 @@
 //          DocStore holds unsaved changes or versions set aside, a dialog
 //          lists those notes and lets the user wait for the save (every Yjs
 //          update `Saved` and every source draft `Written`, at most
-//          `LOGOUT_SAVE_WAIT_MS`), copy their text, or discard them. Only a
+//          `LOGOUT_SAVE_WAIT_MS`), copy their text, or discard them. A logout
+//          ends the session of every tab, so notes unsaved in the others are
+//          counted too; they can only be saved there. Only a
 //          decision ends the session; every way out without one (Escape,
 //          the close button, the backdrop), also while the save is awaited,
 //          keeps the user signed in. A forced logout (expired token, another login) never
@@ -21,7 +23,7 @@ import { TfToast } from '/js/components/tf-toast.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { showModalWindow } from '/js/lib/confirm-dialog.js';
 import { plainTextOf } from '/js/lib/editor/schema.js';
-import { docStoreIfStarted, loadEditorVendor } from './doc-store.js';
+import { docStoreIfStarted, loadEditorVendor, unsavedElsewhere } from './doc-store.js';
 
 export const LOGOUT_SAVE_WAIT_MS = 10_000;
 
@@ -50,8 +52,11 @@ function listHtml(entries) {
 
 /// Resolves true when the session may end now, false to stay signed in.
 export async function confirmLogout(store = docStoreIfStarted()) {
-  if (!store || store.unsavedEntries().length === 0) return true;
   const generation = ApiBinary.sessionGeneration();
+  const unsaved = () => store?.unsavedEntries() ?? [];
+  // Notes of this tab are asked about at once, the answer of the others joins them.
+  const others = unsavedElsewhere();
+  if (unsaved().length === 0 && (await others) === 0) return ApiBinary.sessionGeneration() === generation;
   await loadEditorVendor();
   // A forced session change while the editor loaded already wiped the store:
   // no dialog, and this logout is no longer the one that ends the session.
@@ -73,7 +78,10 @@ export async function confirmLogout(store = docStoreIfStarted()) {
     lead.className = 'confirm-dlg__lead';
     const list = document.createElement('div');
     list.className = 'confirm-dlg__consequences confirm-dlg__consequences--danger';
-    body.append(lead, list);
+    const elsewhere = document.createElement('p');
+    elsewhere.className = 'confirm-dlg__lead';
+    elsewhere.hidden = true;
+    body.append(lead, list, elsewhere);
     win.appendChild(body);
 
     const foot = document.createElement('div');
@@ -94,9 +102,10 @@ export async function confirmLogout(store = docStoreIfStarted()) {
     win.appendChild(foot);
 
     const refresh = (leadKey) => {
-      const entries = store.unsavedEntries();
+      const entries = unsaved();
       lead.textContent = t(leadKey, { count: entries.length });
       list.innerHTML = listHtml(entries);
+      for (const own of [lead, list, copy, wait]) own.hidden = entries.length === 0;
       // Waiting helps only changes that still have a handle to save through.
       const savable = entries.some((e) => e.holdsPending() && e.transport === 'live');
       if (savable) wait.removeAttribute('disabled');
@@ -104,6 +113,12 @@ export async function confirmLogout(store = docStoreIfStarted()) {
       return entries;
     };
     refresh('logout_unsaved_lead');
+    const showOthers = (count) => {
+      elsewhere.hidden = count === 0;
+      elsewhere.textContent = t('logout_unsaved_elsewhere', { count });
+      return count;
+    };
+    others.then(showOthers);
 
     let waiting = false;
     // A decision counts only for the session it was asked in.
@@ -132,7 +147,7 @@ export async function confirmLogout(store = docStoreIfStarted()) {
       if (action === 'discard') {
         settle(true);
       } else if (action === 'copy') {
-        const text = store.unsavedEntries().map((entry) => entryText(entry)).join('\n\n---\n\n');
+        const text = unsaved().map((entry) => entryText(entry)).join('\n\n---\n\n');
         Promise.resolve()
           .then(() => globalThis.navigator.clipboard.writeText(text))
           .then(() => TfToast.show({ tone: 'success', title: t('logout_unsaved_copied') }))
@@ -141,12 +156,12 @@ export async function confirmLogout(store = docStoreIfStarted()) {
         waiting = true;
         wait.setAttribute('disabled', '');
         lead.textContent = t('logout_unsaved_saving');
-        store.waitSaved(LOGOUT_SAVE_WAIT_MS).then(() => {
+        store.waitSaved(LOGOUT_SAVE_WAIT_MS).then(unsavedElsewhere).then((count) => {
           waiting = false;
           if (!current()) return;
           // Saved: the session ends. Whatever is still unsaved stays listed
           // for the user's decision, never dropped silently.
-          if (refresh('logout_unsaved_left').length === 0) settle(true);
+          if (refresh('logout_unsaved_left').length + showOthers(count) === 0) settle(true);
         });
       }
     });

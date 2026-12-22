@@ -1,36 +1,69 @@
 // =============================================================================
 // Plik: vision/paddle_ocr_mlx.rs
 // Opis: DocumentParser oparty na PaddleOCR-VL (MLX) przez libMLXBridge.dylib
-//       (Swift cdecl `MLXPaddleOCR_*`). Parsuje obraz strony do markdownu ze
-//       strukturą (tekst + tabele + wzory). Aktywny zawsze na macOS/iOS (gating
+//       (Swift cdecl `MLXPaddleOCR_*`). Czyta obraz strony na markdown ze
+//       struktura (tekst + tabele + wzory). Zawsze na macOS/iOS (gating
 //       target_os, BEZ feature flag) - mirror `apple_ocr.rs`: dlopen na macOS,
-//       rejestracja wskaznikow ze Swift na iOS. Deploy `paddle-ocr-mlx` ładuje
-//       model i rejestruje silnik przez `super::set_document_parser`, dzięki
-//       czemu `documents`/`vision_parse` działają jak każdy inny serwis parse.
+//       rejestracja wskaznikow ze Swift na iOS. Deploy `paddle-ocr-mlx` laduje
+//       model i rejestruje go w `super::DOCUMENT_PARSER`, a strony podaje mu
+//       wylacznie `ModelRuntimeExecutor::execute_chat`, po ochronie danych.
 // =============================================================================
 
 #![cfg(any(target_os = "macos", target_os = "ios"))]
 
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
-use anyhow::{Context, Result};
-use libloading::Library;
+use anyhow::{ensure, Context, Result};
 #[cfg(target_os = "macos")]
-use libloading::Symbol;
+use libloading::{Library, Symbol};
 use tracing::info;
 
-use super::DocumentParser;
+use super::{DocumentParser, ParsedPage};
+use crate::inference::artifact::{Version, Weights};
 
-/// `MLXPaddleOCR_load(modelPath)` -> 0 OK / <0 blad.
+/// `MLXPaddleOCR_load(modelPath)` -> 0 OK / <0 kod bledu (`failure`).
 type LoadFn = unsafe extern "C" fn(model_path: *const c_char) -> i32;
 /// `MLXPaddleOCR_unload()`.
 type UnloadFn = unsafe extern "C" fn();
-/// `MLXPaddleOCR_recognize(bytes, len, task)` -> C string (malloc/strdup;
-/// zwalniany przez libc free). NULL przy bledzie.
-type RecognizeFn =
-    unsafe extern "C" fn(bytes: *const u8, len: i32, task: *const c_char) -> *mut c_char;
+/// `MLXPaddleOCR_recognize(bytes, len, task, maxTokens, outcome)` -> C string (strdup;
+/// zwalniany przez libc free). NULL przy bledzie. `outcome` to trzy i32: jak skonczyla
+/// sie strona (`FINISHED` / `TOKEN_LIMIT`, przy NULL kod bledu dla `failure`), tokeny
+/// promptu, tokeny odpowiedzi.
+type RecognizeFn = unsafe extern "C" fn(
+    bytes: *const u8,
+    len: i32,
+    task: *const c_char,
+    max_tokens: i32,
+    outcome: *mut i32,
+) -> *mut c_char;
+
+/// Written by the bridge when the model itself ended the page.
+const FINISHED: i32 = 1;
+/// Written by the bridge when the page was cut at `maxTokens`.
+const TOKEN_LIMIT: i32 = 2;
+
+/// The words for a code of `PaddleOcrFailure` in `PaddleOcrBridge.swift`. The bridge sends only the
+/// number, because the text of its errors holds paths of the machine.
+fn failure(code: i32) -> &'static str {
+    match code {
+        -1 => "model nie jest załadowany",
+        -2 => "obrazu strony nie da się odczytać",
+        -3 => "most nie zna tego zadania",
+        -4 => "GPU przekroczyło limit czasu",
+        -5 => "zabrakło pamięci GPU",
+        -6 => "błąd silnika MLX",
+        -7 => "w tekście strony jest znak NUL",
+        -8 => "plików modelu nie da się wczytać",
+        -9 => "ładowanie trwało zbyt długo",
+        _ => "nieznana przyczyna",
+    }
+}
+
+/// Whole-page reading that keeps the layout. The other tasks of the model (table, formula, chart)
+/// read a cut-out, not a page.
+const PAGE_TASK: &CStr = c"ocr";
 
 extern "C" {
     #[link_name = "free"]
@@ -38,24 +71,25 @@ extern "C" {
 }
 
 struct Bridge {
-    // macOS trzyma `Library` zywa (dlopen libMLXBridge.dylib). iOS rejestruje
-    // wskazniki przy starcie (tentaflow_register_paddle_ocr), tam _lib = None.
-    _lib: Option<&'static Library>,
     load: LoadFn,
     unload: UnloadFn,
     recognize: RecognizeFn,
 }
 
-unsafe impl Send for Bridge {}
-unsafe impl Sync for Bridge {}
+// macOS: wypelniany przy pierwszym deployu (dlopen). iOS: przez rejestracje ze Swift.
+static BRIDGE: OnceLock<Bridge> = OnceLock::new();
 
 #[cfg(target_os = "macos")]
-fn open_bridge() -> Result<Bridge> {
+fn bridge() -> Result<&'static Bridge> {
+    if let Some(bridge) = BRIDGE.get() {
+        return Ok(bridge);
+    }
     let path = crate::macos_ffi::locate_mlx_bridge_dylib()
         .context("Nie znaleziono libMLXBridge.dylib (PaddleOCR-VL)")?;
     crate::macos_ffi::ensure_mlx_metallib_next_to(&path);
     let lib = unsafe { Library::new(&path) }
         .with_context(|| format!("dlopen {} nieudane", path.display()))?;
+    // The function pointers below live as long as the process, so the library must too.
     let lib: &'static Library = Box::leak(Box::new(lib));
     let (load, unload, recognize): (
         Symbol<'static, LoadFn>,
@@ -71,40 +105,20 @@ fn open_bridge() -> Result<Bridge> {
                 .context("Brak symbolu MLXPaddleOCR_recognize")?,
         )
     };
-    Ok(Bridge {
-        _lib: Some(lib),
+    Ok(BRIDGE.get_or_init(|| Bridge {
         load: *load,
         unload: *unload,
         recognize: *recognize,
-    })
+    }))
 }
 
 #[cfg(target_os = "ios")]
-fn open_bridge() -> Result<Bridge> {
-    let reg = PADDLE_OCR_REG.get().context(
+fn bridge() -> Result<&'static Bridge> {
+    BRIDGE.get().context(
         "PaddleOCR-VL nie zarejestrowany ze Swift - tentaflow_register_paddle_ocr \
          nie zostało wywołane przy starcie aplikacji",
-    )?;
-    Ok(Bridge {
-        _lib: None,
-        load: reg.load,
-        unload: reg.unload,
-        recognize: reg.recognize,
-    })
+    )
 }
-
-#[cfg(target_os = "ios")]
-struct PaddleOcrRegistration {
-    load: LoadFn,
-    unload: UnloadFn,
-    recognize: RecognizeFn,
-}
-#[cfg(target_os = "ios")]
-unsafe impl Send for PaddleOcrRegistration {}
-#[cfg(target_os = "ios")]
-unsafe impl Sync for PaddleOcrRegistration {}
-#[cfg(target_os = "ios")]
-static PADDLE_OCR_REG: std::sync::OnceLock<PaddleOcrRegistration> = std::sync::OnceLock::new();
 
 /// Rejestruje wskazniki cdecl PaddleOCR-VL ze strony Swift (iOS). Mirror
 /// `tentaflow_register_apple_ocr`.
@@ -115,7 +129,7 @@ pub extern "C" fn tentaflow_register_paddle_ocr(
     unload: UnloadFn,
     recognize: RecognizeFn,
 ) {
-    let _ = PADDLE_OCR_REG.set(PaddleOcrRegistration {
+    let _ = BRIDGE.set(Bridge {
         load,
         unload,
         recognize,
@@ -123,101 +137,129 @@ pub extern "C" fn tentaflow_register_paddle_ocr(
     tracing::info!("[paddle-ocr] Swift callbacks zarejestrowane");
 }
 
-/// Domyslne zadanie dla powierzchni `documents` parse: pelnostronicowy OCR z
-/// zachowaniem ukladu (markdown). Tabele/wzory jako osobne zadania (table/
-/// formula) sa dostepne przez recognize, ale parse-surface nie niesie taska.
-const DEFAULT_TASK: &str = "ocr";
-
-pub struct PaddleOcrMlxEngine {
-    bridge: Mutex<Option<Bridge>>,
+struct PaddleOcrMlx {
+    bridge: &'static Bridge,
+    model_name: String,
+    version: Version,
 }
 
-impl PaddleOcrMlxEngine {
-    pub fn new() -> Self {
-        Self {
-            bridge: Mutex::new(None),
+impl PaddleOcrMlx {
+    /// Laduje model z katalogu (HF safetensors MLX). Brak dylibu i blad ladowania
+    /// wychodza tutaj, zanim usluga bedzie RUNNING.
+    fn load(model_name: String, model_path: &Path) -> Result<Self> {
+        let bridge = bridge()?;
+        let c_path = CString::new(
+            model_path
+                .to_str()
+                .context("PaddleOCR: ścieżka modelu nie jest poprawnym UTF-8")?,
+        )?;
+        let weights = Weights::measure(model_path)?;
+        // Two sets of weights may not fit in memory, and a load that fails must not leave the
+        // model of the previous service behind: nothing would release it any more.
+        unsafe { (bridge.unload)() };
+        let code = unsafe { (bridge.load)(c_path.as_ptr()) };
+        ensure!(
+            code >= 0,
+            "PaddleOCR: model niezaładowany, {} (kod {code})",
+            failure(code)
+        );
+        // The bridge does not say which bytes it read, and the evidence of every page will name
+        // this version.
+        if !weights.unchanged() {
+            unsafe { (bridge.unload)() };
+            anyhow::bail!("PaddleOCR: pliki modelu zmieniły się w trakcie ładowania");
         }
+        Ok(Self {
+            bridge,
+            model_name,
+            version: weights.version().clone(),
+        })
+    }
+}
+
+impl DocumentParser for PaddleOcrMlx {
+    fn model_name(&self) -> &str {
+        &self.model_name
     }
 
-    /// Otwiera most i ładuje model z katalogu (HF safetensors MLX). Wolane raz
-    /// przy deployu - brak dylibu / błąd ładowania zgłaszany od razu.
-    pub fn load(&self, model_path: &Path) -> Result<()> {
-        let path_str = model_path
-            .to_str()
-            .context("PaddleOCR: ścieżka modelu nie jest poprawnym UTF-8")?;
-        let c_path = CString::new(path_str)?;
-        let mut g = self.bridge.lock().unwrap();
-        if g.is_none() {
-            *g = Some(open_bridge()?);
-        }
-        let load_fn = g.as_ref().expect("bridge ensured").load;
-        let code = unsafe { load_fn(c_path.as_ptr()) };
-        if code < 0 {
-            anyhow::bail!("PaddleOCR: ładowanie modelu nieudane (kod {code})");
-        }
-        Ok(())
+    fn version(&self) -> &Version {
+        &self.version
     }
 
-    fn recognize(&self, image_bytes: &[u8], task: &str) -> Result<String> {
-        let recognize_fn = {
-            let g = self.bridge.lock().unwrap();
-            g.as_ref()
-                .context("PaddleOCR: most nie zainicjalizowany (deploy nie wołał load?)")?
-                .recognize
-        };
-        let c_task = CString::new(task)?;
+    fn parse(&self, image: &[u8], max_tokens: u32) -> Result<ParsedPage> {
+        let mut outcome = [0i32; 3];
         let ptr = unsafe {
-            recognize_fn(
-                image_bytes.as_ptr(),
-                image_bytes.len() as i32,
-                c_task.as_ptr(),
+            (self.bridge.recognize)(
+                image.as_ptr(),
+                i32::try_from(image.len()).context("PaddleOCR: obraz strony jest za duży")?,
+                PAGE_TASK.as_ptr(),
+                i32::try_from(max_tokens).unwrap_or(i32::MAX),
+                outcome.as_mut_ptr(),
             )
         };
-        if ptr.is_null() {
-            anyhow::bail!("PaddleOCR: recognize zwrócił NULL");
-        }
-        let text = unsafe { CStr::from_ptr(ptr) }
+        ensure!(
+            !ptr.is_null(),
+            "PaddleOCR: strona nieodczytana, {} (kod {})",
+            failure(outcome[0]),
+            outcome[0]
+        );
+        let markdown = unsafe { CStr::from_ptr(ptr) }
             .to_string_lossy()
             .into_owned();
         unsafe { libc_free(ptr as *mut c_void) };
-        Ok(text)
+        let [ending, prompt_tokens, completion_tokens] = outcome;
+        Ok(ParsedPage {
+            markdown,
+            // A bridge built before `outcome` existed leaves the zeros, and such a page is no
+            // page: nobody knows whether it is whole.
+            finish_reason: match ending {
+                FINISHED => Some("stop"),
+                TOKEN_LIMIT => Some("length"),
+                _ => None,
+            },
+            prompt_tokens: prompt_tokens.max(0) as u32,
+            completion_tokens: completion_tokens.max(0) as u32,
+        })
     }
 }
 
-impl Default for PaddleOcrMlxEngine {
-    fn default() -> Self {
-        Self::new()
+/// Laduje model i rejestruje go jako in-process DocumentParser pod nazwa, jaka jego usluga ma w
+/// katalogu. Wolane przez deploy embedded `paddle-ocr-mlx`.
+pub(crate) async fn register_as_document_parser(
+    model_name: String,
+    model_path: PathBuf,
+) -> Result<()> {
+    // The bridge holds one model. Pages still waiting for the previous one fail instead of being
+    // read by its successor, and the page being read now is let to its end.
+    *super::DOCUMENT_PARSER.write() = None;
+    let turn = super::DOCUMENT_PARSER_TURN.lock().await;
+    tokio::task::spawn_blocking(move || {
+        let _turn = turn;
+        let engine = PaddleOcrMlx::load(model_name, &model_path)
+            .context("init paddle-ocr-mlx (brak libMLXBridge.dylib lub model?)")?;
+        info!(
+            model = %engine.model_name,
+            version = %engine.version.value,
+            "[paddle-ocr-mlx] zarejestrowany jako in-process DocumentParser"
+        );
+        *super::DOCUMENT_PARSER.write() = Some(Arc::new(engine));
+        Ok(())
+    })
+    .await?
+}
+
+/// Wyrejestrowuje parser i zwalnia jego model (rollback / stop / eksmisja z pamieci). Usluga,
+/// ktorej miejsce zajal juz inny deploy tego silnika, niczego nie zwalnia.
+pub(crate) fn unregister_as_document_parser(model_name: &str) {
+    let mut slot = super::DOCUMENT_PARSER.write();
+    if !slot
+        .as_ref()
+        .is_some_and(|parser| parser.model_name() == model_name)
+    {
+        return;
     }
-}
-
-impl Drop for PaddleOcrMlxEngine {
-    fn drop(&mut self) {
-        if let Some(b) = self.bridge.lock().unwrap().as_ref() {
-            unsafe { (b.unload)() };
-        }
+    *slot = None;
+    if let Some(bridge) = BRIDGE.get() {
+        unsafe { (bridge.unload)() };
     }
-}
-
-impl DocumentParser for PaddleOcrMlxEngine {
-    fn parse(&self, image_bytes: &[u8], _mime: &str) -> Result<String> {
-        self.recognize(image_bytes, DEFAULT_TASK)
-    }
-}
-
-/// Ładuje model PaddleOCR-VL z katalogu i rejestruje silnik jako globalny
-/// in-process DocumentParser (`super::set_document_parser`). Wolane przez deploy
-/// embedded `paddle-ocr-mlx`.
-pub fn register_as_document_parser(model_path: &Path) -> Result<()> {
-    let engine = PaddleOcrMlxEngine::new();
-    engine
-        .load(model_path)
-        .context("init paddle-ocr-mlx (brak libMLXBridge.dylib lub model?)")?;
-    super::set_document_parser(std::sync::Arc::new(engine));
-    info!("[paddle-ocr-mlx] zarejestrowany jako in-process DocumentParser");
-    Ok(())
-}
-
-/// Wyrejestrowuje parser (rollback / stop service).
-pub fn unregister_as_document_parser() {
-    super::clear_document_parser();
 }

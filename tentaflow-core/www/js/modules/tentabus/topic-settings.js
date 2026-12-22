@@ -359,7 +359,7 @@ export function settingsHtml(view) {
 
   return `
     ${notice ? `<tf-alert tone="${escapeAttr(notice.tone || 'success')}" title="${escapeAttr(notice.title)}" message="${escapeAttr(notice.text || '')}" data-role="saved"></tf-alert>` : ''}
-    ${access?.canRead ? '' : `<div class="tb-who-can">${sprite('lock')}<span>${escapeHtml(T('detail.no_read', { name: topic.name }))}</span></div>`}
+    ${access?.canRead || view.elsewhere ? '' : `<div class="tb-who-can">${sprite('lock')}<span>${escapeHtml(T('detail.no_read', { name: topic.name }))}</span></div>`}
     ${canAdmin ? '' : `<div class="tb-who-can">${sprite('lock')}<span>${escapeHtml(whoCanChange(adminLabels))}</span></div>`}
     ${settingsCard('about', 'file-text', T('settings.about.title'), about, canAdmin)}
     ${settingsCard('retention', 'clock', T('settings.retention.title'), retention, canAdmin)}

@@ -34,11 +34,16 @@ pub(crate) fn dispatch_error_to_core(
 ) -> crate::error::CoreError {
     use crate::flow_engine::dispatcher::DispatchError;
     match err {
+        DispatchError::Protection(reason) => crate::error::CoreError::DataProtection { reason },
         DispatchError::Denied { .. } => crate::error::CoreError::ModelNotFound {
             model_name: model.to_string(),
         },
         DispatchError::CompileFailed { flow_id, msg } => crate::error::CoreError::InternalError {
             message: format!("flow {flow_id} compile failed: {msg}"),
+            source: None,
+        },
+        changed @ DispatchError::GraphChanged { .. } => crate::error::CoreError::InternalError {
+            message: changed.to_string(),
             source: None,
         },
         DispatchError::Unsupported {
@@ -152,6 +157,9 @@ pub(crate) fn start_recording(
 /// `envelope.meta["collection_id"]`, so a path that skipped this would search
 /// the wrong space, or the whole instance instead of one collection.
 ///
+/// A flow started on behalf of a run is part of that run's work: it keeps the
+/// run's evidence and the restriction on the documents the run has read.
+///
 /// Nothing here comes from the addon's own words: `AiGatewayContext` is filled
 /// only by Core - `addon_id` / `org_id` from the host-verified addon state, and
 /// `flow_meta` from the `llm` host functions' allowlist (`collection_id`,
@@ -172,6 +180,17 @@ pub(crate) fn apply_caller_scope(
     if meta.org_id.is_none() {
         meta.org_id = ctx.org_id.clone();
     }
+    meta.run_recorded = ctx.run_recorded.clone();
+    if let Some(work) = ctx.parent_run.as_ref().and_then(|parent| parent.work()) {
+        if let Some(documents) = &work.documents {
+            meta.settle = std::sync::Arc::new(documents.for_run());
+        }
+        *meta.settle.lineage.lock() = work.lineage.clone();
+    }
+    if let Some(caller) = &ctx.caller {
+        caller.mark(&mut meta.settle.lineage.lock());
+    }
+    meta.settle.lineage.lock().files.extend(&ctx.attachments);
     for (key, value) in &ctx.flow_meta {
         initial
             .meta
@@ -297,16 +316,13 @@ pub(crate) async fn build_initial_envelope_for_user(
     Ok((envelope, meta))
 }
 
-/// `conversation_messages` is keyed by `session_id` and by nothing else - the
-/// table carries no owner column, so on `/v1` the request body itself names
-/// which conversation gets replayed into the prompt. A caller who guesses (or
-/// is told) another tenant's session id would read that tenant's history. The
-/// server therefore stops trusting the wire value and mints the effective key
-/// from the authenticated principal plus the caller's name: the caller still
-/// chooses its own session names, but a foreign namespace has no address it
-/// can type. `None` means "this request has no conversation memory", which is
-/// the safe reading of "no identity" - an unowned shared bucket is the same
-/// defect one level down.
+/// Stored messages, delegated results and Events rows are reached by session id,
+/// and on `/v1` the request body names it. Every one of those stores checks the
+/// owner by itself; the key is minted from the authenticated principal plus the
+/// caller's name on top of that, so a foreign session has no address a caller
+/// can type while the caller still chooses its own session names. `None` means
+/// "this request has no conversation memory", which is the safe reading of "no
+/// identity" - an unowned shared bucket is the same defect one level down.
 fn mint_api_session_id(meta: &FlowRequestMeta, caller_session: &str) -> Option<String> {
     // Strongest identity available, in order: the authenticated user, the user
     // an API key resolved to, then the key itself - a service key has no human
@@ -955,9 +971,9 @@ mod provenance_tests {
     }
 }
 
-/// The `/v1` session key is a tenancy boundary: `conversation_messages` has no
-/// owner column, so the key IS the access control. These tests pin the four
-/// properties that make a foreign conversation unaddressable.
+/// The `/v1` session key is a tenancy boundary beside the owner check of every
+/// store. These tests pin the four properties that make a foreign conversation
+/// unaddressable.
 #[cfg(test)]
 mod v1_session_key_tests {
     use super::*;
@@ -1305,6 +1321,7 @@ mod caller_scope_tests {
         sink.emit(
             "run-1",
             ProgressEvent::NodeStarted {
+                invocation: crate::flow_engine::dispatchers::progress::StepInvocation::new(),
                 node_id: "retrieve".into(),
                 node_type: "vector".into(),
             },
@@ -1312,6 +1329,7 @@ mod caller_scope_tests {
         sink.emit(
             "run-1",
             ProgressEvent::NodeFinished {
+                call_id: uuid::Uuid::now_v7().to_string(),
                 node_id: "retrieve".into(),
                 status: "ok".into(),
             },
@@ -1319,6 +1337,7 @@ mod caller_scope_tests {
         sink.emit(
             "run-1",
             ProgressEvent::NodeFinished {
+                call_id: uuid::Uuid::now_v7().to_string(),
                 node_id: "rerank".into(),
                 status: "ok".into(),
             },

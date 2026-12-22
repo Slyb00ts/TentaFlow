@@ -26,12 +26,12 @@ use crate::dispatch::{
     subscription::{self, SubscriptionEvent},
     AppState, HandlerContext,
 };
-use crate::services::rbac::{OrgContext, SessionOrgContext};
+use crate::services::rbac::{OrgContext, PermissionMatrix, SessionOrgContext};
 use tentaflow_protocol::MessageBody as Mb;
 
-/// Limit rozmiaru pojedynczego binary frame (bajty). Wiecej = close 1009 (message too big).
-/// Konserwatywnie 1 MiB - typowe requesty sa <1 KiB, deploy manifests mieszcza sie w 64 KiB.
-const MAX_FRAME_SIZE: usize = 1_048_576;
+/// The largest binary frame (bytes); a larger one closes the connection with 1009 (message too
+/// big). The largest request is a chat message with its files, 5 of 256 KiB, sent in one frame.
+const MAX_FRAME_SIZE: usize = 2 * 1024 * 1024;
 
 /// Pojemnosc kanalu control (odpowiedzi sync, eventy unsolicited, Pong, Close).
 /// Maly ruch - `send().await` z backpressure jest tu dopuszczalny.
@@ -65,6 +65,13 @@ const KEEPALIVE_PING_INTERVAL: std::time::Duration = std::time::Duration::from_s
 /// nasz keepalive) przez ten czas, polaczenie jest martwe - przerywamy petle
 /// odczytu, co uruchamia istniejacy cleanup (subskrypcje, writer, sesje UI).
 const READ_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Changes of rights come in bursts (a synchronization, an edited role); the
+/// page is told of one burst once.
+const RIGHTS_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How soon rights that could not be read are read again.
+const RIGHTS_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Monotonic counter for unique per-connection identifiers. Used as key in the
 /// UI SessionRegistry so panel lifecycle state is scoped per WS socket.
@@ -397,6 +404,18 @@ pub async fn handle_ws_connection<S>(
                 }
             }
         });
+    }
+
+    if is_authenticated {
+        tokio::spawn(push_rights(
+            Arc::clone(&session_org),
+            app_state.db.clone(),
+            session.clone(),
+            control_tx.clone(),
+            PermissionMatrix::global().subscribe(),
+            crate::project_studio::repository::project_access_changes(),
+            crate::db::repository::s3::s3_access_changes(),
+        ));
     }
 
     // Spawnuj task pushujacy AddonPermissionChangedEvent jako unsolicited frames.
@@ -1375,6 +1394,71 @@ async fn current_org(session_org: &Arc<SessionOrgContext>) -> Option<Arc<OrgCont
     }
 }
 
+/// Tells the page when its user's organization or rights change. A request is
+/// checked against the rights of its moment anyway, but what the page already
+/// shows was read under the earlier ones. The page gets the answer it would get
+/// to `AuthMeRequest`, and only when that is another one than before. Who may open
+/// which project or S3 file is not in that answer, so after a change of it the page
+/// is told the same once more, and reads again what it shows of them.
+async fn push_rights(
+    session_org: Arc<SessionOrgContext>,
+    db: crate::db::DbPool,
+    session: SessionAuth,
+    control_tx: mpsc::Sender<ControlFrame>,
+    mut changes: tokio::sync::watch::Receiver<()>,
+    mut projects: tokio::sync::watch::Receiver<()>,
+    mut files: tokio::sync::watch::Receiver<()>,
+) {
+    let SessionAuth::UserSession { user_id, .. } = session else {
+        return;
+    };
+    let mut told = None;
+    loop {
+        tokio::select! {
+            biased;
+            () = control_tx.closed() => return,
+            changed = changes.changed() => if changed.is_err() {
+                return;
+            },
+            Ok(()) = projects.changed() => told = None,
+            Ok(()) = files.changed() => told = None,
+        }
+        tokio::time::sleep(RIGHTS_SETTLE).await;
+        changes.mark_unchanged();
+        let (session_org, db) = (Arc::clone(&session_org), db.clone());
+        let read = tokio::task::spawn_blocking(move || {
+            session_org.current();
+            // Nothing is held when the database did not answer or something has
+            // changed again, which must not be told as "no organization".
+            let org = session_org.cached()?;
+            let id = uuid::Uuid::from_bytes(user_id).to_string();
+            let account = crate::db::repository::get_user_account_by_id(&db, &id).ok()?;
+            Some(dispatch::handlers::describe_session(
+                user_id,
+                account.as_ref(),
+                org.as_deref(),
+            ))
+        });
+        let Some(me) = read.await.ok().flatten() else {
+            tokio::time::sleep(RIGHTS_RETRY).await;
+            changes.mark_changed();
+            continue;
+        };
+        if told.as_ref() == Some(&me) {
+            continue;
+        }
+        let body = Mb::AuthMeResponseBody(me.clone());
+        let kind = tentaflow_protocol::envelope::message_kind::META_HEARTBEAT;
+        if send_body(&control_tx, 0, kind, &body, EnvelopeFlags::empty())
+            .await
+            .is_err()
+        {
+            return;
+        }
+        told = Some(me);
+    }
+}
+
 /// The rights a stream was opened with. Its handler checked them once, and the
 /// stream goes on for as long as the page is open.
 struct StreamRights {
@@ -1498,7 +1582,6 @@ fn close_frame(
 mod tests {
     use super::*;
     use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID as ORG};
-    use crate::services::rbac::PermissionMatrix;
     use tentaflow_protocol::{map::MapPayload, StreamSubscribeRequest};
 
     type Client = WebSocketStream<tokio::io::DuplexStream>;
@@ -1531,6 +1614,18 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(20), next)
             .await
             .expect("no answer")
+    }
+
+    /// Waits until the page is told, without asking, that it is in `org` with
+    /// `rights` there.
+    async fn told(client: &mut Client, org: Option<&str>, rights: &[&str]) {
+        loop {
+            if let MessageBody::AuthMeResponseBody(me) = receive(client, 0).await {
+                if me.org_id.as_deref() == org && me.org_permissions == rights {
+                    return;
+                }
+            }
+        }
     }
 
     /// What a request that needs `map.read` in the caller's organization gets.
@@ -1690,5 +1785,54 @@ mod tests {
         assert_eq!(ask(&mut client, 8).await, no_org);
         assert!(!connection(ORG));
         crate::services::lidar_hub::LidarStreamHub::global().remove(ROBOT);
+
+        // Regression (C.2): a record stayed on the page long after the right to
+        // read it was withdrawn, since nothing told the page.
+        join(ORG);
+        told(&mut client, Some(ORG), &["map.read", "robot.telemetry"]).await;
+        set_role("[]");
+        told(&mut client, Some(ORG), &[]).await;
+        set_role(full);
+        told(&mut client, Some(ORG), &["map.read", "robot.telemetry"]).await;
+        // What the page shows of projects follows their members, whom that answer does not name.
+        let root = tempfile::tempdir().expect("tempdir");
+        let _ = crate::project_studio::db::init(&root.path().join("projects.db"));
+        // The registry of projects outlives the test, like its pool.
+        std::mem::forget(root);
+        let project = format!("w11-{}", uuid::Uuid::new_v4());
+        crate::project_studio::repository::create_project(
+            &project,
+            ORG,
+            &project,
+            "",
+            "custom",
+            "[\"tasks\"]",
+            &user,
+            "unused",
+            "",
+            None,
+            false,
+            false,
+            false,
+            &[],
+        )
+        .expect("project");
+        told(&mut client, Some(ORG), &["map.read", "robot.telemetry"]).await;
+        // Nor does it name the S3 files they may reach.
+        use crate::db::repository::{resource_permissions, s3};
+        let bucket = s3::acl_resource_id("s3-w11", "id-w11");
+        resource_permissions::set_with_action(
+            &db,
+            s3::S3_BUCKET_ACL_TYPE,
+            &bucket,
+            "user",
+            &user,
+            "read",
+            "allow",
+        )
+        .expect("rule");
+        told(&mut client, Some(ORG), &["map.read", "robot.telemetry"]).await;
+        crate::db::repository::update_user_account(&db, &user, "w", "", false).expect("bar");
+        told(&mut client, None, &[]).await;
     }
 }

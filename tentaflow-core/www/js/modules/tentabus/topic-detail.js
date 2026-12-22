@@ -16,7 +16,9 @@
 // page shows no change buttons and says who can change the topic
 // (`adminLabels`), and Dostęp, Ukrywanie danych and Dziennik w bazie are not in the menu at all; without read access
 // the sections that show messages and their numbers are unavailable with the
-// reason, and so is the preview.
+// reason, and so is the preview. A topic of another environment than the node's
+// is shown the same way whatever the rights to it, because this node reads none
+// of its messages; its settings and rules can still be changed.
 //
 // Drawn once per topic and state, then painted in place on every poll. The
 // shell passes the moves in as `ctx.go`.
@@ -26,6 +28,7 @@ import { patchHtml, setAttr, setText, setRowsIfChanged } from '/js/lib/dom-patch
 import { T, fmtCount, fmtBytes, contentTypeLabel } from '/js/modules/tentabus/format.js';
 import { TOPIC_SECTIONS } from '/js/modules/tentabus/routes.js';
 import { topicSubline } from '/js/modules/tentabus/topics.js';
+import { otherEnvironment } from '/js/modules/tentabus/topic-environment.js';
 import { loadErrorHtml } from '/js/modules/tentabus/overview.js';
 import { fromReplica, replicaNoteHtml } from '/js/modules/tentabus/replica-note.js';
 import { paintStateSection } from '/js/modules/tentabus/topic-state.js';
@@ -86,6 +89,12 @@ export function titleLine(topic) {
   return topicSubline({ contentLabel: contentTypeLabel(topic.contentType), schemaId: topic.schemaId || '' });
 }
 
+/** The reader's rights to the topic as they count on this node, which reads and writes no messages of another environment. */
+export function accessHere(detail, nodeEnvironment) {
+  const access = detail?.access || { canRead: false, canWrite: false, canAdmin: false };
+  return otherEnvironment(detail?.topic, nodeEnvironment) ? { ...access, canRead: false, canWrite: false } : access;
+}
+
 /** Whether a section can be opened with these rights. */
 export function sectionOpen(section, access) {
   if (ADMIN_SECTIONS.has(section)) return Boolean(access?.canAdmin);
@@ -120,6 +129,7 @@ function pageHtml(name) {
           <div class="tb-title-note" data-role="preview-note" hidden></div>
         </div>
       </div>
+      <div data-role="environment" hidden></div>
       <tf-select class="tb-section-pick" data-role="pick" prefix="${escapeAttr(T('detail.section_prefix'))}" aria-label="${escapeAttr(T('detail.section_prefix'))}"></tf-select>
       <div class="tb-drill">
         <tf-tabs class="tb-section-nav" orientation="vertical" data-role="menu" aria-label="${escapeAttr(T('detail.sections'))}">
@@ -150,7 +160,7 @@ function missingHtml(name) {
  * Draws or repaints the page from `ctx.view()` = `{ name, detail, error,
  * errorKind, section, stats, subjects, capabilities, nodes, replicaTopics,
  * replicaLags, lagSeries, notice, justMoved, unprocessed, unprocessedShown,
- * accessData, hidingData, instanceId, instanceLabel, nowMs }`.
+ * accessData, hidingData, nodeEnvironment, instanceId, instanceLabel, nowMs }`.
  * `ctx.go(action)`: `{ kind: 'back' | 'preview' | 'delete' | 'retry' }`,
  * `{ kind: 'section', section }`, `{ kind: 'change', card }`,
  * `{ kind: 'group', group }`, `{ kind: 'dlq' }`, `{ kind: 'transfer', partition }`,
@@ -210,7 +220,8 @@ function act(ctx, el) {
 function paintPage(body, view, ctx) {
   const { detail } = view;
   const topic = detail.topic;
-  const access = detail.access || { canRead: false, canWrite: false, canAdmin: false };
+  const elsewhere = otherEnvironment(topic, view.nodeEnvironment);
+  const access = accessHere(detail, view.nodeEnvironment);
   const section = effectiveSection(view.section, access);
 
   setText(body.querySelector('[data-role="desc"]'), titleLine(topic));
@@ -218,7 +229,13 @@ function paintPage(body, view, ctx) {
   setAttr(preview, 'disabled', !access.canRead);
   const note = body.querySelector('[data-role="preview-note"]');
   note.hidden = access.canRead;
-  setText(note, access.canRead ? '' : T('detail.preview_no_read', { name: topic.name }));
+  const previewBlocked = elsewhere ? T('detail.preview_elsewhere') : access.canRead ? '' : T('detail.preview_no_read', { name: topic.name });
+  setText(note, previewBlocked);
+  const environment = body.querySelector('[data-role="environment"]');
+  environment.hidden = !elsewhere;
+  patchHtml(environment, elsewhere
+    ? `<tf-alert tone="warning" title="${escapeAttr(T('detail.elsewhere_title'))}" message="${escapeAttr(T('detail.elsewhere_text', elsewhere))}"></tf-alert>`
+    : '');
 
   const menu = body.querySelector('[data-role="menu"]');
   const unprocessed = Number((view.stats?.topics || []).find((t) => t.topic === topic.name)?.dlqDepth) || 0;
@@ -258,6 +275,8 @@ function paintPage(body, view, ctx) {
     // The numbers come from this node's own copy when it does not lead the topic (partitions) or hold the group's lag (groups).
     fromReplica: fromReplica(...(detail.partitions || []), ...(detail.groups || [])),
     access,
+    elsewhere,
+    previewBlocked,
     adminLabels: detail.adminLabels || [],
     notice: view.notice?.section === section ? view.notice : null,
     shown: view.unprocessedShown,

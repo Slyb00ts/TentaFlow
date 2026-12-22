@@ -188,6 +188,8 @@ pub struct ResourceGrant {
     pub quota: String,
     pub granted_by: String,
     pub created_at: String,
+    /// Name of the project the grant is for, when the subject is one.
+    pub project_name: Option<String>,
 }
 
 /// One training-run row from `training_runs`, used by the project overview tab.
@@ -201,6 +203,8 @@ pub struct TrainingRunSummary {
     pub config_json: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
+    pub model_name: Option<String>,
+    pub dataset_name: Option<String>,
 }
 
 /// One model row from `models`, used by the project overview tab. `metrics_json`
