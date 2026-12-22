@@ -19,8 +19,8 @@ Najpierw przejdź całość na kopii testowej z fikcyjnymi danymi.
 2. **Przygotuj wersje modeli.** Zbierz commity, skróty i oznaczenia dostawców dla wszystkich usług z punktu 1. Skróci to przerwę po starcie.
 3. **Sprawdź miejsce na dysku.** Sposób opisuje [osobna sekcja](#miejsce-na-dysku).
 4. **Wykonaj kopię.** Zatrzymaj węzły i skopiuj dane zgodnie z sekcją [Kopia i przywracanie](#kopia-i-przywracanie).
-5. **Zaktualizuj wszystkie węzły.** Pozostaw je zatrzymane do chwili, gdy każdy ma nową wersję.
-6. **Uruchom pierwszy węzeł.** Poczekaj na migracje i sprawdź dziennik. Potem uruchamiaj kolejne.
+5. **Zaktualizuj węzły** po jednym albo wszystkie w oknie serwisowym. Wybór ułatwia sekcja [Aktualizacja węzłów](#aktualizacja-węzłów).
+6. **Uruchom pierwszy zaktualizowany węzeł.** Poczekaj na migracje i sprawdź dziennik. Potem przejdź do kolejnych.
 7. **Zainstaluj detektor na każdym węźle**, który przyjmuje pracę.
 8. **Ustaw tryb i wersje modeli** w „Ochrona danych”, zakładka „Ustawienia”.
 9. **Nadaj prawa.** Administrator organizacji i inspektor ochrony danych dostają prawa do rejestrów przy migracji. Ustawieniami ochrony zarządza administrator organizacji. Pozostałe osoby wymagają wskazania w „Dostęp do danych”. Role przydziela administrator platformy w „Organizacje”, także sobie, więc może uzyskać prawa do rejestrów bez udziału innej osoby. Zmiana roli nie rusza praw ustawionych osobno, dlatego po każdej sprawdź [„Dostęp do danych”](obsluga.md#prawa).
@@ -30,13 +30,21 @@ Najpierw przejdź całość na kopii testowej z fikcyjnymi danymi.
 
 ## Aktualizacja i migracje
 
-### Wszystkie węzły razem
+### Aktualizacja węzłów
 
-Węzły rozmawiają protokołem w wersji 36. Węzeł z inną wersją zostanie odrzucony przy każdym połączeniu, także przy parowaniu, a zmiany dla niego poczekają w kolejce. Jeżeli mesh obsługuje organizację inną niż domyślna, stare i nowe węzły nie mogą pracować równocześnie. Zatrzymaj wszystkie, zanim uruchomisz pierwszy z nową wersją.
+Węzły można aktualizować po jednym, także gdy mesh obsługuje organizacje inne niż domyślna. Nowa wersja używa protokołu 36, a węzły z protokołem 35 i 36 nie łączą się ze sobą, również przy parowaniu. Każdy pracuje dalej, ale do wyrównania wersji obowiązują ograniczenia:
+
+- Zmiany dla węzła z inną wersją czekają w kolejce.
+- Modele i dane dostępne tylko na takim węźle są nieosiągalne. Zapis do topiku TentaBus może stanąć, jeśli [wymaga potwierdzenia](../BUS_TRWALOSC_ZAPISU_ADMIN.md#dwa-nody) od tego węzła.
+- Odebranie prawa, wyłączenie konta lub usunięcie z organizacji działa tylko na węzłach, do których ta zmiana dotarła.
+
+Zaplanuj okno serwisowe, jeśli wszystkie węzły muszą być dostępne dla siebie nawzajem albo najnowsze uprawnienia mają obowiązywać wszędzie. Zatrzymaj wtedy wszystkie węzły i uruchom pierwszy dopiero po zaktualizowaniu każdego z nich.
 
 Wcześniej poproś użytkowników o zapisanie pracy. Karty przeglądarki otwarte przed aktualizacją trzeba potem [odświeżyć](obsluga.md#po-aktualizacji-tentaflow), a niezapisane formularze przepadną. Gdy zmienił się protokół, okno „Wymagana aktualizacja” nie pozwala pracować dalej na starej karcie. Przy zmianie samych ekranów okno „Nowa wersja aplikacji” można odłożyć przyciskiem „Później”.
 
 Dostępność wydania sprawdza `tentaflow update --check`. Wersję zbudowaną lokalnie podmień na wszystkich węzłach z tej samej rewizji.
+
+Po aktualizacji ostatniego węzła sprawdź, czy wszystkie mają tę samą wersję i są połączone. Poczekaj na zaległe zmiany, a potem na każdym węźle porównaj listę organizacji, konta i prawa. Organizacja inna niż domyślna może pojawić się dopiero po połączeniu z zaktualizowanym węzłem, który ją ma. Komunikat „Lista niepełna” oznacza, że zmiany jeszcze nie dotarły.
 
 ### Co zmienia się w bazach
 

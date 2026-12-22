@@ -10,9 +10,10 @@ migrations on every open, strict `validate_project_id` path guard, `checkpoint_a
 shutdown). UI `www/js/modules/project-studio.js`, apps-home tile `projekty` WITHOUT
 `requiresPowerUser`.
 
-**Wire contract.** One `MessageBody::ProjectStudioBody(ProjectStudioPayload)`, currently 248
-variants - strictly append-only (ciborium tags by variant NAME: never rename or reorder; golden
-test `project_studio_wire_golden`). There is **no** 256-variant cap - that claim, still repeated
+**Wire contract.** One `MessageBody::ProjectStudioBody(ProjectStudioPayload)` - strictly
+append-only (ciborium tags by variant NAME: never rename or reorder; the current list is the enum
+itself in `tentaflow-protocol/src/project_studio.rs`, golden test `project_studio_wire_golden`
+beside it). There is **no** 256-variant cap - that claim, still repeated
 in a few file headers, is wrong on both counts: the dependency is ciborium 0.2.2 (there is no
 0.8), and `MessageBody` ships well over 256 variants. Tags are NAMES, proved by
 `events::tests::message_body_is_tagged_by_variant_name`. So the binding rule is **never rename a
