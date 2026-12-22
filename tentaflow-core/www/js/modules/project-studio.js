@@ -401,6 +401,15 @@ function initials(name) {
   return parts.slice(0, 2).map((p) => p[0]).join('').toUpperCase();
 }
 
+// Someone who can be added to a project, by name and by the address that tells namesakes apart ('' when there is
+// none or the name already is it). An account without a name goes by its address, never by the id the server repeats.
+function personIdentity({ userId, displayName, email }) {
+  const address = String(email || '').trim();
+  const own = displayName === userId ? '' : String(displayName || '').trim();
+  const name = personName(own || address, userId);
+  return { name, email: address.toLowerCase() === name.toLowerCase() ? '' : address };
+}
+
 // AuthMe user_id arrives as Uint8Array(16); project rows carry string ids
 // (hex/uuid). Compare on the normalized hex form.
 function currentUserId() {
@@ -1496,7 +1505,7 @@ function openWizard() {
     const rows = wz.members.map((member, index) => `
       <div class="ps-wizard-access" data-team-member="${index}">
         <div class="ps-members-toolbar">
-          <div class="ps-member-main"><b>${escapeHtml(member.displayName)}</b><div class="ps-member-mail">${escapeHtml(member.email || '')}</div></div>
+          <div class="ps-member-main"><b>${escapeHtml(member.name)}</b>${member.email ? `<div class="ps-member-mail">${escapeHtml(member.email)}</div>` : ''}</div>
           <tf-button variant="ghost" size="sm" icon="trash" data-team-remove="${index}" title="${escapeAttr(t('wizard_member_remove'))}"></tf-button>
         </div>
         ${memberAccessFields(member, BUILTIN_FUNCTIONS, String(index))}
@@ -1517,12 +1526,13 @@ function openWizard() {
     host.innerHTML = wz.candidates.map((u) => {
       const userId = u.userId;
       if (chosen.has(userId) || isMe(userId)) return '';
+      const { name, email } = personIdentity(u);
       return `
         <div class="ps-candidate-row" data-candidate="${escapeAttr(userId)}" role="button" tabindex="0">
-          <div class="ps-av-mini">${escapeHtml(initials(u.displayName))}</div>
-          <div>
-            <div class="ps-candidate-name">${escapeHtml(u.displayName ?? '')}</div>
-            <div class="ps-candidate-mail">${escapeHtml(u.email || '')}</div>
+          <div class="ps-av-mini">${escapeHtml(initials(name))}</div>
+          <div class="ps-candidate-who">
+            <div class="ps-candidate-name">${escapeHtml(name)}</div>
+            ${email ? `<div class="ps-candidate-mail">${escapeHtml(email)}</div>` : ''}
           </div>
         </div>
       `;
@@ -1651,8 +1661,7 @@ function openWizard() {
       if (user) {
         wz.members.push({
           userId,
-          displayName: user.displayName ?? '',
-          email: user.email || '',
+          ...personIdentity(user),
           functions: ['tester'],
           projectAdmin: false,
           expiresAt: null,
@@ -5360,7 +5369,7 @@ function openInviteWindow() {
   foot.innerHTML = `<div class="ps-footer-left"></div><div class="ps-footer-right"><tf-button variant="ghost" data-action="cancel">${escapeHtml(t('action_cancel'))}</tf-button><tf-button variant="primary" icon="plus" data-action="save">${escapeHtml(t('invite_submit'))}</tf-button></div>`;
   const renderSelected = () => {
     const host = body.querySelector('[data-invite-chips]');
-    host.innerHTML = invite.selected.map((person, index) => `<tf-chip status="accent" removable data-invite-chip="${index}">${escapeHtml(personName(person?.displayName, person?.userId))}</tf-chip>`).join('');
+    host.innerHTML = invite.selected.map((person, index) => `<tf-chip status="accent" removable data-invite-chip="${index}">${escapeHtml(personIdentity(person).name)}</tf-chip>`).join('');
     host.querySelectorAll('[data-invite-chip]').forEach((chip) => chip.addEventListener('remove', () => {
       invite.selected.splice(Number(chip.dataset.inviteChip), 1);
       renderSelected();
@@ -5373,7 +5382,11 @@ function openInviteWindow() {
     const effectiveIds = new Set(state.members.filter((member) => member.access.hasAccess).map((member) => member.userId));
     const rows = invite.candidates.filter((person) => !chosen.has(person?.userId) && !effectiveIds.has(person?.userId));
     host.hidden = !rows.length;
-    host.innerHTML = rows.map((person) => `<tf-button variant="ghost" data-invite-candidate="${escapeAttr(person?.userId)}">${escapeHtml(`${person?.displayName || ''} · ${person.email || ''}`)}</tf-button>`).join('');
+    host.innerHTML = rows.map((person) => {
+      const { name, email } = personIdentity(person);
+      // The separator keeps to the address, so a label on two lines does not end its first one with it.
+      return `<tf-button variant="ghost" wrap data-invite-candidate="${escapeAttr(person.userId)}">${escapeHtml(email ? `${name} ·\u00a0${email}` : name)}</tf-button>`;
+    }).join('');
   };
   body.querySelector('[data-invite-search]').addEventListener('search', async (event) => {
     const query = String(event.detail?.value || '').trim();

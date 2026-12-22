@@ -913,6 +913,7 @@
 .ps-agent-bindings { display: flex; flex-wrap: wrap; gap: 12px; }
 .ps-agent-binding { display: flex; align-items: center; gap: 8px; }
 .ps-candidate-list > tf-button { display: block; width: 100%; }
+.ps-candidate-list > tf-button > .tf-btn { text-align: start; }
 
 @media (max-width: 640px) {
   .ps-access-heading { align-items: flex-start; flex-direction: column; }
@@ -936,6 +937,7 @@
 .ps-member-main {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ps-member-name {
@@ -977,6 +979,11 @@
   background: var(--bg-2);
 }
 
+.ps-candidate-who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .ps-candidate-name {
   font-size: 12px;
   font-weight: 700;
@@ -994,6 +1001,12 @@
   gap: 6px;
   flex-wrap: wrap;
   margin-top: 8px;
+}
+
+/* A long name takes more lines instead of leaving the window. */
+.ps-selected-chips .tf-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* ---------------------------------------------------------------------------
