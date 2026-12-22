@@ -99,6 +99,31 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Starsza wersja TentaFlow nie wczyta archiwum projektu utworzonego po
   aktualizacji. Skany wczytane z `[ukryto]` w miejscu danych popraw przez
   „Indeksuj ponownie”, bo sama aktualizacja niczego nie czyta od nowa.
+- Serwer używa przekaźnika z `[mesh] iroh_relay_url` w pliku ustawień, jeśli
+  jest tam podany, a nikt nie wybrał innego w konsoli. Wcześniej wygrywał
+  domyślny `relay.nextapp.pl`, który instalacja wpisywała do bazy. Pusta wartość
+  w pliku znaczy „bez przekaźnika” dla nowych serwerów. Serwer, który używał
+  domyślnego i ma w pliku pustą wartość, używa go dalej: wyłącza się go
+  w „Ustawieniach” na karcie „Mesh i Sieć”.
+- Certyfikat zapisany wcześniej w „Ustawieniach” na karcie „TLS” nigdy nie był
+  używany, a jego klucz leżał w bazie jawnym tekstem. Aktualizacja usuwa oba.
+  Certyfikat trzeba wgrać ponownie, a klucz najlepiej wymienić na nowy.
+
+### Sieć i certyfikat
+
+- Własny certyfikat wgrany w „Ustawieniach” na karcie „TLS” obowiązuje od razu na
+  wszystkich portach https: w konsoli, w API i w instancjach S3. Przed zapisem
+  serwer sprawdza klucz, ważność i łańcuch i mówi, co jest nie tak. Karta
+  pokazuje działający certyfikat, jego wystawcę i termin oraz nazwy, których nie
+  obejmuje, i pozwala wrócić do automatycznego.
+- Serwer nie nadpisuje certyfikatu, którego sam nie utworzył, także
+  podłożonego w plikach. S3 nie podaje już starego certyfikatu po zmianie
+  adresu serwera.
+- `[mesh] static_peers` działa: sparowane serwery odnajdują się pod stałymi
+  adresami bez mDNS, DHT i przekaźnika, także po ponownym uruchomieniu. Stały
+  adres nie zastępuje parowania.
+- Karta „Mesh i Sieć” pokazuje, czy przekaźnik jest używany i jaki, i pozwala go
+  wyłączyć. Bez przekaźnika serwer nie używa też DHT ani mapowania portów.
 
 ### Czat i Zdarzenia
 
