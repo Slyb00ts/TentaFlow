@@ -270,6 +270,22 @@ pub async fn handle_sso_callback(
     let existing_user = db::repository::get_user_account_by_sso(db, provider_name, subject)?;
 
     let (user_id, username, is_new_user) = if let Some(user) = existing_user {
+        // A switched-off account signs in nowhere, whatever its provider says.
+        if !user.is_active {
+            let _ = db::repository::log_audit(
+                db,
+                Some(&user.id),
+                None,
+                "sso.login_refused",
+                Some(&user.username),
+                Some(&format!("provider={provider_name}, account switched off")),
+                None,
+                None,
+            );
+            return Err(anyhow::anyhow!(
+                "Konto SSO jest wyłączone (provider={provider_name}, sub={subject})"
+            ));
+        }
         // Uzytkownik juz istnieje - aktualizuj last_login
         let _ = db::repository::update_user_account_last_login(db, &user.id);
         (user.id, user.username, false)
@@ -380,4 +396,91 @@ fn sanitize_username(input: &str) -> String {
         .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
         .collect::<String>()
         .to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// Review of U1-U3: an account that is switched off gets no session from its
+    /// SSO provider and no new login time, and the refusal is on record. Switched
+    /// on again, the same account signs in.
+    #[tokio::test]
+    async fn a_switched_off_account_does_not_sign_in_through_its_provider() {
+        let provider = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "access", "token_type": "Bearer"
+            })))
+            .mount(&provider)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/userinfo"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "sub": "subject" })),
+            )
+            .mount(&provider)
+            .await;
+        let discovery = OidcDiscovery {
+            authorization_endpoint: String::new(),
+            token_endpoint: format!("{}/token", provider.uri()),
+            userinfo_endpoint: format!("{}/userinfo", provider.uri()),
+            jwks_uri: String::new(),
+            issuer: provider.uri(),
+        };
+        let config = OidcConfig {
+            provider_id: 1,
+            provider_name: "sso".into(),
+            provider_type: "oidc".into(),
+            client_id: "client".into(),
+            client_secret: "secret".into(),
+            discovery_url: provider.uri(),
+            redirect_uri: "https://node.invalid/callback".into(),
+            scopes: Vec::new(),
+            auto_create_users: true,
+            default_group_id: None,
+        };
+        let node = db::init(std::path::Path::new(":memory:")).unwrap();
+        let cipher = crate::crypto::SettingsCipher::new(&[7u8; 32]);
+        db::repository::set_setting_secure(&node, "jwt_secret", "jwt", &cipher).unwrap();
+        let id = db::repository::create_user_account_sso(
+            &node, "person", "Person", "p@x.io", "sso", "subject",
+        )
+        .unwrap();
+        let switch = |active: bool| {
+            db::repository::update_user_account(&node, &id, "Person", "p@x.io", active).unwrap()
+        };
+        let on_record = |action: &str| -> i64 {
+            let sql = "SELECT COUNT(*) FROM audit_log WHERE action = ?1";
+            let conn = node.read().unwrap();
+            conn.query_row(sql, [action], |row| row.get(0)).unwrap()
+        };
+        let last_login = || {
+            let account = db::repository::get_user_account_by_id(&node, &id).unwrap();
+            account.unwrap().last_login_at
+        };
+
+        switch(false);
+        assert!(
+            handle_sso_callback(&node, &config, &discovery, "code", &cipher)
+                .await
+                .is_err()
+        );
+        assert_eq!(last_login(), None);
+        assert_eq!(on_record("sso.login_refused"), 1);
+        assert_eq!(on_record("sso.login"), 0);
+
+        switch(true);
+        let signed_in = handle_sso_callback(&node, &config, &discovery, "code", &cipher)
+            .await
+            .unwrap();
+        assert_eq!(
+            (signed_in.username.as_str(), signed_in.is_new_user),
+            ("person", false)
+        );
+        assert!(last_login().is_some());
+    }
 }
