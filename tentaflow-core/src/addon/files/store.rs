@@ -42,13 +42,13 @@ const MAX_MIME_LEN: usize = 255;
 const MAX_SCOPE_ID_LEN: usize = 256;
 const MAX_NAME_LEN: usize = 1024;
 /// Unfinished uploads one instance may hold at once.
-const MAX_PENDING_PER_INSTANCE: usize = 8;
+pub(crate) const MAX_PENDING_PER_INSTANCE: usize = 8;
 /// Bytes of unfinished uploads the whole process holds on disk.
 const MAX_PENDING_BYTES_TOTAL: u64 = 4 * 1024 * 1024 * 1024;
 /// An idle upload and an uncommitted staged file live this long.
 pub const STAGING_TTL_MS: i64 = 60 * 60 * 1000;
 /// Commits one user may make per minute in one instance.
-const COMMITS_PER_MINUTE: usize = 64;
+pub(super) const COMMITS_PER_MINUTE: usize = 64;
 
 /// Where the bytes of a stored file come from (`local_blobs.origin`). A
 /// lower number is held more firmly: only `Cache` is ever evicted, and bytes
@@ -92,7 +92,11 @@ impl Stager {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StageOutcome {
     Buffered,
-    Staged { staged_ref: String, size: u64 },
+    Staged {
+        staged_ref: String,
+        size: u64,
+        sha256: String,
+    },
 }
 
 /// One metadata row of a store table.
@@ -103,6 +107,7 @@ pub struct FileRow {
     pub sha256: String,
     pub size: u64,
     pub mime: String,
+    pub name: String,
     pub mode: FileMode,
     pub origin_node_id: String,
     /// When the file was committed (Unix ms, the committing node's clock).
@@ -138,6 +143,9 @@ pub type WriterLease<'a> = Box<dyn Lease + 'a>;
 /// What a collab handle adds to a commit: the handle held open across the
 /// metadata write, and a draft's parent row written with the file row.
 pub struct CommitGuard<'a> {
+    pub(crate) authorization: Option<crate::collab::store::WriteGuard<'a>>,
+    pub key: &'a crate::collab::RoomKey,
+    pub decl: &'a crate::collab::CollabStoreDecl,
     /// `None` once the writer lost its right to write. The lease is held
     /// from before the metadata write until the row is read back, so the
     /// handle cannot close in between: a commit is written whole while the
@@ -449,6 +457,7 @@ pub fn abort_upload(org_id: &str, addon_id: &str, stager: &Stager, upload_id: &s
 /// Drops every unfinished upload of a closed browser connection: nobody can
 /// send its remaining chunks any more.
 pub fn release_connection(connection_id: u64) {
+    super::archive::release_connection(connection_id);
     let mut map = pending().lock();
     map.retain(|_, p| {
         let keep = p.connection_id != Some(connection_id);
@@ -457,6 +466,39 @@ pub fn release_connection(connection_id: u64) {
         }
         keep
     });
+}
+
+/// Consume the private upload only on the connection that supplied it.
+/// The opened file survives unlinking until the transfer is closed.
+pub(super) fn take_upload(
+    org_id: &str,
+    addon_id: &str,
+    store: &str,
+    staged_ref: &str,
+    user_id: &str,
+    connection_id: u64,
+) -> Result<std::fs::File, FileError> {
+    if !valid_staged_ref(staged_ref) {
+        return Err(FileError::NotFound);
+    }
+    let dir = files_dir(org_id, addon_id)?;
+    let lock = instance_lock(org_id, addon_id);
+    let _guard = lock.lock();
+    let index = open_index(&dir)?;
+    let owned = index
+        .execute(
+            "DELETE FROM staged WHERE staged_ref=?1 AND store=?2 AND user_id=?3 \
+          AND connection_id=?4 AND expires_ms>?5",
+            rusqlite::params![staged_ref, store, user_id, connection_id as i64, now_ms()],
+        )
+        .map_err(|_| FileError::Io)?;
+    if owned != 1 {
+        return Err(FileError::NotFound);
+    }
+    let path = staging_dir(&dir).join(format!("{staged_ref}.bin"));
+    let file = std::fs::File::open(&path).map_err(|_| FileError::Io)?;
+    std::fs::remove_file(&path).map_err(|_| FileError::Io)?;
+    Ok(file)
 }
 
 fn finish_stage(dir: &Path, done: Pending) -> Result<StageOutcome, FileError> {
@@ -489,6 +531,7 @@ fn finish_stage(dir: &Path, done: Pending) -> Result<StageOutcome, FileError> {
     Ok(StageOutcome::Staged {
         staged_ref,
         size: done.size,
+        sha256: sha,
     })
 }
 
@@ -562,7 +605,9 @@ pub fn sweep_staging(dir: &Path, now: i64) -> Result<usize, FileError> {
 // Commit
 // -----------------------------------------------------------------------------
 
-fn commit_rate_ok(org_id: &str, addon_id: &str, user: &str) -> bool {
+/// Budget before a commit. An import can defer a document until it has room
+/// for all its files, but each commit still atomically charges this window.
+pub(super) fn commit_budget(org_id: &str, addon_id: &str, user: &str, charge: bool) -> usize {
     type Windows = HashMap<(String, String, String), VecDeque<Instant>>;
     static WINDOWS: OnceLock<Mutex<Windows>> = OnceLock::new();
     let mut map = WINDOWS.get_or_init(Default::default).lock();
@@ -575,11 +620,11 @@ fn commit_rate_ok(org_id: &str, addon_id: &str, user: &str) -> bool {
     {
         window.pop_front();
     }
-    if window.len() >= COMMITS_PER_MINUTE {
-        return false;
+    let remaining = COMMITS_PER_MINUTE.saturating_sub(window.len());
+    if charge && remaining != 0 {
+        window.push_back(Instant::now());
     }
-    window.push_back(Instant::now());
-    true
+    remaining
 }
 
 fn quote(identifier: &str) -> String {
@@ -651,7 +696,7 @@ pub fn commit(request: &CommitRequest<'_>) -> Result<Committed, FileError> {
     let id = file_id(&decl.name, scope_id, &sha);
     let existing = load_row(org_id, addon_id, decl, &id)?;
     if !existing.as_ref().is_some_and(|row| !row.deleted) {
-        if !commit_rate_ok(org_id, addon_id, request.user_id.unwrap_or("system")) {
+        if commit_budget(org_id, addon_id, request.user_id.unwrap_or("system"), true) == 0 {
             return Err(FileError::RateLimited);
         }
         if let Some(limit) = request.quota_bytes {
@@ -688,15 +733,15 @@ pub fn commit(request: &CommitRequest<'_>) -> Result<Committed, FileError> {
         Some(guard) => Some((guard.hold)().ok_or(FileError::NotFound)?),
         None => None,
     };
-    let create_row = request.guard.and_then(|g| g.create_row);
+    let guard = request.guard;
     let stamp = now_ms();
     let local_node = crate::sync::runtime::local_node_id().unwrap_or_default();
     // Whether this commit wrote the file row (revived a tombstone or
     // inserted it) - only then is it this commit's to take back.
     let attempted = match &existing {
         Some(row) if !row.deleted => {
-            if create_row.is_some() {
-                write_rows(org_id, addon_id, create_row, None, &author)?;
+            if guard.is_some_and(|g| g.create_row.is_some()) {
+                write_rows(org_id, addon_id, guard, None, &author)?;
             }
             false
         }
@@ -712,7 +757,7 @@ pub fn commit(request: &CommitRequest<'_>) -> Result<Committed, FileError> {
                 JsonValue::from(stamp),
                 JsonValue::from(id.clone()),
             ];
-            write_rows(org_id, addon_id, create_row, Some((&sql, params)), &author)?;
+            write_rows(org_id, addon_id, guard, Some((&sql, params)), &author)?;
             true
         }
         None => {
@@ -734,12 +779,12 @@ pub fn commit(request: &CommitRequest<'_>) -> Result<Committed, FileError> {
                 JsonValue::from(author.clone()),
                 JsonValue::from(stamp),
             ];
-            write_rows(org_id, addon_id, create_row, Some((&sql, params)), &author)?;
+            write_rows(org_id, addon_id, guard, Some((&sql, params)), &author)?;
             true
         }
     };
     if let Some(guard) = request.guard {
-        guard.parent_written.set(create_row.is_some());
+        guard.parent_written.set(guard.create_row.is_some());
     }
     // The stored row decides: a concurrent commit of the same file may have
     // written it with the other mode, a replica may have inserted it first
@@ -771,7 +816,7 @@ pub fn commit(request: &CommitRequest<'_>) -> Result<Committed, FileError> {
 fn write_rows(
     org_id: &str,
     addon_id: &str,
-    create_row: Option<(&str, &[JsonValue], &str)>,
+    guard: Option<&CommitGuard<'_>>,
     statement: Option<(&str, Vec<JsonValue>)>,
     actor: &str,
 ) -> Result<i64, FileError> {
@@ -787,9 +832,14 @@ fn write_rows(
     crate::addon::storage_sql_exec::transaction_for_collab(
         org_id,
         addon_id,
-        create_row,
+        guard.and_then(|g| g.create_row),
         &statements,
-        None,
+        guard.map(|g| crate::addon::storage_sql_exec::CollabTarget {
+            key: g.key,
+            decl: g.decl,
+            materialize: false,
+            guard: g.authorization.clone(),
+        }),
         Some(actor.to_string()),
     )
     .map_err(|e| {
@@ -838,7 +888,7 @@ pub fn load_row(
     conn.query_row(
         &format!(
             "SELECT id, {}, sha256, size, mime, mode, origin_node_id, created_at, \
-             deleted_at IS NOT NULL FROM {} WHERE id = ?1",
+             deleted_at IS NOT NULL, name FROM {} WHERE id = ?1",
             quote(&decl.scope_column),
             quote(&decl.table)
         ),
@@ -850,6 +900,7 @@ pub fn load_row(
                 sha256: row.get(2)?,
                 size: row.get::<_, i64>(3)?.max(0) as u64,
                 mime: row.get(4)?,
+                name: row.get(9)?,
                 mode: if row.get::<_, i64>(5)? == i64::from(FileMode::OnDemand.number()) {
                     FileMode::OnDemand
                 } else {
@@ -872,6 +923,14 @@ pub fn read_range(dir: &Path, sha: &str, offset: u64, max_len: u32) -> Result<Ve
         return Err(FileError::Invalid);
     }
     let mut file = std::fs::File::open(blob_path(dir, sha)).map_err(|_| FileError::NotFound)?;
+    read_file_range(&mut file, offset, max_len)
+}
+
+pub(super) fn read_file_range(
+    file: &mut std::fs::File,
+    offset: u64,
+    max_len: u32,
+) -> Result<Vec<u8>, FileError> {
     let size = file.metadata().map_err(|_| FileError::Io)?.len();
     let len = size.saturating_sub(offset).min(u64::from(max_len)) as usize;
     let mut buf = vec![0u8; len];

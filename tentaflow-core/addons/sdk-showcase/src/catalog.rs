@@ -16,6 +16,7 @@ use tentaflow_sdk_spec::protocol::ui::data::{
     AreaChart, BarChart, Gauge, Heatmap, LineChart, PieChart, ProgressBar, RatingDisplay,
     Sparkline, StackedBar, Text,
 };
+use tentaflow_sdk_spec::protocol::ui::domain::RelationGraph;
 use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, FailurePolicy, Handler};
 use tentaflow_sdk_spec::protocol::ui::inline::{
     ChartAxis, ChartLegend, ChartSeries, ChartTooltip, GaugeThreshold, HeatmapColumn, HeatmapRow,
@@ -33,7 +34,7 @@ use tentaflow_sdk_spec::protocol::ui::tokens::{
     ChartOrientation, ChartSeriesStyle, ChartZoomMode, GaugeVariant, HeatmapLegendPosition,
     PieVariant, ProgressSize, ProgressVariant, RatingPrecision, RatingVariant, SparklineVariant,
 };
-use tentaflow_sdk_spec::protocol::ui::tokens::{FlexAlign, Spacing, TextStyle, Tone};
+use tentaflow_sdk_spec::protocol::ui::tokens::{FlexAlign, GraphLayout, Spacing, TextStyle, Tone};
 use tentaflow_sdk_spec::protocol::ui::typed_field::encode_to_value;
 use tentaflow_sdk_spec::protocol::value::Value;
 
@@ -111,7 +112,8 @@ pub fn section_stack(tab: &str, section_header: &str) -> Component {
 
     for meta in ALL_COMPONENTS
         .iter()
-        .filter(|m| m.section == section_header)
+        // The graph is the standalone visualization from the domain section.
+        .filter(|m| m.section == section_header || (tab == "data" && m.tag == RelationGraph::TAG))
     {
         if RENDERER_NOT_IMPLEMENTED.contains(&meta.tag) || OVERLAY_NOT_SAMPLED.contains(&meta.tag) {
             hidden += 1;
@@ -295,6 +297,8 @@ const PATH_AREA_B: &str = "area_b";
 const PATH_SPARK: &str = "spark";
 const PATH_PIE: &str = "pie";
 const PATH_HEATMAP: &str = "heatmap_cells";
+const PATH_NODES: &str = "graph_nodes";
+const PATH_EDGES: &str = "graph_edges";
 
 /// Builds a chart/data-viz sample for one tag, or `None` when the tag is not a
 /// special-cased chart (the generic walker then handles it).
@@ -302,6 +306,17 @@ fn chart_sample(tag: u16, ctr: &mut u64) -> Option<Component> {
     *ctr += 1;
     let id = |name: &str| format!("demo-{}-{}", name, ctr);
     let comp = match tag {
+        RelationGraph::TAG => RelationGraph {
+            nodes_path: chart_path(PATH_NODES),
+            edges_path: chart_path(PATH_EDGES),
+            layout: GraphLayout::ForceDirected,
+            interactive: true,
+            max_nodes: 100,
+            selected_path: None,
+            controls: Some(true),
+        }
+        .into_component(id("relations"))
+        .expect("RelationGraph sample encode"),
         Sparkline::TAG => Sparkline {
             data_path: chart_path(PATH_SPARK),
             variant: SparklineVariant::Line,
@@ -602,6 +617,53 @@ pub fn chart_state_entries() -> Vec<StateEntry> {
     entries.push(StateEntry {
         path: chart_path(PATH_HEATMAP),
         value: heatmap_cells(),
+    });
+
+    let text = |s: &str| Value::Text(s.into());
+    let subjects = [
+        ("lab", "Helios", "project"),
+        ("brief", "Design brief", "note"),
+        ("test", "Field trials", "note"),
+        ("optics", "Optics", "topic"),
+        ("sam", "Sam Lee", "person"),
+        ("mai", "Mai Park", "person"),
+    ];
+    let nodes = subjects
+        .iter()
+        .map(|(id, label, kind)| {
+            Value::Map(vec![
+                (text("id"), text(id)),
+                (text("label"), text(label)),
+                (text("node_type"), text(kind)),
+            ])
+        })
+        .collect();
+    let links = [
+        ("lab", "brief", "bridge"),
+        ("lab", "test", "bridge"),
+        ("brief", "test", "wiki-link"),
+        ("brief", "optics", "mention"),
+        ("brief", "mai", "mention"),
+        ("test", "sam", "mention"),
+    ];
+    let edges = links
+        .iter()
+        .map(|(from, to, kind)| {
+            Value::Map(vec![
+                (text("id"), text(&format!("{from}-{to}"))),
+                (text("source_id"), text(from)),
+                (text("target_id"), text(to)),
+                (text("edge_type"), text(kind)),
+            ])
+        })
+        .collect();
+    entries.push(StateEntry {
+        path: chart_path(PATH_NODES),
+        value: Value::Array(nodes),
+    });
+    entries.push(StateEntry {
+        path: chart_path(PATH_EDGES),
+        value: Value::Array(edges),
     });
 
     entries

@@ -32,9 +32,10 @@
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { placeChildren, setAttr, setText } from '../lib/dom-patch.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { docStore, loadEditorVendor } from '/js/lib/collab/doc-store.js';
-import { buildSchema, documentFitsSchema, plainTextOf } from '/js/lib/editor/schema.js';
+import { attachmentId, buildSchema, initialDocument, plainTextOf } from '/js/lib/editor/schema.js';
 import { editorCommands } from '/js/lib/editor/commands.js';
 import { tableCommands, tablePlugins } from '/js/lib/editor/tables.js';
 import { tableHandlesPlugin } from '/js/lib/editor/table-handles.js';
@@ -43,7 +44,7 @@ import { buildKeymap } from '/js/lib/editor/keymap.js';
 import { contentRulesPlugin, markdownPastePlugin } from '/js/lib/editor/paste.js';
 import { imagePlugin, bodyAnchor } from '/js/lib/editor/images.js';
 import { uploadAddonFile, uploadErrorReason } from '/js/lib/addon-files.js';
-import { attachmentImage, externalImage, saveExternalImage } from '/js/lib/collab/note-media.js';
+import { attachmentImage, downloadAttachment, externalImage, saveExternalImage } from '/js/lib/collab/note-media.js';
 import { readSource, insertMarkdown } from '/js/lib/collab/doc-tasks.js';
 import { slashMenuPlugin } from '/js/lib/editor/slash-menu.js';
 import { wikiLinkPlugin } from '/js/lib/editor/wikilinks.js';
@@ -105,6 +106,24 @@ const SOURCE_NOT_SAVED = {
 };
 const SOURCE_NOTICES = new Set([...Object.values(SOURCE_NOT_SAVED), 'rich_editor_source_refused']);
 const WORD = /[\p{L}\p{N}]+(?:['\u2019-][\p{L}\p{N}]+)*/gu;
+const blockWordCounts = new WeakMap();
+
+// ProseMirror shares unchanged immutable blocks between revisions. Words
+// can cross mark boundaries inside one block, never a block separator.
+function countWords(doc) {
+  let total = 0;
+  doc.forEach((block) => {
+    let count = blockWordCounts.get(block);
+    if (count === undefined) {
+      count = 0;
+      const text = block.textBetween(0, block.content.size, ' ', ' ');
+      while (WORD.test(text)) count++;
+      blockWordCounts.set(block, count);
+    }
+    total += count;
+  });
+  return total;
+}
 
 /// Two source hashes (Uint8Array) are the same.
 function sameHash(a, b) {
@@ -117,6 +136,34 @@ function titleSchema(model) {
     _titleSchema = new model.Schema({ nodes: { doc: { content: 'text*' }, text: {} }, marks: {} });
   }
   return _titleSchema;
+}
+
+/// Estimate the scrollbar before offscreen blocks get measured. Average
+/// wrapped lines at three column widths distinguish short journals from
+/// long prose without reading layout or annotating the copied markup.
+function longDocumentLayout(doc) {
+  let paragraphs = 0;
+  let lists = 0;
+  let items = 0;
+  const columns = [46, 66, 96];
+  const lines = [0, 0, 0];
+  doc.forEach((block) => {
+    if (block.type.name === 'paragraph') {
+      paragraphs++;
+      const length = Math.max(1, block.content.size);
+      for (let i = 0; i < columns.length; i++) lines[i] += Math.ceil(length / columns[i]);
+    } else if (block.type.name === 'bullet_list' || block.type.name === 'ordered_list') {
+      lists++;
+      items += block.childCount;
+    }
+  });
+  const rows = lists ? items / lists : 1;
+  const heights = lines.map((count) => (paragraphs ? count / paragraphs : 1).toFixed(2) + 'lh');
+  return {
+    class: 'tf-rich-editor__content tf-rich-editor__content--long',
+    style: `--tf-editor-narrow:${heights[0]};--tf-editor-medium:${heights[1]};--tf-editor-wide:${heights[2]};`
+      + `--tf-editor-list:calc(${rows.toFixed(2)}lh + ${((rows - 1) * 4).toFixed(2)}px)`,
+  };
 }
 
 /// Old text offset `index` after a Yjs text delta.
@@ -165,7 +212,7 @@ class TfRichEditor extends HTMLElement {
     // The panel's versions set aside of notes not shown (`view.shelf`).
     this.shelf = null;
     this.unsubShelf = null;
-    this.shelfSig = null;
+    this.shelfRows = new Map();
     this.viewDoc = null;
     this.entry = null;
     this.unsubEntry = null;
@@ -173,15 +220,18 @@ class TfRichEditor extends HTMLElement {
     this.view = null;
     this.boundDoc = null;
     this.titleView = null;
+    // What `refreshEditable` last applied, and to which views.
+    this.refreshed = null;
     this.titleTeardown = null;
     this.toolbar = null;
-    this.commands = null;
+    this.editing = null;
     // Dictation (N03): the session of the shown note and its dock.
     this.dictation = null;
     // Sessions not yet disposed: the live one and earlier ones still waiting
     // for their last answers.
     this.dictations = new Set();
     this.dictationDock = null;
+    this.dictationPrompt = null;
     this.dictationState = 'ended';
     this.wordTimer = null;
     this.unsupported = false;
@@ -189,6 +239,7 @@ class TfRichEditor extends HTMLElement {
     this.source = null;
     // i18n key of the notice shown above the body, or null.
     this.notice = null;
+    this.noticeButtons = new Map();
     this.bindSeq = 0;
     this.slots = null;
     this.built = false;
@@ -200,7 +251,8 @@ class TfRichEditor extends HTMLElement {
     this.onKeyDown = (event) => this.keyDown(event);
     this.onViewport = () => this.scheduleDock();
     // A window narrowed or widened past the phone width while the text has focus.
-    this.onPhone = () => this.dock(!!this.phone?.matches && !!this.view?.hasFocus());
+    this.onPhone = () => this.dock(!!this.phone?.matches && this.options.toolbar !== false
+      && this.isEditable() && !!this.view?.hasFocus());
     this.phone = null;
     this.onResize = () => this.syncSplit();
     this.resize = null;
@@ -241,7 +293,9 @@ class TfRichEditor extends HTMLElement {
     this.dock(false);
     if (this.docView) {
       // Only the views go: PanelDocs decides when the document is hidden.
+      this.bindSeq++;
       this.unbind();
+      this.bindShelf(null);
       return;
     }
     const ref = this.ref;
@@ -287,9 +341,14 @@ class TfRichEditor extends HTMLElement {
     this.noticeHost = document.createElement('div');
     this.noticeHost.className = 'tf-rich-editor__notice';
     this.noticeHost.hidden = true;
+    this.noticeText = document.createElement('span');
+    this.noticeHost.append(this.noticeText);
     this.shelfHost = document.createElement('div');
     this.shelfHost.className = 'tf-rich-editor__shelf';
     this.shelfHost.hidden = true;
+    this.shelfHead = document.createElement('div');
+    this.shelfHead.className = 'tf-rich-editor__shelf-head';
+    this.shelfHost.append(this.shelfHead);
     this.bodyHost = document.createElement('div');
     this.bodyHost.className = 'tf-rich-editor__body';
     this.sourceHost = document.createElement('div');
@@ -336,6 +395,9 @@ class TfRichEditor extends HTMLElement {
     this.addEventListener('focusin', this.onFocusIn);
     this.addEventListener('focusout', this.onFocusOut);
     this.addEventListener('keydown', this.onKeyDown);
+    this.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && this.openAttachment(event)) event.stopPropagation();
+    }, true);
     this.applySlots();
     this.refreshStatus();
   }
@@ -373,7 +435,8 @@ class TfRichEditor extends HTMLElement {
   }
 
   refreshStatus() {
-    this.modeSwitch.hidden = typeof this.options.onMode !== 'function';
+    const hidden = typeof this.options.onMode !== 'function';
+    if (this.modeSwitch.hidden !== hidden) this.modeSwitch.hidden = hidden;
     if (this.modeSwitch.getAttribute('value') !== this.mode()) this.modeSwitch.setAttribute('value', this.mode());
   }
 
@@ -409,8 +472,8 @@ class TfRichEditor extends HTMLElement {
 
   unbind() {
     this.destroyViews();
-    if (this.saveState) this.saveState.hidden = true;
-    if (this.version) this.version.hidden = true;
+    setAttr(this.saveState, 'hidden', true);
+    if (this.version && !this.version.hidden) this.version.hidden = true;
     if (this.unsubEntry) this.unsubEntry();
     this.unsubEntry = null;
     if (this.entry) {
@@ -425,6 +488,7 @@ class TfRichEditor extends HTMLElement {
   /// entry holds Core's state the title place shows `pendingTitle`.
   showView(view) {
     if (!this.built) this.build();
+    const seq = ++this.bindSeq;
     this.bindShelf(view?.shelf ?? null);
     if (!view) {
       this.unbind();
@@ -436,9 +500,11 @@ class TfRichEditor extends HTMLElement {
     this.docView = view;
     const entry = view.entry && !view.entry.destroyed ? view.entry : null;
     if (view.doc !== this.viewDoc || entry !== this.entry) {
-      this.unbind();
+      if (this.entry || view.doc !== this.viewDoc) this.unbind();
       this.viewDoc = view.doc;
-      if (entry) {
+      // The store may publish the complete document before the dynamic
+      // import resolves. Subscribe only once it can be mounted.
+      if (entry && this.vendor) {
         this.entry = entry;
         this.unsubEntry = entry.subscribe(() => this.entryChanged());
       }
@@ -448,11 +514,9 @@ class TfRichEditor extends HTMLElement {
       this.phaseNotice();
       loadEditorVendor()
         .then((vendor) => {
+          if (seq !== this.bindSeq || this.docView !== view) return;
           this.vendor = vendor;
-          if (this.docView === view) {
-            this.viewDoc = null;
-            this.showView(view);
-          }
+          this.showView(view);
         })
         .catch((e) => console.error('[tf-rich-editor] editor unavailable:', e?.message ?? e));
       return;
@@ -464,11 +528,12 @@ class TfRichEditor extends HTMLElement {
     this.showPendingTitle(view.pendingTitle);
     if (!this.phaseNotice()) this.hideNotice();
     this.refreshEditable();
+    if (view.phase === 'loading') this.options.onStatus?.('connecting');
   }
 
   /// Follows the panel's versions set aside of notes not shown (§2.5): each
   /// can be copied or discarded here, while its note is hidden and also
-  /// while editing is paused. Redrawn only when the list changes.
+  /// while editing is paused.
   bindShelf(shelf) {
     if (shelf === this.shelf) {
       this.renderShelf();
@@ -477,7 +542,6 @@ class TfRichEditor extends HTMLElement {
     if (this.unsubShelf) this.unsubShelf();
     this.unsubShelf = null;
     this.shelf = shelf;
-    this.shelfSig = null;
     if (shelf) this.unsubShelf = shelf.subscribe(() => this.renderShelf());
     this.renderShelf();
   }
@@ -487,50 +551,58 @@ class TfRichEditor extends HTMLElement {
     // Titles are read from the documents: only once the editor libraries
     // are loaded.
     const entries = this.shelf && this.vendor ? this.shelf.list() : [];
-    const titleOf = (entry) => entry.shelvedTitle() || t('rich_editor_untitled');
-    const sig = entries.map((e) => `${e.key}\u0000${titleOf(e)}`).join('\u0001');
-    if (sig === this.shelfSig) return;
-    this.shelfSig = sig;
-    if (!entries.length) {
-      this.shelfHost.hidden = true;
-      this.shelfHost.replaceChildren();
-      return;
+    if (!entries.length && !this.shelfRows.size) return;
+    const next = new Map();
+    const order = [this.shelfHead];
+    for (const entry of entries) {
+      // A reopened document can reuse a key. Bind recovery actions to the
+      // exact object that owns the pending version, never to its position.
+      const record = this.shelfRows.get(entry) ?? this.createShelfRow(entry);
+      next.set(entry, record);
+      order.push(record.row);
+      setText(record.name, entry.shelvedTitle() || t('rich_editor_untitled'));
+      setAttr(record.copy, 'label', t('rich_editor_sync_refused_copy'));
+      setAttr(record.discard, 'label', t('rich_editor_source_discard'));
     }
-    const head = document.createElement('div');
-    head.className = 'tf-rich-editor__shelf-head';
-    head.textContent = t('rich_editor_shelf_title', { count: entries.length });
-    const rows = entries.map((entry) => {
-      const row = document.createElement('div');
-      row.className = 'tf-rich-editor__shelf-row';
-      const name = document.createElement('span');
-      name.className = 'tf-rich-editor__shelf-name';
-      name.textContent = titleOf(entry);
-      const button = (key, onClick) => {
-        const b = document.createElement('tf-button');
-        b.setAttribute('variant', 'ghost');
-        b.setAttribute('size', 'sm');
-        b.textContent = t(key);
-        b.addEventListener('click', onClick);
-        return b;
-      };
-      const copy = button('rich_editor_sync_refused_copy', () => copyText(entry.shelvedText()));
-      const discard = button('rich_editor_source_discard', () => entry.discardShelved());
-      row.append(name, copy, discard);
-      return row;
-    });
-    this.shelfHost.replaceChildren(head, ...rows);
-    this.shelfHost.hidden = false;
+    for (const [entry, record] of this.shelfRows) {
+      if (!next.has(entry)) record.row.remove();
+    }
+    this.shelfRows = next;
+    setText(this.shelfHead, entries.length ? t('rich_editor_shelf_title', { count: entries.length }) : '');
+    placeChildren(this.shelfHost, order);
+    setAttr(this.shelfHost, 'hidden', !entries.length);
+  }
+
+  createShelfRow(entry) {
+    const row = document.createElement('div');
+    row.className = 'tf-rich-editor__shelf-row';
+    const name = document.createElement('span');
+    name.className = 'tf-rich-editor__shelf-name';
+    const button = (onClick) => {
+      const b = document.createElement('tf-button');
+      b.setAttribute('variant', 'ghost');
+      b.setAttribute('size', 'sm');
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    const copy = button(() => copyText(entry.shelvedText()));
+    const discard = button(() => entry.discardShelved());
+    row.append(name, copy, discard);
+    return { row, name, copy, discard };
   }
 
   /// The title place before the entry holds Core's state.
   showPendingTitle(text) {
     if (!this.built || this.titleView || this.unsupported) return;
     if (typeof text === 'string' && text) {
-      const span = document.createElement('span');
-      span.className = 'tf-rich-editor__title-content tf-rich-editor__title-pending';
-      span.textContent = text;
-      this.titleHost.replaceChildren(span);
-    } else {
+      let span = this.titleHost.firstElementChild;
+      if (!span?.classList.contains('tf-rich-editor__title-pending')) {
+        span = document.createElement('span');
+        span.className = 'tf-rich-editor__title-content tf-rich-editor__title-pending';
+        this.titleHost.replaceChildren(span);
+      }
+      setText(span, text);
+    } else if (this.titleHost.firstChild) {
       this.titleHost.replaceChildren();
     }
   }
@@ -541,7 +613,7 @@ class TfRichEditor extends HTMLElement {
     const view = this.docView;
     if (!view) return false;
     const retry = typeof view.retry === 'function'
-      ? [{ label: t('rich_editor_retry'), onClick: () => view.retry() }]
+      ? [{ key: 'rich_editor_retry', onClick: () => view.retry() }]
       : [];
     switch (view.phase) {
       case 'loading':
@@ -572,6 +644,8 @@ class TfRichEditor extends HTMLElement {
     const entry = this.entry;
     if (!entry) return;
     if (typeof this.options.onStatus === 'function') this.options.onStatus(entry.status);
+    // Publishing the status can synchronously close or replace this view.
+    if (this.entry !== entry || entry.destroyed) return;
     // The entry started over from Core's document (`syncRefused`): views
     // bound to the doc it set aside are rebuilt on the new one.
     if (this.boundDoc && this.boundDoc !== entry.ydoc) this.destroyViews();
@@ -588,8 +662,11 @@ class TfRichEditor extends HTMLElement {
     else if (entry.unindexed) this.showNotice('rich_editor_unindexed', false);
     else if (!this.unsupported && (STATUS_NOTICES.has(this.notice) || SOURCE_NOTICES.has(this.notice))) this.hideNotice();
     this.showSaveState(entry);
-    this.version.hidden = !entry.versionHead;
-    if (entry.versionHead) this.version.textContent = t('rich_editor_version', { n: entry.versionHead });
+    if (this.version.hidden !== !entry.versionHead) this.version.hidden = !entry.versionHead;
+    if (entry.versionHead) {
+      const label = t('rich_editor_version', { n: entry.versionHead });
+      setText(this.version, label);
+    }
     if (entry.ready && !this.view && !this.unsupported) this.mount();
     else if (!entry.ready && this.docView) this.showPendingTitle(this.docView.pendingTitle);
     // Source mode shows the draft as it stood: once a save ends (written or
@@ -669,13 +746,35 @@ class TfRichEditor extends HTMLElement {
     // Reading or source mode, a read-only note or an addon that took
     // dictation away: listening stops, what was said is still written.
     if (this.dictation && this.dictation.state !== 'ended' && !this.dictationAvailable()) this.dictation.stop();
-    if (this.view) this.view.setProps({});
-    // Image captions are edited outside ProseMirror's own editing.
-    if (this.view) {
+    this.syncDictationPrompt();
+    if (!this.view) return;
+    // Every change of the entry or of a bound option comes through here, and
+    // ProseMirror redraws its decorations on each setProps: only what the
+    // views or the bars show differently is refreshed.
+    const { view, titleView } = this;
+    const seen = this.refreshed;
+    const { placeholder } = this.options;
+    const same = seen?.view === view && seen.titleView === titleView && seen.editable === editable;
+    // Both views and their captions already read the current options while
+    // mounting. Even an empty setProps synchronizes the entire Yjs binding.
+    if (seen && (!same || seen.placeholder !== placeholder)) view.setProps({});
+    if (seen && !same) {
+      // Image captions are edited outside ProseMirror's own editing.
       for (const caption of this.bodyHost.querySelectorAll('.tf-rich-editor__image-caption')) setCaptionEditable(caption, editable);
+      titleView?.setProps({});
     }
-    if (this.titleView) this.titleView.setProps({});
-    if (this.toolbar && this.view) this.toolbar.update(this.view.state, this.toolbarState());
+    const bars = this.toolbarState();
+    const toolbar = [bars.editable, bars.focused, bars.inert, this.dictationAvailable(), this.dictationBlocked()].join();
+    if (!same || seen.toolbar !== toolbar) this.toolbar?.update(view.state, bars);
+    this.refreshed = { view, titleView, editable, placeholder, toolbar };
+    // A grant or mode can change under a focused view without a focusout.
+    if (!editable && seen?.editable) {
+      this.dock(false);
+      this.options.onFocus?.(false);
+    } else if (editable && seen && !seen.editable && view.hasFocus()) {
+      this.onPhone();
+      this.options.onFocus?.(true);
+    }
   }
 
   toolbarState() {
@@ -695,9 +794,12 @@ class TfRichEditor extends HTMLElement {
     const waiting = entry.pending.length || entry.sourceDraft;
     const key = state === 'offline' && waiting ? 'rich_editor_state_offline_pending' : state && `rich_editor_state_${state}`;
     // An addon meta row under the title shows the save state itself (N01).
-    this.saveState.hidden = !key || !!this.slots?.meta;
-    this.saveState.dataset.state = state ?? '';
-    if (key) this.saveState.textContent = t(key);
+    const hidden = !key || !!this.slots?.meta;
+    if (this.saveState.hidden !== hidden) this.saveState.hidden = hidden;
+    if (this.saveState.dataset.state !== (state ?? '')) this.saveState.dataset.state = state ?? '';
+    // This is a live region. Replacing identical text can announce it again.
+    const label = key ? t(key) : '';
+    setText(this.saveState, label);
   }
 
   /// Word count of the body, a moment after the last change.
@@ -706,57 +808,22 @@ class TfRichEditor extends HTMLElement {
     this.wordTimer = setTimeout(() => {
       this.wordTimer = null;
       if (!this.view) return;
-      const doc = this.view.state.doc;
-      const count = (doc.textBetween(0, doc.content.size, ' ', ' ').match(WORD) || []).length;
-      this.words.textContent = t('rich_editor_words', { count });
-      this.readTime.hidden = count === 0;
-      this.readTime.textContent = t('rich_editor_read_time', { count: Math.max(1, Math.round(count / WORDS_PER_MINUTE)) });
+      const count = countWords(this.view.state.doc);
+      const words = t('rich_editor_words', { count });
+      const time = t('rich_editor_read_time', { count: Math.max(1, Math.round(count / WORDS_PER_MINUTE)) });
+      setText(this.words, words);
+      if (this.readTime.hidden !== (count === 0)) this.readTime.hidden = count === 0;
+      setText(this.readTime, time);
     }, WORD_COUNT_DELAY_MS);
   }
 
-  mount() {
-    const { Y, yPm, state, view } = this.vendor;
-    const entry = this.entry;
-    this.boundDoc = entry.ydoc;
-    this.mountSession = ApiBinary.sessionGeneration();
-    const fits = documentFitsSchema(Y, entry.ydoc);
-    if (!fits.ok) {
-      // Binding y-prosemirror now would delete what this page does not know
-      // from the shared document, for everybody.
-      this.unsupported = true;
-      console.warn('[tf-rich-editor] document needs a newer editor:', fits.problem);
-      this.showNotice('rich_editor_outdated', true);
-      const pre = document.createElement('pre');
-      pre.className = 'tf-rich-editor__fallback';
-      pre.textContent = plainTextOf(Y, entry.ydoc);
-      this.bodyHost.replaceChildren(pre);
-      this.titleHost.textContent = entry.ydoc.getText('title').toString();
+  bindToolbar(commands, tables, wiki, images) {
+    if (this.toolbar) {
+      this.toolbar.bind(wiki, images);
       return;
     }
-    const schema = buildSchema(this.vendor.model);
-    const vendor = this.vendor;
-    const editable = () => this.isEditable();
-    const commands = editorCommands(vendor, schema);
-    const tables = tableCommands(vendor, schema);
-    const wiki = wikiLinkPlugin(vendor, this.page, schema, {
-      t,
-      enabled: editable,
-      collection: () => (typeof this.options.linkCollection === 'function' ? this.options.linkCollection() : null),
-      titleField: () => this.options.linkTitleField,
-      currentId: () => this.viewDoc ?? this.ref?.noteId ?? null,
-    });
-    const images = imagePlugin(vendor, schema, {
-      t,
-      editable,
-      upload: (file, onProgress, signal) => this.uploadImage(entry, file, onProgress, signal),
-      failed: (file, error) => this.imageFailed(file, error),
-    });
-    const slash = slashMenuPlugin(vendor, this.page, schema, {
-      t, commands, tables, wiki, enabled: editable, pickImage: () => this.toolbar?.pickImage(),
-    });
-    this.commands = commands;
     this.toolbar = new EditorToolbar({
-      vendor, t, commands, tables, wiki, images, view: () => this.view, host: this.page,
+      vendor: this.vendor, t, commands, tables, wiki, images, view: () => this.view, host: this.page,
       dictation: {
         available: () => this.dictationAvailable(),
         blocked: () => this.dictationBlocked(),
@@ -764,19 +831,19 @@ class TfRichEditor extends HTMLElement {
         toggle: () => this.toggleDictation(),
       },
     });
+    this.toolbarLanguage = I18n.getLanguage();
     this.toolbarHost.replaceChildren(this.toolbar.element, this.dockHide);
     this.page.append(this.toolbar.bubble);
-    const placeholderPlugin = new state.Plugin({
-      props: {
-        attributes: (s) => {
-          const first = s.doc.firstChild;
-          const empty = s.doc.childCount === 1 && first.type.name === 'paragraph' && first.content.size === 0;
-          return empty && this.options.placeholder
-            ? { class: 'tf-rich-editor__content tf-rich-editor__content--empty', 'data-placeholder': this.options.placeholder }
-            : { class: 'tf-rich-editor__content' };
-        },
-      },
-    });
+  }
+
+  // These plugins refer to the editor and its schema. Their mutable state
+  // belongs to each EditorState or plugin view. Keep the document, its
+  // history, pending uploads and presence out of these closures.
+  editingPlugins(schema) {
+    const vendor = this.vendor;
+    const { state } = vendor;
+    const commands = editorCommands(vendor, schema);
+    const tables = tableCommands(vendor, schema);
     // Toolbar state and the word count follow the document; neither touches
     // the DOM unless something it shows changed.
     const chromePlugin = new state.Plugin({
@@ -799,16 +866,100 @@ class TfRichEditor extends HTMLElement {
         },
       },
     });
+    return {
+      commands, tables,
+      input: [
+        buildInputRules(vendor, schema),
+        ...buildKeymap(vendor, { commands, tables, schema, flush: () => this.entry?.flush() }),
+        ...tablePlugins(vendor),
+      ],
+      content: [
+        contentRulesPlugin(vendor, schema),
+        vendor.gapcursor.gapCursor(),
+        vendor.dropcursor.dropCursor({ color: false, class: 'tf-rich-editor__dropcursor' }),
+      ],
+      chromePlugin,
+      dictation: dictationPlugin(vendor, () => this.dictation),
+    };
+  }
+
+  mount() {
+    const { Y, yPm, state, view } = this.vendor;
+    const entry = this.entry;
+    this.boundDoc = entry.ydoc;
+    this.mountSession = ApiBinary.sessionGeneration();
+    const schema = buildSchema(this.vendor.model);
+    const initial = initialDocument(Y, entry.ydoc, schema);
+    if (!initial.doc) {
+      // Binding y-prosemirror now would delete what this page does not know
+      // from the shared document, for everybody.
+      this.unsupported = true;
+      console.warn('[tf-rich-editor] document needs a newer editor:', initial.problem);
+      this.showNotice('rich_editor_outdated', true);
+      const pre = document.createElement('pre');
+      pre.className = 'tf-rich-editor__fallback';
+      pre.textContent = plainTextOf(Y, entry.ydoc);
+      this.bodyHost.replaceChildren(pre);
+      this.titleHost.textContent = entry.ydoc.getText('title').toString();
+      return;
+    }
+    const vendor = this.vendor;
+    const editable = () => this.isEditable();
+    if (this.toolbar && this.toolbarLanguage !== I18n.getLanguage()) {
+      this.toolbar.destroy();
+      this.toolbar = null;
+    }
+    this.editing ??= this.editingPlugins(schema);
+    const { commands, tables } = this.editing;
+    const wiki = wikiLinkPlugin(vendor, this.page, schema, {
+      t,
+      enabled: editable,
+      collection: () => (typeof this.options.linkCollection === 'function' ? this.options.linkCollection() : null),
+      titleField: () => this.options.linkTitleField,
+      currentId: () => this.viewDoc ?? this.ref?.noteId ?? null,
+    });
+    const images = imagePlugin(vendor, schema, {
+      t,
+      editable,
+      upload: (file, onProgress, signal) => this.uploadImage(entry, file, onProgress, signal),
+      failed: (file, error) => this.imageFailed(file, error),
+    });
+    const slash = slashMenuPlugin(vendor, this.page, schema, {
+      t, commands, tables, wiki, enabled: editable, pickImage: () => this.toolbar?.pickImage(),
+    });
+    this.bindToolbar(commands, tables, wiki, images);
+    let layout;
+    let blockSize = 0;
+    const placeholderPlugin = new state.Plugin({
+      props: {
+        attributes: (s) => {
+          if (s.doc.childCount >= 128) {
+            // A paste or a version restore can replace most of the text.
+            // Typing should keep the existing estimate and scrollbar.
+            const average = s.doc.content.size / s.doc.childCount;
+            if (!layout || Math.abs(average - blockSize) > blockSize / 2) {
+              layout = longDocumentLayout(s.doc);
+              blockSize = average;
+            }
+            return layout;
+          }
+          layout = null;
+          const first = s.doc.firstChild;
+          const empty = s.doc.childCount === 1 && first.type.name === 'paragraph' && first.content.size === 0;
+          return empty && this.options.placeholder
+            ? { class: 'tf-rich-editor__content tf-rich-editor__content--empty', 'data-placeholder': this.options.placeholder }
+            : { class: 'tf-rich-editor__content' };
+        },
+      },
+    });
     const plugins = [
-      yPm.ySyncPlugin(entry.ydoc.getXmlFragment('body')),
+      yPm.ySyncPlugin(initial.body, { mapping: initial.mapping }),
       yPm.yCursorPlugin(entry.presence.awareness),
       yPm.yUndoPlugin(),
       // Typed menus first: while one is open it owns the arrows, Enter and Tab.
       wiki,
       slash,
-      buildInputRules(vendor, schema),
-      ...buildKeymap(vendor, { commands, tables, schema, flush: () => entry.flush() }),
-      ...tablePlugins(vendor),
+      ...this.editing.input,
       tableHandlesPlugin(vendor, this.page, { t, tables, editable }),
       images,
       markdownPastePlugin(vendor, {
@@ -816,18 +967,16 @@ class TfRichEditor extends HTMLElement {
         ready: () => entry.writable,
         insert: (text, index, selection) => this.insertMarkdown(entry, text, index, selection),
       }),
-      contentRulesPlugin(vendor, schema),
-      vendor.gapcursor.gapCursor(),
-      vendor.dropcursor.dropCursor({ color: false, class: 'tf-rich-editor__dropcursor' }),
+      ...this.editing.content,
       placeholderPlugin,
-      chromePlugin,
-      dictationPlugin(vendor, () => this.dictation),
+      this.editing.chromePlugin,
+      this.editing.dictation,
     ];
     // The view is built detached and attached once whole: ProseMirror sets
     // contenteditable on its root before rendering the document, and on a
     // connected root that forced a style recalc of the page per editor.
     this.view = new view.EditorView(() => {}, {
-      state: state.EditorState.create({ schema, plugins }),
+      state: state.EditorState.create({ schema, plugins, doc: initial.doc }),
       // y-prosemirror 1.3.7 defers a cursor refresh after a presence change
       // and dispatches it even when the view was destroyed meanwhile (its
       // guard reads a binding flag nothing sets): a destroyed view takes
@@ -845,7 +994,6 @@ class TfRichEditor extends HTMLElement {
       }),
     });
     this.bodyHost.append(this.view.dom);
-    this.toolbar.update(this.view.state, this.toolbarState());
     this.scheduleWordCount();
     this.mountTitle();
     this.syncSourceMode();
@@ -1040,7 +1188,7 @@ class TfRichEditor extends HTMLElement {
       .catch(() => {
         if (this.source !== src) return;
         this.showNotice('rich_editor_source_failed', false, [{
-          label: t('rich_editor_image_retry'),
+          key: 'rich_editor_image_retry',
           onClick: () => {
             this.hideNotice();
             this.leaveSource(false);
@@ -1098,14 +1246,15 @@ class TfRichEditor extends HTMLElement {
   /// before: it can be copied, opened again in source mode (with write
   /// access) or discarded.
   sourceNotSaved(entry) {
-    const key = SOURCE_NOT_SAVED[entry.sourceDraft.outcome] || 'rich_editor_source_refused';
+    const draft = entry.sourceDraft;
+    const key = SOURCE_NOT_SAVED[draft.outcome] || 'rich_editor_source_refused';
     const actions = [
       {
-        label: t('rich_editor_sync_refused_copy'),
+        key: 'rich_editor_sync_refused_copy',
         onClick: () => copyText(entry.shelvedText()),
       },
       {
-        label: t('rich_editor_source_discard'),
+        key: 'rich_editor_source_discard',
         onClick: () => {
           this.hideNotice();
           entry.discardShelved();
@@ -1114,19 +1263,27 @@ class TfRichEditor extends HTMLElement {
     ];
     if (typeof this.options.onMode === 'function' && entry.access === 'write') {
       actions.unshift({
-        label: t('rich_editor_source_restore'),
+        key: 'rich_editor_source_restore',
         onClick: () => {
           this.hideNotice();
-          // Restoring is the one step that moves the refused text onto the
-          // note as it is now; its next save replaces that.
+          // Leaving the editor commits an editing draft. A late read must
+          // never turn a version set aside into a write on a hidden note.
+          const { handle, epoch } = entry;
+          const current = () => this.entry === entry && !entry.destroyed
+            && entry.sourceDraft === draft && draft.state === 'refused';
           readSource(entry)
             .then((source) => {
+              if (!current()) return;
+              if (!entry.writable || entry.handle !== handle || entry.epoch !== epoch) {
+                this.entryChanged();
+                return;
+              }
               entry.restoreSourceDraft(source.sha256, source.text);
               if (this.entry !== entry) return;
               if (this.mode() === 'source') this.syncSourceMode();
-              else this.options.onMode('source');
+              else this.options.onMode?.('source');
             })
-            .catch(() => this.sourceNotSaved(entry));
+            .catch(() => { if (current()) this.entryChanged(); });
         },
       });
     }
@@ -1145,14 +1302,13 @@ class TfRichEditor extends HTMLElement {
       note_full: 'rich_editor_note_full_refused',
       reset: 'rich_editor_store_refused',
     }[entry.refusedReason] || 'rich_editor_sync_refused';
-    if (this.notice === key) return;
     this.showNotice(key, false, [
       {
-        label: t('rich_editor_sync_refused_copy'),
+        key: 'rich_editor_sync_refused_copy',
         onClick: () => copyText(entry.shelvedText()),
       },
       {
-        label: t('rich_editor_source_discard'),
+        key: 'rich_editor_source_discard',
         onClick: () => {
           this.hideNotice();
           entry.discardShelved();
@@ -1162,7 +1318,7 @@ class TfRichEditor extends HTMLElement {
   }
 
   mountTitle() {
-    const { Y, model, state, view, keymap } = this.vendor;
+    const { Y, model, state, view, keymap, simpleDiffStringWithCursor } = this.vendor;
     const entry = this.entry;
     const ytitle = entry.ydoc.getText('title');
     const schema = titleSchema(model);
@@ -1187,18 +1343,21 @@ class TfRichEditor extends HTMLElement {
       attributes: { class: 'tf-rich-editor__title-content', 'data-placeholder': t('rich_editor_untitled') },
       transformPastedText: (text) => text.replace(/\s*[\r\n]+\s*/g, ' '),
       dispatchTransaction: (tr) => {
-        const before = titleView.state.doc.textContent;
-        titleView.updateState(titleView.state.apply(tr));
+        if (titleView.isDestroyed) return;
+        const previous = titleView.state;
+        titleView.updateState(previous.apply(tr));
         if (!tr.docChanged || applyingRemote) return;
-        const after = titleView.state.doc.textContent;
-        let start = 0;
-        while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
-        let end = 0;
-        while (end < before.length - start && end < after.length - start
-          && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1;
+        // Y.Text offsets are UTF-16. Keep surrogate pairs intact and anchor
+        // repeated text at the writer's selection when edits race.
+        const { index, remove, insert } = simpleDiffStringWithCursor(
+          previous.doc.textContent,
+          titleView.state.doc.textContent,
+          Math.min(previous.selection.from, titleView.state.selection.from),
+        );
+        if (!remove && !insert) return;
         entry.ydoc.transact(() => {
-          if (before.length - start - end > 0) ytitle.delete(start, before.length - start - end);
-          if (after.length - start - end > 0) ytitle.insert(start, after.slice(start, after.length - end));
+          if (remove) ytitle.delete(index, remove);
+          if (insert) ytitle.insert(index, insert);
         }, origin);
       },
     });
@@ -1228,33 +1387,41 @@ class TfRichEditor extends HTMLElement {
   }
 
   destroyViews() {
+    const hadBody = this.view !== null;
     this.closeCompare();
     this.dock(false);
     this.endDictation();
     this.leaveSource(true);
     if (this.wordTimer !== null) clearTimeout(this.wordTimer);
     this.wordTimer = null;
-    if (this.toolbar) this.toolbar.destroy();
-    this.toolbar = null;
+    if (this.toolbar) {
+      if (this.docView && this.isConnected) this.toolbar.unbind();
+      else {
+        this.toolbar.destroy();
+        this.toolbar = null;
+      }
+    }
     if (this.view) this.view.destroy();
     if (this.titleView) this.titleView.destroy();
     if (this.titleTeardown) this.titleTeardown();
     this.view = null;
     this.boundDoc = null;
     this.titleView = null;
+    this.refreshed = null;
     this.titleTeardown = null;
-    this.toolbar = null;
-    this.commands = null;
     this.wordTimer = null;
     this.unsupported = false;
     if (this.built) {
       this.titleHost.replaceChildren();
       this.bodyHost.replaceChildren();
-      this.toolbarHost.replaceChildren();
+      if (!this.toolbar) this.toolbarHost.replaceChildren();
       this.words.textContent = '';
-      this.readTime.hidden = true;
+      if (!this.readTime.hidden) this.readTime.hidden = true;
       this.hideNotice();
     }
+    // Removing a focused editable need not dispatch focusout. The
+    // keyboard bar must follow the next document's own focus.
+    if (hadBody) this.options.onFocus?.(false);
   }
 
   // ---------------------------------------------------------------------------
@@ -1264,9 +1431,9 @@ class TfRichEditor extends HTMLElement {
   // ---------------------------------------------------------------------------
 
   focusIn(event) {
-    if (!this.view || !this.view.dom.contains(event.target)) return;
+    if (!this.view || !this.isEditable() || !this.view.dom.contains(event.target)) return;
+    if (this.phone?.matches && this.options.toolbar !== false) this.dock(true);
     this.options.onFocus?.(true);
-    if (this.phone?.matches) this.dock(true);
   }
 
   focusOut(event) {
@@ -1274,10 +1441,8 @@ class TfRichEditor extends HTMLElement {
     // A toolbar button or one of its menus keeps the dock where it is, and
     // the text counts as focused while the user works its toolbar; the title
     // is not the text.
-    if (next instanceof Element && (this.contains(next) || next.closest('tf-menu'))) {
-      if (this.titleHost.contains(next)) this.options.onFocus?.(false);
-      return;
-    }
+    if (next instanceof Element && (this.view?.dom.contains(next)
+      || this.toolbarHost.contains(next) || next.closest('tf-menu'))) return;
     this.options.onFocus?.(false);
     this.dock(false);
   }
@@ -1333,12 +1498,44 @@ class TfRichEditor extends HTMLElement {
     return reason && this.isEditable() && this.view ? reason : null;
   }
 
+  // The host can offer a microphone for one document. An addon state
+  // change or even a pre-authorized browser must never start it by itself.
+  syncDictationPrompt() {
+    const id = this.options.dictationPrompt;
+    if (!id || id !== this.entry?.docId || !this.dictationAvailable() || this.dictationState !== 'ended') {
+      this.dictationPrompt?.remove();
+      this.dictationPrompt = null;
+      return;
+    }
+    if (this.dictationPrompt?.docId === id) return;
+    this.dictationPrompt?.remove();
+    const prompt = document.createElement('div');
+    prompt.docId = id;
+    prompt.className = 'tf-rich-editor__notice tf-rich-editor__dictation-prompt';
+    const start = document.createElement('tf-button');
+    start.setAttribute('variant', 'primary');
+    start.setAttribute('icon', 'mic');
+    start.textContent = t('rich_editor_dictation_start');
+    start.addEventListener('click', (event) => {
+      if (!event.isTrusted || this.entry?.docId !== id || this.dictationPrompt !== prompt) return;
+      this.toggleDictation();
+    });
+    const cancel = document.createElement('tf-button');
+    cancel.setAttribute('variant', 'ghost');
+    cancel.textContent = t('rich_editor_link_cancel');
+    cancel.addEventListener('click', () => this.options.dismissDictation?.(id));
+    prompt.append(start, cancel);
+    this.noticeHost.after(prompt);
+    this.dictationPrompt = prompt;
+  }
+
   toggleDictation() {
     if (this.dictation && this.dictation.state !== 'ended') {
       this.dictation.stop();
       return;
     }
     if (!this.dictationAvailable()) return;
+    if (this.dictationPrompt) this.options.dismissDictation?.(this.entry.docId);
     // A previous session still waiting for its last answers keeps writing
     // them; only its mark is no longer drawn. Each session writes only while
     // this editor shows the note it was started on. One that has nothing left
@@ -1352,7 +1549,7 @@ class TfRichEditor extends HTMLElement {
       view: () => (this.entry === entry ? this.view : null),
       entry,
       addonId: this.entry.addonId,
-      commands: this.commands,
+      commands: this.editing.commands,
       t,
       onChange: (s) => this.dictationChanged(s),
       onError: (reason) => TfToast.show({ tone: 'danger', title: t(`rich_editor_dictation_error_${reason}`) }),
@@ -1387,6 +1584,8 @@ class TfRichEditor extends HTMLElement {
 
   /// The note went away: nothing more is recorded or inserted.
   endDictation() {
+    this.dictationPrompt?.remove();
+    this.dictationPrompt = null;
     // Every session, also an earlier one still waiting for answers: none of
     // them may write into the note shown next.
     for (const session of this.dictations) session.dispose();
@@ -1409,41 +1608,73 @@ class TfRichEditor extends HTMLElement {
   /// Only the addon opens a collab handle, so reopening rebuilds the panel
   /// (PanelOpen), which opens the note anew; its Hello clears the refusal.
   noteUnavailable() {
-    if (this.notice === 'rich_editor_unavailable') return;
     const reopen = this.options.onReopen;
     const actions = typeof reopen === 'function'
-      ? [{ label: t('rich_editor_reopen'), onClick: () => reopen() }]
+      ? [{ key: 'rich_editor_reopen', onClick: () => reopen() }]
       : [];
     this.showNotice('rich_editor_unavailable', false, actions);
   }
 
   showNotice(key, reload, actions = []) {
-    const text = document.createElement('span');
-    text.textContent = t(key);
-    const children = [text];
-    if (reload) actions = [{ label: t('rich_editor_reload'), onClick: () => globalThis.location.reload() }];
-    for (const action of actions) {
-      const button = document.createElement('tf-button');
-      button.setAttribute('variant', 'secondary');
-      button.textContent = action.label;
-      button.addEventListener('click', action.onClick);
-      children.push(button);
+    if (reload) actions = [{ key: 'rich_editor_reload', onClick: () => globalThis.location.reload() }];
+    setText(this.noticeText, t(key));
+    for (const [id, record] of this.noticeButtons) {
+      if (actions.some(action => action.key === id)) continue;
+      this.noticeButtons.delete(id);
+      record.button.remove();
     }
-    this.noticeHost.replaceChildren(...children);
-    this.noticeHost.hidden = false;
+    const order = [this.noticeText];
+    for (const { key: id, onClick } of actions) {
+      let record = this.noticeButtons.get(id);
+      if (!record) {
+        const button = document.createElement('tf-button');
+        button.setAttribute('variant', 'secondary');
+        record = { button, onClick };
+        button.addEventListener('click', () => {
+          if (this.noticeButtons.get(id) === record) record.onClick();
+        });
+        this.noticeButtons.set(id, record);
+      }
+      record.onClick = onClick;
+      setAttr(record.button, 'label', t(id));
+      order.push(record.button);
+    }
+    placeChildren(this.noticeHost, order);
+    setAttr(this.noticeHost, 'hidden', false);
     this.notice = key;
   }
 
   hideNotice() {
+    if (this.notice === null) return;
     this.notice = null;
     this.noticeHost.hidden = true;
-    this.noticeHost.replaceChildren();
+    setText(this.noticeText, '');
+    for (const { button } of this.noticeButtons.values()) button.remove();
+    this.noticeButtons.clear();
+  }
+
+  openAttachment(event) {
+    if (!event.isTrusted || event.defaultPrevented || !(event.target instanceof Element)) return false;
+    const link = event.target.closest('a[data-attachment]');
+    if (!link || link.closest('tf-rich-editor') !== this || !link.closest('.tf-rich-editor__content')) return false;
+    const fileId = attachmentId(`att:${link.dataset.attachment}`);
+    const entry = this.entry;
+    if (!entry || !fileId) return false;
+    event.preventDefault();
+    if (link.hasAttribute('aria-busy')) return true;
+    link.setAttribute('aria-busy', 'true');
+    const canceled = () => this.entry !== entry || !link.isConnected;
+    downloadAttachment(entry, fileId, canceled).catch(() => {
+      if (!canceled()) TfToast.show({ tone: 'danger', title: t('rich_editor_attachment_failed') });
+    }).finally(() => link.removeAttribute('aria-busy'));
+    return true;
   }
 
   /// A wiki link opens its note: plain click while reading, Mod+click while
   /// editing (a plain click there places the caret).
   clicked(event) {
-    const link = event.target instanceof Element ? event.target.closest('.tf-rich-editor__wikilink') : null;
+    if (this.openAttachment(event)) return;
+    const link = event.target instanceof Element ? event.target.closest('.tf-rich-editor__wikilink, .tf-rich-editor__embed') : null;
     if (!link || !this.contains(link) || typeof this.options.onWikiLink !== 'function') return;
     if (this.isEditable() && !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();

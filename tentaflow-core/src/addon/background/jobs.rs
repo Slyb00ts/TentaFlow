@@ -1144,6 +1144,7 @@ mod tests {
             Some(user),
             Some(&open),
             CompletionMark::now(),
+            open.ticket.call(),
             shell(epoch),
             &RoutePolicy::default(),
         )
@@ -1630,6 +1631,7 @@ mod tests {
                 Some(&call.user_id),
                 provenance.ui.as_ref(),
                 provenance.started_at,
+                provenance.call,
                 slot_content(call.stamp.panel_epoch),
                 &RoutePolicy::default(),
             );
@@ -1678,6 +1680,7 @@ mod tests {
                 Some(&call.user_id),
                 provenance.ui.as_ref(),
                 provenance.started_at,
+                provenance.call,
                 slot_content(call.stamp.panel_epoch),
                 &RoutePolicy::default(),
             );
@@ -1819,7 +1822,7 @@ mod tests {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         let db: crate::db::DbPool = Arc::new(crate::db::Db::from_connection(conn));
-        crate::addon::deadline_fixture::install(&db, ADDON);
+        crate::addon::deadline_fixture::install_ui(&db, ADDON);
         let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
         let manager = Arc::new(AddonManager::new(db, cipher).expect("addon manager"));
         let worker = manager.start_addon(ADDON, None, None).expect("worker");

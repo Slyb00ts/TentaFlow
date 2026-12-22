@@ -1535,6 +1535,7 @@ mod tests {
     #[test]
     fn panel_open_context_cursors_roundtrip_and_omit_when_empty() {
         rt(open_ctx(vec![CollectionCursor {
+            origin: None,
             collection_id: "rows".into(),
             seq: 17,
         }]));
@@ -1542,6 +1543,7 @@ mod tests {
         let without = minicbor::to_vec(open_ctx(vec![])).unwrap();
         assert_eq!(without[0], 0xa7);
         let with = minicbor::to_vec(open_ctx(vec![CollectionCursor {
+            origin: None,
             collection_id: "rows".into(),
             seq: 17,
         }]))

@@ -2,6 +2,7 @@
 //
 // ABI (CBOR in and out, types in `tentaflow_sdk_spec::protocol::file_store`,
 // the store must be a `[[file_store]]` of the manifest):
+//   file_archive_v1 (in, in_len, out, cap, out_len)                    FileArchiveInput -> FileArchiveOutput file.read (+file.write on import)
 //   file_put_v1     (in, in_len, chunk, chunk_len, out, cap, out_len)  FilePutInput -> FilePutOutput      file.write
 //   file_commit_v1  (in, in_len, out, cap, out_len)                    FileCommitInput -> FileCommitOutput file.write
 //   file_read_v1    (in, in_len, bytes, bytes_cap, bytes_len,
@@ -15,10 +16,10 @@
 // ids, sizes and refusal kinds, never file names or bytes.
 
 use tentaflow_sdk_spec::{
-    FileAccess, FileAccessInput, FileAccessQuery, FileAvailability, FileCommitInput,
-    FileCommitOutput, FileDeleteInput, FileDeleteOutput, FileDeleteTarget, FileGrantInput,
-    FileGrantOutput, FilePutInput, FilePutOutput, FileReadInput, FileReadOutput, FileStatEntry,
-    FileStatInput, FileStatOutput, FILE_STAT_MAX_IDS,
+    FileArchiveAction, FileArchiveInput, FileAvailability, FileCommitInput, FileCommitOutput,
+    FileDeleteInput, FileDeleteOutput, FileDeleteTarget, FileGrantInput, FileGrantOutput,
+    FilePutInput, FilePutOutput, FileReadInput, FileReadOutput, FileStatEntry, FileStatInput,
+    FileStatOutput, FILE_STAT_MAX_IDS,
 };
 
 use super::abi_helpers::{write_output_with_retry_semantics, PayloadKind};
@@ -26,11 +27,112 @@ use super::cbor_io::{read_input_cbor, write_cbor_capped};
 use super::{audit_log, check_permission, get_memory, read_guest_bytes, AddonState, WasmCaller};
 use crate::addon::errors::AbiError;
 use crate::addon::files::store::{self, CommitRequest, StageOutcome, Stager};
-use crate::addon::files::{access, fetch, on_phone, quota_bytes, FileError, FileStoreDecl};
+use crate::addon::files::{access, archive, fetch, on_phone, quota_bytes, FileError, FileStoreDecl};
 use crate::addon::ui_session::UiCallKind;
 
 const PERM_READ: &str = "file.read";
 const PERM_WRITE: &str = "file.write";
+
+/// Bounded ZIP reader and writer, private to one authenticated UI panel.
+/// File-bearing entries cross the same storage ACL and quota boundary as
+/// individual reads and commits. Staging never grants write access.
+pub fn file_archive_v1(
+    mut caller: WasmCaller<'_, AddonState>,
+    in_ptr: i32,
+    in_len: i32,
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+) -> i32 {
+    let Some(memory) = get_memory(&mut caller) else {
+        return AbiError::Operation.as_i32();
+    };
+    let input: FileArchiveInput =
+        match read_input_cbor(&memory, &caller, in_ptr, in_len, PayloadKind::Archive) {
+            Ok(v) => v,
+            Err(e) => return e.as_i32(),
+        };
+    let state = caller.data();
+    let decl = match declared_store(state, "file.archive", PERM_READ, &input.store) {
+        Ok(decl) => decl,
+        Err(code) => return code,
+    };
+    if archive::needs_write(input.action) && !check_permission(state, PERM_WRITE, None) {
+        return refuse(state, "file.archive", &input.store, &FileError::NotDeclared);
+    }
+    let org = org_of(state);
+    let stamp = state.call_provenance.ui.as_ref().filter(|s| {
+        matches!(
+            s.kind,
+            UiCallKind::Action | UiCallKind::ServerCall | UiCallKind::PanelOpen
+        ) && !s.ticket.is_superseded()
+            && s.org_id == org
+    });
+    let (Some(user), Some(stamp)) = (call_user(state), stamp) else {
+        return refuse(state, "file.archive", &input.store, &FileError::NotUiCall);
+    };
+    let owner = archive::Owner {
+        org,
+        addon: state.addon_id.clone(),
+        user: user.into(),
+        connection: stamp.connection_id,
+        panel: stamp.panel_id.clone(),
+        epoch: stamp.panel_epoch,
+        store: input.store,
+    };
+    let result = match super::sql::central_storage_target(
+        state,
+        &owner.org,
+        &owner.addon,
+        &decl.table,
+        "",
+    ) {
+        Ok(None) => archive::execute(&owner, &decl, input.action, input.args, |scope, write| {
+            !stamp.ticket.is_superseded()
+                && (write
+                    || access::user_may_read(&owner.addon, &owner.org, &decl.name, user, &[scope]))
+        }),
+        Ok(Some((node, mesh))) => {
+            crate::collab::authority::Remote::new(state.db.clone(), node, mesh)
+                .map_err(|_| FileError::RemoteStorage)
+                .and_then(|route| {
+                    crate::collab::authority::archive::execute(
+                        &owner,
+                        route,
+                        input.action,
+                        input.args,
+                    )
+                })
+        }
+        Err(_) => Err(FileError::RemoteStorage),
+    };
+    let reply = match result {
+        Ok(reply) => reply,
+        Err(e) => return refuse(state, "file.archive", &owner.store, &e),
+    };
+    if matches!(
+        input.action,
+        FileArchiveAction::Open | FileArchiveAction::Finish | FileArchiveAction::Commit
+    ) {
+        audit_log(
+            state,
+            "file.archive",
+            Some("addon_file"),
+            Some(&owner.store),
+            "ok",
+            None,
+        );
+    }
+    write_cbor_capped(
+        &memory,
+        &mut caller,
+        &reply,
+        out_ptr,
+        out_cap,
+        out_len_ptr,
+        PayloadKind::Archive,
+    )
+}
 
 /// Takes one chunk of bytes the addon produced itself (an export, a
 /// thumbnail). The last chunk answers the staged reference `file_commit_v1`
@@ -220,7 +322,13 @@ pub fn file_read_v1(
         Err(e) => return refuse(state, "file.read", &input.file_id, &e),
     };
     if let Some(user_id) = call_user(state) {
-        if !user_may_read(state, &org_id, &decl, &row.scope_id, user_id) {
+        if !access::user_may_read(
+            &state.addon_id,
+            &org_id,
+            &decl.name,
+            user_id,
+            &[&row.scope_id],
+        ) {
             return refuse(state, "file.read", &input.file_id, &FileError::NotFound);
         }
     }
@@ -500,7 +608,7 @@ pub fn file_delete_v1(
 
 /// The permission, the declaration and local SQL storage every file call
 /// needs. `Err` carries the ABI code, after the audit row.
-fn store_decl(
+fn declared_store(
     state: &AddonState,
     action: &str,
     permission: &str,
@@ -518,46 +626,24 @@ fn store_decl(
     else {
         return Err(refuse(state, action, store, &FileError::NotDeclared));
     };
-    let org_id = org_of(state);
-    if super::sql::central_storage_target(state, &org_id, &state.addon_id, &decl.table, "")
-        .is_some()
-    {
-        return Err(refuse(state, action, store, &FileError::RemoteStorage));
-    }
     Ok(decl)
 }
 
-/// Asks the addon's `on_file_access`, in `org_id` (the organization the
-/// file row was read in), whether `user_id` may read `scope_id`. No answer,
-/// an error or a missing bridge reads as no access.
-fn user_may_read(
+fn store_decl(
     state: &AddonState,
-    org_id: &str,
-    decl: &FileStoreDecl,
-    scope_id: &str,
-    user_id: &str,
-) -> bool {
-    let Some(exports) = crate::collab::hooks::exports() else {
-        return false;
-    };
-    let input = FileAccessInput {
-        store: decl.name.clone(),
-        queries: vec![FileAccessQuery {
-            scope_id: scope_id.to_string(),
-            user_id: user_id.to_string(),
-        }],
-    };
-    match exports.file_access(&state.addon_id, org_id, &input) {
-        Ok(output) => output.answers.iter().any(|answer| {
-            answer.scope_id == scope_id
-                && answer.user_id == user_id
-                && answer.access == Some(FileAccess::Read)
-        }),
-        Err(e) => {
-            tracing::warn!(addon_id = %state.addon_id, error = %e, "on_file_access failed");
-            false
-        }
+    action: &str,
+    permission: &str,
+    store: &str,
+) -> Result<FileStoreDecl, i32> {
+    let decl = declared_store(state, action, permission, store)?;
+    let org_id = org_of(state);
+    if !matches!(
+        super::sql::central_storage_target(state, &org_id, &state.addon_id, &decl.table, ""),
+        Ok(None)
+    ) {
+        return Err(refuse(state, action, store, &FileError::RemoteStorage));
     }
+    Ok(decl)
 }
 
 /// The user of a call; `None` for a system call.

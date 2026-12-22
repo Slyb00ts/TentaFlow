@@ -6,14 +6,13 @@
 //          `on_file_access` (may a user read a note's attachments: anyone
 //          who may read the note) and the revocations
 //          the addon makes itself after a local write (share change, trash,
-//          purge, shrunk group membership). The same ACL as every read and
+//          purge, shrunk group or project membership). The same ACL as every read and
 //          write path: owner, or a live share to the user, one of their
-//          groups or the organization; write needs a write share. A note in
-//          the trash is read-only for everyone who could read it (a live
-//          room never writes into a trashed note); a purged or missing note,
+//          groups, projects or the organization; write needs a write share.
+//          The trash is read-only and visible only to the owner. A purged or missing note,
 //          an inactive or unknown-to-Core user give no access (fail closed).
 // Example: let reply = access::answer(&input);
-//          access::revoke_lost(note_id, &before, &after);
+//          access::revoke_lowered(note_id, &before, &after);
 // =============================================================================
 
 use std::collections::{BTreeMap, HashMap};
@@ -25,9 +24,11 @@ use tentaflow_addon_sdk::{
 };
 
 use crate::errors::NotesError;
+use crate::feed::Member;
+use crate::links::{active_readers, Reader};
 
-/// Pairs answered per statement (four parameters each).
-const PAIRS_PER_STMT: usize = 200;
+/// Keep five parameters per pair below the host limit.
+const PAIRS_PER_STMT: usize = 192;
 
 /// One question: may `user_id`, member of `groups`, open `doc_id`?
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,35 +36,40 @@ pub struct Pair {
     pub doc_id: String,
     pub user_id: String,
     pub groups: Vec<String>,
+    pub projects: Vec<String>,
 }
 
 /// Access of every pair in one statement; row `i` answers `pairs[i]`
 /// (columns: index, access as 1 write / 0 read / NULL none). Pure - tested
 /// on SQLite.
 pub fn access_stmt(pairs: &[Pair]) -> (String, Vec<SqlValue>) {
-    let rows: Vec<&str> = pairs.iter().map(|_| "(?, ?, ?, ?)").collect();
-    let mut params = Vec::with_capacity(pairs.len() * 4);
+    let rows: Vec<&str> = pairs.iter().map(|_| "(?, ?, ?, ?, ?)").collect();
+    let mut params = Vec::with_capacity(pairs.len() * 5);
     for (i, p) in pairs.iter().enumerate() {
         params.push(SqlValue::I64(i as i64));
         params.push(SqlValue::String(p.doc_id.clone()));
         params.push(SqlValue::String(p.user_id.clone()));
         params.push(SqlValue::String(serde_json::json!(p.groups).to_string()));
+        params.push(SqlValue::String(serde_json::json!(p.projects).to_string()));
     }
     let subject = "((s.subject_type = 'user' AND s.subject_id = q.user_id) \
          OR s.subject_type = 'org' \
-         OR (s.subject_type = 'group' AND s.subject_id IN (SELECT value FROM json_each(q.groups))))";
+         OR (s.subject_type = 'group' AND s.subject_id IN (SELECT value FROM json_each(q.groups))) \
+         OR (s.subject_type = 'project' AND s.subject_id IN (SELECT value FROM json_each(q.projects))))";
     (
         format!(
-            "WITH q(i, doc_id, user_id, groups) AS (VALUES {}) \
-             SELECT q.i, CASE \
-               WHEN n.id IS NULL OR n.purged_at IS NOT NULL THEN NULL \
-               WHEN n.owner_user_id = q.user_id OR EXISTS (SELECT 1 FROM note_shares s \
-                    WHERE s.note_id = n.id AND s.revoked = 0 AND s.access = 'write' AND {subject}) \
-                 THEN CASE WHEN n.deleted_at IS NULL THEN 1 ELSE 0 END \
-               WHEN EXISTS (SELECT 1 FROM note_shares s \
-                    WHERE s.note_id = n.id AND s.revoked = 0 AND {subject}) THEN 0 \
-               ELSE NULL END \
-             FROM q LEFT JOIN notes n ON n.id = q.doc_id",
+            "WITH q(i, doc_id, user_id, groups, projects) AS MATERIALIZED (VALUES {}),
+             grants AS MATERIALIZED (
+               SELECT note_id,subject_type,subject_id,access FROM effective_note_shares
+               WHERE revoked=0 AND note_id IN (SELECT doc_id FROM q)
+             )
+             SELECT q.i, CASE
+               WHEN n.id IS NULL OR n.purged_at IS NOT NULL THEN NULL
+               WHEN n.deleted_at IS NOT NULL THEN CASE WHEN n.owner_user_id = q.user_id THEN 0 END
+               WHEN n.owner_user_id = q.user_id THEN 1
+               ELSE MAX(CASE WHEN {subject} THEN s.access = 'write' END) END
+             FROM q LEFT JOIN notes n ON n.id = q.doc_id
+             LEFT JOIN grants s ON s.note_id=n.id GROUP BY q.i",
             rows.join(", ")
         ),
         params,
@@ -97,14 +103,11 @@ pub fn access_of(pairs: &[Pair]) -> Result<Vec<Option<CollabAccess>>, NotesError
     Ok(out)
 }
 
-/// Group ids of the active directory users, from one directory read.
-fn active_members() -> Result<HashMap<String, Vec<String>>, NotesError> {
-    let users =
-        directory_users().map_err(|e| NotesError::internal("directory", format!("{e:?}")))?;
-    Ok(users
+fn active_members() -> Result<HashMap<String, Reader>, NotesError> {
+    let users = directory_users().map_err(|e| NotesError::internal("directory", e))?;
+    Ok(active_readers(users)?
         .into_iter()
-        .filter(|u| u.is_active)
-        .map(|u| (u.id, u.groups))
+        .map(|r| (r.id.clone(), r))
         .collect())
 }
 
@@ -112,15 +115,16 @@ fn active_members() -> Result<HashMap<String, Vec<String>>, NotesError> {
 /// directory does not list as active is left out, which answers "none".
 fn pairs_of<'a>(
     queries: impl Iterator<Item = (&'a str, &'a str)>,
-    members: &HashMap<String, Vec<String>>,
+    members: &HashMap<String, Reader>,
 ) -> Vec<Pair> {
     queries
         .filter_map(|(doc_id, user_id)| {
-            let groups = members.get(user_id)?;
+            let member = members.get(user_id)?;
             Some(Pair {
                 doc_id: doc_id.to_string(),
                 user_id: user_id.to_string(),
-                groups: groups.clone(),
+                groups: member.groups.clone(),
+                projects: member.projects.clone(),
             })
         })
         .collect()
@@ -209,24 +213,55 @@ pub fn answer_files(input: &FileAccessInput) -> FileAccessOutput {
     }
 }
 
-/// Access of the active users who could have `doc_id` open: everyone but
-/// the owner (whose access only the trash changes, see [`revoke_all`]).
-pub fn snapshot(
-    doc_id: &str,
+pub(crate) type Access = BTreeMap<String, BTreeMap<String, Option<CollabAccess>>>;
+
+fn apply_grants(
+    out: &mut Access,
+    rows: &[SqlRow],
+    directory: &[Reader],
     owner: &str,
-) -> Result<BTreeMap<String, Option<CollabAccess>>, NotesError> {
-    let members = active_members()?;
-    let pairs: Vec<Pair> = members
-        .into_iter()
-        .filter(|(id, _)| id != owner)
-        .map(|(user_id, groups)| Pair {
-            doc_id: doc_id.to_string(),
-            user_id,
-            groups,
-        })
+) -> Result<(), NotesError> {
+    for row in rows {
+        let [SqlValue::String(id), SqlValue::String(kind), SqlValue::String(subject), value] =
+            row.as_slice()
+        else {
+            return Err(NotesError::internal("shared access", "invalid grant"));
+        };
+        let role = parse_access(Some(value))
+            .ok_or_else(|| NotesError::internal("shared access", "invalid role"))?;
+        let readers = out.get_mut(id).ok_or(NotesError::NotFound)?;
+        for user in directory {
+            if user.id != owner && user.matches(kind, subject) {
+                let current = readers.entry(user.id.clone()).or_default();
+                if current.is_none() || role == CollabAccess::Write {
+                    *current = Some(role);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Read the directory once and the granted subjects in batches. A folder
+/// containing 1000 private notes needs no user–document cross product.
+pub fn snapshots(doc_ids: &[String], owner: &str) -> Result<Access, NotesError> {
+    let mut out: Access = doc_ids
+        .iter()
+        .cloned()
+        .map(|id| (id, BTreeMap::new()))
         .collect();
-    let access = access_of(&pairs)?;
-    Ok(pairs.into_iter().map(|p| p.user_id).zip(access).collect())
+    if doc_ids.is_empty() {
+        return Ok(out);
+    }
+    let directory =
+        active_readers(directory_users().map_err(|e| NotesError::internal("directory", e))?)?;
+    for page in doc_ids.chunks(PAIRS_PER_STMT) {
+        let (sql, params) = crate::links::shares_stmt(page);
+        let rows =
+            sql_query(&sql, &params).map_err(|e| NotesError::internal("shared access", e))?;
+        apply_grants(&mut out, &rows, &directory, owner)?;
+    }
+    Ok(out)
 }
 
 /// Users whose access went down between two snapshots: read lost, or write
@@ -270,59 +305,42 @@ pub fn revoke_user(doc_id: &str, user: &str) -> Result<(), NotesError> {
         .map_err(|e| NotesError::internal("collab revoke", format!("{e:?}")))
 }
 
-/// Live notes another user shared with `groups` or (when the whole
-/// membership is gone) with the user or the organization. Pure - tested on
-/// SQLite.
+/// A lost grant may still be covered by another share. The caller
+/// checks the strongest remaining access before closing a live handle.
 pub fn shared_with_stmt(
     user: &str,
     groups: &[String],
+    projects: &[String],
     everything: bool,
 ) -> (String, Vec<SqlValue>) {
-    let mut params = vec![SqlValue::String(user.to_string())];
-    params.extend(groups.iter().map(|g| SqlValue::String(g.clone())));
-    let mut subject = format!(
-        "(s.subject_type = 'group' AND s.subject_id IN ({}))",
-        crate::db::placeholders(groups.len())
-    );
-    if groups.is_empty() {
-        subject = "0".into();
-    }
-    if everything {
-        params.push(SqlValue::String(user.to_string()));
-        subject = format!(
-            "({subject} OR (s.subject_type = 'user' AND s.subject_id = ?) OR s.subject_type = 'org')"
-        );
-    }
     (
-        format!(
-            "SELECT DISTINCT n.id FROM notes n JOIN note_shares s ON s.note_id = n.id \
-             WHERE n.owner_user_id <> ? AND n.purged_at IS NULL AND s.revoked = 0 AND {subject}"
-        ),
-        params,
+        "SELECT DISTINCT n.id FROM notes n JOIN effective_note_shares s ON s.note_id=n.id
+         WHERE n.owner_user_id<>?1 AND n.purged_at IS NULL AND s.revoked=0 AND (
+            (s.subject_type='group' AND s.subject_id IN (SELECT value FROM json_each(?2)))
+            OR (s.subject_type='project' AND s.subject_id IN (SELECT value FROM json_each(?3)))
+            OR (?4 AND ((s.subject_type='user' AND s.subject_id=?1) OR s.subject_type='org'))
+         )"
+        .into(),
+        vec![
+            SqlValue::String(user.to_string()),
+            SqlValue::String(serde_json::json!(groups).to_string()),
+            SqlValue::String(serde_json::json!(projects).to_string()),
+            SqlValue::I64(everything as i64),
+        ],
     )
 }
 
-/// A user's membership shrank (`now` = their groups, `None` = no longer
-/// active): closes their handles of notes they could reach through what
-/// they lost and may no longer write. A handle that stays readable is
-/// closed too and reopens read-only; this runs rarely. When the notes
-/// cannot be read, every handle of the user on a note they do not own is
-/// closed instead. `Err` when even that list is unreadable or a revoke
-/// failed, so the caller keeps the change for its next pass.
-pub fn revoke_shrunk(
-    user: &str,
-    before: &[String],
-    now: Option<&[String]>,
-) -> Result<(), NotesError> {
-    let lost: Vec<String> = match now {
-        Some(groups) => before
-            .iter()
-            .filter(|g| !groups.contains(g))
+pub fn revoke_shrunk(before: &Member, now: Option<&Member>) -> Result<(), NotesError> {
+    let user = &before.user_id;
+    let lost = |ids: &[String], current: Option<&[String]>| {
+        ids.iter()
+            .filter(|id| current.is_none_or(|current| !current.contains(id)))
             .cloned()
-            .collect(),
-        None => before.to_vec(),
+            .collect::<Vec<_>>()
     };
-    let (sql, params) = shared_with_stmt(user, &lost, now.is_none());
+    let groups = lost(&before.groups, now.map(|m| m.groups.as_slice()));
+    let projects = lost(&before.projects, now.map(|m| m.projects.as_slice()));
+    let (sql, params) = shared_with_stmt(user, &groups, &projects, now.is_none());
     let notes = match sql_query(&sql, &params) {
         Ok(rows) => rows,
         Err(e) => {
@@ -336,7 +354,8 @@ pub fn revoke_shrunk(
         .map(|id| Pair {
             doc_id: id.to_string(),
             user_id: user.to_string(),
-            groups: now.map(<[String]>::to_vec).unwrap_or_default(),
+            groups: now.map(|m| m.groups.clone()).unwrap_or_default(),
+            projects: now.map(|m| m.projects.clone()).unwrap_or_default(),
         })
         .collect();
     let access = match now {
@@ -395,6 +414,7 @@ mod tests {
             doc_id: doc.into(),
             user_id: user.into(),
             groups: groups.iter().map(|g| g.to_string()).collect(),
+            projects: Vec::new(),
         }
     }
 
@@ -409,7 +429,7 @@ mod tests {
 
     /// The export answers every pair from one statement: a non-reader gets
     /// nothing, a read share stays read, a trashed note is read-only even to
-    /// its owner and writers, a purged or missing note gives nothing.
+    /// its owner, while all other readers, including writers, lose access.
     #[test]
     fn access_follows_the_acl_and_the_trash_is_read_only() {
         let conn = testdb::migrated();
@@ -451,12 +471,40 @@ mod tests {
                 None,
                 None,
                 Some(0),
-                Some(0),
+                None,
                 None,
                 None,
                 None
             ]
         );
+    }
+
+    #[test]
+    fn inherited_project_write_does_not_replace_a_direct_read_grant() {
+        let conn = testdb::migrated();
+        testdb::insert_note(&conn, "note", "owner", "title", "body");
+        conn.execute_batch(
+            "INSERT INTO folders (id,org_id,owner_user_id,parent_id,name,position,created_at,updated_at)
+             VALUES ('root','org','owner',NULL,'root','a',1,1),('sub','org','owner','root','sub','a',1,1);
+             UPDATE notes SET folder_id='sub' WHERE id='note';
+             INSERT INTO note_shares(note_id,subject_type,subject_id,access,created_by,created_at)
+             VALUES ('note','user','reader','read','owner',1);
+             INSERT INTO folder_shares(folder_id,subject_type,subject_id,access,created_by,created_at,revoked,share_ms,share_by,[grant])
+             VALUES ('root','project','same-id','write','owner',1,0,1,'node',X'01');",
+        ).unwrap();
+        let mut reader = pair("note", "reader", &[]);
+        reader.projects.push("same-id".into());
+        let readers = [reader, pair("note", "stranger", &["same-id"])];
+        assert_eq!(answers(&conn, &readers), vec![Some(1), None]);
+        let touched = shared_with_stmt("reader", &[], &["same-id".into()], false);
+        assert_eq!(testdb::rows(&conn, &touched).len(), 1);
+        conn.execute(
+            "UPDATE folder_shares SET revoked=1,[grant]=NULL,share_ms=2",
+            [],
+        )
+        .unwrap();
+        assert_eq!(answers(&conn, &readers), vec![Some(0), None]);
+        assert!(testdb::rows(&conn, &touched).is_empty());
     }
 
     #[test]
@@ -479,3 +527,6 @@ mod tests {
         assert_eq!(lowered(&before, &after), vec!["r", "w"]);
     }
 }
+
+#[cfg(test)]
+mod scenarios;

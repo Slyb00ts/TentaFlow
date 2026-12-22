@@ -7,23 +7,6 @@
 // consumers never duplicate that DSP code.
 // =============================================================================
 
-// AudioWorklet processor - emits Float32 frames from the mic. Inlined as a Blob
-// so the module is self-contained (no extra file to serve).
-export const PCM_WORKLET_SRC = `
-class PcmCollectorProcessor extends AudioWorkletProcessor {
-  process(inputs) {
-    const input = inputs[0];
-    if (input && input[0]) {
-      // Copy - the process() buffer is reused; postMessage structured-clones,
-      // so slice() avoids a race with the next frame.
-      this.port.postMessage(input[0].slice(0));
-    }
-    return true;
-  }
-}
-registerProcessor('pcm-collector', PcmCollectorProcessor);
-`;
-
 // Default VAD / capture tuning shared by both consumers. Comments explain WHY.
 // - rmsThreshold 0.012: RMS of a quiet room on a laptop mic; higher = false
 //   negatives, lower = false positives on hum.
@@ -106,66 +89,62 @@ export function rmsOf(frame) {
 ///
 /// `getUserMedia` is the browser permission prompt; a rejection rejects here.
 export async function openMicSource({ onFrame } = {}) {
-  if (typeof navigator === 'undefined' || !navigator.mediaDevices) {
-    throw new Error('mic capture unsupported: no navigator.mediaDevices');
+  if (window.isSecureContext === false) {
+    throw new DOMException('Secure origin required', 'SecurityError');
   }
-  const mediaStream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-      channelCount: 1,
-    },
-  });
-
+  if (typeof navigator.mediaDevices?.getUserMedia !== 'function') {
+    throw new DOMException('Microphone API unavailable', 'MicUnavailable');
+  }
   const Ctx = window.AudioContext || window.webkitAudioContext;
-  if (!Ctx) {
-    for (const t of mediaStream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
-    throw new Error('AudioContext not supported');
-  }
+  if (!Ctx) throw new DOMException('Web Audio unavailable', 'NotSupportedError');
+
+  // Resume within the tap, before the browser permission dialog consumes activation.
   const audioCtx = new Ctx();
-  const frameSampleRate = audioCtx.sampleRate;
-
-  if (!audioCtx.audioWorklet) {
-    try { audioCtx.close(); } catch { /* ignore */ }
-    for (const t of mediaStream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
-    throw new Error('AudioWorklet not supported');
-  }
-
-  const blob = new Blob([PCM_WORKLET_SRC], { type: 'application/javascript' });
-  const url = URL.createObjectURL(blob);
-  try {
-    await audioCtx.audioWorklet.addModule(url);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-
-  const sourceNode = audioCtx.createMediaStreamSource(mediaStream);
-  const workletNode = new AudioWorkletNode(audioCtx, 'pcm-collector');
-  if (typeof onFrame === 'function') {
-    workletNode.port.onmessage = (e) => onFrame(e.data);
-  }
-
-  const analyser = audioCtx.createAnalyser();
-  analyser.fftSize = 1024;
-  analyser.smoothingTimeConstant = 0.6;
-
-  sourceNode.connect(workletNode);
-  sourceNode.connect(analyser);
-  // A leaf node with no output is not ticked in some browsers - route the
-  // worklet through a gain=0 sink so process() keeps firing without feedback.
-  const muteGain = audioCtx.createGain();
-  muteGain.gain.value = 0;
-  workletNode.connect(muteGain).connect(audioCtx.destination);
-
+  let mediaStream, workletNode, sourceNode, analyser, muteGain;
   const close = () => {
-    try { workletNode.port.onmessage = null; workletNode.disconnect(); } catch { /* ignore */ }
-    try { sourceNode.disconnect(); } catch { /* ignore */ }
-    try { analyser.disconnect(); } catch { /* ignore */ }
-    try { muteGain.disconnect(); } catch { /* ignore */ }
-    try { audioCtx.close(); } catch { /* ignore */ }
-    for (const t of mediaStream.getTracks()) { try { t.stop(); } catch { /* ignore */ } }
+    if (workletNode) workletNode.port.onmessage = null;
+    for (const track of mediaStream?.getTracks() ?? []) track.stop();
+    for (const node of [workletNode, sourceNode, analyser, muteGain]) node?.disconnect();
+    void Promise.resolve(audioCtx.close()).catch(() => {});
   };
+  try {
+    if (!audioCtx.audioWorklet || typeof AudioWorkletNode !== 'function') {
+      throw new DOMException('AudioWorklet unavailable', 'NotSupportedError');
+    }
+    const resume = audioCtx.state === 'suspended'
+      ? audioCtx.resume().then(() => true, () => false)
+      : true;
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
+    if (!await resume) throw new DOMException('Audio context suspended', 'InvalidStateError');
 
-  return { mediaStream, audioCtx, analyser, frameSampleRate, close };
+    // Keep the processor on the application origin, including in browsers restricting blob URLs.
+    try {
+      await audioCtx.audioWorklet.addModule('/js/lib/pcm-collector.js');
+      workletNode = new AudioWorkletNode(audioCtx, 'pcm-collector');
+    } catch (cause) {
+      throw new DOMException(cause.name, 'WorkletLoadError');
+    }
+    sourceNode = audioCtx.createMediaStreamSource(mediaStream);
+    if (typeof onFrame === 'function') workletNode.port.onmessage = (e) => onFrame(e.data);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.6;
+    sourceNode.connect(workletNode);
+    sourceNode.connect(analyser);
+    // Keep the processor in the output graph without feeding the mic into the speaker.
+    muteGain = audioCtx.createGain();
+    muteGain.gain.value = 0;
+    workletNode.connect(muteGain).connect(audioCtx.destination);
+    return { mediaStream, audioCtx, analyser, frameSampleRate: audioCtx.sampleRate, close };
+  } catch (err) {
+    close();
+    throw err;
+  }
 }

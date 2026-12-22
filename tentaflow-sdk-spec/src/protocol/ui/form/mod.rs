@@ -594,6 +594,8 @@ mod tests {
             drag_and_drop: true,
             capture: Some(FileCapture::Environment),
             upload_action_id: "uploadFile".into(),
+            file_store: Some("media".into()),
+            cancel_when: None,
             label: None,
             hint: None,
             lane: Some(ActionLane::Serial),

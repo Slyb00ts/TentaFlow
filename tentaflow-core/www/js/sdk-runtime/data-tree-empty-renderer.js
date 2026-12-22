@@ -10,7 +10,7 @@
 //              place on a re-pushed fragment. `row_menu` gives rows a "more"
 //              trigger (also right click and Shift+F10) opening one shared
 //              <tf-menu>, filtered by the node's `menu` ids; a pick emits
-//              `context_menu` with { node_id, id } and never selects the row.
+//              `context_menu` with { node_id, node_label, id } and never selects the row.
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/tables.rs.
 // =============================================================================
 
@@ -19,11 +19,14 @@ import {
   lookupComponentRenderer,
   registerComponentUpdater,
   lookupComponentUpdater,
+  componentDeepEqual,
   createCleanupScope,
   localBindPath,
   localSetState,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
+import { isStateMap, subscribeChildren } from './state-store.js';
+import { bindRowDrag } from './row-drag.js';
 import { renderIcon } from './icon-renderer.js';
 import { buildMenuItems } from './action-menu-renderer.js';
 import { checkLimits, DisplayError } from './ui-limits.js';
@@ -31,6 +34,7 @@ import { checkLimits, DisplayError } from './ui-limits.js';
 const TREE_VARIANTS = new Set(['default', 'compact', 'with_icons']);
 const EMPTY_CELL_VARIANTS = new Set(['dash', 'em_dash', 'n_a', 'none', 'loading']);
 const NODE_MAX_DEPTH = 32;
+const FLAT_TREE_LEVELS = 16;
 
 function requireEnum(v, set, ctx) {
   if (typeof v !== 'string' || !set.has(v)) {
@@ -54,9 +58,9 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
   }
 }
 
-function validateNode(node, ctx) {
+function validateNode(node, id, ctx) {
   if (!node || typeof node !== 'object') throw new DisplayError(`${ctx}: node must be object`);
-  if (typeof node.id !== 'string' || node.id.length === 0) {
+  if (typeof id !== 'string' || id.length === 0) {
     throw new DisplayError(`${ctx}.id must be non-empty string`);
   }
   if (node.label != null && typeof node.label !== 'string') {
@@ -88,6 +92,65 @@ function validateNode(node, ctx) {
 export const TREE_TAG = 0x0213;
 const TREE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5]);
 
+// Parent chains can be arbitrarily deep even in a shallow CBOR map. Each
+// walk marks its own start id. Reaching it again anywhere along the walk
+// identifies a cycle without including the path that led into the cycle.
+function arrangeTree(records) {
+  const parents = new Map();
+  for (const [id, entry] of records) {
+    parents.set(id, records.has(entry.parent) ? entry.parent : null);
+  }
+  const seen = new Map();
+  for (const id of records.keys()) {
+    if (seen.has(id)) continue;
+    let p = id;
+    while (p !== null && !seen.has(p)) {
+      seen.set(p, id);
+      p = parents.get(p);
+    }
+    if (p === null || seen.get(p) !== id) continue;
+    let root = p;
+    for (let q = parents.get(p); q !== p; q = parents.get(q)) {
+      if (q < root) root = q;
+    }
+    parents.set(root, null);
+  }
+
+  const groups = new Map();
+  for (const [id, parent] of parents) {
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push(records.get(id));
+  }
+  for (const group of groups.values()) {
+    group.sort((a, b) => a.position < b.position ? -1 : a.position > b.position ? 1
+      : a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0);
+  }
+
+  // Below the last visible level, preorder continues in the same list.
+  const roots = [];
+  const stack = [];
+  function pushGroup(parent, list, level) {
+    const group = groups.get(parent);
+    if (!group) return;
+    for (let i = group.length - 1; i >= 0; i--) {
+      stack.push({ node: group[i].node, list, level });
+    }
+  }
+  pushGroup(null, roots, 1);
+  while (stack.length) {
+    const { node, list, level } = stack.pop();
+    list.push(node);
+    if (level < FLAT_TREE_LEVELS && groups.has(node.id)) {
+      (node.children ??= []).length = 0;
+      pushGroup(node.id, node.children, level + 1);
+    } else {
+      delete node.children;
+      if (level === FLAT_TREE_LEVELS) pushGroup(node.id, list, level);
+    }
+  }
+  return roots;
+}
+
 function parseTree(component, ctx) {
   assertOnlyKnownFields(component.fields, TREE_FIELD_KEYS, 'Tree');
   const nodesPath = requirePath(ctx.readField(component.fields, 0), 'Tree.nodes_path');
@@ -115,6 +178,10 @@ function renderTree(component, ctx) {
 
   const tfTree = document.createElement('tf-tree');
   wrapper.appendChild(tfTree);
+  const drag = bindRowDrag(component, ctx, wrapper, {
+    mark: 'tf-tree__row--drop-target',
+    rowAt: target => tfTree.rowAt(target),
+  });
 
   // One menu for every row, created with the first `row_menu` and rebuilt
   // only when `row_menu` itself changes. Opening and closing go through the
@@ -125,8 +192,10 @@ function renderTree(component, ctx) {
   let menuItems = null;
   let menuSource = null;
   let menuNodeId = null;
-  // node id -> Set of item ids (null = the whole menu) for rows with a trigger.
-  let nodeMenus = new Map();
+  // Carry the displayed label so a menu action need not decode the entire tree.
+  const nodeMenus = new Map();
+  let icons = new Map();
+  let records = null;
   const buildMenu = () => {
     const source = JSON.stringify(cfg.rowMenu);
     if (source === menuSource) return;
@@ -157,64 +226,138 @@ function renderTree(component, ctx) {
 
   // Validates the full CBOR node tree and maps it to the <tf-tree> node shape
   // (camelCase keys, icons pre-rendered to DOM nodes).
-  function mapNode(node, depth) {
-    validateNode(node, `Tree.node[${node.id}]`);
+  function mapNode(node, depth, mapped = { id: node?.id }, previousIcons = icons) {
+    const { id } = mapped;
+    validateNode(node, id, `Tree.node[${id}]`);
     if (depth > NODE_MAX_DEPTH) {
       throw new TypeError(`Tree: node nesting > ${NODE_MAX_DEPTH} (id=${node.id})`);
     }
-    const mapped = {
-      id: node.id,
-      label: node.label != null ? node.label : undefined,
-      disabled: node.disabled === true,
-      hasChildren: node.has_children === true,
-    };
-    if (node.count != null) mapped.count = Number(node.count);
+    mapped.label = node.label ?? undefined;
+    mapped.disabled = node.disabled === true;
+    mapped.hasChildren = node.has_children === true;
+    mapped.count = node.count == null ? undefined : Number(node.count);
+    mapped.menu = false;
+    nodeMenus.delete(id);
     if (menuItems) {
       let ids = null;
       if (Array.isArray(node.menu)) {
-        for (const id of node.menu) {
-          if (!menuItems.ids.includes(id)) {
-            throw new TypeError(`Tree.node[${node.id}].menu: '${id}' is not a row_menu item`);
+        for (const action of node.menu) {
+          if (!menuItems.ids.includes(action)) {
+            throw new DisplayError(`Tree.node[${id}].menu: '${action}' is not a row_menu item`);
           }
         }
         ids = new Set(node.menu);
       }
       if (ids == null || ids.size > 0) {
         mapped.menu = true;
-        nodeMenus.set(node.id, ids);
+        nodeMenus.set(id, { ids, label: mapped.label });
       }
     }
     if (cfg.variant === 'with_icons' && node.icon != null) {
-      mapped.icon = renderIcon(node.icon, `Tree.node[${node.id}].icon`);
+      // The store can edit a nested field in place. Keep a value snapshot
+      // of the scalar IconRef fields, never a reference into that store.
+      let icon = previousIcons.get(id);
+      if (!icon || !componentDeepEqual(icon.spec, node.icon)) {
+        icon = { spec: { ...node.icon }, element: renderIcon(node.icon, `Tree.node[${id}].icon`) };
+      }
+      if (previousIcons !== icons) previousIcons.delete(id);
+      icons.set(id, icon);
+      mapped.icon = icon.element;
+    } else {
+      mapped.icon = undefined;
+      icons.delete(id);
     }
     if (Array.isArray(node.children)) {
-      mapped.children = node.children.map((c) => mapNode(c, depth + 1));
+      mapped.children = node.children.map((c) => mapNode(c, depth + 1, undefined, previousIcons));
     }
     return mapped;
   }
 
-  // Nodes are mapped again only when the node data changes; expanding or
-  // selecting only hands tf-tree the new id set.
-  const applyNodes = () => {
+  const applyFlatNodes = (nodes, keys) => {
+    const initial = !records;
+    let structural = initial;
+    if (!records) {
+      records = new Map();
+      nodeMenus.clear();
+      icons.clear();
+      keys = Object.keys(nodes);
+    }
+    if (!keys) keys = new Set([...records.keys(), ...Object.keys(nodes)]);
+    const changed = new Set();
+    for (const id of keys) {
+      if (!Object.hasOwn(nodes, id)) {
+        if (records.delete(id)) structural = true;
+        nodeMenus.delete(id);
+        icons.delete(id);
+        continue;
+      }
+      const raw = nodes[id];
+      if (!isStateMap(raw) || raw.children != null || typeof raw.position !== 'string'
+        || typeof raw.label !== 'string' || (raw.parent_id != null && typeof raw.parent_id !== 'string')) {
+        throw new DisplayError(`Tree.node[${id}]: expected label, position and a string or null parent_id`);
+      }
+      let record = records.get(id);
+      if (!record) {
+        record = { node: { id } };
+        records.set(id, record);
+        structural = true;
+      }
+      const parent = raw.parent_id ?? null;
+      const { node } = record;
+      const { disabled, menu, hasChildren, count, label, icon } = node;
+      mapNode(raw, 0, node);
+      const rowShape = disabled !== node.disabled || menu !== node.menu || hasChildren !== node.hasChildren;
+      if (parent !== record.parent || raw.position !== record.position || rowShape) structural = true;
+      record.parent = parent;
+      record.position = raw.position;
+      if (!initial && (rowShape || count !== node.count || label !== node.label || icon !== node.icon)) {
+        changed.add(node);
+      }
+    }
+    if (initial) tfTree.nodes = arrangeTree(records);
+    else if (structural || changed.size) tfTree.updateRows(changed, structural ? arrangeTree(records) : null);
+  };
+  const syncMenu = () => {
+    if (menu.anchor && !tfTree.contains(menu.anchor)) {
+      menu.removeAttribute('open');
+      menu.anchor = null;
+    }
+    if (menuNodeId == null) return;
+    const node = nodeMenus.get(menuNodeId);
+    if (!node || !menu.anchor) menu.removeAttribute('open');
+    else menuItems.only(node.ids);
+  };
+  const applyNodes = (keys) => {
     let nodes;
     try { nodes = ctx.store.read(cfg.nodesPath); } catch { nodes = undefined; }
-    nodeMenus = new Map();
-    tfTree.nodes = Array.isArray(nodes) ? nodes.map((n) => mapNode(n, 0)) : [];
-    applyState();
+    if (isStateMap(nodes)) {
+      applyFlatNodes(nodes, keys);
+    } else {
+      records = null;
+      nodeMenus.clear();
+      const previousIcons = icons;
+      icons = new Map();
+      tfTree.nodes = Array.isArray(nodes) ? nodes.map((n) => mapNode(n, 0, undefined, previousIcons)) : [];
+    }
+    drag?.verify();
+    syncMenu();
   };
   const applyState = () => {
-    tfTree.expandedIds = new Set(readExpanded());
+    tfTree.expandedIds = readExpanded();
     tfTree.selectedId = getSelected();
+    drag?.verify();
+    syncMenu();
   };
 
   const bindScope = createCleanupScope();
   const bind = () => {
     bindScope.dispose();
-    tfTree.setAttribute('variant', cfg.variant);
+    if (tfTree.getAttribute('variant') !== cfg.variant) tfTree.setAttribute('variant', cfg.variant);
     tfTree.toggleAttribute('lazy', cfg.lazyLoad);
     buildMenu();
+    applyState();
     applyNodes();
-    bindScope.add(ctx.store.subscribe(cfg.nodesPath, applyNodes));
+    bindScope.add(subscribeChildren(ctx.store, cfg.nodesPath, applyNodes));
     bindScope.add(subscribeBindRef(cfg.expandedIdsBind, ctx.store, applyState));
     if (cfg.selectedIdBind != null) {
       bindScope.add(subscribeBindRef(cfg.selectedIdBind, ctx.store, applyState));
@@ -269,7 +412,7 @@ function renderTree(component, ctx) {
       return;
     }
     menuNodeId = id;
-    menuItems.only(nodeMenus.get(id));
+    menuItems.only(nodeMenus.get(id).ids);
     menu.anchor = anchor;
     markOpenRow(anchor.closest('.tf-tree__row'));
     menu.setAttribute('open', '');
@@ -277,7 +420,10 @@ function renderTree(component, ctx) {
     // arrow keys do; a pointer leaves it where it was.
     if (keyboard) menu.focusFirst();
   };
-  const onMenuClose = () => markOpenRow(null);
+  const onMenuClose = () => {
+    menuNodeId = null;
+    markOpenRow(null);
+  };
   // The handler fires on `contextmenu` (the DOM name of context_menu), so the
   // browser's own event from a row must not reach it - only the pick does.
   const onNativeContextMenu = (e) => {
@@ -285,10 +431,15 @@ function renderTree(component, ctx) {
   };
   const onPick = (e) => {
     e.stopPropagation();
+    const id = menuNodeId;
+    const action = e.detail?.action;
+    const node = nodeMenus.get(id);
+    if (!menu.hasAttribute('open') || !node || !menuItems?.ids.includes(action)
+      || (node.ids && !node.ids.has(action))) return;
     menu.removeAttribute('open');
     const ce = new (globalThis.CustomEvent || globalThis.Event)('contextmenu', {
       bubbles: false,
-      detail: { node_id: menuNodeId, id: e.detail && e.detail.action },
+      detail: { node_id: id, node_label: node.label ?? null, id: action },
     });
     ce.__tfReemit = true;
     wrapper.dispatchEvent(ce);

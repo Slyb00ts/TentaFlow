@@ -283,6 +283,9 @@ pub struct HeartbeatMetrics {
     /// process is on the other end. 0: a peer built before this field.
     #[serde(default)]
     pub incarnation: u64,
+    /// A tie-break can leave a session whose initial Hello was missed.
+    #[serde(default)]
+    pub document_features: u8,
 }
 
 /// Broadcast z lista modeli zaladowanych/dostepnych na nodzie. Wysylany co

@@ -519,18 +519,20 @@ pub async fn handle_ws_connection<S>(
             let gate_state = Arc::clone(&app_state);
             let gate_user = uid.to_owned();
             let gate_org = Arc::clone(&session_org);
-            let gate: crate::collab::handles::OpenGate = Arc::new(move |addon_id: &str| {
+            let gate: crate::collab::handles::OpenGate = Arc::new(move |addon_id, doc_id| {
                 // The org of this session, as its UI calls carry it: none, or
                 // one that cannot be resolved, refuses. The addon's pool
                 // serves this org with workers of its own.
-                let org = gate_org.current()?;
+                let org = gate_org
+                    .current()
+                    .ok_or(tentaflow_sdk_spec::CollabCloseReason::Revoked)?;
                 crate::addon::host_functions::collab::browser_open_gate(
                     &gate_state.db,
                     Some(&gate_state.router),
                     &gate_user,
-                    is_admin,
                     &org.org_id,
                     addon_id,
+                    doc_id,
                 )
             });
             let org_of_session = Arc::clone(&session_org);
@@ -558,6 +560,27 @@ pub async fn handle_ws_connection<S>(
                 let _ = tx_collab
                     .send(ControlFrame::Raw(Message::Close(Some(close_frame(code, reason)))))
                     .await;
+            }
+        });
+    }
+
+    let (knowledge_tx, mut knowledge_rx) = mpsc::channel::<Vec<u8>>(4);
+    if ui_user.is_some() {
+        let tx = control_tx.clone();
+        tokio::spawn(async move {
+            while let Some(bytes) = knowledge_rx.recv().await {
+                if send_body(
+                    &tx,
+                    0,
+                    tentaflow_protocol::envelope::message_kind::META_HEARTBEAT,
+                    &Mb::KnowledgeEnvelope(bytes),
+                    EnvelopeFlags::empty(),
+                )
+                .await
+                .is_err()
+                {
+                    break;
+                }
             }
         });
     }
@@ -795,6 +818,38 @@ pub async fn handle_ws_connection<S>(
                             envelope.correlation_id,
                             error.code,
                             &error.message,
+                        )
+                        .await;
+                    }
+                    continue;
+                }
+
+                if let MessageBody::KnowledgeCbor(cbor) = &body {
+                    let failure = if ui_user.is_none() {
+                        Some((
+                            ProtocolErrorCode::AuthRequired,
+                            "knowledge requires a user session",
+                        ))
+                    } else if crate::addon::knowledge::view::subscribe(
+                        connection_id,
+                        cbor,
+                        knowledge_tx.clone(),
+                    )
+                    .is_err()
+                    {
+                        Some((
+                            ProtocolErrorCode::InvalidFrame,
+                            "invalid knowledge subscription",
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some((code, message)) = failure {
+                        let _ = send_protocol_error(
+                            &control_tx,
+                            envelope.correlation_id,
+                            code,
+                            message,
                         )
                         .await;
                     }
@@ -1153,6 +1208,8 @@ pub async fn handle_ws_connection<S>(
     // Queued UI work of this socket is dropped unanswered and its running
     // calls told to stop before the session (and its outbox) goes away.
     dispatch::ui_lanes::global().drop_connection(connection_id);
+    crate::addon::knowledge::view::disconnected(connection_id);
+    drop(knowledge_tx);
     app_state.ui_sessions.remove(connection_id);
     crate::collab::global().drop_connection(connection_id);
     // Chunks of its unfinished uploads can no longer arrive.

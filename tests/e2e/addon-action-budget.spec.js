@@ -13,7 +13,14 @@
 //              marker typed into a note must reach neither the browser console
 //              nor the server output. Results go to a JSON file
 //              (ADDON_BUDGET_OUT, label ADDON_BUDGET_LABEL) BEFORE any
-//              assertion, so a failing run still leaves its numbers.
+//              assertion, so a failing run still leaves its numbers. The
+//              second test holds the one-frame rule of the addon client code
+//              (SPEC docs/robocze/addon-client-server §1.4, §2.9) in Chromium
+//              and WebKit: the main-thread work of every local step and of
+//              applying what the server sent, at the frame level that the new
+//              chrome is painted in the first frame and that no `Action` or
+//              `ServerCall` leaves before it, and, as a separate number, the full open of a 10 KB
+//              and a 200 KB note (ADDON_FRAME_OUT).
 // Example: ADDON_BUDGET_LABEL=run1 \
 //          ADDON_BUDGET_OUT=docs/robocze/notatki-n4/budzety-p9-run1.json \
 //          npx playwright test --project=addon-action-budget
@@ -22,13 +29,13 @@
 const fs = require('fs');
 const path = require('path');
 const { test, expect } = require('@playwright/test');
-const { BINARY, startBinary, stopBinary, waitForServer, binaryExists } = require('./helpers/spawn');
+const { BINARY, startBinary, homeForPort, waitForServer, binaryExists } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance } = require('./helpers/addon-setup');
 const { installWireTap, wireMark, sentSince, wireForget } = require('./helpers/n2-panel');
 const {
   SHELL, EDITOR, WWW_DIR, NOTES_PERMISSIONS, saveBody, setTitle, waitSaved, noteView, TOKENS, tid, contentBox, stopNode, addonDb,
-  userId, seedNotes, waitIndexed, syntheticNotes, percentile,
+  userId, seedNotes, waitIndexed, syntheticNotes, syntheticNoteId, percentile,
   DOC_END,
 } = require('./helpers/notes-workspace');
 
@@ -86,7 +93,19 @@ const LABEL = process.env.ADDON_BUDGET_LABEL ?? 'unlabelled';
 // The info level is what a node runs with when RUST_LOG is unset, so the
 // privacy check sees exactly what a production log would hold.
 const SERVER_LOG_LEVEL = 'info';
-const FOLDERS = [1, 2, 3].map((k) => ({ id: `folder_seed_${k}`, name: `Folder ${k}`, position: `a${k}` }));
+const FOLDERS = [1, 2, 3].map((k) => ({ id: `folder_${String(k).padStart(32, '0')}`, name: `Folder ${k}`, position: `a${k}` }));
+
+// -----------------------------------------------------------------------------
+// One-frame rule (SPEC §2.9): 3 runs of 30 samples after 5 warm-up rounds.
+// -----------------------------------------------------------------------------
+const FRAME_BUDGET_MS = 16;
+const FRAME_RUNS = 3;
+const FRAME_SAMPLES = 30;
+const FRAME_WARMUP = 5;
+const USER_FRAME = { username: 'klatka', password: 'Klatka-pass-w0rd-1' };
+const NOTES_FRAME = 2000;
+const LONG_NOTES = { '10kb': 10 * 1024, '200kb': 200 * 1024 };
+const FRAME_OUT_PATH = path.resolve(path.join(__dirname, '../..'), process.env.ADDON_FRAME_OUT ?? 'test-results/addon-frame-budget.json');
 
 let PORT;
 let DB;
@@ -95,6 +114,8 @@ let addonId;
 let seedInfo;
 // note id -> { title, content } of every seeded note.
 const seeded = new Map();
+// kind of LONG_NOTES -> the two notes of that size, opened in turns.
+const longNotes = {};
 // Every byte the server wrote: a marker logged early must not slip out of a ring buffer.
 const serverOutput = [];
 
@@ -108,18 +129,20 @@ test.beforeAll(async ({ browser }, testInfo) => {
   test.setTimeout(600_000);
   PORT = BASE_PORT + testInfo.workerIndex * 2;
   DB = `/tmp/e2e-addon-budget-${PORT}.db`;
-  proc = startBinary({ port: PORT, db: DB, rustLog: SERVER_LOG_LEVEL, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
+  proc = startBinary({ port: PORT, home: homeForPort(PORT), db: DB, rustLog: SERVER_LOG_LEVEL, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   attach(proc);
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   await loginAsAdmin(page, { port: PORT });
-  const created = await page.evaluate(async (u) => {
-    const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
-    return ApiBinary.action('iamCreateUserRequest', {
-      username: u.username, password: u.password, displayName: 'Budzet 10k', email: '', role: 'admin', groupIds: [],
-    });
-  }, USER_10K);
-  expect(created?.userId, `user not created: ${JSON.stringify(created)}`).toBeTruthy();
+  for (const user of [USER_10K, USER_FRAME]) {
+    const created = await page.evaluate(async (u) => {
+      const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
+      return ApiBinary.action('iamCreateUserRequest', {
+        username: u.username, password: u.password, displayName: `Budzet ${u.username}`, email: '', role: 'admin', groupIds: [],
+      });
+    }, user);
+    expect(created?.userId, `user not created: ${JSON.stringify(created)}`).toBeTruthy();
+  }
   addonId = await installAddonInstance(page, { packageId: 'notes', displayName: 'Notatki Budget E2E', permissions: NOTES_PERMISSIONS });
   await page.close();
   await stopNode(proc);
@@ -130,20 +153,48 @@ test.beforeAll(async ({ browser }, testInfo) => {
   const folders = FOLDERS.map((f) => ({ ...f, owner: admin, created: 1795000000 }));
   const notesA = syntheticNotes({ owner: admin, count: NOTES_ADMIN, prefix: 'a', folders });
   const notesB = syntheticNotes({ owner: big, count: NOTES_10K, prefix: 'b' });
-  for (const n of [...notesA, ...notesB]) seeded.set(n.id, { title: n.title, content: n.content });
+  const frameUser = userId(DB, USER_FRAME.username);
+  const frameFolders = FOLDERS.map((f, i) => ({ ...f, id: `folder_f${String(i).padStart(31, '0')}`, owner: frameUser, created: 1795000000 }));
+  const notesC = syntheticNotes({ owner: frameUser, count: NOTES_FRAME, prefix: 'c', folders: frameFolders });
+  Object.entries(LONG_NOTES).forEach(([kind, bytes], k) => {
+    longNotes[kind] = [0, 1].map((i) => longNote({
+      id: syntheticNoteId('d', k * 2 + i), owner: frameUser, title: `Długa ${kind} ${i}`, bytes, updated: 1797000000 + k * 2 + i,
+    }));
+  });
+  for (const n of [...notesA, ...notesB, ...notesC]) seeded.set(n.id, { title: n.title, content: n.content });
   const t0 = Date.now();
   seedNotes(db, notesA, folders);
   seedNotes(db, notesB);
+  seedNotes(db, [...notesC, ...Object.values(longNotes).flat()], frameFolders);
   const seedMs = Date.now() - t0;
 
-  proc = startBinary({ port: PORT, db: DB, keepDb: true, rustLog: SERVER_LOG_LEVEL, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
+  proc = startBinary({ port: PORT, home: homeForPort(PORT), db: DB, keepDb: true, rustLog: SERVER_LOG_LEVEL, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   attach(proc);
   await waitForServer(PORT);
   const indexed = await waitIndexed(db, { timeoutMs: 480_000 });
   seedInfo = { notes_admin: NOTES_ADMIN, notes_10k: NOTES_10K, seed_ms: seedMs, tick_catch_up_ms: indexed.waited_ms };
 });
 
-test.afterAll(() => stopBinary(proc));
+test.afterAll(() => stopNode(proc));
+
+// A note of about `bytes` of markdown as people write them: headings, plain
+// paragraphs and lists, ending with a line of its own that says the whole
+// text is on screen.
+function longNote({ id, owner, title, bytes, updated }) {
+  const end = `Koniec notatki ${title}`;
+  const parts = [];
+  let size = 0;
+  for (let i = 0; size < bytes; i += 1) {
+    const block = [
+      `## Rozdział ${i + 1}`,
+      `Akapit ${i + 1} opisuje ustalenia projektu, terminy oraz osoby odpowiedzialne za kolejne kroki. `.repeat(4).trim(),
+      `- punkt pierwszy rozdziału ${i + 1}\n- punkt drugi z **wyróżnieniem**\n- punkt trzeci`,
+    ].join('\n\n');
+    parts.push(block);
+    size += Buffer.byteLength(block) + 2;
+  }
+  return { id, owner, title, content: `${parts.join('\n\n')}\n\n${end}`, end, created: updated, updated };
+}
 
 // -----------------------------------------------------------------------------
 // Statistics
@@ -208,7 +259,7 @@ async function installProbe(page) {
       filterShows: ({ count, k }) => {
         if (rowcount() !== count) return false;
         const keys = listItems('ws-note-list').map((el) => el.dataset.key);
-        return keys.length > 0 && keys.every((key) => Number(key.split('_').pop()) % 12 === k);
+        return keys.length > 0 && keys.every((key) => Number(key.slice(-5)) % 12 === k);
       },
       // First word-search hit is the note titled `title`.
       ftsFirst: (title) => {
@@ -403,7 +454,7 @@ async function ftsSamples(page, prefix, range) {
   for (let k = 0; k < ITER.fts_search; k += 1) {
     // Four-digit numbers: each is a token of exactly one note's title.
     const i = range[0] + ((k * 389) % (range[1] - range[0]));
-    const title = seeded.get(`note_${prefix}_${String(i).padStart(5, '0')}`).title;
+    const title = seeded.get(syntheticNoteId(prefix, i)).title;
     await box.fill(String(i));
     out.push(await measure(page, { kind: 'ftsFirst', arg: title, eventType: 'keydown', action: () => box.press('Enter') }));
   }
@@ -722,6 +773,17 @@ test.describe('Notes workspace on the N4 editor - budgets (C.8) and log privacy 
     const baseline = await readEventTiming(page);
     const requests = [];
     page.on('request', (r) => requests.push(`${r.method()} ${r.url()}`));
+    // Going from the note to the search tab gives the note's document back to
+    // Core: one frame nobody waits for, counted on its own.
+    await page.evaluate(async () => {
+      const { CollabClient } = await import('/js/lib/collab/collab-client.js');
+      window.__leaveFrames = [];
+      const { leave } = CollabClient.prototype;
+      CollabClient.prototype.leave = function counted(handle) {
+        window.__leaveFrames.push(window.__wire.seq);
+        leave.call(this, handle);
+      };
+    });
     const mark = await wireMark(page);
     await startEventTiming(page);
     const folderRow = (name) => tid(page, 'ws-folder-tree').locator('.tf-tree__row').filter({ hasText: name });
@@ -752,8 +814,10 @@ test.describe('Notes workspace on the N4 editor - budgets (C.8) and log privacy 
     const addonFrames = sent.filter((f) => f.variant === 'UiChannelCbor');
     const keepalive = new Set(await page.evaluate(() => [...window.__awarenessKeepalive]));
     const keepaliveFrames = sent.filter((f) => f.variant === 'CollabCbor' && keepalive.has(f.n));
+    const leaves = new Set(await page.evaluate(() => window.__leaveFrames));
+    const leaveFrames = sent.filter((f) => f.variant === 'CollabCbor' && leaves.has(f.n));
     const otherFrames = sent.filter((f) => !/heartbeat/i.test(f.variant) && !NAV_COUNT_VARIANTS.has(f.variant)
-      && f.variant !== 'UiChannelCbor' && !keepaliveFrames.includes(f));
+      && f.variant !== 'UiChannelCbor' && !keepaliveFrames.includes(f) && !leaveFrames.includes(f));
     const ownRequests = requests.filter((r) => r.includes(`127.0.0.1:${PORT}`));
     const localP95 = eventTimingP95(et.interactions, et.slow.map((e) => e.duration));
     const baseP95 = eventTimingP95(baseline.interactions, baseline.slow.map((e) => e.duration));
@@ -821,6 +885,7 @@ test.describe('Notes workspace on the N4 editor - budgets (C.8) and log privacy 
         addon_frames: addonFrames.length,
         other_frames: otherFrames.map((f) => f.variant),
         awareness_keepalive_frames: keepaliveFrames.length,
+        document_leave_frames: leaveFrames.length,
         http_requests: ownRequests,
         error: localError,
       },
@@ -840,6 +905,7 @@ test.describe('Notes workspace on the N4 editor - budgets (C.8) and log privacy 
     expect.soft(localError, 'the local interactions could not run').toBeNull();
     expect.soft(addonFrames.length, 'local interactions sent addon frames').toBe(0);
     expect.soft(otherFrames.map((f) => f.variant), 'local interactions sent other frames').toEqual([]);
+    expect.soft(leaveFrames.length, 'leaving the note gives its document back once').toBe(1);
     expect.soft(ownRequests, 'local interactions made HTTP requests').toEqual([]);
     expect.soft(localP95 ?? 0, `local_ui Event Timing p95 over baseline ${baseP95} + ${EVENT_TIMING_MARGIN_MS}`)
       .toBeLessThanOrEqual((baseP95 ?? 0) + EVENT_TIMING_MARGIN_MS);
@@ -847,6 +913,385 @@ test.describe('Notes workspace on the N4 editor - budgets (C.8) and log privacy 
       expect.soft(values.length, `${kind}: no measurement`).toBeGreaterThan(0);
       expect.soft(Math.max(...values), `${kind}: a round over the sanity cap`).toBeLessThan(SANITY_MAX_MS);
       if (ENFORCED.includes(kind)) expect.soft(summary[kind].p95, `${kind}: p95 over budget`).toBeLessThan(BUDGETS[kind]);
+    }
+  });
+});
+
+// -----------------------------------------------------------------------------
+// One-frame rule
+// -----------------------------------------------------------------------------
+
+// The work of one step on the main thread: the task of the event that started
+// it (microtasks included) plus the frame that shows its result (frame
+// callbacks, style, layout, paint). The wait for that frame is not work, so it
+// is not in the number. The page sees both ends through posted messages: one
+// posted from a task runs after the task, one posted from a frame callback runs
+// after the frame was rendered; what socket messages took in between is not the
+// step's and is subtracted. That is the number WebKit gives. Chromium holds
+// posted messages back after an input event until the next frame, so there the
+// page would count the wait as work; the number comes from a trace instead
+// (`busyTrace`), between the marks the probe leaves.
+async function installFrameProbe(page) {
+  await page.evaluate(async ({ shellSel, editorSel }) => {
+    const { DocEntry } = await import('/js/lib/collab/doc-store.js');
+    const { CollabClient } = await import('/js/lib/collab/collab-client.js');
+    const { BinaryWsClient } = await import('/js/protocol/binary-ws-client.js');
+    const now = () => performance.now();
+    const afterThis = (fn) => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => { ch.port1.close(); fn(now()); };
+      ch.port2.postMessage(0);
+    };
+    const tidEl = (id) => document.querySelector(`${shellSel} [data-testid="${id}"], [data-testid="${id}"]`);
+    const editor = () => document.querySelector(editorSel);
+    const titleShown = () => editor()?.querySelector('.tf-rich-editor__title-content')?.textContent ?? null;
+    const body = () => editor()?.querySelector('.tf-rich-editor__content') ?? null;
+    const shows = {
+      // The new note's title stands in the editor, its tab is the active one
+      // and the previous note's text is gone.
+      noteChrome: ({ id, title, gone }) => titleShown() === title && !(body()?.textContent ?? '').includes(gone)
+        && tidEl('ws-tab-strip')?.querySelector('.tf-list-item[aria-selected="true"]')?.dataset.key === id,
+      dialog: () => tidEl('ws-dialog-modal')?.hasAttribute('open') && !!tidEl('ws-dlg-submit')?.getClientRects().length,
+    };
+    const mark = (seq, end) => performance.mark(`tf-frame:${seq}:${end}`);
+    const frame = {
+      step: null,
+      open: null,
+      seq: 0,
+      // Time all socket messages of the page took so far.
+      socket: 0,
+      // Armed before the click of one local step.
+      arm(kind, arg) {
+        if (shows[kind](arg)) throw new Error(`${kind} already shown before the step`);
+        const step = { seq: (this.seq += 1), t0: null, work: 0, frames: 0, painted: false, chrome: () => shows[kind](arg), sends: [] };
+        this.step = step;
+        window.addEventListener('click', () => {
+          step.wireStart = window.__wire.seq;
+          step.t0 = now();
+          mark(step.seq, 'start');
+          let end = step.t0;
+          let socket = frame.socket;
+          const add = (start, t) => {
+            step.work += t - Math.max(start, end) - (frame.socket - socket);
+            end = t;
+            socket = frame.socket;
+          };
+          afterThis((t) => add(step.t0, t));
+          const onFrame = () => {
+            const start = now();
+            // Messages before this frame are outside the span it opens.
+            if (start > end) socket = frame.socket;
+            step.frames += 1;
+            const shown = step.chrome();
+            afterThis((t) => {
+              add(start, t);
+              if (shown) {
+                mark(step.seq, 'end');
+                step.painted = true;
+              } else requestAnimationFrame(onFrame);
+            });
+          };
+          requestAnimationFrame(onFrame);
+        }, { capture: true, once: true });
+      },
+      // Armed before the click that opens a note from the list: what applying
+      // its document costs, and the time until the text `end` is painted. The
+      // cost is the decoding and applying of the frames that carry the document
+      // (the views mount inside it) and the rendering right after each of them;
+      // everything else the page does meanwhile is outside.
+      armOpen(docId, end) {
+        const open = { seq: (this.seq += 1), docId, t0: null, apply: 0, paint: 0, applied: 0, unpainted: false, full: null };
+        this.open = open;
+        window.addEventListener('click', () => {
+          open.t0 = now();
+          const onFrame = () => {
+            const shown = editor()?.entry?.docId === docId && (body()?.textContent ?? '').includes(end);
+            const fresh = open.unpainted;
+            open.unpainted = false;
+            const { socket } = frame;
+            const start = now();
+            if (fresh) mark(open.seq, 'paint');
+            afterThis((t) => {
+              if (fresh) open.paint += t - start - (frame.socket - socket);
+              if (shown) open.full = t - open.t0;
+              else requestAnimationFrame(onFrame);
+            });
+          };
+          requestAnimationFrame(onFrame);
+        }, { capture: true, once: true });
+      },
+    };
+    window.__frame = frame;
+    // `receive` decodes a collab frame and hands it to its document; a frame
+    // that waited for its document reaches `onFrame` alone.
+    let receiving = null;
+    const timed = (run, hit) => {
+      const start = now();
+      run();
+      const open = hit();
+      if (!open) return;
+      open.apply += now() - start;
+      open.applied += 1;
+      open.unpainted = true;
+    };
+    const receive = CollabClient.prototype.receive;
+    CollabClient.prototype.receive = function timedReceive(bytes) {
+      const call = { open: null };
+      receiving = call;
+      try {
+        timed(() => receive.call(this, bytes), () => call.open);
+      } finally {
+        receiving = null;
+      }
+    };
+    const onFrame = DocEntry.prototype.onFrame;
+    DocEntry.prototype.onFrame = function timedFrame(msg) {
+      const { open } = frame;
+      const content = open && open.full === null && this.docId === open.docId
+        && (msg.kind === 'hello' || msg.kind === 'remote_update');
+      if (!content) {
+        onFrame.call(this, msg);
+      } else if (receiving) {
+        receiving.open = open;
+        onFrame.call(this, msg);
+      } else {
+        timed(() => onFrame.call(this, msg), () => open);
+      }
+    };
+    const handleBytes = BinaryWsClient.prototype._handleBytes;
+    BinaryWsClient.prototype._handleBytes = function timed(...args) {
+      const start = now();
+      const out = handleBytes.apply(this, args);
+      frame.socket += now() - start;
+      return out;
+    };
+    // Whether the new chrome was painted, and whether it already stood in the
+    // page, when a frame left.
+    const tapped = window.WebSocket.prototype.send;
+    window.WebSocket.prototype.send = function send(data) {
+      const step = frame.step;
+      if (step && step.t0 !== null) step.sends.push({ n: window.__wire.seq, painted: step.painted, built: !!step.chrome() });
+      return tapped.call(this, data);
+    };
+  }, { shellSel: SHELL, editorSel: EDITOR });
+}
+
+// Main-thread time of every measurement from a Chromium trace, idle time
+// excluded: the tasks between a step's `start` and `end` marks, or, for an
+// open, the rest of the rendering task after every `paint` mark. Returns a
+// function that ends the trace and gives the milliseconds by measurement.
+async function busyTrace(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const events = [];
+  cdp.on('Tracing.dataCollected', ({ value }) => {
+    for (const e of value) if (e.name.startsWith('tf-frame:') || e.name.endsWith('::RunTask')) events.push(e);
+  });
+  await cdp.send('Tracing.start', {
+    transferMode: 'ReportEvents', traceConfig: { includedCategories: ['toplevel', 'blink.user_timing'] },
+  });
+  return async () => {
+    const complete = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
+    await cdp.send('Tracing.end');
+    await complete;
+    await cdp.detach();
+    const marks = new Map();
+    for (const e of events.filter((e) => e.name.startsWith('tf-frame:'))) {
+      const [, seq, kind] = e.name.split(':');
+      if (!marks.has(Number(seq))) marks.set(Number(seq), { paint: [] });
+      const of = marks.get(Number(seq));
+      if (kind === 'paint') of.paint.push(e);
+      else of[kind] = e;
+    }
+    const busy = new Map();
+    for (const [seq, { start, end, paint }] of marks) {
+      const at = start ?? paint[0];
+      const tasks = events.filter((e) => e.ph === 'X' && e.pid === at.pid && e.tid === at.tid);
+      const holds = (task, mark) => task.ts <= mark.ts && mark.ts <= task.ts + task.dur;
+      const ranges = start && end
+        ? tasks.map((t) => [Math.max(t.ts, start.ts), Math.min(t.ts + t.dur, end.ts)])
+        : paint.flatMap((m) => tasks.filter((t) => holds(t, m)).map((t) => [m.ts, t.ts + t.dur]));
+      busy.set(seq, ranges.reduce((sum, [from, to]) => sum + Math.max(0, to - from), 0) / 1000);
+    }
+    return busy;
+  };
+}
+
+// One local step: its main-thread work, the number of the frame that painted
+// the chrome, and the addon calls that left before that paint (`built`: the
+// chrome already stood in the page).
+async function frameStep(page, kind, arg, click) {
+  await page.evaluate(({ kind, arg }) => window.__frame.arm(kind, arg), { kind, arg });
+  await click();
+  await page.waitForFunction(() => window.__frame.step.painted, null, { timeout: 10_000 });
+  // Include reads dispatched on the next frame, without charging the wait
+  // to the paint. Snapshot the wire first so every decoded send has a flag.
+  const mark = await page.evaluate(() => new Promise((resolve) => {
+    requestAnimationFrame(() => resolve(window.__frame.step.wireStart));
+  }));
+  const calls = (await sentSince(page, mark)).filter((f) => f.ui && CALL_TAGS.has(f.ui.tag));
+  const { seq, work, frames, sends } = await page.evaluate(() => {
+    const { seq, work, frames, sends } = window.__frame.step;
+    return { seq, work, frames, sends };
+  });
+  const sent = new Map(sends.map((s) => [s.n, s]));
+  const early = calls.filter((f) => !sent.get(f.n)?.painted).map((f) => {
+    const at = sent.get(f.n);
+    return `${f.ui.actionId ?? f.ui.tag} (${!at ? 'not recorded' : at.built ? 'built' : 'not built'})`;
+  });
+  return { seq, work, frames, calls: calls.length, early };
+}
+
+// `Action` and `ServerCall`: the two ways a panel asks the addon's server part.
+const CALL_TAGS = new Set([0x0130, 0x0132]);
+
+test.describe('Notes client code - the one-frame rule (SPEC §1.4, §2.9)', () => {
+  test.use({ viewport: { width: 1440, height: 1000 } });
+
+  test('one frame: local steps and applied replies stay within 16 ms of main-thread work, no call before the painted chrome', async ({ page, browserName }) => {
+    test.setTimeout(1_200_000);
+    await page.addInitScript(installWireTap);
+    page.setDefaultTimeout(15_000);
+    const runs = [];
+    const early = [];
+    const frames = {};
+    await loginAsAdmin(page, { port: PORT, username: USER_FRAME.username, password: USER_FRAME.password });
+    for (let run = 0; run < FRAME_RUNS; run += 1) {
+      phase = `frame run ${run}`;
+      if (run > 0) await page.reload();
+      if (!(await tid(page, 'ws-new-note').isVisible())) await navItem(page).click();
+      await expect(tid(page, 'ws-new-note')).toBeVisible({ timeout: 20_000 });
+      await page.waitForFunction((sel) => Number(document.querySelector(`${sel} [data-testid="ws-note-list"]`)?.getAttribute('aria-rowcount')) > 0, SHELL);
+      await installProbe(page);
+      await installFrameProbe(page);
+      const busy = browserName === 'chromium' ? await busyTrace(page) : null;
+      const samples = { open_detach: [], switch_tab: [], dialog_folder: [], dialog_move: [], show_ctx: [], note_ctx_reply: [], apply_hello: [] };
+      const full = {};
+      const record = (kind, r, k) => {
+        early.push(...r.early.map((id) => `${kind}: ${id}`));
+        if (k < FRAME_WARMUP) return;
+        samples[kind].push({ seq: r.seq, ms: r.work });
+        (frames[kind] ??= []).push(r.frames);
+      };
+      const applied = (open) => {
+        expect(open.applied, 'the open note got its document').toBeGreaterThan(0);
+        return { seq: open.seq, apply: open.apply, ms: open.apply + open.paint };
+      };
+      const rounds = FRAME_WARMUP + FRAME_SAMPLES;
+      const list = page.locator(`${SHELL} [data-testid="ws-filter"] input`);
+
+      // ----- opening from the list: detach, show_ctx, note_ctx, Hello -----
+      await list.fill('kwab');
+      await page.waitForFunction(() => window.__ab.visibleRows().length > 5);
+      const rows = (await page.evaluate(() => window.__ab.visibleRows())).slice(0, 6);
+      await listRowLoc(page, rows[5]).click();
+      await waitShows(page, seeded.get(rows[5]));
+      let previous = rows[5];
+      for (let k = 0; k < rounds; k += 1) {
+        const id = rows[k % 5];
+        const note = seeded.get(id);
+        await page.evaluate(({ id, end }) => {
+          window.__tfAddonPerf.reset();
+          window.__frame.armOpen(id, end);
+        }, { id, end: note.content.split('.')[0] });
+        record('open_detach', await frameStep(page, 'noteChrome', { id, title: note.title, gone: seeded.get(previous).content.split('.')[0] }, () => listRowLoc(page, id).click()), k);
+        await waitShows(page, note);
+        await page.waitForFunction(() => window.__frame.open.full !== null
+          && window.__tfAddonPerf.snapshot().recentClient.some((s) => s.metric === 'reply' && s.name === 'note_ctx'));
+        if (k >= FRAME_WARMUP) {
+          const { recent, open } = await page.evaluate(() => ({ recent: window.__tfAddonPerf.snapshot().recentClient, open: window.__frame.open }));
+          samples.show_ctx.push(...recent.filter((s) => s.metric === 'client' && s.kind === 'event' && s.name === 'show_ctx'));
+          samples.note_ctx_reply.push(...recent.filter((s) => s.metric === 'reply' && s.name === 'note_ctx'));
+          samples.apply_hello.push(applied(open));
+        }
+        previous = id;
+      }
+
+      // ----- switching tabs -----
+      for (const id of rows.slice(0, 4)) {
+        if (id === previous) continue;
+        await listRowLoc(page, id).click({ button: 'middle' });
+        await waitShows(page, seeded.get(id));
+      }
+      // A later run also restores the long notes' tabs of the one before.
+      const tabs = (await page.evaluate(() => window.__ab.visibleTabs())).filter((id) => rows.includes(id));
+      for (let k = 0; k < rounds; k += 1) {
+        const active = await page.evaluate(() => window.__ab.activeTab());
+        const id = tabs.filter((x) => x !== active)[k % (tabs.length - 1)];
+        record('switch_tab', await frameStep(page, 'noteChrome', { id, title: seeded.get(id).title, gone: seeded.get(active).content.split('.')[0] }, () => tabLabel(page, id).click()), k);
+        await waitShows(page, seeded.get(id));
+      }
+
+      // ----- dialogs -----
+      const modal = page.locator('[data-testid="ws-dialog-modal"]').first();
+      const closeDialog = async () => {
+        await page.locator('[data-testid="ws-dlg-cancel"]').first().click();
+        await expect(modal).not.toHaveAttribute('open', /.*/);
+      };
+      for (let k = 0; k < rounds; k += 1) {
+        record('dialog_folder', await frameStep(page, 'dialog', null, () => tid(page, 'ws-folder-new').click()), k);
+        await closeDialog();
+      }
+      for (let k = 0; k < rounds; k += 1) {
+        const menu = tid(page, 'ws-meta-menu');
+        await menu.locator('tf-button').first().click();
+        record('dialog_move', await frameStep(page, 'dialog', null, () => menu.locator('tf-menu-item[action="move"]').click()), k);
+        await closeDialog();
+      }
+
+      // ----- full open of long notes -----
+      await list.fill('Długa');
+      await page.waitForFunction(() => window.__ab.rowcount() === 4);
+      for (const [kind, notes] of Object.entries(longNotes)) {
+        samples[`apply_hello_${kind}`] = [];
+        full[kind] = [];
+        for (let k = 0; k < rounds; k += 1) {
+          const note = notes[k % 2];
+          await page.evaluate(({ id, end }) => window.__frame.armOpen(id, end), { id: note.id, end: note.end });
+          await listRowLoc(page, note.id).click();
+          await page.waitForFunction(() => window.__frame.open.full !== null, null, { timeout: 30_000 });
+          if (k < FRAME_WARMUP) continue;
+          const open = await page.evaluate(() => window.__frame.open);
+          full[kind].push(open.full);
+          samples[`apply_hello_${kind}`].push(applied(open));
+        }
+      }
+      await list.fill('');
+      const traced = busy && await busy();
+      const ms = (s) => (traced && s.seq ? traced.get(s.seq) + (s.apply ?? 0) : s.ms);
+      runs.push({ samples: Object.fromEntries(Object.entries(samples).map(([kind, list]) => [kind, list.map(ms)])), full });
+    }
+
+    const pool = (pick) => Object.fromEntries(Object.keys(pick(runs[0])).map((kind) => [kind, {
+      ...summarize(runs.flatMap((r) => pick(r)[kind])),
+      p95_per_run: runs.map((r) => summarize(pick(r)[kind]).p95),
+    }]));
+    const steps = pool((r) => r.samples);
+    const report = {
+      label: LABEL,
+      generated_at: new Date().toISOString(),
+      browser: browserName,
+      binary_mtime: fs.statSync(BINARY).mtime.toISOString(),
+      method: `${FRAME_RUNS} runs (page reload) x ${FRAME_SAMPLES} samples after ${FRAME_WARMUP} warm-up rounds, ${NOTES_FRAME} notes, RTT 0. `
+        + 'Local steps: main-thread work = the click task + the rendering of the frames up to the one that shows the result, without the wait for a frame (Chromium: from a trace, WebKit: from messages the page posts to itself, at its 1 ms clock). '
+        + 'show_ctx / note_ctx_reply: export entry to effects applied (action-perf.js). apply_hello: decoding and applying the collab frames that carry the document (its views mount inside) + '
+        + 'the rendering right after them. full_open: click to the frame with the whole text painted, waits included; not a gate.',
+      budget_ms: FRAME_BUDGET_MS,
+      steps,
+      painted_in_frame: Object.fromEntries(Object.entries(frames).map(([k, v]) => [k, summarize(v)])),
+      full_open: pool((r) => r.full),
+      calls_before_painted_chrome: Object.entries(Object.groupBy(early, (e) => e)).map(([call, all]) => `${call} x${all.length}`),
+    };
+    fs.mkdirSync(path.dirname(FRAME_OUT_PATH), { recursive: true });
+    fs.writeFileSync(FRAME_OUT_PATH, JSON.stringify(report, null, 2) + '\n');
+    console.log(`[addon-frame-budget] ${browserName}: wrote ${FRAME_OUT_PATH}\n${JSON.stringify(report, null, 1)}`);
+
+    expect.soft(report.calls_before_painted_chrome, 'an Action or a ServerCall left before the chrome was painted').toEqual([]);
+    for (const [kind, list] of Object.entries(frames)) {
+      expect.soft(Math.max(...list), `${kind}: the chrome was not painted in the first frame`).toBe(1);
+    }
+    for (const [kind, s] of Object.entries(steps)) {
+      expect.soft(s.n, `${kind}: too few measurements`).toBeGreaterThanOrEqual(FRAME_RUNS * FRAME_SAMPLES);
+      expect.soft(s.p95, `${kind}: p95 of main-thread work over one frame`).toBeLessThanOrEqual(FRAME_BUDGET_MS);
     }
   });
 });

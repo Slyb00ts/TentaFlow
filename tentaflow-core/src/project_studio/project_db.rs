@@ -991,6 +991,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn archived_project_schema_stays_independent_of_addon_indexes() -> Result<()> {
+        use sha2::{Digest, Sha256};
+
+        // Projects and addons use the same TentaGraf schema. An unversioned
+        // change to it would silently make old and freshly created projects
+        // with the same schema version incompatible on archive restore.
+        let conn = Connection::open_in_memory()?;
+        assert_eq!(run_project_migrations(&conn)?, LATEST_SCHEMA_VERSION);
+        let mut stmt = conn.prepare(
+            "SELECT sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+        )?;
+        let mut digest = Sha256::new();
+        for row in stmt.query_map([], |r| r.get::<_, String>(0))? {
+            digest.update(row?.split_whitespace().collect::<Vec<_>>().join(" "));
+            digest.update(b"\n");
+        }
+        assert_eq!(
+            hex::encode(digest.finalize()),
+            "c8343bcbc1472bd22dbb578760bbc9dd0eb5d6afbdca99566b38c6c283c417cd"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn validate_project_id_rejects_traversal_and_separators() {
         assert!(validate_project_id("").is_err());
         assert!(validate_project_id("..").is_err());

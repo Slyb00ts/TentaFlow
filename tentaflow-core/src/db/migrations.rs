@@ -220,6 +220,15 @@ pub fn run(conn: &Connection) -> Result<()> {
     ",
     )?;
 
+    // Local meeting builds used 234–236 before upstream allocated those numbers.
+    // Reconcile only those exact records. Step 243 keeps their data in place.
+    conn.execute(
+        "DELETE FROM _migrations WHERE (version, name) IN
+         ((234,'user_assistant'),(235,'meeting_assistant'),(236,'meeting_minutes'))
+         AND (SELECT MAX(version) FROM _migrations) <= 236",
+        [],
+    )?;
+
     let current_version: i64 = conn.query_row(
         "SELECT COALESCE(MAX(version), 0) FROM _migrations",
         [],
@@ -1459,7 +1468,59 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
         ),
         (239, "erasure_jobs", MigrationStep::Sql(ERASURE_JOBS)),
         (240, "s3_cluster", MigrationStep::Rust(s3_cluster)),
+        (
+            241,
+            "private_document_access",
+            MigrationStep::Sql(
+                "ALTER TABLE agent_runs ADD COLUMN document_access TEXT;
+                 ALTER TABLE conversation_messages ADD COLUMN document_access TEXT;",
+            ),
+        ),
+        (
+            242,
+            "knowledge_extraction_usage",
+            MigrationStep::Sql(
+                "CREATE TABLE knowledge_extraction_usage (
+                    org_id TEXT NOT NULL, owner TEXT NOT NULL, day INTEGER NOT NULL,
+                    calls INTEGER NOT NULL CHECK(calls>0), PRIMARY KEY(org_id,owner)
+                 ) WITHOUT ROWID;",
+            ),
+        ),
+        (243, "assistant_and_minutes", MigrationStep::Rust(assistant_and_minutes)),
+        (
+            244,
+            "meeting_note_exports",
+            MigrationStep::Sql(
+                "CREATE TABLE meeting_note_exports (
+                    session_id INTEGER PRIMARY KEY REFERENCES meeting_sessions(id) ON DELETE CASCADE,
+                    org_id TEXT NOT NULL, note_id TEXT NOT NULL UNIQUE, addon_id TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0,
+                    published_at TEXT
+                 );
+                 CREATE TABLE meeting_note_attendees (
+                    session_id INTEGER NOT NULL REFERENCES meeting_note_exports(session_id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL REFERENCES user_accounts(id) ON DELETE CASCADE,
+                    email TEXT NOT NULL, PRIMARY KEY(session_id,user_id)
+                 );",
+            ),
+        ),
     ]
+}
+
+fn assistant_and_minutes(conn: &Connection) -> Result<()> {
+    for (table, column, definition) in [
+        ("user_accounts", "preferred_assistant", "TEXT CHECK (preferred_assistant IN ('jarvis','doris'))"),
+        ("meeting_sessions", "assistant", "TEXT CHECK (assistant IN ('jarvis','doris'))"),
+        ("meeting_summaries", "stage", "TEXT NOT NULL DEFAULT 'minute'"),
+        ("meeting_summaries", "decision_sources", "TEXT NOT NULL DEFAULT '[]'"),
+        ("meeting_action_items", "source_ms", "INTEGER"),
+        ("meeting_action_items", "in_current_notes", "INTEGER NOT NULL DEFAULT 1"),
+    ] {
+        if !column_exists(conn, table, column)? {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        }
+    }
+    Ok(())
 }
 
 // v236 - the last backfill of memberships in the default organization. It used to
@@ -16677,6 +16738,8 @@ mod tests {
                 (238, "bus_topic_ack_guarantee".into()),
                 (239, "erasure_jobs".into()),
                 (240, "s3_cluster".into()),
+                (241, "private_document_access".into()),
+                (242, "knowledge_extraction_usage".into()),
             ]
         );
         conn.execute(
@@ -16808,7 +16871,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 240);
+        assert_eq!(head, 242);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16829,7 +16892,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 61);
+        assert_eq!(applied_after_179.len(), 63);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16882,6 +16945,8 @@ mod tests {
         assert_eq!(applied_after_179[58], "bus_topic_ack_guarantee");
         assert_eq!(applied_after_179[59], "erasure_jobs");
         assert_eq!(applied_after_179[60], "s3_cluster");
+        assert_eq!(applied_after_179[61], "private_document_access");
+        assert_eq!(applied_after_179[62], "knowledge_extraction_usage");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

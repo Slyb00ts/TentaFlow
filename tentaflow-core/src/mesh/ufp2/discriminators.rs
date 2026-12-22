@@ -126,6 +126,7 @@ pub fn is_migrated_to_ufp2_discriminator(disc: u8) -> bool {
             | legacy::MESH_MSG_PROVIDER_CREDENTIALS_SYNC
             | legacy::MESH_MSG_FRAME_PROXY_REQUEST
             | legacy::MESH_MSG_FRAME_PROXY_RESPONSE
+            | legacy::MESH_MSG_COLLAB
             | legacy::MESH_MSG_STORAGE_PROXY_REQUEST
             | legacy::MESH_MSG_STORAGE_PROXY_RESPONSE
             | legacy::MESH_MSG_SYNC_PUSH
@@ -184,6 +185,7 @@ pub mod kinds {
         Kind(legacy::MESH_MSG_PROVIDER_CREDENTIALS_SYNC as u16);
     pub const FRAME_PROXY_REQUEST: Kind = Kind(legacy::MESH_MSG_FRAME_PROXY_REQUEST as u16);
     pub const FRAME_PROXY_RESPONSE: Kind = Kind(legacy::MESH_MSG_FRAME_PROXY_RESPONSE as u16);
+    pub const COLLAB: Kind = Kind(legacy::MESH_MSG_COLLAB as u16);
     pub const STORAGE_PROXY_REQUEST: Kind = Kind(legacy::MESH_MSG_STORAGE_PROXY_REQUEST as u16);
     pub const STORAGE_PROXY_RESPONSE: Kind = Kind(legacy::MESH_MSG_STORAGE_PROXY_RESPONSE as u16);
     pub const SYNC_PUSH: Kind = super::sync_kinds::PUSH;
@@ -207,6 +209,20 @@ mod tests {
             legacy::MESH_MSG_TRUSTED_KEYS_SYNC as u16
         );
         assert_eq!(kinds::COMMAND.0, legacy::MESH_MSG_COMMAND as u16);
+    }
+
+    #[test]
+    fn room_frames_are_mesh_only_and_require_trust() {
+        let disc = legacy::MESH_MSG_COLLAB;
+        assert_eq!(
+            legacy_from_channel_kind(channels::MESH, Kind(0x2A)),
+            Some(disc)
+        );
+        assert_eq!(
+            legacy_from_channel_kind(channels::SYNC_LEDGER, Kind(0x2A)),
+            None
+        );
+        assert!(!crate::mesh::frame_policy::is_pre_trust_frame(disc));
     }
 
     /// Every kind this catalog publishes on the Mesh channel has to be inside
@@ -249,6 +265,7 @@ mod tests {
             kinds::PROVIDER_CREDENTIALS_SYNC,
             kinds::FRAME_PROXY_REQUEST,
             kinds::FRAME_PROXY_RESPONSE,
+            kinds::COLLAB,
             kinds::STORAGE_PROXY_REQUEST,
             kinds::STORAGE_PROXY_RESPONSE,
         ];

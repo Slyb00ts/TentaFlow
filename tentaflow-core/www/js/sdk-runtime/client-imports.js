@@ -88,21 +88,66 @@ const negated = (code) => -code;
 /// client-host.js). Every import runs only inside a segment.
 export function createImports(inst) {
   const outside = () => !inst.segment;
+  const watch = (kind, inPtr, inLen) => {
+    if (outside() || !charge(inst, IMPORT_BASE_COST + BigInt(u32(inLen)))) return negated(IMPORT_LIMIT);
+    if (inst.watches.size >= MAX_WATCHES) return negated(IMPORT_LIMIT);
+    const input = readBytes(inst, inPtr, inLen);
+    if (!input) return negated(IMPORT_INVALID);
+    let subscribe;
+    try {
+      if (kind === 'watch_item') {
+        const { collection, id, fields } = inst.vm.decodeItemFields(input);
+        const source = inst.ctx.collection(collection);
+        if (!source) return negated(IMPORT_NOT_FOUND);
+        subscribe = (fn) => source.subscribeItem(id, fields, fn);
+      } else {
+        const path = inst.vm.decodeStatePath(input);
+        if (path.length === 0) return negated(IMPORT_INVALID);
+        subscribe = (fn) => inst.ctx.store().subscribe(path, fn);
+      }
+    } catch (e) {
+      return negated(refuse(inst, kind, e));
+    }
+    const watchId = inst.nextWatchId();
+    const entry = { watchId, subscribe, unsubscribe: null };
+    inst.watches.set(watchId, entry);
+    inst.segment.effects.push({ kind: 'watch', entry });
+    return watchId;
+  };
+  const readValue = (kind, inPtr, inLen, out, cap, outLenPtr) => {
+    if (outside() || !charge(inst, IMPORT_BASE_COST + BigInt(u32(inLen)))) return IMPORT_LIMIT;
+    const input = readBytes(inst, inPtr, inLen);
+    if (!input) return IMPORT_INVALID;
+    let bytes;
+    try {
+      let value;
+      if (kind === 'collection_item') {
+        const { collection, id, fields } = inst.vm.decodeItemFields(input);
+        const source = inst.ctx.collection(collection);
+        if (!source) return IMPORT_NOT_FOUND;
+        if (!charge(inst, COLLECTION_QUERY_ELEMENT_COST)) return IMPORT_LIMIT;
+        const row = source.item(id);
+        value = row == null ? null : Object.fromEntries(
+          fields.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]),
+        );
+      } else {
+        value = inst.ctx.store().read(inst.vm.decodeStatePath(input));
+        if (value === undefined) return IMPORT_NOT_FOUND;
+      }
+      bytes = inst.vm.encodeValue(value);
+    } catch (e) {
+      return refuse(inst, kind, e);
+    }
+    if (!charge(inst, BigInt(bytes.length))) return IMPORT_LIMIT;
+    return writeOutput(inst, bytes, out, cap, outLenPtr);
+  };
   const t = {
     state_read(inPtr, inLen, out, cap, outLenPtr) {
-      if (outside() || !charge(inst, IMPORT_BASE_COST + BigInt(u32(inLen)))) return IMPORT_LIMIT;
-      const input = readBytes(inst, inPtr, inLen);
-      if (!input) return IMPORT_INVALID;
-      let bytes;
-      try {
-        const value = inst.ctx.store().read(inst.vm.decodeStatePath(input));
-        if (value === undefined) return IMPORT_NOT_FOUND;
-        bytes = inst.vm.encodeValue(value);
-      } catch (e) {
-        return refuse(inst, 'state_read', e);
-      }
-      if (!charge(inst, BigInt(bytes.length))) return IMPORT_LIMIT;
-      return writeOutput(inst, bytes, out, cap, outLenPtr);
+      return readValue('state_read', inPtr, inLen, out, cap, outLenPtr);
+    },
+
+    collection_item(inPtr, inLen, out, cap, outLenPtr) {
+      return readValue('collection_item', inPtr, inLen, out, cap, outLenPtr);
     },
 
     state_write(inPtr, inLen) {
@@ -244,6 +289,12 @@ export function createImports(inst) {
       return BigInt(Date.now());
     },
 
+    local_date() {
+      if (!outside()) charge(inst, IMPORT_BASE_COST);
+      const today = new Date();
+      return today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
+    },
+
     random_bytes(out, len) {
       if (outside() || !charge(inst, IMPORT_BASE_COST + BigInt(u32(len)))) return IMPORT_LIMIT;
       const n = u32(len);
@@ -255,22 +306,11 @@ export function createImports(inst) {
     },
 
     watch(inPtr, inLen) {
-      if (outside() || !charge(inst, IMPORT_BASE_COST + BigInt(u32(inLen)))) return negated(IMPORT_LIMIT);
-      if (inst.watches.size >= MAX_WATCHES) return negated(IMPORT_LIMIT);
-      const input = readBytes(inst, inPtr, inLen);
-      if (!input) return negated(IMPORT_INVALID);
-      let path;
-      try {
-        path = inst.vm.decodeStatePath(input);
-      } catch (e) {
-        return negated(refuse(inst, 'watch', e));
-      }
-      if (path.length === 0) return negated(IMPORT_INVALID);
-      const watchId = inst.nextWatchId();
-      const entry = { watchId, path, unsubscribe: null };
-      inst.watches.set(watchId, entry);
-      inst.segment.effects.push({ kind: 'watch', entry });
-      return watchId;
+      return watch('watch', inPtr, inLen);
+    },
+
+    watch_item(inPtr, inLen) {
+      return watch('watch_item', inPtr, inLen);
     },
 
     unwatch(watchId) {

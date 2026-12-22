@@ -39,7 +39,7 @@ pub fn set_manager(manager: &Arc<AddonManager>) {
 }
 
 /// The manager registered by [`set_manager`], while it is alive.
-fn manager() -> Option<Arc<AddonManager>> {
+pub(super) fn manager() -> Option<Arc<AddonManager>> {
     MANAGER.get().and_then(Weak::upgrade)
 }
 

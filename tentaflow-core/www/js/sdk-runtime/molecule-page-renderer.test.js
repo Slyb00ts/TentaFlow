@@ -410,12 +410,13 @@ test('Inspector renders with slot and collapsible tf-button toggle', () => {
   assert(el.querySelector('.tf-inspector__title').textContent === 'Details', 'title');
   const body = el.querySelector('.tf-inspector__body');
   assert(body.getAttribute('data-slot-id') === 'detail-slot', 'slot');
+  document.body.appendChild(el);
   const toggle = el.querySelector('.tf-inspector__toggle');
   assert(toggle != null, 'toggle present');
   assertEq(toggle.tagName, 'TF-BUTTON', 'toggle is tf-button');
   toggle.dispatchEvent(new Event('click', { bubbles: true }));
   assert(el.classList.contains('tf-inspector--collapsed'), 'collapsed after click');
-  assertEq(toggle.getAttribute('aria-expanded'), 'false', 'aria-expanded after click');
+  assertEq(toggle.querySelector('button').getAttribute('aria-expanded'), 'false', 'aria-expanded after click');
 });
 
 test('Inspector renders without collapsible', () => {

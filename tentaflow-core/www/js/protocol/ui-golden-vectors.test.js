@@ -306,7 +306,13 @@ test('the codec refuses a shell Core would refuse: unshaped persist path, client
   }
 });
 
-test('encodeUiPanelClose carries the open intent as the fourth argument', { skip }, () => {
+test('a state patch cannot collapse integer and text keys into the same JS property', { skip }, () => {
+  // Set x to the mixed CBOR map {0: "a", "0": "b"}. Both keys would project to "0".
+  const patch = Buffer.from('81a20081617801a2000001a200616161306162', 'hex');
+  assert.throws(() => wasm.decodeUiPatchOps(patch), /only text keys or only unsigned keys/);
+});
+
+test('panel close and read cancellation carry the original intent', { skip }, () => {
   const vector = bytes('panel_close_open_intent');
   const endsWith = (frame, tail) =>
     frame.length >= tail.length && tail.every((b, i) => frame[frame.length - tail.length + i] === b);
@@ -314,6 +320,11 @@ test('encodeUiPanelClose carries the open intent as the fourth argument', { skip
   const absent = wasm.encodeUiPanelClose('notes', 'main', 7n);
   assert.deepEqual(wasm.encodeUiPanelClose('notes', 'main', 7n, null), absent);
   assert.ok(!endsWith(absent, vector));
+  const cancel = bytes('cancel_read_payload');
+  assert.ok(endsWith(wasm.encodeUiCancelRead('notes', 'main', 7n, 12n), cancel));
+  const read = wasm.decodeUiPayload(cancel);
+  assert.equal(read.tag, 0x0134);
+  assert.equal(BigInt(read.intent), 12n);
 });
 
 test('an explicit null is refused where the field type is not Value', { skip }, () => {

@@ -2179,6 +2179,8 @@ public sealed class TabItem {
     public bool Locked { get; set; } = false;
     /// <summary>Field 5: content_template_id (Option<tstr>)</summary>
     public string? ContentTemplateId { get; set; }
+    /// <summary>Field 6: visible_when (Option<BindRef>)</summary>
+    public BindRef? VisibleWhen { get; set; }
 
     public TfValue ToValue() {
         var entries = new List<KeyValuePair<TfValue, TfValue>>();
@@ -2188,6 +2190,7 @@ public sealed class TabItem {
         if (Badge != null) entries.Add(new(TfValue.UInt(3), Badge.ToValue()));
         entries.Add(new(TfValue.UInt(4), TfValue.Bool(Locked)));
         if (ContentTemplateId != null) entries.Add(new(TfValue.UInt(5), TfValue.Text(ContentTemplateId)));
+        if (VisibleWhen != null) entries.Add(new(TfValue.UInt(6), VisibleWhen.ToValue()));
         return TfValue.Map(entries);
     }
 }
@@ -8691,6 +8694,10 @@ public sealed class FileInput : Component {
     public BindRef? Hint { get; set; }
     /// <summary>Field 10: lane (Option<Enum<ActionLane>>)</summary>
     public ActionLane? Lane { get; set; }
+    /// <summary>Field 11: file_store (Option<tstr>)</summary>
+    public string? FileStore { get; set; }
+    /// <summary>Field 12: cancel_when (Option<BindRef>)</summary>
+    public BindRef? CancelWhen { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -8705,6 +8712,8 @@ public sealed class FileInput : Component {
         if (Label != null) map.Set(8, Label.ToValue());
         if (Hint != null) map.Set(9, Hint.ToValue());
         if (Lane != null) map.Set(10, Lane.Value.ToWire());
+        if (FileStore != null) map.Set(11, TfValue.Text(FileStore));
+        if (CancelWhen != null) map.Set(12, CancelWhen.ToValue());
         return map;
     }
 }
@@ -10908,6 +10917,8 @@ public sealed class RichEditor : Component {
     public StatePath? CreatingPath { get; set; }
     /// <summary>Field 24: create_action_id (Option<tstr>)</summary>
     public string? CreateActionId { get; set; }
+    /// <summary>Field 25: dictation_prompt_path (Option<StatePath>)</summary>
+    public StatePath? DictationPromptPath { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -10936,6 +10947,7 @@ public sealed class RichEditor : Component {
         if (ReissueActionId != null) map.Set(22, TfValue.Text(ReissueActionId));
         if (CreatingPath != null) map.Set(23, CreatingPath.ToValue());
         if (CreateActionId != null) map.Set(24, TfValue.Text(CreateActionId));
+        if (DictationPromptPath != null) map.Set(25, DictationPromptPath.ToValue());
         return map;
     }
 }
@@ -11014,6 +11026,8 @@ public sealed class RelationGraph : Component {
     public uint MaxNodes { get; set; } = 0;
     /// <summary>Field 5: selected_path (Option<StatePath>)</summary>
     public StatePath? SelectedPath { get; set; }
+    /// <summary>Field 6: controls (Option<bool>)</summary>
+    public bool? Controls { get; set; }
 
     public override FieldMap ToFieldMap() {
         var map = new FieldMap();
@@ -11023,6 +11037,52 @@ public sealed class RelationGraph : Component {
         map.Set(3, TfValue.Bool(Interactive));
         map.Set(4, TfValue.UInt(MaxNodes));
         if (SelectedPath != null) map.Set(5, SelectedPath.ToValue());
+        if (Controls != null) map.Set(6, TfValue.Bool(Controls.Value));
+        return map;
+    }
+}
+
+/// <summary>KnowledgeView component (tag 0x070B, §§9 Domain-specific)</summary>
+public sealed class KnowledgeView : Component {
+    public const ushort Tag = 0x070B;
+    public override ushort ComponentTag => Tag;
+
+    public const string HandlerNodeClick = "node_click";
+
+    /// <summary>Field 0: handle_path (StatePath)</summary>
+    public StatePath HandlePath { get; set; } = null!;
+    /// <summary>Field 1: controls (bool)</summary>
+    public bool Controls { get; set; } = false;
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, HandlePath.ToValue());
+        map.Set(1, TfValue.Bool(Controls));
+        return map;
+    }
+}
+
+/// <summary>ShareDialog component (tag 0x070C, §§9 Domain-specific)</summary>
+public sealed class ShareDialog : Component {
+    public const ushort Tag = 0x070C;
+    public override ushort ComponentTag => Tag;
+
+    public const string HandlerInput = "input";
+    public const string HandlerSubmit = "submit";
+    public const string HandlerClose = "close";
+
+    /// <summary>Field 0: dialog_path (StatePath)</summary>
+    public StatePath DialogPath { get; set; } = null!;
+    /// <summary>Field 1: suggestions_path (StatePath)</summary>
+    public StatePath SuggestionsPath { get; set; } = null!;
+    /// <summary>Field 2: progress_path (StatePath)</summary>
+    public StatePath ProgressPath { get; set; } = null!;
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, DialogPath.ToValue());
+        map.Set(1, SuggestionsPath.ToValue());
+        map.Set(2, ProgressPath.ToValue());
         return map;
     }
 }

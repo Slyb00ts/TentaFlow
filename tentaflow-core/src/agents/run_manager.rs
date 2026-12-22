@@ -34,7 +34,7 @@ use crate::db::models::{AgentRunStatusUpdate, DbAgentRun, NewAgentRun};
 use crate::db::{repository, DbPool};
 use crate::flow_engine::dispatchers::{ProgressEvent, ProgressSink};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, TokenUsage};
-use crate::flow_engine::node_adapter::ExecutionContext;
+use crate::flow_engine::node_adapter::{ExecutionContext, RunSettle};
 use crate::flow_engine::progress_broker::ProgressBroker;
 
 use super::catalog::{allowlist_admits_entry, tool_in_allowlist};
@@ -190,6 +190,7 @@ pub trait BackgroundFlowRunner: Send + Sync {
         deadline: Option<Instant>,
         cancel: CancellationToken,
         progress: Arc<dyn ProgressSink>,
+        settle: Arc<RunSettle>,
         scope: String,
     ) -> Result<AgentFlowOutcome>;
 }
@@ -205,6 +206,7 @@ type PermitSlot = Arc<std::sync::Mutex<Option<tokio::sync::OwnedSemaphorePermit>
 /// status to waiters; the cancel token cooperatively stops the flow between
 /// nodes; the permit slot is shared with the task and with agent_wait.
 struct RunHandle {
+    private_task: Option<String>,
     parent_run_id: Option<String>,
     status: watch::Sender<RunStatus>,
     cancel: CancellationToken,
@@ -432,6 +434,7 @@ impl AgentRunManager {
             extra_meta,
             target_session_id,
             flow_override,
+            None,
         )
         .await
     }
@@ -456,6 +459,7 @@ impl AgentRunManager {
         extra_meta: &[(&str, Value)],
         target_session_id: Option<&str>,
         flow_override: Option<FlowRef>,
+        inherited: Option<&RunSettle>,
     ) -> Result<String> {
         let agent = repository::get_agent(&self.db, agent_id)?
             .ok_or_else(|| anyhow!("agent '{agent_id}' not found"))?;
@@ -469,6 +473,13 @@ impl AgentRunManager {
         }
 
         let run_id = run_id.to_string();
+        let settle = Arc::new(
+            inherited
+                .and_then(|run| run.document_input(principal.org_id.as_deref()))
+                .map(|input| input.for_run())
+                .unwrap_or_default(),
+        );
+        let private_task = settle.protected_prompt.then(|| task_fingerprint(prompt));
         // §2.5 - the row records the principal's provenance VERBATIM, so a later
         // continuation rebuilds it from the row instead of re-deriving one from
         // `user_id` (which would turn an API key into a user).
@@ -481,7 +492,7 @@ impl AgentRunManager {
                 flow_execution_id: None,
                 user_id: principal.user_id(),
                 org_id: principal.org_id.as_deref(),
-                prompt,
+                prompt: if settle.protected_prompt { "" } else { prompt },
                 origin: principal.origin.as_str(),
                 actor_kind: principal.actor.kind().as_str(),
                 actor_id: principal.actor.id(),
@@ -543,6 +554,7 @@ impl AgentRunManager {
             target_session_id: target_session_id.map(|s| s.to_string()),
             flow,
             initial,
+            settle,
             principal: principal.clone(),
             deadline,
             cancel: cancel.clone(),
@@ -554,6 +566,7 @@ impl AgentRunManager {
         self.runs.insert(
             run_id.clone(),
             RunHandle {
+                private_task,
                 parent_run_id: parent_run_id.map(|s| s.to_string()),
                 status: status_tx,
                 cancel,
@@ -581,13 +594,14 @@ impl AgentRunManager {
     /// Settles the row of a run a chat turn opened for itself: the turn has
     /// stored its answer and no task of this manager watches it. Runs it
     /// delegated keep working; their results go to the conversation's mailbox.
-    pub fn close_turn_run(&self, run_id: &str, answer: &str) {
+    pub fn close_turn_run(&self, run_id: &str, answer: &str, document_access: Option<&str>) {
         let settled = repository::update_agent_run_status(
             &self.db,
             run_id,
             &AgentRunStatusUpdate {
                 status: RunStatus::Completed.as_str(),
                 result: Some(answer),
+                document_access,
                 exit_reason: Some("final_response"),
                 set_finished: true,
                 keep_cancelled: true,
@@ -670,7 +684,14 @@ impl AgentRunManager {
             repository::list_agent_runs_by_parent(&self.db, &caller.run_id)?
                 .into_iter()
                 .filter(|run| repository::agent_run_status_is_active(&run.status))
-                .map(|run| (run.agent_id, task_fingerprint(&run.prompt), run.id))
+                .map(|run| {
+                    let fingerprint = self
+                        .runs
+                        .get(&run.id)
+                        .and_then(|active| active.private_task.clone())
+                        .unwrap_or_else(|| task_fingerprint(&run.prompt));
+                    (run.agent_id, fingerprint, run.id)
+                })
                 .collect()
         };
         let mut reused: Vec<String> = Vec::new();
@@ -763,6 +784,7 @@ impl AgentRunManager {
                     // flow. Overriding here would run every specialist through
                     // the orchestrator's graph.
                     None,
+                    Some(&caller.settle),
                 )
                 .await;
             match spawned {
@@ -852,7 +874,12 @@ impl AgentRunManager {
     /// the call returns once every run is terminal or as soon as the first one
     /// settles; in `any` mode the result map only carries the runs already
     /// terminal at return time.
-    pub async fn handle_agent_wait(&self, caller: &CallerRun, args: &Value) -> Result<Value> {
+    pub async fn handle_agent_wait(
+        &self,
+        caller: &CallerRun,
+        args: &Value,
+        ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+    ) -> Result<Value> {
         let run_ids: Vec<String> = args
             .get("run_ids")
             .and_then(|v| v.as_array())
@@ -898,7 +925,7 @@ impl AgentRunManager {
         }
 
         let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-        let results = if wait_any {
+        let mut results = if wait_any {
             self.wait_any(&run_ids, deadline).await
         } else {
             let mut map = serde_json::Map::new();
@@ -912,7 +939,19 @@ impl AgentRunManager {
         // A result handed back here has reached the caller; left in the mailbox
         // it would come back in the conversation's next turn, or reach the next
         // run of the parent agent when the caller had no conversation.
-        for (id, entry) in &results {
+        for (id, entry) in &mut results {
+            if entry["status"] == "completed" && entry["result"].is_null() {
+                if let Some(result) =
+                    crate::project_studio::citations::DocumentAccess::for_receiver(
+                        &self.db, id, ctx,
+                    )
+                    .await
+                {
+                    entry["result"] = Value::String(result);
+                } else {
+                    continue;
+                }
+            }
             let settled = entry
                 .get("status")
                 .and_then(|s| s.as_str())
@@ -1389,6 +1428,7 @@ impl AgentRunManager {
 /// does not carry it.
 #[derive(Clone)]
 pub struct CallerRun {
+    settle: Arc<RunSettle>,
     pub run_id: String,
     pub agent_id: String,
     pub principal: AgentPrincipal,
@@ -1470,6 +1510,7 @@ impl CallerRun {
             run_id,
             agent_id,
             principal,
+            settle: ctx.settle.clone(),
             session_id: ctx.session_id.clone(),
             code_session,
             step_tools,
@@ -1501,6 +1542,7 @@ struct TaskContext {
     target_session_id: Option<String>,
     flow: FlowRef,
     initial: FlowEnvelope,
+    settle: Arc<RunSettle>,
     principal: AgentPrincipal,
     deadline: Option<Instant>,
     cancel: CancellationToken,
@@ -1529,6 +1571,7 @@ async fn run_task(ctx: TaskContext) {
         target_session_id,
         flow,
         initial,
+        settle,
         principal,
         deadline,
         cancel,
@@ -1620,17 +1663,38 @@ async fn run_task(ctx: TaskContext) {
     let sink: Arc<dyn ProgressSink> =
         Arc::new(crate::flow_engine::progress_broker::BrokerProgressSink::new(progress.clone()));
 
-    let outcome = runner
-        .run_agent_flow(
-            flow,
-            initial,
-            principal,
-            deadline,
-            cancel.clone(),
-            sink,
-            run_id.clone(),
-        )
-        .await;
+    let outcome = async {
+        // A grant can lapse while the child waits for a concurrency permit.
+        if settle.protected_prompt {
+            let org = principal
+                .org_id
+                .as_deref()
+                .unwrap_or(crate::services::org::DEFAULT_ORG_ID);
+            let user = principal
+                .user_id()
+                .ok_or_else(crate::project_studio::knowledge::access_denied)?;
+            let required = settle.document_refs();
+            let visible =
+                crate::addon::knowledge::readable_documents(org, user, None, &required).await?;
+            if !required.is_subset(&visible) {
+                return Err(crate::project_studio::knowledge::access_denied());
+            }
+        }
+
+        runner
+            .run_agent_flow(
+                flow,
+                initial,
+                principal.clone(),
+                deadline,
+                cancel.clone(),
+                sink,
+                settle.clone(),
+                run_id.clone(),
+            )
+            .await
+    }
+    .await;
 
     // The accounting is settled from whatever the flow reported, INDEPENDENT of
     // the status: a cancelled run still burned the tokens it burned, and a row
@@ -1639,6 +1703,15 @@ async fn run_task(ctx: TaskContext) {
         Ok(flow) => (Some(flow.usage), flow.model.clone(), flow.iterations),
         Err(_) => (None, None, None),
     };
+    let mut document_access = None;
+    let outcome = outcome.and_then(|flow| {
+        document_access = crate::project_studio::citations::DocumentAccess::for_run(
+            &settle,
+            principal.org_id.as_deref(),
+            principal.user_id(),
+        )?;
+        Ok(flow)
+    });
     let (final_status, exit_reason, result_text) = if cancel.is_cancelled() {
         (RunStatus::Cancelled, "cancelled".to_string(), None)
     } else {
@@ -1647,6 +1720,11 @@ async fn run_task(ctx: TaskContext) {
                 RunStatus::Completed,
                 "final_response".to_string(),
                 Some(flow.text),
+            ),
+            Err(_) if settle.has_private_documents() => (
+                RunStatus::Failed,
+                "error:private document processing failed".to_string(),
+                None,
             ),
             Err(e) => (RunStatus::Failed, format!("error:{e}"), None),
         }
@@ -1658,6 +1736,7 @@ async fn run_task(ctx: TaskContext) {
         &AgentRunStatusUpdate {
             status: final_status.as_str(),
             result: result_text.as_deref(),
+            document_access: document_access.as_deref(),
             exit_reason: Some(&exit_reason),
             iterations,
             total_tokens: usage.map(|u| u.total_tokens as i64),
@@ -1720,7 +1799,11 @@ async fn run_task(ctx: TaskContext) {
                 &run_id,
                 parent,
                 target_session_id.as_deref(),
-                result,
+                if document_access.is_none() {
+                    Some(result)
+                } else {
+                    None
+                },
             );
         }
     }
@@ -1845,7 +1928,7 @@ fn deliver_child_result(
     child_run_id: &str,
     parent_run_id: &str,
     target_session_id: Option<&str>,
-    result: &str,
+    result: Option<&str>,
 ) {
     let parent_run = match repository::get_agent_run(db, parent_run_id) {
         Ok(Some(run)) => run,
@@ -1866,8 +1949,11 @@ fn deliver_child_result(
         id: &entry_id,
         run_id: child_run_id,
         target_session_id,
-        target_agent_id: target_session_id.is_none().then_some(parent_run.agent_id.as_str()),
-        payload: result,
+        target_agent_id: target_session_id
+            .is_none()
+            .then_some(parent_run.agent_id.as_str()),
+        // The authorized run remains the only source of protected text.
+        payload: result.unwrap_or_default(),
     };
     if let Err(e) = repository::enqueue_mailbox(db, &entry) {
         tracing::warn!("mailbox: enqueue for child '{child_run_id}' failed: {e}");
@@ -1919,10 +2005,26 @@ not continued outside the step"
     };
     let parent_tools: Vec<String> =
         serde_json::from_str(&parent_agent.tools_json).unwrap_or_default();
-    let continuation_prompt = format!(
-        "A delegated task you spawned finished with this result:\n\n{result}\n\n\
-Continue your work using it.",
-    );
+    // The prompt is stored without a revocable grant. The mailbox delivers
+    // protected text to this session only after rechecking the recipient.
+    let continuation_prompt = match result {
+        Some(text) => format!(
+            "A delegated task you spawned finished with this result:\n\n{text}\n\n\
+Continue your work using it."
+        ),
+        None => format!(
+            "Continue your work using the delegated result for run {child_run_id} \
+if it is available in this turn."
+        ),
+    };
+    let grants = if result.is_none() {
+        vec![(
+            "delegated_result_run",
+            Value::String(child_run_id.to_string()),
+        )]
+    } else {
+        Vec::new()
+    };
     let child_run_id = child_run_id.to_string();
     let target_session_id = target_session_id.map(|s| s.to_string());
     tokio::spawn(async move {
@@ -1933,7 +2035,7 @@ Continue your work using it.",
                 None,
                 &principal,
                 &parent_tools,
-                &[],
+                &grants,
                 target_session_id.as_deref(),
                 // The continuation reuses the agent's own flow. `agent_runs`
                 // records no flow id, so the run's pinned graph cannot be
@@ -2041,6 +2143,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
         deadline: Option<Instant>,
         cancel: CancellationToken,
         progress: Arc<dyn ProgressSink>,
+        settle: Arc<RunSettle>,
         scope: String,
     ) -> Result<AgentFlowOutcome> {
         let dispatcher = self
@@ -2079,7 +2182,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
             slot_held_by_caller: principal.origin
                 == crate::flow_engine::dispatcher::FlowOrigin::Bus,
             exact_model: false,
-            settle: Default::default(),
+            settle,
             bus_source: None,
             progress_scope_override: None,
         };
@@ -2172,6 +2275,7 @@ mod tests {
             _deadline: Option<Instant>,
             _cancel: CancellationToken,
             _progress: Arc<dyn ProgressSink>,
+            _settle: Arc<RunSettle>,
             scope: String,
         ) -> Result<AgentFlowOutcome> {
             Ok(AgentFlowOutcome {
@@ -2201,6 +2305,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_delegated_prompt_requires_a_live_grant_after_waiting_in_the_queue() {
+        let pool = db();
+        seed_agent(&pool, "helper", "helper", "[]", 0, 1);
+        let mgr = manager(pool.clone(), Arc::new(InstantRunner), 1);
+        let permit = mgr.semaphore.clone().acquire_owned().await.unwrap();
+        let parent = RunSettle::default();
+        let documents = crate::project_studio::citations::Documents::default();
+        documents.record("addon:journal/entries", "withdrawn");
+        parent.retain_documents(&documents);
+        let id = mgr
+            .spawn_with_run_id(
+                "private-child",
+                "helper",
+                "private passage",
+                Some("parent"),
+                &AgentPrincipal::user("owner"),
+                &[],
+                &[],
+                None,
+                None,
+                Some(&parent),
+            )
+            .await
+            .unwrap();
+        let queued = repository::get_agent_run(&pool, &id).unwrap().unwrap();
+        assert_eq!(queued.status, "queued");
+        assert!(queued.prompt.is_empty());
+        drop(permit);
+        let completed = mgr.await_run(&id, Duration::from_secs(5)).await.unwrap();
+        assert_eq!(completed.status, "failed");
+        assert!(completed.result.is_none());
+        assert!(!serde_json::to_string(&completed)
+            .unwrap()
+            .contains("private passage"));
+    }
+
+    #[tokio::test]
     async fn depth_and_fanout_caps_are_enforced() {
         let pool = db();
         // Parent allows 1 child, depth 1 - so a child cannot itself spawn.
@@ -2213,6 +2354,7 @@ mod tests {
             .await
             .expect("spawn parent");
         let caller = CallerRun {
+            settle: Default::default(),
             run_id: parent_run.clone(),
             agent_id: "parent".into(),
             principal: principal.clone(),
@@ -2255,6 +2397,7 @@ mod tests {
             .await
             .expect("spawn mid");
         let mid_caller = CallerRun {
+            settle: Default::default(),
             run_id: child_run,
             agent_id: "spawner".into(),
             principal,
@@ -2282,6 +2425,7 @@ mod tests {
             .await
             .expect("spawn parent");
         let caller = CallerRun {
+            settle: Default::default(),
             run_id: parent_run,
             agent_id: "parent".into(),
             principal,

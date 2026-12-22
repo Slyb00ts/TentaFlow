@@ -228,7 +228,7 @@ test('IconButton renders <tf-button> with icon attribute and aria-label', () => 
   const el = engine.render(comp(ICON_BUTTON_TAG, ICON_BUTTON_VALID));
   document.body.appendChild(el);
   assertEq(el.tagName, 'TF-BUTTON');
-  assertEq(el.getAttribute('aria-label'), 'Save document');
+  assertEq(el.querySelector('button').getAttribute('aria-label'), 'Save document');
   assertEq(el.getAttribute('variant'), 'primary');
   // Named icon goes through the tf-button icon attribute (no child element).
   assertEq(el.getAttribute('icon'), 'save');

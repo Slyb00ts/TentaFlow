@@ -137,7 +137,7 @@ function fileMatchesAnyAccept(file, patterns) {
 // =============================================================================
 
 export const FILE_INPUT_TAG = 0x0318;
-const FILE_INPUT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+const FILE_INPUT_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
 
 function renderFileInput(component, ctx) {
   assertOnlyKnownFields(component.fields, FILE_INPUT_FIELD_KEYS, 'FileInput');
@@ -159,6 +159,10 @@ function renderFileInput(component, ctx) {
   );
   const labelBind = ctx.readField(component.fields, 8);
   const hintBind = ctx.readField(component.fields, 9);
+  const storeRaw = ctx.readField(component.fields, 11);
+  const cancelWhen = ctx.readField(component.fields, 12);
+  const fileStore = storeRaw == null ? null : requireString(storeRaw, 'FileInput.file_store');
+  if (fileStore === '') throw new DisplayError('FileInput.file_store must name a store');
 
   checkLimits('FileInput', { max_files: maxFiles, multiple });
 
@@ -244,9 +248,17 @@ function renderFileInput(component, ctx) {
   renderStoreFiles();
   ctx.registerCleanup(ctx.store.subscribe(bindPath, renderStoreFiles));
 
+  // The SDK exposes UploadError to WASM. A rejected selection must reach
+  // that same handler before any bytes have left the browser.
+  wrapper.addEventListener('reject', (e) => {
+    wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_error', {
+      bubbles: false, detail: e.detail,
+    }));
+  });
+
   // FileList validation → emit 'files_selected' with metadata or 'reject'.
   // Zwraca tablicę zwalidowanych `File` (do uploadu) albo `null` przy odrzuceniu.
-  const validateAndEmit = (files) => {
+  const validateAndEmit = (files, selectionId) => {
     if (!files || files.length === 0) return null;
     const arr = Array.from(files);
     if (arr.length > maxFiles) {
@@ -297,6 +309,7 @@ function renderFileInput(component, ctx) {
         detail: {
           value: meta,
           kind: 'files',
+          selection_id: selectionId,
           upload_action_id: uploadActionId,
         },
       })
@@ -320,6 +333,13 @@ function renderFileInput(component, ctx) {
   // this guard the second run aborts the upload the first one started and the
   // multi-file pick silently truncates to whatever raced through first.
   let activeSig = null;
+  if (cancelWhen != null) {
+    ctx.registerCleanup(subscribeBindRef(cancelWhen, ctx.store, () => {
+      if (resolveBindRef(cancelWhen, ctx.store) !== true) return;
+      activeUpload?.abort();
+      activeSig = null;
+    }));
+  }
   const fileSig = (files) =>
     files && files.length
       ? Array.from(files).map((f) => `${f.name}:${f.size}`).join('|')
@@ -331,16 +351,17 @@ function renderFileInput(component, ctx) {
   // eventDispatcher hands it to the addon as action params {doc_ref,
   // filename, mime, name, size}) or `upload_error`. Bytes never enter an
   // event detail.
-  const uploadOne = async (file, token) => {
+  const uploadOne = async (file, token, selection) => {
     const filename = file.name || 'plik';
     const mime = file.type || 'application/octet-stream';
     const total = typeof file.size === 'number' ? file.size : Number(file.size || 0);
     const emit = (name, detail) => wrapper.dispatchEvent(
-      new (globalThis.CustomEvent || globalThis.Event)(name, { bubbles: false, detail }),
+      new (globalThis.CustomEvent || globalThis.Event)(name, { bubbles: false, detail: { ...detail, ...selection } }),
     );
     try {
       const docRef = await uploadAddonFile({
         addonId,
+        fileStore,
         blob: file,
         filename,
         mime,
@@ -373,17 +394,13 @@ function renderFileInput(component, ctx) {
     }
   };
 
-  // Sekwencyjny upload listy plików: jeden plik na raz (await), łatwiejszy postęp
-  // i mniejsze ryzyko przepełnienia bufora WS. Nowy wybór plików abortuje
-  // poprzednią sekwencję (patrz onChange). Błąd JEDNEGO pliku PRZERYWA sekwencję
-  // (już wyemitował `upload_error`) - świadomy wybór: kolejne pliki często zależą
-  // od poprzednich (np. komplet dokumentów), a ciche kontynuowanie po błędzie
-  // ukryłoby częściowy upload przed addonem.
-  const uploadFiles = async (arr) => {
+  // One selection can outlive an upload_complete handler. Its id also lets
+  // a client discard replies already queued when the user stopped it.
+  const uploadFiles = async (arr, selectionId) => {
     if (!addonId) {
       wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_error', {
         bubbles: false,
-        detail: { reason: 'no_addon_context' },
+        detail: { reason: 'no_addon_context', selection_id: selectionId, selection_last: true },
       }));
       return;
     }
@@ -391,16 +408,19 @@ function renderFileInput(component, ctx) {
     if (activeUpload) activeUpload.abort();
     const token = new AbortController();
     activeUpload = token;
-    for (const f of arr) {
+    for (const [index, f] of arr.entries()) {
       if (token.signal.aborted) return;
       // A single file's failure must NOT drop the remaining files - bulk document
       // uploads are independent. uploadOne already emitted `upload_error` for the
       // failed one; keep going so the rest still upload.
-      await uploadOne(f, token);
+      await uploadOne(f, token, { selection_id: selectionId, selection_last: index === arr.length - 1 });
     }
     // Sequence finished cleanly: clear the signature so re-picking the same
     // files later is treated as a fresh, legitimate upload.
-    if (!token.signal.aborted) activeSig = null;
+    if (activeUpload === token) {
+      activeSig = null;
+      activeUpload = null;
+    }
   };
 
   // tf-file-input emits a bubbling 'change' with detail {files}. Block the
@@ -433,9 +453,10 @@ function renderFileInput(component, ctx) {
     // Genuinely new selection: abort any in-flight sequence (user changed intent).
     if (activeUpload) activeUpload.abort();
     activeSig = sig || null;
-    const validated = validateAndEmit(files);
+    const selectionId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    const validated = validateAndEmit(files, selectionId);
     if (validated && validated.length > 0) {
-      void uploadFiles(validated);
+      void uploadFiles(validated, selectionId);
       return;
     }
     activeSig = null;

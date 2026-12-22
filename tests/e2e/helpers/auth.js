@@ -35,6 +35,18 @@ const MAX_LOGINS_PER_WINDOW = 10;
 const LOGIN_ATTEMPT_RESERVE = 1;
 const loginAttempts = new Map();
 
+// A worker can replace a test node with an empty database on the same
+// port. Only the fixture that creates that database knows this happened.
+// A restart of the existing database must retain its rotated logins.
+function resetFreshNodeLogins(port) {
+  const prefix = rotationKey(port, '');
+  for (const cache of [rotatedPasswords, loginAttempts]) {
+    for (const key of cache.keys()) {
+      if (key.startsWith(prefix)) cache.delete(key);
+    }
+  }
+}
+
 function recordLoginAttempt(key) {
   const now = Date.now();
   const recent = (loginAttempts.get(key) ?? []).filter((t) => now - t < LOGIN_WINDOW_MS);
@@ -112,4 +124,4 @@ async function loginAsAdmin(page, { username = 'admin', password = 'admin', port
   rotatedPasswords.set(key, next);
 }
 
-module.exports = { loginAsAdmin };
+module.exports = { loginAsAdmin, resetFreshNodeLogins };

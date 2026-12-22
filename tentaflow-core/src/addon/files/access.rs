@@ -19,7 +19,7 @@ use super::FileError;
 /// How long a grant reads.
 pub const GRANT_TTL: Duration = Duration::from_secs(10 * 60);
 /// Live grants one connection may hold.
-const MAX_GRANTS_PER_CONNECTION: usize = 512;
+pub(crate) const MAX_GRANTS_PER_CONNECTION: usize = 512;
 
 /// What one grant reads, for whom.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +45,48 @@ struct Grant {
 fn grants() -> &'static Mutex<HashMap<String, Grant>> {
     static GRANTS: OnceLock<Mutex<HashMap<String, Grant>>> = OnceLock::new();
     GRANTS.get_or_init(Default::default)
+}
+
+/// A missing answer cannot authorize a row. Check archive scopes in bounded
+/// batches without holding the grant registry over a call into the addon.
+pub(crate) fn user_may_read(
+    addon_id: &str,
+    org_id: &str,
+    store: &str,
+    user_id: &str,
+    scopes: &[&str],
+) -> bool {
+    use tentaflow_sdk_spec::{FileAccess, FileAccessInput, FileAccessQuery};
+    let Some(exports) = crate::collab::hooks::exports() else {
+        return false;
+    };
+    scopes.chunks(256).all(|batch| {
+        let input = FileAccessInput {
+            store: store.into(),
+            queries: batch
+                .iter()
+                .map(|&scope| FileAccessQuery {
+                    scope_id: scope.into(),
+                    user_id: user_id.into(),
+                })
+                .collect(),
+        };
+        match exports.file_access(addon_id, org_id, &input) {
+            Ok(output) => {
+                let read = output
+                    .answers
+                    .into_iter()
+                    .filter(|a| a.user_id == user_id && a.access == Some(FileAccess::Read))
+                    .map(|a| a.scope_id)
+                    .collect::<std::collections::HashSet<_>>();
+                batch.iter().all(|&scope| read.contains(scope))
+            }
+            Err(e) => {
+                tracing::warn!(addon_id, error = %e, "on_file_access failed");
+                false
+            }
+        }
+    })
 }
 
 /// Mints a grant; returns it with its expiry in Unix milliseconds.
@@ -92,6 +134,7 @@ pub fn revoke_scope(
     scope_id: &str,
     user_id: Option<&str>,
 ) {
+    super::archive::revoke(org_id, addon_id, store, user_id, Some(scope_id), None);
     grants().lock().retain(|_, g| {
         let b = &g.binding;
         !(b.org_id == org_id
@@ -116,6 +159,7 @@ pub fn revoke_handle(handle: u64) {
 
 /// Drops the grants of one file (it was deleted).
 pub fn revoke_file(org_id: &str, addon_id: &str, store: &str, file_id: &str) {
+    super::archive::revoke(org_id, addon_id, store, None, None, Some(file_id));
     grants().lock().retain(|_, g| {
         let b = &g.binding;
         !(b.org_id == org_id && b.addon_id == addon_id && b.store == store && b.file_id == file_id)

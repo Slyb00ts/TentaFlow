@@ -132,10 +132,24 @@ test('RelationGraph renders tf-relation-graph with mapped props', () => {
 
 test('RelationGraph store update re-pushes nodes reactively', () => {
   const { store, engine } = setup();
-  const el = engine.render(comp(graphFields()));
+  const el = engine.render(comp(graphFields({ 6: true })));
   document.body.appendChild(el);
+  const original = el._graph;
+  const edges = original.pairs;
+  el.setFilters({ nodeTypes: ['note'] });
+  const before = original.nodeCount;
   store.applyPatch({
     base_revision: 0, new_revision: 1,
+    ops: [{ path: NODES_PATH, op: { kind: 'set', value: [
+      { ...SAMPLE_NODES[0], label: 'Planning' }, ...SAMPLE_NODES.slice(1),
+    ] } }],
+  });
+  assert(el.controls && el._graph === original && el._graph.pairs === edges,
+    'a label-only edit rebuilt the graph or lost its controls');
+  assertEq(el._graph.nodeCount, before);
+  assertEq(el.nodeById('n1').label, 'Planning');
+  store.applyPatch({
+    base_revision: 1, new_revision: 2,
     ops: [{ path: NODES_PATH, op: { kind: 'set', value: [SAMPLE_NODES[0]] } }],
   });
   assertEq(el.nodes.length, 1);
@@ -236,7 +250,9 @@ test('RelationGraph validation rejects malformed fields', () => {
     graphFields({ 2: 'circular' }),              // unknown GraphLayout
     graphFields({ 3: 'yes' }),                   // interactive not bool
     graphFields({ 4: -1 }),                      // max_nodes not u32
-    graphFields().concat([[5, 'x']]),            // unknown field key
+    graphFields({ 5: 'x' }),                     // selected_path not a path
+    graphFields({ 6: 'yes' }),                   // controls not bool
+    graphFields({ 7: true }),                    // unknown field key
   ];
   for (const fields of cases) {
     assertThrows(() => engine.render(comp(fields)));

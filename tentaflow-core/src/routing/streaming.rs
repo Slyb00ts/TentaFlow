@@ -745,7 +745,7 @@ impl Router {
             false
         };
 
-        let compliance_event = if let Some(db) = self.db.as_ref() {
+        let mut compliance_event = if let Some(db) = self.db.as_ref() {
             let gateway = AiGateway::new(
                 db.clone(),
                 self.local_node_id(),
@@ -891,6 +891,19 @@ impl Router {
                     &blobs,
                 )
                 .await?;
+            // Typed dashboard turns enter through ChatStreamRequest, independently
+            // of the audio subscription. Both must identify the same speaker.
+            if origin == crate::flow_engine::dispatcher::FlowOrigin::Chat
+                && matches!(flow_selector, ChatFlowSelector::FlowId(_))
+            {
+                if let (Some(db), Some(user)) = (self.db.as_ref(), user.as_ref()) {
+                    if let Some(assistant) =
+                        crate::db::repository::get_user_assistant(db, &user.user_id)?
+                    {
+                        initial_stream.set_assistant(&assistant);
+                    }
+                }
+            }
             // A true entry point: a nested flow reaches the engine through the
             // runtime executor, which records nothing.
             if crate::routing::records_call(origin, compliance_context.as_ref()) {
@@ -921,7 +934,8 @@ impl Router {
                 crate::routing::made_inside_a_run(compliance_context.as_ref());
             // §3.4: seed the turn's correlation key with the session event's
             // request_id so per-call `llm` events in the flow link to this row.
-            if let Some(handle) = compliance_event.as_ref() {
+            if let Some(handle) = compliance_event.as_mut() {
+                handle.bind_run(&meta_stream.settle);
                 initial_stream.meta.insert(
                     "correlation_id".into(),
                     serde_json::Value::String(handle.request_id().to_string()),

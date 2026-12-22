@@ -22,6 +22,7 @@
 // =============================================================================
 //
 // The host (addon-app.js; a fake in tests):
+//   captureIncludeState(handler) __ui snapshot of the shell event
 //   store()                     StateStore of the current shell
 //   renderStore()               the store the renderers read (it resolves
 //                               collection references in query conditions)
@@ -35,6 +36,7 @@
 //   runCommand(command) / runLocal(handler)
 //   sendServerCall(call, { onReply(reply), onFailure(protocolError) })
 //                               -> intent, or null when nothing was sent
+//   cancelRead(intent)          ask Core to stop a supersedable read
 //   abandonServerCall(intent)   the call is given up: its intent settles
 //                               and a later reply is ignored
 //   toast(key, tone)            an `addon.*` notice
@@ -185,6 +187,21 @@ class DeclaredMirror {
   }
 }
 
+// Loaded can start several independent client tasks before any real input.
+// Never flatten a conditional or execute part of a mixed action as startup.
+function loadedClients(handler) {
+  const handlers = [];
+  const collect = (step) => {
+    if (step?.kind === 'client') {
+      handlers.push(step);
+      return true;
+    }
+    const action = step?.kind === 'local' && step.action;
+    return action?.kind === 'sequence' && Array.isArray(action.steps) && action.steps.every(collect);
+  };
+  return collect(handler) ? handlers : [];
+}
+
 export class ClientCode {
   constructor({ addonId, panelId, host, codec, validator = loadValidator, loader = loadClientModule }) {
     this.addonId = addonId;
@@ -198,7 +215,7 @@ export class ClientCode {
     // The shell carried `client_unavailable` (K9): client handlers are valid
     // declarations that cannot run.
     this.unavailable = false;
-    // The K9 notice is shown once per panel, at the first use.
+    this.loadedHandlers = new Set();
     this.unavailableShown = false;
     // The shell on screen names a client module: while it has no instance
     // (its epoch ended: a lost connection, a resync) a client event gets the
@@ -228,35 +245,52 @@ export class ClientCode {
     this.destroyInstance();
     this.unavailable = shell.clientUnavailable !== undefined;
     this.declared = !!shell.client;
+    this.unavailableShown = false;
+    const handler = shell.layout?.handlers?.find(([event]) => event === 'loaded')?.[1];
+    const loaded = loadedClients(handler);
+    this.loadedHandlers = new Set(loaded.map((h) => h.handler));
     if (!shell.client) return;
     if (!this.mirror || this.mirror.epoch !== Number(shell.panelEpoch)) {
       if (this.mirror) this.mirror.free();
       this.mirror = new DeclaredMirror(this.addonId, this.panelId, shell, this.validator);
     }
     this.instance = new ClientInstance(this, shell, this.mirror);
-    this.instance.start();
+    // A shell has no DOM loadeddata event. Deliver its root Loaded once,
+    // before queued clicks, without granting a user gesture.
+    this.instance.start(loaded.map((step) => ({
+      handler: step, state: this.host.captureIncludeState(step), loaded: true,
+    })));
   }
 
   /// A `Handler::Client` event with the `include_state` values taken when it
   /// happened (`state`, keyed by dotted path); `token` is `this.token` when
   /// the user acted (null: now).
-  dispatch(handler, detail, state, token = null) {
+  dispatch(handler, detail, state, token = null, paintPending = false) {
     if (token != null && token !== this.token) {
       console.info('[addon-client] an event of an earlier panel state was dropped:', handler.handler);
       return;
     }
     if (this.instance) {
-      this.instance.dispatch(handler, detail, state);
+      this.instance.dispatch(handler, detail, state, paintPending);
       return;
     }
     if (this.unavailable || this.declared) {
-      if (!this.unavailableShown) {
-        this.unavailableShown = true;
-        this.host.toast('addon.client_unavailable', 'warning');
-      }
+      this.notifyUnavailable(handler);
       return;
     }
     console.warn('[addon-client] a client handler on a panel without client code:', handler.handler);
+  }
+
+  // A passive refresh can accompany local navigation. Submitting input
+  // to the same entry point still needs feedback if the module is down.
+  isRefresh(handler) {
+    return !handler.include_state?.length && this.loadedHandlers.has(handler.handler);
+  }
+
+  notifyUnavailable(handler) {
+    if (this.isRefresh(handler) || this.unavailableShown) return;
+    this.unavailableShown = true;
+    this.host.toast('addon.client_unavailable', 'warning');
   }
 
   /// The epoch is over (resync, PanelReset, a reconnect, teardown).
@@ -297,6 +331,7 @@ class ClientInstance {
     this.maxMemoryBytes = Number(this.ref.maxMemoryMb) * 1024 * 1024;
     this.state = 'fetching';
     this.events = [];
+    this.dropShown = false;
     this.vm = null;
     this.panel = null;
     this.exports = null;
@@ -324,7 +359,7 @@ class ClientInstance {
     };
   }
 
-  async start() {
+  async start(loaded) {
     admitInstance(this);
     try {
       // The validator loads meanwhile (the mirror started it with the shell).
@@ -349,6 +384,7 @@ class ClientInstance {
       if (this.state !== 'ready') return;
       const queued = this.events;
       this.events = [];
+      for (const ev of loaded) this.schedule(() => this.runEvent(ev));
       for (const ev of queued) this.schedule(() => this.runEvent(ev));
     } catch (e) {
       if (this.state === 'fetching' || this.state === 'compiling' || this.state === 'initializing') {
@@ -373,8 +409,8 @@ class ClientInstance {
     if (this.memory.buffer.byteLength > this.maxMemoryBytes) throw new Error('module memory over its limit');
   }
 
-  dispatch(handler, detail, state) {
-    const ev = { handler, detail, state };
+  dispatch(handler, detail, state, paintPending) {
+    const ev = { handler, detail, state, paintPending };
     switch (this.state) {
       case 'fetching':
       case 'compiling':
@@ -382,14 +418,15 @@ class ClientInstance {
         this.events.push(ev);
         if (this.events.length > MAX_QUEUED_EVENTS) {
           this.events.shift();
-          this.host.toast('addon.client_event_dropped', 'warning');
+          if (!this.dropShown) this.host.toast('addon.client_event_dropped', 'warning');
+          this.dropShown = true;
         }
         return;
       case 'ready':
         this.schedule(() => this.runEvent(ev));
         return;
       default:
-        this.host.toast('addon.client_unavailable', 'warning');
+        this.code.notifyUnavailable(handler);
     }
   }
 
@@ -407,7 +444,7 @@ class ClientInstance {
     }
   }
 
-  runEvent({ handler, detail, state }) {
+  runEvent({ handler, detail, state, loaded, paintPending }) {
     const name = handler.handler;
     if (!this.clientFns.has(name) || typeof this.exports[CLIENT_FN_EXPORT_PREFIX + name] !== 'function') {
       console.warn(`[addon-client ${this.addonId}] the module exports no client handler`, name);
@@ -419,9 +456,10 @@ class ClientInstance {
       input = this.vm.encodeClientEvent(handler.params ?? {}, detail ?? null, state ?? {});
     } catch (e) {
       console.warn(`[addon-client ${this.addonId}] event of ${name} not delivered:`, String(e?.message ?? e));
+      this.host.toast('addon.client_error', 'error');
       return;
     }
-    this.runSegment({ kind: 'event', name }, CLIENT_FN_EXPORT_PREFIX + name, input);
+    this.runSegment({ kind: 'event', name, loaded, paintPending }, CLIENT_FN_EXPORT_PREFIX + name, input);
   }
 
   wake(meta, wake) {
@@ -445,7 +483,7 @@ class ClientInstance {
     const started = now();
     const seg = {
       effects: [], queries: 0, fuelExhausted: false, refused: false,
-      userGesture: meta.kind === 'event',
+      userGesture: meta.kind === 'event' && !meta.loaded,
     };
     this.segment = seg;
     let rc = null;
@@ -475,8 +513,12 @@ class ClientInstance {
       if (rc !== FN_RC_OK) return rc;
       this.state = 'ready';
     }
-    this.applyEffects(seg.effects);
-    if (seg.refused) this.host.toast('addon.client_error', 'error');
+    // A read-only interaction like submitting a search has no local frame
+    // to wait for. Navigation writes may precede the client handler.
+    const paintPending = meta.paintPending || seg.effects.some(({ kind }) =>
+      kind === 'render' || kind === 'state_write' || kind === 'run_local');
+    this.applyEffects(seg.effects, paintPending);
+    if (seg.refused || rc !== FN_RC_OK) this.host.toast('addon.client_error', 'error');
     if (rc !== FN_RC_OK) console.warn(`[addon-client ${this.addonId}] ${meta.kind} ${meta.name} answered ${rc}`);
     const ms = now() - started;
     actionPerf.recordClient(meta.kind, meta.name, ms);
@@ -493,17 +535,17 @@ class ClientInstance {
   }
 
   // Everything the segment did reaches the page in one go, in call order.
-  applyEffects(effects) {
+  applyEffects(effects, paintPending) {
     for (const effect of effects) {
       try {
-        this.applyEffect(effect);
+        this.applyEffect(effect, paintPending);
       } catch (e) {
         console.error(`[addon-client ${this.addonId}] ${effect.kind} failed:`, String(e?.message ?? e));
       }
     }
   }
 
-  applyEffect(effect) {
+  applyEffect(effect, paintPending) {
     const h = this.host;
     switch (effect.kind) {
       case 'state_write':
@@ -520,7 +562,8 @@ class ClientInstance {
         h.runLocal(effect.handler);
         return;
       case 'server_call':
-        this.send(effect.task);
+        if (paintPending) this.dispatchCall(effect.task);
+        else this.send(effect.task);
         return;
       case 'timer':
         if (this.timers.get(effect.entry.wakeId) !== effect.entry) return;
@@ -528,7 +571,7 @@ class ClientInstance {
         return;
       case 'watch':
         if (this.watches.get(effect.entry.watchId) !== effect.entry) return;
-        effect.entry.unsubscribe = h.store().subscribe(effect.entry.path, () => this.watchChanged(effect.entry));
+        effect.entry.unsubscribe = effect.entry.subscribe(() => this.watchChanged(effect.entry));
         return;
       default:
         break;
@@ -583,6 +626,38 @@ class ClientInstance {
     return key;
   }
 
+  dispatchCall(task) {
+    // A supersedable read requested by a click must not compete with the
+    // local paint. A hidden tab has no rendering opportunity to wait for.
+    if (task.state !== 'queued') return;
+    if (!task.userGesture || task.fn.mutates || task.fn.lane !== 'latest' || document.hidden) {
+      this.send(task);
+      return;
+    }
+    const resume = () => {
+      task.cancelPaint?.();
+      this.send(task);
+    };
+    const onVisibility = () => {
+      if (document.hidden) resume();
+    };
+    // A task posted in the first rAF can race presentation in WebKit.
+    // Wait for the next rendering opportunity and keep encoding off its path.
+    const channel = new MessageChannel();
+    channel.port1.onmessage = resume;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => channel.port2.postMessage(null));
+    });
+    document.addEventListener('visibilitychange', onVisibility);
+    task.cancelPaint = () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      cancelAnimationFrame(frame);
+      channel.port1.close();
+      channel.port2.close();
+      task.cancelPaint = null;
+    };
+  }
+
   send(task) {
     if (task.state !== 'queued' || this.state !== 'ready') return;
     const intent = this.host.sendServerCall(
@@ -632,6 +707,7 @@ class ClientInstance {
   watchdog(task) {
     if (task.state !== 'sent' && task.state !== 'dropped') return;
     const wakes = task.state === 'sent';
+    if (wakes) this.dropCall(task.wakeId);
     task.state = 'abandoned';
     this.host.abandonServerCall(task.intent);
     this.finish(task, OUTCOME.Disconnected);
@@ -650,10 +726,12 @@ class ClientInstance {
     const task = this.tasks.get(wakeId);
     if (!task) return;
     if (task.state === 'queued') {
+      task.cancelPaint?.();
       task.state = 'done';
       this.tasks.delete(wakeId);
     } else if (task.state === 'sent') {
       task.state = 'dropped';
+      if (task.fn.lane === 'latest' && !task.fn.mutates) this.host.cancelRead(task.intent);
     }
   }
 
@@ -723,12 +801,20 @@ class ClientInstance {
       liveInstances.delete(this);
       return;
     }
+    if ([...this.tasks.values()].some((task) => task.fn.mutates && ['sent', 'dropped'].includes(task.state))) {
+      this.host.toast('addon.client_uncertain', 'warning');
+    } else if (state === 'destroyed' && this.host.visible() && !this.dropShown
+      && this.events.some(({ handler }) => !this.code.isRefresh(handler))) {
+      this.host.toast('addon.client_event_dropped', 'warning');
+    }
     this.state = state;
     this.events = [];
     this.jobs = [];
     for (const task of this.tasks.values()) {
+      task.cancelPaint?.();
       clearTimeout(task.timer);
-      if (task.state === 'sent' || task.state === 'dropped') this.host.abandonServerCall(task.intent);
+      if (task.state === 'sent') this.dropCall(task.wakeId);
+      if (task.state === 'dropped') this.host.abandonServerCall(task.intent);
       task.state = 'abandoned';
     }
     this.tasks.clear();

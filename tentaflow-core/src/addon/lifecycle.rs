@@ -16,6 +16,8 @@ use super::{
 };
 use crate::db::DbPool;
 
+pub(super) mod retired;
+
 // =============================================================================
 // install - instalacja addonu
 // =============================================================================
@@ -1274,6 +1276,9 @@ pub(crate) fn materialize_addon_derived_state(
     register_engine_flows(db, manifest, package_dir)?;
     materialize_addon_skill(db, manifest, package_dir);
     materialize_addon_aliases(db, manifest)?;
+    if manifest.knowledge_sources.iter().any(|id| id == "notes") {
+        retired::reconcile(db, Some(&manifest.addon_id));
+    }
     Ok(())
 }
 
@@ -2418,6 +2423,9 @@ fn upgrade_core(
     // add/drop typed columns on collections that already exist so a declared
     // schema change in `[[vector_namespace]].fields` is applied on upgrade.
     reconcile_vector_namespaces(db, &new_manifest);
+    if package_id == "notes" {
+        retired::reconcile(db, Some(addon_id));
+    }
 
     // F1c P5 - atomically swap compiled flows: drop every previous-version
     // entry for this addon and publish the new set under a single write lock,
@@ -3336,6 +3344,8 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
     let install_steps = crate::addon::install_steps::parse_install_steps(top.get("install_step"))?;
     let local_capabilities = parse_local_capabilities(top.get("local_capabilities"))?;
     let local_tables = parse_local_tables(top.get("local_table"), storage.as_ref())?;
+    let knowledge_sources =
+        parse_knowledge_sources(top.get("knowledge_source"), &declared_permissions)?;
     let file_stores = parse_file_stores(
         top.get("file_store"),
         storage.as_ref(),
@@ -3447,6 +3457,7 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         local_tables,
         collab_store,
         file_stores,
+        knowledge_sources,
     };
     validate_platform_contract(&manifest)?;
     Ok(manifest)
@@ -3549,6 +3560,38 @@ pub(crate) fn parse_local_tables(
         names.push(name.to_string());
     }
     Ok(names)
+}
+
+fn parse_knowledge_sources(
+    value: Option<&toml::Value>,
+    permissions: &[AddonDeclaredPermission],
+) -> Result<Vec<String>> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let entries = value
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("[[knowledge_source]] must be an array of tables"))?;
+    if !entries.is_empty() && !permissions.iter().any(|p| p.id == "knowledge.read") {
+        bail!("[[knowledge_source]] requires the knowledge.read permission");
+    }
+    let mut sources = Vec::with_capacity(entries.len());
+    let mut seen = std::collections::HashSet::new();
+    for entry in entries {
+        let id = entry
+            .as_table()
+            .filter(|table| table.len() == 1)
+            .and_then(|table| table.get("id"))
+            .and_then(toml::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("[[knowledge_source]] requires only a string id"))?;
+        crate::addon::fs_sandbox::validate_addon_id(id)
+            .map_err(|_| anyhow::anyhow!("invalid knowledge_source.id '{id}'"))?;
+        if !seen.insert(id) {
+            bail!("duplicate knowledge_source.id '{id}'");
+        }
+        sources.push(id.to_owned());
+    }
+    Ok(sources)
 }
 
 /// Parses `[[collab_store]]`: the addon's collaboratively edited documents

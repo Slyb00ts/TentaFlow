@@ -1102,6 +1102,7 @@ fn panel_shell(epoch: u64, tick_counter: u64) -> PanelShell {
                 badge: None,
                 locked: false,
                 content_template_id: Some(tab_template_id(id)),
+                visible_when: None,
             })
             .collect(),
         active_id: ui_v1::bound(UI_TAB),

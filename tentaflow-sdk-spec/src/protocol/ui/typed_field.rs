@@ -136,8 +136,9 @@ pub fn encode_to_value<T: Encode<()> + 'static>(
             .collect::<Result<Vec<_>, _>>()
             .map(Value::Array);
     }
-    let mut buf: Vec<u8> = Vec::new();
-    minicbor::encode(v, &mut buf)?;
+    // An owned writer, as everywhere else in the addon protocol: each writer
+    // type links its own copy of every encoder, and client modules have a size budget.
+    let buf = minicbor::to_vec(v)?;
     minicbor::decode::<Value>(&buf).map_err(|err| {
         minicbor::encode::Error::message(format!(
             "encode_to_value: inner encode produced bytes that do not decode as Value: {err}"
@@ -151,8 +152,7 @@ pub fn decode_from_value<T>(v: &Value) -> Result<T, minicbor::decode::Error>
 where
     T: for<'b> Decode<'b, ()>,
 {
-    let mut buf: Vec<u8> = Vec::new();
-    minicbor::encode(v, &mut buf).map_err(|err| {
+    let buf = minicbor::to_vec(v).map_err(|err| {
         minicbor::decode::Error::message(format!(
             "decode_from_value: Value re-encode failed: {err}"
         ))

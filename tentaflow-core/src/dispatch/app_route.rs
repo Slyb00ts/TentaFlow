@@ -249,6 +249,7 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "ProjectStudioKbSearchRequest",
     "ProjectStudioMembersListRequest",
     "ProjectStudioMlLinksListRequest",
+    "ProjectStudioNotesListRequest",
     "ProjectStudioNotificationsListRequest",
     "ProjectStudioProjectExportStatusRequest",
     "ProjectStudioProjectGetRequest",

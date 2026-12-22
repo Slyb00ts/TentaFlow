@@ -8,6 +8,7 @@
 
 import {
   StateStore,
+  subscribeChildren,
   PATCH_REJECT_REASON,
   pathKey,
   isPrefixOf,
@@ -159,6 +160,34 @@ test('snapshot mid-stream revision change drops buffer AND current chunk', () =>
 
 // ---- subscribers ----
 
+test('subscribeChildren coalesces keys of a committed patch including settled edits', () => {
+  const s = newStore();
+  const path = PATH('rows');
+  s.applySnapshot({ entries: [{ path, value: { a: { x: 1 }, b: 2 } }], state_revision: 0 });
+  const seen = [];
+  let ordinary = 0;
+  s.subscribe(path, () => ordinary++);
+  subscribeChildren(s, path, keys => seen.push(keys ? [...keys].sort() : null));
+  assert(s.setLocalEdit(PATH('rows', 'a', 'x'), 3, 5n));
+  const ops = [
+    { path, op: { kind: 'merge_map', value: { c: 4 } } },
+    { path: PATH('rows', 'b'), op: { kind: 'delete' } },
+    { path: PATH('rows', 'c'), op: { kind: 'set', value: 5 } },
+  ];
+  assert(!s.applyPatch({ base_revision: 0, new_revision: 1, ops: [
+    ...ops, { path, op: { kind: 'append_array', value: 1 } },
+  ] }));
+  assertEq(seen, [['a']]);
+  assert(s.applyPatch({ base_revision: 0, new_revision: 1, basis: 5n, ops }));
+  assertEq(s.read(PATH('rows', 'a', 'x')), 1);
+  assertEq(seen, [['a'], ['a', 'b', 'c']]);
+  assertEq(ordinary, 4);
+  assert(s.applyPatch({ base_revision: 1, new_revision: 2, ops: [
+    { path, op: { kind: 'set', value: {} } }, ...ops,
+  ] }));
+  assertEq(seen, [['a'], ['a', 'b', 'c'], null]);
+});
+
 test('subscribe: exact path notified on Set', () => {
   const s = newStore();
   s.applySnapshot({ entries: [{ path: PATH('a'), value: 1 }], state_revision: 1, truncated: false });
@@ -170,6 +199,27 @@ test('subscribe: exact path notified on Set', () => {
     ops: [{ path: PATH('a'), op: { kind: 'set', value: 2 } }],
   });
   assertEq(hits, 1);
+});
+
+test('a separator inside one key cannot notify a different path with the same spelling', () => {
+  const s = newStore();
+  const leaf = PATH('user', 'name');
+  const unrelated = PATH('user\x1Fk:name');
+  s.applySnapshot({
+    entries: [{ path: leaf, value: 'Ada' }, { path: unrelated, value: 'Boris' }],
+    state_revision: 1,
+    truncated: false,
+  });
+  const seen = [];
+  s.subscribe(leaf, () => seen.push('leaf'));
+  s.subscribe(unrelated, () => seen.push('other'));
+  s.subscribe(PATH('user'), () => seen.push('parent'));
+  s.applyPatch({
+    base_revision: 1,
+    new_revision: 2,
+    ops: [{ path: leaf, op: { kind: 'set', value: 'Chris' } }],
+  });
+  assertEq(seen, ['leaf', 'parent']);
 });
 
 test('subscribe: prefix subscriber notified on descendant change', () => {

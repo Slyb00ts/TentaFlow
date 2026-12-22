@@ -716,6 +716,7 @@ fn build_meeting_bot() {
         "lib/face-speech.js",
         "data/face-data.js",
         "data/face-edges.js",
+        "data/doris.js",
     ] {
         println!("cargo:rerun-if-changed={}", face_assets.join(path).display());
     }

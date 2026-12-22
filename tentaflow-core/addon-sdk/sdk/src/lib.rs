@@ -240,6 +240,16 @@ extern "C" {
     fn job_start_v1(in_ptr: i32, in_len: i32, out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
     fn job_cancel_v1(in_ptr: i32, in_len: i32) -> i32;
     fn job_state_v1() -> i32;
+    fn knowledge_view_v1(ptr: i32, len: i32, out: i32, cap: i32, out_len: i32) -> i32;
+    fn knowledge_set_graph_v1(in_ptr: i32, in_len: i32) -> i32;
+    fn knowledge_status_v1(ptr: i32, len: i32, out: i32, cap: i32, out_len: i32) -> i32;
+    fn projects_for_user_v1(out: i32, cap: i32, out_len: i32) -> i32;
+    fn knowledge_search_ids_v1(ptr: i32, len: i32, out: i32, cap: i32, out_len: i32) -> i32;
+    fn knowledge_project_readers_v1(ptr: i32, len: i32, out: i32, cap: i32, out_len: i32) -> i32;
+    fn knowledge_share_grant_v1(ptr: i32, len: i32, out: i32, cap: i32, out_len: i32) -> i32;
+    fn knowledge_audit_v1(in_ptr: i32, in_len: i32) -> i32;
+    fn knowledge_share_apply_v1(in_ptr: i32, in_len: i32) -> i32;
+    fn knowledge_changed_v1(in_ptr: i32, in_len: i32) -> i32;
 
     /// Event subscription: CBOR `EventSubscribeInput` -> subscription id (> 0)
     /// or a negated `AbiError` code. Core later calls the guest export `on_event(ptr, len)`.
@@ -675,6 +685,13 @@ extern "C" {
     /// "file.write"). Matches host_functions/files.rs: `file_put_v1` takes
     /// the chunk by a separate ptr/len, `file_read_v1` writes the bytes to
     /// the first buffer and `FileReadOutput` to the second.
+    fn file_archive_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
     fn file_put_v1(
         in_ptr: i32,
         in_len: i32,
@@ -1474,7 +1491,7 @@ pub use tentaflow_sdk_spec::{
     CollabAccess, CollabAccessAnswer, CollabAccessInput, CollabAccessOutput, CollabAccessQuery,
     CollabApplyMode, CollabApplyOutput, CollabApplyStatus, CollabContent, CollabCreatedEvent,
     CollabDictatedEvent, CollabMaterializeInput, CollabMaterialized, CollabOpenOutput,
-    COLLAB_CREATED_EVENT, COLLAB_DICTATED_EVENT,
+    COLLAB_CREATED_EVENT, COLLAB_DICTATED_EVENT, COLLAB_NOTICE_REVISION, COLLAB_STORE_REVISION,
 };
 
 /// The document a `collab.created` delivery to `on_event` names: Core sends
@@ -1575,6 +1592,226 @@ pub fn read_collab_materialize(ptr: i32, len: i32) -> Result<CollabMaterializeIn
     decode_export_input(guest_input(ptr, len))
 }
 
+#[cfg(not(feature = "client"))]
+fn write_export_reply<T: minicbor::Encode<()>>(
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+    reply: &T,
+) -> i32 {
+    let Ok(bytes) = minicbor::to_vec(reply) else {
+        return 2;
+    };
+    write_response_raw(
+        out_ptr as *mut u8,
+        out_cap.max(0) as usize,
+        out_len_ptr as *mut u8,
+        &bytes,
+    )
+}
+
+pub use tentaflow_sdk_spec::protocol::knowledge::{
+    PROJECT_ACCESS_REVISION, KnowledgeAuditKind, KnowledgeCheck, KnowledgeDocument,
+    KnowledgeEvidence, KnowledgeProjectProof, KnowledgeFetchInput, KnowledgeFetchOutput,
+    KnowledgeMetadata, KnowledgeManifestInput, KnowledgeManifestOutput, KnowledgeRevision,
+    KnowledgeWithdrawal, KnowledgeProject, KnowledgeSearchResult, KnowledgeStatus,
+    KnowledgeViewInput, KnowledgeViewKind, KnowledgeFilter,
+};
+
+/// The returned reference is bound to this panel. The view channel sends
+/// the result directly to its first-party component, outside guest memory.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_view(input: &KnowledgeViewInput) -> Result<String, AbiError> {
+    let payload = encode_cbor_input(input)?;
+    decode_cbor(&call_once_with_cap(knowledge_view_v1, &payload, 64)?)
+}
+
+/// The host derives membership and model availability from the active session.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_status(source: &str, doc_ids: Vec<String>) -> Result<KnowledgeStatus, AbiError> {
+    let payload = encode_cbor_input(
+        &tentaflow_sdk_spec::protocol::knowledge::KnowledgeStatusInput {
+            source: source.into(),
+            doc_ids,
+        },
+    )?;
+    decode_cbor(&call_once_with_cap(
+        knowledge_status_v1,
+        &payload,
+        96 * 1024,
+    )?)
+}
+
+#[cfg(not(feature = "client"))]
+pub fn projects_for_user() -> Result<Vec<KnowledgeProject>, AbiError> {
+    decode_cbor(&call_host_no_input(projects_for_user_v1)?)
+}
+
+/// Current user IDs allowed by each signed project share. Names and
+/// contents of projects are never returned by this call.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_project_readers(
+    source: &str,
+    proofs: Vec<KnowledgeProjectProof>,
+) -> Result<Vec<Vec<String>>, AbiError> {
+    let payload = encode_cbor_input(
+        &tentaflow_sdk_spec::protocol::knowledge::KnowledgeProjectReadersInput {
+            source: source.into(),
+            proofs,
+        },
+    )?;
+    decode_cbor(&call_once_with_cap(
+        knowledge_project_readers_v1,
+        &payload,
+        512 * 1024,
+    )?)
+}
+
+/// Phrase matches for navigation within this panel's own source.
+/// Core interleaves independently ranked IDs. If `pending` is set, the
+/// caller can show the checked matches and retry after the text refresh.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_search_ids(
+    source: &str,
+    phrase: &str,
+    limit: u32,
+) -> Result<KnowledgeSearchResult, AbiError> {
+    let payload = encode_cbor_input(
+        &tentaflow_sdk_spec::protocol::knowledge::KnowledgeSearchInput {
+            source: source.into(),
+            phrase: phrase.into(),
+            limit,
+        },
+    )?;
+    // At most 50 IDs of 256 bytes plus CBOR framing.
+    let bytes = call_once_with_cap(knowledge_search_ids_v1, &payload, 16 * 1024)?;
+    decode_cbor(&bytes)
+}
+
+/// Opaque evidence bound to the calling owner and this share revision.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_share_grant(
+    source: &str,
+    doc_id: &str,
+    subject_type: &str,
+    subject_id: &str,
+    stamp_ms: i64,
+    collection: bool,
+) -> Result<Vec<u8>, AbiError> {
+    let payload = encode_cbor_input(
+        &tentaflow_sdk_spec::protocol::knowledge::KnowledgeGrantInput {
+            collection,
+            source: source.into(),
+            doc_id: doc_id.into(),
+            subject_kind: match subject_type {
+                "user" => 1,
+                "group" => 2,
+                "org" => 3,
+                "project" => 4,
+                "link" => 5,
+                _ => return Err(AbiError::Permission),
+            },
+            subject_id: subject_id.into(),
+            stamp_ms,
+        },
+    )?;
+    call_once_with_cap(knowledge_share_grant_v1, &payload, 512)
+}
+
+/// Report committed reader changes and purges without sending document text.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_audit(
+    source: &str,
+    kind: KnowledgeAuditKind,
+    ids: &[String],
+) -> Result<(), AbiError> {
+    let payload = encode_cbor_input(
+        &tentaflow_sdk_spec::protocol::knowledge::KnowledgeAuditInput {
+            source: source.into(),
+            kind,
+            ids: ids.to_vec(),
+        },
+    )?;
+    call_host_binary_status(knowledge_audit_v1, &payload)
+}
+
+/// Synchronize a committed share before acknowledging the panel action.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_share_apply(source: &str, doc_ids: &[String]) -> Result<(), AbiError> {
+    let payload = encode_cbor_input(
+        &tentaflow_sdk_spec::protocol::knowledge::KnowledgeShareApplyInput {
+            source: source.into(),
+            doc_ids: doc_ids.to_vec(),
+        },
+    )?;
+    call_host_binary_status(knowledge_share_apply_v1, &payload)
+}
+
+/// Control extraction from the current user's own source documents.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_set_graph(source: &str, enabled: bool) -> Result<(), AbiError> {
+    let payload = encode_cbor_input(
+        &tentaflow_sdk_spec::protocol::knowledge::KnowledgeGraphSetting {
+            source: source.into(),
+            enabled,
+        },
+    )?;
+    call_host_binary_status(knowledge_set_graph_v1, &payload)
+}
+
+/// Notify active indexes after a change commits. Core fetches its own copy.
+#[cfg(not(feature = "client"))]
+pub fn knowledge_changed(source: &str, owner: &str, doc_ids: Vec<String>) -> Result<(), AbiError> {
+    let payload = encode_cbor_input(
+        &tentaflow_sdk_spec::protocol::knowledge::KnowledgeChangedInput {
+            source: source.into(),
+            owner: owner.into(),
+            doc_ids,
+        },
+    )?;
+    call_host_binary_status(knowledge_changed_v1, &payload)
+}
+
+#[cfg(not(feature = "client"))]
+pub fn read_knowledge_manifest(ptr: i32, len: i32) -> Result<KnowledgeManifestInput, String> {
+    decode_export_input(guest_input(ptr, len))
+}
+
+#[cfg(not(feature = "client"))]
+pub fn write_knowledge_manifest(
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+    reply: &KnowledgeManifestOutput,
+) -> i32 {
+    write_export_reply(out_ptr, out_cap, out_len_ptr, reply)
+}
+
+#[cfg(not(feature = "client"))]
+pub fn read_knowledge_fetch(ptr: i32, len: i32) -> Result<KnowledgeFetchInput, String> {
+    decode_export_input(guest_input(ptr, len))
+}
+
+#[cfg(not(feature = "client"))]
+pub fn write_knowledge_check(
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+    reply: &[KnowledgeCheck],
+) -> i32 {
+    write_export_reply(out_ptr, out_cap, out_len_ptr, &reply)
+}
+
+#[cfg(not(feature = "client"))]
+pub fn write_knowledge_fetch(
+    out_ptr: i32,
+    out_cap: i32,
+    out_len_ptr: i32,
+    reply: &KnowledgeFetchOutput,
+) -> i32 {
+    write_export_reply(out_ptr, out_cap, out_len_ptr, reply)
+}
+
 /// The input Core passed to the export
 /// `on_collab_access(ptr, len, out_ptr, out_cap, out_len_ptr)`.
 #[cfg(not(feature = "client"))]
@@ -1591,15 +1828,7 @@ pub fn write_collab_access(
     out_len_ptr: i32,
     reply: &CollabAccessOutput,
 ) -> i32 {
-    let Ok(bytes) = minicbor::to_vec(reply) else {
-        return 2;
-    };
-    write_response_raw(
-        out_ptr as *mut u8,
-        out_cap.max(0) as usize,
-        out_len_ptr as *mut u8,
-        &bytes,
-    )
+    write_export_reply(out_ptr, out_cap, out_len_ptr, reply)
 }
 
 // =============================================================================
@@ -1608,8 +1837,8 @@ pub fn write_collab_access(
 
 pub use tentaflow_sdk_spec::{
     FileAccess, FileAccessAnswer, FileAccessInput, FileAccessOutput, FileAccessQuery,
-    FileAvailability, FileCommitOutput, FileDeleteTarget, FileGrantOutput, FileMode,
-    FileReadOutput, FileStatEntry,
+    FileArchiveAction, FileArchiveArgs, FileArchiveAsset, FileArchiveOutput, FileAvailability,
+    FileCommitOutput, FileDeleteTarget, FileGrantOutput, FileMode, FileReadOutput, FileStatEntry,
 };
 
 /// Chunk size of [`file_put`].
@@ -1617,6 +1846,31 @@ pub const FILE_PUT_CHUNK_BYTES: usize = 1024 * 1024;
 /// Replies of the file host functions other than stat are a few fields.
 #[cfg(not(feature = "client"))]
 const MAX_OUT_CAP_FILE: usize = 512;
+
+/// Access a private ZIP or single-file upload, or build a bounded export.
+/// The handle belongs to the user, connection, panel and store of the call.
+#[cfg(not(feature = "client"))]
+pub fn file_archive(
+    store: &str,
+    action: FileArchiveAction,
+    args: FileArchiveArgs,
+) -> Result<FileArchiveOutput, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::FileArchiveInput {
+        store: store.to_owned(),
+        action,
+        args,
+    })?;
+    let bytes = match action {
+        FileArchiveAction::Read => {
+            call_sql_with_one_input_capped(file_archive_v1, &payload, 24 * 1024 * 1024)?
+        }
+        FileArchiveAction::Open => call_once_with_cap(file_archive_v1, &payload, 2 * 1024 * 1024)?,
+        FileArchiveAction::Copy => call_once_with_cap(file_archive_v1, &payload, 16 * 1024)?,
+        FileArchiveAction::Resolve => call_once_with_cap(file_archive_v1, &payload, 2048)?,
+        _ => call_once_with_cap(file_archive_v1, &payload, MAX_OUT_CAP_FILE)?,
+    };
+    decode_cbor(&bytes)
+}
 
 /// Stages bytes the addon produced (an export, a thumbnail) in `store` and
 /// returns the staged reference [`file_commit`] turns into a file.
@@ -1774,15 +2028,7 @@ pub fn write_file_access(
     out_len_ptr: i32,
     reply: &FileAccessOutput,
 ) -> i32 {
-    let Ok(bytes) = minicbor::to_vec(reply) else {
-        return 2;
-    };
-    write_response_raw(
-        out_ptr as *mut u8,
-        out_cap.max(0) as usize,
-        out_len_ptr as *mut u8,
-        &bytes,
-    )
+    write_export_reply(out_ptr, out_cap, out_len_ptr, reply)
 }
 
 // =============================================================================

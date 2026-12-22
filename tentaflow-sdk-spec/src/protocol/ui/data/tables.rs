@@ -390,7 +390,7 @@ pub struct Tree {
     /// Per-row menu, opened from the row's trigger or by a right click.
     /// A node's `menu` key (array of item ids) narrows it for that node; an
     /// empty array hides the trigger. Choosing an item fires `context_menu`
-    /// with `{node_id, id}`.
+    /// with `{node_id, node_label, id}`.
     pub row_menu: Option<Vec<MenuItem>>,
 }
 

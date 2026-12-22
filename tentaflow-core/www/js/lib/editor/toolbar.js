@@ -101,10 +101,41 @@ export class EditorToolbar {
     this.build();
   }
 
+  bind(wiki, images) {
+    this.wiki = wiki;
+    this.images = images;
+    // A native dialog can complete after the switch. Only its outstanding
+    // input must stay associated with the previous document.
+    if (this.buttons.image.picking) {
+      const picker = this.imagePicker();
+      this.buttons.image.replaceWith(picker);
+      this.buttons.image = picker;
+    }
+  }
+
+  unbind() {
+    this.wiki = null;
+    this.images = null;
+    this.put(this.element, 'hidden', true);
+    this.put(this.element, 'inert', true);
+    this.closePopups();
+  }
+
+  closePopups() {
+    this.tableTarget = null;
+    this.hideBubble();
+    for (const menu of this.menus) {
+      menu.close();
+      if (menu.firstChild) menu.replaceChildren();
+    }
+    this.linkDialog?.remove();
+    this.linkDialog = null;
+  }
+
   /// Runs `command` on the body view and puts focus back into the note.
   run(command) {
     const view = this.view();
-    if (!view) return false;
+    if (!view?.editable || view.isDestroyed) return false;
     const ok = command(view.state, view.dispatch);
     view.focus();
     return ok;
@@ -121,10 +152,19 @@ export class EditorToolbar {
   /// lists go first, then link / image / table), so the row never clips.
   fit() {
     const bar = this.element;
-    if (bar.hidden || !bar.clientWidth) return;
+    if (bar.hidden) return;
+    const width = bar.clientWidth;
+    if (!width) return;
+    // A switch hides the row while a document joins. When it returns at
+    // the same width, unfolding and measuring every group forces layout
+    // again, including the newly attached document.
+    const mic = !this.micGroup.hidden;
+    if (this.fittedWidth === width && this.fittedMic === mic && bar.scrollWidth <= width + 1) return;
+    this.fittedWidth = width;
+    this.fittedMic = mic;
     for (const g of this.foldable) g.hidden = false;
     for (const g of this.foldable) {
-      if (bar.scrollWidth <= bar.clientWidth + 1) break;
+      if (bar.scrollWidth <= width + 1) break;
       g.hidden = true;
     }
   }
@@ -135,19 +175,23 @@ export class EditorToolbar {
     menu.classList.add('tf-rich-editor__menu');
     // Bubbling open/close of this menu belongs to the toolbar only.
     menu.addEventListener('open', (event) => event.stopPropagation());
-    menu.addEventListener('close', (event) => event.stopPropagation());
+    menu.addEventListener('close', (event) => {
+      event.stopPropagation();
+      if (this.tableTarget?.menu === menu) this.tableTarget = null;
+    });
     menu.addEventListener('action', (event) => {
       event.stopPropagation();
-      onAction(event.detail.action);
+      if (menu.hasAttribute('open') && this.view()?.editable) onAction(event.detail.action);
     });
     trigger.addEventListener('click', (event) => {
       if (menu.hasAttribute('open')) {
         menu.close();
         return;
       }
+      if (!this.view()?.editable) return;
       for (const other of this.menus) if (other !== menu) other.close();
       menu.anchor = trigger;
-      menu.replaceChildren(...fill());
+      menu.replaceChildren(...fill(menu));
       menu.open();
       // Opened from the keyboard: the arrows work inside the menu.
       if (event.detail === 0) menu.focusFirst();
@@ -189,31 +233,17 @@ export class EditorToolbar {
     b.link = button('link', t('rich_editor_link'), { pressable: true });
     b.link.addEventListener('click', () => this.editLink());
 
-    b.image = document.createElement('tf-file-input');
-    b.image.setAttribute('variant', 'icon');
-    b.image.setAttribute('icon', 'image');
-    b.image.setAttribute('label', t('rich_editor_image_insert'));
-    b.image.setAttribute('accept', RASTER_IMAGE_TYPES.join(','));
-    b.image.setAttribute('multiple', '');
-    b.image.addEventListener('change', (event) => {
-      const files = event.detail?.files;
-      const view = this.view();
-      if (view && files?.length) {
-        this.images.insertFiles(view, files);
-        view.focus();
-      }
-      b.image.clear();
-    });
+    b.image = this.imagePicker();
 
     b.table = button('table', t('rich_editor_table'), { pressable: true, popup: true });
-    this.dropdown(b.table, () => this.tableMenu(), (action) => this.tableAction(action));
+    this.dropdown(b.table, (menu) => this.tableMenu(menu), (action) => this.tableAction(action));
 
     b.mic = button('mic', t('rich_editor_dictation_start'), { pressable: true });
     b.mic.classList.add('tf-rich-editor__mic');
     b.mic.addEventListener('click', () => this.dictation.toggle());
 
     b.more = button('more', t('rich_editor_more'), { popup: true });
-    this.dropdown(b.more, () => this.moreMenu(), (action) => this.moreAction(action));
+    this.dropdown(b.more, (menu) => this.moreMenu(menu), (action) => this.moreAction(action));
 
     this.lists = this.group(b.bullet_list, b.ordered_list, b.task_list);
     this.inserts = this.group(b.link, b.image, b.table);
@@ -267,7 +297,7 @@ export class EditorToolbar {
     return b;
   }
 
-  moreMenu() {
+  moreMenu(menu) {
     const { t } = this;
     const view = this.view();
     const folded = [];
@@ -288,7 +318,7 @@ export class EditorToolbar {
       // Inside a table the folded table button offers what its own menu does.
       if (view && this.tables.inTable(view.state)) {
         folded.push(document.createElement('tf-menu-divider'));
-        for (const item of this.tableMenu()) {
+        for (const item of this.tableMenu(menu)) {
           const action = item.getAttribute?.('action');
           if (action) item.setAttribute('action', `table:${action}`);
           folded.push(item);
@@ -346,7 +376,7 @@ export class EditorToolbar {
         break;
       case 'wikilink': {
         const view = this.view();
-        if (view) this.wiki.start(view);
+        if (view) this.wiki?.start(view);
         break;
       }
       case 'callout': this.run(cmd.toggleCallout); break;
@@ -357,12 +387,14 @@ export class EditorToolbar {
     }
   }
 
-  tableMenu() {
+  tableMenu(menu) {
     const { t, tables } = this;
     const view = this.view();
     if (!view || !tables.inTable(view.state)) return [this.gridPicker()];
     const state = view.state;
-    const header = tables.inHeaderRow(state);
+    const rect = this.vendor.tables.selectedRect(state);
+    this.tableTarget = { menu, rect };
+    const header = rect.top === 0;
     const align = tables.columnAlign(state);
     const items = [
       menuItem('row-before', t('rich_editor_table_row_before'), 'arrow-up'),
@@ -415,10 +447,30 @@ export class EditorToolbar {
     picker.setAttribute('label', t('rich_editor_table'));
     picker.format = ({ cols, rows }) => t('rich_editor_table_grid', { cols, rows });
     picker.addEventListener('pick', (event) => {
+      if (!picker.closest('tf-menu[open]')) return;
       for (const menu of this.menus) menu.close();
       this.run(tables.insert(event.detail.cols, event.detail.rows));
     });
     requestAnimationFrame(() => picker.focus());
+    return picker;
+  }
+
+  imagePicker() {
+    const picker = document.createElement('tf-file-input');
+    picker.setAttribute('variant', 'icon');
+    picker.setAttribute('icon', 'image');
+    picker.setAttribute('label', this.t('rich_editor_image_insert'));
+    picker.setAttribute('accept', RASTER_IMAGE_TYPES.join(','));
+    picker.setAttribute('multiple', '');
+    picker.addEventListener('change', (event) => {
+      const files = event.detail?.files;
+      const view = this.view();
+      if (picker === this.buttons.image && this.images && view?.editable && files?.length) {
+        this.images.insertFiles(view, files);
+        view.focus();
+      }
+      picker.clear();
+    });
     return picker;
   }
 
@@ -430,10 +482,11 @@ export class EditorToolbar {
   /// Link dialog: the address of the link at the caret / selection.
   editLink() {
     const view = this.view();
-    if (!view) return;
+    if (!view?.editable || view.isDestroyed || this.linkDialog) return;
     const { t, cmd } = this;
     const range = cmd.linkRange(view.state);
     const modal = document.createElement('tf-modal');
+    this.linkDialog = modal;
     modal.setAttribute('title', t('rich_editor_link'));
     modal.setAttribute('size', 'sm');
     const body = document.createElement('div');
@@ -449,9 +502,13 @@ export class EditorToolbar {
     const close = () => {
       modal.removeAttribute('open');
       setTimeout(() => modal.remove(), 300);
-      view.focus();
+      if (this.linkDialog === modal) this.linkDialog = null;
+      if (this.view() === view && !view.isDestroyed) view.focus();
     };
+    // A close or a permission change can precede an already queued click.
+    const current = () => this.linkDialog === modal && this.view() === view && !view.isDestroyed && view.editable;
     const apply = () => {
+      if (!current()) return;
       const value = input.value ?? input.getAttribute('value') ?? '';
       if (!cmd.setLink(value)(view.state, view.dispatch)) {
         input.setAttribute('error', t('rich_editor_link_invalid'));
@@ -466,6 +523,7 @@ export class EditorToolbar {
       remove.setAttribute('tone', 'critical');
       remove.textContent = t('rich_editor_link_remove');
       remove.addEventListener('click', () => {
+        if (!current()) return;
         cmd.removeLink(view.state, view.dispatch);
         close();
       });
@@ -487,10 +545,7 @@ export class EditorToolbar {
         apply();
       }
     });
-    modal.addEventListener('close', () => {
-      setTimeout(() => modal.remove(), 300);
-      view.focus();
-    }, { once: true });
+    modal.addEventListener('close', close, { once: true });
     modal.append(body, footer);
     document.body.append(modal);
     modal.setAttribute('open', '');
@@ -521,12 +576,20 @@ export class EditorToolbar {
   update(state, { editable, focused, inert = false }) {
     const { cmd, tables } = this;
     const b = this.buttons;
-    this.element.hidden = !editable && !inert;
-    this.element.inert = !editable;
+    this.put(this.element, 'hidden', !editable && !inert);
+    this.put(this.element, 'inert', !editable);
     this.element.classList.toggle('tf-rich-editor__toolbar--inert', !editable && inert);
     if (!editable) {
-      this.bubble.hidden = true;
+      this.closePopups();
       return;
+    }
+    if (this.tableTarget) {
+      // A peer may have removed the selected cell. The command must never
+      // act on its neighbor. Edits before the table only shift its offset.
+      const { menu, rect } = this.tableTarget;
+      const next = tables.inTable(state) && this.vendor.tables.selectedRect(state);
+      if (!next || next.table !== rect.table || next.top !== rect.top || next.bottom !== rect.bottom
+        || next.left !== rect.left || next.right !== rect.right) menu.close();
     }
     const history = this.vendor.yPm.yUndoPluginKey.getState(state);
     this.put(b.undo, 'disabled', !history?.hasUndoOps);
@@ -559,7 +622,7 @@ export class EditorToolbar {
     const sel = state.selection;
     const showBubble = focused && !sel.empty && sel instanceof this.vendor.state.TextSelection && !code;
     if (!showBubble) {
-      this.bubble.hidden = true;
+      this.hideBubble();
       return;
     }
     this.put(bb.strong, 'data-pressed', String(cmd.isMarkActive(state, 'strong')));
@@ -575,7 +638,7 @@ export class EditorToolbar {
     const start = view.coordsAtPos(sel.from);
     const end = view.coordsAtPos(sel.to);
     const hostRect = this.host.getBoundingClientRect();
-    this.bubble.hidden = false;
+    if (this.bubble.hidden) this.bubble.hidden = false;
     const width = this.bubble.offsetWidth;
     const height = this.bubble.offsetHeight;
     const center = (Math.min(start.left, end.left) + Math.max(start.right, end.right)) / 2;
@@ -587,10 +650,11 @@ export class EditorToolbar {
   }
 
   hideBubble() {
-    this.bubble.hidden = true;
+    if (!this.bubble.hidden) this.bubble.hidden = true;
   }
 
   destroy() {
+    this.unbind();
     this.resize?.disconnect();
     for (const menu of this.menus) menu.remove();
     this.menus = [];

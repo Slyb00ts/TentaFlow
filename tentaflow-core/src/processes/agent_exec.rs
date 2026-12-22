@@ -332,6 +332,7 @@ async fn run_step(
             &extra_meta,
             None,
             Some(flow),
+            None,
         )
         .await
     {
@@ -464,6 +465,7 @@ pub(super) async fn run_verifier_agent(
             &extra_meta,
             None,
             Some(flow),
+            None,
         )
         .await
         .map_err(|error| format!("the critic could not be started: {error:#}"))?;

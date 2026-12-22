@@ -115,6 +115,7 @@ impl StreamingNodeAdapter for TtsCleanNodeAdapter {
                         };
                         Some((
                             Ok(EnvelopeDelta::Llm(LlmStreamChunk {
+                                flush_speech: chunk.flush_speech,
                                 choice_index: chunk.choice_index,
                                 text_delta: cleaned,
                                 finish_reason: chunk.finish_reason,

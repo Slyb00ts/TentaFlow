@@ -251,6 +251,7 @@ pub fn version_chunks(
                 seq - 1
             };
             CollectionDelta {
+                origin: None,
                 addon_id: crate::ADDON_ID.into(),
                 panel_id: PANEL_ID.into(),
                 panel_epoch: epoch,
@@ -284,6 +285,7 @@ pub fn change_delta(
     removes: Vec<String>,
 ) -> CollectionDelta {
     CollectionDelta {
+        origin: None,
         addon_id: crate::ADDON_ID.into(),
         panel_id: PANEL_ID.into(),
         panel_epoch: epoch,
@@ -1087,6 +1089,7 @@ fn main_pane() -> Built<Component> {
         badge: None,
         locked: false,
         content_template_id: Some(template.into()),
+        visible_when: None,
     };
     let tabs = Tabs {
         variant: TabsVariant::Underlined,

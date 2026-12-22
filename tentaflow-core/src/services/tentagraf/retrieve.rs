@@ -129,6 +129,8 @@ pub enum SkipReason {
     /// The question was embedded by another model than the graph, or in
     /// another number of dimensions.
     EmbeddingMismatch,
+    /// Entity identifiers are only comparable within the same normalization.
+    NormalizationMismatch,
 }
 
 impl SkipReason {
@@ -137,7 +139,26 @@ impl SkipReason {
             SkipReason::Incomplete => "incomplete",
             SkipReason::StaleEmbeddings => "stale_embeddings",
             SkipReason::EmbeddingMismatch => "embedding_mismatch",
+            SkipReason::NormalizationMismatch => "normalization_mismatch",
         }
+    }
+}
+
+impl super::IndexMeta {
+    pub(crate) fn search_dimension(
+        &self,
+        target: &str,
+    ) -> std::result::Result<Option<usize>, SkipReason> {
+        if self.stale_embeddings {
+            return Err(SkipReason::StaleEmbeddings);
+        }
+        if self.normalization != super::normalize::NORMALIZATION {
+            return Err(SkipReason::NormalizationMismatch);
+        }
+        if self.embedding_dim.is_some() && self.embedding_target_model != target {
+            return Err(SkipReason::EmbeddingMismatch);
+        }
+        Ok(self.embedding_dim)
     }
 }
 
@@ -204,11 +225,75 @@ impl GraphIndex {
     /// Reads the graph from the TentaGraf tables. The caller holds a read
     /// transaction, so the five reads see one state.
     pub fn load(conn: &Connection, dim: usize) -> Result<GraphIndex> {
-        let facts = fact_rows(conn)?;
-        let passages = passage_rows(conn)?;
-        let links = passage_entity_links(conn)?;
-        let pairs = entity_pair_weights(conn)?;
+        Self::from_rows(
+            dim,
+            fact_rows(conn)?,
+            passage_rows(conn)?,
+            passage_entity_links(conn)?,
+            entity_pair_weights(conn)?,
+            &[],
+        )
+    }
 
+    /// Every connection already exposes only its permitted support rows.
+    /// Source-local ref_ids are recycled across independent vector stores,
+    /// so allocate a dense, deterministic passage space before the walk.
+    pub(crate) fn compose(
+        sources: &[(&str, &Connection)],
+        dim: usize,
+        document_edges: &[(String, String)],
+        key: &str,
+        revision: &str,
+    ) -> Result<Arc<Self>> {
+        // The probe width selects the participating stores even when the
+        // underlying set of authorized documents is unchanged.
+        if let Some(index) = cache().lock().get(key, revision, dim as i64) {
+            return Ok(index);
+        }
+        let mut facts = Vec::new();
+        let mut passages = Vec::new();
+        let mut links = Vec::new();
+        let mut pairs = Vec::new();
+        for &(prefix, conn) in sources {
+            let mut local = HashMap::new();
+            for mut passage in passage_rows(conn)? {
+                let id = passages.len() as u64 + 1;
+                local.insert(passage.ref_id, id);
+                passage.ref_id = id;
+                passage.doc_id = format!("{prefix}\0{}", passage.doc_id);
+                passages.push(passage);
+            }
+            for (id, entity) in passage_entity_links(conn)? {
+                let id = *local
+                    .get(&id)
+                    .ok_or_else(|| TentaGrafError::Corrupt("unbound source passage".into()))?;
+                links.push((id, entity));
+            }
+            facts.extend(fact_rows(conn)?);
+            // Parallel edges contribute their summed weight to the same
+            // neighbour. No new synonym is inferred across stores.
+            pairs.extend(entity_pair_weights(conn)?);
+        }
+        let index = Arc::new(Self::from_rows(
+            dim,
+            facts,
+            passages,
+            links,
+            pairs,
+            document_edges,
+        )?);
+        cache().lock().put(key, revision, dim as i64, index.clone());
+        Ok(index)
+    }
+
+    fn from_rows(
+        dim: usize,
+        facts: Vec<super::FactRow>,
+        passages: Vec<super::PassageRow>,
+        links: Vec<(u64, String)>,
+        pairs: Vec<super::EntityPairWeight>,
+        document_edges: &[(String, String)],
+    ) -> Result<Self> {
         let mut ids: BTreeSet<&str> = BTreeSet::new();
         for fact in &facts {
             ids.insert(&fact.subject_id);
@@ -251,6 +336,27 @@ impl GraphIndex {
             let entity = entity_at[entity.as_str()];
             entity_passages[entity] += 1;
             edges.push((passage, entity, 1.0));
+        }
+
+        if !document_edges.is_empty() {
+            // Connect one representative per document. A cartesian product
+            // would give long documents more influence for the same link.
+            let mut roots = HashMap::new();
+            for (i, p) in passages.iter().enumerate() {
+                let entry = roots
+                    .entry(p.doc_id.as_str())
+                    .or_insert((p.chunk_index, entity_count + i));
+                if p.chunk_index < entry.0 {
+                    *entry = (p.chunk_index, entity_count + i);
+                }
+            }
+            for (a, b) in document_edges {
+                if let (Some((_, left)), Some((_, right))) =
+                    (roots.get(a.as_str()), roots.get(b.as_str()))
+                {
+                    edges.push((*left, *right, 1.0));
+                }
+            }
         }
 
         let mut fact_vectors = Vec::with_capacity(facts.len() * dim);
@@ -343,8 +449,12 @@ fn min_max(scores: Vec<f32>) -> Vec<f32> {
 /// The `n` best facts, best first; equal scores keep fact order.
 pub fn top_facts(scores: &[f32], n: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..scores.len()).collect();
-    order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
-    order.truncate(n);
+    let best = |&a: &usize, &b: &usize| scores[b].total_cmp(&scores[a]).then(a.cmp(&b));
+    if n < order.len() {
+        order.select_nth_unstable_by(n, best);
+        order.truncate(n);
+    }
+    order.sort_unstable_by(best);
     order
 }
 
@@ -395,7 +505,13 @@ pub fn entity_seeds(
     limit: usize,
 ) -> Vec<(usize, f64)> {
     let uniform = kept.iter().all(|&fact| scores[fact] <= 0.0);
-    let score = |fact: usize| if uniform { 1.0 } else { f64::from(scores[fact]) };
+    let score = |fact: usize| {
+        if uniform {
+            1.0
+        } else {
+            f64::from(scores[fact])
+        }
+    };
     let mut sums: HashMap<usize, (f64, usize)> = HashMap::new();
     for &fact in kept {
         let node = &index.facts[fact];
@@ -456,7 +572,12 @@ pub fn reset_vector(
                 .iter()
                 .enumerate()
                 .filter(|&(_, &s)| s > 0.0)
-                .map(|(i, &s)| (first_passage + i, passage_share * f64::from(s) / passage_mass)),
+                .map(|(i, &s)| {
+                    (
+                        first_passage + i,
+                        passage_share * f64::from(s) / passage_mass,
+                    )
+                }),
         );
     }
     reset
@@ -494,7 +615,11 @@ pub fn rank_passages(
 }
 
 /// Chat turns of one filter call: system prompt, examples, the question.
-pub fn filter_turns(prompt: &FilterPrompt, question: &str, candidates: &[[String; 3]]) -> Vec<ChatTurn> {
+pub fn filter_turns(
+    prompt: &FilterPrompt,
+    question: &str,
+    candidates: &[[String; 3]],
+) -> Vec<ChatTurn> {
     let mut turns = Vec::with_capacity(2 + 2 * prompt.examples.len());
     turns.push(ChatTurn {
         role: ChatRole::System,
@@ -555,6 +680,29 @@ pub async fn retrieve(
     let Some(index) = index else {
         return Ok(Retrieval::Ranked(Ranking::default()));
     };
+    rank_index(
+        index,
+        question,
+        FactSelection::Prompt(prompt, model),
+        settings,
+    )
+    .await
+}
+
+/// Interactive result lists use the nearest facts as graph seeds. An answer
+/// can spend an extra model call on filtering them before generation.
+pub(crate) enum FactSelection<'a> {
+    Similarity,
+    Prompt(&'a FilterPrompt, &'a dyn FilterModel),
+}
+
+pub(crate) async fn rank_index(
+    index: Arc<GraphIndex>,
+    question: Question<'_>,
+    selection: FactSelection<'_>,
+    settings: &RetrieveSettings,
+) -> Result<Retrieval> {
+    let query = question.vector;
     let query = unit(query).ok_or_else(|| {
         TentaGrafError::InvalidEmbedding("the question vector is zero or not finite".into())
     })?;
@@ -568,20 +716,25 @@ pub async fn retrieve(
     if candidates.is_empty() {
         return Ok(Retrieval::Ranked(ranking));
     }
-    let words: Vec<[String; 3]> = candidates
-        .iter()
-        .map(|&i| index.facts[i].words.clone())
-        .collect();
-    let reply = model
-        .complete(&filter_turns(prompt, question.text, &words))
-        .await
-        .map_err(TentaGrafError::Model)?;
-    let answered = parse_filtered_facts(&reply.text, reply.truncated).unwrap_or_default();
-    let kept: Vec<usize> = match_kept(&words, &answered)
-        .into_iter()
-        .take(settings.candidates)
-        .map(|i| candidates[i])
-        .collect();
+    let kept = match selection {
+        FactSelection::Similarity => candidates,
+        FactSelection::Prompt(prompt, model) => {
+            let words: Vec<[String; 3]> = candidates
+                .iter()
+                .map(|&i| index.facts[i].words.clone())
+                .collect();
+            let reply = model
+                .complete(&filter_turns(prompt, question.text, &words))
+                .await
+                .map_err(TentaGrafError::Model)?;
+            let answered = parse_filtered_facts(&reply.text, reply.truncated).unwrap_or_default();
+            match_kept(&words, &answered)
+                .into_iter()
+                .take(settings.candidates)
+                .map(|i| candidates[i])
+                .collect()
+        }
+    };
     ranking.kept_facts = kept.len();
     if kept.is_empty() {
         return Ok(Retrieval::Ranked(ranking));
@@ -615,16 +768,17 @@ fn graph_for_search(
     let conn = pool.read()?;
     let tx = conn.unchecked_transaction()?;
     let meta = index_meta(&tx)?;
-    if meta.stale_embeddings {
-        return Ok(Err(SkipReason::StaleEmbeddings));
-    }
+    let dimension = match meta.search_dimension(query_model) {
+        Ok(dimension) => dimension,
+        Err(reason) => return Ok(Err(reason)),
+    };
     if any_file_without_graph(&tx)? {
         return Ok(Err(SkipReason::Incomplete));
     }
-    let Some(dim) = meta.embedding_dim else {
+    let Some(dim) = dimension else {
         return Ok(Ok(None));
     };
-    if dim != *query_dim || meta.embedding_target_model != *query_model {
+    if dim != *query_dim {
         return Ok(Err(SkipReason::EmbeddingMismatch));
     }
     if let Some(index) = cache()
@@ -634,9 +788,12 @@ fn graph_for_search(
         return Ok(Ok(Some(index)));
     }
     let index = Arc::new(GraphIndex::load(&tx, dim)?);
-    cache()
-        .lock()
-        .put(source_key, &meta.store_id, meta.graph_version, index.clone());
+    cache().lock().put(
+        source_key,
+        &meta.store_id,
+        meta.graph_version,
+        index.clone(),
+    );
     Ok(Ok(Some(index)))
 }
 
@@ -690,7 +847,10 @@ impl GraphCache {
         store_id: &str,
         graph_version: i64,
     ) -> Option<Arc<GraphIndex>> {
-        let pos = self.entries.iter().position(|e| e.source_key == source_key)?;
+        let pos = self
+            .entries
+            .iter()
+            .position(|e| e.source_key == source_key)?;
         let entry = &self.entries[pos];
         if entry.store_id != store_id || entry.graph_version != graph_version {
             return None;

@@ -422,6 +422,6 @@ mod tests {
         assert_eq!(by_section(section::ACTION), 12, "§6 Action");
         assert_eq!(by_section(section::FEEDBACK), 15, "§7 Feedback");
         assert_eq!(by_section(section::SPECIALIZED), 17, "§8 Specialized");
-        assert_eq!(by_section(section::DOMAIN), 1, "§9 Domain-specific");
+        assert_eq!(by_section(section::DOMAIN), 3, "§9 Domain-specific");
     }
 }

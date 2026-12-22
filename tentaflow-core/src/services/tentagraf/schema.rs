@@ -37,12 +37,29 @@ pub const STATE_READY: &str = "ready";
 /// different embedding model): the graph is unusable until re-embedded.
 pub const STATE_STALE_EMBEDDINGS: &str = "stale_embeddings";
 
+macro_rules! openie_cache {
+    () => {
+        "CREATE TABLE tg_openie_cache (
+    text_sha256   TEXT NOT NULL,
+    extractor_id  TEXT NOT NULL,
+    state         TEXT NOT NULL CHECK(state IN ('ok','unreadable','no_entities')),
+    ner_json      TEXT NOT NULL,
+    triples_json  TEXT NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (text_sha256, extractor_id)
+) WITHOUT ROWID;
+"
+    };
+}
+
+pub(crate) const OPENIE_CACHE: &str = openie_cache!();
+
 /// Schema version 1. `tg_documents.doc_id` references `source_files(file_id)`
 /// with ON DELETE CASCADE, so deleting a source file row removes its graph
 /// document, passages and their links in the same transaction (the host pool
 /// runs with `PRAGMA foreign_keys=ON`). Orphaned facts, entities and OpenIE
 /// cache rows are swept by `delete_document`.
-pub const SCHEMA_V1: &str = "
+pub const SCHEMA_V1: &str = concat!("
 CREATE TABLE tg_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 INSERT INTO tg_meta(key, value) VALUES
     ('schema_version', '1'),
@@ -119,13 +136,4 @@ CREATE TABLE tg_synonyms (
 ) WITHOUT ROWID;
 CREATE INDEX tg_synonyms_b ON tg_synonyms(entity_b);
 
-CREATE TABLE tg_openie_cache (
-    text_sha256   TEXT NOT NULL,
-    extractor_id  TEXT NOT NULL,
-    state         TEXT NOT NULL CHECK(state IN ('ok','unreadable','no_entities')),
-    ner_json      TEXT NOT NULL,
-    triples_json  TEXT NOT NULL,
-    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
-    PRIMARY KEY (text_sha256, extractor_id)
-) WITHOUT ROWID;
-";
+", openie_cache!());

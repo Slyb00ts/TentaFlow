@@ -323,7 +323,11 @@ impl NodeAdapter for RagFollowupNodeAdapter {
         else {
             return Ok(out);
         };
-        let stored = match ctx.history.conversation(&session, MAX_READ_MESSAGES).await {
+        let stored = match ctx
+            .history
+            .conversation(&session, MAX_READ_MESSAGES, Some(ctx))
+            .await
+        {
             Ok(stored) => stored,
             Err(e) => {
                 tracing::warn!(node = %node.id, "conversation unreadable, searching with the message: {e:#}");

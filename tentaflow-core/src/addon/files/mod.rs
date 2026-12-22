@@ -16,6 +16,7 @@
 // =============================================================================
 
 pub mod access;
+pub mod archive;
 pub mod cache;
 pub mod fetch;
 pub mod gc;
@@ -203,23 +204,36 @@ pub fn valid_sha(sha: &str) -> bool {
 }
 
 /// Why a file call failed. Never carries file names or bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+#[cbor(index_only)]
 pub enum FileError {
     /// No `[[file_store]]` of that name, or the permission is missing.
+    #[n(0)]
     NotDeclared,
     /// `file_grant_v1` outside a live browser action or panel open.
+    #[n(1)]
     NotUiCall,
     /// The instance keeps its SQL on another node (J25).
+    #[n(2)]
     RemoteStorage,
+    #[n(3)]
     Invalid,
+    #[n(4)]
     NotFound,
+    #[n(5)]
     Deleted,
+    #[n(6)]
     TooLarge,
     /// Above what a phone takes into the store.
+    #[n(7)]
     TooLargeOnPhone,
+    #[n(8)]
     MimeRefused,
+    #[n(9)]
     QuotaExceeded,
+    #[n(10)]
     RateLimited,
+    #[n(11)]
     Io,
 }
 

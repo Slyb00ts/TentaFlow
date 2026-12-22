@@ -332,8 +332,9 @@ impl AgentContextNodeAdapter {
     /// The note frames the content as DATA (a delegate's output), reinforcing the
     /// anti-injection rule already in the system prompt. Returns `None` when the
     /// mailbox is empty, otherwise the note and the runs it reports.
-    fn drain_mailbox(
+    async fn drain_mailbox(
         db: &crate::db::DbPool,
+        ctx: &ExecutionContext,
         session_id: Option<&str>,
         agent_id: &str,
         header: &str,
@@ -351,7 +352,14 @@ impl AgentContextNodeAdapter {
         for entry in repository::list_undelivered_mailbox_for_agent(db, agent_id)? {
             entries.insert(entry.id.clone(), entry);
         }
-        if entries.is_empty() {
+        // A continuation gets a new session. The source run is only an
+        // identifier, and delivery still requires its authenticated owner.
+        let continuation = ctx
+            .initial_envelope
+            .meta
+            .get("delegated_result_run")
+            .and_then(|id| id.as_str());
+        if entries.is_empty() && continuation.is_none() {
             return Ok(None);
         }
 
@@ -361,16 +369,50 @@ impl AgentContextNodeAdapter {
         note.push_str(&Self::sanitize_skill_field(header));
         note.push('\n');
         let mut runs = Vec::with_capacity(entries.len());
+        if let Some(run) = continuation {
+            let text = crate::project_studio::citations::DocumentAccess::for_receiver(db, run, ctx)
+                .await
+                .ok_or_else(|| anyhow!("agent_context: delegated result unavailable"))?;
+            let payload = Self::defuse_delimiters(text.trim());
+            note.push_str(&format!(
+                "\n--- delegated task (run {run}) ---\n{payload}\n"
+            ));
+            runs.push(run.to_owned());
+            repository::mark_mailbox_delivered_for_run(db, run)?;
+        }
         for entry in entries.values() {
+            if continuation == Some(entry.run_id.as_str()) {
+                continue;
+            }
+            let result;
+            let payload = if entry.document_protected {
+                let Some(text) = crate::project_studio::citations::DocumentAccess::for_receiver(
+                    db,
+                    &entry.run_id,
+                    ctx,
+                )
+                .await
+                else {
+                    // Someone else can run the same agent before the owner returns.
+                    continue;
+                };
+                result = text;
+                &result
+            } else {
+                &entry.payload
+            };
             // A result keeps its lines - a table or a list a sub-agent wrote is
             // unreadable on one line - and only loses the block's delimiter.
-            let payload = Self::defuse_delimiters(entry.payload.trim());
+            let payload = Self::defuse_delimiters(payload.trim());
             note.push_str(&format!(
                 "\n--- delegated task (run {}) ---\n{payload}\n",
                 entry.run_id
             ));
             runs.push(entry.run_id.clone());
             repository::mark_mailbox_delivered(db, &entry.id)?;
+        }
+        if runs.is_empty() {
+            return Ok(None);
         }
         note.push_str("</delegated_results>");
         Ok(Some((note, runs)))
@@ -500,10 +542,12 @@ impl NodeAdapter for AgentContextNodeAdapter {
         );
         let delegated_results = Self::drain_mailbox(
             service.db(),
+            ctx,
             ctx.session_id.as_deref(),
             &agent.id,
             delegated_header,
-        )?;
+        )
+        .await?;
         let may_spawn = tool_specs
             .iter()
             .any(|spec| spec.name == "core.agent_spawn");
@@ -753,7 +797,11 @@ impl NodeAdapter for AgentContextNodeAdapter {
             Some(id) => id.to_string(),
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
-                let prompt = envelope.payload.as_text().unwrap_or("").to_string();
+                let prompt = if ctx.has_private_documents() {
+                    ""
+                } else {
+                    envelope.payload.as_text().unwrap_or("")
+                };
                 // §2.5 - this block IS the run's entry point, so the row is
                 // stamped from the flow's own server-minted provenance. Not from
                 // `envelope.meta`: every node can write meta, so a stamp taken
@@ -771,8 +819,8 @@ impl NodeAdapter for AgentContextNodeAdapter {
                             None
                         },
                         user_id: ctx.user_id.as_deref(),
-                        org_id: None,
-                        prompt: &prompt,
+                        org_id: ctx.org_id.as_deref(),
+                        prompt,
                         origin: ctx.origin.as_str(),
                         actor_kind: actor.kind().as_str(),
                         actor_id: actor.id(),
@@ -936,10 +984,72 @@ mod tests {
         assert_eq!(tool_names(&narrowed), ["core.skill_view", "core.task_complete"]);
     }
 
+    #[tokio::test]
+    async fn a_protected_result_survives_another_users_turn_without_becoming_visible() {
+        let pool = db();
+        let mut ctx = stub_ctx();
+        ctx.user_id = Some("owner".into());
+        ctx.org_id = Some("org".into());
+        let documents = crate::project_studio::citations::Documents::default();
+        documents.record("addon:journal/entries", "withdrawn");
+        ctx.settle.retain_documents(&documents);
+        let grant = crate::project_studio::citations::DocumentAccess::for_context(&ctx)
+            .unwrap()
+            .unwrap();
+        pool.write().unwrap().execute(
+            "INSERT INTO agent_runs (id,agent_id,user_id,org_id,status,prompt,result,document_access)
+             VALUES ('child','helper','owner','org','completed','','private summary',?1)",
+            [&grant],
+        ).unwrap();
+        repository::enqueue_mailbox(
+            &pool,
+            &crate::db::models::NewAgentMailboxEntry {
+                id: "message",
+                run_id: "child",
+                target_session_id: None,
+                target_agent_id: Some("common"),
+                payload: "",
+            },
+        )
+        .unwrap();
+        let run = repository::get_agent_run(&pool, "child").unwrap().unwrap();
+        assert!(run.result.is_none());
+        assert!(
+            repository::protected_agent_result(&pool, "child", "org", "other")
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            repository::protected_agent_result(&pool, "child", "other", "owner")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            repository::protected_agent_result(&pool, "child", "org", "owner").unwrap(),
+            Some(("private summary".into(), grant)),
+        );
+        for user in ["other", "owner"] {
+            ctx.user_id = Some(user.into());
+            assert!(AgentContextNodeAdapter::drain_mailbox(
+                &pool,
+                &ctx,
+                None,
+                "common",
+                DELEGATED_RESULTS_TEMPLATE,
+            )
+            .await
+            .unwrap()
+            .is_none());
+            let pending = repository::list_undelivered_mailbox_for_agent(&pool, "common").unwrap();
+            assert_eq!(pending.len(), 1);
+            assert!(pending[0].document_protected && pending[0].payload.is_empty());
+        }
+    }
+
     /// A mailbox payload cannot break out of the delegated-results block - its
     /// delimiter and newlines are defused (§3.10), like the skills index.
-    #[test]
-    fn mailbox_payload_cannot_break_out_of_the_block() {
+    #[tokio::test]
+    async fn mailbox_payload_cannot_break_out_of_the_block() {
         let pool = db();
         repository::enqueue_mailbox(
             &pool,
@@ -954,10 +1064,12 @@ mod tests {
         .expect("enqueue");
         let note = AgentContextNodeAdapter::drain_mailbox(
             &pool,
+            &stub_ctx(),
             None,
             "agent-x",
             DELEGATED_RESULTS_TEMPLATE,
         )
+        .await
         .expect("drain")
         .expect("note")
         .0;

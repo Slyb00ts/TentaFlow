@@ -124,7 +124,7 @@ pub fn validate_namespace_name(name: &str) -> Result<()> {
 /// but allows uppercase to match the existing `addon_id` style used elsewhere
 /// (e.g. `Tentaflow.Vision.Adr`). 128-char cap.
 pub fn validate_addon_id(id: &str) -> Result<()> {
-    if id.is_empty() || id.len() > 128 {
+    if id.is_empty() || id.len() > 128 || matches!(id, "." | "..") {
         return Err(VectorError::InvalidNamespaceName(id.to_string()));
     }
     if !id
@@ -316,6 +316,14 @@ struct NamespaceKey {
     org_id: String,
     addon_id: String,
     namespace: String,
+}
+
+/// Automatic retirement may only remove the default directory belonging to
+/// the exact addon instance. Project stores may use a custom registered path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NamespaceLocation {
+    Addon,
+    Registered,
 }
 
 pub struct NamespaceManager {
@@ -1031,12 +1039,9 @@ impl NamespaceManager {
         Ok(new_count)
     }
 
-    /// Transactional BATCH upsert scoped to `(org_id, addon_id, namespace)`.
-    /// Counts only realistically-new `ref_id`s (those not already stored) toward
-    /// the per-tenant quota, in a SINGLE `IMMEDIATE` transaction, then runs ONE
-    /// batched backend insert (zvec builds its HNSW graph from all docs at once).
-    /// A backend failure rolls the transaction back so the cached count and the
-    /// index stay consistent. Returns the new namespace count.
+    /// Count new refs and enforce the per-tenant quota in a single IMMEDIATE
+    /// transaction across all native write batches. A backend failure rolls
+    /// back the cached count. The caller handles any partially written refs.
     ///
     /// All items target the same namespace/dim/metric/schema; per-item `ref_id`,
     /// `vector`, `fields` and `sparse` come from `items`.
@@ -1365,11 +1370,16 @@ impl NamespaceManager {
         Ok(())
     }
 
-    /// Admin op - drops both the DB row and the on-disk file. Not exposed to
-    /// addons (no host function); reached from the CLI in a later phase.
-    /// Idempotent: missing row / missing file are both treated as success so
-    /// the operation can be retried after a partial failure.
-    pub fn delete_namespace(&self, org_id: &str, addon_id: &str, namespace: &str) -> Result<()> {
+    /// Keep a durable retry record until the data has gone. A missing file
+    /// after a crash between removal and the SQL commit is already clean.
+    pub fn delete_namespace(
+        &self,
+        org_id: &str,
+        addon_id: &str,
+        namespace: &str,
+        location: NamespaceLocation,
+    ) -> Result<()> {
+        use rusqlite::OptionalExtension;
         validate_org_id(org_id)?;
         validate_addon_id(addon_id)?;
         validate_namespace_name(namespace)?;
@@ -1378,46 +1388,88 @@ impl NamespaceManager {
             addon_id: addon_id.to_string(),
             namespace: namespace.to_string(),
         };
-        // Not while another caller opens or creates the same collection: its
-        // directory would vanish under it, or be recreated under ours.
         let gate = self.open_gate(&key);
         let _open = gate.lock();
-        self.backends.remove(&key);
-
-        let path = {
-            let conn = self
-                .pool
-                .write()
-                .map_err(|_| VectorError::Db("pool mutex poisoned".into()))?;
-            let path: Option<String> = conn
-                .query_row(
-                    "SELECT file_path FROM addon_vector_namespaces \
-                     WHERE addon_id = ?1 AND namespace = ?2 AND org_id = ?3",
-                    rusqlite::params![addon_id, namespace, org_id],
-                    |r| r.get(0),
-                )
-                .ok();
-            conn.execute(
-                "DELETE FROM addon_vector_namespaces \
+        let path: Option<String> = self
+            .pool
+            .read()
+            .map_err(|_| VectorError::Db("pool mutex poisoned".into()))?
+            .query_row(
+                "SELECT file_path FROM addon_vector_namespaces \
                  WHERE addon_id = ?1 AND namespace = ?2 AND org_id = ?3",
                 rusqlite::params![addon_id, namespace, org_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| VectorError::Db(e.to_string()))?;
+        let Some(path) = path else {
+            self.backends.remove(&key);
+            return Ok(());
+        };
+        let path = PathBuf::from(path);
+        if location == NamespaceLocation::Addon {
+            self.check_addon_location(&key, &path)?;
+            self.backends
+                .remove_if(&key, |_, be| Arc::strong_count(be) == 1);
+            if self.backends.contains_key(&key) {
+                return Err(VectorError::Backend("namespace still in use".into()));
+            }
+        } else {
+            self.backends.remove(&key);
+        }
+
+        // A zvec collection is a directory. Older collections can be files.
+        let remove = match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&path),
+            Ok(_) => std::fs::remove_file(&path),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        };
+        remove.map_err(|source| VectorError::Io {
+            path: Some(path.clone()),
+            source,
+        })?;
+        self.pool
+            .write()
+            .map_err(|_| VectorError::Db("pool mutex poisoned".into()))?
+            .execute(
+                "DELETE FROM addon_vector_namespaces \
+                 WHERE addon_id = ?1 AND namespace = ?2 AND org_id = ?3 AND file_path = ?4",
+                rusqlite::params![addon_id, namespace, org_id, path.to_string_lossy()],
             )
             .map_err(|e| VectorError::Db(e.to_string()))?;
-            path.map(PathBuf::from)
-        };
+        Ok(())
+    }
 
-        if let Some(p) = path {
-            if p.exists() {
-                // A zvec namespace is a collection *directory* on disk.
-                let res = if p.is_dir() {
-                    std::fs::remove_dir_all(&p)
-                } else {
-                    std::fs::remove_file(&p)
-                };
-                res.map_err(|e| VectorError::Io {
-                    path: Some(p),
-                    source: e,
-                })?;
+    fn check_addon_location(&self, key: &NamespaceKey, path: &Path) -> Result<()> {
+        let expected = self.file_path_for(&key.org_id, &key.addon_id, &key.namespace)?;
+        if path != expected {
+            return Err(VectorError::Db(
+                "namespace outside its addon directory".into(),
+            ));
+        }
+        let root = self
+            .root_override
+            .clone()
+            .unwrap_or_else(crate::paths::orgs_dir);
+        let mut current = root.clone();
+        let relative = expected
+            .strip_prefix(&root)
+            .map_err(|_| VectorError::Db("namespace outside its data root".into()))?;
+        for component in relative.components() {
+            current.push(component);
+            match std::fs::symlink_metadata(&current) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(VectorError::Db("symlink in addon namespace path".into()));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(source) => {
+                    return Err(VectorError::Io {
+                        path: Some(current),
+                        source,
+                    })
+                }
             }
         }
         Ok(())
@@ -1430,6 +1482,8 @@ impl NamespaceManager {
 
 #[cfg(test)]
 mod tests {
+    mod recall;
+
     use super::*;
     use rusqlite::Connection;
     use std::sync::Arc;
@@ -1504,13 +1558,24 @@ mod tests {
     ///   -> 1 5 3 2 8 4 7 6 (no ties).
     #[test]
     fn rust_fusion_orders_like_zvec_rrf() {
-        use super::super::doc_vectors::{
-            fuse_weighted_rrf, search_namespace, RankedList,
-        };
-        use tentaflow_sdk_spec::Fusion;
+        use super::super::doc_vectors::{fuse_weighted_rrf, search_namespace, RankedList};
+        use tentaflow_sdk_spec::{FieldValue, Fusion};
         let (_dir, mgr) = mgr();
+        let fields = [FieldSpec {
+            name: "doc_id".into(),
+            field_type: FieldType::Str,
+            indexed: true,
+        }];
         let be = mgr
-            .get_or_create(ORG_A, "ps-rrf", "passages", 4, Metric::Cosine, &[], true)
+            .get_or_create(
+                ORG_A,
+                "ps-rrf",
+                "passages",
+                4,
+                Metric::Cosine,
+                &fields,
+                true,
+            )
             .unwrap();
         let word_order = [5u64, 1, 8, 3, 7, 2, 6, 4];
         for doc in 1..=8u64 {
@@ -1519,7 +1584,10 @@ mod tests {
             be.upsert(
                 doc,
                 &[angle.cos(), angle.sin(), 0.0, 0.0],
-                &[],
+                &[Field {
+                    name: "doc_id".into(),
+                    value: FieldValue::Str(doc.to_string()),
+                }],
                 Some(&SparseVector {
                     indices: vec![7],
                     values: vec![0.9 - 0.1 * position as f32],
@@ -1561,6 +1629,14 @@ mod tests {
         );
         assert_eq!(fused.iter().map(|f| f.hit.ref_id).collect::<Vec<_>>(), zvec);
 
+        // The best word hit is on the second filter page, while the
+        // nearest dense hit is on the first. Page-local ranks cannot merge.
+        let ids: Vec<_> = (1..=4)
+            .chain(9..=516)
+            .chain(5..=8)
+            .map(|id| id.to_string())
+            .collect();
+        let docs: Vec<_> = ids.iter().map(String::as_str).collect();
         let searched = search_namespace(
             &mgr,
             ORG_A,
@@ -1571,13 +1647,122 @@ mod tests {
             &[],
             8,
             None,
+            Some(&docs),
             &[],
             false,
         )
         .unwrap();
+        assert_eq!(searched.dense_metric, None);
+        let searched = searched.hits;
         assert_eq!(searched.iter().map(|h| h.ref_id).collect::<Vec<_>>(), zvec);
         assert_eq!(searched[0].score, 0.0, "the best hit is at distance 0");
         assert!(searched.windows(2).all(|w| w[0].score <= w[1].score));
+    }
+
+    #[test]
+    fn prefiltered_vectors_match_the_authorized_full_scan() {
+        use super::super::doc_vectors::search_namespace;
+        use tentaflow_sdk_spec::{FieldValue, Filter};
+
+        let (_dir, mgr) = mgr();
+        let fields = [("doc_id", FieldType::Str), ("acl_class", FieldType::Int)].map(
+            |(name, field_type)| FieldSpec {
+                name: name.into(),
+                field_type,
+                indexed: true,
+            },
+        );
+        let be = mgr
+            .get_or_create(
+                ORG_A,
+                "kn-corpus",
+                "passages",
+                4,
+                Metric::Cosine,
+                &fields,
+                false,
+            )
+            .unwrap();
+        let mut rows = Vec::new();
+        let mut documents = Vec::new();
+        let mut expected = Vec::new();
+        for n in 1..=1600u64 {
+            let id = format!("note-{n}");
+            let class = (n % 11) as i64;
+            // Keep the closest vectors out of the selected folder. Within
+            // the folder, the best available rows span multiple query pages.
+            let angle = if n % 5 == 0 {
+                0.01
+            } else {
+                0.4 + (n * 911 % 1601) as f32 * 0.001
+            };
+            let vector = [angle.cos(), angle.sin(), 0.0, 0.0];
+            if n % 5 != 0 {
+                documents.push(id.clone());
+                if class == 2 || class == 7 {
+                    expected.push((1.0 - vector[0], n));
+                }
+            }
+            rows.push((
+                n,
+                vector,
+                [
+                    Field {
+                        name: "doc_id".into(),
+                        value: FieldValue::Str(id),
+                    },
+                    Field {
+                        name: "acl_class".into(),
+                        value: FieldValue::Int(class),
+                    },
+                ],
+            ));
+        }
+        let items: Vec<_> = rows
+            .iter()
+            .map(|(id, vector, fields)| UpsertItem {
+                ref_id: *id,
+                vector,
+                fields,
+                sparse: None,
+            })
+            .collect();
+        be.upsert_batch(&items).unwrap();
+        expected.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let wanted: HashSet<_> = expected.iter().take(20).map(|p| p.1).collect();
+        let documents: Vec<_> = documents.iter().map(String::as_str).collect();
+        let search = |ids: &[&str]| {
+            search_namespace(
+                &mgr,
+                ORG_A,
+                "kn-corpus",
+                "passages",
+                &[1., 0., 0., 0.],
+                None,
+                &[],
+                20,
+                Some(&Filter::In(
+                    "acl_class".into(),
+                    vec![FieldValue::Int(2), FieldValue::Int(7)],
+                )),
+                Some(ids),
+                &[],
+                false,
+            )
+            .unwrap()
+            .hits
+        };
+        let actual: HashSet<_> = search(&documents)
+            .into_iter()
+            .map(|hit| hit.ref_id)
+            .collect();
+        assert_eq!(actual.len(), 20);
+        assert!(actual.iter().all(|n| n % 5 != 0 && matches!(n % 11, 2 | 7)));
+        assert!(
+            wanted.intersection(&actual).count() >= 19,
+            "recall of the nearest 20 fell below 95%"
+        );
+        assert!(search(&[]).is_empty());
     }
 
     /// Sciezka wzgledna i traversal sa odrzucane: `file_path` laduje w rejestrze

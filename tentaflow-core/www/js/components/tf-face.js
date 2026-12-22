@@ -54,13 +54,14 @@ const FACE_WIDTH_SCALE = 0.849;
 const NOSE_WIDTH_SCALE = 0.88;
 const NOSE_CENTER_X = -0.055;
 
+function smooth(low, high, value) {
+  const t = Math.max(0, Math.min(1, (value - low) / (high - low)));
+  return t * t * (3 - 2 * t);
+}
+
 // Capture-space bounds isolate the nose; smooth edges avoid creases where it
 // joins the cheeks. Fixed weights keep the same transform during mimicry.
 const NOSE_SCALES = (() => {
-  const smooth = (low, high, value) => {
-    const t = Math.max(0, Math.min(1, (value - low) / (high - low)));
-    return t * t * (3 - 2 * t);
-  };
   return Float32Array.from({ length: NUM_VERTICES }, (_, i) => {
     const j = i * 3;
     const x = BASE_POSITIONS[j] - NOSE_CENTER_X;
@@ -791,6 +792,7 @@ class TfFace extends HTMLElement {
     s.speechEnvelope = 0;
     s.speechEmphasis = 0;
     s.nextEmphasisAt = 0;
+    if (this._portrait) this._resetPortraitMotion();
     for (const key of Object.keys(s.modeWeights)) s.modeWeights[key] = key === s.uiMode ? 1 : 0;
     for (const key of Object.keys(s.mimicry)) {
       s.mimicry[key] = 0;
@@ -850,12 +852,20 @@ class TfFace extends HTMLElement {
     if (!inside) {
       this._state.targetYaw = 0;
       this._state.targetPitch = 0;
+      if (this._portrait) this._portrait.motion.pointerUntil = 0;
       return;
     }
     const mx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
     const my = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
     this._state.targetYaw = mx * 0.25;
-    this._state.targetPitch = -my * 0.18;
+    // The portrait projects positive Y upward, the base mesh projects it downward.
+    this._state.targetPitch = (this._portrait ? my : -my) * 0.18;
+    if (this._portrait) {
+      const pose = this._portrait.motion;
+      pose.pointerX = mx;
+      pose.pointerY = -my;
+      pose.pointerUntil = this._state.phase + 1.2;
+    }
   }
 
   _handleDeviceOrientation(e) {
@@ -919,7 +929,348 @@ class TfFace extends HTMLElement {
     window.addEventListener('click', handler);
   }
 
+  setListenAmplitude(level) {
+    if (this._portrait) this._portrait.listen = level;
+  }
+
+  // Bounds are fractions of the canvas. The chat canvas extends outside
+  // its viewport, and the meeting status label covers part of the frame.
+  setStageBounds(width, top, bottom) {
+    if (this._portrait && bottom > top && width > 0) {
+      this._portrait.stage = { width, top, bottom };
+    }
+  }
+
+  reactToSpeech(text, reply = false, delayMs = 0) {
+    if (!this._portrait || !text || this._state.reducedMotion) return;
+    const cue = this._portrait.expression(text, reply);
+    if (!cue) return;
+    if (reply && this._portrait.motion.until > this._state.phase) return;
+    this.react(cue, delayMs);
+  }
+
+  react(cue, delayMs = 0) {
+    if (!this._portrait || this._state.reducedMotion) return;
+    const pose = this._portrait.motion;
+    const duration = { dance: 9.6, angry: 3.2, laugh: 2.45, surprise: 1.75, smile: 3.1 }[cue];
+    if (cue === 'stop') {
+      pose.until = this._state.phase;
+    } else if (duration) {
+      pose.cue = cue;
+      pose.start = this._state.phase + delayMs / 1000;
+      pose.until = pose.start + duration;
+    }
+  }
+
+  _tickExpression(dt, m) {
+    const pose = this._portrait.motion;
+    const t = this._state.phase;
+    const elapsed = t - pose.start;
+    const remaining = pose.until - t;
+    const cue = elapsed >= 0 && remaining > 0 ? pose.cue : '';
+    const intensity = smooth(0, 0.24, elapsed) * smooth(0, 0.6, remaining);
+    const pulse = 0.5 + 0.5 * Math.sin(17 * elapsed + 0.5 * Math.sin(6 * elapsed));
+    const laugh = cue === 'laugh' ? intensity : 0;
+    const anger = cue === 'angry' ? intensity : 0;
+    const surprise = cue === 'surprise' ? intensity : 0;
+    const smile = cue === 'smile' ? intensity : 0;
+    const dance = cue === 'dance';
+    const target = dance ? smooth(0, 0.92, elapsed) * smooth(0, 1, remaining) : 0;
+    pose.zoom += (target - pose.zoom) * (1 - Math.exp(-dt / 0.085));
+    if (dance || pose.zoom > 0.001) pose.beat += dt * Math.PI * 2 * 1.85;
+    else pose.beat = 0;
+    const weight = smooth(0.35, 0.95, pose.zoom);
+    pose.sway = weight * Math.sin(pose.beat / 2);
+    pose.bounce = weight * (0.5 - 0.5 * Math.cos(pose.beat));
+    pose.laugh += (laugh * pulse - pose.laugh) * (1 - Math.exp(-dt / 0.055));
+    if (pose.laugh < 0.0001) pose.laugh = 0;
+    pose.tension += (anger - pose.tension) * (1 - Math.exp(-dt / 0.09));
+    m.smile = (m.smile + 0.26 * smile + 0.29 * laugh + 0.16 * weight) * (1 - anger);
+    m.angry += anger * 0.88;
+    m.frown += anger * 0.34;
+    m.eyebrow_left += surprise * 0.46 + 0.12 * smile;
+    m.eyebrow_right += surprise * 0.4 + 0.07 * laugh;
+    const squint = (0.29 + pulse * 0.22) * laugh + 0.13 * smile + 0.17 * anger;
+    m.blink_left += (1 - m.blink_left) * squint;
+    m.blink_right += (1 - m.blink_right) * squint;
+    // Keep articulation dominant when laughing over a voiced phrase.
+    const quiet = 1 - Math.min(1, this._state.speechEnvelope * 3);
+    m.mouth_open += quiet * (0.09 * surprise + (0.055 + 0.105 * pulse) * laugh);
+    m.vis_oo += quiet * 0.18 * surprise;
+  }
+
+  _projectBody(cx, cy, size) {
+    const rig = this._portrait;
+    const pose = rig.motion;
+    const weight = smooth(0.35, 0.95, pose.zoom);
+    const phase = pose.beat;
+    const sway = pose.sway;
+    const drop = 0.046 * pose.bounce;
+    const hip = 0.085 * sway;
+    const shoulders = 0.047 * weight * Math.sin(phase / 2 - 0.65);
+    const twist = 0.24 * weight * Math.sin(phase / 2 + 0.5);
+    const headX = shoulders + 0.022 * weight * Math.sin(phase - 0.4);
+    const headY = -drop + 0.007 * pose.laugh;
+    const full = pose.zoom > 0.001;
+    rig.edges = full ? rig.body.full : rig.body.close;
+    const base = rig.points.length;
+    const phrase = 0.5 - 0.5 * Math.cos(phase / 8);
+    const axisLength = Math.hypot(0.19, 1, 0.124);
+    const ax = -0.19 / axisLength, ay = 1 / axisLength, az = -0.124 / axisLength;
+    const arms = weight || pose.laugh ? [-1, 1].map(side => {
+      const beat = phase / 2 + (side < 0 ? Math.PI : 0);
+      // Lead with the clavicle. The upper arm follows the torso, then the
+      // forearm and finally the relaxed hand arrive at the accent.
+      const reach = 0.5 + 0.5 * Math.sin(phase / 4 - 0.7);
+      const lift = 0.5 + 0.5 * Math.sin(beat - 0.55);
+      const roll = weight * (0.32 + 0.58 * reach + 0.26 * Math.sin(beat - 0.85));
+      const pitch = weight * (0.10 + 0.27 * Math.sin(beat - 0.1) + 0.12 * phrase);
+      const sin = Math.sin(roll), cos = Math.cos(roll), k = 1 - cos;
+      return {
+        step: weight * Math.max(0, -Math.sin(beat - 0.48)),
+        shrug: weight * (0.016 * lift + 0.008 * Math.sin(beat + 0.14)),
+        protract: weight * 0.019 * Math.cos(beat - 0.2),
+        raise: weight * (0.13 + 0.55 * lift + 0.46 * reach),
+        flex: weight * (0.96 + 0.39 * Math.sin(beat - 1.24) + 0.29 * phrase
+          - 0.24 * Math.sin(phase / 4 - 0.9)),
+        curl: weight * (0.29 - 0.12 * Math.sin(beat - 1.65)),
+        pronation: weight * (0.32 + 0.29 * Math.sin(beat - 1.48)),
+        wrist: weight * (0.15 * Math.sin(beat - 1.84) - 0.12),
+        // Rodrigues rotation about the shoulder-to-elbow line.
+        xx: cos + ax * ax * k, xy: ax * ay * k - az * sin, xz: ax * az * k + ay * sin,
+        yx: ay * ax * k + az * sin, yy: cos + ay * ay * k, yz: ay * az * k - ax * sin,
+        zx: az * ax * k - ay * sin, zy: az * ay * k + ax * sin, zz: cos + az * az * k,
+        cp: Math.cos(pitch), sp: Math.sin(pitch),
+      };
+    }) : null;
+    const vertices = rig.body.vertices;
+    for (let j = 0; j < vertices.length; j++) {
+      const p = vertices[j];
+      if (!full && p.y < 1.2) continue;
+      let { x, y, z } = p;
+      const side = x < 0 ? -1 : 1;
+      const i = j + base;
+      if (p.arm > 0 && !weight) this._normalZ[i] = p.visibility;
+      if (arms) {
+        const arm = arms[side < 0 ? 0 : 1];
+        const step = arm.step;
+        const leg = (1 - p.arm) * (1 - smooth(0.83, 1.04, y));
+        const planted = p.arm || p.hair ? 1 : smooth(0.12, 0.94, y);
+        const knee = 1 - smooth(0, 0.43, Math.abs(y - 0.53));
+        const spine = p.hair ? 1 : smooth(0.97, 1.43, y + p.arm * 0.65);
+        const rot = (2 * spine - 1) * twist * planted;
+        if (p.arm > 0 && weight) {
+          // Rotate in bone space. Only the joint cuffs interpolate angles,
+          // keeping the limb cross sections and bone lengths intact.
+          const wrist = arm.wrist * (1 - smooth(0.984, 1.027, y));
+          const elbow = arm.flex * (1 - smooth(1.115, 1.187, y));
+          const raise = arm.raise * p.arm;
+          const cw = Math.cos(wrist), sw = Math.sin(wrist);
+          const ce = Math.cos(elbow), se = Math.sin(elbow);
+          const ca = Math.cos(raise), sa = Math.sin(raise);
+          const { cp, sp } = arm;
+          // Relax the fingers towards the palm and distribute pronation
+          // along the radius instead of spinning the hand at the wrist.
+          const curl = arm.curl * (1 - smooth(0.90, 0.936, y));
+          const cc = Math.cos(curl), sc = Math.sin(curl);
+          const palm = side * x - 0.245;
+          const finger = y - 0.924;
+          const handX = palm * cc + finger * sc;
+          const handY = finger * cc - palm * sc + 0.924 - 1.002;
+          const turn = arm.pronation * (1 - smooth(1.002, 1.15, y));
+          const ct = Math.cos(turn), st = Math.sin(turn);
+          const h = handY * cw + (z - 0.027) * sw + 1.002 - 1.15;
+          const handZ = (z - 0.027) * cw - handY * sw;
+          const u = handX * ct - handZ * st + 0.245 - 0.162;
+          const d = handZ * ct + handX * st + 0.027;
+          const v = h * ce + d * se + 1.15 - 1.408;
+          const depth = d * ce - h * se + 0.032;
+          const out = u + p.arm * (arm.xx * u + arm.xy * v + arm.xz * depth - u);
+          const up = v + p.arm * (arm.yx * u + arm.yy * v + arm.yz * depth - v);
+          const front = depth + p.arm * (arm.zx * u + arm.zy * v + arm.zz * depth - depth);
+          const raised = out * sa + up * ca;
+          x = side * (0.162 + out * ca - up * sa);
+          y = 1.408 + raised + p.arm * (raised * (cp - 1) + front * sp + arm.shrug);
+          z = front - 0.032 + p.arm * (front * (cp - 1) - raised * sp + arm.protract);
+
+          // Re-evaluate the visible side of the mesh as the forearm turns.
+          const handNX = side * p.nx * cc + p.ny * sc;
+          const handNY = p.ny * cc - side * p.nx * sc;
+          const handNZ = p.nz * cw - handNY * sw;
+          const normalUp = handNY * cw + p.nz * sw;
+          const normalDepth = handNZ * ct + handNX * st;
+          const nx = handNX * ct - handNZ * st;
+          const ny = normalUp * ce + normalDepth * se;
+          const nz = normalDepth * ce - normalUp * se;
+          const tx = arm.xx * nx + arm.xy * ny + arm.xz * nz;
+          const ty = arm.yx * nx + arm.yy * ny + arm.yz * nz;
+          const tz = arm.zx * nx + arm.zy * ny + arm.zz * nz;
+          const facing = tz * cp - (tx * sa + ty * ca) * sp;
+          const visible = facing * Math.cos(rot) - side * (tx * ca - ty * sa) * Math.sin(rot);
+          const blend = weight * p.arm * (1 - 0.82 * smooth(1.31, 1.41, p.y));
+          this._normalZ[i] = p.visibility + blend * (visible - p.visibility);
+        }
+        const rotated = x * Math.cos(rot) + z * Math.sin(rot);
+        z = z * Math.cos(rot) - x * Math.sin(rot);
+        x = rotated + planted * (hip + (shoulders - hip) * spine);
+        x += side * leg * (0.068 * step * (1 - planted) + 0.025 * knee * pose.bounce);
+        y += planted * (-drop + 0.007 * pose.laugh * spine)
+          + leg * (1 - planted) * 0.04 * step
+          + (1 - p.arm) * 0.011 * side * sway * (1 - spine) * planted;
+        z += leg * knee * (0.085 * pose.bounce + 0.042 * step);
+        const neck = smooth(1.41, 1.49, p.y) * (1 - p.arm);
+        x += neck * (headX + p.x - x);
+        y += neck * (headY + p.y - y);
+      }
+      this._projX[i] = cx + size * x;
+      this._projY[i] = cy - size * (y - 1.634);
+      this._projZ[i] = z / 0.23;
+    }
+    return [cx + size * headX, cy - size * headY];
+  }
+
+  setPortrait({ points, regions, prepareBody, expression }) {
+    const body = prepareBody();
+    const count = points.length + body.vertices.length;
+    const nose = new Float32Array(count);
+    const base = new Float32Array(count * 3);
+    this._workVertices = new Float32Array(count * 3);
+    this._projX = new Float32Array(count);
+    this._projY = new Float32Array(count);
+    this._projZ = new Float32Array(count);
+    this._normalZ = new Float32Array(count);
+    for (let i = 0; i < points.length; i++) {
+      this._normalZ[i] = points[i][4];
+      nose[i] = points[i][5];
+      base[i * 3 + 1] = points[i][6];
+    }
+    // Build smooth tissue masks once in the neutral pose. Hair and neck overlap
+    // the skin in projection but must never inherit lip or eyelid deformation.
+    const jaw = new Float32Array(count);
+    const cheek = new Float32Array(count);
+    const brow = new Float32Array(count);
+    const lip = new Float32Array(count);
+    const head = new Float32Array(count);
+    const bell = (v, width) => Math.exp(-((v / width) ** 2));
+    for (let i = 0; i < points.length; i++) {
+      const [x, y, z] = points[i];
+      const neck = i >= regions.neck[0] && i < regions.neck[1];
+      const hair = i >= regions.hair[0] && i < regions.hair[1];
+      head[i] = neck ? 0.7 * smooth(-0.15, -0.07, y)
+        : hair ? 0.25 + 0.75 * smooth(-0.15, -0.045, y) : 1;
+      if (neck || hair || (i >= regions.eyes[0] && i < regions.eyes[1])) continue;
+      const side = Math.abs(x + 0.002);
+      const front = smooth(0.012, 0.058, z);
+      jaw[i] = smooth(0.047 - side * 0.35, 0.078, -y) * smooth(0.005, 0.045, z);
+      cheek[i] = front * bell(side - 0.039, 0.023) * bell(y + 0.012, 0.031);
+      brow[i] = Math.max(points[i][11] / 0.005,
+        front * bell(side - 0.029, 0.029) * bell(y - 0.042, 0.016));
+      lip[i] = front * bell(side, 0.025) * bell(y + 0.05, 0.013);
+    }
+    for (let j = 0; j < body.vertices.length; j++) {
+      this._normalZ[points.length + j] = body.vertices[j].visibility;
+      nose[points.length + j] = 1;
+    }
+    this._portrait = { points, body, edges: body.close, expression, nose, base, regions,
+      stage: { width: 1, top: 0, bottom: 1 },
+      jaw, cheek, brow, lip, head, listen: 0 };
+    Object.assign(this._state.mimicry, { nod: 0, interest: 0 });
+    for (const key of ['nod', 'interest']) {
+      this._mimicryTarget[key] = 0;
+      this._mimicryVelocity[key] = 0;
+    }
+    this._resetPortraitMotion();
+  }
+
+  _resetPortraitMotion() {
+    this._portrait.motion = {
+      cue: '', start: 0, until: 0, zoom: 0, beat: 0, sway: 0, bounce: 0, tension: 0, laugh: 0,
+      gazeX: 0, gazeY: 0, aimX: 0, aimY: 0, nextLook: 0, mode: null,
+      pointerX: 0, pointerY: 0, pointerUntil: 0,
+      yaw: 0, pitch: 0, roll: 0, nextResponse: 0, attention: 0,
+    };
+  }
+
+  _tickPortrait(dt, m) {
+    const s = this._state;
+    const pose = this._portrait.motion;
+    const t = s.phase;
+    const w = s.modeWeights;
+    const thinking = s.uiMode === 'think';
+    const changed = pose.mode !== s.uiMode;
+    if (changed || t >= pose.nextLook) {
+      // The eyes acquire a target before the head follows. During a response
+      // most fixations stay near the camera, with occasional glances away.
+      const away = thinking || (!changed && Math.random() < 0.25);
+      const side = Math.random() < 0.5 ? -1 : 1;
+      pose.aimX = side * (away ? 0.65 + Math.random() * 0.35 : Math.random() * 0.22);
+      pose.aimY = thinking ? 0.7 : away ? -0.38 : Math.random() * 0.32 - 0.16;
+      pose.nextLook = t + (away && !thinking ? 0.42 : 1.3) + Math.random() * (away ? 0.8 : 2);
+      pose.mode = s.uiMode;
+    }
+    const follow = (key, target, tau) => {
+      pose[key] += (target - pose[key]) * (1 - Math.exp(-dt / tau));
+    };
+    const tracking = t < pose.pointerUntil;
+    follow('gazeX', tracking ? pose.pointerX : pose.aimX, 0.038);
+    follow('gazeY', tracking ? pose.pointerY : pose.aimY, 0.044);
+    follow('attention', w.listen * this._portrait.listen, 0.22);
+    if (s.uiMode === 'listen' && (changed || pose.attention > 0.09) && t >= pose.nextResponse) {
+      this._scheduleAction(t, { bsKey: 'nod', peakValue: 0.72,
+        attack: 0.25, hold: 0.06, release: 0.42 });
+      this._scheduleAction(t, { bsKey: 'interest', peakValue: 0.6,
+        attack: 0.32, hold: 0.16, release: 0.88 });
+      pose.nextResponse = t + 3.2 + Math.random() * 2.4;
+    }
+    follow('yaw', pose.gazeX * 0.083, 0.32);
+    follow('pitch', -pose.gazeY * 0.057 + w.listen * 0.013, 0.27);
+    follow('roll', 0.036 * w.listen - 0.046 * w.think + 0.028 * pose.gazeX, 0.48);
+    m.angry += 0.23 * w.think;
+    m.eyebrow_left += 0.1 * w.think + 0.07 * s.speechEmphasis;
+    m.eyebrow_right += 0.04 * s.speechEmphasis;
+    m.smile += 0.05 * w.listen + 0.032 * w.speak;
+    this._tickExpression(dt, m);
+  }
+
   _applyBlendshapes(m) {
+    if (this._portrait) {
+      const rig = this._portrait;
+      const { points, motion, regions } = rig;
+      const dst = this._workVertices;
+      const open = 3.65 * m.mouth_open + 0.55 * m.vis_aa;
+      const purse = 3.6 * m.vis_oo - 1.85 * m.vis_ee;
+      const smile = m.smile + m.interest * 0.09 - m.frown;
+      const lift = smile * 2.3 + m.vis_ee * 0.65;
+      // Rotate the mandible around the ears, blending into the authored
+      // lip separation instead of pulling the entire lower face down.
+      const angle = open * 0.113;
+      const sin = Math.sin(angle), cos = Math.cos(angle) - 1;
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        const x = p[0], y = p[1], z = p[2];
+        const left = x < -0.002;
+        const sign = left ? -1 : 1;
+        const blink = left ? m.blink_left : m.blink_right;
+        const eye = i >= regions.eyes[0] && i < regions.eyes[1];
+        const gaze = eye ? 1 - blink : 0;
+        const brow = (left ? m.eyebrow_left : m.eyebrow_right) + m.interest * 0.15;
+        const arch = brow * 0.015 - m.angry * 0.011 * (1 - smooth(0.01, 0.045, Math.abs(x)));
+        const cheek = rig.cheek[i] * lift;
+        const corner = p[10] * (smile * 2.6 + m.vis_ee * 0.8);
+        const hinge = rig.jaw[i];
+        const lip = rig.lip[i];
+        dst[3 * i] = x - purse * p[8] + sign * (corner * 0.83 + cheek * 0.003)
+          + gaze * motion.gazeX * 0.00245;
+        dst[3 * i + 1] = y + hinge * (cos * y - sin * z)
+          - (1 - hinge) * open * p[7] + blink * p[9] + corner
+          + arch * rig.brow[i] + cheek * 0.006 + gaze * motion.gazeY * 0.00155
+          + lip * m.vis_ff * (p[7] > 0 ? 0.009 : -0.004);
+        dst[3 * i + 2] = z + hinge * (sin * y + cos * z)
+          + lip * (0.017 * m.vis_oo - 0.006 * m.vis_ee - 0.005 * m.vis_ff)
+          + cheek * 0.005 + rig.brow[i] * arch * 0.19;
+      }
+      return;
+    }
     const dst = this._workVertices;
     dst.set(RENDER_POSITIONS);
     const THRESHOLD = 1e-4;
@@ -967,6 +1318,37 @@ class TfFace extends HTMLElement {
   }
 
   _project(cx, cy, scale, yaw, pitch) {
+    if (this._portrait) {
+      const { points, head, motion } = this._portrait;
+      const active = !this._state.reducedMotion && this._state.yawOverride === null;
+      const turn = Math.max(-0.17, Math.min(0.17, yaw - 0.045 + (active ? motion.yaw + motion.sway * 0.086 : 0)));
+      const tilt = Math.max(-0.13, Math.min(0.13, pitch - PITCH_BASE_OFFSET
+        + (active ? motion.pitch + 0.085 * this._state.mimicry.nod
+          - 0.092 * motion.laugh + 0.055 * motion.tension + 0.069 * motion.bounce : 0)));
+      const roll = active ? motion.roll - motion.sway * 0.105 + 0.012 * Math.sin(this._state.phase * 0.82) : 0;
+      const sy = Math.sin(turn), cyaw = Math.cos(turn);
+      const sp = Math.sin(tilt), cp = Math.cos(tilt);
+      const sr = Math.sin(roll), cr = Math.cos(roll);
+      const zoom = active ? motion.zoom : 0;
+      const close = scale * 9.5 * 0.9;
+      const { width, top, bottom } = this._portrait.stage;
+      const full = Math.min(this._canvas.height * (bottom - top) / 2.04, this._canvas.width * width / 1.76);
+      const size = close * (full / close) ** zoom;
+      cy += (this._canvas.height * (top + bottom) * 0.5 - cy - 0.71 * size) * zoom;
+      [cx, cy] = this._projectBody(cx, cy, size);
+      const src = this._workVertices;
+      for (let i = 0; i < points.length; i++) {
+        const x = src[3 * i], y = src[3 * i + 1], z = src[3 * i + 2];
+        const rx = cyaw * x + sy * z;
+        const rz = cyaw * z - sy * x;
+        const ry = cp * y - sp * rz;
+        const weight = head[i];
+        this._projX[i] = cx + size * (x + weight * (cr * rx - sr * ry - x));
+        this._projY[i] = cy - size * (y + weight * (sr * rx + cr * ry - y));
+        this._projZ[i] = points[i][3] + (z - points[i][2] + weight * (sp * y + cp * rz - z)) / 0.105;
+      }
+      return;
+    }
     const sinY = Math.sin(yaw);
     const cosY = Math.cos(yaw);
     const sinP = Math.sin(pitch);
@@ -1034,6 +1416,9 @@ class TfFace extends HTMLElement {
   }
 
   _drawEdges(ctx, dpr) {
+    const edges = this._portrait?.edges ?? EDGES;
+    const noseScales = this._portrait?.nose ?? NOSE_SCALES;
+    const basePositions = this._portrait?.base ?? BASE_POSITIONS;
     const px = this._projX;
     const py = this._projY;
     const pz = this._projZ;
@@ -1041,11 +1426,12 @@ class TfFace extends HTMLElement {
     const tint = this._computeTintColor();
     const buckets = new Map();
 
-    for (let i = 0; i < EDGES.length; i++) {
-      const e = EDGES[i];
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i];
       const a = e[0];
       const b = e[1];
       const isContour = e[2];
+      if (this._portrait && py[a] > this._canvas.height && py[b] > this._canvas.height) continue;
       const visibility = (nz[a] + nz[b]) * 0.5;
 
       let t = (visibility + 0.3) / 1.3;
@@ -1063,15 +1449,21 @@ class TfFace extends HTMLElement {
       if (!isContour) alpha *= 0.5;
       // Counter the depth highlight locally so the nose matches the cheeks;
       // this also attenuates its glow, which shares the same draw buckets.
-      const noseWeight = (2 - NOSE_SCALES[a] - NOSE_SCALES[b])
+      const noseWeight = (2 - noseScales[a] - noseScales[b])
         / (2 * (1 - NOSE_WIDTH_SCALE));
       alpha *= 1 - noseWeight * 0.52;
       // Preserve the curved underside geometry while reducing the accumulated
       // brightness of its tightly packed interior edges.
       if (!isContour) {
-        const baseY = (BASE_POSITIONS[a * 3 + 1] + BASE_POSITIONS[b * 3 + 1]) * 0.5;
+        const baseY = (basePositions[a * 3 + 1] + basePositions[b * 3 + 1]) * 0.5;
         const underside = Math.max(0, Math.min(1, (baseY - 0.06) / 0.11));
         alpha *= 1 - noseWeight * underside * underside * (3 - 2 * underside) * 0.72;
+      }
+      if (this._portrait) {
+        const zoom = this._portrait.motion.zoom;
+        const head = a < this._portrait.points.length;
+        alpha *= 1 - zoom * (head ? 0.67 : 0.18);
+        if (i >= this._portrait.body.backStart) alpha *= zoom;
       }
       if (alpha < 0.01) continue;
 
@@ -1110,7 +1502,7 @@ class TfFace extends HTMLElement {
       gc.strokeStyle = `rgba(${tint.r},${tint.g},${tint.b},${al.toFixed(3)})`;
       gc.beginPath();
       for (let i = 0; i < arr.length; i++) {
-        const e = EDGES[arr[i]];
+        const e = edges[arr[i]];
         gc.moveTo(px[e[0]], py[e[0]]);
         gc.lineTo(px[e[1]], py[e[1]]);
       }
@@ -1129,7 +1521,7 @@ class TfFace extends HTMLElement {
       ctx.strokeStyle = `rgba(${tint.r},${tint.g},${tint.b},${al.toFixed(3)})`;
       ctx.beginPath();
       for (let i = 0; i < arr.length; i++) {
-        const e = EDGES[arr[i]];
+        const e = edges[arr[i]];
         ctx.moveTo(px[e[0]], py[e[0]]);
         ctx.lineTo(px[e[1]], py[e[1]]);
       }
@@ -1199,7 +1591,13 @@ class TfFace extends HTMLElement {
         bsKey: 'eyebrow', side: 'both', peakValue: 0.06 + energy * 0.06,
         attack: 0.16, hold: 0.08, release: 0.55,
       });
-      s.nextEmphasisAt = s.phase + 1.8 + Math.random() * 2;
+      if (this._portrait) {
+        this._scheduleAction(s.phase + 0.06, { bsKey: 'nod', peakValue: 0.3 + energy * 0.86,
+          attack: 0.18, hold: 0.025, release: 0.36 });
+        s.nextEmphasisAt = s.phase + 0.92 + Math.random() * 0.85;
+      } else {
+        s.nextEmphasisAt = s.phase + 1.8 + Math.random() * 2;
+      }
     }
   }
 
@@ -1250,6 +1648,7 @@ class TfFace extends HTMLElement {
       m.eyebrow_left = s.modeWeights.listen * 0.055 + s.modeWeights.think * 0.025;
       m.eyebrow_right = s.modeWeights.listen * 0.045;
       this._applySpeakMode(m, dt, nowMs);
+      if (this._portrait) this._tickPortrait(dt, m);
     }
     this._evalActions(t, m);
 

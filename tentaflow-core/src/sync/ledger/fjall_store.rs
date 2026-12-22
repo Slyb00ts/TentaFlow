@@ -735,12 +735,11 @@ impl FjallSyncLedgerStore {
         }
         // Only a ledger that survived the schema fence has rows this build can
         // decode, so the index is built here and not in `open_at`.
-        store.rebuild_pending_index()?;
+        store.rebuild_pending_index(&mut store.pending.lock())?;
         Ok(store)
     }
 
-    fn rebuild_pending_index(&self) -> LedgerResult<()> {
-        let mut pending = self.pending.lock();
+    fn rebuild_pending_index(&self, pending: &mut PendingIndex) -> LedgerResult<()> {
         *pending = PendingIndex::scan(&self.outbox, &self.inbox, &self.operations)?;
         Ok(())
     }
@@ -1764,6 +1763,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // cross-environment baseline adopt. Independent from `epoch` - never
         // conflated with it (pitfall #4: a schema migration inside one
         // environment still bumps only `epoch`).
+        // A reset must see the admitted row or have finished before
+        // these checks. A stale check cannot outlive the reset.
+        let mut pending = self.pending.lock();
         let local_environment = self.current_environment()?;
         if operation.body.environment != local_environment {
             return Err(SyncLedgerError::EnvironmentMismatch {
@@ -1782,7 +1784,6 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // conflict) or was deferred for ordering, reset it to a fresh retryable
         // state. A repair pull that finally brings the prerequisite INSERT relies
         // on this - otherwise the stuck UPDATE would never be retried again.
-        let mut pending = self.pending.lock();
         if let Some(existing) = self.inbox.get(inbox_key(&source, operation.op_id))? {
             let mut entry: InboxEntry = decode(existing.as_ref())?;
             if entry.applied || (!entry.conflicted && entry.deferred_count == 0) {
@@ -1827,6 +1828,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // Environment fence FIRST - see `put_verified_in_inbox` above (P1-4):
         // must run before the epoch check so a cross-environment op never
         // reaches `EpochMismatch`/the baseline-adopt path.
+        // A reset must see the admitted row or have finished before
+        // these checks. A stale check cannot outlive the reset.
+        let mut pending = self.pending.lock();
         let local_environment = self.current_environment()?;
         if operation.body.environment != local_environment {
             return Err(SyncLedgerError::EnvironmentMismatch {
@@ -1865,7 +1869,6 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // `put_verified_in_inbox` (a previously failed/deferred op becomes fresh
         // again), then commit it together with the frontier advance in one batch.
         let inbox_key = inbox_key(&source, op_id);
-        let mut pending = self.pending.lock();
         let entry = match self.inbox.get(&inbox_key)? {
             Some(existing) => {
                 let mut entry: InboxEntry = decode(existing.as_ref())?;
@@ -2379,11 +2382,36 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         self.persist()
     }
 
-    fn reset_partitions_with_prefix(&self, partition_prefix: &str) -> LedgerResult<()> {
+    fn reset_partitions_with_prefix(
+        &self,
+        partition_prefix: &str,
+        retain_pending: Option<&dyn Fn(&InboxEntry) -> bool>,
+    ) -> LedgerResult<()> {
         let _guard = self.append_lock.lock();
+        let mut pending = self.pending.lock();
         let prefix_bytes = partition_prefix.as_bytes();
-
         let mut batch = self.db.batch().durability(Some(PersistMode::Buffer));
+
+        // Admission advances the foreign frontier in the same commit as
+        // the inbox. Keeping an unapplied delivery therefore has to keep
+        // its body and partition index in this commit too.
+        let mut retained = HashSet::new();
+        for item in self.inbox.iter() {
+            let (key, value) = item.into_inner()?;
+            let entry: InboxEntry = decode(value.as_ref())?;
+            let partition = entry.operation.body.partition_id.as_str();
+            if !partition.starts_with(partition_prefix) {
+                continue;
+            }
+            if !entry.applied
+                && !entry.conflicted
+                && retain_pending.is_some_and(|keep| keep(&entry))
+            {
+                retained.insert(entry.operation.op_id);
+            } else {
+                batch.remove(&self.inbox, key.to_vec());
+            }
+        }
 
         // Operations are content-addressed, so the partition_index (keyed by
         // partition_id || 0x00 || op_id) is the only way to attribute an op to a
@@ -2395,6 +2423,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             let Some(op_id) = op_id_from_partition_index_key(key.as_ref()) else {
                 continue;
             };
+            if retained.contains(&op_id) {
+                continue;
+            }
             batch.remove(&self.partition_index, key.to_vec());
             batch.remove(&self.operations, op_id.as_bytes().to_vec());
             matched_op_ids.insert(op_id);
@@ -2430,23 +2461,9 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             }
         }
 
-        // Inbox carries the full operation, so decode its partition_id.
-        for item in self.inbox.iter() {
-            let (key, value) = item.into_inner()?;
-            let entry: InboxEntry = decode(value.as_ref())?;
-            if entry
-                .operation
-                .body
-                .partition_id
-                .as_str()
-                .starts_with(partition_prefix)
-            {
-                batch.remove(&self.inbox, key.to_vec());
-            }
-        }
-
         batch.commit()?;
-        self.rebuild_pending_index()?;
+        self.rebuild_pending_index(&mut pending)?;
+        drop(pending);
 
         // A removal only writes a tombstone; the operation bodies stay readable in
         // the table files until those are rewritten. A reset is also how bodies

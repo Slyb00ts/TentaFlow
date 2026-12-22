@@ -13,6 +13,7 @@
 // Example: crate::addon::collab_exports::install(&manager);
 // =============================================================================
 
+use crate::addon::storage_sql_exec::StorageSqlError;
 use std::sync::{Arc, Weak};
 
 use anyhow::{bail, Result};
@@ -20,6 +21,12 @@ use tentaflow_sdk_spec::protocol::collab::{COLLAB_ACCESS_EXPORT, COLLAB_MATERIAL
 use tentaflow_sdk_spec::{
     CollabAccessInput, CollabAccessOutput, CollabMaterializeInput, EventDelivery, FileAccessInput,
     FileAccessOutput, FILE_ACCESS_EXPORT,
+};
+
+use tentaflow_sdk_spec::protocol::knowledge::{
+    KnowledgeCheck, KnowledgeFetchInput, KnowledgeFetchOutput, KnowledgeManifestInput,
+    KnowledgeManifestOutput, KNOWLEDGE_CHECK_EXPORT, KNOWLEDGE_FETCH_EXPORT,
+    KNOWLEDGE_MANIFEST_EXPORT,
 };
 
 use super::{
@@ -106,6 +113,48 @@ impl ManagerExports {
 const DICTATION_DEFAULT_LANGUAGE: &str = "pl";
 
 impl AddonExports for ManagerExports {
+    fn prepare_storage(&self, org_id: &str, addon_id: &str) -> Result<()> {
+        self.manager()?
+            .prepare_org_for_sync(addon_id, org_id)
+            .map_err(|error| anyhow::anyhow!("{error}"))
+    }
+
+    fn storage_epoch(&self, org_id: &str) -> Option<u64> {
+        crate::db::repository::get_sync_permission_epoch(&self.manager().ok()?.db, org_id).ok()
+    }
+
+    fn backfill_epoch(&self, org_id: &str, addon_id: &str) -> Option<u64> {
+        let (epoch, configured) = crate::db::repository::sql_policy_snapshot(
+            &self.manager().ok()?.db,
+            org_id,
+            addon_id,
+            true,
+        )
+        .ok()?;
+        (!configured).then_some(epoch)
+    }
+
+    fn local_store(
+        &self,
+        key: &crate::collab::RoomKey,
+        decl: &CollabStoreDecl,
+        transaction: Option<rusqlite::Transaction<'_>>,
+        authorization_epoch: Option<u64>,
+    ) -> std::result::Result<(), StorageSqlError> {
+        let manager = self.manager().map_err(|_| StorageSqlError::Unavailable)?;
+        let router = manager.router.read().clone();
+        super::host_functions::collab::local_store(
+            &manager.db,
+            router.as_ref(),
+            &key.org_id,
+            &key.addon_id,
+            &key.doc_id,
+            decl,
+            transaction,
+            authorization_epoch,
+        )
+    }
+
     fn collab_store(&self, addon_id: &str) -> Option<CollabStoreDecl> {
         self.manager()
             .ok()?
@@ -126,7 +175,7 @@ impl AddonExports for ManagerExports {
         let (code, _) = manager.call_store_export(
             addon_id,
             org_id,
-            StoreExport::Named(COLLAB_MATERIALIZE_EXPORT),
+            StoreExport::Named(COLLAB_MATERIALIZE_EXPORT, None),
             &bytes,
             false,
         )?;
@@ -142,23 +191,8 @@ impl AddonExports for ManagerExports {
         org_id: &str,
         input: &CollabAccessInput,
     ) -> Result<CollabAccessOutput> {
-        let bytes = minicbor::to_vec(input)
-            .map_err(|e| anyhow::anyhow!("encode CollabAccessInput: {e}"))?;
-        let manager = self.manager()?;
-        let (code, reply) = manager.call_store_export(
-            addon_id,
-            org_id,
-            StoreExport::Named(COLLAB_ACCESS_EXPORT),
-            &bytes,
-            true,
-        )?;
-        if code != 0 {
-            bail!("{COLLAB_ACCESS_EXPORT} returned {code}");
-        }
-        let reply = reply.unwrap_or_default();
-        super::host_functions::cbor_io::decode_cbor_exact(&reply).map_err(|_| {
-            anyhow::anyhow!("{COLLAB_ACCESS_EXPORT} reply is not one CollabAccessOutput")
-        })
+        self.manager()?
+            .read_store_export(addon_id, org_id, COLLAB_ACCESS_EXPORT, None, input)
     }
 
     fn file_access(
@@ -167,38 +201,52 @@ impl AddonExports for ManagerExports {
         org_id: &str,
         input: &FileAccessInput,
     ) -> Result<FileAccessOutput> {
-        let bytes =
-            minicbor::to_vec(input).map_err(|e| anyhow::anyhow!("encode FileAccessInput: {e}"))?;
-        let manager = self.manager()?;
-        // The scopes asked about are of the file rows' organization: only an
-        // executor of that organization decides them.
-        let (code, reply) = manager.call_store_export(
-            addon_id,
-            org_id,
-            StoreExport::Named(FILE_ACCESS_EXPORT),
-            &bytes,
-            true,
-        )?;
-        if code != 0 {
-            bail!("{FILE_ACCESS_EXPORT} returned {code}");
-        }
-        let reply = reply.unwrap_or_default();
-        super::host_functions::cbor_io::decode_cbor_exact(&reply)
-            .map_err(|_| anyhow::anyhow!("{FILE_ACCESS_EXPORT} reply is not one FileAccessOutput"))
+        self.manager()?
+            .read_store_export(addon_id, org_id, FILE_ACCESS_EXPORT, None, input)
     }
 
-    fn permitted(&self, addon_id: &str, user_id: &str, permission: &str) -> bool {
-        let Ok(manager) = self.manager() else {
-            return false;
+    fn permitted(
+        &self,
+        addon_id: &str,
+        org_id: &str,
+        user_id: &str,
+        permissions: &[&str],
+    ) -> Result<bool> {
+        use crate::db::repository;
+        let manager = self.manager()?;
+        let db = &manager.db;
+        // A replicated revocation is visible at commit. A cache refreshed
+        // after the inbox drains can still describe the previous epoch.
+        if permissions.is_empty()
+            || repository::get_addon_enabled(db, addon_id)? != Some(true)
+            || !repository::is_active_org_member(db, org_id, user_id)?
+        {
+            return Ok(false);
+        }
+        let Some((role, admin)) = repository::get_user_role(db, user_id)? else {
+            return Ok(false);
         };
-        let declared = manager
-            .load_addon_manifest(addon_id)
-            .is_ok_and(|m| m.declared_permissions.iter().any(|p| p.id == permission));
-        declared
-            && manager
-                .permission_checker()
-                .check(addon_id, user_id, permission, None)
-                .is_granted()
+        if !admin && !repository::is_addon_visible_to_user(db, addon_id, user_id)? {
+            return Ok(false);
+        }
+        let manifest = manager.load_addon_manifest(addon_id)?;
+        let privileged = admin
+            || role == "admin"
+            || repository::get_user_groups(db, user_id)?
+                .iter()
+                .any(|g| g.name == "admins");
+        for &permission in permissions {
+            if !manifest
+                .declared_permissions
+                .iter()
+                .any(|p| p.id == permission)
+                || (!privileged
+                    && !repository::resolve_permission(db, addon_id, permission, user_id)?.0)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn file_quota(&self, addon_id: &str) -> Option<u64> {
@@ -337,14 +385,154 @@ impl AddonExports for ManagerExports {
 /// The guest export a store call runs.
 #[derive(Clone, Copy)]
 enum StoreExport<'a> {
-    Named(&'a str),
+    Named(&'a str, Option<&'a str>),
     /// The module's event export (`on_event` / `tentaflow_on_event`).
     OnEvent,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("knowledge documents exceed the export payload limit")]
+struct KnowledgeBatchTooLarge;
+
 impl AddonManager {
-    /// Calls a collab or file store export of an enabled addon as a system
-    /// call, on an executor of `org_id` only: documents of one org never
+    pub(super) fn fetch_knowledge(
+        &self,
+        addon: &str,
+        org: &str,
+        input: &KnowledgeFetchInput,
+    ) -> Result<KnowledgeFetchOutput> {
+        let result = self.read_store_export(addon, org, KNOWLEDGE_FETCH_EXPORT, None, input);
+        if input.doc_ids.len() < 2 || !matches!(&result, Err(e) if e.is::<KnowledgeBatchTooLarge>())
+        {
+            return result;
+        }
+        // Incremental reads and edits racing a manifest can put several
+        // full-size documents in one request. Publish only a complete read:
+        // a missing document in a successful response means withdrawal.
+        let (left, right) = input.doc_ids.split_at(input.doc_ids.len() / 2);
+        let part = |ids: &[String]| {
+            self.fetch_knowledge(
+                addon,
+                org,
+                &KnowledgeFetchInput {
+                    doc_ids: ids.to_vec(),
+                    ..input.clone()
+                },
+            )
+        };
+        let mut reply = part(left)?;
+        let other = part(right)?;
+        reply.documents.extend(other.documents);
+        reply.withdrawals.extend(other.withdrawals);
+        Ok(reply)
+    }
+
+    /// Cleanup asks only whether the same owner still has this document
+    /// in the other store. System work cannot mint a reader grant.
+    pub(super) fn knowledge_document_moved(
+        &self,
+        addon: &str,
+        org: &str,
+        input: &KnowledgeFetchInput,
+    ) -> Result<bool> {
+        let docs: Vec<KnowledgeCheck> =
+            self.read_store_export(addon, org, KNOWLEDGE_CHECK_EXPORT, None, input)?;
+        Ok(docs
+            .iter()
+            .any(|doc| doc.owner == input.owner && input.doc_ids.contains(&doc.doc_id)))
+    }
+
+    pub(crate) fn check_knowledge(
+        &self,
+        addon: &str,
+        org: &str,
+        user: &str,
+        input: &KnowledgeFetchInput,
+    ) -> Result<Vec<KnowledgeCheck>> {
+        // Only a live reader can authorize the metadata check. The document
+        // owner and the reader need not be the same person for a shared row.
+        if user.is_empty() || input.owner != user {
+            return Err(crate::project_studio::knowledge::access_denied());
+        }
+        self.read_store_export(addon, org, KNOWLEDGE_CHECK_EXPORT, Some(user), input)
+    }
+
+    pub(super) fn refresh_knowledge(
+        &self,
+        store: &mut crate::services::knowledge::addon_source::AddonSource,
+        user: &str,
+        ids: Option<&std::collections::BTreeSet<String>>,
+    ) -> Result<usize> {
+        let (org, addon, source, shared) = store.refresh_scope(&self.db, user)?;
+        let manifest = self.load_addon_manifest(&addon)?;
+        if manifest.addon_id != addon
+            || !manifest.knowledge_sources.contains(&source)
+            || !self
+                .permission_checker()
+                .check(&addon, user, "knowledge.read", None)
+                .is_granted()
+        {
+            return Err(crate::project_studio::knowledge::access_denied());
+        }
+        let fetch = |input: &KnowledgeFetchInput| -> Result<KnowledgeFetchOutput> {
+            self.fetch_knowledge(&addon, &org, input)
+        };
+        let scope = if shared {
+            Some(crate::services::knowledge::addon_source::GrantScope {
+                org: &org,
+                addon: &addon,
+                owner: user,
+                identity: crate::sync::runtime::knowledge_identity(&self.db)
+                    .ok_or_else(crate::project_studio::knowledge::access_denied)?,
+            })
+        } else {
+            None
+        };
+        match ids {
+            Some(ids) => store.apply_changes(scope.as_ref(), ids, fetch),
+            None => store.reconcile(
+                scope.as_ref(),
+                |input: &KnowledgeManifestInput| -> Result<KnowledgeManifestOutput> {
+                    self.read_store_export(&addon, &org, KNOWLEDGE_MANIFEST_EXPORT, None, input)
+                },
+                fetch,
+            ),
+        }
+    }
+
+    fn read_store_export<I: minicbor::Encode<()>, O: for<'a> minicbor::Decode<'a, ()>>(
+        &self,
+        addon: &str,
+        org: &str,
+        export: &'static str,
+        actor: Option<&str>,
+        input: &I,
+    ) -> Result<O> {
+        // Yield at page boundaries when maintenance is waiting for the store.
+        if matches!(
+            export,
+            KNOWLEDGE_MANIFEST_EXPORT | KNOWLEDGE_FETCH_EXPORT | KNOWLEDGE_CHECK_EXPORT
+        ) && super::knowledge::STORAGE.try_read().is_none()
+        {
+            bail!("knowledge storage maintenance pending");
+        }
+        let bytes = minicbor::to_vec(input).map_err(|e| anyhow::anyhow!("encode {export}: {e}"))?;
+        let (code, reply) =
+            self.call_store_export(addon, org, StoreExport::Named(export, actor), &bytes, true)?;
+        if export == KNOWLEDGE_FETCH_EXPORT
+            && code == super::errors::AbiError::PayloadTooLarge.as_i32()
+        {
+            return Err(KnowledgeBatchTooLarge.into());
+        }
+        if code != 0 {
+            bail!("{export} returned {code}");
+        }
+        let bytes = reply.ok_or_else(|| anyhow::anyhow!("{export} missing reply"))?;
+        super::host_functions::cbor_io::decode_cbor_exact(&bytes)
+            .map_err(|_| anyhow::anyhow!("invalid {export} reply"))
+    }
+
+    /// Calls a store export of an enabled addon on an executor of `org_id` only: documents of one org never
     /// reach an executor of another, and a decision read from another org's
     /// store would answer for the wrong documents. `reply`
     /// selects the five-argument form with an output buffer (grown on
@@ -363,10 +551,38 @@ impl AddonManager {
         if crate::db::repository::get_addon_enabled(&self.db, addon_id)? != Some(true) {
             bail!("addon '{addon_id}' is not enabled");
         }
-        let (mut instance, ephemeral) =
-            self.acquire_instance(addon_id, org_id, None, true, AddonCallProvenance::addon())?;
+        // A fetch can run inside a panel action that already owns the last
+        // worker. Waiting for that same worker would exhaust the UI deadline.
+        let pool_wait = if matches!(
+            export,
+            StoreExport::Named(KNOWLEDGE_FETCH_EXPORT | KNOWLEDGE_CHECK_EXPORT, _)
+        ) {
+            std::time::Duration::ZERO
+        } else {
+            super::POOL_WAIT
+        };
+        // The metadata query can cross a storage boundary. The receiving
+        // authority checks the same actor against the authenticated peer.
+        // A retired document also needs the metadata check, with no reader.
+        // SQL confines that system call to local stores.
+        let actor = match export {
+            StoreExport::Named(KNOWLEDGE_CHECK_EXPORT, Some(user)) => Some(user.to_owned()),
+            StoreExport::Named(_, Some(_)) => {
+                return Err(crate::project_studio::knowledge::access_denied());
+            }
+            _ => None,
+        };
+        let system = actor.is_none();
+        let (mut instance, ephemeral) = self.acquire_instance(
+            addon_id,
+            org_id,
+            actor,
+            system,
+            AddonCallProvenance::addon(),
+            pool_wait,
+        )?;
         let export = match export {
-            StoreExport::Named(name) => name.to_owned(),
+            StoreExport::Named(name, _) => name.to_owned(),
             StoreExport::OnEvent => instance.language_adapter.export_on_event().to_owned(),
         };
         let export = export.as_str();
@@ -374,7 +590,7 @@ impl AddonManager {
             self.release_instance(addon_id, instance, ephemeral);
             return Err(anyhow::anyhow!("refuel_store: {e}"));
         }
-        // The worker keeps the system identity `acquire_instance` gave it for
+        // The worker keeps the call identity `acquire_instance` gave it for
         // the whole export: a worker built on demand has no background
         // principal, and switching to it would refuse the export's own SQL.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -428,6 +644,12 @@ impl AddonManager {
                 .instance
                 .get_typed_func::<(i32, i32, i32, i32, i32), i32>(&mut *store, export)
                 .map_err(|e| anyhow::anyhow!("no {export} export: {e}"))?;
+            // A single private document may exceed the ordinary tool reply limit.
+            let reply_limit = if export == KNOWLEDGE_FETCH_EXPORT {
+                tentaflow_sdk_spec::protocol::collab::COLLAB_NOTE_MAX_BYTES + 2 * 1024 * 1024
+            } else {
+                MAX_ON_REQUEST_OUTPUT_BYTES
+            };
             let mut out_cap = INITIAL_OUTPUT_CAP;
             let mut out_ptr = guest_alloc(&mut *store, out_cap)?;
             let out_len_ptr = guest_alloc(&mut *store, 4)?;
@@ -452,7 +674,10 @@ impl AddonManager {
                     break code;
                 }
                 let required = read_u32(&*store, out_len_ptr)?;
-                if required > MAX_ON_REQUEST_OUTPUT_BYTES
+                if export == KNOWLEDGE_FETCH_EXPORT && required > reply_limit {
+                    return Err(KnowledgeBatchTooLarge.into());
+                }
+                if required > reply_limit
                     || required <= out_cap as usize
                     || attempts >= MAX_ON_REQUEST_ATTEMPTS
                 {
@@ -500,8 +725,223 @@ impl AddonManager {
 }
 
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use crate::addon::{bundled, fs_sandbox, lifecycle, storage_sql};
+    use crate::db::repository;
+    use crate::services::{knowledge::addon_source::AddonSource, org::DEFAULT_ORG_ID};
+
+    pub(in crate::addon) fn with_notes_wasm(
+        run: impl FnOnce(
+            &tokio::runtime::Runtime,
+            Arc<AddonManager>,
+            &str,
+            &str,
+            &storage_sql::AddonDbPool,
+        ),
+    ) {
+        fs_sandbox::with_tmp_home(|| {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let _runtime = rt.enter();
+            let db = crate::dispatch::state::AppState::for_test().db.clone();
+            let addon = fs_sandbox::unique_test_addon_id("private-notes");
+            let pkg = bundled::package_dir(&addon, "1.0.0");
+            std::fs::create_dir_all(&pkg).unwrap();
+            let bundle = bundled::BUNDLED_ADDONS
+                .iter()
+                .find(|b| b.id == "notes")
+                .unwrap();
+            let manifest = format!(
+                r#"[addon]
+    id = "{addon}"
+    name = "Private Notes"
+    version = "1.0.0"
+    wasm_file = "addon.wasm"
+    [storage]
+    sql = true
+    sql_backends = ["sqlite"]
+    [[permission]]
+    id = "sql.read"
+    display_name = "Read"
+    [[permission]]
+    id = "knowledge.read"
+    display_name = "Knowledge"
+    [[knowledge_source]]
+    id = "notes"
+    "#
+            );
+            let owner = repository::create_user_account_with_rights(
+                &db,
+                &repository::NewUserAccount {
+                    username: "private-reader",
+                    password_hash: "hash",
+                    display_name: "Reader",
+                    email: "private@example.org",
+                    role: "admin",
+                },
+                &[],
+            )
+            .unwrap();
+            db.write().unwrap().execute(
+                    "INSERT INTO addons (addon_id, name, version, package_id, package_version, manifest_json, is_enabled)
+                     VALUES (?1, 'Private Notes', '1.0.0', ?1, '1.0.0', ?2, 1)",
+                    rusqlite::params![addon, manifest],
+                ).unwrap();
+            let migrations = pkg.join("migrations");
+            std::fs::create_dir_all(&migrations).unwrap();
+            let notes =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("addons/notes/migrations");
+            for file in std::fs::read_dir(notes).unwrap() {
+                let file = file.unwrap();
+                if file.path().extension().is_some_and(|ext| ext == "sql") {
+                    std::fs::copy(file.path(), migrations.join(file.file_name())).unwrap();
+                }
+            }
+            lifecycle::prepare_org_sql_storage(
+                &lifecycle::parse_manifest_toml(&manifest).unwrap(),
+                &pkg,
+                &db,
+                DEFAULT_ORG_ID,
+            )
+            .unwrap();
+            let pool = storage_sql::open_addon_db(DEFAULT_ORG_ID, &addon).unwrap();
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let manager = AddonManager::new(db, cipher).unwrap();
+            // The test instance has a unique package directory. Compile with the
+            // real bundled RPC declarations that belong to the Notes binary.
+            let compiled = crate::addon::CompiledAddon {
+                module: runtime::compile_module(&manager.engine, bundle.wasm_bytes).unwrap(),
+                server_bundle: bundled::validate_executor(Some(bundle), bundle.wasm_bytes).unwrap(),
+                code_generation: manager.code_generation(&addon),
+            };
+            manager
+                .compiled_modules
+                .write()
+                .insert(addon.clone(), (manager.pool_generation(&addon), compiled));
+            run(&rt, Arc::new(manager), &addon, &owner, &pool);
+        });
+    }
+
+    #[test]
+    fn committed_grant_changes_apply_before_the_permission_cache_refreshes() {
+        with_notes_wasm(|_, manager, addon, _, _| {
+            let db = &manager.db;
+            let user = repository::create_user_account_with_rights(
+                db,
+                &repository::NewUserAccount {
+                    username: "editor",
+                    password_hash: "hash",
+                    display_name: "Editor",
+                    email: "editor@example.org",
+                    role: "user",
+                },
+                &[],
+            )
+            .unwrap();
+            let exports = ManagerExports(Arc::downgrade(&manager));
+            let allowed = || {
+                exports
+                    .permitted(addon, DEFAULT_ORG_ID, &user, &["sql.read"])
+                    .unwrap()
+            };
+            repository::upsert_permission_default(db, addon, "sql.read", "allow", None).unwrap();
+            manager.permission_checker().refresh_all();
+            assert!(allowed());
+            repository::upsert_permission(db, addon, "user", &user, "sql.read", "deny", None)
+                .unwrap();
+            assert!(manager
+                .permission_checker()
+                .check(addon, &user, "sql.read", None)
+                .is_granted());
+            assert!(!allowed());
+        });
+    }
+
+    #[test]
+    fn private_notes_wasm_only_indexes_the_authorized_owner() {
+        with_notes_wasm(|_, manager, addon, owner, pool| {
+            pool.get().unwrap().execute(
+                    "INSERT INTO notes (id, org_id, owner_user_id, title, content, created_at, updated_at)
+                     VALUES ('a', ?1, ?2, 'one', 'body', 1, 1), ('b', ?1, 'someone-else', 'two', 'body', 1, 1)",
+                    rusqlite::params![DEFAULT_ORG_ID, owner],
+                ).unwrap();
+            let mut store = AddonSource::open(
+                rusqlite::Connection::open_in_memory().unwrap(),
+                DEFAULT_ORG_ID,
+                addon,
+                "notes",
+                Some(owner),
+            )
+            .unwrap();
+            assert!(manager
+                .refresh_knowledge(&mut store, "someone-else", None)
+                .is_err());
+            assert_eq!(
+                manager.refresh_knowledge(&mut store, owner, None).unwrap(),
+                1
+            );
+            assert_eq!(
+                manager.refresh_knowledge(&mut store, owner, None).unwrap(),
+                0
+            );
+            pool.get()
+                .unwrap()
+                .execute("UPDATE notes SET deleted_at=2 WHERE id='a'", [])
+                .unwrap();
+            assert_eq!(
+                manager
+                    .refresh_knowledge(&mut store, owner, Some(&["a".into()].into()))
+                    .unwrap(),
+                1
+            );
+        });
+    }
+
+    #[test]
+    fn large_knowledge_batch_keeps_every_document_in_full_and_incremental_reads() {
+        with_notes_wasm(|_, manager, addon, owner, pool| {
+            // Each body fits by itself. A single guest reply for all four
+            // exceeds both the export and SQL limits.
+            pool.get().unwrap().execute(
+                "INSERT INTO notes (id, org_id, owner_user_id, title, content, created_at, updated_at)
+                 SELECT column1, ?1, ?2, column1,
+                        CASE WHEN column1='d' THEN 'small' ELSE hex(zeroblob(4200000)) END, 1, 1
+                   FROM (VALUES ('a'), ('b'), ('c'), ('d'))",
+                rusqlite::params![DEFAULT_ORG_ID, owner],
+            ).unwrap();
+            let mut store = AddonSource::open(
+                rusqlite::Connection::open_in_memory().unwrap(),
+                DEFAULT_ORG_ID,
+                addon,
+                "notes",
+                Some(owner),
+            )
+            .unwrap();
+            assert_eq!(
+                manager.refresh_knowledge(&mut store, owner, None).unwrap(),
+                4
+            );
+            pool.get()
+                .unwrap()
+                .execute("UPDATE note_view SET title='edited ' || title", [])
+                .unwrap();
+            let ids = ["a", "b", "c", "d"].map(String::from).into();
+            assert_eq!(
+                manager
+                    .refresh_knowledge(&mut store, owner, Some(&ids))
+                    .unwrap(),
+                4
+            );
+            assert_eq!(
+                manager.refresh_knowledge(&mut store, owner, None).unwrap(),
+                0
+            );
+        });
+    }
 
     /// Regression (round 6): the export switched a worker built on demand
     /// to its background identity, which is nobody, so the addon's own SQL

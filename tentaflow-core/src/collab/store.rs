@@ -18,12 +18,15 @@ use std::time::Duration;
 
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value as JsonValue};
+use tentaflow_sdk_spec::{CollabApplyInput, CollabApplyOutput, TraceId};
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, ReadTxn, Transact, Update};
 
 use super::{CollabError, CollabStoreDecl, RoomKey};
 use crate::addon::storage_sql::{get_addon_pool, AddonDbPool};
-use crate::addon::storage_sql_exec::{transaction_for_collab, CollabStatement};
+use crate::addon::storage_sql_exec::{
+    transaction_for_collab, CollabStatement, CollabTarget, StorageSqlError,
+};
 
 /// Columns of an update table besides the document column
 /// (`[[collab_store]] doc_column`).
@@ -89,6 +92,8 @@ pub struct LoadedDoc {
 pub struct NewestRow {
     pub node_id: String,
     pub kind: i64,
+    pub created_at: i64,
+    pub update_count: u64,
 }
 
 impl NewestRow {
@@ -156,7 +161,7 @@ fn skip_check(
     )
 }
 
-pub(super) fn bytes_param(data: &[u8]) -> JsonValue {
+pub(crate) fn bytes_param(data: &[u8]) -> JsonValue {
     json!({ "$bytes": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data) })
 }
 
@@ -215,7 +220,7 @@ pub fn load(key: &RoomKey, decl: &CollabStoreDecl) -> Result<LoadedDoc, CollabEr
     let newest = conn
         .query_row(
             &format!(
-                "SELECT node_id, kind FROM {} WHERE {} = ?1 \
+                "SELECT node_id, kind, created_at, (SELECT count(*) FROM {0} WHERE {1} = ?1) FROM {0} WHERE {1} = ?1 \
                  ORDER BY created_at DESC, id DESC LIMIT 1",
                 ident(&decl.updates_table),
                 ident(&decl.doc_column)
@@ -225,6 +230,8 @@ pub fn load(key: &RoomKey, decl: &CollabStoreDecl) -> Result<LoadedDoc, CollabEr
                 Ok(NewestRow {
                     node_id: row.get(0)?,
                     kind: row.get(1)?,
+                    created_at: row.get(2)?,
+                    update_count: row.get::<_, i64>(3)? as u64,
                 })
             },
         )
@@ -335,16 +342,183 @@ fn apply_rows(doc: &Doc, key: &RoomKey, rows: &[StoredRow]) -> usize {
     applied
 }
 
+pub(crate) fn commit_local(
+    key: &RoomKey,
+    decl: &CollabStoreDecl,
+    tx: rusqlite::Transaction<'_>,
+    authorization_epoch: Option<u64>,
+) -> Result<(), StorageSqlError> {
+    match super::hooks::exports() {
+        Some(exports) => exports.local_store(key, decl, Some(tx), authorization_epoch),
+        #[cfg(test)]
+        None => tx
+            .commit()
+            .map_err(|e| crate::addon::storage_sql_exec::map_sqlite_error(&e)),
+        #[cfg(not(test))]
+        None => Err(StorageSqlError::Unavailable),
+    }
+}
+
+/// The authority binds each retry to its authenticated origin and exact
+/// input. A second delivery of an Append must return the original digest
+/// even when another edit has changed the document in the meantime.
+pub struct Receipt {
+    operation: [u8; 32],
+    request: [u8; 32],
+    pub(crate) authorization_epoch: u64,
+}
+
+impl Receipt {
+    pub(super) fn new(
+        peer: &str,
+        user: &str,
+        id: TraceId,
+        input: &CollabApplyInput,
+        authorization_epoch: u64,
+    ) -> Result<Self, CollabError> {
+        let encoded = minicbor::to_vec(input).map_err(|_| CollabError::Invalid)?;
+        Ok(Self {
+            operation: tentaflow_richdoc::fields_digest(&[
+                b"collab.apply",
+                peer.as_bytes(),
+                user.as_bytes(),
+                &id.0,
+            ]),
+            request: tentaflow_richdoc::fields_digest(&[&encoded]),
+            authorization_epoch,
+        })
+    }
+
+    pub(super) fn result(&self, key: &RoomKey) -> Result<Option<CollabApplyOutput>, CollabError> {
+        let pool = pool(key)?;
+        let conn = pool.get().map_err(|_| CollabError::Busy)?;
+        let record = conn
+            .query_row(
+                "SELECT request, response FROM __tentaflow_collab_receipts WHERE operation = ?1",
+                [self.operation.as_slice()],
+                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
+            )
+            .optional()
+            .map_err(db_error)?;
+        match record {
+            None => Ok(None),
+            Some((digest, bytes)) if digest == self.request => {
+                crate::addon::host_functions::cbor_io::decode_cbor_exact(&bytes)
+                    .map(Some)
+                    .map_err(|_| CollabError::Corrupt)
+            }
+            Some(_) => Err(CollabError::Invalid),
+        }
+    }
+
+    pub(crate) fn insert(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        result: CollabApplyOutput,
+    ) -> Result<(), StorageSqlError> {
+        let response = minicbor::to_vec(result)
+            .map_err(|_| StorageSqlError::Internal("write receipt".into()))?;
+        tx.execute(
+            "INSERT INTO __tentaflow_collab_receipts (operation, request, response, created_at_ms)
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                self.operation.as_slice(),
+                self.request.as_slice(),
+                response,
+                chrono::Utc::now().timestamp_millis()
+            ],
+        )
+        .map_err(|e| crate::addon::storage_sql_exec::map_sqlite_error(&e))?;
+        Ok(())
+    }
+
+    pub(super) fn remember(
+        &self,
+        key: &RoomKey,
+        decl: &CollabStoreDecl,
+        result: CollabApplyOutput,
+    ) -> Result<(), CollabError> {
+        let pool = pool(key)?;
+        let mut conn = pool.writer().map_err(|_| CollabError::Busy)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        self.insert(&tx, result).map_err(CollabError::Write)?;
+        commit_local(key, decl, tx, Some(self.authorization_epoch)).map_err(CollabError::Write)
+    }
+}
+
+/// Batched edits can finish after a disconnect. An explicit editor command
+/// also requires its writer to remain open through the transaction.
+#[derive(Clone)]
+pub(crate) enum WriteGuard<'a> {
+    Session(u64),
+    Backfill {
+        epoch: u64,
+        other_docs: &'a [String],
+    },
+    Archive(&'a crate::addon::files::archive::AccessStamp),
+    Live(&'a super::handles::Handle, Option<u64>),
+    Apply(&'a Receipt, CollabApplyOutput),
+}
+
+impl<'a> WriteGuard<'a> {
+    pub(super) fn live(
+        handle: &'a super::handles::Handle,
+        decl: &CollabStoreDecl,
+    ) -> Result<Self, CollabError> {
+        if handle.is_closed() || !handle.can_write() {
+            return Err(CollabError::Refused("handle_closed"));
+        }
+        let epoch = write_epoch(
+            &handle.room,
+            decl,
+            &handle.user_id,
+            handle.authority.get().map(AsRef::as_ref),
+        )?;
+        Ok(Self::Live(handle, epoch))
+    }
+}
+
+pub(super) fn write_epoch(
+    key: &RoomKey,
+    decl: &CollabStoreDecl,
+    author: &str,
+    authority: Option<&super::authority::Grant>,
+) -> Result<Option<u64>, CollabError> {
+    if let Some(grant) = authority {
+        return grant.queued_epoch(decl).map(Some);
+    }
+    let Some(exports) = super::hooks::exports() else {
+        #[cfg(test)]
+        return Ok(None);
+        #[cfg(not(test))]
+        return Err(CollabError::Busy);
+    };
+    let epoch = exports
+        .storage_epoch(&key.org_id)
+        .ok_or(CollabError::Busy)?;
+    if !exports
+        .permitted(&key.addon_id, &key.org_id, author, &["collab"])
+        .map_err(|_| CollabError::Busy)?
+    {
+        return Err(CollabError::Refused("collab_write_denied"));
+    }
+    Ok(Some(epoch))
+}
+
 /// Writes update rows in one captured transaction, each run of rows with
 /// its author as actor, in the order given, after the addon's `create_row`
 /// (by the first author) when the document has no parent row yet. Updates
 /// of several authors that build on each other are stored together or not
 /// at all.
-pub fn persist(
+pub(crate) fn persist(
     key: &RoomKey,
     decl: &CollabStoreDecl,
     runs: &[(&str, &[NewRow])],
     create_row: Option<&CreateRow>,
+    guard: Option<WriteGuard<'_>>,
+    version: Option<CollabStatement>,
 ) -> Result<(), CollabError> {
     let Some(&(first_author, _)) = runs.first() else {
         return Ok(());
@@ -381,6 +555,7 @@ pub fn persist(
                 skip_check: Some(skip_check(decl, &id, &key.doc_id, &row.data)),
             }
         })
+        .chain(version)
         .collect();
     let create = create_row.map(|c| {
         (
@@ -394,11 +569,35 @@ pub fn persist(
         &key.addon_id,
         create,
         &statements,
-        Some(&key.doc_id),
+        Some(CollabTarget {
+            key,
+            decl,
+            materialize: true,
+            guard,
+        }),
         Some(first_author.to_string()),
     )
     .map(|_| ())
     .map_err(CollabError::Write)
+}
+
+/// The capture of an INSERT names a positive SQLite rowid. Only a genuinely
+/// missing parent (e.g. a draft) has no physical policy to check yet.
+pub(crate) fn parent_rowid(
+    conn: &rusqlite::Connection,
+    decl: &CollabStoreDecl,
+    doc_id: &str,
+) -> Result<Option<i64>, CollabError> {
+    // A user-defined column named rowid would hide the physical key.
+    let sql = format!(
+        "SELECT CASE WHEN rowid > 0 AND NOT EXISTS ( \
+             SELECT 1 FROM pragma_table_xinfo(?2) WHERE name = 'rowid' COLLATE NOCASE \
+         ) THEN rowid END FROM {} WHERE id = ?1",
+        ident(&decl.parent_table)
+    );
+    conn.query_row(&sql, [doc_id, &decl.parent_table], |row| row.get(0))
+        .optional()
+        .map_err(db_error)
 }
 
 /// Whether the document's parent row is stored (`id` is the parent key, as
@@ -420,20 +619,23 @@ pub fn parent_exists(key: &RoomKey, decl: &CollabStoreDecl) -> Result<bool, Coll
 /// Saves the merged state of a document: the cache `load` starts from.
 pub fn save_state(
     key: &RoomKey,
+    decl: &CollabStoreDecl,
     state: &[u8],
     upto_rowid: i64,
     schema: u32,
 ) -> Result<(), CollabError> {
     let pool = pool(key)?;
-    let conn = pool.get().map_err(|_| CollabError::Busy)?;
-    conn.execute(
+    let conn = pool.writer().map_err(|_| CollabError::Busy)?;
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    tx.execute(
         "INSERT INTO __tentaflow_collab_state (doc_id, state, upto_rowid, schema) \
          VALUES (?1, ?2, ?3, ?4) ON CONFLICT(doc_id) DO UPDATE SET \
          state = excluded.state, upto_rowid = excluded.upto_rowid, schema = excluded.schema",
         rusqlite::params![key.doc_id, state, upto_rowid, schema],
     )
     .map_err(db_error)?;
-    Ok(())
+    commit_local(key, decl, tx, None).map_err(CollabError::Write)
 }
 
 /// `synchronous = FULL` on one pooled connection while it lives: a
@@ -457,17 +659,19 @@ impl Drop for FullSync<'_> {
 
 /// Stores the rebuild generation of a document's room (raised when the
 /// room drops updates it fanned out); a lower one never replaces it.
-pub fn save_epoch(key: &RoomKey, epoch: u64) -> Result<(), CollabError> {
+pub fn save_epoch(key: &RoomKey, decl: &CollabStoreDecl, epoch: u64) -> Result<(), CollabError> {
     let pool = pool(key)?;
-    let conn = pool.get().map_err(|_| CollabError::Busy)?;
+    let conn = pool.writer().map_err(|_| CollabError::Busy)?;
     let _full = FullSync::on(&conn)?;
-    conn.execute(
+    let tx = rusqlite::Transaction::new_unchecked(&conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    tx.execute(
         "INSERT INTO __tentaflow_collab_epochs (doc_id, epoch) VALUES (?1, ?2) \
          ON CONFLICT(doc_id) DO UPDATE SET epoch = MAX(epoch, excluded.epoch)",
         rusqlite::params![key.doc_id, epoch as i64],
     )
     .map_err(db_error)?;
-    Ok(())
+    commit_local(key, decl, tx, None).map_err(CollabError::Write)
 }
 
 /// Transient store failures a test injects per addon and operation.
@@ -580,10 +784,21 @@ pub fn disarm_running(org_id: &str, addon_id: &str) -> Result<(), CollabError> {
 
 /// Records a client id issued for a document; `false` when the id was
 /// already issued (a collision the caller retries).
-pub fn register_client(key: &RoomKey, client_id: u64, user_id: &str) -> Result<bool, CollabError> {
+pub fn register_client(
+    key: &RoomKey,
+    decl: &CollabStoreDecl,
+    client_id: u64,
+    user_id: &str,
+) -> Result<bool, CollabError> {
     let pool = pool(key)?;
-    let conn = pool.get().map_err(|_| CollabError::Busy)?;
-    let inserted = conn
+    let waiting = crate::services::pipeline_rate::timer("collab.writer_wait", &key.addon_id);
+    let mut conn = pool.writer().map_err(|_| CollabError::Busy)?;
+    drop(waiting);
+    let _timer = crate::services::pipeline_rate::timer("collab.client_id", &key.addon_id);
+    let tx = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(db_error)?;
+    let inserted = tx
         .execute(
             "INSERT OR IGNORE INTO __tentaflow_collab_clients (doc_id, client_id, user_id, issued_ms) \
              VALUES (?1, ?2, ?3, ?4)",
@@ -595,6 +810,7 @@ pub fn register_client(key: &RoomKey, client_id: u64, user_id: &str) -> Result<b
             ],
         )
         .map_err(db_error)?;
+    commit_local(key, decl, tx, None).map_err(CollabError::Write)?;
     Ok(inserted == 1)
 }
 
@@ -614,6 +830,9 @@ pub fn client_of_user(key: &RoomKey, client_id: u64, user_id: &str) -> Result<bo
 
 /// Parent rows one backfill pass reads.
 const BACKFILL_BATCH: usize = 64;
+/// Keep both the writer's turn and the encoded updates waiting for it short.
+const INITIAL_COMMIT_DOCS: usize = 16;
+const INITIAL_COMMIT_BYTES: usize = 256 * 1024;
 /// A client id issued this long ago is pruned once the document holds
 /// structures under it (its uniqueness is then guarded by the state vector).
 const CLIENT_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -727,15 +946,7 @@ fn read_legacy(
     Ok(rows)
 }
 
-/// Writes the first update of a legacy parent row from its text, through
-/// the captured path, with the document's materialization marked pending
-/// in the same transaction.
-fn write_initial(
-    org_id: &str,
-    addon_id: &str,
-    decl: &CollabStoreDecl,
-    legacy: Legacy,
-) -> Result<String, CollabError> {
+fn initial_statement(decl: &CollabStoreDecl, legacy: Legacy) -> (String, CollabStatement) {
     let (doc_id, title, md, owner, created_at) = legacy;
     let initial = tentaflow_richdoc::initial_update(&doc_id, &title, &md);
     let author = owner
@@ -758,19 +969,35 @@ fn write_initial(
             json!(""),
             json!(created_at),
         ],
-        actor: None,
+        actor: Some(author),
         skip_check: Some(skip_check(decl, &initial.row_id, &doc_id, &initial.data)),
     };
+    (doc_id, statement)
+}
+
+/// The pending marks and the captures must commit together, even for
+/// parents nobody opens before the next restart.
+fn write_initial(
+    key: &RoomKey,
+    decl: &CollabStoreDecl,
+    statements: &[CollabStatement],
+    guard: Option<WriteGuard<'_>>,
+) -> Result<(), CollabError> {
     transaction_for_collab(
-        org_id,
-        addon_id,
+        &key.org_id,
+        &key.addon_id,
         None,
-        &[statement],
-        Some(doc_id.as_str()),
-        Some(author),
+        statements,
+        Some(CollabTarget {
+            key,
+            decl,
+            materialize: true,
+            guard,
+        }),
+        None,
     )
-    .map_err(CollabError::Write)?;
-    Ok(doc_id)
+    .map(|_| ())
+    .map_err(CollabError::Write)
 }
 
 /// Writes the first update of a legacy document before anything reads or
@@ -794,7 +1021,8 @@ fn ensure_initial(key: &RoomKey, decl: &CollabStoreDecl) -> Result<bool, CollabE
     };
     let written = !legacy.is_empty();
     for row in legacy {
-        write_initial(&key.org_id, &key.addon_id, decl, row)?;
+        let (_, statement) = initial_statement(decl, row);
+        write_initial(key, decl, &[statement], None)?;
     }
     Ok(written)
 }
@@ -842,10 +1070,60 @@ pub fn backfill_initial(
             break;
         };
         after = last;
-        for row in batch {
-            let doc_id = write_initial(org_id, addon_id, decl, row)?;
-            written += 1;
-            super::hooks::rows_arrived(&key_of(doc_id), decl, Duration::ZERO);
+        let mut rows = batch.into_iter().peekable();
+        while rows.peek().is_some() {
+            let epoch = super::hooks::exports()
+                .and_then(|exports| exports.backfill_epoch(org_id, addon_id));
+            let mut ids = Vec::new();
+            let mut statements = Vec::new();
+            let mut bytes = 0;
+            while let Some(row) = rows.peek() {
+                let size = row.1.len() + row.2.len();
+                if !ids.is_empty() && bytes + size > INITIAL_COMMIT_BYTES {
+                    break;
+                }
+                bytes += size;
+                let (id, statement) = initial_statement(decl, rows.next().expect("peeked"));
+                ids.push(id);
+                statements.push(statement);
+                if epoch.is_none() || ids.len() == INITIAL_COMMIT_DOCS {
+                    break;
+                }
+            }
+            if ids.len() > 1 {
+                let guard = WriteGuard::Backfill {
+                    epoch: epoch.expect("unpartitioned store"),
+                    other_docs: &ids[1..],
+                };
+                match write_initial(&key_of(ids[0].clone()), decl, &statements, Some(guard)) {
+                    Ok(()) => {
+                        written += ids.len();
+                        for id in ids {
+                            super::hooks::rows_arrived(&key_of(id), decl, Duration::ZERO);
+                        }
+                        continue;
+                    }
+                    // A concurrent policy change can move just one parent.
+                    // Resolve every document again against the new policy.
+                    Err(CollabError::Write(
+                        StorageSqlError::RemoteStorage | StorageSqlError::UnknownAuthority,
+                    )) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            for (id, statement) in ids.into_iter().zip(statements) {
+                let key = key_of(id);
+                match write_initial(&key, decl, &[statement], None) {
+                    Ok(()) => {
+                        written += 1;
+                        super::hooks::rows_arrived(&key, decl, Duration::ZERO);
+                    }
+                    Err(CollabError::Write(
+                        StorageSqlError::RemoteStorage | StorageSqlError::UnknownAuthority,
+                    )) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
         }
     }
     report_divergent(org_id, addon_id, decl)?;
@@ -894,28 +1172,46 @@ fn replay_pending(org_id: &str, addon_id: &str, decl: &Arc<CollabStoreDecl>) {
 pub fn pending_mark(key: &RoomKey) -> Result<Option<i64>, CollabError> {
     let pool = pool(key)?;
     let conn = pool.get().map_err(|_| CollabError::Busy)?;
-    conn.query_row(
-        "SELECT seq FROM __tentaflow_collab_pending WHERE doc_id = ?1",
-        [&key.doc_id],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(db_error)
+    let mut statement = conn
+        .prepare_cached("SELECT seq FROM __tentaflow_collab_pending WHERE doc_id = ?1")
+        .map_err(db_error)?;
+    statement
+        .query_row([&key.doc_id], |row| row.get(0))
+        .optional()
+        .map_err(db_error)
 }
 
-/// Clears the pending mark `seq` read before the document was materialized;
-/// a newer mark (rows written since) stays.
-pub fn clear_pending_mark(key: &RoomKey, seq: i64) {
-    let cleared = pool(key).and_then(|pool| {
-        let conn = pool.get().map_err(|_| CollabError::Busy)?;
-        conn.execute(
-            "DELETE FROM __tentaflow_collab_pending WHERE doc_id = ?1 AND seq = ?2",
-            rusqlite::params![key.doc_id, seq],
-        )
-        .map_err(db_error)
-    });
+/// Retire the marks for one successful export in one WAL commit. A mark
+/// advanced by a concurrent write must survive the entire batch.
+pub(super) fn clear_pending_marks<'a>(
+    org_id: &str,
+    addon_id: &str,
+    marks: impl IntoIterator<Item = (&'a str, i64)>,
+) {
+    let mut marks = marks.into_iter().peekable();
+    if marks.peek().is_none() {
+        return;
+    }
+    let cleared = (|| {
+        let pool = get_addon_pool(org_id, addon_id).ok_or(CollabError::NotDeclared)?;
+        let mut conn = pool.writer().map_err(|_| CollabError::Busy)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db_error)?;
+        {
+            let mut statement = tx
+                .prepare_cached(
+                    "DELETE FROM __tentaflow_collab_pending WHERE doc_id = ?1 AND seq = ?2",
+                )
+                .map_err(db_error)?;
+            for (doc_id, seq) in marks {
+                statement.execute((doc_id, seq)).map_err(db_error)?;
+            }
+        }
+        tx.commit().map_err(db_error)
+    })();
     if let Err(e) = cleared {
-        tracing::debug!(addon = %key.addon_id, error = e.kind(), "collab: pending materialization mark not cleared");
+        tracing::debug!(addon = %addon_id, error = e.kind(), "collab: pending materialization marks not cleared");
     }
 }
 
@@ -1005,22 +1301,37 @@ pub fn prune_clients(
     now_ms: i64,
 ) -> Result<usize, CollabError> {
     let pool = get_addon_pool(org_id, addon_id).ok_or(CollabError::NotDeclared)?;
-    let candidates: Vec<(String, u64, i64)> = {
-        let conn = pool.get().map_err(|_| CollabError::Busy)?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT doc_id, client_id, issued_ms FROM __tentaflow_collab_clients \
+    let candidates: Vec<(String, u64, i64)> =
+        {
+            let conn = pool.get().map_err(|_| CollabError::Busy)?;
+            // Process retries can outlive a mesh session. Keep a week of
+            // responses, while avoiding a write lock on stores without receipts.
+            let cutoff = now_ms.saturating_sub(7 * 24 * 60 * 60 * 1000);
+            let expired: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM __tentaflow_collab_receipts WHERE created_at_ms < ?1)",
+            [cutoff], |row| row.get(0),
+        ).map_err(db_error)?;
+            if expired {
+                conn.execute(
+                    "DELETE FROM __tentaflow_collab_receipts WHERE created_at_ms < ?1",
+                    [cutoff],
+                )
+                .map_err(db_error)?;
+            }
+            let mut stmt = conn
+                .prepare(
+                    "SELECT doc_id, client_id, issued_ms FROM __tentaflow_collab_clients \
                  WHERE issued_ms < ?1 ORDER BY doc_id",
-            )
-            .map_err(db_error)?;
-        let rows = stmt
-            .query_map([now_ms - CLIENT_RETENTION_MS], |row| {
-                Ok((row.get(0)?, row.get::<_, i64>(1)? as u64, row.get(2)?))
-            })
-            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
-            .map_err(db_error)?;
-        rows
-    };
+                )
+                .map_err(db_error)?;
+            let rows = stmt
+                .query_map([now_ms - CLIENT_RETENTION_MS], |row| {
+                    Ok((row.get(0)?, row.get::<_, i64>(1)? as u64, row.get(2)?))
+                })
+                .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
+                .map_err(db_error)?;
+            rows
+        };
     let mut by_doc: Vec<(String, Vec<(u64, i64)>)> = Vec::new();
     for (doc_id, client_id, issued_ms) in candidates {
         if held.contains(&client_id) {

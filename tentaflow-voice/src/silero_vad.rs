@@ -81,38 +81,24 @@ impl SileroVad {
             load_encoder_layer(&weights, 3, 128, 64, 1)?,
         ];
 
-        // LSTM - official Silero VAD uzywa natywnego ONNX LSTM operatora.
-        // Wagi sa wynikami Unsqueeze nodes (Constants):
-        //   /Unsqueeze_7 = W [1, 4*H, in]   - input weights
-        //   /Unsqueeze_8 = R [1, 4*H, H]    - recurrence weights
-        //   /Unsqueeze_9 = B [1, 8*H]       - bias (W_bias + R_bias)
-        //
-        // ONNX LSTM gate order: [i, o, f, g]
-        // PyTorch (nasz LstmCell) order: [i, f, g, o]
-        // Trzeba spermutowac bloki po H elementow.
-        let w_onnx = weights
-            .get(&format!("{}/Unsqueeze_7_output_0_subg_96_sub_graph2", TENSOR_PREFIX))?
-            .data
-            .clone();
-        let r_onnx = weights
-            .get(&format!("{}/Unsqueeze_8_output_0_subg_96_sub_graph2", TENSOR_PREFIX))?
-            .data
-            .clone();
-        let b_onnx = weights
-            .get(&format!("{}/Unsqueeze_9_output_0_subg_96_sub_graph2", TENSOR_PREFIX))?
-            .data
-            .clone();
-
-        let lstm_w_ih = permute_lstm_gates_2d(&w_onnx, HIDDEN_SIZE, HIDDEN_SIZE);
-        let lstm_w_hh = permute_lstm_gates_2d(&r_onnx, HIDDEN_SIZE, HIDDEN_SIZE);
-        // ONNX bias [8H] = [Wb_iofg, Rb_iofg], rozdziel i przepermutuj
-        let mut bw = b_onnx[..4 * HIDDEN_SIZE].to_vec();
-        let mut br = b_onnx[4 * HIDDEN_SIZE..].to_vec();
-        let lstm_b_ih = permute_lstm_gates_1d(&bw, HIDDEN_SIZE);
-        let lstm_b_hh = permute_lstm_gates_1d(&br, HIDDEN_SIZE);
-        let _ = (&mut bw, &mut br); // used above
-
-        let lstm = LstmCell::new(HIDDEN_SIZE, HIDDEN_SIZE, lstm_w_ih, lstm_w_hh, lstm_b_ih, lstm_b_hh);
+        // The pinned v5.1 export keeps the decoder's nn.LSTMCell parameters as
+        // initializers under their PyTorch names, already in the [i, f, g, o]
+        // gate order LstmCell expects. The ONNX LSTM node's own W/R/B inputs are
+        // computed from them at run time and are not initializers.
+        let lstm_param = |name: &str| -> VoiceResult<Vec<f32>> {
+            Ok(weights
+                .get(&format!("{}decoder.rnn.{}", TENSOR_PREFIX, name))?
+                .data
+                .clone())
+        };
+        let lstm = LstmCell::new(
+            HIDDEN_SIZE,
+            HIDDEN_SIZE,
+            lstm_param("weight_ih")?,
+            lstm_param("weight_hh")?,
+            lstm_param("bias_ih")?,
+            lstm_param("bias_hh")?,
+        );
 
         // Decoder conv output
         let dec_w = weights
@@ -236,36 +222,6 @@ impl SileroVad {
         names.sort();
         names
     }
-}
-
-/// Permutuje gate order [i, o, f, g] (ONNX) na [i, f, g, o] (PyTorch).
-/// Wagi maja shape [4*H, X], podzielone na 4 bloki [H, X] per gate.
-fn permute_lstm_gates_2d(onnx: &[f32], hidden: usize, x_dim: usize) -> Vec<f32> {
-    let block = hidden * x_dim;
-    let i = &onnx[0..block];
-    let o = &onnx[block..2 * block];
-    let f = &onnx[2 * block..3 * block];
-    let g = &onnx[3 * block..4 * block];
-    let mut out = Vec::with_capacity(4 * block);
-    out.extend_from_slice(i);
-    out.extend_from_slice(f);
-    out.extend_from_slice(g);
-    out.extend_from_slice(o);
-    out
-}
-
-/// Permutuje 1D bias [4*H] z [i,o,f,g] do [i,f,g,o]
-fn permute_lstm_gates_1d(onnx: &[f32], hidden: usize) -> Vec<f32> {
-    let i = &onnx[0..hidden];
-    let o = &onnx[hidden..2 * hidden];
-    let f = &onnx[2 * hidden..3 * hidden];
-    let g = &onnx[3 * hidden..4 * hidden];
-    let mut out = Vec::with_capacity(4 * hidden);
-    out.extend_from_slice(i);
-    out.extend_from_slice(f);
-    out.extend_from_slice(g);
-    out.extend_from_slice(o);
-    out
 }
 
 fn load_encoder_layer(

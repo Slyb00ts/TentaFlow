@@ -20,7 +20,7 @@
 //                      (answer) => answer.kind === 'opened' && wantedStill);
 // =============================================================================
 
-import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { browserTransport } from '/js/lib/binary-channel.js';
 
 // Mirrors COLLAB_PART_PENDING_MAX_BYTES of tentaflow-sdk-spec (per connection).
 const PART_PENDING_MAX_BYTES = 8 * 1024 * 1024;
@@ -367,62 +367,11 @@ export class CollabClient {
 let _client = null;
 let _transport = null;
 
-function browserTransport(wasm) {
-  const frameListeners = new Set();
-  const lifecycleListeners = new Set();
-  let client = null;
-  let unsubscribe = null;
-  const attach = (next) => {
-    if (client === next) return;
-    if (unsubscribe) unsubscribe();
-    client = next;
-    unsubscribe = next.addUnsolicitedListener(({ body }) => {
-      if (!body || body._variant !== 'CollabEnvelope') return;
-      for (const cb of frameListeners) cb(body.value);
-    });
-  };
-  const emit = (type) => {
-    for (const cb of lifecycleListeners) cb(type);
-  };
-  ApiBinary.onLifecycle((event) => {
-    if (!event) return;
-    if (event.type === 'disconnected' || event.type === 'close') {
-      emit('closed');
-    } else if (event.type === 'open') {
-      // Handles of the previous connection are gone even when no
-      // `disconnected` was seen (a replaced client).
-      emit('open');
-      ApiBinary.client().then(attach).catch(() => {});
-    }
-  });
-  return {
-    attach,
-    isOpen: () => !!client && client.connected === true && !!client.transport?.isOpen?.(),
-    renew: () => ApiBinary.reconnectNow(),
-    send(body) {
-      client._send(wasm.encodeEnvelopeDirect(
-        BigInt(client.nextCorrelationId()),
-        BigInt(client.takeSequence()),
-        wasm.messageKind().META_HEARTBEAT,
-        body,
-      ));
-    },
-    onFrame(cb) {
-      frameListeners.add(cb);
-      return () => frameListeners.delete(cb);
-    },
-    onLifecycle(cb) {
-      lifecycleListeners.add(cb);
-      return () => lifecycleListeners.delete(cb);
-    },
-  };
-}
-
 /// Starts (once) the page's collab client on `client` (a connected
 /// BinaryWsClient) with the wasm codec `wasm`.
 export function startCollabClient(wasm, client) {
   if (!_client) {
-    _transport = browserTransport(wasm);
+    _transport = browserTransport(wasm, 'CollabEnvelope');
     _client = new CollabClient({
       codec: {
         decode: (bytes) => wasm.decodeCollabFrame(bytes),

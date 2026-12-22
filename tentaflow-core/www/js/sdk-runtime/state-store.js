@@ -193,7 +193,7 @@ function cloneStateValue(v) {
 // Helper: czy `v` to map w naszym znaczeniu (plain obiekt, nie array,
 // nie Uint8Array, nie null). Używany w writeAtPath/readAtPath żeby
 // nie pomylić binary blob'a z map'ą.
-function isStateMap(v) {
+export function isStateMap(v) {
   return (
     v != null &&
     typeof v === 'object' &&
@@ -279,18 +279,77 @@ function assertPath(path, ctx) {
   }
 }
 
-/// Kanoniczny klucz stringowy z StatePath - używany do indeksowania
-/// subskrybentów i porównań prefiksów. Format: każdy segment zakodowany
-/// jako `k:<value>` lub `i:<value>`, połączone US (`\x1F`). Format ten
-/// nie wycieka na wire - ma sens tylko w pamięci JS.
+// Keys can contain separators, so each segment must delimit itself.
+function segmentKey(segment) {
+  const value = segment.value;
+  return segment.kind === 'key' ? 'k' + value.length + ':' + value : 'i' + value + ':';
+}
+
 function pathKey(path) {
-  if (path.length === 0) return '';
-  const parts = new Array(path.length);
-  for (let i = 0; i < path.length; i++) {
-    const s = path[i];
-    parts[i] = s.kind === 'key' ? `k:${s.value}` : `i:${s.value}`;
+  let key = '';
+  for (const segment of path) key += segmentKey(segment);
+  return key;
+}
+
+// Most edits affect a leaf. Counts for strict prefixes let them visit only
+// their ancestors without copying the entire subscriber or freshness map.
+export class StatePathIndex {
+  constructor(from) {
+    this._entries = new Map(from?._entries);
+    this._branches = new Map(from?._branches);
+    this._next = from?._next ?? 0;
   }
-  return parts.join('\x1F');
+
+  get size() { return this._entries.size; }
+  get(key) { return this._entries.get(key); }
+  values() { return this._entries.values(); }
+
+  clear() {
+    this._entries.clear();
+    this._branches.clear();
+    this._next = 0;
+  }
+
+  _adjust(path, delta) {
+    let key = '';
+    for (const segment of path) {
+      const count = (this._branches.get(key) ?? 0) + delta;
+      if (count === 0) this._branches.delete(key);
+      else this._branches.set(key, count);
+      key += segmentKey(segment);
+    }
+  }
+
+  set(key, entry) {
+    if (!this._entries.delete(key)) this._adjust(entry.path, 1);
+    entry.order = this._next++;
+    this._entries.set(key, entry);
+  }
+
+  delete(key) {
+    const entry = this._entries.get(key);
+    if (entry && this._entries.delete(key)) this._adjust(entry.path, -1);
+  }
+
+  overlapping(path) {
+    const matches = [];
+    let key = '';
+    for (const segment of path) {
+      const parent = this._entries.get(key);
+      if (parent) matches.push(parent);
+      key += segmentKey(segment);
+    }
+    const exact = this._entries.get(key);
+    if (exact) matches.push(exact);
+    if (this._branches.has(key)) {
+      for (const entry of this._entries.values()) {
+        if (entry.path.length > path.length && isPrefixOf(path, entry.path)) matches.push(entry);
+      }
+    }
+    // A listener can detach another one during a notification.
+    if (matches.length > 1) matches.sort((a, b) => a.order - b.order);
+    return matches;
+  }
 }
 
 /// Czy `prefix` jest prefiksem ścieżki `path` (równość = prefiks). Używane
@@ -303,6 +362,41 @@ function isPrefixOf(prefix, path) {
     if (a.kind !== b.kind || a.value !== b.value) return false;
   }
   return true;
+}
+
+// An indexed delete shifts the suffix, just like remove_array. Bindings
+// and pending edits depend on the position, not just on the removed value.
+function deletionScope(path) {
+  return path.at(-1)?.kind === 'index' ? path.slice(0, -1) : path;
+}
+
+const CHILD_KEYS = Symbol('child subscriber');
+
+/// Only direct child keys (map names or array indices) touched in a patch.
+/// A replacement, a reset or an operation that shifts indices requires
+/// inspecting the entire value. Coalesce before visiting any mounted rows.
+export function subscribeChildren(store, path, callback) {
+  const receive = change => callback(change?.changedKeys);
+  receive[CHILD_KEYS] = true;
+  return store.subscribe(path, receive);
+}
+
+function changedChildKeys(path, writes) {
+  const keys = new Set();
+  for (const { path: at, op } of writes) {
+    if (at.length > path.length) {
+      if (!isPrefixOf(path, at)) continue;
+      const child = at[path.length];
+      // Deleting an array element shifts every subsequent item. Deleting
+      // one of its fields instead affects only this element.
+      if (child.kind === 'index' && at.length === path.length + 1 && op?.kind !== 'set') return undefined;
+      keys.add(child.value);
+    } else if (isPrefixOf(at, path)) {
+      if (at.length !== path.length || op?.kind !== 'merge_map') return undefined;
+      for (const id of Object.keys(op.value)) keys.add(id);
+    }
+  }
+  return keys;
 }
 
 // =============================================================================
@@ -382,6 +476,11 @@ function normalizePatchOp(entry) {
 function pendingValue(entry) {
   const { op } = entry;
   if (op.kind === 'delete') return undefined;
+  if (op.kind === 'remove_array') {
+    const rows = cloneStateValue(entry.server);
+    for (const index of op.indices) rows.splice(index, 1);
+    return rows;
+  }
   if (op.kind === 'merge_map') {
     const base = isStateMap(entry.server) ? cloneStateValue(entry.server) : stateMap();
     for (const k of Object.keys(op.value)) base[k] = cloneStateValue(op.value[k]);
@@ -595,6 +694,9 @@ export class UiState {
       throw new TypeError('UiState.write: path must point inside __ui');
     }
     const safe = normalizeStateValue(value, 'UiState.write.value');
+    // Navigation can repeat the active zone and selection. Validate the
+    // input first, but don't wake bindings or persist an identical value.
+    if (stateValuesEqual(this.read(path.slice(1)), safe)) return true;
     this._journal();
     try {
       writeAtPath(this._root, path.slice(1), safe, true);
@@ -613,7 +715,7 @@ export class UiState {
     if (readAtPath(this._root, path.slice(1)) === undefined) return;
     this._journal();
     deleteAtPath(this._root, path.slice(1));
-    this._changed(path);
+    this._changed(deletionScope(path));
   }
 
   /// `PanelShell.ui.defaults`: fills only paths that hold no value yet, so a
@@ -886,8 +988,7 @@ export class StateStore {
     this.panel_epoch = epochIsBig ? panel_epoch : BigInt(panel_epoch);
     this._root = stateMap();
     this._revision = 0n;
-    // subscribers: Map<pathKey, { path: StatePath, callbacks: Set<fn> }>.
-    this._subscribers = new Map();
+    this._subscribers = new StatePathIndex();
     // Bufor truncated snapshot chunks: zbieramy entries aż dostaniemy
     // chunk z truncated=false, dopiero wtedy atomowo zamieniamy root.
     this._snapshotBuffer = null;
@@ -1001,7 +1102,7 @@ export class StateStore {
         return false;
       }
     }
-    this._notifyOverlap(path);
+    this._notifyOverlap(op.kind === 'delete' ? deletionScope(path) : path);
     return true;
   }
 
@@ -1036,6 +1137,19 @@ export class StateStore {
       if (path.length === 0 || OPTIMISTIC_FORBIDDEN_ROOTS.has(rootKey(path))) continue;
       if (!OPTIMISTIC_OP_KINDS.has(op.kind)) continue;
       let pendingOp;
+      if (op.kind === 'delete' && path.at(-1).kind === 'index') {
+        // Restoring just the deleted index would overwrite its successor.
+        // Keep a reversible operation on the array, including earlier
+        // removals by this intent, and replay it over incoming field edits.
+        const array = deletionScope(path);
+        const index = path.at(-1).value;
+        const rows = readAtPath(this._root, array);
+        if (!Array.isArray(rows) || index >= rows.length) continue;
+        const prev = this._pending.get(pathKey(array));
+        const indices = [...(prev?.op.indices ?? []), index];
+        if (this._addPending(array, { kind: 'remove_array', indices }, seq, true)) written.push(array);
+        continue;
+      }
       if (op.kind === 'delete') {
         pendingOp = { kind: 'delete' };
       } else if (op.kind === 'merge_map') {
@@ -1161,11 +1275,15 @@ export class StateStore {
     this._root = newRoot;
     this._revision = rev;
     this._snapshotBuffer = null;
-    // The merged old root still has the server's array shapes (edits never
-    // add elements), so a changed length means the rows moved under the edit.
+    // Compare the server lengths. A pending removal has already shortened
+    // the displayed list and must not remove its successor on a resync.
     this._reconcilePending(
       () => true,
-      (container) => arrayLength(readAtPath(oldRoot, container)) !== arrayLength(readAtPath(newRoot, container)),
+      (container) => {
+        const pending = this._pending.get(pathKey(container));
+        const before = pending?.op.kind === 'remove_array' ? pending.server : readAtPath(oldRoot, container);
+        return arrayLength(before) !== arrayLength(readAtPath(newRoot, container));
+      },
       this._toBasis(basis)
     );
     // Po snapshotcie powiadamiamy wszystkich subskrybentów (cała ścieżka
@@ -1200,17 +1318,19 @@ export class StateStore {
       return false;
     }
     const changedPaths = [];
+    let writes;
     try {
+      writes = withoutClientRoots(ops, 'applyPatch');
       // A failing op undoes every write before it (journal), including the
       // server values put back under pending edits.
       journaled(() => {
         // Ops apply to the server's state (an increment must not count from the
         // user's unconfirmed value), so pending edits step aside first.
         this._showServerValues();
-        for (const op of withoutClientRoots(ops, 'applyPatch')) {
+        for (const op of writes) {
           assertPath(op.path, 'applyPatch.op.path');
           applyOpInPlace(this._root, op);
-          changedPaths.push(op.path);
+          changedPaths.push(op.op.kind === 'delete' ? deletionScope(op.path) : op.path);
         }
       });
     } catch (err) {
@@ -1229,8 +1349,11 @@ export class StateStore {
       return false;
     }
     this._revision = next;
+    // A reply merging one key may settle optimistic edits of other keys
+    // under the same map. Include them before reconciliation removes them.
+    const patch = { writes: this._pending.size ? [...writes, ...this._pending.values()] : writes };
     this._reconcileAfterWrites(changedPaths, this._toBasis(basis));
-    for (const p of changedPaths) this._notifyOverlap(p);
+    for (const p of changedPaths) this._notifyOverlap(p, patch);
     return true;
   }
 
@@ -1463,6 +1586,14 @@ export class StateStore {
     if (path.length === 0) return false;
     const key = pathKey(path);
     const prev = this._pending.get(key);
+    // A speculative shift and another edit based on the old indices
+    // cannot safely coexist. Leave the conflicting op to the server.
+    for (const pending of this._pending.values()) {
+      if (op.kind !== 'remove_array' && pending.op.kind !== 'remove_array') continue;
+      if (pending === prev && pending.intent === intent && op.kind === 'remove_array'
+        && pending.op.kind === 'remove_array') continue;
+      if (isPrefixOf(path, pending.path) || isPrefixOf(pending.path, path)) return false;
+    }
     // The merged root holds the user's values of other pending edits (an
     // ancestor's or a descendant's): the server value comes from them.
     const server = prev ? prev.server : this.serverValue(path);
@@ -1472,7 +1603,7 @@ export class StateStore {
     const entry = { path, op: effective, intent, server, create };
     if (!this._writePending(entry)) return false;
     this._pending.set(key, entry);
-    this._notifyOverlap(path);
+    this._notifyOverlap(path, { writes: [entry] });
     return true;
   }
 
@@ -1527,7 +1658,7 @@ export class StateStore {
   _reconcilePending(covers, arrayChanged, basis) {
     for (const entry of [...this._pending.values()]) {
       const { path } = entry;
-      let moved = false;
+      let moved = entry.op.kind === 'remove_array' && arrayChanged(path);
       for (let i = 0; i < path.length; i++) {
         if (path[i].kind === 'index' && arrayChanged(path.slice(0, i))) {
           moved = true;
@@ -1562,13 +1693,17 @@ export class StateStore {
     this._notifyOverlap(path);
   }
 
-  _notifyOverlap(changedPath) {
-    for (const entry of [...this._subscribers.values()]) {
-      if (
-        isPrefixOf(entry.path, changedPath) ||
-        isPrefixOf(changedPath, entry.path)
-      ) {
-        for (const cb of [...entry.callbacks]) this._call(entry, cb, changedPath);
+  _notifyOverlap(changedPath, patch) {
+    for (const entry of this._subscribers.overlapping(changedPath)) {
+      for (const cb of [...entry.callbacks]) {
+        if (patch && cb[CHILD_KEYS]) {
+          const notified = patch.notified ??= new Set();
+          if (notified.has(cb)) continue;
+          notified.add(cb);
+          this._call(entry, cb, changedPath, changedChildKeys(entry.path, patch.writes));
+        } else {
+          this._call(entry, cb, changedPath);
+        }
       }
     }
   }
@@ -1590,9 +1725,9 @@ export class StateStore {
   // builds what the change shows (a Tabs template) where the member stands,
   // so later members of the same Batch find its slots; its own DOM writes
   // wait for the commit and an error of it fails the commit.
-  _call(entry, cb, path) {
+  _call(entry, cb, path, changedKeys) {
     const run = () => {
-      if (entry.callbacks.has(cb)) cb({ path, store: this });
+      if (entry.callbacks.has(cb)) cb(changedKeys ? { path, store: this, changedKeys } : { path, store: this });
     };
     if (inCommit() && isPlanned(cb)) {
       run();
@@ -2097,5 +2232,6 @@ export {
   isPrefixOf,
   normalizePatchOp,
   stateValuesEqual,
+  cloneStateValue,
   cloneNodeCount,
 };

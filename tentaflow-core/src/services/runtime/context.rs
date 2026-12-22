@@ -23,6 +23,7 @@ pub const MAX_FLOW_DEPTH: usize = 3;
 /// A→B→A cycles that would otherwise reset hop tracking on each node
 /// (Codex R3b.7 H2).
 pub const MESH_HOP_HEADER: &str = "x-tentaflow-mesh-hop";
+pub(super) const MESH_EXACT_MODEL_HEADER: &str = "x-tentaflow-exact-model";
 
 /// Tracing breadcrumbs captured during dispatch - surfaced on the
 /// response metadata so the GUI can show "served by node X via alias Y".
@@ -52,9 +53,8 @@ pub struct RouteMetadata {
 }
 
 /// Per-request runtime context. Construct via `ExecutionContext::new`
-/// (top-level dispatch) and `enter_alias` / `enter_flow` / `enter_hop`
-/// when the runtime recurses; each enter helper bumps the matching guard
-/// and rejects with `ContextLimitError` when the limit would be exceeded.
+/// for top-level dispatch. Recursive dispatch checks alias, flow and
+/// mesh depth before crossing the corresponding boundary.
 ///
 /// Deliberately NOT `Default`: `origin` / `actor` are server-minted provenance
 /// (§2.5, §3 invariant 1) and a defaulted context is exactly the silent
@@ -84,8 +84,7 @@ pub struct ExecutionContext {
     /// one value (not three loose strings) so no layer can pair the wrong id
     /// with the wrong kind.
     pub actor: FlowActor,
-    /// Total mesh hops this request has crossed. Each forward step must
-    /// `enter_hop` to bump it; loops trip `MaxHopCount`.
+    /// Mesh depth on entry to this node, shared by all candidate attempts.
     pub hop_count: u8,
     /// Stack of flow ids currently executing. A flow that resolves into
     /// another flow pushes onto this stack; a 4th entry would mean a
@@ -101,8 +100,11 @@ pub struct ExecutionContext {
     /// `CallProvenance::nested_in_run`). Copied onto `FlowRequestMeta` when a
     /// model resolves onto a flow, so the nested run takes no SLA slot.
     pub nested_in_run: bool,
-    /// See `CallProvenance::exact_model`: STT refuses instead of falling back
-    /// to any local service.
+    /// Follows a protected document through aliases into a nested flow.
+    pub(crate) private_documents:
+        Option<std::sync::Arc<crate::flow_engine::node_adapter::DocumentInput>>,
+    /// Chat and embeddings require a concrete service. STT also refuses
+    /// to replace an unavailable target with another local service.
     pub exact_model: bool,
 }
 
@@ -121,6 +123,23 @@ pub enum ContextLimitError {
 }
 
 impl ExecutionContext {
+    /// The peer supplies compute, while the originating user stays on the
+    /// initiator. A reverse call cannot forward to another peer.
+    pub(crate) fn mesh_reverse(metadata: Option<&[(String, String)]>) -> Self {
+        let mut ctx = Self::new(
+            None,
+            FlowOrigin::Mesh,
+            FlowActor::system_component("mesh_peer"),
+        );
+        ctx.hop_count = MAX_HOP_COUNT;
+        ctx.exact_model = metadata.is_some_and(|headers| {
+            headers
+                .iter()
+                .any(|(key, value)| key == MESH_EXACT_MODEL_HEADER && value == "1")
+        });
+        ctx
+    }
+
     /// Top-level entry - used by HTTP / binary RPC / WebSocket handlers.
     ///
     /// §2.5: `origin` and `actor` are mandatory positional arguments. There is
@@ -141,6 +160,7 @@ impl ExecutionContext {
             alias_stack: Vec::new(),
             route_metadata: RouteMetadata::default(),
             nested_in_run: false,
+            private_documents: None,
             exact_model: false,
         }
     }
@@ -153,6 +173,16 @@ impl ExecutionContext {
         self.addon_id = addon_id;
         self.org_id = org_id;
         self
+    }
+
+    pub(crate) fn bind_flow(&self, meta: &mut crate::flow_engine::dispatcher::FlowRequestMeta) {
+        meta.addon_id = self.addon_id.clone();
+        meta.org_id = self.org_id.clone();
+        meta.nested_in_run = self.nested_in_run;
+        if let Some(input) = &self.private_documents {
+            meta.org_id = input.org_id.clone();
+            meta.settle = std::sync::Arc::new(input.for_run());
+        }
     }
 
     /// Top-level entry seeded with an inherited flow nesting depth (RAG C2).
@@ -225,22 +255,33 @@ impl ExecutionContext {
         self.flow_stack.pop();
     }
 
-    /// Increment the mesh hop counter. Forward steps call this before they
-    /// dispatch the request to the next node.
-    pub fn enter_hop(&mut self) -> Result<(), ContextLimitError> {
+    /// Failed peers are siblings in the route, not additional hops.
+    pub(super) fn next_hop(&self) -> Result<u8, ContextLimitError> {
         if self.hop_count >= MAX_HOP_COUNT {
             return Err(ContextLimitError::MaxHopCount {
                 limit: MAX_HOP_COUNT,
             });
         }
-        self.hop_count += 1;
-        Ok(())
+        Ok(self.hop_count + 1)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_keep_the_route_depth_and_a_reverse_request_cannot_be_forwarded() {
+        let local = ExecutionContext::new(None, FlowOrigin::System, FlowActor::system());
+        for _ in 0..=MAX_HOP_COUNT {
+            assert_eq!(local.next_hop().unwrap(), 1);
+        }
+        let peer = ExecutionContext::mesh_reverse(None);
+        assert!(matches!(
+            peer.next_hop(),
+            Err(ContextLimitError::MaxHopCount { .. })
+        ));
+    }
 
     #[test]
     fn alias_cycle_is_caught_before_depth_limit() {

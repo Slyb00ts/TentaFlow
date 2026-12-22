@@ -63,6 +63,32 @@ class TableHandles {
     this.frame = 0;
     this.suppressClick = false;
 
+    this.layer = null;
+    this.destroyed = false;
+    this.onOver = (event) => {
+      const table = event.target instanceof Element ? event.target.closest('table') : null;
+      const hover = table && view.dom.contains(table) ? table : null;
+      if (hover !== this.hoverTable) {
+        this.hoverTable = hover;
+        this.schedule();
+      }
+    };
+    this.onLeave = (event) => {
+      // Moving onto a bar keeps the table it belongs to.
+      if (event.relatedTarget instanceof Node && this.layer?.contains(event.relatedTarget)) return;
+      if (this.hoverTable) {
+        this.hoverTable = null;
+        this.schedule();
+      }
+    };
+    view.dom.addEventListener('mouseover', this.onOver);
+    view.dom.addEventListener('mouseleave', this.onLeave);
+    this.schedule();
+  }
+
+  // Plain text needs no table controls, layout observer or menu.
+  mount() {
+    const { host, view } = this;
     this.layer = document.createElement('div');
     this.layer.className = 'tf-table-handles';
     this.layer.hidden = true;
@@ -109,22 +135,6 @@ class TableHandles {
       this.schedule();
     });
 
-    this.onOver = (event) => {
-      const table = event.target instanceof Element ? event.target.closest('table') : null;
-      const hover = table && view.dom.contains(table) ? table : null;
-      if (hover !== this.hoverTable) {
-        this.hoverTable = hover;
-        this.schedule();
-      }
-    };
-    this.onLeave = (event) => {
-      // Moving onto a bar keeps the table it belongs to.
-      if (event.relatedTarget instanceof Node && this.layer.contains(event.relatedTarget)) return;
-      if (this.hoverTable) {
-        this.hoverTable = null;
-        this.schedule();
-      }
-    };
     this.onLayerLeave = (event) => {
       if (event.relatedTarget instanceof Node && (view.dom.contains(event.relatedTarget) || this.layer.contains(event.relatedTarget))) return;
       if (this.hoverTable) {
@@ -133,24 +143,32 @@ class TableHandles {
       }
     };
     this.onResize = () => this.schedule();
-    view.dom.addEventListener('mouseover', this.onOver);
-    view.dom.addEventListener('mouseleave', this.onLeave);
     this.layer.addEventListener('mouseleave', this.onLayerLeave);
     this.resize = typeof ResizeObserver === 'function' ? new ResizeObserver(this.onResize) : null;
     this.resize?.observe(view.dom);
     this.win.addEventListener('resize', this.onResize);
-    this.schedule();
   }
 
   update() {
+    // A row or column number is meaningful only in the table for which
+    // the interaction started. Other blocks may move that table intact.
+    if (this.menuTarget && this.tableNode(this.menuTarget.table) !== this.menuTarget.node) {
+      this.menu.close();
+    }
+    if (this.drag && this.tableNode(this.drag.table) !== this.drag.node) {
+      this.suppressClick = true;
+      this.endDrag();
+    }
     this.schedule();
   }
 
   destroy() {
+    this.destroyed = true;
     if (this.frame) cancelAnimationFrame(this.frame);
     this.endDrag();
     this.view.dom.removeEventListener('mouseover', this.onOver);
     this.view.dom.removeEventListener('mouseleave', this.onLeave);
+    if (!this.layer) return;
     this.resize?.disconnect();
     this.win.removeEventListener('resize', this.onResize);
     this.menu.remove();
@@ -158,7 +176,7 @@ class TableHandles {
   }
 
   schedule() {
-    if (this.frame) return;
+    if (this.destroyed || this.frame || (!this.drawn && !this.activeTable())) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.draw();
@@ -185,7 +203,7 @@ class TableHandles {
 
   /// Document position of DOM table `table`, read now: remote edits move it.
   tablePos(table) {
-    if (!table || !table.isConnected) return null;
+    if (this.destroyed || !this.editable() || !this.view.editable || !table?.isConnected) return null;
     let pos;
     try {
       pos = this.view.posAtDOM(table, 0);
@@ -202,35 +220,35 @@ class TableHandles {
     return null;
   }
 
+  tableNode(table) {
+    const pos = this.tablePos(table);
+    return pos === null ? null : this.view.state.doc.nodeAt(pos);
+  }
+
   draw() {
     const table = this.activeTable();
-    this.layer.hidden = !table;
+    const head = table?.rows[0];
     this.drawn = table;
-    if (!table) return;
-    const H = this.host.getBoundingClientRect();
-    const R = table.getBoundingClientRect();
-    const x = R.left - H.left;
-    const y = R.top - H.top;
-    const head = table.rows[0];
     if (!head) {
-      this.layer.hidden = true;
+      this.layer?.toggleAttribute('hidden', true);
       return;
     }
+    // Read every rectangle before placing any bar. Interleaving the two
+    // would force a layout for each row when resizing a long table.
+    const H = this.host.getBoundingClientRect();
+    const R = table.getBoundingClientRect();
+    const columns = Array.from(head.cells, (cell) => cell.getBoundingClientRect());
+    const rows = Array.from(table.rows, (row) => row.getBoundingClientRect());
+    const x = R.left - H.left;
+    const y = R.top - H.top;
+    if (!this.layer) this.mount();
+    this.layer.toggleAttribute('hidden', false);
     place(this.cols, x, y - STRIP_PX, R.width, STRIP_PX);
     place(this.rows, x - STRIP_PX, y, STRIP_PX, R.height);
-    const colBars = this.bars(this.cols, head.cells.length, 'col');
-    colBars.forEach((button, i) => {
-      const c = head.cells[i].getBoundingClientRect();
-      place(button, c.left - R.left + 3, 5, Math.max(8, c.width - 6), 6);
-      button.setAttribute('aria-label', this.t('rich_editor_table_col_handle', { n: i + 1 }));
-    });
-    const rowBars = this.bars(this.rows, table.rows.length, 'row');
-    rowBars.forEach((button, i) => {
-      const c = table.rows[i].getBoundingClientRect();
-      place(button, 5, c.top - R.top + 3, 6, Math.max(8, c.height - 6));
-      button.setAttribute('aria-label', this.t(i === 0 ? 'rich_editor_table_header_handle' : 'rich_editor_table_row_handle', { n: i + 1 }));
-      button.toggleAttribute('data-fixed', i === 0);
-    });
+    this.bars(this.cols, columns.length, 'col');
+    this.bars(this.rows, rows.length, 'row');
+    columns.forEach((c, i) => place(this.cols.children[i], c.left - R.left + 3, 5, Math.max(8, c.width - 6), 6));
+    rows.forEach((r, i) => place(this.rows.children[i], 5, r.top - R.top + 3, 6, Math.max(8, r.height - 6)));
     place(this.addCol, x + R.width, y, 16, R.height);
     place(this.addRow, x, y + R.height, R.width, 12);
   }
@@ -239,11 +257,15 @@ class TableHandles {
     while (strip.children.length > count) strip.lastChild.remove();
     while (strip.children.length < count) {
       const button = bar('tf-table-handles__bar');
+      const i = strip.children.length;
+      const label = kind === 'col' ? 'rich_editor_table_col_handle'
+        : i === 0 ? 'rich_editor_table_header_handle' : 'rich_editor_table_row_handle';
       button.dataset.kind = kind;
+      button.dataset.index = String(i);
+      button.setAttribute('aria-label', this.t(label, { n: i + 1 }));
+      button.toggleAttribute('data-fixed', kind === 'row' && i === 0);
       strip.append(button);
     }
-    [...strip.children].forEach((button, i) => { button.dataset.index = String(i); });
-    return [...strip.children];
   }
 
   // ---------------------------------------------------------------------------
@@ -272,7 +294,7 @@ class TableHandles {
   }
 
   clicked(event) {
-    if (this.suppressClick) {
+    if (this.suppressClick && event.detail) {
       this.suppressClick = false;
       return;
     }
@@ -290,9 +312,11 @@ class TableHandles {
   }
 
   openMenu(button, table, kind, index) {
+    const node = this.tableNode(table);
+    if (!node) return;
     const { t } = this;
     this.heldTable = table;
-    this.menuTarget = { button, table, kind, index };
+    this.menuTarget = { button, table, node, kind, index };
     button.setAttribute('aria-expanded', 'true');
     let items;
     if (kind === 'col') {
@@ -327,7 +351,7 @@ class TableHandles {
   menuAction(action) {
     const target = this.menuTarget;
     this.menu.close();
-    if (!target) return;
+    if (!target || this.tableNode(target.table) !== target.node) return;
     const { tables } = this;
     const map = {
       'row-before': tables.addRowBefore,
@@ -385,6 +409,8 @@ class TableHandles {
   }
 
   pressed(event) {
+    if (this.drag) return;
+    this.suppressClick = false;
     const button = event.target instanceof Element ? event.target.closest('.tf-table-handles__bar') : null;
     if (!button || event.button !== 0 || !this.drawn) return;
     const kind = button.dataset.kind;
@@ -392,15 +418,15 @@ class TableHandles {
     if (kind === 'row' && from === 0) return;
     const start = kind === 'col' ? event.clientX : event.clientY;
     const table = this.drawn;
+    const node = this.tableNode(table);
+    if (!node) return;
     const pointer = event.pointerId;
     const move = (e) => {
       if (e.pointerId !== pointer) return;
       const at = kind === 'col' ? e.clientX : e.clientY;
-      if (!this.drag) {
+      if (!this.drag.moved) {
         if (Math.abs(at - start) < DRAG_SLOP_PX) return;
-        this.drag = { table, kind, from, to: from, button, cleanup: null };
-        this.drag.cleanup = cleanup;
-        this.heldTable = table;
+        this.drag.moved = true;
         button.setAttribute('data-dragging', '');
         this.layer.setAttribute('data-dragging', kind);
       }
@@ -410,19 +436,19 @@ class TableHandles {
     const up = (e) => {
       if (e.pointerId !== pointer) return;
       const drag = this.drag;
-      cleanup();
-      if (!drag) return;
-      // The click that follows a drag must not open the bar's menu.
-      this.suppressClick = true;
-      setTimeout(() => { this.suppressClick = false; }, 0);
+      this.suppressClick = drag.moved;
       this.endDrag();
-      if (drag.to !== drag.from && e.type === 'pointerup') this.move(table, kind, drag.from, drag.to);
+      if (drag.moved && drag.to !== from && e.type === 'pointerup') this.move(table, kind, from, drag.to);
     };
     const cleanup = () => {
       this.win.removeEventListener('pointermove', move);
       this.win.removeEventListener('pointerup', up);
       this.win.removeEventListener('pointercancel', up);
     };
+    // Track the press even below the drag threshold so unmount and a
+    // concurrent edit can release the window listeners immediately.
+    this.drag = { table, node, to: from, button, cleanup, moved: false };
+    this.heldTable = table;
     this.win.addEventListener('pointermove', move);
     this.win.addEventListener('pointerup', up);
     this.win.addEventListener('pointercancel', up);
@@ -432,7 +458,7 @@ class TableHandles {
     const drag = this.drag;
     if (!drag) return;
     this.drag = null;
-    drag.cleanup?.();
+    drag.cleanup();
     drag.button.removeAttribute('data-dragging');
     this.layer.removeAttribute('data-dragging');
     this.indicator.hidden = true;

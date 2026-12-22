@@ -285,7 +285,11 @@ fn panel_open_context_reads_cursors_and_skips_unknown_keys() {
         prefers_reduced_motion: false,
         prefers_high_contrast: false,
         assigned_epoch: 7,
-        collection_cursors: vec![CollectionCursor { collection_id: "notes".into(), seq: 42 }],
+        collection_cursors: vec![CollectionCursor {
+            collection_id: "notes".into(),
+            seq: 42,
+            origin: None,
+        }],
         ui_state: vec![StateEntry {
             path: ui::state_path("__ui.active_tab"),
             value: Value::Text("n1".into()),

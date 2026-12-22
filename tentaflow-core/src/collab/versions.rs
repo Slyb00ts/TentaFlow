@@ -10,7 +10,7 @@
 // Example: let state = versions::state_of(&key, &decl, &version_id)?;
 // =============================================================================
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
@@ -27,7 +27,7 @@ use yrs::{Doc, IdSet, OffsetKind, Options, ReadTxn, Snapshot, StateVector, Trans
 
 use super::store::{bytes_param, db_error, ident, pool};
 use super::{CollabError, CollabStoreDecl, RoomKey};
-use crate::addon::storage_sql_exec::{transaction_for_collab, CollabStatement};
+use crate::addon::storage_sql_exec::{transaction_for_collab, CollabStatement, CollabTarget};
 
 /// Columns of a versions table besides the document column
 /// (`[[collab_store]] doc_column`).
@@ -127,15 +127,86 @@ fn newest(
     .transpose()
 }
 
-/// Records `snapshot` of the document as a version: a new row, or, for the
-/// state of the newest version, only its new name (or nothing). Returns
-/// whether the table changed.
-pub fn record(
+/// Wall clocks do not order concurrent edits across nodes. Walk the log
+/// backwards until it accounts for the insertions and deletions between
+/// the two snapshots. A later write may already be in the log.
+fn contributing_authors(
+    conn: &rusqlite::Connection,
+    key: &RoomKey,
+    decl: &CollabStoreDecl,
+    previous: Option<&Snapshot>,
+    current: &Snapshot,
+    pending: Option<(&[u8], &str)>,
+) -> Result<BTreeSet<String>, CollabError> {
+    let mut inserted = IdSet::new();
+    for (&client, &end) in current.state_map.iter() {
+        let start = previous.map_or(0, |p| p.state_map.get(&client));
+        if start < end {
+            inserted.insert(yrs::ID::new(client, start), end - start);
+        }
+    }
+    let mut deleted = current.delete_set.clone();
+    if let Some(previous) = previous {
+        deleted.diff_with(&previous.delete_set);
+    }
+    let mut authors = BTreeSet::new();
+    // A write and its version share one commit. Account for the new update
+    // before consulting the older rows visible to the reader.
+    if let Some((bytes, actor)) = pending {
+        let update = Update::decode_v1(bytes).map_err(|_| CollabError::Corrupt)?;
+        inserted.diff_with(&update.insertions(true));
+        deleted.diff_with(update.delete_set());
+        authors.insert(actor.to_owned());
+        if inserted.is_empty() && deleted.is_empty() {
+            return Ok(authors);
+        }
+    }
+    let mut stmt = conn
+        .prepare_cached(&format!(
+            "SELECT author_user_id, data FROM {} WHERE {} = ?1 ORDER BY rowid DESC",
+            ident(&decl.updates_table),
+            ident(&decl.doc_column)
+        ))
+        .map_err(db_error)?;
+    let mut rows = stmt.query([&key.doc_id]).map_err(db_error)?;
+    while authors.len() < AUTHORS_MAX && !(inserted.is_empty() && deleted.is_empty()) {
+        let Some(row) = rows.next().map_err(db_error)? else {
+            break;
+        };
+        let data = row
+            .get_ref(1)
+            .map_err(db_error)?
+            .as_blob()
+            .map_err(|_| CollabError::Corrupt)?;
+        let Ok(update) = Update::decode_v1(data) else {
+            continue;
+        };
+        let additions = update.insertions(true);
+        if inserted.intersect(&additions).is_empty()
+            && deleted.intersect(update.delete_set()).is_empty()
+        {
+            continue;
+        }
+        inserted.diff_with(&additions);
+        deleted.diff_with(update.delete_set());
+        if let Some(author) = row
+            .get::<_, Option<String>>(0)
+            .map_err(db_error)?
+            .filter(|s| !s.is_empty())
+        {
+            authors.insert(author);
+        }
+    }
+    Ok(authors)
+}
+
+pub(super) fn statement(
     key: &RoomKey,
     decl: &CollabStoreDecl,
     snapshot: &Snapshot,
     version: NewVersion<'_>,
-) -> Result<bool, CollabError> {
+    pending: Option<(&[u8], &str)>,
+) -> Result<Option<CollabStatement>, CollabError> {
     let table = table(decl)?;
     let bytes = canonical_v1(snapshot);
     let id = version_id(&key.doc_id, &bytes);
@@ -144,30 +215,26 @@ pub fn record(
         let conn = pool.get().map_err(|_| CollabError::Busy)?;
         let prev = newest(&conn, key, decl)?;
         if prev.as_ref().is_some_and(|p| p.id == id) && version.name.is_none() {
-            return Ok(false);
+            return Ok(None);
         }
-        let since = prev.as_ref().map_or(i64::MIN, |p| p.created_at);
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT DISTINCT author_user_id FROM {} WHERE {} = ?1 AND created_at > ?2 \
-                 AND author_user_id <> '' ORDER BY author_user_id LIMIT {AUTHORS_MAX}",
-                ident(&decl.updates_table),
-                ident(&decl.doc_column)
-            ))
-            .map_err(db_error)?;
-        let authors = stmt
-            .query_map(rusqlite::params![key.doc_id, since], |row| {
-                row.get::<_, String>(0)
-            })
-            .map_err(db_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(db_error)?;
+        let authors = contributing_authors(
+            &conn,
+            key,
+            decl,
+            prev.as_ref().map(|p| &p.snapshot),
+            snapshot,
+            pending,
+        )?;
         (prev, authors)
     };
     let (ins, del) = changed_units(prev.as_ref().map(|p| &p.snapshot), snapshot);
     let authors_cbor = minicbor::to_vec(&authors).map_err(|_| CollabError::Corrupt)?;
     let node_id = crate::sync::runtime::local_node_id().unwrap_or_default();
-    let now = chrono::Utc::now().timestamp_millis();
+    // A restore and its checkpoint can be written within one millisecond.
+    let now = chrono::Utc::now().timestamp_millis().max(
+        prev.as_ref()
+            .map_or(i64::MIN, |p| p.created_at.saturating_add(1)),
+    );
     let (name, name_ms, name_by) = match version.name {
         Some((name, by)) => (json!(name), now, by),
         None => (json!(null), 0, ""),
@@ -227,13 +294,34 @@ pub fn record(
             .or_else(|| authors.first().cloned()),
         skip_check: None,
     };
+    Ok(Some(statement))
+}
+
+/// Standalone checkpoints and names require their own admission at commit.
+pub fn record(
+    key: &RoomKey,
+    decl: &CollabStoreDecl,
+    snapshot: &Snapshot,
+    version: NewVersion<'_>,
+    via: Option<&super::handles::Handle>,
+) -> Result<bool, CollabError> {
+    let Some(statement) = statement(key, decl, snapshot, version, None)? else {
+        return Ok(false);
+    };
     let actor = statement.actor.clone();
     let changed = transaction_for_collab(
         &key.org_id,
         &key.addon_id,
         None,
         std::slice::from_ref(&statement),
-        None,
+        Some(CollabTarget {
+            key,
+            decl,
+            materialize: false,
+            guard: via
+                .map(|handle| super::store::WriteGuard::live(handle, decl))
+                .transpose()?,
+        }),
         actor,
     )
     .map_err(CollabError::Write)?;

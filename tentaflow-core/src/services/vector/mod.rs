@@ -22,7 +22,8 @@ pub use error::{Result as VectorResult, VectorError};
 #[cfg(feature = "vector-milvus")]
 pub use milvus_backend::MilvusBackend;
 pub use namespace::{
-    NamespaceManager, ReconcileReport, MAX_NAMESPACES_PER_ADDON, MAX_VECTORS_PER_ADDON,
+    NamespaceLocation, NamespaceManager, ReconcileReport, MAX_NAMESPACES_PER_ADDON,
+    MAX_VECTORS_PER_ADDON,
 };
 pub use remote::RemoteVectorTransport;
 pub use zvec_backend::ZvecBackend;

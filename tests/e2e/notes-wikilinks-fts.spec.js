@@ -14,11 +14,12 @@
 // =============================================================================
 
 const { test, expect } = require('@playwright/test');
-const { startBinary, stopBinary, waitForServer, binaryExists } = require('./helpers/spawn');
+const { startBinary, homeForPort, waitForServer, binaryExists } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance, collectConsoleErrors, diagnostics } = require('./helpers/addon-setup');
 const {
-  SHELL, WWW_DIR, NOTES_PERMISSIONS, writeMarkdown, setTitle, waitSaved, trashOpenNote, text, tid, cid, listRow, openNotes, tabsView, editorView,
+  SHELL, WWW_DIR, NOTES_PERMISSIONS, writeMarkdown, setTitle, waitSaved, trashOpenNote, text, tid, share, listRow, openNotes, tabsView, editorView,
+  stopNode, addonDb, noteView,
 } = require('./helpers/notes-workspace');
 
 const BASE_PORT = 18881;
@@ -34,7 +35,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   test.setTimeout(180_000);
   PORT = BASE_PORT + testInfo.workerIndex * 2;
   DB = `/tmp/e2e-notes-wikilinks-fts-${PORT}.db`;
-  proc = startBinary({ port: PORT, db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
+  proc = startBinary({ port: PORT, home: homeForPort(PORT), db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   await loginAsAdmin(page, { port: PORT });
@@ -49,7 +50,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await page.close();
 });
 
-test.afterAll(() => stopBinary(proc));
+test.afterAll(() => stopNode(proc));
 
 async function createNote(page, title, content) {
   await tid(page, 'ws-new-note').click();
@@ -67,21 +68,6 @@ async function createNote(page, title, content) {
 async function openFromList(page, id, title) {
   await listRow(page, id).click();
   await expect.poll(async () => (await editorView(page)).title).toBe(title);
-}
-
-async function shareWithB(page) {
-  // The share button sits in the meta row under the title.
-  await expect(tid(page, 'btn-share-open'), 'the meta row of the open note (with "Udostepnij") is missing').toBeVisible({ timeout: 15_000 });
-  await tid(page, 'btn-share-open').click();
-  await expect(tid(page, 'share-modal')).toHaveAttribute('open');
-  // A user is found by the name the directory shows.
-  await page.locator(`${SHELL} [data-component-id="share-search"] input`).fill(USER_B.displayName);
-  await expect(cid(page, 'sug-0')).toBeVisible({ timeout: 10_000 });
-  await expect(cid(page, 'sug-0')).toContainText(USER_B.displayName);
-  await cid(page, 'sug-0').click();
-  await expect(cid(page, 'shr-user-0')).toBeVisible({ timeout: 10_000 });
-  await tid(page, 'share-save').click();
-  await expect(tid(page, 'share-modal')).not.toHaveAttribute('open', { timeout: 10_000 });
 }
 
 // The context panel, opened when the layout hides it.
@@ -127,6 +113,17 @@ test.describe('Notes N3 wiki-links and word search', () => {
 
     // A click opens the target in a NEW tab, the source tab stays.
     const tabsBefore = (await tabsView(page)).keys;
+    // The pending read used to flash "details unavailable" between two
+    // accessible notes. The context strip and its idle state stay mounted.
+    const checkContext = await tid(page, 'ws-ctx-empty').evaluateHandle(empty => {
+      let exposed = false;
+      const observer = new MutationObserver(() => { exposed ||= !empty.hidden; });
+      observer.observe(empty, { attributes: true, attributeFilter: ['hidden'] });
+      return () => {
+        observer.disconnect();
+        return empty.isConnected && !exposed;
+      };
+    });
     await outRow(page, 'o0-0').locator('[data-testid="ws-out-card"]').click();
     await expect.poll(async () => (await editorView(page)).title).toBe(target.title);
     const tabsAfter = await tabsView(page);
@@ -136,12 +133,15 @@ test.describe('Notes N3 wiki-links and word search', () => {
     // The target lists the source among incoming links.
     await expect.poll(() => labels(incoming(page)), { timeout: 15_000 }).toEqual([source.title]);
 
+    expect(await checkContext.evaluate(check => check())).toBe(true);
+    await checkContext.dispose();
+
     // Reader B gets the source and the target, not the private note: the
     // link to it looks like a link to no note at all.
     await openFromList(page, source.id, source.title);
-    await shareWithB(page);
+    await share(page, USER_B, 'read');
     await openFromList(page, target.id, target.title);
-    await shareWithB(page);
+    await share(page, USER_B, 'read');
     const ctxB = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 1000 } });
     const pageB = await ctxB.newPage();
     await loginAsAdmin(pageB, { port: PORT, username: USER_B.username, password: USER_B.password });
@@ -206,13 +206,22 @@ test.describe('Notes N3 wiki-links and word search', () => {
     const one = `Umowa najmu ${tag}`;
     const many = `Wzory ${tag}`;
     const trashed = `Stara umowa ${tag}`;
-    await createNote(page, city, `Wyjazd do Łódź w poniedziałek, kod ${tag}.`);
-    await createNote(page, one, `Treść: umowa podpisana, kod ${tag}.`);
-    await createNote(page, many, `Dwie umowy do przejrzenia, kod ${tag}.`);
+    const bodies = new Map();
+    const create = async (title, body) => bodies.set(await createNote(page, title, body), body);
+    await create(city, `Wyjazd do Łódź w poniedziałek, kod ${tag}.`);
+    await create(one, `Treść: umowa podpisana, kod ${tag}.`);
+    await create(many, `Dwie umowy do przejrzenia, kod ${tag}.`);
     const trashedId = await createNote(page, trashed, `Ta umowa jest nieaktualna, kod ${tag}.`);
     await openFromList(page, trashedId, trashed);
     await (await trashOpenNote(page)).click();
     await expect(listRow(page, trashedId)).toHaveCount(0, { timeout: 10_000 });
+
+    // Isolate ranking, highlighting and the trash filter from the
+    // asynchronous materialization exercised in notes-knowledge.
+    const db = addonDb(PORT, addonId);
+    for (const [id, body] of bodies) {
+      await expect.poll(() => noteView(db, id)?.content ?? '', { timeout: 20_000, message: 'the body was never stored' }).toContain(body);
+    }
 
     await tid(page, 'ws-tab-search').click();
     await tid(page, 'ws-search-words').click();

@@ -17,13 +17,13 @@
 // =============================================================================
 
 const { test, expect } = require('@playwright/test');
-const { startBinary, stopBinary, waitForServer, binaryExists, baseUrl } = require('./helpers/spawn');
+const { startBinary, homeForPort, waitForServer, binaryExists, baseUrl } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
 const { installAddonInstance, collectConsoleErrors, diagnostics } = require('./helpers/addon-setup');
 const { installWireTap, wireMark, recvSince, uiPayloads, wireForget } = require('./helpers/n2-panel');
 const {
-  SHELL, WWW_DIR, NOTES_PERMISSIONS, saveBody, setTitle, waitSaved, trashOpenNote, noteView, text, tid, cid, contentBox, listRow, openNotes,
-  waitNotes, listView, tabsView, editorView, addonDb, sqlite, stats,
+  SHELL, WWW_DIR, NOTES_PERMISSIONS, saveBody, setTitle, waitSaved, trashOpenNote, noteView, text, tid, share, unshare, contentBox, listRow, openNotes,
+  waitNotes, listView, tabsView, editorView, stopNode, addonDb, sqlite, stats,
 } = require('./helpers/notes-workspace');
 
 const BASE_PORT = 18861;
@@ -43,7 +43,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   test.setTimeout(180_000);
   PORT = BASE_PORT + testInfo.workerIndex * 2;
   DB = `/tmp/e2e-notes-workspace-${PORT}.db`;
-  proc = startBinary({ port: PORT, db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
+  proc = startBinary({ port: PORT, home: homeForPort(PORT), db: DB, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   await waitForServer(PORT);
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
   await loginAsAdmin(page, { port: PORT });
@@ -58,7 +58,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await page.close();
 });
 
-test.afterAll(() => stopBinary(proc));
+test.afterAll(() => stopNode(proc));
 
 // ----- the panel as a user drives it -----------------------------------------
 
@@ -80,31 +80,6 @@ async function createNote(page, title, content) {
 async function openFromList(page, id, title) {
   await listRow(page, id).click();
   await expect.poll(async () => (await editorView(page)).title, { message: `note ${id} did not open` }).toBe(title);
-}
-
-// Share dialog of the open note: add user B with read access, save.
-async function shareWithB(page) {
-  // The share button sits in the meta row under the title.
-  await expect(tid(page, 'btn-share-open'), 'the meta row of the open note (with "Udostepnij") is missing').toBeVisible({ timeout: 15_000 });
-  await tid(page, 'btn-share-open').click();
-  await expect(tid(page, 'share-modal')).toHaveAttribute('open');
-  // A user is found by the name the directory shows.
-  await page.locator(`${SHELL} [data-component-id="share-search"] input`).fill(USER_B.displayName);
-  const suggestion = cid(page, 'sug-0');
-  await expect(suggestion).toBeVisible({ timeout: 10_000 });
-  await expect(suggestion).toContainText(USER_B.displayName);
-  await suggestion.click();
-  await expect(cid(page, 'shr-user-0')).toBeVisible({ timeout: 10_000 });
-  await tid(page, 'share-save').click();
-  await expect(tid(page, 'share-modal')).not.toHaveAttribute('open', { timeout: 10_000 });
-}
-
-async function unshareB(page) {
-  await tid(page, 'btn-share-open').click();
-  await expect(tid(page, 'share-modal')).toHaveAttribute('open');
-  await cid(page, 'shr-user-0-rm').click();
-  await tid(page, 'share-save').click();
-  await expect(tid(page, 'share-modal')).not.toHaveAttribute('open', { timeout: 10_000 });
 }
 
 // Records the wall-clock moment the list row of `id` first shows `title`
@@ -183,7 +158,7 @@ test.describe('Notes N3 workspace', () => {
       await openFromList(pageA, s.id, s.title);
       await watchRow(pageB, s.id, s.title);
       const t0 = Date.now();
-      await shareWithB(pageA);
+      await share(pageA, USER_B, 'read');
       peer.share_ms.push((await rowSeenAt(pageB)) - t0);
     }
     expect((await listView(pageB)).rowcount).toBe(3);
@@ -259,7 +234,7 @@ test.describe('Notes N3 workspace', () => {
     await openFromList(pageA, s1.id, s1.title);
     await watchRow(pageB, s1.id, null);
     let t0 = Date.now();
-    await unshareB(pageA);
+    await unshare(pageA, USER_B);
     peer.revoke_ms = (await rowSeenAt(pageB)) - t0;
     await openFromList(pageA, s2.id, s2.title);
     await watchRow(pageB, s2.id, null);

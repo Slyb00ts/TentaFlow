@@ -63,6 +63,13 @@ fn semaphore() -> &'static Semaphore {
     SEM.get_or_init(|| Semaphore::new(limit()))
 }
 
+/// Only one lazy indexer may queue behind foreground ingests. A backlog
+/// of personal sources therefore cannot fill the document gate's FIFO.
+pub(super) async fn admit_background() -> SemaphorePermit<'static> {
+    static BACKGROUND: Semaphore = Semaphore::const_new(1);
+    BACKGROUND.acquire().await.expect("static ingest gate")
+}
+
 /// Waits for a slot. The permit releases on drop, including on panic, so a
 /// failed ingest can never leak capacity.
 pub async fn acquire() -> Option<SemaphorePermit<'static>> {

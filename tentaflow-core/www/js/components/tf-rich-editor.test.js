@@ -14,6 +14,7 @@ import { StateStore } from '/js/sdk-runtime/state-store.js';
 import { ComponentRenderer, _clearComponentRendererRegistry } from '/js/sdk-runtime/component-renderer.js';
 import { registerLayoutContainersRenderers, BOX_TAG } from '/js/sdk-runtime/layout-containers-renderers.js';
 import { SlotManager } from '/js/sdk-runtime/slot-manager.js';
+import { DocEntry, DocStore, loadEditorVendor } from '/js/lib/collab/doc-store.js';
 import './tf-rich-editor.js';
 
 // The slot manager finds slot hosts the way the panel does, by observing.
@@ -31,6 +32,30 @@ const { Y, awareness: awarenessLib } = vendor;
 
 const box = (id) => ({ tag: BOX_TAG, id, fields: [], handlers: null, bind: null, a11y: null, visibility: null, test_id: null });
 const settle = () => new Promise((resolve) => { setTimeout(resolve, 0); });
+
+test('a title replacement reaches the other writer without splitting an emoji', async (t) => {
+  const el = document.createElement('tf-rich-editor');
+  document.body.append(el);
+  const ydoc = new Y.Doc();
+  const remote = new Y.Doc();
+  const awareness = new awarenessLib.Awareness(ydoc);
+  t.after(() => {
+    el.remove();
+    awareness.destroy();
+    remote.destroy();
+    ydoc.destroy();
+  });
+  const title = remote.getText('title');
+  title.insert(0, 'Plan 😀');
+  Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(remote));
+  el.vendor = vendor;
+  el.entry = { ydoc, presence: { awareness }, editable: true, writable: true, flush() {} };
+  el.mount();
+  const view = el.titleView;
+  view.dispatch(view.state.tr.insertText('😄', 5, 7));
+  Y.applyUpdate(remote, Y.encodeStateAsUpdate(ydoc, Y.encodeStateVector(remote)));
+  assert.equal(title.toString(), 'Plan 😄');
+});
 
 test('slot fragments survive remote edits and a note switch', async (t) => {
   _clearComponentRendererRegistry();
@@ -75,7 +100,12 @@ test('slot fragments survive remote edits and a note switch', async (t) => {
     assert.ok(node.isConnected, 'slot content stays in the document');
     assert.equal(node.closest('.ProseMirror'), null, 'slot content is outside every view');
   }
+  let editing = false;
+  el.configure({ onFocus: (value) => { editing = value; } });
+  el.view.dom.focus();
+  assert.ok(editing);
   el.destroyViews();
+  assert.equal(editing, false, 'a removed pane must not keep the phone keyboard toolbar active');
   assert.ok(pin.isConnected && meta.isConnected, 'a note switch keeps the slot content');
   assert.ok(slots.hasSlot('pin') && slots.hasSlot('meta'));
 });
@@ -102,6 +132,97 @@ test('a presence change right before teardown reaches no destroyed view', async 
   await settle();
   await settle();
   assert.deepEqual(errors.map((e) => e.message), []);
+});
+
+test('a document ready during import cannot resurrect an editor detached or cancelled by its status', async (t) => {
+  const el = document.createElement('tf-rich-editor');
+  document.body.append(el);
+  const entry = new DocEntry(new DocStore({ Y, awarenessLib }), 'key', 'notes', 'a');
+  t.after(() => {
+    el.remove();
+    entry.destroy();
+  });
+  el.showView({ doc: 'a', entry, pendingTitle: 'Opening' });
+  const remote = new Y.Doc();
+  remote.getText('title').insert(0, 'Loaded');
+  entry.ensurePresence();
+  entry.remoteUpdate({ data: Y.encodeStateAsUpdate(remote), sync: true });
+  assert.equal(entry.pending.length, 0);
+  el.remove();
+  await loadEditorVendor();
+  assert.equal(entry.listeners.size, 0);
+  assert.equal(el.view, null);
+  document.body.append(el);
+  await settle();
+  assert.equal(el.titleView.dom.textContent, 'Loaded');
+  el.configure({ onStatus: () => el.showView(null) });
+  entry.notify();
+  assert.equal(entry.listeners.size, 0);
+  assert.equal(el.view, null);
+  assert.equal(el.titleHost.textContent, '');
+});
+
+test('a late source read cannot restore a hidden draft or put its controls on the next document', async (t) => {
+  const el = document.createElement('tf-rich-editor');
+  document.body.append(el);
+  el.vendor = await loadEditorVendor();
+  el.configure({ onMode: () => assert.fail('the new document must keep its mode') });
+  const store = new DocStore({ Y, awarenessLib });
+  const entry = new DocEntry(store, 'key', 'notes', 'a');
+  t.after(() => {
+    el.remove();
+    entry.destroy();
+  });
+  entry.access = 'write';
+  entry.sourceDraft = { text: 'unsaved', base: new Uint8Array(32), state: 'refused', outcome: 'stale' };
+  for (const kind of ['resync', 'source']) {
+    let reply;
+    entry.request = () => new Promise(resolve => { reply = resolve; });
+    el.showView({ doc: 'a', entry, phase: 'live' });
+    el.noticeHost.querySelector('tf-button').click();
+    el.showView({ doc: 'b', entry: null, phase: 'loading' });
+    reply({ kind, text: 'changed', sha256: new Uint8Array(32).fill(1) });
+    await settle();
+    assert.equal(el.notice, 'rich_editor_loading');
+    assert.equal(entry.sourceDraft.state, 'refused');
+  }
+});
+
+test('late title and file events cannot edit a closed document or its successor', async (t) => {
+  const el = document.createElement('tf-rich-editor');
+  document.body.append(el);
+  await settle();
+  el.vendor = vendor;
+  t.after(() => el.remove());
+  const open = (doc) => {
+    const ydoc = new Y.Doc();
+    const awareness = new awarenessLib.Awareness(ydoc);
+    t.after(() => awareness.destroy());
+    el.docView = { doc };
+    el.entry = { ydoc, presence: { awareness }, editable: true, writable: true, flush() {} };
+    el.mount();
+  };
+  open('a');
+  const previous = el.toolbar.buttons.image;
+  previous.open();
+  const oldTitle = el.titleView;
+  const late = oldTitle.state.tr.insertText('late');
+  el.unbind();
+  open('b');
+  oldTitle.dispatch(late);
+  assert.equal(el.titleView.dom.textContent, '');
+  const inserted = [];
+  el.toolbar.images.insertFiles = (_view, files) => inserted.push(...files);
+  const choose = (picker, name) => picker.dispatchEvent(new window.CustomEvent('change', { detail: { files: [name] } }));
+  choose(previous, 'for-a');
+  choose(el.toolbar.buttons.image, 'for-b');
+  assert.deepEqual(inserted, ['for-b']);
+  const settled = el.toolbar.buttons.image;
+  settled.open();
+  settled.querySelector('input').dispatchEvent(new window.Event('cancel'));
+  el.unbind();
+  open('c');
+  assert.ok(el.toolbar.buttons.image === settled, 'a completed picker survives a switch');
 });
 
 // Regression (round 18 #2): a row menu closed with Escape and reopened from its
@@ -167,6 +288,55 @@ test('a table handle menu reopened from the keyboard still acts on its row', asy
   assert.equal(el.view.dom.querySelectorAll('tr').length, 3, 'the item acted on the row');
 });
 
+test('an open table menu cannot delete a row inserted by another writer at the same index', async (t) => {
+  const el = await tableEditor(t);
+  const control = el.querySelectorAll('.tf-table-handles__bar[data-kind="row"]')[1].querySelector('button');
+  const menu = el.querySelector('.tf-table-handles__menu');
+  control.click();
+  assert.ok(menu.hasAttribute('open'));
+  const peer = new Y.Doc();
+  t.after(() => peer.destroy());
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(el.entry.ydoc));
+  const body = peer.getXmlFragment('body');
+  const table = body.get(0);
+  body.insert(0, [new Y.XmlElement('paragraph')]);
+  Y.applyUpdate(el.entry.ydoc, Y.encodeStateAsUpdate(peer));
+  assert.ok(menu.hasAttribute('open'), 'an unrelated edit keeps the table menu open');
+  const row = table.get(1).clone();
+  table.insert(1, [row]);
+  row.get(0).get(0).get(0).insert(0, 'peer ');
+  Y.applyUpdate(el.entry.ydoc, Y.encodeStateAsUpdate(peer));
+  const rows = () => [...el.view.dom.querySelectorAll('tr')].map((tr) => tr.textContent);
+  assert.deepEqual(rows(), ['H', 'peer a', 'a']);
+  menu.dispatchEvent(new window.CustomEvent('action', { detail: { action: 'row-delete' } }));
+  assert.deepEqual(rows(), ['H', 'peer a', 'a']);
+  assert.ok(!menu.hasAttribute('open'));
+});
+
+test('a table menu cannot apply a stale command to the cell after a remote deletion', async (t) => {
+  const el = await tableEditor(t);
+  const peer = new Y.Doc();
+  t.after(() => peer.destroy());
+  Y.applyUpdate(peer, Y.encodeStateAsUpdate(el.entry.ydoc));
+  const body = peer.getXmlFragment('body');
+  const table = body.get(0);
+  const row = table.get(1).clone();
+  table.insert(2, [row]);
+  row.get(0).get(0).get(0).insert(0, 'next ');
+  Y.applyUpdate(el.entry.ydoc, Y.encodeStateAsUpdate(peer));
+  el.toolbar.buttons.table.click();
+  const menu = el.toolbar.menus.find((item) => item.hasAttribute('open'));
+  assert.ok(menu?.querySelector('[action="row-delete"]'));
+  body.insert(0, [new Y.XmlElement('paragraph')]);
+  Y.applyUpdate(el.entry.ydoc, Y.encodeStateAsUpdate(peer));
+  assert.ok(menu.hasAttribute('open'), 'an unrelated edit keeps the table menu open');
+  table.delete(1, 1);
+  Y.applyUpdate(el.entry.ydoc, Y.encodeStateAsUpdate(peer));
+  menu.dispatchEvent(new window.CustomEvent('action', { detail: { action: 'row-delete' } }));
+  assert.deepEqual([...el.view.dom.querySelectorAll('tr')].map(tr => tr.textContent), ['H', 'next a']);
+  assert.ok(!menu.hasAttribute('open'));
+});
+
 test('a table handle menu opened from the keyboard first takes focus to its items', async (t) => {
   const el = await tableEditor(t);
   const control = el.querySelectorAll('.tf-table-handles__bar[data-kind="row"]')[1].querySelector('button');
@@ -189,4 +359,36 @@ test('a table handle menu opened from the keyboard first takes focus to its item
   assert.equal(freshMenu.hasAttribute('open'), true, 'ArrowDown opened the menu before any click');
   keyDown(document.activeElement, 'Enter');
   assert.equal(fresh.view.dom.querySelectorAll('tr').length, 3, 'the first item acted on the row');
+});
+
+test('a link dialog and its delayed confirmation lose edit access with the editor', async (t) => {
+  const el = await tableEditor(t);
+  el.refreshEditable();
+  el.toolbar.editLink();
+  const dialog = el.toolbar.linkDialog;
+  dialog.querySelector('tf-input').value = 'https://example.org/';
+  const confirm = dialog.querySelector('tf-button[variant="primary"]');
+  const before = Y.encodeStateAsUpdate(el.entry.ydoc);
+  el.entry.editable = false;
+  el.refreshEditable();
+  confirm.click();
+  assert.deepEqual(Y.encodeStateAsUpdate(el.entry.ydoc), before);
+  assert.ok(!dialog.isConnected);
+});
+
+test('a prompt cannot start dictation programmatically or after losing edit access', async (t) => {
+  const el = await tableEditor(t);
+  el.entry.docId = 'record_1';
+  el.setAttribute('dictation', '');
+  el.options.dictationPrompt = 'record_1';
+  el.refreshEditable();
+  const button = el.querySelector('.tf-rich-editor__dictation-prompt tf-button');
+  assert.ok(button);
+  button.click();
+  assert.equal(el.dictationState, 'ended');
+  assert.ok(!el.dictation);
+  el.entry.editable = false;
+  el.refreshEditable();
+  assert.equal(button.isConnected, false);
+  assert.ok(!el.dictation);
 });

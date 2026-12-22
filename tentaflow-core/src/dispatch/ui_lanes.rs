@@ -420,6 +420,37 @@ impl UiLanes {
         }
     }
 
+    pub(super) fn cancel_read(&self, key: &LaneKey, connection_id: u64, epoch: u64, intent: u64) {
+        let matches = |id, ticket: &LaneTicket| {
+            id == connection_id
+                && ticket
+                    .read
+                    .get()
+                    .is_some_and(|read| read.epoch == epoch && read.intent == intent)
+        };
+        let job = {
+            let mut lanes = self.lanes.lock();
+            let Some(lane) = lanes.get_mut(key) else {
+                return;
+            };
+            if let Some(running) = &lane.running {
+                if matches(running.connection_id, &running.ticket) {
+                    running.ticket.supersede();
+                    return;
+                }
+            }
+            lane.queue
+                .iter()
+                .position(|q| matches(q.connection_id, &q.ticket))
+                .and_then(|i| lane.queue.remove(i))
+        };
+        // Finish the original intent exactly once, outside the lane lock.
+        if let Some(Queued { job, .. }) = job {
+            job.ticket.supersede();
+            (job.reject)(Rejection::Superseded);
+        }
+    }
+
     /// Forgets a closed connection: its queued jobs are dropped without an
     /// answer (nobody is listening) and its running job is told to stop.
     pub fn drop_connection(&self, connection_id: u64) {
@@ -697,6 +728,46 @@ mod tests {
             *rejected.lock(),
             (1..=4).map(|i| format!("n{i}:Superseded")).collect::<Vec<_>>()
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn read_cancellation_stays_with_its_connection_epoch_and_intent() {
+        use crate::addon::ui_session::ReadIntent;
+
+        let lanes = Arc::new(UiLanes::default());
+        let ran: Log = Default::default();
+        let rejected: Log = Default::default();
+        let (mut current, release, running, started) = gate(1, "find", ActionLane::Latest);
+        current.supersede_key = Some(SupersedeKey::ServerFn("find".into()));
+        let (mut next, queued) = job(1, "ctx", ActionLane::Latest, "ctx", &ran, &rejected);
+        next.supersede_key = Some(SupersedeKey::ServerFn("ctx".into()));
+        for (ticket, intent) in [(&running, 1), (&queued, 2)] {
+            ticket
+                .read
+                .set(ReadIntent {
+                    epoch: 7,
+                    intent,
+                    cancelled: tokio_util::sync::CancellationToken::new(),
+                })
+                .unwrap();
+        }
+        lanes.submit(key(), current);
+        started.recv().unwrap();
+        lanes.submit(key(), next);
+        for intent in [1, 2] {
+            lanes.cancel_read(&key(), 2, 7, intent);
+            lanes.cancel_read(&key(), 1, 6, intent);
+        }
+        assert!(!running.is_superseded() && !queued.is_superseded());
+        lanes.cancel_read(&key(), 1, 7, 2);
+        lanes.cancel_read(&key(), 1, 7, 2);
+        assert!(queued.is_superseded() && !running.is_superseded());
+        assert_eq!(*rejected.lock(), vec!["ctx:Superseded"]);
+        lanes.cancel_read(&key(), 1, 7, 1);
+        assert!(running.read.get().unwrap().cancelled.is_cancelled());
+        release.send(()).unwrap();
+        wait_idle(&lanes).await;
+        assert!(ran.lock().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

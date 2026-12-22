@@ -130,7 +130,7 @@ impl AwaitSubagentsNodeAdapter {
             "timeout_secs": timeout_secs,
             "mode": mode,
         });
-        let results = manager.handle_agent_wait(&caller, &args).await?;
+        let results = manager.handle_agent_wait(&caller, &args, ctx).await?;
         Self::refuse_all_failed(&results)?;
 
         // A compact summary on the payload lets a downstream LLM see how the

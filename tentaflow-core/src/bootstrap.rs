@@ -584,6 +584,7 @@ impl CoreNode {
         crate::addon::event_publish::init_global(addon_manager.event_bus().clone());
 
         addon_manager.clone().start_event_dispatcher();
+        crate::meeting::notes::start(db, &addon_manager);
 
         if let Some(dispatcher) = router.flow_dispatcher() {
             // From here a node_type "addon.{id}.{block}" gets an

@@ -1768,6 +1768,9 @@ pub const MESH_MSG_CAMERA_STREAM_SUBSCRIBE: u8 = 0x52;
 /// Like the camera relay this is NOT a UFP/2 channel kind - it never travels as a
 /// UFP/2 unicast envelope, so the channel-kind range is untouched.
 pub const MESH_MSG_LIDAR_STREAM_SUBSCRIBE: u8 = 0x53;
+/// Ordered, authenticated QUIC bi-stream for one authority-held document.
+/// The opening request and subsequent frames are length-delimited CBOR.
+pub const MESH_MSG_COLLAB_SESSION: u8 = 0x54;
 /// Agent-account credentials, each sealed for the one peer that receives the
 /// frame. Same reason as `MESH_MSG_SHARED_SECRETS_SYNC`: a provider token must
 /// not sit in a ledger body that a node which may not hold it stores and relays.
@@ -1778,6 +1781,10 @@ pub const MESH_MSG_LIDAR_STREAM_SUBSCRIBE: u8 = 0x53;
 /// receiver's structural validator drops before dispatch, which is what made
 /// the fan-out silently deliver nothing.
 pub const MESH_MSG_PROVIDER_CREDENTIALS_SYNC: u8 = 0x29;
+/// Live document rooms use a separate queue from ledger replication.
+pub const MESH_MSG_COLLAB: u8 = 0x2A;
+/// Maximum encoded room message, excluding the signed UFP/2 envelope.
+pub const COLLAB_MAX_BYTES: usize = 256 * 1024;
 
 // =============================================================================
 // Struktury wire format dla nowych wiadomosci mesh (CBOR zero-copy)
@@ -1870,6 +1877,23 @@ pub struct TrustedKeyEntry {
     pub approved_at: String,
 }
 
+/// Advertised on each transport session. A sender uses only channels
+/// supported by the process at the other end of that connection.
+pub const MESH_FEATURE_COLLAB_LIVE: u8 = 1;
+pub const MESH_FEATURE_COLLAB_SESSION: u8 = 2;
+pub const MESH_FEATURE_SQL_TRANSACTION: u8 = 4;
+pub const MESH_FEATURE_COLLAB_PANEL: u8 = 8;
+pub const MESH_FEATURE_KNOWLEDGE: u8 = 16;
+pub const MESH_FEATURE_ARCHIVE: u8 = 32;
+pub const MESH_FEATURE_EXACT_MODEL: u8 = 64;
+pub const MESH_DOCUMENT_FEATURES: u8 = MESH_FEATURE_COLLAB_LIVE
+    | MESH_FEATURE_COLLAB_SESSION
+    | MESH_FEATURE_SQL_TRANSACTION
+    | MESH_FEATURE_COLLAB_PANEL
+    | MESH_FEATURE_KNOWLEDGE
+    | MESH_FEATURE_ARCHIVE
+    | MESH_FEATURE_EXACT_MODEL;
+
 /// Minimal payload dla `MESH_MSG_HELLO` - tylko hostname + platform + OS.
 /// Wysylany do kazdego peera (trusted/discovered) po nawiazaniu polaczenia,
 /// zeby GUI mogl pokazac nazwe hosta przed zakończeniem pairingu.
@@ -1883,6 +1907,8 @@ pub struct MeshHelloPayload {
     /// restart. 0 is "unknown": a peer built before this field sends none.
     #[serde(default)]
     pub incarnation: u64,
+    #[serde(default)]
+    pub document_features: u8,
 }
 
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -2620,6 +2646,9 @@ pub enum StorageProxyRequestKind {
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
     },
+    SqlTransaction {
+        statements: Vec<(String, Vec<StorageValueWire>)>,
+    },
 }
 
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -2674,6 +2703,9 @@ pub enum StorageProxyResponseKind {
     Error {
         code: String,
         message: String,
+    },
+    SqlTransaction {
+        rows_affected_total: u64,
     },
 }
 

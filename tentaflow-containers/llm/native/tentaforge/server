@@ -148,6 +148,17 @@ fi
 export XDG_CACHE_HOME="$MODELS_ROOT"
 log "models: $MODELS_ROOT/tentaforge"
 
+# The GGUF releases omit the original tokenizer. The engine resolves the
+# weights on first use but expects this sibling catalogue entry to exist.
+case "$MODEL" in
+  voxcpm2|voxcpm2-q4_k|voxcpm2-ggml)
+    tokenizer="$MODELS_ROOT/tentaforge/models/voxcpm2-tokenizer"
+    if [[ ! -s "$tokenizer/tokenizer.json" || ! -s "$tokenizer/tokenizer_config.json" || ! -s "$tokenizer/.tenta-verified" ]]; then
+      "${RUN_AS[@]}" "$SERVER_BIN" models pull voxcpm2-tokenizer
+    fi
+    ;;
+esac
+
 # --- Words ---------------------------------------------------------------------
 ARGS=(--model "$SERVED_MODEL_NAME=$MODEL")
 

@@ -25,7 +25,7 @@ use crate::sync::ledger::{
     InboxStore, LedgerResult, NewSyncOperation, NodeChainEntry, NodeEnvironment, NodeFrontierEntry,
     NodeLogQuery, OperationId, OperationQuery, PartitionId, PeerId, RedactedRecord,
     RepairQueueEntry, SnapshotId, SyncLedgerError, SyncLedgerStore, SyncOperation,
-    SyncOperationSigner, SyncSnapshot, SyncTarget,
+    SyncOperationSigner, SyncOperationVerifier, SyncSnapshot, SyncTarget,
 };
 use crate::sync::snapshot::{
     verify_snapshot_signature, SnapshotBuildRequest, SnapshotManager, SnapshotPackageStore,
@@ -894,11 +894,19 @@ pub fn sync_runtime_ready() -> bool {
     SYNC_RUNTIME.get().is_some()
 }
 
-pub fn adopt_donor_baseline_epoch(donor_epoch: &BaselineEpoch) -> LedgerResult<()> {
+pub(crate) fn knowledge_identity(db: &DbPool) -> Option<&'static MeshSecurity> {
+    let runtime = SYNC_RUNTIME.get()?;
+    Arc::ptr_eq(db, &runtime.db).then_some(runtime.signer.security.as_ref())
+}
+
+pub fn adopt_donor_baseline_epoch(
+    donor_epoch: &BaselineEpoch,
+    donor_node_id: &str,
+) -> LedgerResult<()> {
     let Some(runtime) = SYNC_RUNTIME.get() else {
         return Ok(());
     };
-    runtime.adopt_donor_baseline_epoch(donor_epoch)
+    runtime.adopt_donor_baseline_epoch(donor_epoch, donor_node_id)
 }
 
 /// Parses the baseline-cutover marker. Returns the recorded pre-cutover epoch
@@ -979,6 +987,57 @@ pub fn build_push_payload_for_target(
         return Ok(None);
     };
     runtime.build_push_payload_for_target(target_node_id, limit)
+}
+
+// A push is an ordered prefix of an author's chain. Never split a mixed
+// batch or move an edit ahead of its predecessors to use the room channel.
+pub(crate) fn live_room_push(peer: &str, connection: u64, payload: &MeshSyncPushPayload) -> bool {
+    crate::collab::has_open_rooms()
+        && room_push_matches(payload, |key| {
+            let Some(room) = crate::collab::global().room_of_key(key) else {
+                return false;
+            };
+            room.shares_session(peer, connection)
+                && collab_targets(key, &room.decl).iter().any(|id| id == peer)
+        })
+}
+
+fn room_push_matches(
+    payload: &MeshSyncPushPayload,
+    allowed: impl Fn(&crate::collab::RoomKey) -> bool,
+) -> bool {
+    use crate::collab::{hooks, RoomKey};
+    if payload.operations.is_empty() || payload.operations.len() > 128 {
+        return false;
+    }
+    let mut checked = std::collections::HashSet::new();
+    for wire in &payload.operations {
+        if wire.redacted.is_some() || !wire.partition_id.starts_with("addon/") {
+            return false;
+        }
+        let Ok(op) = operation_from_wire(wire) else {
+            return false;
+        };
+        let Ok(capture) = capture_from_operation(&op) else {
+            return false;
+        };
+        let Some(doc_id) = hooks::updated_doc(&capture) else {
+            return false;
+        };
+        let key = RoomKey {
+            org_id: capture.org_id,
+            addon_id: capture.addon_id,
+            doc_id,
+        };
+        if checked.contains(&key) {
+            continue;
+        }
+        if !allowed(&key) {
+            return false;
+        }
+        checked.insert(key);
+    }
+    true
 }
 
 pub fn handle_push_payload(
@@ -1118,6 +1177,37 @@ pub fn local_node_id() -> Option<String> {
     SYNC_RUNTIME
         .get()
         .map(|runtime| runtime.local_node_id.clone())
+}
+
+/// Live presence must not disclose draft IDs, even to trusted nodes.
+/// SQL capture uses the positive SQLite rowid on INSERT, not the document's
+/// text key. Subsequent statement hashes cannot identify a document.
+pub(crate) fn collab_targets(
+    key: &crate::collab::RoomKey,
+    decl: &crate::collab::CollabStoreDecl,
+) -> Vec<String> {
+    let Some(runtime) = SYNC_RUNTIME.get() else {
+        return Vec::new();
+    };
+    let Some(pool) = crate::addon::storage_sql::get_addon_pool(&key.org_id, &key.addon_id) else {
+        return Vec::new();
+    };
+    if pool
+        .local_tables()
+        .contains(&decl.parent_table.to_ascii_lowercase())
+    {
+        return Vec::new();
+    }
+    let Ok(conn) = pool.get() else {
+        return Vec::new();
+    };
+    let Ok(Some(rowid)) = crate::collab::store::parent_rowid(&conn, decl, &key.doc_id) else {
+        return Vec::new();
+    };
+    drop(conn);
+    runtime
+        .collab_parent_targets(key, &decl.parent_table, &rowid.to_string())
+        .unwrap_or_default()
 }
 
 pub fn handle_pull_payload(
@@ -1526,14 +1616,53 @@ impl SyncRuntime {
     /// Sets the local epoch to the donor's and re-seeds core partitions from the
     /// just-imported SQLite snapshot. Called by `adopt_donor_baseline_epoch`
     /// after the baseline-adopt import transaction has committed.
-    fn adopt_donor_baseline_epoch(&self, donor_epoch: &BaselineEpoch) -> LedgerResult<()> {
+    fn adopt_donor_baseline_epoch(
+        &self,
+        donor_epoch: &BaselineEpoch,
+        donor_node_id: &str,
+    ) -> LedgerResult<()> {
+        use crate::sync::core_baseline::BASELINE_TABLE_NAMES;
+        use crate::sync::core_registry::{
+            descriptor_for_table, CoreSyncRetention, CoreSyncScope, CORE_SYNC_ADDON_ID,
+        };
+
+        // The baseline transaction has released the SQLite writer. A
+        // concurrent drain can finish first, but it must never commit a row
+        // and then find its inbox receipt missing when it marks it applied.
+        let _drain = self.push_state.drain_lock.lock();
+        let environment = self.ledger.current_environment()?;
+        let orgs = crate::services::org::list_organizations(&self.db, Some("active"))
+            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+        let retain_pending = |entry: &InboxEntry| {
+            let body = &entry.operation.body;
+            entry.source.as_str() == donor_node_id
+                && body.actor_node_id == donor_node_id
+                && &body.epoch == donor_epoch
+                && body.environment == environment
+                && body.addon_id == CORE_SYNC_ADDON_ID
+                && orgs.iter().any(|org| org.org_id == body.org_id)
+                && !BASELINE_TABLE_NAMES.contains(&body.table_name.as_str())
+                && descriptor_for_table(&body.table_name).is_some_and(|descriptor| {
+                    descriptor.resource_type == body.resource_type
+                        && descriptor.scope == CoreSyncScope::Organization
+                        && descriptor.retention == CoreSyncRetention::Durable
+                        && descriptor
+                            .partition_id(&body.org_id, None, environment)
+                            .is_ok_and(|id| id == body.partition_id)
+                })
+        };
         self.ledger.set_epoch(donor_epoch.clone())?;
-        // Wipe first, reseed after: a write that reached the ledger before the
-        // wipe is still in SQLite and is restated by the reseed, while the other
-        // order lets such an op be wiped after its capture was marked ledgered.
-        // A reseed failure leaves the adopt phase at `Imported`, which
-        // `resume_imported_adopt` retries - the rows are still in SQLite.
-        self.ledger.reset_core_partitions()?;
+        // Rows carried by the baseline start over with the donor's row
+        // versions. Installed addons and other live-only tables do not
+        // travel in it. Their accepted positions are already acknowledged
+        // and cannot be fetched again below the durable frontier.
+        self.ledger.reset_partitions_with_prefix(
+            crate::sync::ledger::CORE_PARTITION_PREFIX,
+            Some(&retain_pending),
+        )?;
+        self.push_state
+            .drain_again
+            .store(true, std::sync::atomic::Ordering::Release);
         crate::sync::core_capture::clear_core_capture_journal(&self.db)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
         repository::reseed_core_state_from_current_rows(&self.db)
@@ -1746,6 +1875,34 @@ impl SyncRuntime {
             )?;
         }
         Ok(payloads)
+    }
+
+    fn collab_parent_targets(
+        &self,
+        key: &crate::collab::RoomKey,
+        parent_table: &str,
+        rowid: &str,
+    ) -> LedgerResult<Vec<String>> {
+        // A logical document restriction must also hold when rowids differ
+        // between replicas. Do not combine grants from two permission epochs.
+        let epoch = || {
+            repository::get_sync_permission_epoch(&self.db, &key.org_id)
+                .map_err(|e| SyncLedgerError::Runtime(e.to_string()))
+        };
+        let before = epoch()?;
+        let targets = |id: &str| {
+            self.cached_sync_targets_for_resource(&key.org_id, &key.addon_id, parent_table, id)
+        };
+        let mut peers = targets(rowid)?;
+        if !peers.is_empty() && rowid != key.doc_id {
+            let logical = targets(&key.doc_id)?;
+            peers.retain(|peer| logical.contains(peer));
+        }
+        peers.retain(|peer| *peer != self.local_node_id && self.target_environment_allowed(peer));
+        if epoch()? != before {
+            peers.clear();
+        }
+        Ok(peers)
     }
 
     fn queue_targets(&self, capture: &SqlWriteCapture, op_id: OperationId) -> LedgerResult<usize> {
@@ -3058,6 +3215,19 @@ impl SyncRuntime {
         let mut expected_seqs: HashMap<String, u64> = HashMap::new();
         let mut frontier_hashes: HashMap<String, Option<[u8; 32]>> = HashMap::new();
         for entry in decoded {
+            // A relay can return our own chain after reconnect. Verify the original
+            // envelope before target filtering could discard its body. A compacted
+            // local position must never be upgraded into a second SQL execution.
+            if chain_entry_node_id(&entry) == self.local_node_id {
+                match &entry {
+                    NodeChainEntry::Full(op) => {
+                        HexNodeIdOperationVerifier.verify_operation_signature(op)?
+                    }
+                    NodeChainEntry::Redacted(record) => {
+                        HexNodeIdOperationVerifier.verify_redacted_signature(record)?
+                    }
+                }
+            }
             // A FULL op the local node may not materialize is admitted as redacted:
             // we still advance the chain (so we don't loop on it) but never apply
             // its body. A node that hands us a full op we are not a target for is
@@ -3094,7 +3264,7 @@ impl SyncRuntime {
                 // admission still verifies the signature (which covers node_seq
                 // and prev_node_hash) before anything is persisted.
                 if let Some(floor) = floor_anchor {
-                    if seq < floor && node_seq == floor {
+                    if node_id != self.local_node_id && seq < floor && node_seq == floor {
                         seq = floor;
                         hash = chain_entry_prev_hash(&entry);
                     }
@@ -3104,6 +3274,12 @@ impl SyncRuntime {
             }
             let expected = expected_seqs[&node_id];
             let frontier_hash = frontier_hashes[&node_id];
+
+            // Only a local append may advance our writer head. A restored
+            // ledger needs recovery, not an inbox replay from a relay.
+            if node_id == self.local_node_id && node_seq >= expected {
+                return Err(SyncLedgerError::OperationNotFound(op_id));
+            }
 
             match self.admit_chain_entry(&source, &entry, expected, frontier_hash) {
                 Ok(NodeAdmission::Accepted) => {
@@ -3194,7 +3370,10 @@ impl SyncRuntime {
         // to the same row superseded it. Re-applying that body now would put
         // the old value back over the newer one, so it stays a placeholder.
         if let NodeChainEntry::Full(operation) = entry {
-            if node_seq < expected && self.ledger.get_redacted_record(op_id)?.is_some() {
+            if node_id != self.local_node_id
+                && node_seq < expected
+                && self.ledger.get_redacted_record(op_id)?.is_some()
+            {
                 if self.overtaken_on_this_node(operation)? {
                     debug!(
                         op_id = %op_id.to_hex(),
@@ -3319,17 +3498,19 @@ impl SyncRuntime {
         Ok(NodeAdmission::Accepted)
     }
 
-    /// Returns the next expected `node_seq` and the frontier hash for `node_id`,
-    /// reading the persisted node-frontier. A node never seen before starts at
-    /// seq 1 with no predecessor hash.
+    /// Local appends advance the writer head only. Reading the foreign frontier
+    /// for our own chain would admit an echoed write as a fresh operation.
     fn initial_node_frontier(&self, node_id: &str) -> LedgerResult<(u64, Option<[u8; 32]>)> {
-        match self.ledger.get_node_frontier(node_id)? {
-            Some(frontier) => Ok((
-                frontier.last_seq.saturating_add(1),
-                Some(frontier.last_hash),
-            )),
-            None => Ok((1, None)),
-        }
+        let tip = if node_id == self.local_node_id {
+            self.ledger
+                .get_node_head(node_id)?
+                .map(|h| (h.last_seq, h.last_hash))
+        } else {
+            self.ledger
+                .get_node_frontier(node_id)?
+                .map(|f| (f.last_seq, f.last_hash))
+        };
+        Ok(tip.map_or((1, None), |(seq, hash)| (seq.saturating_add(1), Some(hash))))
     }
 
     fn queue_repair_request(&self, peer_id: &str, target_node_id: &str, from_node_seq: u64) {
@@ -6793,6 +6974,41 @@ mod tests {
                 .map(|op| operation_id_from_wire(&op.op_id).expect("op id"))
                 .collect();
             assert_eq!(sent, vec![first]);
+        });
+    }
+
+    #[test]
+    fn collab_targets_respect_environment_and_parent_revocation_on_cache_hit() {
+        with_tmp_home(|| {
+            let source = make_runtime(121);
+            let rt = &source.runtime;
+            let peer = "ab".repeat(32);
+            let key = crate::collab::RoomKey {
+                org_id: "org-default".into(),
+                addon_id: "my-addon".into(),
+                doc_id: "doc-a".into(),
+            };
+            seed_authority_target_for_resource(&rt.db, &key.addon_id, "docs", &peer);
+            let targets = || rt.collab_parent_targets(&key, "docs", "7").unwrap();
+            assert_eq!(targets(), vec![peer.clone()]);
+            repository::set_trusted_node_environment(&rt.db, &peer, NodeEnvironment::Test).unwrap();
+            assert!(targets().is_empty());
+            repository::set_trusted_node_environment(&rt.db, &peer, NodeEnvironment::Prod).unwrap();
+            assert_eq!(targets(), vec![peer.clone()]);
+            repository::upsert_sync_policy(
+                &rt.db,
+                "deny-parent",
+                &key.org_id,
+                &key.addon_id,
+                Some("docs"),
+                Some("7"),
+                "local_only",
+                None,
+                None,
+                true,
+            )
+            .unwrap();
+            assert!(targets().is_empty());
         });
     }
 
@@ -10305,6 +10521,44 @@ mod tests {
     }
 
     #[test]
+    fn relayed_local_write_is_acknowledged_without_replaying_the_insert() {
+        with_tmp_home(|| {
+            let mut author = make_runtime(83);
+            let relay = make_runtime(84);
+            let addon_id = "sync-addon-sql-return";
+            let runtime = &author.runtime;
+            seed_authority_target(&runtime.db, addon_id, &runtime.local_node_id);
+            let op = addon_sql_operation(&author, capture(addon_id, "person-1", "Anna"));
+            let send = |op: &SyncOperation| {
+                runtime.store_incoming_operations(
+                    &relay.runtime.local_node_id,
+                    vec![operation_to_wire(op).expect("wire")],
+                    None,
+                )
+            };
+            let ack = send(&op).expect("relay");
+            assert_eq!(ack, vec![ByteBuf::from(op.op_id.as_bytes().to_vec())]);
+            assert!(runtime.ledger.list_unapplied_inbox(1).unwrap().is_empty());
+            let mut invalid = op.clone();
+            invalid.body.resource_id.push('x');
+            assert!(matches!(
+                send(&invalid),
+                Err(SyncLedgerError::InvalidOperationHash { .. })
+            ));
+            let empty = tempfile::tempdir().unwrap();
+            author.runtime.ledger = Arc::new(FjallSyncLedgerStore::open(empty.path()).unwrap());
+            assert!(matches!(
+                author.runtime.store_incoming_operations(
+                    &relay.runtime.local_node_id,
+                    vec![operation_to_wire(&op).expect("wire")],
+                    Some(op.body.node_seq),
+                ),
+                Err(SyncLedgerError::OperationNotFound(_))
+            ));
+        });
+    }
+
+    #[test]
     fn out_of_order_addon_sql_update_defers_then_applies_after_insert() {
         with_tmp_home(|| {
             let source = make_runtime(83);
@@ -11090,6 +11344,118 @@ mod tests {
             assert!(insert_outbox.acknowledged);
             assert!(update_outbox.acknowledged);
         });
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn collab_mesh_delivers_to_dedicated_receiver_on_current_connection() {
+        let _guard = test_home_guard();
+        let tmp = tempfile::tempdir().expect("home");
+        let _home_guard = EnvVarGuard::set_path("TENTAFLOW_HOME", tmp.path());
+        let source = make_runtime(121);
+        let receiver = make_runtime(122);
+        use crate::collab::{hooks, store, tests as rooms};
+        let (_pool, key) = rooms::addon("mesh-live");
+        hooks::register_store(&key.org_id, &key.addon_id, Some((*rooms::decl()).clone()));
+        for db in [&source.runtime.db, &receiver.runtime.db] {
+            seed_authority_target_for_resource(
+                db,
+                &key.addon_id,
+                "doc_updates",
+                &receiver.runtime.local_node_id,
+            );
+        }
+        trust_each_other(&source.runtime, &receiver.runtime);
+        let (sender, recipient, mut sender_events, mut recipient_events) =
+            connected_mesh_pair(&source.runtime, &receiver.runtime).await;
+        let mut incoming = recipient.take_collab_receiver().unwrap();
+        let doc = tentaflow_richdoc::new_ydoc(Some(77));
+        let update = rooms::create(&doc, "Mesh document");
+        let row_id = store::row_id(&key.doc_id, &update);
+        let mut edit = capture(&key.addon_id, "1", "edit");
+        edit.resource_type = "doc_updates".into();
+        edit.table_name = edit.resource_type.clone();
+        edit.query = "INSERT OR IGNORE INTO doc_updates (id, doc_id, kind, data, author_user_id, node_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)".into();
+        edit.params = vec![
+            row_id.into(),
+            key.doc_id.clone().into(),
+            1.into(),
+            store::bytes_param(&update),
+            "author".into(),
+            sender.node_id().into(),
+            now_ms().into(),
+        ];
+        let operation = addon_sql_operation(&source, edit);
+        let push = MeshSyncPushPayload {
+            from_node_id: sender.node_id(),
+            operations: vec![operation_to_wire(&operation).unwrap()],
+        };
+        assert!(room_push_matches(&push, |k| k == &key));
+        assert!(!room_push_matches(&push, |_| false));
+        let mut mixed = push.clone();
+        mixed.operations.push(
+            operation_to_wire(&addon_sql_operation(
+                &source,
+                capture(&key.addon_id, "2", "other"),
+            ))
+            .unwrap(),
+        );
+        assert!(!room_push_matches(&mixed, |_| true));
+        let bytes = crate::collab::live::encode_push(&crate::mesh::cbor::encode(&push).unwrap());
+        // This fixture starts the transports without the pipeline that
+        // exchanges Hello. A connection alone cannot opt a peer into live edits.
+        assert!(sender
+            .send_collab(&recipient.node_id(), &bytes)
+            .await
+            .is_err());
+        for (from, to, events) in [
+            (&sender, &recipient, &mut recipient_events),
+            (&recipient, &sender, &mut sender_events),
+        ] {
+            let hello = tentaflow_protocol::mesh::MeshHelloPayload {
+                hostname: from.node_id(),
+                platform: std::env::consts::ARCH.into(),
+                os_info: std::env::consts::OS.into(),
+                incarnation: from.incarnation(),
+                document_features: tentaflow_protocol::mesh::MESH_DOCUMENT_FEATURES,
+            };
+            let data = crate::mesh::cbor::encode(&hello).unwrap();
+            from.send_hello(&to.node_id(), &data).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if let IrohMeshEvent::HelloReceived { node_id, .. } =
+                        events.recv().await.unwrap()
+                    {
+                        assert_eq!(node_id, from.node_id());
+                        break;
+                    }
+                }
+            })
+            .await
+            .expect("document capabilities announced");
+        }
+        sender
+            .send_collab(&recipient.node_id(), &bytes)
+            .await
+            .unwrap();
+        let (peer, connection, payload) =
+            tokio::time::timeout(Duration::from_secs(5), incoming.recv())
+                .await
+                .expect("room message")
+                .unwrap();
+        assert_eq!(peer, sender.node_id());
+        assert_eq!(recipient.collab_peers().get(&peer), Some(&connection));
+        assert_eq!(payload, bytes);
+        let data = crate::collab::live::decode_push(&payload).unwrap();
+        let push = crate::mesh::cbor::decode(data).unwrap();
+        let ack = receiver.runtime.handle_push_payload(&peer, push).unwrap();
+        assert_eq!(ack.operation_ids.len(), 1);
+        source
+            .runtime
+            .handle_ack_payload(&recipient.node_id(), ack)
+            .unwrap();
+        assert_eq!(rooms::stored_markdown(&key).trim(), "Mesh document");
+        sender.shutdown().await;
+        recipient.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -15499,12 +15865,16 @@ mod tests {
     ) -> Vec<(String, u64, [u8; 32])> {
         let mut frontier = Vec::new();
         for author in author_node_ids {
-            if let Some(entry) = node
-                .runtime
-                .ledger
-                .get_node_frontier(author)
-                .expect("node frontier")
-            {
+            let ledger = &node.runtime.ledger;
+            let inbound = ledger.get_node_frontier(author).expect("node frontier");
+            if author == node.node_id() {
+                assert!(inbound.is_none(), "echo advanced the local writer's inbox");
+                let head = ledger
+                    .get_node_head(author)
+                    .expect("writer head")
+                    .expect("authored chain");
+                frontier.push((head.node_id, head.last_seq, head.last_hash));
+            } else if let Some(entry) = inbound {
                 frontier.push((entry.node_id, entry.last_seq, entry.last_hash));
             }
         }
@@ -15606,7 +15976,13 @@ mod tests {
                     .get_operation(result.op_id)
                     .expect("authored operation");
 
-                // The author has already materialized its own write locally.
+                // A captured production write already exists in the author's
+                // database. A synthetic capture must apply it before delivery.
+                crate::sync::core_materializer::apply_own_core_operation(
+                    &nodes[node_idx].runtime.db,
+                    &operation,
+                )
+                .expect("apply authored operation");
                 let entry = expected.entry(key).or_insert((hlc.clone(), value.clone()));
                 if hlc > entry.0 {
                     *entry = (hlc.clone(), value.clone());
@@ -15658,10 +16034,8 @@ mod tests {
             }
         }
 
-        // Snapshot every author's full, ordered chain (authored ops live in the
-        // author's local node-log). The author does NOT materialize its own writes
-        // by authoring alone - materialization only happens on the inbound apply
-        // path - so each chain is delivered to EVERY node, the author included.
+        // Include the author in the repair pull. An echo of its local log
+        // must agree with the writer head without creating an inbound chain.
         let chains: Vec<(String, Vec<SyncOperation>)> = node_ids
             .iter()
             .map(|author| {
@@ -15723,12 +16097,16 @@ mod tests {
             );
         }
 
-        // (iii) Node-frontier identical on every node.
+        // The writer's head and every replica's received frontier must agree.
         let frontiers: Vec<_> = nodes
             .iter()
             .map(|n| frontier_snapshot(n, &node_ids))
             .collect();
         for (idx, frontier) in frontiers.iter().enumerate() {
+            assert_eq!(frontier.len(), node_count);
+            assert!(frontier
+                .iter()
+                .all(|(_, seq, _)| *seq == writes_per_node as u64));
             assert_eq!(
                 frontier, &frontiers[0],
                 "seed {seed}: node {idx} frontier diverged"
@@ -16682,7 +17060,7 @@ mod tests {
             };
             for node in [&relay, &author, &joiner] {
                 node.runtime
-                    .adopt_donor_baseline_epoch(&winning)
+                    .adopt_donor_baseline_epoch(&winning, &author_id)
                     .expect("baseline adopt");
             }
 
@@ -17342,6 +17720,109 @@ mod tests {
         });
     }
 
+    #[test]
+    fn donor_adoption_preserves_pending_addon_writes() {
+        use crate::sync::core_registry::CoreSyncResourceKind as Kind;
+
+        with_tmp_home(|| {
+            let donor = make_runtime(191);
+            let third = make_runtime(192);
+            let joiner = make_runtime(193);
+            let target = &joiner.runtime;
+            let source = &donor.runtime.local_node_id;
+            // A non-target advances the frontier using redacted records and
+            // would never have pending writes to preserve across adoption.
+            for kind in [Kind::AddonInstance, Kind::UserGroup] {
+                seed_core_authority_target(
+                    &target.db,
+                    crate::sync::core_registry::descriptor_for_kind(kind).resource_type,
+                    &target.local_node_id,
+                );
+            }
+            crate::addon::deadline_fixture::catalog_version(
+                &target.db, "bundle", "1.0.0", "", false,
+            );
+            let install = |node: &RuntimeHarness, id: &str| {
+                core_operation_at(
+                    node,
+                    Kind::AddonInstance,
+                    id,
+                    SqlWriteAction::Insert,
+                    &[
+                        ("name", FieldValue::String(id.into())),
+                        ("version", FieldValue::String("1.0.0".into())),
+                        ("package_id", FieldValue::String("bundle".into())),
+                        ("package_version", FieldValue::String("1.0.0".into())),
+                        ("manifest_json", FieldValue::String(String::new())),
+                    ],
+                    now_ms(),
+                )
+            };
+            let admit = |op: &SyncOperation| {
+                let ack = target
+                    .store_incoming_operations(
+                        &op.body.actor_node_id,
+                        vec![operation_to_wire(op).expect("wire")],
+                        None,
+                    )
+                    .expect("admission");
+                assert_eq!(ack.len(), 1);
+            };
+            let installed = |id| repository::get_addon(&target.db, id).unwrap().is_some();
+
+            let applied = install(&donor, "already-installed");
+            admit(&applied);
+            assert_eq!(target.apply_unapplied_inbox(128).unwrap(), 1);
+            let pending = install(&donor, "waiting-for-import");
+            let covered = core_operation_at(
+                &donor,
+                Kind::UserGroup,
+                "old-group",
+                SqlWriteAction::Insert,
+                &[("name", FieldValue::String("old-group".into()))],
+                now_ms(),
+            );
+            let foreign = install(&third, "another-peer");
+            // A pull was acknowledged while another drain held the lock.
+            // There need not be a second delivery to wake the receiver.
+            {
+                let _running = target.push_state.drain_lock.lock();
+                for op in [&pending, &covered, &foreign] {
+                    admit(op);
+                }
+                assert_eq!(target.apply_unapplied_inbox(128).unwrap(), 0);
+            }
+            let ledger = &target.ledger;
+            let frontier = ledger.get_node_frontier(source).unwrap().unwrap();
+            target
+                .adopt_donor_baseline_epoch(&test_epoch(), source)
+                .unwrap();
+            assert_eq!(ledger.get_node_frontier(source).unwrap(), Some(frontier));
+            assert!(installed("already-installed"));
+            assert!(!installed("waiting-for-import"));
+            assert!(ledger.get_operation(applied.op_id).is_err());
+            assert!(ledger.get_operation(covered.op_id).is_err());
+            assert!(ledger.get_operation(foreign.op_id).is_err());
+            assert_eq!(ledger.get_operation(pending.op_id).unwrap(), pending);
+            assert_eq!(maintenance_tick(&joiner, 128).unwrap(), 1);
+            assert!(installed("waiting-for-import"));
+            assert!(!installed("another-peer"));
+            admit(&pending);
+            assert_eq!(target.apply_unapplied_inbox(128).unwrap(), 0);
+
+            let stale = install(&donor, "old-epoch");
+            admit(&stale);
+            let winning = BaselineEpoch {
+                counter: 1,
+                origin_node: source.clone(),
+            };
+            target.adopt_donor_baseline_epoch(&winning, source).unwrap();
+            assert_eq!(maintenance_tick(&joiner, 128).unwrap(), 0);
+            assert!(!installed("old-epoch"));
+            assert!(ledger.get_operation(stale.op_id).is_err());
+        });
+    }
+
     /// Regression (verification review, 1; final review, 9): an `admin_only`
     /// set on another node arrives as a whole instance row, and the reconcile
     /// that finds the runtime current skips the swap whose `PanelReset` used
@@ -17900,7 +18381,10 @@ mod tests {
                         serde_json::json!(format!("{base}{i}")),
                         serde_json::json!(i),
                     ],
-                    Some("00000000-0000-0000-0000-000000000007".to_string()),
+                    Some(crate::addon::storage_sql_exec::SqlWriteContext {
+                        user_id: Some("00000000-0000-0000-0000-000000000007".to_string()),
+                        policy: None,
+                    }),
                 )
                 .expect("autosave");
             }

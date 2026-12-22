@@ -17,6 +17,7 @@ export * as schemaList from 'prosemirror-schema-list';
 export * as dropcursor from 'prosemirror-dropcursor';
 export * as gapcursor from 'prosemirror-gapcursor';
 export * as tables from 'prosemirror-tables';
+export { simpleDiffStringWithCursor } from 'lib0/diff';
 export * as Y from 'yjs';
 export * as yPm from 'y-prosemirror';
 export * as awareness from 'y-protocols/awareness';

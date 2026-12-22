@@ -105,6 +105,188 @@ function tasksAccess(level = 'write', board = 'read') {
   return access({ areas: PROJECT_AREAS.map((area) => ({ area, enabled: true, level: area === 'tasks' ? level : area === 'board' ? board : 'none' })) });
 }
 
+test('a project notes watch drops stale pages and closes on revocation or navigation', async (t) => {
+  const member = access({
+    appAdmin: true,
+    canReadLinkedNotes: true,
+    areas: [{ area: 'knowledge', enabled: true, level: 'read' }],
+  });
+  const denied = { ...member, canReadLinkedNotes: false };
+  const target = { projectId: 'p0-project', tab: 'notes' };
+  const result = {
+    _variant: 'ProjectStudioBody.NotesListResponse',
+    notes: [{ addonId: 'source', docId: 'private', title: 'Private' }], total: 1,
+  };
+  const watchers = [];
+  let release;
+  t.mock.method(ApiBinary, 'subscribe', async (kind, { search }, handlers) => {
+    assert.equal(kind, 'projectStudioNotesWatchRequest');
+    const watcher = { ...handlers, closed: false };
+    watchers.push(watcher);
+    if (search === 'old') await new Promise((resolve) => { release = resolve; });
+    watcher.onChunk(result);
+    return () => { watcher.closed = true; };
+  });
+  await mount(denied, {}, target);
+  assert.equal(watchers.length, 0);
+
+  let rights = member;
+  await mount(member, {
+    projectStudioProjectGetRequest: () => ({ project: projectFixture(rights) }),
+  }, target);
+  const table = document.querySelector('#ps-notes-table');
+  const box = document.querySelector('#ps-notes-filter');
+  const search = (value) => box.dispatchEvent(new CustomEvent('search', { detail: { value } }));
+  assert.equal(table.rows.length, 1);
+  const unchanged = table.rows[0];
+  const delta = (order, changed) => watchers[0].onChunk({
+    _variant: 'ProjectStudioBody.NotesChanges', order, changed, total: order.length,
+  });
+  delta([1, 0], [{ addonId: 'second', docId: 'private', title: 'Another source' }]);
+  assert.equal(table.rows[1], unchanged);
+  assert.equal(table.rows[0].title, 'Another source');
+  delta([], []);
+  assert.deepEqual(table.rows, []);
+  delta([0], result.notes);
+  assert.equal(table.rows.length, 1);
+  search('old');
+  search('denied');
+  watchers[2].onEnd();
+  await flush();
+  assert.equal(watchers[0].closed, true);
+  assert.deepEqual(table.rows, []);
+  release();
+  await flush();
+  assert.equal(watchers[1].closed, true);
+  assert.equal(watchers[2].closed, true);
+  assert.deepEqual(table.rows, []);
+  assert.equal(box.isConnected, true);
+
+  search('current');
+  await flush();
+  assert.equal(table.rows.length, 1);
+  rights = denied;
+  watchers[3].onEnd();
+  await flush();
+  assert.equal(watchers[3].closed, true);
+  assert.equal(table.isConnected, false);
+  assert.equal(document.querySelector('#ps-notes-table'), null);
+
+  await mount(member, {}, target);
+  screen.unmount();
+  assert.equal(watchers[4].closed, true);
+});
+
+test('a project file and an addon document with the same id stay separate and a revoked answer cannot be reopened', async (t) => {
+  const watches = [];
+  t.mock.method(ApiBinary, 'subscribe', async (kind, { messageIds }, handlers) => {
+    assert.equal(kind, 'projectStudioChatAccessWatchRequest');
+    const watch = { ...handlers, messageIds, closed: false };
+    watches.push(watch);
+    return () => { watch.closed = true; };
+  });
+  const member = access({
+    canReadLinkedNotes: true,
+    areas: ['chat', 'knowledge'].map((area) => ({ area, enabled: true, level: 'read' })),
+  });
+  const doc = { doc_id: 'same', path: 'Shared title', chunk_index: 0 };
+  const entry = {
+    messageId: '981201990900110001', role: 'assistant', content: 'Protected answer [1] [2]',
+    citationsJson: JSON.stringify([
+      { ...doc, n: 1, handle: 'project:p0-project', text: 'Project fragment' },
+      { ...doc, n: 2, handle: 'addon:journal/entries', author: 'Anna', text: 'Private fragment' },
+      { doc_id: 'source-overview', aggregate: true, n: 3, handle: 'addon:journal/entries', text: 'Journal summary' },
+    ]),
+  };
+  const following = { messageId: '981201990900110002', role: 'assistant', content: 'Ordinary reply' };
+  const uncited = { messageId: '981201990900110003', role: 'assistant', content: 'Uncited private reply' };
+  let granted = true;
+  let visible = true;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  t.after(() => { delete document.visibilityState; });
+  await mount(member, {
+    projectStudioChatsListRequest: () => ({ chats: [{ chatId: 'chat-one', title: 'Private',
+      previewMessageId: visible ? uncited.messageId : '', lastMessagePreview: visible ? uncited.content : '' }] }),
+    projectStudioChatHistoryRequest: ({ beforeMessageId }) => {
+      if (beforeMessageId) {
+        assert.equal(beforeMessageId, '981201990900110002');
+        return { messages: granted ? [entry] : [] };
+      }
+      return { messages: [granted && entry, visible && uncited, following].filter(Boolean) };
+    },
+  }, { projectId: 'p0-project', tab: 'chat' });
+  const shell = document.querySelector('#ps-chat-shell');
+  assert.equal(watches.length, 0);
+  assert.equal(shell.hasAttribute('data-checking-access'), true);
+  delete document.visibilityState;
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  const confirmed = { _variant: 'ProjectStudioBody.ChatVisibility', hiddenMessageIds: [] };
+  watches.at(-1).onChunk(confirmed);
+  assert.equal(shell.hasAttribute('data-checking-access'), false);
+  document.querySelector('[data-conv="chat-one"]').click();
+  await flush();
+  const sources = document.querySelectorAll('#ps-chat-msgs [data-cite]');
+  assert.equal(sources.length, 3);
+  assert.match(sources[1].textContent, /Anna/);
+  const stable = document.querySelector('#ps-chat-msgs').lastElementChild;
+  const conversation = document.querySelector('[data-conv="chat-one"]');
+  conversation.click();
+  await flush();
+  assert.equal(document.querySelector('#ps-chat-msgs').lastElementChild, stable);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  assert.equal(document.querySelectorAll('#ps-chat-msgs [data-cite]')[1], sources[1]);
+  const paused = watches.at(-1);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  try {
+    document.dispatchEvent(new Event('visibilitychange'));
+    assert.equal(paused.closed, true);
+  } finally {
+    delete document.visibilityState;
+  }
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  const watch = watches.at(-1);
+  paused.onChunk(confirmed);
+  assert.equal(shell.hasAttribute('data-checking-access'), true);
+  watch.onChunk(confirmed);
+  assert.equal(shell.hasAttribute('data-checking-access'), false);
+  assert.deepEqual(watch.messageIds.sort(), [entry.messageId, following.messageId, uncited.messageId]);
+  visible = false;
+  watch.onChunk({ _variant: 'ProjectStudioBody.ChatVisibility', hiddenMessageIds: [uncited.messageId] });
+  await flush();
+  assert.equal(watch.closed, true);
+  watch.onEnd();
+  assert.doesNotMatch(document.querySelector('#ps-chat-shell').textContent, /Uncited private reply/);
+  assert.equal(document.querySelector('#ps-chat-msgs').lastElementChild, stable);
+  assert.equal(document.querySelectorAll('#ps-chat-msgs [data-cite]')[1], sources[1]);
+  const remaining = document.querySelector('[data-conv="chat-one"]');
+  sources[2].click();
+  await flush();
+  assert.equal(document.querySelector('.ps-cite-frag-text')?.textContent, 'Journal summary');
+  assert.equal(document.querySelector('[data-action="open-document"]'), null);
+  document.querySelector('[data-action="close-cite"]').click();
+  assert.equal(document.querySelector('.ps-cite-frag-text'), null);
+  sources[1].click();
+  await flush();
+  const fragment = document.querySelector('.ps-cite-frag-text');
+  assert.equal(fragment?.textContent, 'Private fragment');
+  document.querySelector('[data-action="open-document"]').click();
+  assert.deepEqual(navigation.at(-1), {
+    view: 'addon-app', params: { addonId: 'journal', panelId: 'main', itemId: 'same' },
+  });
+  granted = false;
+  sources[1].click();
+  await flush();
+  assert.equal(document.querySelector('#ps-chat-msgs [data-cite]'), null);
+  assert.doesNotMatch(document.querySelector('#ps-chat-msgs').textContent, /Protected answer/);
+  assert.equal(document.querySelector('#ps-chat-msgs').firstElementChild, stable);
+  assert.equal(document.querySelector('[data-conv="chat-one"]'), remaining);
+  screen.unmount();
+  assert.ok(watches.every(item => item.closed));
+});
+
 function taskFixture(overrides = {}) {
   return { projectId: 'p0-project', projectName: 'Workflow', taskTypeName: 'Technical', resolution: null, resolutionReason: null, taskId: 'task-one', taskNo: 7, taskKey: 'WF-7', taskType: 'technical', title: 'Persistent task', descriptionMd: '', severity: '', priority: 'medium', status: 'in_progress', assignedTo: '', assignedToName: '', dueDate: '', parentTaskId: null, linksJson: '[]', commentCount: 0, createdBy: 'author', createdByName: 'Author', createdAt: '2026-10-01T10:00:00Z', updatedAt: '2026-10-01T10:00:00Z', archivedAt: null, ...overrides };
 }

@@ -516,13 +516,19 @@ test('Chip with a selected state sends the target state on click, and a quick se
     },
   };
   const engine = new ComponentRenderer({ store, eventDispatcher: dispatcher, locale: 'en-US' });
-  const el = engine.render(comp(CHIP_TAG, [
+  const chip = (path, label) => comp(CHIP_TAG, [
     [0, 'soft'], [1, 'neutral'],
-    [2, { kind: 'literal', value: 'Recent' }],
-    [5, { kind: 'bound', path: PATH('recent') }],
+    [2, { kind: 'literal', value: label }],
+    [5, { kind: 'bound', path: PATH(path) }],
     [6, false],
-  ], { handlers: [['click', { kind: 'backend', action_id: 'search_recent_toggle', params: { scope: 'all' } }]] }));
+  ], { handlers: [['click', { kind: 'backend', action_id: 'search_recent_toggle', params: { scope: 'all' } }]] });
+  const prev = chip('old', 'Old');
+  const el = engine.render(prev);
   mount(el);
+  const text = el.querySelector('.tf-chip').lastChild;
+  assert(engine.update(prev, chip('recent', 'Recent'), el));
+  assertEq(text.data, 'Recent');
+  assert(text.isConnected);
   el.click();
   el.click();
   assertEq(emitted, [

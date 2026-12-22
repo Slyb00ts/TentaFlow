@@ -10,7 +10,7 @@
 // Example:
 //   await stopNode(proc);
 //   seedNotes(addonDb(PORT, addonId), syntheticNotes({ owner, count: 2000 }));
-//   proc = startBinary({ port: PORT, db: DB, keepDb: true });
+//   proc = startBinary({ port: PORT, home: homeForPort(PORT), db: DB, keepDb: true });
 //   await openNotes(page, addonId);
 //   expect((await listView(page)).rowcount).toBe(2000);
 // =============================================================================
@@ -18,6 +18,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { createHash } = require('node:crypto');
 const { expect } = require('@playwright/test');
 const zlib = require('zlib');
 const { homeForPort, startBinary, waitForServer } = require('./spawn');
@@ -25,7 +26,7 @@ const { homeForPort, startBinary, waitForServer } = require('./spawn');
 const SHELL = '.addon-app-shell';
 // N4: the editor is a collaborative room (`collab`) whose images are addon
 // files (`file.read`, `file.write`).
-const NOTES_PERMISSIONS = ['ui', 'sql.read', 'sql.write', 'state.read', 'state.write', 'directory.read', 'user_info', 'collab', 'file.read', 'file.write'];
+const NOTES_PERMISSIONS = ['ui', 'sql.read', 'sql.write', 'state.read', 'state.write', 'directory.read', 'user_info', 'collab', 'file.read', 'file.write', 'knowledge.read', 'knowledge.write'];
 // The dashboard served from the working tree, so a spec sees the current
 // front end even when the binary was built before the last change to www/.
 const WWW_DIR = path.join(__dirname, '../../../tentaflow-core/www');
@@ -45,7 +46,7 @@ async function text(page, key, args = {}) {
 
 const tid = (page, id) => page.locator(`${SHELL} [data-testid="${id}"]`).first();
 const cid = (page, id) => page.locator(`${SHELL} [data-component-id="${id}"]`).first();
-const EDITOR = `${SHELL} tf-rich-editor`;
+const EDITOR = `${SHELL} tf-rich-editor[data-testid="note-editor"]`;
 const titleBox = (page) => page.locator(`${EDITOR} .tf-rich-editor__title-content`).first();
 const contentBox = (page) => page.locator(`${EDITOR} .tf-rich-editor__content`).first();
 const NOTE_LIST = `${SHELL} [data-testid="ws-note-list"]`;
@@ -178,8 +179,16 @@ async function editorView(page) {
   return page.evaluate((sel) => {
     const host = document.querySelector(sel);
     if (!host || !host.isConnected || host.getClientRects().length === 0) return { title: null, content: null };
-    const title = host.querySelector('.tf-rich-editor__title-content');
-    const body = host.querySelector('.tf-rich-editor__content');
+    // Presence widgets include the peer's name inside the editable DOM.
+    const content = (selector) => {
+      const el = host.querySelector(selector);
+      if (!el?.querySelector('.ProseMirror-yjs-cursor')) return el;
+      const copy = el.cloneNode(true);
+      for (const cursor of copy.querySelectorAll('.ProseMirror-yjs-cursor')) cursor.remove();
+      return copy;
+    };
+    const title = content('.tf-rich-editor__title-content');
+    const body = content('.tf-rich-editor__content');
     const blocks = body ? [...body.children].map((b) => b.textContent) : null;
     return { title: title ? title.textContent : null, content: blocks ? blocks.join('\n').trim() : null };
   }, EDITOR);
@@ -207,7 +216,7 @@ async function paneShown(page) {
 // ----- node and databases --------------------------------------------------
 
 async function stopNode(proc) {
-  if (!proc || proc.exitCode != null) return;
+  if (!proc || proc.exitCode != null || proc.signalCode != null) return;
   const exited = new Promise((resolve) => proc.once('exit', resolve));
   proc.kill('SIGTERM');
   await exited;
@@ -216,7 +225,7 @@ async function stopNode(proc) {
 // The addon's own SQLite file (orgs/<org>/addons/<instance>/data.db under the
 // node's home), found by the instance id so the org directory is not assumed.
 function addonDb(port, addonId) {
-  const home = process.env.TENTAFLOW_HOME ?? homeForPort(port);
+  const home = homeForPort(port);
   const found = [];
   const walk = (dir, depth) => {
     if (depth > 6) return;
@@ -250,6 +259,17 @@ function userId(coreDb, username) {
   const rows = sqlite(coreDb, `SELECT id FROM user_accounts WHERE username = ${q(username)};`, { json: true });
   if (rows.length !== 1) throw new Error(`user ${username} not found in ${coreDb}`);
   return rows[0].id;
+}
+
+// A durable edit can precede its index entry. Never open a missing SQLite
+// file here because the indexing worker owns its initialization.
+async function waitKnowledgeMatches(port, addonId, coreDb, term, count) {
+  const owner = createHash('sha256').update(userId(coreDb, 'admin')).digest('hex');
+  const db = path.join(path.dirname(addonDb(port, addonId)), 'knowledge', 'notes', 'u', owner, 'knowledge.db');
+  await expect.poll(() => fs.existsSync(db)
+    && sqlite(db, ".timeout 5000\nSELECT count(*) FROM sqlite_master WHERE name='kn_text';").trim() === '1'
+    && sqlite(db, `.timeout 5000\nSELECT count(*) FROM kn_text WHERE kn_text MATCH ${q(term)};`).trim(),
+  { timeout: 45_000, message: 'the private knowledge index did not catch up' }).toBe(String(count));
 }
 
 // INSERT statements of notes (and their shares and folders). The triggers of
@@ -338,41 +358,88 @@ async function waitIndexed(db, { timeoutMs = 300_000 } = {}) {
   }
 }
 
+// ----- a connection that can fail -----------------------------------------------
+
+// Puts the page's WebSocket behind a route that forwards to the node. `cut()`
+// closes it and refuses every reconnect until `restore()`. Before that a
+// network can die without closing the socket: `stall('out')` loses what the
+// page sends, `stall('in')` what the node answers; `cut()` ends the stall.
+// Call before the page opens its connection.
+async function cuttableLink(page) {
+  const link = { down: false, stalled: null, live: [] };
+  await page.routeWebSocket(/\/ws\/api/, (ws) => {
+    if (link.down) {
+      ws.close({ code: 1006, reason: 'network down' });
+      return;
+    }
+    const server = ws.connectToServer();
+    ws.onMessage((message) => { if (link.stalled !== 'out') server.send(message); });
+    server.onMessage((message) => { if (link.stalled !== 'in') ws.send(message); });
+    link.live.push(ws);
+  });
+  return {
+    stall: (direction) => { link.stalled = direction; },
+    cut: () => {
+      link.down = true;
+      link.stalled = null;
+      for (const ws of link.live.splice(0)) ws.close({ code: 1006, reason: 'network down' });
+    },
+    restore: () => { link.down = false; },
+  };
+}
+
 // ----- a node for one spec file ------------------------------------------------
 
+async function createNotesUser(page, u) {
+  const created = await page.evaluate(async (user) => {
+    const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
+    return ApiBinary.action('iamCreateUserRequest', {
+      username: user.username, password: user.password, displayName: user.displayName, email: '', role: user.role ?? 'user', groupIds: [],
+    });
+  }, u);
+  if (!created?.userId) throw new Error(`user ${u.username} not created: ${JSON.stringify(created)}`);
+}
+
 // A node with an empty storage root and database, the Notes addon installed
-// with `permissions`, and the `users` created (admin role, directory names).
+// with `permissions`. Additional users exercise the addon permission matrix.
 // `seed(db, ids)` runs on the STOPPED node with the addon database path and
 // the user ids by username (admin included), then the node starts again.
 async function freshNotesNode(browser, { port, label, permissions = NOTES_PERMISSIONS, users = [], seed = null, rustLog = 'warn' }) {
-  const db = `/tmp/e2e-${label}-${port}.db`;
-  fs.rmSync(homeForPort(port), { recursive: true, force: true });
-  const start = (keepDb) => startBinary({ port, db, keepDb, rustLog, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
-  let proc = start(false);
-  await waitForServer(port, 90_000);
-  const { loginAsAdmin } = require('./auth');
+  const { loginAsAdmin, resetFreshNodeLogins } = require('./auth');
   const { installAddonInstance } = require('./addon-setup');
-  const page = await browser.newPage({ ignoreHTTPSErrors: true });
-  await loginAsAdmin(page, { port });
-  const addonId = await installAddonInstance(page, { packageId: 'notes', displayName: `Notatki ${label}`, permissions });
-  for (const u of users) {
-    const created = await page.evaluate(async (user) => {
-      const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
-      return ApiBinary.action('iamCreateUserRequest', {
-        username: user.username, password: user.password, displayName: user.displayName, email: '', role: 'admin', groupIds: [],
-      });
-    }, u);
-    if (!created?.userId) throw new Error(`user ${u.username} not created: ${JSON.stringify(created)}`);
-  }
-  await page.close();
-  if (seed) {
-    await stopNode(proc);
-    const ids = Object.fromEntries(['admin', ...users.map((u) => u.username)].map((name) => [name, userId(db, name)]));
-    await seed(addonDb(port, addonId), ids);
-    proc = start(true);
+  const db = `/tmp/e2e-${label}-${port}.db`;
+  // Both starts must use the same test home, even when the worker inherits
+  // the developer's TENTAFLOW_HOME.
+  const home = homeForPort(port);
+  fs.rmSync(home, { recursive: true, force: true });
+  const start = (keepDb) => startBinary({ port, home, db, keepDb, rustLog, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
+  resetFreshNodeLogins(port);
+  let proc = start(false);
+  try {
     await waitForServer(port, 90_000);
+    const page = await browser.newPage({ ignoreHTTPSErrors: true });
+    let addonId;
+    try {
+      await loginAsAdmin(page, { port });
+      addonId = await installAddonInstance(page, { packageId: 'notes', displayName: `Notatki ${label}`, permissions });
+      for (const u of users) await createNotesUser(page, u);
+    } finally {
+      await page.close();
+    }
+    if (seed) {
+      await stopNode(proc);
+      const ids = Object.fromEntries(['admin', ...users.map((u) => u.username)].map((name) => [name, userId(db, name)]));
+      await seed(addonDb(port, addonId), ids);
+      proc = start(true);
+      await waitForServer(port, 90_000);
+    }
+    return { proc, port, addonId, db, restart: () => start(true) };
+  } catch (error) {
+    // The test receives no handle when setup fails, so its own teardown
+    // cannot release the port or the storage lock for the next fixture.
+    await stopNode(proc);
+    throw error;
   }
-  return { proc, addonId, db, restart: () => start(true) };
 }
 
 // ----- images ------------------------------------------------------------------
@@ -425,10 +492,11 @@ function pngBytes(w = 320, h = 200) {
 async function pasteImage(page, bytes, name = 'obraz.png') {
   await page.evaluate(({ sel, data, name }) => {
     const file = new File([new Uint8Array(data)], name, { type: 'image/png' });
-    const dt = new DataTransfer();
-    dt.items.add(file);
+    // Firefox gives a synthetic event its own transfer object.
+    const paste = new ClipboardEvent('paste', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+    paste.clipboardData.items.add(file);
     const target = document.querySelector(`${sel} .tf-rich-editor__content`);
-    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    target.dispatchEvent(paste);
   }, { sel: EDITOR, data: [...bytes], name });
 }
 
@@ -456,8 +524,13 @@ const WORDS = ['projekt', 'spotkanie', 'budżet', 'klient', 'raport', 'zadanie',
 // matches exactly the notes carrying that token.
 const TOKENS = ['kwab', 'kwac', 'kwad', 'kwaf', 'kwag', 'kwah', 'kwaj', 'kwak', 'kwal', 'kwam', 'kwan', 'kwap'];
 
-// Deterministic notes of one owner: `prefix` keeps ids of several owners
-// apart. Note i carries TOKENS[i % 12] and two WORDS; every 50th is pinned.
+// Id of synthetic note `i` in the shape the addon mints (`note_` + 32 hex):
+// the browser restores a tab only when its persisted id has that shape. The
+// last five characters are the number of the note in decimal.
+const syntheticNoteId = (prefix, i) => `note_${prefix.padEnd(27, '0')}${String(i).padStart(5, '0')}`;
+
+// Deterministic notes of one owner: `prefix` (one hex letter) keeps ids of
+// several owners apart. Note i carries TOKENS[i % 12] and two WORDS; every 50th is pinned.
 function syntheticNotes({ owner, count, prefix, base = 1796000000, folders = [] }) {
   const out = [];
   for (let i = 0; i < count; i += 1) {
@@ -465,7 +538,7 @@ function syntheticNotes({ owner, count, prefix, base = 1796000000, folders = [] 
     const w2 = WORDS[(i * 7 + 3) % WORDS.length];
     const token = TOKENS[i % TOKENS.length];
     out.push({
-      id: `note_${prefix}_${String(i).padStart(5, '0')}`,
+      id: syntheticNoteId(prefix, i),
       owner,
       title: `${w1} ${w2} ${prefix} ${i}`,
       content: `Notatka ${i}: ${w1} i ${w2}. Znacznik ${token}. `
@@ -495,7 +568,292 @@ function stats(samples) {
   return { n: s.length, p50: r(percentile(s, 50)), p95: r(percentile(s, 95)), max: r(s[s.length - 1]) };
 }
 
+// Measure inside the browser. Playwright actionability checks, polling,
+// ZIP verification on the test host and the user's confirmation are outside
+// these intervals. One sample is a trace, never a percentile.
+async function noteTiming(page, label, { event = 'click', selector, contains, file } = {}) {
+  const probe = await page.evaluateHandle(({ event, selector, contains, file }) => {
+    const sample = { ms: null };
+    const source = event === 'resize' ? visualViewport : window;
+    source.addEventListener(event, () => {
+      const start = performance.now();
+      const finish = () => { sample.ms = performance.now() - start; };
+      if (file) {
+        const save = (e) => {
+          if (e.target?.download !== file) return;
+          window.removeEventListener('click', save, true);
+          finish();
+        };
+        window.addEventListener('click', save, true);
+        return;
+      }
+      if (event === 'resize') {
+        const placed = () => {
+          const box = document.querySelector(selector)?.getBoundingClientRect();
+          if (box?.height && Math.abs(box.bottom - visualViewport.offsetTop - visualViewport.height) < 2) finish();
+          else requestAnimationFrame(placed);
+        };
+        requestAnimationFrame(placed);
+        return;
+      }
+      const observer = new MutationObserver(() => {
+        const node = document.querySelector(selector);
+        if (!node?.getClientRects().length || (contains && !node.textContent.includes(contains))) return;
+        observer.disconnect();
+        finish();
+      });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    }, { capture: true, once: true });
+    return sample;
+  }, { event, selector, contains, file });
+  return async () => {
+    await expect.poll(() => probe.evaluate(sample => sample.ms)).not.toBeNull();
+    const ms = await probe.evaluate(sample => sample.ms);
+    await probe.dispose();
+    console.log(`[notes-timing] ${label} ${ms.toFixed(1)} ms`);
+  };
+}
+
+async function newNote(page, title) {
+  await tid(page, 'ws-new-note').click();
+  await expect(titleBox(page)).toBeVisible({ timeout: 20_000 });
+  await titleBox(page).click();
+  await page.keyboard.type(title);
+  await page.keyboard.press('Enter');
+  const id = (await tabsView(page)).active;
+  expect(id).toMatch(/^note_/);
+  return id;
+}
+
+// Tree row of the folder named `name`; its note count sits in its own cell.
+const folderNode = (page, name) => tid(page, 'ws-folder-tree').locator('li[role="treeitem"]').filter({
+  has: page.locator(':scope > .tf-tree__row > .tf-tree__label', { hasText: new RegExp(`^${name}$`) }),
+});
+
+// A new top-level folder comes from the section's "+" button.
+async function newRootFolder(page) {
+  await tid(page, 'ws-folder-new').click();
+}
+
+// Every other folder action is in the row's own menu.
+async function folderMenu(page, name, item) {
+  // The trigger shows only on a hovered or selected row.
+  // A tree patch that lands while the menu is open (a count, a job's
+  // progress) re-renders the row and closes it: open it again.
+  const row = folderNode(page, name).locator(':scope > .tf-tree__row');
+  const entry = tid(page, 'ws-folder-tree').locator(`tf-menu-item[action="${item}"]`);
+  await expect(async () => {
+    await row.hover();
+    await row.locator('.tf-tree__more').click();
+    await entry.click({ timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
+}
+
+async function selectFolder(page, name) {
+  const node = folderNode(page, name);
+  await node.locator(':scope > .tf-tree__row').click();
+  await expect(node).toHaveAttribute('aria-selected', 'true');
+}
+
+// A node gets aria-expanded only once the tree patch gave it children; wait
+// for that before deciding, then end expanded.
+async function expandFolder(page, name) {
+  const node = folderNode(page, name);
+  await expect(node).toHaveAttribute('aria-expanded', /^(true|false)$/);
+  if ((await node.getAttribute('aria-expanded')) === 'false') {
+    await node.locator(':scope > .tf-tree__row .tf-tree__caret').click();
+  }
+  await expect(node).toHaveAttribute('aria-expanded', 'true');
+}
+
+// Submits the dialog and waits until it closes (a refused name keeps it open
+// with the error, which fails here with that error in view).
+async function dialogText(page, value) {
+  await expect(tid(page, 'ws-dialog-modal')).toHaveAttribute('open');
+  await tid(page, 'ws-dlg-input').locator('input').fill(value);
+  await tid(page, 'ws-dlg-submit').click();
+  await expect(tid(page, 'ws-dialog-modal'), 'the dialog stayed open').not.toHaveAttribute('open');
+}
+
+// A recipient can occur both directly and through an ancestor. Only
+// direct grants have a role control and can be changed by this dialog.
+async function editRecipient(page, user, access) {
+  const dialog = tid(page, 'share-modal');
+  await expect(dialog).toHaveAttribute('open');
+  const named = { has: page.getByText(user.displayName, { exact: true }) };
+  const row = dialog.locator('.tf-share-row[data-subject="user"]:has(tf-select)').filter(named);
+  if (access == null) {
+    await row.locator('.tf-share-remove').click();
+    await expect(row).toHaveCount(0);
+  } else {
+    if (!await row.count()) {
+      await dialog.locator('tf-person-picker input').fill(user.displayName);
+      await dialog.locator('tf-person-picker [role="option"][data-id^="user:"]').filter(named).click();
+      await expect(row).toBeVisible();
+    }
+    await row.locator('tf-select select').selectOption({ value: access });
+  }
+}
+
+async function setRecipient(page, user, access) {
+  await editRecipient(page, user, access);
+  await tid(page, 'share-save').click();
+  await expect(tid(page, 'share-modal')).not.toHaveAttribute('open', { timeout: 15_000 });
+}
+
+async function chooseProject(page, button, name) {
+  await tid(page, button).click();
+  const dialog = tid(page, 'share-modal');
+  await expect(dialog).toHaveAttribute('open');
+  await dialog.locator('tf-person-picker input').fill(name);
+  await dialog.locator('tf-person-picker [role="option"][data-id^="project:"]')
+    .filter({ has: page.getByText(name, { exact: true }) }).click();
+  await tid(page, 'share-save').click();
+  await expect(dialog).not.toHaveAttribute('open', { timeout: 15_000 });
+}
+
+// Exercise the real history and preview endpoints independently of a model.
+// Both answers used the same document, only the first one displayed a citation.
+async function savedAnswers(page, node, projectId, docId, title, text) {
+  const { api } = require('./code-studio');
+  const { chat } = await api(page, 'projectStudioChatCreateRequest', { projectId, title: 'Private thread' });
+  const home = homeForPort(node.port);
+  const session = sqlite(path.join(home, 'data', 'projects.db'),
+    `.timeout 5000\nSELECT session_id FROM project_chats WHERE chat_id=${q(chat.chatId)};`).trim();
+  expect(session).toBeTruthy();
+  const handle = `addon:${node.addonId}/notes`;
+  const references = q(JSON.stringify([[handle, docId]]));
+  const citations = q(JSON.stringify([{
+    n: 1, handle, source_kind: 'addon', doc_id: docId, path: title, text,
+  }]));
+  sqlite(node.db, `.timeout 5000
+    INSERT INTO conversation_messages(session_id, seq, role, content, payload_kind, payload_ref, citations_json)
+    VALUES (${q(session)}, 0, 'assistant', 'Cited answer', 'project_chat', ${references}, ${citations}),
+           (${q(session)}, 1, 'assistant', 'Uncited answer', 'project_chat', ${references}, NULL);`);
+  const history = async viewer => (await api(viewer, 'projectStudioChatHistoryRequest', {
+    projectId, chatId: chat.chatId, limit: 10,
+  })).messages.map(m => m.content);
+  const preview = async () => (await api(page, 'projectStudioChatsListRequest', { projectId }))
+    .chats.find(c => c.chatId === chat.chatId).lastMessagePreview;
+  return { chatId: chat.chatId, history, preview };
+}
+
+async function projectTab(page, projectId, tab = 'notes') {
+  await page.evaluate(async ({ projectId, tab }) => {
+    const { Router } = await import('/js/router.js');
+    await Router.navigate('projekty', { projectId, tab });
+  }, { projectId, tab });
+  await expect(page.locator('#ps-project-tabs')).toBeVisible({ timeout: 20_000 });
+}
+
+async function share(page, user, access) {
+  await tid(page, 'btn-share-open').click();
+  await setRecipient(page, user, access);
+}
+
+async function unshare(page, user) {
+  await tid(page, 'btn-share-open').click();
+  await setRecipient(page, user, null);
+}
+
+async function editorReady(page, id) {
+  await page.waitForFunction(({ sel, id }) => {
+    const el = document.querySelector(sel);
+    return !!el?.entry && el.entry.docId === id && el.entry.ready === true && !!el.view;
+  }, { sel: EDITOR, id }, { timeout: 30_000 });
+}
+
+// Opens note `id` from the list ("Udostępnione" for a recipient).
+async function openShared(page, id) {
+  const row = listRow(page, id);
+  if (!(await row.isVisible().catch(() => false))) {
+    await tid(page, 'ws-views-nav').locator('[data-item-id="shared"]').click().catch(() => {});
+  }
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  await row.click();
+  await editorReady(page, id);
+}
+
+// Cursor names and resize badges are local editor UI, never document text.
+const bodyText = (page) => page.evaluate((sel) => {
+  const body = document.querySelector(`${sel} .tf-rich-editor__content`);
+  if (!body) return null;
+  const copy = body.cloneNode(true);
+  for (const c of copy.querySelectorAll('.ProseMirror-yjs-cursor, .tf-rich-editor__image-badge')) c.remove();
+  return copy.textContent;
+}, EDITOR);
+async function caretAtEnd(page) {
+  await contentBox(page).click();
+  await page.keyboard.press(DOC_END);
+}
+
+async function peerLatency(sender, receiver) {
+  // Peer latency: A's keystroke (keydown at A) to the character shown at B.
+  await caretAtEnd(sender);
+  const peer = [];
+  for (let k = 0; k < 20; k += 1) {
+    const ch = String.fromCharCode(0x41 + (k % 26));
+    const marker = `${ch}${k}`;
+    await receiver.evaluate(({ sel, marker }) => {
+      window.__seen = null;
+      const body = document.querySelector(`${sel} .tf-rich-editor__content`);
+      const count = (body.textContent.match(new RegExp(marker, 'g')) || []).length;
+      const check = () => {
+        if (window.__seen == null && (body.textContent.match(new RegExp(marker, 'g')) || []).length > count) {
+          window.__seen = performance.timeOrigin + performance.now();
+          obs.disconnect();
+        }
+      };
+      const obs = new MutationObserver(check);
+      obs.observe(body, { subtree: true, childList: true, characterData: true });
+    }, { sel: EDITOR, marker });
+    await sender.keyboard.type(marker.slice(0, -1));
+    await sender.evaluate(() => {
+      window.addEventListener('keydown', () => { window.__sent = performance.timeOrigin + performance.now(); }, { capture: true, once: true });
+    });
+    await sender.keyboard.type(marker.slice(-1));
+    await receiver.waitForFunction(() => window.__seen != null, null, { timeout: 10_000 });
+    const sent = await sender.evaluate(() => window.__sent);
+    const seen = await receiver.evaluate(() => window.__seen);
+    peer.push(seen - sent);
+    await sender.waitForTimeout(150);
+  }
+  return peer;
+}
+
+const digest = (data) => createHash('sha256').update(data).digest('hex');
+
+function zip(files) {
+  const encoded = Object.entries(files).map(([name, value]) => [name, Buffer.from(value).toString('base64')]);
+  return execFileSync('python3', ['-c', `
+import base64, io, json, sys, zipfile
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as archive:
+    for name, value in json.load(sys.stdin):
+        archive.writestr(name, base64.b64decode(value), compress_type=zipfile.ZIP_STORED if name.endswith(".bin") else zipfile.ZIP_DEFLATED)
+sys.stdout.buffer.write(buf.getvalue())
+`], { input: JSON.stringify(encoded), maxBuffer: 2 * 1024 * 1024 });
+}
+
+function unpack(input) {
+  return JSON.parse(execFileSync('python3', ['-c', `
+import hashlib, io, json, sys, zipfile
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
+    print(json.dumps({name: archive.read(name).decode() if name.endswith(".md") else hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()}))
+`], { input, encoding: 'utf8' }));
+}
+
+async function noteTool(page, action) {
+  const menu = tid(page, 'ws-note-tools');
+  await menu.locator('tf-button').first().click();
+  await menu.locator(`tf-menu-item[action="${action}"]`).click();
+}
+
 module.exports = {
+  digest, zip, unpack, noteTool,
+  noteTiming,
+  folderNode, folderMenu, newRootFolder, selectFolder, expandFolder, dialogText, editRecipient, setRecipient,
+  newNote, share, unshare, editorReady, openShared, bodyText, caretAtEnd, peerLatency,
   DOC_END,
   SHELL,
   EDITOR,
@@ -533,10 +891,13 @@ module.exports = {
   seedNotes,
   rebuildBeforeN3,
   waitIndexed,
-  freshNotesNode,
+  waitKnowledgeMatches,
+  createNotesUser, freshNotesNode, chooseProject, projectTab, savedAnswers,
   pngBytes,
   pasteImage,
   watchForeignRequests,
+  cuttableLink,
+  syntheticNoteId,
   syntheticNotes,
   fold,
   stats,

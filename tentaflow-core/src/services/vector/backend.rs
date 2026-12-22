@@ -80,11 +80,16 @@ pub trait VectorBackend: Send + Sync {
         sparse: Option<&SparseVector>,
     ) -> Result<()>;
 
-    /// Insert-or-replace a whole batch in one backend round-trip. Embedded zvec
-    /// overrides this to issue a single batched native insert (its HNSW build is
-    /// far cheaper from N docs at once than from N single inserts). Remote
-    /// backends keep the default per-item loop. On error nothing is guaranteed
-    /// to have been written; callers handle rollback.
+    /// Patch existing scalar fields durably without replacing either vector.
+    /// Backends with only full-row writes cannot safely emulate a patch.
+    fn update_fields(&self, _ref_id: u64, _fields: &[Field]) -> Result<()> {
+        Err(super::error::VectorError::Backend(
+            "vector backend does not support partial metadata updates".into(),
+        ))
+    }
+
+    /// Embedded zvec batches native writes to amortize graph construction and
+    /// flushes once per logical batch. Callers handle partial writes on error.
     fn upsert_batch(&self, items: &[UpsertItem<'_>]) -> Result<()> {
         for item in items {
             self.upsert(item.ref_id, item.vector, item.fields, item.sparse)?;
@@ -105,8 +110,8 @@ pub trait VectorBackend: Send + Sync {
     ) -> Result<Vec<SearchHit>>;
 
     /// Top-k by the sparse (word) vector alone, best first. Only valid when the
-    /// namespace was created with sparse support. A hit's `score` orders the
-    /// list and is not a metric distance: the caller fuses this list by rank.
+    /// namespace was created with sparse support. Scores are similarities
+    /// (higher is better), comparable across filters of this namespace.
     /// `filter` and `output_fields` behave as in `search`.
     fn sparse_search(
         &self,

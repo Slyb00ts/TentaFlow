@@ -18,12 +18,13 @@
 //           docs/ADDON_UI_COMPONENT_CATALOG_v1.md §8 (0x0614).
 // =============================================================================
 
-import { registerComponentRenderer, lookupComponentRenderer, localSetState } from './component-renderer.js';
+import { registerComponentRenderer, lookupComponentRenderer, localSetState, componentDeepEqual } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import {
   docRef, docIdOf, optionalPath, uiPath, versionPathOf,
 } from './specialized-rich-editor-renderer.js';
 import { docStore } from '../lib/collab/doc-store.js';
+import { placeChildren, setAttr, setText } from '../lib/dom-patch.js';
 import {
   versionAvatars, authorNames, versionKind, versionDetail, charsText, formatDate, formatTime, markVersionFlow,
 } from '../lib/editor/version-actions.js';
@@ -141,26 +142,19 @@ function renderDocHistory(component, ctx) {
     if (row && list.contains(row)) select(row.dataset.id);
   });
 
-  const row = (version, first, last) => {
+  const row = (version) => {
     const kind = versionKind(version);
     const r = div('tf-doc-history__ver');
     r.id = `tf-doc-history-${component.id ?? ''}-${version.id}`;
     r.dataset.id = version.id;
     r.dataset.kind = kind;
     r.setAttribute('role', 'option');
-    r.classList.toggle('tf-doc-history__ver--last', last);
     r.append(div('tf-doc-history__dot'), versionAvatars(version.authors));
     const main = div('tf-doc-history__main');
     const top = div('tf-doc-history__top');
     const name = document.createElement('b');
     name.textContent = t('rich_editor_version', { n: version.number });
     top.append(name);
-    if (first) {
-      const chip = document.createElement('tf-chip');
-      chip.setAttribute('status', 'accent');
-      chip.textContent = t('doc_history_current');
-      top.append(chip);
-    }
     const time = document.createElement('time');
     time.dateTime = new Date(version.createdMs).toISOString();
     time.textContent = formatTime(version.createdMs);
@@ -175,7 +169,7 @@ function renderDocHistory(component, ctx) {
     const meta = div('tf-doc-history__meta', `${authorNames(version.authors)} · ${charsText(t, version)}`);
     main.append(top, sub, meta);
     r.append(main);
-    return r;
+    return { el: r, time, version };
   };
 
   const mark = document.createElement('tf-button');
@@ -198,55 +192,109 @@ function renderDocHistory(component, ctx) {
   tools.append(mark, keys);
   const note = div('tf-doc-history__note', t('doc_history_note'));
 
-  // The entry notifies on every change of the note; the timeline is drawn
-  // again only when what it shows changed.
+  const chip = document.createElement('tf-chip');
+  chip.setAttribute('status', 'accent');
+  chip.textContent = t('doc_history_current');
+  const empty = div('tf-doc-history__empty', t('doc_history_empty'));
+  const readonly = div('tf-doc-history__readonly');
+  let visible = false;
   let shown = null;
-  const render = () => {
-    const key = entry ? [entry.access, entry.versionHead, entry.versions, selected()] : null;
-    if (shown && key && shown.every((v, i) => v === key[i])) return;
-    const moved = !shown || !key || shown[3] !== key[3];
-    shown = key;
-    if (!entry || entry.access === null) {
-      el.replaceChildren();
-      return;
-    }
-    if (entry.access !== 'write') {
-      // Core gives a reader the newest number only; the history is not offered.
-      const head = entry.versionHead ? `${t('rich_editor_version', { n: entry.versionHead })}. ` : '';
-      el.replaceChildren(div('tf-doc-history__readonly', `${head}${t('doc_history_read_only')}`));
-      return;
-    }
-    const versions = entry.versions;
-    const current = selected();
-    const rows = [];
+  let active = null;
+  let rows = new Map();
+  let days = new Map();
+
+  const clearHistory = () => {
+    shown = null;
+    active = null;
+    picked = undefined;
+    rows.clear();
+    days.clear();
+    chip.remove();
+    list.replaceChildren();
+    setAttr(list, 'aria-activedescendant', null);
+    el.replaceChildren();
+  };
+
+  const updateRows = (versions) => {
+    const nextRows = new Map();
+    const nextDays = new Map();
+    const children = [];
     let day = null;
-    versions.forEach((version, i) => {
+    for (const version of versions) {
       const d = startOfDay(version.createdMs);
       if (d !== day) {
         day = d;
-        rows.push(div('tf-doc-history__day', dayLabel(version.createdMs)));
+        const label = days.get(day) ?? div('tf-doc-history__day');
+        setText(label, dayLabel(day));
+        nextDays.set(day, label);
+        children.push(label);
       }
-      const r = row(version, i === 0, i === versions.length - 1);
-      r.setAttribute('aria-selected', String(version.id === current));
-      rows.push(r);
-    });
-    list.replaceChildren(...rows);
-    const active = versions.find((v) => v.id === current);
-    if (active) list.setAttribute('aria-activedescendant', `tf-doc-history-${component.id ?? ''}-${active.id}`);
-    else list.removeAttribute('aria-activedescendant');
-    const children = [tools];
-    if (versions.length) children.push(list, note);
-    else children.push(div('tf-doc-history__empty', t('doc_history_empty')));
-    // Re-inserting the list blurs it; the user stepping with the arrows keeps the focus.
-    const focused = list.ownerDocument.activeElement === list;
-    el.replaceChildren(...children);
-    if (focused && list.isConnected) list.focus({ preventScroll: true });
-    if (active && moved) list.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
+      let item = rows.get(version.id);
+      if (!item || !componentDeepEqual(item.version, version)) {
+        item = row(version);
+        item.el.setAttribute('aria-selected', 'false');
+      }
+      nextRows.set(version.id, item);
+      children.push(item.el);
+    }
+    const first = nextRows.get(versions[0]?.id);
+    if (first && chip.nextSibling !== first.time) first.time.before(chip);
+    if (!first) chip.remove();
+    for (const [id, item] of rows) if (nextRows.get(id) !== item) item.el.remove();
+    for (const [d, label] of days) if (!nextDays.has(d)) label.remove();
+    rows = nextRows;
+    days = nextDays;
+    placeChildren(list, children);
+    if (el.firstChild !== tools) el.replaceChildren(tools);
+    if (versions.length && list.parentNode !== el) {
+      empty.remove();
+      el.append(list, note);
+    } else if (!versions.length && empty.parentNode !== el) {
+      list.remove();
+      note.remove();
+      el.append(empty);
+    }
+    shown = versions;
   };
+
+  const render = () => {
+    if (entry?.access !== 'write') {
+      if (shown) clearHistory();
+      if (entry?.access == null) {
+        readonly.remove();
+        return;
+      }
+      const head = entry.versionHead ? `${t('rich_editor_version', { n: entry.versionHead })}. ` : '';
+      setText(readonly, `${head}${t('doc_history_read_only')}`);
+      if (readonly.parentNode !== el) el.append(readonly);
+      return;
+    }
+    // The room publishes versions even while another pane is selected.
+    // Never build a hidden timeline just to discard it on the next switch.
+    if (!visible && !shown) return;
+    if (shown !== entry.versions) updateRows(entry.versions);
+    const next = rows.get(selected())?.el ?? null;
+    if (next === active) return;
+    setAttr(active, 'aria-selected', 'false');
+    active = next;
+    setAttr(active, 'aria-selected', 'true');
+    setAttr(list, 'aria-activedescendant', active?.id);
+    active?.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  ctx.effect(() => {
+    const observer = new IntersectionObserver((changes) => {
+      visible = changes[changes.length - 1].isIntersecting;
+      if (visible) render();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
 
   const unbind = () => {
     if (unsubscribe) unsubscribe();
     unsubscribe = null;
+    clearHistory();
     if (entry) {
       const held = entry;
       entry = null;
@@ -262,7 +310,6 @@ function renderDocHistory(component, ctx) {
     const follow = (next) => {
       if (next === entry) return;
       unbind();
-      shown = null;
       entry = next;
       if (entry) unsubscribe = entry.subscribe(render);
       render();

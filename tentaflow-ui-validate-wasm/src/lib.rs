@@ -27,7 +27,9 @@ use tentaflow_sdk_spec::protocol::ui::bind::{PathSegment, StatePath};
 use tentaflow_sdk_spec::protocol::ui::client_abi::{
     ClientEvent, ClientInit, ClientWake, ClientWakeKind, ServerOutcome, ServerReplyBody,
 };
-use tentaflow_sdk_spec::protocol::ui::client_module::{decode_exact, ClientCollectionResult};
+use tentaflow_sdk_spec::protocol::ui::client_module::{
+    decode_exact, ClientCollectionResult, ClientItemFields,
+};
 use tentaflow_sdk_spec::protocol::ui::command::Command;
 use tentaflow_sdk_spec::protocol::ui::error_code::ErrorCode;
 use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, Handler, LocalAction};
@@ -211,20 +213,20 @@ impl ClientPanel {
             UiTag::SlotContent => {
                 let sc: SlotContent = decode_exact(body).map_err(err)?;
                 self.require_own(&sc.addon_id, &sc.panel_id, sc.panel_epoch)?;
-                self.require_client_slot(&sc.slot_id)?;
                 if sc.state_overlay.is_some() {
                     return Err(JsError::new(
                         "render: a client fragment carries no state_overlay",
                     ));
                 }
-                self.check_fragment(&sc.fragment)?;
+                self.check_fragment(&sc.slot_id, &sc.fragment)
+                    .map_err(err)?;
                 set(&out, "kind", "slot_content".into());
                 set(&out, "slotId", sc.slot_id.as_str().into());
             }
             UiTag::SlotClear => {
                 let c: SlotClear = decode_exact(body).map_err(err)?;
                 self.require_own(&c.addon_id, &c.panel_id, c.panel_epoch)?;
-                self.require_client_slot(&c.slot_id)?;
+                self.require_client_slot(&c.slot_id).map_err(err)?;
                 set(&out, "kind", "slot_clear".into());
                 set(&out, "slotId", c.slot_id.as_str().into());
             }
@@ -298,23 +300,7 @@ impl ClientPanel {
             Some(UiTag::PanelShell) => {
                 let s: PanelShell = d.decode()?;
                 if self.is_own(&s.addon_id, &s.panel_id, s.panel_epoch) {
-                    self.declared.clear();
-                    // Core validated the shell before it sent it: a walk
-                    // error here cannot come from Core, and Core's own
-                    // collector reads the shell the same way.
-                    let _ = walk_shell(
-                        &s,
-                        &mut ActionIds(&mut self.declared) as &mut dyn TreeVisitor,
-                    );
-                    self.slots = s.slots.iter().map(|d| d.id.clone()).collect();
-                    self.client_slots = s
-                        .slots
-                        .iter()
-                        .filter(|d| d.owner == Some(SlotOwner::Client))
-                        .map(|d| d.id.clone())
-                        .collect();
-                    self.templates = s.templates.iter().map(|t| t.id.clone()).collect();
-                    self.collections = s.collections.iter().map(|c| c.id.clone()).collect();
+                    self.absorb_shell(&s);
                 }
             }
             Some(UiTag::SlotContent) => {
@@ -345,6 +331,26 @@ impl ClientPanel {
         Ok(())
     }
 
+    pub fn absorb_shell(&mut self, s: &PanelShell) {
+        self.declared.clear();
+        // Core validated the shell before it sent it: a walk
+        // error here cannot come from Core, and Core's own
+        // collector reads the shell the same way.
+        let _ = walk_shell(
+            s,
+            &mut ActionIds(&mut self.declared) as &mut dyn TreeVisitor,
+        );
+        self.slots = s.slots.iter().map(|d| d.id.clone()).collect();
+        self.client_slots = s
+            .slots
+            .iter()
+            .filter(|d| d.owner == Some(SlotOwner::Client))
+            .map(|d| d.id.clone())
+            .collect();
+        self.templates = s.templates.iter().map(|t| t.id.clone()).collect();
+        self.collections = s.collections.iter().map(|c| c.id.clone()).collect();
+    }
+
     fn is_own(&self, addon_id: &str, panel_id: &str, epoch: u64) -> bool {
         addon_id == self.addon_id && panel_id == self.panel_id && epoch == self.epoch
     }
@@ -367,18 +373,23 @@ impl ClientPanel {
         }
     }
 
-    fn require_client_slot(&self, slot_id: &str) -> Result<(), JsError> {
+    fn require_client_slot(&self, slot_id: &str) -> Result<(), String> {
         if self.client_slots.contains(slot_id) {
             Ok(())
         } else {
-            Err(JsError::new(&format!(
+            Err(format!(
                 "render: slot {slot_id:?} is not owned by the client"
-            )))
+            ))
         }
     }
 
-    fn check_fragment(&self, fragment: &tentaflow_sdk_spec::Component) -> Result<(), JsError> {
-        let report = validate_tree(fragment, TreeScope::Panel).map_err(err)?;
+    pub fn check_fragment(
+        &self,
+        slot_id: &str,
+        fragment: &tentaflow_sdk_spec::Component,
+    ) -> Result<(), String> {
+        self.require_client_slot(slot_id)?;
+        let report = validate_tree(fragment, TreeScope::Panel).map_err(|e| e.to_string())?;
         // Core refuses a fragment naming what the shell does not declare
         // (`template_not_declared`, `collection_not_declared`).
         if let Some(t) = report
@@ -386,44 +397,45 @@ impl ClientPanel {
             .iter()
             .find(|t| !self.templates.contains(*t))
         {
-            return Err(JsError::new(&format!(
+            return Err(format!(
                 "render: template {t:?} is not declared by the shell"
-            )));
+            ));
         }
         if let Some(c) = report
             .collection_refs
             .iter()
             .find(|c| !self.collections.contains(*c))
         {
-            return Err(JsError::new(&format!(
+            return Err(format!(
                 "render: collection {c:?} is not declared by the shell"
-            )));
+            ));
         }
         if let Some(a) = report
             .local_actions
             .iter()
             .find(|a| !self.local_caps.contains(a))
         {
-            return Err(JsError::new(&format!(
+            return Err(format!(
                 "render: local action {a} is not among the module's local capabilities"
-            )));
+            ));
         }
         if let Some(h) = report
             .client_handlers
             .iter()
             .find(|h| !self.client_fns.contains(*h))
         {
-            return Err(JsError::new(&format!(
+            return Err(format!(
                 "render: client handler {h:?} is not exported by the module"
-            )));
+            ));
         }
         let mut k11 = ClientTreeCheck {
             declared: &self.declared,
             error: None,
         };
-        walk_component(fragment, false, &mut k11 as &mut dyn TreeVisitor).map_err(err)?;
+        walk_component(fragment, false, &mut k11 as &mut dyn TreeVisitor)
+            .map_err(|e| e.to_string())?;
         match k11.error {
-            Some(reason) => Err(JsError::new(&format!("render: {reason}"))),
+            Some(reason) => Err(format!("render: {reason}")),
             None => Ok(()),
         }
     }
@@ -467,6 +479,22 @@ pub fn check_state_write(ops: &[u8]) -> Result<(), JsError> {
         ))),
         None => Ok(()),
     }
+}
+
+/// Validated row selector shared by exact reads and item subscriptions.
+#[wasm_bindgen(js_name = decodeItemFields)]
+pub fn decode_item_fields(bytes: &[u8]) -> Result<JsValue, JsError> {
+    let selection: ClientItemFields = decode_exact(bytes).map_err(err)?;
+    selection.validate().map_err(err)?;
+    let obj = Object::new();
+    set(&obj, "collection", selection.collection.into());
+    set(&obj, "id", selection.id.into());
+    let fields = Array::new();
+    for field in selection.fields {
+        fields.push(&field.into());
+    }
+    set(&obj, "fields", fields.into());
+    Ok(obj.into())
 }
 
 /// A `StatePath` the module sent (`state_read`, `watch`) as the page's path

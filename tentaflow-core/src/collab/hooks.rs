@@ -11,6 +11,7 @@
 // Example: hooks::after_replicated_write(&capture, rows);
 // =============================================================================
 
+use crate::addon::storage_sql_exec::StorageSqlError;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -40,6 +41,22 @@ const ACCESS_RECHECK_INTERVAL: Duration = Duration::from_secs(60);
 /// The addon exports Core calls for a collab store. Implemented by the
 /// addon manager; tests install their own.
 pub trait AddonExports: Send + Sync {
+    /// An authority may receive its first request for this org before a
+    /// local session ever ran the addon on this node.
+    fn prepare_storage(&self, org_id: &str, addon_id: &str) -> anyhow::Result<()>;
+    /// A change invalidates storage decisions for all documents of the org.
+    fn storage_epoch(&self, org_id: &str) -> Option<u64>;
+    /// Only an unpartitioned local store may migrate multiple parents in
+    /// one transaction. Committing still requires the returned policy epoch.
+    fn backfill_epoch(&self, org_id: &str, addon_id: &str) -> Option<u64>;
+    /// When supplied, the transaction commits under the last policy check.
+    fn local_store(
+        &self,
+        key: &RoomKey,
+        decl: &CollabStoreDecl,
+        transaction: Option<rusqlite::Transaction<'_>>,
+        authorization_epoch: Option<u64>,
+    ) -> std::result::Result<(), StorageSqlError>;
     /// The `[[collab_store]]` of an installed addon.
     fn collab_store(&self, addon_id: &str) -> Option<CollabStoreDecl>;
     /// `on_collab_materialize`, run by an executor of `org_id` (the org of
@@ -66,9 +83,15 @@ pub trait AddonExports: Send + Sync {
         org_id: &str,
         input: &tentaflow_sdk_spec::FileAccessInput,
     ) -> anyhow::Result<tentaflow_sdk_spec::FileAccessOutput>;
-    /// Whether the instance holds `permission` for `user_id` (declared in
-    /// its manifest and granted).
-    fn permitted(&self, addon_id: &str, user_id: &str, permission: &str) -> bool;
+    /// All requested permissions must be declared by the same installed
+    /// manifest and currently granted to this user.
+    fn permitted(
+        &self,
+        addon_id: &str,
+        org_id: &str,
+        user_id: &str,
+        permissions: &[&str],
+    ) -> anyhow::Result<bool>;
     /// The bytes the instance's live files may take, `None` = no limit.
     fn file_quota(&self, addon_id: &str) -> Option<u64>;
     /// Whether the addon's alias `alias` is active and bound to a target;
@@ -159,8 +182,8 @@ pub(crate) fn decl_of(org_id: &str, addon_id: &str) -> Option<Arc<CollabStoreDec
         return found.clone();
     }
     let decl = exports()?.collab_store(addon_id).map(Arc::new);
-    decls().lock().insert(key, decl.clone());
-    decl
+    // Startup can publish a newer generation during the manifest read.
+    decls().lock().entry(key).or_insert(decl).clone()
 }
 
 /// The document a replicated write adds an update row to; `None` for any
@@ -314,6 +337,7 @@ pub(crate) fn spawn_confirm(handle: Arc<Handle>) {
 /// and is not compared here: its access is published as the lower of what
 /// the addon allows and its ceiling ([`super::CollabService::publish`]).
 pub(crate) fn confirm_handle(exports: &dyn AddonExports, handle: &Arc<Handle>) {
+    let _timer = crate::services::pipeline_rate::timer("collab.confirm", &handle.room.addon_id);
     let Some(room) = global().room_of_key(&handle.room) else {
         return;
     };
@@ -321,6 +345,18 @@ pub(crate) fn confirm_handle(exports: &dyn AddonExports, handle: &Arc<Handle>) {
         return;
     }
     let browser = matches!(handle.origin, super::handles::Origin::Browser { .. });
+    if exports
+        .local_store(&room.key, &room.decl, None, None)
+        .is_err()
+    {
+        if browser {
+            global().publish(handle, None);
+        } else {
+            let fx = room.close_participants_handle(handle, CollabCloseReason::Revoked);
+            global().apply(&room, fx);
+        }
+        return;
+    }
     let draft = !browser && {
         let _first = room.first_write_lock();
         room.draft_owner().as_deref() == Some(handle.user_id.as_str())
@@ -364,6 +400,76 @@ pub(crate) fn confirm_handle(exports: &dyn AddonExports, handle: &Arc<Handle>) {
     };
     if let Some(fx) = fx {
         global().apply(&room, fx);
+    }
+}
+
+/// One read per active org per maintenance tick. Trust and physical parent
+/// changes need not advance the epoch, so decisions also expire by age.
+#[derive(Default)]
+pub(super) struct StorageChecks(HashMap<RoomKey, (u64, Instant)>);
+
+impl StorageChecks {
+    pub(super) fn check(
+        &mut self,
+        exports: &dyn AddonExports,
+        rooms: &[Arc<super::Room>],
+        now: Instant,
+    ) {
+        let mut epochs = HashMap::new();
+        let mut grants = HashMap::new();
+        let mut active = HashMap::new();
+        for room in rooms.iter().filter(|room| room.participant_count() > 0) {
+            let key = &room.key;
+            let epoch = *epochs.entry(&key.org_id).or_insert_with(|| {
+                exports
+                    .storage_epoch(&key.org_id)
+                    .or_else(|| exports.storage_epoch(&key.org_id))
+            });
+            if let Some(epoch) = epoch {
+                if let Some(&(last, checked)) = self.0.get(key) {
+                    if last == epoch && now.duration_since(checked) < ACCESS_RECHECK_INTERVAL {
+                        active.insert(key.clone(), (last, checked));
+                        continue;
+                    }
+                }
+                match exports.local_store(key, &room.decl, None, None) {
+                    Ok(()) => {
+                        for handle in room.handles() {
+                            let user = &handle.user_id;
+                            let reason = grants
+                                .entry((key.org_id.clone(), key.addon_id.clone(), user.clone()))
+                                .or_insert_with(|| {
+                                    match exports.permitted(
+                                        &key.addon_id,
+                                        &key.org_id,
+                                        user,
+                                        &["collab"],
+                                    ) {
+                                        Ok(true) => None,
+                                        Ok(false) => Some(CollabCloseReason::Revoked),
+                                        Err(_) => Some(CollabCloseReason::Unavailable),
+                                    }
+                                });
+                            if let Some(reason) = *reason {
+                                let fx = room.close_participants_handle(&handle, reason);
+                                global().apply(room, fx);
+                            }
+                        }
+                        active.insert(key.clone(), (epoch, now));
+                        continue;
+                    }
+                    Err(StorageSqlError::RemoteStorage) => {
+                        let fx = room.close_participants(None, CollabCloseReason::RemoteStorage);
+                        global().apply(room, fx);
+                        continue;
+                    }
+                    Err(_) => {}
+                }
+            }
+            let fx = room.close_participants(None, CollabCloseReason::Unavailable);
+            global().apply(room, fx);
+        }
+        self.0 = active;
     }
 }
 

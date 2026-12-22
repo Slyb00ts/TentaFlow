@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::backend::{SearchHit, SparseVector, VectorBackend};
+use super::backend::{Metric, SearchHit, SparseVector, VectorBackend};
 use super::error::{Result, VectorError};
 use super::NamespaceManager;
 use tentaflow_sdk_spec::{FieldValue, Filter};
@@ -161,6 +161,78 @@ fn declared_output_fields(
         .collect())
 }
 
+enum Ranking {
+    Distance,
+    Similarity,
+}
+
+impl Ranking {
+    // The top k in disjoint partitions contain the global top k. Dense
+    // distances and sparse similarities have opposite sort directions.
+    fn retain_best(&self, hits: &mut Vec<SearchHit>, top_k: usize) {
+        hits.sort_unstable_by(|a, b| {
+            let order = match self {
+                Self::Distance => a.score.total_cmp(&b.score),
+                Self::Similarity => b.score.total_cmp(&a.score),
+            };
+            order.then(a.ref_id.cmp(&b.ref_id))
+        });
+        hits.truncate(top_k);
+    }
+}
+
+/// Keep the native filter bounded.
+fn search_documents(
+    ranking: Ranking,
+    top_k: usize,
+    filter: Option<&Filter>,
+    documents: Option<&[&str]>,
+    search: impl Fn(Option<&Filter>) -> Result<Vec<SearchHit>>,
+) -> Result<Vec<SearchHit>> {
+    let Some(ids) = documents else {
+        return search(filter);
+    };
+    let mut best = Vec::new();
+    for page in ids.chunks(512) {
+        let documents = Filter::In(
+            "doc_id".into(),
+            page.iter().map(|&id| FieldValue::Str(id.into())).collect(),
+        );
+        let condition = match filter {
+            Some(outer) => Filter::And(vec![outer.clone(), documents]),
+            None => documents,
+        };
+        best.extend(search(Some(&condition))?);
+        ranking.retain_best(&mut best, top_k);
+    }
+    Ok(best)
+}
+
+#[derive(Debug, Default)]
+pub struct NamespaceHits {
+    pub hits: Vec<SearchHit>,
+    /// Fused distances are normalized to the best hit in this namespace.
+    /// Only unfused distances can be compared across storage partitions.
+    pub dense_metric: Option<Metric>,
+}
+
+/// Join disjoint stores queried with one model. Keep separate rankings when
+/// the ingest flow changed metrics between the creation of two stores.
+pub(crate) fn combine_partitions(
+    mut partitions: Vec<NamespaceHits>,
+    limit: usize,
+) -> Vec<Vec<SearchHit>> {
+    partitions.retain(|p| !p.hits.is_empty());
+    if let Some(metric) = partitions.first().and_then(|p| p.dense_metric) {
+        if partitions.iter().all(|p| p.dense_metric == Some(metric)) {
+            let mut hits = partitions.into_iter().flat_map(|p| p.hits).collect();
+            Ranking::Distance.retain_best(&mut hits, limit);
+            return vec![hits];
+        }
+    }
+    partitions.into_iter().map(|p| p.hits).collect()
+}
+
 /// k-NN over the namespace `(org, scope, namespace)`, fused with a word search
 /// over `words` and with the caller's `extra` lists when there are any.
 ///
@@ -184,22 +256,34 @@ pub fn search_namespace(
     extra: &[RankedList<'_>],
     top_k: usize,
     filter: Option<&Filter>,
+    documents: Option<&[&str]>,
     output_fields: &[String],
     missing_is_empty: bool,
-) -> Result<Vec<SearchHit>> {
+) -> Result<NamespaceHits> {
     let backend = match vectors.get(org_id, scope, namespace) {
         Ok(b) => b,
-        Err(VectorError::NamespaceNotFound { .. }) if missing_is_empty => return Ok(Vec::new()),
+        Err(VectorError::NamespaceNotFound { .. }) if missing_is_empty => {
+            return Ok(NamespaceHits::default())
+        }
         Err(e) => return Err(e),
     };
     let output_fields = declared_output_fields(vectors, org_id, scope, namespace, output_fields)?;
     let words = words.filter(|words| !words.indices.is_empty());
-    let dense = backend.search(query, top_k, filter, &output_fields)?;
+    let dense = search_documents(Ranking::Distance, top_k, filter, documents, |condition| {
+        backend.search(query, top_k, condition, &output_fields)
+    })?;
     if words.is_none() && extra.is_empty() {
-        return Ok(dense);
+        return Ok(NamespaceHits {
+            hits: dense,
+            dense_metric: Some(backend.metric()),
+        });
     }
     let by_words = match words {
-        Some(words) => backend.sparse_search(words, top_k, filter, &output_fields)?,
+        Some(words) => {
+            search_documents(Ranking::Similarity, top_k, filter, documents, |condition| {
+                backend.sparse_search(words, top_k, condition, &output_fields)
+            })?
+        }
         None => Vec::new(),
     };
     let mut lists = Vec::with_capacity(2 + extra.len());
@@ -215,7 +299,7 @@ pub fn search_namespace(
     let mut fused = fuse_weighted_rrf(&lists, RRF_RANK_CONSTANT);
     fused.truncate(top_k);
     let best = fused.iter().map(|f| f.score).fold(0.0_f64, f64::max);
-    Ok(fused
+    let hits = fused
         .into_iter()
         .map(|f| {
             let mut hit = f.hit;
@@ -226,7 +310,11 @@ pub fn search_namespace(
             };
             hit
         })
-        .collect())
+        .collect();
+    Ok(NamespaceHits {
+        hits,
+        dense_metric: None,
+    })
 }
 
 /// One fragment a caller wants back from the index by its place.
@@ -443,6 +531,39 @@ mod tests {
 
     fn order(fused: &[FusedHit]) -> Vec<u64> {
         fused.iter().map(|f| f.hit.ref_id).collect()
+    }
+
+    #[test]
+    fn nearest_documents_can_all_come_from_the_shared_store() {
+        let results = |metric| {
+            let mut private = hits(&[1, 2]);
+            private[0].score = 0.6;
+            private[1].score = 0.8;
+            let mut shared = hits(&[3, 4]);
+            shared[0].score = 0.1;
+            shared[1].score = 0.3;
+            combine_partitions(
+                vec![
+                    NamespaceHits {
+                        hits: private,
+                        dense_metric: Some(Metric::Cosine),
+                    },
+                    NamespaceHits {
+                        hits: shared,
+                        dense_metric: metric,
+                    },
+                ],
+                2,
+            )
+        };
+        let merged = results(Some(Metric::Cosine));
+        assert_eq!(merged.len(), 1);
+        assert_eq!(
+            merged[0].iter().map(|h| h.ref_id).collect::<Vec<_>>(),
+            [3, 4]
+        );
+        assert_eq!(results(Some(Metric::Dot)).len(), 2);
+        assert_eq!(results(None).len(), 2);
     }
 
     /// Dense [A B C], words [B D], graph at 0.5 [D A E] with c = 60:

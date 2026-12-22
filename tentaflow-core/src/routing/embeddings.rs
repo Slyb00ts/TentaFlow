@@ -178,9 +178,9 @@ impl Router {
         &self,
         model: &str,
         texts: Vec<String>,
+        mut exec_ctx: crate::services::runtime::context::ExecutionContext,
     ) -> Result<tentaflow_protocol::ModelResponse> {
         use crate::api::openai::types::EmbeddingInput;
-        use crate::services::runtime::context::ExecutionContext;
 
         debug!("route_embeddings_via_quic: START model={}", model);
 
@@ -212,19 +212,6 @@ impl Router {
             user: None,
             extra: serde_json::Map::new(),
         };
-
-        // Mesh re-forward guard: max out the hop counter so any further
-        // `enter_hop` call inside the executor's mesh path will reject.
-        // Anti-loop on the protocol-native reverse path - a peer's
-        // EmbeddingsPayload must land on a local instance, never bounce.
-        // §2.5 - a peer node forwarded this call; the originating user stays on
-        // the initiator's node, so the acting identity here is the mesh peer.
-        let mut exec_ctx = ExecutionContext::new(
-            None,
-            crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-            crate::flow_engine::dispatcher::FlowActor::system_component("mesh_peer"),
-        );
-        exec_ctx.hop_count = crate::services::runtime::context::MAX_HOP_COUNT;
 
         // EXEMPT-MESH-INBOUND (stage 3d v1.5): protocol-native embeddings
         // mesh reverse path - peer forwarduje CBOR ModelRequest, my

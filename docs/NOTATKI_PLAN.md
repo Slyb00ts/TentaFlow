@@ -1,6 +1,7 @@
 # Notatki 2.0 - plan przebudowy (addon, wspólna wiedza, SDK UI, edytor, graf)
 
-Data: 2026-12-02, gałąź `main`, HEAD `ff6c9ba93`. Dokument jest planem; kod nie był zmieniany.
+Plan z 2026-12-02 opisuje punkt wyjścia na gałęzi `main` przy `ff6c9ba93`.
+[Aktualny stan realizacji](#11-etapy) obejmuje też późniejsze zmiany w SDK i Core.
 Wydanie 4 - po trzech weryfikacjach względem kodu (sekcja 15), uwagach właściciela do mockupów i jego
 dwunastu decyzjach (sekcja 13).
 
@@ -182,7 +183,8 @@ Mockupy do tego planu: `mockups/notatki-20261202/` (mapowanie w sekcji 14).
 | Wyszukiwanie w grafie | < 30 ms, lokalnie |
 | Cofnięcie UI do starego stanu | zero przypadków w teście szybkiego klikania (sekcja 12) |
 
-Budżety lokalnego handlera i rundy do backendu pochodzą z [B] §15; dziś nikt ich nie mierzy.
+Budżety lokalnego handlera i rundy do backendu pochodzą z [B] §15. Czasy pracy głównego wątku,
+wyświetlenia zawartości i potwierdzenia zapisu mierzy [scenariusz C.8](../tests/e2e/addon-action-budget.spec.js).
 
 ---
 
@@ -430,10 +432,10 @@ ma dostęp.
 
 | Tabela | Kolumny kluczowe | Uwagi |
 |---|---|---|
-| `notes` | `id`, `org_id`, `owner_user_id`, `folder_id`, `pinned`, `props_json` (`{"tags": [...]}` - tagi jawne), `origin` (`typed` / `dictated`), `created_at`, `deleted_at` (w koszu od), `purged_at` (nagrobek), stemple LWW `<pole>_ms` + `<pole>_by` dla `title`, `content`, `props`, `pinned`, `folder`, `trash`, `feed_seq` (tylko trigger); później `icon`, `project_id`, `origin = imported`, `schema_version` | replikowana; kolumny dochodzą w etapie, który ich używa (D2 N3); `title` / `content` zostają do N4 |
+| `notes` | `id`, `org_id`, `owner_user_id`, `folder_id`, `pinned`, `props_json` (tagi jawne, ikona, status, data, pola własne, szablon, dzień i metadane importu), `origin` (`typed` / `dictated`), `created_at`, `deleted_at` (w koszu od), `purged_at` (nagrobek), stemple LWW `<pole>_ms` + `<pole>_by` dla `title`, `content`, `props`, `pinned`, `folder`, `trash`, `feed_seq` (tylko trigger); `project_id`, `project_grant` | replikowana; kolumny dochodzą w etapie, który ich używa (D2 N3); `title` / `content` zostają do N4 |
 | `note_view` (**lokalna dla węzła**) | `note_id`, `title`, `content` (markdown), `content_state` (wektor stanu), `content_sha256`, `word_count`, `updated_at` | materializacja dokumentu liczona przez Core na każdym węźle osobno; z niej korzystają lista, FTS, indeksowanie wiedzy i eksport |
 | `note_updates` | `id` (skrót treści porcji), `note_id`, `update` (bajty, na drucie `{"$bytes": base64}`), `author_user_id`, `node_id`, `created_at` | źródło prawdy o treści; magazyn dokumentów z 4.8; wyłącznie `INSERT OR IGNORE`, pisze Core |
-| `note_versions` | `id` (skrót z `note_id` i treści), `note_id`, `name`, `kind` (`auto` / `manual`), `content` (markdown), `content_state`, `author_user_id`, `created_at` | punkty historii jako markdown; `INSERT OR IGNORE`, więc ta sama wersja zapisana na dwóch węzłach jest jednym wierszem |
+| `note_versions` | `id` (skrót z `note_id` i migawki), `note_id`, `kind` (`Session` / `Restore` / `Write`), `snapshot`, `authors`, `ins_chars`, `del_chars`, `restored_from`, `name`, `name_ms`, `name_by`, `node_id`, `created_at` | Replikowana. Dla tej samej migawki Yrs zostają dane pierwszego zapisu i najnowsza nazwa. |
 | `folders` | `id`, `owner_user_id`, `parent_id`, `name`, `position` (klucz ułamkowy), `deleted_at`, stemple LWW `name`, `place`, `trash` | drzewo per właściciel; w folderze leżą tylko notatki właściciela; replikowana (N3) |
 | `note_shares` | `note_id`, `subject_type` (`user` / `group` / `org`; `project` od N7), `subject_id`, `access` (`read` / `write`), `revoked` (nagrobek), `share_ms` / `share_by`; `grant` (podpis Core, 6.5) od N5 | jedyny zapis to upsert po pełnym kluczu z LWW w `SET`; cofnięcie to `revoked = 1`, nie `DELETE`; przebudowa CHECK dla `project` w N7 |
 | `note_title_aliases` | `note_id`, `title_norm` | dawne tytuły, które wiki-linki nadal wskazują (D9 N3); replikowana |
@@ -484,11 +486,12 @@ między węzłami (D12). Projekt po weryfikacji 3 (15.3).
   Gdy dojdzie: usuwanie wyłącznie po jawnej liście identyfikatorów scalonych wierszy, jeden właściciel
   kompaktowania, wiersz łączny wstawiany przed usunięciem. Do tego czasu wzrost ogranicza paczkowanie
   utrwalania (4.8).
-- **Historia**. `note_versions` trzyma markdown: automatycznie przy zamknięciu pokoju, gdy treść zmieniła
-  się od ostatniej wersji starszej niż kilka godzin, i ręcznie ("Oznacz wersję" - nadaje nazwę punktowi
-  historii; treść zapisuje się sama, ręcznego zapisu nie ma). Przywrócenie wykonuje
-  edytor w przeglądarce: nakłada różnicę między bieżącą treścią a wersją jako zwykłe zmiany, więc nic nie
-  ginie, a inni widzą to na żywo. Porównanie wersji liczone jest na markdownie.
+- **Historia**. Core utrwala migawkę zmienionego dokumentu po odejściu ostatniego uczestnika lub po
+  10 minutach bez edycji, gdy zapisano wszystkie oczekujące zmiany. Osoba z prawem zapisu może nadać
+  wersji nazwę, porównać zmiany i odtworzyć tytuł oraz treść. Czytelnik widzi tylko liczbę wersji.
+  Przed odtworzeniem Core zapisuje bieżącą wersję i sprawdza, czy od porównania nie zmieniła się
+  migawka Yrs, łącznie z usunięciami. W razie zmiany zwraca `stale`. Po odświeżeniu porównania trzeba
+  potwierdzić przywracanie ponownie. Wszyscy uczestnicy widzą wynik jako zwykłą edycję na żywo.
 - **Limity**: materializacja do 1 MiB markdownu (dziś 256 KB); ramki transportu do 256 KiB; wiersz porcji
   mieści się w limicie 4 MB na zapytanie z parametrami (`src/addon/host_functions/abi_helpers.rs:46`).
 - Kosz (od N3): `deleted_at` oznacza "w koszu od"; przenosi tylko właściciel, przywracanie przez 30 dni.
@@ -1001,12 +1004,14 @@ z rolą Edycja piszą w notatce razem, na żywo: widać ich kursory i awatary w 
 ### 9.5 Pozostałe
 
 - Szablony i notatka dzienna; przypinanie; ikona notatki; właściwości (status, data, dowolne pola).
-- Historia wersji z porównaniem i przywracaniem; kolizji zapisu nie ma (5.2).
-- Import: paczka plików `.md`, w tym sejf Obsidiana (foldery, wiki-linki, załączniki, tagi); eksport do
-  `.md` z załącznikami.
+- Historia wersji z porównaniem i ochroną przed przywróceniem po kolejnej edycji (5.2).
+- Import plików Markdown lub ZIP z sejfem Obsidiana obejmuje foldery, wiki-linki, załączniki, tagi
+  i metadane YAML. Eksport zapisuje własne aktywne notatki z załącznikami do ZIP.
 - Stany: pusta aplikacja z trzema drogami startu (napisz, podyktuj, zaimportuj), offline, indeksowanie w
   toku, brak modelu (graf jawny działa, semantyczny czeka).
-- Telefon: jedna strefa naraz, dolny pasek trybów, pasek narzędzi nad klawiaturą.
+- Na telefonie widoczna jest jedna strefa naraz, u dołu pasek trybów, a nad klawiaturą pasek narzędzi.
+
+[Zakres N8, ograniczenia i procedura pomiaru czasu](robocze/notatki-n4/n8.md)
 
 ### 9.6 Poza zakresem pierwszego wydania
 
@@ -1052,16 +1057,34 @@ Każdy etap kończy się działającym produktem i testami.
 | N2 | Klient w SDK: 4.2, 4.3, 4.4, 4.6, i18n addonów; uzupełnienie [B] | N1 | Zakładki i panele bez ruchu sieciowego; lista 10 000 wierszy przewija się płynnie; addon na pełnym ekranie | ukończony 2026-12-09: E2E na buildzie release-fast przechodzą: addon-local-ui (0 ramek addonu, Event Timing p95 56 ms przy limicie bazowa+16 ms, bez zapasu), addon-collections 3/3 (10 000 wierszy: p95 klatki 16,9-18,3 ms, filtr p95 ok. 4 ms, ≤32 wiersze w DOM, ponowne otwarcie bez delt), addon-workspace 3/3, addon-hard-limit 3/3 (powiadomienie z kodem 0x1F03 po ok. 2,0 s, kolejka rusza dalej); regresje addon-ordering 5/5, addon-action-budget, sidebar-collapse zielone; dwa niezależne przeglądy (Core/SDK/addony 12 uwag, przeglądarka 20 uwag) poprawione; pytanie RAG na strumieniu Core, pozostałe długie akcje rag i tentavision jako zadania w tle |
 | N3 | Notatki: migracja `006`, nowy obszar roboczy na kolekcjach, foldery, tagi, kosz, wiki-linki, FTS, paleta `Ctrl/Cmd+K` platformy; tabele lokalne węzła i retencja przechwyceń w synchronizacji; treść nadal jako markdown z dzisiejszym polem tekstowym; stary graf i stare wyszukiwanie zostają jako tryby | N2 | Budżety przełączania i zapisu | ukończony 2026-12-10: kryteria C.1-C.10 zaliczone, budżety A.11 egzekwowane w trzech przebiegach (m.in. `save_content` p95 ok. 325 ms, `fts_search` ok. 15 ms, `local_ui` 0 ramek addonu), błędy B1-B11 naprawione; wyniki w `docs/robocze/notatki-n3/wyniki-e2e.md`, kontrakt i decyzje D1-D19 w `docs/robocze/notatki-n3/plan-n3.md`; ścieżka ABI SQL w CBOR addonów C# (`hello-dotnet`, `translator`) niesprawdzona w E2E, bo `dotnet publish` nie działa w tym środowisku (NU1101) |
 | N3a | Wydajność rundy akcji: po `open_note` i przełączeniu zakładki edytor, panel kontekstu i stan idą jedną wiadomością `Batch`; panel kontekstu czyta swoje listy jednym lub dwoma zapytaniami zamiast 13; stan "Zapisano" wychodzi zaraz po zatwierdzeniu zapisu, przed indeksem, kanałem zmian, kolejką analizy i panelem kontekstu. Chromium wstrzymuje zwykłe zadanie do narysowania klatki po zdarzeniu wejścia (ok. 13 ms), więc odpowiedź serwera nie może trafić do klatki samego kliknięcia; właściciel nie idzie drogą Worker/SAB i nie dodaje lokalnego kesza | N3 | Wynik akcji serwerowej w klatce po kliknięciu: `open_from_list`, `switch_tab` i `fts_search` p95 ≤ 20 ms, `save_note` bez debounce p95 ≤ 16 ms; `local_ui` nie dodaje klatki względem bazowej bez akcji; headless Chromium na maszynie referencyjnej | zrobione 2026-12-11: p95 (dwa przebiegi, release-fast) `open_from_list` 19,5/19,4 ms, `switch_tab` 19,8/19,7 ms, `fts_search` 10,8/11,9 ms, `save_roundtrip` 11,3/12,3 ms (40 próbek), `local_ui` 56 ms = bazowa; zapas otwarcia i przełączenia tylko 0,2-0,6 ms; szczegóły `docs/robocze/notatki-n3/wyniki-e2e.md` |
-| N4 | Warunki wstępne w synchronizacji (5.2); crate konwertera; edytor `RichEditor` na ProseMirror + Yjs, pasek narzędzi, tabele, obrazy i załączniki, dyktowanie; reguła obrazów zewnętrznych i `img-src`; magazyn dokumentów, pokój i materializator w Core (4.8), tabela lokalna `note_view`, migracja `007` z deterministyczną pierwszą porcją, zasilanie pokoju porcjami z rejestru | N2, N3 | Markdown w obie strony bez strat na korpusie; wynik konwertera otwarty w edytorze nie traci węzłów; dwie osoby piszą w jednej notatce na żywo; migracja na dwóch węzłach nie dubluje treści; dyktowanie nie koliduje z pisaniem | nie rozpoczęty |
-| N4b | Współedycja na żywo między węzłami: nowy rodzaj kanału mesh z własnym odbiorcą, ogłaszanie pokojów, uzgadnianie stanów pokój-pokój, obecność; bez podbijania `SCHEMA_VERSION` | N4 | Dwie osoby na dwóch węzłach widzą swoje kursory i zmiany na żywo; zerwanie łącza między węzłami nie gubi zmian; węzeł bez aktualizacji dalej dostaje zmiany rejestrem | nie rozpoczęty |
-| N5 | Wiedza: `AddonSource`, magazyn osobisty i wspólny, uzgadnianie, wspólny wykonawca ingestu, bramka z priorytetami, tryb markdown bloku `chunk`, kesz embeddingów, `DocumentFilter`, klasy ACL, `update_fields`, `KnowledgeGrants` i indeks złożony dla dwóch magazynów notatek, widoki z Core; migracja `008`, usunięcie `analysis.rs`, `search.rs`, narzędzia `analyze_pending`, aliasów `notes-llm` / `notes-embeddings` (także wierszy `model_aliases`) i przestrzeni `notes` / `entities` (także plików i wpisów rejestru) | N3 | Pomiar ścieżki zapisu i odczytu na organizacji syntetycznej (200 x 1 000) **przed zamrożeniem projektu**; test różnicowy ACL; trafność filtra wektorowego względem pełnego przeglądu; wyszukiwanie słów w krótkich notatkach | nie rozpoczęty |
-| N6 | Graf: silnik WebGL2, worker układu, pobieranie buforów po uchwycie, graf lokalny; usunięcie `ui_graph.rs` | N2, N5 | Budżety grafu | nie rozpoczęty |
-| N7 | `ShareDialog`, udostępnianie folderów, podpięcie do projektu, projekty w indeksie złożonym, "Notatki" w `core.knowledge_list` | N5 | Zapytanie łączące notatkę i plik projektu zwraca oba z poprawnymi przypisami; osoba spoza projektu nie widzi żadnego jego śladu | nie rozpoczęty |
-| N8 | Historia wersji w UI, import i eksport, szablony, telefon | N4, N7 | Import sejfu testowego bez utraty linków | nie rozpoczęty |
+| N4 | Warunki wstępne w synchronizacji (5.2); crate konwertera; edytor `RichEditor` na ProseMirror + Yjs, pasek narzędzi, tabele, obrazy i załączniki, dyktowanie; reguła obrazów zewnętrznych i `img-src`; magazyn dokumentów, pokój i materializator w Core (4.8), tabela lokalna `note_view`, migracja `007` z deterministyczną pierwszą porcją, zasilanie pokoju porcjami z rejestru | N2, N3 | Markdown w obie strony bez strat na korpusie; wynik konwertera otwarty w edytorze nie traci węzłów; dwie osoby piszą w jednej notatce na żywo; migracja na dwóch węzłach nie dubluje treści; dyktowanie nie koliduje z pisaniem | Edytor, konwerter i współedycja przeszły próby w przeglądarkach. [Pomiary i przekroczenia budżetów](robocze/addon-client-server/W10-WYNIK.md) obejmują dokumenty do 200 KiB. |
+| N4b | Współedycja na żywo między węzłami: nowy rodzaj kanału mesh z własnym odbiorcą, ogłaszanie pokojów, uzgadnianie stanów pokój-pokój, obecność; bez podbijania `SCHEMA_VERSION` | N4 | Dwie osoby na dwóch węzłach widzą swoje kursory i zmiany na żywo; zerwanie łącza między węzłami nie gubi zmian; węzeł bez aktualizacji dalej dostaje zmiany rejestrem | Wdrożono [współedycję między węzłami](robocze/notatki-n4/N4b.md) na replikach i zdalną sesję na węźle nadrzędnym. Sprawdzono ponowne połączenie, zapis podczas restartu i cofnięcie dostępu przy otwartym dokumencie. |
+| N5 | Wiedza: `AddonSource`, magazyn osobisty i wspólny, uzgadnianie, wspólny wykonawca ingestu, bramka z priorytetami, tryb markdown bloku `chunk`, kesz embeddingów, `DocumentFilter`, klasy ACL, `update_fields`, `KnowledgeGrants` i indeks złożony dla dwóch magazynów notatek, widoki z Core; migracja `008`, usunięcie `analysis.rs`, `search.rs`, narzędzia `analyze_pending`, aliasów `notes-llm` / `notes-embeddings` (także wierszy `model_aliases`) i przestrzeni `notes` / `entities` (także plików i wpisów rejestru) | N3 | Pomiar ścieżki zapisu i odczytu na organizacji syntetycznej (200 x 1 000) **przed zamrożeniem projektu**; [test różnicowy ACL i pomiary addonu](robocze/notatki-n4/n5-acl.md); trafność filtra wektorowego względem pełnego przeglądu; wyszukiwanie słów w krótkich notatkach | Wdrożono [źródła i indeksy wiedzy](robocze/notatki-n5/plan-pomiaru.md#stan-integracji). Na 200 000 dokumentów sprawdzono widoczność dla 200 czytelników. [Pomiar wektorów](robocze/notatki-n5/wektory.md) obejmuje cztery zakresy dostępu. |
+| N6 | Graf: silnik WebGL2, worker układu, pobieranie buforów po uchwycie, graf lokalny; usunięcie `ui_graph.rs` | N2, N5 | Budżety grafu | Wdrożono i [zmierzono graf w Chromium](robocze/notatki-n6/wyniki-grafu.md). Trzy przebiegi aż do 50 000 węzłów i 250 000 krawędzi osiągnęły 60 kl./s. |
+| N7 | `ShareDialog`, udostępnianie folderów, podpięcie do projektu, projekty w indeksie złożonym, "Notatki" w `core.knowledge_list` | N5 | Zapytanie łączące notatkę i plik projektu zwraca oba z poprawnymi przypisami; osoba spoza projektu nie widzi żadnego jego śladu | Wdrożono udostępnianie, kartę Notatki w Projektach i [ochronę wyników oraz historii](robocze/notatki-n4/n7-prywatnosc.md). Sprawdzono odebranie praw przy otwartym widoku i odpowiedź z przypisami do notatki oraz pliku projektu. |
+| N8 | Historia wersji w UI, import i eksport, szablony, telefon | N4, N7 | Import sejfu testowego bez utraty linków | [Sprawdzono](robocze/notatki-n4/n8.md) import, eksport, szablony, wersje i układ na wąskim ekranie. Klawiatura ekranowa wymaga próby na urządzeniu. |
 
-N4 biegnie równolegle z N5; N6 zaczyna od silnika na danych syntetycznych, zanim N5 dostarczy prawdziwe.
-Między N3 a N5 udostępnione notatki są wyszukiwane starą drogą (stary kod żyje do `008`), więc nie ma
-okresu bez wyszukiwania u odbiorców.
+Numery migracji w pierwotnym planie oznaczają etapy projektowe. Baza addonu przechodzi
+kolejno przez [migracje SQLite](../tentaflow-core/addons/notes/migrations/). Migracja `007`
+wprowadza dokumenty współedycji, a `021` rozdziela zmiany położenia folderów od zmian ich liczników.
+Migracja `022` zapisuje lokalnie, którym czytelnikom wolno pokazać powiązanie notatki z projektem.
+Po odebraniu członkostwa czytelnik z niezależnym prawem do notatki nadal widzi jej treść.
+Z wiersza znika identyfikator projektu, a z paska bocznego jego nazwa.
+Migracja `023` wiąże widok z liczbą zapisanych zmian dokumentu. Eksport i kopiowanie
+szablonu czekają na aktualną treść także po synchronizacji zmian ze starszą datą.
+Migracja `024` rozdziela kolejkę analizy Markdown od powiadomień o innych zmianach
+notatki. Opis próby na 200 tys. dokumentów zawiera [raport N5](robocze/notatki-n4/n5-acl.md).
+
+Po otwarciu widoku pełne drzewo tworzy się raz. Kolejne zmiany docierają jako operacje
+`merge_map` i `delete` z kluczem folderu. Osobny kursor pozwala uzupełnić brakujące wiersze
+w palecie i oknie przenoszenia. Zasady dostępu i wybór zmienionych danych należą do addonu
+WASM. Wspólny komponent `Tree` zachowuje wiersze, ikony i fokus w przeglądarce.
+
+Przy przełączaniu notatek klient sprawdza aktualną kartę i stan uprawnień przed wyświetleniem
+metadanych. [SlotFragment w SDK](robocze/addon-client-server/SPEC.md#31-atrybuty-i-makra)
+pozwala przekazać gotowy fragment z modułu serwera do renderera przeglądarki. W tym samym
+panelu edytora zmieniają się tylko te elementy paska, które różnią się między notatkami.
+
 
 ---
 
@@ -1085,8 +1108,8 @@ okresu bez wyszukiwania u odbiorców.
   `[[...]]` z testami patologicznymi; FTS5 i składanie polskich liter (sondy `tests/fts_probe.rs`);
   ciągłość kolekcji dwóch nadawców (Core, spec, C#, przeglądarka); E2E `notes-workspace`,
   `notes-folders-trash`, `notes-wikilinks-fts`, `addon-action-budget` (budżety A.11 na 2 000 i 10 000
-  notatek). W wynikach N3 nie ma przebiegu migracji `006` na kopii prawdziwej bazy użytkownika - do
-  wykonania przed wydaniem.
+  notatek). Dodatkowo sprawdzono aktualizację starszej instalacji z danymi testowymi.
+  Przed wydaniem pozostaje próba migracji `006` na kopii rzeczywistej bazy użytkownika.
 - **Współedycja**: dwie i pięć osób piszących w jednym akapicie; czytelnik nie może pisać; dołączenie w
   trakcie; zerwanie i powrót połączenia z niewysłanymi zmianami; dwie osoby na dwóch węzłach, w tym przy
   zerwanym łączu między węzłami; obecność nie trafia do bazy; porcja uszkodzona odrzucona, duża dzielona na
@@ -1250,7 +1273,7 @@ względem kodu i został przebudowany.
 | Podbicie `SCHEMA_VERSION` niepotrzebne i kosztowne; przekaźnik na wspólnej pętli zdarzeń | Nowy rodzaj kanału bez podbicia, własny odbiorca (4.8) |
 | Sprzeczne limity i budżety ("zapisano" przed utrwaleniem, porcja 256 KiB przy dokumencie 2 MiB) | "Zapisano" znaczy utrwalone, ramki zamiast limitu porcji, limit materializacji 1 MiB (3, 4.8, 5.2) |
 | Trzy konwertery do utrzymania w zgodzie | Jeden crate dla Core i przeglądarki; test z prawdziwym edytorem; wersja schematu (7.2) |
-| Historia jako pełne stany bez odbiorcy; brak wyzwalacza wersji dziennej | Wersje jako markdown, zapis przy zamknięciu pokoju, przywracanie w edytorze (5.2) |
+| Historia jako pełne stany bez odbiorcy; brak wyzwalacza wersji dziennej | Migawki Yrs po zakończeniu edycji i odtwarzanie przez Core z kontrolą bieżącej wersji (5.2) |
 | Ponowne połączenie przy treści tylko w pamięci | Dokument poza drzewem komponentów, nowy uchwyt po połączeniu (7.7) |
 | Rejestr synchronizacji: brak retencji przechwyceń, paczki bez limitu bajtów | Warunki wstępne przed N4 (5.2) |
 

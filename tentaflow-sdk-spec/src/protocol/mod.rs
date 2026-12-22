@@ -33,6 +33,7 @@ pub mod ids;
 pub mod inference;
 pub mod ingest;
 pub mod job;
+pub mod knowledge;
 pub mod lidar;
 pub mod recording;
 pub mod robot;

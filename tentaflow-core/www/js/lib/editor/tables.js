@@ -100,7 +100,6 @@ export function tableCommands(vendor, schema) {
     insert,
     nextCell,
     inTable: (state) => T.isInTable(state),
-    inHeaderRow,
     columnAlign,
     addRowBefore: (state, dispatch) => !inHeaderRow(state) && T.addRowBefore(state, dispatch),
     addRowAfter: T.addRowAfter,

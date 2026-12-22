@@ -16,7 +16,7 @@
 //     chromiumoxide already uses. No polling, no roundtrip per check.
 //   * Splits processing into two cooperating tasks:
 //       - listener: konsumuje `EventBindingCalled`, robi LOKALNE update'y
-//         stanu (znani uczestnicy, aktywny mowca, lifecycle watch) i wpycha
+//         stanu (znani uczestnicy, lifecycle watch, koniec rozmowy) i wpycha
 //         wynikowy `MeetingEvent` do mpsc.
 //       - writer: drainuje mpsc i wykonuje QUIC `send_meeting_event`
 //         rownolegle (semaphore cap = 8). Bez tego 5 osob dolaczajacych w
@@ -45,12 +45,14 @@ use serde::Deserialize;
 use tentaflow_protocol::{
     MeetingEventPayload, RosterEntry, LIFECYCLE_JOINED, LIFECYCLE_LOBBY_WAITING,
 };
-use tokio::sync::{mpsc, watch, Mutex, RwLock, Semaphore};
+use tokio::sync::{mpsc, watch, Mutex, Semaphore};
 
 use crate::quic_server::RouterClient;
 
 pub type RouterHandle = Arc<Mutex<Option<Arc<RouterClient>>>>;
-pub type SpeakerState = Arc<RwLock<Option<String>>>;
+/// Tells the main loop that the page left the call (host ended it, the bot
+/// was removed or denied in the lobby). Carries the reason for the log.
+pub type CallEndedTx = mpsc::UnboundedSender<String>;
 /// Atomowy snapshot rosteru jako gotowy JSON (Vec<String> nazw uczestnikow,
 /// po sanityzacji). Pusta lista koduje sie jako `"[]"`. Czytanie z STT hot
 /// path: `roster_snapshot.load_full()` -> `Arc<String>` (zero alokacji,
@@ -87,6 +89,7 @@ pub enum JoinState {
     NotYet,
     Lobby,
     Joined,
+    Ended,
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,7 +101,9 @@ enum DomEvent {
     /// per-tile joined/left. `entries` zawiera *aktualną* listę kafelków
     /// (poza bot'em - filtrujemy w listenerze po nazwie).
     RosterSnapshot { entries: Vec<RosterTile> },
-    ActiveSpeaker { id: Option<String>, name: Option<String> },
+    /// The page is no longer in the call: `stage_gone`, `window_close` or
+    /// `lobby_denied`.
+    CallEnded { reason: Option<String> },
     /// Klatka wideo zescrappowana z `<video>` jednego kafelka. JS koduje JPEG
     /// jako base64 - binding `__tentaflowEvent` nosi tylko JSON, wiec binarka
     /// musi przejechac base64. W listenerze dekodujemy do `Vec<u8>` raz i
@@ -122,6 +127,7 @@ enum DomEvent {
 /// przed odswiezeniem strony Teams) nie wywalil deserializacji.
 #[derive(Debug, Deserialize)]
 struct RosterTile {
+    email: Option<String>,
     id: String,
     name: Option<String>,
     #[serde(default)]
@@ -148,6 +154,7 @@ struct PendingEmit {
 /// - sceny i panelu People) zamiast raportowac dwa razy.
 #[derive(Debug, Clone)]
 struct RosterTileMeta {
+    email: Option<String>,
     name: String,
     has_video: bool,
     has_audio: bool,
@@ -187,6 +194,7 @@ impl DomObserver {
             match *rx.borrow() {
                 JoinState::Joined => return Ok(()),
                 JoinState::Lobby => break,
+                JoinState::Ended => return Err(anyhow!("dom_observer: strona opuscila spotkanie przed dolaczeniem")),
                 JoinState::NotYet => {}
             }
             let remaining = presence_deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -205,8 +213,12 @@ impl DomObserver {
 
         let lobby_deadline = tokio::time::Instant::now() + lobby_grace;
         loop {
-            if matches!(*rx.borrow(), JoinState::Joined) {
-                return Ok(());
+            match *rx.borrow() {
+                JoinState::Joined => return Ok(()),
+                JoinState::Ended => {
+                    return Err(anyhow!("dom_observer: host odrzucil bota w lobby albo zamknal spotkanie"))
+                }
+                JoinState::NotYet | JoinState::Lobby => {}
             }
             let remaining = lobby_deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
@@ -236,16 +248,15 @@ impl DomObserver {
 /// Teams URL - `evaluate_on_new_document` already injects the JS observer,
 /// and the binding has to exist when that JS runs.
 ///
-/// `speaker_state` jest dalej `RwLock<Option<String>>` - main.rs odczytuje go
-/// w STT hot path (cheap clone Option<String>), a contention jest praktycznie
-/// zerowy. `roster_snapshot` to ArcSwap: dom_observer publikuje gotowy JSON
-/// po kazdej zmianie `known`, main.rs robi tylko `load_full()`.
+/// `roster_snapshot` to ArcSwap: dom_observer publikuje gotowy JSON po kazdej
+/// zmianie `known`, main.rs robi tylko `load_full()`. Who speaks is not a DOM
+/// event: it travels with every audio chunk (see `audio::CapturedChunk`).
 pub async fn start(
     page: Page,
     router: RouterHandle,
     meeting_key: String,
     bot_name: String,
-    speaker_state: SpeakerState,
+    call_ended_tx: CallEndedTx,
     roster_snapshot: RosterSnapshotJson,
 ) -> Result<DomObserver> {
     page.execute(AddBindingParams::new(BINDING_NAME))
@@ -270,7 +281,6 @@ pub async fn start(
     // Listener: caly state-machine + sanityzacja rosteru. Zero awaitow QUIC.
     let listener_meeting_key = meeting_key.clone();
     let listener_bot_name = bot_name.clone();
-    let listener_speaker_state = speaker_state.clone();
     let listener_roster_snapshot = roster_snapshot.clone();
     let listener_emit_tx = emit_tx.clone();
     let mut listener_shutdown_rx = shutdown_rx.clone();
@@ -280,7 +290,6 @@ pub async fn start(
         // from the DOM. Bot's own tile is filtered by name on emit so we
         // never broadcast ourselves as a remote participant.
         let mut known: HashMap<String, RosterTileMeta> = HashMap::new();
-        let mut current_speaker: Option<String> = None;
 
         // Inicjalny snapshot - pusta lista. Bez tego pierwszy STT przed
         // pierwszym ParticipantJoined dostalby Default::default() z ArcSwap'a
@@ -306,7 +315,7 @@ pub async fn start(
                     let parsed: DomEvent = match serde_json::from_str(&ev.payload) {
                         Ok(v) => v,
                         Err(e) => {
-                            tracing::warn!(payload = %ev.payload, "dom_observer: bad payload: {}", e);
+                            tracing::warn!("dom_observer: bad payload: {}", e);
                             continue;
                         }
                     };
@@ -355,6 +364,7 @@ pub async fn start(
                                 }
                                 let entry = next.entry(tile.id.clone()).or_insert_with(|| {
                                     RosterTileMeta {
+                                        email: tile.email.clone(),
                                         name: who.clone(),
                                         has_video: false,
                                         has_audio: false,
@@ -367,15 +377,11 @@ pub async fn start(
                                 entry.in_stage |= tile.in_stage;
                                 entry.in_roster |= tile.in_roster;
                             }
-                            for (id, meta) in &next {
-                                if !known.contains_key(id) {
-                                    tracing::info!(participant = %meta.name, "dom_observer: participant joined");
-                                }
-                            }
-                            for (id, meta) in &known {
-                                if !next.contains_key(id) {
-                                    tracing::info!(participant = %meta.name, "dom_observer: participant left");
-                                }
+                            // Names are personal data: the log carries counts only.
+                            let joined = next.keys().filter(|id| !known.contains_key(*id)).count();
+                            let left = known.keys().filter(|id| !next.contains_key(*id)).count();
+                            if joined > 0 || left > 0 {
+                                tracing::info!(joined, left, participants = next.len(), "dom_observer: roster changed");
                             }
                             known = next;
                             publish_roster_snapshot(&listener_roster_snapshot, &known);
@@ -426,29 +432,13 @@ pub async fn start(
                                 jpeg,
                             );
                         }
-                        DomEvent::ActiveSpeaker { id, name } => {
-                            let who = name.or_else(|| {
-                                id.as_ref().and_then(|tid| known.get(tid).map(|m| m.name.clone()))
-                            });
-                            if current_speaker == who { continue; }
-                            current_speaker = who.clone();
-                            // Wpisanie do RwLock<Option<String>> jest swapem - taniej
-                            // niz utrzymanie kolejnego ArcSwap, a STT hot path i tak
-                            // klonuje Option<String> kazdorazowo.
-                            *listener_speaker_state.write().await = current_speaker.clone();
-                            if let Some(ref n) = current_speaker {
-                                // Active speaker zmienia sie przy kazdym przebiciu
-                                // glosu - przy zywej dyskusji 5-10 razy/min. Info
-                                // poziom zalewa logi; debug wystarcza do diagnozy.
-                                tracing::debug!(speaker = %n, "dom_observer: active speaker");
-                            } else {
-                                tracing::debug!("dom_observer: active speaker cleared");
+                        DomEvent::CallEnded { reason } => {
+                            if !matches!(*state_tx.borrow(), JoinState::Ended) {
+                                let reason = reason.unwrap_or_else(|| "unknown".to_string());
+                                tracing::info!(reason = %reason, "dom_observer: koniec rozmowy");
+                                let _ = state_tx.send(JoinState::Ended);
+                                let _ = call_ended_tx.send(reason);
                             }
-                            // Active speaker jest osobno raportowany do GUI poprzez
-                            // następny RosterSnapshot (status="speaking" dla aktualnego
-                            // mówcy). Nie wysyłamy osobnego eventu per zmianę mówcy -
-                            // przy żywej dyskusji to byłoby 5-10 RT/min bez wartości
-                            // dodanej (snapshot i tak idzie z każdym DOM scan'em).
                         }
                         DomEvent::Unknown => {}
                     }
@@ -539,6 +529,7 @@ fn queue_roster_snapshot(
     // jako pierwszy entry. ID = nazwa bota (stabilne, unikalne w obrębie sesji).
     let mut entries: Vec<RosterEntry> = Vec::with_capacity(known.len() + 1);
     entries.push(RosterEntry {
+        email: None,
         speaker_id: bot_name.to_string(),
         speaker_name: Some(bot_name.to_string()),
         status: "joined".to_string(),
@@ -549,6 +540,7 @@ fn queue_roster_snapshot(
         in_roster: true,
     });
     entries.extend(known.iter().map(|(id, meta)| RosterEntry {
+        email: meta.email.clone(),
         speaker_id: id.clone(),
         speaker_name: Some(meta.name.clone()),
         status: "joined".to_string(),
@@ -648,7 +640,6 @@ fn emit_label(payload: &MeetingEventPayload) -> &'static str {
         MeetingEventPayload::RosterSnapshot { .. } => "roster",
         MeetingEventPayload::TranscriptEntry { .. } => "transcript",
         MeetingEventPayload::SummaryUpdate { .. } => "summary",
-        MeetingEventPayload::ActionItemsUpdate { .. } => "action_items",
         MeetingEventPayload::BackendUpdate { .. } => "backend",
         MeetingEventPayload::VideoFrame { .. } => "video_frame",
         // ParticipantAttributes (emocje + wiek + plec z vision pipeline)

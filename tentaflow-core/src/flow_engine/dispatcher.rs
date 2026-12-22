@@ -445,6 +445,9 @@ pub struct CallProvenance {
     /// own targets: no generic local fallback when it resolves to nothing
     /// live. Set by an entry point (dictation), never from request content.
     pub exact_model: bool,
+    /// Nested model calls retain the source run's payload restrictions.
+    pub(crate) private_documents:
+        Option<std::sync::Arc<crate::flow_engine::node_adapter::DocumentInput>>,
 }
 
 impl CallProvenance {
@@ -455,6 +458,7 @@ impl CallProvenance {
             org_id: None,
             nested_in_run: false,
             exact_model: false,
+            private_documents: None,
         }
     }
 
@@ -480,6 +484,7 @@ impl CallProvenance {
             org_id: None,
             nested_in_run: false,
             exact_model: false,
+            private_documents: None,
         }
     }
 }
@@ -816,10 +821,13 @@ impl ContextFactory {
             metrics: self.metrics.clone(),
             pii_rules: self.pii_rules.clone(),
             tts_cleaning: self.tts_cleaning.clone(),
-            progress: meta
-                .progress_sink
-                .clone()
-                .unwrap_or_else(|| Arc::new(NoopProgress) as Arc<dyn ProgressSink>),
+            progress: match &meta.progress_sink {
+                Some(sink) => Arc::new(crate::flow_engine::dispatchers::progress::RunProgress {
+                    sink: sink.clone(),
+                    settle: meta.settle.clone(),
+                }),
+                None => Arc::new(NoopProgress),
+            },
             progress_scope: meta.progress_scope(),
             usage_sink: Arc::new(UsageSink::new()),
         }
@@ -2642,6 +2650,7 @@ fn wrap_blocking_as_stream(
                         .unwrap_or_default(),
                 };
                 Ok(EnvelopeDelta::Llm(LlmStreamChunk {
+                    flush_speech: false,
                     choice_index: 0,
                     text_delta,
                     reasoning_delta: None,

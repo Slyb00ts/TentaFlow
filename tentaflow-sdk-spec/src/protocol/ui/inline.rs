@@ -462,6 +462,9 @@ pub struct TabItem {
     pub locked: bool,
     #[n(5)]
     pub content_template_id: Option<String>,
+    /// When supplied, only a resolved true includes the tab in the strip.
+    #[n(6)]
+    pub visible_when: Option<BindRef>,
 }
 
 /// Item in a `MenuButton` dropdown.

@@ -32,6 +32,7 @@ use crate::services::document::extract::{
 use crate::services::ingest_jobs;
 use crate::services::knowledge::project_vector_scope;
 use crate::services::vector::backend::{Field, FieldSpec, Metric, UpsertItem};
+use crate::services::vector::NamespaceLocation;
 use crate::services::vector::error::VectorError;
 use tentaflow_sdk_spec::{FieldType, FieldValue};
 
@@ -879,7 +880,7 @@ pub fn drop_project_namespaces(core_db: &DbPool, org_id: &str, project_id: &str)
     let mgr = crate::services::vector_namespace_manager(core_db);
     let mut dropped = 0u32;
     for ns in namespaces {
-        mgr.delete_namespace(org_id, &scope, &ns)
+        mgr.delete_namespace(org_id, &scope, &ns, NamespaceLocation::Registered)
             .map_err(|e| anyhow!("drop namespace '{ns}': {e}"))?;
         dropped += 1;
     }

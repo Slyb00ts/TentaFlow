@@ -142,14 +142,15 @@ test('Carousel renders slides with navigation arrows', () => {
   assertEq(slides.length, 2, '2 slides');
   assert(!slides[0].classList.contains('tf-carousel__slide--hidden'), 'first visible');
   assert(slides[1].classList.contains('tf-carousel__slide--hidden'), 'second hidden');
+  document.body.appendChild(el);
   const prevArrow = el.querySelector('.tf-carousel__arrow--prev');
   const nextArrow = el.querySelector('.tf-carousel__arrow--next');
   assert(prevArrow != null, 'prev arrow');
   assert(nextArrow != null, 'next arrow');
   assertEq(prevArrow.tagName, 'TF-BUTTON', 'prev arrow is tf-button');
   assertEq(nextArrow.tagName, 'TF-BUTTON', 'next arrow is tf-button');
-  assertEq(prevArrow.getAttribute('aria-label'), 'Previous slide');
-  assertEq(nextArrow.getAttribute('aria-label'), 'Next slide');
+  assertEq(prevArrow.querySelector('button').getAttribute('aria-label'), 'Previous slide');
+  assertEq(nextArrow.querySelector('button').getAttribute('aria-label'), 'Next slide');
   const indicators = el.querySelectorAll('.tf-carousel__indicator');
   assertEq(indicators.length, 2, '2 indicators');
 });

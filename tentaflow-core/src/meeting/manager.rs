@@ -67,6 +67,7 @@ fn detect_backend(db: &DbPool) -> BotBackend {
 
 #[derive(Debug, Clone)]
 pub struct StartSessionRequest {
+    pub org_id: String,
     pub meeting_url: String,
     pub title: Option<String>,
     pub platform: String,
@@ -179,6 +180,11 @@ impl MeetingManager {
         // dwie jak przed naprawą.
         let meeting_key = format!("mtg-{}", uuid::Uuid::new_v4());
 
+        // A meeting keeps one portrait and voice even when the owner edits preferences mid-call.
+        let assistant = req.owner_user_id.as_deref()
+            .map(|uid| repository::get_user_assistant(&self.db, uid))
+            .transpose()?
+            .flatten();
         let session_id = repository::transcripts::get_or_create_session(
             &self.db,
             &meeting_key,
@@ -190,10 +196,16 @@ impl MeetingManager {
         // Przypisz owner_user_id od razu (get_or_create nie przyjmuje go).
         if let Some(uid) = req.owner_user_id.as_deref() {
             let conn = self.db.write().unwrap();
-            let _ = conn.execute(
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
                 "UPDATE meeting_sessions SET owner_user_id = ?2 WHERE id = ?1",
                 rusqlite::params![session_id, uid],
-            );
+            )?;
+            tx.execute(
+                "INSERT INTO meeting_note_exports(session_id,org_id,note_id) VALUES(?1,?2,?3)",
+                rusqlite::params![session_id, req.org_id, format!("note_{}", uuid::Uuid::new_v4().simple())],
+            )?;
+            tx.commit()?;
             drop(conn);
         }
 
@@ -211,6 +223,17 @@ impl MeetingManager {
 
         // Efektywne aliasy - nadpisanie od callera lub domyślne z T1.5.
         let (stt_alias, summarization_alias, tts_alias, flow_id, llm_alias) = resolve_aliases(&req);
+        let tts_alias = if assistant.is_some() && tts_alias == DEFAULT_TTS_ALIAS {
+            "voxcpm2".to_owned()
+        } else {
+            tts_alias
+        };
+        if let Err(error) = repository::transcripts::update_session_pipeline(
+            &self.db, session_id, &stt_alias, &llm_alias, &tts_alias, &flow_id, assistant.as_deref(),
+        ) {
+            repository::transcripts::mark_session_ended(&self.db, session_id)?;
+            return Err(error).context("persist session pipeline");
+        }
         let respond_enabled = req.respond_enabled.unwrap_or(false);
 
         // Alokuj porty + spawn - drogi rozne per backend, ale na koniec obie maja
@@ -247,6 +270,7 @@ impl MeetingManager {
                     ports,
                     secret_key_hex: secret_key_hex.clone(),
                     bot_name: req.bot_name.clone(),
+                    assistant: assistant.as_deref().unwrap_or("jarvis").to_owned(),
                     summarization_alias: summarization_alias.clone(),
                     respond_enabled,
                 };
@@ -289,18 +313,41 @@ impl MeetingManager {
                     req.owner_user_id.as_deref(),
                 )?;
 
+                let nemotron_mlx = match req.owner_user_id.as_deref() {
+                    Some(user) => repository::transcripts::get_user_setting(
+                        &self.db, user, "nemotron_mlx",
+                    )?.as_deref() == Some("true"),
+                    None => false,
+                };
                 let spawn_req = native::SpawnRequest {
+                    nemotron_mlx,
                     session_id,
                     meeting_url: req.meeting_url.clone(),
                     meeting_key: meeting_key.clone(),
                     ports,
                     secret_key_hex: secret_key_hex.clone(),
                     bot_name: req.bot_name.clone(),
+                    assistant: assistant.as_deref().unwrap_or("jarvis").to_owned(),
                     summarization_alias: summarization_alias.clone(),
                     respond_enabled,
                 };
 
-                if let Err(e) = native::spawn(&spawn_req).await {
+                // The call can end without a leave from the dashboard (the
+                // host ends it, Teams drops the bot, the bot crashes); the
+                // process exit then closes the session like a leave would.
+                let on_exit = {
+                    let db = self.db.clone();
+                    let sm = self.service_manager.clone();
+                    let meeting_key = meeting_key.clone();
+                    move || {
+                        info!(session = session_id, "Meeting Bot zakonczyl sie sam - zamykam sesje");
+                        if let Some(sm) = sm {
+                            sm.unregister_meeting_bot(&super::container_name(session_id));
+                        }
+                        finish_session(&db, session_id, &meeting_key);
+                    }
+                };
+                if let Err(e) = native::spawn(&spawn_req, on_exit).await {
                     warn!("Spawn subprocess (native) nieudany: {}", e);
                     let _ = port_pool::release_for_session(&self.db, session_id);
                     let _ = repository::transcripts::mark_session_ended(&self.db, session_id);
@@ -327,14 +374,6 @@ impl MeetingManager {
             ?backend,
             "Meeting session spawnowana"
         );
-
-        // The bot never learns these: every FlowInvoke turn resolves the
-        // pipeline from this row, so it must be persisted before the first
-        // segment arrives.
-        repository::transcripts::update_session_pipeline(
-            &self.db, session_id, &stt_alias, &llm_alias, &tts_alias, &flow_id,
-        )
-        .context("persist session pipeline")?;
 
         // Core dials the bot (iroh endpoint id + loopback direct address -
         // identical for Docker and native) and, because the teams-bot manifest
@@ -389,24 +428,14 @@ impl MeetingManager {
         Ok(desc)
     }
 
-    /// Zatrzymuje sesję: wyrejestruj z ServiceManager → stop+rm kontener →
-    /// release portów → status=ended. Kolejność: najpierw odłącz router
-    /// (żeby nie walił reconnect loopem w umierający kontener), potem stop.
-    ///
-    /// `docker stop` waits up to 10s for SIGTERM grace before killing, and
-    /// that wait used to block the dispatcher slot of the calling WSS
-    /// connection - every other binary request from that user queued behind
-    /// Leave for the full grace period. We now do the synchronous bookkeeping
-    /// that the GUI needs to see immediately (status=leaving, service
-    /// unregistered) and detach the slow container teardown into a background
-    /// task. The session row flips to `ended` once that task finishes.
+    /// Teardown runs outside the dashboard request. The reverse link must
+    /// stay connected until the bot has submitted its last meeting notes.
     pub async fn leave_session(&self, session_id: i64) -> Result<()> {
+        let meeting_key = repository::transcripts::get_session(&self.db, session_id)?
+            .map(|row| row.meeting_key)
+            .ok_or_else(|| anyhow!("sesja {session_id} nie istnieje"))?;
         repository::transcripts::set_session_status(&self.db, session_id, "leaving")?;
-        // Drop the QUIC link first so the reconnect loop does not keep dialling
-        // a container that is being stopped.
-        if let Some(sm) = self.service_manager.as_ref() {
-            sm.unregister_meeting_bot(&super::container_name(session_id));
-        }
+        let service_manager = self.service_manager.clone();
         let backend = detect_backend(&self.db);
         let db = self.db.clone();
         tokio::spawn(async move {
@@ -418,12 +447,10 @@ impl MeetingManager {
                     let _ = native::stop(session_id).await;
                 }
             }
-            if let Err(e) = port_pool::release_for_session(&db, session_id) {
-                warn!(session = session_id, "release_for_session: {}", e);
+            if let Some(sm) = service_manager {
+                sm.unregister_meeting_bot(&super::container_name(session_id));
             }
-            if let Err(e) = repository::transcripts::mark_session_ended(&db, session_id) {
-                warn!(session = session_id, "mark_session_ended: {}", e);
-            }
+            finish_session(&db, session_id, &meeting_key);
             info!(session = session_id, ?backend, "Meeting session zakonczona");
         });
         Ok(())
@@ -506,6 +533,22 @@ fn row_to_descriptor(row: &repository::transcripts::SessionRow) -> SessionDescri
         backend_enrolled_speakers: row.backend_enrolled_speakers,
         backend_total_participants: row.backend_total_participants,
     }
+}
+
+/// The end of a session, whoever ended it: ports back to the pool, the row
+/// `ended`, the meeting's speaker tracking flushed and dropped.
+fn finish_session(db: &DbPool, session_id: i64, meeting_key: &str) {
+    if let Err(e) = port_pool::release_for_session(db, session_id) {
+        warn!(session = session_id, "release_for_session: {}", e);
+    }
+    if let Err(e) = repository::transcripts::mark_session_ended(db, session_id) {
+        warn!(session = session_id, "mark_session_ended: {}", e);
+    }
+    #[cfg(feature = "inference-diarization")]
+    if let Err(e) = crate::diarization::end_meeting(db, meeting_key) {
+        warn!(session = session_id, "diarization end_meeting: {}", e);
+    }
+    super::flow_turn::voice_names::forget(meeting_key);
 }
 
 /// Resolves the request's aliases to concrete values, teams-* defaults when the

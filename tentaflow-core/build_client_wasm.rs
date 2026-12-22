@@ -16,6 +16,8 @@ use std::process::Command;
 
 use tentaflow_sdk_spec::protocol::ui::client_module::CLIENT_STACK_BYTES;
 
+pub const UI_PROFILE: &str = "release-wasm-ui";
+
 /// Exports the linker adds for `#[no_mangle]` symbols that only exist to be
 /// linked by name (getrandom's custom backend). Nothing outside the module
 /// may call them, and a client module exports exactly §4.2.
@@ -60,7 +62,7 @@ pub fn build_client_wasm(
             "--features",
             "client",
             "--profile",
-            "release-wasm",
+            UI_PROFILE,
         ])
         .current_dir(addon_dir)
         .env("CARGO_TARGET_DIR", target_dir)
@@ -75,7 +77,8 @@ pub fn build_client_wasm(
         return Err(format!("client.wasm build failed ({status})"));
     }
     let wasm = target_dir
-        .join("wasm32-unknown-unknown/release-wasm")
+        .join("wasm32-unknown-unknown")
+        .join(UI_PROFILE)
         .join(format!("{crate_name}.wasm"));
     let bytes = std::fs::read(&wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;
     remove_exports(&bytes, LINKER_ONLY_EXPORTS).map_err(|e| format!("{}: {e}", wasm.display()))

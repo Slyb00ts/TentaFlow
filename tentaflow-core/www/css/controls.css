@@ -577,11 +577,13 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
   background: var(--tf-bg-card);
   border-color: var(--tf-accent-1);
 }
-.tf-searchbox--variant-prominent {
+/* The variant class sits on the <tf-searchbox> host: sizes and the focus ring
+   belong to the field inside it, not to a second frame around it. */
+.tf-searchbox--variant-prominent .tf-searchbox {
   height: 48px;
   padding: 0 48px 0 44px;
 }
-.tf-searchbox--variant-prominent:focus-within {
+.tf-searchbox--variant-prominent .tf-searchbox:focus-within {
   border-color: var(--tf-accent-1);
   box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25);
 }
@@ -5577,7 +5579,8 @@ tf-multiselect {
   font-weight: 600;
 }
 
-.tf-multiselect-chip-remove {
+.tf-multiselect-chip-remove,
+.tf-chip__remove {
   background: none;
   border: none;
   color: inherit;
@@ -5588,7 +5591,17 @@ tf-multiselect {
   opacity: 0.7;
   transition: opacity 0.15s;
 }
-.tf-multiselect-chip-remove:hover { opacity: 1; }
+.tf-multiselect-chip-remove:hover,
+.tf-chip__remove:hover { opacity: 1; }
+.tf-chip__remove:focus-visible {
+  outline: 2px solid var(--tf-accent-1);
+  outline-offset: 1px;
+}
+.tf-tag > .tf-chip__remove {
+  margin-inline: 0.25em -0.25em;
+  min-width: 1.4em;
+  min-height: 1.4em;
+}
 
 .tf-multiselect-caret {
   position: absolute;
@@ -5924,6 +5937,17 @@ tf-modal {
   text-overflow: ellipsis;
 }
 
+.tf-modal-subtitle {
+  margin: 0;
+  padding: 12px 18px 0;
+  color: var(--tf-text-2);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .tf-modal-title-icon {
   flex-shrink: 0;
   width: 18px;
@@ -5966,6 +5990,7 @@ tf-modal {
   justify-content: flex-end;
   flex-shrink: 0;
 }
+.tf-modal-footer:empty { display: none; }
 
 /* =============================================================================
    tf-skeleton
@@ -6468,6 +6493,10 @@ tf-skeleton {
    column must not be squashed under the next section). */
 .tf-box { min-width: 0; }
 .tf-box--grow { min-height: 0; }
+/* ClassToggle overrides the inline default while responsive rules and [hidden]
+   retain precedence. Keeping the same children preserves focus and scroll. */
+:where(.tf-box.tf-box--stack) { flex-direction: column !important; }
+:where(.tf-box.tf-box--contents) { display: contents !important; }
 .tf-box--padding-zero { padding: var(--tf-space-zero); }
 .tf-box--padding-xxs  { padding: var(--tf-space-xxs); }
 .tf-box--padding-xs   { padding: var(--tf-space-xs); }
@@ -8264,6 +8293,7 @@ tf-skeleton {
 }
 .tf-tree--variant-compact .tf-tree__row { min-height: 22px; }
 .tf-tree__row:hover { background: var(--tf-hover-wash); color: var(--tf-text); }
+.tf-list-item--drop-target,
 .tf-tree__row--drop-target { outline: 2px solid var(--tf-accent); outline-offset: -2px; background: var(--tf-bg-3); }
 .tf-tree__actions { flex: 0 0 auto; display: inline-flex; align-items: center; }
 .tf-tree__row:focus-visible {
@@ -8684,17 +8714,301 @@ tf-relation-graph {
   display: block;
   width: 100%;
   min-height: 320px;
-  /* Fills the leftover height when placed in a flex column (graph canvas
-     panes); inert in plain block flow. */
+  min-width: 0;
   flex: 1 1 auto;
   position: relative;
   overflow: hidden;
+  isolation: isolate;
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius-lg);
   background:
-    radial-gradient(ellipse 70% 60% at 46% 46%, rgba(99, 102, 241, 0.09), transparent 70%),
+    radial-gradient(ellipse 70% 60% at 46% 46%, var(--tf-accent-tint), transparent 70%),
     var(--tf-bg);
+  container: relation-graph / size;
 }
+.tf-graph-gl,
+.tf-graph-overlay,
+.tf-graph-tools {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tf-graph-overlay { cursor: grab; touch-action: none; }
+.tf-graph-overlay:active { cursor: grabbing; }
+.tf-graph-overlay:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset: -3px; }
+.tf-graph-gl,
+.tf-graph-tools { pointer-events: none; }
+.tf-graph-tools {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--tf-text);
+  z-index: 1;
+}
+.tf-graph-tools * { box-sizing: border-box; }
+.tf-graph-card {
+  pointer-events: auto;
+  border-radius: var(--tf-radius);
+  border: 1px solid var(--tf-border-hover);
+  background-color: color-mix(in srgb, var(--tf-bg-card) 97%, transparent);
+  box-shadow: var(--tf-shadow);
+}
+.tf-graph-bar {
+  position: absolute;
+  inset: 12px 12px auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 3;
+}
+.tf-graph-search {
+  position: relative;
+  flex: 0 1 320px;
+  min-width: 0;
+  pointer-events: auto;
+}
+.tf-graph-search .tf-searchbox { box-shadow: var(--tf-shadow-sm); }
+.tf-graph-suggestions {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto;
+  overflow: hidden;
+}
+.tf-graph-actions,
+.tf-graph-header,
+.tf-graph-row,
+.tf-graph-key,
+.tf-graph-keys,
+.tf-graph-legend,
+.tf-graph-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tf-graph-actions {
+  flex-shrink: 0;
+  gap: 2px;
+}
+.tf-graph-actions.tf-graph-card { padding: 3px; }
+.tf-graph-compact {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  max-width: calc(100% - 12px);
+}
+.tf-graph-compact tf-select { width: 144px; min-width: 0; }
+.tf-graph-tools:has(.tf-graph-compact) .tf-graph-list { top: 52px; }
+.tf-graph-tools tf-button[data-pressed="true"] > .tf-btn,
+.tf-graph-tools tf-button[data-expanded="true"] > .tf-btn {
+  color: var(--tf-accent-2);
+  background-color: var(--tf-accent-tint-strong);
+}
+.tf-graph-header > :first-child,
+.tf-graph-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.tf-graph-filters {
+  position: absolute;
+  inset: 60px 12px auto auto;
+  z-index: 2;
+  width: min(270px, 100% - 24px);
+  max-height: calc(100% - 72px);
+  padding: 12px 16px 16px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tf-graph-filters > * { flex-shrink: 0; }
+.tf-graph-filters tf-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.tf-graph-filters .tf-toggle { flex-shrink: 0; }
+.tf-graph-filters > strong { margin-top: 6px; }
+.tf-graph-filters .tf-input-group { margin: 0; }
+.tf-graph-filters .tf-graph-header:has(+ tf-slider) { margin-top: 4px; }
+.tf-graph-type,
+.tf-graph-counts,
+.tf-graph-key { color: var(--tf-text-2); font-size: 12px; }
+.tf-graph-legend {
+  position: absolute;
+  bottom: 12px;
+  inset-inline-start: 12px;
+  padding: 8px 12px;
+  max-width: calc(100% - 24px);
+  white-space: nowrap;
+  overflow: auto;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.tf-graph-keys { gap: 12px; }
+.tf-graph-key { gap: 6px; max-width: 160px; }
+.tf-graph-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+.tf-graph-detail {
+  position: absolute;
+  inset: auto 12px 62px auto;
+  padding: 10px 12px;
+  width: min(290px, 100% - 24px);
+}
+.tf-graph-detail .tf-graph-type { overflow-wrap: anywhere; max-height: 3em; overflow: auto; }
+.tf-graph-detail .tf-graph-actions { margin-top: 8px; }
+.tf-graph-detail .tf-graph-actions > :last-child { margin-inline-start: auto; }
+.tf-graph-filters:not([hidden]) ~ .tf-graph-detail { display: none; }
+.tf-graph-status {
+  position: absolute;
+  inset: 60px auto auto 12px;
+  max-width: calc(100% - 24px);
+  padding: 4px 4px 4px 12px;
+}
+.tf-graph-message {
+  display: block;
+  padding: 12px 14px;
+  color: var(--tf-text-2);
+}
+.tf-graph-list {
+  pointer-events: auto;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--tf-bg);
+  z-index: -1;
+}
+tf-relation-graph[controls] .tf-graph-list { inset: 58px 12px; border-radius: var(--tf-radius); }
+tf-relation-graph[controls] .tf-graph-detail:not([hidden]) ~ .tf-graph-list { inset-inline-end: 314px; }
+tf-relation-graph[controls] .tf-graph-status:not([hidden]) ~ .tf-graph-list { top: 108px; }
+.tf-graph-nodes {
+  display: block;
+  flex: 1;
+  min-height: 0;
+}
+.tf-graph-nodes .tf-list { height: 100%; min-height: 0; overflow: auto; }
+.tf-graph-suggestions .tf-list { max-height: min(240px, 34vh); }
+.tf-graph-nodes .tf-list-item { padding: 0 12px; }
+.tf-graph-row { width: 100%; min-width: 0; }
+.tf-graph-row .tf-graph-type { max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@container relation-graph (max-width: 680px) {
+  tf-relation-graph[controls] .tf-graph-detail:not([hidden]) ~ .tf-graph-list {
+    inset-inline-end: 12px;
+    bottom: 188px;
+  }
+}
+@container relation-graph (max-width: 540px) {
+  .tf-graph-bar { inset: 8px 8px auto; }
+  .tf-graph-legend { bottom: 8px; inset-inline-start: 8px; max-width: calc(100% - 16px); }
+  .tf-graph-actions > .tf-graph-actions {
+    position: absolute;
+    top: 46px;
+    inset-inline-end: 0;
+    flex-direction: column;
+    background: var(--tf-bg-card);
+    border: 1px solid var(--tf-border-hover);
+    border-radius: var(--tf-radius);
+  }
+  .tf-graph-bar:has([data-expanded="true"]) .tf-graph-actions > .tf-graph-actions { display: none; }
+  .tf-graph-suggestions { width: min(320px, 100cqi - 16px); }
+  .tf-graph-detail { bottom: 56px; }
+}
+@container relation-graph (max-width: 680px) and (max-height: 410px) {
+  .tf-graph-tools:has(.tf-graph-detail:not([hidden])) .tf-graph-legend { display: none; }
+  .tf-graph-detail { bottom: 8px; padding: 6px 10px; }
+  .tf-graph-detail .tf-graph-actions { margin-top: 4px; }
+  tf-relation-graph[controls] .tf-graph-detail:not([hidden]) ~ .tf-graph-list { bottom: 140px; }
+  .tf-graph-detail:not([hidden]) ~ .tf-graph-list > .tf-graph-message:first-child { display: none; }
+}
+
+/* KnowledgeView (0x070B) */
+.tf-knowledge-view { min-width: 0; min-height: 0; }
+.tf-knowledge-view:not(.tf-knowledge-active) { display: none; }
+.tf-knowledge-view.tf-knowledge-active,
+.tf-knowledge-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.tf-knowledge-content {
+  min-height: 0;
+  gap: 12px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--tf-text);
+}
+.tf-knowledge-content > tf-relation-graph:not([controls]) {
+  min-height: 180px;
+  height: 240px;
+}
+.tf-knowledge-status {
+  padding: 10px 12px;
+  color: var(--tf-text-2);
+  font-size: 13px;
+}
+.tf-knowledge-answer {
+  padding: 14px 16px;
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius-lg);
+  background-color: var(--tf-bg-card);
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.tf-knowledge-answer[aria-busy]::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  vertical-align: text-bottom;
+  background-color: var(--tf-accent-2);
+}
+.tf-knowledge-citation > .tf-btn {
+  height: auto;
+  min-height: 0;
+  color: var(--tf-accent-2);
+  padding: 1px 3px;
+  vertical-align: baseline;
+}
+.tf-knowledge-sources {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tf-knowledge-source {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px;
+  scroll-margin-block: 4px;
+}
+.tf-knowledge-source + .tf-knowledge-source { border-top: 1px solid var(--tf-border); }
+.tf-knowledge-source:focus {
+  outline: 2px solid var(--tf-accent-2);
+  outline-offset: -2px;
+  border-radius: var(--tf-radius);
+}
+.tf-knowledge-body { flex: 1 1 auto; min-width: 0; }
+.tf-knowledge-number { color: var(--tf-accent-2); font-variant-numeric: tabular-nums; }
+.tf-knowledge-title { display: block; font-size: 14px; }
+.tf-knowledge-author { color: var(--tf-text-2); font-size: 12px; }
+.tf-knowledge-snippet {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tf-knowledge-open { flex-shrink: 0; }
 
 /* =============================================================================
    tf-heatmap (Heatmap 0x021B) + tf-gauge (Gauge 0x021C) - chunk 3.3d-12
@@ -12978,7 +13292,7 @@ tf-org-tree.tf-orgtree--settle .ot-cards { animation: ot-settle 0.22s ease-out; 
 }
 
 /* =============================================================================
-   tf-person-picker - searchable listbox of people and agents
+   tf-person-picker - searchable listbox of people, groups, projects and agents
    ============================================================================= */
 
 tf-person-picker {
@@ -13031,7 +13345,7 @@ tf-person-picker {
 .tf-pp__name { font-size: 13px; font-weight: 600; color: var(--tf-text); }
 .tf-pp__role { font-size: 12px; color: var(--tf-text-3); }
 .tf-pp__tags { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 2px; }
-.tf-pp__agent-icon {
+.tf-pp__kind-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -13042,8 +13356,57 @@ tf-person-picker {
   color: var(--tf-accent-2);
   background: rgba(99, 102, 241, 0.14);
 }
-.tf-pp__agent-icon svg { stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.tf-pp__kind-icon svg { stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .tf-pp__load { flex-shrink: 0; }
+
+/* ShareDialog (0x070C) */
+tf-share-dialog,
+tf-share-dialog > div { display: contents; }
+.tf-share-body,
+.tf-share-footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tf-space-md);
+  min-width: 0;
+  width: 100%;
+}
+.tf-share-footer { gap: var(--tf-space-sm); }
+.tf-share-body > tf-toggle { align-self: flex-start; }
+.tf-share-body .tf-pp__list { max-height: min(230px, 30dvh); }
+.tf-share-hint {
+  color: var(--tf-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.tf-share-list { display: flex; flex-direction: column; min-width: 0; }
+.tf-share-section { color: var(--tf-text-2); font-size: 12px; }
+.tf-share-row,
+.tf-share-actions {
+  display: flex;
+  gap: var(--tf-space-sm);
+  align-items: center;
+  min-width: 0;
+}
+.tf-share-row { padding-block: 8px; }
+.tf-share-row + .tf-share-row { border-top: 1px solid var(--tf-border); }
+.tf-share-row tf-select { width: 114px; }
+.tf-share-person {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  color: var(--tf-text);
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.tf-share-actions { justify-content: flex-end; flex-wrap: wrap; }
+.tf-share-copy { margin-inline-end: auto; }
+@media (max-width: 480px) {
+  .tf-share-row tf-avatar { display: none; }
+  .tf-share-row tf-select { width: 103px; }
+  .tf-share-actions > .tf-share-copy { flex-basis: 100%; }
+}
 
 /* =============================================================================
    Shared action windows and bulk bar (js/lib/actions)
@@ -13243,6 +13606,23 @@ tf-person-picker {
 /* Block rhythm: one gap between blocks, more above a heading, less under it. */
 .tf-rich-editor__content :where(p, h1, h2, h3, ul, ol, blockquote, pre, table, hr) { margin: 0; }
 .tf-rich-editor__content > * + * { margin-top: 12px; }
+/* The first screen needs no visibility tracking. Keep the entire document
+   available to selection and find, but skip line layout far offscreen.
+   Peer flags and interactive blocks can extend beyond their parent. */
+.tf-rich-editor__content--long { container: tf-rich-editor-text / inline-size; }
+.tf-rich-editor__content--long > :is(p, ol, ul:not([data-type])):nth-child(n+36):not(:has(.ProseMirror-yjs-cursor, table, img, figure, .tf-rich-editor__tasks)) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--tf-editor-block-height);
+  overflow-clip-margin: 2em;
+}
+.tf-rich-editor__content--long > :is(ol, ul) { --tf-editor-block-height: var(--tf-editor-list); }
+.tf-rich-editor__content--long > p { --tf-editor-block-height: var(--tf-editor-wide); }
+@container tf-rich-editor-text (max-width: 630px) {
+  .tf-rich-editor__content--long > p { --tf-editor-block-height: var(--tf-editor-medium); }
+}
+@container tf-rich-editor-text (max-width: 420px) {
+  .tf-rich-editor__content--long > p { --tf-editor-block-height: var(--tf-editor-narrow); }
+}
 .tf-rich-editor__content h1 { font-size: 22px; font-weight: 800; line-height: 1.3; letter-spacing: -0.01em; }
 .tf-rich-editor__content h2 { font-size: 18px; font-weight: 700; line-height: 1.35; }
 .tf-rich-editor__content h3 { font-size: 15px; font-weight: 700; line-height: 1.5; }
@@ -13258,6 +13638,8 @@ tf-person-picker {
 .tf-rich-editor__content s { color: var(--tf-text-3); }
 .tf-rich-editor__content u { text-underline-offset: 3px; }
 .tf-rich-editor__content a { color: var(--tf-info); text-decoration: underline; text-underline-offset: 3px; }
+.tf-rich-editor__content a[data-attachment] { cursor: pointer; }
+.tf-rich-editor__content a[data-attachment][aria-busy] { cursor: progress; }
 .tf-rich-editor__content hr { height: 1px; margin-block: 24px; border: 0; background: var(--tf-border); }
 .tf-rich-editor__content code {
   padding: 1px 5px;
@@ -14323,7 +14705,7 @@ tf-menu-item[data-color="danger"] .tf-menu-item svg { color: var(--tf-danger); }
   width: 2px;
   background: var(--tf-border-hover);
 }
-.tf-doc-history__ver--last::before { bottom: calc(100% - 20px); }
+.tf-doc-history__ver:last-child::before { bottom: calc(100% - 20px); }
 .tf-doc-history__ver {
   --_k: var(--tf-accent-1);
   position: relative;

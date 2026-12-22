@@ -77,7 +77,7 @@ impl NodeAdapter for ChunkNodeAdapter {
         &self,
         node: &FlowNode,
         inputs: &[NodeInput],
-        _ctx: &ExecutionContext,
+        ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
         let input = inputs
             .first()
@@ -105,7 +105,13 @@ impl NodeAdapter for ChunkNodeAdapter {
             .get("context")
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
-        let chunks = if place_in_document {
+        let chunks = if ctx
+            .knowledge
+            .as_ref()
+            .is_some_and(|s| s.addon_ingest().is_some())
+        {
+            crate::services::document::outline::split_markdown(&text, size, overlap)
+        } else if place_in_document {
             crate::services::document::outline::split(&text, size, overlap)
         } else {
             split_into_chunks(&text, size, overlap)

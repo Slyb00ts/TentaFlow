@@ -17,6 +17,8 @@ const SILERO_WINDOW: usize = 512;
 pub enum VadResult {
     /// Wykryto mowe
     Speech,
+    /// Quiet audio inside a phrase can contain weak consonants.
+    Pause,
     /// Cisza
     Silence,
     /// Przejscie z mowy do ciszy (koniec wypowiedzi)
@@ -66,7 +68,7 @@ impl VadDetector {
         silence_threshold_ms: u32,
         rms_threshold: f32,
     ) -> Result<Self> {
-        let silence_chunks_threshold = silence_threshold_ms / chunk_duration_ms;
+        let silence_chunks_threshold = silence_threshold_ms.div_ceil(chunk_duration_ms);
 
         let silero = if let Some(path) = model_path {
             match SileroVadStreaming::from_file(path) {
@@ -116,6 +118,8 @@ impl VadDetector {
                 self.was_speech = false;
                 self.silence_chunks = 0;
                 VadResult::Transition
+            } else if self.was_speech {
+                VadResult::Pause
             } else {
                 VadResult::Silence
             }

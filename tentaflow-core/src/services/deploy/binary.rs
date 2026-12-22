@@ -242,7 +242,28 @@ impl DeployStrategy for BinaryDeploy {
             "TENTAFLOW_ENGINE_ID".to_string(),
             self.manifest.engine.id.clone(),
         );
-        if let Some(model) = super::resolve_model_repo(&self.manifest, &self.user_config) {
+        // A local release may be supported before it has a TentaForge catalogue
+        // entry. Keep its filesystem path separate from its public model id.
+        let local = self
+            .user_config
+            .get("model_path")
+            .and_then(|v| v.as_str())
+            .filter(|s| self.manifest.engine.id == "tentaforge" && !s.is_empty());
+        if let Some(local) = local {
+            let root = crate::paths::models_root()
+                .canonicalize()
+                .map_err(|e| DeployError::Manifest(format!("models directory: {e}")))?;
+            let path = root
+                .join(local)
+                .canonicalize()
+                .map_err(|e| DeployError::Manifest(format!("local TentaForge model: {e}")))?;
+            if !path.starts_with(&root) || path == root || !path.is_dir() {
+                return Err(DeployError::Manifest(
+                    "TentaForge model directory must be inside the models root".into(),
+                ));
+            }
+            env.insert("MODEL".into(), path.to_string_lossy().into_owned());
+        } else if let Some(model) = super::resolve_model_repo(&self.manifest, &self.user_config) {
             env.insert("MODEL".to_string(), model);
         }
         if let Some(served) = super::resolve_served_model_name(&self.manifest, &self.user_config) {

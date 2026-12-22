@@ -6,6 +6,7 @@
 // =============================================================================
 
 use crate::routing::Router;
+use crate::services::runtime::context::ExecutionContext;
 
 use dashmap::DashMap;
 use std::sync::OnceLock;
@@ -14,7 +15,7 @@ use tracing::{debug, error, info, warn};
 pub use crate::meeting::flow_turn::ReverseCaller;
 
 /// Cache `meeting_key -> session_id` współdzielony przez wszystkie wywołania
-/// `persist_meeting_event`. Każdy MeetingEvent (TranscriptEntry, RosterSnapshot,
+/// `persist_meeting_event`. Każdy MeetingEvent (TranscriptEntry,
 /// BackendUpdate, …) trafia do reverse handlera setki razy w trakcie spotkania -
 /// `get_or_create_session` to synchroniczny rusqlite call (~5–30 ms). Cache redukuje
 /// to do ~50 ns DashMap hit po pierwszym uderzeniu w danej sesji.
@@ -68,7 +69,17 @@ fn authorize_sidecar_request(
         let meeting_id = meeting_id.ok_or_else(|| {
             "reverse request from a sidecar must carry the meeting_id it owns".to_string()
         })?;
-        crate::meeting::flow_turn::lookup_owned_session(db, meeting_id, caller).map(|_| ())
+        use tentaflow_protocol::MeetingEventPayload;
+        let allow_final_notes = match &request.payload {
+            ModelPayload::Completion(_) => true,
+            ModelPayload::MeetingEvent(event) => matches!(
+                &event.payload,
+                MeetingEventPayload::SummaryUpdate { .. }
+            ),
+            _ => false,
+        };
+        crate::meeting::flow_turn::lookup_owned_session(db, meeting_id, caller, allow_final_notes)
+            .map(|_| ())
     };
 
     match &request.payload {
@@ -185,6 +196,7 @@ pub async fn dispatch_reverse_request(
 
             // Diarization runs concurrently with STT (both read the same
             // segment); the join happens once the transcript is known.
+            let started = std::time::Instant::now();
             let diarization = match (&audio_payload.operation, meeting_id.as_deref()) {
                 (AudioOperation::STT { audio_data, .. }, Some(mid)) => {
                     crate::meeting::flow_turn::spawn_diarization(
@@ -209,6 +221,12 @@ pub async fn dispatch_reverse_request(
                                     mid,
                                     text,
                                     &audio_result.model,
+                                    crate::meeting::flow_turn::TranscriptSource {
+                                        timestamp_ms: None,
+                                        browser_speaker: None,
+                                        language: None,
+                                        started,
+                                    },
                                     diarization,
                                 )
                                 .await;
@@ -237,7 +255,12 @@ pub async fn dispatch_reverse_request(
 
         ModelPayload::Completion(ref completion_payload) => {
             match build_chat_request(completion_payload) {
-                Ok(chat_request) => {
+                Ok(mut chat_request) => {
+                    // Both meeting passes share a deadline. Use low effort throughout
+                    // so live notes and final minutes receive the same reasoning policy.
+                    if caller.is_some() {
+                        chat_request.reasoning_effort = Some("low".into());
+                    }
                     // Codex R3b.8 round 2 H1: dispatch through executor
                     // directly with `hop_count = MAX_HOP_COUNT` so a peer
                     // cannot push us into A→B→A bouncing. `route_chat_completion`
@@ -250,14 +273,7 @@ pub async fn dispatch_reverse_request(
                             "router executor not wired for mesh-reverse chat",
                         );
                     };
-                    // §2.5 - the originating user stays on the initiator's
-                    // node; the acting identity here is the mesh peer.
-                    let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
-                        None,
-                        crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-                        crate::flow_engine::dispatcher::FlowActor::system_component("mesh_peer"),
-                    );
-                    exec_ctx.hop_count = crate::services::runtime::context::MAX_HOP_COUNT;
+                    let mut exec_ctx = ExecutionContext::mesh_reverse(request.metadata.as_deref());
                     // EXEMPT-MESH-INBOUND (stage 3d v1.5): mesh reverse chat -
                     // peer forwarduje request, my wykonujemy direct executor
                     // żeby zachować ultra-low latency LAN budżet. Flow żyje
@@ -331,7 +347,11 @@ pub async fn dispatch_reverse_request(
 
         ModelPayload::Embeddings(ref emb_payload) => {
             match router
-                .route_embeddings_via_quic(&emb_payload.model, emb_payload.input.clone())
+                .route_embeddings_via_quic(
+                    &emb_payload.model,
+                    emb_payload.input.clone(),
+                    ExecutionContext::mesh_reverse(request.metadata.as_deref()),
+                )
                 .await
             {
                 Ok(response) => response,
@@ -360,7 +380,7 @@ pub async fn dispatch_reverse_request(
             // Persist moze nie zapisywac danego wariantu do DB (TranscriptEntry,
             // RosterSnapshot, BackendUpdate tylko logują), ale broadcastujemy
             // WSZYSTKIE - GUI potrzebuje pełnego stream'u do live view.
-            let live_event = tentaflow_protocol::MeetingLiveEvent {
+            let mut live_event = tentaflow_protocol::MeetingLiveEvent {
                 meeting_key: event.meeting_key.clone(),
                 timestamp_ms: event.timestamp_ms,
                 payload: event.payload.clone(),
@@ -388,6 +408,11 @@ pub async fn dispatch_reverse_request(
             }
             match persist_meeting_event(pool, event) {
                 Ok(()) => {
+                    if let tentaflow_protocol::MeetingEventPayload::RosterSnapshot { entries } = &mut live_event.payload {
+                        for entry in entries {
+                            entry.email = None;
+                        }
+                    }
                     crate::dispatch::meeting_live_broadcast::publish(live_event);
                     ModelResponse {
                         request_id,
@@ -771,13 +796,16 @@ pub async fn dispatch_reverse_stream_request(
     // discriminator. Mirrors the direct-executor rule of the non-streaming
     // Completion branch (`executor.execute_chat`).
     let model_name = chat_request.model.clone();
+    let mut exec_ctx = ExecutionContext::mesh_reverse(request.metadata.as_deref());
     let mut stream: std::pin::Pin<
         Box<
             dyn futures::Stream<
                     Item = crate::error::Result<crate::api::openai::types::ChatCompletionChunk>,
                 > + Send,
         >,
-    > = if crate::routing::chat::model_resolves_to_flow(&router.catalog_snapshot(), &model_name) {
+    > = if !exec_ctx.exact_model
+        && crate::routing::chat::model_resolves_to_flow(&router.catalog_snapshot(), &model_name)
+    {
         // Published flow-as-model: execute THAT flow on this node.
         match router
             .route_chat_completion_stream(
@@ -826,14 +854,6 @@ pub async fn dispatch_reverse_stream_request(
             );
             return;
         };
-        // §2.5 - the originating user stays on the initiator's node; the
-        // acting identity here is the mesh peer.
-        let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
-            None,
-            crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-            crate::flow_engine::dispatcher::FlowActor::system_component("mesh_peer"),
-        );
-        exec_ctx.hop_count = crate::services::runtime::context::MAX_HOP_COUNT;
         match executor.stream_chat(chat_request, &mut exec_ctx).await {
             Ok(s) => s,
             Err(e) => {
@@ -987,7 +1007,7 @@ fn handle_prompt_fetch(
 /// Resolvuje `meeting_key` do `session_id` przez cache; przy miss woła
 /// `get_or_create_session` (synchroniczne rusqlite) i zapisuje wynik.
 /// Wołane wyłącznie z wariantów które faktycznie zapisują do DB -
-/// pure-broadcast warianty (TranscriptEntry/RosterSnapshot) pomijają to
+/// pure-broadcast warianty (TranscriptEntry) pomijają to
 /// całkiem i nie obciążają SQLite.
 fn resolve_session_id_cached(
     pool: &crate::db::DbPool,
@@ -1012,7 +1032,7 @@ fn resolve_session_id_cached(
 /// logike bez budowania calego Routera (Router + QUIC + mesh to ciezkie setup).
 ///
 /// Każdy wariant decyduje sam, czy potrzebuje `session_id`. Warianty które
-/// tylko logują (TranscriptEntry, RosterSnapshot) nie odpytują DB w ogóle -
+/// tylko logują (TranscriptEntry) nie odpytują DB w ogóle -
 /// SQLite hit dla setek per-meeting eventów byłby pasożytniczy. Warianty
 /// zapisujące (Summary, ActionItems, Backend, Lifecycle) idą przez
 /// `resolve_session_id_cached`, więc po pierwszym evencie sesja siedzi
@@ -1025,6 +1045,7 @@ fn persist_meeting_event(
 
     match event.payload {
         MeetingEventPayload::SummaryUpdate {
+            stage, decision_sources, items,
             decisions_text,
             summary_text,
             model,
@@ -1036,6 +1057,9 @@ fn persist_meeting_event(
                 &decisions_text,
                 &summary_text,
                 &model,
+                &stage,
+                &decision_sources,
+                &items,
             )
             .map_err(|e| format!("MeetingEvent: insert_meeting_summary failed: {}", e))?;
             info!(
@@ -1046,68 +1070,34 @@ fn persist_meeting_event(
                 summary_text.len()
             );
         }
-        MeetingEventPayload::ActionItemsUpdate { items } => {
-            let session_id = resolve_session_id_cached(pool, &event.meeting_key)?;
-            let count = items.len();
-            for item in items {
-                crate::db::repository::transcripts::upsert_meeting_action_item(
-                    pool,
-                    session_id,
-                    &item.owner,
-                    &item.task,
-                    item.deadline.as_deref(),
-                )
-                .map_err(|e| format!("MeetingEvent: upsert_meeting_action_item failed: {}", e))?;
-            }
-            info!(
-                "MeetingEvent ActionItemsUpdate: session_id={} items={}",
-                session_id, count
-            );
-        }
         // TranscriptEntry nie jest persistowany tym handlerem: chunki transkryptu
         // trafiają do DB osobną ścieżką (STT ModelRequest z metadata meeting_id →
         // transcript_store). Ten wariant istnieje wyłącznie po to, żeby dashboard
         // dostał live broadcast - broadcast woła caller z `meeting_key`, więc
         // `session_id` nie jest tu potrzebny i pomijamy SQLite hit całkowicie.
         MeetingEventPayload::TranscriptEntry {
-            speaker_id,
             text,
             latency_ms,
             resolved_stt_model,
             ..
         } => {
+            // Metrics only: the speaker's name and the text are personal data.
             info!(
-                "MeetingEvent TranscriptEntry: meeting_key={} speaker={} model={} latency_ms={} text_len={}",
+                "MeetingEvent TranscriptEntry: meeting_key={} model={} latency_ms={} text_len={}",
                 event.meeting_key,
-                speaker_id,
                 resolved_stt_model,
                 latency_ms,
                 text.len()
             );
         }
-        // RosterSnapshot: brak tabeli participants per-session. Roster to stan
-        // runtime'owy trzymany w pamięci bota i broadcastowany live. Zapis do
-        // DB nie jest potrzebny - rekonstrukcja możliwa z transcript_entries
-        // (DISTINCT speaker_name). Pomijamy session resolve.
         MeetingEventPayload::RosterSnapshot { entries } => {
+            crate::meeting::notes::record_attendees(pool, &event.meeting_key, &entries)
+                .map_err(|e| format!("Meeting attendance: {e}"))?;
             info!(
                 "MeetingEvent RosterSnapshot: meeting_key={} count={}",
                 event.meeting_key,
                 entries.len()
             );
-            // Per-entry trace - debug-level zeby zweryfikowac ze speaker_id
-            // i nazwa rzeczywiscie sa w payload (frontend filtrowal entries
-            // bez speakerId i nigdy nie pokazywal listy uczestnikow).
-            for e in entries.iter() {
-                tracing::debug!(
-                    "  roster entry: speaker_id={} name={:?} status={} has_video={} has_audio={}",
-                    e.speaker_id,
-                    e.speaker_name,
-                    e.status,
-                    e.has_video,
-                    e.has_audio
-                );
-            }
         }
         // BackendUpdate: persisted on meeting_sessions so a live view mounted
         // after the broadcast still sees the BACKEND panel populated. The same
@@ -1290,6 +1280,9 @@ mod tests {
                 meeting_key: meeting_key.to_string(),
                 timestamp_ms: 1_700_000_000_000,
                 payload: MeetingEventPayload::SummaryUpdate {
+                    stage: "final".into(),
+                    decision_sources: vec![1],
+                    items: vec![],
                     decisions_text: "D".to_string(),
                     summary_text: "S".to_string(),
                     model: "qwen".to_string(),

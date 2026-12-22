@@ -81,6 +81,8 @@ pub struct AiGatewayContext {
     pub flow_steps: Option<crate::routing::FlowSteps>,
 }
 
+const PRIVATE_CONTENT: &str = "[private document]";
+
 #[derive(Debug, Clone)]
 pub struct AiGateway {
     db: DbPool,
@@ -91,6 +93,7 @@ pub struct AiGateway {
     /// it through. Only callers that must not run on an unknown quota (BPMN
     /// process steps) turn it on; chat and flows stay fail-open.
     strict_quota_reads: bool,
+    private_documents: bool,
 }
 
 /// The token quota could not be read, so nobody can tell whether it is spent.
@@ -121,6 +124,8 @@ pub struct AiEventHandle {
     model_id: String,
     /// Czy zliczac zuzycie tokenow przy finiszu (lustro AiGateway.quota_enabled).
     quota_enabled: bool,
+    private_documents: bool,
+    run: Option<std::sync::Arc<crate::flow_engine::node_adapter::RunSettle>>,
 }
 
 /// One EXECUTED tool call (HARNESS_PLAN §3.1) - the real outcome of running
@@ -151,7 +156,15 @@ impl AiGateway {
             node_id: node_id.into(),
             quota_enabled,
             strict_quota_reads: false,
+            private_documents: false,
         }
+    }
+
+    /// A protected document is readable under a revocable grant. The
+    /// operator's audit still receives attribution, status and usage.
+    pub(crate) fn with_private_documents(mut self) -> Self {
+        self.private_documents = true;
+        self
     }
 
     /// Makes an unreadable quota refuse the call (see `strict_quota_reads`).
@@ -195,7 +208,11 @@ impl AiGateway {
         self.start_event(
             "chat",
             &request.model,
-            chat_request_prompt_text(request),
+            if self.private_documents {
+                PRIVATE_CONTENT.to_owned()
+            } else {
+                chat_request_prompt_text(request)
+            },
             user,
             context,
         )
@@ -265,6 +282,7 @@ impl AiGateway {
         let w_agent = context.and_then(|c| c.agent_id.clone());
         let w_agent_run = context.and_then(|c| c.agent_run_id.clone());
         let w_model = model.to_string();
+        let private_documents = self.private_documents;
         dispatch_write(move || {
             let conn = db.write().map_err(|_| anyhow!("blokada DB zatruta"))?;
             start_ai_event(
@@ -294,7 +312,7 @@ impl AiGateway {
                     event_id: &w_event_id,
                     payload_kind: AiPayloadKind::Prompt,
                     content_text: &prompt_text,
-                    content_redacted: false,
+                    content_redacted: private_documents,
                     token_count: None,
                 },
             )?;
@@ -310,6 +328,8 @@ impl AiGateway {
             user_id: user_id_owned,
             model_id: model_id_owned,
             quota_enabled: self.quota_enabled,
+            private_documents,
+            run: None,
         })
     }
 
@@ -454,6 +474,22 @@ impl AiGateway {
 }
 
 impl AiEventHandle {
+    /// An agent can start a turn before it knows which sources it needs.
+    pub(crate) fn bind_run(
+        &mut self,
+        run: &std::sync::Arc<crate::flow_engine::node_adapter::RunSettle>,
+    ) {
+        self.run = Some(run.clone());
+    }
+
+    fn private_payload(&self) -> bool {
+        self.private_documents
+            || self
+                .run
+                .as_ref()
+                .is_some_and(|run| run.has_private_documents())
+    }
+
     pub fn event_id(&self) -> &str {
         &self.event_id
     }
@@ -488,7 +524,13 @@ impl AiEventHandle {
                 } else {
                     ToolCallStatus::Failed
                 },
-                error_message: execution.error_message,
+                error_message: execution.error_message.map(|message| {
+                    if self.private_payload() {
+                        PRIVATE_CONTENT
+                    } else {
+                        message
+                    }
+                }),
                 started_at: Some(&started_at),
             },
         )
@@ -505,7 +547,11 @@ impl AiEventHandle {
     pub fn finish_failed(&self, error_message: &str) -> Result<()> {
         let db = self.db.clone();
         let event_id = self.event_id.clone();
-        let error_message = error_message.to_string();
+        let error_message = if self.private_payload() {
+            PRIVATE_CONTENT.to_owned()
+        } else {
+            error_message.to_owned()
+        };
         dispatch_write(move || {
             let conn = db.write().map_err(|_| anyhow!("blokada DB zatruta"))?;
             let audit_log_id =
@@ -557,7 +603,12 @@ impl AiEventHandle {
         let user_id = self.user_id.clone();
         let model_id = self.model_id.clone();
         let quota_enabled = self.quota_enabled;
-        let response_text = response_text.to_string();
+        let private_documents = self.private_payload();
+        let response_text = if private_documents {
+            PRIVATE_CONTENT.to_owned()
+        } else {
+            response_text.to_owned()
+        };
         let tool_calls = tool_calls.to_vec();
         dispatch_write(move || {
             // Token accounting only touches the in-memory usage cache (no DB
@@ -577,7 +628,7 @@ impl AiEventHandle {
                     event_id: &event_id,
                     payload_kind: AiPayloadKind::Response,
                     content_text: &response_text,
-                    content_redacted: false,
+                    content_redacted: private_documents,
                     token_count: usage.as_ref().and_then(UsageBooking::response_tokens),
                 },
             )?;
@@ -933,6 +984,31 @@ pub(crate) mod tests {
         assert_eq!(status, "success");
         assert_eq!(payload_count, 2);
         assert_eq!(audit_count, 1);
+        drop(conn);
+
+        let private = gateway.with_private_documents();
+        let hidden = private.start_chat_event(&request, None, None).unwrap();
+        hidden.finish_success(&response).unwrap();
+        let failed = private.start_chat_event(&request, None, None).unwrap();
+        failed
+            .finish_failed("failed on a private fragment")
+            .unwrap();
+        let conn = db.read().unwrap();
+        let protected: (i64, i64) = conn
+            .query_row(
+                "SELECT count(*),sum(token_count) FROM compliance_ai_payloads \
+             WHERE event_id=?1 AND content_redacted=1 AND content_text=?2",
+                params![hidden.event_id(), PRIVATE_CONTENT],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(protected, (2, 4));
+        let failure: String = conn.query_row(
+            "SELECT error_message FROM audit_log WHERE resource_id=?1 AND action='ai.completion'",
+            [failed.event_id()],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(failure, PRIVATE_CONTENT);
     }
 
     fn make_quota_unreadable(db: &DbPool) {

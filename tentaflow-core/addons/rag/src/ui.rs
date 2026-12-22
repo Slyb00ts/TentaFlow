@@ -1769,6 +1769,8 @@ fn documents_tab() -> Component {
         drag_and_drop: true,
         capture: None,
         upload_action_id: "ingest-uploaded".into(),
+        file_store: None,
+        cancel_when: None,
         lane: None,
         label: Some(t("docs.upload.label")),
         hint: Some(t("docs.upload.hint")),

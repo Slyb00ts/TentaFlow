@@ -57,7 +57,8 @@ function applyTextBind(element, bindRef, ctx) {
 function applyAttrBind(element, attrName, bindRef, ctx) {
   const apply = () => {
     const v = resolveBindRef(bindRef, ctx.store);
-    element.setAttribute(attrName, v == null ? '' : String(v));
+    const text = v == null ? '' : String(v);
+    if (element.getAttribute(attrName) !== text) element.setAttribute(attrName, text);
   };
   apply();
   ctx.registerCleanup(subscribeBindRef(bindRef, ctx.store, apply));

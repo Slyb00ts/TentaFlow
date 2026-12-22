@@ -43,6 +43,7 @@
 // docs/ADDON_BINARY_PROTOCOL_v1.md §6.9, §10.5, §10.7.
 // =============================================================================
 
+import { cloneStateValue, stateValuesEqual, subscribeChildren } from './state-store.js';
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
@@ -54,6 +55,9 @@ import {
 import { resolveBindRef, subscribeBindRef, assertConditionValue } from './bind-resolver.js';
 import { localSetState } from './component-renderer.js';
 import { checkLimits } from './ui-limits.js';
+import { setAttr } from '../lib/dom-patch.js';
+import { updateListBody } from '../components/tf-list.js';
+import { bindRowDrag } from './row-drag.js';
 
 const DENSITIES = new Set(['compact', 'default', 'comfortable']);
 const ORIENTATIONS = new Set(['vertical', 'horizontal', 'wrap']);
@@ -124,31 +128,6 @@ function itemToTfListItem(item, index) {
     chip: item.chip || undefined,
     chipTone: item.chipTone || item.chip_tone || undefined,
   };
-}
-
-/// Fills (or refills, when its item changed) the default row content of a
-/// virtual list without a template. Text only, never markup: item values are
-/// untrusted.
-function fillDefaultRow(body, item, index) {
-  const model = itemToTfListItem(item, index);
-  const title = document.createElement('span');
-  title.className = 'tf-list-item-title';
-  title.textContent = model.title || '';
-  const parts = [title];
-  if (model.sub) {
-    const sub = document.createElement('span');
-    sub.className = 'tf-list-item-sub';
-    sub.textContent = model.sub;
-    parts.push(sub);
-  }
-  body.replaceChildren(...parts);
-  return body;
-}
-
-function defaultRowContent(item, index) {
-  const body = document.createElement('div');
-  body.className = 'tf-list-item-body';
-  return fillDefaultRow(body, item, index);
 }
 
 // =============================================================================
@@ -339,9 +318,11 @@ function renderList(component, ctx) {
   // key -> { body, item, index } of a rendered default row (no template)
   const defaultRows = new Map();
   let frame = 0;
+  let dirtyRows = null;
   // Current row keys and the element behind each.
   let keys = [];
   let itemOf = () => undefined;
+  let arraySource = null;
   let total = 0;
   // Selection id <-> row key: the same for a collection; an items_path row
   // is selected by its item's `id` or by the text item itself.
@@ -349,22 +330,49 @@ function renderList(component, ctx) {
   let keyOfSelection = (id) => id;
   // key -> display index, built when the keyboard first asks.
   let indexByKey = null;
+  let duplicateIds = null;
+  const drag = bindRowDrag(component, ctx, wrapper, {
+    list: tfList,
+    collectionId: () => cfg.collectionId,
+    mark: 'tf-list-item--drop-target',
+    rowAt(target) {
+      const hit = tfList.rowAt(target);
+      if (!hit || keys[hit.index] !== hit.key) return null;
+      const item = itemOf(hit.key);
+      if (!item || item.disabled === true || typeof item.id !== 'string' || !item.id) return null;
+      if (cfg.collectionId != null) {
+        const coll = ctx.collections.get(cfg.collectionId);
+        if (coll.loading || coll.stalled || item.id !== hit.key) return null;
+        // A removal or a changed filter may already be committed while
+        // the virtual window is still waiting for its animation frame.
+        if ((frame || queryQueued)
+          && !coll.matches(hit.key, cfg.query, ref => resolveBindRef(ref, ctx.store))) return null;
+      } else if (duplicateIds?.has(item.id)) return null;
+      return { row: hit.row, id: item.id };
+    },
+  });
 
   const showEmpty = (empty) => {
-    if (emptyStateEl) emptyStateEl.hidden = !empty;
+    if (emptyStateEl && emptyStateEl.hidden !== !empty) emptyStateEl.hidden = !empty;
   };
 
   const applyLook = () => {
-    wrapper.setAttribute('data-template-id', cfg.itemTemplateId);
+    setAttr(wrapper, 'data-template-id', cfg.itemTemplateId);
     wrapper.classList.toggle('tf-list-wrapper--divider', cfg.divider);
     tfList.toggleAttribute('compact', cfg.density === 'compact');
     if (cfg.virtual) tfList.style.setProperty('--tf-list-row-height', `${cfg.rowHeight}px`);
     else tfList.style.removeProperty('--tf-list-row-height');
   };
 
+  const itemKey = (item, index) => typeof item?.id === 'string' ? item.id : `item-${index}`;
+  const selectionId = (item, key) => typeof item === 'string' ? item
+    : typeof item?.id === 'string' ? item.id : key;
+
   // Reads the source into `keys` / `itemOf`.
   const readSource = () => {
+    arraySource = null;
     if (cfg.collectionId != null) {
+      duplicateIds = null;
       const coll = ctx.collections && ctx.collections.get(cfg.collectionId);
       if (!coll) {
         keys = [];
@@ -375,7 +383,7 @@ function renderList(component, ctx) {
       // The collection resolves the query's BindRefs through this reader; a
       // condition whose value is null is switched off (§10.7).
       const result = coll.query(cfg.query, (ref) => resolveBindRef(ref, ctx.store));
-      keys = Array.isArray(result && result.ids) ? result.ids.map(String) : [];
+      keys = Array.isArray(result && result.ids) ? result.ids : [];
       total = keys.length;
       itemOf = (key) => coll.item(key);
       selectionOf = (key) => key;
@@ -385,12 +393,25 @@ function renderList(component, ctx) {
     let items;
     try { items = ctx.store.read(cfg.itemsPath); } catch { items = undefined; }
     if (!Array.isArray(items)) items = [];
+    if (drag?.destination) {
+      const seen = new Set();
+      duplicateIds = new Set();
+      for (const item of items) {
+        if (typeof item?.id !== 'string') continue;
+        if (seen.has(item.id)) duplicateIds.add(item.id);
+        seen.add(item.id);
+      }
+    }
+    const source = items;
     if (!cfg.virtual && cfg.maxVisible != null) items = items.slice(0, cfg.maxVisible);
     const byKey = new Map();
+    let unique = true;
     keys = items.map((item, i) => {
-      let key = item != null && typeof item === 'object' && typeof item.id === 'string'
-        ? item.id : `item-${i}`;
-      if (byKey.has(key)) key = `${key}#${i}`;
+      let key = itemKey(item, i);
+      if (byKey.has(key)) {
+        unique = false;
+        key = `${key}#${i}`;
+      }
       byKey.set(key, item);
       return key;
     });
@@ -400,10 +421,13 @@ function renderList(component, ctx) {
     const keyById = new Map();
     for (const key of keys) {
       const item = byKey.get(key);
-      const id = typeof item === 'string' ? item
-        : (item != null && typeof item === 'object' && typeof item.id === 'string' ? item.id : key);
+      const id = selectionId(item, key);
       idByKey.set(key, id);
       if (!keyById.has(id)) keyById.set(id, key);
+    }
+    // A drop destination also checks duplicates outside the visible slice.
+    if (unique && !drag?.destination && usesRowSource()) {
+      arraySource = { source, length: source.length, byKey, idByKey };
     }
     selectionOf = (key) => idByKey.get(key) ?? key;
     keyOfSelection = (id) => keyById.get(id) ?? null;
@@ -426,45 +450,88 @@ function renderList(component, ctx) {
   // Template rows, a virtual window and a selectable list keep rows by key.
   const usesRowSource = () => cfg.hasTemplate || cfg.virtual || cfg.selectedPath != null;
 
-  // A rendered row whose element changed is updated through its own scope
-  // (a template row) or refilled (a default row); rows whose element is the
-  // same object are not touched at all.
-  const syncInstances = () => {
-    for (const [key, inst] of instances) {
+  const syncInstances = (dirty) => {
+    const mounted = cfg.hasTemplate ? instances : defaultRows;
+    for (const key of dirty ?? mounted.keys()) {
+      const row = mounted.get(key);
+      if (!row) continue;
       const item = itemOf(key);
-      if (item !== undefined && item !== inst.item) inst.setItem(item);
-    }
-    for (const row of defaultRows.values()) {
-      const item = itemOf(row.key);
-      if (item !== undefined && item !== row.item) {
-        row.item = item;
-        fillDefaultRow(row.body, item, row.index);
+      if (item === undefined) continue;
+      if (cfg.hasTemplate) {
+        if (cfg.collectionId == null || item !== row.item) row.setItem(item);
+      } else if (!stateValuesEqual(item, row.item)) {
+        row.item = cloneStateValue(item);
+        updateListBody(itemToTfListItem(item, row.index), row.body);
       }
     }
   };
 
-  const refresh = () => {
+  const refresh = (dataOnly = false) => {
+    const dirty = dataOnly === true ? dirtyRows : null;
+    dirtyRows = null;
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    const previous = keys;
     readSource();
-    indexByKey = null;
+    if (dataOnly && cfg.collectionId == null && stateValuesEqual(previous, keys)) keys = previous;
+    if (keys !== previous) indexByKey = null;
     showEmpty(keys.length === 0);
-    wrapper.setAttribute('aria-rowcount', String(total));
+    if (wrapper.getAttribute('aria-rowcount') !== String(total)) wrapper.setAttribute('aria-rowcount', String(total));
     if (usesRowSource()) {
-      syncInstances();
+      syncInstances(dirty);
       applySelection();
-      tfList.refresh();
+      if (dataOnly !== true || keys !== previous) tfList.refresh();
+      else if (cfg.hasTemplate && cfg.orientation === 'horizontal') tfList.refresh(dirty ?? instances.keys());
+      drag?.verify();
       return;
     }
     tfList.items = keys.map((key, i) => ({ ...itemToTfListItem(itemOf(key), i), id: key }));
+    drag?.verify();
+  };
+
+  const refreshItems = (indices) => {
+    if (!indices || !arraySource) return refresh(true);
+    const { source, length, byKey, idByKey } = arraySource;
+    // A Set can append an item by writing its first field at length.
+    if (source.length !== length || ctx.store.read(cfg.itemsPath) !== source) return refresh(true);
+    const dirty = new Set();
+    for (const index of indices) {
+      if (typeof index !== 'number') return refresh(true);
+      if (index >= keys.length) continue;
+      const key = keys[index];
+      const item = source[index];
+      if (key !== itemKey(item, index) || idByKey.get(key) !== selectionId(item, key)) return refresh(true);
+      byKey.set(key, item);
+      dirty.add(key);
+    }
+    syncInstances(dirty);
+    if (cfg.hasTemplate && cfg.orientation === 'horizontal') tfList.refresh(dirty);
+    drag?.verify();
   };
 
   // Collection deltas come in bursts (the chunks of a reset): the list is
   // refreshed once per animation frame.
-  const scheduleRefresh = () => {
-    if (frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      refresh();
-    });
+  const scheduleRefresh = (_collection, { reset, changes }) => {
+    // Rows entering the window before repaint read the latest value on mount.
+    // Once a reset is queued, later deltas must not narrow that full refresh.
+    if (reset) dirtyRows = null;
+    else if (!frame) dirtyRows = new Set();
+    if (dirtyRows) {
+      const mounted = cfg.hasTemplate ? instances : defaultRows;
+      for (const { prev, next } of changes) {
+        const key = (next ?? prev).id;
+        if (mounted.has(key)) dirtyRows.add(key);
+      }
+    }
+    if (!frame) {
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        refresh(true);
+      });
+    }
+    drag?.verify();
   };
 
   // A filter value changed (a keystroke, a category click). One handler may
@@ -476,13 +543,10 @@ function renderList(component, ctx) {
   const scheduleQueryRefresh = () => {
     if (queryQueued) return;
     queryQueued = true;
+    drag?.verify();
     queueMicrotask(() => {
       queryQueued = false;
       if (disposed) return;
-      if (frame) {
-        cancelAnimationFrame(frame);
-        frame = 0;
-      }
       // Another filter is another list: it starts from its first row.
       tfList.scrollToTop();
       refresh();
@@ -490,6 +554,7 @@ function renderList(component, ctx) {
   };
 
   const bind = () => {
+    drag?.invalidate();
     scope.dispose();
     for (const inst of instances.values()) inst.destroy();
     instances.clear();
@@ -511,6 +576,7 @@ function renderList(component, ctx) {
     if (usesRowSource()) {
       tfList.rowSource = {
         get count() { return keys.length; },
+        draggable: drag?.source && cfg.collectionId != null,
         keyAt: (i) => keys[i],
         indexOf: (key) => {
           if (!indexByKey) indexByKey = new Map(keys.map((k, i) => [k, i]));
@@ -520,8 +586,8 @@ function renderList(component, ctx) {
         renderRow: (index, key) => {
           if (!cfg.hasTemplate) {
             const item = itemOf(key);
-            const body = defaultRowContent(item, index);
-            defaultRows.set(key, { key, body, item, index });
+            const body = updateListBody(itemToTfListItem(item, index));
+            defaultRows.set(key, { body, item: cloneStateValue(item), index });
             return body;
           }
           const inst = ctx.renderTemplate(cfg.itemTemplateId, itemOf(key));
@@ -529,6 +595,7 @@ function renderList(component, ctx) {
           return inst.element;
         },
         releaseRow: (_el, key) => {
+          drag?.invalidate(key);
           defaultRows.delete(key);
           const inst = instances.get(key);
           if (!inst) return;
@@ -546,7 +613,7 @@ function renderList(component, ctx) {
       scope.add(coll.subscribe(scheduleRefresh));
       scope.add(subscribeQuery(cfg.query, ctx.store, scheduleQueryRefresh));
     } else {
-      scope.add(ctx.store.subscribe(cfg.itemsPath, refresh));
+      scope.add(subscribeChildren(ctx.store, cfg.itemsPath, refreshItems));
     }
     if (cfg.selectedPath) scope.add(ctx.store.subscribe(cfg.selectedPath, applySelection));
     refresh();
@@ -604,6 +671,7 @@ function renderList(component, ctx) {
     tfList.removeEventListener('item-select', onItemSelect);
     tfList.removeEventListener('item-activate', onItemActivate);
     disposed = true;
+    dirtyRows = null;
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     scope.dispose();

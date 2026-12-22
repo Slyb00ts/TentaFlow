@@ -7,7 +7,7 @@
 
 class TfSelect extends HTMLElement {
   static get observedAttributes() {
-    return ['value', 'disabled', 'name', 'label', 'prefix', 'dot', 'hint', 'wrap-selected', 'title'];
+    return ['value', 'disabled', 'name', 'label', 'prefix', 'dot', 'hint', 'wrap-selected', 'title', 'aria-label'];
   }
 
   constructor() {
@@ -198,9 +198,10 @@ class TfSelect extends HTMLElement {
     if (text) this._prefixEl.appendChild(document.createTextNode(text));
     const on = Boolean(text || tone);
     this._wrap.classList.toggle('tf-select-wrap--prefix', on);
-    if (text) this._select.setAttribute('aria-label', text);
+    if (this.hasAttribute('aria-label')) this._select.setAttribute('aria-label', this.getAttribute('aria-label'));
+    else if (text) this._select.setAttribute('aria-label', text);
     else if (this.hasAttribute('wrap-selected') && this.getAttribute('label')) this._select.setAttribute('aria-label', this.getAttribute('label'));
-    else if (this._select.getAttribute('aria-label') && !this.hasAttribute('aria-label')) this._select.removeAttribute('aria-label');
+    else this._select.removeAttribute('aria-label');
     if (!on) { this._select.style.paddingLeft = ''; this._selectedEl.style.paddingLeft = ''; return; }
     this._measurePrefix();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => this._measurePrefix());

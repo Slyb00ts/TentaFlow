@@ -40,16 +40,29 @@ module.exports = defineConfig({
         },
       },
     },
+    // The one-frame rule is held in WebKit too; the C.8 budgets read Event
+    // Timing and the GPU setup above, which only Chromium has.
+    { name: 'addon-action-budget-webkit', testMatch: 'addon-action-budget.spec.js', grep: /one frame/, use: { browserName: 'webkit' } },
     // N3 of docs/NOTATKI_PLAN.md (plan docs/robocze/notatki-n3/plan-n3.md, section C).
     { name: 'notes-workspace', testMatch: 'notes-workspace.spec.js' },
     { name: 'notes-folders-trash', testMatch: 'notes-folders-trash.spec.js' },
     { name: 'notes-wikilinks-fts', testMatch: 'notes-wikilinks-fts.spec.js' },
+    // The client module of Notes: drafts, dialogs, a lost connection, a refused module.
+    { name: 'notes-client', testMatch: 'notes-client.spec.js' },
+    { name: 'notes-client-webkit', testMatch: 'notes-client.spec.js', use: { browserName: 'webkit' } },
     { name: 'addon-ordering', testMatch: 'addon-ordering.spec.js' },
     // N4 (plan docs/robocze/notatki-n4/plan-n4.md, section C): the collaborative
     // editor in Chromium and WebKit. Every one of them starts its own node on
     // port 18995 in turn, so they need one worker.
     { name: 'notes-editor', testMatch: 'notes-editor.spec.js' },
     { name: 'notes-editor-webkit', testMatch: 'notes-editor.spec.js', use: { browserName: 'webkit' } },
+    { name: 'notes-mesh', testMatch: 'notes-mesh.spec.js' },
+    { name: 'notes-vault', testMatch: 'notes-vault.spec.js' },
+    { name: 'notes-vault-webkit', testMatch: 'notes-vault.spec.js', use: { browserName: 'webkit' } },
+    { name: 'notes-knowledge', testMatch: 'notes-knowledge.spec.js' },
+    { name: 'notes-project', testMatch: 'notes-project.spec.js' },
+    { name: 'notes-graph', testMatch: 'notes-graph.spec.js' },
+    { name: 'notes-sharing', testMatch: 'notes-sharing.spec.js' },
     { name: 'notes-collab', testMatch: 'notes-collab.spec.js' },
     { name: 'notes-collab-webkit', testMatch: 'notes-collab.spec.js', use: { browserName: 'webkit' } },
     { name: 'notes-dictation', testMatch: 'notes-dictation.spec.js', use: { launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] } } },

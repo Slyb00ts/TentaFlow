@@ -57,6 +57,7 @@ pub fn spawn_sweeper(db: DbPool, mut shutdown: tokio::sync::watch::Receiver<bool
 
 /// Sweeps every installed instance that ever stored a file on this node.
 pub fn sweep_all(db: &DbPool) {
+    super::archive::expire();
     let addons = match crate::db::repository::list_addons(db) {
         Ok(addons) => addons,
         Err(e) => {

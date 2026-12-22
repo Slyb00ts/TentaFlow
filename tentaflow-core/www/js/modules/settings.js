@@ -18,6 +18,7 @@ import { byId, escapeHtml, escapeAttr, toast, formatDate, formatRelative, format
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { TfWindow } from '/js/components/tf-window.js';
+import { speechSettings } from '/js/modules/ml-speech.js';
 import { renderMeshTab, bindMeshTab } from '/js/modules/settings-network.js';
 import { renderAlertCollectorsCard, bindAlertCollectorsCard, ALLOWLIST_SETTING } from '/js/modules/settings-alert-collectors.js';
 import {
@@ -102,6 +103,7 @@ const SettingsScreen = {
         <tf-tab id="tls" icon="mesh-admin">${escapeHtml(I18n.t('settings.tab_tls'))}</tf-tab>
         <tf-tab id="mesh" icon="network">${escapeHtml(I18n.t('settings.tab_mesh'))}</tf-tab>
         <tf-tab id="sync" icon="refresh">${escapeHtml(I18n.t('settings.sync_conflicts.tab'))}</tf-tab>
+        <tf-tab id="speech-capture" icon="mic">ML Studio · Audio</tf-tab>
         <tf-tab id="storage" icon="database">${escapeHtml(I18n.t('settings.tab_storage'))}</tf-tab>
         <tf-tab id="external" icon="key">${escapeHtml(I18n.t('settings.tab_external_access'))}</tf-tab>
         <tf-tab id="environment" icon="shield">${escapeHtml(I18n.t('settings.tab_environment'))}</tf-tab>
@@ -210,6 +212,7 @@ function renderTab() {
       });
       break;
     case 'sync': host.innerHTML = renderSyncTab(); bindSyncTab(); void loadSyncConflicts(); break;
+    case 'speech-capture': void speechSettings(host); break;
     case 'storage': void loadStorageDataTab(); break;
     case 'external': host.innerHTML = renderExternalAccessTab(); bindExternalAccessTab(); break;
     case 'environment':

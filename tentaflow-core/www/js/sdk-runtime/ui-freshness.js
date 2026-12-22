@@ -61,7 +61,7 @@
 // they arrive in lane order before any later call's messages and Core drops
 // every message of a superseded call, so a stale Command cannot overtake.
 
-import { pathKey, isPrefixOf } from './state-store.js';
+import { pathKey, isPrefixOf, StatePathIndex } from './state-store.js';
 
 // Distinct state paths remembered at once. Beyond this the oldest touch is
 // folded into a floor that applies to every state path: dropping a very old message
@@ -86,9 +86,9 @@ export class UiFreshness {
     this._resync = resync;
     this._expectedMsgId = null;
     this._slotTouches = new Map();
-    // Map<pathKey, { path, seq }>; never holds a path whose ancestor has an
+    // Never hold a path whose ancestor has an
     // equal or newer touch (that ancestor already decides every overlap).
-    this._pathTouches = new Map();
+    this._pathTouches = new StatePathIndex();
     this._floor = null;
     // Local touches (see the file header): slotId -> LocalTouch and a list of
     // { path, ...LocalTouch }, where LocalTouch = { watermark, waiting } and
@@ -109,7 +109,7 @@ export class UiFreshness {
     const copy = new UiFreshness({ resync: this._resync });
     copy._expectedMsgId = this._expectedMsgId;
     copy._slotTouches = new Map(this._slotTouches);
-    copy._pathTouches = new Map(this._pathTouches);
+    copy._pathTouches = new StatePathIndex(this._pathTouches);
     copy._floor = this._floor;
     copy._localSlots = new Map(this._localSlots);
     copy._localPaths = [...this._localPaths];
@@ -284,8 +284,8 @@ export class UiFreshness {
 
   _pathIsStale(path, seq) {
     if (this._floor != null && seq < this._floor) return true;
-    for (const t of this._pathTouches.values()) {
-      if (t.seq > seq && (isPrefixOf(t.path, path) || isPrefixOf(path, t.path))) return true;
+    for (const t of this._pathTouches.overlapping(path)) {
+      if (t.seq > seq) return true;
     }
     for (const t of this._localPaths) {
       if (seq <= t.watermark && (isPrefixOf(t.path, path) || isPrefixOf(path, t.path))) return true;
@@ -299,26 +299,23 @@ export class UiFreshness {
   }
 
   _raisePath(path, seq) {
-    for (const t of this._pathTouches.values()) {
-      if (t.seq >= seq && isPrefixOf(t.path, path)) return;
+    const matches = this._pathTouches.overlapping(path);
+    for (const t of matches) {
+      if (t.seq >= seq && t.path.length <= path.length) return;
     }
-    for (const [key, t] of this._pathTouches) {
-      if (t.seq <= seq && isPrefixOf(path, t.path)) this._pathTouches.delete(key);
+    for (const t of matches) {
+      if (t.seq <= seq && t.path.length > path.length) this._pathTouches.delete(pathKey(t.path));
     }
     this._pathTouches.set(pathKey(path), { path, seq });
     if (this._pathTouches.size > MAX_PATH_TOUCHES) this._foldOldest();
   }
 
   _foldOldest() {
-    let oldestKey = null;
     let oldest = null;
-    for (const [key, t] of this._pathTouches) {
-      if (oldest == null || t.seq < oldest.seq) {
-        oldest = t;
-        oldestKey = key;
-      }
+    for (const t of this._pathTouches.values()) {
+      if (oldest == null || t.seq < oldest.seq) oldest = t;
     }
-    this._pathTouches.delete(oldestKey);
+    this._pathTouches.delete(pathKey(oldest.path));
     if (this._floor == null || oldest.seq > this._floor) this._floor = oldest.seq;
   }
 }

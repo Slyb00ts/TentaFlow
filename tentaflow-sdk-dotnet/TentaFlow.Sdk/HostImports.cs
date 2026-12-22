@@ -155,6 +155,10 @@ internal static partial class HostImports
 
     // --- UI ---
 
+    [DllImport(Module, EntryPoint = "ui_collection_cursor")]
+    [WasmImportLinkage]
+    internal static extern int UiCollectionCursor(int idPtr, int idLen, int outPtr);
+
     [DllImport(Module, EntryPoint = "ui_render_cbor")]
     [WasmImportLinkage]
     internal static extern int UiRenderCbor(int cborPtr, int cborLen);

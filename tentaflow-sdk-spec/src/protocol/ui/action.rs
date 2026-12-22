@@ -328,6 +328,35 @@ pub struct ServerCall {
     pub user_gesture: bool,
 }
 
+/// `CancelRead` (0x0134) names a single outstanding latest-lane read.
+/// The original call still receives its terminal `ServerReply`.
+#[derive(Debug, Clone, PartialEq, minicbor::Encode)]
+#[cbor(map)]
+pub struct CancelRead {
+    #[n(0)]
+    pub addon_id: String,
+    #[n(1)]
+    pub panel_id: String,
+    #[n(2)]
+    pub panel_epoch: u64,
+    #[n(3)]
+    pub intent: u64,
+}
+
+impl<'b, C> Decode<'b, C> for CancelRead {
+    fn decode(d: &mut Decoder<'b>, ctx: &mut C) -> Result<Self, DecodeError> {
+        let mut r = UnionReader::begin_struct(d, "CancelRead")?;
+        let read = Self {
+            addon_id: r.req(0, "addon_id", ctx)?,
+            panel_id: r.req(1, "panel_id", ctx)?,
+            panel_epoch: r.req(2, "panel_epoch", ctx)?,
+            intent: r.req(3, "intent", ctx)?,
+        };
+        r.end()?;
+        Ok(read)
+    }
+}
+
 /// `ServerReply` (0x0133). Core→Browser, host-only: ends the intent of one
 /// `ServerCall`. `result` is the encoded `Result<T, E>` of the function:
 /// present with `status = Ok` and only then.

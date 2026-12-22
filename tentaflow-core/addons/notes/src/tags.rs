@@ -53,33 +53,35 @@ pub fn rewrite_explicit(tags: &[String], from: &str, to: Option<&str>) -> Vec<St
     out
 }
 
-/// Notes scanned per page when looking for a tag...
+/// Notes scanned per page when looking for a tag.
 const SCAN_PAGE: i64 = 200;
-/// ...and text bytes past the page's first note.
-const SCAN_PAGE_BYTES: i64 = 8 * 1024 * 1024;
 
 /// One page of the acting user's notes (trash included, tombstones not)
 /// after `after` by id: (id, content, props_json, candidates), at most
-/// [`SCAN_PAGE`] notes and [`SCAN_PAGE_BYTES`] of text past the first;
+/// [`SCAN_PAGE`] notes and [`index::INDEX_BATCH_BYTES`] of text past the first;
 /// `candidates` counts the notes before the byte cut. The candidates come
 /// from the notes themselves, not from the node-local tag index, which may
 /// not cover a note yet. Pure - tested on SQLite.
 pub fn scan_stmt(owner: &str, after: &str) -> (&'static str, Vec<SqlValue>) {
     (
-        "SELECT id, content, props_json, total FROM ( \
-           SELECT *, SUM(LENGTH(CAST(content AS BLOB))) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING) \
-                       AS bytes, \
+        "WITH candidates AS MATERIALIZED ( \
+           SELECT n.id, COALESCE(octet_length(v.content), 0) AS size \
+             FROM notes n LEFT JOIN note_view v ON v.note_id=n.id \
+            WHERE n.owner_user_id=? AND n.purged_at IS NULL AND n.id>? \
+            ORDER BY n.id LIMIT ? \
+         ), page AS ( \
+           SELECT id, SUM(size) OVER (ORDER BY id ROWS UNBOUNDED PRECEDING) AS bytes, \
                   ROW_NUMBER() OVER (ORDER BY id) AS rn, COUNT(*) OVER () AS total \
-           FROM (SELECT n.id AS id, COALESCE(v.content, '') AS content, n.props_json AS props_json \
-                 FROM notes n LEFT JOIN note_view v ON v.note_id = n.id \
-                 WHERE n.owner_user_id = ? AND n.purged_at IS NULL AND n.id > ? \
-                 ORDER BY n.id LIMIT ?)) \
-         WHERE rn = 1 OR bytes <= ? ORDER BY id",
+             FROM candidates \
+         ) \
+         SELECT p.id, COALESCE(v.content, '') AS content, n.props_json, p.total \
+           FROM page p JOIN notes n ON n.id=p.id LEFT JOIN note_view v ON v.note_id=p.id \
+          WHERE p.rn=1 OR p.bytes<=? ORDER BY p.id",
         vec![
             SqlValue::String(owner.to_string()),
             SqlValue::String(after.to_string()),
             SqlValue::I64(SCAN_PAGE),
-            SqlValue::I64(SCAN_PAGE_BYTES),
+            SqlValue::I64(index::INDEX_BATCH_BYTES),
         ],
     )
 }
@@ -211,6 +213,7 @@ fn run(
             }
             let stamp = db::next_stamp(now_ms, &[target.props_ms])?;
             let props = rewrite_props_stmt(&target, from, to, &stamp);
+            let feed_seq = target.feed_seq;
             let mut text_changed = None;
             for attempt in 0..TEXT_ATTEMPTS {
                 if attempt > 0 {
@@ -227,7 +230,10 @@ fn run(
             if props.is_some() || text_changed == Some(true) {
                 touched.push(note_id.clone());
             }
-            stmts.extend(props);
+            if let Some(update) = props {
+                stmts.push(db::props_guard_stmt(note_id, feed_seq));
+                stmts.push(update);
+            }
         }
         if !stmts.is_empty() {
             run_transaction(&stmts).map_err(|e| NotesError::internal("tags write", e))?;
@@ -236,7 +242,6 @@ fn run(
             // The text's own index follows its materialization; the
             // explicit tags are indexed here.
             db::reindex(note_id)?;
-            crate::analysis::enqueue(note_id);
         }
         changed += touched.len();
         progress((i * BATCH + batch.len()).min(total), total);
@@ -311,6 +316,7 @@ mod tests {
             user_id: "u1".into(),
             display_name: "u1".into(),
             group_ids: vec![],
+            project_ids: Vec::new(),
         };
         db::parse_write_target(&testdb::rows(conn, &db::write_target_stmt(&ctx, id))[0])
     }

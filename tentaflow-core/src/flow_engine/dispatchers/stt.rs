@@ -17,6 +17,7 @@ use crate::flow_engine::dispatcher::CallProvenance;
 pub struct SttRequest {
     pub model: String,
     pub audio: BlobRef,
+    pub nemotron_transcript: Option<String>,
     pub language: Option<String>,
     /// Stage 3d-0b-4-fix: prompt/temperature/response_format propagacja z
     /// API request przez flow envelope do backendu (whisper.cpp).

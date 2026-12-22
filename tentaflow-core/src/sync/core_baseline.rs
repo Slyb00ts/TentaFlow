@@ -1397,7 +1397,7 @@ fn finish_post_commit(
     epoch: &BaselineEpoch,
     donor_node_id: &str,
 ) -> LedgerResult<BaselineImportReport> {
-    if let Err(e) = crate::sync::runtime::adopt_donor_baseline_epoch(epoch) {
+    if let Err(e) = crate::sync::runtime::adopt_donor_baseline_epoch(epoch, donor_node_id) {
         warn!(donor = %donor_node_id, "baseline epoch adopt/reseed failed post-commit: {e}");
         return Err(e);
     }

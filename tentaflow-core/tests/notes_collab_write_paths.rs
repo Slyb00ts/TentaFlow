@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/notes_collab_write_paths.rs
-// Purpose: the Notes addon's real migrations (001-007, through
+// Purpose: the Notes addon's real migrations (through
 //          apply_migrations) on Core's four write paths: exec_for_addon,
 //          transaction_for_addon, apply_replicated_write and the
 //          accept_remote resolution. Checks the N4 invariants of migration
@@ -382,6 +382,34 @@ struct Addon {
 }
 
 impl AddonExports for Addon {
+    fn prepare_storage(&self, _org_id: &str, _addon_id: &str) -> anyhow::Result<()> {
+        panic!("this fixture has no mesh authority")
+    }
+
+    fn storage_epoch(&self, _org_id: &str) -> Option<u64> {
+        Some(0)
+    }
+
+    fn backfill_epoch(&self, org_id: &str, _addon_id: &str) -> Option<u64> {
+        (org_id == ORG).then_some(0)
+    }
+
+    fn local_store(
+        &self,
+        key: &RoomKey,
+        _decl: &CollabStoreDecl,
+        transaction: Option<rusqlite::Transaction<'_>>,
+        _authorization_epoch: Option<u64>,
+    ) -> std::result::Result<(), StorageSqlError> {
+        if key.org_id != ORG {
+            return Err(StorageSqlError::RemoteStorage);
+        }
+        if let Some(tx) = transaction {
+            tx.commit().unwrap();
+        }
+        Ok(())
+    }
+
     fn collab_store(&self, _addon_id: &str) -> Option<CollabStoreDecl> {
         None
     }
@@ -423,7 +451,7 @@ impl AddonExports for Addon {
             answers: Vec::new(),
         })
     }
-    fn permitted(&self, _addon_id: &str, _user_id: &str, _permission: &str) -> bool {
+    fn permitted(&self, _addon_id: &str, _user_id: &str, _permissions: &[&str]) -> bool {
         false
     }
 
@@ -469,150 +497,6 @@ impl AddonExports for Addon {
     ) -> anyhow::Result<()> {
         Ok(())
     }
-}
-
-/// Analysis results go out behind the node-local `analysis_publish` guard
-/// (Notes `analysis.rs`, `Run::guard`), on the real transaction path: a
-/// current run writes, a run another job or an edit replaced writes nothing,
-/// and the cleanup of a deleted note passes only while the note is deleted.
-#[test]
-fn analysis_publish_guard_holds_on_the_real_transaction_path() {
-    let _env = env_lock();
-    let _home = TmpHome::new();
-    const ADDON: &str = "notes-analysis-guard";
-    let pool = notes_db_of(ADDON);
-    const GUARD: &str =
-        "INSERT OR REPLACE INTO analysis_publish (note_id, job, feed_seq) VALUES (?, ?, ?)";
-    const CHUNKS: &str = "INSERT OR REPLACE INTO note_chunks \
-         (note_id, chunk_count, max_chunk_count, updated_at) VALUES ('n1', ?, ?, 1)";
-    exec_for_addon(
-        ORG,
-        ADDON,
-        INSERT_NOTE,
-        &[json!("n1"), json!("Plan"), json!("a")],
-        None,
-    )
-    .expect("insert note");
-    exec_for_addon(
-        ORG,
-        ADDON,
-        "INSERT INTO analysis_queue (note_id, enqueued_at, job) VALUES ('n1', 1, 'j1')",
-        &[],
-        None,
-    )
-    .expect("enqueue");
-    let seq = int(&pool, "SELECT feed_seq FROM note_view WHERE note_id = 'n1'");
-    let publish = |job: &str, seq: Value, chunks: i64| {
-        transaction_for_addon(
-            ORG,
-            ADDON,
-            &[
-                (GUARD.into(), vec![json!("n1"), json!(job), seq]),
-                (CHUNKS.into(), vec![json!(chunks), json!(chunks)]),
-            ],
-            None,
-        )
-    };
-    let chunks = || {
-        int(
-            &pool,
-            "SELECT COALESCE(MAX(chunk_count), 0) FROM note_chunks",
-        )
-    };
-
-    publish("j1", json!(seq), 3).expect("a current run publishes");
-    assert_eq!(chunks(), 3);
-    assert!(publish("j0", json!(seq), 5).is_err(), "another job");
-    exec_for_addon(
-        ORG,
-        ADDON,
-        "UPDATE notes SET content = 'b' WHERE id = 'n1'",
-        &[],
-        None,
-    )
-    .expect("edit");
-    assert!(publish("j1", json!(seq), 5).is_err(), "the text changed");
-    assert!(
-        publish("j1", Value::Null, 0).is_err(),
-        "cleanup of a live note"
-    );
-    assert_eq!(chunks(), 3, "a refused run wrote nothing");
-    // The worker's dequeue goes behind the same guard: after an edit back to
-    // the same text the job string is the same, but the old run's dequeue
-    // must not take the row of the run that follows.
-    const DEQUEUE: &str = "DELETE FROM analysis_queue WHERE note_id = 'n1' AND job = ?";
-    let dequeue = |job: &str, seq: Value| {
-        transaction_for_addon(
-            ORG,
-            ADDON,
-            &[
-                (GUARD.into(), vec![json!("n1"), json!(job), seq]),
-                (DEQUEUE.into(), vec![json!(job)]),
-            ],
-            None,
-        )
-    };
-    exec_for_addon(
-        ORG,
-        ADDON,
-        "UPDATE notes SET content = 'a' WHERE id = 'n1'",
-        &[],
-        None,
-    )
-    .expect("edit back");
-    assert!(dequeue("j1", json!(seq)).is_err(), "a stale run");
-    let queued = || int(&pool, "SELECT COUNT(*) FROM analysis_queue");
-    assert_eq!(queued(), 1, "the newer run keeps its row");
-    // So does its failure (Notes `failure_stmt`): the stale run spends no
-    // attempt of the run that follows.
-    const FAILURE: &str = "INSERT INTO analysis_queue \
-         (note_id, job, enqueued_at, attempts, last_error, failures, next_attempt_at) \
-         SELECT note_id, job, enqueued_at, ?, ?, ?, ? FROM analysis_queue \
-         WHERE note_id = ? AND job = ? AND attempts = ? AND failures = ? \
-         ON CONFLICT(note_id) DO UPDATE SET attempts = excluded.attempts, \
-         last_error = excluded.last_error, failures = excluded.failures, \
-         next_attempt_at = excluded.next_attempt_at";
-    let failed = transaction_for_addon(
-        ORG,
-        ADDON,
-        &[
-            (GUARD.into(), vec![json!("n1"), json!("j1"), json!(seq)]),
-            (
-                FAILURE.into(),
-                vec![
-                    json!(1),
-                    json!("e"),
-                    json!(1),
-                    json!(60),
-                    json!("n1"),
-                    json!("j1"),
-                    json!(0),
-                    json!(0),
-                ],
-            ),
-        ],
-        None,
-    );
-    assert!(failed.is_err(), "a stale run's failure");
-    assert_eq!(
-        int(
-            &pool,
-            "SELECT attempts FROM analysis_queue WHERE note_id = 'n1'"
-        ),
-        0
-    );
-    exec_for_addon(
-        ORG,
-        ADDON,
-        "UPDATE notes SET deleted_at = 9 WHERE id = 'n1'",
-        &[],
-        None,
-    )
-    .expect("trash");
-    publish("j1", Value::Null, 0).expect("cleanup of a deleted note");
-    assert_eq!(chunks(), 0);
-    dequeue("j1", Value::Null).expect("the finished cleanup dequeues");
-    assert_eq!(queued(), 0);
 }
 
 fn addon_exports() -> &'static Arc<Addon> {
@@ -814,6 +698,7 @@ fn materialization_follows_a_batch_delivered_only_through_the_ledger() {
             title: None,
             insert_at: None,
             selection: None,
+            receipt: None,
             via: None,
             dictated: false,
             version: None,

@@ -3,7 +3,7 @@
     "type": "notes.search",
     "title": "Szukaj w notatkach",
     "category": "Notes",
-    "description": "Wyszukiwanie w notatkach użytkownika flow: znaczenie (wektory + graf powiązań) połączone ze słowami (pełnotekstowo, także tagi) według pozycji w obu listach. Bez notatek z kosza i bez dostępu.",
+    "description": "Wyszukuje słowa w tytułach, treści i tagach dostępnych notatek poza koszem.",
     "inputs": [
       { "name": "query", "type": "text", "required": true }
     ],
@@ -15,7 +15,7 @@
     "type": "notes.create",
     "title": "Utwórz notatkę",
     "category": "Notes",
-    "description": "Tworzy notatkę użytkownika flow w katalogu głównym (tytuł, treść, opcjonalne tagi jawne). Tagi #tag i wiki-linki [[Tytuł]] z treści są indeksowane od razu; kolejkuje analizę auto-grafu.",
+    "description": "Tworzy notatkę użytkownika flow w katalogu głównym (tytuł, treść, opcjonalne tagi jawne). Tagi #tag i wiki-linki [[Tytuł]] z treści są indeksowane od razu.",
     "inputs": [
       { "name": "note", "type": "json", "required": true }
     ],
@@ -39,7 +39,7 @@
     "type": "notes.get_related",
     "title": "Powiązane notatki",
     "category": "Notes",
-    "description": "Zwraca notatki powiązane z podaną (graf powiązań, głębokość 1-2) oraz jej encje - tylko dostępne dla użytkownika flow.",
+    "description": "Zwraca notatki powiązane z podaną przez wiki-link lub jawne połączenie (do dwóch kroków). Uwzględnia uprawnienia użytkownika flow.",
     "inputs": [
       { "name": "input", "type": "json", "required": true }
     ],

@@ -37,8 +37,20 @@ function worker(caches, { active = null, hash = 'first' } = {}) {
     listeners.get(name)({ waitUntil: (promise) => { done = promise; } });
     await done;
   };
-  return { state, dispatch };
+  return { state, dispatch, fetch: listeners.get('fetch') };
 }
+
+test('a cached login page cannot mask a failed node health check', async () => {
+  const caches = storage();
+  const { dispatch, fetch } = worker(caches);
+  await dispatch('install');
+  for (const mode of ['navigate', 'cors']) {
+    fetch({
+      request: { url: 'https://localhost/health?check=1', method: 'GET', mode },
+      respondWith: () => assert.fail('Health checks must go directly to the network'),
+    });
+  }
+});
 
 test('an update never claims existing pages or skips waiting, including when old caches were cleared', async () => {
   for (const existingCache of [false, true]) {

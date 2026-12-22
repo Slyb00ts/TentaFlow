@@ -230,6 +230,77 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "job_state_v1", jobs::job_state_v1)
         .map_err(|e| anyhow::anyhow!("register job_state_v1: {e}"))?;
 
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_view_v1",
+            super::knowledge::view::knowledge_view_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_view_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_set_graph_v1",
+            super::knowledge::knowledge_set_graph_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_set_graph_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_status_v1",
+            super::knowledge::knowledge_status_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_status_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "projects_for_user_v1",
+            super::knowledge::projects_for_user_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register projects_for_user_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_search_ids_v1",
+            super::knowledge::knowledge_search_ids_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_search_ids_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_project_readers_v1",
+            super::knowledge::knowledge_project_readers_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_project_readers_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_share_grant_v1",
+            super::knowledge::knowledge_share_grant_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_share_grant_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_audit_v1",
+            super::knowledge::knowledge_audit_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_audit_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_share_apply_v1",
+            super::knowledge::knowledge_share_apply_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_share_apply_v1: {e}"))?;
+    linker
+        .func_wrap(
+            "tentaflow",
+            "knowledge_changed_v1",
+            super::knowledge::knowledge_changed_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("register knowledge_changed_v1: {e}"))?;
+
     // --- Collaborative documents ([[collab_store]]) ---
     linker
         .func_wrap("tentaflow", "collab_open_v1", collab::collab_open_v1)
@@ -242,6 +313,9 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .map_err(|e| anyhow::anyhow!("register collab_revoke_v1: {e}"))?;
 
     // --- Addon files ([[file_store]]) ---
+    linker
+        .func_wrap("tentaflow", "file_archive_v1", files::file_archive_v1)
+        .map_err(|e| anyhow::anyhow!("register file_archive_v1: {e}"))?;
     linker
         .func_wrap("tentaflow", "file_put_v1", files::file_put_v1)
         .map_err(|e| anyhow::anyhow!("register file_put_v1: {e}"))?;
@@ -262,6 +336,13 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .map_err(|e| anyhow::anyhow!("register file_delete_v1: {e}"))?;
 
     // --- UI API ---
+    linker
+        .func_wrap(
+            "tentaflow",
+            "ui_collection_cursor",
+            ui::ui_collection_cursor,
+        )
+        .map_err(|e| anyhow::anyhow!("register ui_collection_cursor: {e}"))?;
     linker
         .func_wrap("tentaflow", "call_context_v1", ui::call_context_v1)
         .map_err(|e| anyhow::anyhow!("register call_context_v1: {e}"))?;

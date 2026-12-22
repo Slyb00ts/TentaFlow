@@ -1431,10 +1431,10 @@ export const encode = {
     );
   },
 
-  /** MessageBody::MePreferencesUpdateRequest { language }. */
+  /** MessageBody::MePreferencesUpdateRequest { language, assistant }. */
   mePreferencesUpdateRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodeMePreferencesUpdateRequest(payload?.language ?? null);
+    const body = requests.encodeMePreferencesUpdateRequest(payload?.language ?? null, payload?.assistant ?? null);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -1463,12 +1463,12 @@ export const encode = {
     correlationId,
     {
       flowId, model, serviceType, mime, sampleRate, audio, language, sessionId,
-      outputAudio, sttModel, ttsModel,
+      outputAudio, sttModel, ttsModel, text,
     },
     sequence = 1,
   ) {
     assertReady();
-    const body = requests.encodeFlowInvokeAudio(
+    const body = requests.encodeFlowInvoke(
       flowId != null ? String(flowId) : undefined,
       model || '',
       serviceType || 'chat',
@@ -1480,6 +1480,7 @@ export const encode = {
       outputAudio === true,
       sttModel ?? undefined,
       ttsModel ?? undefined,
+      text ?? undefined,
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
@@ -5590,6 +5591,12 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  mlStudioSpeechRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeMlStudioSpeechRequest(payload);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MlStudioBody(SchemaGetRequest) - odczyt schematu rozpoznawania projektu
    * (JSON nieprzezroczysty dla Core). payload: { projectId }. Zwraca schemaJson. */
   mlStudioSchemaGetRequest(correlationId, payload = {}, sequence = 1) {
@@ -5933,6 +5940,7 @@ export const encode = {
       String(payload.projectId ?? payload.project_id ?? ''),
       Boolean(payload.includeModels ?? payload.include_models ?? false),
       Boolean(payload.includeHistory ?? payload.include_history ?? false),
+      Boolean(payload.speechOnly),
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
@@ -7920,6 +7928,22 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  projectStudioNotesListRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioNotesListRequest(
+      payload.projectId, payload.search ?? '', payload.offset ?? 0, payload.limit ?? 50,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  projectStudioNotesWatchRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioNotesWatchRequest(
+      payload.projectId, payload.search ?? '', payload.offset ?? 0, payload.limit ?? 50,
+    );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** MessageBody::ProjectStudioBody(SourcesListRequest). payload: { projectId }. */
   projectStudioSourcesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -8236,6 +8260,12 @@ export const encode = {
       String(payload.projectId ?? payload.project_id ?? ''),
       String(payload.jobId ?? payload.job_id ?? ''),
     );
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  projectStudioChatAccessWatchRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeProjectStudioChatAccessWatchRequest(payload.projectId, payload.messageIds);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 

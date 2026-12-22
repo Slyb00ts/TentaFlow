@@ -83,6 +83,8 @@ test('a __ui subscriber is notified; root notifications skip it', () => {
   assert.equal(uiHits, 0);
   s.applyLocal(P('__ui', 'tab'), { kind: 'set', value: 'graph' });
   assert.equal(uiHits, 1);
+  assert.equal(s.applyLocal(P('__ui', 'tab'), { kind: 'set', value: 'graph' }), true);
+  assert.equal(uiHits, 1);
   s.destroy();
 });
 
@@ -190,6 +192,27 @@ test('persisted __ui is written at once when the page hides, before the debounce
   ui.write(P('__ui', 'tab'), 'late');
   win.dispatchEvent(new Event('pagehide'));
   assert.equal(saved(), 'other tab wrote this', 'the listener was removed');
+});
+
+test('an indexed delete moves bindings without moving a pending edit to a different row', () => {
+  const s = newStore(new UiState({ storage: null }));
+  const rows = P('rows');
+  const label = P('rows', 1, 'title');
+  s.applySnapshot({
+    entries: [{ path: rows, value: [{ title: 'A' }, { title: 'B' }, { title: 'C' }] }],
+    state_revision: 0, truncated: false,
+  });
+  const seen = [];
+  s.subscribe(label, () => seen.push(s.read(label)));
+  assert(s.setLocalEdit(label, 'draft B', 1n));
+  const remove = { path: P('rows', 0), op: { kind: 'delete' } };
+  assert(s.applyPatch({ base_revision: 0, new_revision: 1, ops: [remove] }));
+  assert.deepEqual(seen, ['draft B', 'C']);
+  s.rejectLocalEdits(1n);
+  s.applyOptimistic([remove], 2n);
+  assert.deepEqual(s.read(rows).map(r => r.title), ['C']);
+  s.rejectLocalEdits(2n);
+  assert.deepEqual(s.read(rows).map(r => r.title), ['B', 'C']);
 });
 
 test('Both: optimistic set / delete / merge_map revert to the server value on failure', () => {

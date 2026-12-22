@@ -14,6 +14,9 @@
 import {
   registerComponentRenderer,
   lookupComponentRenderer,
+  registerComponentUpdater,
+  lookupComponentUpdater,
+  componentDeepEqual,
   renderEffect,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, formatValue, assertValueFormat, tagBoundEdits } from './bind-resolver.js';
@@ -560,7 +563,7 @@ function renderChip(component, ctx) {
     neutral: 'neutral', primary: 'accent', success: 'ok', warning: 'warn',
     critical: 'err', info: 'info', muted: 'neutral', tag: 'neutral',
   };
-  const wrapper = document.createElement('tf-chip');
+  const wrapper = ctx.host ?? document.createElement('tf-chip');
   wrapper.setAttribute('status', TONE_TO_STATUS[tone] || 'info');
   // SDK Chips carry content labels (names, filters), not status codes, so they
   // keep their given casing instead of the legacy status-pill uppercase.
@@ -581,7 +584,7 @@ function renderChip(component, ctx) {
     wrapper.setAttribute('dot', '');
     wrapper.setAttribute('dot-tone', dotTone);
   }
-  if (avatarRaw != null) {
+  if (avatarRaw != null && !ctx.host) {
     const avatar = renderAvatarRef(avatarRaw, 'Chip.avatar');
     avatar.setAttribute('slot', 'lead');
     wrapper.appendChild(avatar);
@@ -595,21 +598,20 @@ function renderChip(component, ctx) {
   }
   if (removable) wrapper.setAttribute('removable', '');
 
-  // Reactive label via tf-chip label attribute
-  const applyLabel = () => {
+  const applyLabel = (initial = false) => {
     const v = resolveBindRef(label, ctx.store);
-    wrapper.setAttribute('label', v != null ? String(v) : '');
+    const text = v != null ? String(v) : '';
+    if (initial || wrapper.getAttribute('label') !== text) wrapper.setAttribute('label', text);
   };
-  applyLabel();
+  applyLabel(true);
   if (typeof label === 'object' && label != null) {
-    ctx.registerCleanup(subscribeBindRef(label, ctx.store, applyLabel));
+    ctx.registerCleanup(subscribeBindRef(label, ctx.store, () => applyLabel()));
   }
 
   if (selectedBind != null) {
     const apply = () => {
       const sel = resolveBindRef(selectedBind, ctx.store) === true;
-      if (sel) wrapper.setAttribute('active', '');
-      else wrapper.removeAttribute('active');
+      wrapper.toggleAttribute('active', sel);
     };
     apply();
     ctx.registerCleanup(subscribeBindRef(selectedBind, ctx.store, apply));
@@ -619,8 +621,8 @@ function renderChip(component, ctx) {
     // flipping a flag. Core may drop a queued earlier call of the same action,
     // and two flips collapsed into one would land on the wrong state. A bound
     // state is also written optimistically, so a second quick click reads the
-    // first one's result and asks for the opposite. This listener is added
-    // before the SDK handlers, so it swaps the native click for the re-emit.
+    // first one's result and asks for the opposite. Capture runs before
+    // the SDK handlers even when a new binding replaces this listener.
     const onToggleClick = (e) => {
       if (e.__tfReemit) return;
       const target = e.target;
@@ -632,11 +634,19 @@ function renderChip(component, ctx) {
       if (selectedBind.kind === 'bound') tagBoundEdits(ce, [[selectedBind.path, next]]);
       wrapper.dispatchEvent(ce);
     };
-    wrapper.addEventListener('click', onToggleClick);
-    ctx.registerCleanup(() => wrapper.removeEventListener('click', onToggleClick));
+    wrapper.addEventListener('click', onToggleClick, true);
+    ctx.registerCleanup(() => wrapper.removeEventListener('click', onToggleClick, true));
+  } else if (ctx.host) {
+    wrapper.removeAttribute('active');
   }
 
   return wrapper;
+}
+
+function updateChip(prev, next, _el, ctx) {
+  // The lead slot is consumed when tf-chip first connects.
+  if (!componentDeepEqual(ctx.readField(prev.fields, 4), ctx.readField(next.fields, 4))) return false;
+  return ctx.rehost(next);
 }
 
 /// AvatarRef inline render
@@ -727,5 +737,6 @@ export function registerDataStatLabelsRenderers() {
   if (!lookupComponentRenderer(STAT_TAG)) registerComponentRenderer(STAT_TAG, renderStat);
   if (!lookupComponentRenderer(BADGE_TAG)) registerComponentRenderer(BADGE_TAG, renderBadge);
   if (!lookupComponentRenderer(CHIP_TAG)) registerComponentRenderer(CHIP_TAG, renderChip);
+  if (!lookupComponentUpdater(CHIP_TAG)) registerComponentUpdater(CHIP_TAG, updateChip);
   if (!lookupComponentRenderer(TAG_TAG)) registerComponentRenderer(TAG_TAG, renderTag);
 }

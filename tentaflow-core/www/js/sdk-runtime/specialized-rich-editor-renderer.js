@@ -39,10 +39,10 @@
 import { registerComponentRenderer, lookupComponentRenderer, localSetState } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { noteByTitle } from '../lib/editor/wikilinks.js';
-import { checkLimits } from './ui-limits.js';
+import { checkLimits, DisplayError } from './ui-limits.js';
 
 export const RICH_EDITOR_TAG = 0x0613;
-const RE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]);
+const RE_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]);
 
 function assertOnlyKnownFields(fields, allowedKeys, name) {
   for (const [k] of fields) {
@@ -150,7 +150,11 @@ function renderRichEditor(component, ctx) {
   const reissueActionId = optionalString(ctx.readField(component.fields, 22), 'RichEditor.reissue_action_id');
   const creatingPath = uiPath(ctx.readField(component.fields, 23), 'RichEditor.creating_path');
   const createActionId = optionalString(ctx.readField(component.fields, 24), 'RichEditor.create_action_id');
+  const promptPath = uiPath(ctx.readField(component.fields, 25), 'RichEditor.dictation_prompt_path');
   const docMode = docIdBind != null;
+  if (promptPath && (!dictation || !docMode || promptPath.length < 2)) {
+    throw new DisplayError('RichEditor.dictation_prompt_path requires __ui, dictation and doc_id');
+  }
   if (docMode && (writableBind == null || handlesPath === null || !reissueActionId)) {
     throw new TypeError('RichEditor.doc_id requires writable, handles_path and reissue_action_id');
   }
@@ -162,6 +166,16 @@ function renderRichEditor(component, ctx) {
   const el = document.createElement('tf-rich-editor');
   el.toggleAttribute('dictation', dictation);
   el.setSlots({ aside: asideSlot, meta: metaSlot });
+  // The actual focus targets include a title, body, source and toolbar.
+  // Let the owner's Focus handler activate the pane on keyboard entry too.
+  if (component.handlers?.some(([kind]) => kind === 'focus')) {
+    const entered = (event) => {
+      if (event.relatedTarget instanceof Node && el.contains(event.relatedTarget)) return;
+      el.dispatchEvent(new CustomEvent('focus'));
+    };
+    el.addEventListener('focusin', entered);
+    ctx.registerCleanup(() => el.removeEventListener('focusin', entered));
+  }
   // Read when `[[` is typed: the collection may still be loading then.
   const linkCollection = linkCollectionId && linkTitleField
     ? () => ctx.collections?.get(linkCollectionId) ?? null
@@ -211,6 +225,7 @@ function renderRichEditor(component, ctx) {
     : null;
 
   const shownId = () => (docMode ? docIdOf(resolveBindRef(docIdBind, ctx.store)) : null);
+  const writableOf = docMode ? writableReader(writableBind, ctx, shownId) : null;
   // The picked version's path: per document under `version_map_path`.
   const currentVersionPath = () => {
     if (versionMapPath !== null) {
@@ -239,7 +254,7 @@ function renderRichEditor(component, ctx) {
 
   let binding = null;
   const applyOptions = () => {
-    const writableNow = docMode ? writableReader(writableBind, ctx, shownId)(shownId()).value : null;
+    const writableNow = writableOf ? writableOf(shownId()).value : null;
     const readOnly = (readOnlyBind != null && resolveBindRef(readOnlyBind, ctx.store) === true)
       || (docMode && writableNow === false);
     const mode = modePath != null ? readValue(modePath) : null;
@@ -262,6 +277,10 @@ function renderRichEditor(component, ctx) {
       versionDoc: docMode ? shownId() : null,
       onVersion,
       dictationBlocked: typeof reason === 'string' && reason.trim() ? reason : null,
+      dictationPrompt: promptPath ? docIdOf(readValue(promptPath)) : null,
+      dismissDictation: promptPath ? (docId) => {
+        if (docIdOf(readValue(promptPath)) === docId) ctx.runLocal(localSetState(promptPath, null), null);
+      } : null,
       onFocus,
       onReopen: docMode ? () => binding?.retry() : ctx.resyncPanel,
     });
@@ -270,13 +289,14 @@ function renderRichEditor(component, ctx) {
   if (readOnlyBind != null) ctx.registerCleanup(subscribeBindRef(readOnlyBind, ctx.store, applyOptions));
   if (placeholderBind != null) ctx.registerCleanup(subscribeBindRef(placeholderBind, ctx.store, applyOptions));
   if (dictationReasonBind != null) ctx.registerCleanup(subscribeBindRef(dictationReasonBind, ctx.store, applyOptions));
+  if (promptPath) ctx.registerCleanup(ctx.store.subscribe(promptPath, applyOptions));
   if (modePath != null) ctx.registerCleanup(ctx.store.subscribe(modePath, applyOptions));
   if (versionPath != null) ctx.registerCleanup(ctx.store.subscribe(versionPath, applyOptions));
   if (versionMapPath != null) ctx.registerCleanup(ctx.store.subscribe(versionMapPath, applyOptions));
 
   if (docMode) {
     bindDocument(el, ctx, {
-      shownId, docIdBind, writableBind, handlesPath, pendingTitleBind, accessPath, reissueActionId,
+      shownId, docIdBind, writableBind, writableOf, handlesPath, pendingTitleBind, accessPath, reissueActionId,
       creatingPath, createActionId, readValue, applyOptions,
       setBinding: (b) => { binding = b; },
     });
@@ -294,9 +314,26 @@ function renderRichEditor(component, ctx) {
 // Doc mode: the editor shows what the panel's PanelDocs decides for the
 // bound document; every value the decision reads re-evaluates it.
 function bindDocument(el, ctx, o) {
-  const writableOf = writableReader(o.writableBind, ctx, o.shownId);
+  const { writableOf } = o;
   let lastAccess;
+  let published = null;
+  const onView = (view) => {
+    // The editor subscribes to its entry and the shelf directly. A
+    // status change in a different pane must not refresh this view.
+    const pending = view.doc && o.pendingTitleBind != null ? resolveBindRef(o.pendingTitleBind, ctx.store) : null;
+    const pendingTitle = typeof pending === 'string' ? pending : null;
+    if (published?.doc === view.doc && published.entry === view.entry
+      && published.phase === view.phase && published.pendingTitle === pendingTitle) return;
+    published = {
+      ...view,
+      pendingTitle,
+      retry: () => binding.retry(),
+    };
+    el.showView(published);
+  };
   const binding = ctx.docs.bindEditor({
+    channel: JSON.stringify([o.handlesPath, o.creatingPath].map((path) =>
+      path?.map((segment) => [segment.kind, String(segment.value)]))),
     docId: o.shownId,
     writableOf,
     handles: () => o.readValue(o.handlesPath),
@@ -311,26 +348,40 @@ function bindDocument(el, ctx, o) {
     },
     reissueActionId: o.reissueActionId,
     createActionId: o.createActionId,
-    onView: (view) => {
-      const pending = o.pendingTitleBind != null ? resolveBindRef(o.pendingTitleBind, ctx.store) : null;
-      el.showView({
-        ...view,
-        pendingTitle: typeof pending === 'string' ? pending : null,
-        retry: () => binding.retry(),
-      });
-    },
+    onView,
   });
   o.setBinding(binding);
+  let permission = writableOf(o.shownId());
   const update = () => {
+    permission = writableOf(o.shownId());
     o.applyOptions();
     binding.update();
   };
-  const subscribe = (bind) => ctx.registerCleanup(subscribeBindRef(bind, ctx.store, update));
-  subscribe(o.writableBind);
-  subscribe(o.docIdBind);
-  ctx.registerCleanup(ctx.store.subscribe(o.handlesPath, update));
-  if (o.creatingPath) ctx.registerCleanup(ctx.store.subscribe(o.creatingPath, update));
-  if (o.pendingTitleBind != null) subscribe(o.pendingTitleBind);
+  const subscribe = (bind, callback) => ctx.registerCleanup(subscribeBindRef(bind, ctx.store, callback));
+  if (o.writableBind.kind === 'collection_field') {
+    // The collection's selected row can differ from a pinned document.
+    // Observe the same item as writableOf, including a new grant token
+    // after a previous upgrade was denied.
+    const collection = ctx.collections?.get(o.writableBind.collection_id);
+    if (collection) ctx.registerCleanup(collection.subscribe(() => {
+      const next = writableOf(o.shownId());
+      if (permission.token === next.token) return binding.resumePending();
+      const changed = permission.value !== next.value;
+      permission = next;
+      if (changed) o.applyOptions();
+      binding.update();
+    }));
+  } else {
+    subscribe(o.writableBind, update);
+  }
+  subscribe(o.docIdBind, update);
+  ctx.registerCleanup(ctx.store.subscribe(o.handlesPath, binding.update));
+  if (o.creatingPath) ctx.registerCleanup(ctx.store.subscribe(o.creatingPath, binding.update));
+  // A title from the list only labels the waiting view. Re-evaluating
+  // all documents here would repeat the switch on the very same patch.
+  if (o.pendingTitleBind != null) subscribe(o.pendingTitleBind, () => {
+    if (published?.doc && published.doc === o.shownId()) onView(published);
+  });
   ctx.registerCleanup(() => {
     binding.dispose();
     el.showView(null);

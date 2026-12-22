@@ -948,6 +948,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::MlStudioPayload::OcrTrainStartRequest(_) => {
                 "MlStudioOcrTrainStartRequest"
             }
+            tentaflow_protocol::MlStudioPayload::SpeechRequest { .. } => "MlStudioSpeechRequest",
+            tentaflow_protocol::MlStudioPayload::SpeechResponse { .. } => "MlStudioSpeechResponse",
             tentaflow_protocol::MlStudioPayload::OcrTrainStartResponse(_) => {
                 "MlStudioOcrTrainStartResponse"
             }
@@ -1812,6 +1814,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         MessageBody::AddonReloadResponseBody(_) => "AddonReloadResponse",
         MessageBody::UiChannelCbor(_) => "UiChannelCbor",
         MessageBody::UiChannelEnvelope(_) => "UiChannelEnvelope",
+        MessageBody::KnowledgeCbor(_) => "KnowledgeCbor",
+        MessageBody::KnowledgeEnvelope(_) => "KnowledgeEnvelope",
         MessageBody::CollabCbor(_) => "CollabCbor",
         MessageBody::CollabEnvelope(_) => "CollabEnvelope",
         MessageBody::AddonClientModuleRequest { .. } => "AddonClientModuleRequest",
@@ -2149,6 +2153,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::CreatorGrantSetResult { .. } => "ProjectStudioCreatorGrantSetResult",
                 Ps::SourcesListRequest { .. } => "ProjectStudioSourcesListRequest",
                 Ps::SourcesListResponse { .. } => "ProjectStudioSourcesListResponse",
+                Ps::NotesListRequest { .. } => "ProjectStudioNotesListRequest",
+                Ps::NotesWatchRequest { .. } => "ProjectStudioNotesWatchRequest",
+                Ps::NotesListResponse { .. } => "ProjectStudioNotesListResponse",
+                Ps::NotesChanges { .. } => "ProjectStudioNotesChanges",
+                Ps::ChatAccessWatchRequest { .. } => "ProjectStudioChatAccessWatchRequest",
+                Ps::ChatVisibility { .. } => "ProjectStudioChatVisibility",
                 Ps::SourceUploadChunkRequest { .. } => "ProjectStudioSourceUploadChunkRequest",
                 Ps::SourceUploadChunkResponse { .. } => "ProjectStudioSourceUploadChunkResponse",
                 Ps::SourceCreateRequest { .. } => "ProjectStudioSourceCreateRequest",

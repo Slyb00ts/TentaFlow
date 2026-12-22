@@ -15,7 +15,7 @@ use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::project_studio::{ingest, knowledge};
-use crate::services::knowledge::KnowledgeHandle;
+use crate::services::knowledge::{KnowledgeHandle, KnowledgeScope};
 use crate::services::org::DEFAULT_ORG_ID;
 
 const NODE_TYPE: &str = "knowledge_search";
@@ -100,7 +100,7 @@ impl KnowledgeSearchNodeAdapter {
         node: &FlowNode,
         envelope: &FlowEnvelope,
         ctx: &ExecutionContext,
-        project_id: &str,
+        source: &KnowledgeScope,
         out: &mut FlowEnvelope,
     ) -> Result<()> {
         let query = Self::query_text(envelope)?;
@@ -134,17 +134,16 @@ impl KnowledgeSearchNodeAdapter {
             .ok_or_else(|| anyhow!("knowledge_search: query embedding empty"))?;
         ctx.usage_sink.record(&node.id, response.usage);
 
-        let org = Self::org_scope(ctx);
-        knowledge::require_member(&org, project_id, Self::user_scope(ctx)?)?;
-        let hits = knowledge::search(
-            &ctx.vectors,
-            &org,
-            project_id,
-            &query_vec,
-            Some(&query),
-            &source_ids,
-            top_k,
-        )?;
+        let hits = source
+            .search(
+                &ctx.vectors,
+                Self::user_scope(ctx)?,
+                &query,
+                &query_vec,
+                &source_ids,
+                top_k,
+            )
+            .await?;
 
         // Real retrieval hits feed the citations meta the output node and the
         // project chat consume - same channel the `vector` node uses.
@@ -202,11 +201,15 @@ impl NodeAdapter for KnowledgeSearchNodeAdapter {
         let user_id = Self::user_scope(ctx)?;
         let org = Self::org_scope(ctx);
         let source = Self::pick_source(node, ctx)?;
-        let project_id = source.project_id().to_string();
-        // Membership gate BEFORE any operation - a non-member gets the same
-        // error as a missing project (no existence leak).
-        knowledge::require_member(&org, &project_id, user_id)?;
+        let scope = KnowledgeScope::resolve(
+            &org,
+            user_id,
+            &source,
+            ctx.knowledge.as_deref(),
+            ctx.knowledge_set.as_deref(),
+        )?;
 
+        ctx.protect_knowledge(&scope);
         match node
             .config
             .get("operation")
@@ -214,15 +217,19 @@ impl NodeAdapter for KnowledgeSearchNodeAdapter {
             .filter(|s| !s.is_empty())
             .unwrap_or("search")
         {
-            "search" => Self::op_search(node, envelope, ctx, &project_id, &mut out).await?,
+            "search" => Self::op_search(node, envelope, ctx, &scope, &mut out).await?,
             "list_sources" => {
-                out.payload = FlowValue::Json(knowledge::list_sources_json(&project_id)?);
+                out.payload = FlowValue::Json(scope.catalog()?.sources_json()?);
             }
             other => {
                 return Err(anyhow!(
                     "knowledge_search: unknown 'operation'='{other}' (search|list_sources)"
                 ))
             }
+        }
+        scope.recheck(user_id)?;
+        if scope.has_shared_input() {
+            ctx.mark_shared_input();
         }
         Ok(out)
     }

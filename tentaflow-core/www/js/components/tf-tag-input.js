@@ -24,6 +24,7 @@ class TfTagInput extends HTMLElement {
     this._chipHost = null;
     this._input = null;
     this._tags = [];
+    this._composing = false;
     this._invalid = new Set();
     this._separators = [','];
     this._onKeyDown = this._onKeyDown.bind(this);
@@ -39,6 +40,7 @@ class TfTagInput extends HTMLElement {
   attributeChangedCallback(oldName, oldVal, newVal) {
     if (oldVal === newVal || !this._wrap) return;
     this._update();
+    if (oldName === 'disabled') this._renderTags();
   }
 
   get tags() { return this._tags.slice(); }
@@ -97,6 +99,11 @@ class TfTagInput extends HTMLElement {
     input.className = 'tf-tag-input-entry';
     input.setAttribute('role', 'textbox');
     input.addEventListener('keydown', this._onKeyDown);
+    input.addEventListener('compositionstart', () => { this._composing = true; });
+    input.addEventListener('compositionend', () => {
+      this._composing = false;
+      if (input.isConnected && input.ownerDocument.activeElement !== input) this._onBlur();
+    });
     input.addEventListener('blur', this._onBlur);
     wrap.appendChild(input);
 
@@ -118,18 +125,38 @@ class TfTagInput extends HTMLElement {
 
   _renderTags() {
     if (!this._chipHost) return;
-    this._chipHost.innerHTML = '';
-    for (let i = 0; i < this._tags.length; i++) {
-      const tag = this._tags[i];
-      const chip = document.createElement('tf-chip');
-      chip.setAttribute('variant', 'tag');
+    // Equal labels may coexist when dedupe is off.
+    const available = new Map();
+    for (const chip of this._chipHost.children) {
+      const tag = chip.getAttribute('label');
+      if (!available.has(tag)) available.set(tag, []);
+      available.get(tag).push(chip);
+    }
+    const next = this._tags.map((tag) => {
+      let chip = available.get(tag)?.shift();
+      if (!chip) {
+        chip = document.createElement('tf-chip');
+        chip.setAttribute('variant', 'tag');
+        chip.setAttribute('label', tag);
+        chip.addEventListener('remove', () => {
+          this._removeAt(Array.prototype.indexOf.call(this._chipHost.children, chip));
+        });
+      }
       const wrong = this._invalid.has(tag);
-      chip.setAttribute('tone', wrong ? 'critical' : 'neutral');
-      if (wrong) chip.setAttribute('aria-invalid', 'true');
-      if (!this.hasAttribute('disabled')) chip.setAttribute('removable', '');
-      chip.setAttribute('label', tag);
-      chip.addEventListener('remove', () => this._removeAt(i));
-      this._chipHost.appendChild(chip);
+      const tone = wrong ? 'critical' : 'neutral';
+      if (chip.getAttribute('tone') !== tone) chip.setAttribute('tone', tone);
+      if (wrong && !chip.hasAttribute('aria-invalid')) chip.setAttribute('aria-invalid', 'true');
+      if (!wrong) chip.removeAttribute('aria-invalid');
+      chip.toggleAttribute('removable', !this.disabled);
+      return chip;
+    });
+    for (const unused of available.values()) {
+      for (const chip of unused) chip.remove();
+    }
+    let cursor = this._chipHost.firstElementChild;
+    for (const chip of next) {
+      if (chip !== cursor) this._chipHost.insertBefore(chip, cursor);
+      cursor = chip.nextElementSibling;
     }
   }
 
@@ -159,7 +186,8 @@ class TfTagInput extends HTMLElement {
   }
 
   _onKeyDown(e) {
-    if (this.hasAttribute('disabled')) return;
+    // WebKit can deliver the IME's final Enter just after compositionend.
+    if (this.disabled || this._composing || e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       if (this._commit(this._input.value) != null) this._input.value = '';
@@ -177,7 +205,7 @@ class TfTagInput extends HTMLElement {
   }
 
   _onBlur() {
-    if (this.hasAttribute('disabled')) return;
+    if (this.disabled || this._composing) return;
     if (this._input.value.trim().length === 0) return;
     if (this._commit(this._input.value) != null) this._input.value = '';
   }

@@ -3,50 +3,86 @@
 // Purpose: Notes addon (WASM) entry points and action dispatch. Notes CRUD
 //          with ACL shares lives in db.rs; the three-column panel
 //          (list | editor | links) is rendered in ui.rs via the ui_v1 catalog;
-//          the auto-graph pipeline (chunk + embed, entity extraction, note
-//          links, entity merge, vector outbox) lives in analysis.rs and is
-//          driven by the service tick (on_tick), which also tells open panels
-//          their links panel changed (links.rs). The note text is a
+//          the Core knowledge service indexes the materialized text of the
 //          collaborative document whose room Core keeps: Core hands the
 //          materialized documents to on_collab_materialize and asks
 //          on_collab_access who may still open one and on_file_access who
 //          may read a note's attachments (access.rs).
 // =============================================================================
 
+#[cfg(feature = "client")]
+mod browser;
+#[cfg(any(feature = "client", test))]
+mod dialog;
+mod properties;
+mod rpc;
+mod split;
+mod vault_rpc;
+mod widgets;
+
+#[cfg(not(feature = "client"))]
 mod access;
-mod analysis;
+#[cfg(not(feature = "client"))]
 mod blocks;
+#[cfg(not(feature = "client"))]
 pub mod db;
+#[cfg(not(feature = "client"))]
 pub mod drafts;
+#[cfg(not(feature = "client"))]
 pub mod errors;
+#[cfg(not(feature = "client"))]
 pub mod feed;
+#[cfg(not(feature = "client"))]
 pub mod folders;
+#[cfg(not(feature = "client"))]
 pub mod fts;
+#[cfg(not(feature = "client"))]
 mod index;
+#[cfg(not(feature = "client"))]
 pub mod jobs;
+#[cfg(not(feature = "client"))]
+mod knowledge;
+#[cfg(not(feature = "client"))]
 mod links;
+#[cfg(not(feature = "client"))]
 pub mod markup;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "client")))]
 mod migration_tests;
+#[cfg(not(feature = "client"))]
 pub mod node;
-mod search;
+#[cfg(not(feature = "client"))]
+mod share_notice;
+#[cfg(not(feature = "client"))]
 pub mod tags;
-#[cfg(test)]
+#[cfg(all(test, not(feature = "client")))]
 mod testdb;
+#[cfg(not(feature = "client"))]
 pub mod trash;
+#[cfg(not(feature = "client"))]
 mod ui;
-mod ui_graph;
+#[cfg(not(feature = "client"))]
+mod projects;
+#[cfg(not(feature = "client"))]
+mod ui_knowledge;
+#[cfg(not(feature = "client"))]
 mod ui_links;
 mod ui_search;
 mod ui_share;
+#[cfg(not(feature = "client"))]
 mod ui_workspace;
+#[cfg(not(feature = "client"))]
+mod vault;
+#[cfg(not(feature = "client"))]
 pub mod wikilinks;
 
+#[cfg(not(feature = "client"))]
 use serde_json::json;
+#[cfg(not(feature = "client"))]
 use tentaflow_addon_sdk::{log, read_json_tool_request, read_string, write_json_response};
 
 /// Id of the user this pooled instance currently acts for (the host binds the
 /// instance to the opening/acting user before each lifecycle call).
+#[cfg(not(feature = "client"))]
 fn current_user_id() -> Option<String> {
     tentaflow_addon_sdk::get_current_user()
         .ok()
@@ -58,6 +94,7 @@ fn current_user_id() -> Option<String> {
 // Lifecycle exports
 // =============================================================================
 
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_install() -> i32 {
     ui::begin_call();
@@ -65,6 +102,7 @@ pub extern "C" fn on_install() -> i32 {
     0
 }
 
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_start() -> i32 {
     ui::begin_call();
@@ -75,6 +113,7 @@ pub extern "C" fn on_start() -> i32 {
     0
 }
 
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_stop() -> i32 {
     ui::begin_call();
@@ -85,6 +124,7 @@ pub extern "C" fn on_stop() -> i32 {
 /// Events Core hands this addon directly: `collab.created` (the first edit
 /// of a draft created the note) shows the note's controls in its author's
 /// tabs and marks a note a dictation created. Anything else is not subscribed to and is ignored.
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
     ui::begin_call();
@@ -113,6 +153,7 @@ pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
 
 /// Panel (re)open: render the shell plus all three column slots under the
 /// epoch of the opening tab.
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_panel_open(
     panel_id_ptr: i32,
@@ -137,11 +178,13 @@ pub extern "C" fn on_panel_open(
 
 /// Text of a materialization batch up to which `on_collab_materialize`
 /// indexes and fans out itself; a larger batch waits for the next tick.
+#[cfg(not(feature = "client"))]
 const INLINE_INDEX_BYTES: usize = 1024 * 1024;
 
 /// Core hands over materialized documents (title, canonical markdown, state
 /// vector); they become the node-local note_view. 0 = stored, anything else
 /// makes Core retry.
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_collab_materialize(in_ptr: i32, in_len: i32) -> i32 {
     ui::begin_call();
@@ -162,8 +205,9 @@ pub extern "C" fn on_collab_materialize(in_ptr: i32, in_len: i32) -> i32 {
             // write that already landed.
             let bytes: usize = input.docs.iter().map(|d| d.markdown.len()).sum();
             if bytes <= INLINE_INDEX_BYTES {
-                index::run_batch();
-                feed::fan_out();
+                if let Err(e) = feed::fan_out() {
+                    log::warn(&format!("notes: materialized feed failed: {e}"));
+                }
             }
             0
         }
@@ -181,6 +225,7 @@ pub extern "C" fn on_collab_materialize(in_ptr: i32, in_len: i32) -> i32 {
 /// Core asks who may still open documents after a replicated write that may
 /// change access (shares, trash, purge). A pair left out of the answer is no
 /// access; the rule (trash = read-only) lives in access.rs.
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_collab_access(
     in_ptr: i32,
@@ -204,6 +249,7 @@ pub extern "C" fn on_collab_access(
 
 /// Core asks whether users may read the attachments of notes; the scope of
 /// an attachment is its note.
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_file_access(
     in_ptr: i32,
@@ -225,29 +271,22 @@ pub extern "C" fn on_file_access(
     tentaflow_addon_sdk::write_file_access(out_ptr, out_cap, out_len_ptr, &reply)
 }
 
-/// Notes analysed per service tick. One embed + extract pass keeps a tick
-/// short, so stopping the addon never waits behind a long batch.
-const ANALYSIS_PER_TICK: usize = 1;
-
-/// Service tick: the only place the analysis queue is drained. A click never
-/// runs analysis, since one embed + extract pass takes longer than a UI
-/// handler may. The tick acts for no tab, so it renders no panel content: it
-/// flags the links panels whose data changed (by this analysis or by any
-/// action) in the open panels of the notes' readers, and each tab repaints
-/// its own panel from its own session.
-///
-/// Order: the derived index first (a fan-out never passes it, so every item
-/// carries its tags), then the fan-out of changes to the readers' tabs,
-/// which must not wait behind a slow analysis pass, and the membership
-/// check, then analysis, the links-panel notices, the trash retention and
-/// the expiry of abandoned draft ids.
+/// Index before publishing the feed so readers see consistent tags and links.
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
     ui::begin_call();
-    index::run_batch();
-    feed::fan_out();
+    if let Err(e) = feed::fan_out() {
+        // A service tick has no user. Core rejects reads from a remote
+        // store here before dispatch, so its work (including notifications)
+        // stays on the owning node. The next tick checks the location anew.
+        use tentaflow_addon_sdk::AbiError;
+        if matches!(e, AbiError::Permission | AbiError::NoAvailableTarget) {
+            return 0;
+        }
+        log::warn(&format!("notes: feed read failed: {e}"));
+    }
     feed::watch_members();
-    analysis::process_queue(ANALYSIS_PER_TICK);
     links::announce_pending();
     trash::retention_batch();
     drafts::expire();
@@ -258,6 +297,7 @@ pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
 // Tool / UI action dispatcher
 // =============================================================================
 
+#[cfg(not(feature = "client"))]
 #[no_mangle]
 pub extern "C" fn on_request(
     input_ptr: i32,
@@ -324,31 +364,4 @@ pub extern "C" fn on_request(
 
     let result = json!({"ok": false, "error": format!("unknown tool: {tool_name}")});
     write_json_response(out_ptr, out_cap, out_len_ptr, &result)
-}
-
-#[cfg(test)]
-mod tests {
-    /// A click must never run analysis: the UI modules hold no call of the
-    /// queue drain, and the crate root calls it once, from `on_tick`. The
-    /// needle is assembled so this test does not count itself.
-    #[test]
-    fn analysis_runs_from_the_tick_only() {
-        let needle = concat!("process_", "queue(");
-        for (name, source) in [
-            ("ui.rs", include_str!("ui.rs")),
-            ("ui_search.rs", include_str!("ui_search.rs")),
-            ("ui_graph.rs", include_str!("ui_graph.rs")),
-            ("ui_share.rs", include_str!("ui_share.rs")),
-            ("ui_workspace.rs", include_str!("ui_workspace.rs")),
-            ("ui_links.rs", include_str!("ui_links.rs")),
-            ("blocks.rs", include_str!("blocks.rs")),
-        ] {
-            assert!(!source.contains(needle), "{name} drains the analysis queue");
-        }
-        let root = include_str!("lib.rs");
-        assert_eq!(root.matches(needle).count(), 1);
-        let tick = root.find("fn on_tick").expect("on_tick export");
-        let call = root.find(needle).expect("queue drain");
-        assert!(call > tick, "the queue drain is not inside on_tick");
-    }
 }

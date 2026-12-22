@@ -95,14 +95,82 @@ impl UsageSink {
     }
 }
 
+/// A nested model can itself resolve to a flow that stores history. Its
+/// execution and accounting stay independent, its input carries the same ACL.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DocumentInput {
+    pub(crate) org_id: Option<String>,
+    references: std::collections::BTreeSet<(String, String)>,
+    shared: bool,
+}
+
+impl DocumentInput {
+    pub(crate) fn for_run(&self) -> RunSettle {
+        let run = RunSettle {
+            protected_prompt: !self.references.is_empty(),
+            shared_input: Arc::new(std::sync::atomic::AtomicBool::new(self.shared)),
+            ..RunSettle::default()
+        };
+        let documents = crate::project_studio::citations::Documents::default();
+        for (handle, id) in &self.references {
+            documents.record(handle, id);
+        }
+        run.retain_documents(&documents);
+        run
+    }
+}
+
 /// What a run shares with the code that bounds it from outside (the SLA
 /// admission): the id of the audit row the executor created for it.
 #[derive(Debug, Default)]
 pub struct RunSettle {
     execution_id: std::sync::atomic::AtomicI64,
+    private_documents: std::sync::atomic::AtomicBool,
+    pub(crate) protected_prompt: bool,
+    pub(crate) shared_input: Arc<std::sync::atomic::AtomicBool>,
+    sources: parking_lot::Mutex<Vec<crate::project_studio::citations::Documents>>,
 }
 
 impl RunSettle {
+    /// A tool may discover a private source after the run has started. Once
+    /// that happens, all branches and the finalizer share the restriction.
+    pub(crate) fn protect_documents(&self) {
+        self.private_documents
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn has_private_documents(&self) -> bool {
+        self.private_documents
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn document_refs(&self) -> std::collections::BTreeSet<(String, String)> {
+        self.sources
+            .lock()
+            .iter()
+            .flat_map(|source| source.references())
+            .collect()
+    }
+
+    pub(crate) fn retain_documents(&self, documents: &crate::project_studio::citations::Documents) {
+        self.protect_documents();
+        let mut sources = self.sources.lock();
+        if !sources.iter().any(|source| source.same_reads(documents)) {
+            sources.push(documents.clone());
+        }
+    }
+
+    /// Later reads by the parent cannot alter an already queued task.
+    pub(crate) fn document_input(&self, org_id: Option<&str>) -> Option<Arc<DocumentInput>> {
+        self.has_private_documents().then(|| {
+            Arc::new(DocumentInput {
+                org_id: org_id.map(str::to_owned),
+                references: self.document_refs(),
+                shared: self.shared_input.load(std::sync::atomic::Ordering::Acquire),
+            })
+        })
+    }
+
     /// Recorded once, by the first run that creates a row: a child run that
     /// shares the handle must not replace its parent's id.
     pub(crate) fn publish(&self, id: i64) {
@@ -310,6 +378,45 @@ impl StorageScope<'_> {
 }
 
 impl ExecutionContext {
+    pub(crate) fn mark_shared_input(&self) {
+        self.settle
+            .shared_input
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn has_shared_input(&self) -> bool {
+        self.settle
+            .shared_input
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn protect_documents(&self) {
+        self.settle.protect_documents();
+    }
+
+    pub(crate) fn has_private_documents(&self) -> bool {
+        self.settle.has_private_documents()
+    }
+
+    pub(crate) fn protect_knowledge(&self, scope: &crate::services::knowledge::KnowledgeScope) {
+        if scope.kind() == crate::services::knowledge::KnowledgeKind::AddonSource
+            || !scope.readers().is_empty()
+        {
+            self.settle.retain_documents(scope.documents());
+        }
+    }
+
+    pub(crate) fn protect_bound_documents(&self) {
+        if let Some(scope) = &self.knowledge {
+            self.protect_knowledge(scope);
+        }
+        if let Some(set) = &self.knowledge_set {
+            for scope in set.sources() {
+                self.protect_knowledge(scope);
+            }
+        }
+    }
+
     /// The storage owner of this run, see [`StorageScope`]. Without either a
     /// block cannot know whose data it touches, so it refuses.
     pub fn storage_scope(&self, block: &str) -> Result<StorageScope<'_>> {
@@ -323,6 +430,18 @@ impl ExecutionContext {
             ));
         }
         if let Some(scope) = self.knowledge.as_deref() {
+            if scope.kind() == crate::services::knowledge::KnowledgeKind::AddonSource
+                && scope.addon_ingest().is_none()
+            {
+                return Err(anyhow::anyhow!(
+                    "{block}: document reads require the reader filter"
+                ));
+            }
+            if scope.addon_ingest().is_some() && block != "store" {
+                return Err(anyhow::anyhow!(
+                    "{block}: document ingest cannot address other storage"
+                ));
+            }
             return Ok(StorageScope {
                 org_id: scope.org_id().to_string(),
                 scope: scope.vector_scope().to_string(),
@@ -388,6 +507,7 @@ impl ExecutionContext {
         // nested in that run.
         let mut provenance = CallProvenance::new(self.origin, self.actor()).nested_in_run();
         provenance.exact_model = self.exact_model;
+        provenance.private_documents = self.settle.document_input(self.org_id.as_deref());
         if self.origin == FlowOrigin::Process {
             provenance.with_org(self.org_id.clone())
         } else {
@@ -938,7 +1058,12 @@ pub mod test_support {
     pub struct StubHistory;
     #[async_trait]
     impl ConversationHistoryStore for StubHistory {
-        async fn recent(&self, _s: &str, _n: u32) -> Result<Vec<ChatMessage>> {
+        async fn recent(
+            &self,
+            _s: &str,
+            _n: u32,
+            _ctx: Option<&ExecutionContext>,
+        ) -> Result<Vec<ChatMessage>> {
             panic!("stub ConversationHistoryStore: recent called");
         }
         async fn count(&self, _s: &str) -> Result<u64> {
@@ -948,13 +1073,19 @@ pub mod test_support {
             &self,
             _s: &str,
             _n: u32,
+            _ctx: Option<&ExecutionContext>,
         ) -> Result<Vec<crate::flow_engine::dispatchers::StoredMessage>> {
             panic!("stub ConversationHistoryStore: conversation called");
         }
         async fn append(&self, _s: &str, _m: ChatMessage) -> Result<()> {
             panic!("stub ConversationHistoryStore: append called");
         }
-        async fn append_batch(&self, _s: &str, _m: &[ChatMessage]) -> Result<()> {
+        async fn append_batch(
+            &self,
+            _s: &str,
+            _m: &[ChatMessage],
+            _ctx: Option<&ExecutionContext>,
+        ) -> Result<()> {
             panic!("stub ConversationHistoryStore: append_batch called");
         }
     }

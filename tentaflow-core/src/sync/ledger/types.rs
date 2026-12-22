@@ -979,10 +979,17 @@ pub trait SyncLedgerStore: Send + Sync {
     /// Wipes all ledger state for partitions whose `partition_id` starts with
     /// `partition_prefix`. Phase B uses this to rebuild core data from a fresh
     /// baseline without touching addon/kv data.
-    fn reset_partitions_with_prefix(&self, partition_prefix: &str) -> LedgerResult<()>;
+    /// Adoption may retain verified writes that are still awaiting
+    /// materialization outside the snapshot. The predicate runs under the
+    /// ledger locks and must not perform I/O.
+    fn reset_partitions_with_prefix(
+        &self,
+        partition_prefix: &str,
+        retain_pending: Option<&dyn Fn(&InboxEntry) -> bool>,
+    ) -> LedgerResult<()>;
     /// Convenience wrapper that resets every core partition (`core/...`).
     fn reset_core_partitions(&self) -> LedgerResult<()> {
-        self.reset_partitions_with_prefix(CORE_PARTITION_PREFIX)
+        self.reset_partitions_with_prefix(CORE_PARTITION_PREFIX, None)
     }
 }
 

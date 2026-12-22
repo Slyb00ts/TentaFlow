@@ -1,10 +1,8 @@
 // =============================================================================
 // File: addons/notes/src/blocks.rs
 // Purpose: Flow Builder blocks (blocks.json) and LLM tools of the Notes addon.
-//          Both share one set of handlers: search (semantic engines fused
-//          with word search by rank), note creation, append and
-//          graph-related lookup - every path goes through the acting user's
-//          UserCtx and the ACL predicates in db.rs / search.rs / fts.rs, and
+//          Reads use the acting user's full-text and link indexes;
+//          Core owns semantic search and project federation. In this addon
 //          every write of a note's text goes through its collaborative
 //          document (collab_apply_v1). Blocks receive a FlowEnvelope-shaped JSON as params and
 //          MUST return one: the input envelope is echoed with its payload
@@ -12,24 +10,21 @@
 // =============================================================================
 
 use crate::errors::NotesError;
-use std::collections::HashMap;
+use std::collections::BTreeSet;
 
 use serde_json::{json, Value as JsonValue};
 
 use tentaflow_addon_sdk::{collab_apply, CollabApplyMode, CollabContent};
 
-use crate::analysis;
 use crate::db::{self, UserCtx};
 use crate::fts;
-use crate::search::{self, Method};
+use crate::wikilinks;
 
 /// Depth cap of get_related (1 = direct links, 2 = links of links).
 const MAX_RELATED_DEPTH: u64 = 2;
 /// Results of search_notes when the caller names no limit, and the cap.
 const DEFAULT_SEARCH_LIMIT: u64 = 8;
 const MAX_SEARCH_LIMIT: u64 = 12;
-/// RRF smoothing constant of the semantic + word fusion (standard k=60).
-const SEARCH_RRF_K: f64 = 60.0;
 /// Explicit tags a create call passes on at most.
 const MAX_TOOL_TAGS: usize = 32;
 
@@ -77,128 +72,9 @@ fn tool_error(e: &NotesError) -> JsonValue {
     json!({"ok": false, "error": e.to_string()})
 }
 
-fn method_wire(method: &Method) -> JsonValue {
-    match method {
-        Method::Vector => json!({"kind": "vector"}),
-        Method::Graph { hops, entity, via } => {
-            json!({"kind": "graph", "hops": hops, "entity": entity, "via": via})
-        }
-        Method::Text => json!({"kind": "text"}),
-    }
-}
-
-/// Plain text of a word-level snippet (one word per run).
-fn snippet_text(snippet: &[(String, bool)]) -> String {
-    snippet
-        .iter()
-        .map(|(w, _)| w.as_str())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Plain text of an FTS snippet, whose runs carry their own spacing.
 fn runs_text(runs: &[(String, bool)]) -> String {
     runs.iter().map(|(t, _)| t.as_str()).collect()
-}
-
-// =============================================================================
-// Search: semantic engines fused with word search
-// =============================================================================
-
-/// Rank of a note in each engine that found it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct FusedHit {
-    pub note_id: String,
-    /// Fused RRF score scaled to 0..100 against the best hit of the list.
-    pub score: i64,
-    /// Index into the semantic hit list.
-    pub semantic: Option<usize>,
-    /// Index into the word hit list.
-    pub words: Option<usize>,
-}
-
-/// Fuses the semantic ranking with the word ranking by reciprocal rank
-/// (ties by note id) and keeps the first `limit`. Both lists must already
-/// hold only notes the reader may see in the requested scope; fusion adds
-/// no id of its own. Pure - unit-tested.
-pub fn fuse_rankings(semantic: &[&str], words: &[&str], limit: usize) -> Vec<FusedHit> {
-    let lists = [
-        semantic.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-        words.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
-    ];
-    let fused = search::rrf_fuse(&lists, SEARCH_RRF_K);
-    let best = fused.first().map(|(_, s)| *s).unwrap_or(1.0);
-    fused
-        .into_iter()
-        .take(limit)
-        .map(|(note_id, s)| FusedHit {
-            score: ((s / best).clamp(0.0, 1.0) * 100.0).round() as i64,
-            semantic: semantic.iter().position(|id| *id == note_id),
-            words: words.iter().position(|id| *id == note_id),
-            note_id,
-        })
-        .collect()
-}
-
-/// Word hits that passed the scope filter, in their FTS order.
-fn scoped_word_hits<'a>(
-    hits: &'a [fts::Hit],
-    meta: &HashMap<String, db::SearchNoteMeta>,
-) -> Vec<&'a fts::Hit> {
-    hits.iter()
-        .filter(|h| meta.contains_key(&h.note_id))
-        .collect()
-}
-
-/// Result entries of one fused page. Pure - unit-tested.
-fn search_results(
-    semantic: &[search::SearchHit],
-    words: &[&fts::Hit],
-    word_meta: &HashMap<String, db::SearchNoteMeta>,
-    limit: usize,
-) -> Vec<JsonValue> {
-    let semantic_ids: Vec<&str> = semantic.iter().map(|h| h.note_id.as_str()).collect();
-    let word_ids: Vec<&str> = words.iter().map(|h| h.note_id.as_str()).collect();
-    fuse_rankings(&semantic_ids, &word_ids, limit)
-        .into_iter()
-        .filter_map(|f| {
-            let sem = f.semantic.map(|i| &semantic[i]);
-            let word = f.words.map(|i| words[i]);
-            let meta = word_meta.get(&f.note_id);
-            // The word snippet marks the exact words that matched; the
-            // semantic snippet is the fallback for meaning-only hits.
-            let snippet = match (word, sem) {
-                (Some(w), _) => runs_text(&w.snippet),
-                (None, Some(s)) => snippet_text(&s.snippet),
-                (None, None) => return None,
-            };
-            let title = sem
-                .map(|s| s.title.clone())
-                .or_else(|| word.map(|w| w.title.clone()))
-                .unwrap_or_default();
-            let updated_at = sem
-                .map(|s| s.updated_at)
-                .or_else(|| word.map(|w| w.updated_at))
-                .unwrap_or(0);
-            let scope = sem
-                .map(|s| s.scope.clone())
-                .or_else(|| meta.map(|m| m.scope.clone()))
-                .unwrap_or_else(|| "private".to_string());
-            let method = sem
-                .map(|s| method_wire(&s.method))
-                .unwrap_or_else(|| json!({"kind": "words"}));
-            Some(json!({
-                "note_id": f.note_id,
-                "title": title,
-                "snippet": snippet,
-                "updated_at": updated_at,
-                "scope": scope,
-                "score": f.score,
-                "method": method,
-                "word_match": word.is_some(),
-            }))
-        })
-        .collect()
 }
 
 fn search_limit(input: &JsonValue) -> usize {
@@ -234,33 +110,24 @@ fn handle_search(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
     let scope = search_scope(input);
     let limit = search_limit(input);
 
-    let semantic = search::run_hybrid(ctx, &query, scope, None, false);
-    // fts::search applies the read ACL and drops trashed notes; the meta
-    // read narrows its hits to the requested scope through the same
-    // accessible-set filter the semantic engines use.
-    let words = fts::search(ctx, &query).and_then(|hits| {
-        let ids: Vec<String> = hits.iter().map(|h| h.note_id.clone()).collect();
-        db::search_notes_meta(ctx, &ids, scope, None).map(|meta| (hits, meta))
-    });
-
-    // One engine failing degrades the answer instead of failing it.
-    let (semantic_hits, text_fallback, semantic_error) = match semantic {
-        Ok(out) => (out.hits, out.text_fallback, None),
-        Err(e) => (Vec::new(), true, Some(e)),
+    let hits = match fts::search(ctx, &query, scope) {
+        Ok(hits) => hits,
+        Err(e) => return tool_error(&e),
     };
-    let (word_hits, word_meta, word_error) = match words {
-        Ok((hits, meta)) => (hits, meta, None),
-        Err(e) => (Vec::new(), HashMap::new(), Some(e)),
-    };
-    if let (Some(e), Some(_)) = (&semantic_error, &word_error) {
-        return tool_error(e);
-    }
-    let scoped = scoped_word_hits(&word_hits, &word_meta);
-    json!({
-        "ok": true,
-        "results": search_results(&semantic_hits, &scoped, &word_meta, limit),
-        "text_fallback": text_fallback,
-    })
+    let results: Vec<_> = hits
+        .into_iter()
+        .take(limit)
+        .map(|h| {
+            json!({
+                "note_id": h.note_id,
+                "title": h.title,
+                "updated_at": h.updated_at,
+                "snippet": runs_text(&h.snippet),
+                "is_owner": h.is_owner,
+            })
+        })
+        .collect();
+    json!({"ok":true, "results":results})
 }
 
 /// The note a create call asks for, within the size caps. Pure -
@@ -307,8 +174,38 @@ fn handle_create(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
         Ok(id) => id,
         Err(e) => return tool_error(&e),
     };
-    analysis::enqueue(&note_id);
     json!({"ok": true, "note_id": note_id, "tags": tags})
+}
+
+fn handle_minutes(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
+    let publish = || -> Result<JsonValue, NotesError> {
+        let id = input["note_id"].as_str().ok_or(NotesError::PermissionDenied)?;
+        let readers: Vec<String> = serde_json::from_value(input["readers"].clone())
+            .map_err(|_| NotesError::PermissionDenied)?;
+        // A retry after a host restart must keep the original document and any manual edits.
+        match db::get_note(ctx, id)? {
+            Some(note) if note.owner_user_id != ctx.user_id => return Err(NotesError::PermissionDenied),
+            Some(_) => {}
+            None => db::create_doc(ctx, id, &parse_new_note(input)?)?,
+        }
+        if !readers.is_empty() {
+            let snapshot = db::share_snapshot(ctx, "note", id)?;
+            if snapshot.direct.is_empty() {
+                let entries: Vec<_> = readers.into_iter().map(|subject_id| db::ShareEntry {
+                    subject_type: "user".into(),
+                    subject_id,
+                    access: "read".into(),
+                }).collect();
+                db::save_shares(ctx, "note", id, &snapshot.revision, &entries, |_, _| {})?;
+            } else {
+                // A previous attempt can commit the ACL before indexing fails.
+                tentaflow_addon_sdk::knowledge_share_apply(crate::index::COLLAB_STORE, &[id.to_owned()])
+                    .map_err(|e| NotesError::from_host("index minutes", e))?;
+            }
+        }
+        Ok(json!({"ok":true,"note_id":id}))
+    };
+    publish().unwrap_or_else(|e| tool_error(&e))
 }
 
 fn handle_append(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
@@ -352,7 +249,6 @@ fn handle_append(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
     );
     match applied {
         Ok(_) => {
-            analysis::enqueue(note_id);
             json!({
                 "ok": true,
                 "note_id": note_id,
@@ -373,47 +269,57 @@ fn handle_get_related(ctx: &UserCtx, input: &JsonValue) -> JsonValue {
         .and_then(|v| v.as_u64())
         .unwrap_or(1)
         .clamp(1, MAX_RELATED_DEPTH);
-    if db::get_note(ctx, note_id).ok().flatten().is_none() {
-        return json!({"ok": false, "error": "Notatka nie istnieje lub brak dostępu."});
+    match related(ctx, note_id, depth) {
+        Ok(rows) => json!({"ok": true, "related": rows}),
+        Err(e) => tool_error(&e),
     }
+}
 
-    let direct = db::related_notes(ctx, note_id).unwrap_or_default();
-    let mut items: Vec<JsonValue> = Vec::new();
-    let mut seen: Vec<String> = vec![note_id.to_string()];
-    for r in &direct {
-        seen.push(r.id.clone());
-        items.push(json!({
-            "note_id": r.id,
-            "title": r.title,
-            "weight": r.weight,
-            "reason": r.reason,
-            "depth": 1,
-        }));
-    }
-    if depth >= 2 {
-        for r in &direct {
-            for r2 in db::related_notes(ctx, &r.id).unwrap_or_default() {
-                if seen.iter().any(|s| s == &r2.id) {
-                    continue;
+fn related(ctx: &UserCtx, root: &str, depth: u64) -> Result<Vec<JsonValue>, NotesError> {
+    let root_title = db::get_note(ctx, root)?.ok_or(NotesError::NotFound)?.title;
+    let mut seen = BTreeSet::from([root.to_owned()]);
+    let mut out = Vec::new();
+    let mut current = vec![(root.to_owned(), root_title)];
+    for level in 1..=depth {
+        let mut next = Vec::new();
+        for (src, title) in current {
+            let rows = db::read_lists(&[
+                wikilinks::links_list(&src),
+                wikilinks::targets_list(ctx, &src),
+                wikilinks::incoming_list(ctx, &src, &title),
+                db::manual_links(ctx, &src),
+            ])?;
+            let outgoing = wikilinks::outgoing_from_rows(&rows[0], &rows[1], &ctx.user_id)
+                .into_iter()
+                .flat_map(|l| l.targets)
+                .map(|t| (t.note_id, t.title, "outgoing"));
+            let incoming = wikilinks::incoming_from_rows(&rows[2], &title)
+                .into_iter()
+                .map(|t| (t.note_id, t.title, "incoming"));
+            let manual = rows[3].iter().filter_map(|row| {
+                Some((
+                    row.first()?.as_str()?.to_owned(),
+                    row.get(1)?.as_str()?.to_owned(),
+                    "manual",
+                ))
+            });
+            for (id, name, reason) in outgoing.chain(incoming).chain(manual) {
+                if seen.insert(id.clone()) {
+                    let mut row = json!({"note_id":id,"title":name,"depth":level,"reason":reason});
+                    if level > 1 {
+                        row["via_note_id"] = json!(src);
+                    }
+                    out.push(row);
+                    if out.len() == 48 {
+                        return Ok(out);
+                    }
+                    next.push((id, name));
                 }
-                seen.push(r2.id.clone());
-                items.push(json!({
-                    "note_id": r2.id,
-                    "title": r2.title,
-                    "weight": r2.weight,
-                    "reason": r2.reason,
-                    "depth": 2,
-                    "via_note_id": r.id,
-                }));
             }
         }
+        current = next;
     }
-    let entities: Vec<JsonValue> = db::note_entities(ctx, note_id)
-        .unwrap_or_default()
-        .iter()
-        .map(|e| json!({"id": e.id, "name": e.name, "type": e.entity_type}))
-        .collect();
-    json!({"ok": true, "related": items, "entities": entities})
+    Ok(out)
 }
 
 // =============================================================================
@@ -447,6 +353,7 @@ pub fn handle_tool(tool_name: &str, params: &JsonValue, user_id: &str) -> Option
     let handler: fn(&UserCtx, &JsonValue) -> JsonValue = match tool_name {
         "search_notes" => handle_search,
         "create_note" => handle_create,
+        "meeting.publish_minutes" => handle_minutes,
         "append_note" => handle_append,
         "get_related_notes" => handle_get_related,
         _ => return None,
@@ -459,7 +366,7 @@ pub fn handle_tool(tool_name: &str, params: &JsonValue, user_id: &str) -> Option
 }
 
 // =============================================================================
-// Tests - envelope shaping, fusion, and the write paths on SQLite with the
+// Tests - envelope shaping and the write paths on SQLite with the
 // real migrations (host functions do not run natively, so the tests drive
 // the same statement builders the host-side calls use)
 // =============================================================================
@@ -518,132 +425,8 @@ mod tests {
         assert_eq!(out, json!({"ok": true}));
     }
 
-    #[test]
-    fn method_wire_shapes() {
-        assert_eq!(method_wire(&Method::Vector)["kind"], "vector");
-        let g = method_wire(&Method::Graph {
-            hops: 2,
-            entity: "Firma".into(),
-            via: Some("Spotkanie".into()),
-        });
-        assert_eq!(g["hops"], 2);
-        assert_eq!(g["via"], "Spotkanie");
-        assert_eq!(method_wire(&Method::Text)["kind"], "text");
-    }
-
-    #[test]
-    fn snippet_text_joins_words() {
-        let s = vec![("…".to_string(), false), ("pipeline".to_string(), true)];
-        assert_eq!(snippet_text(&s), "… pipeline");
-    }
-
-    // --- search fusion -----------------------------------------------------
-
-    fn semantic_hit(id: &str, method: Method) -> search::SearchHit {
-        search::SearchHit {
-            note_id: id.into(),
-            title: format!("T {id}"),
-            snippet: vec![("znaczenie".into(), false)],
-            updated_at: 10,
-            owner_user_id: "u1".into(),
-            scope: "private".into(),
-            is_owner: true,
-            group_name: None,
-            percent: 80,
-            method,
-            content: String::new(),
-        }
-    }
-
-    fn word_hit(id: &str) -> fts::Hit {
-        fts::Hit {
-            note_id: id.into(),
-            title: format!("W {id}"),
-            snippet: vec![("Spotkanie o ".into(), false), ("umowie".into(), true)],
-            owner_id: "u2".into(),
-            updated_at: 20,
-            is_owner: false,
-        }
-    }
-
-    fn meta(id: &str, scope: &str) -> (String, db::SearchNoteMeta) {
-        (
-            id.into(),
-            db::SearchNoteMeta {
-                id: id.into(),
-                title: String::new(),
-                content: String::new(),
-                updated_at: 0,
-                owner_user_id: "u2".into(),
-                scope: scope.into(),
-                group_name: None,
-            },
-        )
-    }
-
-    #[test]
-    fn fusion_ranks_by_reciprocal_rank_with_ties_by_id() {
-        // "b" is second in both lists and beats "a" and "c", each first in
-        // only one; "a" and "c" tie and are ordered by id.
-        let f = fuse_rankings(&["a", "b"], &["c", "b"], 10);
-        let ids: Vec<&str> = f.iter().map(|h| h.note_id.as_str()).collect();
-        assert_eq!(ids, vec!["b", "a", "c"]);
-        assert_eq!(f[0].score, 100);
-        assert_eq!((f[0].semantic, f[0].words), (Some(1), Some(1)));
-        assert_eq!((f[1].semantic, f[1].words), (Some(0), None));
-        assert_eq!((f[2].semantic, f[2].words), (None, Some(0)));
-        assert!(f[1].score < 100 && f[1].score == f[2].score);
-        // The limit cuts after fusion.
-        assert_eq!(fuse_rankings(&["a", "b"], &["c", "b"], 1).len(), 1);
-        assert!(fuse_rankings(&[], &[], 5).is_empty());
-    }
-
-    #[test]
-    fn search_results_merge_engines_and_drop_out_of_scope_word_hits() {
-        let semantic = vec![
-            semantic_hit("a", Method::Vector),
-            semantic_hit("b", Method::Text),
-        ];
-        let words = vec![word_hit("b"), word_hit("w"), word_hit("out")];
-        // "out" is absent from the scope filter (another scope, no access,
-        // or trashed): it must not surface.
-        let meta: HashMap<_, _> = [meta("b", "private"), meta("w", "group")]
-            .into_iter()
-            .collect();
-        let scoped = scoped_word_hits(&words, &meta);
-        let results = search_results(&semantic, &scoped, &meta, 10);
-        let ids: Vec<&str> = results
-            .iter()
-            .map(|r| r["note_id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, vec!["b", "a", "w"]);
-        // Found by both: the semantic method, the word snippet.
-        assert_eq!(results[0]["method"]["kind"], "text");
-        assert_eq!(results[0]["word_match"], true);
-        assert_eq!(results[0]["snippet"], "Spotkanie o umowie");
-        // Meaning only.
-        assert_eq!(results[1]["method"]["kind"], "vector");
-        assert_eq!(results[1]["word_match"], false);
-        assert_eq!(results[1]["snippet"], "znaczenie");
-        // Words only: title and time from the FTS hit, scope from the filter.
-        assert_eq!(results[2]["method"]["kind"], "words");
-        assert_eq!(results[2]["title"], "W w");
-        assert_eq!(results[2]["updated_at"], 20);
-        assert_eq!(results[2]["scope"], "group");
-    }
-
-    #[test]
-    fn search_input_defaults() {
-        assert_eq!(search_limit(&json!({})), 8);
-        assert_eq!(search_limit(&json!({"limit": 0})), 1);
-        assert_eq!(search_limit(&json!({"limit": 99})), 12);
-        assert_eq!(search_scope(&json!({"scope": "shared"})), "shared");
-        assert_eq!(search_scope(&json!({"scope": "x' OR 1"})), "all");
-        assert_eq!(search_scope(&json!({})), "all");
-    }
-
     /// Word search over notes written by the tool create path: the FTS list
-    /// that feeds the fusion finds a note by its body and by an explicit tag,
+    /// finds a note by its body and by an explicit tag,
     /// and leaves out trashed and unreadable notes.
     #[test]
     fn word_hits_of_created_notes_respect_acl_and_trash() {
@@ -668,7 +451,7 @@ mod tests {
 
         let found = |q: &str| -> Vec<String> {
             let expr = fts::match_expression(q).unwrap();
-            testdb::rows(&conn, &fts::rank_stmt(&u1, &expr, fts::MAX_HITS))
+            testdb::rows(&conn, &fts::rank_stmt(&u1, &expr, fts::MAX_HITS, "all"))
                 .iter()
                 .map(|r| r[0].as_str().unwrap().to_string())
                 .collect()
@@ -685,6 +468,7 @@ mod tests {
             user_id: user.into(),
             display_name: user.into(),
             group_ids: vec![],
+            project_ids: Vec::new(),
         }
     }
 
@@ -700,12 +484,20 @@ mod tests {
     fn create(conn: &rusqlite::Connection, id: &str, owner: &str, new: &db::NewNote) {
         let tags = db::normalize_tags(&new.tags);
         let mut stmts = vec![
-            db::insert_note_stmt(id, "org", owner, None, &tags, &stamp(1_000_000)),
+            db::insert_note_stmt(
+                id,
+                "org",
+                owner,
+                None,
+                &db::props_with_tags_of(&new.props_json, &tags),
+                &stamp(1_000_000),
+            ),
             crate::index::provisional_view_stmt(id, &new.title, &new.content),
         ];
         stmts.extend(crate::index::index_stmts(
             id,
             &crate::index::derive(&new.title, &new.content, &tags),
+            None,
         ));
         testdb::exec_all(conn, &stmts);
     }
