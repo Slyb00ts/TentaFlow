@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use iroh::EndpointId;
+use noq::{ConnectionError, TransportErrorCode};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::ResolvesClientCert;
 use rustls::crypto::{verify_tls13_signature_with_raw_key, WebPkiSupportedAlgorithms};
@@ -91,6 +92,17 @@ impl PeerFinder {
             return Ok(*id);
         }
         match outcome {
+            // The name of the channel ends with the version of the protocol.
+            Ok(Err(ConnectionError::ConnectionClosed(close)))
+                if close.error_code
+                    == TransportErrorCode::crypto(
+                        rustls::AlertDescription::NoApplicationProtocol.into(),
+                    ) =>
+            {
+                Err(anyhow::anyhow!(
+                    "{socket} runs another version of TentaFlow; paired servers need the same one"
+                ))
+            }
             Ok(Err(e)) => Err(anyhow::anyhow!("{socket}: {e}")),
             _ => Err(anyhow::anyhow!("{socket} does not answer")),
         }
@@ -177,5 +189,42 @@ impl ResolvesClientCert for IdentityReader {
 
     fn has_certs(&self) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// After an upgrade of one of two servers the log must name the reason: the
+    /// address is right and a server is there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_of_another_version_is_named_as_such() {
+        let other = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .alpns(vec![b"tentaflow-mesh/v1".to_vec()])
+            .relay_mode(iroh::RelayMode::Disabled)
+            .bind_addr("127.0.0.1:0".parse::<SocketAddr>().unwrap())
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let address = other
+            .bound_sockets()
+            .into_iter()
+            .find(|socket| socket.is_ipv4() && socket.ip().is_loopback())
+            .unwrap();
+        let server = other.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = server.accept().await {
+                let _ = incoming.await;
+            }
+        });
+
+        let finder = PeerFinder::new(Ipv4Addr::LOCALHOST.into()).unwrap();
+        let refused = finder.identify(&address.to_string()).await.unwrap_err();
+        assert!(
+            refused.to_string().contains("another version of TentaFlow"),
+            "{refused:#}"
+        );
     }
 }

@@ -1120,7 +1120,7 @@ impl IrohMeshManager {
                     }
                     Some(Err(e)) => {
                         if last[index] != Last::Silent {
-                            warn!(address, "static_peers: no server found, trying on: {e:#}");
+                            warn!(address, "static_peers: no usable server there, trying on: {e:#}");
                         }
                         Last::Silent
                     }
