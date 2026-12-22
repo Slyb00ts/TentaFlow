@@ -7,7 +7,7 @@
   var PJ = window.PJ, D = PJ.D, F = D.fmt, esc = PJ.esc, icon = PJ.icon, doc = document;
   var sc = PJ.scene();
   function q(n) { return doc.querySelector('[data-p10="' + n + '"]'); }
-  var PROJ = PJ.project().id === 'tentaflow' ? 'tentaflow' : 'nextapp', FINDINGS = D.findingsOf(PROJ);
+  var PROJ = PJ.project().id === 'tentaflow' ? 'tentaflow' : 'nextapp', FINDINGS = D.findingsOf(PROJ), PQ0 = PROJ === 'nextapp' ? '' : '?projekt=' + PROJ;
   var me = D.me, canDecide = function () { return D.me === 'jm'; };
 
   // ----- tool versions: one source, the security services of the platform -----
@@ -119,7 +119,7 @@
     empty: function () { return '<div class="pj-empty">' + icon('shield-check') + '<b>Nic nie pasuje do filtrów</b><span>Zmień filtry albo wyszukiwanie.</span><div class="pj-actions"><button class="btn btn-sm" type="button" data-p10-act="clear">Wyczyść filtry</button></div></div>'; },
     bulk: [
       { id: 'assign', label: 'Przypisz', icon: 'user-plus', menu: function (sel) { return [{ header: 'Przypisz ' + sel.length + ' ' + PJ.plural(sel.length, 'znalezisko', 'znaleziska', 'znalezisk') }].concat(['jm', 'ps', 'mn', 'jw'].map(function (id) { var p = D.person(id); return { label: p.name, end: p.fn, run: function () { PJ.toast('Przypisano ' + sel.length + ' do: ' + p.name, { undo: function () {} }); t.clearSelection(); } }; })); } },
-      { id: 'task', label: 'Utwórz zadania', icon: 'board', run: function (sel) { PJ.toast('Utworzono ' + sel.length + ' ' + PJ.plural(sel.length, 'zadanie', 'zadania', 'zadań') + ' bezpieczeństwa w NextApp', { undo: function () {} }); t.clearSelection(); } },
+      { id: 'task', label: 'Utwórz zadania', icon: 'board', run: function (sel) { bulkTasks(sel); t.clearSelection(); } },
       { id: 'vex', label: 'Eksport VEX', icon: 'download', run: function (sel) { PJ.toast('Eksport VEX (CSAF VEX i CycloneDX VEX): ' + sel.length + ' ' + PJ.plural(sel.length, 'znalezisko', 'znaleziska', 'znalezisk') + '; propozycje bez decyzji pominięte', { tone: 'info' }); } }
     ]
   });
@@ -208,15 +208,16 @@
   }
   function detailsHtml(r) {
     var f = r.f, out = '';
-    out += '<dl class="pj-props"><dt>Komponent</dt><dd>' + esc(f.component) + '</dd><dt>Źródło</dt><dd>' + esc(r.m.origin || f.source) + '</dd>' + (f.cve ? '<dt>CVE</dt><dd>' + esc(f.cve + ' (' + f.cveNote + ')') + '</dd>' : '') +
+    out += '<dl class="pj-props"><dt>Komponent</dt><dd>' + esc(f.component) + '</dd><dt>Źródło</dt><dd>' + esc(r.m.origin || f.source) + (r.m.svc ? ' · <a class="pj-link" href="p20-uslugi-bezpieczenstwa.html">' + esc((svc(r.m.svc) || {}).label || r.m.svc) + '</a>' : ' · wpis ręczny') + '</dd>' + (f.cve ? '<dt>CVE</dt><dd>' + esc(f.cve + ' (' + f.cveNote + ')') + '</dd>' : '') +
       '<dt>CVSS</dt><dd>' + String(f.cvss).replace('.', ',') + ' (' + f.sev + ')</dd><dt>EPSS</dt><dd>' + esc(f.epss || 'brak danych') + '</dd><dt>KEV</dt><dd>' + (f.exploited ? '<span class="p10-kev">aktywnie wykorzystywana (zgłoszenie SOC)</span>' : f.kev === false ? 'nie' : 'brak danych') + '</dd>' +
       '<dt>Wykryte</dt><dd>' + (r.m.found ? F.dt(r.m.found) : '-') + '</dd><dt>Termin naprawy</dt><dd>' + (f.due ? F.date(f.due) + ' <span class="pj-muted">najkrótszy z polityki i umów klientów</span>' : '-') + '</dd><dt>Stan</dt><dd>' + esc(f.state) + '</dd></dl>';
     if (f.closed) out += '<div class="pj-box"><div class="pj-box-title">' + icon('check-circle') + 'Zamknięte ' + F.dt(f.closed.at) + ' · ' + esc(f.closed.reason) + '</div><div class="pj-box-text">' + esc(f.closed.note) + ' Zamknął(a): ' + esc(D.person(f.closed.by).name) + '. Znalezisko zostaje jako dowód; „Otwórz ponownie” w menu.</div></div>';
     if (f.due && !f.exception && !f.closed) out += '<div class="p10-clock">' + dueClock(r) + '</div>';
-    if (f.blocksGate) out += '<div class="pj-box is-warn"><div class="pj-box-title">' + icon('alert') + 'Blokuje bramkę bezpieczeństwa ' + esc(f.blocksGate) + '</div><div class="pj-box-text">Bramka czeka: 1 High bez decyzji. Wyjątek dla High wymaga formalnej decyzji PSO.</div><div class="pj-box-acts"><a class="btn btn-sm" href="p08-wydania.html">' + icon('rocket') + 'Wydanie 2.5.0</a></div></div>';
+    if (f.blocksGate) out += '<div class="pj-box is-warn"><div class="pj-box-title">' + icon('alert') + 'Blokuje bramkę bezpieczeństwa ' + esc(f.blocksGate) + '</div><div class="pj-box-text">Bramka czeka: 1 High bez decyzji. Wyjątek dla High wymaga formalnej decyzji PSO.</div><div class="pj-box-acts"><a class="btn btn-sm" href="p08-wydania.html' + PQ0 + '">' + icon('rocket') + 'Wydanie 2.5.0</a></div></div>';
     if (f.psirt) out += '<div class="pj-box is-bad"><div class="pj-box-title">' + icon('shield-alert') + 'Sprawa PSIRT ' + esc(f.psirt) + ' (poufna)</div><div class="pj-box-text">Aktywnie wykorzystywana: zgłoszenie 72 h do ENISA SRP, termin 05.12 09:40. Poprawka per linia w NA-219.</div><div class="pj-box-acts"><button class="btn btn-sm" type="button" data-open-tab="psirt:' + esc(f.psirt) + '">' + icon('external') + 'Otwórz sprawę</button></div></div>' +
       PJ.procHtml({ proc: 'podatnosc', step: 'zgloszenie-72h', who: 'jm', due: '2026-12-05', note: 'zgłoszenie 72 h' });
     if (f.fix) out += '<section><div class="pj-sec-title">' + icon('link') + 'Poprawka</div>' + PJ.rowHtml('task:' + f.fix) + '</section>';
+    out += '<div class="pj-muted p10-small">Obsługa tego znaleziska (decyzja VEX, poprawka, wydanie) jest dowodem w <a class="pj-link" href="p16-zgodnosc.html?scene=zalacznik' + (PQ0 ? '&' + PQ0.slice(1) : '') + '">Zgodności CRA, Załączniku I</a>; poprawka trafia do <a class="pj-link" href="p08-wydania.html' + PQ0 + '">Wydań</a>.</div>';
     if (f.exception) out += '<div class="pj-box"><div class="pj-box-title">' + icon('hourglass') + 'Wyjątek do ' + F.date(f.exception.until) + '</div><div class="pj-box-text">Wnioskował ' + esc(D.person(f.exception.requester).name) + ', zatwierdziła ' + esc(D.person(f.exception.approver).name) + '. Środek kompensujący: nagłówek Server usuwany na odwrotnym proxy klientów. Po wygaśnięciu znalezisko wraca do bramki.</div></div>';
     if (f.key === 'F-1044') out += '<div class="pj-box"><div class="pj-box-title">' + icon('key') + 'Token unieważniony 27.11</div><div class="pj-box-text">Zostało usunięcie pliku z historii repozytorium (git filter-repo) i wymuszenie push na gałęziach chronionych; wymaga okna serwisowego GitLab.</div><div class="pj-box-acts"><button class="btn btn-sm" type="button" data-p10-act="task" data-ref="F-1044">' + icon('board') + 'Utwórz zadanie</button></div></div>';
     if (!f.exception && !f.psirt && f.sev !== 'High') out += '<div class="pj-actions"><button class="btn btn-sm" type="button" data-p10-act="exception" data-ref="' + f.key + '">' + icon('hourglass') + 'Wniosek o wyjątek</button><button class="btn btn-sm" type="button" data-p10-act="task" data-ref="' + f.key + '">' + icon('board') + 'Utwórz zadanie</button></div>';
@@ -270,8 +271,31 @@
     }
   });
   var stash = {};
+  // a task made for a finding becomes its fix: the finding shows it under "Poprawka"
+  var taskFor = null;
+  function linkFix(key, taskKey) {
+    var f = D.finding(key);
+    if (!f) return null;
+    var before = f.fix, stateBefore = f.state;
+    f.fix = taskKey;
+    f.state = /poprawka NA-\d+/.test(f.state) ? f.state.replace(/poprawka NA-\d+/, 'poprawka ' + taskKey) : f.state + ', poprawka ' + taskKey;
+    t.update(key);
+    if (t.active() === key) showFinding(key);
+    return function () { f.fix = before; f.state = stateBefore; t.update(key); if (t.active() === key) showFinding(key); };
+  }
+  PJ.on('created', function (d) { if (d.kind === 'task' && taskFor) { linkFix(taskFor, d.key); taskFor = null; } });
+  function bulkTasks(sel) {
+    var made = sel.map(function (r) {
+      var f = r.f, pr = PJ.procOfType('security');
+      var task = D.addTask({ key: D.nextTaskKey('nextapp'), project: 'nextapp', createdBy: D.me, type: 'security', title: 'Poprawka - ' + f.key + ': ' + f.title, prio: f.sev === 'High' || f.sev === 'Critical' ? 'P1' : f.sev === 'Medium' ? 'P2' : 'P3',
+        proc: pr ? pr.id : null, step: pr ? pr.steps[0].id : null, finding: f.key, desc: 'Znalezisko ' + f.key + ' (' + f.sev + ', ' + f.component + '), źródło: ' + (r.m.origin || f.source) + '.' });
+      return { task: task, undo: linkFix(f.key, task.key) };
+    });
+    PJ.toast('Utworzono ' + made.length + ' ' + PJ.plural(made.length, 'zadanie', 'zadania', 'zadań') + ': ' + made.map(function (m) { return m.task.key; }).join(', '), { undo: function () { made.forEach(function (m) { if (m.undo) m.undo(); D.removeTask(m.task.key); }); } });
+  }
   function taskWindow(key) {
     var f = D.finding(key);
+    taskFor = key;
     PJ.newItem('task', { type: 'security', title: f && f.conf ? 'Poprawka bezpieczeństwa (poufne) - ' + key : (key === 'F-1042' ? 'Aktualizacja obrazu bazowego (libxml2) - ' : key === 'F-1044' ? 'Usunięcie tokenu z historii repozytorium - ' : 'Poprawka - ') + key });
   }
 
@@ -336,7 +360,7 @@
   var scanCols = [
     { key: 'tool', label: 'Narzędzie', flex: 170, ideal: 210, grow: 1, pri: 1, sort: function (s) { return s.tool; }, render: function (s) { return '<span class="cell-ico">' + icon(svc(s.svc).icon) + '</span><span class="cell-2"><span class="cell-title p10-small">' + esc(scanTool(s)) + '</span><span class="cell-sub">' + esc(svc(s.svc).label) + '</span></span>'; } },
     { key: 'target', label: 'Cel', flex: 200, ideal: 260, grow: 2, pri: 1, sort: function (s) { return s.target; }, render: function (s) { return '<span class="cell-2"><span class="cell-title p10-small">' + esc(s.target) + '</span><span class="cell-sub">' + esc(s.ref) + '</span></span>'; } },
-    { key: 'where', label: 'Gdzie', width: 190, pri: 4, sort: function (s) { return s.mode; }, render: function (s) { return '<span class="p10-where is-' + s.mode + '">' + icon(s.mode === 'svc' ? 'server' : 'pipeline', 'icon-sm') + esc(scanWhere(s)) + '</span>'; } },
+    { key: 'where', label: 'Gdzie', width: 236, pri: 4, sort: function (s) { return s.mode; }, render: function (s) { return '<span class="p10-where is-' + s.mode + '">' + icon(s.mode === 'svc' ? 'server' : 'pipeline', 'icon-sm') + esc(scanWhere(s)) + '</span>'; } },
     { key: 'at', label: 'Kiedy', width: 104, pri: 2, sort: function (s) { return s.at; }, render: function (s) { return '<span class="cell-2"><span class="cell-title p10-small">' + F.timeOrDt(s.at) + '</span><span class="cell-sub">' + esc(s.dur) + '</span></span>'; } },
     { key: 'result', label: 'Wynik', width: 176, pri: 1, sort: function (s) { return s.keys.length; }, render: function (s) {
       if (s.running) return '<span class="pj-cell-state">' + PJ.st('info busy', 'w toku') + '<span class="pj-progress"><i style="--p:' + (s.p || 0) + '"></i></span></span>';

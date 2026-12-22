@@ -72,7 +72,8 @@
         '<label class="search-box pj-search p07-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p07="search" placeholder="Szukaj inicjatywy" aria-label="Szukaj inicjatywy" autocomplete="off" spellcheck="false"></label>' +
         '<span class="pj-toolbar-spacer"></span>' +
         (view === 'os' && !IS_RD ? '<button class="p07-toggle" type="button" data-p07-toggle="lines" aria-pressed="' + showLines + '">' + icon('layers') + 'Linie wsparcia</button>' : '') +
-        (IS_OWN ? '' : '<button class="btn btn-ghost btn-sm" type="button" data-p07-commit>' + icon('flag') + '<span class="p07-tl-text">Zobowiązania</span> <span class="pj-panel-count">' + COMMITS.length + '</span></button>') +
+        (IS_OWN ? '' : '<button class="btn btn-ghost btn-sm" type="button" data-p07-commit data-tip="Zobowiązania wobec klientów" aria-label="Zobowiązania wobec klientów">' + icon('flag') + '<span class="p07-tl-text">Zobowiązania</span> <span class="pj-panel-count">' + COMMITS.length + '</span></button>') +
+        '<a class="btn btn-ghost btn-sm" href="p40-zasoby.html?projekt=' + PJ.project().id + '" data-tip="Kto i w jakim wymiarze pracuje w projekcie">' + icon('users') + '<span class="p07-tl-text">Obsada</span></a>' +
         '<button class="btn btn-primary" type="button" data-p07-new>' + icon('plus') + '<span class="pj-btn-text">Nowa inicjatywa</span></button>';
       PJ.filterChips(bar.querySelector('[data-p07="chips"]'), { name: 'roadmapa', defs: [
         { key: 'temat', label: 'Temat', icon: 'tag', pinned: true, options: RM.themes.map(function (t) { return { v: t.id, label: t.label, count: RM.items.filter(function (i) { return i.theme === t.id; }).length }; }) },
@@ -84,6 +85,8 @@
       bar.innerHTML = '<span class="pj-toolbar-title">' + esc(p.name) + '</span><span class="pj-toolbar-meta" data-p07="gmeta"></span><span class="pj-toolbar-spacer"></span>' +
         '<button class="p07-toggle" type="button" data-p07-toggle="baseline" aria-pressed="' + showBase + '">' + icon('minus') + 'Plan bazowy</button>' +
         '<button class="p07-toggle" type="button" data-p07-toggle="critical" aria-pressed="' + showCrit + '">' + icon('route') + 'Ścieżka krytyczna</button>' +
+        '<a class="btn btn-ghost btn-sm" href="p39-wymagania.html?scene=zatwierdzony&projekt=wd" data-tip="Wymagania z dokumentów klienta, z których powstał ten harmonogram">' + icon('file-text') + '<span class="p07-tl-text">Wymagania</span></a>' +
+        '<a class="btn btn-ghost btn-sm" href="p40-zasoby.html?projekt=wd" data-tip="Kto i w jakim wymiarze pracuje w projekcie">' + icon('users') + '<span class="p07-tl-text">Obsada</span></a>' +
         '<button class="btn btn-primary" type="button" data-p07-shift>' + icon('calendar') + '<span class="pj-btn-text">Zgłoś przesunięcie</span></button>';
     }
     var s = bar.querySelector('[data-p07="search"]');
@@ -163,9 +166,12 @@
     function row(h, label, inner, cls) { rows.push('<div class="p07-row' + (cls ? ' ' + cls : '') + '" style="height:' + h + 'px"><div class="p07-lab">' + label + '</div><div class="p07-can" style="width:' + g.W + 'px">' + inner + '</div></div>'); y += h; }
     // versions as milestones; close ones share one label
     var rels = IS_TF ? [['0.4.0-beta.1', '2026-11-26'], ['0.4.0-beta.2', '2026-12-17']] : [['2.4.4', '2026-12-10'], ['2.3.10', '2026-12-11'], ['2.5.0', '2026-12-15'], ['2.6.0', '2027-03-26', true]];
+    // markers of versions a day apart would cover each other: the later one moves right far enough to be clicked
+    var lastX = -100;
     var vh = rels.map(function (r) {
-      var rel = D.release(r[0]), n = dn(r[1]);
-      return '<button class="p07-ms' + (r[2] ? ' is-plan' : '') + '" type="button" style="left:' + g.x(n) + 'px" ' + (rel ? 'data-entity="release:' + r[0] + '" data-peek="release:' + r[0] + '"' : 'data-p07-v26 data-tip="2.6 planowane w Q1 2027, data po planowaniu Sprintu 52"') + ' aria-label="Wydanie ' + r[0] + '"></button>';
+      var rel = D.release(r[0]), n = dn(r[1]), mx = Math.max(g.x(n), lastX + 16);
+      lastX = mx;
+      return '<button class="p07-ms' + (r[2] ? ' is-plan' : '') + '" type="button" style="left:' + mx + 'px" ' + (rel ? 'data-entity="release:' + r[0] + '" data-peek="release:' + r[0] + '"' : 'data-p07-v26 data-tip="2.6 planowane w Q1 2027, data po planowaniu Sprintu 52"') + ' aria-label="Wydanie ' + r[0] + '"></button>';
     }).join('') + (IS_TF ? '<span class="p07-ms-lab" style="left:' + (g.x(dn('2026-12-17')) + 12) + 'px"><b>0.4.0-beta.2</b> <span class="pj-muted">17.12 · kanał beta</span></span>' : '') + (IS_TF ? '' : '<span class="p07-ms-lab" style="left:' + (g.x(dn('2026-12-15')) + 12) + 'px">2.4.4 · 2.3.10 · <b>2.5.0</b> <span class="pj-muted">10-15.12</span></span><span class="p07-ms-lab" style="left:' + (g.x(dn('2027-03-26')) + 12) + 'px"><b>2.6</b> <span class="pj-muted">Q1 2027</span></span>') +
       '<span class="p07-cra" style="left:' + g.x(dn('2027-12-11')) + 'px" data-tip-wide data-tip="CRA: pełne stosowanie od 11.12.2027; wymagania Załącznika I muszą być spełnione w wydaniach po tej dacie">CRA 11.12.2027</span>';
     if (!IS_RD) row(40, '<span class="p07-lab-t">' + icon('rocket') + 'Wersje</span>', vh, 'is-versions');
@@ -304,6 +310,8 @@
   var G = dn(D.deployment.milestones.filter(function (m) { return m.id === 'ms-golive'; })[0].date);
   // the deployment tasks are PJ_DATA.deploymentTasks (P05 of the subproject WD shows the same list)
   var tasks = D.deploymentTasks.map(function (d) { return T(d[0], d[1], d[2], d[3], d[4], d[5]); });
+  // every bar is a task of P05 and P06: the key (WD-nn) comes from the same record
+  D.tasksOf('wd', false).forEach(function (w) { tasks.forEach(function (t) { if (t.id === w.gantt) t.key = w.key; }); });
   var GOLIVE_DEPS = ['M4', 'S3'];
   var byId = {};
   tasks.forEach(function (t) { byId[t.id] = t; });
@@ -375,7 +383,7 @@
           '<button class="p07-gbar' + (t.done ? ' is-done' : '') + (t.crit && showCrit ? ' is-crit' : '') + (conflict ? ' is-conflict' : '') + '" type="button" data-p07-task="' + t.id + '" style="left:' + bx + 'px;width:' + bw + 'px"><i style="--p:' + t.p + '"></i>' +
           (t.delay ? '<span class="p07-late" style="left:' + (g.x(t.be + 1) - bx) + 'px;width:' + (bx + bw - g.x(t.be + 1)) + 'px"></span>' : '') + '</button>' +
           '<span class="p07-gt" style="left:' + (bx + bw + 8) + 'px">' + fds(t.s) + '-' + fds(t.e) + (late ? ' <b class="p07-bad">+' + dni(late) + (t.delay ? ' · ' + esc(t.delay.side) : '') + '</b>' : '') + (conflict ? ' <b class="p07-bad">' + icon('alert', 'icon-sm') + ' zaczyna się przed końcem poprzednika</b>' : '') + '</span>';
-        row(RH, '<button class="p07-lab-task' + (t.crit && showCrit ? ' is-crit' : '') + '" type="button" data-p07-task="' + t.id + '"' + (t.title.length > 24 ? ' data-tip="' + esc(t.title) + '"' : '') + '><span class="cell-title">' + esc(t.title) + '</span><span class="cell-sub">' + (t.done ? 'zakończone' : Math.round(t.p * 100) + '% · zapas ' + dni(Math.max(0, t.float))) + '</span></button>', inner, '');
+        row(RH, '<button class="p07-lab-task' + (t.crit && showCrit ? ' is-crit' : '') + '" type="button" data-p07-task="' + t.id + '"' + (t.title.length > 24 ? ' data-tip="' + esc(t.title) + '"' : '') + '><span class="cell-title">' + esc(t.title) + '</span><span class="cell-sub">' + (t.key ? t.key + ' · ' : '') + (t.done ? 'zakończone' : Math.round(t.p * 100) + '% · zapas ' + dni(Math.max(0, t.float))) + '</span></button>', inner, '');
       });
     });
     var H = y;
@@ -408,7 +416,7 @@
     PJ.ctx({ type: 'Harmonogram · ' + t.stream, icon: 'calendar', title: t.title, sub: (t.crit ? PJ.st('bad', 'ścieżka krytyczna') : '') + (t.done ? PJ.st('ok', 'zakończone') : PJ.st('info', Math.round(t.p * 100) + '%')) + (late ? PJ.st('warn', '+' + dni(late)) : ''),
       menu: [{ label: 'Zgłoś przesunięcie', icon: 'calendar', run: function () { shiftWindow(id); } }, { label: 'Przypisz', icon: 'user-plus', items: D.people.slice(0, 8).map(function (p) { return { label: p.name, run: function () { t.who = p.id; PJ.toast('Przypisano: ' + p.name, { undo: function () {} }); taskCtx(id); } }; }) }],
       tabs: [{ id: 'szczegoly', label: 'Szczegóły', render: function () {
-        return '<dl class="pj-props"><dt>Plan</dt><dd>' + fd(t.s) + '-' + fd(t.e) + ' · ' + dni(ws) + '</dd><dt>Plan bazowy</dt><dd>' + fd(t.bs) + '-' + fd(t.be) + '</dd><dt>Odchylenie</dt><dd>' + (late ? '<b class="p07-bad">+' + dni(late) + '</b>' : 'brak') + '</dd>' +
+        return '<dl class="pj-props">' + (t.key ? '<dt>Zadanie</dt><dd><button class="pj-link" type="button" data-open-tab="task:' + t.key + '">' + t.key + '</button> <span class="pj-muted">karta, testy i procedura</span></dd>' : '') + '<dt>Plan</dt><dd>' + fd(t.s) + '-' + fd(t.e) + ' · ' + dni(ws) + '</dd><dt>Plan bazowy</dt><dd>' + fd(t.bs) + '-' + fd(t.be) + '</dd><dt>Odchylenie</dt><dd>' + (late ? '<b class="p07-bad">+' + dni(late) + '</b>' : 'brak') + '</dd>' +
           '<dt>Zapas</dt><dd>' + (t.done ? '-' : dni(Math.max(0, t.float)) + ' (najpóźniej do ' + fd(t.lf) + ')') + '</dd><dt>Prowadzi</dt><dd>' + PJ.who(t.who, { size: 'sm' }) + '</dd>' +
           '<dt>Poprzednicy</dt><dd>' + (esc(preds.join(', ')) || '-') + '</dd><dt>Następnicy</dt><dd>' + (esc(succs.join(', ')) || '-') + '</dd></dl>' +
           (t.delay ? '<div class="pj-box is-warn"><div class="pj-box-title">' + icon('alert') + 'Przesunięcie o ' + dni(t.delay.days) + '</div><div class="pj-box-text">Przyczyna: ' + esc(t.delay.cause) + ' (strona: ' + esc(t.delay.side) + '). ' + esc(t.delay.note) + '</div></div>' : '') +

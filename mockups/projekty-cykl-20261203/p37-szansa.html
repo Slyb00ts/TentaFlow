@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Sprzedaż · Karta szansy (P37)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p37.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="oferta">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P37</span><h2>Karta szansy</h2>
+    <div class="desc">Aplikacja Sprzedaż, pełna karta jednej szansy: ścieżka etapów w kolorach lejka, wartość i prawdopodobieństwo, następny krok, oferty z wersjami, oś czasu, osoby klienta, zespół, projekt oraz kto widzi szansę według struktury organizacyjnej. Otwiera się z tablicy (dwuklik albo przycisk w panelu), z lejka, z oferty i z karty firmy. Parametr: ?szansa=.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=oferta" data-scene-set="oferta">na etapie oferty</a>
+      <a href="?scene=lead" data-scene-set="lead">lead bez kroku</a>
+      <a href="?scene=commit" data-scene-set="commit">commit</a>
+      <a href="?scene=wygrana" data-scene-set="wygrana">wygrana bez projektu</a>
+      <a href="?scene=projekt" data-scene-set="projekt">wygrana z projektem</a>
+      <a href="?scene=przegrana" data-scene-set="przegrana">przegrana</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Sprzedaż) -->
+      <aside class="sidebar" data-active="sprzedaz"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="sprzedaz:szanse">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Karta szansy" data-home-icon="trending-up"></div>
+            <!-- view toolbar: ONE row. Way back to the board, the stage, spacer, actions of the deal (rendered by p37.js) -->
+            <div class="pj-toolbar" data-p37="toolbar"></div>
+            <!-- the card of the deal: every figure comes from D.deals, D.offers and D.activities -->
+            <div class="pj-body" data-p37="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/sales.js?v=1"></script>
+<script src="shared/p37.js?v=1"></script>
+</body>
+</html>

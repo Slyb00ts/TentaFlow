@@ -168,7 +168,7 @@
         return '<li class="is-' + s[2] + '">' + icon(s[0]) + (s[3] ? '<button class="pj-link" type="button" data-p12-view="' + s[3] + '">' + esc(s[1]) + '</button>' : '<span>' + esc(s[1]) + '</span>') + '</li>';
       }).join('') + '</ol></section>' +
       '<section class="p12-card"><div class="pj-sec-title">' + icon('info') + 'Sprawa</div><dl class="pj-props"><dt>Prowadzi</dt><dd>' + PJ.who('jm', { size: 'sm' }) + '</dd><dt>Koordynator</dt><dd>' + esc(p14.coordinator) + '</dd>' +
-      (isInc ? '<dt>Wykrycie</dt><dd>14.10 07:55 · monitoring CI</dd><dt>Produkt</dt><dd>NextApp (infrastruktura budowania)</dd>' : '<dt>Źródło</dt><dd>zgłoszenie SOC Energetyka</dd><dt>Znalezisko</dt><dd><button class="pj-link" type="button" data-entity="finding:SEC-2026-014">SEC-2026-014</button> · CVSS 8,1</dd>') +
+      (isInc ? '<dt>Wykrycie</dt><dd>14.10 07:55 · monitoring CI</dd><dt>Produkt</dt><dd>NextApp (infrastruktura budowania)</dd>' : '<dt>Źródło</dt><dd>zgłoszenie SOC Energetyka</dd><dt>Znalezisko</dt><dd><button class="pj-link" type="button" data-entity="finding:SEC-2026-014">SEC-2026-014</button> · CVSS 8,1 · <a class="pj-link" href="p10-podatnosci.html">w Bezpieczeństwie</a></dd><dt>Dowód</dt><dd>zegar CRA i zgłoszenia trafiają do <a class="pj-link" href="p16-zgodnosc.html">Zgodności CRA</a>; poprawka w <a class="pj-link" href="p08-wydania.html">Wydaniach</a></dd>') +
       '<dt>Poufność</dt><dd>' + PJ.confBadge() + '<span class="pj-muted">agenci tylko na modelu lokalnym</span></dd></dl></section>';
     return '<div class="p12-ov"><div class="p12-col">' + left + '</div><div class="p12-col">' + right + '</div></div>';
   }

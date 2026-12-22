@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow - Projekty · Zadanie NA-231 (P06)</title>
+<title>TentaFlow - Projekty · Zadanie (P06)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/pj.css?v=1">
@@ -13,8 +13,8 @@
 <script src="shared/sprite.js?v=1"></script>
 <section class="screen">
   <div class="screen-header">
-    <span class="num">P06</span><h2>Zadanie NA-231</h2>
-    <div class="desc">Pełny widok zadania w karcie: z lewej notatka przekazania, opis, załączniki z nagraniem agenta i aktywność z @wzmiankami; z prawej procedura z czasem w krokach, zgłoszenia klientów z zegarami, backport, kod, testy i czas.</div>
+    <span class="num">P06</span><h2>Zadanie</h2>
+    <div class="desc">Karta każdego zadania (?zadanie=klucz, domyślnie NA-231): z lewej treść zgłoszenia klienta, opis, wymagania z dokumentów, testy testera z wynikami i nagraniami, załączniki i aktywność; z prawej procedura z czasem w krokach, zgłoszenia z zegarami, relacje, kod i czas.</div>
     <!-- mockup only: scenes are URLs (?scene=) -->
     <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
       <span class="pj-scenes-label">Scena</span>
@@ -23,6 +23,7 @@
       <a href="?scene=przekazanie" data-scene-set="przekazanie">przekazanie</a>
       <a href="?scene=media" data-scene-set="media">media</a>
       <a href="?scene=komentarz" data-scene-set="komentarz">komentarz</a>
+      <a href="?scene=testy" data-scene-set="testy">testy</a>
     </nav>
     <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
   </div>
@@ -46,6 +47,7 @@
   </div>
 </section>
 <script src="shared/data.js?v=1"></script>
+<script src="shared/data-pm.js?v=1"></script>
 <script src="shared/pj.js?v=1"></script>
 <script src="shared/p06.js?v=1"></script>
 </body>

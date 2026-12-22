@@ -102,3 +102,7 @@
 /* instances: the step sits under the title on its own line, the person and the clock below it (nothing cut at 1280) */
 .p13-inst-foot { flex-wrap: wrap; row-gap: 3px; }
 .p13-inst-step { flex: 1 1 100%; order: -1; white-space: normal; }
+.p13-dsub.p13-dused { white-space: normal; }
+.p13-rules { margin-top: 6px; font-size: 12px; }
+.p13-rules summary { cursor: pointer; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.p13-rules .pj-props { margin: 8px 0 0; }

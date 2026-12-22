@@ -20,17 +20,14 @@
   // =============================================================================
   // Data of this screen: task types and their procedures (PJ_DATA.taskTypes), members (PJ_DATA.members), tasks (tasksOf)
   // =============================================================================
-  var TYPE_PROC = D.taskTypes.proc;
-  var TYPE_ICON = { feature: 'zap', bug: 'bug', tech: 'settings', security: 'shield', client: 'briefcase', epic: 'layers', task: 'check-square' };
   var TYPES_OF = D.taskTypes.byProjectType;
   var INTERNAL = D.people.map(function (p) { return p.id; });
   // members of each project (PJ_DATA.members, the same list as P02 and P04)
   var MEMBERS = {};
   // members whose membership expired (until before today) no longer see the project and lose nothing when a task moves
   Object.keys(D.members).forEach(function (pid) { MEMBERS[pid] = D.members[pid].filter(function (m) { return !(m[2] && m[2].until && m[2].until < D.NOW.slice(0, 10)); }).map(function (m) { return m[0]; }); });
-  function procOf(type) { var id = TYPE_PROC[type]; return id ? D.proc(id) : null; }
-  function typeIcon(t) { return TYPE_ICON[t] || 'file'; }
-  // tasks known only to this screen (archived samples, a not pursued task, tasks created in this session)
+  var procOf = PJ.procOfType, typeIcon = PJ.typeIcon;
+  // tasks known only to this screen (archived samples, a not pursued task)
   var LOCAL = {};
   function local(t) { t.kind = 'task'; t.project = t.project || P.id; t.local = true; LOCAL[t.key] = t; return t; }
   var EXTRA = P.id === 'nextapp' ? [
@@ -43,8 +40,7 @@
   ] : [];
   var scopeAll = WITH_CHILDREN ? PJ.ui.get('scope', true) !== false : true;
   var TASKS, TICKETS;
-  function loadData() { TASKS = D.tasksOf(P.id, scopeAll).concat(EXTRA, created); TICKETS = D.ticketsOf(P.id, scopeAll); }
-  var created = [];
+  function loadData() { TASKS = D.tasksOf(P.id, scopeAll).concat(EXTRA); TICKETS = D.ticketsOf(P.id, scopeAll); }
   loadData();
 
   // ----- board columns (step categories) and procedure steps -----
@@ -204,7 +200,13 @@
     else if (view === 'lista') renderList();
     else renderBacklog();
   }
+  // a project with no task at all: say where tasks come from and offer the first one
+  function noTasks() { return !TASKS.length && !(WITH_CHILDREN && !scopeAll); }
+  function emptyProjectHtml() {
+    return '<div class="pj-empty p05-first">' + icon('board') + '<b>' + esc(P.name) + ' nie ma jeszcze zadań</b><span>Zadania zakłada się ręcznie, bierze ze zgłoszeń klientów (<a class="pj-link" href="p15-sla.html' + (P.id === 'nextapp' ? '' : '?projekt=' + P.id) + '">pulpit SLA</a>) albo tworzy z zatwierdzonego planu (<a class="pj-link" href="p39-wymagania.html?projekt=' + P.id + '">Wymagania</a>, jeśli moduł jest włączony). Typ zadania wybiera procedurę z <a class="pj-link" href="p04-ustawienia.html?scene=procedury' + (P.id === 'nextapp' ? '' : '&projekt=' + P.id) + '">Ustawień</a>.</span><div class="pj-actions"><button class="btn btn-primary" type="button" data-cmd="new.task">' + icon('plus') + 'Utwórz pierwsze zadanie</button></div></div>';
+  }
   function renderBoard() {
+    if (noTasks()) { body.innerHTML = emptyProjectHtml(); return; }
     var tasks = TASKS.filter(taskMatches);
     var tickets = TICKETS.filter(ticketMatches);
     var byCat = function (list) { var m = { todo: [], doing: [], review: [], done: [] }; list.forEach(function (e) { m[catOf(e)].push(e); }); return m; };
@@ -299,7 +301,7 @@
         return (p ? PJ.procHtml({ proc: p.id, step: e.step, who: e.who }) : '<div class="pj-box"><div class="pj-box-text">Epik nie ma procedury: grupuje zadania, a postęp liczy się z nich.</div></div>') + box +
           '<dl class="pj-props" style="margin-top:12px"><dt>Moduł</dt><dd>' + esc(e.module || '-') + '</dd><dt>Sprint</dt><dd>' + esc(e.sprint || '-') + '</dd>' + (e.epic ? '<dt>Epik</dt><dd><span class="pj-key">' + esc(e.epic) + '</span></dd>' : '') +
           (e.affected && e.affected.length ? '<dt>Wersje dotknięte</dt><dd>' + esc(e.affected.join(', ')) + '</dd>' : '') + (e.fixIn && e.fixIn.length ? '<dt>Wersje docelowe</dt><dd>' + esc(e.fixIn.join(', ')) + '</dd>' : '') +
-          (e.rels && e.rels.length ? '<dt>Relacje</dt><dd>' + e.rels.map(function (r) { return esc(REL_KINDS[r.kind]) + ' <span class="pj-key">' + esc(r.target) + '</span>'; }).join('<br>') + '</dd>' : '') + '<dt>Utworzone</dt><dd>' + F.date(e.created || D.NOW) + '</dd></dl>';
+          (e.rels && e.rels.length ? '<dt>Relacje</dt><dd>' + e.rels.map(function (r) { return esc(PJ.newTask.REL_KINDS[r.kind]) + ' <span class="pj-key">' + esc(r.target) + '</span>'; }).join('<br>') + '</dd>' : '') + '<dt>Utworzone</dt><dd>' + F.date(e.created || D.NOW) + '</dd></dl>';
       } }] };
   }
   function refreshCtx(ref) { if (shownRef === ref) showRef(ref, { open: false }); }
@@ -652,7 +654,7 @@
         return '<span><b>' + rows.length + '</b> z ' + all.length + ' zadań</span>' + CATS.map(function (c) { return '<span class="pj-sep-dot"></span><span>' + c.label + ' ' + by[c.id] + '</span>'; }).join('') +
           '<span class="pj-spacer"></span><span>' + (grouped ? 'Grupowanie po kroku · klik w grupę zwija' : 'Bez grupowania · sortowanie po kolumnie') + '</span>';
       },
-      empty: function () { return '<div class="pj-empty">' + icon('board') + '<b>Nic nie pasuje do filtrów</b><span>' + (filters.mine ? esc(D.person(D.me).name) + ' nie ma przypisanych zadań w tym widoku.' : 'Zmień filtry albo wyszukiwanie.') + '</span></div>'; },
+      empty: function () { if (noTasks()) return emptyProjectHtml(); return '<div class="pj-empty">' + icon('board') + '<b>Nic nie pasuje do filtrów</b><span>' + (filters.mine ? esc(D.person(D.me).name) + ' nie ma przypisanych zadań w tym widoku.' : 'Zmień filtry albo wyszukiwanie.') + '</span></div>'; },
       bulk: [
         { label: 'Przypisz', icon: 'user-plus', menu: function (rows) { return [{ header: 'Przypisz do' }].concat(D.people.filter(function (p) { return p.functions.indexOf('Developer') >= 0; }).map(function (p) { return { label: p.name, html: PJ.avatar(p.id, { size: 'sm' }), run: function () { bulkSet(rows, 'who', p.id, 'Przypisano do ' + p.name); } }; })); } },
         { label: 'Sprint', icon: 'sprint', menu: function (rows) { return [{ header: 'Przenieś do' }].concat(['Sprint 49', 'Sprint 50', 'Backlog'].map(function (s) { return { label: s, run: function () { bulkSet(rows, 'sprint', s, 'Przeniesiono do: ' + s); } }; })); } },
@@ -710,7 +712,7 @@
     var left = '<section class="pj-panel p05-bl" data-drop="backlog" aria-label="Backlog"><header class="pj-panel-head">' + icon('layers') + '<span class="pj-panel-title">Backlog</span><span class="pj-muted p05-small">' + backPts + ' pkt' + (unest ? ' · ' + unest + ' nieoszacowane' : '') + '</span><span class="pj-panel-count">' + back.length + '</span></header><div class="pj-panel-body">' +
       groups.map(function (gr) { return '<div class="pj-panel-group">' + icon('layers', 'icon-sm') + ' Epik ' + esc(gr.ep.key) + ' · ' + esc(gr.ep.title) + '</div>' + gr.rows.map(function (t) { return backlogRow(t, 'backlog'); }).join(''); }).join('') +
       (loose.length ? '<div class="pj-panel-group">Bez epiku</div>' + loose.map(function (t) { return backlogRow(t, 'backlog'); }).join('') : '') +
-      (!back.length ? '<div class="pj-empty">' + icon('check-circle') + '<b>Backlog pusty</b><span>Nic nie pasuje do filtrów.</span></div>' : '') +
+      (!back.length && noTasks() ? emptyProjectHtml() : !back.length ? '<div class="pj-empty">' + icon('check-circle') + '<b>Backlog pusty</b><span>Nic nie pasuje do filtrów.</span></div>' : '') +
       '<div class="p05-drop-hint">' + icon('grip', 'icon-sm') + ' przeciągnij zadanie między backlogiem a sprintem</div></div></section>';
     var perPerson = SPRINT50.people.map(function (p) {
       var mine = sprint.filter(function (t) { return t.who === p[0]; }).reduce(function (s, t) { return s + points(t); }, 0), cls = mine > p[1] ? 'is-bad' : mine === p[1] ? 'is-warn' : 'is-ok';
@@ -760,334 +762,25 @@
   }
   doc.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('[data-p05-start]')) startWindow(); });
 
-  // =============================================================================
-  // Markdown (description preview): headings, lists, bold, italics, code, links; text is escaped first
-  // =============================================================================
-  function md(src) { return PJ.md(src); }
-
-  // =============================================================================
-  // Resumable uploads: SHA-256 first, then 512 KiB chunks with a server offset; pause and resume in the session; an upload
-  // interrupted by a reload is remembered (pj.ui) and resumes when the same file is chosen again. Clipboard images paste in.
-  // =============================================================================
-  var CHUNK = 512 * 1024, upSeq = 0;
-  function fakeSha(s) { var h = 2166136261, out = ''; for (var i = 0; i < 64; i++) { h ^= s.charCodeAt(i % s.length) + i; h = Math.imul(h, 16777619) >>> 0; out += (h & 15).toString(16); } return out; }
-  function uploader(host, o) {
-    var rows = [], timer = 0;
-    function store() { if (o.storeKey) PJ.ui.set(o.storeKey, rows.filter(function (r) { return r.phase !== 'done'; }).map(function (r) { return { name: r.name, size: r.size, done: r.done, kind: r.kind }; })); }
-    function kindOf(name, type) { return /^image\//.test(type || '') || /\.(png|jpe?g|gif|webp)$/i.test(name) ? 'image' : /^video\//.test(type || '') || /\.(mp4|webm|mov|mkv)$/i.test(name) ? 'video' : 'file'; }
-    function add(f) {
-      var r = { id: 'u' + (++upSeq), name: f.name, size: Math.max(1, f.size || 1), kind: f.kind || kindOf(f.name, f.type), thumb: f.thumb || null, shot: !!f.shot, done: f.done || 0, hashed: f.phase && f.phase !== 'hashing' ? f.size : 0, phase: f.phase || 'hashing', file: f.file || null };
-      if (r.phase === 'done') r.sha = fakeSha(r.name + r.size);
-      rows.push(r); paint(r); store(); run(); changed();
-      return r;
-    }
-    function changed() { if (o.onChange) o.onChange(); }
-    function run() { if (!timer && rows.some(busy)) timer = setInterval(step, 120); }
-    function busy(r) { return r.phase === 'hashing' || r.phase === 'uploading'; }
-    function step() {
-      var act = rows.filter(busy);
-      if (!act.length || !host.isConnected) { if (!host.isConnected) { act.forEach(function (r) { r.phase = 'paused'; }); store(); } clearInterval(timer); timer = 0; return; }
-      act.forEach(function (r) {
-        if (r.phase === 'hashing') { r.hashed = Math.min(r.size, r.hashed + Math.max(r.size / 5, 1)); if (r.hashed >= r.size) { r.phase = 'uploading'; r.sha = fakeSha(r.name + r.size); paint(r); } else bar(r); return; }
-        r.done = Math.min(r.size, r.done + Math.max(r.size / 24, CHUNK));
-        if (r.done >= r.size) { r.phase = 'done'; paint(r); store(); changed(); if (o.onDone) o.onDone(r); } else bar(r);
-      });
-    }
-    function pct(r) { return r.phase === 'hashing' ? r.hashed / r.size : r.done / r.size; }
-    function text(r) {
-      var p = Math.round(pct(r) * 100), bytes = F.bytes(r.done) + ' / ' + F.bytes(r.size);
-      return { hashing: 'Sprawdzanie pliku (SHA-256) · ' + p + '%', uploading: 'Przesyłanie · ' + p + '% · ' + bytes + ' · kawałki po 512 KiB', paused: 'Wstrzymane · ' + bytes + ' zapisane na serwerze; wznowisz od tego miejsca',
-        interrupted: 'Przerwane w poprzedniej sesji · ' + bytes + ' na serwerze · wybierz ten sam plik, aby wznowić', picking: 'Wybierz plik „' + r.name + '” w oknie systemowym…',
-        mismatch: 'To inny plik. Wybierz oryginalny plik „' + r.name + '” (' + F.bytes(r.size) + '), aby wznowić', done: 'Przesłano · ' + F.bytes(r.size) + ' · sha256 ' + (r.sha || '').slice(0, 6) + '…' + (r.sha || '').slice(-4) }[r.phase];
-    }
-    function bar(r) {
-      var el = host.querySelector('[data-up="' + r.id + '"]');
-      if (!el) return;
-      el.querySelector('.p05-up-bar > i').style.setProperty('--p', pct(r).toFixed(3));
-      el.querySelector('[data-up-text]').textContent = text(r);
-    }
-    function ico(r) {
-      if (r.thumb) return '<img src="' + r.thumb + '" alt="">';
-      if (r.shot) return '<span class="p05-up-shot"><i></i><i></i><i></i></span>';
-      return icon(r.kind === 'image' ? 'image' : r.kind === 'video' ? 'play' : 'paperclip');
-    }
-    function acts(r) {
-      var b = function (a, ic, label) { return '<button class="btn btn-ghost btn-sm" type="button" data-up-act="' + a + '">' + icon(ic) + label + '</button>'; };
-      if (busy(r)) return b('pause', 'pause', 'Wstrzymaj');
-      if (r.phase === 'paused') return b('resume', 'play', 'Wznów') + b('drop', 'x', 'Odrzuć');
-      if (r.phase === 'interrupted' || r.phase === 'mismatch' || r.phase === 'picking') return b('pick', 'upload', 'Wybierz ten sam plik') + b('drop', 'x', 'Odrzuć');
-      return '<button class="pj-icon-btn is-sm" type="button" data-up-act="remove" aria-label="Usuń załącznik" data-tip="Usuń załącznik">' + icon('x') + '</button>';
-    }
-    function paint(r) {
-      var el = host.querySelector('[data-up="' + r.id + '"]');
-      if (!el) { el = doc.createElement('div'); el.className = 'p05-up'; el.setAttribute('data-up', r.id); host.appendChild(el); }
-      el.setAttribute('data-phase', r.phase);
-      el.innerHTML = '<span class="p05-up-ico" data-kind="' + r.kind + '">' + ico(r) + '</span><span class="cell-2"><span class="cell-title">' + esc(r.name) + '</span><span class="cell-sub" data-up-text>' + esc(text(r)) + '</span></span>' +
-        '<span class="pj-progress p05-up-bar' + (r.phase === 'done' ? ' is-ok' : r.phase === 'mismatch' ? ' is-bad' : r.phase === 'paused' || r.phase === 'interrupted' ? ' is-warn' : '') + '"><i style="--p:' + pct(r).toFixed(3) + '"></i></span><span class="p05-up-acts">' + acts(r) + '</span>';
-    }
-    var picker = doc.createElement('input');
-    picker.type = 'file'; picker.hidden = true; picker.setAttribute('data-up-picker', '');
-    host.after(picker);
-    var pickFor = null;
-    picker.addEventListener('change', function () {
-      var f = picker.files && picker.files[0], r = pickFor;
-      picker.value = ''; pickFor = null;
-      if (!f || !r) return;
-      if (f.name !== r.name || f.size !== r.size) { r.phase = 'mismatch'; paint(r); return; }
-      r.file = f; r.phase = 'uploading'; paint(r); run();
-    });
-    host.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-up-act]');
-      if (!b) return;
-      var r = rows.filter(function (x) { return x.id === b.closest('[data-up]').getAttribute('data-up'); })[0];
-      if (!r) return;
-      var a = b.getAttribute('data-up-act');
-      if (a === 'pause') { r.phase = 'paused'; paint(r); store(); changed(); }
-      else if (a === 'resume') { r.phase = 'uploading'; paint(r); run(); changed(); }
-      else if (a === 'pick') { r.phase = 'picking'; paint(r); pickFor = r; picker.click(); }
-      else if (a === 'drop' || a === 'remove') {
-        var at = rows.indexOf(r), el = host.querySelector('[data-up="' + r.id + '"]');
-        rows.splice(at, 1); el.remove(); store(); changed();
-        PJ.toast((a === 'drop' ? 'Odrzucono przesyłanie: ' : 'Usunięto załącznik: ') + r.name, { undo: function () { rows.splice(at, 0, r); paint(r); host.insertBefore(host.querySelector('[data-up="' + r.id + '"]'), host.children[at] || null); store(); changed(); } });
-      }
-    });
-    // uploads interrupted by a reload of this window (stored per screen)
-    (o.storeKey ? PJ.ui.get(o.storeKey, []) : []).forEach(function (x) { add({ name: x.name, size: x.size, done: x.done, kind: x.kind, phase: 'interrupted' }); });
-    function addFiles(list) {
-      Array.prototype.forEach.call(list || [], function (f) {
-        var isImg = /^image\//.test(f.type || '');
-        add({ name: f.name, size: f.size, type: f.type, file: f, thumb: isImg && window.URL && URL.createObjectURL ? URL.createObjectURL(f) : null });
-      });
-    }
-    // a clipboard image becomes a file named after the moment of pasting
-    function pasteImages(items) {
-      var n = 0;
-      Array.prototype.forEach.call(items || [], function (it) {
-        if (it.kind !== 'file' || !/^image\//.test(it.type)) return;
-        var src = it.getAsFile();
-        if (!src) return;
-        var ext = (it.type.split('/')[1] || 'png').replace(/[^a-z0-9]/g, '') || 'png';
-        add({ name: 'schowek-' + D.NOW.replace(/[:T]/g, '-') + '-' + (++n) + '.' + ext, size: src.size, type: it.type, file: src, thumb: window.URL && URL.createObjectURL ? URL.createObjectURL(src) : null });
-      });
-      return n;
-    }
-    function readClipboard() {
-      var cb = navigator.clipboard;
-      var fail = function () { PJ.toast('Przeglądarka nie dała dostępu do schowka. Kliknij w okno i naciśnij ' + PJ.kbd('Mod+V') + ', aby wkleić zrzut.', { tone: 'info', icon: 'image' }); };
-      if (!cb || !cb.read) { fail(); return; }
-      cb.read().then(function (list) {
-        var found = 0;
-        list.forEach(function (item) {
-          var t = item.types.filter(function (x) { return /^image\//.test(x); })[0];
-          if (!t) return;
-          found++;
-          item.getType(t).then(function (blob) { add({ name: 'schowek-' + D.NOW.replace(/[:T]/g, '-') + '.' + (t.split('/')[1] || 'png'), size: blob.size, type: t, thumb: URL.createObjectURL(blob) }); });
-        });
-        if (!found) PJ.toast('W schowku nie ma obrazu. Zrób zrzut ekranu i spróbuj ponownie.', { tone: 'info', icon: 'image' });
-      }).catch(fail);
-    }
-    return { add: add, addFiles: addFiles, pasteImages: pasteImages, readClipboard: readClipboard, rows: function () { return rows; }, busy: function () { return rows.some(busy); }, stop: function () { clearInterval(timer); timer = 0; } };
-  }
-
-  // =============================================================================
-  // "Nowe zadanie": the full window. The type chooses the procedure (setting of the project, with the version).
-  // =============================================================================
-  var REL_KINDS = { resolves: 'Rozwiązuje zgłoszenie', related: 'Powiązane', duplicate: 'Duplikat', fs: 'Koniec → początek (FS)', ss: 'Początek → początek (SS)', ff: 'Koniec → koniec (FF)', sf: 'Początek → koniec (SF)' };
-  var SEVS = ['krytyczny', 'istotny', 'mało istotny'];
-  var seq = 237;
-  // affected: released versions and those installed at clients (also candidates on test); target: planned releases
-  function versionsOf(pid) {
-    var rel = D.releasesOf(pid), prod = pid === 'tentaflow' ? 'tentaflow' : 'nextapp', seen = {};
-    var aff = rel.filter(function (r) { return r.state === 'wydane'; }).map(function (r) { return r.v; }).concat(D.installs.filter(function (i) { return i.product === prod; }).map(function (i) { return i.version; }));
-    aff = aff.filter(function (v) { if (seen[v]) return false; seen[v] = 1; return true; }).sort().reverse();
-    return { affected: aff, target: rel.filter(function (r) { return r.state !== 'wydane'; }).map(function (r) { return r.v; }).sort().reverse() };
-  }
+  // the preset of the scene "nowe": a draft bug that resolves a client ticket (the window itself is PJ.newTask)
   var NEW_PRESET = { type: 'bug', title: 'Eksport CSV gubi polskie znaki w nazwach urządzeń', sev: 'istotny', module: 'OMS / Widok szafy', sprint: 'Sprint 50', affected: ['2.4.3'], target: ['2.4.4', '2.5.0'],
     rels: [{ kind: 'resolves', target: 'SW-17' }],
     desc: 'Eksport listy urządzeń do CSV zapisuje nazwy bez polskich znaków (**Łódź-Bałuty** → `?d?-Ba?uty`). Zgłosił Szpital w SW-17.\n\n**Kroki odtworzenia**\n1. Otwórz *OMS / Widok szafy* → Eksport → CSV.\n2. Otwórz plik w Excelu albo w edytorze tekstu.\n\n**Oczekiwane:** UTF-8 z BOM, poprawne znaki w nazwach i opisach.',
     uploads: [{ name: 'zrzut-eksport-csv.png', size: 286000, kind: 'image', shot: true, phase: 'done' }, { name: 'nagranie-eksport-csv.webm', size: 24600000, kind: 'video', done: 9400000, phase: 'paused' }] };
-  function openNewTask(preset) {
-    preset = preset || {};
-    var projects = [P].concat(P.children.map(function (id) { return D.project(id); })).filter(function (p) { return p.modules.indexOf('zadania') >= 0; });
-    var st = { project: projects[0].id, type: preset.type || null, rels: (preset.rels || []).slice(), affected: (preset.affected || []).slice(), target: (preset.target || []).slice(), mode: 'edit', conf: false };
-    function typesHere() { return TYPES_OF[D.project(st.project).type] || ['task']; }
-    if (!st.type || typesHere().indexOf(st.type) < 0) st.type = typesHere()[0];
-    var epics = TASKS.filter(function (t) { return t.type === 'epic' && !t.__gone; });
-    var people = D.people.filter(function (p) { return p.id !== 'mk' && p.id !== 'kw'; });
-    var bodyHtml = '<div class="p05n">' +
-      '<div class="p05n-main"><input class="input p05n-title" name="title" autocomplete="off" placeholder="Tytuł: co trzeba zrobić?" aria-label="Tytuł zadania" autofocus>' +
-      '<div class="p05n-head"><span class="pj-sec-title">Opis</span><div class="segmented p05n-seg" role="group" aria-label="Opis"><button type="button" data-n-mode="edit" class="active" aria-pressed="true">' + icon('edit') + 'Edytuj</button><button type="button" data-n-mode="preview" aria-pressed="false">' + icon('eye') + 'Podgląd</button></div>' +
-      '<span class="p05n-hint">Markdown: **pogrubienie**, *kursywa*, `kod`, listy, [link](https://…)</span></div>' +
-      '<textarea class="textarea p05n-desc" name="desc" rows="9" placeholder="Co się dzieje, kroki odtworzenia, oczekiwany wynik" aria-label="Opis w Markdown"></textarea><div class="p05n-preview pj-prose" data-n="preview" hidden></div>' +
-      '<div class="p05n-head"><span class="pj-sec-title">Załączniki</span><span class="pj-spacer"></span><button class="btn btn-sm" type="button" data-n="pick">' + icon('upload') + 'Dodaj pliki</button><button class="btn btn-sm" type="button" data-n="paste">' + icon('image') + 'Wklej zrzut</button></div>' +
-      '<div class="p05n-drop" data-n="drop">' + icon('upload') + '<span>Przeciągnij pliki tutaj albo wklej zrzut ekranu (<kbd data-kbd="Mod+V">Ctrl+V</kbd>). Duże pliki idą w kawałkach po 512 KiB; przerwane przesyłanie wznowisz.</span></div>' +
-      '<input type="file" multiple hidden data-n="file"><div class="p05n-ups" data-n="ups"></div></div>' +
-      '<aside class="p05n-side"><div class="pj-sec-title">Typ i procedura</div><div class="p05n-types" role="radiogroup" aria-label="Typ zadania" data-n="types"></div><div class="p05n-proc" data-n="proc"></div>' +
-      '<div class="pj-form p05n-form">' +
-      (projects.length > 1 ? '<label>Projekt</label><select class="select" name="project">' + projects.map(function (p) { return '<option value="' + p.id + '">' + esc(p.fullName) + '</option>'; }).join('') + '</select>' : '') +
-      '<label data-n-only="bug">Waga</label><select class="select" name="sev" data-n-only="bug">' + SEVS.map(function (s) { return '<option' + (s === (preset.sev || 'istotny') ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>' +
-      '<label>Priorytet</label><select class="select" name="prio"><option value="">-</option>' + ['P1', 'P2', 'P3', 'P4'].map(function (p) { return '<option>' + p + '</option>'; }).join('') + '</select><span class="pj-form-hint" data-n="prio-hint"></span>' +
-      '<label>Moduł</label><select class="select" name="module"><option value="">-</option>' + (P.id === 'nextapp' ? D.productModules : Object.keys(TASKS.reduce(function (m, t) { if (t.module) m[t.module] = 1; return m; }, {}))).map(function (m) { return '<option' + (m === preset.module ? ' selected' : '') + '>' + esc(m) + '</option>'; }).join('') + '</select>' +
-      (HAS_SPRINTS ? '<label>Sprint</label><select class="select" name="sprint">' + ['Sprint 49', 'Sprint 50', 'Backlog'].map(function (s) { return '<option' + (s === (preset.sprint || 'Backlog') ? ' selected' : '') + '>' + s + '</option>'; }).join('') + '</select>' : '') +
-      '<label>Przypisz</label><select class="select" name="who"><option value="">według reguły kroku</option>' + people.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + ' · ' + esc(p.fn) + '</option>'; }).join('') + '</select>' +
-      '<label>Rodzic / epik</label><select class="select" name="epic"><option value="">-</option>' + epics.map(function (t) { return '<option value="' + t.key + '">' + esc(t.key + ' · ' + t.title) + '</option>'; }).join('') + '</select></div>' +
-      '<div class="pj-sec-title p05n-gap">Wersje</div><div class="p05n-vers"><span>Dotknięte</span><div class="p05n-chips" data-n="affected"></div><span>Docelowe</span><div class="p05n-chips" data-n="target"></div></div>' +
-      '<div class="pj-sec-title p05n-gap">Relacje<span class="pj-spacer"></span><button class="pj-link" type="button" data-n="rel-add">' + icon('plus', 'icon-sm') + 'Dodaj</button></div><div data-n="rels"></div>' +
-      '<div class="p05n-reladd" data-n="rel-form" hidden><select class="select" data-n="rel-kind">' + Object.keys(REL_KINDS).map(function (k) { return '<option value="' + k + '">' + esc(REL_KINDS[k]) + '</option>'; }).join('') + '</select><select class="select" data-n="rel-target"></select>' +
-      '<label class="p05n-lag" data-n="rel-lag" hidden>opóźnienie <input class="input" type="number" value="0" step="1" data-n="rel-lag-v" aria-label="Opóźnienie w dniach"> dni</label><button class="btn btn-sm" type="button" data-n="rel-ok">Dodaj relację</button></div>' +
-      '<div class="toggle-row p05n-conf"><span class="toggle" role="switch" aria-checked="false" tabindex="0" data-n="conf"></span>Poufne: tylko funkcje z dostępem poufnym, model lokalny</div></aside></div>';
-    var key = (D.project(st.project).key || 'NA') + '-' + seq;
-    var w = PJ.window({ title: 'Nowe zadanie', icon: 'board', size: 'lg', body: bodyHtml,
-      foot: '<span class="p05n-foot">' + icon('hash', 'icon-sm') + 'Klucz po zapisaniu: <b class="pj-key" data-n="key">' + esc(key) + '</b></span><span class="pj-spacer"></span><button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn" type="button" data-n="create-show">Utwórz i pokaż</button><button class="btn btn-primary" type="button" data-n="create">' + icon('check') + 'Utwórz</button>',
-      onOpen: function (bd) { wire(bd); } });
-    function wire(bd) {
-      var $ = function (s) { return bd.querySelector(s); };
-      bd.querySelector('.window').classList.add('p05n-window');
-      var title = $('[name="title"]'), desc = $('[name="desc"]'), prev = $('[data-n="preview"]');
-      if (preset.title) title.value = preset.title;
-      if (preset.desc) desc.value = preset.desc;
-      // a draft with its own uploads (the scene) replaces what an earlier window left
-      if (preset.uploads) PJ.ui.set('newTaskUploads', []);
-      var ups = uploader($('[data-n="ups"]'), { storeKey: 'newTaskUploads', onChange: syncCreate });
-      (preset.uploads || []).forEach(function (u) { ups.add(u); });
-      // ----- type -> procedure -----
-      function paintTypes() {
-        $('[data-n="types"]').innerHTML = typesHere().map(function (t) {
-          return '<button type="button" class="p05n-type" role="radio" data-t="' + t + '" data-n-type="' + t + '" aria-checked="' + (t === st.type) + '">' + icon(typeIcon(t)) + '<span>' + esc(D.typeLabel[t]) + '</span></button>';
-        }).join('');
-        var p = procOf(st.type), pr = $('[data-n="proc"]');
-        if (!p) pr.innerHTML = '<div class="p05n-proc-head">' + icon('layers') + '<b>Bez procedury</b></div><div class="p05n-proc-note">Epik grupuje zadania; jego postęp liczy się z ich kroków.</div>';
-        else pr.innerHTML = '<div class="p05n-proc-head">' + icon('workflow') + '<b>' + esc(p.name) + '</b><span class="pj-label">' + p.version + '</span>' + (p.mandatory ? '<span class="st conf" data-tip="Procedurę obowiązkową zmienia tylko właściciel procesów">' + icon('lock') + 'obowiązkowa</span>' : '') +
-          '<span class="pj-spacer"></span><button class="pj-link" type="button" data-n="diagram">Diagram</button></div>' +
-          '<div class="p05n-steps">' + p.steps.map(function (s, i) { return '<span class="p05n-step' + (i === 0 ? ' is-start' : '') + '">' + esc(s.label) + '</span>'; }).join(icon('chevron-r', 'icon-sm')) + '</div>' +
-          '<div class="p05n-proc-note">Typ „' + esc(D.typeLabel[st.type]) + '” uruchamia tę procedurę z ustawień projektu ' + esc(D.project(st.project).name) + '; zadanie zacznie w kroku „' + esc(p.steps[0].label) + '”. <a class="pj-link" href="p04-ustawienia.html?scene=procedury' + (st.project === 'nextapp' ? '' : '&projekt=' + st.project) + '">Ustawienia → Procedury</a>' +
-          (st.type === 'client' ? '<br>Zgłoszenie klienta rejestruje Koordynator zgłoszeń z kanału (e-mail, telefon, monitoring): <a class="pj-link" href="p15-sla.html?scene=nowe">Zarejestruj w pulpicie SLA</a>.' : '') + '</div>';
-        bd.querySelectorAll('[data-n-only]').forEach(function (n) { n.hidden = n.getAttribute('data-n-only') !== st.type; });
-        if (st.type === 'security') setConf(true);
-        paintPrioHint();
-      }
-      $('[data-n="types"]').addEventListener('click', function (e) { var b = e.target.closest('[data-n-type]'); if (!b) return; st.type = b.getAttribute('data-n-type'); paintTypes(); });
-      $('[data-n="proc"]').addEventListener('click', function (e) { if (e.target.closest('[data-n="diagram"]')) { var p = procOf(st.type); PJ.procDiagram(p.id, p.steps[0].id); } });
-      var projSel = $('[name="project"]');
-      if (projSel) projSel.addEventListener('change', function () { st.project = projSel.value; if (typesHere().indexOf(st.type) < 0) st.type = typesHere()[0]; key = (D.project(st.project).key || 'NA') + '-' + seq; $('[data-n="key"]').textContent = key; paintTypes(); });
-      // ----- markdown edit / preview -----
-      bd.querySelector('.p05n-seg').addEventListener('click', function (e) {
-        var b = e.target.closest('[data-n-mode]');
-        if (!b) return;
-        st.mode = b.getAttribute('data-n-mode');
-        bd.querySelectorAll('[data-n-mode]').forEach(function (x) { var on = x === b; x.classList.toggle('active', on); x.setAttribute('aria-pressed', String(on)); });
-        desc.hidden = st.mode === 'preview'; prev.hidden = st.mode !== 'preview';
-        prev.innerHTML = md(desc.value) || '<p class="pj-muted">Opis jest pusty.</p>';
-      });
-      // ----- versions -----
-      var vers = versionsOf(P.id);
-      function paintVers() {
-        [['affected', vers.affected], ['target', vers.target]].forEach(function (x) {
-          $('[data-n="' + x[0] + '"]').innerHTML = x[1].length ? x[1].map(function (v) { var on = st[x[0]].indexOf(v) >= 0; return '<button type="button" class="p05n-chip" data-n-ver="' + x[0] + ':' + v + '" aria-pressed="' + on + '">' + (on ? icon('check', 'icon-sm') : '') + esc(v) + '</button>'; }).join('') : '<span class="pj-muted">projekt nie ma wydań</span>';
-        });
-      }
-      bd.querySelector('.p05n-vers').addEventListener('click', function (e) {
-        var b = e.target.closest('[data-n-ver]');
-        if (!b) return;
-        var pr = b.getAttribute('data-n-ver').split(':'), list = st[pr[0]], at = list.indexOf(pr[1]);
-        if (at >= 0) list.splice(at, 1); else list.push(pr[1]);
-        paintVers();
-      });
-      // ----- relations (a resolved client ticket gives the bug its priority) -----
-      function relTargets(kind) {
-        if (kind === 'resolves') return D.tickets.map(function (t) { return [t.key, t.key + ' · ' + t.p + ' · ' + t.title]; });
-        return TASKS.filter(function (t) { return !t.__gone && t.type !== 'epic'; }).map(function (t) { return [t.key, t.key + ' · ' + t.title]; });
-      }
-      function paintRels() {
-        $('[data-n="rels"]').innerHTML = st.rels.length ? st.rels.map(function (r, i) {
-          var tk = r.kind === 'resolves' ? D.ticket(r.target) : entityOf('task:' + r.target);
-          return '<div class="p05n-rel">' + icon(r.kind === 'resolves' ? 'briefcase' : 'link') + '<span class="cell-2"><span class="cell-title"><span class="pj-key">' + esc(r.target) + '</span> ' + esc(tk ? tk.title : '') + '</span><span class="cell-sub">' + esc(REL_KINDS[r.kind]) + (r.lag ? ' · opóźnienie ' + r.lag + ' dni' : '') + (r.kind === 'resolves' && tk ? ' · ' + tk.p + ' · ' + esc(D.client(tk.client).short) : '') + '</span></span>' +
-            '<button class="pj-icon-btn is-sm" type="button" data-n-unrel="' + i + '" aria-label="Usuń powiązanie" data-tip="Usuń powiązanie">' + icon('x') + '</button></div>';
-        }).join('') : '<div class="p05n-empty">Brak relacji. Błąd, który rozwiązuje zgłoszenie klienta, dziedziczy jego priorytet.</div>';
-        paintPrioHint();
-      }
-      function paintRelTargets() {
-        var k = $('[data-n="rel-kind"]').value;
-        $('[data-n="rel-target"]').innerHTML = relTargets(k).map(function (x) { return '<option value="' + x[0] + '">' + esc(x[1]) + '</option>'; }).join('');
-        $('[data-n="rel-lag"]').hidden = ['fs', 'ss', 'ff', 'sf'].indexOf(k) < 0;
-      }
-      $('[data-n="rel-add"]').addEventListener('click', function () { var f = $('[data-n="rel-form"]'); f.hidden = !f.hidden; if (!f.hidden) paintRelTargets(); });
-      $('[data-n="rel-kind"]').addEventListener('change', paintRelTargets);
-      $('[data-n="rel-ok"]').addEventListener('click', function () {
-        var k = $('[data-n="rel-kind"]').value, t = $('[data-n="rel-target"]').value, lag = +$('[data-n="rel-lag-v"]').value || 0;
-        if (!t) return;
-        if (st.rels.some(function (r) { return r.kind === k && r.target === t; })) { PJ.toast('Ta relacja już jest', { tone: 'info' }); return; }
-        st.rels.push({ kind: k, target: t, lag: ['fs', 'ss', 'ff', 'sf'].indexOf(k) >= 0 ? lag : 0 });
-        $('[data-n="rel-form"]').hidden = true;
-        paintRels();
-      });
-      $('[data-n="rels"]').addEventListener('click', function (e) { var b = e.target.closest('[data-n-unrel]'); if (!b) return; st.rels.splice(+b.getAttribute('data-n-unrel'), 1); paintRels(); });
-      function paintPrioHint() {
-        var tk = st.rels.filter(function (r) { return r.kind === 'resolves'; }).map(function (r) { return D.ticket(r.target); }).filter(Boolean);
-        var hint = $('[data-n="prio-hint"]'), sel = $('[name="prio"]');
-        if (tk.length && st.type === 'bug') {
-          var best = tk.map(function (t) { return t.p; }).sort()[0];
-          sel.value = best; sel.disabled = true;
-          hint.textContent = 'Priorytet ' + best + ' z ' + tk.filter(function (t) { return t.p === best; }).map(function (t) { return t.key; }).join(', ') + ': błąd dziedziczy najwyższy priorytet powiązanych zgłoszeń.';
-        } else { sel.disabled = false; hint.textContent = st.type === 'bug' ? 'Waga opisuje skutek błędu; priorytet przyjdzie ze zgłoszeń klientów.' : ''; }
-      }
-      // ----- confidential -----
-      var conf = $('[data-n="conf"]');
-      function setConf(on) { st.conf = on; conf.classList.toggle('on', on); conf.setAttribute('aria-checked', String(on)); }
-      conf.addEventListener('click', function () { if (st.type === 'security' && st.conf) { PJ.toast('Zadanie bezpieczeństwa jest zawsze poufne', { tone: 'info', icon: 'lock' }); return; } setConf(!st.conf); });
-      // ----- media: files, drop, clipboard -----
-      var fileIn = $('[data-n="file"]'), drop = $('[data-n="drop"]');
-      $('[data-n="pick"]').addEventListener('click', function () { drop.classList.add('is-picking'); drop.querySelector('span').textContent = 'Wybierz pliki w oknie systemowym…'; fileIn.click(); });
-      fileIn.addEventListener('change', function () { ups.addFiles(fileIn.files); fileIn.value = ''; drop.classList.remove('is-picking'); drop.querySelector('span').textContent = 'Przeciągnij kolejne pliki albo wklej zrzut ekranu.'; });
-      $('[data-n="paste"]').addEventListener('click', function () { ups.readClipboard(); });
-      bd.addEventListener('paste', function (e) { if (ups.pasteImages(e.clipboardData && e.clipboardData.items)) e.preventDefault(); });
-      ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('is-over'); }); });
-      drop.addEventListener('dragleave', function () { drop.classList.remove('is-over'); });
-      drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('is-over'); ups.addFiles(e.dataTransfer.files); });
-      // ----- create -----
-      function syncCreate() {
-        // the uploader reports uploads restored from an earlier window while it is still being created
-        if (!ups) return;
-        bd.querySelectorAll('[data-n="create"], [data-n="create-show"]').forEach(function (b) {
-          if (ups.busy()) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('data-tip', 'Trwa przesyłanie załączników: poczekaj albo je wstrzymaj'); }
-          else { b.removeAttribute('aria-disabled'); b.removeAttribute('data-tip'); }
-        });
-      }
-      function create(show) {
-        var t = title.value.trim();
-        if (!t) { title.focus(); title.classList.add('is-err'); PJ.toast('Wpisz tytuł zadania', { tone: 'warn' }); return; }
-        if (ups.busy()) return;
-        var p = procOf(st.type), f = function (n) { var el = $('[name="' + n + '"]'); return el && !el.closest('[hidden]') && !el.hidden ? el.value : ''; };
-        var done = ups.rows().filter(function (r) { return r.phase === 'done'; }), pending = ups.rows().filter(function (r) { return r.phase !== 'done'; });
-        var n = local({ key: key, project: st.project, __new: true, type: st.type, title: t, desc: desc.value, proc: p ? p.id : null, step: p ? p.steps[0].id : null, sprint: f('sprint') || null, who: f('who') || null, module: f('module'),
-          sev: st.type === 'bug' ? f('sev') : null, prio: f('prio') || $('[name="prio"]').value || null, epic: f('epic') || null, affected: st.affected.slice(), fixIn: st.target.slice(), rels: st.rels.slice(), conf: st.conf,
-          resolves: st.rels.filter(function (r) { return r.kind === 'resolves'; }).map(function (r) { return r.target; }), attachments: done.length, created: D.NOW });
-        if (!n.resolves.length) delete n.resolves;
-        ups.stop();
-        PJ.ui.set('newTaskUploads', []);
-        w.close();
-        seq++;
-        created.push(n); TASKS.push(n);
-        if (view === 'tablica' && filters.sprint && n.sprint !== filters.sprint && chips) chips.set('sprint', undefined);
-        render();
-        if (show) showRef('task:' + n.key);
-        PJ.toast('Utworzono ' + n.key + ': ' + t + (p ? ' · procedura ' + p.name + ' ' + p.version : '') + (done.length ? ' · ' + done.length + ' ' + PJ.plural(done.length, 'załącznik', 'załączniki', 'załączników') : '') + (pending.length ? ' · ' + pending.length + ' niedokończone przesyłanie zostaje do wznowienia w zadaniu' : ''),
-          { undo: function () { n.__gone = true; render(); if (shownRef === 'task:' + n.key) PJ.ctx(null); } });
-      }
-      $('[data-n="create"]').addEventListener('click', function (e) { if (e.currentTarget.getAttribute('aria-disabled') !== 'true') create(false); });
-      $('[data-n="create-show"]').addEventListener('click', function (e) { if (e.currentTarget.getAttribute('aria-disabled') !== 'true') create(true); });
-      title.addEventListener('input', function () { title.classList.remove('is-err'); });
-      bd.querySelector('.window-close').addEventListener('click', function () { ups.stop(); });
-      paintTypes(); paintVers(); paintRels(); syncCreate();
-    }
-    return w;
-  }
-  // the toolbar, "+ Nowe" and the palette open the full window on this screen
-  PJ.command('new.task', { title: 'Nowe zadanie', icon: 'board', run: function () { openNewTask(); } });
-  PJ.registerMenu('new', function () {
-    return [{ header: 'Nowe' }, { label: 'Zadanie', icon: 'board', run: function () { openNewTask(); } }, { label: 'Zgłoszenie klienta', icon: 'briefcase', href: 'p15-sla.html?scene=nowe' },
-      { label: 'Element danych', icon: 'database', run: function () { PJ.newItem('item'); } }, { label: 'Sprawa PSIRT', icon: 'shield-alert', run: function () { PJ.newItem('psirt'); } },
-      { sep: true }, { label: 'Projekt', icon: 'folder', href: 'p35-nowy-projekt.html' }];
+  // the one "Nowe zadanie" window is PJ.newTask (newtask.js); this screen only adds the created row to its own list
+  PJ.on('created', function (d) {
+    if (d.kind !== 'task' || !d.task) return;
+    var n = d.task;
+    n.__new = true;
+    if (n.project === P.id || scopeAll) TASKS.push(n);
+    if (view === 'tablica' && filters.sprint && n.sprint !== filters.sprint && chips) chips.set('sprint', undefined);
+    render();
+    if (d.show) showRef('task:' + n.key);
+  });
+  PJ.on('created-undo', function (d) {
+    if (d.kind !== 'task' || !d.task) return;
+    d.task.__gone = true; render();
+    if (shownRef === 'task:' + d.task.key) PJ.ctx(null);
   });
 
   // =============================================================================
@@ -1152,6 +845,7 @@
   // =============================================================================
   function setView(v, first) {
     view = v;
+    PJ.setNav(v === 'backlog' ? 'mod:sprinty' : 'mod:zadania');
     q('views').querySelectorAll('[data-view]').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-view') === v); b.setAttribute('aria-pressed', String(b.getAttribute('data-view') === v)); });
     var mark = first && op ? op : v;
     doc.querySelectorAll('.pj-scenes a[data-scene-set]').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-scene-set') === mark); });
@@ -1159,7 +853,7 @@
     if (!first) { try { history.replaceState(null, '', location.pathname.split('/').pop() + '?scene=' + v + (sc.param('projekt') ? '&projekt=' + sc.param('projekt') : '')); } catch (err) { /* file:// without history */ } }
     q('primary').innerHTML = v === 'backlog' ? '<button class="btn btn-primary" type="button" data-p05-start>' + icon('sprint') + '<span class="pj-btn-text">Zaplanuj Sprint 50</span></button>'
       : '<button class="btn btn-primary" type="button" data-cmd="new.task">' + icon('plus') + '<span class="pj-btn-text">Nowe zadanie</span></button>';
-    q('tools').innerHTML = '<span class="p05-tools">' + idxHtml() +
+    q('tools').innerHTML = '<span class="p05-tools">' + (PJ.project().modules.indexOf('rytm') >= 0 ? '<a class="btn btn-ghost btn-sm" data-same-tab href="p38-rytm.html?scene=sprint&projekt=' + PJ.project().id + '" data-tip="Cel, spalanie, prędkość i zamknięcie sprintu">' + icon('sun') + 'Rytm sprintu</a>' : '') + idxHtml() +
       (v === 'lista' ? '<button class="btn btn-ghost btn-sm" type="button" data-p05-group aria-haspopup="menu">' + icon('layers') + (grouped ? 'Grupuj: krok' : 'Bez grupowania') + '</button><button class="pj-icon-btn" type="button" data-p05-cols aria-label="Kolumny" data-tip="Kolumny" aria-haspopup="menu">' + icon('columns') + '</button>' : '') +
       '<button class="pj-icon-btn" type="button" data-menu="p05-view" data-menu-align="end" aria-label="Typy zadań i zajętość załączników" data-tip="Typy zadań, zajętość załączników" aria-haspopup="menu">' + icon('more') + '</button></span>';
     q('search').value = query;
@@ -1196,7 +890,7 @@
   setView(view, true);
   // operation scenes: the window over the view that leads to it
   function firstTask(fn) { return TASKS.filter(function (t) { return liveTask(t) && fn(t); })[0]; }
-  if (op === 'nowe') openNewTask(P.id === 'nextapp' ? NEW_PRESET : {});
+  if (op === 'nowe') PJ.newTask(P.id === 'nextapp' ? NEW_PRESET : {});
   else if (op === 'usun') {
     var del = entityOf('task:NA-231') && P.id === 'nextapp' ? D.task('NA-231') : firstTask(function () { return true; });
     if (del) { if (table) table.activate('task:' + del.key, { open: false, scroll: true }); showRef('task:' + del.key); deleteWindow('task:' + del.key); }

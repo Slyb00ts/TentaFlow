@@ -172,7 +172,7 @@
     bar.innerHTML = '<button class="pj-icon-btn p18-drawer-btn" type="button" data-p18-drawer aria-label="Lista rozmów" data-tip="Lista rozmów">' + icon('menu') + '</button>' +
       '<button class="pj-fchip is-on" type="button" data-p18-scope aria-haspopup="menu">' + icon('database') + 'Zakres: <b>' + esc(scopeText()) + '</b>' + icon('chevron-d') + '</button>' +
       '<span class="pj-toolbar-meta p18-meta" data-tip-wide data-tip="Elementy poufne trafiają tylko do modelu lokalnego; elementy wykluczone z Chatu nie są przeszukiwane.">' + icon('lock', 'icon-sm') + ' <span data-p18="count">' + scopeCount() + '</span> elementów w zakresie</span>' +
-      '<a class="pj-toolbar-meta p18-cfg" href="p04-ustawienia.html?scene=dane" data-tip-wide data-tip="Model i przepływ wybiera się w Ustawieniach projektu, sekcja Dane i wyszukiwanie: przepływ wyszukiwania Wyszukiwanie agentowe, model projektu i TentaGraf w wyszukiwaniu. W Chacie ich się nie zmienia.">' + icon('sliders', 'icon-sm') + ' <span class="p18-cfg-l">Model i przepływ:</span><b>z ustawień projektu</b></a>' +
+      '<a class="pj-toolbar-meta p18-cfg" href="p04-ustawienia.html?scene=dane' + (PID === 'nextapp' ? '' : '&projekt=' + PID) + '" data-tip-wide data-tip="Model i przepływ wybiera się w Ustawieniach projektu, sekcja Dane i wyszukiwanie: przepływ wyszukiwania Wyszukiwanie agentowe, model projektu i TentaGraf w wyszukiwaniu. W Chacie ich się nie zmienia.">' + icon('sliders', 'icon-sm') + ' <span class="p18-cfg-l">Model i przepływ:</span><b>z ustawień projektu</b></a>' +
       '<span class="pj-toolbar-spacer"></span><button class="btn" type="button" data-p18-new>' + icon('plus') + '<span class="pj-btn-text">Nowa rozmowa</span></button>';
   }
   function preview(c) { var m = c.msgs[c.msgs.length - 1]; return m ? (m.role === 'user' ? 'Ty: ' : '') + plain(m.text).replace(/\n/g, ' ') : 'pusta rozmowa'; }
@@ -197,6 +197,7 @@
   }
   function msgsHtml() {
     var c = conv();
+    if (!items.length) return '<div class="pj-empty p18-empty">' + icon('database') + '<b>Chat nie ma jeszcze z czego odpowiadać</b><span>Odpowiedzi opierają się wyłącznie na elementach danych projektu, a ' + esc(PJ.project().name) + ' nie ma żadnych. Dodaj pliki, repozytorium lub stronę w Danych, poczekaj na przetworzenie i wróć tu z pytaniem.</span><div class="pj-actions"><a class="btn btn-primary btn-sm" data-same-tab href="p03-dane.html' + (PID === 'nextapp' ? '' : '?projekt=' + PID) + '">' + icon('database') + 'Dodaj dane</a></div></div>';
     if (!c || !c.msgs.length) return '<div class="pj-empty p18-empty">' + icon('message') + '<b>Zapytaj o dane projektu</b><span>Odpowiedź ma przypisy do elementów danych; klik otwiera fragment. Tytuł rozmowy powstanie z pierwszego pytania.</span><div class="pj-actions">' +
       (PID === 'nextapp' ? ['Jak działa import OPC przy dużych arkuszach?', 'Jakie role ma NextApp 2.5?', 'Jak eksportować raporty przez API?'] : items.slice(0, 3).map(function (it) { return 'Co zawiera „' + it.name + '”?'; })).map(function (s) { return '<button class="btn btn-sm" type="button" data-p18-ask="' + esc(s) + '">' + esc(s) + '</button>'; }).join('') + '</div></div>';
     var shown = c.msgs.slice(-HISTORY);

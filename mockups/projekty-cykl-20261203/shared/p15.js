@@ -12,12 +12,14 @@
   var body = doc.querySelector('[data-p15="body"]'), tool = doc.querySelector('[data-p15="tool"]');
   var CHANNEL = { email: 'e-mail', telefon: 'telefon', monitoring: 'monitoring' };
   var dashRender = null, countsLive = false;
-  // Module "Umowa i SLA" of a client project (?projekt=en|ec|wm|...): only the tickets of that project, a parent with its
+  // Module "Umowa i SLA" of a client project (?projekt=ec|wm|sw|...): only the tickets of that project, a parent with its
   // subprojects ("z podprojektami"). Without the parameter this is the SLA dashboard of the organisation (all clients).
   var scopeP = sc.param('projekt') ? D.project(sc.param('projekt')) : null;
   if (scopeP && scopeP.type === 'produkt') scopeP = null;
   if (scopeP && PJ.project().id !== scopeP.id) PJ.setProject(scopeP.id);
-  if (scopeP) PJ.setNav('mod:sla');
+  // A client parent (template klient) has no SLA module: the screen says where the module lives instead of showing another project's tickets
+  var noModule = !!scopeP && scopeP.modules.indexOf('sla') < 0;
+  if (scopeP) PJ.setNav(noModule ? 'mod:none' : 'mod:sla');
   var withChildren = !!(scopeP && scopeP.children.length);
   var TICKETS = scopeP ? D.ticketsOf(scopeP.id, true) : D.tickets;
   function openList() { return TICKETS.filter(function (t) { return !t.__closed; }); }
@@ -56,6 +58,7 @@
       '<label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p15="search" placeholder="Szukaj zgłoszenia" aria-label="Szukaj zgłoszenia" autocomplete="off" spellcheck="false"></label>' +
       '<span class="pj-toolbar-spacer"></span><span class="pj-toolbar-meta">stan na 03.12 10:30</span>' +
       '<button class="btn btn-primary" type="button" data-cmd="new.ticket">' + icon('plus') + '<span class="pj-btn-text">Zarejestruj zgłoszenie</span></button>';
+    if (scopeP) PJ.slaViews(tool, 'zgloszenia');
     var f = D.facts.sla, r = D.slaReport;
     body.innerHTML = '<div class="p15"><div class="p15-top"><div class="pj-kpis p15-kpis">' + GROUPS.map(function (g) {
       return '<button class="pj-kpi is-' + (g[2] === 'muted' ? 'mute' : g[2]) + '" type="button" data-group="' + g[0] + '" aria-pressed="false"><span class="pj-kpi-label">' + PJ.st(g[2], g[1]) + '</span><span class="pj-kpi-value"' + (scopeP ? '' : ' data-bind="' + g[3] + '"') + ' data-count>' + countOf(g[0]) + '</span><span class="pj-kpi-sub">' + esc(g[4] || 'wszystkie cele w terminie') + '</span></button>';
@@ -150,7 +153,7 @@
   function ticketScene() {
     var t = D.ticket('EC-118'), task = D.task(t.resolvedBy), cl = D.client(t.client), plan = D.plans[D.contract(cl.contract).plan];
     var tech = cl.contacts.filter(function (c) { return c.role === 'techniczny'; })[0];
-    tool.innerHTML = '<a class="btn btn-ghost btn-sm" href="p15-sla.html">' + icon('arrow-l') + 'Pulpit SLA</a><span class="pj-toolbar-meta">' + esc(cl.name) + ' · ' + esc(cl.contract) + ' · ' + esc(plan.name) + ' · kanał: ' + CHANNEL[t.channel] + '</span><span class="pj-toolbar-spacer"></span>' +
+    tool.innerHTML = '<a class="btn btn-ghost btn-sm" href="p15-sla.html">' + icon('arrow-l') + 'Pulpit SLA</a><span class="pj-toolbar-meta">' + esc(cl.name) + ' · <a class="pj-link" href="p14-umowy.html?umowa=' + esc(cl.contract) + '" data-tip="Umowa i plan SLA, z których liczą się zegary">' + esc(cl.contract) + ' · ' + esc(plan.name) + '</a> · kanał: ' + CHANNEL[t.channel] + '</span><span class="pj-toolbar-spacer"></span>' +
       '<button class="pj-icon-btn" type="button" data-menu="p15-ticket" data-ref="ticket:EC-118" aria-label="Więcej" data-tip="Więcej">' + icon('more') + '</button>' +
       '<button class="btn btn-primary" type="button" data-p15="update">' + icon('mail') + '<span class="pj-btn-text">Wyślij aktualizację e-mailem</span></button>';
     var c = t.clocks;
@@ -569,6 +572,31 @@
     bind(wanted && wanted.clientId && D.client(wanted.clientId) && D.client(wanted.clientId).contract ? wanted.clientId : MAIL.company);
     function isMail() { return cl.id === MAIL.company; }
     var lead = D.person('ps');
+    // The fix lives in the product project (code, branch, release), the ticket stays in the maintenance project: the task carries resolves: [ticket]
+    function taskFromTicketWindow() {
+      var r = st.done, prod = D.project('nextapp'), tkey = D.nextTaskKey(prod.id), devs = ['pz', 'ps', 'mn', 'kd'].map(function (id) { return D.person(id); }).filter(Boolean);
+      var w = PJ.window({ title: 'Utwórz zadanie ze zgłoszenia ' + key, icon: 'check-square', size: 'lg',
+        body: '<div class="pj-form"><label>Projekt</label><div><span class="pj-label">' + icon('package', 'icon-sm') + ' ' + esc(prod.fullName || prod.name) + '</span><span class="pj-form-hint">Poprawka powstaje w projekcie produktu; zgłoszenie zostaje w ' + esc(maint.fullName) + '.</span></div>' +
+          '<label>Tytuł *</label><input class="input" name="ttitle" value="' + esc(r.title) + '">' +
+          '<label>Priorytet</label><select class="select" name="tprio">' + ['P1', 'P2', 'P3', 'P4'].map(function (x) { return '<option' + (x === r.p ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>' +
+          '<label>Osoba</label><select class="select" name="twho">' + devs.map(function (d) { return '<option value="' + d.id + '"' + (d.id === lead.id ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select>' +
+          '<label>Opis</label><textarea class="textarea" name="tdesc" rows="5">Zgłoszenie klienta ' + esc(key) + ' (' + esc(cl.name) + ', ' + r.p + ').\nTermin rozwiązania liczy zegar SLA zgłoszenia; zadanie jest jego realizacją.</textarea></div>',
+        foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-p15n="mk">' + icon('plus') + 'Utwórz zadanie ' + tkey + '</button>',
+        onOpen: function (bd) {
+          bd.querySelector('[data-p15n="mk"]').addEventListener('click', function () {
+            var ttl = bd.querySelector('[name="ttitle"]').value.trim();
+            if (!ttl) { bd.querySelector('[name="ttitle"]').focus(); PJ.toast('Wpisz tytuł zadania', { tone: 'warn' }); return; }
+            var pr = PJ.procOfType('bug');
+            var t = D.addTask({ key: tkey, project: prod.id, createdBy: D.me, __new: true, type: 'bug', title: ttl, desc: bd.querySelector('[name="tdesc"]').value, proc: pr ? pr.id : null, step: pr ? pr.steps[0].id : null,
+              who: bd.querySelector('[name="twho"]').value, prio: bd.querySelector('[name="tprio"]').value, resolves: [key] });
+            r.taskKey = t.key; w.close();
+            var b = body.querySelector('[data-p15n-task]');
+            if (b) b.innerHTML = icon('check-square') + 'Zadanie ' + t.key;
+            PJ.toast('Utworzono ' + t.key + ' dla zgłoszenia ' + key, { action: { label: 'Otwórz zadanie', run: function () { location.href = 'p06-zadanie.html?zadanie=' + t.key; } },
+              undo: function () { D.removeTask(t.key); r.taskKey = null; if (b) b.innerHTML = icon('check-square') + 'Utwórz zadanie ze zgłoszenia'; } });
+          });
+        } });
+    }
     function bodyHtml() {
       var h = esc(MAIL.body);
       MAIL.marks.forEach(function (m) { h = h.split(esc(m[0])).join('<mark class="p15-hl" data-tip="' + esc('Użyte w szkicu: ' + m[1]) + '">' + esc(m[0]) + '</mark>'); });
@@ -611,7 +639,7 @@
         '<div class="pj-clocks">' + defs.map(function (d) { return '<div class="pj-clock-card"><span class="pj-clock-l">' + esc(d.label) + '</span>' + PJ.clock(d) + '<span class="due">termin ' + F.dt(d.due) + '</span></div>'; }).join('') + '</div>' +
         '<ul class="p15n-done-list"><li>' + icon('activity') + (st.ch === 'email' ? 'E-mail' : st.ch === 'telefon' ? 'Notatka z rozmowy' : 'Alarm') + ' zapisany jako aktywność w ' + esc(maint.fullName) + '</li>' +
         (r.ack ? '<li>' + icon('mail') + 'Potwierdzenie przyjęcia wysłane: ' + esc(r.ackTo) + '</li>' : '') + '<li>' + icon('workflow') + 'Krok Diagnoza: ' + esc(lead.name) + '</li><li>' + icon('timer') + 'Zegar reakcji liczy od ' + D.NOW.slice(11) + '</li></ul>' +
-        '<div class="pj-box-acts"><a class="btn btn-sm" href="p15-sla.html">' + icon('gauge') + 'Pulpit SLA</a><button class="btn btn-sm" type="button" data-p15n-next>' + icon('plus') + 'Zarejestruj następne</button></div></div>';
+        '<div class="pj-box-acts"><a class="btn btn-sm" href="p15-sla.html">' + icon('gauge') + 'Pulpit SLA</a><button class="btn btn-sm" type="button" data-p15n-task>' + icon('check-square') + (r.taskKey ? 'Zadanie ' + r.taskKey : 'Utwórz zadanie ze zgłoszenia') + '</button><button class="btn btn-sm" type="button" data-p15n-next>' + icon('plus') + 'Zarejestruj następne</button></div></div>';
     }
     tool.innerHTML = '<a class="btn btn-ghost btn-sm" href="p15-sla.html">' + icon('arrow-l') + 'Pulpit SLA</a><span class="pj-toolbar-meta">skrzynka ' + esc(MAIL.to) + ' · Koordynator zgłoszeń: ' + esc(D.person('rk').name) + '</span><span class="pj-toolbar-spacer"></span>' +
       '<button class="btn btn-primary" type="button" data-p15n-go>' + icon('check') + '<span class="pj-btn-text">Przyjmij zgłoszenie</span></button>';
@@ -634,6 +662,7 @@
       }
       if ((b = e.target.closest('[data-p15n-att]'))) { PJ.toast('Załącznik ' + b.getAttribute('data-p15n-att') + ' dołączy się do zgłoszenia i do aktywności', { icon: 'paperclip', tone: 'info' }); return; }
       if (e.target.closest('[data-p15n-next]')) { location.href = 'p15-sla.html?scene=nowe'; }
+      if (e.target.closest('[data-p15n-task]') && st.done) { if (st.done.taskKey) location.href = 'p06-zadanie.html?zadanie=' + st.done.taskKey; else taskFromTicketWindow(); }
     });
     body.addEventListener('change', function (e) {
       if (e.target.name !== 'contract' || st.done) return;
@@ -650,17 +679,30 @@
       var rep = f('reporter'), repP = rep ? D.entity(rep) : null, tech = contacts.filter(function (c) { return c.role === 'techniczny'; })[0];
       var r = { title: f('title'), p: MATRIX[st.sel[0]][st.sel[1]], reporter: repP ? repP.name : 'monitoring', ack: f('ack'), ackTo: repP ? repP.name : tech.name };
       st.done = r;
+      D.addTicket({ key: key, client: cl.id, p: r.p, title: r.title, o: { channel: st.ch, reported: D.NOW, step: 'diagnoza', who: lead.id, coordinator: 'rk', release: nextRelease().v } });
       var saved = formHost.innerHTML;
       formHost.innerHTML = doneHtml(r); PJ.hydrate(formHost);
       var btn = tool.querySelector('[data-p15n-go]');
       btn.setAttribute('aria-disabled', 'true'); btn.setAttribute('data-tip', key + ' jest już przyjęte');
       PJ.toast('Przyjęto ' + key + ' (' + r.p + '): zegar reakcji startuje ' + D.NOW.slice(11) + '; ' + (st.ch === 'email' ? 'e-mail' : st.ch === 'telefon' ? 'notatka' : 'alarm') + ' zapisany jako aktywność', { undo: function () {
-        st.done = null; formHost.innerHTML = saved; PJ.hydrate(formHost); btn.removeAttribute('aria-disabled'); btn.removeAttribute('data-tip');
+        D.removeTicket(key); st.done = null; formHost.innerHTML = saved; PJ.hydrate(formHost); btn.removeAttribute('aria-disabled'); btn.removeAttribute('data-tip');
       } });
     });
   }
 
-  if (sc.scene === 'zgloszenie') { PJ.setNav('org:sla'); ticketScene(); }
+  // Empty state of a project without the module: points to the subprojects that carry SLA and to the organisation dashboard
+  function noModuleScreen() {
+    var root = scopeP.parent || scopeP.id, carriers = D.projects.filter(function (x) { return x !== scopeP && (x.parent === root || x.id === root) && x.modules.indexOf('sla') >= 0; });
+    tool.innerHTML = '<span class="pj-toolbar-title">Umowa i SLA</span><span class="pj-toolbar-spacer"></span>';
+    body.innerHTML = '<div class="pj-empty">' + icon('gauge') + '<b>Projekt ' + esc(scopeP.fullName) + ' nie ma modułu Umowa i SLA</b>' +
+      '<span>' + (scopeP.template === 'realizacja' ? 'Wdrożeniowa część umowy (kamienie odbioru, faktury) jest w module <a class="pj-link" href="p33-finanse.html?projekt=' + scopeP.id + '">Finanse</a>. ' : '') + 'Zgłoszenia pod SLA i umowa serwisowa leżą w projektach utrzymania klienta' + (carriers.length ? ': ' + carriers.map(function (x) { return esc(x.fullName); }).join(', ') : ' utrzymania, których ten klient jeszcze nie ma') + '.</span>' +
+      '<div class="pj-actions">' + carriers.map(function (x) { return '<a class="btn btn-primary btn-sm" href="p15-sla.html?projekt=' + x.id + '">' + icon('gauge') + esc(x.fullName) + '</a>'; }).join('') +
+      '<a class="btn btn-sm" href="p15-sla.html">' + icon('briefcase') + 'Pulpit SLA wszystkich klientów</a>' +
+      '<a class="btn btn-sm" href="p04-ustawienia.html?projekt=' + scopeP.id + '">' + icon('settings') + 'Moduły projektu</a></div></div>';
+  }
+
+  if (noModule) noModuleScreen();
+  else if (sc.scene === 'zgloszenie') { PJ.setNav('org:sla'); ticketScene(); }
   else if (sc.scene === 'raport') reportScene();
   else if (sc.scene === 'nowe') newScene();
   else {

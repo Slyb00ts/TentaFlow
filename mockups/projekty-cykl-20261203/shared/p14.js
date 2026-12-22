@@ -44,11 +44,20 @@
   };
 
   // ----- local state: drafts of new contracts, annex drafts, ended contracts, contact edits -----
-  var drafts = [], localVersions = {}, ended = {}, query = '', filters = {};
-  var all = function () { return D.contracts.concat(drafts); };
+  var localVersions = {}, ended = {}, query = '', filters = {};
+  var all = function () { return D.contracts; };
   function byId(id) { return all().filter(function (c) { return c.id === id; })[0] || null; }
   var wanted = sc.param('umowa') || (sc.scene === 'zakoncz' ? 'UM-2024-012' : sc.scene === 'aneks' ? 'UM-2025-031' : PJ.ui.get('contract', 'UM-2025-031'));
   var sel = byId(wanted) ? wanted : 'UM-2025-031';
+  // Module "Umowa i SLA" of a project (?projekt=): the one contract of that project's client, without the list of all contracts
+  var scopeP = sc.param('projekt') ? D.project(sc.param('projekt')) : null;
+  var scopeC = scopeP && scopeP.client ? D.contracts.filter(function (c) { return D.client(c.client).id === D.client(scopeP.client).id; })[0] : null;
+  if (scopeC) {
+    sel = scopeC.id;
+    if (PJ.project().id !== scopeP.id) PJ.setProject(scopeP.id);
+    PJ.setNav('mod:sla');
+    PJ.slaViews(doc.querySelector('.pj-toolbar'), 'umowa');
+  }
 
   // =============================================================================
   // Helpers
@@ -203,6 +212,7 @@
       ['Szansa w Sprzedaży', deal ? '<button class="pj-link" type="button" data-p14-deal="' + deal.id + '" data-peek="deal:' + deal.id + '">' + esc(deal.title) + '</button><span class="pj-muted">' + esc(deal.stage) + '</span>' : '<span class="pj-muted">brak</span>'],
       ['Handlowiec', PJ.who(k.owner || 'kw', { size: 'sm' })]
     ];
+    if (deal && deal.stage === 'wygrana' && !deal.project) rows.splice(rows.length - 1, 0, ['Projekt', '<a class="pj-link" href="p35-nowy-projekt.html?szansa=' + deal.id + '">Utwórz projekt z tej szansy</a><span class="pj-muted">szansa wygrana, projektu jeszcze nie ma</span>']);
     var billing = k.billing ? '<details class="p14-billing"><summary>' + icon('chevron-r') + 'Warunki rozliczenia godzin (' + k.billing.lines.length + ')</summary><ul>' + k.billing.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul></details>' : '';
     return '<section class="p14-part" data-part-id="handlowa">' +
       partHead('Część handlowa', 'briefcase', icon('lock') + 'tylko odczyt · edytuje Sprzedaż', '<button class="btn btn-sm" type="button" data-p14="edit-sales" data-ref="' + esc(c.id) + '">' + icon('external') + 'Edytuj w Sprzedaży</button>') +
@@ -247,7 +257,7 @@
     return (list.map(function (x) {
       var id = x.person.replace(/^person:/, ''), p = D.person(id), isSec = x.role === 'bezpieczeństwa';
       return '<div class="p14-contact' + (isSec ? ' is-sec' : '') + '"><span class="pj-av is-none is-sm">' + icon(isSec ? 'shield' : 'user') + '</span>' +
-        '<span class="cell-2"><span class="cell-title">' + personBtn(x.person) + ' <span class="p14-role">' + esc(x.role) + '</span></span><span class="cell-sub">' + esc(p ? p.title : '') + ' · ' + esc(x.email) + '</span></span>' +
+        '<span class="cell-2"><span class="cell-title">' + (personBtn(x.person) || esc(x.name)) + ' <span class="p14-role">' + esc(x.role) + '</span></span><span class="cell-sub">' + esc(p ? p.title : '') + ' · ' + esc(x.email) + '</span></span>' +
         '<button class="pj-icon-btn is-sm" type="button" data-copy="' + esc(x.email) + '" data-copy-label="Adres skopiowany" aria-label="Kopiuj adres" data-tip="Kopiuj adres">' + icon('copy') + '</button>' +
         '<button class="pj-icon-btn is-sm" type="button" data-menu="p14-contact" data-ref="' + esc(c.id + '|' + id) + '" aria-label="Akcje kontaktu" aria-haspopup="menu">' + icon('more') + '</button></div>';
     }).join('') || '<div class="pj-muted p14-small">Brak kontaktów umowy.</div>') +
@@ -394,10 +404,10 @@
     if (t.closest('[data-menu], [data-copy], [data-entity]')) return;
     if ((n = t.closest('[data-p14-company]'))) { showCompany(n.getAttribute('data-p14-company')); return; }
     if ((n = t.closest('[data-p14-person]'))) { showPerson(n.getAttribute('data-p14-person')); return; }
-    if ((n = t.closest('[data-p14-deal]'))) { salesToast('Szansa „' + D.deal(n.getAttribute('data-p14-deal')).title + '” otwiera się w Sprzedaży'); return; }
+    if ((n = t.closest('[data-p14-deal]'))) { location.href = 'p37-szansa.html?szansa=' + n.getAttribute('data-p14-deal'); return; }
     if ((n = t.closest('[data-p14-version]'))) { var vv = n.getAttribute('data-p14-version').split('|'); showVersion(vv[0], +vv[1]); return; }
     if ((n = t.closest('[data-p14-jump]'))) { jump(n.getAttribute('data-p14-jump')); return; }
-    if ((n = t.closest('[data-p14="edit-sales"]'))) { salesToast('Część handlowa ' + n.getAttribute('data-ref') + ' (wartość, okres, odnowienie, fakturowanie) edytuje się w Sprzedaży → Umowy i odnowienia'); return; }
+    if ((n = t.closest('[data-p14="edit-sales"]'))) { var ec = D.contract(n.getAttribute('data-ref')); if (ec && ec.commercial && ec.commercial.deal) { location.href = 'p37-szansa.html?szansa=' + ec.commercial.deal.replace(/^deal:/, ''); return; } salesToast('Część handlowa ' + n.getAttribute('data-ref') + ' (wartość, okres, odnowienie, fakturowanie) edytuje się w Sprzedaży → Umowy i odnowienia'); return; }
     if ((n = t.closest('[data-p14="annex"]'))) { openAnnex(n.getAttribute('data-ref'), { preset: n.getAttribute('data-preset') }); return; }
     if (t.closest('[data-p14="clear"]')) { query = ''; doc.querySelector('[data-p14="search"]').value = ''; chips.clear(); return; }
     if ((n = t.closest('[data-contract]'))) pick(n.getAttribute('data-contract'));
@@ -559,7 +569,7 @@
   // =============================================================================
   // Window: new contract (company from Kontakty, type, SLA plan template, contacts of the contract)
   // =============================================================================
-  function nextNumber() { var n = 8 + drafts.length; return 'UM-2026-' + ('00' + n).slice(-3); }
+  function nextNumber() { var n = D.contracts.reduce(function (m, k) { var x = /^UM-2026-(\d+)$/.exec(k.id); return x ? Math.max(m, +x[1]) : m; }, 0) + 1; return 'UM-2026-' + ('00' + n).slice(-3); }
   function openNew(o) {
     o = o || {};
     var no = nextNumber(), st = { co: o.company || 'szpital', type: o.type || 'mieszana', tpl: 'standard', q: '' };
@@ -575,6 +585,7 @@
       var co = D.company(st.co), cur = {};
       (co.contacts || []).forEach(function (x) { cur[x.person] = x.role; });
       if (st.co === 'szpital') cur['person:wieczorek'] = 'eskalacyjny';
+      if (!(co.persons || []).length) return '<div class="p14-nc-row"><span class="cell-2"><span class="cell-title">Firma nie ma jeszcze osób w Kontaktach</span><span class="cell-sub">wpisz kontakt bezpieczeństwa; osoba trafi do umowy, a do Kontaktów dodasz ją osobno</span></span></div><div class="pj-form p14-new-form"><label for="p14-nn">Imię i nazwisko</label><input class="input" id="p14-nn" data-nc-newname autocomplete="off"><label for="p14-ne">E-mail</label><input class="input" id="p14-ne" data-nc-newmail type="email" autocomplete="off"></div>';
       return (co.persons || []).map(function (pid) {
         var p = D.person(pid), r = cur['person:' + pid] || '';
         return '<div class="p14-nc-row"><span class="cell-2"><span class="cell-title">' + esc(p.name) + '</span><span class="cell-sub">' + esc(p.title) + ' · ' + esc(p.email) + '</span></span><select class="select" data-nc-person="' + pid + '" aria-label="Rola ' + esc(p.name) + '"><option value="">bez roli</option>' + ROLES.map(function (x) { return '<option' + (x === r ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>';
@@ -582,7 +593,7 @@
     }
     function dealsHtml() {
       var ds = D.deals.filter(function (d) { return d.company === 'company:' + st.co; });
-      return '<select class="select" name="deal"><option value="">bez szansy (umowa bez Sprzedaży)</option>' + ds.map(function (d) { return '<option value="' + d.id + '"' + (d.id === 'sz-bms' ? ' selected' : '') + '>' + esc(d.title) + ' · ' + esc(d.stage) + '</option>'; }).join('') + '</select>';
+      return '<select class="select" name="deal"><option value="">bez szansy (umowa bez Sprzedaży)</option>' + ds.map(function (d) { return '<option value="' + d.id + '"' + (d.id === (o.deal || (st.co === 'szpital' ? 'sz-bms' : '')) ? ' selected' : '') + '>' + esc(d.title) + ' · ' + esc(d.stage) + '</option>'; }).join('') + '</select>';
     }
     var w = PJ.window({ title: 'Nowa umowa ' + no, icon: 'contract', size: 'lg',
       body: '<div class="p14-new">' +
@@ -603,6 +614,7 @@
       foot: '<span class="p14-foot-note">' + icon('info', 'icon-sm') + 'Szkic nie uruchamia zegarów SLA, dopóki umowa nie obowiązuje</span><button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-nc="create">' + icon('check') + 'Utwórz szkic umowy</button>',
       onOpen: function (bd) {
         function q(s) { return bd.querySelector(s); }
+        var on = q('.p14-pick.is-on'); if (on) on.scrollIntoView({ block: 'nearest' });
         function prev() {
           var p = D.plans[q('input[name="tpl"]:checked').value];
           q('[data-nc="tplprev"]').innerHTML = matrixHtml(p) + '<div class="p14-small pj-muted">Kredyt: ' + esc(p.credit) + ' · pauzy: ' + esc(p.pauses.join(', ')) + ' · ostrzeżenie przy ' + p.warnAt + '%. Wartości zmienisz w szkicu przed podpisaniem.</div>';
@@ -627,8 +639,11 @@
           if (!from || !to || to <= from) { q('[name="to"]').classList.add('is-invalid'); PJ.toast('Podaj okres umowy w formacie dd.mm.rrrr (koniec po początku)', { tone: 'warn' }); return; }
           var contacts = [];
           bd.querySelectorAll('[data-nc-person]').forEach(function (s) { if (s.value) { var p = D.person(s.getAttribute('data-nc-person')); contacts.push({ person: 'person:' + p.id, role: s.value, name: p.name, email: p.email }); } });
+          var nn = q('[data-nc-newname]'), ne = q('[data-nc-newmail]');
+          if (nn && nn.value.trim() && /^\S+@\S+\.\S+$/.test(ne.value.trim())) contacts.push({ person: 'person:nowy-' + st.co, role: 'bezpieczeństwa', name: nn.value.trim(), email: ne.value.trim() });
           if (hasService && !contacts.some(function (x) { return x.role === 'bezpieczeństwa'; })) {
             bd.querySelectorAll('[data-nc-person]').forEach(function (s) { s.classList.add('is-invalid'); });
+            if (nn) { nn.classList.add('is-invalid'); ne.classList.add('is-invalid'); }
             PJ.toast('Wskaż kontakt bezpieczeństwa (wymagany dla CRA)', { tone: 'warn' }); return;
           }
           var pk = q('input[name="tpl"]:checked').value, co = D.company(st.co), dealId = q('[name="deal"]').value;
@@ -639,18 +654,17 @@
               escalation: [['RK', 'Koordynator zgłoszeń'], ['AK', 'PM']], contacts: contacts } : null,
             implementation: t.parts.indexOf('wdrozeniowa') >= 0 ? { annex: 'umowa (szkic)', project: null, milestones: [], golive: null } : null };
           w.close();
-          drafts.push(c); pick(c.id);
+          D.addContract(c); pick(c.id);
           PJ.toast('Utworzono szkic ' + no + ' · ' + co.short + ' · ' + t.label.toLowerCase() + (hasService ? ' · ' + D.plans[pk].name : ''), { undo: function () { removeDraft(c, true); } });
         });
       } });
   }
   function removeDraft(c, silent) {
-    var i = drafts.indexOf(c);
-    if (i < 0) return;
-    drafts.splice(i, 1);
+    if (!c.draft || !D.contract(c.id)) return;
+    D.removeContract(c.id);
     if (sel === c.id) sel = 'UM-2025-031';
     PJ.ctx(null); render();
-    if (!silent) PJ.toast('Odrzucono szkic ' + c.id, { undo: function () { drafts.splice(i, 0, c); pick(c.id); } });
+    if (!silent) PJ.toast('Odrzucono szkic ' + c.id, { undo: function () { D.addContract(c); pick(c.id); } });
   }
 
   // =============================================================================
@@ -776,7 +790,7 @@
   PJ.on('project', function (p) { if (p && p.contract && p.contract !== sel) pick(p.contract); });
 
   render();
-  if (sc.scene === 'nowa') openNew({ company: 'szpital', type: 'mieszana' });
+  if (sc.scene === 'nowa') openNew({ company: sc.param('firma') || 'szpital', type: 'mieszana', deal: sc.param('szansa') });
   else if (sc.scene === 'aneks') openAnnex('UM-2025-031');
   else if (sc.scene === 'zakoncz') openEnd(byId('UM-2024-012'));
 })();

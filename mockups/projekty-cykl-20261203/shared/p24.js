@@ -52,6 +52,14 @@
     { id: 'w8', ref: 'ticket:EC-116', m: [30, 0, 0, 0, 0], note: 'Energetyka: suma mocy w raporcie dziennym, poprawka konfiguracji' },
     { id: 'w9', ref: null, label: 'Spotkania zespołu', sub: 'daily, przegląd architektury', m: [15, 15, 75, 15, 0] }
   ];
+  // time logged on task cards (D.logTime) lands in the week of that person: the same records the card sums up
+  D.timeLog().forEach(function (e) {
+    var i = DAYS.map(function (d) { return d[0]; }).indexOf(e.at.slice(0, 10)), ref = 'task:' + e.task;
+    if (e.who !== 'mn' || i < 0 || !D.entity(ref)) return;
+    var r = WEEK.filter(function (x) { return x.ref === ref; })[0];
+    if (!r) { r = { id: 'wk-' + e.task, ref: ref, m: [0, 0, 0, 0, 0], note: 'czas zalogowany w karcie zadania' }; WEEK.push(r); }
+    r.m[i] += e.min; r.card = (r.card || 0) + e.min;
+  });
   var week = { state: 'otwarty', counter: { row: 'w1', sec: 85 * 60 + 12, on: true, timer: 0 } };
   function rowTotal(r) { return r.m.reduce(function (a, b) { return a + b; }, 0); }
   function dayTotal(i) { return WEEK.reduce(function (a, r) { return a + r.m[i]; }, 0); }
@@ -180,7 +188,8 @@
       '<div class="p24-grid-wrap"><table class="p24-grid"><thead><tr><th class="p24-c-task">Zadanie</th>' + DAYS.map(function (d, i) { return '<th class="p24-c-day' + (i === TODAY ? ' is-today' : '') + '">' + d[1] + ' <span>' + F.date(d[0]) + '</span></th>'; }).join('') + '<th class="p24-c-sum">Razem</th><th class="p24-c-more"></th></tr></thead>' +
       '<tbody>' + visibleRows().map(rowHtml).join('') + '</tbody>' +
       '<tfoot><tr><td class="p24-c-task">' + (onlyProject ? 'Dzień (wszystkie projekty)' : 'Dzień') + '</td>' + DAYS.map(function (d, i) { var t = dayTotal(i); return '<td class="p24-c-day' + (i === TODAY ? ' is-today' : '') + '"><b data-p24-day="' + i + '">' + (i > TODAY ? '-' : hm(t)) + '</b><span class="p24-day-bar"><i style="--p:' + Math.min(1, t / 480).toFixed(3) + '"></i></span></td>'; }).join('') + '<td class="p24-c-sum"><b data-p24="sum">' + hm(total) + '</b></td><td></td></tr></tfoot></table></div>' +
-      '<div class="p24-legend">' + icon('info', 'icon-sm') + 'Klik w komórkę zmienia czas (np. 1:30, 1,5 albo 90m). Wpisy na zgłoszeniach klientów trafiają do rozliczenia umowy projektu, w którym jest zgłoszenie.</div></div></div>';
+      (visibleRows().length ? '' : '<div class="pj-empty">' + icon('timer') + '<b>Brak wpisów czasu w projekcie ' + esc(PJ.project().name) + ' w tym tygodniu</b><span>Czas wpisujesz tu przyciskiem „Dodaj wpis” albo w karcie zadania (sekcja Czas, „Zaloguj czas”). Wyłącz filtr „Tylko ' + esc(PJ.project().key || PJ.project().name) + '”, aby zobaczyć cały tydzień.</span></div>') +
+      '<div class="p24-legend">' + icon('info', 'icon-sm') + '<span>Klik w komórkę zmienia czas (np. 1:30, 1,5 albo 90m). Wiersze to zadania z <a class="pj-link" href="p05-zadania.html">tablicy</a> przypisane do osoby oraz zgłoszenia klientów, na których pracowała; nazwa wiersza otwiera szczegóły z linkiem do karty zadania (sekcja Czas, tam też szacunek). Wpisy na zgłoszeniach klientów trafiają do rozliczenia umowy projektu (<a class="pj-link" href="p14-umowy.html">Umowy i SLA</a>).</span></div></div></div>';
     if (c.on) startCounter();
   }
   function rowHtml(r) {
@@ -252,7 +261,7 @@
   function rowCtx(id) {
     var r = WEEK.filter(function (x) { return x.id === id; })[0], t = rowTitle(r), task = r.ref && r.ref.indexOf('task:') === 0 ? D.entity(r.ref) : null;
     PJ.ctx({ type: 'Wpis czasu · tydzień 49', icon: 'timer', key: t.k, title: t.t, sub: esc(t.sub), ref: r.ref || undefined, menu: function () { return rowMenu(id); }, tabs: [{ id: 'wpisy', label: 'Wpisy', render: function () {
-      return '<dl class="pj-props"><dt>Razem</dt><dd><b>' + dur(rowTotal(r)) + '</b></dd>' + (r.est ? '<dt>Szacunek</dt><dd>' + dur(r.est) + ' zadania</dd>' : '') + (task ? '<dt>Krok</dt><dd>' + esc(PJ.stepLabel(task.proc, task.step)) + '</dd>' : '') + (r.ref && r.ref.indexOf('ticket:') === 0 ? '<dt>Rozliczenie</dt><dd>pula umowy ' + esc(D.entity(r.ref).client === 'energetyka' ? 'UM-2025-031' : D.client(D.entity(r.ref).client).contract) + '</dd>' : '') + '<dt>Opis</dt><dd>' + esc(r.note || r.sub || '') + '</dd></dl>' +
+      return '<dl class="pj-props"><dt>Razem</dt><dd><b>' + dur(rowTotal(r)) + '</b></dd>' + (r.est ? '<dt>Szacunek</dt><dd>' + dur(r.est) + ' zadania</dd>' : '') + (task ? '<dt>Krok</dt><dd>' + esc(PJ.stepLabel(task.proc, task.step)) + '</dd><dt>Karta</dt><dd><button class="pj-link" type="button" data-open-tab="' + r.ref + '">Otwórz kartę zadania ' + esc(task.key) + '</button>' + (r.card ? ' <span class="pj-muted">· w tym ' + dur(r.card) + ' zalogowane w karcie</span>' : '') + '</dd>' : '') + (r.ref && r.ref.indexOf('ticket:') === 0 ? '<dt>Rozliczenie</dt><dd>pula umowy ' + esc(D.entity(r.ref).client === 'energetyka' ? 'UM-2025-031' : D.client(D.entity(r.ref).client).contract) + '</dd>' : '') + '<dt>Opis</dt><dd>' + esc(r.note || r.sub || '') + '</dd></dl>' + (task ? '<div class="pj-actions"><a class="btn btn-sm" data-same-tab href="p06-zadanie.html?zadanie=' + task.key + '">' + icon('board') + 'Karta zadania ' + task.key + '</a></div>' : r.ref && r.ref.indexOf('ticket:') === 0 ? '<div class="pj-actions"><a class="btn btn-sm" href="p15-sla.html">' + icon('briefcase') + 'Zgłoszenie w pulpicie SLA</a></div>' : '') +
         '<section><div class="pj-sec-title">' + icon('calendar') + 'Dni</div>' + DAYS.map(function (d, i) { return r.m[i] ? '<div class="pj-row is-static"><span class="cell-2"><span class="cell-title">' + d[1] + ' ' + F.date(d[0]) + '</span><span class="cell-sub">' + (r.id === week.counter.row && i === TODAY ? 'licznik od 09:05' : 'wpis ręczny') + '</span></span><span class="pj-row-meta"><b>' + hm(r.m[i]) + '</b></span></div>' : ''; }).join('') + '</section>';
     } }] });
   }
@@ -297,7 +306,7 @@
   // Approvals (PM)
   // =============================================================================
   function renderApprovals() {
-    body.innerHTML = '<div class="p24-appr"><div class="p24-appr-note">' + icon('info', 'icon-sm') + 'Zatwierdzenie blokuje wpisy tygodnia. Lista pokazuje tylko to, co wymaga uwagi przy zatwierdzaniu; nie porównuje osób.</div><div class="p24-appr-t"></div></div>';
+    body.innerHTML = '<div class="p24-appr"><div class="p24-appr-note">' + icon('info', 'icon-sm') + 'Tygodnie wysyłają osoby z widoku Tydzień („Wyślij tydzień”); zatwierdzenie blokuje ich wpisy. Lista pokazuje tylko to, co wymaga uwagi przy zatwierdzaniu; nie porównuje osób.</div><div class="p24-appr-t"></div></div>';
     approvals = PJ.table(body.querySelector('.p24-appr-t'), {
       name: 'p24-zatw', label: 'Tygodnie do zatwierdzenia', rows: TEAM, selectable: true, rowHeight: 52,
       columns: [
@@ -364,7 +373,7 @@
       '<div class="pj-kpis"><div class="pj-kpi"><span class="pj-kpi-label">' + icon('target') + 'Szacunek Sprintu 49</span><span class="pj-kpi-value">' + Math.round(sumE / 60) + ' <small>h</small></span><span class="pj-kpi-sub">' + rows.length + ' zadań z szacunkiem</span></div>' +
       '<div class="pj-kpi"><span class="pj-kpi-label">' + icon('timer') + 'Wykonano</span><span class="pj-kpi-value">' + Math.round(sumA / 60) + ' <small>h</small></span><span class="pj-kpi-sub">' + devHtml(sumE, sumA) + ' względem szacunku</span></div>' +
       Object.keys(byType).map(function (k) { var b = byType[k]; return '<div class="pj-kpi"><span class="pj-kpi-label">' + PJ.typeBadge(k) + '</span><span class="pj-kpi-value">' + devHtml(b.est, b.act) + '</span><span class="pj-kpi-sub">' + b.n + ' ' + PJ.plural(b.n, 'zadanie', 'zadania', 'zadań') + ' · ' + Math.round(b.est / 60) + ' h szacunku</span></div>'; }).join('') + '</div>' +
-      '<div class="pj-box p24-norank">' + icon('users') + '<span>Porównanie dotyczy zadań i ich typów. Ekran nie pokazuje zestawień ani rankingów osób; szacunek służy do planowania następnego sprintu.' + (hidden ? ' ' + hidden + ' zadanie poufne ukryte.' : '') + '</span></div>' +
+      '<div class="pj-box p24-norank">' + icon('users') + '<span>Porównanie dotyczy zadań i ich typów. Ekran nie pokazuje zestawień ani rankingów osób; szacunek służy do planowania następnego sprintu. Szacunek pochodzi z karty zadania (sekcja Czas: punkty i godziny; klik w klucz otwiera kartę), a „Wykonano” to suma wpisów czasu wszystkich osób z widoku Tydzień.' + (hidden ? ' ' + hidden + ' zadanie poufne ukryte.' : '') + '</span></div>' +
       '<table class="pj-matrix p24-est-t"><colgroup><col><col class="p24-w-step"><col class="p24-w-num"><col class="p24-w-num"><col class="p24-w-dev"></colgroup><thead><tr><th>Zadanie</th><th>Krok</th><th class="is-num">Szacunek</th><th class="is-num">Wykonano</th><th class="is-num">Różnica</th></tr></thead><tbody>' +
       rows.slice().sort(function (a, b) { return (b.act - b.est) / b.est - (a.act - a.est) / a.est; }).map(function (x) { var t = D.task(x.key); return '<tr><td><span class="cell-2"><span class="cell-title"><button class="pj-key" type="button" data-open-tab="task:' + x.key + '" data-peek="task:' + x.key + '">' + x.key + '</button> ' + esc(t.title) + '</span><span class="cell-sub">' + esc(D.typeLabel[x.type]) + ' · ' + esc(x.module) + (x.why ? ' · ' + esc(x.why) : '') + '</span></span></td><td class="p24-small">' + esc(x.step) + '</td><td class="is-num">' + hm(x.est) + '</td><td class="is-num">' + hm(x.act) + '</td><td class="is-num"><span class="p24-devcell">' + barHtml(x.est, x.act) + devHtml(x.est, x.act) + '</span></td></tr>'; }).join('') + '</tbody></table></div></div>';
   }
@@ -390,7 +399,7 @@
     e.forEach(function (x) { var b = byKey[x.key] = byKey[x.key] || { key: x.key, pool: 0, product: 0, order: 0, who: {}, rows: [] }; b[x.kind] += x.min; b.who[x.who] = 1; b.rows.push(x); });
     var keys = Object.keys(byKey).sort(function (a, b) { return a.indexOf('ZL-') === 0 ? 1 : b.indexOf('ZL-') === 0 ? -1 : a < b ? 1 : -1; });
     body.innerHTML = '<div class="pj-body-scroll"><div class="p24-bill">' + head +
-      '<div class="pj-kpis"><div class="pj-kpi"><span class="pj-kpi-label">' + icon('gauge') + 'Pula grudnia</span><span class="pj-kpi-value">' + dur(pool) + '</span><span class="pj-kpi-sub">z ' + dur(terms.pool) + ' · ' + Math.round(pool / terms.pool * 100) + '% · stan na 03.12 10:30</span><span class="pj-progress p24-pool"><i style="--p:' + Math.min(1, pool / terms.pool).toFixed(3) + '"></i></span></div>' +
+      '<div class="pj-kpis"><div class="pj-kpi"><span class="pj-kpi-label">' + icon('gauge') + 'Pula grudnia</span><span class="pj-kpi-value">' + dur(pool) + '</span><span class="pj-kpi-sub">z ' + dur(terms.pool) + ' · ' + Math.round(pool / terms.pool * 100) + '% · na 03.12</span><span class="pj-progress p24-pool"><i style="--p:' + Math.min(1, pool / terms.pool).toFixed(3) + '"></i></span></div>' +
       '<div class="pj-kpi"><span class="pj-kpi-label">' + icon('contract') + 'Ponad pulę</span><span class="pj-kpi-value">' + money(Math.ceil(over / 15) * 15 / 60 * terms.rate) + '</span><span class="pj-kpi-sub">' + (over ? dur(over) + ' × ' + terms.rate + ' zł/h' : 'w puli') + '</span></div>' +
       '<div class="pj-kpi"><span class="pj-kpi-label">' + icon('package') + 'Nie obciąża klienta</span><span class="pj-kpi-value">' + dur(product) + '</span><span class="pj-kpi-sub">poprawki produktu i wydania</span></div>' +
       (order ? '<div class="pj-kpi"><span class="pj-kpi-label">' + icon('file-text') + 'Zlecenia poza SLA</span><span class="pj-kpi-value">' + money(order / 60 * terms.rate) + '</span><span class="pj-kpi-sub">' + dur(order) + ' · ZL-2026-12</span></div>' : '') + '</div>' +

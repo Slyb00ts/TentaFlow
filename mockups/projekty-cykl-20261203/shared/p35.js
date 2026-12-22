@@ -6,7 +6,9 @@
 // Functions of the current Projekty kept here (funkcje-obecnych-projektow.md, kreator): name, key prefix with a suggestion from the
 // name, description, template, modules with dependencies, team with functions, project administrator and expiry; subproject with
 // inherited modules, task types and the private switch; company of Kontakty with "Nowa firma" by NIP (from P02 "nowy").
-// Scenes: dokumenty (default) | handlowy | realizacja | rnd | brak-rol | podsumowanie. Parameters: ?szablon=, ?rodzic=, ?szansa=.
+// Scenes: dokumenty (default) | realizacja | rnd | brak-rol | podsumowanie. Parameters: ?szablon=, ?rodzic=, ?szansa=.
+// A client has one "Projekt klienta" (template klient) that is never picked here: a realisation or maintenance of a client goes under it,
+// and the first one of a client creates it with the project.
 (function () {
   'use strict';
   var PJ = window.PJ, D = PJ.D, F = D.fmt, esc = PJ.esc, icon = PJ.icon, doc = document;
@@ -32,17 +34,17 @@
   var TPL = {};
   D.templates.forEach(function (t) { TPL[t.id] = t; });
   // the role catalogue area of each module, for a matrix cell the template does not set (a module switched on later)
-  var AREA = { dane: 'dane', chat: 'chat', dokumentacja: 'dokumentacja', zadania: 'zadania', sprinty: 'tablica', roadmapa: 'roadmapa', czas: 'zadania', repozytoria: 'repo', wydania: 'wydania',
+  var AREA = { dane: 'dane', chat: 'chat', dokumentacja: 'dokumentacja', zadania: 'zadania', sprinty: 'tablica', rytm: 'zadania', wymagania: 'roadmapa', roadmapa: 'roadmapa', czas: 'zadania', repozytoria: 'repo', wydania: 'wydania',
     testy: 'testy', bezpieczenstwo: 'bezp', cra: 'bezp', sla: 'klient', szanse: 'sprzedaz', oferty: 'sprzedaz', aktywnosci: 'klient', finanse: 'finanse', ml: 'dane', agenci: 'ustawienia' };
   // how a slot of the template is named in this template (założenia 2.2: R&D and ML have a leader, a product has its owner)
   function slotLabel(fn, tid) {
     if (fn === 'PM') return tid === 'rnd' || tid === 'ml' ? 'Lider (PM)' : tid === 'produkt' ? 'PM (właściciel produktu)' : tid === 'pusty' ? 'Właściciel (PM)' : 'PM';
-    if (fn === 'Developer') return tid === 'handlowy' ? 'Osoby realizacji (presales)' : tid === 'realizacja' || tid === 'utrzymanie' ? 'Osoby realizacji' : 'Developerzy';
+    if (fn === 'Developer') return tid === 'realizacja' || tid === 'utrzymanie' ? 'Osoby realizacji' : 'Developerzy';
     return { 'Handlowiec': 'Handlowcy', 'Tester': 'Testerzy', 'Designer': 'Projektanci', 'Security / PSO': 'Security', 'DevOps': 'DevOps' }[fn] || fn;
   }
-  var SINGLE = { 'PM': 1, 'Opiekun handlowy': 1, 'Koordynator zgłoszeń': 1, 'Release Manager': 1 };
+  var SINGLE = { 'PM': 1, 'Koordynator zgłoszeń': 1, 'Release Manager': 1 };
   // the person's own function that best fits a slot (suggestions first)
-  var FIT = { 'Opiekun handlowy': ['Handlowiec', 'Opiekun handlowy'], 'PM': ['PM', 'Dyrektor Działu Realizacji'] };
+  var FIT = { 'PM': ['PM', 'Dyrektor Działu Realizacji'] };
   function reqLabel(r, tid) { return r === 'dzial' ? 'dział' : TPL[tid].sharingOnly || tid === 'pusty' ? 'właściciel' : slotLabel(r, tid); }
 
   // =============================================================================
@@ -93,6 +95,16 @@
   function tpl() { return TPL[st.template]; }
   function sharing() { return !!tpl().sharingOnly; }
   function parentP() { return st.parent ? D.project(st.parent) : null; }
+  function clientProject(coId) { return D.projects.filter(function (x) { return x.template === 'klient' && !x.parent && x.clientId === coId; })[0] || null; }
+  function underClient() { return st.template === 'realizacja' || st.template === 'utrzymanie'; }
+  // a realisation or maintenance of a client goes under the client's project when it exists (the user can still clear the parent)
+  function syncClientParent() {
+    var cp = underClient() && !st.parent && st.client ? clientProject(st.client) : null;
+    if (!cp) return;
+    st.parent = cp.id; st.inh = {}; st.inherit = { people: true, access: true, modules: false, client: true, types: true };
+  }
+  // the first realisation or maintenance of a client brings its Projekt klienta as the parent
+  function needsClientProject() { var c = clientId(); return underClient() && !parentP() && !!c && !clientProject(c); }
   // slots of the template: required functions first, then the other functions of its matrix (observers are shared, not slotted)
   function slotsOf(tid) {
     var t = TPL[tid], req = t.requiredRoles.filter(function (r) { return r !== 'dzial'; });
@@ -312,7 +324,7 @@
     var p = parentP();
     var deal = st.deal ? D.deal(st.deal) : null;
     host.innerHTML = (deal ? dealBox(deal) : p ? '<div class="p35-note">' + icon('merge') + '<span>Podprojekt w <b>' + esc(p.fullName) + '</b>. Szablon podprojektu wynika z procedur organizacji, np. Realizacja i Utrzymanie po wygranej.</span></div>' : '') +
-      '<div class="p35-tpls" role="radiogroup" aria-label="Szablon projektu">' + D.templates.map(function (t) {
+      '<div class="p35-tpls" role="radiogroup" aria-label="Szablon projektu">' + D.templates.filter(function (t) { return t.id !== 'klient'; }).map(function (t) {
         var on = t.id === st.template;
         return '<button class="p35-tpl' + (on ? ' is-on' : '') + '" type="button" role="radio" aria-checked="' + on + '" data-tpl-pick="' + t.id + '" data-tip="' + esc(tplTip(t)) + '" data-tip-wide>' +
           '<span class="p35-tpl-top"><span class="cell-ico" data-tpl="' + t.id + '">' + icon(t.icon) + '</span><span class="p35-tpl-name">' + esc(t.label) + '</span><span class="p35-tpl-check">' + icon('check') + '</span></span>' +
@@ -324,7 +336,7 @@
   function dealBox(deal) {
     var co = companyOf(deal.company);
     return '<div class="p35-note is-deal">' + icon('trending-up') + '<span>Wypełnione z szansy <b>' + esc(deal.title) + '</b>: klient ' + esc(co.short) + ', zespół szansy (' + deal.team.length + ') i nazwa. ' + F.int(deal.value) + ' zł · etap: ' + esc(deal.stage) + '.</span>' +
-      '<button class="pj-link" type="button" data-p35-act="deal-open">Otwórz w Sprzedaży</button><button class="pj-link" type="button" data-p35-act="deal-off">Odłącz</button></div>';
+      '<a data-same-tab class="pj-link" href="p37-szansa.html?szansa=' + deal.id + '">Otwórz w Sprzedaży</a><button class="pj-link" type="button" data-p35-act="deal-off">Odłącz</button></div>';
   }
 
   // =============================================================================
@@ -351,8 +363,9 @@
         (locked ? '<span class="pj-label">' + icon('merge') + 'z rodzica</span>' : '<button class="pj-link" type="button" data-p35-act="co-change">Zmień</button>') + '</div>' +
         '<div class="p35-sub-t">Umowa (opcjonalnie)</div><div class="p35-ks" role="radiogroup" aria-label="Umowa">' + ks.map(function (x) {
           var on = k === x.id;
-          return '<button class="p35-k' + (on ? ' is-on' : '') + '" type="button" role="radio" aria-checked="' + on + '" data-p35-contract="' + x.id + '"' + (locked ? ' aria-disabled="true" data-tip="Umowa dziedziczona z rodzica; wyłącz przełącznik Klient, żeby wybrać inną"' : '') + '><span class="p35-radio"></span><span class="cell-2"><span class="cell-title"><span class="pj-key">' + esc(x.id) + '</span> · ' + esc(x.typeLabel) + '</span><span class="cell-sub">' + esc(D.plans[x.plan].name) + ' · ' + esc(x.commercial.period) + '</span></span></button>';
-        }).join('') + '<button class="p35-k' + (!k ? ' is-on' : '') + '" type="button" role="radio" aria-checked="' + !k + '" data-p35-contract=""' + (locked ? ' aria-disabled="true" data-tip="Umowa dziedziczona z rodzica"' : '') + '><span class="p35-radio"></span><span class="cell-2"><span class="cell-title">Bez umowy</span><span class="cell-sub">umowę doda Sprzedaż albo Umowy i SLA</span></span></button></div>';
+          return '<button class="p35-k' + (on ? ' is-on' : '') + '" type="button" role="radio" aria-checked="' + on + '" data-p35-contract="' + x.id + '"' + (locked ? ' aria-disabled="true" data-tip="Umowa dziedziczona z rodzica; wyłącz przełącznik Klient, żeby wybrać inną"' : '') + '><span class="p35-radio"></span><span class="cell-2"><span class="cell-title"><span class="pj-key">' + esc(x.id) + '</span> · ' + esc(x.typeLabel) + '</span><span class="cell-sub">' + esc(x.plan ? D.plans[x.plan].name : 'bez części serwisowej') + ' · ' + esc(x.commercial.period) + '</span></span></button>';
+        }).join('') + '<button class="p35-k' + (!k ? ' is-on' : '') + '" type="button" role="radio" aria-checked="' + !k + '" data-p35-contract=""' + (locked ? ' aria-disabled="true" data-tip="Umowa dziedziczona z rodzica"' : '') + '><span class="p35-radio"></span><span class="cell-2"><span class="cell-title">Bez umowy</span><span class="cell-sub">umowę możesz dodać później w Umowach i SLA</span></span></button></div>' +
+        '<a class="pj-link p35-ks-add" href="p14-umowy.html?scene=nowa&firma=' + co.id + (st.deal ? '&szansa=' + st.deal : '') + '">Dodaj umowę dla ' + esc(co.short) + ' w Umowach i SLA</a>';
     }
     if (st.coNew) {
       var reg = D.registryLookup(st.coNip), inK = reg && reg.inKontakty ? companyOf(reg.inKontakty) : null;
@@ -402,12 +415,13 @@
         '<div class="p35-f"><label for="p35-about">Opis</label><textarea class="textarea" id="p35-about" data-p35-in="about" rows="2" placeholder="Jedno zdanie: po co jest projekt">' + esc(st.about) + '</textarea></div>' +
         '<div class="p35-f"><label for="p35-parent">Rodzic <span class="pj-muted">(opcjonalnie)</span></label><select class="select" id="p35-parent" data-p35-in="parent"><option value="">Brak: projekt główny</option>' +
           parents.map(function (x) { return '<option value="' + x.id + '"' + (x.id === st.parent ? ' selected' : '') + '>' + esc(x.fullName) + '</option>'; }).join('') + '</select></div>' +
+        (needsClientProject() ? '<p class="p35-hint">' + icon('info') + 'Klient nie ma jeszcze projektu klienta: powstanie razem z tym projektem i zostanie jego rodzicem.</p>' : '') +
         (p ? '<div class="p35-sub-t">Co podprojekt dziedziczy z ' + esc(p.name) + '</div>' + inheritHtml() : '<p class="p35-hint">Podprojekt dziedziczy z rodzica ludzi, dostęp, moduły i klienta; każdą część wyłączysz osobno.</p>') +
       '</div>' +
       '<div class="p35-col"><div class="p35-f-l">Klient <span class="pj-muted">(opcjonalnie)</span></div><div class="p35-co" data-p35="co">' + companyHtml() + '</div></div>' +
     '</div>';
   }
-  function namePlaceholder() { return { dokumenty: 'np. Przetargi 2027', handlowy: 'np. Energetyka - serwerownia C', realizacja: 'np. Realizacja - etap 2', utrzymanie: 'np. Utrzymanie NextApp', produkt: 'np. NextApp Mobile', rnd: 'np. Asystent konfiguracji BMS', ml: 'np. Detekcja wycieków', pusty: 'np. Notatki zespołu' }[st.template]; }
+  function namePlaceholder() { return { dokumenty: 'np. Przetargi 2027', realizacja: 'np. Realizacja - etap 2', utrzymanie: 'np. Utrzymanie NextApp', produkt: 'np. NextApp Mobile', rnd: 'np. Asystent konfiguracji BMS', ml: 'np. Detekcja wycieków', pusty: 'np. Notatki zespołu' }[st.template]; }
 
   // =============================================================================
   // Step 3: people (roles, departments, people and groups, agents) or sharing
@@ -509,7 +523,7 @@
         (all.length ? '<div class="p35-list">' + all.join('') + '</div>' : '<div class="pj-empty p35-empty">' + icon('lock') + '<b>Tylko Ty</b><span>Dodaj dział, grupę albo osobę z poziomem dostępu.</span></div>') + '</section></div>' +
     '</div>';
   }
-  // exact function first, then a fitting one (Handlowiec for Opiekun handlowy), then present before absent, then the lower load
+  // exact function first, then a fitting one (Dyrektor Działu Realizacji for PM), then present before absent, then the lower load
   function suggestFor(fn) {
     var fits = FIT[fn] || [fn];
     var taken = roleList(fn).map(function (a) { return a.id; });
@@ -664,6 +678,7 @@
           (st.about ? '<p class="p35-about">' + esc(st.about) + '</p>' : '') +
           '<dl class="p35-props">' +
           '<dt>Klient</dt><dd>' + (co ? esc(co.name) + (k ? ' · <span class="pj-key">' + esc(k) + '</span>' : ' · bez umowy') + (st.inherit.client && p && p.clientId ? ' <span class="pj-muted">(z rodzica)</span>' : '') : '<span class="pj-muted">bez klienta</span>') + '</dd>' +
+          (needsClientProject() ? '<dt>Projekt klienta</dt><dd>powstanie razem z projektem: ' + esc(co.short) + ' (rodzic)</dd>' : '') +
           '<dt>Moduły</dt><dd><span class="p35-mis">' + modIcons(mods) + '</span><span class="cell-sub">' + esc(mods.map(function (m) { return MOD[m].label; }).join(', ')) + '</span></dd>' +
           (sharing() ? '<dt>Właściciel</dt><dd>' + PJ.who(st.owner) + '</dd>' : '<dt>Funkcje</dt><dd class="p35-fnlist">' + (fnRows.length ? fnRows.map(function (s) { return '<span><b>' + esc(slotLabel(s.fn, st.template)) + '</b> ' + esc(holders(s.fn).map(function (x) { return person(x).name; }).join(', ')) + '</span>'; }).join('') : '<span class="pj-muted">brak</span>') + '</dd>') +
           (matrixChanges() ? '<dt>Uprawnienia</dt><dd>macierz szablonu, ' + plural(matrixChanges(), 'zmiana', 'zmiany', 'zmian') + ' <button class="pj-link" type="button" data-p35-go="4">Pokaż</button></dd>' : '<dt>Uprawnienia</dt><dd>macierz szablonu bez zmian</dd>') +
@@ -672,7 +687,6 @@
           '</dl></section>' +
         (miss.length ? '<section class="pj-box is-bad p35-miss"><div class="pj-box-title">' + icon('alert') + 'Blokuje utworzenie: ' + miss.length + '</div>' + miss.map(function (m) { return '<button class="p35-pv-mi" type="button" data-p35-go="' + m.step + '" data-field="' + (m.field || '') + '">' + esc(m.text) + '<span class="pj-muted">krok ' + m.step + '</span>' + icon('chevron-r') + '</button>'; }).join('') + '</section>'
           : '<div class="p35-pv-ok">' + icon('check-circle') + 'Nic nie blokuje utworzenia</div>') +
-        (st.template === 'handlowy' ? '<p class="p35-future">' + icon('clock') + 'W przyszłości: przy budżecie powyżej progu organizacji zgodę da procedura „Akceptacja projektu” (dwóch członków zarządu). Procedura jest w przygotowaniu; dziś projekt powstaje od razu.</p>' : '') +
       '</div>' +
       '<div class="p35-col"><section class="p35-card p35-who"><div class="pj-sec-title">' + icon('eye') + 'Kto zobaczy projekt</div>' +
         '<div class="p35-who-top"><span class="p35-who-n">' + acc.length + '</span><span class="cell-2"><span class="cell-title">' + PJ.plural(acc.length, 'osoba', 'osoby', 'osób') + ' z dostępem</span><span class="cell-sub">liczone ze szkicu, tak jak „Dlaczego widzi?” w ustawieniach</span></span></div>' +
@@ -691,18 +705,28 @@
     if (d.parent) d.inherit = { modules: !!st.inherit.modules, types: !!st.inherit.types, priv: !!st.priv };
     return d;
   }
+  function addClientProject(d) {
+    var co = companyOf(d.client), pm = d.pm;
+    return D.addProject({ name: co.short, template: 'klient', client: co.id, contract: d.contract, unit: 'realizacja', owner: pm, pm: pm,
+      access: [{ kind: 'unit', ref: 'realizacja', level: 'collab', withChildren: false, expires: null }, { kind: 'unit', ref: 'sprzedaz', level: 'read', withChildren: true, expires: null }],
+      functions: [{ person: pm, fn: 'PM', expires: null, admin: true }], next: 'Pierwszy krok · do ustalenia', isNew: true });
+  }
   function create() {
-    var snapshot = JSON.parse(JSON.stringify(st)), proj = D.addProject(buildProject()), id = proj.id;
+    var snapshot = JSON.parse(JSON.stringify(st)), d = buildProject(), parentMade = needsClientProject() ? addClientProject(d) : null;
+    if (parentMade) { d.parent = parentMade.id; d.inherit = { modules: false, types: true, priv: false }; }
+    var proj = D.addProject(d), id = proj.id;
+    if (st.deal) D.patchDeal(st.deal, { project: id });
     PJ.ui.set('draft', null);
     st.done = id;
     render();
-    PJ.toast('Utworzono ' + proj.name + (proj.key ? ' (' + proj.key + ')' : '') + ': ' + plural(proj.modules.length, 'moduł', 'moduły', 'modułów') + ', ' + plural(D.effectiveAccess(id).length, 'osoba', 'osoby', 'osób') + ' z dostępem', {
-      icon: 'check-circle', undo: function () { removeCreated(id); st = restore(snapshot); st.step = 5; PJ.ui.set('draft', st); render(); },
+    PJ.toast('Utworzono ' + proj.name + (proj.key ? ' (' + proj.key + ')' : '') + (parentMade ? ' pod nowym projektem klienta ' + parentMade.name : '') + ': ' + plural(proj.modules.length, 'moduł', 'moduły', 'modułów') + ', ' + plural(D.effectiveAccess(id).length, 'osoba', 'osoby', 'osób') + ' z dostępem', {
+      icon: 'check-circle', undo: function () { removeCreated(id); if (parentMade) D.removeProject(parentMade.id); st = restore(snapshot); st.step = 5; PJ.ui.set('draft', st); render(); },
       action: { label: 'Otwórz projekt', run: function () { openCreated(id); } } });
   }
   function removeCreated(id) {
     if (PJ.project() && PJ.project().id === id) PJ.setProject('nextapp');
     D.removeProject(id);
+    if (st.deal) D.patchDeal(st.deal, { project: null });
   }
   function openCreated(id) {
     var p = D.project(id);
@@ -719,6 +743,7 @@
       '<div class="p35-done-s">szablon ' + esc(t.label) + (p.parent ? ' · podprojekt ' + esc(D.project(p.parent).name) : '') + ' · ' + plural(p.modules.length, 'moduł', 'moduły', 'modułów') + ' · ' + plural(D.effectiveAccess(p.id).length, 'osoba', 'osoby', 'osób') + ' z dostępem</div>' +
       '<div class="p35-done-mods">' + p.modules.map(function (m) { return '<span class="p35-chip">' + icon(MOD[m].icon) + esc(MOD[m].label) + '</span>'; }).join('') + '</div>' +
       '<div class="pj-actions"><button class="btn" type="button" data-p35-act="again">' + icon('plus') + 'Utwórz kolejny projekt</button><button class="btn" type="button" data-p35-act="child">' + icon('merge') + 'Dodaj podprojekt</button><a class="btn btn-ghost" href="p02-projekty.html">' + icon('folder') + 'Wszystkie projekty</a></div>' +
+      (p.modules.indexOf('wymagania') >= 0 ? '<div class="pj-box is-agent p35-done-plan"><div class="pj-box-title">' + icon('clipboard') + 'Masz dokumenty wymagań?</div><div class="pj-box-text">Wgraj SWZ albo OPZ, umowę i arkusze wymagań (PDF, Word, Excel), a przygotujemy propozycję zadań, zależności i harmonogramu do Twojej korekty.</div><div class="pj-box-acts"><a class="btn btn-sm" href="p39-wymagania.html?scene=start">' + icon('sparkles') + 'Plan z dokumentów</a></div></div>' : '') +
       '<p class="p35-hint">Główna akcja „Otwórz projekt” przełącza panel projektu na nowy projekt.</p></div>';
   }
 
@@ -792,6 +817,7 @@
     var before = st.template;
     st.template = id; st.modules = null; st.matrix = {};
     if (!sharing()) prefillPM();
+    syncClientParent();
     render();
     PJ.toast('Szablon: ' + TPL[id].label + ' · ' + plural(TPL[id].modules.length, 'moduł', 'moduły', 'modułów') + ' na start', { icon: TPL[id].icon, undo: function () { st.template = before; st.modules = null; render(); } });
   }
@@ -803,7 +829,7 @@
     if ((n = t.closest('[data-tpl-pick]'))) { pickTemplate(n.getAttribute('data-tpl-pick')); return; }
     if ((n = t.closest('[data-p35-go]'))) { go(+n.getAttribute('data-p35-go'), n.getAttribute('data-field') || null); return; }
     if ((n = t.closest('[data-p35-key]'))) { st.key = n.getAttribute('data-p35-key'); st.keyTouched = true; var ki = host.querySelector('[data-p35-in="key"]'); if (ki) ki.value = st.key; light(); return; }
-    if ((n = t.closest('[data-p35-co]'))) { st.client = n.getAttribute('data-p35-co'); st.coQuery = ''; var ks = contractsOf(st.client); st.contract = (st.template === 'utrzymanie' || st.template === 'realizacja') && ks.length ? ks[0].id : null; render(); return; }
+    if ((n = t.closest('[data-p35-co]'))) { st.client = n.getAttribute('data-p35-co'); st.coQuery = ''; var ks = contractsOf(st.client); st.contract = (st.template === 'utrzymanie' || st.template === 'realizacja') && ks.length ? ks[0].id : null; syncClientParent(); render(); return; }
     if ((n = t.closest('[data-p35-contract]'))) { if (n.getAttribute('aria-disabled') === 'true') return; st.contract = n.getAttribute('data-p35-contract') || null; render(); return; }
     if ((n = t.closest('[data-p35-inh]'))) {
       if (n.getAttribute('aria-disabled') === 'true') return;
@@ -816,7 +842,7 @@
     if ((n = t.closest('[data-p35-pchip]'))) { chipMenu(n); return; }
     if ((n = t.closest('[data-p35-quick]'))) {
       var qv = n.getAttribute('data-p35-quick').split(':');
-      if (qv[0] === 'role') assign(qv[1], qv[2]); else addAccess(qv[0], qv[1], qv[0] === 'unit' && st.template === 'handlowy' && qv[1] === 'realizacja' ? 'read' : null);
+      if (qv[0] === 'role') assign(qv[1], qv[2]); else addAccess(qv[0], qv[1], null);
       return;
     }
     if ((n = t.closest('[data-p35-lvl]'))) {
@@ -870,10 +896,9 @@
     else if (a === 'mods-reset') { var before = st.modules; st.modules = null; render(); PJ.toast('Moduły jak w szablonie ' + tpl().label, { icon: 'refresh', undo: function () { st.modules = before; render(); } }); }
     else if (a === 'mx-reset') { var mx = st.matrix; st.matrix = {}; render(); PJ.toast('Macierz jak w szablonie ' + tpl().label, { icon: 'refresh', undo: function () { st.matrix = mx; render(); } }); }
     else if (a === 'who') { st.showAccess = !st.showAccess; render(); }
-    else if (a === 'deal-open') PJ.toast('Szansa otwiera się w aplikacji Sprzedaż (poza zestawem)', { tone: 'info', icon: 'trending-up' });
     else if (a === 'deal-off') { var d = st.deal; st.deal = null; render(); PJ.toast('Odłączono od szansy; pola zostały', { icon: 'trending-up', undo: function () { st.deal = d; render(); } }); }
     else if (a === 'again') { st = fresh(); render(); }
-    else if (a === 'child') { var pid = st.done, made = D.project(pid); st = fresh(made.template === 'handlowy' ? 'realizacja' : made.template); st.parent = pid; prefillPM(); render(); }
+    else if (a === 'child') { var pid = st.done, made = D.project(pid); st = fresh(made.template === 'klient' ? 'realizacja' : made.template); st.parent = pid; prefillPM(); render(); }
   }
   // the company of the register joins Kontakty (D.addCompany, every screen finds it); one already there is just picked
   function addCompany() {
@@ -976,40 +1001,42 @@
   function applyDeal(id) {
     var d = D.deal(id);
     if (!d) return;
-    var co = String(d.company).replace(/^company:/, ''), proj = d.project ? D.project(d.project) : null;
+    var co = String(d.company).replace(/^company:/, '');
     st.deal = d.id;
-    st.template = proj ? 'realizacja' : 'handlowy';
-    st.parent = proj ? proj.id : '';
+    // a won deal starts a realisation; it goes under the client's project when the client has one
+    st.template = 'realizacja';
+    st.parent = '';
     st.inherit = { people: true, access: true, modules: false, client: true, types: true };
-    st.client = co; var ks = contractsOf(co); st.contract = ks.length ? ks[0].id : null;
-    // "Szpital - moduł BMS 2027" -> "Realizacja - moduł BMS 2027" under the sales project of the deal (P30 "przekaz")
-    st.name = proj ? 'Realizacja - ' + d.title.split(' - ').slice(1).join(' - ') : d.title;
+    st.client = co; var ks = contractsOf(co), own = ks.filter(function (k) { return k.commercial && k.commercial.deal === 'deal:' + d.id; })[0];
+    st.contract = own ? own.id : ks.length ? ks[0].id : null;
+    // "Szpital - moduł BMS 2027" -> "Realizacja - moduł BMS 2027"
+    var rest = d.title.split(' - ').slice(1).join(' - ');
+    st.name = 'Realizacja - ' + (rest || d.title);
     st.key = keyFrom(st.name); st.keyTouched = false;
     st.about = 'Z szansy „' + d.title + '” (' + F.int(d.value) + ' zł).';
     st.roles = {}; st.shares = []; st.modules = null; st.matrix = {}; st.inh = {};
+    syncClientParent();
     d.team.forEach(function (x) {
       var fn = x[1].replace(/\s*\(.*\)$/, '');
-      // the sales people keep reading the realisation (inherited from the sales project, narrowed to read)
-      if (fn === 'Handlowiec' && proj) { st.inh['person:' + x[0]] = 'read'; return; }
-      if (fn === 'Handlowiec') fn = 'Opiekun handlowy';
+      // the salesperson stays in Sprzedaż; under a client project they keep reading, narrowed to read
+      if (fn === 'Handlowiec') { if (st.parent) st.inh['person:' + x[0]] = 'read'; return; }
       roleList(fn).push({ id: x[0], until: '', admin: fn === 'PM' });
     });
     st.step = 2; st.seen = [1, 2];
   }
   function scene(name) {
     st = fresh();
-    if (name === 'handlowy' || name === 'podsumowanie' || name === 'brak-rol') {
-      st.template = 'handlowy';
+    if (name === 'podsumowanie' || name === 'brak-rol') {
+      st.template = 'realizacja';
       if (name === 'brak-rol') {
-        st.name = 'Szpital - moduł parkingowy 2027'; st.about = 'Rozpoznanie potrzeb szpitala: system parkingowy zintegrowany z BMS.';
+        st.name = 'Realizacja - moduł parkingowy 2027'; st.about = 'Wdrożenie systemu parkingowego zintegrowanego z BMS.';
         st.client = 'szpital';
-        roleList('Opiekun handlowy').push({ id: 'kw', until: '', admin: false });
       } else {
-        st.name = 'Energetyka - serwerownia C'; st.about = 'Rozbudowa DCIM o serwerownię C w 2027 r.: zakres, wycena, oferta.';
-        st.client = 'energetyka';
+        st.name = 'Realizacja - serwerownia C'; st.about = 'Rozbudowa DCIM o serwerownię C w 2027 r.: wdrożenie według zaakceptowanej oferty.';
+        st.client = 'energetyka'; syncClientParent();
         roleList('PM').push({ id: 'ak', until: '', admin: true });
-        roleList('Opiekun handlowy').push({ id: 'kw', until: '', admin: false });
-        st.units = [{ ref: 'sprzedaz', level: 'collab', withChildren: false }, { ref: 'realizacja', level: 'read', withChildren: false }];
+        roleList('Developer').push({ id: 'pz', until: '', admin: false });
+        st.units = [{ ref: 'realizacja', level: 'collab', withChildren: false }];
       }
       st.key = keyFrom(st.name);
       st.step = name === 'podsumowanie' ? 5 : 3; st.seen = name === 'podsumowanie' ? [1, 2, 3, 4, 5] : [1, 2, 3];
@@ -1017,7 +1044,6 @@
     } else if (name === 'realizacja') {
       st.template = 'realizacja'; st.parent = 'en';
       st.name = 'Realizacja - etap 2 DCIM'; st.key = keyFrom(st.name); st.about = 'Drugi etap wdrożenia: serwerownia C i integracja z SDP v2.';
-      st.inh = { 'unit:sprzedaz': 'read', 'person:kw': 'read' };
       roleList('Developer').push({ id: 'pz', until: '', admin: false });
       roleList('DevOps').push({ id: 'jw', until: '', admin: false });
       st.step = 3; st.seen = [1, 2, 3];
@@ -1037,7 +1063,7 @@
   if (params.has('szansa') && D.deal(params.get('szansa'))) applyDeal(params.get('szansa'));
   else if (params.has('rodzic') && D.project(params.get('rodzic'))) {
     var par = D.project(params.get('rodzic'));
-    st = fresh(params.get('szablon') && TPL[params.get('szablon')] ? params.get('szablon') : par.template === 'handlowy' ? 'realizacja' : par.template);
+    st = fresh(params.get('szablon') && TPL[params.get('szablon')] ? params.get('szablon') : par.template === 'klient' ? 'realizacja' : par.template);
     st.parent = par.id; prefillPM();
   } else if (params.has('szablon') && TPL[params.get('szablon')]) { st = fresh(params.get('szablon')); prefillPM(); st.step = 2; st.seen = [1, 2]; }
   else if (params.has('scene') || !draft) scene(sc.scene);
