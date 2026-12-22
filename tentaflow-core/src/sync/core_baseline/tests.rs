@@ -2185,3 +2185,21 @@ fn a_baseline_starts_the_order_of_memberships_over() {
     );
     assert_eq!(versions(&donor, "core.node_user_assignment").len(), 1);
 }
+
+/// Review of U1-U3: what this node states above a version it knows must beat that
+/// version and, where it can, nothing written later. At the same instant the
+/// higher node id is enough; only a lower one takes the next step of the
+/// counter.
+#[test]
+fn a_version_stated_above_another_stays_below_a_later_write() {
+    let at = |logical: u32, node: &str| HybridLogicalTimestamp {
+        wall_time_ms: 1_000,
+        logical,
+        node_id: node.to_string(),
+    };
+    let stated = just_above(&at(0, "a"), "z");
+    assert_eq!(stated, at(0, "z"));
+    assert!(stated > at(0, "a") && stated < at(1, "c"));
+    assert_eq!(just_above(&at(0, "m"), "b"), at(1, "b"));
+    assert_eq!(just_above(&at(0, "b"), "b"), at(1, "b"));
+}

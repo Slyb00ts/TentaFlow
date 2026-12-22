@@ -13771,6 +13771,23 @@ mod tests {
         }
     }
 
+    /// A node that knows its own id.
+    fn node_named(name: &str) -> crate::db::DbPool {
+        let node = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let id = "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)";
+        let key = repository::LOCAL_NODE_ID_SETTING;
+        node.write().unwrap().execute(id, [key, name]).unwrap();
+        node
+    }
+
+    fn members_of(node: &crate::db::DbPool, group: &str) -> Vec<String> {
+        let members = repository::list_group_members(node, group).unwrap();
+        members
+            .into_iter()
+            .map(|account| account.username)
+            .collect()
+    }
+
     /// `to` takes the baseline `from` gives: the import, and the ledger written
     /// anew after it.
     fn adopt(from: (&crate::db::DbPool, &str), to: (&crate::db::DbPool, &str), counter: u64) {
@@ -13924,8 +13941,8 @@ mod tests {
     /// with a baseline like against one that comes alone. A row changed after
     /// the donor deleted it stays as it is, with the version of its change, and
     /// the donor takes it back. Review of N3, U2: with what went only with it
-    /// there, the binding and the history of the flow and the member of the
-    /// group.
+    /// there, the binding and the history of the flow. The member of the group
+    /// is a right, which does not come back by itself, so neither node has it.
     #[test]
     fn a_row_changed_after_the_donor_deleted_it_outlives_the_baseline() {
         let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
@@ -13938,7 +13955,8 @@ mod tests {
 
         adopt((&a, "node-a"), (&b, "node-b"), 3);
         let changed = ["changed", "changed", "all", "model-x", "member"];
-        let changed = DeletedByBaseline::rows(changed, 2);
+        let mut changed = DeletedByBaseline::rows(changed, 2);
+        changed.0[4] = None;
         assert_eq!(shared.on(&b), changed);
         deliver(sent_by(&b, "node-b"), &a);
         assert_eq!(
@@ -13946,6 +13964,205 @@ mod tests {
             changed,
             "the change lost to an older deletion"
         );
+    }
+
+    /// Control of the U1-U3 fixes: a group deleted by the donor and changed on
+    /// the node that joins comes back without members, and all three nodes agree
+    /// on that, whatever each of them did to the member meanwhile, whoever heard
+    /// of it, and whatever reaches the third node first. One of the members the
+    /// joining node never heard of. A member put in after that is one everywhere.
+    #[test]
+    fn a_group_that_outlived_its_deletion_comes_back_empty_on_every_node() {
+        /// What happened to the member after the donor deleted the group, and
+        /// before the other node joined it.
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Meanwhile {
+            Nothing,
+            /// On the third node, whose clock was behind: the removal has the very
+            /// next step after the version of the membership.
+            RemovedOnC,
+            /// On the third node, and the joining one heard of it.
+            GrantedAgainOnC,
+            GrantedAgainOnB,
+            /// On the joining node, and the third one heard of it.
+            GrantedAgainOnBKnownToC,
+        }
+        use Meanwhile::*;
+        let cases = [
+            Nothing,
+            RemovedOnC,
+            GrantedAgainOnC,
+            GrantedAgainOnB,
+            GrantedAgainOnBKnownToC,
+        ];
+        // The joining node has the lower id than the donor, or the higher one.
+        for (case, joiner, joiner_first) in cases.into_iter().flat_map(|case| {
+            [
+                (case, "node-b", false),
+                (case, "node-b", true),
+                (case, "node-z", false),
+                (case, "node-z", true),
+            ]
+        }) {
+            let what = format!("{case:?}, {joiner}, the joiner heard first: {joiner_first}");
+            let (a, b, c) = (
+                node_named("node-m"),
+                node_named(joiner),
+                node_named("node-a"),
+            );
+            let shared = DeletedByBaseline::create(&a);
+            let (group, member) = (&shared.group, &shared.member);
+            let old = sent_by(&a, "node-m");
+            deliver(old.clone(), &b);
+            deliver(old, &c);
+            let late =
+                repository::create_user_account(&a, "late", "hash", "Late", "l@x.io").unwrap();
+            repository::add_user_to_group(&a, group, &late).unwrap();
+            deliver(sent_by(&a, "node-m"), &c);
+
+            shared.delete(&a);
+            let deletions = sent_by(&a, "node-m");
+            shared.change(&b);
+            let grant_again = |node: &crate::db::DbPool| {
+                repository::remove_user_from_group(node, group, member).unwrap();
+                repository::add_user_to_group(node, group, member).unwrap();
+            };
+            let mut from_c = Vec::new();
+            match case {
+                Nothing => {}
+                RemovedOnC => {
+                    let id = repository::group_member_resource_id(group, member);
+                    let granted = {
+                        let conn = a.read().unwrap();
+                        let version = stored_resource_version(&conn, "core.group_member", &id);
+                        version.unwrap().unwrap()
+                    };
+                    repository::remove_user_from_group(&c, group, member).unwrap();
+                    from_c = sent_by(&c, "node-a");
+                    assert_eq!(from_c.len(), 1);
+                    let at = HybridLogicalTimestamp {
+                        logical: granted.logical + 1,
+                        node_id: "node-a".into(),
+                        ..granted
+                    };
+                    from_c[0].body.hlc_timestamp = at.clone();
+                    let mut conn = repository::acquire_for_baseline(&c).unwrap();
+                    let tx = conn.transaction().unwrap();
+                    write_resource_version(&tx, "core.group_member", &id, &at).unwrap();
+                    tx.commit().unwrap();
+                }
+                GrantedAgainOnC => {
+                    grant_again(&c);
+                    from_c = sent_by(&c, "node-a");
+                    deliver(from_c.clone(), &b);
+                }
+                GrantedAgainOnB | GrantedAgainOnBKnownToC => {
+                    sent_by(&b, joiner);
+                    grant_again(&b);
+                    let from_b = sent_by(&b, joiner);
+                    if case == GrantedAgainOnBKnownToC {
+                        deliver(from_b, &c);
+                    }
+                }
+            }
+
+            sent_by(&b, joiner);
+            adopt((&a, "node-m"), (&b, joiner), 3);
+            // Taken once more before anybody heard of it, it ends them again.
+            adopt((&a, "node-m"), (&b, joiner), 4);
+            let back = sent_by(&b, joiner);
+            deliver(back.clone(), &a);
+            let mut to_c = [deletions, back];
+            if joiner_first {
+                to_c.reverse();
+            }
+            for ops in to_c {
+                deliver(ops, &c);
+            }
+            deliver(from_c.clone(), &a);
+            deliver(from_c, &b);
+
+            let nodes = [("a", &a), ("b", &b), ("c", &c)];
+            for (name, node) in nodes {
+                let row = shared.on(node).0[1].clone();
+                assert_eq!(
+                    row.as_deref(),
+                    Some("changed"),
+                    "the group on {name}, {what}"
+                );
+                let members = members_of(node, group);
+                assert!(members.is_empty(), "a member on {name}, {what}");
+            }
+            repository::add_user_to_group(&a, group, member).unwrap();
+            let given = sent_by(&a, "node-m");
+            deliver(given.clone(), &b);
+            deliver(given, &c);
+            for (name, node) in nodes {
+                assert_eq!(
+                    members_of(node, group),
+                    ["member"],
+                    "given again on {name}, {what}"
+                );
+            }
+        }
+    }
+
+    /// Control of the U1-U3 fixes: the joining node put a member into a group the
+    /// donor had deleted, lost it again when that deletion arrived, and got the
+    /// group back from a third node, which kept the member. What it knows of the
+    /// member is then its own grant without the row, and not a removal: the import
+    /// has to end it above the grant, or the third node would keep the member.
+    #[test]
+    fn a_grant_that_went_with_its_group_is_ended_above_itself() {
+        for joiner in ["node-b", "node-z"] {
+            let (a, b, c) = (
+                node_named("node-m"),
+                node_named(joiner),
+                node_named("node-a"),
+            );
+            let group = repository::create_group(&a, "group", "first").unwrap();
+            let member =
+                repository::create_user_account(&a, "member", "hash", "Member", "m@x.io").unwrap();
+            let old = sent_by(&a, "node-m");
+            deliver(old.clone(), &b);
+            deliver(old, &c);
+            repository::delete_group(&a, &group).unwrap();
+            let deletion = sent_by(&a, "node-m");
+
+            repository::add_user_to_group(&b, &group, &member).unwrap();
+            deliver(sent_by(&b, joiner), &c);
+            deliver(deletion.clone(), &b);
+            assert!(members_of(&b, &group).is_empty());
+            repository::update_group(&c, &group, "group", "from c").unwrap();
+            sent_by(&c, "node-a");
+            deliver(deletion, &c);
+            let restated_by_c = || {
+                crate::sync::core_capture::clear_core_capture_journal(&c).unwrap();
+                repository::reseed_core_state_from_current_rows(&c).unwrap();
+                sent_by(&c, "node-a")
+            };
+            deliver(restated_by_c(), &b);
+            repository::update_group(&b, &group, "group", "from b").unwrap();
+            sent_by(&b, joiner);
+            assert_eq!(members_of(&c, &group), ["member"], "{joiner}");
+            assert!(members_of(&b, &group).is_empty(), "{joiner}");
+
+            adopt((&a, "node-m"), (&b, joiner), 3);
+            let back = sent_by(&b, joiner);
+            deliver(back.clone(), &a);
+            deliver(back, &c);
+            let restated = restated_by_c();
+            deliver(restated.clone(), &a);
+            deliver(restated, &b);
+            for (name, node) in [("a", &a), ("b", &b), ("c", &c)] {
+                let groups = repository::list_groups(node).unwrap();
+                let group_there = groups.iter().find(|known| known.id == group);
+                let description = group_there.map(|known| known.description.as_str());
+                assert_eq!(description, Some("from b"), "{name}, {joiner}");
+                let members = members_of(node, &group);
+                assert!(members.is_empty(), "a member on {name}, {joiner}");
+            }
+        }
     }
 
     /// Review of N3, U2: the donor changed the binding and took the member out
@@ -14099,6 +14316,12 @@ mod tests {
         repository::create_user_account_with_rights(node, &account, &[]).unwrap()
     }
 
+    /// Every new database starts with an active administrator.
+    fn switch_off_the_first_administrator(node: &crate::db::DbPool) {
+        let off = "UPDATE user_accounts SET is_active = 0 WHERE username = 'admin'";
+        assert_eq!(node.write().unwrap().execute(off, []).unwrap(), 1);
+    }
+
     /// Whether `node` has the account `id`, and how many memberships it has.
     fn account_on(node: &crate::db::DbPool, id: &str) -> (bool, i64) {
         let conn = node.read().unwrap();
@@ -14140,10 +14363,46 @@ mod tests {
         assert!(!signs_in(&c), "it signs in on the third node");
     }
 
+    /// Review of U1-U3: an import before the rule kept what the donor had deleted
+    /// at the version of the deletion itself. The next import takes that for the
+    /// deleted rows, not for a change made since, and they do not travel on.
+    #[test]
+    fn what_an_earlier_import_kept_at_the_version_of_its_deletion_goes() {
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b, c) = (new_node(), new_node(), new_node());
+        let shared = DeletedByBaseline::create(&a);
+        let id = leaver(&a, "hash");
+        deliver(sent_by(&a, "node-a"), &b);
+        shared.delete(&a);
+        repository::delete_user_account(&a, &id, None).unwrap();
+        sent_by(&a, "node-a");
+        {
+            let deleted = a.read().unwrap();
+            let mut conn = repository::acquire_for_baseline(&b).unwrap();
+            let tx = conn.transaction().unwrap();
+            for (kind, id) in [
+                ("core.user_account", &id),
+                ("core.flow", &shared.flow),
+                ("core.user_group", &shared.group),
+            ] {
+                let version = stored_resource_version(&deleted, kind, id).unwrap();
+                write_resource_version(&tx, kind, id, &version.unwrap()).unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        adopt((&a, "node-a"), (&b, "node-b"), 3);
+        assert_eq!(account_on(&b, &id), (false, 0));
+        assert_eq!(shared.on(&b), DeletedByBaseline::NONE);
+        adopt((&b, "node-b"), (&c, "node-c"), 4);
+        assert_eq!(account_on(&c, &id), (false, 0));
+        assert_eq!(shared.on(&c), DeletedByBaseline::NONE);
+    }
+
     /// Review of N3, U1: an account changed after the donor deleted it stays
     /// with the version of its change, like a row of the kinds a baseline
-    /// deletes by, and joins the donor's organization like the other accounts
-    /// of this node. The donor takes both back.
+    /// deletes by, and the donor takes it back. Its membership may have been
+    /// taken away on its own before that, so neither node gives it back.
     #[test]
     fn an_account_changed_after_the_donor_deleted_it_outlives_the_baseline() {
         let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
@@ -14166,7 +14425,7 @@ mod tests {
             conn.query_row(sql, [&id], |r| r.get(0)).optional().unwrap()
         };
         assert_eq!(name(&b).as_deref(), Some("Changed"));
-        assert_eq!(account_on(&b, &id), (true, 1));
+        assert_eq!(account_on(&b, &id), (true, 0));
         assert_eq!(version(&b), changed, "the account lost its own version");
         deliver(sent_by(&b, "node-b"), &a);
         assert_eq!(
@@ -14174,11 +14433,104 @@ mod tests {
             Some("Changed"),
             "the change lost to an older deletion"
         );
-        assert_eq!(
-            account_on(&a, &id),
-            (true, 1),
-            "the membership stayed behind"
-        );
+        assert_eq!(account_on(&a, &id), (true, 0), "the nodes do not agree");
+    }
+
+    /// Control of the U1-U3 fixes: an account that outlived its deletion comes back
+    /// without a right on every node, whatever reaches the third one first. That
+    /// holds for a membership given to it after the donor deleted it too, which
+    /// the third node heard of, and for a baseline taken twice. A membership given
+    /// after that reaches every node.
+    #[test]
+    fn an_account_that_outlived_its_deletion_comes_back_without_rights_on_every_node() {
+        for joiner_first in [false, true] {
+            let (a, b, c) = (
+                node_named("node-a"),
+                node_named("node-b"),
+                node_named("node-c"),
+            );
+            let id = leaver(&a, "hash");
+            let group = repository::create_group(&a, "group", "").unwrap();
+            repository::add_user_to_group(&a, &group, &id).unwrap();
+            let old = sent_by(&a, "node-a");
+            deliver(old.clone(), &b);
+            deliver(old, &c);
+            repository::delete_user_account(&a, &id, None).unwrap();
+            let deletions = sent_by(&a, "node-a");
+            repository::update_user_account(&b, &id, "Changed", "leaver@x.io", true).unwrap();
+            let (org, operator) = (DEFAULT_ORG_ID, "role-org-operator");
+            use crate::services::org::{repo::add_membership, set_membership_role};
+            assert!(set_membership_role(&b, org, &id, operator, "admin").unwrap());
+            deliver(sent_by(&b, "node-b"), &c);
+            assert_eq!(account_on(&c, &id), (true, 1));
+
+            adopt((&a, "node-a"), (&b, "node-b"), 3);
+            adopt((&a, "node-a"), (&b, "node-b"), 4);
+            let back = sent_by(&b, "node-b");
+            deliver(back.clone(), &a);
+            let mut to_c = [deletions, back];
+            if joiner_first {
+                to_c.reverse();
+            }
+            for ops in to_c {
+                deliver(ops, &c);
+            }
+
+            let nodes = [("a", &a), ("b", &b), ("c", &c)];
+            for (name, node) in nodes {
+                let what = format!("{name}, the joiner heard first: {joiner_first}");
+                assert_eq!(account_on(node, &id), (true, 0), "{what}");
+                assert!(members_of(node, &group).is_empty(), "{what}");
+            }
+            assert!(add_membership(&c, org, &id, operator, "admin").unwrap());
+            let given = sent_by(&c, "node-c");
+            deliver(given.clone(), &a);
+            deliver(given, &b);
+            for (name, node) in nodes {
+                assert_eq!(account_on(node, &id), (true, 1), "given again on {name}");
+            }
+        }
+    }
+
+    /// Review of U1-U3: the only administrator of this node holds the right by a
+    /// role, which the import replaces with an ordinary one, and the donor has no
+    /// active administrator. The node must not lose its last one that way
+    /// either.
+    #[test]
+    fn a_baseline_that_takes_the_last_administrator_role_is_refused() {
+        use crate::sync::core_baseline::{capture_baseline_snapshot, import_baseline};
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let id = leaver(&b, "hash");
+        for node in [&a, &b] {
+            switch_off_the_first_administrator(node);
+        }
+        let role_of = |node: &crate::db::DbPool| -> String {
+            let conn = node.read().unwrap();
+            let sql = "SELECT role_id FROM org_memberships WHERE user_id = ?1";
+            conn.query_row(sql, [&id], |r| r.get(0)).unwrap()
+        };
+        let admin = "SELECT role_id FROM roles WHERE name = 'org_admin'";
+        let admin: String = {
+            let conn = b.read().unwrap();
+            conn.query_row(admin, [], |r| r.get(0)).unwrap()
+        };
+        assert!(crate::services::org::set_membership_role(
+            &b,
+            DEFAULT_ORG_ID,
+            &id,
+            &admin,
+            "admin"
+        )
+        .unwrap());
+
+        let epoch = BaselineEpoch {
+            counter: 3,
+            origin_node: "node-a".into(),
+        };
+        let snapshot = capture_baseline_snapshot(&a, epoch).unwrap();
+        assert!(import_baseline(&b, &snapshot, "node-a", "node-b").is_err());
+        assert_eq!(role_of(&b), admin, "the refused import was kept");
     }
 
     /// Review of N3, U1: the donor deleted the account that administers this
@@ -14202,6 +14554,9 @@ mod tests {
         assert_eq!(account_on(&b, &id), (true, 1));
         repository::delete_user_account(&a, &id, None).unwrap();
         sent_by(&a, "node-a");
+        for node in [&a, &b] {
+            switch_off_the_first_administrator(node);
+        }
 
         let epoch = BaselineEpoch {
             counter: 3,

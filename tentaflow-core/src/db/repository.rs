@@ -5526,9 +5526,38 @@ fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64)
     Ok(())
 }
 
+/// The memberships this node ended, of a group or an organization with a user
+/// account, while both of them stay, as the ids of the two. A baseline import
+/// ends some (`core_baseline::end_members`), and the reset of the ledger drops
+/// the operation of any other, so the reseed states them for the nodes that
+/// still have them. `parents` and `members` are given with their column of the
+/// group or organization.
+fn ended_memberships(
+    tx: &rusqlite::Transaction<'_>,
+    resource_type: &str,
+    (parents, parent_id): (&str, &str),
+    (members, member_parent): (&str, &str),
+) -> Result<Vec<(String, String)>> {
+    let own = crate::sync::core_materializer::local_stamp(tx)?.node_id;
+    let mut stmt = tx.prepare(&format!(
+        "SELECT p.{parent_id}, u.id FROM temp.reseed_versions v \
+         JOIN {parents} p \
+           ON substr(v.resource_id, 1, length(p.{parent_id}) + 1) = p.{parent_id} || ':' \
+         JOIN user_accounts u ON u.id = substr(v.resource_id, length(p.{parent_id}) + 2) \
+         WHERE v.resource_type = ?1 AND v.hlc_node = ?2 \
+           AND NOT EXISTS (SELECT 1 FROM {members} m \
+                           WHERE m.{member_parent} = p.{parent_id} AND m.user_id = u.id)"
+    ))?;
+    let rows = stmt.query_map([resource_type, own.as_str()], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
 /// Re-emits the CURRENT state of every core-synced table as an INSERT
 /// capture, one per live row, through the canonical capture path
-/// (`record_core_capture_for_org_tx`). Each capture inherits the live baseline
+/// (`record_core_capture_for_org_tx`), and the memberships this node ended as
+/// removals (`ended_memberships`). Each capture inherits the live baseline
 /// epoch, so the baseline reset replicates the present snapshot - not the
 /// historical write journal. A row keeps the time of its last real change where
 /// this node knows it (`reseed_at_stored_versions`), so a node that missed a
@@ -5547,7 +5576,7 @@ fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64)
 /// once, so no resource is duplicated.
 pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
     use crate::sync::core_registry::{CoreSyncResourceKind as K, CORE_SYNC_DESCRIPTORS};
-    use crate::sync::runtime::SqlWriteAction::{Insert, Update};
+    use crate::sync::runtime::SqlWriteAction::{Delete, Insert, Update};
 
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
@@ -5685,6 +5714,23 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                     )?;
                     emitted += 1;
                 }
+                let ended = ended_memberships(
+                    &tx,
+                    descriptor.resource_type,
+                    ("user_groups", "id"),
+                    ("group_members", "group_id"),
+                )?;
+                for (group_id, user_id) in ended {
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        group_member_resource_id(&group_id, &user_id),
+                        Delete,
+                        group_member_changed_fields(&group_id, &user_id),
+                        None,
+                    )?;
+                    emitted += 1;
+                }
             }
             K::Role => {
                 let mut stmt = tx.prepare("SELECT role_id, name, permissions_json FROM roles")?;
@@ -5736,6 +5782,27 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         fields,
                         // Nobody made this write now, and the row may name an
                         // account that is gone, which the journal refuses.
+                        None,
+                    )?;
+                    emitted += 1;
+                }
+                let ended = ended_memberships(
+                    &tx,
+                    descriptor.resource_type,
+                    ("organizations", "org_id"),
+                    ("org_memberships", "org_id"),
+                )?;
+                for (org_id, user_id) in ended {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("org_id".to_string(), field_string(&org_id));
+                    fields.insert("user_id".to_string(), field_string(&user_id));
+                    record_core_capture_for_org_tx(
+                        &tx,
+                        descriptor.kind,
+                        &org_id,
+                        crate::sync::resource_id::org_membership_resource_id(&org_id, &user_id),
+                        Delete,
+                        fields,
                         None,
                     )?;
                     emitted += 1;
