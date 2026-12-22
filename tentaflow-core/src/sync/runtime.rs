@@ -159,9 +159,11 @@ struct PushState {
     /// re-processed every tick.
     retry_after_ms: parking_lot::Mutex<std::collections::HashMap<String, RetrySchedule>>,
     /// `(org, addon, resource_type, resource_id) -> resolved target node ids`,
-    /// valid only while `epoch` matches the org's current `sync_permission_epoch`.
-    /// Every grant/revoke bumps that epoch (`bump_sync_permission_epoch`), so a
-    /// stale entry can never authorize a target that lost access. Collapses the
+    /// valid only while `epoch` matches the org's current `sync_permission_epoch`
+    /// (and the default organization's, for a core resource of another one:
+    /// `TargetEpoch`). Every grant/revoke bumps that epoch
+    /// (`bump_sync_permission_epoch`), so a stale entry can never authorize a
+    /// target that lost access. Collapses the
     /// per-op-per-tick `list_sync_targets_for_resource` SQLite fan-out (the
     /// `can_node_receive_sync_resource` / `load_sync_node_identity` perf hotspots)
     /// to one query per distinct resource per epoch.
@@ -212,8 +214,18 @@ struct TargetCacheKey {
     resource_id: String,
 }
 
+/// The epochs a cached target list was resolved under. A core resource of an
+/// organization without core policies of its own goes by the default
+/// organization's (`get_effective_sync_policy_with_conn`), so its list is only
+/// as fresh as both epochs; `default_org` is 0 for every other resource.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct TargetEpoch {
+    org: u64,
+    default_org: u64,
+}
+
 struct TargetCacheEntry {
-    epoch: u64,
+    epoch: TargetEpoch,
     target_node_ids: Vec<String>,
 }
 
@@ -228,7 +240,7 @@ struct TargetCache {
 }
 
 impl TargetCache {
-    fn get(&self, key: &TargetCacheKey, epoch: u64) -> Option<Vec<String>> {
+    fn get(&self, key: &TargetCacheKey, epoch: TargetEpoch) -> Option<Vec<String>> {
         self.entries
             .get(key)
             .filter(|entry| entry.epoch == epoch)
@@ -238,7 +250,7 @@ impl TargetCache {
     /// Before the map would pass its cap, the org's entries from an older
     /// permission epoch go first (they can never be served again); if that is
     /// not enough, arbitrary entries are evicted - a miss only costs one query.
-    fn insert(&mut self, key: TargetCacheKey, epoch: u64, target_node_ids: Vec<String>) {
+    fn insert(&mut self, key: TargetCacheKey, epoch: TargetEpoch, target_node_ids: Vec<String>) {
         if !self.entries.contains_key(&key) && self.entries.len() >= TARGET_CACHE_MAX_ENTRIES {
             let org_id = key.org_id.as_str();
             self.entries
@@ -917,6 +929,22 @@ fn backfill_epoch_marker_key(org_id: &str) -> String {
     format!("sync.backfill_epoch:{org_id}")
 }
 
+/// A `NodeInfo.sync_features` bit: the node admits a core operation of an
+/// organization without core policies of its own by the default organization's
+/// policies (`get_effective_sync_policy_with_conn`). A build before that kept
+/// such an operation as a placeholder and acknowledged it.
+pub const SYNC_FEATURE_CORE_POLICY_FALLBACK: u32 = 1 << 0;
+
+/// What this build tells its peers in `NodeInfo.sync_features`.
+pub const SYNC_FEATURES: u32 = SYNC_FEATURE_CORE_POLICY_FALLBACK;
+
+/// Settings key set once the operations `peer` held as placeholders before it
+/// applied the default core policies went to it again
+/// (`resend_to_peer_with_core_policy_fallback`).
+fn core_policy_fallback_resent_key(peer: &str) -> String {
+    format!("sync.core_policy_fallback_resent:{peer}")
+}
+
 fn parse_cutover_marker(marker: &str) -> Option<u64> {
     marker
         .strip_prefix("pre_cutover_epoch=")
@@ -1396,6 +1424,19 @@ pub fn backfill_outbox_for_permission_grants() -> LedgerResult<Option<usize>> {
         return Ok(None);
     };
     runtime.backfill_outbox_for_permission_grants().map(Some)
+}
+
+/// A peer said in its `NodeInfo` that it applies the default core policies
+/// (`SYNC_FEATURE_CORE_POLICY_FALLBACK`). The first time it does, the operations
+/// it acknowledged as placeholders before go to it again. Blocking: it walks the
+/// operation summaries. `Ok(None)` before the runtime is initialized.
+pub fn resend_to_peer_with_core_policy_fallback(peer: &str) -> LedgerResult<Option<usize>> {
+    let Some(runtime) = SYNC_RUNTIME.get() else {
+        return Ok(None);
+    };
+    runtime
+        .resend_to_peer_with_core_policy_fallback(peer)
+        .map(Some)
 }
 
 pub fn resolve_addon_sync_conflict(
@@ -2141,10 +2182,28 @@ impl SyncRuntime {
                 Err(e) => return Err(e),
             };
             if carries_shared_secret(&operation)
-                || !self.outbox_target_still_allowed(target.as_str(), &operation)?
+                || !self.target_shares_environment(target.as_str())?
             {
                 self.ledger.mark_acknowledged(target.clone(), entry.op_id)?;
                 continue;
+            }
+            if !self.outbox_target_still_allowed(target.as_str(), &operation)? {
+                // Refused before it was sent, so the target does not have it. A
+                // row left acknowledged would say it has, and the permission
+                // backfill would not send it once the target is allowed again.
+                // The backfill passes over a row it finds, so one that ran since
+                // the refusal was read would leave the operation with no row at
+                // all: the row goes only with the backfill held off and the
+                // target still refused. While the backfill runs, it waits for
+                // the next push.
+                let Some(_backfill) = self.push_state.backfill_lock.try_lock() else {
+                    continue;
+                };
+                if !self.outbox_target_still_allowed(target.as_str(), &operation)? {
+                    self.ledger
+                        .remove_outbox_entry(target.clone(), entry.op_id)?;
+                    continue;
+                }
             }
             pending.push((entry.op_id, operation));
         }
@@ -2174,7 +2233,7 @@ impl SyncRuntime {
             self.ledger.mark_delivered(target.clone(), op_id)?;
         }
         if operations.is_empty() {
-            // Everything in-scope was revoked (acked-as-skip) or reaped; no payload
+            // Everything in-scope was refused or reaped; no payload
             // and no obligation left, so clear the deadline.
             self.push_state
                 .retry_after_ms
@@ -2216,9 +2275,11 @@ impl SyncRuntime {
             &operation.body.resource_type,
             &operation.body.resource_id,
         )?;
-        if !targets.iter().any(|node_id| node_id == target_node_id) {
-            return Ok(false);
-        }
+        Ok(targets.iter().any(|node_id| node_id == target_node_id)
+            && self.target_shares_environment(target_node_id)?)
+    }
+
+    fn target_shares_environment(&self, target_node_id: &str) -> LedgerResult<bool> {
         // Independent gate (ROADMAP Z12) alongside the resource ACL above -
         // the outbox must never even QUEUE an operation toward a cross-
         // environment peer, so that inbox `EnvironmentMismatch` fencing is a
@@ -2249,8 +2310,24 @@ impl SyncRuntime {
         resource_type: &str,
         resource_id: &str,
     ) -> LedgerResult<Vec<String>> {
-        let epoch = repository::get_sync_permission_epoch(&self.db, org_id)
-            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+        let epoch_of = |org: &str| {
+            repository::get_sync_permission_epoch(&self.db, org)
+                .map_err(|e| SyncLedgerError::Runtime(e.to_string()))
+        };
+        // A change of the default organization's core policies moves its epoch,
+        // and the targets of another organization's core resource may come from
+        // those policies.
+        let default_org = if addon_id == crate::sync::core_registry::CORE_SYNC_ADDON_ID
+            && org_id != crate::services::org::DEFAULT_ORG_ID
+        {
+            epoch_of(crate::services::org::DEFAULT_ORG_ID)?
+        } else {
+            0
+        };
+        let epoch = TargetEpoch {
+            org: epoch_of(org_id)?,
+            default_org,
+        };
         let key = TargetCacheKey {
             org_id: org_id.to_string(),
             addon_id: addon_id.to_string(),
@@ -2413,6 +2490,72 @@ impl SyncRuntime {
             }
         }
         Ok(enqueued)
+    }
+
+    /// Sends `peer` again the core operations of organizations other than the
+    /// default one that it acknowledged, once: the first time it says it admits
+    /// them by the default organization's policies.
+    ///
+    /// A build before that fallback kept such an operation as a placeholder and
+    /// acknowledged it, and a placeholder never heals by itself: a redacted
+    /// position carries no partition to pull, and the permission backfill skips
+    /// a target that has an entry for the operation, acknowledged or not. So an
+    /// organization made or changed here while the peer still ran the old build
+    /// stayed a placeholder there for good. Sent again in full, it upgrades the
+    /// placeholder (`admit_chain_entry`).
+    ///
+    /// Skipped, because the peer has them anyway: its own operations, and entries
+    /// still pending, which go regardless. What it acknowledged after its update
+    /// it holds in full already and admits again as known. What it may not
+    /// receive now loses its entry, so the permission backfill sends it once the
+    /// peer is allowed again. A peer of another or an unknown environment waits
+    /// for a later `NodeInfo`. The marker is set after the walk, so a failure
+    /// half-way runs it whole next time.
+    fn resend_to_peer_with_core_policy_fallback(&self, peer: &str) -> LedgerResult<usize> {
+        if peer == self.local_node_id {
+            return Ok(0);
+        }
+        let target = SyncTarget::new(peer.to_string())?;
+        // Every reconnect brings a `NodeInfo`: two of them must not both walk.
+        let _backfill = self.push_state.backfill_lock.lock();
+        let marker = core_policy_fallback_resent_key(peer);
+        let done = repository::get_setting(&self.db, &marker)
+            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?
+            .is_some();
+        if done || !self.target_shares_environment(peer)? {
+            return Ok(0);
+        }
+        let mut queued = 0usize;
+        for summary in self.ledger.list_operation_summaries()? {
+            if summary.addon_id != crate::sync::core_registry::CORE_SYNC_ADDON_ID
+                || summary.org_id == crate::services::org::DEFAULT_ORG_ID
+            {
+                continue;
+            }
+            match self.ledger.get_outbox_entry(target.clone(), summary.op_id) {
+                Ok(entry) if entry.acknowledged => {}
+                Ok(_) | Err(SyncLedgerError::OutboxEntryNotFound { .. }) => continue,
+                Err(e) => return Err(e),
+            }
+            let operation = match self.ledger.get_operation(summary.op_id) {
+                Ok(operation) => operation,
+                Err(SyncLedgerError::OperationNotFound(_)) => continue,
+                Err(e) => return Err(e),
+            };
+            if operation.body.actor_node_id == peer {
+                continue;
+            }
+            if !self.outbox_target_still_allowed(peer, &operation)? {
+                self.ledger
+                    .remove_outbox_entry(target.clone(), summary.op_id)?;
+                continue;
+            }
+            self.enqueue_outbox(target.clone(), summary.op_id)?;
+            queued += 1;
+        }
+        repository::set_setting(&self.db, &marker, "1")
+            .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
+        Ok(queued)
     }
 
     fn handle_push_payload(
@@ -6920,16 +7063,23 @@ mod tests {
             resource_type: "core.flow".to_string(),
             resource_id: format!("flow-{id}"),
         };
+        let epoch = |org| TargetEpoch {
+            org,
+            default_org: 0,
+        };
         let mut cache = TargetCache::default();
         for id in 0..100_000 {
-            cache.insert(key("org-default", id), 1, vec!["node".to_string()]);
+            cache.insert(key("org-default", id), epoch(1), vec!["node".to_string()]);
             assert!(cache.entries.len() <= TARGET_CACHE_MAX_ENTRIES);
         }
         // A grant bumped the org's epoch: its old entries can never be served
         // again and go before anything is evicted.
-        cache.insert(key("org-default", 100_000), 2, Vec::new());
+        cache.insert(key("org-default", 100_000), epoch(2), Vec::new());
         assert_eq!(cache.entries.len(), 1);
-        assert_eq!(cache.get(&key("org-default", 100_000), 2), Some(Vec::new()));
+        assert_eq!(
+            cache.get(&key("org-default", 100_000), epoch(2)),
+            Some(Vec::new())
+        );
     }
 
     #[test]
@@ -7744,8 +7894,10 @@ mod tests {
     /// An organization recorded while it had no core sync policy to go by, as
     /// before the fallback to the default organization's, reached its peer as
     /// placeholders only, and a policy that applies later sends nothing again.
-    /// Moving every permission epoch once at start sends it in full; the next
-    /// start moves nothing.
+    /// Moving the permission epochs once at start sends it in full; the next
+    /// start moves nothing. The default organization had its policies all
+    /// along: its epoch stays, or its whole history would go to every peer
+    /// again (TB-08 review, D2).
     #[test]
     fn an_organization_held_as_a_placeholder_arrives_once_the_epochs_move() {
         with_tmp_home(|| {
@@ -7846,11 +7998,24 @@ mod tests {
                 "nothing sends the organization again"
             );
 
+            let default_epoch = || {
+                repository::get_sync_permission_epoch(
+                    &source.runtime.db,
+                    crate::services::org::DEFAULT_ORG_ID,
+                )
+                .expect("epoch")
+            };
+            let default_before = default_epoch();
             assert!(
                 repository::bump_permission_epochs_once_for_core_policy_fallback(
                     &source.runtime.db
                 )
                 .expect("first start")
+            );
+            assert_eq!(
+                default_epoch(),
+                default_before,
+                "the default organization's epoch stays"
             );
             assert!(
                 source
@@ -7891,6 +8056,432 @@ mod tests {
                 repository::get_sync_permission_epoch(&source.runtime.db, &org_id).expect("epoch"),
                 epoch,
                 "the next start moves no epoch"
+            );
+        });
+    }
+
+    /// Two trusted nodes that know each other as sync nodes, both with the
+    /// default organization's core policies.
+    fn two_sync_nodes(seeds: (u8, u8)) -> (RuntimeHarness, RuntimeHarness) {
+        let source = make_runtime(seeds.0);
+        let receiver = make_runtime(seeds.1);
+        trust_each_other(&source.runtime, &receiver.runtime);
+        for node in [&source.runtime, &receiver.runtime] {
+            repository::ensure_default_core_sync_policies(&node.db)
+                .expect("default core policies");
+            for peer in [&source.runtime, &receiver.runtime] {
+                repository::upsert_sync_node_identity(
+                    &node.db,
+                    &peer.local_node_id,
+                    "pub",
+                    "ed25519",
+                    "Node",
+                    "server",
+                    "trusted",
+                    None,
+                    "standard",
+                )
+                .expect("sync node");
+            }
+        }
+        (source, receiver)
+    }
+
+    /// Records what `from` captured and pushes it to `to` until nothing is left.
+    /// Answers how many pushes carried something.
+    fn ship_captures(from: &SyncRuntime, to: &SyncRuntime) -> usize {
+        crate::sync::core_capture::drain_pending_core_captures_with(&from.db, 256, |capture| {
+            from.record_core_capture(capture)
+                .map(|record| Some(record.op_id))
+        })
+        .expect("drain captures");
+        let mut pushes = 0;
+        for _ in 0..8 {
+            let Some(push) = from
+                .build_push_payload_for_target(&to.local_node_id, 256)
+                .expect("push")
+            else {
+                break;
+            };
+            pushes += 1;
+            let ack = to
+                .handle_push_payload(&from.local_node_id, push)
+                .expect("handle push");
+            from.handle_ack_payload(&to.local_node_id, ack)
+                .expect("ack");
+        }
+        pushes
+    }
+
+    /// Regression (TB-08 review, W1): with the nodes updated one at a time, a
+    /// receiver still on a build without the fallback to the default
+    /// organization's core policies kept the operations of another organization
+    /// as placeholders and acknowledged them, and nothing sent them again after
+    /// its update. The first time it says it applies the fallback, the sender
+    /// sends them again, without a restart of its own, and only once.
+    #[test]
+    fn a_peer_updated_after_the_sender_gets_what_it_held_as_placeholders() {
+        with_tmp_home(|| {
+            let (source, receiver) = two_sync_nodes((255, 250));
+            // The old build: no fallback, so nothing admits the organization.
+            receiver
+                .runtime
+                .db
+                .write()
+                .expect("db lock")
+                .execute("DELETE FROM sync_policies", [])
+                .expect("an old build");
+            let name_on_receiver = |org_id: &str| {
+                crate::services::org::repo::get_organization(&receiver.runtime.db, org_id)
+                    .expect("read organization")
+                    .map(|org| org.name)
+            };
+            let org_id = crate::services::org::repo::create_organization(
+                &source.runtime.db,
+                "Klinika",
+                "klinika",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("organization")
+            .org_id;
+            assert!(ship_captures(&source.runtime, &receiver.runtime) > 0);
+            assert_eq!(name_on_receiver(&org_id), None, "held as placeholders");
+
+            // The receiver is updated; the sender has nothing left to send.
+            repository::ensure_default_core_sync_policies(&receiver.runtime.db)
+                .expect("default core policies");
+            assert_eq!(ship_captures(&source.runtime, &receiver.runtime), 0);
+            assert_eq!(name_on_receiver(&org_id), None);
+
+            // Its `NodeInfo` says it applies the fallback.
+            assert!(
+                source
+                    .runtime
+                    .resend_to_peer_with_core_policy_fallback(&receiver.runtime.local_node_id)
+                    .expect("resend")
+                    > 0
+            );
+            assert!(ship_captures(&source.runtime, &receiver.runtime) > 0);
+            assert_eq!(name_on_receiver(&org_id).as_deref(), Some("Klinika"));
+            assert_eq!(
+                source
+                    .runtime
+                    .resend_to_peer_with_core_policy_fallback(&receiver.runtime.local_node_id)
+                    .expect("next NodeInfo"),
+                0,
+                "only the first time"
+            );
+        });
+    }
+
+    /// Regression (TB-08 F6 review): when the updated receiver was not allowed the
+    /// organization at the moment of that first `NodeInfo`, the walk passed over
+    /// its operations and never ran again, and the entries acknowledged as
+    /// placeholders kept the permission backfill away from them for good.
+    #[test]
+    fn a_peer_refused_when_it_is_updated_gets_the_organization_once_allowed_again() {
+        with_tmp_home(|| {
+            let (source, receiver) = two_sync_nodes((230, 229));
+            receiver
+                .runtime
+                .db
+                .write()
+                .expect("db lock")
+                .execute("DELETE FROM sync_policies", [])
+                .expect("an old build");
+            let name_on_receiver = |org_id: &str| {
+                crate::services::org::repo::get_organization(&receiver.runtime.db, org_id)
+                    .expect("read organization")
+                    .map(|org| org.name)
+            };
+            let set_organization_policy = |mode: &str| {
+                repository::upsert_sync_policy(
+                    &source.runtime.db,
+                    "policy-core-core-organization",
+                    crate::services::org::DEFAULT_ORG_ID,
+                    crate::sync::core_registry::CORE_SYNC_ADDON_ID,
+                    Some("core.organization"),
+                    None,
+                    mode,
+                    None,
+                    None,
+                    true,
+                )
+                .expect("policy")
+            };
+            let org_id = crate::services::org::repo::create_organization(
+                &source.runtime.db,
+                "Klinika",
+                "klinika",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("organization")
+            .org_id;
+            assert!(ship_captures(&source.runtime, &receiver.runtime) > 0);
+            assert_eq!(name_on_receiver(&org_id), None, "held as placeholders");
+            source
+                .runtime
+                .backfill_outbox_for_permission_grants()
+                .expect("nothing new to backfill");
+
+            repository::ensure_default_core_sync_policies(&receiver.runtime.db)
+                .expect("default core policies");
+            set_organization_policy("local_only");
+            source
+                .runtime
+                .resend_to_peer_with_core_policy_fallback(&receiver.runtime.local_node_id)
+                .expect("first NodeInfo after the update");
+            set_organization_policy("replicated_by_permission");
+            source
+                .runtime
+                .resend_to_peer_with_core_policy_fallback(&receiver.runtime.local_node_id)
+                .expect("next NodeInfo");
+            source
+                .runtime
+                .backfill_outbox_for_permission_grants()
+                .expect("backfill");
+            ship_captures(&source.runtime, &receiver.runtime);
+            assert_eq!(name_on_receiver(&org_id).as_deref(), Some("Klinika"));
+        });
+    }
+
+    /// Regression (TB-08 review, D1): the targets of another organization's
+    /// core resource come from the default organization's policies, but the
+    /// pushes trusted their cache until that organization's own epoch moved.
+    /// A narrower default policy from a peer stops what is already queued, and a
+    /// wider one made here sends what the narrow one kept at home.
+    #[test]
+    fn a_default_core_policy_change_reaches_the_organizations_that_use_it() {
+        with_tmp_home(|| {
+            let (source, receiver) = two_sync_nodes((249, 248));
+            let set_organization_policy = |db: &DbPool, mode: &str| {
+                repository::upsert_sync_policy(
+                    db,
+                    "policy-core-core-organization",
+                    crate::services::org::DEFAULT_ORG_ID,
+                    crate::sync::core_registry::CORE_SYNC_ADDON_ID,
+                    Some("core.organization"),
+                    None,
+                    mode,
+                    None,
+                    None,
+                    true,
+                )
+                .expect("policy")
+            };
+            let create = |name: &str| {
+                crate::services::org::repo::create_organization(
+                    &source.runtime.db,
+                    name,
+                    &name.to_lowercase(),
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("organization")
+                .org_id
+            };
+            let drain = || {
+                crate::sync::core_capture::drain_pending_core_captures_with(
+                    &source.runtime.db,
+                    256,
+                    |capture| {
+                        source
+                            .runtime
+                            .record_core_capture(capture)
+                            .map(|record| Some(record.op_id))
+                    },
+                )
+                .expect("drain captures")
+            };
+            let organization_ops = |org_id: &str| {
+                source
+                    .runtime
+                    .ledger
+                    .list_operation_summaries()
+                    .expect("summaries")
+                    .into_iter()
+                    .filter(|op| op.resource_type == "core.organization" && op.resource_id == org_id)
+                    .map(|op| op.op_id)
+                    .collect::<Vec<_>>()
+            };
+            let pending_for_receiver = |org_id: &str| {
+                let target =
+                    SyncTarget::new(receiver.runtime.local_node_id.clone()).expect("target");
+                organization_ops(org_id).into_iter().any(|op_id| {
+                    source
+                        .runtime
+                        .ledger
+                        .get_outbox_entry(target.clone(), op_id)
+                        .is_ok_and(|entry| !entry.acknowledged)
+                })
+            };
+
+            let queued = create("Klinika");
+            drain();
+            assert!(pending_for_receiver(&queued));
+            for op_id in organization_ops(&queued) {
+                let operation = source.runtime.ledger.get_operation(op_id).expect("op");
+                assert!(source
+                    .runtime
+                    .outbox_target_still_allowed(&receiver.runtime.local_node_id, &operation)
+                    .expect("targets cached"));
+            }
+
+            // A peer keeps the default organization's organizations at home.
+            set_organization_policy(&receiver.runtime.db, "local_only");
+            ship_captures(&receiver.runtime, &source.runtime);
+            let push = source
+                .runtime
+                .build_push_payload_for_target(&receiver.runtime.local_node_id, 256)
+                .expect("push");
+            let sent: Vec<Vec<u8>> = push
+                .map(|push| push.operations.into_iter().map(|op| op.op_id).collect())
+                .unwrap_or_default();
+            assert!(
+                organization_ops(&queued)
+                    .iter()
+                    .all(|op_id| !sent.contains(&op_id.as_bytes().to_vec())),
+                "the queued organization stays here"
+            );
+
+            let kept = create("Laboratorium");
+            drain();
+            assert!(!pending_for_receiver(&kept));
+            set_organization_policy(&source.runtime.db, "replicated_by_permission");
+            assert!(
+                source
+                    .runtime
+                    .backfill_outbox_for_permission_grants()
+                    .expect("backfill")
+                    > 0
+            );
+            assert!(pending_for_receiver(&kept), "the wider policy sends it");
+        });
+    }
+
+    /// Regression (TB-08 review, D3): that a node had cleared a deleted
+    /// organization was kept only where a page asked it while it ran, so the
+    /// page on another node waited for it once it was off, and the entries
+    /// stayed after the node left the mesh. The node that is done tells the
+    /// others itself, and its account goes when it is no longer paired.
+    #[test]
+    fn a_node_that_has_cleared_an_organization_tells_the_others() {
+        use crate::db::repository::erasures;
+        with_tmp_home(|| {
+            let (source, receiver) = two_sync_nodes((247, 246));
+            let org_id = crate::services::org::repo::create_organization(
+                &source.runtime.db,
+                "Klinika",
+                "klinika",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("organization")
+            .org_id;
+            ship_captures(&source.runtime, &receiver.runtime);
+            assert!(
+                crate::services::org::repo::delete_organization(&source.runtime.db, &org_id, None)
+                    .expect("delete")
+            );
+            ship_captures(&source.runtime, &receiver.runtime);
+            let request = erasures::org_erasure_get(&receiver.runtime.db, &org_id)
+                .expect("read")
+                .expect("the receiver clears it too")
+                .request;
+            assert!(erasures::org_erasure_finished(
+                &receiver.runtime.db,
+                &org_id,
+                &request,
+                7,
+                crate::services::org::erasure::finished_account,
+            )
+            .expect("finished")
+            .is_some());
+            ship_captures(&receiver.runtime, &source.runtime);
+
+            let kept = |db: &DbPool| {
+                repository::list_settings_with_prefix(db, erasures::FINISHED_PREFIX)
+                    .expect("settings")
+            };
+            let on_source = kept(&source.runtime.db);
+            assert_eq!(
+                on_source.iter().map(|(key, _)| key.clone()).collect::<Vec<_>>(),
+                [format!(
+                    "{}{org_id}:{}",
+                    erasures::FINISHED_PREFIX,
+                    receiver.runtime.local_node_id
+                )]
+            );
+            let account: tentaflow_protocol::OrganizationOnNode =
+                serde_json::from_str(&on_source[0].1).expect("account");
+            let erasure = account.erasure.expect("the account of the deletion");
+            assert_eq!(
+                (erasure.state.as_str(), erasure.finished_at_ms),
+                ("done", Some(7))
+            );
+
+            repository::remove_trusted_node(&source.runtime.db, &receiver.runtime.local_node_id)
+                .expect("unpair");
+            assert!(kept(&source.runtime.db).is_empty(), "gone with the node");
+        });
+    }
+
+    /// Regression (TB-08 screens): an organization from another node got the
+    /// instant it arrived as its creation time, in another form than one made
+    /// here (`datetime('now')`), and the list, ordered by it, put the default
+    /// organization last. It gets the time its node wrote down; an operation
+    /// recorded without that time gives the time it was written.
+    #[test]
+    fn an_organization_from_another_node_keeps_when_it_was_created() {
+        with_tmp_home(|| {
+            let (source, receiver) = two_sync_nodes((245, 244));
+            let org_id = crate::services::org::repo::create_organization(
+                &source.runtime.db,
+                "Klinika",
+                "klinika",
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("organization")
+            .org_id;
+            let recorded_before = HybridLogicalTimestamp {
+                wall_time_ms: 1_765_000_000_000,
+                ..test_hlc()
+            };
+            source
+                .runtime
+                .record_core_capture(org_capture(
+                    "org-recorded-before",
+                    "Przychodnia",
+                    recorded_before,
+                ))
+                .expect("capture");
+            ship_captures(&source.runtime, &receiver.runtime);
+            let created = |db: &DbPool, org_id: &str| {
+                crate::services::org::repo::get_organization(db, org_id)
+                    .expect("read organization")
+                    .expect("organization")
+                    .created_at
+            };
+            assert_eq!(
+                created(&receiver.runtime.db, &org_id),
+                created(&source.runtime.db, &org_id)
+            );
+            assert_eq!(
+                created(&receiver.runtime.db, "org-recorded-before"),
+                "2025-12-06T05:46:40Z"
             );
         });
     }
@@ -9401,22 +9992,60 @@ mod tests {
                 "assigned",
             )
             .expect("revoked acl");
-            let old_target_push = source
+            let target =
+                SyncTarget::new(receiver_allowed.runtime.local_node_id.clone()).expect("target");
+            let entry = || {
+                source
+                    .runtime
+                    .ledger
+                    .get_outbox_entry(target.clone(), result.op_id)
+            };
+            let push_to_old_target = || {
+                source
+                    .runtime
+                    .build_push_payload_for_target(&receiver_allowed.runtime.local_node_id, 16)
+                    .expect("old target push")
+            };
+
+            // A permission backfill that runs now may have passed over the row
+            // already, so the row outlives the refusal until it is done.
+            {
+                let _backfill = source.runtime.push_state.backfill_lock.lock();
+                assert!(push_to_old_target().is_none());
+                assert!(!entry().expect("waits for the next push").acknowledged);
+            }
+
+            assert!(push_to_old_target().is_none());
+            assert!(
+                entry().is_err(),
+                "an entry that was never sent does not say the target has it"
+            );
+
+            // Allowed again before anything else changed: it goes out now.
+            repository::upsert_sync_resource_acl(
+                &source.runtime.db,
+                "org-default",
+                crate::sync::core_registry::CORE_SYNC_ADDON_ID,
+                "core.flow",
+                "46",
+                Some(allowed_user_id.as_str()),
+                Some(allowed_user_id.as_str()),
+                None,
+                None,
+                "assigned",
+            )
+            .expect("acl given back");
+            source
+                .runtime
+                .backfill_outbox_for_permission_grants()
+                .expect("backfill");
+            assert!(!entry().expect("queued again").acknowledged);
+            let push = source
                 .runtime
                 .build_push_payload_for_target(&receiver_allowed.runtime.local_node_id, 16)
-                .expect("old target push");
-            let outbox = source
-                .runtime
-                .ledger
-                .get_outbox_entry(
-                    SyncTarget::new(receiver_allowed.runtime.local_node_id.clone())
-                        .expect("target"),
-                    result.op_id,
-                )
-                .expect("outbox");
-
-            assert!(old_target_push.is_none());
-            assert!(outbox.acknowledged);
+                .expect("push")
+                .expect("the operation goes out");
+            assert_eq!(push.operations.len(), 1);
         });
     }
 

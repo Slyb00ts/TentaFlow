@@ -1,8 +1,8 @@
 // =============================================================================
 // File: modules/organizations.js
 // Description: "Organizacje" in "Zarządzanie", for the administrator of the
-//   platform: the list, adding one, and deleting one with its data on every
-//   server. The progress of a deletion is a view of its own
+//   platform: the list, adding one, its members and their roles, and deleting
+//   one with its data on every server. The progress of a deletion is a view of its own
 //   (`#/organizations?org=<id>`), so it can be left and opened again.
 //   The wording is in `organizations-model.js`.
 // =============================================================================
@@ -18,13 +18,14 @@ import { openRetypeDialog } from '/js/lib/retype-dialog.js';
 import { T, fmtCount, fmtBytes } from '/js/modules/tentabus/format.js';
 import { openChangeWindow, windowEl } from '/js/modules/tentabus/windows.js';
 import {
-  O, blockerText, errorText, namesText, overallNotice, previewRows, progressRows, requestedText, splitOrganizations, stateOf, sublineOf,
-  unansweredText,
+  O, blockerText, errorText, memberName, nameOf, namesText, overallNotice, previewRows, progressRows, requestedText, roleText,
+  splitOrganizations, stateOf, sublineOf, unansweredText,
 } from '/js/modules/organizations-model.js';
 import '/js/components/tf-alert.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-empty-state.js';
 import '/js/components/tf-input.js';
+import '/js/components/tf-select.js';
 import '/js/components/tf-spinner.js';
 import '/js/components/tf-table.js';
 
@@ -135,7 +136,7 @@ function listShellHtml() {
 
 function listRow(org) {
   return {
-    name: `${title(org.name)}${sub(sublineOf(org))}`,
+    name: `${title(nameOf(org))}${sub(sublineOf(org))}`,
     members: Number(org.members),
     topics: fmtCount(Number(org.topics)),
     bytes: fmtBytes(Number(org.bytes)),
@@ -145,28 +146,43 @@ function listRow(org) {
   };
 }
 
-/** One button per row: deleting what is in use, the progress of what is being deleted. */
-function listActions(onDelete) {
+function rowButton({ act, icon, label, name, disabled = false, onClick }) {
+  const button = document.createElement('tf-button');
+  button.setAttribute('variant', 'ghost');
+  button.setAttribute('size', 'sm');
+  button.setAttribute('icon', icon);
+  button.setAttribute('aria-label', `${label}: ${name}`);
+  button.title = label;
+  button.dataset.act = act;
+  button.toggleAttribute('disabled', disabled);
+  button.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return button;
+}
+
+/** The buttons of a row: the members and deleting what is in use, the progress of what is being deleted. */
+function listActions({ onDelete, onMembers }) {
   return (row, _idx, currentRow) => {
     const org = () => (currentRow?.() ?? row)._org;
-    const { deletion, isDefault, name } = row._org;
-    const label = deletion ? O('action_progress') : O(isDefault ? 'default_locked' : 'action_delete');
-    const button = document.createElement('tf-button');
-    button.setAttribute('variant', 'ghost');
-    button.setAttribute('size', 'sm');
-    button.setAttribute('icon', deletion ? 'chevron-right' : isDefault ? 'lock' : 'trash');
-    button.setAttribute('aria-label', `${label}: ${name}`);
-    button.title = label;
-    button.dataset.act = deletion ? 'progress' : 'delete';
-    button.toggleAttribute('disabled', !deletion && isDefault);
-    button.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (org().deletion) openProgress(org().orgId);
-      else if (!org().isDefault) onDelete(org());
-    });
+    const { deletion, isDefault } = row._org;
+    const name = nameOf(row._org);
     const wrap = document.createElement('div');
     wrap.className = 'tf-table__row-actions';
-    wrap.appendChild(button);
+    if (deletion) {
+      wrap.appendChild(rowButton({ act: 'progress', icon: 'chevron-right', label: O('action_progress'), name, onClick: () => openProgress(org().orgId) }));
+      return wrap;
+    }
+    wrap.appendChild(rowButton({ act: 'members', icon: 'users', label: O('action_members'), name, onClick: () => onMembers(org()) }));
+    wrap.appendChild(rowButton({
+      act: 'delete',
+      icon: isDefault ? 'lock' : 'trash',
+      label: O(isDefault ? 'default_locked' : 'action_delete'),
+      name,
+      disabled: isDefault,
+      onClick: () => { if (!org().isDefault) onDelete(org()); },
+    }));
     return wrap;
   };
 }
@@ -201,8 +217,8 @@ function mountList(root) {
       if (!body.querySelector('[data-role="current"]')) {
         body.innerHTML = listHtml();
         for (const table of body.querySelectorAll('tf-table')) {
-          table.rowActions = listActions((org) => openDelete(org, reload));
-          table.rowActionsKey = (row) => `${row._org.orgId}|${row._org.name}|${row._org.deletion ? 'deletion' : ''}`;
+          table.rowActions = listActions({ onDelete: (org) => openDelete(org, reload), onMembers: (org) => openMembers(org, reload) });
+          table.rowActionsKey = (row) => `${row._org.orgId}|${nameOf(row._org)}|${row._org.deletion ? 'deletion' : ''}`;
         }
       }
       const { current, deleted } = splitOrganizations(orgs);
@@ -241,6 +257,126 @@ function openAdd(onAdded) {
       onAdded();
     },
   });
+}
+
+// -----------------------------------------------------------------------------
+// Members: who works in the organization and with which role, as
+// `tentaflow-cli org invite|remove` sets it
+// -----------------------------------------------------------------------------
+
+function memberRowHtml(member, roles) {
+  const known = roles.includes(member.role) ? roles : [member.role, ...roles];
+  const options = known.map((role) => `<option value="${escapeAttr(role)}"${role === member.role ? ' selected' : ''}>${escapeHtml(roleText(role))}</option>`).join('');
+  const login = member.username && member.username !== memberName(member) ? member.username : '';
+  return `
+    <div class="tb-member-row" data-user="${escapeAttr(member.userId)}">
+      <div class="tb-member-name">${title(memberName(member))}${sub(login)}</div>
+      <tf-select data-role="member-role" value="${escapeAttr(member.role)}" aria-label="${escapeAttr(O('members.role_of', { name: memberName(member) }))}">${options}</tf-select>
+      <tf-button variant="ghost" size="sm" icon="trash" data-act="remove" title="${escapeAttr(O('members.remove'))}" aria-label="${escapeAttr(`${O('members.remove')}: ${memberName(member)}`)}"></tf-button>
+    </div>`;
+}
+
+/**
+ * The members of one organization: each with a role that changes as soon as
+ * another is picked, and a button that takes them out; below, a person who is
+ * not a member yet with the role they get. Every change goes to the server at
+ * once and the list is read again; a refusal is said in the window.
+ */
+function openMembers(org, onChanged) {
+  const name = nameOf(org);
+  const win = windowEl({ title: O('members.title', { name }), icon: 'users', width: 680, cls: 'tb-change-window tb-members-window' });
+  win.innerHTML = `
+    <div slot="body" class="stack">
+      <div class="muted">${escapeHtml(O('members.lead', { name }))}</div>
+      <div data-role="members">${loadingHtml(T('shell.loading'))}</div>
+      <div class="tb-member-add" data-role="add" hidden>
+        <tf-select data-role="user" label="${escapeAttr(O('members.add_user'))}"></tf-select>
+        <tf-select data-role="role" label="${escapeAttr(O('members.add_role'))}"></tf-select>
+        <tf-button variant="primary" icon="plus" data-act="add">${escapeHtml(O('members.add'))}</tf-button>
+      </div>
+      <div class="tb-window-error" role="alert" data-role="error" hidden>${sprite('alert')}<span></span></div>
+    </div>
+    <div slot="footer"><tf-button variant="ghost" data-act="close">${escapeHtml(I18n.t('common.close'))}</tf-button></div>`;
+  document.body.appendChild(win);
+  const list = win.querySelector('[data-role="members"]');
+  const errorLine = win.querySelector('[data-role="error"]');
+  const say = (err) => {
+    errorLine.querySelector('span').textContent = err ? errorText(err) : '';
+    errorLine.hidden = !err;
+  };
+  let changed = false;
+  let users = [];
+  let roles = [];
+
+  const draw = (members) => {
+    list.innerHTML = members.length
+      ? members.map((member) => memberRowHtml(member, roles)).join('')
+      : `<div class="muted">${escapeHtml(O('members.none'))}</div>`;
+    const inside = new Set(members.map((member) => member.userId));
+    const outside = users.filter((user) => !inside.has(user.id));
+    const add = win.querySelector('[data-role="add"]');
+    add.hidden = false;
+    add.querySelector('[data-role="user"]').setOptions(outside.length
+      ? outside.map((user) => ({ value: user.id, label: user.displayName ? `${user.displayName} (${user.username})` : user.username }))
+      : [{ value: '', label: O('members.add_nobody') }], outside[0]?.id ?? '');
+    add.querySelector('[data-role="role"]').setOptions(
+      roles.map((role) => ({ value: role, label: roleText(role) })),
+      roles.includes('org_viewer') ? 'org_viewer' : roles[0] ?? '',
+    );
+    add.querySelector('[data-act="add"]').toggleAttribute('disabled', outside.length === 0);
+  };
+  const load = async () => {
+    const [answer, all] = await Promise.all([
+      ApiBinary.action('iamOrganizationMembersRequest', { orgId: org.orgId }),
+      ApiBinary.action('iamListUsersRequest'),
+    ]);
+    roles = answer.roles || [];
+    users = (all?.users || []).filter((user) => user.isActive !== false);
+    draw(answer.members || []);
+  };
+  const run = async (button, work, done) => {
+    button?.setAttribute('disabled', '');
+    say(null);
+    try {
+      await work();
+      changed = true;
+      toast(done, 'success');
+      await load();
+    } catch (err) {
+      say(err);
+      button?.removeAttribute('disabled');
+    }
+  };
+  load().catch((err) => {
+    list.innerHTML = '';
+    say(err);
+  });
+
+  win.addEventListener('change', (e) => {
+    const select = e.target.closest('[data-role="member-role"]');
+    if (!select) return;
+    const row = select.closest('[data-user]');
+    const role = e.detail?.value ?? select.value;
+    const who = row.querySelector('.tf-table__cell-title').textContent;
+    run(null, () => ApiBinary.action('iamSetOrganizationMemberRequest', { orgId: org.orgId, userId: row.dataset.user, role }), O('members.role_changed', { name: who, role: roleText(role) }));
+  });
+  win.addEventListener('click', (e) => {
+    const button = e.target.closest('[data-act]');
+    if (!button || button.hasAttribute('disabled')) return;
+    if (button.dataset.act === 'close') win.close(true);
+    else if (button.dataset.act === 'remove') {
+      const row = button.closest('[data-user]');
+      const who = row.querySelector('.tf-table__cell-title').textContent;
+      run(button, () => ApiBinary.action('iamRemoveOrganizationMemberRequest', { orgId: org.orgId, userId: row.dataset.user }), O('members.removed', { name: who }));
+    } else if (button.dataset.act === 'add') {
+      const userId = win.querySelector('[data-role="user"]').value;
+      const role = win.querySelector('[data-role="role"]').value;
+      const user = users.find((u) => u.id === userId);
+      if (!user) return;
+      run(button, () => ApiBinary.action('iamSetOrganizationMemberRequest', { orgId: org.orgId, userId, role }), O('members.added', { name: user.displayName || user.username, role: roleText(role) }));
+    }
+  });
+  win.addEventListener('closed', () => { if (changed) onChanged(); });
 }
 
 // -----------------------------------------------------------------------------

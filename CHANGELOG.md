@@ -8,17 +8,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Uwagi do aktualizacji
 
-- Wszystkie węzły trzeba zaktualizować razem. Węzeł z inną wersją protokołu
+- Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
   jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
   parowaniu (`SCHEMA_VERSION` 36). Zmiany dla niego czekają w kolejce do jego
   aktualizacji.
 - Migracje v238 (`bus_topic_ack_guarantee`), v239 (`erasure_jobs`) i v240
   (`s3_cluster`). Bazę testową, która przeszła przez roboczą migrację 238
   `s3_cluster`, trzeba założyć od nowa.
-- Instalację z kilkoma węzłami, w której są organizacje inne niż domyślna,
-  aktualizuj tak: zatrzymaj wszystkie węzły, zanim uruchomisz pierwszy z nową
-  wersją. Węzeł ze starą wersją zapisuje rdzeń takiej organizacji jako rekord
-  zastępczy i potwierdza go, a po aktualizacji nikt go już nie wyśle ponownie.
+- Węzły można aktualizować po jednym, także gdy są organizacje inne niż
+  domyślna. Węzeł ze starą wersją mógł zapisać rdzeń takiej organizacji tylko
+  jako rekord zastępczy i wtedy jej nie widzi. Po aktualizacji, przy pierwszym
+  połączeniu z innym zaktualizowanym węzłem, dostaje od niego jeden raz pełne
+  operacje w miejsce rekordów zastępczych. Organizacja pojawia się na nim, gdy
+  zaktualizowany jest on i węzeł, który ją ma; nie trzeba zatrzymywać
+  pozostałych węzłów.
 - Migracja v247 (`conversation_owners`) wiąże historię rozmów z kontem
   i organizacją. Rozmowy sprzed aktualizacji, których właściciela nie da się
   potwierdzić (czat w panelu, wywołania API), zostają w bazie, ale nie są już
@@ -47,8 +50,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   jedną aktywną organizację.
 - Węzeł przyłączany do sieci przejmuje wersje wierszy dawcy. Przepływ,
   powiązanie modelu, grupa i wpis dostępu, które dawca usunął później, niż
-  węzeł je zmienił, znikają też na nim. Konto usunięte u dawcy na razie zostaje
-  na przyłączanym węźle (`SYNC-FINDINGS.md`, punkt 23).
+  węzeł je zmienił, znikają też na nim. Konto usunięte u dawcy znika na
+  przyłączanym węźle razem z członkostwami, kluczami, przypisaniami do węzłów
+  i udostępnieniami. Konto i grupa zmienione tam po usunięciu zostają, ale na
+  wszystkich węzłach bez uprawnień: grupa bez członków, a konto bez członkostwa
+  w organizacji i w grupach. Nadaje je ponownie administrator. Import, po którym
+  węzeł straciłby ostatniego aktywnego administratora, jest odrzucany. Przepływ
+  zmieniony po usunięciu u dawcy wraca do niego z powiązaniami modeli i historią
+  (`SYNC-FINDINGS.md`, punkty 23 do 25).
 - Usługę AutoGluon trzeba zaktualizować w „Serwisach”. Do starszej TentaFlow nie
   wyśle danych, bo nie potwierdza ona, na jakich danych i w jakiej wersji
   trenuje. Jeśli jej wersję w „Wersjach modeli” potwierdza skrót plików, po

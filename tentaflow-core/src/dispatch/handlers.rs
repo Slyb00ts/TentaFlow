@@ -10967,7 +10967,10 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         | P::ReqDeleteOrganization { .. }
         | P::ReqOrganizationDeletionProgress { .. }
         | P::ReqConfirmDatabaseCleared { .. }
-        | P::ReqOrganizationsOnNode { .. } => {
+        | P::ReqOrganizationsOnNode { .. }
+        | P::ReqOrganizationMembers { .. }
+        | P::ReqSetOrganizationMember { .. }
+        | P::ReqRemoveOrganizationMember { .. } => {
             return Err(ProtocolError::bad_request("organization request misrouted"));
         }
 
@@ -10977,6 +10980,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         | P::ResOrganizationDeletionPreview { .. }
         | P::ResOrganizationDeletionProgress { .. }
         | P::ResOrganizationsOnNode { .. }
+        | P::ResOrganizationMembers { .. }
         | P::ResListUsers { .. }
         | P::ResGetUser { .. }
         | P::ResCreateUser { .. }

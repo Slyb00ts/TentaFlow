@@ -1,7 +1,7 @@
 // ===== File: p32.js - P32 Aktywności: timeline of a client project with its subprojects (e-mails, meetings, calls, notes, planned steps), filters by client person and subproject, quick entry =====
 // Activities belong to the core service Aktywności (D.activities); a ticket taken in by e-mail or phone is an activity too (założenia 7.1,
 // SPEC-fala2 §13 P15 "nowe"): such intake activities are in D.activities (intake: true, who = the reporter). New entries, state changes and deletions are local and confirmed by a toast with "Cofnij".
-// Scenes: domyslna | osoba (A. Pawlak) | podprojekt (Wdrożenie DCIM) | zgloszenia (e-mails, incl. tickets) | wpis (quick entry) | kroki
+// Scenes: domyslna (Realizacja WD) | osoba (A. Pawlak, Utrzymanie EC) | zgloszenia (e-mails, incl. tickets, EC) | wpis (quick entry) | kroki
 // (planned steps, panel of the renewal meeting). Deep links: ?projekt=<id>, ?aktywnosc=<id>.
 (function () {
   'use strict';
@@ -9,7 +9,8 @@
   var sc = PJ.scene();
 
   var pid = PJ.project().id;
-  if (['osoba', 'podprojekt', 'zgloszenia', 'wpis', 'kroki'].indexOf(sc.scene) >= 0) pid = 'en';
+  if (['osoba', 'zgloszenia'].indexOf(sc.scene) >= 0) pid = 'ec';
+  else if (['wpis', 'kroki'].indexOf(sc.scene) >= 0) pid = 'wd';
   PJ.setProject(pid);
 
   var bar = doc.querySelector('[data-p32="toolbar"]'), body = doc.querySelector('[data-p32="body"]');
@@ -99,13 +100,26 @@
     body.innerHTML = '<div class="p32-wrap"><div class="p32-compose" data-p32="compose">' + composeHtml() + '</div><div class="p32-scroll" data-p32="list"></div></div>';
     renderList();
   }
+  var TYPE_HINT = {
+    note: ['Notatka', 'Ustalenie lub uwaga, np. „Klient prosi o dostęp do bazy od 04.12”'],
+    call: ['Telefon', 'Z kim i o czym, np. „Rozmowa z T. Grabowskim: dostęp do bazy od 04.12”'],
+    meeting: ['Spotkanie', 'Temat i ustalenia, np. „Przegląd wdrożenia: akceptacja etapu 2”'],
+    email: ['E-mail wychodzący', 'Temat wiadomości, np. „Potwierdzenie terminu odbioru”'],
+    task: ['Zaplanowany krok', 'Co zaplanować, np. „Telefon: potwierdzić dostęp do bazy”']
+  };
+  // Polish date and time typed as dd.mm[.rrrr] gg:mm (the year defaults to 2026, like the dates shown) (a native datetime field follows the browser's locale, not ours); null when it is not one
+  function parseWhen(t) {
+    var m = /^\s*(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?:\s+(\d{1,2}):(\d{2}))?\s*$/.exec(t);
+    if (!m || +m[1] > 31 || +m[2] > 12 || +m[4] > 23 || +m[5] > 59) return null;
+    return (m[3] || '2026') + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) + 'T' + ('0' + (m[4] || 10)).slice(-2) + ':' + (m[5] || '00');
+  }
   function composeHtml() {
     var ids = family(), ppl = persons(), planned = composeType === 'task';
     return '<div class="segmented p32-types" role="group" aria-label="Rodzaj aktywności">' + TYPES.map(function (t) { return '<button type="button" data-p32-type="' + t[0] + '"' + (composeType === t[0] ? ' class="active"' : '') + ' data-tip="' + t[1] + '" aria-label="' + t[1] + '">' + icon(t[2]) + '</button>'; }).join('') + '</div>' +
-      '<input class="input p32-what" data-p32-what placeholder="' + (planned ? 'Co zaplanować, np. „Telefon: potwierdzić dostęp do bazy”' : 'Co się wydarzyło, np. „Rozmowa z T. Grabowskim: dostęp do bazy od 04.12”') + '" aria-label="Treść aktywności">' +
+      '<span class="p32-typename">' + esc(TYPE_HINT[composeType][0]) + '</span><input class="input p32-what" data-p32-what placeholder="' + esc(TYPE_HINT[composeType][1]) + '" aria-label="Treść aktywności: ' + esc(TYPE_HINT[composeType][0]) + '">' +
       (ppl.length ? '<select class="select p32-sel" data-p32-who aria-label="Osoba klienta"><option value="">bez osoby</option>' + ppl.map(function (x) { return '<option value="' + x.id + '">' + esc(x.name) + '</option>'; }).join('') + '</select>' : '') +
       (ids.length > 1 ? '<select class="select p32-sel" data-p32-proj aria-label="Podprojekt">' + ids.map(function (id) { var pp = D.project(id); return '<option value="' + id + '">' + esc(pp.key || pp.name) + '</option>'; }).join('') + '</select>' : '') +
-      '<input class="input p32-when" type="datetime-local" data-p32-when value="' + (planned ? '2026-12-04T10:00' : D.NOW) + '" aria-label="Kiedy">' +
+      '<input class="input p32-when" data-p32-when value="' + F.dt(planned ? '2026-12-04T10:00' : D.NOW) + '" placeholder="dd.mm gg:mm" aria-label="Kiedy (dd.mm gg:mm)">' +
       '<button class="btn btn-sm" type="button" data-p32-save>' + icon('enter') + 'Zapisz</button>';
   }
   function dayLabel(iso) {
@@ -203,7 +217,8 @@
   function save() {
     var c = body.querySelector('[data-p32="compose"]'), what = c.querySelector('[data-p32-what]').value.trim();
     if (!what) { c.querySelector('[data-p32-what]').focus(); toast('Wpisz, co się wydarzyło albo co zaplanować', { tone: 'info' }); return; }
-    var who = c.querySelector('[data-p32-who]'), proj = c.querySelector('[data-p32-proj]'), when = c.querySelector('[data-p32-when]').value || D.NOW;
+    var who = c.querySelector('[data-p32-who]'), proj = c.querySelector('[data-p32-proj]'), when = parseWhen(c.querySelector('[data-p32-when]').value);
+    if (!when) { c.querySelector('[data-p32-when]').focus(); toast('Wpisz termin jako dd.mm gg:mm, np. 04.12 10:00', { tone: 'info' }); return; }
     var a = { id: 'nowa-' + (added.length + 1), kind: 'activity', type: composeType, project: proj ? proj.value : project().id, company: company() ? company().ref : null, at: when.slice(0, 16), who: who && who.value ? 'person:' + who.value : null, by: D.me, title: what,
       dir: composeType === 'email' ? 'out' : null, state: when.slice(0, 16) > D.NOW ? 'zaplanowana' : 'wykonana' };
     added.push(a);
@@ -222,9 +237,9 @@
   }
   function moveWindow(id) {
     var a = byId(id);
-    var w = PJ.window({ title: 'Przełóż zaplanowany krok', icon: 'calendar', size: 'sm', body: '<div class="pj-form"><label for="p32-at">Nowy termin</label><input class="input" id="p32-at" type="datetime-local" value="' + esc(a.at.length > 10 ? a.at : a.at + 'T10:00') + '" autofocus></div><p class="p32-hint">Osoba klienta i projekt zostają bez zmian; spotkanie zsynchronizuje się z kalendarzem przez konektor.</p>',
+    var w = PJ.window({ title: 'Przełóż zaplanowany krok', icon: 'calendar', size: 'sm', body: '<div class="pj-form"><label for="p32-at">Nowy termin</label><input class="input" id="p32-at" value="' + esc(F.dt(a.at.length > 10 ? a.at : a.at + 'T10:00')) + '" placeholder="dd.mm gg:mm" autofocus></div><p class="p32-hint">Osoba klienta i projekt zostają bez zmian; spotkanie zsynchronizuje się z kalendarzem przez konektor.</p>',
       foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-p32-move-go>' + icon('check') + 'Przełóż</button>' });
-    w.el.querySelector('[data-p32-move-go]').addEventListener('click', function () { var at = (w.el.querySelector('#p32-at').value || a.at).slice(0, 16), prev = setPatch(id, { at: at }); w.close(); renderList(); refreshCtx(); toast('Przełożono na ' + F.dt(at) + ': ' + a.title, { undo: undoPatch(id, prev) }); });
+    w.el.querySelector('[data-p32-move-go]').addEventListener('click', function () { var at = parseWhen(w.el.querySelector('#p32-at').value); if (!at) { toast('Wpisz termin jako dd.mm gg:mm', { tone: 'info' }); return; } var prev = setPatch(id, { at: at }); w.close(); renderList(); refreshCtx(); toast('Przełożono na ' + F.dt(at) + ': ' + a.title, { undo: undoPatch(id, prev) }); });
   }
   function followup(id) {
     var a = byId(id);
@@ -304,7 +319,6 @@
   // an explicit scene wins over the filters stored from an earlier visit
   if (chips && sc.param('scene')) chips.clear();
   if (chips && sc.scene === 'osoba') chips.set('osoba', 'pawlak');
-  if (chips && sc.scene === 'podprojekt') chips.set('projekt', 'wd');
   if (chips && sc.scene === 'zgloszenia') chips.set('rodzaj', 'email');
   if (chips && sc.scene === 'kroki') chips.set('stan', 'zaplanowana');
   if (sc.scene === 'wpis' && hasModule(project())) {
@@ -318,6 +332,6 @@
   }
   var deep = sc.param('aktywnosc');
   if (deep && byId(deep)) openAct(deep);
-  else if (sc.scene === 'kroki' && byId('a-en-meet')) openAct('a-en-meet');
+  else if (sc.scene === 'kroki' && byId('a-en-train')) openAct('a-en-train');
   doc.querySelectorAll('.pj-scenes a[data-scene-set]').forEach(function (a) { a.classList.toggle('active', a.getAttribute('data-scene-set') === sc.scene); });
 })();

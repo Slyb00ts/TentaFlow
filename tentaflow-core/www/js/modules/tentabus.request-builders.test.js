@@ -284,7 +284,7 @@ const KEY_INFO = { exists: true, keyVersion: 3, createdAtMs: 1, rotatedAtMs: 2, 
 function makeKeyWindow(world) {
   // eslint-disable-next-line no-new-func
   return new Function('world', `
-    const { state, requireInstanceId, describeBusError, renderPanel, canAdmin, busCall, T, openHashKeyRotate, rotatedNotice, loadTopicHiding } = world;
+    const { state, requireInstanceId, describeBusError, renderPanel, canAdmin, capabilityOrgName, busCall, T, openHashKeyRotate, rotatedNotice, loadTopicHiding } = world;
     async ${cut(source, 'openHashKeyWindow')}
     return openHashKeyWindow;`)(world);
 }
@@ -297,6 +297,7 @@ function keyWorld({ info = KEY_INFO, infoError = null, admin = true } = {}) {
     describeBusError: (e) => `błąd: ${e.message}`,
     renderPanel: () => { calls.painted += 1; },
     canAdmin: () => admin,
+    capabilityOrgName: () => world.state.capabilities.orgName,
     busCall: async (kind, request) => {
       if (kind === 'busFieldHashKeyInfoRequest') {
         if (infoError) throw new Error(infoError);

@@ -40,11 +40,15 @@ fn opt_i64(value: Option<i64>) -> FieldValue {
 }
 
 /// Ledger scope of every Code Studio capture. This is the PARTITION org, not
-/// the workspace's own organisation: `ensure_default_core_sync_policies` seeds
-/// its policies under the default org, and a capture minted under any other org
-/// would find no policy, resolve to zero targets and never leave the outbox.
-/// Flow Builder, skills, agents and RBAC are captured the same way. The row's
-/// real `org_id` travels in the fields, and that is what the receiver writes.
+/// the workspace's own organisation: the default organization's core policies
+/// and access rows decide which nodes receive it, the same nodes whatever
+/// organization the workspace belongs to. Under the workspace's own
+/// organization its policies and access rows would decide instead (one without
+/// policies falls back to the default ones, `get_effective_sync_policy_with_conn`,
+/// but one with a `local_only` policy keeps everything at home), and moving the
+/// scope would change who gets these rows. Flow Builder, skills, agents and RBAC
+/// are captured the same way. The row's real `org_id` travels in the fields,
+/// and that is what the receiver writes.
 const CAPTURE_ORG_ID: &str = crate::services::org::DEFAULT_ORG_ID;
 
 /// Captures the CURRENT full row of a workspace as an Insert (the receiver

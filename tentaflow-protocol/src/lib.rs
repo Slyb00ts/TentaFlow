@@ -706,6 +706,7 @@ pub use message_body::{
     OrganizationDeletionState,
     OrganizationErasureOnNode,
     OrganizationInfo,
+    OrganizationMember,
     OrganizationNode,
     OrganizationOnNode,
     OrganizationOverview,

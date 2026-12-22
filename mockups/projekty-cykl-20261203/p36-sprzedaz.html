@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Sprzedaż (P36)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p36.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="dzis">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P36</span><h2>Sprzedaż</h2>
+    <div class="desc">Aplikacja Sprzedaż: na dziś (następne kroki, akceptacje, zamknięcia), lejek etapów z konwersją i zejściem w szczegóły, akceptacje budżetu ofert i prognoza zamknięć. Każdy widzi swoje szanse i wszystko w dół struktury organizacyjnej. Szanse i oferty są jej rekordami; projekt powstaje po wygranej albo niezależnie.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=dzis" data-scene-set="dzis">na dziś</a>
+      <a href="?scene=lejek" data-scene-set="lejek">lejek: dyrektor handlowy</a>
+      <a href="?scene=lejek-zarzad" data-scene-set="lejek-zarzad">lejek: zarząd</a>
+      <a href="?scene=lejek-kierownik" data-scene-set="lejek-kierownik">lejek: kierownik zespołu</a>
+      <a href="?scene=lejek-handlowiec" data-scene-set="lejek-handlowiec">lejek: handlowiec</a>
+      <a href="?scene=akceptacje" data-scene-set="akceptacje">akceptacje</a>
+      <a href="?scene=prognoza" data-scene-set="prognoza">prognoza</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Sprzedaż) -->
+      <aside class="sidebar" data-active="sprzedaz"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="sprzedaz:dzis">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Na dziś" data-home-icon="check-square"></div>
+            <!-- view toolbar: ONE row. Title of the view, the range it covers, spacer, the primary action (rendered by p36.js) -->
+            <div class="pj-toolbar" data-p36="toolbar"></div>
+            <!-- the chosen view of Sprzedaż: every number comes from D.deals and D.offers -->
+            <div class="pj-body" data-p36="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/sales.js?v=1"></script>
+<script src="shared/p36.js?v=1"></script>
+</body>
+</html>

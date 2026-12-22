@@ -1,0 +1,54 @@
+/* ===== File: p40.css - P40 Zasoby: allocation grid people x weeks, conflicts, unfilled demand ===== */
+.p40-page { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px 28px; }
+.p40-head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 16px; }
+.p40-head > div:first-child { flex: 1 1 320px; min-width: 0; }
+.p40-head h1 { margin: 0 0 3px; font-size: 19px; font-weight: 800; letter-spacing: -.01em; }
+.p40-head .pj-muted { font-size: 12px; }
+.p40-head-st { display: flex; flex-wrap: wrap; gap: 6px; }
+.pj-toolbar-title { font-size: 13px; font-weight: 800; }
+.p40-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.p40-legend i { width: 10px; height: 10px; border-radius: 3px; margin-left: 6px; background: color-mix(in srgb, var(--success) 45%, var(--bg-3)); }
+.p40-legend i.is-full { background: color-mix(in srgb, var(--warning) 55%, var(--bg-3)); } .p40-legend i.is-over { background: var(--danger); }
+.p40-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
+@container pjwork (max-width: 1180px) { .p40-layout { grid-template-columns: minmax(0, 1fr); } .p40-legend { display: none; } }
+.p40-gridwrap { min-width: 0; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); scrollbar-width: thin; }
+.p40-grid { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.p40-grid th:first-child { width: 250px; position: sticky; left: 0; z-index: 1; background: var(--bg-2); text-align: left; }
+.p40-grid thead th { padding: 8px 6px; border-bottom: 1px solid var(--border); font-size: 10px; font-weight: 600; color: var(--text-3); text-align: center; vertical-align: bottom; }
+.p40-grid thead th:first-child { padding-left: 12px; letter-spacing: .08em; text-transform: uppercase; font-weight: 800; }
+.p40-grid thead th b { display: block; font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.p40-grid thead th.is-now b { color: var(--accent-2); }
+.p40-grid tbody th { padding: 0; font-weight: 400; border-top: 1px solid var(--pj-line); }
+.p40-grid td { padding: 4px; border-top: 1px solid var(--pj-line); text-align: center; }
+.p40-unit th { padding: 6px 12px !important; background: var(--bg-3) !important; font-size: 11px; font-weight: 800 !important; color: var(--text-2); }
+.p40-unit th .icon { width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; } .p40-unit th .pj-muted { margin-left: 8px; font-weight: 400; }
+.p40-who { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.p40-who > .icon { width: 12px; height: 12px; color: var(--text-3); flex-shrink: 0; }
+.p40-who:hover { background: var(--pj-hover); } .p40-who.is-demand { cursor: default; padding-left: 30px; } .p40-who.is-demand:hover { background: none; }
+.p40-who .cell-2 { min-width: 0; }
+.p40-cell { --t: var(--success); }
+.p40-cell.is-full { --t: var(--warning); } .p40-cell.is-over { --t: var(--danger); } .p40-cell.is-empty { --t: var(--border-hover); } .p40-cell.is-need { --t: var(--warning); }
+.p40-pct { display: flex; align-items: baseline; justify-content: center; gap: 1px; padding: 4px 2px 3px; border-radius: 6px 6px 0 0; background: color-mix(in srgb, var(--t) 13%, var(--bg-3)); font-variant-numeric: tabular-nums; }
+.p40-pct b { font-size: 12px; color: var(--text); } .p40-pct small { font-size: 10px; color: var(--text-3); }
+.p40-pct em { margin-left: 3px; } .p40-pct em .icon { width: 10px; height: 10px; color: var(--warning); }
+.p40-cell.is-over .p40-pct { background: color-mix(in srgb, var(--danger) 30%, var(--bg-3)); } .p40-cell.is-over .p40-pct b { color: #fff; }
+.p40-cell.is-need .p40-pct { border-radius: 6px; background: none; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 60%, transparent); border: 0; } .p40-cell.is-need .p40-pct b { color: var(--warning); }
+.p40-split { display: flex; height: 4px; border-radius: 0 0 6px 6px; overflow: hidden; background: var(--bg-3); }
+.p40-split i { width: calc(var(--w) * 1%); background: var(--c); }
+.p40-cell.is-off { color: var(--text-3); } .p40-cell.is-off .icon { width: 13px; height: 13px; opacity: .5; }
+.p40-sub th { background: var(--bg-2); } .p40-sub td, .p40-sub th { border-top-color: transparent !important; }
+.p40-proj { display: flex; align-items: center; gap: 7px; padding: 3px 10px 3px 38px; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p40-proj i { flex-shrink: 0; width: 8px; height: 8px; border-radius: 2px; background: var(--c); } .p40-proj .icon { width: 11px; height: 11px; }
+.p40-edit, .p40-ro { display: block; width: 100%; padding: 3px 0; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--text-2); font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; }
+.p40-edit { cursor: pointer; } .p40-edit:hover, .p40-edit[aria-expanded="true"] { border-color: var(--accent-1); color: var(--text); background: var(--pj-tint); }
+.p40-ro { color: var(--text-3); }
+.p40-demand th, .p40-demand td { border-top: 1px dashed var(--border-hover) !important; }
+.p40-demand-act td { border-top: 0; padding: 0 6px 8px; text-align: left; } .p40-demand-act th { border-top: 0 !important; }
+.p40-demand-act td > * { vertical-align: middle; margin-right: 8px; } .p40-demand-act .pj-muted { font-size: 11px; }
+.p40-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.p40-issue { --t: var(--warning); display: flex; align-items: center; gap: 8px; padding: 7px 9px; margin-bottom: 5px; border: 1px solid color-mix(in srgb, var(--t) 30%, var(--border)); border-left-width: 3px; border-radius: var(--radius); background: color-mix(in srgb, var(--t) 5%, var(--bg-card)); }
+.p40-issue.is-bad { --t: var(--danger); } .p40-issue .cell-2 { flex: 1; min-width: 0; } .p40-issue .cell-title { white-space: normal; }
+.p40-none { font-size: 11px; line-height: 1.5; }
+.p40-free { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; font-size: 12px; }
+.p40-free > div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--pj-line); }
+.p40-free b { font-variant-numeric: tabular-nums; color: var(--success); } .p40-free b.is-low { color: var(--warning); }

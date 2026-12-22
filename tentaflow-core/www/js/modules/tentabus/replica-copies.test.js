@@ -20,8 +20,10 @@ import assert from 'node:assert/strict';
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
 
 const { shortOfCopies, computeAlerts } = await import('./alerts.js');
+const { busHealth, busStatus } = await import('./model.js');
 const { fillPlan, openFillCopies, runFill } = await import('./partitions.js');
 const { shortCopiesHtml } = await import('./topic-detail.js');
+const { paintStateSection } = await import('./topic-state.js');
 const { drawOverview } = await import('./overview.js');
 const { drawReplication } = await import('./replication.js');
 const { T } = await import('./format.js');
@@ -252,7 +254,7 @@ test('the window says which copy is being added and that it waits for it, and ca
   assert.ok(cancel.hasAttribute('disabled'), 'the outcome of a change being made is not known yet');
   release();
   await tick();
-  assert.equal(progress(), 'Dodawanie kopii 1 z 2, czekam, aż nowa dogoni…');
+  assert.equal(progress(), 'Dodawanie kopii 1 z 2: nowa kopia pobiera wiadomości…');
   assert.equal(cancel.hasAttribute('disabled'), false);
   assert.equal(cancel.textContent, 'Przerwij');
   cluster.catchUp(0);
@@ -375,7 +377,7 @@ test('the notice after filling the copies names the topic in a whole sentence', 
   // Regression (TB-08): the topic sat inside the plural forms and the notice showed them raw.
   assert.equal(
     T('partitions.filled_text', { count: '3', n: 3, topic: 'zlecenia-rtg' }),
-    '3 partycje topiku zlecenia-rtg dostały nowe kopie. Liczą się do potwierdzeń, gdy dogonią node prowadzący.',
+    '3 partycje topiku zlecenia-rtg dostały nowe kopie. Zaczną chronić zapisy, gdy pobiorą wszystkie wiadomości.',
   );
   assert.match(T('partitions.filled_text', { count: '1', n: 1, topic: 'orders' }), /^1 partycja topiku orders dostała nowe kopie\./);
 });
@@ -425,4 +427,139 @@ test('a node whose replication has not started raises no copies alert and says i
   drawReplication(tab, { view: () => ({ ...view, replicaTopics: [{ topic: 'skany-rtg', partitions: [part(0, ['B'], 1), part(1, ['B'], 1)] }] }), go: () => {} });
   assert.equal(norm(tab.querySelector('[data-role="nodes-sub"]').textContent), T('replication.nodes_sub_single'));
   tab.remove();
+});
+
+test('the header never says a plain "Działa" while replication does not run, a node is off or copies are missing', () => {
+  // Regression (TB-08): Serwer B with its mesh down said a green "Działa" above the alert that replication does not run.
+  const nodes = [{ nodeId: 'A', reachable: true }, { nodeId: 'B', reachable: true }];
+  const health = busHealth(nodes, []);
+  const cut = { topic: 'skany-rtg', partitions: [{ partition: 0, replicas: ['B'], unavailableReason: 'replication_not_started', configuredReplicas: 2 }] };
+  const status = (over) => busStatus({ health, replication: { state: 'up' }, replicaTopics: [], ...over });
+  assert.deepEqual(status({}), { tone: 'ok', key: 'ok' });
+  assert.deepEqual(status({ replication: null }), { tone: 'ok', key: 'ok' }, 'an older node says nothing worse');
+  // Regression (TB-08 F6 review): copies not read yet, or a failed read, still said a green "Działa".
+  assert.deepEqual(status({ replicaTopics: null }), { tone: 'neutral', key: 'checking' }, 'not read yet');
+  assert.deepEqual(status({ replicaTopics: null, replicasUnread: true }), { tone: 'warn', key: 'copies_unknown' }, 'the first read failed');
+  assert.deepEqual(status({ replicasUnread: true }), { tone: 'warn', key: 'copies_unknown' }, 'a later read failed');
+  assert.deepEqual(status({ replicaTopics: perTopic, replicasUnread: true }), { tone: 'warn', key: 'short' }, 'what is known comes first');
+  for (const state of ['mesh_failed', 'init_failed']) assert.deepEqual(status({ replication: { state } }), { tone: 'err', key: 'replication_down' }, state);
+  assert.deepEqual(status({ replication: null, replicaTopics: [cut] }), { tone: 'err', key: 'replication_down' }, 'a node that sees only its own copies');
+  assert.deepEqual(status({ replicaTopics: perTopic }), { tone: 'warn', key: 'short' });
+  assert.deepEqual(status({ health: busHealth([...nodes, { nodeId: 'C', reachable: false }], []), replicaTopics: perTopic }), { tone: 'warn', key: 'degraded', count: 1 });
+  assert.deepEqual(status({ health: busHealth(nodes, [{ nodeId: 'B' }]) }), { tone: 'warn', key: 'catching_up' });
+  assert.equal(T('shell.status_replication_down'), 'Replikacja nie działa');
+  assert.equal(T('shell.status_short'), 'Działa, brakuje kopii');
+  assert.equal(T('shell.status_checking'), 'Sprawdzam kopie…');
+  assert.equal(T('shell.status_copies_unknown'), 'Działa, stan kopii nieznany');
+});
+
+test('Przegląd of an instance without topics still says that replication does not run', () => {
+  // Regression (TB-08): a fresh node with its mesh down showed only "Pierwsze kroki", and creating the topic was refused.
+  const body = document.createElement('div');
+  document.body.appendChild(body);
+  let replication = { state: 'mesh_failed', failedAttempts: 5, lastError: 'bind failed', failedSinceMs: NOW - 60_000 };
+  const ctx = {
+    view: () => ({
+      stats: { topics: [], groups: [] },
+      error: null,
+      errorKind: null,
+      topicList: [],
+      nodes: [{ nodeId: 'C', label: 'Serwer C', reachable: true, isLocal: true }],
+      replicaTopics: [],
+      replication,
+      replicaLags: [],
+      lagSeries: new Map(),
+      instanceLabel: 'i1',
+      stale: false,
+      ratePoints: [],
+      nodesMissing: [],
+      bridges: null,
+      nowMs: NOW,
+    }),
+    go: () => {},
+  };
+  drawOverview(body, ctx);
+  const card = body.querySelector('[data-role="alerts-card"]');
+  assert.equal(card.hidden, false);
+  const text = norm(card.textContent);
+  assert.match(text, /Replikacja nie działa: połączenie z innymi nodami nie wystartowało/);
+  assert.match(text, /5 nieudanych prób, node próbuje dalej/);
+  assert.match(norm(body.textContent), new RegExp(T('overview.first_steps')));
+  replication = { state: 'up' };
+  drawOverview(body, ctx);
+  assert.equal(card.hidden, true);
+  assert.equal(card.querySelectorAll('.tb-alert').length, 0);
+  body.remove();
+});
+
+test('Stan of a topic short of copies says how many, where they are, where the missing ones go and what to press', () => {
+  // Regression (TB-08): the topic's Stan said "Nic nie wymaga uwagi" while Przegląd said the topic lacked copies.
+  const nodes = [
+    { nodeId: 'A', label: 'Serwer A', reachable: true, isLocal: true, environment: 'prod', leaderCount: 3 },
+    { nodeId: 'B', label: 'Serwer B', reachable: true, environment: 'prod' },
+    { nodeId: 'C', label: 'Serwer C', reachable: false, environment: 'prod' },
+  ];
+  const replicaTopics = [{ topic: 'zlecenia-rtg', partitions: [part(0, ['A'], 2), part(1, ['A'], 2), part(2, ['A', 'B'], 2)] }];
+  const view = (over) => ({
+    topic: { name: 'zlecenia-rtg' }, stats: { topics: [], groups: [] }, partitions: [], replicaLags: [], lagSeries: new Map(),
+    replicaTopics, replication: { state: 'up' }, nodes, access: { canAdmin: true }, nowMs: NOW, ...over,
+  });
+  const texts = (host) => [...host.querySelectorAll('[data-role="alerts"] .tb-alert')].map((card) => ({
+    key: card.dataset.alert,
+    title: norm(card.querySelector('[data-role="title"]').textContent),
+    m1: norm(card.querySelector('[data-role="m1"]').textContent),
+    m2: norm(card.querySelector('[data-role="m2"]').textContent),
+    go: card.querySelector('tf-button').dataset.go,
+    button: norm(card.querySelector('tf-button').textContent),
+  }));
+
+  const admin = document.createElement('div');
+  paintStateSection(admin, view({}));
+  assert.deepEqual(texts(admin), [{
+    key: 'short:zlecenia-rtg',
+    title: 'Mniej kopii, niż ustawiono',
+    m1: '2 partycje mają tylko 1 z 2 kopii. Kopie są teraz na: Serwer A.',
+    m2: 'Naciśnij „Uzupełnij kopie”: brakujące kopie powstaną na: Serwer B.',
+    go: 'fill-copies',
+    button: 'Uzupełnij kopie',
+  }]);
+  assert.equal(admin.querySelector('[data-role="alerts-none"]').hidden, true);
+
+  const reader = document.createElement('div');
+  paintStateSection(reader, view({ access: { canAdmin: false } }));
+  const [seen] = texts(reader);
+  assert.equal(seen.m2, 'Brakujące kopie może uzupełnić administrator topiku.');
+  assert.equal(seen.go, 'section');
+
+  const nowhere = document.createElement('div');
+  paintStateSection(nowhere, view({ nodes: nodes.map((n) => (n.nodeId === 'B' ? { ...n, reachable: false } : n)) }));
+  assert.equal(texts(nowhere)[0].m2, 'Teraz żaden node nie może przyjąć brakujących kopii. „Uzupełnij kopie” pokaże powód.');
+
+  // A node cut off from the others says that replication does not run, not that copies are missing.
+  const cut = document.createElement('div');
+  const own = (partition) => ({ partition, leaderNodeId: null, leaderEpoch: 0, replicas: ['A'], isr: ['A'], unavailableReason: 'replication_not_started', configuredReplicas: 2 });
+  paintStateSection(cut, view({ replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [own(0), own(1)] }], replication: { state: 'mesh_failed', failedAttempts: 2, failedSinceMs: NOW - 60_000 } }));
+  assert.deepEqual(texts(cut).map((a) => a.key), ['replication-down']);
+  assert.match(texts(cut)[0].title, /połączenie z innymi nodami nie wystartowało/);
+
+  // Regression (TB-08 F6 review): with no word on the whole instance's replication the same topic said "Nic nie wymaga uwagi".
+  for (const replication of [null, { state: 'up' }]) {
+    const alone = document.createElement('div');
+    paintStateSection(alone, view({ replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [own(0), own(1)] }], replication }));
+    assert.deepEqual(texts(alone).map((a) => [a.key, a.title]), [['cut-off', 'Ten node nie łączy się z innymi nodami']]);
+  }
+
+  // Copies that could not be read are not copies in order: for this topic, or before any read worked.
+  for (const over of [
+    { replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [], unread: true }] },
+    { replicaTopics: null, replicasUnread: true },
+  ]) {
+    const unread = document.createElement('div');
+    paintStateSection(unread, view(over));
+    assert.deepEqual(texts(unread).map((a) => [a.key, a.title]), [['copies-unknown', 'Nie udało się sprawdzić kopii tego topiku']]);
+  }
+  // Another topic's failed read says nothing about this one.
+  const other = document.createElement('div');
+  paintStateSection(other, view({ replicaTopics: [{ topic: 'zlecenia-rtg', partitions: [part(0, ['A', 'B'], 2)] }, { topic: 'inny', partitions: [], unread: true }], replicasUnread: true }));
+  assert.deepEqual(texts(other), []);
 });

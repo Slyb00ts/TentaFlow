@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Rytm zespołu (P38)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p38.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="daily">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P38</span><h2>Rytm zespołu</h2>
+    <div class="desc">Narzędzie PM-a w projekcie: daily i raport tygodniowy składane z historii zadań, MR i testów (PM przyjmuje szkic modelu lokalnego), przebieg sprintu z celem, spalaniem i zamknięciem oraz rejestr ryzyk.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=daily" data-scene-set="daily" data-scenario="zalogowana Anna Kowalska (PM)">daily</a>
+      <a href="?scene=prowadzenie" data-scene-set="prowadzenie">prowadzenie daily</a>
+      <a href="?scene=developer" data-scene-set="developer" data-scenario="zalogowany Piotr Zieliński (developer): poziom zapisu, tylko własna notatka i blokada">daily developera</a>
+      <a href="?scene=tydzien" data-scene-set="tydzien">raport tygodniowy</a>
+      <a href="?scene=sprint" data-scene-set="sprint">sprint</a>
+      <a href="?scene=zamkniecie" data-scene-set="zamkniecie">zamknięcie sprintu</a>
+      <a href="?scene=ryzyka" data-scene-set="ryzyka">ryzyka</a>
+      <a href="?scene=wdrozenie" data-scene-set="wdrozenie" data-scenario="projekt Realizacja - wdrożenie DCIM: bez sprintów, tydzień liczony z harmonogramu">wdrożenie (bez sprintów)</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:rytm" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Daily" data-home-icon="sun"></div>
+                        <div class="pj-toolbar" data-p38="toolbar"></div>
+                        <div class="pj-body" data-p38="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/data-pm.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p38.js?v=1"></script>
+</body>
+</html>

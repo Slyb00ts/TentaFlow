@@ -7,6 +7,7 @@
 // =============================================================================
 
 import { T, fmtCount, fmtBytes, fmtDate, fmtDayTime } from '/js/modules/tentabus/format.js';
+import { orgDisplayName } from '/js/lib/org-name.js';
 
 export const O = (key, params) => T(`orgs.${key}`, params);
 
@@ -28,13 +29,15 @@ export function splitOrganizations(orgs) {
   return { current: orgs.filter((org) => !gone(org)), deleted: orgs.filter(gone) };
 }
 
-/** The line under the name: what sets the default one apart, and when it was added. */
+/** The name an organization is shown by: the default one in the reader's language, whatever it is called in the database. */
+export const nameOf = (org) => orgDisplayName(org.orgId, org.name);
+
+/** The line under the name: when it was added. */
 export function sublineOf(org) {
   // The server stores a UTC time without a zone.
   const text = String(org.createdAt || '');
   const at = Date.parse(/[zZ]$|[+-]\d\d:\d\d$/.test(text) ? text : `${text.replace(' ', 'T')}Z`);
-  const created = Number.isFinite(at) ? O('created', { date: fmtDate(at) }) : '';
-  return [org.isDefault ? O('default') : '', created].filter(Boolean).join(' · ');
+  return Number.isFinite(at) ? O('created', { date: fmtDate(at) }) : '';
 }
 
 /** A number that may be too low: a server could not read everything, or was cut off while deleting. */
@@ -60,11 +63,26 @@ export function heldText(data) {
   return parts.length ? parts.join(', ') : O('held.nothing');
 }
 
-/** What the numbers of the list lack: the servers that did not answer. Empty when every one did. */
+/**
+ * What the numbers of the list lack: the servers that did not answer, and
+ * those that run an older version, which cannot say what they hold. Empty
+ * when every one answered.
+ */
 export function unansweredText(orgs) {
-  const names = [...new Set(orgs.flatMap((org) => org.unanswered || []))];
-  return names.length ? O('held.unanswered', { n: names.length, names: names.join(', ') }) : '';
+  const said = (field, key) => {
+    const names = [...new Set(orgs.flatMap((org) => org[field] || []))];
+    return names.length ? O(key, { n: names.length, names: names.join(', ') }) : '';
+  };
+  return [said('unanswered', 'held.unanswered'), said('outdated', 'held.outdated')].filter(Boolean).join(' ');
 }
+
+const ROLES = ['org_admin', 'org_operator', 'org_viewer', 'dpo', 'supervisor'];
+
+/** A role by the name a person understands; one this page has no words for, as the server named it. */
+export const roleText = (role) => (ROLES.includes(role) ? O(`members.role.${role}`) : role);
+
+/** A member by name: the display name, else the login, else the id of an account this server does not know. */
+export const memberName = (member) => member.displayName || member.username || member.userId;
 
 /** The rows deleted from a database so far. */
 function rowsDeletedText(database) {
@@ -178,7 +196,10 @@ export function requestedText({ requestedBy, requestedAtMs }) {
   return requestedBy ? O('progress.requested', { user: requestedBy, when: at }) : O('progress.requested_nobody', { when: at });
 }
 
-const ERRORS = ['not_found', 'not_here', 'name_invalid', 'name_taken', 'name_mismatch', 'blocked', 'still_writing', 'database_not_waiting'];
+const ERRORS = [
+  'not_found', 'not_here', 'name_invalid', 'name_taken', 'name_mismatch', 'blocked', 'still_writing', 'database_not_waiting',
+  'deleted', 'role_unknown', 'user_not_found', 'member_self',
+];
 
 /**
  * A refusal in plain words: the server starts its message with

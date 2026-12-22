@@ -19,29 +19,10 @@
 # =============================================================================
 name: build-windows
 
+# Builds run for a release only: release.yml calls this one.
 on:
   workflow_call:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/build-windows.yml"
-      - "scripts/setup.ps1"
-      - "scripts/build.ps1"
-      - "scripts/cargo-build.py"
-      - "scripts/lib/**"
-      - "scripts/versions.env"
-      - "scripts/native-libs/**"
-      - "scripts/build-zvec.sh"
-      - "scripts/release/**"
-      - "tentaflow/src/windows_host.rs"
-      - "tentaflow/src/service.rs"
-      - "tentaflow/src/update.rs"
-      - "tentaflow/src/receipt.rs"
-      - "tentaflow/build.rs"
-      - "tentaflow-core/build.rs"
-      - "tentaflow-zvec-sys/build.rs"
-      - "vendor/crates/*/build.rs"
 
 permissions:
   contents: read

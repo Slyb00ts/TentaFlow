@@ -4,7 +4,7 @@
 // Switching a module changes PJ.project().modules and calls PJ.setProject(id), so the project panel shows or hides it in the same frame.
 // Legal locks (założenia 2.1): Bezpieczeństwo and Zgodność CRA cannot be switched off in a product with an open PSIRT case or a support
 // line in its support period; a module that such a locked one depends on is locked the same way. A module showing another
-// application's data (Szanse, Oferty: Sprzedaż; Finanse: Rozliczenia) is dimmed with a hint without that application.
+// application's data (Finanse: Rozliczenia) is dimmed with a hint without that application.
 // Scenes: moduly | ml | wylacz | blokada | narzedzia | bez-rozliczen | podstawowe | dziedziczenie | dostep (WD) | czlonkowie | zapros | dane | procedury |
 // tagi | kalendarz | eksport. ?projekt=<id> picks the project.
 (function () {
@@ -33,16 +33,16 @@
   // założenia 2.1: what a module gives and what stops when it is switched off (its data always stays)
   var GIVES = {
     dane: 'Tabela elementów, przetwarzanie RAG, streszczenia, podgląd.', chat: 'Rozmowa z danymi projektu z przypisami do elementów.', dokumentacja: 'Dokumenty generowane z danych i zatwierdzane.',
-    zadania: 'Lista, tablica, procedury, „Moja praca”.', sprinty: 'Planowanie sprintu z pojemnością.', roadmapa: 'Roadmapa produktu albo harmonogram wdrożenia.', czas: 'Ewidencja czasu, szacunek kontra wykonanie.',
+    zadania: 'Lista, tablica, procedury, „Moja praca”.', sprinty: 'Planowanie sprintu z pojemnością.', rytm: 'Daily i raport tygodniowy składane z historii zadań, przebieg sprintu, rejestr ryzyk.', wymagania: 'Wymagania z dokumentów (SWZ, PDF, Word, Excel) i propozycja planu: zadania, zależności, harmonogram.', roadmapa: 'Roadmapa produktu albo harmonogram wdrożenia.', czas: 'Ewidencja czasu, szacunek kontra wykonanie.',
     repozytoria: 'GitHub, GitLab: gałęzie, PR/MR, pipeline i commity przy zadaniu.', wydania: 'Linie wsparcia, wydania, bramki, changelog, instalacje u klientów.', testy: 'Runda testów wydania, kolejka „Do weryfikacji”, testy agentowe w GUI.',
     bezpieczenstwo: 'Znaleziska, SBOM, VEX, wyjątki, pentesty. Skany robią nasze usługi, nie dostawca git.', cra: 'Profil CRA, Załącznik I, fazy SSDLC, dokumentacja techniczna, ocena zgodności.',
-    sla: 'Umowa z firmą (część serwisowa), plan SLA, zgłoszenia, raport SLA.', szanse: 'Szanse projektu (lista i etapy), wartość ważona, „Przekaż do realizacji”. Dane należą do Sprzedaży.',
-    oferty: 'Wersje ofert z kalkulacją, PDF, akceptacja budżetu. Dane Sprzedaży.', aktywnosci: 'Oś e-maili, spotkań, telefonów i zaplanowanych kroków z osobami klienta.',
+    sla: 'Umowa z firmą (część serwisowa), plan SLA, zgłoszenia, raport SLA.',
+    aktywnosci: 'Oś e-maili, spotkań, telefonów i zaplanowanych kroków z osobami klienta.',
     finanse: 'Budżet bazowy z oferty, koszty i faktury, marża plan kontra wykonanie. Dane Rozliczeń.', ml: 'Powiązane projekty ML Studio, modele, metryki treningu.', agenci: 'Agenci jako członkowie projektu z funkcją.'
   };
   var STOPS = {
     chat: ['nowe pytania w Chacie projektu (historia rozmów zostaje)'], dokumentacja: ['generowanie i odświeżanie dokumentów'], zadania: ['procedury zadań i kolejki „Moja praca”'],
-    sprinty: ['planowanie sprintu i wykres spalania'], roadmapa: ['przeliczanie zobowiązań wobec klientów'], czas: ['ewidencja czasu i przypomnienia'],
+    sprinty: ['planowanie sprintu i wykres spalania'], rytm: ['poranne streszczenie daily i szkic raportu tygodniowego', 'przypomnienia o przeglądzie ryzyk'], wymagania: ['wykrywanie zmian w dokumentach wymagań i propozycje zmian planu'], roadmapa: ['przeliczanie zobowiązań wobec klientów'], czas: ['ewidencja czasu i przypomnienia'],
     repozytoria: ['webhooki git i synchronizacja gałęzi co 15 min'], wydania: ['bramki wydań i szkice changelogu', 'przypomnienia o końcu wsparcia linii', 'zdarzenia tagów wydań z git'],
     testy: ['przebiegi testów agentowych', 'agent eksplorator'], bezpieczenstwo: ['skany przy każdym push i codzienny skan zależności', 'SBOM przy każdym kandydacie wydania'],
     cra: ['przegląd Załącznika I i terminy dokumentacji'], sla: ['zegary SLA i eskalacje e-mail'], szanse: ['widok szans projektu (szanse zostają w Sprzedaży)'], oferty: ['widok ofert (oferty zostają w Sprzedaży)'],
@@ -103,7 +103,6 @@
   function moduleMeta(id) {
     var p = P(), f = D.facts;
     if (id === 'dane') { var n = D.itemsOf(p.id).length; return F.int(n) + ' ' + PJ.plural(n, 'element', 'elementy', 'elementów'); }
-    if (id === 'szanse') { var dl = D.dealsOf(p.id); return dl.length ? dl.length + ' ' + PJ.plural(dl.length, 'szansa', 'szanse', 'szans') + ' w Sprzedaży' : ''; }
     if (id === 'aktywnosci') { var ac = D.activitiesOf(p.id); return ac.length ? ac.length + ' ' + PJ.plural(ac.length, 'aktywność', 'aktywności', 'aktywności') : ''; }
     if (id === 'zadania' && p.id !== 'nextapp') { var tk = D.tasksOf(p.id).length + (p.type === 'utrzymanie' ? D.ticketsOf(p.id).length : 0); return tk ? tk + ' zadań i zgłoszeń' : ''; }
     if (p.id !== 'nextapp') return '';
@@ -159,7 +158,7 @@
     var p = P(), onCount = p.modules.length, par = parentOf(p);
     host.innerHTML = '<div class="p04-intro"><b>' + onCount + ' z ' + D.modules.length + '</b> modułów włączonych w ' + esc(p.fullName || p.name) + '. Panel projektu i paleta pokazują tylko włączone moduły. Wyłączenie ukrywa moduł i zatrzymuje jego automaty, ale nie usuwa danych.</div>' +
       (modulesInherited(p) ? '<div class="pj-box p04-inhbox"><div class="pj-box-title">' + icon('git-branch') + 'Moduły dziedziczone z ' + esc(par.name) + '</div><div class="pj-box-text">Zmiany u rodzica przechodzą tutaj same.</div><div class="pj-box-acts"><button class="btn btn-sm" type="button" data-section="podstawowe">' + icon('settings') + 'Zmień dziedziczenie</button></div></div>' : '') +
-      groups.map(function (g) { return '<section class="p04-group" data-group="' + esc(g.name) + '"><h3 class="p04-group-title">' + esc(g.name) + (g.name === 'Klient i sprzedaż' ? '<span class="p04-group-note">Szanse, Oferty i Finanse pokazują dane innych aplikacji</span>' : '') + '</h3><div class="p04-card">' + g.mods.map(moduleRow).join('') + '</div></section>'; }).join('');
+      groups.map(function (g) { return '<section class="p04-group" data-group="' + esc(g.name) + '"><h3 class="p04-group-title">' + esc(g.name) + (g.name === 'Klient i sprzedaż' ? '<span class="p04-group-note">Finanse pokazują dane Rozliczeń; szanse i oferty są w aplikacji Sprzedaż</span>' : '') + '</h3><div class="p04-card">' + g.mods.map(moduleRow).join('') + '</div></section>'; }).join('');
   }
 
   // ----- switching -----
@@ -357,13 +356,13 @@
   // =============================================================================
   var AREAS = [['zadania', 'Zadania', 'zadania'], ['tablica', 'Tablica i sprinty', 'zadania'], ['roadmapa', 'Roadmapa', 'roadmapa'], ['wydania', 'Wydania i changelog', 'wydania'], ['testy', 'Testy i środowiska', 'testy'],
     ['repo', 'Repozytoria', 'repozytoria'], ['dane', 'Dane', 'dane'], ['dokumentacja', 'Dokumentacja', 'dokumentacja'], ['chat', 'Chat', 'chat'], ['bezp', 'Bezpieczeństwo', 'bezpieczenstwo'],
-    ['klient', 'Umowa i SLA', 'sla'], ['sprzedaz', 'Szanse i oferty', 'szanse'], ['finanse', 'Finanse', 'finanse'], ['ustawienia', 'Ustawienia', null]];
+    ['klient', 'Umowa i SLA', 'sla'], ['finanse', 'Finanse', 'finanse'], ['ustawienia', 'Ustawienia', null]];
   var LEVEL = ['-', 'R', 'W', 'A'], LEVEL_NAME = ['brak', 'odczyt', 'zapis', 'administracja'];
   function grants(s) { var g = {}; s.split(' ').forEach(function (x) { var kv = x.split(':'); g[kv[0]] = LEVEL.indexOf(kv[1]); }); return g; }
   // the role catalogue of the organisation is PJ_DATA.roles (grants as 'area:R|W|A')
   var CATALOG = D.roles.map(function (r) { return { id: r.id, desc: r.desc, builtin: r.builtin, g: grants(r.grants) }; });
   function fnDef(id) { return CATALOG.filter(function (f) { return f.id === id; })[0]; }
-  function areaOn(a) { return !a[2] || isOn(a[2]) || (a[0] === 'tablica' && isOn('sprinty')) || (a[0] === 'sprzedaz' && isOn('oferty')); }
+  function areaOn(a) { return !a[2] || isOn(a[2]) || (a[0] === 'tablica' && isOn('sprinty')); }
   function effective(m) {
     var out = {};
     AREAS.forEach(function (a) {

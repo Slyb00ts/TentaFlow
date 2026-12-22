@@ -16,7 +16,7 @@ import { setAttr, setText, patchHtml, patchKeyedList, paintStatCards, setClass }
 import { overviewTile, problemBridges, stateLabel, TB as TBB } from '/js/modules/tentabus/bridge-model.js';
 import { T, fmtCount, fmtBytes, fmtSince, fmtLagSeconds, contentTypeLabel, consumerLabel } from '/js/modules/tentabus/format.js';
 import { computeAlerts, delayedGroups, seesOnlyItself } from '/js/modules/tentabus/alerts.js';
-import { overviewKpis, busiestTopics, nodeRows, snapshotTopicCount } from '/js/modules/tentabus/model.js';
+import { allClearKey, overviewKpis, busiestTopics, nodeRows, snapshotTopicCount } from '/js/modules/tentabus/model.js';
 import '/js/components/tf-stat-card.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
@@ -61,6 +61,10 @@ function emptyHtml(instanceLabel) {
   return `
     <div data-role="ended"></div>
     <div class="tb-kpi" data-role="kpi"></div>
+    <div class="section-card" data-role="alerts-card" hidden>
+      <div class="section-card-head"><div class="title">${sprite('alert')} ${escapeHtml(T('overview.alerts_title'))} <span data-role="alerts-count"></span></div></div>
+      <div data-role="alerts" class="tb-alert-list"></div>
+    </div>
     <div class="section-card">
       <div class="section-card-head"><div class="title">${sprite('info')} ${escapeHtml(T('overview.first_steps'))}</div></div>
       <tf-empty-state badge icon="share" title="${escapeAttr(T('overview.empty_title', { name: instanceLabel }))}" message="${escapeAttr(T('overview.empty_sub'))}">
@@ -89,7 +93,7 @@ function fullHtml() {
         </div>
         <div data-role="alerts" class="tb-alert-list"></div>
         <div data-role="bridge-alerts" class="tb-alert-list"></div>
-        <div data-role="alerts-none" class="muted" hidden>${escapeHtml(T('overview.alerts_none'))}</div>
+        <div data-role="alerts-none" class="muted" hidden></div>
       </div>
     </div>
     <div class="tb-dash">
@@ -153,7 +157,7 @@ export function drawOverview(body, ctx) {
 
 /** Everything a statistics event can move, written into the body that is already there. */
 export function paintOverview(body, ctx) {
-  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges, nodesMissing, replication } = ctx.view();
+  const { stats, error, errorKind, topicList, nodes, replicaTopics, replicasUnread, replicaLags, lagSeries, instanceLabel, stale, nowMs, bridges, nodesMissing, replication } = ctx.view();
   const mode = overviewMode({ stats, error });
   const sig = mode === 'error' ? `error:${errorKind}` : mode;
   if (body.__tbMode !== sig) {
@@ -174,12 +178,19 @@ export function paintOverview(body, ctx) {
     : '');
   const kpi = overviewKpis({ stats, topicList });
   paintKpis(body.querySelector('[data-role="kpi"]'), kpi, stats, mode, bridges);
-  if (mode === 'empty') return;
+  if (mode === 'empty') {
+    // An instance without topics still says that replication does not run or a node is off: its first topic depends on them.
+    const alerts = computeAlerts({ nodes: nodes || [], replication: replication || null, nowMs });
+    body.querySelector('[data-role="alerts-card"]').hidden = alerts.length === 0;
+    paintAlerts(body, alerts, nowMs);
+    return;
+  }
   patchHtml(body.querySelector('[data-role="missing"]'), nodesMissing?.length
     ? `<tf-alert tone="warning" message="${escapeAttr(T('overview.nodes_missing', { nodes: nodesMissing.join(', ') }))}"></tf-alert>`
     : '');
   paintTopics(body.querySelector('[data-role="topics"]'), busiestTopics({ stats, topicList }));
   paintAlerts(body, computeAlerts({ groups: stats.groups || [], topics: stats.topics || [], replicaLags: replicaLags || [], lagSeries: lagSeries || new Map(), nodes: nodes || [], nodeRows: nodes ? nodeRows(nodes, replicaTopics) : null, replicaTopics: replicaTopics || [], replication: replication || null, nowMs }), nowMs, problemBridges(bridges).length);
+  setText(body.querySelector('[data-role="alerts-none"]'), T(allClearKey('overview.alerts_none', { replicaTopics, replicasUnread })));
   paintBridgeAlerts(body, bridges);
   paintNodes(body, nodes, replicaTopics);
   setText(body.querySelector('[data-role="chart-val"]'), T('overview.chart_value', { value: fmtCount(kpi.rate) }));
@@ -442,7 +453,8 @@ function paintAlerts(body, alerts, nowMs, bridgeAlerts = 0) {
   const total = alerts.length + bridgeAlerts;
   patchHtml(count, total ? '<tf-chip size="sm" variant="outline" status="err"></tf-chip>' : '');
   setAttr(count.firstElementChild, 'label', fmtCount(total));
-  body.querySelector('[data-role="alerts-none"]').hidden = total > 0;
+  const none = body.querySelector('[data-role="alerts-none"]');
+  if (none) none.hidden = total > 0;
 }
 
 function nodeRowSkeleton(nodeId, label, title) {

@@ -8,6 +8,7 @@
 // topic of the reader's.
 
 import { nodeLabel, nodeTitle } from '/js/modules/tentabus/node-label.js';
+import { REPLICATION_DOWN_STATES, seesOnlyItself, shortOfCopies } from '/js/modules/tentabus/alerts.js';
 
 export const isInternalTopic = (name) => String(name || '').startsWith('__');
 
@@ -118,6 +119,40 @@ export function busHealth(nodes, replicaLags) {
   const down = new Set(listed.filter((n) => n.reachable === false).map((n) => n.nodeId));
   const catchingUp = down.size === 0 && (replicaLags || []).length > 0;
   return { total: listed.length, up: listed.length - down.size, down: down.size, catchingUp };
+}
+
+/**
+ * The header chip of a bus that answers, worst first: `shell.status_<key>`
+ * and its tone. Replication that does not run (the mesh or the instance's
+ * replication failed to start, or this node sees only its own copies) leaves
+ * replicated partitions unavailable, so it is never a plain "Działa"; nor is
+ * a node that does not answer, a topic short of copies or a copy catching up.
+ * While the copies are not known - not read yet, or the last read failed
+ * (`replicasUnread`) - it does not say a plain "Działa" either.
+ * `health` = `busHealth(...)`, `replication` = the instance's replication
+ * state (`null` from an older node), `replicaTopics` = the per-topic replica
+ * snapshots (`null` until they answered).
+ */
+export function busStatus({ health, replication, replicaTopics, replicasUnread }) {
+  if ((replication && REPLICATION_DOWN_STATES.includes(replication.state)) || seesOnlyItself(replicaTopics)) {
+    return { tone: 'err', key: 'replication_down' };
+  }
+  if (health.down > 0) return { tone: 'warn', key: 'degraded', count: health.down };
+  if (shortOfCopies(replicaTopics).length > 0) return { tone: 'warn', key: 'short' };
+  if (replicasUnread) return { tone: 'warn', key: 'copies_unknown' };
+  if (!replicaTopics) return { tone: 'neutral', key: 'checking' };
+  if (health.catchingUp) return { tone: 'warn', key: 'catching_up' };
+  return { tone: 'ok', key: 'ok' };
+}
+
+/**
+ * The sentence of a list of things that need attention when the list is empty:
+ * `noneKey` says all is well, which only a read of the copies can tell. Not
+ * read yet, or the last read failed, it says that instead.
+ */
+export function allClearKey(noneKey, { replicaTopics, replicasUnread }) {
+  if (replicasUnread) return 'shell.copies_unread';
+  return replicaTopics ? noneKey : 'shell.status_checking';
 }
 
 /**

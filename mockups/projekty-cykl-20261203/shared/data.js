@@ -16,7 +16,7 @@
 //   D.companies (= D.clients), D.persons    companies of Kontakty (company:<id>) and their contact persons (person:<id>, kind 'contact')
 //   D.contracts[]                          parts: commercial (Sprzedaż, read-only here; billing = pool, rate, rules), service (SLA plan,
 //                                          calendar, contacts with contract roles), implementation (UM-2025-031, Aneks 2)
-//   D.projects[]                           parent / children / fullName: client projects en, wo, sz with subprojects; sb = sales project
+//   D.projects[]                           parent / children / fullName: client projects en, wo, sz with subprojects
 //   D.projectTree(), D.familyOf(id)        roots with their children; a project with its subprojects
 //   D.tasksOf(id, withChildren), D.ticketsOf(id, withChildren), D.findingsOf(id), D.sbomOf(id), D.releasesOf(id), D.linesOf(id)
 //                                          what a module shows for the project of the panel (never another project's data)
@@ -169,12 +169,19 @@
     person('rk', 'Robert Krawczyk', 'RK', 5, ['Koordynator zgłoszeń'], { load: 77 }),
     person('ps', 'Paweł Szymański', 'PS', 2, ['Developer'], { load: 61, note: 'zastępca głównego deva Import OPC' }),
     person('kw', 'Krzysztof Wróbel', 'KW', 3, ['Handlowiec'], { load: 66, note: 'Sprzedaż: szanse i oferty klientów' }),
-    person('mk', 'Magdalena Kamińska', 'MK', 8, ['Dyrektor Działu Realizacji', 'Właściciel procesów'], { load: 40, note: 'właściciel procesów organizacji: zmienia procedury obowiązkowe' })
+    person('mk', 'Magdalena Kamińska', 'MK', 8, ['Dyrektor Działu Realizacji', 'Właściciel procesów'], { load: 40, note: 'właściciel procesów organizacji: zmienia procedury obowiązkowe' }),
+    // Dział Sprzedaży: a director, two team leads and their sales people (reporting lines of orgUnits)
+    person('dh', 'Dariusz Hoffman', 'DH', 4, ['Dyrektor handlowy'], { load: 55 }),
+    person('ib', 'Iwona Bąk', 'IB', 6, ['Kierownik sprzedaży'], { load: 70 }),
+    person('gs', 'Grzegorz Sadowski', 'GS', 1, ['Kierownik sprzedaży'], { load: 74 }),
+    person('ol', 'Oliwia Lis', 'OL', 7, ['Handlowiec'], { load: 62 }),
+    person('nw', 'Natalia Wilk', 'NW', 2, ['Handlowiec'], { load: 68 }),
+    person('fa', 'Filip Adamski', 'FA', 5, ['Handlowiec'], { load: 59 })
   ];
   // applications of the platform each person may open (RBAC gives the application, założenia 22.5): Sprzedaż and Rozliczenia
   // only for sales, management and finance; the sidebar hides an application the person has no right to
   var APPS_ALL = ['projekty', 'kontakty', 'notatki', 'kalendarz', 'chat', 'ml', 'agenci', 'flow'];
-  var APPS_FIN = { ak: 1, kw: 1, mk: 1 };
+  var APPS_FIN = { ak: 1, kw: 1, mk: 1, dh: 1, ib: 1, gs: 1, ol: 1, nw: 1, fa: 1 };
   people.forEach(function (p) { p.apps = APPS_ALL.concat(APPS_FIN[p.id] ? ['sprzedaz', 'rozliczenia'] : []); });
   var agents = [
     { id: 'ag-test', kind: 'agent', name: 'Agent testujący', initials: 'AT', model: 'qwen3-coder', local: true, fn: 'Tester' },
@@ -248,10 +255,23 @@
       slaLast: { month: 'III kwartał 2026', value: '93%', ok: true } },
     { id: 'szpital', ref: 'company:szpital', kind: 'company', name: 'Szpital Wojewódzki im. Kopernika', short: 'Szpital', nip: '879-200-61-14', country: 'PL', tz: 'Europe/Warsaw', group: null,
       contract: 'UM-2026-007', project: 'sz', contacts: [cc('sikora', 'techniczny'), cc('iod-szpital', 'bezpieczeństwa')],
-      slaLast: { month: 'III kwartał 2026', value: '100%', ok: true } }
+      slaLast: { month: 'III kwartał 2026', value: '100%', ok: true } },
+    // prospects of Sprzedaż: companies of Kontakty without a contract, so not clients yet
+    { id: 'port', ref: 'company:port', kind: 'company', name: 'Port Lotniczy Gdańsk S.A.', short: 'Port Gdańsk', nip: '957-071-12-48', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'cieplownia', ref: 'company:cieplownia', kind: 'company', name: 'Ciepłownia Miejska Toruń sp. z o.o.', short: 'Ciepłownia Toruń', nip: '879-017-63-90', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'politechnika', ref: 'company:politechnika', kind: 'company', name: 'Politechnika Pomorska', short: 'Politechnika', nip: '584-020-35-93', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'huta', ref: 'company:huta', kind: 'company', name: 'Huta Szkła Podkarpacie S.A.', short: 'Huta Podkarpacie', nip: '684-000-51-27', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'mpt', ref: 'company:mpt', kind: 'company', name: 'Miejskie Przedsiębiorstwo Transportu Nadmorze', short: 'MPT Nadmorze', nip: '586-010-44-71', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'bank', ref: 'company:bank', kind: 'company', name: 'Bank Spółdzielczy Mazowsze', short: 'BS Mazowsze', nip: '774-000-83-15', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'logis', ref: 'company:logis', kind: 'company', name: 'Logis Trans sp. z o.o.', short: 'Logis Trans', nip: '593-248-90-12', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'urzad', ref: 'company:urzad', kind: 'company', name: 'Urząd Miasta Nadmorze', short: 'UM Nadmorze', nip: '586-231-23-26', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'farm', ref: 'company:farm', kind: 'company', name: 'Farmacja Północ S.A.', short: 'Farmacja Północ', nip: '583-315-07-64', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'mleczarnia', ref: 'company:mleczarnia', kind: 'company', name: 'Spółdzielnia Mleczarska Kaszuby', short: 'SM Kaszuby', nip: '589-000-17-39', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null },
+    { id: 'koleje', ref: 'company:koleje', kind: 'company', name: 'Koleje Regionalne Pomorze sp. z o.o.', short: 'Koleje Pomorze', nip: '958-166-02-48', country: 'PL', tz: 'Europe/Warsaw', group: null, contract: null, project: null, contacts: [], slaLast: null }
   ];
   companies.forEach(function (c) { c.persons = persons.filter(function (x) { return x.company === c.id; }).map(function (x) { return x.id; }); });
-  var clients = companies;
+  // a client is a company with a contract; prospects stay only in Kontakty and Sprzedaż
+  var clients = companies.filter(function (c) { return c.contract; });
   // Contracts (core service of contracts): one object with parts. commercial = edited in Sprzedaż (read-only in Projekty),
   // service = SLA plan, calendar, support, commitments, contacts; implementation = acceptance milestones and go-live (optional).
   var contracts = [
@@ -289,6 +309,8 @@
     { id: 'dokumentacja', group: 'Podstawa', label: 'Dokumentacja', icon: 'book', screen: 'p21-dokumentacja.html' },
     { id: 'zadania', group: 'Praca', label: 'Zadania', icon: 'board', screen: 'p05-zadania.html' },
     { id: 'sprinty', group: 'Praca', label: 'Sprinty i backlog', icon: 'sprint', screen: 'p05-zadania.html?scene=backlog', requires: 'zadania' },
+    { id: 'rytm', group: 'Praca', label: 'Rytm zespołu', icon: 'sun', screen: 'p38-rytm.html', requires: 'zadania', note: 'daily, tydzień, przebieg sprintu i ryzyka; składa się z historii zadań, bez pisania raportów' },
+    { id: 'wymagania', group: 'Praca', label: 'Wymagania', icon: 'clipboard', screen: 'p39-wymagania.html', requires: 'zadania', note: 'wymagania z dokumentów klienta (SWZ, PDF, Word, Excel) i szkic harmonogramu do poprawy; po zatwierdzeniu powstają z niego zadania i Harmonogram' },
     { id: 'roadmapa', group: 'Praca', label: 'Roadmapa', icon: 'roadmap', screen: 'p07-roadmapa.html', requires: 'zadania' },
     { id: 'czas', group: 'Praca', label: 'Czas pracy', icon: 'timer', screen: 'p24-czas.html', requires: 'zadania' },
     { id: 'repozytoria', group: 'Wytwarzanie', label: 'Repozytoria', icon: 'repo', screen: 'p22-repozytoria.html', requires: 'zadania' },
@@ -298,8 +320,6 @@
       children: [{ id: 'sbom', label: 'SBOM', icon: 'package', screen: 'p11-sbom.html' }] },
     { id: 'cra', group: 'Wytwarzanie', label: 'Zgodność CRA', icon: 'badge-check', screen: 'p16-zgodnosc.html', requires: 'bezpieczenstwo' },
     { id: 'sla', group: 'Klient i sprzedaż', label: 'Umowa i SLA', icon: 'gauge', screen: 'p15-sla.html', requires: 'zadania' },
-    { id: 'szanse', group: 'Klient i sprzedaż', label: 'Szanse', icon: 'trending-up', app: 'Sprzedaż', screen: 'p30-szanse.html' },
-    { id: 'oferty', group: 'Klient i sprzedaż', label: 'Oferty', icon: 'file-text', requires: 'szanse', app: 'Sprzedaż', screen: 'p31-oferty.html' },
     { id: 'aktywnosci', group: 'Klient i sprzedaż', label: 'Aktywności', icon: 'activity', screen: 'p32-aktywnosci.html' },
     { id: 'finanse', group: 'Klient i sprzedaż', label: 'Finanse', icon: 'wallet', app: 'Rozliczenia', screen: 'p33-finanse.html' },
     { id: 'ml', group: 'AI', label: 'ML Studio', icon: 'brain', screen: 'p26-ml.html' },
@@ -307,7 +327,7 @@
   ];
   // applications of the platform installed in the organisation (a module showing their data needs them)
   var apps = { 'Sprzedaż': true, 'Rozliczenia': true, 'Kontakty': true };
-  // Templates (założenia 2.2). A client project is the parent; Wdrożenie and Utrzymanie are its subprojects.
+  // Templates (założenia 2.2). A client project (template klient) is the parent; Realizacja and Utrzymanie are its subprojects.
   // =============================================================================
   // Templates (decision 2026-12-05): projects have no kinds. A template sets the modules at start, the required roles and the
   // default matrix function x module ('A' manage, 'W' write, 'R' read, '-' none); its label stays on the project as a label.
@@ -318,15 +338,15 @@
   // the level of a function in a module before the template's own rules
   var FN_BASE = {
     'PM': { '*': 'A' },
-    'Opiekun handlowy': { '*': 'R', szanse: 'W', oferty: 'W', aktywnosci: 'W', dane: 'W', chat: 'W', dokumentacja: 'W', zadania: 'W' },
-    'Handlowiec': { '*': 'R', szanse: 'W', oferty: 'W', aktywnosci: 'W', chat: 'W' },
-    'Developer': { '*': 'R', dane: 'W', chat: 'W', dokumentacja: 'W', zadania: 'W', sprinty: 'W', czas: 'W', repozytoria: 'W', testy: 'W', ml: 'W' },
-    'Tester': { '*': 'R', chat: 'W', zadania: 'W', czas: 'W', testy: 'A' },
-    'Designer': { '*': 'R', dane: 'W', chat: 'W', dokumentacja: 'W', zadania: 'W', czas: 'W' },
-    'DevOps': { '*': 'R', chat: 'W', zadania: 'W', czas: 'W', repozytoria: 'A', wydania: 'W', testy: 'W' },
-    'Security / PSO': { '*': 'R', chat: 'W', zadania: 'W', bezpieczenstwo: 'A', cra: 'W' },
-    'Release Manager': { '*': 'R', chat: 'W', zadania: 'W', roadmapa: 'W', wydania: 'A', testy: 'W', dokumentacja: 'W' },
-    'Koordynator zgłoszeń': { '*': 'R', chat: 'W', zadania: 'W', aktywnosci: 'W', sla: 'A' },
+    'Handlowiec': { '*': 'R', aktywnosci: 'W', chat: 'W' },
+    // rytm 'W': own note and blocker in the daily, a risk of one's own; the summary, the weekly report and closing a sprint need 'A'
+    'Developer': { '*': 'R', dane: 'W', chat: 'W', dokumentacja: 'W', zadania: 'W', sprinty: 'W', rytm: 'W', czas: 'W', repozytoria: 'W', testy: 'W', ml: 'W' },
+    'Tester': { '*': 'R', chat: 'W', zadania: 'W', rytm: 'W', czas: 'W', testy: 'A' },
+    'Designer': { '*': 'R', dane: 'W', chat: 'W', dokumentacja: 'W', zadania: 'W', rytm: 'W', czas: 'W' },
+    'DevOps': { '*': 'R', chat: 'W', zadania: 'W', rytm: 'W', czas: 'W', repozytoria: 'A', wydania: 'W', testy: 'W' },
+    'Security / PSO': { '*': 'R', chat: 'W', zadania: 'W', rytm: 'W', bezpieczenstwo: 'A', cra: 'W' },
+    'Release Manager': { '*': 'R', chat: 'W', zadania: 'W', rytm: 'W', roadmapa: 'W', wydania: 'A', testy: 'W', dokumentacja: 'W' },
+    'Koordynator zgłoszeń': { '*': 'R', chat: 'W', zadania: 'W', rytm: 'W', aktywnosci: 'W', sla: 'A' },
     'Obserwator': { '*': 'R', chat: 'W' },
     'Audytor CRA': { '*': '-', dokumentacja: 'R', wydania: 'R', bezpieczenstwo: 'R', cra: 'R', dane: 'R' }
   };
@@ -341,8 +361,6 @@
         var b = FN_BASE[fn] || { '*': 'R' }, lv = b[m] || b['*'];
         // the margin and the calculation: only the functions with access to finance (PJ_DATA.financeFunctions)
         if (m === 'finanse') lv = FIN_FUNCTIONS.indexOf(fn) >= 0 ? (fn === 'PM' ? 'A' : 'R') : '-';
-        // in the sales template the realisation reads the sales modules
-        if (id === 'handlowy' && ['szanse', 'oferty', 'aktywnosci'].indexOf(m) >= 0 && ['Developer', 'Tester', 'Designer', 'DevOps', 'Koordynator zgłoszeń'].indexOf(fn) >= 0) lv = 'R';
         row[m] = lv;
       });
       matrix[fn] = row;
@@ -351,12 +369,12 @@
   }
   var templates = [
     projectTemplate('dokumenty', 'Dokumenty i chat', 'book', 'Dane, rozmowa z nimi i dokumenty. Bez ról: właściciel i lista udostępnienia.', ['dane', 'chat', 'dokumentacja'], ['PM'], ['PM', 'Obserwator'], { sharingOnly: true }),
-    projectTemplate('handlowy', 'Handlowy', 'trending-up', 'Szanse, oferty i aktywności z klientem; po wygranej podprojekty realizacji i utrzymania.', ['dane', 'chat', 'zadania', 'szanse', 'oferty', 'aktywnosci', 'dokumentacja'], ['PM', 'Opiekun handlowy', 'dzial'], ['PM', 'Opiekun handlowy', 'Handlowiec', 'Developer', 'Obserwator']),
-    projectTemplate('realizacja', 'Realizacja', 'rocket', 'Harmonogram wdrożenia, czas pracy, aktywności i część wdrożeniowa umowy.', ['dane', 'chat', 'zadania', 'roadmapa', 'czas', 'aktywnosci', 'sla'], ['PM', 'dzial'], ['PM', 'Developer', 'Designer', 'DevOps', 'Tester', 'Obserwator']),
-    projectTemplate('utrzymanie', 'Utrzymanie', 'gauge', 'Zgłoszenia pod SLA z umowy, czas pracy i aktywności.', ['dane', 'chat', 'zadania', 'sla', 'czas', 'aktywnosci'], ['PM', 'Koordynator zgłoszeń', 'dzial'], ['PM', 'Koordynator zgłoszeń', 'Developer', 'Obserwator']),
-    projectTemplate('produkt', 'Rozwój produktu', 'package', 'Produkt z repozytoriami, wydaniami, testami, bezpieczeństwem i CRA.', ['dane', 'chat', 'dokumentacja', 'zadania', 'sprinty', 'roadmapa', 'repozytoria', 'wydania', 'testy', 'bezpieczenstwo', 'cra', 'agenci'], ['PM', 'dzial'],
+    projectTemplate('klient', 'Projekt klienta', 'building', 'Wspólne dane, dokumenty i rozmowa o kliencie; realizacja i utrzymanie jako podprojekty.', ['dane', 'chat', 'dokumentacja', 'zadania'], ['PM', 'dzial'], ['PM', 'Handlowiec', 'Developer', 'Obserwator']),
+    projectTemplate('realizacja', 'Realizacja', 'rocket', 'Harmonogram wdrożenia, czas pracy, aktywności i część wdrożeniowa umowy.', ['dane', 'chat', 'zadania', 'rytm', 'wymagania', 'roadmapa', 'czas', 'aktywnosci', 'finanse'], ['PM', 'dzial'], ['PM', 'Developer', 'Designer', 'DevOps', 'Tester', 'Obserwator']),
+    projectTemplate('utrzymanie', 'Utrzymanie', 'gauge', 'Zgłoszenia pod SLA z umowy, czas pracy i aktywności.', ['dane', 'chat', 'zadania', 'rytm', 'sla', 'czas', 'aktywnosci'], ['PM', 'Koordynator zgłoszeń', 'dzial'], ['PM', 'Koordynator zgłoszeń', 'Developer', 'Obserwator']),
+    projectTemplate('produkt', 'Rozwój produktu', 'package', 'Produkt z repozytoriami, wydaniami, testami, bezpieczeństwem i CRA.', ['dane', 'chat', 'dokumentacja', 'zadania', 'sprinty', 'rytm', 'roadmapa', 'repozytoria', 'wydania', 'testy', 'bezpieczenstwo', 'cra', 'agenci'], ['PM', 'dzial'],
       ['PM', 'Developer', 'Tester', 'Designer', 'Security / PSO', 'Release Manager', 'DevOps', 'Obserwator', 'Audytor CRA']),
-    projectTemplate('rnd', 'R&D', 'flask', 'Prace badawcze z roadmapą, repozytorium i czasem pracy.', ['dane', 'chat', 'dokumentacja', 'zadania', 'roadmapa', 'czas', 'repozytoria'], ['PM', 'dzial'], ['PM', 'Developer', 'Designer', 'Obserwator']),
+    projectTemplate('rnd', 'R&D', 'flask', 'Prace badawcze z roadmapą, repozytorium i czasem pracy.', ['dane', 'chat', 'dokumentacja', 'zadania', 'rytm', 'roadmapa', 'czas', 'repozytoria'], ['PM', 'dzial'], ['PM', 'Developer', 'Designer', 'Obserwator']),
     projectTemplate('ml', 'ML', 'brain', 'Dane i powiązane projekty ML Studio.', ['dane', 'chat', 'ml'], ['PM'], ['PM', 'Developer', 'Obserwator']),
     projectTemplate('pusty', 'Pusty', 'folder', 'Tylko Dane; moduły włączysz później.', ['dane'], ['PM'], ['PM'])
   ];
@@ -365,7 +383,9 @@
   // org units (SPEC 5): the organisation, its departments and a team; head counts as a member
   var orgUnits = [
     { id: 'solutio', name: 'Solutio', parent: null, head: 'mk', members: [] },
-    { id: 'sprzedaz', name: 'Dział Sprzedaży', parent: 'solutio', head: 'mk', members: ['kw'] },
+    { id: 'sprzedaz', name: 'Dział Sprzedaży', parent: 'solutio', head: 'dh', members: [] },
+    { id: 'kluczowi', name: 'Zespół Klientów Kluczowych', parent: 'sprzedaz', head: 'ib', members: ['kw', 'ol'] },
+    { id: 'nowy-biznes', name: 'Zespół Nowego Biznesu', parent: 'sprzedaz', head: 'gs', members: ['nw', 'fa'] },
     { id: 'realizacja', name: 'Dział Realizacji', parent: 'solutio', head: 'mk', members: ['ak', 'rk', 'jw'] },
     { id: 'rozwoj', name: 'Dział Rozwoju Produktu', parent: 'solutio', head: 'kd', members: ['mn', 'pz', 'ps', 'ew', 'tl', 'kd'] },
     { id: 'bezpieczenstwo', name: 'Zespół Bezpieczeństwa', parent: 'rozwoj', head: 'jm', members: ['jm'] }
@@ -383,22 +403,21 @@
     return p;
   }
   // Identifiers of the existing projects (nextapp, tentaflow, ec, wd, wm, sw, przetargi, ml-anomalie) never change: screens and
-  // wave 2 use them. The client parents (en, wo, sz) and the sales project sb only join.
+  // wave 2 use them. The client parents (en, wo, sz) only join.
   var projects = [
     project('nextapp', 'NextApp', 'produkt', 'NA', { fav: true, unit: 'rozwoj', access: [{ kind: 'unit', ref: 'rozwoj', level: 'collab', withChildren: true, expires: null }], product: 'Solutio (NextApp)', about: 'DCIM, zarządzanie nieruchomościami i BMS z integracją urządzeń po Modbus, BACnet i SNMP', deploy: 'u klienta i SaaS', repo: { provider: 'gitlab', url: 'gitlab.solutio.pl/dcim/nextapp', branch: 'main', commit: 'a3f9c1e' }, method: 'Scrum',
       sprint: { name: 'Sprint 49', from: '2026-11-23', to: '2026-12-04', day: 9, days: 10 }, nextSprint: { name: 'Sprint 50', from: '2026-12-07', to: '2026-12-18' }, next: 'Wydanie 2.5.0 · 15.12',
       modules: types.produkt.modules.concat(['czas']) }),
     project('tentaflow', 'TentaFlow', 'produkt', 'TF', { unit: 'rozwoj', access: [{ kind: 'unit', ref: 'rozwoj', level: 'collab', withChildren: true, expires: null }], product: 'TentaFlow', about: 'platforma AI: przepływy, modele, agenci i mesh', deploy: 'self-hosted', repo: { provider: 'github', url: 'github.com/tentaflow/tentaflow', branch: 'main', commit: '7be20d4' },
       method: 'Kanban', line: '0.4 (0.4.0-beta.1, kanał beta)', next: 'Wydanie 0.4.0-beta.2 · 17.12', modules: types.produkt.modules.filter(function (m) { return m !== 'sprinty'; }) }),
-    project('en', 'Energetyka - DCIM', 'handlowy', 'EN', { client: 'energetyka', unit: 'sprzedaz', access: [{ kind: 'unit', ref: 'sprzedaz', level: 'collab', withChildren: false, expires: null }, { kind: 'unit', ref: 'realizacja', level: 'collab', withChildren: false, expires: null }], contract: 'UM-2025-031', fav: true, children: ['wd', 'ec'], modules: ['dane', 'chat', 'zadania', 'aktywnosci', 'sla', 'szanse'], next: 'Odnowienie UM-2025-031 · kwalifikacja' }),
-    project('wd', 'Realizacja - wdrożenie DCIM', 'realizacja', 'WD', { parent: 'en', client: 'energetyka', unit: 'realizacja', access: [{ kind: 'person', ref: 'pz', level: 'collab', withChildren: false, expires: null }], narrow: [{ kind: 'unit', ref: 'sprzedaz' }], contract: 'UM-2025-031', golive: '2027-01-12', requires: 'NextApp 2.5.0', next: 'Szkolenia administratorów · 08.12', modules: ['dane', 'chat', 'zadania', 'roadmapa', 'czas', 'aktywnosci', 'finanse', 'testy', 'agenci'] }),
+    project('en', 'Energetyka - DCIM', 'klient', 'EN', { client: 'energetyka', unit: 'realizacja', access: [{ kind: 'unit', ref: 'realizacja', level: 'collab', withChildren: false, expires: null }, { kind: 'unit', ref: 'sprzedaz', level: 'read', withChildren: true, expires: null }], contract: 'UM-2025-031', fav: true, children: ['wd', 'ec'], next: 'Wdrożenie DCIM · go-live 12.01.2027' }),
+    project('wd', 'Realizacja - wdrożenie DCIM', 'realizacja', 'WD', { parent: 'en', client: 'energetyka', unit: 'realizacja', access: [{ kind: 'person', ref: 'pz', level: 'collab', withChildren: false, expires: null }], narrow: [{ kind: 'unit', ref: 'sprzedaz' }], contract: 'UM-2025-031', golive: '2027-01-12', requires: 'NextApp 2.5.0', next: 'Szkolenia administratorów · 08.12', modules: ['dane', 'chat', 'zadania', 'rytm', 'wymagania', 'roadmapa', 'czas', 'aktywnosci', 'finanse', 'testy', 'agenci'] }),
     project('ec', 'Utrzymanie NextApp', 'utrzymanie', 'EC', { parent: 'en', client: 'energetyka', unit: 'realizacja', access: [], narrow: [{ kind: 'unit', ref: 'sprzedaz' }], contract: 'UM-2025-031', fav: true, next: 'Raport SLA listopad · do zatwierdzenia' }),
-    project('wo', 'Wodociągi - NextApp', 'handlowy', 'WO', { client: 'wodociagi', unit: 'sprzedaz', access: [{ kind: 'unit', ref: 'sprzedaz', level: 'collab', withChildren: false, expires: null }, { kind: 'unit', ref: 'realizacja', level: 'collab', withChildren: false, expires: null }], contract: 'UM-2024-012', children: ['wm'], modules: ['dane', 'chat', 'zadania', 'aktywnosci', 'sla', 'szanse'], next: 'Migracja 2.3 → 2.4 · oferta' }),
+    project('wo', 'Wodociągi - NextApp', 'klient', 'WO', { client: 'wodociagi', unit: 'realizacja', access: [{ kind: 'unit', ref: 'realizacja', level: 'collab', withChildren: false, expires: null }, { kind: 'unit', ref: 'sprzedaz', level: 'read', withChildren: true, expires: null }], contract: 'UM-2024-012', children: ['wm'], next: 'Utrzymanie NextApp · przejście z 2.3 na 2.4' }),
     project('wm', 'Utrzymanie NextApp', 'utrzymanie', 'WM', { parent: 'wo', client: 'wodociagi', unit: 'realizacja', access: [], narrow: [{ kind: 'unit', ref: 'sprzedaz' }], contract: 'UM-2024-012', next: 'Przejście z 2.3 na 2.4 · do 31.12' }),
-    project('sz', 'Szpital - NextApp', 'handlowy', 'SZ', { client: 'szpital', unit: 'sprzedaz', access: [{ kind: 'unit', ref: 'sprzedaz', level: 'collab', withChildren: false, expires: null }, { kind: 'unit', ref: 'realizacja', level: 'collab', withChildren: false, expires: null }], contract: 'UM-2026-007', children: ['sw'], modules: ['dane', 'chat', 'zadania', 'aktywnosci', 'sla', 'szanse'], next: 'Szansa BMS 2027 · oferta v2' }),
+    project('sz', 'Szpital - NextApp', 'klient', 'SZ', { client: 'szpital', unit: 'realizacja', access: [{ kind: 'unit', ref: 'realizacja', level: 'collab', withChildren: false, expires: null }, { kind: 'unit', ref: 'sprzedaz', level: 'read', withChildren: true, expires: null }], contract: 'UM-2026-007', children: ['sw'], next: 'Utrzymanie NextApp · aktualizacja do 2.4.4' }),
     project('sw', 'Utrzymanie NextApp', 'utrzymanie', 'SW', { parent: 'sz', client: 'szpital', unit: 'realizacja', access: [], narrow: [{ kind: 'unit', ref: 'sprzedaz' }], contract: 'UM-2026-007', next: 'Aktualizacja do 2.4.4 · po 10.12' }),
-    project('sb', 'Szpital - moduł BMS 2027', 'handlowy', 'SB', { client: 'szpital', pm: 'kw', unit: 'sprzedaz', access: [{ kind: 'unit', ref: 'sprzedaz', level: 'collab', withChildren: false, expires: null }, { kind: 'person', ref: 'ak', level: 'collab', withChildren: false, expires: null }], deal: 'deal:sz-bms', team: ['kw', 'ak', 'pz'], next: 'Oferta v2 · akceptacja budżetu (MK)' }),
-    project('przetargi', 'Przetargi 2026', 'dokumenty', null, { pm: 'mk', unit: 'sprzedaz', access: [{ kind: 'unit', ref: 'sprzedaz', level: 'collab', withChildren: false, expires: null }, { kind: 'person', ref: 'mk', level: 'manage', withChildren: false, expires: null }], next: 'Przetarg Gdańsk · oferta do 18.12' }),
+    project('przetargi', 'Przetargi 2026', 'dokumenty', null, { pm: 'mk', unit: 'sprzedaz', access: [{ kind: 'unit', ref: 'sprzedaz', level: 'collab', withChildren: true, expires: null }, { kind: 'person', ref: 'mk', level: 'manage', withChildren: false, expires: null }], next: 'Przetarg Gdańsk · oferta do 18.12' }),
     project('ml-anomalie', 'Detekcja anomalii zasilania', 'ml', null, { pm: 'pz', unit: 'rozwoj', access: [{ kind: 'group', ref: 'zespol-ml', level: 'collab', withChildren: false, expires: null }, { kind: 'person', ref: 'ak', level: 'read', withChildren: false, expires: null }], next: 'Trening v3 · w toku' }),
     project('rd', 'Prognozy zużycia energii', 'rnd', 'RD', { pm: 'pz', unit: 'rozwoj', access: [{ kind: 'unit', ref: 'rozwoj', level: 'collab', withChildren: false, expires: null }], about: 'Badanie modeli prognozy zużycia energii w serwerowniach na podstawie danych pomiarowych DCIM', next: 'Porównanie modeli · 18.12' })
   ];
@@ -464,7 +483,11 @@
   // Procedures (library of the organisation) and their steps; step ids are the data-id of the BPMN drawings
   // =============================================================================
   // [id, label, board category, data-id of the step in procesy/<file>.svg (BPMN id)]
-  function steps(list) { return list.map(function (s) { return { id: s[0], label: s[1], cat: s[2], bpmn: s[3] }; }); }
+  // who takes a step: [function, rule]; a step without an entry goes to the module's developer (P13 shows the rule, PJ.stepRule reads it)
+  var STEP_RULES = { 'do-weryfikacji': ['Koordynator zgłoszeń', 'rejestruje i potwierdza zgłoszenie'], rejestracja: ['Koordynator zgłoszeń', 'rejestruje zgłoszenie z kanału'], kwalifikacja: ['Koordynator zgłoszeń', 'kwalifikuje wg macierzy umowy'],
+    triage: ['PM', 'PM projektu ocenia wagę i priorytet'], wymagania: ['PM', 'PM projektu spisuje wymagania'], 'projekt-ui': ['Designer', 'projektant interfejsu'], testy: ['Tester', 'tester projektu; agent testujący równolegle'],
+    'code-review': ['Developer', 'inny developer niż autor zmiany'], gotowe: ['Release Manager', 'Release Manager zatwierdza do wydania'], wydanie: ['Release Manager', 'Release Manager zatwierdza do wydania'], akceptacja: ['PM', 'PM zbiera akceptację klienta'], zamkniecie: ['PM', 'PM zamyka zgłoszenie'] };
+  function steps(list) { return list.map(function (s) { var r = STEP_RULES[s[0]] || ['Developer', 'developer modułu, najmniej obciążony']; return { id: s[0], label: s[1], cat: s[2], bpmn: s[3], fn: r[0], rule: r[1] }; }); }
   var procedures = [
     { id: 'rozwoj-funkcji', kind: 'proc', name: 'Rozwój funkcji', file: 'rozwoj-funkcji', for: 'funkcjonalność, techniczne', version: 'v3', inProgress: 14, mandatory: false,
       steps: steps([['do-zrobienia', 'Do zrobienia', 'todo', 'Start_Feature'], ['wymagania', 'Wymagania', 'todo', 'Task_Analysis'], ['projekt-ui', 'Projekt UI', 'doing', 'Task_UiDesign'], ['implementacja', 'Implementacja', 'doing', 'Task_Implement'], ['code-review', 'Code review', 'review', 'Task_CodeReview'], ['testy', 'Testy', 'review', 'Task_Test'], ['gotowe', 'Gotowe', 'done', 'Task_ReadyRelease']]) },
@@ -594,27 +617,28 @@
     tfTask('TF-139', 'feature', 'Edycja slim bez lokalnych silników', 'jw', 'rozwoj-funkcji', 'gotowe', { module: 'Instalator', mr: 'pr-86', stepNote: 'PR #86 scalony', fixIn: ['0.4.0-beta.2'], issue: '#135', created: '2026-11-12' })
   ];
   // Wdrożenie DCIM (WD): tasks of the deployment schedule (P07 Gantt and P05 of the subproject read the same list)
-  // [id, stream, title, start, end, {done, p (progress), who, deps, ms}]
+  // [id, stream, title, start, end (baseline Plan v1), {done, p (progress), who, deps, ms, cur: [start, end] after the re-plan of the delay of M2}]
+  // cur is what P07 computes for the scene "wdrozenie"; the tasks of P05/P06 carry it as start/due and the baseline as baseStart/baseDue
   var deploymentTasks = [
     ['I1', 'Infrastruktura', 'Serwery i sieć', '2026-10-12', '2026-10-30', { done: true, p: 1, who: 'jw' }],
     ['I2', 'Infrastruktura', 'Środowisko testowe', '2026-11-02', '2026-11-17', { done: true, p: 1, who: 'jw', deps: ['I1'] }],
     ['I3', 'Infrastruktura', 'Środowisko produkcyjne', '2026-11-23', '2026-12-11', { p: 0.6, who: 'jw', deps: ['I2'] }],
     ['M1', 'Migracja danych', 'Analiza źródeł danych', '2026-11-02', '2026-11-20', { done: true, p: 1, who: 'pz' }],
-    ['M2', 'Migracja danych', 'Migracja próbna', '2026-11-23', '2026-12-04', { p: 0.7, who: 'pz', deps: ['M1'] }],
-    ['M3', 'Migracja danych', 'Weryfikacja danych z klientem', '2026-12-07', '2026-12-15', { who: 'ak', deps: ['M2'] }],
+    ['M2', 'Migracja danych', 'Migracja próbna', '2026-11-23', '2026-12-04', { p: 0.7, who: 'pz', deps: ['M1'], cur: ['2026-11-23', '2026-12-09'] }],
+    ['M3', 'Migracja danych', 'Weryfikacja danych z klientem', '2026-12-07', '2026-12-15', { who: 'ak', deps: ['M2'], cur: ['2026-12-10', '2026-12-18'] }],
     ['N1', 'Integracje', 'Integracja SDP', '2026-11-16', '2026-12-04', { p: 0.85, who: 'ps' }],
     ['N2', 'Integracje', 'Integracja EMI (Modbus, BACnet)', '2026-11-23', '2026-12-11', { p: 0.5, who: 'mn' }],
     ['S1', 'Szkolenia', 'Materiały szkoleniowe', '2026-11-23', '2026-12-04', { p: 0.9, who: 'tl' }],
     ['S2', 'Szkolenia', 'Szkolenia administratorów', '2026-12-08', '2026-12-09', { who: 'tl', deps: ['S1'], ms: 'ms-train' }],
     ['S3', 'Szkolenia', 'Szkolenia operatorów', '2026-12-21', '2026-12-22', { who: 'tl', deps: ['S2'] }],
     ['O1', 'Odbiory', 'Instalacja NextApp 2.5.0 na teście', '2026-12-16', '2026-12-17', { who: 'jw', deps: ['EXT'] }],
-    ['O2', 'Odbiory', 'Testy akceptacyjne (UAT)', '2026-12-18', '2026-12-30', { who: 'ak', deps: ['M3', 'O1', 'N1', 'N2'] }],
+    ['O2', 'Odbiory', 'Testy akceptacyjne (UAT)', '2026-12-18', '2026-12-30', { who: 'ak', deps: ['M3', 'O1', 'N1', 'N2'], cur: ['2026-12-21', '2026-12-31'] }],
     ['M4', 'Migracja danych', 'Migracja docelowa', '2027-01-05', '2027-01-11', { who: 'pz', deps: ['O2', 'I3'] }]
   ];
   var wdTasks = deploymentTasks.map(function (d, i) {
     var o = d[5], step = o.done ? 'gotowe' : o.p ? 'implementacja' : 'do-zrobienia';
     return { key: 'WD-' + (11 + i), kind: 'task', project: 'wd', type: 'task', title: d[2], who: o.who || null, proc: 'rozwoj-funkcji', step: step, sprint: null,
-      module: d[1], due: d[4], start: d[3], progress: o.p || 0, gantt: d[0], created: '2026-10-05' };
+      module: d[1], due: o.cur ? o.cur[1] : d[4], start: o.cur ? o.cur[0] : d[3], baseStart: d[3], baseDue: d[4], progress: o.p || 0, gantt: d[0], created: '2026-10-05' };
   });
 
   // =============================================================================
@@ -1148,11 +1172,10 @@
   var otherItems = {};
   function genProjectItems(pid) {
     var p = projectById[pid];
-    if (!p) return [];
+    // a project created in this session (P35) starts with no data: its Dane screen shows the empty state, not sample files
+    if (!p || p.isNew) return [];
     var r = rng(pid.length * 131 + pid.charCodeAt(0)), names = p.template === 'produkt'
       ? [['tentaflow', 'repo'], ['tentaflow-docs', 'repo'], ['Architektura przepływów 0.4.docx', 'docx'], ['Plan wydania 0.4.0-beta.2.docx', 'docx'], ['Notatka - mesh i parowanie węzłów', 'note'], ['Specyfikacja API OpenAI-compatible.yaml', 'api'], ['Raport testów 0.4.0-beta.1.pdf', 'pdf'], ['Przegląd agentów - nagranie.m4a', 'audio']]
-      : p.id === 'sb'
-      ? [['Zapytanie ofertowe - moduł BMS 2027.pdf', 'pdf'], ['Oferta v1 - moduł BMS 2027.pdf', 'pdf'], ['Oferta v2 - moduł BMS 2027.pdf', 'pdf'], ['Notatka - wizja lokalna 20.11', 'note'], ['Lista budynków i sterowników.xlsx', 'xlsx'], ['Kalkulacja wdrożenia BMS.xlsx', 'xlsx']]
       : p.template === 'ml'
       ? [['Zbiór pomiarów zasilania 2025.csv', 'file'], ['Opis cech modelu.docx', 'docx'], ['Wyniki treningu v2.pdf', 'pdf'], ['Notatka - progi alarmów', 'note'], ['Etykiety anomalii.xlsx', 'xlsx'], ['Raport walidacji v2.pdf', 'pdf']]
       : [['Umowa ' + (p.contract || '') + '.pdf', 'pdf'], ['Protokół odbioru.pdf', 'pdf'], ['Konfiguracja instalacji.docx', 'docx'], ['Lista kontaktów.xlsx', 'xlsx'], ['Notatka - spotkanie statusowe', 'note'], ['Logi serwera aplikacji.zip', 'archive'], ['Harmonogram.xlsx', 'xlsx'], ['Instrukcja stanowiskowa.pdf', 'pdf'], ['Zrzut - widok szafy.png', 'image'], ['Notatka - eskalacje', 'note']];
@@ -1280,11 +1303,11 @@
       { ref: 'milestone:ms-train', why: 'Szkolenia administratorów Energetyki', due: '2026-12-08' }
     ], queues: [
       { id: 'sla', title: 'Zgłoszenia wymagające uwagi', icon: 'gauge', refs: tickets.filter(function (t) { return t.risk !== 'ok'; }).map(function (t) { return 'ticket:' + t.key; }), more: { label: 'Pulpit SLA', href: 'p15-sla.html' } },
-      { id: 'risks', title: 'Ryzyka', icon: 'alert', refs: ['risk:r-ec118', 'risk:r-gate', 'risk:r-migr', 'risk:r-23'] },
+      { id: 'risks', title: 'Ryzyka', icon: 'alert', refs: ['risk:r-ec118', 'risk:r-gate', 'risk:r-migr', 'risk:r-23'], more: { label: 'Rejestr ryzyk', href: 'p38-rytm.html?scene=ryzyka' } },
       { id: 'releases', title: 'Wydania i bramki', icon: 'rocket', refs: ['release:2.5.0', 'release:2.4.4', 'release:2.3.10'], more: { label: 'Wydania', href: 'p08-wydania.html' } },
       { id: 'roadmap', title: 'Roadmapa kontra realizacja', icon: 'roadmap', refs: ['roadmap:rm-kafelki', 'roadmap:rm-opc', 'roadmap:rm-cra'], more: { label: 'Roadmapa', href: 'p07-roadmapa.html' } },
       { id: 'commit', title: 'Zobowiązania wobec klientów', icon: 'flag', refs: ['commitment:c-pdf', 'commitment:c-sso', 'commitment:c-72h'] },
-      { id: 'team', title: 'Obciążenie zespołu', icon: 'users', load: ['mn', 'pz', 'ps', 'ew', 'tl', 'kd', 'jw', 'jm', 'rk'] }
+      { id: 'team', title: 'Obciążenie zespołu', icon: 'users', load: ['mn', 'pz', 'ps', 'ew', 'tl', 'kd', 'jw', 'jm', 'rk'], more: { label: 'Zasoby', href: 'p40-zasoby.html' } }
     ] },
     dev: { who: 'mn', label: 'Developer', today: [
       { ref: 'mr:mr-481', why: 'Review na Tobie: backport NA-231 do 2.4, pipeline zielony', due: '2026-12-04' },
@@ -1355,54 +1378,139 @@
   ];
 
   // =============================================================================
-  // Sprzedaż (its own central database; the project modules Szanse and Oferty only show it): deals, offer versions with the
+  // Sprzedaż (its own application and central database; a project only links to a deal): deals, offer versions with the
   // calculation, activities (core service), the baseline budget and costs of WD (Rozliczenia). ONE source for wave 3 (P30-P34).
   // =============================================================================
   var deals = [
-    { id: 'sz-bms', kind: 'deal', title: 'Szpital - moduł BMS 2027', company: 'company:szpital', project: 'sb', stage: 'oferta', value: 509000, probability: 60, close: '2027-01-31', owner: 'kw',
+    { id: 'sz-bms', kind: 'deal', title: 'Szpital - moduł BMS 2027', company: 'company:szpital', project: null, stage: 'oferta', value: 509000, probability: 60, close: '2027-01-31', owner: 'kw',
       team: [['kw', 'Handlowiec'], ['ak', 'PM'], ['pz', 'Developer (presales)']], people: [['person:wieczorek', 'decydent'], ['person:sikora', 'influencer']], offers: ['sb-v1', 'sb-v2'],
       next: { what: 'Akceptacja budżetu oferty v2 (MK)', due: '2026-12-07', ref: 'offer:sb-v2' } },
-    { id: 'en-odnowienie', kind: 'deal', title: 'Energetyka - odnowienie UM-2025-031', company: 'company:energetyka', project: 'en', stage: 'kwalifikacja', value: 220000, valueNote: '220 000 zł/rok', probability: 40, close: '2027-03-31', owner: 'kw',
+    { id: 'en-odnowienie', kind: 'deal', title: 'Energetyka - odnowienie UM-2025-031', company: 'company:energetyka', project: null, stage: 'kwalifikacja', value: 220000, valueNote: '220 000 zł/rok', probability: 40, close: '2027-03-31', owner: 'kw',
       team: [['kw', 'Handlowiec'], ['ak', 'PM']], people: [['person:pawlak', 'decydent'], ['person:zalewski', 'zakupy']], offers: [], signal: 'sygnał 90 dni przed końcem części wdrożeniowej',
       next: { what: 'Spotkanie: zakres odnowienia z A. Pawlak', due: '2026-12-10', ref: 'activity:a-en-meet' } },
-    { id: 'wo-migracja', kind: 'deal', title: 'Wodociągi - migracja 2.3 → 2.4', company: 'company:wodociagi', project: 'wo', stage: 'oferta', value: 64000, probability: 70, close: '2026-12-31', owner: 'kw',
-      team: [['kw', 'Handlowiec'], ['ak', 'PM']], people: [['person:malinowski', 'decydent']], offers: [], signal: 'koniec wsparcia linii 2.3 (31.12.2026)',
-      next: { what: 'Telefon: termin migracji z K. Malinowskim', due: '2026-12-04', ref: 'activity:a-wo-call' } }
+    { id: 'wo-migracja', kind: 'deal', title: 'Wodociągi - migracja 2.3 → 2.4', company: 'company:wodociagi', project: null, stage: 'oferta', value: 64000, probability: 70, close: '2026-12-31', owner: 'kw',
+      team: [['kw', 'Handlowiec'], ['ak', 'PM']], people: [['person:malinowski', 'decydent']], offers: ['wo-v1'], signal: 'koniec wsparcia linii 2.3 (31.12.2026)',
+      next: { what: 'Telefon: termin migracji z K. Malinowskim', due: '2026-12-04', ref: 'activity:a-wo-call' } },
+    // deals without a project: a project appears after the win, or never
+    { id: 'pol-tentaflow', kind: 'deal', title: 'Politechnika - TentaFlow on-premise', company: 'company:politechnika', project: null, stage: 'commit', value: 185000, probability: 85, close: '2026-12-18', owner: 'kw',
+      team: [['kw', 'Handlowiec'], ['pz', 'Developer (presales)']], people: [], offers: ['pol-v1'], next: { what: 'Podpisanie umowy: wersja po uwagach prawnika', due: '2026-12-11' } },
+    { id: 'port-dcim', kind: 'deal', title: 'Port Gdańsk - DCIM dla dwóch serwerowni', company: 'company:port', project: null, stage: 'kwalifikacja', value: 340000, probability: 30, close: '2027-04-30', owner: 'kw',
+      team: [['kw', 'Handlowiec'], ['ak', 'PM']], people: [], offers: [], next: { what: 'Warsztat wymagań z działem IT portu', due: '2026-12-02' } },
+    { id: 'ciep-bms', kind: 'deal', title: 'Ciepłownia Toruń - monitoring BMS', company: 'company:cieplownia', project: null, stage: 'lead', value: 150000, probability: 10, close: '2027-06-30', owner: 'nw',
+      team: [['nw', 'Handlowiec']], people: [], offers: [], next: null },
+    { id: 'pol-pilot', kind: 'deal', title: 'Politechnika - pilot TentaFlow', company: 'company:politechnika', project: null, stage: 'wygrana', value: 42000, probability: 100, close: '2026-10-15', owner: 'kw',
+      team: [['kw', 'Handlowiec']], people: [], offers: ['pol-pilot-v1'], next: null },
+    { id: 'ciep-audyt', kind: 'deal', title: 'Ciepłownia Toruń - audyt serwerowni', company: 'company:cieplownia', project: null, stage: 'przegrana', value: 38000, probability: 0, close: '2026-11-05', owner: 'kw',
+      team: [['kw', 'Handlowiec']], people: [], offers: [], next: null, lostAt: 'oferta', lostWhy: 'cena: konkurent o 20% taniej' },
+    { id: 'huta-dcim', kind: 'deal', title: 'Huta Podkarpacie - DCIM hali pieców', company: 'company:huta', project: null, stage: 'lead', value: 210000, probability: 10, close: '2027-07-31', owner: 'nw', since: '2026-11-26', source: 'targi',
+      team: [['nw', 'Handlowiec']], people: [], offers: [], next: { what: 'Telefon: umówić wizję lokalną', due: '2026-12-08' } },
+    { id: 'mpt-zajezdnia', kind: 'deal', title: 'MPT Nadmorze - monitoring zajezdni', company: 'company:mpt', project: null, stage: 'lead', value: 95000, probability: 15, close: '2027-05-31', owner: 'fa', since: '2026-11-30', source: 'zapytanie',
+      team: [['fa', 'Handlowiec']], people: [], offers: [], next: { what: 'E-mail: materiały o referencjach', due: '2026-12-04' } },
+    { id: 'bank-soc', kind: 'deal', title: 'BS Mazowsze - TentaFlow dla SOC', company: 'company:bank', project: null, stage: 'lead', value: 260000, probability: 10, close: '2027-08-31', owner: 'fa', since: '2026-10-02', source: 'polecenie',
+      team: [['fa', 'Handlowiec']], people: [], offers: [], next: null },
+    { id: 'logis-flota', kind: 'deal', title: 'Logis Trans - integracja telemetrii floty', company: 'company:logis', project: null, stage: 'kwalifikacja', value: 130000, probability: 30, close: '2027-03-15', owner: 'nw', since: '2026-11-10', source: 'zapytanie',
+      team: [['nw', 'Handlowiec']], people: [], offers: [], next: { what: 'Demo dla działu logistyki', due: '2026-12-09' } },
+    { id: 'urzad-bms', kind: 'deal', title: 'UM Nadmorze - BMS budynków urzędu', company: 'company:urzad', project: null, stage: 'kwalifikacja', value: 175000, probability: 25, close: '2027-04-30', owner: 'fa', since: '2026-09-18', source: 'przetarg',
+      team: [['fa', 'Handlowiec']], people: [], offers: [], next: { what: 'Pytania do SWZ', due: '2026-12-01' } },
+    { id: 'farm-gmp', kind: 'deal', title: 'Farmacja Północ - monitoring GMP', company: 'company:farm', project: null, stage: 'kwalifikacja', value: 420000, probability: 35, close: '2027-05-31', owner: 'ol', since: '2026-11-18', source: 'polecenie',
+      team: [['ol', 'Handlowiec']], people: [], offers: [], next: { what: 'Warsztat wymagań jakości', due: '2026-12-15' } },
+    { id: 'mlecz-chlodnie', kind: 'deal', title: 'SM Kaszuby - monitoring chłodni', company: 'company:mleczarnia', project: null, stage: 'oferta', value: 88000, probability: 55, close: '2027-01-20', owner: 'nw', since: '2026-11-21', source: 'targi',
+      team: [['nw', 'Handlowiec']], people: [], offers: ['ml-v1'], next: { what: 'Omówienie oferty z zarządem spółdzielni', due: '2026-12-05' } },
+    { id: 'koleje-dcim', kind: 'deal', title: 'Koleje Pomorze - DCIM serwerowni', company: 'company:koleje', project: null, stage: 'oferta', value: 310000, probability: 50, close: '2027-02-28', owner: 'gs', since: '2026-10-28', source: 'przetarg',
+      team: [['gs', 'Handlowiec']], people: [], offers: ['kol-v1'], next: { what: 'Złożenie oferty w postępowaniu', due: '2026-12-12' } },
+    { id: 'huta-utrzymanie', kind: 'deal', title: 'Huta Podkarpacie - utrzymanie 24/7', company: 'company:huta', project: null, stage: 'oferta', value: 72000, probability: 60, close: '2027-01-15', owner: 'ol', since: '2026-11-27', source: 'polecenie',
+      team: [['ol', 'Handlowiec']], people: [], offers: ['hut-v1', 'hut-v2'], next: { what: 'Negocjacje planu SLA', due: '2026-12-10' } },
+    { id: 'farm-pilot', kind: 'deal', title: 'Farmacja Północ - pilot linii 3', company: 'company:farm', project: null, stage: 'commit', value: 58000, probability: 90, close: '2026-12-15', owner: 'ol', since: '2026-11-29', source: 'polecenie',
+      team: [['ol', 'Handlowiec']], people: [], offers: ['far-v1'], next: { what: 'Podpisanie zamówienia', due: '2026-12-08' } },
+    { id: 'logis-bms', kind: 'deal', title: 'Logis Trans - BMS magazynu', company: 'company:logis', project: null, stage: 'commit', value: 144000, probability: 80, close: '2026-12-22', owner: 'gs', since: '2026-11-24', source: 'zapytanie',
+      team: [['gs', 'Handlowiec']], people: [], offers: ['log-v1'], next: { what: 'Uzgodnienie harmonogramu wdrożenia', due: '2026-12-11' } },
+    { id: 'koleje-audyt', kind: 'deal', title: 'Koleje Pomorze - audyt infrastruktury', company: 'company:koleje', project: null, stage: 'wygrana', value: 36000, probability: 100, close: '2026-11-12', owner: 'gs', since: '2026-11-12', source: 'przetarg',
+      team: [['gs', 'Handlowiec']], people: [], offers: [], next: null },
+    { id: 'mlecz-pilot', kind: 'deal', title: 'SM Kaszuby - pilot monitoringu', company: 'company:mleczarnia', project: null, stage: 'wygrana', value: 24000, probability: 100, close: '2026-09-30', owner: 'nw', since: '2026-09-30', source: 'targi',
+      team: [['nw', 'Handlowiec']], people: [], offers: [], next: null },
+    { id: 'en-aneks2', kind: 'deal', title: 'Energetyka - wdrożenie DCIM (Aneks 2)', company: 'company:energetyka', project: null, stage: 'wygrana', value: 380000, probability: 100, close: '2026-09-01', owner: 'kw', since: '2026-09-01', source: 'odnowienie',
+      team: [['kw', 'Handlowiec']], people: [], offers: [], next: null, project: 'wd' },
+    { id: 'bank-dcim', kind: 'deal', title: 'BS Mazowsze - DCIM centrali', company: 'company:bank', project: null, stage: 'przegrana', value: 190000, probability: 0, close: '2026-10-20', owner: 'fa', since: '2026-10-20', source: 'zapytanie',
+      team: [['fa', 'Handlowiec']], people: [], offers: [], next: null, lostAt: 'oferta', lostWhy: 'cena: konkurent o 15% taniej' },
+    { id: 'mpt-bms', kind: 'deal', title: 'MPT Nadmorze - BMS biurowca', company: 'company:mpt', project: null, stage: 'przegrana', value: 110000, probability: 0, close: '2026-11-18', owner: 'nw', since: '2026-11-18', source: 'targi',
+      team: [['nw', 'Handlowiec']], people: [], offers: [], next: null, lostAt: 'kwalifikacja', lostWhy: 'brak budżetu po stronie klienta' },
+    { id: 'urzad-audyt', kind: 'deal', title: 'UM Nadmorze - audyt serwerowni', company: 'company:urzad', project: null, stage: 'przegrana', value: 45000, probability: 0, close: '2026-08-30', owner: 'fa', since: '2026-08-30', source: 'przetarg',
+      team: [['fa', 'Handlowiec']], people: [], offers: [], next: null, lostAt: 'oferta', lostWhy: 'przetarg unieważniony' }
   ];
+  // when the deal entered its stage and where it came from (the first deals of the story get it here)
+  var dealMeta = { 'sz-bms': ['2026-11-12', 'polecenie'], 'en-odnowienie': ['2026-11-19', 'odnowienie'], 'wo-migracja': ['2026-11-25', 'odnowienie'], 'pol-tentaflow': ['2026-11-20', 'polecenie'], 'port-dcim': ['2026-10-14', 'przetarg'],
+    'ciep-bms': ['2026-11-28', 'zapytanie'], 'pol-pilot': ['2026-10-15', 'polecenie'], 'ciep-audyt': ['2026-11-05', 'zapytanie'] };
+  deals.forEach(function (d) { var m = dealMeta[d.id]; if (m) { d.since = m[0]; d.source = m[1]; } });
   deals.forEach(function (d) { d.weighted = Math.round(d.value * d.probability / 100); });
-  // offer versions of SB: lines [what, qty, unit, unit cost, unit price]; margin = (revenue - cost) / revenue
-  function offer(id, deal, v, date, state, lines, extra) {
-    var o = { id: id, kind: 'offer', deal: deal, version: v, date: date, state: state, lines: lines.map(function (l) { return { what: l[0], qty: l[1], unit: l[2], cost: l[3], price: l[4] }; }) };
+  // offer versions of the BMS deal: lines [what, qty, unit, unit cost, unit price]; margin = (revenue - cost) / revenue
+  function sumOffer(o) {
     o.cost = o.lines.reduce(function (a, l) { return a + l.qty * l.cost; }, 0);
     o.revenue = o.lines.reduce(function (a, l) { return a + l.qty * l.price; }, 0);
-    o.margin = Math.round((o.revenue - o.cost) / o.revenue * 1000) / 10;
+    o.margin = o.revenue ? Math.round((o.revenue - o.cost) / o.revenue * 1000) / 10 : 0;
+    return o;
+  }
+  function offer(id, deal, v, date, state, lines, extra) {
+    var o = sumOffer({ id: id, kind: 'offer', deal: deal, version: v, date: date, state: state, lines: lines.map(function (l) { return { what: l[0], qty: l[1], unit: l[2], cost: l[3], price: l[4] }; }) });
     for (var k in extra) o[k] = extra[k];
     return o;
   }
+  // price list of Sprzedaż: ready lines of an offer [category, what, unit, unit cost, unit price]; a line taken from it can still be changed in the offer
+  var priceList = [
+    ['Licencje', 'Licencja modułu BMS NextApp (bezterminowa)', 'szt.', 0, 190000], ['Licencje', 'Licencja DCIM (bezterminowa)', 'szt.', 0, 120000], ['Licencje', 'Licencja TentaFlow on-premise', 'szt.', 0, 90000],
+    ['Licencje', 'Licencja monitoringu (do 20 punktów)', 'szt.', 0, 36000], ['Licencje', 'Dodatkowy pakiet 10 punktów pomiarowych', 'szt.', 0, 9000],
+    ['Wdrożenie', 'Wdrożenie i konfiguracja', 'kpl.', 34000, 60000], ['Wdrożenie', 'Integracja Modbus i BACnet (budynek)', 'szt.', 13500, 21500], ['Wdrożenie', 'Integracja z BMS i SNMP', 'kpl.', 21000, 36000],
+    ['Wdrożenie', 'Migracja danych', 'kpl.', 9000, 18000], ['Wdrożenie', 'Testy regresji i odbiór', 'dzień', 1300, 2000], ['Wdrożenie', 'Dokumentacja powykonawcza', 'kpl.', 1500, 4000],
+    ['Ludzie', 'Kierownik projektu', 'dzień', 1400, 2500], ['Ludzie', 'Programista', 'dzień', 1300, 2200], ['Ludzie', 'Analityk', 'dzień', 1200, 2100], ['Ludzie', 'Dyżur na miejscu', 'dzień', 1200, 2000],
+    ['Szkolenia', 'Szkolenie administratorów', 'dzień', 2600, 5000], ['Szkolenia', 'Szkolenie operatorów', 'dzień', 2600, 5000],
+    ['Utrzymanie', 'Utrzymanie w planie Standard 8x5 (rok)', 'rok', 30000, 52000], ['Utrzymanie', 'Utrzymanie w planie 24/7 (rok)', 'rok', 38000, 66000], ['Utrzymanie', 'Wsparcie powdrożeniowe (30 dni)', 'kpl.', 1500, 4000],
+    ['Sprzęt', 'Czujnik temperatury i wilgotności', 'szt.', 1200, 2000], ['Sprzęt', 'Bramka komunikacyjna', 'szt.', 1400, 2400], ['Sprzęt', 'Szafa sterownicza', 'szt.', 6200, 9800]
+  ].map(function (p, i) { return { id: 'c' + (i + 1), cat: p[0], what: p[1], unit: p[2], cost: p[3], price: p[4] }; });
   var offers = [
     offer('sb-v1', 'sz-bms', 'v1', '2026-11-12', 'zastąpiona', [
       ['Licencja modułu BMS NextApp (bezterminowa)', 1, 'szt.', 0, 180000], ['Wdrożenie: integracja Modbus i BACnet (8 budynków)', 1, 'kpl.', 98000, 160000],
-      ['Szkolenia administratorów i operatorów', 4, 'dzień', 2600, 5000], ['Utrzymanie BMS w planie Standard 8x5 (rok 1)', 1, 'rok', 30000, 48000], ['Kierownik projektu', 30, 'dzień', 1400, 2400]], { author: 'kw' }),
+      ['Szkolenia administratorów i operatorów', 4, 'dzień', 2600, 5000], ['Utrzymanie BMS w planie Standard 8x5 (rok 1)', 1, 'rok', 30000, 48000], ['Kierownik projektu', 30, 'dzień', 1400, 2400]], { author: 'kw', file: { name: 'Oferta v1 - moduł BMS 2027.pdf', bytes: 1840000 } }),
     offer('sb-v2', 'sz-bms', 'v2', '2026-11-28', 'czeka na akceptację budżetu', [
       ['Licencja modułu BMS NextApp (bezterminowa)', 1, 'szt.', 0, 190000], ['Wdrożenie: integracja Modbus i BACnet (8 budynków)', 1, 'kpl.', 108000, 172000],
       ['Szkolenia administratorów i operatorów', 6, 'dzień', 2600, 5000], ['Utrzymanie BMS w planie Standard 8x5 (rok 1)', 1, 'rok', 30000, 52000], ['Kierownik projektu', 26, 'dzień', 1400, 2500]],
-      { author: 'kw', approval: { proc: 'Akceptacja budżetu', approver: 'mk', state: 'czeka', since: '2026-11-28T15:10' }, changes: 'zakres szkoleń 4 → 6 dni, stawka PM 2 400 → 2 500 zł, wyższa wycena integracji po wizji lokalnej' })
+      { author: 'kw', file: { name: 'Oferta v2 - moduł BMS 2027.pdf', bytes: 1910000 }, approval: { proc: 'Akceptacja budżetu', approver: 'mk', state: 'czeka', since: '2026-11-28T15:10' }, changes: 'zakres szkoleń 4 → 6 dni, stawka PM 2 400 → 2 500 zł, wyższa wycena integracji po wizji lokalnej' }),
+    offer('wo-v1', 'wo-migracja', 'v1', '2026-11-26', 'wysłana', [
+      ['Migracja linii 2.3 do 2.4', 1, 'kpl.', 21000, 38000], ['Testy regresji i odbiór', 6, 'dzień', 1300, 2000], ['Szkolenie administratorów', 2, 'dzień', 2600, 5000], ['Wsparcie powdrożeniowe (30 dni)', 1, 'kpl.', 1500, 4000]], { author: 'kw' }),
+    offer('ml-v1', 'mlecz-chlodnie', 'v1', '2026-11-22', 'wysłana', [
+      ['Licencja monitoringu chłodni', 1, 'szt.', 0, 36000], ['Czujniki i bramki (12 komór)', 12, 'szt.', 1400, 2000], ['Wdrożenie i kalibracja', 1, 'kpl.', 11000, 20000], ['Utrzymanie (rok 1)', 1, 'rok', 4000, 8000]], { author: 'nw' }),
+    offer('kol-v1', 'koleje-dcim', 'v1', '2026-11-20', 'robocza', [
+      ['Licencja DCIM (bezterminowa)', 1, 'szt.', 0, 120000], ['Wdrożenie w dwóch serwerowniach', 1, 'kpl.', 82000, 130000], ['Integracja z BMS i SNMP', 1, 'kpl.', 21000, 36000], ['Szkolenia operatorów', 4, 'dzień', 2600, 5000], ['Dokumentacja powykonawcza', 1, 'kpl.', 1500, 4000]], { author: 'gs' }),
+    offer('hut-v1', 'huta-utrzymanie', 'v1', '2026-11-28', 'zastąpiona', [
+      ['Utrzymanie w planie 24/7 (rok 1)', 1, 'rok', 38000, 66000], ['Dyżur na miejscu', 4, 'dzień', 1200, 2000]], { author: 'ol' }),
+    offer('hut-v2', 'huta-utrzymanie', 'v2', '2026-12-02', 'wysłana', [
+      ['Utrzymanie w planie 24/7 (rok 1)', 1, 'rok', 38000, 64000], ['Dyżur na miejscu', 4, 'dzień', 1200, 2000]], { author: 'ol', changes: 'rabat 2 000 zł na utrzymanie po negocjacjach planu SLA' }),
+    offer('pol-pilot-v1', 'pol-pilot', 'v1', '2026-09-28', 'zaakceptowana', [
+      ['Pilot TentaFlow on-premise (3 miesiące)', 1, 'kpl.', 9000, 30000], ['Wdrożenie pilotażowe i szkolenie', 1, 'kpl.', 5000, 12000]],
+      { author: 'kw', approval: { proc: 'Akceptacja budżetu', approver: 'ib', state: 'zaakceptowana', since: '2026-09-29T09:15' } }),
+    offer('pol-v1', 'pol-tentaflow', 'v1', '2026-11-21', 'zaakceptowana', [
+      ['Licencja TentaFlow on-premise', 1, 'szt.', 0, 90000], ['Wdrożenie i konfiguracja', 1, 'kpl.', 34000, 60000], ['Szkolenia', 3, 'dzień', 2600, 5000], ['Wsparcie (rok 1)', 1, 'rok', 9000, 20000]],
+      { author: 'kw', approval: { proc: 'Akceptacja budżetu', approver: 'ib', state: 'zaakceptowana', since: '2026-11-21T10:05' } }),
+    offer('far-v1', 'farm-pilot', 'v1', '2026-11-30', 'zaakceptowana', [
+      ['Pilot monitoringu linii 3', 1, 'kpl.', 24000, 46000], ['Czujniki GMP', 6, 'szt.', 1200, 2000]],
+      { author: 'ol', approval: { proc: 'Akceptacja budżetu', approver: 'ib', state: 'zaakceptowana', since: '2026-11-30T12:40' } }),
+    offer('log-v1', 'logis-bms', 'v1', '2026-11-25', 'zaakceptowana', [
+      ['Licencja BMS magazynu', 1, 'szt.', 0, 60000], ['Wdrożenie', 1, 'kpl.', 36000, 64000], ['Szkolenia', 2, 'dzień', 2600, 5000], ['Utrzymanie (rok 1)', 1, 'rok', 5000, 10000]],
+      { author: 'gs', approval: { proc: 'Akceptacja budżetu', approver: 'dh', state: 'zaakceptowana', since: '2026-11-25T09:30' } })
   ];
-  // a deal with an offer is worth its latest offer (SB: offer v2 = 509 000 zł); the weighted value follows
+  // a deal with an offer is worth its latest offer (BMS deal: offer v2 = 509 000 zł); the weighted value follows
   deals.forEach(function (d) { if (d.offers.length) { var last = offers.filter(function (o) { return o.id === d.offers[d.offers.length - 1]; })[0]; d.offerValue = last.revenue; d.value = last.revenue; d.weighted = Math.round(d.value * d.probability / 100); } });
   // activities (core service Aktywności): e-mails (also tickets taken in by e-mail), meetings, calls, notes, planned steps
   var activities = [
     { id: 'a-en-118', kind: 'activity', type: 'email', project: 'ec', company: 'company:energetyka', at: '2026-12-01T08:50', who: 'person:grabowski', dir: 'in', title: 'Import danych z OPC nie kończy się przy dużych arkuszach', ref: 'ticket:EC-118', state: 'wykonana' },
     { id: 'a-en-pawlak', kind: 'activity', type: 'email', project: 'ec', company: 'company:energetyka', at: '2026-12-03T09:48', who: 'person:pawlak', dir: 'in', title: 'Prośba o termin poprawki importu OPC dla linii 2.4', ref: 'ticket:EC-118', state: 'wykonana' },
     { id: 'a-en-status', kind: 'activity', type: 'meeting', project: 'wd', company: 'company:energetyka', at: '2026-12-01T13:00', who: 'person:grabowski', by: 'ak', title: 'Spotkanie statusowe wdrożenia: migracja próbna i dostęp do bazy źródłowej', state: 'wykonana', note: 'klient potwierdził brak dostępu do bazy do 04.12' },
-    { id: 'a-en-call', kind: 'activity', type: 'call', project: 'en', company: 'company:energetyka', at: '2026-11-27T11:20', who: 'person:pawlak', by: 'kw', title: 'Telefon: plany na 2027 i odnowienie umowy', state: 'wykonana', note: 'zainteresowanie rozszerzeniem o drugą serwerownię' },
-    { id: 'a-en-meet', kind: 'activity', type: 'meeting', project: 'en', company: 'company:energetyka', at: '2026-12-10T10:00', who: 'person:pawlak', by: 'kw', title: 'Spotkanie: zakres odnowienia UM-2025-031', state: 'zaplanowana', ref: 'deal:en-odnowienie' },
+    { id: 'a-en-call', kind: 'activity', type: 'call', deal: 'en-odnowienie', company: 'company:energetyka', at: '2026-11-27T11:20', who: 'person:pawlak', by: 'kw', title: 'Telefon: plany na 2027 i odnowienie umowy', state: 'wykonana', note: 'zainteresowanie rozszerzeniem o drugą serwerownię' },
+    { id: 'a-en-meet', kind: 'activity', type: 'meeting', deal: 'en-odnowienie', company: 'company:energetyka', at: '2026-12-10T10:00', who: 'person:pawlak', by: 'kw', title: 'Spotkanie: zakres odnowienia UM-2025-031', state: 'zaplanowana', ref: 'deal:en-odnowienie' },
     { id: 'a-en-train', kind: 'activity', type: 'meeting', project: 'wd', company: 'company:energetyka', at: '2026-12-08T09:00', who: 'person:grabowski', by: 'tl', title: 'Szkolenie administratorów (dzień 1)', state: 'zaplanowana', ref: 'milestone:ms-train' },
-    { id: 'a-sb-visit', kind: 'activity', type: 'meeting', project: 'sb', company: 'company:szpital', at: '2026-11-20T10:00', who: 'person:sikora', by: 'pz', title: 'Wizja lokalna: 8 budynków, sterowniki Modbus i BACnet', state: 'wykonana', note: 'dwa budynki wymagają bramek BACnet/IP' },
-    { id: 'a-sb-v1', kind: 'activity', type: 'email', project: 'sb', company: 'company:szpital', at: '2026-11-12T16:40', who: 'person:wieczorek', by: 'kw', dir: 'out', title: 'Oferta v1: moduł BMS 2027', ref: 'offer:sb-v1', state: 'wykonana' },
-    { id: 'a-sb-call', kind: 'activity', type: 'call', project: 'sb', company: 'company:szpital', at: '2026-11-25T14:00', who: 'person:wieczorek', by: 'kw', title: 'Telefon: uwagi do oferty v1 (więcej dni szkoleń)', state: 'wykonana' },
-    { id: 'a-sb-next', kind: 'activity', type: 'task', project: 'sb', company: 'company:szpital', at: '2026-12-07T12:00', by: 'kw', title: 'Wysłać ofertę v2 po akceptacji budżetu', ref: 'offer:sb-v2', state: 'zaplanowana' },
-    { id: 'a-wo-call', kind: 'activity', type: 'call', project: 'wo', company: 'company:wodociagi', at: '2026-12-04T10:00', who: 'person:malinowski', by: 'kw', title: 'Telefon: termin migracji 2.3 → 2.4', ref: 'deal:wo-migracja', state: 'zaplanowana' }
+    { id: 'a-sb-visit', kind: 'activity', type: 'meeting', deal: 'sz-bms', company: 'company:szpital', at: '2026-11-20T10:00', who: 'person:sikora', by: 'pz', title: 'Wizja lokalna: 8 budynków, sterowniki Modbus i BACnet', state: 'wykonana', note: 'dwa budynki wymagają bramek BACnet/IP' },
+    { id: 'a-sb-v1', kind: 'activity', type: 'email', deal: 'sz-bms', company: 'company:szpital', at: '2026-11-12T16:40', who: 'person:wieczorek', by: 'kw', dir: 'out', title: 'Oferta v1: moduł BMS 2027', ref: 'offer:sb-v1', state: 'wykonana' },
+    { id: 'a-sb-call', kind: 'activity', type: 'call', deal: 'sz-bms', company: 'company:szpital', at: '2026-11-25T14:00', who: 'person:wieczorek', by: 'kw', title: 'Telefon: uwagi do oferty v1 (więcej dni szkoleń)', state: 'wykonana' },
+    { id: 'a-sb-next', kind: 'activity', type: 'task', deal: 'sz-bms', company: 'company:szpital', at: '2026-12-07T12:00', by: 'kw', title: 'Wysłać ofertę v2 po akceptacji budżetu', ref: 'offer:sb-v2', state: 'zaplanowana' },
+    { id: 'a-wo-call', kind: 'activity', type: 'call', deal: 'wo-migracja', company: 'company:wodociagi', at: '2026-12-04T10:00', who: 'person:malinowski', by: 'kw', title: 'Telefon: termin migracji 2.3 → 2.4', ref: 'deal:wo-migracja', state: 'zaplanowana' }
   ];
   // a ticket taken in by e-mail or phone is an incoming activity of its project (the coordinator registered it from that message)
   tickets.forEach(function (t) {
@@ -1479,7 +1587,7 @@
     { id: 'xp-iot', kind: 'project', type: 'pusty', template: 'pusty', name: 'Pilotaż czujników IoT', from: 'Pusty · 5 elementów danych', items: 5, bytes: 12000000, by: 'ak', at: '2026-11-10T09:30', why: 'pilotaż zakończony bez kontynuacji' }
   ];
   // conversations of Chat and documents of a project (what deleting a project takes with it)
-  var projectCounts = { nextapp: { chats: 24, docs: 9 }, tentaflow: { chats: 6, docs: 3 }, przetargi: { chats: 11, docs: 3 }, ec: { chats: 4, docs: 1 }, wd: { chats: 3, docs: 2 }, sb: { chats: 2, docs: 2 } };
+  var projectCounts = { nextapp: { chats: 24, docs: 9 }, tentaflow: { chats: 6, docs: 3 }, przetargi: { chats: 11, docs: 3 }, ec: { chats: 4, docs: 1 }, wd: { chats: 3, docs: 2 } };
   // links of data elements to tasks (what a deletion window names)
   var linkedTasks = { 'd-spec': ['NA-231', 'NA-228'] };
 
@@ -1707,24 +1815,22 @@
     { id: 'Designer', desc: 'Projekt interfejsu', builtin: true, grants: 'zadania:W tablica:W roadmapa:R dane:W dokumentacja:W chat:W' },
     { id: 'Koordynator zgłoszeń', desc: 'Zgłoszenia klientów i ich zegary SLA', builtin: true, grants: 'zadania:W tablica:R wydania:R dane:R chat:W klient:A' },
     { id: 'Handlowiec', desc: 'Szanse, oferty, aktywności z klientem', builtin: true, grants: 'roadmapa:R dane:R dokumentacja:R chat:W klient:R sprzedaz:A finanse:R' },
-    { id: 'Opiekun handlowy', desc: 'Klient i szansa w projekcie: szanse, oferty, aktywności, kontakt z firmą', builtin: true, grants: 'roadmapa:R dane:W dokumentacja:W chat:W klient:W sprzedaz:W zadania:W' },
     { id: 'Obserwator', desc: 'Postęp i opublikowane wyniki', builtin: true, grants: 'zadania:R tablica:R roadmapa:R wydania:R dane:R dokumentacja:R chat:W' },
     { id: 'Audytor CRA', desc: 'Przegląd dowodów zgodności przed audytem (funkcja własna NextApp)', builtin: false, grants: 'zadania:R wydania:R testy:R dane:R dokumentacja:R bezp:R ustawienia:R' }
   ];
-  var financeFunctions = ['PM', 'Handlowiec', 'Dyrektor Działu Realizacji'];
+  var financeFunctions = ['PM', 'Handlowiec', 'Kierownik sprzedaży', 'Dyrektor handlowy', 'Dyrektor Działu Realizacji'];
   // task types: the procedure each type starts and the types a project type offers (P05 board and new-task window)
   var taskTypes = { proc: { feature: 'rozwoj-funkcji', tech: 'rozwoj-funkcji', task: 'rozwoj-funkcji', bug: 'obsluga-bledu', security: 'podatnosc', client: 'zgloszenie-sla', epic: null },
-    byProjectType: { produkt: ['feature', 'bug', 'tech', 'security', 'epic'], realizacja: ['task', 'bug'], utrzymanie: ['client'], handlowy: ['task'], dokumenty: ['task'], rnd: ['task', 'feature', 'bug'], ml: ['task'], pusty: ['task'] } };
+    byProjectType: { produkt: ['feature', 'bug', 'tech', 'security', 'epic'], realizacja: ['task', 'bug'], utrzymanie: ['client'], klient: ['task'], dokumenty: ['task'], rnd: ['task', 'feature', 'bug'], ml: ['task'], pusty: ['task'] } };
   // members of the projects: [person, 'Function,Function' (null = the person's own functions), {owner, admin, conf, until, note}]
   var members = {
     nextapp: [['ak', 'PM', { owner: true, admin: true, conf: true }], ['mn'], ['pz'], ['ew'], ['tl'], ['kd', null, { admin: true, conf: true }], ['jw'], ['jm', null, { conf: true }], ['ps', null, { conf: true }],
       ['mk', 'Audytor CRA', { until: '2027-01-31', conf: true, note: 'przegląd dowodów przed audytem CRA' }], ['kw', 'Obserwator', { until: '2026-11-30', note: 'konsultacje oferty dla Szpitala' }]],
     tentaflow: [['ak', 'PM', { owner: true, admin: true }], ['mn'], ['pz'], ['jw'], ['kd', null, { admin: true }], ['jm', null, { conf: true }], ['ps'], ['tl'], ['ew']],
-    en: [['ak', 'PM', { owner: true, admin: true }], ['kw', 'Opiekun handlowy,Handlowiec'], ['rk']], wd: [['ak', 'PM', { owner: true, admin: true }], ['pz'], ['jw'], ['tl'], ['mn'], ['ps']],
+    en: [['ak', 'PM', { owner: true, admin: true }], ['kw', 'Handlowiec'], ['rk']], wd: [['ak', 'PM', { owner: true, admin: true }], ['pz'], ['jw'], ['tl'], ['mn'], ['ps']],
     ec: [['ak', 'PM,Koordynator zgłoszeń', { owner: true, admin: true }], ['rk'], ['pz', null, { until: '2026-12-31', note: 'poprawka importu OPC dla Energetyki' }], ['ps'], ['mn']],
-    wo: [['ak', 'PM', { owner: true, admin: true }], ['kw', 'Opiekun handlowy,Handlowiec'], ['rk']], wm: [['ak', 'PM,Koordynator zgłoszeń', { owner: true, admin: true }], ['rk'], ['pz'], ['mn'], ['ps']],
-    sz: [['ak', 'PM', { owner: true, admin: true }], ['kw', 'Opiekun handlowy,Handlowiec'], ['rk']], sw: [['ak', 'PM,Koordynator zgłoszeń', { owner: true, admin: true }], ['rk'], ['ps']],
-    sb: [['kw', 'PM,Opiekun handlowy,Handlowiec', { owner: true, admin: true }], ['ak', 'PM'], ['pz', 'Developer']],
+    wo: [['ak', 'PM', { owner: true, admin: true }], ['kw', 'Handlowiec'], ['rk']], wm: [['ak', 'PM,Koordynator zgłoszeń', { owner: true, admin: true }], ['rk'], ['pz'], ['mn'], ['ps']],
+    sz: [['ak', 'PM', { owner: true, admin: true }], ['kw', 'Handlowiec'], ['rk']], sw: [['ak', 'PM,Koordynator zgłoszeń', { owner: true, admin: true }], ['rk'], ['ps']],
     rd: [['pz', 'PM', { owner: true, admin: true }], ['mn'], ['tl'], ['ak', 'Obserwator']],
     przetargi: [['mk', 'PM', { owner: true, admin: true }], ['ak', 'Obserwator'], ['kw']],
     'ml-anomalie': [['pz', 'PM', { owner: true, admin: true }], ['ak', 'Obserwator'], ['ps'], ['jw'], ['ew']],
@@ -1882,6 +1988,19 @@
   var personById = index(people.concat(agents, persons), 'id'), projectById = index(projects.concat(inactiveProjects), 'id'), clientById = index(companies, 'id');
   var taskByKey = index(tasks.concat(tfTasks, wdTasks), 'key'), ticketByKey = index(tickets, 'key'), findingByKey = index(findings.concat(tfFindings, closedFindings), 'key'), psirtByKey = index(psirt, 'key');
   var dealById = index(deals, 'id'), offerById = index(offers, 'id'), activityById = index(activities, 'id');
+  // the next version of the offer of a deal: a draft that starts with the lines of the version it is made from (or empty)
+  function addOffer(dealId, base, author) {
+    var d = dealById[dealId], v = 'v' + (d.offers.length + 1);
+    var o = sumOffer({ id: dealId + '-' + v, kind: 'offer', deal: dealId, version: v, date: NOW.slice(0, 10), state: 'robocza', author: author,
+      lines: base ? base.lines.map(function (l) { return { what: l.what, qty: l.qty, unit: l.unit, cost: l.cost, price: l.price }; }) : [] });
+    offers.push(o); offerById[o.id] = o; d.offers.push(o.id);
+    return o;
+  }
+  function removeOffer(id) {
+    var o = offerById[id], d = dealById[o.deal];
+    offers.splice(offers.indexOf(o), 1); delete offerById[id]; d.offers.splice(d.offers.indexOf(id), 1);
+    var s = salesState(); delete s.offers[id]; saveSales(s); patchDeal(d.id, { offers: d.offers });
+  }
   var itemById = index(nextappItems.concat(tenderItems), 'id'), releaseByV = index(releases, 'v'), mrById = index(mrs, 'id'), procById = index(procedures, 'id');
   var envById = index(envs, 'id'), roundById = index(testRounds, 'id'), commitById = index(commitments, 'id'), riskById = index(risks, 'id');
   var msById = index(deployment.milestones, 'id'), installById = index(installs, 'id'), rmById = index(roadmap.items, 'id'), verifyById = index(verifyQueue, 'id'), dutyById = index(duties, 'id');
@@ -1937,7 +2056,6 @@
   function releasesOf(pid) { var prod = pid === 'tentaflow' ? 'tentaflow' : pid === 'nextapp' ? 'nextapp' : null; return prod ? releases.filter(function (r) { return (r.product || 'nextapp') === prod; }) : []; }
   function linesOf(pid) { return lines.filter(function (l) { return l.product === pid; }); }
   function activitiesOf(pid, withChildren) { var ids = withChildren ? familyOf(pid) : [pid]; return activities.filter(function (a) { return ids.indexOf(a.project) >= 0; }); }
-  function dealsOf(pid, withChildren) { var ids = withChildren ? familyOf(pid) : [pid]; return deals.filter(function (d) { return ids.indexOf(d.project) >= 0; }); }
   // the project tree: roots in order, children under their parent
   function projectTree() { return projects.filter(function (p) { return !p.parent; }).map(function (p) { return { project: p, children: p.children.map(function (id) { return projectById[id]; }) }; }); }
   // graph facts of TentaGraf per element (what deleting it takes): measured for the specification, about 3 per fragment otherwise
@@ -2115,7 +2233,118 @@
     storeCos(addedCos().filter(function (x) { return x.id !== id; }));
     return true;
   }
+  // Tasks created in the session ("Nowe zadanie" on any screen): kept in localStorage (pj.data.tasks) and replayed on load,
+  // so the new task is on the board, in search and has its own card on P06. Fields starting with "__" are screen state.
+  var TASKS_KEY = 'pj.data.tasks';
+  function addedTasks() { try { return STORE ? JSON.parse(STORE.getItem(TASKS_KEY) || '[]') : []; } catch (e) { return []; } }
+  function storeTasks(list) { try { if (STORE) STORE.setItem(TASKS_KEY, JSON.stringify(list)); } catch (e) { /* storage blocked */ } }
+  function plainTask(t) { var o = {}; Object.keys(t).forEach(function (k) { if (k.indexOf('__') !== 0) o[k] = t[k]; }); return o; }
+  // A ticket registered in the session (P15 scene "nowe") joins the SLA dashboard on every screen; clocks are rebuilt from the stored arguments
+  var TICKETS_KEY = 'pj.data.tickets';
+  function addedTickets() { try { return STORE ? JSON.parse(STORE.getItem(TICKETS_KEY) || '[]') : []; } catch (e) { return []; } }
+  function addTicket(a, keep) {
+    var t = ticket(a.key, a.client, a.p, a.title, a.o);
+    t.added = true; t.args = a;
+    tickets.unshift(t); ticketByKey[t.key] = t;
+    if (keep !== false) { try { if (STORE) STORE.setItem(TICKETS_KEY, JSON.stringify(addedTickets().concat([a]))); } catch (e) { /* storage blocked */ } }
+    return t;
+  }
+  function removeTicket(key) {
+    var t = ticketByKey[key];
+    if (!t || !t.added) return false;
+    tickets.splice(tickets.indexOf(t), 1); delete ticketByKey[key];
+    try { if (STORE) STORE.setItem(TICKETS_KEY, JSON.stringify(addedTickets().filter(function (x) { return x.key !== key; }))); } catch (e) { /* storage blocked */ }
+    return true;
+  }
+  function nextTaskKey(pid) {
+    var prefix = (projectById[pid] && projectById[pid].key) || 'NA', max = prefix === 'NA' ? 236 : 0;
+    Object.keys(taskByKey).forEach(function (k) { var m = k.split('-'); if (m[0] === prefix && +m[1] > max) max = +m[1]; });
+    return prefix + '-' + (max + 1);
+  }
+  function addTask(t, keep) {
+    t.kind = 'task'; t.added = true; t.created = t.created || NOW;
+    tasks.push(t); taskByKey[t.key] = t;
+    if (keep !== false) { var list = addedTasks(); list.push(plainTask(t)); storeTasks(list); }
+    return t;
+  }
+  // a task created in the session can be taken back (undo, delete); the sample tasks stay
+  function removeTask(key) {
+    var t = taskByKey[key];
+    if (!t || !t.added) return false;
+    tasks.splice(tasks.indexOf(t), 1); delete taskByKey[key];
+    storeTasks(addedTasks().filter(function (x) { return x.key !== key; }));
+    return true;
+  }
+  // changes made on the card of a task (step, assignee, description) follow it to the board and the other screens: a created task is
+  // stored whole, a sample task keeps only the fields the card can change (pj.data.taskPatch, replayed on load)
+  var PATCH_KEY = 'pj.data.taskPatch', PATCH_FIELDS = ['step', 'who', 'stepNote', 'desc'];
+  function patches() { try { return STORE ? JSON.parse(STORE.getItem(PATCH_KEY) || '{}') : {}; } catch (e) { return {}; } }
+  function saveTask(t) {
+    if (t.added) { storeTasks(addedTasks().map(function (x) { return x.key === t.key ? plainTask(t) : x; })); return; }
+    var all = patches(), p = {};
+    PATCH_FIELDS.forEach(function (k) { if (t[k] !== undefined) p[k] = t[k]; });
+    all[t.key] = p;
+    try { if (STORE) STORE.setItem(PATCH_KEY, JSON.stringify(all)); } catch (e) { /* storage blocked */ }
+  }
+  // Time logged on a task card (pj.data.timelog): the same records feed the week of the person in Czas, so both screens agree
+  var TIMELOG_KEY = 'pj.data.timelog';
+  function timeLog() { try { return STORE ? JSON.parse(STORE.getItem(TIMELOG_KEY) || '[]') : []; } catch (e) { return []; } }
+  function writeTimeLog(list) { try { if (STORE) STORE.setItem(TIMELOG_KEY, JSON.stringify(list)); } catch (e) { /* storage blocked */ } }
+  function logTime(e) { var l = timeLog(); l.push(e); writeTimeLog(l); return e; }
+  function unlogTime(e) { writeTimeLog(timeLog().filter(function (x) { return !(x.task === e.task && x.who === e.who && x.at === e.at && x.min === e.min && x.desc === e.desc); })); }
+  // Sales records of the session (pj.data.sales): deals created in Sprzedaż, changes of a deal (stage, value, offers), offers
+  // (versions, lines, the decision on the budget) and contract drafts written in Umowy i SLA. Replayed on load so the chain
+  // company -> deal -> offer -> contract -> project holds across screens; ?reset=1 drops it.
+  var SALES_KEY = 'pj.data.sales', DEAL_FIELDS = ['title', 'stage', 'value', 'probability', 'close', 'source', 'next', 'lostWhy', 'lostAt', 'offers', 'project', 'since', 'owner', 'weighted', 'offerValue'];
+  function salesState() { var s = null; try { s = STORE ? JSON.parse(STORE.getItem(SALES_KEY) || 'null') : null; } catch (e) { s = null; } s = s || {}; s.newDeals = s.newDeals || []; s.deals = s.deals || {}; s.offers = s.offers || {}; s.contracts = s.contracts || []; return s; }
+  function saveSales(s) { try { if (STORE) STORE.setItem(SALES_KEY, JSON.stringify(s)); } catch (e) { /* storage blocked */ } }
+  function plain(o) { return JSON.parse(JSON.stringify(o)); }
+  function addDeal(d, keep) {
+    if (dealById[d.id]) return dealById[d.id];
+    deals.push(d); dealById[d.id] = d;
+    if (keep !== false) { var s = salesState(); s.newDeals.push(plain(d)); saveSales(s); }
+    return d;
+  }
+  function removeDeal(id) {
+    var d = dealById[id], s = salesState();
+    if (!d || !s.newDeals.some(function (x) { return x.id === id; })) return;
+    deals.splice(deals.indexOf(d), 1); delete dealById[id];
+    s.newDeals = s.newDeals.filter(function (x) { return x.id !== id; }); delete s.deals[id]; saveSales(s);
+  }
+  function patchDeal(id, fields) {
+    var d = dealById[id]; if (!d) return;
+    var s = salesState(), p = s.deals[id] || {}, nd = s.newDeals.filter(function (x) { return x.id === id; })[0];
+    DEAL_FIELDS.forEach(function (k) { if (k in fields) { d[k] = fields[k]; p[k] = plain({ v: fields[k] }).v; if (nd) nd[k] = p[k]; } });
+    s.deals[id] = p; saveSales(s);
+  }
+  function putOffer(o) {
+    if (!offerById[o.id]) { offers.push(o); offerById[o.id] = o; }
+    var s = salesState(); s.offers[o.id] = plain(o); saveSales(s);
+  }
+  function addContract(c, keep) {
+    if (contractById[c.id]) return contractById[c.id];
+    contracts.push(c); contractById[c.id] = c;
+    var co = clientById[c.client]; if (co && !co.contract) co.contract = c.id;
+    if (keep !== false) { var s = salesState(); s.contracts.push(plain(c)); saveSales(s); }
+    return c;
+  }
+  function removeContract(id) {
+    var c = contractById[id]; if (!c || !c.draft) return;
+    contracts.splice(contracts.indexOf(c), 1); delete contractById[id];
+    var s = salesState(); s.contracts = s.contracts.filter(function (x) { return x.id !== id; }); saveSales(s);
+  }
   if (!(typeof location !== 'undefined' && /[?&]reset(=|&|$)/.test(location.search))) {
+    (function () {
+      var s = salesState();
+      s.newDeals.forEach(function (d) { addDeal(d, false); });
+      Object.keys(s.offers).forEach(function (id) { var o = s.offers[id]; if (offerById[id]) { Object.keys(o).forEach(function (k) { offerById[id][k] = o[k]; }); } else { offers.push(o); offerById[id] = o; } });
+      Object.keys(s.deals).forEach(function (id) { var d = dealById[id]; if (d) Object.keys(s.deals[id]).forEach(function (k) { d[k] = s.deals[id][k]; }); });
+      s.contracts.forEach(function (c) { addContract(c, false); });
+    })();
+    addedTasks().forEach(function (t) { if (!taskByKey[t.key]) addTask(t, false); });
+    addedTickets().forEach(function (a) { if (!ticketByKey[a.key]) addTicket(a, false); });
+    var patched = patches();
+    Object.keys(patched).forEach(function (k) { var t = taskByKey[k]; if (t && !t.added) Object.keys(patched[k]).forEach(function (f) { t[f] = patched[k][f]; }); });
     addedCos().forEach(function (c) { addCompany(c, false); });
     addedList().forEach(function (o) { addProject(o, false); });
   }
@@ -2142,13 +2371,13 @@
 
   window.PJ_DATA = {
     NOW: NOW, org: org, me: 'ak', people: people, agents: agents, clients: clients, companies: companies, persons: persons, contracts: contracts, apps: apps,
-    tfTasks: tfTasks, wdTasks: wdTasks, tfFindings: tfFindings, tfSbom: tfSbom, deploymentTasks: deploymentTasks, deals: deals, offers: offers, activities: activities, budgets: budgets,
-    templates: templates, orgUnits: orgUnits, groups: groups, effectiveAccess: effectiveAccess, accessOf: accessOf, addProject: addProject, removeProject: removeProject, addCompany: addCompany, removeCompany: removeCompany, registryLookup: registryLookup, unitMembers: unitMembers, templateOf: function (pid) { var p = projectById[pid]; return p ? types[p.template] : null; },
+    tfTasks: tfTasks, wdTasks: wdTasks, tfFindings: tfFindings, tfSbom: tfSbom, deploymentTasks: deploymentTasks, deals: deals, offers: offers, priceList: priceList, sumOffer: sumOffer, addOffer: addOffer, addDeal: addDeal, removeDeal: removeDeal, patchDeal: patchDeal, putOffer: putOffer, addContract: addContract, removeContract: removeContract, removeOffer: removeOffer, activities: activities, budgets: budgets,
+    templates: templates, orgUnits: orgUnits, groups: groups, effectiveAccess: effectiveAccess, accessOf: accessOf, addProject: addProject, removeProject: removeProject, addTask: addTask, removeTask: removeTask, addTicket: addTicket, removeTicket: removeTicket, saveTask: saveTask, timeLog: timeLog, logTime: logTime, unlogTime: unlogTime, nextTaskKey: nextTaskKey, addCompany: addCompany, removeCompany: removeCompany, registryLookup: registryLookup, unitMembers: unitMembers, templateOf: function (pid) { var p = projectById[pid]; return p ? types[p.template] : null; },
     chats: chats, projectAgents: projectAgents, roadmapTf: roadmapTf, roadmapRd: roadmapRd, roles: roles, financeFunctions: financeFunctions, members: members, taskTypes: taskTypes, rag: rag, closedTickets: closedTickets, priorityMatrix: priorityMatrix, intakeMail: intakeMail, targets: TARGETS, inactiveProjects: inactiveProjects,
     documents: DOCUMENTS, documentList: documents, docTypes: TYPES, docTemplates: TEMPLATES, docAdminFix: ADMIN_FIX, repos: repos, ml: ml,
     reposOf: function (pid) { return repos.filter(function (r) { return r.project === pid; }); }, documentsOf: function (pid) { return DOCUMENTS[pid] || []; },
     platformInbox: platformInbox, inboxKind: inboxKind, retention: retention, trash: trash, orgTrash: orgTrash, projectCounts: projectCounts, linkedTasks: linkedTasks, agentTests: agentTests, halfDays: HALF_DAYS,
-    tasksOf: tasksOf, ticketsOf: ticketsOf, graphOf: graphOf, graphFactsOf: graphFactsOf, findingsOf: findingsOf, sbomOf: sbomOf, releasesOf: releasesOf, linesOf: linesOf, activitiesOf: activitiesOf, dealsOf: dealsOf, projectTree: projectTree, familyOf: familyOf,
+    tasksOf: tasksOf, ticketsOf: ticketsOf, graphOf: graphOf, graphFactsOf: graphFactsOf, findingsOf: findingsOf, sbomOf: sbomOf, releasesOf: releasesOf, linesOf: linesOf, activitiesOf: activitiesOf, projectTree: projectTree, familyOf: familyOf,
     company: function (id) { var k = String(id).replace(/^company:/, ''); return clientById[k] || companies.filter(function (c) { return c.id === k; })[0] || null; }, deal: function (id) { return dealById[String(id).replace(/^deal:/, '')] || null; }, offer: function (id) { return offerById[String(id).replace(/^offer:/, '')] || null; }, plans: plans, projects: projects, recentProjects: recentProjects, types: types, modules: modules,
     productModules: productModules, lines: lines, releases: releases, installs: installs, tasks: tasks, mrs: mrs, tickets: tickets, slaReport: slaReport, findings: findings, psirt: psirt, sbom: sbom,
     items: nextappItems, tenderItems: tenderItems, itemTypes: ITEM_TYPES, stateGroup: STATE_GROUP, roadmap: roadmap, deployment: deployment, commitments: commitments, risks: risks, cra: cra,

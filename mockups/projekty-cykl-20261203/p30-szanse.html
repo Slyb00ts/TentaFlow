@@ -14,14 +14,14 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">P30</span><h2>Szanse</h2>
-    <div class="desc">Szanse projektu z aplikacji Sprzedaż (tablica etapów albo lista, wartość ważona, panel szansy); zapis idzie przez akcje w Sprzedaży. Scena „przekaż”: stan po akceptacji budżetu i wygranej.</div>
+    <div class="desc">Aplikacja Sprzedaż: wszystkie szanse organizacji (tablica etapów albo lista, wartość ważona, panel szansy). Szansa nie jest modułem projektu; projekt powstaje po wygranej albo niezależnie. Scena „przekaż”: stan po akceptacji budżetu i wygranej.</div>
     <!-- mockup only: scenes are URLs (?scene=) -->
     <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
       <span class="pj-scenes-label">Scena</span>
       <a href="?scene=domyslna" data-scene-set="domyslna">tablica</a>
       <a href="?scene=lista" data-scene-set="lista">lista</a>
       <a href="?scene=szansa" data-scene-set="szansa">panel szansy</a>
-      <a href="?scene=przekaz" data-scene-set="przekaz" data-scenario="stan po akceptacji budżetu i wygranej; dziś szansa jest na etapie oferty">przekaż do realizacji</a>
+      <a href="?scene=przekaz" data-scene-set="przekaz" data-scenario="stan po akceptacji budżetu i wygranej; dziś szansa jest na etapie oferty">wygrana: utwórz projekt</a>
       <a href="?scene=energetyka" data-scene-set="energetyka">Energetyka: odnowienie</a>
     </nav>
     <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
@@ -29,10 +29,10 @@
   <div class="screen-frame">
     <div class="app" data-nt-nav="expanded">
       <div class="nav-scrim"></div>
-      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
-      <aside class="sidebar" data-active="projekty"></aside>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Sprzedaż) -->
+      <aside class="sidebar" data-active="sprzedaz"></aside>
       <main class="main">
-        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:szanse" data-project="sb">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="sprzedaz:szanse">
           <aside class="pj-side" aria-label="Panel projektu"></aside>
           <section class="pj-work" aria-label="Obszar pracy">
             <div class="pj-tabs" data-home-title="Szanse" data-home-icon="trending-up"></div>
@@ -49,6 +49,7 @@
 </section>
 <script src="shared/data.js?v=1"></script>
 <script src="shared/pj.js?v=1"></script>
+<script src="shared/sales.js?v=1"></script>
 <script src="shared/p30.js?v=1"></script>
 </body>
 </html>

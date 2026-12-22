@@ -1,6 +1,9 @@
 /* ===== File: p14.css - P14 Umowy i SLA: list of contracts, the contract in parts (commercial read-only, service, implementation), versions, projects, windows ===== */
 /* Colours only from tokens; motion only opacity, transform and colour (prefers-reduced-motion at the end). */
 .p14 { flex: 1; min-height: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+/* as the module of one project the screen shows only that project's contract */
+.pj-shell[data-nav="mod:sla"] .p14 { grid-template-columns: minmax(0, 1fr); }
+.pj-shell[data-nav="mod:sla"] .p14-list, .pj-shell[data-nav="mod:sla"] [data-p14="chips"], .pj-shell[data-nav="mod:sla"] [data-p14="search"], .pj-shell[data-nav="mod:sla"] .pj-toolbar .search-box, .pj-shell[data-nav="mod:sla"] [data-p14="new"] { display: none; }
 
 /* ----- list of contracts ----- */
 .p14-list { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--bg-2); }

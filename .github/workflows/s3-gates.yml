@@ -8,19 +8,11 @@
 
 name: S3 gates
 
+# Runs for a release only, next to release.yml, or by hand.
 on:
-  pull_request:
-    paths:
-      - 'tentaflow-s3/**'
-      - 'scripts/s3-gates.sh'
-      - 'tests/s3/**'
-      - '.github/workflows/s3-gates.yml'
   push:
-    paths:
-      - 'tentaflow-s3/**'
-      - 'scripts/s3-gates.sh'
-      - 'tests/s3/**'
-      - '.github/workflows/s3-gates.yml'
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:

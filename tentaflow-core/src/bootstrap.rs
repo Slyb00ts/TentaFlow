@@ -169,19 +169,31 @@ pub fn init_core_state(
         error!("Event log initialisation failed: {}", e);
         e
     })?;
-    match db::repository::ensure_default_core_sync_policies(db) {
-        Ok(n) if n > 0 => info!("Sync Ledger zasiał {} domyślnych polityk core", n),
-        Err(e) => error!("Sync Ledger nie zasiał domyślnych polityk core: {}", e),
-        _ => {}
-    }
-    // Operations of organizations that had no core sync policy reached peers as
-    // placeholders only; moving every permission epoch once sends them in full.
-    match db::repository::bump_permission_epochs_once_for_core_policy_fallback(db) {
-        Ok(true) => {
-            info!("Sync Ledger moved every permission epoch once for the core policy fallback")
+    let core_policies_seeded = match db::repository::ensure_default_core_sync_policies(db) {
+        Ok(n) => {
+            if n > 0 {
+                info!("Sync Ledger zasiał {} domyślnych polityk core", n);
+            }
+            true
         }
-        Err(e) => error!("Sync Ledger could not move the permission epochs: {}", e),
-        _ => {}
+        Err(e) => {
+            error!("Sync Ledger nie zasiał domyślnych polityk core: {}", e);
+            false
+        }
+    };
+    // Operations of organizations that had no core sync policy reached peers as
+    // placeholders only; moving their permission epochs once sends them in full.
+    // Without the seeded policies the backfill would find no target and still
+    // move its markers past the new epochs, so the step waits for a start that
+    // seeded them.
+    if core_policies_seeded {
+        match db::repository::bump_permission_epochs_once_for_core_policy_fallback(db) {
+            Ok(true) => info!(
+                "Sync Ledger moved the permission epochs of the organizations once for the core policy fallback"
+            ),
+            Err(e) => error!("Sync Ledger could not move the permission epochs: {}", e),
+            _ => {}
+        }
     }
     crate::bus::schema_registry::registry::warn_about_stored_hidden_characters(db);
     match db::repository::ensure_trusted_nodes_in_sync_identity(db) {

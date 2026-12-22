@@ -291,10 +291,21 @@ async fn send_pairing_bootstrap(
 
 /// SSRF / hostile-network guard for raw IPs given by the client. Rejects
 /// loopback, unspecified, IPv4 link-local, IPv6 link-local. Also used by
-/// `mesh_connect`. An IPv4 address written as IPv6 (`::ffff:127.0.0.1`) is
-/// judged as the IPv4 address it is, or it would pass as a plain IPv6 one.
+/// `mesh_connect`. An IPv4 address written as IPv6 is judged as the IPv4
+/// address it carries too, or it would pass as a plain IPv6 one: the mapped
+/// form (`::ffff:127.0.0.1`), the deprecated compatible one (`::127.0.0.1`)
+/// and the NAT64 prefix (`64:ff9b::/96`), which a translator delivers to the
+/// IPv4 address inside.
 pub(crate) fn is_safe_remote_ip(ip: IpAddr) -> bool {
     let ip = ip.to_canonical();
+    let carried = match ip {
+        IpAddr::V6(v6) => carried_ipv4(v6),
+        IpAddr::V4(_) => None,
+    };
+    is_safe_plain_ip(ip) && carried.is_none_or(|v4| is_safe_plain_ip(IpAddr::V4(v4)))
+}
+
+fn is_safe_plain_ip(ip: IpAddr) -> bool {
     if ip.is_loopback() || ip.is_unspecified() {
         return false;
     }
@@ -306,6 +317,16 @@ pub(crate) fn is_safe_remote_ip(ip: IpAddr) -> bool {
             (seg0 & 0xffc0) != 0xfe80
         }
     }
+}
+
+/// The IPv4 address in the last 32 bits of an IPv4-compatible or NAT64 address.
+fn carried_ipv4(v6: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    const NAT64: [u16; 6] = [0x64, 0xff9b, 0, 0, 0, 0];
+    let segments = v6.segments();
+    (segments[..6] == [0; 6] || segments[..6] == NAT64).then(|| {
+        let [.., a, b, c, d] = v6.octets();
+        std::net::Ipv4Addr::new(a, b, c, d)
+    })
 }
 
 fn validate_remote_addresses(addrs: &[String]) -> Result<(), AdminError> {
@@ -326,7 +347,13 @@ fn validate_remote_addresses(addrs: &[String]) -> Result<(), AdminError> {
     Ok(())
 }
 
-fn validate_remote_relay_url(url_str: &str) -> Result<(), AdminError> {
+/// How long the name of a relay has to resolve.
+const RELAY_LOOKUP: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A relay is judged by where it leads: a name by every address it resolves to
+/// now, so `localhost` or a foreign name pointing at this machine does not pass.
+/// A name that does not resolve is refused, nothing can be checked of it.
+async fn validate_remote_relay_url(url_str: &str) -> Result<(), AdminError> {
     if url_str.is_empty() {
         return Ok(());
     }
@@ -342,22 +369,69 @@ fn validate_remote_relay_url(url_str: &str) -> Result<(), AdminError> {
             "remote_relay_url must use https scheme",
         ));
     }
-    let host = parsed.host_str().ok_or_else(|| {
-        AdminError::new(AdminErrorKind::BadRequest, "remote_relay_url missing host")
-    })?;
-    // Direct IP literal - apply SSRF guard.
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if !is_safe_remote_ip(ip) {
+    let rejected = || {
+        AdminError::new(
+            AdminErrorKind::BadRequest,
+            "remote_relay_url host rejected (loopback/unspecified/link-local)",
+        )
+    };
+    let ips: Vec<IpAddr> = match parsed.host() {
+        None => {
             return Err(AdminError::new(
                 AdminErrorKind::BadRequest,
-                "remote_relay_url host rejected (loopback/unspecified/link-local)",
-            ));
+                "remote_relay_url missing host",
+            ))
         }
-    } else {
-        // DNS name - apply same charset rules as hostname validation.
-        validate_hostname(host)?;
+        Some(url::Host::Ipv4(v4)) => vec![IpAddr::V4(v4)],
+        Some(url::Host::Ipv6(v6)) => vec![IpAddr::V6(v6)],
+        Some(url::Host::Domain(name)) => {
+            validate_hostname(name)?;
+            let port = parsed.port_or_known_default().unwrap_or(443);
+            let unresolved = || {
+                AdminError::new(
+                    AdminErrorKind::BadRequest,
+                    "remote_relay_url host does not resolve",
+                )
+            };
+            tokio::time::timeout(RELAY_LOOKUP, tokio::net::lookup_host((name, port)))
+                .await
+                .map_err(|_| unresolved())?
+                .map_err(|_| unresolved())?
+                .map(|addr| addr.ip())
+                .collect()
+        }
+    };
+    if ips.is_empty() {
+        return Err(rejected());
+    }
+    if !ips.into_iter().all(is_safe_remote_ip) {
+        return Err(rejected());
     }
     Ok(())
+}
+
+/// What a peer says of where it can be reached, through the guard of what an
+/// administrator types: kept as a contact hint and dialled later, before the
+/// pairing is accepted too. An address that fails is left out, a relay that
+/// fails becomes none.
+pub(crate) async fn guarded_contact(
+    addresses: &[String],
+    relay_url: &str,
+) -> (Vec<String>, String) {
+    let addresses = addresses
+        .iter()
+        .filter(|address| {
+            address
+                .parse::<SocketAddr>()
+                .is_ok_and(|address| is_safe_remote_ip(address.ip()))
+        })
+        .cloned()
+        .collect();
+    let relay_url = match validate_remote_relay_url(relay_url).await {
+        Ok(()) => relay_url.to_string(),
+        Err(_) => String::new(),
+    };
+    (addresses, relay_url)
 }
 
 fn validate_hostname(name: &str) -> Result<(), AdminError> {
@@ -556,7 +630,7 @@ pub async fn initiate_pairing(
 
     // Validate user-controlled transport hints BEFORE any DB write or I/O.
     validate_remote_addresses(remote_addresses)?;
-    validate_remote_relay_url(remote_relay_url)?;
+    validate_remote_relay_url(remote_relay_url).await?;
     validate_hostname(remote_hostname)?;
 
     // Per-node lock closes the TOCTOU window between get_pending_pairing and
@@ -1066,6 +1140,12 @@ mod remote_ip_guard_tests {
             "127.0.0.1:7000",
             "[::1]:7000",
             "[fe80::1]:7000",
+            // Regression (TB-08 review, D6): the compatible form and NAT64.
+            "[::127.0.0.1]:7000",
+            "[::169.254.1.1]:7000",
+            "[64:ff9b::7f00:1]:7000",
+            "[64:ff9b::a9fe:101]:7000",
+            "[64:ff9b::]:7000",
         ] {
             let addr: SocketAddr = refused.parse().unwrap();
             assert!(!is_safe_remote_ip(addr.ip()), "{refused} must be refused");
@@ -1078,10 +1158,55 @@ mod remote_ip_guard_tests {
             "[::ffff:192.168.1.20]:7000",
             "192.168.1.20:7000",
             "[2001:db8::1]:7000",
+            "[64:ff9b::c000:20a]:7000",
         ] {
             let addr: SocketAddr = allowed.parse().unwrap();
             assert!(is_safe_remote_ip(addr.ip()), "{allowed} must pass");
         }
+    }
+
+    /// Regression (TB-08 review, D6): a relay named by a DNS name passed
+    /// unresolved, `https://localhost/` too, and the addresses a peer gave of
+    /// itself when pairing were kept without any guard.
+    #[tokio::test]
+    async fn a_relay_name_and_the_addresses_of_a_peer_pass_the_same_guard() {
+        for refused in [
+            "https://localhost/",
+            "https://LOCALHOST:8443/",
+            "https://127.0.0.1/",
+            "https://[::1]/",
+            "https://[::127.0.0.1]/",
+            "https://[64:ff9b::7f00:1]/",
+            "https://169.254.10.10/",
+            "https://name-that-does-not-resolve.invalid/",
+        ] {
+            assert!(
+                validate_remote_relay_url(refused).await.is_err(),
+                "{refused} must be refused"
+            );
+        }
+        for allowed in ["", "https://192.0.2.10/", "https://[2001:db8::1]:8443/"] {
+            assert!(
+                validate_remote_relay_url(allowed).await.is_ok(),
+                "{allowed} must pass"
+            );
+        }
+
+        let (addresses, relay_url) = guarded_contact(
+            &[
+                "127.0.0.1:7000".to_string(),
+                "[::127.0.0.1]:7000".to_string(),
+                "[64:ff9b::a9fe:101]:7000".to_string(),
+                "not an address".to_string(),
+                "192.0.2.10:7000".to_string(),
+            ],
+            "https://localhost/",
+        )
+        .await;
+        assert_eq!(addresses, ["192.0.2.10:7000"]);
+        assert_eq!(relay_url, "");
+        let (_, relay_url) = guarded_contact(&[], "https://192.0.2.10/").await;
+        assert_eq!(relay_url, "https://192.0.2.10/");
     }
 }
 

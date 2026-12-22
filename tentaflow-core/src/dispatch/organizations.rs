@@ -1,6 +1,6 @@
 // =============================================================================
 // File: dispatch/organizations.rs - the page "Organizations": the list, adding
-//       one, and deleting one with its data on every node
+//       one, its members, and deleting one with its data on every node
 // =============================================================================
 // For the administrator of the platform (`#[policy(Admin)]`). Deleting is in
 // `services::org`; this file asks the other nodes what they have of an
@@ -20,8 +20,8 @@ use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
     IamPayload as P, MessageBody, OrganizationBlocker, OrganizationData, OrganizationDatabase,
     OrganizationDeletionPreview, OrganizationDeletionProgress, OrganizationDeletionState,
-    OrganizationErasureOnNode, OrganizationNode, OrganizationOnNode, OrganizationOverview,
-    ProtocolError, ProtocolErrorCode,
+    OrganizationMember, OrganizationNode, OrganizationOnNode, OrganizationOverview, ProtocolError,
+    ProtocolErrorCode,
 };
 
 use super::state::AppState;
@@ -77,6 +77,25 @@ pub async fn organizations_dispatch(
         P::ReqOrganizationsOnNode { org_id } => P::ResOrganizationsOnNode {
             orgs: on_this_node(ctx, org_id.clone()).await?,
         },
+        P::ReqOrganizationMembers { org_id } => P::ResOrganizationMembers {
+            members: members(ctx, org_id).await?,
+            roles: org::MEMBER_ROLES
+                .iter()
+                .map(|role| role.to_string())
+                .collect(),
+        },
+        P::ReqSetOrganizationMember {
+            org_id,
+            user_id,
+            role,
+        } => {
+            set_member(ctx, org_id, user_id, role).await?;
+            P::ResOk
+        }
+        P::ReqRemoveOrganizationMember { org_id, user_id } => {
+            remove_member(ctx, org_id, user_id).await?;
+            P::ResOk
+        }
         _ => return Err(ProtocolError::bad_request("not an organization request")),
     };
     Ok(MessageBody::IamBody(answer))
@@ -120,6 +139,18 @@ register_organizations_variant!(
 register_organizations_variant!(
     "IamOrganizationsOnNodeRequest",
     "tentaflow_ws_handler_iam_organizations_on_node"
+);
+register_organizations_variant!(
+    "IamOrganizationMembersRequest",
+    "tentaflow_ws_handler_iam_organization_members"
+);
+register_organizations_variant!(
+    "IamSetOrganizationMemberRequest",
+    "tentaflow_ws_handler_iam_set_organization_member"
+);
+register_organizations_variant!(
+    "IamRemoveOrganizationMemberRequest",
+    "tentaflow_ws_handler_iam_remove_organization_member"
 );
 
 fn internal(e: impl std::fmt::Display) -> ProtocolError {
@@ -205,31 +236,10 @@ fn one_held_here(
         );
     }
     let erasure = match erasures::org_erasure_get(db, org_id)? {
-        Some(erasure) => Some(OrganizationErasureOnNode {
-            state: match (&erasure.last_error, erasure.done) {
-                (_, true) => "done",
-                (Some(_), false) => "failed",
-                (None, false) => "running",
-            }
-            .to_string(),
-            writes_ended: erasure.writes_ended,
-            removed: OrganizationData {
-                topics: erasure.removed.topics,
-                partitions: erasure.removed.partitions,
-                bytes: erasure.removed.bytes,
-                groups: erasure.removed.groups,
-                bridges: erasure.removed.bridges,
-                statistics_rows: erasure.removed.statistics_rows,
-                journal_rows: erasure.removed.journal_rows,
-                at_least: erasure.removed.at_least,
-            },
-            error: erasure.last_error,
-            finished_at_ms: erasure.finished_at_ms,
-            databases: erasures::org_erasure_databases(db, org_id)?
-                .iter()
-                .map(database_wire)
-                .collect(),
-        }),
+        Some(erasure) => Some(org::erasure::erasure_on_node(
+            &erasure,
+            &erasures::org_erasure_databases(db, org_id)?,
+        )),
         None => None,
     };
     Ok(OrganizationOnNode {
@@ -238,45 +248,6 @@ fn one_held_here(
         kept_s3_keys,
         erasure,
     })
-}
-
-fn database_wire(database: &erasures::OrgErasureDatabase) -> OrganizationDatabase {
-    use erasures::ErasureDatabaseState::Pending;
-    OrganizationDatabase {
-        target_id: database.target_id.clone(),
-        label: database.label.clone(),
-        place: database.place(),
-        kind: database.kind.as_str().to_string(),
-        managed: database.managed,
-        rows: None,
-        state: if database.state == Pending && database.last_error.is_some() {
-            "failed".to_string()
-        } else {
-            database.state.as_str().to_string()
-        },
-        rows_deleted: database.rows_deleted,
-        rows_at_least: database.rows_at_least,
-        error: database.last_error.clone(),
-        confirmed_by: database.confirmed_by.clone(),
-        confirmed_at_ms: database.confirmed_at_ms,
-        script: database_script(database),
-    }
-}
-
-/// What the administrator of the database runs to remove the rows.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn database_script(database: &erasures::OrgErasureDatabase) -> String {
-    let Some(settings) = database.postgres() else {
-        return String::new();
-    };
-    let tables = org::erasure::database_tables(database);
-    let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
-    crate::metrics::traffic::pg::erase_org_script(&settings.schema, &tables, &database.org_id)
-}
-
-#[cfg(any(target_os = "ios", target_os = "android"))]
-fn database_script(_database: &erasures::OrgErasureDatabase) -> String {
-    String::new()
 }
 
 // =============================================================================
@@ -392,18 +363,14 @@ async fn ask_every_node(
     blocking(move || recall_finished(&db, nodes).map_err(internal)).await
 }
 
-/// Where this node keeps what another one said once it had cleared an
-/// organization: `<prefix><org_id>:<node_id>`. Local, never replicated: the
-/// erasure tables keep only this node's own account.
-const FINISHED_PREFIX: &str = "org_erasure.finished:";
-
 /// A node that has cleared an organization stays done when it is off later:
-/// its first answer that says so is kept, and stands for it while it does not
-/// answer.
+/// its account, sent by the node itself (`erasures::FINISHED_FIELD`) or its
+/// first answer here that says so, stands for it while it does not answer.
 fn recall_finished(db: &DbPool, mut nodes: Vec<Node>) -> anyhow::Result<Vec<Node>> {
+    let prefix = erasures::FINISHED_PREFIX;
     let mut kept: BTreeMap<(String, String), OrganizationOnNode> = BTreeMap::new();
-    for (key, value) in repository::list_settings_with_prefix(db, FINISHED_PREFIX)? {
-        let Some((org_id, node_id)) = key[FINISHED_PREFIX.len()..].split_once(':') else {
+    for (key, value) in repository::list_settings_with_prefix(db, prefix)? {
+        let Some((org_id, node_id)) = key[prefix.len()..].split_once(':') else {
             continue;
         };
         if let Ok(org) = serde_json::from_str::<OrganizationOnNode>(&value) {
@@ -433,9 +400,10 @@ fn recall_finished(db: &DbPool, mut nodes: Vec<Node>) -> anyhow::Result<Vec<Node
                 kept_s3_keys: Vec::new(),
                 ..org.clone()
             };
-            repository::set_setting(
+            erasures::remember_finished(
                 db,
-                &format!("{FINISHED_PREFIX}{}:{}", org.org_id, node.node_id),
+                &org.org_id,
+                &node.node_id,
                 &serde_json::to_string(&finished)?,
             )?;
             kept.insert(key, finished);
@@ -650,11 +618,7 @@ async fn overview(ctx: &HandlerContext) -> Result<Vec<OrganizationOverview>, Pro
     })
     .await?;
     let nodes = ask_every_node(ctx, None).await?;
-    let unanswered: Vec<String> = nodes
-        .iter()
-        .filter(|node| !matches!(node.answer, Answer::Ok(_)))
-        .map(|node| node.label.clone())
-        .collect();
+    let (unanswered, outdated) = silent_nodes(&nodes);
     Ok(orgs
         .into_iter()
         .map(|(org, members)| {
@@ -689,12 +653,30 @@ async fn overview(ctx: &HandlerContext) -> Result<Vec<OrganizationOverview>, Pro
                     .collect(),
                 deletion,
                 unanswered: unanswered.clone(),
+                outdated: outdated.clone(),
                 org_id: org.org_id,
                 name: org.name,
                 created_at: org.created_at,
             }
         })
         .collect())
+}
+
+/// The labels of the nodes missing from the numbers: those that are off or did
+/// not answer, and those that run a build too old to be asked. An old one is
+/// running, and the page says to update it rather than that it is off.
+fn silent_nodes(nodes: &[Node]) -> (Vec<String>, Vec<String>) {
+    let labels = |wanted: fn(&Answer) -> bool| {
+        nodes
+            .iter()
+            .filter(|node| wanted(&node.answer))
+            .map(|node| node.label.clone())
+            .collect::<Vec<_>>()
+    };
+    (
+        labels(|answer| matches!(answer, Answer::Off { .. })),
+        labels(|answer| matches!(answer, Answer::Unsupported)),
+    )
 }
 
 async fn create(ctx: &HandlerContext, name: &str) -> Result<String, ProtocolError> {
@@ -829,7 +811,7 @@ async fn preview(
                 rows,
                 // The nodes still write there.
                 script: String::new(),
-                ..database_wire(database)
+                ..org::erasure::database_on_node(database)
             })
             .collect(),
     })
@@ -1070,6 +1052,139 @@ async fn confirm_database(
             )),
             Err(e) => Err(internal(e)),
         }
+    })
+    .await
+}
+
+// =============================================================================
+// Members: what `tentaflow-cli org members|invite|remove` does, for the same
+// person, the administrator of the platform
+// =============================================================================
+
+/// An organization that is not deleted, or why the page cannot change it.
+fn in_use(db: &DbPool, org_id: &str) -> Result<(), ProtocolError> {
+    match org::get_organization(db, org_id).map_err(internal)? {
+        Some(org) if org.status != "deleted" => Ok(()),
+        Some(_) => Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            "organizations.deleted: the organization is deleted",
+        )),
+        None => Err(not_found()),
+    }
+}
+
+async fn members(
+    ctx: &HandlerContext,
+    org_id: &str,
+) -> Result<Vec<OrganizationMember>, ProtocolError> {
+    let (db, id) = (ctx.state.db.clone(), org_id.to_string());
+    blocking(move || {
+        if org::get_organization(&db, &id).map_err(internal)?.is_none() {
+            return Err(not_found());
+        }
+        let accounts: BTreeMap<String, _> = repository::list_user_accounts(&db)
+            .map_err(internal)?
+            .into_iter()
+            .map(|account| (account.id.clone(), account))
+            .collect();
+        let mut members: Vec<OrganizationMember> = org::list_memberships_for_org(&db, &id)
+            .map_err(internal)?
+            .into_iter()
+            .map(|(user_id, role)| {
+                let account = accounts.get(&user_id);
+                OrganizationMember {
+                    username: account.map(|a| a.username.clone()).unwrap_or_default(),
+                    display_name: account.map(|a| a.display_name.clone()).unwrap_or_default(),
+                    user_id,
+                    role: role.name,
+                }
+            })
+            .collect();
+        members.sort_by_cached_key(|member| {
+            let name = if member.display_name.is_empty() {
+                &member.username
+            } else {
+                &member.display_name
+            };
+            name.to_lowercase()
+        });
+        Ok(members)
+    })
+    .await
+}
+
+/// Adds the user with the role, or gives a member that role.
+async fn set_member(
+    ctx: &HandlerContext,
+    org_id: &str,
+    user_id: &str,
+    role: &str,
+) -> Result<(), ProtocolError> {
+    let granted_by = actor(ctx)?;
+    if !org::MEMBER_ROLES.contains(&role) {
+        return Err(ProtocolError::bad_request(format!(
+            "organizations.role_unknown: '{role}' is not one of {}",
+            org::MEMBER_ROLES.join(", ")
+        )));
+    }
+    let (db, id, user, role) = (
+        ctx.state.db.clone(),
+        org_id.to_string(),
+        user_id.to_string(),
+        role.to_string(),
+    );
+    blocking(move || {
+        in_use(&db, &id)?;
+        if repository::get_user_account_by_id(&db, &user)
+            .map_err(internal)?
+            .is_none()
+        {
+            return Err(ProtocolError::new(
+                ProtocolErrorCode::NotFound,
+                "organizations.user_not_found: there is no such account",
+            ));
+        }
+        let role_id = org::list_roles(&db)
+            .map_err(internal)?
+            .into_iter()
+            .find(|seeded| seeded.name == role)
+            .map(|seeded| seeded.role_id)
+            .ok_or_else(|| internal(format!("the role {role} is not seeded")))?;
+        let member = org::get_user_role_in_org(&db, &user, &id)
+            .map_err(internal)?
+            .is_some();
+        if member {
+            org::set_membership_role(&db, &id, &user, &role_id, &granted_by).map_err(internal)?;
+        } else {
+            org::add_membership(&db, &id, &user, &role_id, &granted_by).map_err(internal)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn remove_member(
+    ctx: &HandlerContext,
+    org_id: &str,
+    user_id: &str,
+) -> Result<(), ProtocolError> {
+    // The page would lose the organization it works in; another administrator
+    // can do it, or the command line.
+    if actor(ctx)? == user_id {
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::Conflict,
+            "organizations.member_self: you cannot remove yourself",
+        ));
+    }
+    let (db, id, user) = (
+        ctx.state.db.clone(),
+        org_id.to_string(),
+        user_id.to_string(),
+    );
+    blocking(move || {
+        in_use(&db, &id)?;
+        org::remove_membership(&db, &id, &user).map_err(internal)?;
+        Ok(())
     })
     .await
 }

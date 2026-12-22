@@ -187,9 +187,9 @@ umową (założenia §7.1, §22). Osoby kontaktowe to osoby z Kontaktów przypi�
 Wróbel (KW, av-3, funkcja Handlowiec)**.
 - Szansa **„Szpital - moduł BMS 2027”** (etap: oferta, wartość 509 000 zł = oferta v2, wcześniej 480 000 zł z v1, prawdopodobieństwo 60%,
   zamknięcie planowane 31.01.2027), oferta v1 (12.11) i v2 (28.11, czeka na akceptację budżetu: MK),
-  w projekcie handlowym „Szpital - rozbudowa o moduł BMS 2027”.
+  w Sprzedaży przy firmie Szpital Wojewódzki (bez projektu do wygranej).
 - Szansa **„Energetyka - odnowienie UM-2025-031”** (etap: kwalifikacja, sygnał 90 dni przed końcem
-  części wdrożeniowej; wartość 220 000 zł/rok) w projekcie klienta Energetyka Centrum.
+  części wdrożeniowej; wartość 220 000 zł/rok) przy firmie Energetyka Centrum (bez projektu).
 - Szansa **„Wodociągi - migracja 2.3 → 2.4”** (etap: oferta, 64 000 zł, wynika z końca wsparcia linii
   2.3) w projekcie klienta Wodociągi.
 
@@ -207,14 +207,13 @@ Podprojekty zakłada się według procedur organizacji):
 |---|---|---|---|---|
 | NextApp | Rozwój produktu | NA | - | GitLab `gitlab.solutio.pl/dcim/nextapp`, Scrum, Sprint 49 (pn 23.11 - pt 04.12, dziś dzień 9 z 10), Sprint 50 (pn 07.12 - pt 18.12); dział: Rozwój Produktu; PM AK |
 | TentaFlow | Rozwój produktu | TF | - | GitHub `github.com/tentaflow/tentaflow`, Kanban, linia 0.4 (wydanie `0.4.0-beta.2`, kanał beta) |
-| Energetyka - DCIM | Handlowy | EN | Energetyka Centrum (UM-2025-031) | szansa odnowienia; opiekun handlowy KW, PM AK; działy: Sprzedaż, Realizacja |
+| Energetyka - DCIM | Projekt klienta | EN | Energetyka Centrum (UM-2025-031) | wspólne dane, dokumenty i rozmowa o kliencie; PM AK; dział Realizacja (odczyt: Sprzedaż) |
 | ↳ Realizacja - wdrożenie DCIM | Realizacja | WD | (z rodzica) | go-live 12.01.2027, wymaga NextApp 2.5.0; dział: Realizacja |
 | ↳ Utrzymanie NextApp | Utrzymanie | EC | (z rodzica) | zgłoszenia EC-*, plan SLA z umowy; koordynator RK |
-| Wodociągi - NextApp | Handlowy | WO | Wodociągi Miejskie (UM-2024-012) | szansa migracji 2.3 → 2.4 |
+| Wodociągi - NextApp | Projekt klienta | WO | Wodociągi Miejskie (UM-2024-012) | rodzic podprojektu utrzymania |
 | ↳ Utrzymanie NextApp | Utrzymanie | WM | (z rodzica) | zgłoszenia WM-* |
-| Szpital - NextApp | Handlowy | SZ | Szpital Wojewódzki (UM-2026-007) | |
+| Szpital - NextApp | Projekt klienta | SZ | Szpital Wojewódzki (UM-2026-007) | rodzic podprojektu utrzymania; realizacja z wygranej szansy BMS powstanie pod nim |
 | ↳ Utrzymanie NextApp | Utrzymanie | SW | (z rodzica) | zgłoszenia SW-* |
-| Szpital - moduł BMS 2027 | Handlowy | SB | Szpital Wojewódzki | szansa „Szpital - moduł BMS 2027”, oferty v1-v2; po wygranej w TYM projekcie powstanie podprojekt z szablonu Realizacja (scena „Przekaż do realizacji”) |
 | Prognozy zużycia energii | R&D | RD | - | lider PZ, dział Rozwoju Produktu; Repozytoria, Roadmapa |
 | Przetargi 2026 | Dokumenty i chat | - | - | 64 elementy danych; udostępniony: Dział Sprzedaży (Współpraca), MK (Zarządzanie) |
 | Detekcja anomalii zasilania | ML | - | - | ML Studio włączone |
@@ -439,7 +438,7 @@ Każdy ekran ma sceny w parametrze `?scene=` (spis w `index.html`). Wspólne par
 | P26 | `p26-ml.html` | **ML Studio**: Moduł ML Studio w projekcie „Detekcja anomalii zasilania”: powiązane projekty ML, modele z metrykami i treningiem w toku, dane treningowe z modułu Dane i jednokierunkowe mapowanie uprawnień projekt → ML Studio. Sceny: `domyslna`, `podepnij`, `odepnij`. |
 | P27 | `p27-skrzynka.html` | **TentaFlow - Skrzynka**: Ekran platformy: powiadomienia wszystkich aplikacji (Projekty, Kontakty, Sprzedaż, Notatki, Serwisy, System). Znacznik aplikacji i obiektu, przejście otwiera obiekt w nowej karcie, archiwizacja, ustawienia kanałów; eskalacje SLA i CRA zawsze e-mailem. Sceny: `domyslna`, `wymaga`, `kontakty`, `archiwum`, `ustawienia`. |
 | P28 | `p28-kosz.html` | **Kosz i usuwanie**: Kosz projektu (elementy danych, zadania, dokumenty: kto, kiedy, ile dni zostało; przywróć albo usuń trwale) i kosz organizacji z projektami. Jedno okno usuwania: co zniknie z liczbami, co zostaje, do kiedy da się cofnąć, blokady prawne. Sceny: `kosz`, `usun-element`, `usun-projekt`, `blokada`. |
-| P30 | `p30-szanse.html` | **Szanse**: Szanse projektu z aplikacji Sprzedaż (tablica etapów albo lista, wartość ważona, panel szansy); zapis idzie przez akcje w Sprzedaży. Scena „przekaż”: stan po akceptacji budżetu i wygranej; podprojekt z szablonu Realizacja powstaje w tym samym projekcie SB (nie w innym). Sceny: `domyslna`, `lista`, `szansa`, `przekaz`, `energetyka`. |
+| P30 | `p30-szanse.html` | **Szanse**: szanse aplikacji Sprzedaż (tablica etapów albo lista, wartość ważona, panel szansy); zapis idzie przez akcje w Sprzedaży. Scena „przekaż”: stan po akceptacji budżetu i wygranej; przycisk „Utwórz projekt” otwiera kreator P35 z szansy (realizacja pod projektem klienta). Sceny: `domyslna`, `lista`, `szansa`, `przekaz`, `energetyka`. |
 | P31 | `p31-oferty.html` | **Oferty**: Wersje ofert szansy z Sprzedaży: kalkulacja z marżą (tylko funkcje z dostępem do finansów), porównanie wersji, PDF z szablonu, akceptacja budżetu jako procedura w aplikacji i wysyłka zapisana jako aktywność. Scena „wysyłka”: stan po akceptacji budżetu przez MK. Sceny: `domyslna`, `porownanie`, `pdf`, `akceptacja`, `wysylka`, `bez-finansow`. |
 | P32 | `p32-aktywnosci.html` | **Aktywności**: Oś projektu z podprojektami (np. Energetyka - DCIM): e-maile (także zgłoszenia przyjęte e-mailem), spotkania, telefony, notatki z rozmów i zaplanowane kroki ze stanem; filtr po osobie klienta i podprojekcie, szybki wpis. Sceny: `domyslna`, `osoba`, `podprojekt`, `zgloszenia`, `wpis`, `kroki`. |
 | P33 | `p33-finanse.html` | **Finanse**: Podprojekt Realizacja - wdrożenie DCIM: budżet bazowy z zamrożonej oferty, koszty i faktury z Rozliczeń, czas pracy wyceniony stawką, marża plan kontra wykonanie i harmonogram faktur z umowy. Sceny: `domyslna`, `koszty`, `faktury`, `bez-rozliczen`. |
@@ -575,7 +574,7 @@ kandydata, JW), `lead` i `approver` (KD); fakt `testRound.progress` (68).
 uczciwy pusty stan; nigdy danych innego projektu. Źródła: `D.tasksOf(id, zPodprojektami)`, `D.ticketsOf(id, zPodprojektami)`,
 `D.findingsOf(id)`, `D.sbomOf(id)`, `D.releasesOf(id)`, `D.linesOf(id)`, `D.documentsOf(id)`, `D.reposOf(id)`, `D.ml[id]`.
 Wybór innego projektu w przełączniku na ekranie modułu (`data-nav="mod:…"`) otwiera ten moduł wybranego projektu (albo jego
-Dane, gdy modułu nie ma); na pozostałych ekranach zmienia tylko panel. Projekty z szablonu Handlowy `en`, `wo`, `sz` mają podprojekty
+Dane, gdy modułu nie ma); na pozostałych ekranach zmienia tylko panel. Projekty z szablonu Projekt klienta `en`, `wo`, `sz` mają podprojekty
 (`children`, `parent`, `fullName`); Zadania (P05) i SLA (P15) pokazują go „z podprojektami”. Przełącznik projektu rysuje
 drzewo (`D.projectTree()`), a klient projektu (pole `client`, `company:<id>`) jest w panelu odnośnikiem (`data-peek` i `data-entity="company:…"`).
 Ekran, którego treść w zestawie istnieje tylko dla niektórych projektów, ustawia `data-projects="nextapp"` na `.pj-shell`;

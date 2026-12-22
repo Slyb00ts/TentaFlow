@@ -7368,6 +7368,24 @@ export const encode = {
     const body = requests.encodeIamConfirmDatabaseClearedRequest(String(p.orgId), String(p.targetId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  /** MessageBody::IamBody(ReqOrganizationMembers) - the members of one organization and the roles the page gives. */
+  iamOrganizationMembersRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamOrganizationMembersRequest(String(p.orgId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqSetOrganizationMember) - adds the user with the role, or gives a member that role. */
+  iamSetOrganizationMemberRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSetOrganizationMemberRequest(String(p.orgId), String(p.userId), String(p.role));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  /** MessageBody::IamBody(ReqRemoveOrganizationMember). */
+  iamRemoveOrganizationMemberRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamRemoveOrganizationMemberRequest(String(p.orgId), String(p.userId));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   iamCreateGroupRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamCreateGroupRequest(String(p.name ?? ''), String(p.description ?? ''));

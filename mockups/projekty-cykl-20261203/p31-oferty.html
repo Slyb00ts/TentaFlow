@@ -9,16 +9,17 @@
 <link rel="stylesheet" href="shared/pj.css?v=1">
 <link rel="stylesheet" href="shared/p31.css?v=1">
 </head>
-<body class="pj-page" data-scene-default="domyslna">
+<body class="pj-page" data-scene-default="lista">
 <script src="shared/sprite.js?v=1"></script>
 <section class="screen">
   <div class="screen-header">
     <span class="num">P31</span><h2>Oferty</h2>
-    <div class="desc">Wersje ofert szansy z Sprzedaży: kalkulacja z marżą (tylko funkcje z dostępem do finansów), porównanie wersji, PDF z szablonu, akceptacja budżetu jako procedura w aplikacji i wysyłka zapisana jako aktywność. Scena „wysyłka”: stan po akceptacji budżetu przez MK.</div>
+    <div class="desc">Aplikacja Sprzedaż: lista ofert widocznych według struktury organizacyjnej i karta oferty - wersje, kalkulacja z marżą (tylko funkcje z dostępem do finansów), porównanie wersji, PDF z szablonu, akceptacja budżetu jako procedura w aplikacji i wysyłka zapisana jako aktywność. Scena „wysyłka”: stan po akceptacji budżetu przez MK.</div>
     <!-- mockup only: scenes are URLs (?scene=) -->
     <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
       <span class="pj-scenes-label">Scena</span>
-      <a href="?scene=domyslna" data-scene-set="domyslna">kalkulacja</a>
+      <a href="?scene=lista" data-scene-set="lista">lista ofert</a>
+      <a href="?scene=domyslna" data-scene-set="domyslna">karta oferty</a>
       <a href="?scene=porownanie" data-scene-set="porownanie">porównanie v1 i v2</a>
       <a href="?scene=pdf" data-scene-set="pdf">PDF z szablonu</a>
       <a href="?scene=akceptacja" data-scene-set="akceptacja">akceptacja (MK)</a>
@@ -30,10 +31,10 @@
   <div class="screen-frame">
     <div class="app" data-nt-nav="expanded">
       <div class="nav-scrim"></div>
-      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
-      <aside class="sidebar" data-active="projekty"></aside>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Sprzedaż) -->
+      <aside class="sidebar" data-active="sprzedaz"></aside>
       <main class="main">
-        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:oferty" data-project="sb">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="sprzedaz:oferty">
           <aside class="pj-side" aria-label="Panel projektu"></aside>
           <section class="pj-work" aria-label="Obszar pracy">
             <div class="pj-tabs" data-home-title="Oferty" data-home-icon="file-text"></div>
@@ -50,6 +51,7 @@
 </section>
 <script src="shared/data.js?v=1"></script>
 <script src="shared/pj.js?v=1"></script>
+<script src="shared/sales.js?v=1"></script>
 <script src="shared/p31.js?v=1"></script>
 </body>
 </html>

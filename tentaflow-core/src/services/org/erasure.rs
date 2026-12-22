@@ -36,6 +36,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tentaflow_protocol::{
+    OrganizationData, OrganizationDatabase, OrganizationErasureOnNode, OrganizationOnNode,
+};
+
 use crate::bus::erasure as topics;
 use crate::crypto::SettingsCipher;
 use crate::db::repository::erasures::{self, OrgErasure, OrgErasureRemoved};
@@ -198,9 +202,13 @@ impl Eraser {
     }
 
     fn finish(&self, job: &OrgErasure, now_ms: i64) -> anyhow::Result<()> {
-        if let Some(removed) =
-            erasures::org_erasure_finished(&self.pool, &job.org_id, &job.request, now_ms)?
-        {
+        if let Some(removed) = erasures::org_erasure_finished(
+            &self.pool,
+            &job.org_id,
+            &job.request,
+            now_ms,
+            finished_account,
+        )? {
             tracing::info!(org_id = %job.org_id, ?removed, "organization erasure: this node is clear");
         }
         Ok(())
@@ -527,6 +535,88 @@ fn instance_failed(pool: &DbPool, instance_id: &str, error: &str, now_ms: i64) {
             tracing::warn!(instance = %instance_id, error = %e, "bus erasure: the deleted topics cannot be read")
         }
     }
+}
+
+/// This node's clearing of an organization as the page shows it.
+pub(crate) fn erasure_on_node(
+    erasure: &OrgErasure,
+    databases: &[erasures::OrgErasureDatabase],
+) -> OrganizationErasureOnNode {
+    OrganizationErasureOnNode {
+        state: match (&erasure.last_error, erasure.done) {
+            (_, true) => "done",
+            (Some(_), false) => "failed",
+            (None, false) => "running",
+        }
+        .to_string(),
+        writes_ended: erasure.writes_ended,
+        removed: OrganizationData {
+            topics: erasure.removed.topics,
+            partitions: erasure.removed.partitions,
+            bytes: erasure.removed.bytes,
+            groups: erasure.removed.groups,
+            bridges: erasure.removed.bridges,
+            statistics_rows: erasure.removed.statistics_rows,
+            journal_rows: erasure.removed.journal_rows,
+            at_least: erasure.removed.at_least,
+        },
+        error: erasure.last_error.clone(),
+        finished_at_ms: erasure.finished_at_ms,
+        databases: databases.iter().map(database_on_node).collect(),
+    }
+}
+
+/// What a node that is done says of it to the others: the account of the
+/// deletion only, what it holds now is asked anew.
+pub(crate) fn finished_account(
+    erasure: &OrgErasure,
+    databases: &[erasures::OrgErasureDatabase],
+) -> anyhow::Result<String> {
+    Ok(serde_json::to_string(&OrganizationOnNode {
+        org_id: erasure.org_id.clone(),
+        data: OrganizationData::default(),
+        kept_s3_keys: Vec::new(),
+        erasure: Some(erasure_on_node(erasure, databases)),
+    })?)
+}
+
+pub(crate) fn database_on_node(database: &erasures::OrgErasureDatabase) -> OrganizationDatabase {
+    use erasures::ErasureDatabaseState::Pending;
+    OrganizationDatabase {
+        target_id: database.target_id.clone(),
+        label: database.label.clone(),
+        place: database.place(),
+        kind: database.kind.as_str().to_string(),
+        managed: database.managed,
+        rows: None,
+        state: if database.state == Pending && database.last_error.is_some() {
+            "failed".to_string()
+        } else {
+            database.state.as_str().to_string()
+        },
+        rows_deleted: database.rows_deleted,
+        rows_at_least: database.rows_at_least,
+        error: database.last_error.clone(),
+        confirmed_by: database.confirmed_by.clone(),
+        confirmed_at_ms: database.confirmed_at_ms,
+        script: database_script(database),
+    }
+}
+
+/// What the administrator of the database runs to remove the rows.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn database_script(database: &erasures::OrgErasureDatabase) -> String {
+    let Some(settings) = database.postgres() else {
+        return String::new();
+    };
+    let tables = database_tables(database);
+    let tables: Vec<&str> = tables.iter().map(String::as_str).collect();
+    traffic::pg::erase_org_script(&settings.schema, &tables, &database.org_id)
+}
+
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn database_script(_database: &erasures::OrgErasureDatabase) -> String {
+    String::new()
 }
 
 /// The tables of a database that may hold rows of an organization.

@@ -38,6 +38,7 @@ import '/js/components/tf-checkbox.js';
 import { TB as TBB, scopeTopicsText, bridgeErrorText } from '/js/modules/tentabus/bridge-model.js';
 import '/js/components/tf-chip.js';
 import { openBridgeKeyDisableWindow } from '/js/modules/tentabus/bridge-windows.js';
+import { orgDisplayName } from '/js/lib/org-name.js';
 
 let host = null;
 let activeTab = 'keys';
@@ -159,7 +160,7 @@ async function loadSubjectsAndResources() {
     })
     .filter((a) => a.addonId && a.title);
   orgs = (Array.isArray(orgList) ? orgList : [])
-    .map((o) => ({ orgId: String(o.orgId ?? ''), name: String(o.name ?? '') }))
+    .map((o) => ({ orgId: String(o.orgId ?? ''), name: orgDisplayName(String(o.orgId ?? ''), String(o.name ?? '')) }))
     .filter((o) => o.orgId && o.name);
   groups = Array.isArray(g) ? g : [];
   users = Array.isArray(u) ? u : [];

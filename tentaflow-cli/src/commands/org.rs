@@ -13,15 +13,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use tentaflow_core::db::{self, repository};
-use tentaflow_core::services::org::{repo, OrgError, DEFAULT_ORG_ID, DEFAULT_ORG_SLUG};
+use tentaflow_core::services::org::{
+    repo, OrgError, DEFAULT_ORG_ID, DEFAULT_ORG_SLUG, MEMBER_ROLES,
+};
 use tentaflow_core::services::rbac::PermissionMatrix;
-
-/// Five roles seeded by migration v32. Used only for `--role` validation: an
-/// unknown role short-circuits with an exit-1 message before the repo call
-/// turns it into a `RoleNotFound` error (which would still work, but this is
-/// a friendlier message).
-const ALLOWED_ROLE_NAMES: &[&str] =
-    &["org_admin", "org_operator", "org_viewer", "dpo", "supervisor"];
 
 #[derive(Subcommand, Debug)]
 pub enum OrgCommand {
@@ -294,10 +289,10 @@ fn resolve_role_id(pool: &tentaflow_core::db::DbPool, role: &str) -> Result<Stri
     if role.starts_with("role-") {
         return Ok(role.to_string());
     }
-    if !ALLOWED_ROLE_NAMES.contains(&role) {
+    if !MEMBER_ROLES.contains(&role) {
         eprintln!(
             "Error: unknown role '{role}'. Allowed: {}",
-            ALLOWED_ROLE_NAMES.join(", ")
+            MEMBER_ROLES.join(", ")
         );
         return Err(ExitCode::from(1));
     }

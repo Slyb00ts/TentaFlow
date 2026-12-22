@@ -77,16 +77,12 @@
       var d = D.deployment;
       h.harm = { tone: 'warn', text: d.delay.stream + ' opóźniona o ' + d.delay.days + ' dni rob. (' + d.delay.cause + ')' };
       h.wydania = { tone: 'info', text: 'Go-live ' + F.date(p.golive) + ' wymaga ' + p.requires + ' (' + F.date(D.release('2.5.0').planned) + ')' };
-    } else if (p.template === 'handlowy' && p.children.length) {
-      // a project with subprojects sums them up: SLA and installations of the company, the schedule of a deployment, the deal
+    } else if (p.template === 'klient' && p.children.length) {
+      // a project with subprojects sums them up: SLA and installations of the company, the schedule of a deployment
       h.sla = slaOf(p.client);
       h.wydania = installsOf(p.client);
-      var dep = p.children.map(D.project).filter(function (c) { return c.template === 'realizacja'; })[0], deal = D.dealsOf(p.id)[0];
+      var dep = p.children.map(D.project).filter(function (c) { return c.template === 'realizacja'; })[0];
       if (dep) h.harm = { tone: 'warn', text: dep.name + ': ' + D.deployment.delay.stream.toLowerCase() + ' opóźniona o ' + D.deployment.delay.days + ' dni rob.' };
-      else if (deal) h.harm = { tone: 'info', text: 'Szansa „' + deal.title + '”, etap ' + deal.stage };
-    } else if (p.template === 'handlowy') {
-      var dl = D.deal(p.deal);
-      if (dl) h.harm = { tone: 'info', text: 'Szansa na etapie ' + dl.stage + ': ' + dl.next.what };
     } else if (p.template === 'ml') {
       h.harm = { tone: 'info', text: 'Trening v3 w toku' };
     }
@@ -780,7 +776,7 @@
   // the former scenes of the window "Nowy projekt" lead to the wizard (old links keep working)
   if (sc.scene === 'nowy') newProject({}, true);
   else if (sc.scene === 'z-szansy') newProject({ deal: 'sz-bms' }, true);
-  else if (sc.scene === 'przenies') { pick('sb'); moveWindow(byId('sb')); var mv = doc.querySelector('[data-p02w="to"]'); if (mv) { mv.value = 'sz'; mv.dispatchEvent(new Event('change')); } }
+  else if (sc.scene === 'przenies') { pick('rd'); moveWindow(byId('rd')); var mv = doc.querySelector('[data-p02w="to"]'); if (mv) { mv.value = 'nextapp'; mv.dispatchEvent(new Event('change')); } }
   else if (sc.scene === 'zakoncz') { pick('wd'); lifecycleWindow(byId('wd')); }
   else if (sc.scene === 'archiwizuj') { pick('przetargi'); archiveWindow(byId('przetargi')); }
   else if (sc.scene === 'archiwum') pick('przetargi-2025');

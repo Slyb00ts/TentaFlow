@@ -212,20 +212,23 @@ pub fn create_organization(
             crate::compliance::repository::ensure_org_defaults(&tx, &org_id).map_err(map_db)?;
             crate::db::repository::capture_seeded_compliance_defaults(&tx, &org_id)
                 .map_err(map_db)?;
+            let mut fields = organization_changed_fields(
+                Some(name),
+                Some(slug),
+                Some(contact_email),
+                Some(dpo_contact),
+                Some(retention_policy_json),
+                Some("active"),
+            );
+            // Every node writes down the time it was made here, not when it arrived.
+            fields.insert("created_at".to_string(), field_string(&created_at));
             record_core_capture_tx(
                 &tx,
                 &org_id,
                 crate::sync::core_registry::CoreSyncResourceKind::Organization,
                 org_id.clone(),
                 crate::sync::runtime::SqlWriteAction::Insert,
-                organization_changed_fields(
-                    Some(name),
-                    Some(slug),
-                    Some(contact_email),
-                    Some(dpo_contact),
-                    Some(retention_policy_json),
-                    Some("active"),
-                ),
+                fields,
                 _created_by_user_id.map(|id| id.to_string()),
             )?;
             tx.commit().map_err(map_db)?;
@@ -842,6 +845,43 @@ pub fn add_membership(
         membership_changed(org_id, user_id);
     }
     Ok(added)
+}
+
+/// Gives a member another role. `Ok(false)`: not a member, or that role already.
+/// Compliance rights set for the member stay as they are, here and on the other
+/// nodes: a new role must not give back what an administrator took away.
+pub fn set_membership_role(
+    pool: &DbPool,
+    org_id: &str,
+    user_id: &str,
+    role_id: &str,
+    granted_by: &str,
+) -> Result<bool> {
+    let mut conn = pool.write().map_err(|e| OrgError::DbError(e.to_string()))?;
+    let tx = conn.transaction().map_err(map_db)?;
+    crate::db::repository::erasures::refuse_if_deleted_tx(&tx, org_id).map_err(map_db)?;
+    let changed = tx
+        .execute(
+            "UPDATE org_memberships SET role_id = ?3, granted_by = ?4 \
+             WHERE org_id = ?1 AND user_id = ?2 AND role_id <> ?3",
+            params![org_id, user_id, role_id, granted_by],
+        )
+        .map_err(map_db)?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    record_membership_capture_tx(
+        &tx,
+        org_id,
+        user_id,
+        crate::sync::runtime::SqlWriteAction::Update,
+        org_membership_changed_fields(org_id, user_id, Some(role_id), Some(granted_by)),
+        None,
+    )?;
+    tx.commit().map_err(map_db)?;
+    drop(conn);
+    membership_changed(org_id, user_id);
+    Ok(true)
 }
 
 pub fn remove_membership(pool: &DbPool, org_id: &str, user_id: &str) -> Result<bool> {

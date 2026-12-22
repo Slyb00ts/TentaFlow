@@ -1698,6 +1698,29 @@ fn spawn_quic_event_handler(
                                     }
                                 }
                             }
+                            // After the environment above: the resend asks the
+                            // same gate as every push, which needs it stamped.
+                            if info.sync_features
+                                & crate::sync::runtime::SYNC_FEATURE_CORE_POLICY_FALLBACK
+                                != 0
+                            {
+                                let peer = node_id.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    match crate::sync::runtime::resend_to_peer_with_core_policy_fallback(&peer) {
+                                        Ok(Some(queued)) if queued > 0 => info!(
+                                            peer_id = %peer,
+                                            queued,
+                                            "Sync Ledger sends again what the peer held as placeholders before its update"
+                                        ),
+                                        Err(e) => warn!(
+                                            peer_id = %peer,
+                                            "Sync Ledger could not send again what the peer held as placeholders: {}",
+                                            e
+                                        ),
+                                        _ => {}
+                                    }
+                                });
+                            }
                         }
                         Err(e) => {
                             warn!(peer_id = %node_id, "Blad deserializacji NodeInfo: {}", e);

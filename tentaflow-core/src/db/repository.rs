@@ -1042,16 +1042,19 @@ pub(crate) fn bump_every_sync_permission_epoch_with_conn(
 /// Set once `bump_permission_epochs_once_for_core_policy_fallback` has run here.
 const CORE_POLICY_FALLBACK_EPOCHS_KEY: &str = "sync.core_policy_fallback_epochs_bumped";
 
-/// Once per node, at start: moves the permission epoch of every organization.
+/// Once per node, at start: moves the permission epoch of every organization
+/// but the default one.
 ///
 /// Before an organization without core sync policies of its own fell back to
 /// those of the default organization (`get_effective_sync_policy_with_conn`),
 /// its core operations had no target. A peer that pulled the chain holds them
 /// as redacted placeholders, and nothing sends them again: the authority-side
-/// backfill looks only at organizations whose epoch moved. Moving every epoch
-/// once makes it check every operation against today's targets and send it in
-/// full, and the receiver upgrades its placeholder. The marker keeps the next
-/// start from doing it again. Answers whether the epochs moved.
+/// backfill looks only at organizations whose epoch moved. Moving their epochs
+/// once makes it check those operations against today's targets and send them
+/// in full, and the receiver upgrades its placeholder. The default organization
+/// had its policies all along, so its epoch stays: moving it would send its
+/// whole history to every peer again. The marker keeps the next start from
+/// doing it again. Answers whether the epochs moved.
 pub fn bump_permission_epochs_once_for_core_policy_fallback(pool: &DbPool) -> Result<bool> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
@@ -1063,7 +1066,17 @@ pub fn bump_permission_epochs_once_for_core_policy_fallback(pool: &DbPool) -> Re
     if done {
         return Ok(false);
     }
-    bump_every_sync_permission_epoch_with_conn(&tx)?;
+    let org_ids: Vec<String> = {
+        let mut stmt = tx.prepare("SELECT org_id FROM organizations WHERE org_id <> ?1")?;
+        let ids = stmt.query_map(
+            rusqlite::params![crate::services::org::DEFAULT_ORG_ID],
+            |row| row.get(0),
+        )?;
+        ids.collect::<rusqlite::Result<_>>()?
+    };
+    for org_id in &org_ids {
+        bump_sync_permission_epoch_with_conn(&tx, org_id)?;
+    }
     tx.execute(
         "INSERT INTO settings (key, value) VALUES (?1, '1')",
         rusqlite::params![CORE_POLICY_FALLBACK_EPOCHS_KEY],
@@ -5520,9 +5533,38 @@ fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64)
     Ok(())
 }
 
+/// The memberships this node ended, of a group or an organization with a user
+/// account, while both of them stay, as the ids of the two. A baseline import
+/// ends some (`core_baseline::end_members`), and the reset of the ledger drops
+/// the operation of any other, so the reseed states them for the nodes that
+/// still have them. `parents` and `members` are given with their column of the
+/// group or organization.
+fn ended_memberships(
+    tx: &rusqlite::Transaction<'_>,
+    resource_type: &str,
+    (parents, parent_id): (&str, &str),
+    (members, member_parent): (&str, &str),
+) -> Result<Vec<(String, String)>> {
+    let own = crate::sync::core_materializer::local_stamp(tx)?.node_id;
+    let mut stmt = tx.prepare(&format!(
+        "SELECT p.{parent_id}, u.id FROM temp.reseed_versions v \
+         JOIN {parents} p \
+           ON substr(v.resource_id, 1, length(p.{parent_id}) + 1) = p.{parent_id} || ':' \
+         JOIN user_accounts u ON u.id = substr(v.resource_id, length(p.{parent_id}) + 2) \
+         WHERE v.resource_type = ?1 AND v.hlc_node = ?2 \
+           AND NOT EXISTS (SELECT 1 FROM {members} m \
+                           WHERE m.{member_parent} = p.{parent_id} AND m.user_id = u.id)"
+    ))?;
+    let rows = stmt.query_map([resource_type, own.as_str()], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
 /// Re-emits the CURRENT state of every core-synced table as an INSERT
 /// capture, one per live row, through the canonical capture path
-/// (`record_core_capture_for_org_tx`). Each capture inherits the live baseline
+/// (`record_core_capture_for_org_tx`), and the memberships this node ended as
+/// removals (`ended_memberships`). Each capture inherits the live baseline
 /// epoch, so the baseline reset replicates the present snapshot - not the
 /// historical write journal. A row keeps the time of its last real change where
 /// this node knows it (`reseed_at_stored_versions`), so a node that missed a
@@ -5541,7 +5583,7 @@ fn reseed_at_stored_versions(tx: &rusqlite::Transaction<'_>, first_capture: i64)
 /// once, so no resource is duplicated.
 pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
     use crate::sync::core_registry::{CoreSyncResourceKind as K, CORE_SYNC_DESCRIPTORS};
-    use crate::sync::runtime::SqlWriteAction::{Insert, Update};
+    use crate::sync::runtime::SqlWriteAction::{Delete, Insert, Update};
 
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
@@ -5563,7 +5605,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             K::Organization => {
                 let mut stmt = tx.prepare(
                     "SELECT org_id, name, slug, contact_email, dpo_contact, \
-                            retention_policy_json, status FROM organizations",
+                            retention_policy_json, status, created_at FROM organizations",
                 )?;
                 let rows = stmt
                     .query_map([], |r| {
@@ -5575,10 +5617,11 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                             r.get::<_, Option<String>>(4)?,
                             r.get::<_, Option<String>>(5)?,
                             r.get::<_, String>(6)?,
+                            r.get::<_, String>(7)?,
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
-                for (org_id, name, slug, email, dpo, retention, status) in rows {
+                for (org_id, name, slug, email, dpo, retention, status, created_at) in rows {
                     let fields = organization_reseed_fields(
                         &name,
                         &slug,
@@ -5586,6 +5629,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         dpo.as_deref(),
                         retention.as_deref(),
                         &status,
+                        &created_at,
                     );
                     record_core_capture_for_org_tx(
                         &tx,
@@ -5677,6 +5721,23 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                     )?;
                     emitted += 1;
                 }
+                let ended = ended_memberships(
+                    &tx,
+                    descriptor.resource_type,
+                    ("user_groups", "id"),
+                    ("group_members", "group_id"),
+                )?;
+                for (group_id, user_id) in ended {
+                    record_core_capture_tx(
+                        &tx,
+                        descriptor.kind,
+                        group_member_resource_id(&group_id, &user_id),
+                        Delete,
+                        group_member_changed_fields(&group_id, &user_id),
+                        None,
+                    )?;
+                    emitted += 1;
+                }
             }
             K::Role => {
                 let mut stmt = tx.prepare("SELECT role_id, name, permissions_json FROM roles")?;
@@ -5763,6 +5824,27 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                         Insert,
                         fields,
                         actor,
+                    )?;
+                    emitted += 1;
+                }
+                let ended = ended_memberships(
+                    &tx,
+                    descriptor.resource_type,
+                    ("organizations", "org_id"),
+                    ("org_memberships", "org_id"),
+                )?;
+                for (org_id, user_id) in ended {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("org_id".to_string(), field_string(&org_id));
+                    fields.insert("user_id".to_string(), field_string(&user_id));
+                    record_core_capture_for_org_tx(
+                        &tx,
+                        descriptor.kind,
+                        &org_id,
+                        crate::sync::resource_id::org_membership_resource_id(&org_id, &user_id),
+                        Delete,
+                        fields,
+                        None,
                     )?;
                     emitted += 1;
                 }
@@ -7902,6 +7984,7 @@ fn organization_reseed_fields(
     dpo_contact: Option<&str>,
     retention_policy_json: Option<&str>,
     status: &str,
+    created_at: &str,
 ) -> BTreeMap<String, crate::sync::ledger::FieldValue> {
     let mut fields = BTreeMap::new();
     fields.insert("name".to_string(), field_string(name));
@@ -7919,6 +8002,7 @@ fn organization_reseed_fields(
         field_optional_string(retention_policy_json),
     );
     fields.insert("status".to_string(), field_string(status));
+    fields.insert("created_at".to_string(), field_string(created_at));
     fields
 }
 
@@ -14971,12 +15055,16 @@ pub fn update_trusted_node_addresses(pool: &DbPool, node_id: &str, addresses: &s
 
 /// Usuwa zaufany node z bazy
 pub fn remove_trusted_node(pool: &DbPool, node_id: &str) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "DELETE FROM trusted_nodes WHERE node_id = ?1",
-        rusqlite::params![node_id],
-    )?;
-    Ok(())
+    with_writer_tx(pool, |tx| {
+        tx.execute(
+            "DELETE FROM trusted_nodes WHERE node_id = ?1",
+            rusqlite::params![node_id],
+        )?;
+        // What the node said of the organizations it cleared is not shown once
+        // it is out of the mesh.
+        erasures::forget_unshown_finished_tx(tx)?;
+        Ok(())
+    })
 }
 
 /// Zwraca ostatni utrwalony czas udanego polaczenia (`peer_persisted.last_seen_ms`,
@@ -16575,9 +16663,29 @@ pub fn upsert_sync_policy(
         fields,
         None,
     )?;
-    bump_sync_permission_epoch_with_conn(&tx, org_id)?;
+    bump_sync_policy_epochs_with_conn(&tx, org_id, addon_id)?;
     tx.commit()?;
     Ok(())
+}
+
+/// What a changed sync policy, local or applied from a peer, moves. A core
+/// policy of the default organization is also the policy of every organization
+/// without core policies of its own (`get_effective_sync_policy_with_conn`), so
+/// it moves every epoch: their cached targets go, and a wider policy sends
+/// their operations to the nodes it now lets in. Any other policy moves the
+/// epoch of its own organization.
+pub(crate) fn bump_sync_policy_epochs_with_conn(
+    conn: &rusqlite::Connection,
+    org_id: &str,
+    addon_id: &str,
+) -> Result<()> {
+    if org_id == crate::services::org::DEFAULT_ORG_ID
+        && addon_id == crate::sync::core_registry::CORE_SYNC_ADDON_ID
+    {
+        bump_every_sync_permission_epoch_with_conn(conn)
+    } else {
+        bump_sync_permission_epoch_with_conn(conn, org_id).map(|_| ())
+    }
 }
 
 /// Pobiera najbardziej szczegolna aktywna polityke dla zasobu.

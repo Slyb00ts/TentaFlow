@@ -17,7 +17,7 @@ import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { patchHtml, patchKeyedList, setAttr, setText, setRowsIfChanged } from '/js/lib/dom-patch.js';
 import { T, fmtCount, fmtSince, fmtWhen } from '/js/modules/tentabus/format.js';
-import { nodeRows, userTopics } from '/js/modules/tentabus/model.js';
+import { allClearKey, nodeRows, userTopics } from '/js/modules/tentabus/model.js';
 import { seesOnlyItself } from '/js/modules/tentabus/alerts.js';
 import { attentionRows, copyChipHtml, behindText, nodeNameHtml, transferBlocker, unavailableText } from '/js/modules/tentabus/partitions.js';
 import { nodeNamer, nodeTitler, nodeLabel, nodeTitle } from '/js/modules/tentabus/node-label.js';
@@ -166,7 +166,7 @@ function skeleton() {
         <tf-column key="copies" label="${escapeAttr(T('partitions.col_copies'))}" renderer="html" fill></tf-column>
         <tf-column key="behind" label="${escapeAttr(T('replication.col_behind'))}" renderer="html"></tf-column>
       </tf-table>
-      <div class="muted" data-role="attn-none" hidden>${escapeHtml(T('replication.attention_none'))}</div>
+      <div class="muted" data-role="attn-none" hidden></div>
       <div class="tb-table-footer" data-role="attn-foot" hidden>${escapeHtml(T('partitions.legend_just_changed'))}</div>
     </div>
     <div class="section-card">
@@ -400,7 +400,7 @@ function paintBalance(body, view) {
 }
 
 function paint(body, view, ctx) {
-  const { nodes, replicaTopics, notice } = view;
+  const { nodes, replicaTopics, replicasUnread, notice } = view;
   const moved = view.justMoved || new Set();
   patchHtml(body.querySelector('[data-role="notice"]'), notice
     ? `<tf-alert tone="${escapeAttr(notice.tone || 'success')}" title="${escapeAttr(notice.title)}" message="${escapeAttr(notice.text || '')}"></tf-alert>`
@@ -443,7 +443,9 @@ function paint(body, view, ctx) {
   countChip(body.querySelector('[data-role="attn-count"]'), attention.length, attention.length ? 'warn' : 'neutral');
   const table = body.querySelector('[data-role="attention"]');
   table.hidden = attention.length === 0;
-  body.querySelector('[data-role="attn-none"]').hidden = attention.length > 0;
+  const none = body.querySelector('[data-role="attn-none"]');
+  none.hidden = attention.length > 0;
+  setText(none, T(allClearKey('replication.attention_none', { replicaTopics, replicasUnread })));
   const rows = attention.map((a) => {
     const justMoved = moved.has(a.key);
     return {

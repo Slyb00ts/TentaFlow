@@ -131,7 +131,7 @@
 .p07-search { width: 170px; }
 .p07-row.is-versions .p07-ms { width: 10px; height: 10px; margin-left: -5px; top: 14px; }
 .p07-ms-lab.is-fit { overflow: hidden; text-overflow: ellipsis; pointer-events: auto; }
-@container pjwork (max-width: 760px) { .p07-search, [data-p07="chips"], .p07-tl-text { display: none; } }
+@container pjwork (max-width: 900px) { .p07-search, [data-p07="chips"], .p07-tl-text { display: none; } }
 .p07-row.is-versions { z-index: 3; }
 /* Gantt: long task titles wrap to two lines (full title in the tip); close milestone labels wrap instead of cutting */
 .p07-lab-task .cell-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.15; }

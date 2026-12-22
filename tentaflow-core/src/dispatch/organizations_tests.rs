@@ -8,7 +8,7 @@ use super::*;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use tentaflow_protocol::SessionAuth;
+use tentaflow_protocol::{OrganizationErasureOnNode, SessionAuth};
 
 use crate::dispatch::{dispatch, test_handler_context};
 use crate::services::rbac::OrgContext;
@@ -197,6 +197,18 @@ async fn nobody_but_an_administrator_reaches_the_page() {
             target_id: "statistics@0".to_string(),
         },
         P::ReqOrganizationsOnNode { org_id: None },
+        P::ReqOrganizationMembers {
+            org_id: org_id.clone(),
+        },
+        P::ReqSetOrganizationMember {
+            org_id: org_id.clone(),
+            user_id: "someone".to_string(),
+            role: "org_admin".to_string(),
+        },
+        P::ReqRemoveOrganizationMember {
+            org_id: org_id.clone(),
+            user_id: "someone".to_string(),
+        },
     ] {
         let refused = ask(&user, request.clone()).await.unwrap_err();
         assert_eq!(refused.code, ProtocolErrorCode::PolicyDenied, "{request:?}");
@@ -208,6 +220,90 @@ async fn nobody_but_an_administrator_reaches_the_page() {
             .status,
         "active"
     );
+}
+
+/// TB-08 F6: what `tentaflow-cli org invite|remove` does, on the page, for the
+/// same person: the administrator of the platform.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_adds_a_member_changes_the_role_and_removes_them() {
+    let state = AppState::for_test();
+    let ctx = context(&state, "admin");
+    let org_id = created(&ctx, "Szpital").await.unwrap();
+    let jan =
+        repository::create_user_account(&state.db, "jan", "hash", "Jan Kowalski", "").unwrap();
+    let members = || async {
+        match ask(
+            &ctx,
+            P::ReqOrganizationMembers {
+                org_id: org_id.clone(),
+            },
+        )
+        .await
+        .unwrap()
+        {
+            P::ResOrganizationMembers { members, roles } => {
+                assert_eq!(roles, org::MEMBER_ROLES);
+                members
+                    .into_iter()
+                    .map(|member| (member.display_name, member.role))
+                    .collect::<Vec<_>>()
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let set = |user_id: &str, role: &str| P::ReqSetOrganizationMember {
+        org_id: org_id.clone(),
+        user_id: user_id.to_string(),
+        role: role.to_string(),
+    };
+    let creator = members().await;
+
+    ask(&ctx, set(&jan, "org_viewer")).await.unwrap();
+    assert!(members()
+        .await
+        .contains(&("Jan Kowalski".to_string(), "org_viewer".to_string())));
+    ask(&ctx, set(&jan, "org_operator")).await.unwrap();
+    assert_eq!(
+        org::get_user_role_in_org(&state.db, &jan, &org_id)
+            .unwrap()
+            .unwrap()
+            .name,
+        "org_operator"
+    );
+
+    let refused = ask(&ctx, set(&jan, "owner")).await.unwrap_err();
+    assert_eq!(refused.code, ProtocolErrorCode::BadRequest);
+    let refused = ask(&ctx, set("nobody", "org_viewer")).await.unwrap_err();
+    assert_eq!(refused.code, ProtocolErrorCode::NotFound);
+    let me = actor(&ctx).unwrap();
+    let refused = ask(
+        &ctx,
+        P::ReqRemoveOrganizationMember {
+            org_id: org_id.clone(),
+            user_id: me,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(refused.message.starts_with("organizations.member_self"));
+
+    ask(
+        &ctx,
+        P::ReqRemoveOrganizationMember {
+            org_id: org_id.clone(),
+            user_id: jan.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(members().await, creator);
+    assert!(org::get_user_role_in_org(&state.db, &jan, &org_id)
+        .unwrap()
+        .is_none());
+
+    ask(&ctx, delete_request(&org_id, "Szpital")).await.unwrap();
+    let refused = ask(&ctx, set(&jan, "org_viewer")).await.unwrap_err();
+    assert!(refused.message.starts_with("organizations.deleted"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -239,7 +335,14 @@ async fn a_node_that_is_off_is_waited_for_and_one_elsewhere_is_not_asked() {
         .unwrap()
         .unwrap()
         .request;
-    erasures::org_erasure_finished(&state.db, &org_id, &asked, 1).unwrap();
+    erasures::org_erasure_finished(
+        &state.db,
+        &org_id,
+        &asked,
+        1,
+        org::erasure::finished_account,
+    )
+    .unwrap();
     match ask(&ctx, P::ReqOrganizationDeletionProgress { org_id })
         .await
         .unwrap()
@@ -494,6 +597,25 @@ fn a_node_that_said_it_was_done_stays_done_when_it_is_off() {
     assert_eq!(word(vec![done("a"), off()]), waiting);
     assert_eq!(word(vec![done("a"), done("b")]), ("done".to_string(), None));
     assert_eq!(word(vec![done("a"), off()]), ("done".to_string(), None));
+}
+
+/// Regression (TB-08 review, D7): a node with an older build was counted among
+/// those that are off or do not answer, and the page said so of a running one.
+#[test]
+fn a_node_with_an_older_build_is_not_called_off() {
+    let (unanswered, outdated) = silent_nodes(&[
+        cleared("a", "done", vec![]),
+        node("stary", Answer::Unsupported),
+        node(
+            "wylaczony",
+            Answer::Off {
+                last_seen_ms: None,
+                why: None,
+            },
+        ),
+    ]);
+    assert_eq!(unanswered, ["wylaczony"]);
+    assert_eq!(outdated, ["stary"]);
 }
 
 #[test]

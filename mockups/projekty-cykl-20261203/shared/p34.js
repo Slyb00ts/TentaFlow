@@ -79,7 +79,7 @@
   function health(p) {
     if (p.template === 'realizacja' && D.deployment.project === p.id) return ['warn', D.deployment.delay.stream + ' +' + D.deployment.delay.days + ' dni rob.'];
     var t = D.ticketsOf(p.id, true), bad = riskCount(t, 'przekroczone'), warn = riskCount(t, 'zagrozone');
-    if (p.template === 'utrzymanie' || (p.template === 'handlowy' && p.children.length)) return bad ? ['bad', bad + ' ' + PJ.plural(bad, 'zgłoszenie przekroczone', 'zgłoszenia przekroczone', 'zgłoszeń przekroczonych') + ' z ' + t.length] : warn ? ['warn', warn + ' z ' + t.length + ' ' + PJ.plural(t.length, 'zgłoszenia', 'zgłoszeń', 'zgłoszeń') + ' zagrożone'] : ['ok', t.length ? t.length + ' ' + PJ.plural(t.length, 'zgłoszenie', 'zgłoszenia', 'zgłoszeń') + ' w terminie' : 'bez otwartych zgłoszeń'];
+    if (p.template === 'utrzymanie' || (p.template === 'klient' && p.children.length)) return bad ? ['bad', bad + ' ' + PJ.plural(bad, 'zgłoszenie przekroczone', 'zgłoszenia przekroczone', 'zgłoszeń przekroczonych') + ' z ' + t.length] : warn ? ['warn', warn + ' z ' + t.length + ' ' + PJ.plural(t.length, 'zgłoszenia', 'zgłoszeń', 'zgłoszeń') + ' zagrożone'] : ['ok', t.length ? t.length + ' ' + PJ.plural(t.length, 'zgłoszenie', 'zgłoszenia', 'zgłoszeń') + ' w terminie' : 'bez otwartych zgłoszeń'];
     return ['info', p.next || D.types[p.type].label];
   }
   function projectHref(p) {
@@ -173,7 +173,7 @@
   // Company card
   // =============================================================================
   function companyHtml(co) {
-    var ks = contractsOf(co), k = ks[0], plan = k ? D.plans[k.plan] : null, t = ticketsOf(co), deals = can.sprzedaz ? dealsOf(co) : [], inv = can.rozliczenia ? invoicesOf(co) : [];
+    var ks = contractsOf(co), k = ks[0], plan = k && k.plan ? D.plans[k.plan] : null, t = ticketsOf(co), deals = can.sprzedaz ? dealsOf(co) : [], openDeals = deals.filter(function (d) { return d.stage !== 'wygrana' && d.stage !== 'przegrana'; }), inv = can.rozliczenia ? invoicesOf(co) : [];
     var ps = personsOf(co), prj = projectsOf(co), inst = installsOf(co), docs = documentsOf(co), act = activitiesOf(co), isRep = co.id === D.slaReport.client;
     var owner = k && k.commercial ? D.person(k.commercial.owner) : null;
     var head = '<header class="p34-head"><span class="p34-logo">' + esc(initials(co.short + ' ' + co.name.split(' ')[1])) + '</span><div class="p34-head-main">' +
@@ -184,10 +184,10 @@
         (co.group ? '<span>' + icon('sitemap') + '<button class="pj-link" type="button" data-toast="Grupa kapitałowa ' + esc(co.group) + ': spółka matka i zależne; widok Grup kapitałowych poza tym zestawem" data-toast-tone="info">' + esc(co.group) + '</button></span>' : '') +
         (owner ? '<span>' + icon('user') + 'opiekun ' + PJ.who(owner.id, { size: 'sm' }) + '</span>' : '') + '</div></div></header>';
     var kpis = '<div class="pj-kpis p34-kpis">' +
-      (k ? kpi('Umowa', 'contract', '<span class="p34-kpi-key">' + esc(k.id) + '</span>', esc(plan.name), { tip: 'obowiązuje do ' + pl(k.to) }) : '') +
+      (k ? kpi('Umowa', 'contract', '<span class="p34-kpi-key">' + esc(k.id) + '</span>', esc(plan ? plan.name : 'bez części serwisowej'), { tip: 'obowiązuje do ' + pl(k.to) }) : '') +
       kpi('Zgłoszenia', 'briefcase', t.length, 'otwarte · ' + (['zagrozone', 'przekroczone', 'pauza'].filter(function (r) { return riskCount(t, r); }).map(function (r) { return riskCount(t, r) + ' ' + RISK[r][1]; }).join(' · ') || 'w terminie'), { tone: riskCount(t, 'przekroczone') ? 'bad' : riskCount(t, 'zagrozone') ? 'warn' : '' }) +
       (co.slaLast ? kpi('SLA', 'gauge', esc(co.slaLast.value), esc(co.slaLast.month) + ' · cel ' + esc(plan ? plan.target.split(' ')[0] : '-') + (isRep ? ' · kredyt <span data-bind="report.credit">' + esc(D.slaReport.credit) + '</span>' : ''), { tone: co.slaLast.ok ? 'ok' : 'bad', bind: isRep ? 'report.pct' : null }) : '') +
-      (can.sprzedaz ? kpi('Szanse', 'trending-up', F.int(deals.reduce(function (a, d) { return a + d.weighted; }, 0)) + ' <small>zł</small>', deals.length + ' ' + PJ.plural(deals.length, 'aktywna', 'aktywne', 'aktywnych') + ' · Sprzedaż') : '') +
+      (can.sprzedaz ? kpi('Szanse', 'trending-up', F.int(openDeals.reduce(function (a, d) { return a + d.weighted; }, 0)) + ' <small>zł</small>', openDeals.length + ' ' + PJ.plural(openDeals.length, 'aktywna', 'aktywne', 'aktywnych') + ' · wartość ważona · Sprzedaż') : '') +
       (can.rozliczenia ? kpi('Faktury', 'receipt', F.int(inv.filter(function (x) { return x.state !== 'zapłacona'; }).reduce(function (a, x) { return a + x.amount; }, 0)) + ' <small>zł</small>', (function (n) { return 'do zapłaty · ' + n + ' ' + PJ.plural(n, 'zapłacona', 'zapłacone', 'zapłaconych'); })(inv.filter(function (x) { return x.state === 'zapłacona'; }).length) + ' · Rozliczenia') : '') +
       '</div>';
 
@@ -201,16 +201,16 @@
     var umowy = section('umowy', ks.map(function (c) {
       var p = D.plans[c.plan], k2 = c.commercial || {};
       return row({ href: 'p14-umowy.html?umowa=' + c.id, attrs: 'data-peek="contract:' + c.id + '"', ico: icon('contract'), q: c.id + ' ' + c.typeLabel,
-        title: '<span class="pj-key">' + esc(c.id) + '</span> · ' + esc(c.typeLabel), sub: esc(p.name) + ' · ' + F.date(c.from) + ' - ' + F.date(c.to),
-        meta: PJ.st('ok', 'obowiązuje') }) +
+        title: '<span class="pj-key">' + esc(c.id) + '</span> · ' + esc(c.typeLabel), sub: esc(p ? p.name : 'bez części serwisowej') + ' · ' + F.date(c.from) + ' - ' + F.date(c.to),
+        meta: c.draft ? PJ.st('warn', 'szkic') : PJ.st('ok', 'obowiązuje') }) +
         '<div class="p34-note">' + icon('refresh', 'icon-sm') + '<span>Odnowienie: ' + esc(k2.renewal && k2.renewal !== '-' ? k2.renewal : 'bez zapisu') + (can.sprzedaz && k2.valueNote ? '. Wartość: ' + esc(k2.valueNote) + ' (Sprzedaż)' : '') + '.</span></div>';
-    }).join('') || '<div class="pj-muted p34-small">Firma nie ma umowy.</div>', { n: ks.length, action: '<a class="pj-link" href="p14-umowy.html">Umowy i SLA ' + icon('external', 'icon-sm') + '</a>' });
+    }).join('') || '<div class="pj-muted p34-small">Firma nie ma umowy.</div>', { n: ks.length, action: '<a class="pj-link" href="p14-umowy.html' + (ks.length ? '' : '?scene=nowa&firma=' + co.id) + '">' + (ks.length ? 'Umowy i SLA ' : 'Dodaj umowę ') + icon('external', 'icon-sm') + '</a>' });
 
     var szanse = section('szanse', deals.map(function (d) {
       return row({ attrs: 'data-p34-deal="' + d.id + '" data-peek="deal:' + d.id + '"', ico: icon('trending-up'), q: d.title + ' ' + d.stage,
-        title: esc(d.title), sub: esc(d.stage) + ' · ' + esc(d.valueNote || F.int(d.value) + ' zł') + ' · ' + d.probability + '% · następny krok: ' + esc(d.next.what) + ' ' + F.date(d.next.due),
+        title: esc(d.title), sub: esc(d.stage) + ' · ' + esc(d.valueNote || F.int(d.value) + ' zł') + ' · ' + d.probability + '%' + (d.next ? ' · następny krok: ' + esc(d.next.what) + ' ' + F.date(d.next.due) : ''),
         meta: '<span>' + PJ.avatar(d.owner, { size: 'sm' }) + '</span>' });
-    }).join('') + '<div class="p34-note">' + icon('history', 'icon-sm') + ' Historia: brak wygranych i przegranych szans poza umową ' + esc(k ? k.id : '') + '.</div>', { n: deals.length, action: '<button class="pj-link" type="button" data-p34="open-sales">Otwórz w Sprzedaży ' + icon('external', 'icon-sm') + '</button>' });
+    }).join('') + '<div class="p34-note">' + icon('history', 'icon-sm') + ' ' + (deals.length > openDeals.length ? 'Zamknięte szanse (wygrane i przegrane) są w historii firmy w Sprzedaży.' : 'Brak zamkniętych szans tej firmy.') + '</div>', { n: deals.length, action: '<button class="pj-link" type="button" data-p34="open-sales">Otwórz w Sprzedaży ' + icon('external', 'icon-sm') + '</button>' });
 
     var root = prj.filter(function (p) { return !p.parent; });
     var projekty = section('projekty', root.map(function (p) {
@@ -593,10 +593,10 @@
     if ((n = t.closest('[data-p34-open]'))) { var k = n.getAttribute('data-p34-open').split(':'); open(k[0], k[1]); return; }
     if ((n = t.closest('[data-p34-person]'))) { quickPerson(n.getAttribute('data-p34-person')); return; }
     if ((n = t.closest('[data-p34-act]'))) { quickActivity(n.getAttribute('data-p34-act')); return; }
-    if ((n = t.closest('[data-p34-deal]'))) { ownerToast('Sprzedaż', 'Szansa „' + D.deal(n.getAttribute('data-p34-deal')).title + '”'); return; }
+    if ((n = t.closest('[data-p34-deal]'))) { location.href = 'p37-szansa.html?szansa=' + n.getAttribute('data-p34-deal'); return; }
     if ((n = t.closest('[data-p34-invoice]'))) { ownerToast('Rozliczenia', 'Faktura ' + n.getAttribute('data-p34-invoice')); return; }
-    if ((n = t.closest('[data-p34-ref]'))) { var r = n.getAttribute('data-p34-ref'); if (/^(deal|offer):/.test(r)) ownerToast('Sprzedaż', PJ.entityInfo(r).title); else PJ.showEntity(r); return; }
-    if ((n = t.closest('[data-p34="open-sales"]'))) { ownerToast('Sprzedaż', 'Lista szans firmy'); return; }
+    if ((n = t.closest('[data-p34-ref]'))) { var r = n.getAttribute('data-p34-ref'); if (/^(deal|offer):/.test(r)) location.href = PJ.entityInfo(r).screen; else PJ.showEntity(r); return; }
+    if ((n = t.closest('[data-p34="open-sales"]'))) { location.href = 'p30-szanse.html'; return; }
     if ((n = t.closest('[data-p34="open-billing"]'))) { ownerToast('Rozliczenia', 'Lista faktur firmy'); return; }
     if ((n = t.closest('[data-p34="add-person"]'))) { newPerson(n.getAttribute('data-ref')); return; }
     if (t.closest('[data-p34="new-activity"]')) { newActivity(view.kind === 'osoba' ? view.id : null); return; }

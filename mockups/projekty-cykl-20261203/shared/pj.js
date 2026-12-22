@@ -72,6 +72,9 @@
   var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   var isMac = /Mac|iPhone|iPad/.test(navigator.platform || '');
   var query = new URLSearchParams(location.search);
+  // ?jako=<personId> signs in as that person on every screen, over the seat a screen would pick for its scene
+  var JAKO = D.person(query.get('jako') || '') ? query.get('jako') : null;
+  if (JAKO) D.me = JAKO;
   var SCREEN = (location.pathname.split('/').pop() || 'index').replace(/\.html$/, '');
   var F = D.fmt;
 
@@ -183,7 +186,7 @@
       case 'task':
         info.label = D.typeLabel[e.type]; info.icon = TYPE_ICON[e.type]; info.t = e.type; info.key = e.key; info.title = e.title;
         info.sub = stepLabel(e.proc, e.step) + (e.stepNote ? ' · ' + e.stepNote : '');
-        info.screen = e.key === 'NA-231' ? 'p06-zadanie.html' : e.project && e.project !== 'nextapp' ? 'p05-zadania.html?projekt=' + e.project : null; break;
+        info.screen = 'p06-zadanie.html' + (e.key === 'NA-231' ? '' : '?zadanie=' + e.key); break;
       case 'ticket':
         info.label = 'Zgłoszenie klienta'; info.icon = 'briefcase'; info.t = 'client'; info.key = e.key; info.title = e.title;
         info.sub = clientName(e.client) + ' · ' + e.p + ' · ' + stepLabel(e.proc, e.step);
@@ -211,12 +214,12 @@
       case 'contract':
         info.label = 'Umowa ' + e.typeLabel; info.icon = 'contract'; info.key = e.id; info.title = 'Umowa ' + e.id + ' · ' + clientName(e.client); info.sub = D.plans[e.plan].name; info.screen = 'p14-umowy.html?umowa=' + e.id; break;
       case 'deal':
-        info.label = 'Szansa (Sprzedaż)'; info.icon = 'trending-up'; info.title = e.title; info.sub = e.stage + ' · ' + F.int(e.value) + ' zł · ' + e.probability + '%'; info.screen = 'p30-szanse.html?projekt=' + e.project + '&szansa=' + e.id; break;
+        info.label = 'Szansa (Sprzedaż)'; info.icon = 'trending-up'; info.title = e.title; info.sub = e.stage + ' · ' + F.int(e.value) + ' zł · ' + e.probability + '%'; info.screen = 'p37-szansa.html?szansa=' + e.id; break;
       case 'offer':
-        info.label = 'Oferta ' + e.version + ' (Sprzedaż)'; info.icon = 'file-text'; info.key = e.version; info.title = D.deal(e.deal).title + ' · oferta ' + e.version; info.sub = F.int(e.revenue) + ' zł · ' + e.state; info.screen = 'p31-oferty.html?projekt=' + D.deal(e.deal).project + '&oferta=' + e.id; break;
+        info.label = 'Oferta ' + e.version + ' (Sprzedaż)'; info.icon = 'file-text'; info.key = e.version; info.title = D.deal(e.deal).title + ' · oferta ' + e.version; info.sub = F.int(e.revenue) + ' zł · ' + e.state; info.screen = 'p31-oferty.html?oferta=' + e.id; break;
       case 'activity':
         info.label = 'Aktywność · ' + ({ email: 'e-mail', meeting: 'spotkanie', call: 'telefon', note: 'notatka', task: 'zaplanowany krok' }[e.type] || e.type); info.icon = { email: 'mail', meeting: 'users', call: 'phone', note: 'note', task: 'check-square' }[e.type] || 'activity';
-        info.title = e.title; info.sub = F.dt(e.at) + ' · ' + e.state; info.screen = 'p32-aktywnosci.html?projekt=' + e.project; break;
+        info.title = e.title; info.sub = F.dt(e.at) + ' · ' + e.state; info.screen = e.project ? 'p32-aktywnosci.html?projekt=' + e.project : 'p37-szansa.html?szansa=' + e.deal; break;
       case 'risk':
         info.label = 'Ryzyko ' + (e.level === 'high' ? 'wysokie' : 'średnie'); info.icon = 'alert'; info.title = e.title; info.sub = 'właściciel: ' + personName(e.owner); break;
       case 'commitment':
@@ -258,6 +261,17 @@
     return '<span class="pj-who">' + avatar(id, o) + '<span>' + esc(o && o.short ? p.first || p.name : p.name) + (p.kind === 'agent' && !(o && o.noModel) ? ' <span class="pj-model">' + esc(p.model) + '</span>' : '') + '</span></span>';
   }
   function st(tone, text, ic) { return '<span class="st ' + tone + '">' + (ic ? icon(ic) : '') + esc(text) + '</span>'; }
+  function typeIcon(t) { return TYPE_ICON[t] || 'file'; }
+  // who takes a step of a procedure: the function and the rule come from the step in the procedure definition (D.procedures, shown in P13);
+  // the person is the least loaded member of the project with that function
+  function stepRule(procId, stepId, pid) {
+    var st = (D.proc(procId).steps.filter(function (x) { return x.id === stepId; })[0]) || {}, r = [st.fn || 'Developer', st.rule || 'developer modułu, najmniej obciążony'];
+    pid = pid || S.project;
+    var ids = (D.members[pid] || []).map(function (m) { return m[0]; });
+    var people = D.people.filter(function (p) { return p.functions.indexOf(r[0]) >= 0 && (!ids.length || ids.indexOf(p.id) >= 0); }).sort(function (a, b) { return a.load - b.load; });
+    return { fn: r[0], text: r[1], people: people };
+  }
+  function procOfType(t) { var id = D.taskTypes.proc[t]; return id ? D.proc(id) : null; }
   function typeBadge(t) { return '<span class="pj-type" data-t="' + t + '">' + icon(TYPE_ICON[t] || 'file') + esc(D.typeLabel[t] || t) + '</span>'; }
   function confBadge() { return '<span class="st conf" data-tip="Poufne: tylko funkcje z dostępem poufnym, wyłącznie model lokalny">' + icon('lock') + 'poufne</span>'; }
   function prio(p) { return '<span class="pj-prio" data-p="' + p + '">' + p + '</span>'; }
@@ -384,7 +398,7 @@
   // Kontakty points to p34-firma.html once wave 3 adds it; until then it is a toast like Sprzedaż, Kalendarz and Rozliczenia.
   var NAV = [
     [null, null, [['skrzynka', 'Skrzynka', 'bell', 'p27-skrzynka.html']]],
-    ['Aplikacje', 'activity', [['projekty', 'Projekty', 'folder', 'p01-moja-praca.html'], ['sprzedaz', 'Sprzedaż', 'trending-up'], ['kontakty', 'Kontakty', 'contact', 'p34-firma.html'], ['notatki', 'Notatki', 'note', '../notatki-20261202/n01-obszar-roboczy.html'],
+    ['Aplikacje', 'activity', [['projekty', 'Projekty', 'folder', 'p01-moja-praca.html'], ['sprzedaz', 'Sprzedaż', 'trending-up', 'p36-sprzedaz.html'], ['kontakty', 'Kontakty', 'contact', 'p34-firma.html'], ['notatki', 'Notatki', 'note', '../notatki-20261202/n01-obszar-roboczy.html'],
       ['kalendarz', 'Kalendarz', 'calendar'], ['rozliczenia', 'Rozliczenia', 'wallet'], ['chat', 'Chat', 'message'], ['ml', 'ML Studio', 'brain'], ['agenci', 'Agenci', 'bot'], ['flow', 'Flow Builder', 'workflow']]],
     ['Zarządzanie', 'users', [['uzytkownicy', 'Użytkownicy', 'users'], ['struktura', 'Struktura organizacyjna', 'sitemap'], ['uprawnienia', 'Uprawnienia', 'key'], ['serwisy', 'Serwisy', 'services', 'p20-uslugi-bezpieczenstwa.html'], ['audyt', 'Dziennik audytu', 'audit']]]
   ];
@@ -469,28 +483,31 @@
     return href ? '<a class="' + cls + '" href="' + href + '" data-nav-key="' + key + '">' + inner + '</a>'
       : '<button class="' + cls + '" type="button" data-nav-key="' + key + '" ' + (attrs || '') + '>' + inner + '</button>';
   }
-  function sectionHtml(id, title, body) {
-    var open = (saved.sections || {})[id] !== false;
-    return '<section class="pj-sec" data-sec="' + id + '" data-open="' + open + '"><button class="pj-sec-head" type="button" aria-expanded="' + open + '">' + icon('chevron-d') + '<span>' + esc(title) + '</span></button><div class="pj-sec-body">' + body + '</div></section>';
+  // A screen of one project: its modules, settings and trash. Everything else (Moja praca, Skrzynka, the lists of the
+  // whole organisation) belongs to the application and lives in the left panel.
+  var LEVELS = ['-', 'R', 'W', 'A'];
+  function level(mod, pid) {
+    var p = D.project(pid || S.project), row = (D.members[p.id] || []).filter(function (m) { return m[0] === D.me; })[0];
+    if (!row) return '-';
+    var mx = p.matrix || D.templateOf(p.id).matrix, fns = row[1] ? row[1].split(',') : D.person(D.me).functions;
+    return LEVELS[fns.reduce(function (best, fn) { return Math.max(best, LEVELS.indexOf((mx[fn] || {})[mod] || '-')); }, 0)];
   }
-  // a client project: the company is a link (hover = company card, click = the company in the context panel)
-  function companyHtml(p) {
-    if (!p.client) return '';
-    var c = D.client(p.client), par = p.parent ? D.project(p.parent) : null;
-    return '<button class="pj-nav-item pj-side-company" type="button" data-entity="company:' + c.id + '" data-peek="company:' + c.id + '">' + icon('building') + '<span class="pj-nav-label">' + esc(c.name) + '</span>' +
-      (par ? '<span class="pj-side-parent" data-tip="Projekt nadrzędny">' + esc(par.key) + '</span>' : '') + '</button>';
-  }
-  function modulesHtml(p) {
-    return companyHtml(p) + D.modules.filter(function (m) { return p.modules.indexOf(m.id) >= 0; }).map(function (m) {
+  function inProject() { var k = root.getAttribute('data-nav') || ''; return k.indexOf('mod:') === 0 || k === 'ustawienia' || k === 'kosz'; }
+  // the tabs of the open project, in the top bar: enabled modules (with their sub-views), then settings and trash
+  function projectTabs(p) {
+    var out = [];
+    D.modules.filter(function (m) { return p.modules.indexOf(m.id) >= 0; }).forEach(function (m) {
       var label = m.id === 'roadmapa' && p.template === 'realizacja' ? 'Harmonogram' : m.label;
       // a module showing another application's data is dimmed without that application (in the organisation or for the person)
       var appKey = { 'Sprzedaż': 'sprzedaz', 'Rozliczenia': 'rozliczenia' }[m.app], noApp = !!m.app && (!D.apps[m.app] || !canApp(appKey));
       var href = noApp ? null : moduleHref(m.id, p);
-      var hint = noApp ? 'Moduł ' + label + ' wymaga aplikacji ' + m.app + (D.apps[m.app] ? ' (brak uprawnień)' : '') : 'Moduł ' + label + ' nie ma ekranu w tym zestawie mockupów';
-      var out = navItem('mod:' + m.id, label, m.icon, href, noApp ? '' : countHtml(moduleCount(m.id, p)), noApp ? 'is-dim' : '', href ? '' : 'data-toast="' + esc(hint) + '" data-toast-tone="info"');
-      (m.children || []).forEach(function (c) { out += navItem('mod:' + c.id, c.label, c.icon, p.id === 'nextapp' ? c.screen : c.screen + '?projekt=' + p.id, '', 'is-sub'); });
-      return out;
-    }).join('');
+      out.push({ key: 'mod:' + m.id, label: label, icon: m.icon, href: href, count: noApp ? null : moduleCount(m.id, p),
+        hint: href ? '' : noApp ? 'Moduł ' + label + ' wymaga aplikacji ' + m.app + (D.apps[m.app] ? ' (brak uprawnień)' : '') : 'Moduł ' + label + ' nie ma ekranu w tym zestawie mockupów' });
+      (m.children || []).forEach(function (c) { out.push({ key: 'mod:' + c.id, label: c.label, icon: c.icon, href: p.id === 'nextapp' ? c.screen : c.screen + '?projekt=' + p.id }); });
+    });
+    out.push({ key: 'ustawienia', label: 'Ustawienia projektu', icon: 'settings', href: settingsHref(p), fixed: true });
+    out.push({ key: 'kosz', label: 'Kosz projektu', icon: 'trash', href: 'p28-kosz.html?projekt=' + p.id, fixed: true });
+    return out;
   }
   function switchHtml(p) {
     var t = D.types[p.type], c = p.client ? D.client(p.client) : null, par = p.parent ? D.project(p.parent) : null;
@@ -498,27 +515,76 @@
       '<span class="pj-switch-sub"><span class="pj-tpl-tag" data-tip="Szablon projektu (etykieta)">' + esc(t.label) + '</span>' + (par ? esc(par.name) + ' › ' : '') + (c && !par ? esc(c.short) + ' · ' : '') + (p.key ? p.key : '') + '</span></span>' + icon('chevrons');
   }
   function settingsHref(p) { return p.id === 'nextapp' ? 'p04-ustawienia.html' : 'p04-ustawienia.html?projekt=' + p.id; }
-  function footHtml(p) {
-    return navItem('ustawienia', 'Ustawienia projektu', 'settings', settingsHref(p)) + navItem('kosz', 'Kosz', 'trash', 'p28-kosz.html?projekt=' + p.id);
+  // The project tree under "Projekty": main projects with their subprojects. A click opens the project (on a module screen
+  // the same module of that project), the open project is marked, and its branch is always unfolded.
+  var treeState = store.get('tree', {});
+  function chevHtml(id, open, name) {
+    return '<button class="pj-tree-chev" type="button" data-tree-toggle="' + id + '" aria-expanded="' + open + '" aria-label="' + (open ? 'Zwiń' : 'Rozwiń') + ' ' + esc(name) + '">' + icon('chevron-d') + '</button>';
+  }
+  function treeNodeHtml(p, kids) {
+    var here = inProject() && p.id === S.project, open = treeState[p.id] !== false || kids.some(function (c) { return inProject() && c.id === S.project; });
+    return '<div class="pj-tree-line' + (kids.length ? '' : ' is-leaf') + '"><button class="pj-nav-item pj-tree-item' + (here ? ' active' : '') + '" type="button" data-tree-pick="' + p.id + '" data-ptype="' + p.type + '"' +
+      (here ? ' aria-current="true"' : '') + ' data-tip="' + esc(p.fullName + ' · ' + D.types[p.type].label) + '" data-tip-pos="right">' + icon(D.types[p.type].icon) + '<span class="pj-nav-label">' + esc(p.name) + '</span></button>' +
+      (kids.length ? chevHtml(p.id, open, p.name) : '') + '</div>' +
+      (kids.length && open ? '<div class="pj-tree-kids">' + kids.map(function (c) { return treeNodeHtml(c, []); }).join('') + '</div>' : '');
+  }
+  function projTreeHtml() {
+    if (treeState.root === false) return '';
+    return D.projectTree().map(function (n) { return treeNodeHtml(n.project, n.children); }).join('');
+  }
+  function renderProjTree() {
+    var host = side && $('[data-pj="tree"]', side);
+    if (!host) return;
+    host.innerHTML = projTreeHtml();
+    var chev = $('[data-tree-toggle="root"]', side);
+    if (chev) chev.setAttribute('aria-expanded', treeState.root !== false);
+  }
+  function toggleTree(id) {
+    treeState[id] = treeState[id] === false;
+    store.set('tree', treeState);
+    renderProjTree();
+  }
+  // The project module "Umowa i SLA" has two views on two screens: the tickets of the project (P15) and its contract (P14).
+  function slaViews(toolbar, active) {
+    var q = '?projekt=' + S.project, seg = el('<div class="segmented" role="group" aria-label="Widok">' +
+      '<button type="button" data-go="p15-sla.html' + q + '"' + (active === 'zgloszenia' ? ' class="active"' : '') + '>' + icon('briefcase') + 'Zgłoszenia</button>' +
+      '<button type="button" data-go="p14-umowy.html' + q + '"' + (active === 'umowa' ? ' class="active"' : '') + '>' + icon('contract') + 'Umowa</button></div>');
+    seg.addEventListener('click', function (e) { var b = e.target.closest('[data-go]'); if (b && !b.classList.contains('active')) location.href = b.getAttribute('data-go'); });
+    toolbar.insertBefore(seg, toolbar.firstChild);
+  }
+  // The Sprzedaż application has its own menu: deals and offers are its records, a project only links to them.
+  var SALES_NAV = [['dzis', 'Na dziś', 'check-square', 'p36-sprzedaz.html'], ['lejek', 'Lejek', 'gauge', 'p36-sprzedaz.html?scene=lejek'], ['szanse', 'Szanse', 'trending-up', 'p30-szanse.html'],
+    ['oferty', 'Oferty', 'file-text', 'p31-oferty.html'], ['akceptacje', 'Akceptacje', 'check', 'p36-sprzedaz.html?scene=akceptacje'], ['prognoza', 'Prognoza', 'activity', 'p36-sprzedaz.html?scene=prognoza']];
+  function renderSalesSide() {
+    side.innerHTML = '<div class="pj-resize" data-resize="side"></div>' +
+      '<header class="pj-side-head is-app"><span class="pj-side-title">Sprzedaż</span>' +
+      '<div class="pj-side-head-acts"><button class="pj-icon-btn is-sm" type="button" data-pj-toggle="side" aria-label="Zwiń menu Sprzedaży" data-tip="Zwiń menu Sprzedaży" data-kbd="Mod+\\">' + icon('panel-left') + '</button></div></header>' +
+      '<div class="pj-side-scroll">' + SALES_NAV.map(function (it) {
+        return navItem('sprzedaz:' + it[0], it[1], it[2], it[3]);
+      }).join('') + '</div>';
+    markNav();
   }
   function renderSide() {
     if (!side) return;
-    var p = D.project(S.project), f = D.facts, todo = (D.work[roleOf(D.me)] || D.work.pm).today.length;
+    if ($('.sidebar', app).getAttribute('data-active') === 'sprzedaz') { renderSalesSide(); return; }
+    var f = D.facts, todo = (D.work[roleOf(D.me)] || D.work.pm).today.length;
     side.innerHTML = '<div class="pj-resize" data-resize="side"></div>' +
-      '<header class="pj-side-head"><button class="pj-switch" type="button" data-pj-switch aria-haspopup="dialog" aria-expanded="false" aria-label="Przełącz projekt">' + switchHtml(p) + '</button>' +
-      '<div class="pj-side-head-acts"><button class="pj-icon-btn is-sm" type="button" data-pj-toggle="side" aria-label="Zwiń panel projektu" data-tip="Zwiń panel projektu" data-kbd="Mod+\\">' + icon('panel-left') + '</button>' +
-      '<button class="pj-icon-btn is-sm" type="button" data-menu="side" aria-label="Więcej" data-tip="Więcej">' + icon('more') + '</button></div></header>' +
+      '<header class="pj-side-head is-app"><span class="pj-side-title">Projekty</span>' +
+      '<div class="pj-side-head-acts"><button class="pj-icon-btn is-sm" type="button" data-menu="side" aria-label="Więcej" data-tip="Więcej">' + icon('more') + '</button>' +
+      '<button class="pj-icon-btn is-sm" type="button" data-pj-toggle="side" aria-label="Zwiń menu Projektów" data-tip="Zwiń menu Projektów" data-kbd="Mod+\\">' + icon('panel-left') + '</button></div></header>' +
       '<div class="pj-side-scroll">' +
-      sectionHtml('me', 'Dla mnie', navItem('moja-praca', 'Moja praca', 'check-square', 'p01-moja-praca.html', countHtml({ n: todo, tip: 'na dziś' })) +
-        navItem('skrzynka', 'Skrzynka', 'inbox', 'p27-skrzynka.html?projekt=' + p.id, countHtml({ n: f.inbox.unread, bind: 'inbox.unread', cls: 'is-alert', tip: 'nieprzeczytane w tym projekcie i w całej skrzynce' }))) +
-      sectionHtml('project', p.name, '<div data-pj="modules">' + modulesHtml(p) + '</div>') +
-      sectionHtml('org', 'Organizacja', navItem('org:projekty', 'Projekty', 'folder', 'p02-projekty.html', countHtml({ n: D.projects.length })) +
-        navItem('org:klienci', 'Umowy i SLA', 'contract', 'p14-umowy.html', countHtml({ n: f.contracts.count, bind: 'contracts.count', tip: 'umowy z częścią serwisową' })) +
-        navItem('org:sla', 'SLA', 'gauge', 'p15-sla.html', countHtml({ n: f.sla.open, bind: 'sla.open', cls: f.sla.breached ? 'is-bad' : '', tip: f.sla.atRisk + ' zagrożone, ' + f.sla.breached + ' przekroczone' })) +
-        navItem('org:psirt', 'PSIRT', 'shield-alert', 'p12-psirt.html?scene=lista', countHtml({ n: f.psirt.open, bind: 'psirt.open', cls: 'is-alert', tip: 'sprawy w toku' })) +
-        navItem('org:procedury', 'Procedury', 'workflow', 'p13-procedury.html', countHtml({ n: D.procedures.length })) +
-        navItem('org:integracje', 'Integracje', 'plug', 'p17-integracje.html')) +
-      '</div><div class="pj-side-foot">' + footHtml(p) + '</div>';
+      navItem('moja-praca', 'Moja praca', 'check-square', 'p01-moja-praca.html', countHtml({ n: todo, tip: 'na dziś' })) +
+      navItem('skrzynka', 'Skrzynka', 'inbox', 'p27-skrzynka.html?projekt=' + S.project, countHtml({ n: f.inbox.unread, bind: 'inbox.unread', cls: 'is-alert', tip: 'nieprzeczytane' })) +
+      '<div class="pj-side-sep"></div>' +
+      '<div class="pj-tree-line">' + navItem('org:projekty', 'Projekty', 'folder', 'p02-projekty.html', countHtml({ n: D.projects.length })) + chevHtml('root', treeState.root !== false, 'projekty') + '</div>' +
+      '<div class="pj-tree" data-pj="tree">' + projTreeHtml() + '</div>' +
+      navItem('org:zasoby', 'Zasoby', 'users', 'p40-zasoby.html') +
+      navItem('org:klienci', 'Umowy i SLA', 'contract', 'p14-umowy.html', countHtml({ n: f.contracts.count, bind: 'contracts.count', tip: 'umowy z częścią serwisową' })) +
+      navItem('org:sla', 'SLA', 'gauge', 'p15-sla.html', countHtml({ n: f.sla.open, bind: 'sla.open', cls: f.sla.breached ? 'is-bad' : '', tip: f.sla.atRisk + ' zagrożone, ' + f.sla.breached + ' przekroczone' })) +
+      navItem('org:psirt', 'PSIRT', 'shield-alert', 'p12-psirt.html?scene=lista', countHtml({ n: f.psirt.open, bind: 'psirt.open', cls: 'is-alert', tip: 'sprawy w toku' })) +
+      navItem('org:procedury', 'Procedury', 'workflow', 'p13-procedury.html', countHtml({ n: D.procedures.length })) +
+      navItem('org:integracje', 'Integracje', 'plug', 'p17-integracje.html') +
+      '</div>';
     markNav();
   }
   function markNav() {
@@ -765,7 +831,7 @@
         (ct ? '<dt>Umowa</dt><dd>' + esc(ct.id) + ' · ' + esc(ct.typeLabel) + '</dd><dt>Plan SLA</dt><dd>' + esc(D.plans[ct.plan].name) + '</dd>' : '') +
         '<dt>Kontakty umowy</dt><dd>' + e.contacts.map(function (x) { return esc(x.name) + ' <span class="pj-muted">(' + esc(x.role) + ')</span>'; }).join('<br>') + '</dd></div>';
     } else if (k === 'deal') {
-      out += '<div class="pj-props"><dt>Etap</dt><dd>' + esc(e.stage) + '</dd><dt>Wartość</dt><dd>' + F.int(e.value) + ' zł · ważona ' + F.int(e.weighted) + ' zł</dd><dt>Zamknięcie</dt><dd>' + F.date(e.close) + '</dd><dt>Następny krok</dt><dd>' + esc(e.next.what) + ' · ' + F.date(e.next.due) + '</dd></div>';
+      out += '<div class="pj-props"><dt>Etap</dt><dd>' + esc(e.stage) + '</dd><dt>Wartość</dt><dd>' + F.int(e.value) + ' zł · ważona ' + F.int(e.weighted) + ' zł</dd><dt>Zamknięcie</dt><dd>' + F.date(e.close) + '</dd>' + (e.next ? '<dt>Następny krok</dt><dd>' + esc(e.next.what) + ' · ' + F.date(e.next.due) + '</dd>' : '') + '</div>';
     } else if (k === 'offer') {
       out += '<div class="pj-props"><dt>Przychód</dt><dd>' + F.int(e.revenue) + ' zł</dd><dt>Stan</dt><dd>' + esc(e.state) + '</dd><dt>Data</dt><dd>' + F.date(e.date) + '</dd></div>';
     } else if (k === 'person') {
@@ -878,7 +944,9 @@
   function pickProject(id) {
     closePop();
     var p = D.project(id), key = root.getAttribute('data-nav') || '', href = null;
-    if (key === 'ustawienia') href = settingsHref(p);
+    if (!inProject()) { location.href = moduleHref('dane', p); return; }
+    if (key === 'kosz') href = 'p28-kosz.html?projekt=' + p.id;
+    else if (key === 'ustawienia') href = settingsHref(p);
     else if (key.indexOf('mod:') === 0 && id !== S.project) {
       var mod = key.slice(4), owner = mod === 'sbom' ? 'bezpieczenstwo' : mod;
       if (p.modules.indexOf(owner) >= 0) href = mod === 'sbom' ? (p.id === 'nextapp' ? 'p11-sbom.html' : 'p11-sbom.html?projekt=' + p.id) : moduleHref(mod, p);
@@ -891,18 +959,10 @@
     var p = D.project(id);
     if (!p) return;
     S.project = id;
-    var sw = $('[data-pj-switch]', side);
-    if (sw) sw.innerHTML = switchHtml(p);
-    var modsHost = $('[data-pj="modules"]', side);
-    if (modsHost) {
-      modsHost.innerHTML = modulesHtml(p);
-      var head = $('.pj-sec[data-sec="project"] .pj-sec-head span', side);
-      if (head) head.textContent = p.name;
-      var foot = $('.pj-side-foot', side);
-      if (foot) foot.innerHTML = footHtml(p);
-      var inboxLink = $('[data-nav-key="skrzynka"]', side);
-      if (inboxLink) inboxLink.setAttribute('href', 'p27-skrzynka.html?projekt=' + p.id);
-    }
+    var inboxLink = $('[data-nav-key="skrzynka"]', side);
+    if (inboxLink) inboxLink.setAttribute('href', 'p27-skrzynka.html?projekt=' + p.id);
+    renderProjTree();
+    renderTabs();
     markNav();
     bind(side);
     emit('project', p);
@@ -928,14 +988,44 @@
     var hit = tabRenderers.filter(function (r) { return String(t.id).indexOf(r[0]) === 0; })[0];
     return hit ? hit[1] : null;
   }
+  function modTabHtml(t, key) {
+    var on = t.key === key, alert = t.count && t.count.cls ? countHtml(t.count) : '';
+    var inner = icon(t.icon) + (t.fixed && !on ? '' : '<span class="pj-tab-title">' + esc(t.label) + '</span>') + alert;
+    if (on) return '<button class="pj-tab is-home is-mod' + (S.active === 'home' ? ' active' : '') + '" type="button" role="tab" data-tab="home" aria-selected="' + (S.active === 'home') + '">' + inner + '</button>';
+    var attrs = ' data-mod-key="' + t.key + '" data-mod-label="' + esc(t.label) + '" data-mod-icon="' + t.icon + '"' + (t.fixed ? ' data-tip="' + esc(t.label) + '" aria-label="' + esc(t.label) + '"' : '');
+    return t.href ? '<a class="pj-mtab' + (t.fixed ? ' is-fixed' : '') + '" href="' + t.href + '"' + attrs + '>' + inner + '</a>'
+      : '<button class="pj-mtab is-dim" type="button"' + attrs + ' data-mod-hint="' + esc(t.hint) + '" data-toast="' + esc(t.hint) + '" data-toast-tone="info">' + inner + '</button>';
+  }
   function renderTabs() {
     if (!tabsEl) return;
-    var list = $('.pj-tabs-list', tabsEl);
-    list.innerHTML = '<button class="pj-tab is-home' + (S.active === 'home' ? ' active' : '') + '" type="button" role="tab" data-tab="home" aria-selected="' + (S.active === 'home') + '">' + icon(homeTab.icon) + '<span class="pj-tab-title">' + esc(homeTab.title) + '</span></button>' +
+    var list = $('.pj-tabs-list', tabsEl), key = root.getAttribute('data-nav') || '', own = '', sw = $('[data-pj-switch]', tabsEl);
+    sw.hidden = !inProject();
+    if (inProject()) {
+      sw.innerHTML = switchHtml(D.project(S.project));
+      var tabs = projectTabs(D.project(S.project)), free = tabs.filter(function (t) { return !t.fixed; }), fixed = tabs.filter(function (t) { return t.fixed; });
+      own = free.map(function (t) { return modTabHtml(t, key); }).join('') +
+        '<button class="pj-mtab pj-tabs-more" type="button" data-menu="mods-more" aria-haspopup="menu" hidden>' + icon('more') + '<span class="pj-tab-title">Więcej</span></button>' +
+        fixed.map(function (t) { return modTabHtml(t, key); }).join('');
+    } else own = '<button class="pj-tab is-home' + (S.active === 'home' ? ' active' : '') + '" type="button" role="tab" data-tab="home" aria-selected="' + (S.active === 'home') + '">' + icon(homeTab.icon) + '<span class="pj-tab-title">' + esc(homeTab.title) + '</span></button>';
+    list.innerHTML = own +
       S.tabs.map(function (t) {
         return '<div class="pj-tab' + (S.active === t.id ? ' active' : '') + '" role="tab" tabindex="0" data-tab="' + esc(t.id) + '" aria-selected="' + (S.active === t.id) + '" title="' + esc(t.title) + '">' + icon(t.icon) +
           '<span class="pj-tab-title">' + esc(t.title) + '</span><button class="pj-tab-close" type="button" aria-label="Zamknij kartę ' + esc(t.title) + '">' + icon('x') + '</button></div>';
       }).join('');
+    fitTabs();
+  }
+  // Module tabs keep one order on every screen. Those that do not fit move under "Więcej", last first; when the tab of the
+  // current module would be one of them it takes the last visible place instead, so the leading tabs never change.
+  function fitTabs() {
+    var list = tabsEl && $('.pj-tabs-list', tabsEl), more = list && $('.pj-tabs-more', list);
+    if (!more) return;
+    var home = $('.pj-tab.is-mod', list), before = function (x, y) { return !!(x.compareDocumentPosition(y) & 4); };
+    if (home && home.__next) list.insertBefore(home, home.__next);
+    var mods = $$('.pj-mtab[data-mod-key]:not(.is-fixed)', list), i = mods.length;
+    mods.forEach(function (m) { m.hidden = false; });
+    more.hidden = true;
+    while (i > 0 && list.scrollWidth > list.clientWidth + 1) { more.hidden = false; mods[--i].hidden = true; }
+    if (home && i < mods.length && before(mods[i], home) && before(home, more)) { home.__next = home.__next || home.nextSibling; list.insertBefore(home, more); }
   }
   // .pj-tabs[data-new="off"] drops "+ Nowe" (platform screens); [data-side-tip] names the panel button ("Pokaż kategorie usług")
   function buildTabs() {
@@ -943,7 +1033,8 @@
     var sideTip = tabsEl.getAttribute('data-side-tip') || 'Pokaż panel projektu';
     tabsEl.innerHTML = '<button class="pj-icon-btn nav-toggle" type="button" aria-label="Menu TentaFlow" data-tip="Menu TentaFlow">' + icon('menu') + '</button>' +
       '<button class="pj-icon-btn" type="button" data-pj-toggle="side" aria-label="' + esc(sideTip) + '" data-tip="' + esc(sideTip) + '" data-kbd="Mod+\\">' + icon('panel-left') + '</button>' +
-      '<div class="pj-tabs-list" role="tablist" aria-label="Otwarte karty"></div><span class="pj-tabs-spacer"></span>' +
+      '<button class="pj-switch is-bar" type="button" data-pj-switch aria-haspopup="dialog" aria-expanded="false" aria-label="Przełącz projekt" data-tip="Przełącz projekt" hidden></button>' +
+      '<div class="pj-tabs-list" role="tablist" aria-label="Moduły projektu i otwarte karty"></div><span class="pj-tabs-spacer"></span>' +
       '<button class="pj-icon-btn" type="button" data-palette-open aria-label="Szukaj i przejdź" data-tip="Projekt, moduł, zadanie po kluczu, klient, komenda" data-kbd="Mod+K">' + icon('search') + '</button>' +
       (tabsEl.getAttribute('data-new') === 'off' ? '' : '<button class="btn btn-ghost btn-sm pj-tabs-new" type="button" data-menu="new" data-menu-align="end" aria-haspopup="menu">' + icon('plus') + 'Nowe</button>') +
       '<button class="pj-icon-btn" type="button" data-pj-toggle="ctx" aria-label="Pokaż panel kontekstu" data-tip="Pokaż panel kontekstu" data-kbd="Mod+Shift+\\">' + icon('panel-right') + '</button>';
@@ -956,6 +1047,9 @@
     S.active = saved.active && S.tabs.some(function (t) { return t.id === saved.active; }) ? saved.active : 'home';
     renderTabs();
     showTab();
+    // the strip is built before the panels get their widths, and a loaded font changes the tab widths
+    if (window.ResizeObserver) new ResizeObserver(fitTabs).observe(tabsEl);
+    if (doc.fonts && doc.fonts.ready) doc.fonts.ready.then(fitTabs);
   }
   // the title and icon of the screen's own tab, set by a scene (P07 Harmonogram); not stored, the scene sets it on every load
   function setHomeTab(o) {
@@ -1301,11 +1395,11 @@
   function dealView(d) {
     var co = D.company(d.company), p = D.project(d.project), offs = d.offers.map(D.offer).filter(Boolean);
     return { type: 'Szansa (Sprzedaż)', icon: 'trending-up', key: d.stage, title: d.title, sub: st('info', d.stage) + '<span>' + F.int(d.value) + ' zł · ' + d.probability + '%</span>',
-      menu: [{ label: 'Otwórz w module Szanse', icon: 'external', href: 'p30-szanse.html?projekt=' + d.project + '&szansa=' + d.id }],
+      menu: [{ label: 'Otwórz kartę szansy', icon: 'maximize', href: 'p37-szansa.html?szansa=' + d.id }, { label: 'Pokaż na tablicy szans', icon: 'board', href: 'p30-szanse.html?szansa=' + d.id }],
       tabs: [{ id: 'szansa', label: 'Szansa', render: function () {
-        return propsHtml([['Firma', co ? '<button class="pj-link" type="button" data-entity="company:' + co.id + '" data-peek="company:' + co.id + '">' + esc(co.name) + '</button>' : ''], ['Projekt', p ? esc(p.fullName) : ''],
+        return '<div class="pj-actions"><a data-same-tab class="btn btn-sm btn-primary" href="p37-szansa.html?szansa=' + d.id + '">' + icon('maximize') + 'Otwórz kartę szansy</a></div>' + propsHtml([['Firma', co ? '<button class="pj-link" type="button" data-entity="company:' + co.id + '" data-peek="company:' + co.id + '">' + esc(co.name) + '</button>' : ''], ['Projekt', p ? esc(p.fullName) : ''],
           ['Wartość', F.int(d.value) + ' zł' + (d.valueNote ? ' · ' + esc(d.valueNote) : '')], ['Ważona', F.int(d.weighted) + ' zł (' + d.probability + '%)'], ['Zamknięcie', F.date(d.close)], ['Właściciel', who(d.owner, { size: 'sm' })],
-          ['Następny krok', esc(d.next.what) + ' · ' + F.date(d.next.due)], ['Sygnał', d.signal ? esc(d.signal) : '']]) +
+          ['Następny krok', d.next ? esc(d.next.what) + ' · ' + F.date(d.next.due) : ''], ['Sygnał', d.signal ? esc(d.signal) : '']]) +
           '<section>' + secTitle('Zespół szansy', 'users', d.team.length) + d.team.map(function (t) { return '<div class="pj-who">' + avatar(t[0], { size: 'sm' }) + '<span>' + esc(personName(t[0])) + ' <span class="pj-muted">' + esc(t[1]) + '</span></span></div>'; }).join('') + '</section>' +
           '<section>' + secTitle('Osoby klienta', 'user', d.people.length) + d.people.map(function (k) { return rowHtml(k[0], { why: k[1] }); }).join('') + '</section>' +
           (offs.length ? '<section>' + secTitle('Oferty', 'file-text', offs.length) + offs.map(function (o) { return rowHtml('offer:' + o.id); }).join('') + '</section>' : '');
@@ -1316,9 +1410,9 @@
   function offerView(o) {
     var d = D.deal(o.deal), fin = canFinance();
     return { type: 'Oferta ' + o.version + ' (Sprzedaż)', icon: 'file-text', key: o.version, title: d.title + ' · oferta ' + o.version, sub: st(o.approval && o.approval.state === 'czeka' ? 'warn' : 'muted', o.state),
-      menu: [{ label: 'Otwórz w module Oferty', icon: 'external', href: 'p31-oferty.html?projekt=' + d.project + '&oferta=' + o.id }],
+      menu: [{ label: 'Otwórz kartę oferty', icon: 'maximize', href: 'p31-oferty.html?oferta=' + o.id }],
       tabs: [{ id: 'oferta', label: 'Oferta', render: function () {
-        return propsHtml([['Szansa', '<button class="pj-link" type="button" data-entity="deal:' + d.id + '">' + esc(d.title) + '</button>'], ['Data', F.date(o.date)], ['Przychód', F.int(o.revenue) + ' zł'],
+        return '<div class="pj-actions"><a data-same-tab class="btn btn-sm btn-primary" href="p31-oferty.html?oferta=' + o.id + '">' + icon('maximize') + 'Otwórz kartę oferty</a></div>' + propsHtml([['Szansa', '<button class="pj-link" type="button" data-entity="deal:' + d.id + '">' + esc(d.title) + '</button>'], ['Data', F.date(o.date)], ['Przychód', F.int(o.revenue) + ' zł'],
           ['Koszt', fin ? F.int(o.cost) + ' zł' : ''], ['Marża', fin ? String(o.margin).replace('.', ',') + '%' : ''], ['Akceptacja', o.approval ? esc(o.approval.proc) + ': ' + esc(personName(o.approval.approver)) + ' · ' + esc(o.approval.state) : ''], ['Zmiany', o.changes ? esc(o.changes) : '']]) +
           '<table class="pj-matrix"><thead><tr><th>Pozycja</th><th>Ilość</th><th>Cena</th></tr></thead><tbody>' + o.lines.map(function (l) { return '<tr><td>' + esc(l.what) + '</td><td>' + l.qty + ' ' + esc(l.unit) + '</td><td>' + F.int(l.price) + ' zł</td></tr>'; }).join('') + '</tbody></table>' +
           (fin ? '' : '<div class="pj-muted">Marżę i koszty widzą funkcje z dostępem do finansów.</div>');
@@ -1327,7 +1421,7 @@
   function activityView(a) {
     var k = ACT_KIND[a.type] || ['activity', a.type], w = a.who ? D.entity(a.who) : null, proj = D.project(a.project);
     return { type: 'Aktywność · ' + k[1], icon: k[0], title: a.title, sub: a.state === 'zaplanowana' ? st('info', 'zaplanowana') : a.state === 'pominieta' ? st('muted', 'pominięta') : st('ok', 'wykonana'),
-      menu: [{ label: 'Otwórz w module Aktywności', icon: 'external', href: 'p32-aktywnosci.html?projekt=' + a.project }],
+      menu: proj ? [{ label: 'Otwórz w module Aktywności', icon: 'external', href: 'p32-aktywnosci.html?projekt=' + a.project }] : undefined,
       tabs: [{ id: 'aktywnosc', label: 'Aktywność', render: function () {
         return propsHtml([['Kiedy', F.dt(a.at)], ['Z kim', w ? '<button class="pj-link" type="button" data-entity="' + esc(a.who) + '" data-peek="' + esc(a.who) + '">' + esc(w.name) + '</button>' : ''], ['Kto', a.by ? who(a.by, { size: 'sm' }) : ''],
           ['Kierunek', a.dir ? (a.dir === 'in' ? 'przychodzący' : 'wychodzący') : ''], ['Projekt', proj ? esc(proj.fullName) : ''], ['Notatka', a.note ? esc(a.note) : '']]) +
@@ -1831,21 +1925,13 @@
     if (kind === 'ticket') { var cp = D.project(S.project); location.href = 'p15-sla.html?scene=nowe' + (cp && cp.client ? '&projekt=' + cp.id : ''); return null; }
     if (kind === 'psirt') { location.href = 'p12-psirt.html?scene=nowa'; return null; }
     if (kind === 'finding') { location.href = 'p10-podatnosci.html?scene=reczne'; return null; }
-    var p = D.project(S.project), body, title, ic, next;
-    var people = [['', 'według reguły kroku']].concat(D.people.map(function (x) { return [x.id, x.name + ' · ' + x.fn]; }));
-    if (kind === 'task') {
-      title = 'Nowe zadanie'; ic = 'board'; next = (p.key || 'NA') + '-237';
-      body = '<div class="pj-form"><label>Tytuł</label><input class="input" name="title" autofocus placeholder="Co trzeba zrobić?"><label>Typ</label>' + selectHtml('type', [['feature', 'Funkcjonalność'], ['bug', 'Błąd'], ['tech', 'Techniczne'], ['security', 'Bezpieczeństwo']], preset.type || 'feature') +
-        '<span class="pj-form-hint" data-proc-hint>Procedura: ' + (preset.type === 'bug' ? 'Obsługa błędu v4' : 'Rozwój funkcji v3') + '</span><label>Projekt</label>' + selectHtml('project', D.projects.map(function (x) { return [x.id, x.name]; }), p.id) + '<label>Przypisz</label>' + selectHtml('who', people, '') + '</div>';
-    } else if (kind === 'item') {
-      title = 'Dodaj element danych'; ic = 'database';
-      body = '<div class="pj-form"><label>Rodzaj</label>' + selectHtml('kind', ['Pliki', 'Folder', 'Repozytorium', 'Strona WWW', 'Specyfikacja API', 'Z Notatek', 'Nagranie'], preset.kind || 'Pliki') + '<label>Adres lub plik</label><input class="input" name="title" autofocus placeholder="https://… albo przeciągnij pliki na tabelę Dane"><label>Etykiety</label><input class="input" name="labels" placeholder="np. specyfikacja, 2.5"><label>Poufne</label><span class="toggle-row"><span class="toggle" role="switch" aria-checked="false" tabindex="0" data-switch></span>tylko model lokalny</span></div>';
-    } else return;
+    // the one full task window lives in newtask.js (type -> procedure, project, assignee, sprint, ticket, attachments)
+    if (kind === 'task') return PJ.newTask(preset);
+    if (kind !== 'item') return null;
+    var title = 'Dodaj element danych', ic = 'database';
+    var body = '<div class="pj-form"><label>Rodzaj</label>' + selectHtml('kind', ['Pliki', 'Folder', 'Repozytorium', 'Strona WWW', 'Specyfikacja API', 'Z Notatek', 'Nagranie'], preset.kind || 'Pliki') + '<label>Adres lub plik</label><input class="input" name="title" autofocus placeholder="https://… albo przeciągnij pliki na tabelę Dane"><label>Etykiety</label><input class="input" name="labels" placeholder="np. specyfikacja, 2.5"><label>Poufne</label><span class="toggle-row"><span class="toggle" role="switch" aria-checked="false" tabindex="0" data-switch></span>tylko model lokalny</span></div>';
     var w = openWindow({ title: title, icon: ic, body: body, foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-create>' + icon('check') + (kind === 'item' ? 'Dodaj' : 'Utwórz') + '</button>',
       onOpen: function (bd) {
-        var typeSel = $('select[name="type"]', bd), hint = $('[data-proc-hint]', bd), titleIn = $('[name="title"]', bd);
-        if (preset.title && titleIn) titleIn.value = preset.title;
-        if (typeSel) typeSel.addEventListener('change', function () { hint.textContent = 'Procedura: ' + ({ feature: 'Rozwój funkcji v3', tech: 'Rozwój funkcji v3', bug: 'Obsługa błędu v4', security: 'Podatność (PSIRT, CRA) v2' }[typeSel.value]); });
         $$('[data-switch]', bd).forEach(function (s) { s.addEventListener('click', function () { var on = !s.classList.contains('on'); s.classList.toggle('on', on); s.setAttribute('aria-checked', String(on)); }); });
         $('[data-create]', bd).addEventListener('click', function () {
           var t = ($('[name="title"]', bd).value || '').trim();
@@ -1853,9 +1939,9 @@
           w.close();
           var kindSel = $('[name="kind"]', bd), conf = $('[data-switch].on', bd);
           // a screen that shows the new object answers with its own toast and undo (d.handled); otherwise undo reverts through the event
-          var d = { kind: kind, key: next, title: t, sub: kindSel ? kindSel.value : null, conf: !!conf, project: S.project };
+          var d = { kind: kind, title: t, sub: kindSel ? kindSel.value : null, conf: !!conf, project: S.project };
           emit('created', d);
-          if (!d.handled) toast(kind === 'item' ? 'Dodano element „' + t + '”: czeka na przetworzenie' : 'Utworzono ' + next + ': ' + t, { undo: function () { emit('created-undo', d); toast('Cofnięto: ' + (kind === 'item' ? t : next), { tone: 'info' }); } });
+          if (!d.handled) toast('Dodano element „' + t + '”: czeka na przetworzenie', { undo: function () { emit('created-undo', d); toast('Cofnięto: ' + t, { tone: 'info' }); } });
         });
       } });
   }
@@ -1983,7 +2069,7 @@
       t.cursor = t.view.map(idOf).indexOf(id);
       if (ao.scroll !== false && t.cursor >= 0) {
         var top = t.cursor * rowH + 32;
-        if (top - 32 < scroller.scrollTop) scroller.scrollTop = top - 32; else if (top + rowH > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = top + rowH - scroller.clientHeight;
+        if (top - 32 < scroller.scrollTop) scroller.scrollTop = top - 32; else if (top + rowH > scroller.scrollTop + scroller.clientHeight) scroller.scrollTop = Math.ceil((top + rowH - scroller.clientHeight) / rowH) * rowH;
       }
       redraw();
       var r = t.view[t.cursor] || t.rows.filter(function (x) { return idOf(x) === id; })[0];
@@ -2006,6 +2092,12 @@
       var tr = e.target.closest('.pj-tr');
       if (!tr) return;
       var id = tr.getAttribute('data-id');
+      // The second click of a double click opens the row fully, like Enter. The first click redraws the row, so the browser
+      // sends no dblclick event; the click count is the only signal.
+      if (e.detail === 2 && o.onEnter && !e.target.closest('button, a, input, [data-sel]')) {
+        var hit = t.view.filter(function (x) { return String(idOf(x)) === id; })[0];
+        if (hit && !hit.__group) { o.onEnter(hit); return; }
+      }
       if (e.target.closest('[data-sel]') || e.shiftKey && lastClicked !== null) {
         if (e.shiftKey && lastClicked !== null) {
           var ids = t.view.map(idOf), a = ids.indexOf(lastClicked), b = ids.indexOf(id);
@@ -2194,10 +2286,14 @@
       { sep: true }, { label: 'Projekt', icon: 'folder', href: 'p35-nowy-projekt.html' }];
   });
   registerMenu('side', function () {
-    return [{ label: 'Ustawienia projektu', icon: 'settings', href: S.project === 'nextapp' ? 'p04-ustawienia.html' : 'p04-ustawienia.html?projekt=' + S.project },
-      { label: 'Kosz projektu', icon: 'trash', href: 'p28-kosz.html?projekt=' + S.project },
-      { label: 'Wszystkie projekty', icon: 'folder', href: 'p02-projekty.html' }, { label: 'Skróty klawiaturowe', icon: 'zap', run: shortcuts }, { sep: true },
+    return [{ label: 'Skróty klawiaturowe', icon: 'zap', run: shortcuts }, { sep: true },
       { label: 'Przywróć układ', icon: 'refresh', run: resetLayout }];
+  });
+  registerMenu('mods-more', function (anchor) {
+    return $$('.pj-mtab[data-mod-key][hidden]', anchor.parentNode).map(function (m) {
+      var hint = m.getAttribute('data-mod-hint');
+      return { label: m.getAttribute('data-mod-label'), icon: m.getAttribute('data-mod-icon'), href: hint ? null : m.getAttribute('href'), disabled: hint || null };
+    });
   });
   registerMenu('inbox', function () {
     return [{ header: 'Skrzynka' }].concat(D.inbox.map(function (n) {
@@ -2524,6 +2620,8 @@
     if ((n = t.closest('.pj-tab'))) { if (t.closest('.pj-tab-close')) closeTab(n.getAttribute('data-tab')); else activateTab(n.getAttribute('data-tab')); return; }
     if ((n = t.closest('[data-pj-toggle]'))) { var w = n.getAttribute('data-pj-toggle'); if (w === 'side') toggleSide(); else if (w === 'ctx') toggleCtx(); else toggleNav(); return; }
     if ((n = t.closest('[data-pj-switch]'))) { openPop(n); return; }
+    if ((n = t.closest('[data-tree-toggle]'))) { toggleTree(n.getAttribute('data-tree-toggle')); return; }
+    if ((n = t.closest('[data-tree-pick]'))) { pickProject(n.getAttribute('data-tree-pick')); return; }
     if ((n = t.closest('[data-ctx-open-tab]'))) { var v = ctxState.view; if (v && v.ref) openTab({ ref: v.ref }); else if (v && v.openTab) openTab(v.openTab); return; }
     if ((n = t.closest('[data-ctx-menu]'))) { var cv = ctxState.view; openMenu(n, cv && cv.menu ? (typeof cv.menu === 'function' ? cv.menu() : cv.menu) : MENUS.item(n, cv && cv.ref), { align: 'end' }); return; }
     if ((n = t.closest('[data-ctx-tab]'))) { setCtxTab(n.getAttribute('data-ctx-tab')); return; }
@@ -2597,8 +2695,8 @@
     var label = mod ? mod.label : (homeTab && homeTab.title) || 'Ten widok', first = D.project(only.split(',')[0]);
     root.setAttribute('data-out-of-scope', '');
     work.insertAdjacentHTML('beforeend', '<div class="pj-scope-empty"><div class="pj-empty">' + icon(mod ? mod.icon : 'folder') + '<b>' + esc(label) + ' · ' + esc(p.fullName) + '</b>' +
-      '<span>Projekt nie ma jeszcze danych w tym module. Moduł pokazujemy w zestawie na projekcie ' + esc(first.name) + '.</span>' +
-      '<div class="pj-actions"><a class="btn btn-sm" href="' + esc((location.pathname.split('/').pop() || '') + '?projekt=' + first.id) + '" data-same-tab>' + icon('folder') + 'Pokaż na projekcie ' + esc(first.name) + '</a></div></div></div>');
+      '<span>' + (mod && p.modules.indexOf(mod.id) < 0 ? 'Moduł jest wyłączony w tym projekcie. Włączysz go w Ustawieniach projektu, w sekcji Moduły.' : 'Projekt nie ma jeszcze danych w tym module.') + ' Moduł pokazujemy w zestawie na projekcie ' + esc(first.name) + '.</span>' +
+      '<div class="pj-actions">' + (mod && p.modules.indexOf(mod.id) < 0 ? '<a class="btn btn-sm btn-primary" href="p04-ustawienia.html?projekt=' + esc(p.id) + '">' + icon('settings') + 'Moduły projektu</a>' : '') + '<a class="btn btn-sm" href="' + esc((location.pathname.split('/').pop() || '') + '?projekt=' + first.id) + '" data-same-tab>' + icon('folder') + 'Pokaż na projekcie ' + esc(first.name) + '</a></div></div></div>');
   })();
   $$('.pj-resize', root).forEach(bindResize);
   applyWidths();
@@ -2613,11 +2711,11 @@
     scene: scene, on: function (n, fn) { (listeners[n] = listeners[n] || []).push(fn); }, off: function (n, fn) { listeners[n] = (listeners[n] || []).filter(function (f) { return f !== fn; }); },
     toast: toast, menu: openMenu, closeMenu: closeMenu, registerMenu: registerMenu, itemMenu: itemMenu, window: openWindow, closeWindow: closeWindow,
     openTab: openTab, closeTab: closeTab, activateTab: activateTab, ctx: setCtx, ctxTab: setCtxTab, showEntity: showEntity, palette: openPalette, closePalette: closePalette,
-    setProject: setProject, project: function () { return D.project(S.project); }, bp: function () { return S.bp; },
-    setMe: function (id) { if (!D.person(id)) return; D.me = id; renderMe(); var todo = (D.work[roleOf(id)] || D.work.pm).today.length, c = $('[data-nav-key="moja-praca"] .pj-nav-count', side); if (c) c.textContent = todo; emit('me', D.person(id)); },
+    setProject: setProject, project: function () { return D.project(S.project); }, level: level, bp: function () { return S.bp; },
+    setMe: function (id) { id = JAKO || id; if (!D.person(id)) return; D.me = id; renderMe(); var todo = (D.work[roleOf(id)] || D.work.pm).today.length, c = $('[data-nav-key="moja-praca"] .pj-nav-count', side); if (c) c.textContent = todo; emit('me', D.person(id)); },
     me: function () { return D.person(D.me); },
-    toggleSide: toggleSide, toggleCtx: toggleCtx, toggleNav: toggleNav, resetLayout: resetLayout, setNav: function (key) { root.setAttribute('data-nav', key); markNav(); },
-    table: table, tableByName: tableByName, filterChips: filterChips, command: command, runCommand: runCommand, newItem: newItem,
+    toggleSide: toggleSide, toggleCtx: toggleCtx, toggleNav: toggleNav, resetLayout: resetLayout, slaViews: slaViews, setNav: function (key) { root.setAttribute('data-nav', key); markNav(); renderProjTree(); renderTabs(); },
+    table: table, tableByName: tableByName, filterChips: filterChips, command: command, runCommand: runCommand, newItem: newItem, emit: emit, typeIcon: typeIcon, procOfType: procOfType, stepRule: stepRule,
     clock: clock, clockCards: clockCards, procHtml: procHtml, procDiagram: procDiagram, procHighlight: procHighlight,
     diagramView: diagramView, procLegendHtml: procLegendHtml, bindProcLegend: bindProcLegend, setHomeTab: setHomeTab,
     effectsWindow: effectsWindow, impactWindow: impactWindow, tabRenderer: tabRenderer, canApp: canApp, registerItemTabs: registerItemTabs, md: md, deleteItemWindow: deleteItemWindow, setInboxCount: setInboxCount,
@@ -2626,4 +2724,10 @@
     ui: { get: function (k, fb) { return saved[k] === undefined ? fb : saved[k]; }, set: function (k, v) { var p = {}; p[k] = v; persist(p); } },
     esc: esc, fold: fold, fuzzy: fuzzy, highlight: highlight, plural: plural, copy: copy, kbd: kbd, el: el
   };
+  // the shared "Nowe zadanie" window (PJ.newTask) loads in order, before the screen's own script, so every screen can open it synchronously
+  (function () {
+    var me = doc.currentScript, base = me && me.src ? me.src.replace(/pj\.js(\?.*)?$/, '') : 'shared/';
+    var css = doc.createElement('link'); css.rel = 'stylesheet'; css.href = base + 'newtask.css?v=1'; doc.head.appendChild(css);
+    doc.write('<script src="' + base + 'newtask.js?v=1"><\/script>');
+  })();
 })();

@@ -1722,6 +1722,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ResOrganizationsOnNode { .. } => {
                 "IamOrganizationsOnNodeResponse"
             }
+            tentaflow_protocol::IamPayload::ReqOrganizationMembers { .. } => {
+                "IamOrganizationMembersRequest"
+            }
+            tentaflow_protocol::IamPayload::ResOrganizationMembers { .. } => {
+                "IamOrganizationMembersResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqSetOrganizationMember { .. } => {
+                "IamSetOrganizationMemberRequest"
+            }
+            tentaflow_protocol::IamPayload::ReqRemoveOrganizationMember { .. } => {
+                "IamRemoveOrganizationMemberRequest"
+            }
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",

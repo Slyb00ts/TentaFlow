@@ -8119,6 +8119,22 @@ pub struct OrganizationOverview {
     /// `topics`, `bytes` and `nodes`.
     #[serde(default)]
     pub unanswered: Vec<String>,
+    /// Labels of the nodes that answered from an older build, which cannot
+    /// say what they hold: missing from the numbers as well, but running.
+    #[serde(default)]
+    pub outdated: Vec<String>,
+}
+
+/// A member of an organization, as the page "Organizations" lists it.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct OrganizationMember {
+    pub user_id: String,
+    /// Empty for an account this node does not know (yet).
+    pub username: String,
+    pub display_name: String,
+    /// The name of the role, one of `ResOrganizationMembers::roles` unless it
+    /// was given some other way.
+    pub role: String,
 }
 
 /// How far the deletion of an organization is, over every node.
@@ -8412,6 +8428,28 @@ pub enum IamPayload {
     },
     ResOrganizationsOnNode {
         orgs: Vec<OrganizationOnNode>,
+    },
+    /// The members of an organization and the names of the roles the page
+    /// gives (`tentaflow-cli org members`).
+    ReqOrganizationMembers {
+        org_id: String,
+    },
+    ResOrganizationMembers {
+        members: Vec<OrganizationMember>,
+        roles: Vec<String>,
+    },
+    /// Adds a user to an organization with the role named `role`, or gives a
+    /// member that role instead of the one they have (`tentaflow-cli org
+    /// invite`).
+    ReqSetOrganizationMember {
+        org_id: String,
+        user_id: String,
+        role: String,
+    },
+    /// `tentaflow-cli org remove`.
+    ReqRemoveOrganizationMember {
+        org_id: String,
+        user_id: String,
     },
 }
 

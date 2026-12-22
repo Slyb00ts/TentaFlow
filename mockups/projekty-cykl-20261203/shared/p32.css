@@ -7,8 +7,9 @@
 .p32-types { flex-shrink: 0; }
 .p32-types button { padding: 4px 8px; }
 .p32-what { flex: 1; min-width: 120px; font-size: 12px; }
+.p32-typename { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .p32-sel { width: auto; max-width: 170px; font-size: 12px; }
-.p32-when { width: 172px; font-size: 12px; }
+.p32-when { width: 124px; font-size: 12px; }
 @container pjwork (max-width: 980px) { .p32-when { width: 150px; } .p32-sel { max-width: 130px; } }
 @container pjwork (max-width: 820px) { .p32-compose { flex-wrap: wrap; } .p32-what { flex-basis: 100%; order: 2; } }
 

@@ -105,7 +105,8 @@
           : '<a class="btn btn-ghost btn-sm" href="p09-testy.html?scene=weryfikacja">' + icon('bot') + '<span class="pj-btn-text">Do weryfikacji (P09)</span></a><button class="btn btn-primary" type="button" data-p23-rerun="' + r.plan + '">' + icon('play') + '<span class="pj-btn-text">Uruchom ponownie</span></button>');
       return;
     }
-    bar.innerHTML = segHtml(view) +
+    var ACT = 'p23';
+    bar.innerHTML = '<div class="segmented p-tsplit" role="group" aria-label="Dział testów"><button type="button" data-testy-go="p23-testy.html"' + (ACT === 'p23' ? ' class="active"' : '') + ' data-tip="Plany, przebiegi i pokrycie ekranów agentów testujących">' + icon('bot') + 'Agenci</button><button type="button" data-testy-go="p09-testy.html"' + (ACT === 'p09' ? ' class="active"' : '') + ' data-tip="Runda testów kandydata wydania: kryteria wyjścia, retesty, kolejka Do weryfikacji">' + icon('flask') + 'Runda <span class="p-tsplit-l">wydania</span></button></div><span class="p-tsplit-sep"></span>' + segHtml(view) +
       (view !== 'pokrycie' ? '<label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p23-search placeholder="' + (view === 'plany' ? 'Szukaj planu' : 'Szukaj przebiegu') + '" aria-label="Szukaj" autocomplete="off" spellcheck="false"></label>' : '<span class="pj-toolbar-meta">ostatnie 7 dni · ' + plStr(RUNS.length, 'przebieg', 'przebiegi', 'przebiegów') + '</span>') +
       '<span class="pj-toolbar-spacer"></span><button class="btn btn-primary" type="button" data-p23-new>' + icon('plus') + '<span class="pj-btn-text">Nowy plan</span></button>';
   }
@@ -498,6 +499,7 @@
   doc.addEventListener('click', function (e) {
     if (!e.target.closest) return;
     var b;
+    if ((b = e.target.closest('[data-testy-go]'))) { if (!b.classList.contains('active')) location.href = b.getAttribute('data-testy-go'); return; }
     if ((b = e.target.closest('[data-p23-view]'))) { setView(b.getAttribute('data-p23-view')); return; }
     if (e.target.closest('[data-p23-new]')) { planWindow(null); return; }
     if (e.target.closest('[data-p23-results]')) { setView('run', RUNS[0].id); return; }

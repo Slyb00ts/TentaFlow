@@ -1278,9 +1278,11 @@ fn field_to_sql(value: &FieldValue) -> LedgerResult<rusqlite::types::Value> {
 // =============================================================================
 
 /// Ledger scope of every TentaVM capture: the DEFAULT organization, not the
-/// row's own `org_id`. `ensure_default_core_sync_policies` seeds policies under
-/// the default org only, so a capture minted anywhere else would resolve to zero
-/// targets and sit in the outbox forever. The row's real `org_id` travels as a
+/// row's own `org_id`. The default organization's core policies and access rows
+/// decide which nodes receive it, the same nodes for every organization. Under
+/// the row's own organization its policies and access rows would decide instead
+/// (one with a `local_only` policy keeps everything at home), so moving the
+/// scope would change who gets these rows. The row's real `org_id` travels as a
 /// field, and that is what the receiver writes - the same arrangement Code
 /// Studio, Flow Builder and RBAC use.
 const CAPTURE_ORG_ID: &str = crate::services::org::DEFAULT_ORG_ID;

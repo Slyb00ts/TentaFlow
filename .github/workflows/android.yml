@@ -12,16 +12,10 @@
 # =============================================================================
 name: android
 
+# Builds run for a release only: release.yml calls this one.
 on:
   workflow_call:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'tentaflow-mobile/**'
-      - 'scripts/native-libs/**'
-      - 'scripts/versions.env'
-      - 'scripts/lib/versions.sh'
-      - '.github/workflows/android.yml'
 
 jobs:
   build:
