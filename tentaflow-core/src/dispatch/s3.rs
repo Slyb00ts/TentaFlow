@@ -4011,6 +4011,9 @@ macro_rules! s3_handler_entry {
     };
 }
 
+// A request for one bucket goes by the name of the request in it, so only one
+// put in another carries this name. The handler refuses it.
+s3_handler_entry!("S3BoundRequest", "tentaflow_ws_handler_s3_bound");
 s3_handler_entry!("S3NodeStatusRequest", "tentaflow_ws_handler_s3_node_status");
 s3_handler_entry!(
     "S3NodeSettingsSetRequest",
