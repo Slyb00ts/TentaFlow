@@ -17,7 +17,8 @@ The bot never picks models or flows: every speech segment is one `ModelPayload::
 pipeline (`stt_alias`/`llm_alias`/`tts_alias`/`flow_id`, migration 131, default flow
 `MEETING_BOT_FLOW_ID`) read from the session row. Raw PCM is wrapped into WAV for STT, the
 meeting context (active speaker, roster, last transcripts) is the trigger's `input_0`, meta
-follows the envelope contract (`output_audio`, `model`, `stt_model`, `tts_model`, `format=pcm`).
+follows the envelope contract (`output_audio`, `model`, `stt_model`, `tts_model`, `format=wav`:
+only the WAV header carries the TTS engine's sample rate; Core resamples to the bot's 16 kHz).
 Chunk order: `Transcript` (recorded + diarized BEFORE the first token), `TextDelta`, `AudioChunk`,
 `Done`. The first 32 bytes of text are held back for the `<NO_RESPONSE>` marker - on a hit the
 execution is cancelled and nothing (no held audio) reaches the meeting. Only
