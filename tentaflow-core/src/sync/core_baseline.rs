@@ -1443,11 +1443,13 @@ fn import_baseline_tx(
     donor_org_id: &str,
     local_node_id: &str,
 ) -> LedgerResult<BaselineImportReport> {
+    use crate::sync::core_registry::{descriptor_for_kind, CoreSyncResourceKind as Kind};
     let map_err = |e: rusqlite::Error| SyncLedgerError::Runtime(e.to_string());
     let mut report = BaselineImportReport {
         donor_org_id: donor_org_id.to_string(),
         ..Default::default()
     };
+    let versions = donor_versions(snapshot);
 
     // Donor user_id-y, ktore sa UPRZYWILEJOWANE: `is_admin=1` albo zwiazane z
     // rola org-admina (membership w org dawcy z rola o uprawnieniu `org.admin`).
@@ -1477,8 +1479,15 @@ fn import_baseline_tx(
 
     // Lokalni (joinera) userzy PRZED importem - uzywane do remapu i kolizji.
     let local_users = read_local_users(tx)?;
+    // Before the donor's rows come in and before it takes rights away.
+    let administrators = active_administrators(tx, &map_err)?;
 
-    let kept = remove_what_the_donor_deleted(tx, snapshot, &map_err)?;
+    // The id this node's writes go out under, which the reseed states a stored
+    // version at as it is.
+    let own = crate::sync::core_materializer::local_stamp(tx)
+        .map_err(map_err)?
+        .node_id;
+    let mut kept = remove_what_the_donor_deleted(tx, snapshot, &versions, &own, &map_err)?;
 
     // (b) Kolizje UNIQUE: dawca wygrywa. Najpierw rozsuwamy kolidujace UNIQUE
     // wartosci po stronie joinera (zanim wstawimy wiersze dawcy), aby INSERT
@@ -1492,7 +1501,9 @@ fn import_baseline_tx(
     end_what_the_donor_removed(tx, snapshot, donor_org_id, &map_err)?;
 
     // (c) Remap lokalnych danych joinera do org dawcy. Email-match mapuje na
-    // usera dawcy; inaczej user joinera dolacza jako nowy czlonek org dawcy.
+    // usera dawcy; inaczej user joinera dolacza jako nowy czlonek org dawcy,
+    // chyba ze dawca je usunal.
+    let mut removed_an_administrator = false;
     for local in &local_users {
         // Lokalny user dawcy (np. lokalny wpis o tym samym id) nie jest remapowany.
         if donor_ids.contains(local.id.as_str()) {
@@ -1511,31 +1522,64 @@ fn import_baseline_tx(
             // user dawcy - przepinamy dane joinera na id dawcy, lokalny wiersz
             // joinera znika.
             remap_user_owned_rows(tx, &local.id, donor_id, donor_org_id, &map_err)?;
-        } else {
-            // Nowy czlowiek (rozny email, ALBO email rowny kontu uprzywilejowanemu
-            // dawcy - wtedy nie merguje, zostaje osobny; loguj WARN). Zostaje
-            // wlasnym userem, ale staje sie czlonkiem org dawcy z najmniej
-            // uprzywilejowana rola.
-            if let Some(email) = local_email {
-                if snapshot.user_accounts.iter().any(|u| {
-                    privileged_donor_ids.contains(u.id.as_str())
-                        && u.email.as_deref().map(str::trim) == Some(email)
-                }) {
-                    warn!(
-                        local_user = %local.id,
-                        "baseline import: joiner email matches a PRIVILEGED donor account; \
-                         refusing identity merge, joiner stays a separate member (admin-takeover guard)"
-                    );
-                }
+            continue;
+        }
+        // The donor has the version of the account and not the account: it
+        // deleted it. Only after the merge by e-mail, or an account that went
+        // into one of the donor's would count as deleted.
+        let account = descriptor_for_kind(Kind::UserAccount).resource_type;
+        let deletion = versions.get(&(account, local.id.as_str())).copied();
+        if let Some(deleted_at) = deletion {
+            if remove_an_account_the_donor_deleted(tx, &local.id, deleted_at, &mut kept, &map_err)?
+            {
+                removed_an_administrator |= administrators.contains(&local.id);
+                continue;
             }
-            report.users_joined_donor_org += 1;
-            attach_local_user_to_donor_org(tx, &local.id, donor_org_id, snapshot, &map_err)?;
+        }
+        // Nowy czlowiek (rozny email, ALBO email rowny kontu uprzywilejowanemu
+        // dawcy - wtedy nie merguje, zostaje osobny; loguj WARN). Zostaje
+        // wlasnym userem, ale staje sie czlonkiem org dawcy z najmniej
+        // uprzywilejowana rola.
+        if let Some(email) = local_email {
+            if snapshot.user_accounts.iter().any(|u| {
+                privileged_donor_ids.contains(u.id.as_str())
+                    && u.email.as_deref().map(str::trim) == Some(email)
+            }) {
+                warn!(
+                    local_user = %local.id,
+                    "baseline import: joiner email matches a PRIVILEGED donor account; \
+                     refusing identity merge, joiner stays a separate member (admin-takeover guard)"
+                );
+            }
+        }
+        report.users_joined_donor_org += 1;
+        attach_local_user_to_donor_org(tx, &local.id, donor_org_id, snapshot, &map_err)?;
+        if deletion.is_some() {
+            // Changed here after the donor deleted it: it comes back to the
+            // donor with its groups and its membership of the organization.
+            let membership = descriptor_for_kind(Kind::OrgMembership).resource_type;
+            let id = crate::sync::resource_id::org_membership_resource_id(donor_org_id, &local.id);
+            if let Some(removed_at) = versions.get(&(membership, id.as_str())) {
+                kept.insert((membership, id), just_above(removed_at, &own));
+            }
+            let groups = "SELECT group_id, user_id FROM group_members WHERE user_id = ?1";
+            carry_members(tx, &versions, groups, &local.id, &own, &mut kept, &map_err)?;
         }
     }
 
     // Po remapie usuwamy lokalne org_memberships/profile wskazujace na orgi inne
     // niz dawcy (joiner nie ma juz wlasnej org - wchlonal org dawcy).
     drop_foreign_org_rows(tx, donor_org_id, &map_err)?;
+    // Deleting the account that held it must not lock this node out. The donor
+    // brings its own administrators, so this refuses only a donor that has none
+    // active; the joiner stays as it was.
+    if removed_an_administrator && active_administrators(tx, &map_err)?.is_empty() {
+        return Err(SyncLedgerError::Runtime(
+            "baseline import: the donor deleted the administrators of this node and brings no \
+             active administrator of its own; refusing the import"
+                .into(),
+        ));
+    }
     take_over_row_versions(tx, snapshot, &kept, local_node_id, &map_err)?;
     for org_id in std::collections::BTreeSet::from([donor_org_id, DEFAULT_ORG_ID]) {
         db::repository::bump_sync_permission_epoch_with_conn(tx, org_id)
@@ -1545,9 +1589,21 @@ fn import_baseline_tx(
     Ok(report)
 }
 
-/// The local versions of rows the donor has deleted and this node keeps, by
-/// kind and id.
+/// The versions the rows the donor has deleted and this node keeps go out at,
+/// by kind and id, and those of what went there only with them.
 type KeptVersions = BTreeMap<(&'static str, String), HybridLogicalTimestamp>;
+
+/// The versions the snapshot carries, of the rows it has and of those the donor
+/// deleted, by kind and id.
+type DonorVersions<'a> = BTreeMap<(&'a str, &'a str), &'a HybridLogicalTimestamp>;
+
+fn donor_versions(snapshot: &BaselineSnapshot) -> DonorVersions<'_> {
+    snapshot
+        .row_versions
+        .iter()
+        .map(|v| ((v.resource_type.as_str(), v.resource_id.as_str()), &v.hlc))
+        .collect()
+}
 
 /// Deletes the rows the donor has deleted. A snapshot that carries the version
 /// of a row and not the row itself carries a deletion, and it counts here as if
@@ -1557,18 +1613,25 @@ type KeptVersions = BTreeMap<(&'static str, String), HybridLogicalTimestamp>;
 /// one with the next baseline this node gives, and the deletion itself could
 /// not take it away there any more.
 ///
+/// A row changed since comes back to the donor with what went there only with
+/// it, see `carry_what_went_with`.
+///
 /// A row that cannot go stays with its own version too: a flow that ran here
-/// keeps its run history, whose rows hold on to it. Its version is older than
-/// the deletion, so nobody who knows of the deletion takes it from this node.
+/// keeps its run history, whose rows hold on to it, and a group an SSO provider
+/// puts new accounts in stays. Its version is older than the deletion, so nobody
+/// who knows of the deletion takes it from this node. A row without a version of
+/// its own, which a seed may have written, stays just below the deletion.
 ///
 /// It runs first, on the ids the rows had on this node, before the import
 /// moves rows to the donor's organization.
 ///
 /// The other imported kinds are left out, because there a version without a row
 /// is not always a deletion, or the rows are dealt with elsewhere:
-/// - organizations and accounts are never deleted by a baseline. An
-///   organization's deletion is a status, and an account may have gone into
-///   another one with the same e-mail;
+/// - organizations are never deleted by a baseline: an organization's deletion
+///   is a status;
+/// - accounts: `remove_an_account_the_donor_deleted`, after the merge by
+///   e-mail, since an account may have gone into another one with the same
+///   e-mail;
 /// - group members, memberships, identity keys, node assignments and shares:
 ///   `end_what_the_donor_removed`, which goes by what the donor grants now. Two
 ///   of them leave ended rows out of the snapshot on purpose;
@@ -1581,6 +1644,8 @@ type KeptVersions = BTreeMap<(&'static str, String), HybridLogicalTimestamp>;
 fn remove_what_the_donor_deleted(
     tx: &Transaction<'_>,
     snapshot: &BaselineSnapshot,
+    versions: &DonorVersions<'_>,
+    own: &str,
     map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
 ) -> LedgerResult<KeptVersions> {
     use crate::sync::core_materializer::{delete_replicated_row, stored_resource_version};
@@ -1616,6 +1681,7 @@ fn remove_what_the_donor_deleted(
     ];
 
     let mut kept = KeptVersions::new();
+    let mut outlived = Vec::new();
     for (kind, held_by_donor, held_here) in kinds {
         let resource_type = descriptor_for_kind(kind).resource_type;
         let deleted: BTreeMap<&str, &HybridLogicalTimestamp> = snapshot
@@ -1666,12 +1732,288 @@ fn remove_what_the_donor_deleted(
                     }
                     Err(e) => return Err(map_err(e)),
                 };
-            if let (false, Some(local)) = (gone, local) {
-                kept.insert((resource_type, id), local);
+            if gone {
+                continue;
+            }
+            if !older && matches!(kind, Kind::Flow | Kind::UserGroup) {
+                outlived.push((kind, id.clone()));
+            }
+            // At the version of its deletion the row would be as good as live
+            // wherever it goes from here.
+            let version = local.unwrap_or_else(|| just_below(deleted_at));
+            kept.insert((resource_type, id), version);
+        }
+    }
+    for (kind, id) in outlived {
+        carry_what_went_with(tx, snapshot, versions, kind, &id, own, &mut kept, map_err)?;
+    }
+    Ok(kept)
+}
+
+/// What went at the donor only because a row went: the bindings and history of
+/// a flow, the members of a group. The donor recorded no deletion of them, and
+/// the snapshot carries the version they had there without the row. Where the
+/// row outlived its deletion here, its children stay as well and go out just
+/// above that version, under this node's id, so the donor takes them back with
+/// the row. A node that holds the same version would refuse them otherwise, and
+/// the nodes would not agree on them any more.
+///
+/// A child the donor wrote about later than this node knows goes: that may have
+/// been its removal, and what this node holds of it is older in any case. The
+/// history of a flow is not in the snapshot, so it stays and goes out just above
+/// the version held here.
+#[allow(clippy::too_many_arguments)]
+fn carry_what_went_with(
+    tx: &Transaction<'_>,
+    snapshot: &BaselineSnapshot,
+    versions: &DonorVersions<'_>,
+    kind: crate::sync::core_registry::CoreSyncResourceKind,
+    id: &str,
+    own: &str,
+    kept: &mut KeptVersions,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<()> {
+    use crate::sync::core_materializer::{delete_replicated_row, stored_resource_version};
+    use crate::sync::core_registry::{descriptor_for_kind, CoreSyncResourceKind as Kind};
+    match kind {
+        Kind::Flow => {
+            let binding = descriptor_for_kind(Kind::FlowModelBinding).resource_type;
+            let bindings = "SELECT id FROM flow_model_bindings WHERE flow_id = ?1";
+            for child in ids_of(tx, bindings, id, map_err)? {
+                // The donor moved it to another flow, and the import takes it.
+                if snapshot.flow_model_bindings.iter().any(|b| b.id == child) {
+                    continue;
+                }
+                let donor = versions.get(&(binding, child.as_str())).copied();
+                match child_of_an_outlived_row(tx, binding, &child, donor, own, map_err)? {
+                    Child::Unknown => {}
+                    Child::Stays(version) => {
+                        kept.insert((binding, child), version);
+                    }
+                    Child::Goes => {
+                        delete_replicated_row(tx, Kind::FlowModelBinding, &child)
+                            .map_err(map_err)?;
+                    }
+                }
+            }
+            let history = descriptor_for_kind(Kind::FlowVersion).resource_type;
+            let versions_of_the_flow = "SELECT id FROM flow_versions WHERE flow_id = ?1";
+            for child in ids_of(tx, versions_of_the_flow, id, map_err)? {
+                if let Some(local) =
+                    stored_resource_version(tx, history, &child).map_err(map_err)?
+                {
+                    kept.insert((history, child), just_above(&local, own));
+                }
+            }
+        }
+        Kind::UserGroup => {
+            let members = "SELECT group_id, user_id FROM group_members WHERE group_id = ?1";
+            carry_members(tx, versions, members, id, own, kept, map_err)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// The members `select` finds by `key`, as `carry_what_went_with` deals with
+/// the children of a row that outlived its deletion: of a group, or of an
+/// account changed here after the donor deleted it.
+fn carry_members(
+    tx: &Transaction<'_>,
+    versions: &DonorVersions<'_>,
+    select: &str,
+    key: &str,
+    own: &str,
+    kept: &mut KeptVersions,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<()> {
+    use crate::sync::core_registry::{descriptor_for_kind, CoreSyncResourceKind as Kind};
+    let member = descriptor_for_kind(Kind::GroupMember).resource_type;
+    let rows: Vec<(String, String)> = {
+        let mut stmt = tx.prepare(select).map_err(map_err)?;
+        let rows = stmt
+            .query_map([key], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(map_err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(map_err)?
+    };
+    for (group_id, user_id) in rows {
+        let id = db::repository::group_member_resource_id(&group_id, &user_id);
+        let donor = versions.get(&(member, id.as_str())).copied();
+        match child_of_an_outlived_row(tx, member, &id, donor, own, map_err)? {
+            Child::Unknown => {}
+            Child::Stays(version) => {
+                kept.insert((member, id), version);
+            }
+            Child::Goes => {
+                tx.execute(
+                    "DELETE FROM group_members WHERE group_id = ?1 AND user_id = ?2",
+                    params![group_id, user_id],
+                )
+                .map_err(map_err)?;
             }
         }
     }
-    Ok(kept)
+    Ok(())
+}
+
+/// What becomes of a child of a row that outlived its deletion here.
+enum Child {
+    /// The donor never had it: the import treats it as any row only this node
+    /// has.
+    Unknown,
+    /// It stays and goes out at this version.
+    Stays(HybridLogicalTimestamp),
+    /// The donor wrote about it later than this node knows.
+    Goes,
+}
+
+fn child_of_an_outlived_row(
+    tx: &Transaction<'_>,
+    resource_type: &str,
+    id: &str,
+    donor: Option<&HybridLogicalTimestamp>,
+    own: &str,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<Child> {
+    let Some(donor) = donor else {
+        return Ok(Child::Unknown);
+    };
+    let local = crate::sync::core_materializer::stored_resource_version(tx, resource_type, id)
+        .map_err(map_err)?;
+    Ok(match local {
+        Some(local) if local >= *donor => Child::Stays(just_above(&local, own)),
+        _ => Child::Goes,
+    })
+}
+
+fn ids_of(
+    tx: &Transaction<'_>,
+    select: &str,
+    key: &str,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<Vec<String>> {
+    let mut stmt = tx.prepare(select).map_err(map_err)?;
+    let rows = stmt.query_map([key], |row| row.get(0)).map_err(map_err)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(map_err)
+}
+
+/// Just above `version`, under this node's id: the reseed states a row at it as
+/// it is, and a node that holds `version` takes the row.
+fn just_above(version: &HybridLogicalTimestamp, own: &str) -> HybridLogicalTimestamp {
+    let stamp = HybridLogicalTimestamp {
+        node_id: own.to_string(),
+        ..version.clone()
+    };
+    crate::sync::hlc::raised_above(stamp, version)
+}
+
+/// Just below `version`, the way the reseed states the write of another node: a
+/// row kept at it loses to `version` wherever that arrives.
+fn just_below(version: &HybridLogicalTimestamp) -> HybridLogicalTimestamp {
+    let (wall_time_ms, logical) = match version.logical.checked_sub(1) {
+        Some(logical) => (version.wall_time_ms, logical),
+        None => (version.wall_time_ms.saturating_sub(1), u32::MAX),
+    };
+    HybridLogicalTimestamp {
+        wall_time_ms,
+        logical,
+        node_id: version.node_id.clone(),
+    }
+}
+
+/// An account of this node that the donor deleted: the snapshot carries its
+/// version and not the account. Older here, it goes the way a replicated
+/// deletion takes it, and with it the rights it was given: memberships, groups,
+/// identity keys, node assignments and shares. Left standing, it would join the
+/// donor's organization, and the next baseline this node gives would bring it,
+/// password and all, to nodes that never had it, at the version of its
+/// deletion. Changed here since, it stays with the version of its change, like a
+/// row in `remove_what_the_donor_deleted`, and joins the donor's organization.
+///
+/// An account that something here still refers to cannot go. It is switched off
+/// instead, without its rights, and stays just below its deletion, which takes
+/// it once nothing refers to it.
+///
+/// Returns whether the account went or was switched off.
+fn remove_an_account_the_donor_deleted(
+    tx: &Transaction<'_>,
+    id: &str,
+    deleted_at: &HybridLogicalTimestamp,
+    kept: &mut KeptVersions,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<bool> {
+    use crate::sync::core_materializer::{delete_replicated_row, stored_resource_version};
+    use crate::sync::core_registry::{descriptor_for_kind, CoreSyncResourceKind as Kind};
+    let resource_type = descriptor_for_kind(Kind::UserAccount).resource_type;
+    let local = stored_resource_version(tx, resource_type, id).map_err(map_err)?;
+    if let Some(local) = local.filter(|local| local >= deleted_at) {
+        kept.insert((resource_type, id.to_string()), local);
+        return Ok(false);
+    }
+    // Memberships and shares do not go with the account by a foreign key, and
+    // no right may stay with an account that cannot go.
+    for rights in [
+        "DELETE FROM org_memberships WHERE user_id = ?1",
+        "DELETE FROM group_members WHERE user_id = ?1",
+        "DELETE FROM user_identity_keys WHERE user_id = ?1",
+        "DELETE FROM node_user_assignments WHERE user_id = ?1",
+        "DELETE FROM sync_explicit_shares WHERE subject_type = 'user' AND subject_id = ?1",
+    ] {
+        tx.execute(rights, [id]).map_err(map_err)?;
+    }
+    match delete_replicated_row(tx, Kind::UserAccount, id) {
+        Ok(_) => info!(
+            account = id,
+            "baseline import: removed an account the donor deleted"
+        ),
+        // The statement alone is undone, not the import.
+        Err(e) if e.sqlite_error_code() == Some(rusqlite::ErrorCode::ConstraintViolation) => {
+            warn!(
+                account = id,
+                "baseline import: an account the donor deleted is still referred to here, \
+                 switched off: {e}"
+            );
+            tx.execute("UPDATE user_accounts SET is_active = 0 WHERE id = ?1", [id])
+                .map_err(map_err)?;
+            kept.insert((resource_type, id.to_string()), just_below(deleted_at));
+        }
+        Err(e) => return Err(map_err(e)),
+    }
+    Ok(true)
+}
+
+/// The active accounts that may administer this node: by their own flag, or by
+/// a role with `org.admin` in an organization.
+fn active_administrators(
+    tx: &Transaction<'_>,
+    map_err: &impl Fn(rusqlite::Error) -> SyncLedgerError,
+) -> LedgerResult<std::collections::BTreeSet<String>> {
+    let mut stmt = tx
+        .prepare(
+            "SELECT u.id, u.is_admin = 1 OR u.role = 'admin', r.permissions_json \
+             FROM user_accounts u \
+             LEFT JOIN org_memberships m ON m.user_id = u.id \
+             LEFT JOIN roles r ON r.role_id = m.role_id \
+             WHERE u.is_active = 1",
+        )
+        .map_err(map_err)?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(map_err)?;
+    let mut administrators = std::collections::BTreeSet::new();
+    for row in rows {
+        let (id, administrator, permissions) = row.map_err(map_err)?;
+        if administrator || permissions.as_deref().is_some_and(role_is_privileged) {
+            administrators.insert(id);
+        }
+    }
+    Ok(administrators)
 }
 
 /// Ends the access the joiner still has on record and the donor, who knows both
@@ -1804,8 +2146,8 @@ fn end_what_the_donor_removed(
 /// since the snapshot wins over it, and a row the donor had removed before does
 /// not come back to the others. Rows only the joiner has get a version when the
 /// reseed states them. This node's own registry row is not imported, so it
-/// keeps its versions too, and so do the rows `kept` although the donor has
-/// deleted them.
+/// keeps its versions too. The rows `kept` although the donor has deleted them,
+/// and what goes back to the donor with them, get the versions `kept` holds.
 fn take_over_row_versions(
     tx: &Transaction<'_>,
     snapshot: &BaselineSnapshot,

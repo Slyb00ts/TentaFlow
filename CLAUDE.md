@@ -414,7 +414,10 @@ told from a refused row. Every replicated kind whose rows can be removed or revo
 never waits for its row. Every local write is
 stamped by `stamp_local_write`, above the stored version and under this node's own id. A reseed is no
 write: it states a row at the version stored for it, and a baseline import takes the donor's versions over
-with the donor's rows (`take_over_row_versions`), so neither undoes a change it has not seen. An account gets
+with the donor's rows (`take_over_row_versions`), so neither undoes a change it has not seen. A version the
+snapshot carries without its row is a deletion: the import takes an older row away, accounts too (after the
+merge by e-mail), and a row changed here since stays and goes back to the donor with what went there only
+with it, just above the donor's version (`carry_what_went_with`). An account gets
 its first membership once, when it is created or first activated, through a captured write - never from
 a seed that runs on every start. A change that is not scoped to an organization (account, node
 assignment) bumps the sync epoch of every organization. An open connection reads its organization only

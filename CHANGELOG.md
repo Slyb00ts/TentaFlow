@@ -25,8 +25,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   jedną aktywną organizację.
 - Węzeł przyłączany do sieci przejmuje wersje wierszy dawcy. Przepływ,
   powiązanie modelu, grupa i wpis dostępu, które dawca usunął później, niż
-  węzeł je zmienił, znikają też na nim. Konto usunięte u dawcy na razie zostaje
-  na przyłączanym węźle (`SYNC-FINDINGS.md`, punkt 23).
+  węzeł je zmienił, znikają też na nim. Konto usunięte u dawcy znika na
+  przyłączanym węźle razem z członkostwami, kluczami, przypisaniami do węzłów
+  i udostępnieniami, a konto zmienione tam po usunięciu zostaje. Import, po
+  którym węzeł nie miałby aktywnego administratora, jest odrzucany. Przepływ i
+  grupa zmienione po usunięciu u dawcy wracają do niego z powiązaniami modeli,
+  historią i członkami (`SYNC-FINDINGS.md`, punkty 23 do 25).
 
 ### S3
 
