@@ -520,6 +520,11 @@ impl CoreNode {
         let db = &self.db;
         let router = &self.router;
 
+        // Before the first https port, whichever application opens it: all of
+        // them serve this certificate, with the same names.
+        let extra_sans = self.config.server.tls.as_ref();
+        crate::api::tls_store::init(extra_sans.map_or(&[], |tls| &tls.extra_sans));
+
         // The routing path resolves handles across local and remote nodes.
         router
             .service_manager()

@@ -33,7 +33,9 @@ pub mod bus_schema_rest;
 pub mod unified_server;
 
 /// Per-installation HTTPS certificate generation and reuse.
+pub mod tls_check;
 pub mod tls_identity;
 pub mod tls_pem;
+pub mod tls_store;
 
 pub mod mtls;

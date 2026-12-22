@@ -1,31 +1,24 @@
 // =============================================================================
-// File: api/tls_identity.rs - per-installation HTTPS certificate (rcgen)
+// File: api/tls_identity.rs - the https certificate this program makes itself
 //
-// Generates an EC P-256 self-signed certificate into `<data>/tls/{cert,key}.pem`
-// on first start, with SANs covering localhost, the hostname, local addresses
-// and `[server.tls] extra_sans`. The certificate is regenerated when the
-// desired SAN set is no longer covered (IPs changed). The certificate embedded
-// in the binary is only an emergency fallback when the data dir is unusable.
+// An EC P-256 self-signed certificate covering localhost, the hostname, the
+// local addresses and `[server.tls] extra_sans`. Where it is kept, when it is
+// made anew and which certificate is served is up to `tls_store.rs`.
 // =============================================================================
 
 use std::collections::BTreeSet;
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::ops::RangeInclusive;
 
 use anyhow::{anyhow, Context};
 use rcgen::{CertificateParams, DnType, KeyPair, SanType, PKCS_ECDSA_P256_SHA256};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use tracing::{info, warn};
+use x509_parser::certificate::X509Certificate;
 
-const CERT_FILE: &str = "cert.pem";
-const KEY_FILE: &str = "key.pem";
 const VALIDITY_YEARS: i32 = 10;
-
-/// Loaded TLS identity ready for `rustls::ServerConfig::with_single_cert`.
-pub struct TlsIdentity {
-    pub certs: Vec<CertificateDer<'static>>,
-    pub key: PrivateKeyDer<'static>,
-}
+/// Whose name and how many days [`generate`] puts into a certificate: a year
+/// back and `VALIDITY_YEARS` ahead. `tls_store` knows its own certificates by it.
+pub(super) const ORGANIZATION: &str = "TentaFlow";
+pub(super) const TERM_DAYS: RangeInclusive<i64> = 4017..=4019;
 
 /// One subject alternative name. Ordered so a set has a stable textual form.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,14 +51,29 @@ impl San {
             San::Ip(ip) => SanType::IpAddress(*ip),
         })
     }
-}
 
-impl std::fmt::Display for San {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    pub fn text(&self) -> String {
         match self {
-            San::Dns(name) => write!(f, "DNS:{name}"),
-            San::Ip(ip) => write!(f, "IP:{ip}"),
+            San::Dns(name) => name.clone(),
+            San::Ip(ip) => ip.to_string(),
         }
+    }
+
+    /// Whether a certificate for `names` is good for this name. A host known by
+    /// its short name is covered by the certificate of its full one.
+    pub fn is_covered_by(&self, names: &BTreeSet<San>) -> bool {
+        if names.contains(self) {
+            return true;
+        }
+        let San::Dns(wanted) = self else { return false };
+        names.iter().any(|name| {
+            let San::Dns(name) = name else { return false };
+            match (name.strip_prefix("*."), wanted.split_once('.')) {
+                (Some(domain), Some((_, rest))) => domain == rest,
+                (None, None) => name.split_once('.').is_some_and(|(host, _)| host == wanted),
+                _ => false,
+            }
+        })
     }
 }
 
@@ -107,52 +115,27 @@ pub fn desired_sans(hostname: &str, extra_sans: &[String]) -> BTreeSet<San> {
     sans
 }
 
-/// A stored certificate is reusable only when it still covers every desired
-/// SAN. Extra names in the certificate (an IP that disappeared) are harmless.
-pub fn needs_regeneration(existing: &BTreeSet<San>, desired: &BTreeSet<San>) -> bool {
-    !desired.is_subset(existing)
-}
-
-/// SANs of the first certificate in a PEM bundle.
-pub fn sans_from_cert_pem(cert_pem: &[u8]) -> anyhow::Result<BTreeSet<San>> {
-    let certs = crate::api::tls_pem::parse_certs_pem(cert_pem)?;
-    let leaf = certs
-        .first()
-        .ok_or_else(|| anyhow!("no certificate in PEM"))?;
-    let (_, cert) = x509_parser::parse_x509_certificate(leaf.as_ref())
-        .map_err(|e| anyhow!("x509 parse: {e}"))?;
+/// The names a certificate is good for.
+pub fn sans_of(cert: &X509Certificate<'_>) -> anyhow::Result<BTreeSet<San>> {
+    use x509_parser::extensions::GeneralName;
     let mut out = BTreeSet::new();
-    if let Some(ext) = cert
+    let names = cert
         .subject_alternative_name()
-        .map_err(|e| anyhow!("SAN extension: {e}"))?
-    {
-        for name in &ext.value.general_names {
-            match name {
-                x509_parser::extensions::GeneralName::DNSName(dns) => {
-                    out.insert(San::Dns(dns.to_ascii_lowercase()));
-                }
-                x509_parser::extensions::GeneralName::IPAddress(bytes) => {
-                    let ip = match bytes.len() {
-                        4 => Some(IpAddr::from(<[u8; 4]>::try_from(*bytes).unwrap())),
-                        16 => Some(IpAddr::from(<[u8; 16]>::try_from(*bytes).unwrap())),
-                        _ => None,
-                    };
-                    if let Some(ip) = ip {
-                        out.insert(San::Ip(ip));
-                    }
-                }
-                _ => {}
+        .map_err(|e| anyhow!("SAN extension: {e}"))?;
+    for name in names.iter().flat_map(|ext| &ext.value.general_names) {
+        match name {
+            GeneralName::DNSName(dns) => {
+                out.insert(San::Dns(dns.to_ascii_lowercase()));
             }
+            GeneralName::IPAddress(bytes) => {
+                let v4 = <[u8; 4]>::try_from(*bytes).map(IpAddr::from);
+                let v6 = <[u8; 16]>::try_from(*bytes).map(IpAddr::from);
+                out.extend(v4.or(v6).ok().map(San::Ip));
+            }
+            _ => {}
         }
     }
     Ok(out)
-}
-
-fn format_sans(sans: &BTreeSet<San>) -> String {
-    sans.iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 /// Generates a fresh EC P-256 self-signed certificate (PEM cert, PEM key).
@@ -165,7 +148,7 @@ pub fn generate(hostname: &str, sans: &BTreeSet<San>) -> anyhow::Result<(String,
     params.distinguished_name.push(DnType::CommonName, hostname);
     params
         .distinguished_name
-        .push(DnType::OrganizationName, "TentaFlow");
+        .push(DnType::OrganizationName, ORGANIZATION);
     let now = chrono::Utc::now();
     use chrono::Datelike;
     // Clamp the day so the +10y date exists in every year (Feb 29).
@@ -178,98 +161,3 @@ pub fn generate(hostname: &str, sans: &BTreeSet<San>) -> anyhow::Result<(String,
         .context("self-sign certificate")?;
     Ok((cert.pem(), key_pair.serialize_pem()))
 }
-
-fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts.open(path)?;
-    file.write_all(contents.as_bytes())?;
-    file.sync_all()
-}
-
-fn parse_identity(cert_pem: &[u8], key_pem: &[u8]) -> anyhow::Result<TlsIdentity> {
-    let certs = crate::api::tls_pem::parse_certs_pem(cert_pem)?;
-    if certs.is_empty() {
-        return Err(anyhow!("certificate PEM holds no certificate"));
-    }
-    let key = crate::api::tls_pem::parse_key_pem(key_pem)?;
-    Ok(TlsIdentity { certs, key })
-}
-
-/// Generates a certificate that lives only in this process. Used when the TLS
-/// directory is unusable: a key shared between installations would let anyone
-/// holding the binary impersonate the node, so the fallback is never persisted
-/// or embedded.
-pub fn generate_ephemeral(hostname: &str, extra_sans: &[String]) -> anyhow::Result<TlsIdentity> {
-    let (cert_pem, key_pem) = generate(hostname, &desired_sans(hostname, extra_sans))?;
-    parse_identity(cert_pem.as_bytes(), key_pem.as_bytes())
-}
-
-/// Loads `<tls_dir>/cert.pem` + `key.pem` when present and still covering the
-/// desired SAN set, otherwise generates and stores a new pair. Any failure is
-/// returned so the caller can fall back to an ephemeral certificate.
-pub fn load_or_generate(
-    tls_dir: &Path,
-    hostname: &str,
-    extra_sans: &[String],
-) -> anyhow::Result<TlsIdentity> {
-    std::fs::create_dir_all(tls_dir)
-        .with_context(|| format!("create TLS dir {}", tls_dir.display()))?;
-    let cert_path: PathBuf = tls_dir.join(CERT_FILE);
-    let key_path: PathBuf = tls_dir.join(KEY_FILE);
-    let desired = desired_sans(hostname, extra_sans);
-
-    if cert_path.exists() && key_path.exists() {
-        match try_reuse(&cert_path, &key_path, &desired) {
-            Ok(Some(identity)) => {
-                info!(path = %cert_path.display(), "TLS: using stored certificate");
-                return Ok(identity);
-            }
-            Ok(None) => {}
-            Err(e) => warn!(
-                path = %cert_path.display(),
-                error = %e,
-                "TLS: stored certificate unusable, regenerating"
-            ),
-        }
-    }
-
-    let (cert_pem, key_pem) = generate(hostname, &desired)?;
-    let identity = parse_identity(cert_pem.as_bytes(), key_pem.as_bytes())?;
-    write_private(&key_path, &key_pem).with_context(|| format!("write {}", key_path.display()))?;
-    std::fs::write(&cert_path, &cert_pem)
-        .with_context(|| format!("write {}", cert_path.display()))?;
-    info!(
-        path = %cert_path.display(),
-        sans = %format_sans(&desired),
-        "TLS: generated per-installation certificate"
-    );
-    Ok(identity)
-}
-
-fn try_reuse(
-    cert_path: &Path,
-    key_path: &Path,
-    desired: &BTreeSet<San>,
-) -> anyhow::Result<Option<TlsIdentity>> {
-    let cert_pem = std::fs::read(cert_path)?;
-    let key_pem = std::fs::read(key_path)?;
-    let identity = parse_identity(&cert_pem, &key_pem)?;
-    let existing = sans_from_cert_pem(&cert_pem)?;
-    if needs_regeneration(&existing, desired) {
-        info!(
-            old_sans = %format_sans(&existing),
-            new_sans = %format_sans(desired),
-            "TLS: local addresses changed, regenerating certificate"
-        );
-        return Ok(None);
-    }
-    Ok(Some(identity))
-}
-

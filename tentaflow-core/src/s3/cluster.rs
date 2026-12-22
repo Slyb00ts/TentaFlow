@@ -1365,7 +1365,7 @@ mod tests {
         crate::db::migrations::run(&conn).unwrap();
         let db = Arc::new(crate::db::Db::from_connection(conn));
         let dir = tempfile::tempdir().unwrap();
-        crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
+        crate::api::tls_store::TlsStore::open(dir.path().into(), "localhost".into(), Vec::new());
         let settings = settings_in(dir.path(), "127.0.0.4:0");
         repository::upsert_addon_config_value(
             &db,
@@ -1471,7 +1471,7 @@ mod tests {
         let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[7u8; 32]));
         let security = Arc::new(MeshSecurity::new(db.clone(), cipher).unwrap());
         let dir = tempfile::tempdir().unwrap();
-        crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
+        crate::api::tls_store::TlsStore::open(dir.path().into(), "localhost".into(), Vec::new());
         // Other tests give instances the IPv4 loopback, and two instances may
         // not name one address.
         let settings = settings_in(dir.path(), "[::1]:0");

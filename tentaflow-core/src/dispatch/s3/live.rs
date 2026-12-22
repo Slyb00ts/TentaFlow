@@ -65,7 +65,7 @@ impl Live {
             )
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
-        crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
+        crate::api::tls_store::TlsStore::open(dir.path().into(), "localhost".into(), Vec::new());
         let port = std::net::TcpListener::bind("[::1]:0")
             .unwrap()
             .local_addr()
