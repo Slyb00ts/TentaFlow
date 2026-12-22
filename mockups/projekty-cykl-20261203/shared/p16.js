@@ -306,7 +306,12 @@
     if (b.hasAttribute('data-p16-phase')) { var card = body.querySelector('[data-phase-card="' + b.getAttribute('data-p16-phase') + '"]'); if (card) { card.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); body.querySelectorAll('.p16-phase.is-hl').forEach(function (n) { n.classList.remove('is-hl'); }); card.classList.add('is-hl'); } return; }
     var act = b.getAttribute('data-p16-act'), ref = b.getAttribute('data-ref');
     if (act === 'procs') procsCtx();
-    else if (act === 'opinion') PJ.toast('Prośba o opinię prawną w sprawie klasy II (hypervisor, kontenery) wysłana; termin decyzji 18.12', { undo: function () {} });
+    else if (act === 'opinion') {
+      // the button turns into a status so the request is visible on the card, not only in a toast
+      var was = b.innerHTML;
+      b.innerHTML = icon('check') + 'Opinia zamówiona ' + D.NOW.slice(8, 10) + '.' + D.NOW.slice(5, 7); b.setAttribute('aria-disabled', 'true'); b.removeAttribute('data-p16-act');
+      PJ.toast('Prośba o opinię prawną wysłana; termin decyzji 18.12', { undo: function () { b.innerHTML = was; b.removeAttribute('aria-disabled'); b.setAttribute('data-p16-act', 'opinion'); } });
+    }
     else if (act === 'task') createTask(annexRows.filter(function (x) { return x.id === ref; })[0]);
     else if (act === 'decl') PJ.window({ title: 'Deklaracja zgodności UE · szkic', icon: 'file-text', size: 'lg', body: '<div class="p16-decl"><h3>Deklaracja zgodności UE</h3><p><b>1.</b> Produkt: Solutio (NextApp), wersja 2.5.0.</p><p><b>2.</b> Producent: Solutio sp. z o.o.</p><p><b>3.</b> Niniejszą deklarację zgodności wydaje się na wyłączną odpowiedzialność producenta.</p><p><b>4.</b> Przedmiot deklaracji jest zgodny z rozporządzeniem (UE) 2024/2847.</p><p><b>5.</b> Zastosowane specyfikacje: brak norm zharmonizowanych; opis rozwiązań w dokumentacji technicznej, sekcja 5.</p><p><b>6.</b> Procedura oceny zgodności: moduł A (kontrola wewnętrzna), bez jednostki notyfikowanej.</p><p class="pj-muted">Szkic: data i podpis po zamknięciu oceny zgodności.</p></div>' });
   });

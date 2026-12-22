@@ -94,7 +94,7 @@
 .p35-tpl-roles { display: flex; flex-wrap: wrap; gap: 4px; margin-top: auto; }
 .p35-tpl-roles .p35-chip { display: inline-block; line-height: 18px; white-space: nowrap; }
 /* template colours: tokens only */
-[data-tpl="dokumenty"] { --_k: var(--success); } [data-tpl="handlowy"] { --_k: var(--k-client); } [data-tpl="realizacja"] { --_k: var(--warning); } [data-tpl="utrzymanie"] { --_k: var(--info); }
+[data-tpl="dokumenty"] { --_k: var(--success); } [data-tpl="realizacja"] { --_k: var(--warning); } [data-tpl="utrzymanie"] { --_k: var(--info); }
 [data-tpl="produkt"] { --_k: var(--accent-1); } [data-tpl="rnd"] { --_k: var(--agent); } [data-tpl="ml"] { --_k: var(--accent-2); } [data-tpl="pusty"] { --_k: var(--text-3); }
 .cell-ico.is-lg { width: 36px; height: 36px; border-radius: 9px; }
 .cell-ico.is-lg .icon { width: 18px; height: 18px; }
@@ -260,8 +260,6 @@ button.p35-c:hover { border-color: var(--border-hover); }
 .p35-fnlist { display: flex; flex-direction: column; gap: 3px; }
 .p35-fnlist b { margin-right: 4px; color: var(--text-2); font-weight: 700; }
 .p35-miss { display: flex; flex-direction: column; gap: 2px; }
-.p35-future { display: flex; gap: 8px; margin: 0; padding: 0 2px; font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
-.p35-future .icon { width: 13px; height: 13px; flex-shrink: 0; margin-top: 2px; }
 .p35-who { display: flex; flex-direction: column; min-height: 0; max-height: 100%; }
 .p35-who-top { display: flex; align-items: center; gap: 12px; }
 .p35-who-n { font-size: 40px; font-weight: 800; line-height: 1; letter-spacing: -.02em; color: var(--text); }
@@ -345,3 +343,4 @@ button.p35-c:hover { border-color: var(--border-hover); }
 
 /* avatars inside the shared menus (rendered in .pj-layer) */
 .tf-menu:has(.pj-av) { min-width: 300px; }
+.p35-ks-add { display: inline-block; margin-top: 8px; font-size: 12px; }

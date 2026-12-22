@@ -80,10 +80,17 @@
     rowClass: function (r) { return r.state === 'pominiete' ? 'is-muted' : ''; },
     onOpen: function (r) { showItem(r.id); },
     onEnter: function (r) { PJ.openTab({ ref: 'item:' + r.id }); },
-    empty: function () { return '<div class="pj-empty">' + icon('database') + '<b>Nic nie pasuje do filtrów</b><span>Zmień filtry albo dodaj pierwsze dane: przeciągnij pliki na tabelę.</span><div class="pj-actions"><button class="btn btn-sm" type="button" data-p03="clear">Wyczyść filtry</button><button class="btn btn-primary btn-sm" type="button" data-menu="dane-add">' + icon('upload') + 'Dodaj</button></div></div>'; },
+    empty: function () { var none = !D.itemsOf(PJ.project().id).length; return '<div class="pj-empty">' + icon('database') + '<b>' + (none ? 'Projekt nie ma jeszcze danych' : 'Nic nie pasuje do filtrów') + '</b><span>' + (none ? 'Dodaj pierwsze dane: pliki, repozytorium, stronę WWW albo notatki. Z nich korzystają Chat, Przeszukaj i Graf.' : 'Zmień filtry albo dodaj pierwsze dane: przeciągnij pliki na tabelę.') + '</span><div class="pj-actions">' + (none ? '' : '<button class="btn btn-sm" type="button" data-p03="clear">Wyczyść filtry</button>') + '<button class="btn btn-primary btn-sm" type="button" data-menu="dane-add">' + icon('upload') + 'Dodaj</button></div></div>'; },
     bulk: [
       { id: 'retry', label: 'Przetwórz ponownie', icon: 'refresh', run: function (rows) { rows.forEach(function (r, i) { process(r, i * 300); }); toast(rows.length + ' ' + pl(rows.length, 'element czeka', 'elementy czekają', 'elementów czeka') + ' na ponowne przetworzenie'); t.clearSelection(); } },
       { id: 'search', label: 'Przeszukaj zaznaczone', icon: 'search-text', run: function (rows) { var ids = rows.filter(searchable).map(function (r) { return r.id; }); t.clearSelection(); if (!ids.length) { toast('Zaznaczone elementy nie mają jeszcze fragmentów', { tone: 'info' }); return; } setScope(ids); setView('szukaj'); focusQuery(); } },
+      { id: 'plan', label: 'Przygotuj plan projektu', icon: 'clipboard', run: function (rows) {
+        // the plan is read from documents only, and only where the project has the module switched on
+        if (PJ.project().modules.indexOf('wymagania') < 0) { toast('Ten projekt nie ma modułu „Wymagania”. Włączysz go w Ustawieniach projektu.', { tone: 'warn', icon: 'clipboard' }); return; }
+        var docs = rows.filter(searchable);
+        if (!docs.length) { toast('Zaznacz przetworzone dokumenty: PDF, Word albo Excel', { tone: 'warn', icon: 'file-text' }); return; }
+        location.href = 'p39-wymagania.html?scene=start&projekt=' + PJ.project().id;
+      } },
       { id: 'labels', label: 'Etykiety', icon: 'tag', menu: function (rows) { return labelMenu(rows); } },
       { id: 'conf', label: 'Poufne', icon: 'lock', run: function (rows) { setMany(rows, 'conf', !rows.every(function (r) { return r.conf; }), 'Oznaczono jako poufne', 'Usunięto oznaczenie poufne'); } },
       { id: 'chat', label: 'Wyklucz z Chatu', icon: 'eye-off', run: function (rows) { setMany(rows, 'inChat', false, 'Wykluczono z Chatu'); } },

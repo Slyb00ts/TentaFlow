@@ -101,3 +101,5 @@ button.p11-card:hover { border-color: var(--border-hover); }
 .p11-cbs { display: flex; flex-direction: column; gap: 6px; }
 .p11-cb { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); font-weight: 500; cursor: pointer; }
 .p11-cb input { accent-color: var(--accent-1); }
+.p11-src { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--text-3); }
+.p11-src .icon { width: 13px; height: 13px; flex: none; }

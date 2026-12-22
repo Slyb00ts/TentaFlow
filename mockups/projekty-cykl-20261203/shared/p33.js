@@ -82,7 +82,7 @@
   function kpis(b, n) {
     return '<div class="pj-kpis p33-kpis">' +
       '<div class="pj-kpi"><span class="pj-kpi-label">' + icon('lock') + 'Budżet bazowy</span><span class="pj-kpi-value">' + F.int(n.plan.revenue) + ' <small>zł</small></span><span class="pj-kpi-sub">przychód z zamrożonej oferty</span></div>' +
-      '<div class="pj-kpi' + (n.over > 0 ? ' is-warn' : '') + '"><span class="pj-kpi-label">' + icon('receipt') + 'Koszty do dziś</span><span class="pj-kpi-value">' + F.int(b.spent) + ' <small>zł</small></span><span class="pj-kpi-sub">' + Math.round(b.progress * 100) + '% zakresu · plan na ten etap ' + money(n.atProgress) + '</span></div>' +
+      '<div class="pj-kpi' + (n.over > 0 ? ' is-warn' : '') + '" data-tip="Godziny z Czasu pracy (zatwierdzone) wycenione stawką, plus koszty z Rozliczeń"><span class="pj-kpi-label">' + icon('receipt') + 'Koszty do dziś</span><span class="pj-kpi-value">' + F.int(b.spent) + ' <small>zł</small></span><span class="pj-kpi-sub">' + Math.round(b.progress * 100) + '% zakresu · plan na ten etap ' + money(n.atProgress) + '</span></div>' +
       '<div class="pj-kpi' + (n.fPct < n.planPct ? ' is-warn' : ' is-ok') + '"><span class="pj-kpi-label">' + icon('trending-up') + 'Marża: plan → prognoza</span><span class="pj-kpi-value"><small>' + pct(n.planPct) + ' → </small>' + pct(n.fPct) + '</span><span class="pj-kpi-sub">' + money(n.fMargin) + ' zamiast ' + money(n.planMargin) + '</span></div>' +
       '<div class="pj-kpi"><span class="pj-kpi-label">' + icon('file-text') + 'Zafakturowano</span><span class="pj-kpi-value">' + F.int(n.invoiced) + ' <small>zł</small></span><span class="pj-kpi-sub">z ' + money(n.scheduled) + ' w harmonogramie umowy</span></div></div>';
   }
@@ -194,7 +194,7 @@
     if ((n = t.closest('[data-p33-view]'))) { view = n.getAttribute('data-p33-view'); activeKey = null; render(); return; }
     if ((n = t.closest('[data-p33-app]'))) { appToast('finanse projektu ' + project().fullName); return; }
     if ((n = t.closest('[data-p33-export]'))) { toast('Zestawienie finansów ' + project().fullName + ' (PDF i CSV) przygotowane do pobrania', { icon: 'download' }); return; }
-    if ((n = t.closest('[data-p33-offer]'))) { toast('Sprzedaż: oferta zamrożona jako budżet bazowy (' + budget().baseline.from + ')', { tone: 'info', icon: 'external' }); return; }
+    if ((n = t.closest('[data-p33-offer]'))) { var bd = D.deals.filter(function (d) { return d.project === project().id; })[0]; if (bd) { location.href = 'p37-szansa.html?szansa=' + bd.id; return; } toast('Sprzedaż: oferta zamrożona jako budżet bazowy (' + budget().baseline.from + ')', { tone: 'info', icon: 'external' }); return; }
     if ((n = t.closest('[data-p33-realloc]'))) { appToast('rozksięgowanie kosztu „' + budget().costs[+n.getAttribute('data-p33-realloc')][0] + '”'); return; }
     if ((n = t.closest('[data-p33-ask]'))) { toast('Prośba o aplikację Rozliczenia wysłana do administratorów organizacji (Skrzynka)', { icon: 'send', undo: function () {} }); return; }
     if (t.closest('[data-menu], .pj-link, a')) return;

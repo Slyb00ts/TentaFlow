@@ -128,6 +128,7 @@
         return '<dl class="pj-props"><dt>Projekt</dt><dd>' + (p ? esc(p.name) : 'brak') + '</dd><dt>Gałąź</dt><dd><span class="pj-key">' + esc(r.branch) + ' @ ' + esc(r.commit) + '</span></dd><dt>Webhook</dt><dd>' + esc(r.hook) + '</dd><dt>W Danych</dt><dd>' + (r.data ? 'indeksowane (kod jako fragmenty z numerami linii)' : 'nie') + '</dd>' +
           '<dt>Bierzemy</dt><dd>kod, zdarzenia, stan PR/MR i CI</dd><dt>Nie bierzemy</dt><dd>SBOM, alerty i skany dostawcy</dd></dl>' +
           '<section><div class="pj-sec-title">' + icon('activity') + 'Ostatnie doręczenia</div>' + (list.length ? list.map(function (d) { return '<div class="p17-mini">' + stateSt(d) + '<span>' + F.timeOrDt(d.at) + ' · ' + esc(d.event) + '</span><span class="pj-muted">' + esc(d.what) + '</span></div>'; }).join('') : '<div class="pj-muted">Brak doręczeń dziś.</div>') + '</section>' +
+          (p ? '<div class="pj-actions"><a class="btn btn-sm" href="p22-repozytoria.html' + (p.id === 'nextapp' ? '' : '?projekt=' + p.id) + '">' + icon('repo') + 'Repozytoria projektu ' + esc(p.name) + '</a></div><div class="pj-form-hint">Z zadań tego projektu powstają gałęzie i MR w tym repozytorium; widać je na zadaniu i w Repozytoriach projektu.</div>' : '') +
           (p ? '' : '<div class="pj-actions"><button class="btn btn-primary btn-sm" type="button" data-p17="assign" data-arg="' + r.id + '">' + icon('link') + 'Przypisz do projektu</button></div>');
       } }] }, o);
   }

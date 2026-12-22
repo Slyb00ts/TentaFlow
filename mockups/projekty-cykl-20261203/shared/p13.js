@@ -139,10 +139,20 @@
     selBar(null);
     if (viewer) viewer.clear();
   }
+  // The chain procedure -> task type -> board steps: the types that start this procedure are routed in project settings.
+  function usedByHtml(p) {
+    var types = Object.keys(D.taskTypes.proc).filter(function (k) { return D.taskTypes.proc[k] === p.id; }).map(function (k) { return D.typeLabel[k]; });
+    var txt = types.length ? 'Zadania typu ' + types.map(function (t) { return '<b>' + esc(t) + '</b>'; }).join(', ') + ' idą tą procedurą; jej kroki to kolumny tablicy zadań. ' : (p.mandatory ? 'Procedura obowiązkowa (CRA): uruchamia ją zgłoszenie, nie typ zadania. ' : 'Żaden typ zadania nie startuje tej procedury. ');
+    return '<div class="p13-dsub p13-dused">' + txt + '<a class="pj-link" href="p04-ustawienia.html?scene=procedury">Przypisz do typu zadania w Ustawieniach projektu</a></div>';
+  }
+  // who gets each step and why: the rule sits in the procedure definition and the task card reads the same one (PJ.stepRule)
+  function rulesHtml(p) {
+    return '<details class="p13-rules"><summary>' + icon('users') + 'Kto dostaje krok i dlaczego</summary><dl class="pj-props">' + p.steps.map(function (s) { return '<dt>' + esc(s.label) + '</dt><dd>' + esc(s.fn) + ' <span class="pj-muted">· ' + esc(s.rule) + '</span></dd>'; }).join('') + '</dl></details>';
+  }
   function renderCenter() {
     var p = D.proc(state.proc), center = body.querySelector('[data-p13="center"]');
     center.innerHTML = '<header class="p13-dhead"><div class="p13-dtitle"><h3>' + esc(p.name) + '</h3><span class="pj-key">' + esc(p.version) + '</span>' + (p.mandatory ? PJ.st('conf', 'obowiązkowa', 'lock') : PJ.st('muted', 'biblioteka organizacji')) + '</div>' +
-      '<div class="p13-dsub">dla: ' + esc(p.for) + ' · <a class="pj-link" href="procesy/' + p.file + '.bpmn" target="_blank" rel="noopener">' + p.file + '.bpmn</a></div></header>' +
+      '<div class="p13-dsub">dla: ' + esc(p.for) + ' · <a class="pj-link" href="procesy/' + p.file + '.bpmn" target="_blank" rel="noopener">' + p.file + '.bpmn</a></div>' + usedByHtml(p) + rulesHtml(p) + '</header>' +
       '<div class="p13-dwrap"><div class="p13-dv" data-p13="dv"></div><div class="p13-sel pj-float" data-p13="sel" hidden></div></div>' + PJ.procLegendHtml(state.proc);
     viewer = PJ.diagramView(center.querySelector('[data-p13="dv"]'), state.proc, {});
     PJ.bindProcLegend(center, state.proc, viewer);

@@ -11,7 +11,7 @@ okno). Puste miejsce oznacza błąd zestawu.
 
 | Obiekt | Lista | Dodaj | Szczegóły | Edytuj | Usuń / archiwizuj | Przywróć | Uwagi |
 |---|---|---|---|---|---|---|---|
-| Projekt | P02 (grupowanie: szablon, klient, dział) | P35 kreator (`dokumenty`, `handlowy`, `rnd`, `brak-rol`, `podsumowanie`) | P02 (panel projektu) | P04 Podstawowe | P02 `archiwizuj`, P28 `usun-projekt`, P28 `blokada` | P02 `archiwum` | trwałe usunięcie: blokada prawna tylko przy otwartej sprawie PSIRT (CRA art. 14); dowody wydań to polityka organizacji i zobowiązania umowne; wymaga wpisania nazwy; 30 dni w koszu organizacji |
+| Projekt | P02 (grupowanie: szablon, klient, dział) | P35 kreator (`dokumenty`, `realizacja`, `rnd`, `brak-rol`, `podsumowanie`) | P02 (panel projektu) | P04 Podstawowe | P02 `archiwizuj`, P28 `usun-projekt`, P28 `blokada` | P02 `archiwum` | trwałe usunięcie: blokada prawna tylko przy otwartej sprawie PSIRT (CRA art. 14); dowody wydań to polityka organizacji i zobowiązania umowne; wymaga wpisania nazwy; 30 dni w koszu organizacji |
 | Podprojekt | P02 (drzewo), przełącznik projektu | P35 `realizacja` (`?rodzic=`), P30 `przekaz` (w tym samym projekcie) | P02 | P04 | jak projekt | jak projekt | przeniesienie pod innego rodzica w P04 Podstawowe |
 | Członek projektu | P04 `dostep` (warstwa 2: funkcje) | P04 `zapros` | karta osoby (`data-peek`), „Dlaczego widzi?” | P04 `dostep` (funkcje) | P04 `dostep` (usuń, przekazanie zadań) | - | agenci osobno w P25 |
 | Udostępnienie (dział, grupa, osoba) | P04 `dostep` (warstwa 1) | P04 „Udostępnij” | „Dlaczego widzi?” | P04 menu wiersza (poziom, z jednostkami podrzędnymi) | P04 „Usuń udostępnienie”, w podprojekcie „Wyłącz tutaj” | Cofnij, „Przywróć” w podprojekcie | dział daje dostęp także nowym osobom |
@@ -138,7 +138,7 @@ Moduły Szanse i Oferty pokazują dane aplikacji Sprzedaż; Projekty ich nie kop
 | ID | Plik | Treść |
 |---|---|---|
 | P14 | `p14-umowy.html` (zastępuje `p14-klienci.html`) | **Umowy i SLA** (Organizacja): lista UMÓW, nie klientów. Firma jest odnośnikiem do Kontaktów, a najechanie pokazuje kartę firmy. Umowa ma części: handlową (tylko odczyt, „Edytuj w Sprzedaży”), serwisową (plan SLA, kalendarz wsparcia, kontakty umowy wybierane z osób firmy, eskalacje, zobowiązania) i wdrożeniową. Do tego aneksy jako wersje oraz projekty i instalacje. Sceny: `domyslna`, `nowa` (wybór firmy z Kontaktów, typ umowy, szablon planu SLA), `aneks`, `zakoncz`. |
-| P30 | `p30-szanse.html` | **Szanse** (moduł projektu): projekt handlowy „Szpital - rozbudowa o moduł BMS 2027”. Szanse projektu jako lista albo tablica etapów (lead, kwalifikacja, oferta, commit, wygrana, przegrana), wartość ważona, panel szansy (firma, osoby klienta z rolami decydent/influencer, zespół szansy z rolami z katalogu, następny krok jako zaplanowana aktywność), „Otwórz w Sprzedaży”. Scena `przekaz`: okno „Przekaż do realizacji” z podglądem zmian: szkic umowy, projekt klienta i podprojekt Wdrożenie (nowy albo istniejący „Szpital Wojewódzki”), zespół jako członkowie z funkcjami, budżet bazowy z zamrożonej oferty v2, pliki do Danych. Scena `energetyka`: projekt klienta Energetyka Centrum z szansą odnowienia. |
+| P30 | `p30-szanse.html` | **Szanse** (moduł projektu): szanse aplikacji Sprzedaż (od 2026-12-11 bez projektu handlowego). Szanse jako lista albo tablica etapów (lead, kwalifikacja, oferta, commit, wygrana, przegrana), wartość ważona, panel szansy (firma, osoby klienta z rolami decydent/influencer, zespół szansy z rolami z katalogu, następny krok jako zaplanowana aktywność), „Otwórz w Sprzedaży”. Scena `przekaz`: stan po akceptacji budżetu i wygranej, przycisk „Utwórz projekt” otwiera kreator P35 wypełniony z szansy. Scena `energetyka`: szansa odnowienia Energetyka Centrum. |
 | P31 | `p31-oferty.html` | **Oferty** (moduł): wersje v1 i v2 z porównaniem, kalkulacja (pozycje, koszty i przychody planowane, marża; marża widoczna tylko funkcjom z dostępem do finansów), PDF z szablonu, wysyłka e-mailem jako aktywność, akceptacja budżetu jako pasek procedury BPMN „Akceptacja budżetu” (zatwierdzająca MK z łańcucha struktury, w aplikacji). |
 | P32 | `p32-aktywnosci.html` | **Aktywności** (moduł): oś projektu klienta Energetyka Centrum z podprojektami: e-maile (także zgłoszenia przyjęte e-mailem), spotkania, telefony, notatki z rozmów, zaplanowane kroki (stan: zaplanowana, wykonana, pominięta), filtr po osobie klienta i podprojekcie. Dodanie aktywności (szybki wpis). |
 | P33 | `p33-finanse.html` | **Finanse** (moduł): podprojekt Wdrożenie DCIM: budżet bazowy z oferty, koszty i faktury z Rozliczeń, czas pracy wyceniony stawką, marża plan kontra wykonanie, harmonogram faktur z umowy. Scena `bez-rozliczen`: moduł przygaszony z podpowiedzią „Wymaga aplikacji Rozliczenia”. |
@@ -147,7 +147,7 @@ Moduły Szanse i Oferty pokazują dane aplikacji Sprzedaż; Projekty ich nie kop
 Zmiany w istniejących ekranach wynikające z fali 3:
 - **Przełącznik projektu i P02:**
   - drzewo projektu klienta z podprojektami;
-  - typ „Projekt handlowy” i „Projekt klienta” w kreatorze;
+  - „Projekt klienta” powstaje sam w kreatorze jako rodzic realizacji i utrzymania klienta (nie jest kartą szablonu);
   - klient wybierany z firm Kontaktów (szukaj, ostatnie, „Nowa firma” z NIP);
   - scena `z-szansy`: projekt tworzony z wygranej szansy.
 - **W panelu projektu klienta** firma jest odnośnikiem: najechanie pokazuje kartę firmy, klik otwiera ją w panelu kontekstu.
@@ -168,16 +168,53 @@ realizacyjne (roadmapa, CRA). Handel i zgoda na budżet stopniowo.
 
 | ID | Plik | Treść |
 |---|---|---|
-| P35 | `p35-nowy-projekt.html` | **Nowy projekt**: kreator na całej szerokości strefy pracy (nie małe okno), otwierany z „+ Nowe → Projekt”, z P02 i z „Dodaj podprojekt”. Kroki, każdy na jednym ekranie bez przewijania strony: 1) **Szablon**: 8 kart z modułami i wymaganymi rolami, w tym „Dokumenty i chat” na pierwszym miejscu; 2) **Podstawowe**: nazwa, klucz (podpowiedź z nazwy, kontrola zajętości), opis, **klient opcjonalnie** (firma z Kontaktów, umowa tej firmy), rodzic, jeśli to podprojekt (dziedziczenie ludzi i modułów z podglądem); 3) **Ludzie**: wymagane role szablonu (PM, opiekun handlowy, handlowcy, osoby realizacji, koordynator), **działy** ze struktury (np. Dział Realizacji, „z jednostkami podrzędnymi”) z poziomem dostępu, osoby i grupy z poziomem (Odczyt, Współpraca, Zarządzanie), data wygaśnięcia; w szablonie Dokumenty i chat ten krok nazywa się **Udostępnienie** i nie ma ról; 4) **Moduły i uprawnienia**: moduły z szablonu do zmiany, podgląd macierzy funkcja × moduł z szablonu; 5) **Podsumowanie**: co powstanie, kto zobaczy projekt (liczba osób z rozwinięciem „dlaczego”), czego brakuje. Sceny: `dokumenty` (domyślna), `handlowy` (Energetyka jako klient), `realizacja` (podprojekt projektu „Energetyka - DCIM”, ludzie dziedziczeni), `rnd`, `brak-rol` (kreator blokuje bez PM i działu, z podpowiedzią), `podsumowanie`. |
+| P35 | `p35-nowy-projekt.html` | **Nowy projekt**: kreator na całej szerokości strefy pracy (nie małe okno), otwierany z „+ Nowe → Projekt”, z P02 i z „Dodaj podprojekt”. Kroki, każdy na jednym ekranie bez przewijania strony: 1) **Szablon**: 7 kart z modułami i wymaganymi rolami, w tym „Dokumenty i chat” na pierwszym miejscu (szablon „Projekt klienta” nie jest kartą: powstaje sam); 2) **Podstawowe**: nazwa, klucz (podpowiedź z nazwy, kontrola zajętości), opis, **klient opcjonalnie** (firma z Kontaktów, umowa tej firmy), rodzic, jeśli to podprojekt (dziedziczenie ludzi i modułów z podglądem); 3) **Ludzie**: wymagane role szablonu (PM, opiekun handlowy, handlowcy, osoby realizacji, koordynator), **działy** ze struktury (np. Dział Realizacji, „z jednostkami podrzędnymi”) z poziomem dostępu, osoby i grupy z poziomem (Odczyt, Współpraca, Zarządzanie), data wygaśnięcia; w szablonie Dokumenty i chat ten krok nazywa się **Udostępnienie** i nie ma ról; 4) **Moduły i uprawnienia**: moduły z szablonu do zmiany, podgląd macierzy funkcja × moduł z szablonu; 5) **Podsumowanie**: co powstanie, kto zobaczy projekt (liczba osób z rozwinięciem „dlaczego”), czego brakuje. Sceny: `dokumenty` (domyślna), `realizacja` (podprojekt projektu „Energetyka - DCIM”, ludzie dziedziczeni), `rnd`, `brak-rol` (kreator blokuje bez PM i działu, z podpowiedzią), `podsumowanie`. |
 | P04 | scena `dostep` | **Dostęp i role** projektu w trzech warstwach: udostępnienie (osoby, grupy, działy z poziomem), funkcje (z katalogu ról), macierz funkcja × moduł z szablonu z możliwością zmiany. Do tego „Dlaczego widzi?”: wybór osoby pokazuje źródła dostępu (dział, funkcja, udostępnienie, dziedziczenie z rodzica). Podprojekt: zawężenie i poszerzenie względem rodzica. |
 
 Zmiany w istniejących ekranach:
 - P02 grupuje po szablonie, kliencie albo dziale (nie po „typie”).
 - P02 `nowy`, `z-szansy` i „+ Nowe → Projekt” otwierają P35.
-- P30 `przekaz` tworzy podprojekt z szablonu Realizacja **w tym samym projekcie handlowym** (SB), nie w innym projekcie.
+- P30 `przekaz`: „Utwórz projekt” otwiera kreator P35 z szansy; realizacja trafia pod projekt klienta.
 - Przełącznik projektu pokazuje szablon jako etykietę.
-- Nigdzie nie ma słów „projekt klienta” ani „projekt handlowy” jako rodzaju. „Handlowy” to nazwa szablonu.
+- Szablon „Projekt klienta” (`klient`) grupuje podprojekty klienta; „projekt handlowy” nie istnieje.
 
 Stan (2026-12-05): dane według kontraktu fali 4 (`D.templates`, `D.orgUnits`, `D.groups`, pola projektu `template`, `client`, `contract`, `access`, `functions`, `narrow`, `D.effectiveAccess`, `D.templateOf`, projekt `rd`); P02, P04 `dostep`, P30 `przekaz` i przełącznik projektu są przestawione. Sekcja §13 opisuje stan przed tą decyzją.
 
 Stan (2026-12-07): wspólne funkcje danych dla P35 i P04: `D.accessOf(szkic)` (te same reguły co `D.effectiveAccess`, w tym zawężenie do poziomu: `narrow: [{ kind, ref, level: 'read' }]`; bez `level` źródło jest wyłączone), `D.addProject(p)` i `D.removeProject(id)` (projekt z kreatora trafia do indeksu, do dzieci rodzica i do ostatnich, więc widać go w drzewie, przełączniku, P02 i P04 na każdym ekranie; `?reset=1` go usuwa), `D.registryLookup(nip)` (rejestr firm po NIP: 10 cyfr albo `null`, `inKontakty` dla firmy już w Kontaktach) i grupa „Zarząd” w `D.groups`. Stary kreator w oknie P02 usunięty: każde wejście prowadzi do P35. P35 korzysta tylko ze wspólnych funkcji: podsumowanie „Kto zobaczy projekt” to `D.accessOf` na szkicu, utworzenie to `D.addProject` (projekt ma w P04 `dostep` dokładnie ten dostęp), firma po NIP pochodzi z `D.registryLookup` i trafia do Kontaktów przez `D.addCompany`. Zawężenie osoby w szkicu może dotyczyć tylko jej funkcji z rodzica (`only: 'function'`) albo tylko udostępnienia (`only: 'person'`). Właściciel projektu z kreatora zajmuje rolę PM bez osobnej funkcji.
+
+## Fala 5: narzędzia PM-a (2026-12-11)
+
+Przeniesione ze starego zestawu `projekty-praca-20260929` (daily, weekly, sprint, plan z wymagań, alokacje), dopasowane do szablonów i macierzy uprawnień.
+
+| Ekran | Moduł | Co robi |
+|---|---|---|
+| P38 Rytm zespołu | `rytm` (wymaga `zadania`) | Daily (podsumowanie do akceptacji, karta osoby, blokady, tryb prowadzenia z licznikiem), raport tygodniowy (szkic, zatwierdzenie, wysyłka, archiwum), sprint (cel, spalanie, prędkość, zmiany zakresu, zamknięcie z przeniesieniem zadań, retro), rejestr ryzyk z macierzą 3×3. |
+| P39 Wymagania | `wymagania` (wymaga `zadania`) | Ścieżka w trzech krokach: Dokumenty (PDF, Word, Excel, kilka naraz) -> Wymagania (cytat i adres; domyślnie tylko te do decyzji, pytania do klienta jako filtr) -> Szkic harmonogramu (edytowalny: przeciąganie i rozciąganie pasków, okno zadania, dodawanie i usuwanie zadań i strumieni, zależności przesuwają się same, terminy umowne jako linie) -> Zatwierdzenie. Dopiero zatwierdzenie tworzy zadania, Harmonogram (P07) i plan bazowy; szkic znika, a dalsze zmiany terminów robi się w P07. Po zatwierdzeniu ekran trzyma wymagania, pytania, ślad wymaganie -> zadanie i różnicę po zmianie dokumentu. |
+| P40 Zasoby | brak (widok organizacji `org:zasoby` i `?projekt=` jako Obsada) | Udział osób w projektach w % na 8 tygodni, nieobecności, przeciążenia, nieobsadzone funkcje, wolne moce. |
+
+Szablony: `realizacja` ma `rytm` i `wymagania`; `utrzymanie`, `produkt`, `rnd` mają `rytm`. Pozostałe mogą włączyć moduły w Ustawieniach projektu.
+
+Uprawnienia (`FN_BASE`, odczyt przez `PJ.level(moduł)`): PM ma A w obu modułach. `rytm`: zapis (własna karta daily, blokady, ryzyka) dla Developer, Tester, Designer, DevOps, Security / PSO, Release Manager, Koordynator zgłoszeń; reszta odczyt. `wymagania`: zapis (przegląd wymagań, odpowiedzi na pytania) dla funkcji z zapisem w macierzy; analizę uruchamia i plan zatwierdza tylko A. P40: kierownik jednostki widzi swoją jednostkę i podległe, PM członków prowadzonych projektów, pozostali własny wiersz; udział w projekcie zmienia jego PM albo kierownik jednostki projektu.
+
+Zasady AI w P39: model lokalny; dokument jest danymi, nie poleceniem; model nie przydziela osób (podaje funkcję) i nic nie zapisuje przed zatwierdzeniem; szacunki są przedziałami; każde zadanie ma ślad do wymagania.
+
+Wejścia: Dane (akcja zbiorcza „Przygotuj plan projektu”), kreator P35 (po utworzeniu projektu z modułem), Harmonogram P07 (Wymagania, Obsada), Zadania P05 (Rytm sprintu), Moja praca P01 (Rejestr ryzyk, Zasoby), nawigacja Organizacja → Zasoby. Dane makiety: `shared/data-pm.js` (`D.pm`), ładowane na P38-P40.
+
+## Karta zadania dla każdego zadania (2026-12-11)
+
+- P06 otwiera dowolne zadanie: `p06-zadanie.html?zadanie=<klucz>` (bez parametru NA-231). Każde zadanie w panelu bocznym ma „Pełny ekran” do tej karty.
+- Lewa kolumna: treść zgłoszenia klienta (kto, kanał, kiedy, załączniki klienta, obejście), opis, wymagania z dokumentów (zadania wdrożenia), testy, załączniki, aktywność.
+- Testy: przypadki z krokami i oczekiwanym wynikiem; wynik przebiegu (zdany, niezdany, zablokowany) z uwagą i dowodami (nagranie ekranu robione w oknie, zrzut, plik lub film). Niezdany test może cofnąć zadanie do developera z powiadomieniem. Dowody trafiają też do załączników i aktywności.
+- Zadania utworzone w sesji są zapisywane (`pj.data.tasks`), widać je na tablicy po przeładowaniu i mają własną kartę; `?reset=1` je usuwa.
+- Scena `testy` na P06.
+
+## Bez projektów handlowych (2026-12-11)
+
+Decyzja właściciela: nie ma projektów handlowych (szablon „Handlowy”). Szanse, oferty i aktywności sprzedażowe żyją tylko w aplikacji Sprzedaż,
+przy firmach. Projekt powstaje, gdy zaczyna się praca; wygrana szansa tworzy projekt realizacji przez P35 „Nowy projekt” (`?szansa=`).
+
+- Szablon `handlowy` usunięty (dane, macierz, P02, P34, P35, style, scena P35 `handlowy`). Funkcja projektu „Opiekun handlowy” usunięta; rola organizacyjna „Handlowiec” zostaje (Sprzedaż, odczyt w projektach klienta).
+- Nowy szablon `klient` („Projekt klienta”): wspólne dane, dokumenty i rozmowa o kliencie (moduły: Dane, Chat, Dokumentacja, Zadania); realizacja i utrzymanie jako podprojekty. Mają go `en`, `wo`, `sz` (dział Realizacja, Sprzedaż z odczytem). Nie jest kartą w kreatorze: realizacja albo utrzymanie klienta trafia pod jego projekt klienta, a pierwszy projekt klienta bez takiego rodzica tworzy go razem ze sobą (nazwa = skrót firmy).
+- Projekt `sb` („Szpital - moduł BMS 2027”) usunięty; szansa `sz-bms` zostaje w Sprzedaży (P30, P31, P37) bez projektu. Szansa nie ma projektu do wygranej (pole `project`); aktywność sprzedażowa wskazuje szansę (`deal`), a plik PDF oferty jest polem oferty (`file`).
+- P30: usunięte okno „Przekaż do realizacji”; „Utwórz projekt” otwiera P35 z szansy. P32 Aktywności: domyślny projekt `wd`; sceny `osoba` i `zgloszenia` na `ec`; scena `podprojekt` usunięta.
+- Martwe odnośniki „Otwórz w Sprzedaży” z P08, P14, P33 i P34 prowadzą do P37, P30 lub P31, jeśli jest oczywisty cel.

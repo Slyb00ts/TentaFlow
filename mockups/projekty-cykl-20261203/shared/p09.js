@@ -77,7 +77,8 @@
   // =============================================================================
   var filters = {}, table = null;
   function toolbar() {
-    bar.innerHTML = '<div class="segmented" role="group" aria-label="Widok"><button type="button" data-p09-view="cases"' + (view === 'cases' ? ' class="active"' : '') + '>' + icon('flask') + 'Runda ' + esc(R.title.replace('Runda ', '')) + '</button>' +
+    var ACT = 'p09';
+    bar.innerHTML = '<div class="segmented p-tsplit" role="group" aria-label="Dział testów"><button type="button" data-testy-go="p23-testy.html"' + (ACT === 'p23' ? ' class="active"' : '') + ' data-tip="Plany, przebiegi i pokrycie ekranów agentów testujących">' + icon('bot') + 'Agenci</button><button type="button" data-testy-go="p09-testy.html"' + (ACT === 'p09' ? ' class="active"' : '') + ' data-tip="Runda testów kandydata wydania: kryteria wyjścia, retesty, kolejka Do weryfikacji">' + icon('flask') + 'Runda <span class="p-tsplit-l">wydania</span></button></div><span class="p-tsplit-sep"></span>' + '<div class="segmented" role="group" aria-label="Widok"><button type="button" data-p09-view="cases"' + (view === 'cases' ? ' class="active"' : '') + '>' + icon('list') + 'Przypadki rundy</button>' +
       '<button type="button" data-p09-view="verify"' + (view === 'verify' ? ' class="active"' : '') + '>' + icon('bot') + 'Do weryfikacji <span class="pj-panel-count" data-p09="vcount">' + queue.length + '</span></button></div>' +
       (view === 'cases' ? '<div class="pj-fchips" data-p09="chips"></div><label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-pj-search="przypadki" placeholder="Szukaj przypadku" aria-label="Szukaj przypadku" autocomplete="off" spellcheck="false"></label>' : '<span class="pj-toolbar-meta">automaty zgłaszają tu podejrzenia błędów; decyzję podejmuje tester</span>') +
       '<span class="pj-toolbar-spacer"></span>' + (view === 'cases' ? '<button class="pj-icon-btn" type="button" data-p09-cols aria-label="Kolumny" data-tip="Kolumny" aria-haspopup="menu">' + icon('columns') + '</button>' : '') +
@@ -92,6 +93,8 @@
     }
   }
   bar.addEventListener('click', function (e) {
+    var go = e.target.closest('[data-testy-go]');
+    if (go) { if (!go.classList.contains('active')) location.href = go.getAttribute('data-testy-go'); return; }
     var b = e.target.closest('[data-p09-view]');
     if (b) { view = b.getAttribute('data-p09-view'); try { history.replaceState(null, '', location.pathname.split('/').pop() + (view === 'verify' ? '?scene=weryfikacja' : '')); } catch (err) { /* file:// without history */ } markScene(); toolbar(); render(); }
     if (e.target.closest('[data-p09-cols]') && table) table.columnsMenu(e.target.closest('[data-p09-cols]'));
@@ -238,6 +241,7 @@
         { id: 'wynik', label: 'Wynik', render: function () {
           var out = '<dl class="pj-props"><dt>Wynik</dt><dd>' + PJ.st(RES[c.res][0], RES[c.res][1]) + '</dd><dt>Wykonał</dt><dd>' + (c.by ? PJ.who(c.by, { size: 'sm' }) : '-') + '</dd><dt>Kiedy</dt><dd>' + (c.at ? F.dt(c.at) : '-') + '</dd><dt>Środowisko</dt><dd><span class="pj-key">' + esc(ENV.title) + '</span></dd>' + (c.why ? '<dt>Powód</dt><dd>' + esc(c.why) + '</dd>' : '') + '</dl>';
           if (c.res === 'failed') out += '<section><div class="pj-sec-title">' + icon('image') + 'Zrzut</div><div class="p09-shot"><span class="p09-shot-bar">' + esc(c.module) + '</span><span class="p09-shot-err">' + icon('alert') + esc(c.title) + '</span><span class="p09-shot-line"></span><span class="p09-shot-line is-short"></span></div></section>';
+          out += '<div class="pj-muted p09-small">' + (c.task ? 'Ten sam wynik widać na karcie zadania <button class="pj-key" type="button" data-open-tab="task:' + c.task + '">' + c.task + '</button> w sekcji „Testy”, razem z nagraniem.' : 'Wynik trafia do rundy ' + esc(R.title.replace('Runda ', '')) + ' i do dowodów zgodności; zadanie powstaje po zgłoszeniu błędu.') + ' Powtarzalne przebiegi agentów prowadzisz w <a class="pj-link" href="p23-testy.html">Agenci</a>.</div>';
           return out + resultActions(c);
         } },
         { id: 'historia', label: 'Historia', render: function () {

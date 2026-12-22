@@ -29,6 +29,8 @@
   --nt-float-border: var(--border-hover);
   --nt-float-shadow: var(--shadow-lg);
   /* kinds. Values are colours that already exist in styles.css or in the Notatki tokens (--k-tag, --k-project, --nt-c1..c6) */
+  /* stages of a deal in Sprzedaż: the TentaQuant tier palette, the same on the board, the funnel and the forecast */
+  --s-lead: #60a5fa; --s-kwal: #a78bfa; --s-oferta: #f472b6; --s-commit: #f59e0b; --s-wygrana: #22c55e; --s-przegrana: var(--danger);
   --k-feature: var(--accent-1); --k-bug: var(--danger); --k-tech: var(--text-3); --k-sec: #f472b6; --k-client: #38bdf8; --k-epic: var(--accent-2);
   --agent: #2dd4bf; --k-conf: #f472b6; --k-project: #2dd4bf;
   --av-1: #818cf8; --av-2: #60a5fa; --av-3: #34d399; --av-4: #fbbf24; --av-5: #a78bfa; --av-6: #f472b6; --av-7: #38bdf8; --av-8: #fb7185;
@@ -209,11 +211,30 @@ body.pj-page { height: 100%; min-height: 0; overflow: hidden; }
 .pj-switch-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pj-switch > .icon { width: 14px; height: 14px; color: var(--text-3); }
 /* template colors (one palette for every template id: switcher, panel, lists, P35 cards) */
-[data-ptype="dokumenty"], [data-tpl="dokumenty"] { --_k: var(--success); } [data-ptype="handlowy"], [data-tpl="handlowy"] { --_k: var(--k-client); }
+[data-ptype="dokumenty"], [data-tpl="dokumenty"] { --_k: var(--success); } [data-ptype="klient"], [data-tpl="klient"] { --_k: var(--k-client); }
 [data-ptype="realizacja"], [data-tpl="realizacja"] { --_k: var(--warning); } [data-ptype="utrzymanie"], [data-tpl="utrzymanie"] { --_k: var(--info); }
 [data-ptype="produkt"], [data-tpl="produkt"] { --_k: var(--accent-1); } [data-ptype="rnd"], [data-tpl="rnd"] { --_k: var(--agent); }
 [data-ptype="ml"], [data-tpl="ml"] { --_k: var(--accent-2); } [data-ptype="pusty"], [data-tpl="pusty"] { --_k: var(--text-3); }
 .pj-side-head-acts { display: flex; flex-direction: column; gap: 2px; }
+/* the application menu has a plain title as tall as the tab strip */
+.pj-side-head.is-app { flex-basis: var(--pj-bar); padding: 0 6px 0 14px; }
+.pj-side-head.is-app .pj-side-head-acts { flex-direction: row; margin-left: auto; }
+.pj-side-title { font-size: 13px; font-weight: 800; }
+.pj-side-sep { height: 1px; margin: 6px 8px; background: var(--border); }
+/* the project tree under "Projekty": the chevron sits at the end of the row, subprojects are indented */
+.pj-tree-line { display: flex; align-items: center; gap: 2px; }
+.pj-tree-line > .pj-nav-item { flex: 1; min-width: 0; width: auto; }
+.pj-tree-chev { flex: 0 0 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--text-3); cursor: pointer; }
+.pj-tree-chev:hover { background: var(--pj-hover); color: var(--text); }
+.pj-tree-chev .icon { width: 12px; height: 12px; transition: transform var(--dur-fast) var(--ease); }
+.pj-tree-chev[aria-expanded="false"] .icon { transform: rotate(-90deg); }
+.pj-tree { margin-left: 15px; padding-left: 4px; border-left: 1px solid var(--border); }
+.pj-tree:empty { display: none; }
+.pj-tree-kids { margin-left: 15px; padding-left: 4px; border-left: 1px solid var(--border); }
+.pj-tree-item { height: 26px; font-size: 12.5px; }
+.pj-tree-item .icon { color: var(--_k, var(--text-3)); }
+.pj-tree-item.active .icon { color: var(--_k, var(--accent-2)); }
+.pj-tree-line.is-leaf > .pj-nav-item { margin-right: 24px; }
 
 .pj-side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 6px 10px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .pj-sec + .pj-sec { margin-top: 6px; }
@@ -285,6 +306,28 @@ body.pj-page { height: 100%; min-height: 0; overflow: hidden; }
 .pj-tab:hover .pj-tab-close, .pj-tab.active .pj-tab-close, .pj-tab-close:focus-visible { opacity: .75; }
 .pj-tab-close:hover { opacity: 1; background: var(--bg-3); }
 .pj-tabs-new { align-self: center; height: 26px; padding: 0 9px; gap: 5px; }
+/* The open project in the top bar: its switcher, then one tab per module. Left of the strip is the application, this is the project. */
+.pj-switch.is-bar { flex: 0 1 auto; align-self: center; height: 26px; max-width: 240px; gap: 7px; padding: 0 6px 0 3px; border-color: var(--border); border-radius: 7px; background: var(--bg-3); }
+.pj-switch.is-bar .pj-switch-ico { width: 20px; height: 20px; border-radius: 6px; }
+.pj-switch.is-bar .pj-switch-ico .icon { width: 12px; height: 12px; }
+.pj-switch.is-bar .pj-switch-sub { display: none; }
+.pj-switch[hidden] { display: none; }
+.pj-switch.is-bar .pj-switch-name { font-size: 12px; }
+.pj-mtab, .pj-tab.is-mod {
+  position: relative; flex: 0 0 auto; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 0 9px; border: 0; background: transparent;
+  color: var(--text-3); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; text-decoration: none;
+  transition: color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.pj-mtab[hidden] { display: none; }
+.pj-mtab > .icon { width: 13px; height: 13px; }
+.pj-mtab:hover { color: var(--text); background: var(--pj-hover); }
+.pj-mtab.is-dim { opacity: .5; }
+.pj-mtab.is-fixed { padding: 0 7px; }
+.pj-tab.is-mod { border-left: 0; border-right: 0; }
+.pj-tab.is-mod.active { color: var(--text); }
+.pj-mtab .pj-nav-count, .pj-tab.is-mod .pj-nav-count { font-size: 10px; }
+/* opened entities follow the modules, set apart by one rule */
+.pj-mtab + .pj-tab:not(.is-mod), .pj-tab.is-mod + .pj-tab:not(.is-mod) { border-left: 1px solid var(--border); margin-left: 4px; }
 
 /* View toolbar: ONE row. View switch, filter chips, search, spacer, the one primary action. */
 .pj-toolbar { flex: 0 0 var(--pj-tool); display: flex; align-items: center; gap: 8px; padding: 0 10px; border-bottom: 1px solid var(--border); min-width: 0; }
@@ -892,3 +935,11 @@ button.pj-pop-sec:hover { color: var(--text-2); }
 .pj-nav-item.is-dim { opacity: .55; }
 .screen-header .pj-scenario { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; padding: 1px 8px; border-radius: 6px; background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); font-size: 11px; font-weight: 700; white-space: nowrap; }
 .pj-tpl-tag { display: inline-block; margin-right: 5px; padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 10px; line-height: 15px; color: var(--text-2); vertical-align: 1px; }
+
+/* stage of a deal in its funnel colour (board, list, deal card, offers) */
+.pj-stage { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 7px; border-radius: 999px; background: color-mix(in srgb, var(--c) 16%, transparent); color: color-mix(in srgb, var(--c) 78%, var(--text)); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.pj-stage::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+/* scope of Sprzedaż by the organisation structure (sales.js): the unit or person whose deals the screen counts */
+.pj-scope { gap: 6px; max-width: 260px; border-color: color-mix(in srgb, var(--accent-1) 45%, var(--border)); background: var(--pj-tint); font-weight: 700; }
+.pj-scope > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-scope .icon { width: 13px; height: 13px; flex-shrink: 0; }

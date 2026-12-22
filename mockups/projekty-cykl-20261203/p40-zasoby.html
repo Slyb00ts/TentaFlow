@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Zasoby (P40)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p40.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="projekt">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P40</span><h2>Zasoby</h2>
+    <div class="desc">Obsada projektu i zasoby organizacji w jednej siatce osoby × tygodnie: udział w projektach w % czasu, nieobecności, przeciążenia, nieobsadzone funkcje z planu i wolne moce. Widoczność według struktury organizacyjnej.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=projekt" data-scene-set="projekt" data-scenario="zalogowana Anna Kowalska (PM): obsada projektu Realizacja - wdrożenie DCIM">obsada projektu</a>
+      <a href="?scene=firma" data-scene-set="firma" data-scenario="zalogowana Magdalena Kamińska (kieruje organizacją): widzi wszystkich">zasoby firmy</a>
+      <a href="?scene=kierownik" data-scene-set="kierownik" data-scenario="zalogowana Karolina Dąbrowska (kieruje Działem Rozwoju Produktu): widzi swój dział">kierownik działu</a>
+      <a href="?scene=osoba" data-scene-set="osoba" data-scenario="zalogowany Marek Nowak (developer): widzi własny wiersz">moje obciążenie</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="org:zasoby">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Zasoby" data-home-icon="users"></div>
+                        <div class="pj-toolbar" data-p40="toolbar"></div>
+                        <div class="pj-body" data-p40="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/data-pm.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p40.js?v=1"></script>
+</body>
+</html>

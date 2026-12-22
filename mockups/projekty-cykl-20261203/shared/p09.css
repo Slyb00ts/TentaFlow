@@ -109,3 +109,9 @@ button.p09-shot { cursor: zoom-in; }
 .p09-card.is-off .p09-env, .p09-card.is-off .p09-accounts { opacity: .5; }
 .p09-accrows { display: flex; flex-direction: column; gap: 6px; }
 .p09-accrow { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.p-tsplit { flex: none; }
+.p-tsplit-sep { width: 1px; height: 18px; background: var(--border); flex: none; }
+@container pjwork (max-width: 980px) { .p-tsplit-l { display: none; } }
+@container pjwork (max-width: 820px) { .p-tsplit-l { display: none; } }
+.p09-vacts { flex-wrap: wrap; }
+.p09-vacts .p09-small { flex: 1 1 200px; min-width: 0; }

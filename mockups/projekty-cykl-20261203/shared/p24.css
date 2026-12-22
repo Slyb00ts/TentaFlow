@@ -4,7 +4,7 @@
 .p24-weeknav { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text-2); white-space: nowrap; }
 .p24-weeknav [aria-disabled="true"] { opacity: .4; }
 .pj-row.is-static { cursor: default; }
-.p24-legend { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); }
+.p24-legend { display: flex; align-items: flex-start; gap: 6px; line-height: 1.5; font-size: 11.5px; color: var(--text-3); }
 
 /* ----- week ----- */
 .p24-week { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 22px; }
@@ -87,4 +87,5 @@
 .p24-est-t .cell-title, .p24-est-t .cell-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .p24-w-step { width: 120px; } .p24-w-num { width: 88px; } .p24-w-dev { width: 160px; }
 .p24-devcell { display: inline-flex; align-items: center; gap: 10px; }
+.p24-devcell .p24-dev { display: inline-block; min-width: 40px; text-align: right; }
 .p24-est .pj-kpis { grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
