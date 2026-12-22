@@ -534,17 +534,6 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
             {
                 db::bump_every_sync_permission_epoch_with_conn(&tx)
             }
-            CoreSyncResourceKind::SyncPolicy => match (
-                optional_present_string(operation, "org_id")?,
-                optional_present_string(operation, "addon_id")?,
-            ) {
-                (Some(org_id), Some(addon_id)) => {
-                    db::bump_sync_policy_epochs_with_conn(&tx, &org_id, &addon_id)
-                }
-                // An update or a removal names only the policy, which may be
-                // anyone's.
-                _ => db::bump_every_sync_permission_epoch_with_conn(&tx),
-            },
             CoreSyncResourceKind::UserAccount
                 if account_rights(&tx, &operation.body.resource_id)? != rights_before =>
             {
@@ -3024,9 +3013,12 @@ fn apply_sync_policy(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
 ) -> LedgerResult<usize> {
-    // A partial update and a deletion may carry only the policy id.
-    // Invalidate the affected organization from the row actually changed.
-    let org: Option<String> = match operation.body.action {
+    // A partial update and a deletion may carry only the policy id. Invalidate
+    // what the row actually changed belongs to.
+    let scope = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(String, String)> {
+        Ok((row.get(0)?, row.get(1)?))
+    };
+    let changed = match operation.body.action {
         ActionType::Insert => tx
             .query_row(
                 "INSERT INTO sync_policies \
@@ -3034,7 +3026,7 @@ fn apply_sync_policy(
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                  ON CONFLICT(org_id, addon_id, resource_type, resource_id) DO UPDATE SET \
                  policy_id = excluded.policy_id, mode = excluded.mode, authority_node_id = excluded.authority_node_id, \
-                 retention_days = excluded.retention_days, is_enabled = excluded.is_enabled RETURNING org_id",
+                 retention_days = excluded.retention_days, is_enabled = excluded.is_enabled RETURNING org_id, addon_id",
                 rusqlite::params![
                     operation.body.resource_id,
                     field_string(operation, "org_id")?,
@@ -3046,7 +3038,7 @@ fn apply_sync_policy(
                     optional_present_i64(operation, "retention_days")?,
                     field_bool_or(operation, "is_enabled", true)?,
                 ],
-                |row| row.get(0),
+                scope,
             )
             .optional(),
         ActionType::Update => tx
@@ -3056,7 +3048,7 @@ fn apply_sync_policy(
                  authority_node_id = CASE WHEN ?3 THEN ?4 ELSE authority_node_id END, \
                  retention_days = CASE WHEN ?5 THEN ?6 ELSE retention_days END, \
                  is_enabled = COALESCE(?7, is_enabled) \
-                 WHERE policy_id = ?1 RETURNING org_id",
+                 WHERE policy_id = ?1 RETURNING org_id, addon_id",
                 rusqlite::params![
                     operation.body.resource_id,
                     optional_present_string(operation, "mode")?,
@@ -3066,26 +3058,26 @@ fn apply_sync_policy(
                     nullable_update_i64(operation, "retention_days")?.1,
                     optional_present_bool(operation, "is_enabled")?,
                 ],
-                |row| row.get(0),
+                scope,
             )
             .optional(),
         ActionType::Delete => tx
             .query_row(
-                "DELETE FROM sync_policies WHERE policy_id = ?1 RETURNING org_id",
+                "DELETE FROM sync_policies WHERE policy_id = ?1 RETURNING org_id, addon_id",
                 rusqlite::params![operation.body.resource_id],
-                |row| row.get(0),
+                scope,
             )
             .optional(),
     }
     .map_err(sql_error)?;
-    let Some(org) = org else {
+    let Some((org_id, addon_id)) = changed else {
         return if operation.body.action == ActionType::Update {
             require_existing(operation)(0)
         } else {
             Ok(0)
         };
     };
-    crate::db::repository::bump_sync_permission_epoch_with_conn(tx, &org)
+    crate::db::repository::bump_sync_policy_epochs_with_conn(tx, &org_id, &addon_id)
         .map_err(|e| store_error("sync permission epoch", e))?;
     Ok(1)
 }
