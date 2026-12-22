@@ -127,11 +127,6 @@ pub(crate) mod repository_timed_out {
         Mark(id)
     }
 
-    #[cfg(test)]
-    pub(crate) fn contains(id: i64) -> bool {
-        set().contains(&id)
-    }
-
     /// Whether row `id` was marked, consuming the mark.
     pub(crate) fn take(id: i64) -> bool {
         set().remove(&id).is_some()

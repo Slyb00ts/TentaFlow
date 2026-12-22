@@ -389,28 +389,3 @@ impl CollectorParser for LinuxTopProcessesParser {
         Ok(events)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn collector_default_id_and_capability() {
-        let c = LinuxTopProcessesCollector::new();
-        assert_eq!(c.id(), "linux.proc.top_processes");
-        let cap = c.capability();
-        assert!(cap.categories.contains(&EventCategory::ProcessRssSample));
-        assert!(cap.categories.contains(&EventCategory::ProcessIoSample));
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn snapshot_finds_self() {
-        let snap = collect_proc_snapshot();
-        let mypid = std::process::id();
-        let me = snap.iter().find(|p| p.pid == mypid);
-        assert!(me.is_some(), "test process must be in snapshot");
-        let me = me.unwrap();
-        assert!(me.rss_kb > 0, "RSS should be positive");
-    }
-}

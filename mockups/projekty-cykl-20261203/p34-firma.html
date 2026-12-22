@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Kontakty · Karta firmy (P34)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p34.css?v=1">
+</head>
+<body class="pj-page p34-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P34</span><h2>Kontakty: karta firmy</h2>
+    <div class="desc">Aplikacja Kontakty w tej samej powłoce. Karta firmy Energetyka Centrum z sekcjami od właścicieli: osoby i role, szanse, umowy, projekty, zgłoszenia SLA, instalacje, faktury, aktywności, dokumenty. Każda sekcja otwiera obiekt w aplikacji-właścicielu w nowej karcie; sekcji bez uprawnień nie ma wcale.</div>
+    <!-- mockup only: scenes are URLs (?scene=); ?firma=<id> and ?osoba=<id> open another card -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">domyślna</a>
+      <a href="?scene=bez-uprawnien" data-scene-set="bez-uprawnien">bez uprawnień</a>
+      <a href="?scene=osoba" data-scene-set="osoba">osoba</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- application screen: the TentaFlow sidebar marks "Kontakty" -->
+      <aside class="sidebar" data-active="kontakty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="kontakty" data-project="en">
+          <!-- instead of the project panel: the panel of Kontakty (Wszystkie, Firmy, Osoby, Listy, Mapy relacji), filled by shared/p34.js -->
+          <aside class="pj-side p34-side" aria-label="Panel Kontaktów"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Energetyka Centrum S.A." data-home-icon="building" data-new="off" data-side-tip="Pokaż panel Kontaktów"></div>
+            <!-- view toolbar: ONE row. Search in the card or list, sections, the one primary action of the view -->
+            <div class="pj-toolbar">
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p34="search" placeholder="Szukaj w karcie" aria-label="Szukaj w karcie" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <button class="btn btn-ghost btn-sm" type="button" data-menu="p34-sections" data-menu-align="end" data-p34="sections" aria-haspopup="menu"><svg class="icon"><use href="#i-sliders"/></svg><span class="pj-btn-text">Sekcje</span></button>
+              <button class="btn btn-primary" type="button" data-p34="primary"><svg class="icon"><use href="#i-plus"/></svg><span class="pj-btn-text">Nowa aktywność</span></button>
+            </div>
+            <div class="pj-body" data-p34="body"></div>
+          </section>
+          <!-- context panel: person, activity, document, contract quick view (rendered) -->
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p34.js?v=1"></script>
+</body>
+</html>

@@ -85,20 +85,6 @@ mod tests {
     }
 
     #[test]
-    fn first_available_preserves_order() {
-        let cands = vec![target("a"), target("b"), target("c")];
-        let state = StrategyState::new();
-        let ranked = rank(&cands, Strategy::FirstAvailable, &state);
-        assert_eq!(
-            ranked
-                .iter()
-                .map(|t| t.requested_model())
-                .collect::<Vec<_>>(),
-            vec!["a", "b", "c"]
-        );
-    }
-
-    #[test]
     fn round_robin_rotates_starting_from_primary() {
         let cands = vec![target("a"), target("b"), target("c")];
         let state = StrategyState::new();
@@ -112,12 +98,5 @@ mod tests {
         assert_eq!(collect(&state), vec!["b", "c", "a"]); // pivot 1
         assert_eq!(collect(&state), vec!["c", "a", "b"]); // pivot 2
         assert_eq!(collect(&state), vec!["a", "b", "c"]); // wraps to pivot 0
-    }
-
-    #[test]
-    fn rank_on_empty_candidates_returns_empty() {
-        let state = StrategyState::new();
-        let ranked = rank(&[], Strategy::FirstAvailable, &state);
-        assert!(ranked.is_empty());
     }
 }

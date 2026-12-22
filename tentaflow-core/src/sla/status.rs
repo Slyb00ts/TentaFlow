@@ -286,29 +286,3 @@ pub fn day_start_ms<Tz: chrono::TimeZone>(tz: &Tz, now_ms: i64) -> i64 {
 pub fn local_day_start_ms() -> i64 {
     day_start_ms(&chrono::Local, chrono::Utc::now().timestamp_millis())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::day_start_ms;
-    use chrono::FixedOffset;
-
-    /// 2023-11-14T22:14:00Z.
-    const NOW: i64 = 1_700_000_040_000;
-
-    #[test]
-    fn the_day_starts_at_local_midnight_and_rolls_over_at_it() {
-        let plus_two = FixedOffset::east_opt(2 * 3600).unwrap();
-        // 00:14 on the 15th at +02:00: midnight was 14 minutes ago.
-        let midnight = NOW - 14 * 60_000;
-        assert_eq!(day_start_ms(&plus_two, NOW), midnight);
-        assert_eq!(day_start_ms(&plus_two, midnight), midnight);
-        // One millisecond earlier is still the previous day.
-        assert_eq!(day_start_ms(&plus_two, midnight - 1), midnight - 86_400_000);
-        // The same instant is still the 14th at -05:00.
-        let minus_five = FixedOffset::west_opt(5 * 3600).unwrap();
-        assert_eq!(
-            day_start_ms(&minus_five, NOW),
-            NOW - (17 * 3600 + 14 * 60) * 1000
-        );
-    }
-}

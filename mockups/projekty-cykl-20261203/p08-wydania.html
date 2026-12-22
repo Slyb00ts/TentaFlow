@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Wydania (P08)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p08.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P08</span><h2>Wydania</h2>
+    <div class="desc">Linie wsparcia NextApp z lewej, wybrane wydanie z prawej: fazy SSDLC i bramki, zawartość z git kontra plan, backporty, kandydat ze środowiskiem i instalacje klientów. Cykl życia: nowe wydanie, nowa linia z okresem wsparcia, koniec wsparcia, anulowanie przed publikacją.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">domyślna</a>
+      <a href="?scene=changelog" data-scene-set="changelog">changelog</a>
+      <a href="?scene=lata" data-scene-set="lata">2.4.4 łatkowe</a>
+      <a href="?scene=nowe-wydanie" data-scene-set="nowe-wydanie">nowe wydanie</a>
+      <a href="?scene=nowa-linia" data-scene-set="nowa-linia">nowa linia</a>
+      <a href="?scene=koniec-wsparcia" data-scene-set="koniec-wsparcia">koniec wsparcia 2.3</a>
+      <a href="?scene=anuluj" data-scene-set="anuluj">anuluj 2.4.4</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <!-- the context panel stays closed until a task, gate, line or installation is clicked -->
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:wydania" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Wydania" data-home-icon="rocket"></div>
+            <!-- view toolbar: view switch of the selected release, search in its content, the primary action of the view -->
+            <div class="pj-toolbar">
+              <div class="segmented" data-p08="view" role="group" aria-label="Widok wydania">
+                <button type="button" data-view="przeglad" class="active">Przegląd</button>
+                <button type="button" data-view="changelog">Changelog</button>
+              </div>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p08="search" placeholder="Szukaj w wydaniu" aria-label="Szukaj w wydaniu" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta" data-p08="meta"></span>
+              <span data-p08="primary"></span>
+            </div>
+            <div class="pj-body">
+              <div class="p08" data-p08="body">
+                <aside class="p08-lines" data-p08="lines" aria-label="Linie wsparcia"></aside>
+                <div class="p08-main" data-p08="main"></div>
+              </div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p08.js?v=1"></script>
+</body>
+</html>

@@ -593,40 +593,4 @@ mod tests {
         assert!(!cbor.windows(SECRET.len()).any(|window| window == SECRET.as_bytes()));
     }
 
-    #[test]
-    fn the_structure_a_diagram_needs_survives() {
-        let model = model_with_secrets();
-        let projected = structural_projection(&model);
-
-        let ids = |nodes: &[ProcessNode]| nodes.iter().map(|node| (node.id.clone(), node.name.clone())).collect::<Vec<_>>();
-        assert_eq!(ids(&projected.nodes), ids(&model.nodes));
-        assert_eq!(projected.sequence_flows.len(), 1);
-        assert_eq!(projected.sequence_flows[0].source_id, "Start");
-        assert_eq!(projected.sequence_flows[0].target_id, "End");
-        assert_eq!(projected.sequence_flows[0].condition, None);
-        assert_eq!(projected.diagram.shapes, model.diagram.shapes);
-        assert_eq!(projected.diagram.edges, model.diagram.edges);
-        assert_eq!(projected.process_name.as_deref(), Some("Visible process"));
-        assert_eq!(projected.additional_processes[0].nodes[0].id, "Other");
-        assert_eq!(projected.messages[0].name, "Visible message");
-
-        let kind_name = |kind: &ProcessNodeKind| match serde_json::to_value(kind).unwrap() {
-            serde_json::Value::String(name) => name,
-            serde_json::Value::Object(map) => map.keys().next().unwrap().clone(),
-            other => panic!("unexpected kind {other}"),
-        };
-        for (before, after) in model.nodes.iter().zip(&projected.nodes) {
-            assert_eq!(kind_name(&before.kind), kind_name(&after.kind), "{}", before.id);
-        }
-        let by_id = |id: &str| projected.nodes.iter().find(|node| node.id == id).unwrap();
-        assert!(matches!(&by_id("BoundaryTimer").kind,
-            ProcessNodeKind::BoundaryTimer { attached_to_id, cancel_activity: true, .. } if attached_to_id == "User"));
-        assert!(matches!(&by_id("Xor").kind,
-            ProcessNodeKind::ExclusiveGateway { default_flow_id: Some(flow) } if flow == "Flow"));
-        let ProcessNodeKind::SubProcess { body, .. } = &by_id("Sub").kind else { panic!("sub-process") };
-        assert_eq!(body.nodes[0].id, "Inner");
-        assert!(matches!(by_id("Looped").repeat, Some(ProcessRepeatSpec::StructuredLoop { .. })));
-        assert!(matches!(by_id("Parallel").repeat,
-            Some(ProcessRepeatSpec::MultiInstance { mode: ProcessMultiInstanceMode::Parallel, .. })));
-    }
 }

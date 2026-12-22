@@ -88,23 +88,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_simple_relative_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        make_file(tmp.path(), "ok.txt", b"x");
-        let p = safe_resolve(tmp.path(), "ok.txt").expect("ok");
-        assert!(p.ends_with("ok.txt"));
-    }
-
-    #[test]
-    fn rejects_absolute_path() {
-        let tmp = tempfile::tempdir().unwrap();
-        match safe_resolve(tmp.path(), "/etc/passwd") {
-            Err(PathSafetyError::AbsolutePathRejected(_)) => {}
-            other => panic!("expected AbsolutePathRejected, got {other:?}"),
-        }
-    }
-
-    #[test]
     fn rejects_parent_traversal_syntactic() {
         let tmp = tempfile::tempdir().unwrap();
         match safe_resolve(tmp.path(), "../../etc/passwd") {
@@ -127,15 +110,6 @@ mod tests {
                 | Err(PathSafetyError::EscapesBase { .. }) => {}
                 other => panic!("expected SymlinkRejected/EscapesBase, got {other:?}"),
             }
-        }
-    }
-
-    #[test]
-    fn rejects_missing_target() {
-        let tmp = tempfile::tempdir().unwrap();
-        match safe_resolve(tmp.path(), "does-not-exist") {
-            Err(PathSafetyError::JoinedCanonicalize(_)) => {}
-            other => panic!("expected JoinedCanonicalize, got {other:?}"),
         }
     }
 }

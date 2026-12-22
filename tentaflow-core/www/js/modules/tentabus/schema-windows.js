@@ -629,11 +629,6 @@ export function hiddenRefusals(serverText) {
   return places.length ? { places, more: Number(HIDDEN_MORE.exec(text)?.[1]) || 0 } : null;
 }
 
-/** The first place the server named: `{ code, codePoint, name, line, column, escape }`, or `null` for any other refusal. */
-export function hiddenRefusal(serverText) {
-  return hiddenRefusals(serverText)?.places[0] ?? null;
-}
-
 /** How a pattern of this kind writes a refused character as an escape sequence, for the sentence that explains it. */
 const ESCAPE_EXAMPLES = { xsd: '&#x202E;', protobuf: '\\xe2\\x80\\xae' };
 const JSON_KINDS = new Set(['json_schema', 'avro', 'hl7v2_profile']);
@@ -886,19 +881,6 @@ export function effectiveVersion(subjectDeprecated, versions) {
 /** "topik wizyty" / "topiki a i b" - who checks with the pattern, for a sentence. */
 function topicsPhrase(topics) {
   return T('schemas.topics_phrase', { topics: listText(topics), n: topics.length });
-}
-
-/** "Co się stanie po dodaniu" of a new version. */
-export function versionImpact({ nextVersion, latestVersion, compatibility, usedByTopics }) {
-  const lines = [T('schemas.version.impact_new', { version: fmtCount(nextVersion) })];
-  if (compatibility !== 'none' && latestVersion != null) {
-    lines.push(T('schemas.version.impact_check', { compat: compatLabel(compatibility), version: fmtCount(latestVersion) }));
-  }
-  const topics = [...(usedByTopics || [])].sort();
-  lines.push(topics.length
-    ? T('schemas.version.impact_topics', { topics: listText(topics), n: topics.length })
-    : T('schemas.version.impact_no_topics'));
-  return lines;
 }
 
 /** "Co się stanie po wycofaniu" of one version. */

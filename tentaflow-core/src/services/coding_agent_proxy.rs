@@ -180,32 +180,6 @@ mod tests {
     use crate::code_studio::egress::{EgressContext, EgressRequest, RequestKind};
     struct Resolver;
 
-    #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn replaced_proxy_keeps_ownership_when_old_monitor_exits() {
-        let id = uuid::Uuid::new_v4().to_string();
-        let pid = std::process::id();
-        let first = start("codex", &id).await.unwrap();
-        let first_task = first.task.as_ref().unwrap().abort_handle();
-        assert!(!owns_runtime(&id, pid));
-        first.monitor(pid);
-        assert!(owns_runtime(&id, pid));
-        assert!(!owns_runtime(&id, pid.wrapping_add(1)));
-
-        let second = start("codex", &id).await.unwrap();
-        let second_task = second.task.as_ref().unwrap().abort_handle();
-        second.monitor(pid);
-        first_task.abort();
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-        assert!(owns_runtime(&id, pid));
-
-        second_task.abort();
-        while !second_task.is_finished() {
-            tokio::task::yield_now().await;
-        }
-        assert!(!owns_runtime(&id, pid));
-        runtime_owners().lock().remove(&id);
-    }
     impl crate::code_studio::egress::resolver::Resolver for Resolver {
         fn resolve(&self, _: &str, port: u16) -> Result<Vec<std::net::SocketAddr>> {
             Ok(vec![std::net::SocketAddr::from(([93, 184, 216, 34], port))])

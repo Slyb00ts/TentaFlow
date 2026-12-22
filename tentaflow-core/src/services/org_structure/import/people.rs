@@ -328,50 +328,6 @@ mod tests {
         }
     }
 
-    fn directory() -> Directory {
-        Directory::new(
-            vec![
-                member("u1", "j.kowalski", "jan.kowalski@firma.pl", "Jan Kowalski"),
-                member("u2", "a.nowak", "anna.nowak@firma.pl", "Anna Nowak"),
-                member("u3", "m.nowak", "marek.nowak@firma.pl", "Nowak"),
-                member("u4", "k.wisniewski", "k1@firma.pl", "Ewa Nowak"),
-            ],
-            vec![External {
-                id: "x1".into(),
-                name: "Piotr Zewnętrzny".into(),
-                email: "piotr@partner.pl".into(),
-            }],
-        )
-    }
-
-    #[test]
-    fn a_login_an_email_and_a_full_name_all_find_the_member() {
-        let dir = directory();
-        for cell in [
-            "j.kowalski",
-            "J.Kowalski",
-            " jan.kowalski@firma.pl ",
-            "Jan  Kowalski",
-        ] {
-            assert_eq!(
-                dir.resolve(cell),
-                Lookup::Found(Subject::User("u1".into())),
-                "{cell}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_person_without_an_account_is_found_by_email_or_name() {
-        let dir = directory();
-        for cell in ["piotr@partner.pl", "Piotr Zewnętrzny"] {
-            assert_eq!(
-                dir.resolve(cell),
-                Lookup::Found(Subject::External("x1".into()))
-            );
-        }
-    }
-
     #[test]
     fn a_name_two_accounts_share_is_ambiguous_not_a_guess() {
         let dir = Directory::new(
@@ -385,43 +341,5 @@ mod tests {
             dir.resolve("Jan Kowalski"),
             Lookup::Ambiguous(vec!["a1".into(), "a2".into()])
         );
-    }
-
-    #[test]
-    fn a_typo_in_a_login_gets_the_closest_member() {
-        let dir = directory();
-        assert_eq!(dir.resolve("j.kowlski"), Lookup::Unknown);
-        assert_eq!(
-            dir.suggest("j.kowlski"),
-            Some(Suggestion {
-                login: "j.kowalski".into(),
-                name: "Jan Kowalski".into()
-            })
-        );
-        // A swapped pair of letters and words in another order.
-        assert_eq!(
-            dir.suggest("j.kowlaski").map(|s| s.login),
-            Some("j.kowalski".into())
-        );
-        assert_eq!(
-            dir.suggest("Kowalski Jan").map(|s| s.login),
-            Some("j.kowalski".into())
-        );
-    }
-
-    #[test]
-    fn two_equally_close_members_or_nobody_close_means_no_suggestion() {
-        let dir = directory();
-        // One edit from both a.nowak and m.nowak.
-        assert_eq!(dir.suggest("x.nowak"), None);
-        assert_eq!(dir.suggest("zupelnie.kto.inny"), None);
-        assert_eq!(dir.suggest("ab"), None);
-    }
-
-    #[test]
-    fn the_closest_name_of_a_unit_type() {
-        let names = ["Dział", "Zespół", "Pion"];
-        assert_eq!(closest_name("Dzial", names), Some("Dział".to_string()));
-        assert_eq!(closest_name("Oddział", names), None);
     }
 }

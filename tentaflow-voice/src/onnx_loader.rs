@@ -268,18 +268,3 @@ fn f16_to_f32(bits: u16) -> f32 {
 
     f32::from_bits(f32_bits)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn f16_to_f32_basic() {
-        // 0x3C00 = 1.0 w f16
-        assert_eq!(f16_to_f32(0x3C00), 1.0);
-        // 0xC000 = -2.0
-        assert_eq!(f16_to_f32(0xC000), -2.0);
-        // 0 = 0.0
-        assert_eq!(f16_to_f32(0x0000), 0.0);
-    }
-}

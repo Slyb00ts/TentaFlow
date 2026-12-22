@@ -1,0 +1,77 @@
+/* ===== File: p22.css - P22 Repozytoria: two stacked tables, provider marks, branch and CI rows of the panel, attach and detach windows ===== */
+/* Loaded after pj.css; colours only from tokens. */
+[data-prov="gitlab"] { --_k: var(--warning); } [data-prov="github"] { --_k: var(--text); }
+.p22-mono { font-family: var(--pj-mono); font-size: 12px; font-weight: 600; }
+.p22-small { font-size: 12px; font-weight: 500; }
+.p22-end { align-items: flex-end; }
+.p22-bad { color: var(--danger); }
+.p22-ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p22-note { font-size: 11px; line-height: 1.5; }
+.p22-lock { display: inline-grid; vertical-align: -2px; color: var(--k-conf); }
+.p22-lock .icon { width: 13px; height: 13px; }
+.p22-key { font: 600 11px var(--pj-mono); }
+.p22-num { padding: 0; border: 0; background: none; cursor: pointer; color: var(--accent-2); }
+.p22-num:hover { color: var(--text); }
+.p22-prov { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.p22-prov .icon { width: 13px; height: 13px; color: var(--_k); }
+
+/* body: repositories (fixed height from their rows) above the merge requests (rest of the height) */
+.p22-head { flex: 0 0 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--bg); min-width: 0; }
+.p22-head + .p22-repos, .p22-head + .p22-mrs { border-top: 0; }
+.p22-mrs + .p22-head, .p22-repos + .p22-head { border-top: 1px solid var(--border); }
+.p22-head-t { font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+.p22-head .n { padding: 0 6px; border-radius: 8px; background: var(--bg-3); color: var(--text-2); font-size: 10px; font-weight: 700; }
+.p22-head-note { min-width: 0; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p22-repos { flex: 0 0 auto; min-height: 0; display: flex; flex-direction: column; }
+.p22-mrs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p22-off { position: absolute; inset: 0; display: grid; place-items: center; background: var(--bg); z-index: 3; }
+.p22-off .pj-empty { max-width: 460px; }
+
+/* panel: branches, CI runs, scans */
+.p22-br td { vertical-align: top; }
+.p22-br td small { display: block; margin-top: 2px; font-size: 10px; color: var(--text-3); font-family: var(--pj-mono); }
+.p22-bname { display: inline-flex; align-items: center; gap: 4px; max-width: 170px; }
+.p22-bname .pj-key { overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.p22-bname .icon { width: 12px; height: 12px; color: var(--text-3); }
+.p22-br th.is-end, .p22-br td.is-end { text-align: right; white-space: nowrap; }
+.p22-run, .p22-scan { cursor: default; align-items: flex-start; }
+.p22-run .cell-title, .p22-scan .cell-title { white-space: normal; }
+.p22-run .btn, .p22-scan .btn { flex-shrink: 0; }
+.p22-run-ico { width: 22px; height: 22px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; }
+.p22-run-ico .icon { width: 12px; height: 12px; stroke-width: 3; }
+.p22-run-ico[data-st="ok"] { color: var(--success); background: color-mix(in srgb, var(--success) 16%, transparent); }
+.p22-run-ico[data-st="bad"] { color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent); }
+.p22-run-ico[data-st="run"] { color: var(--info); background: color-mix(in srgb, var(--info) 16%, transparent); }
+.p22-scan-res { margin-top: 3px; font-size: 11px; color: var(--text-2); }
+.p22-scan-res b { color: var(--text); }
+
+/* attach window */
+.p22-att { display: flex; flex-direction: column; gap: 18px; }
+.p22-provs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.p22-provs .pj-option b { display: inline-flex; align-items: center; gap: 6px; }
+.p22-provs .pj-option b .icon { width: 14px; height: 14px; }
+.p22-provs .pj-option:nth-child(1) b .icon { color: var(--warning); }
+.p22-repolist { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.p22-repoopt { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--pj-line); font-size: 12px; cursor: pointer; transition: background-color var(--dur-fast) var(--ease); }
+.p22-repoopt:last-child { border-bottom: 0; }
+.p22-repoopt:hover { background: var(--pj-hover); }
+.p22-repoopt:has(input:checked) { background: var(--pj-tint); }
+.p22-repoopt input { accent-color: var(--accent-1); }
+.p22-repoopt .pj-key { font-size: 12px; color: var(--text); }
+.p22-repoopt .pj-muted { margin-left: auto; font-size: 11px; white-space: nowrap; }
+.p22-repoopt.is-here { cursor: default; }
+.p22-repoopt.is-here .pj-key { color: var(--text-3); }
+.p22-restore { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.p22-map td { padding: 6px 8px; }
+.p22-sel { width: 100%; max-width: 220px; font-family: var(--pj-mono); }
+.p22-map + .p22-note { margin-top: 6px; }
+.p22-tog { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-2); line-height: 1.45; }
+.p22-att-foot { flex: 1; min-width: 0; font-size: 11px; color: var(--text-3); }
+
+/* detach window */
+.p22-check { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--text-2); line-height: 1.45; cursor: pointer; }
+.p22-check input { margin-top: 2px; accent-color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) { .p22-repoopt { transition: none; } }
+.p22-doclink { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.p22-doclink .icon { width: 12px; height: 12px; }

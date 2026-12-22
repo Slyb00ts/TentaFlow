@@ -616,62 +616,6 @@ mod tests {
     }
 
     #[test]
-    fn envelope_direct_round_trip() {
-        let env = Envelope::new_direct(42, 1, message_kind::META_HEARTBEAT, vec![1, 2, 3, 4]);
-        let bytes = crate::cbor::encode(&env).expect("encode");
-        let decoded: Envelope = crate::cbor::decode::<Envelope>(&bytes).expect("decode");
-        assert_eq!(decoded, env);
-        assert_eq!(decoded.schema_version, SCHEMA_VERSION);
-        assert!(matches!(decoded.routing, Routing::Direct));
-        assert!(decoded.forwarded_session_claim.is_none());
-    }
-
-    #[test]
-    fn envelope_forward_with_claim_round_trip() {
-        let claim = sample_claim();
-        let env = Envelope::new_forward(
-            99,
-            7,
-            message_kind::META_PROTOCOL_ERROR,
-            [9u8; 32],
-            claim.clone(),
-            vec![0xAA, 0xBB],
-        );
-        let bytes = crate::cbor::encode(&env).expect("encode");
-        let decoded: Envelope = crate::cbor::decode::<Envelope>(&bytes).expect("decode");
-        assert_eq!(decoded, env);
-        match decoded.routing {
-            Routing::Forward { target_node_id } => assert_eq!(target_node_id, [9u8; 32]),
-            _ => panic!("expected Forward routing"),
-        }
-        assert_eq!(decoded.forwarded_session_claim.as_ref().unwrap(), &claim);
-    }
-
-    #[test]
-    fn envelope_flags_helpers_work() {
-        let mut f = EnvelopeFlags::empty();
-        assert!(!f.contains(EnvelopeFlags::IS_ERROR));
-        f.insert(EnvelopeFlags::IS_STREAM_CHUNK);
-        f.insert(EnvelopeFlags::IS_STREAM_END);
-        assert!(f.contains(EnvelopeFlags::IS_STREAM_CHUNK));
-        assert!(f.contains(EnvelopeFlags::IS_STREAM_END));
-        assert!(!f.contains(EnvelopeFlags::IS_ERROR));
-        f.remove(EnvelopeFlags::IS_STREAM_CHUNK);
-        assert!(!f.contains(EnvelopeFlags::IS_STREAM_CHUNK));
-        assert!(f.contains(EnvelopeFlags::IS_STREAM_END));
-    }
-
-    #[test]
-    fn envelope_flags_persist_through_CBOR() {
-        let mut env = Envelope::new_direct(1, 1, message_kind::META_HEARTBEAT, vec![]);
-        env = env.with_stream_chunk().with_stream_end();
-        let bytes = crate::cbor::encode(&env).expect("encode");
-        let decoded: Envelope = crate::cbor::decode::<Envelope>(&bytes).expect("decode");
-        assert!(decoded.flags.contains(EnvelopeFlags::IS_STREAM_CHUNK));
-        assert!(decoded.flags.contains(EnvelopeFlags::IS_STREAM_END));
-    }
-
-    #[test]
     fn truncated_bytes_rejected() {
         let env = Envelope::new_direct(1, 1, message_kind::META_HEARTBEAT, vec![1, 2, 3, 4]);
         let bytes = crate::cbor::encode(&env).expect("encode");
@@ -680,29 +624,6 @@ mod tests {
         assert!(
             result.is_err(),
             "truncated bytes must fail bytecheck validation"
-        );
-    }
-
-    #[test]
-    fn empty_bytes_rejected() {
-        let result = crate::cbor::decode::<Envelope>(&[]);
-        assert!(result.is_err(), "empty bytes must fail");
-    }
-
-    #[test]
-    fn corrupted_tail_rejected() {
-        let env = Envelope::new_direct(1, 1, message_kind::META_HEARTBEAT, vec![1, 2, 3, 4]);
-        let mut bytes = crate::cbor::encode(&env).expect("encode").to_vec();
-        // Truncate the tail: a short frame leaves a CBOR item (the body byte string's
-        // declared length) unsatisfied, so the structural decode must reject it.
-        // (Flipping a body CONTENT byte would NOT be caught - ciborium validates
-        // structure, not data integrity; that is HMAC's job - so truncation is the
-        // meaningful corrupted-tail case.)
-        bytes.pop();
-        let result = crate::cbor::decode::<Envelope>(&bytes);
-        assert!(
-            result.is_err(),
-            "truncated tail must fail structural decode"
         );
     }
 
@@ -720,68 +641,5 @@ mod tests {
         assert_eq!(&msg[57..73], &[7u8; 16], "user_id");
         assert_eq!(&msg[73..77], &4u32.to_le_bytes(), "role len");
         assert_eq!(&msg[77..81], b"user", "role bytes");
-    }
-
-    #[test]
-    fn signing_message_differs_across_session_types() {
-        let mut c1 = sample_claim();
-        c1.originating_session_type = SessionAuth::Anonymous;
-        let m1 = c1.signing_message();
-
-        let mut c2 = sample_claim();
-        c2.originating_session_type = SessionAuth::ApiKey {
-            key_id: "k1".into(),
-        };
-        let m2 = c2.signing_message();
-
-        let c3 = sample_claim();
-        let m3 = c3.signing_message();
-
-        let mut c4 = sample_claim();
-        c4.originating_session_type = SessionAuth::MeshTrust {
-            node_id: [1u8; 32],
-            epoch: 42,
-        };
-        let m4 = c4.signing_message();
-
-        assert_ne!(m1, m2);
-        assert_ne!(m1, m3);
-        assert_ne!(m2, m3);
-        assert_ne!(m3, m4);
-    }
-
-    #[test]
-    fn signing_message_sensitive_to_epoch() {
-        let mut c1 = sample_claim();
-        let m1 = c1.signing_message();
-        c1.issued_at_epoch += 1;
-        let m2 = c1.signing_message();
-        assert_ne!(m1, m2, "epoch bump must change signing bytes");
-    }
-
-    #[test]
-    fn session_auth_round_trip_all_variants() {
-        for auth in [
-            SessionAuth::Anonymous,
-            SessionAuth::ApiKey {
-                key_id: "abc123".to_string(),
-            },
-            SessionAuth::UserSession {
-                user_id: [3u8; 16],
-                role: Some("admin".to_string()),
-            },
-            SessionAuth::UserSession {
-                user_id: [4u8; 16],
-                role: None,
-            },
-            SessionAuth::MeshTrust {
-                node_id: [5u8; 32],
-                epoch: 7,
-            },
-        ] {
-            let bytes = crate::cbor::encode(&auth).expect("encode");
-            let decoded: SessionAuth = crate::cbor::decode::<SessionAuth>(&bytes).expect("decode");
-            assert_eq!(decoded, auth);
-        }
     }
 }

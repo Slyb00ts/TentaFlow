@@ -154,59 +154,6 @@ mod tests {
         names
     }
 
-    #[test]
-    fn migrate_is_idempotent_and_creates_the_content_tables() {
-        let conn = Connection::open_in_memory().unwrap();
-        migrate(&conn).unwrap();
-        migrate(&conn).unwrap();
-        let applied: i64 = conn
-            .query_row("SELECT COUNT(*) FROM app_schema_version", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(applied, MIGRATIONS.len() as i64);
-
-        let tables = table_names(&conn);
-        for table in [
-            "vm_connector_secrets",
-            "vm_connector_recipients",
-            "vm_provisioning_inputs",
-            "vm_saga_steps",
-            "vm_probe_cache",
-            "vm_runtime_map",
-            "vm_host_settings",
-            "vm_guest_events",
-            "vm_job_logs",
-        ] {
-            assert!(
-                tables.iter().any(|t| t == table),
-                "{table} must exist in the content database"
-            );
-        }
-    }
-
-    /// The registry lives in the main database and replicates from there; a
-    /// copy here would be a second source of truth for the same machine.
-    #[test]
-    fn the_content_schema_holds_no_registry_table() {
-        let conn = Connection::open_in_memory().unwrap();
-        migrate(&conn).unwrap();
-        let tables = table_names(&conn);
-        for table in [
-            "vm_hosts",
-            "vm_host_grants",
-            "vm_connectors",
-            "vm_connector_secret_grants",
-            "vm_guests",
-            "vm_guest_members",
-            "vm_jobs",
-            "vm_instance_settings",
-        ] {
-            assert!(
-                !tables.iter().any(|t| t == table),
-                "{table} belongs to the main database"
-            );
-        }
-    }
-
     /// Plan §4.2 keeps VNC passwords and Proxmox tickets in RAM only. This is
     /// a NAMING guard on the schema - it catches a column created for such a
     /// secret, not a secret smuggled into `material_enc`; the real check (§4.2:

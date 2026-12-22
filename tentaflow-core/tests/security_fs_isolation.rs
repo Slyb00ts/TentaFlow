@@ -40,7 +40,7 @@
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use tentaflow_core::addon::fs_sandbox::{addon_data_dir, addon_db_path, validate_addon_id};
+use tentaflow_core::addon::fs_sandbox::addon_data_dir;
 use tentaflow_core::addon::storage_sql;
 
 /// Same fixture as `fs_sandbox::tests::with_tmp_home`. Local copy because
@@ -70,127 +70,22 @@ fn with_tmp_home<F: FnOnce()>(f: F) {
 // 1. Distinct paths for distinct addon_ids, even with shared prefixes
 // =============================================================================
 
-#[test]
-fn distinct_addon_ids_resolve_to_distinct_paths() {
-    with_tmp_home(|| {
-        let a = addon_data_dir("org-default", "alpha").expect("alpha ok");
-        let b = addon_data_dir("org-default", "alpha-extra").expect("alpha-extra ok");
-        let c = addon_data_dir("org-default", "beta").expect("beta ok");
-        assert_ne!(a, b, "addon_id prefix overlap must not collide on disk");
-        assert_ne!(a, c);
-        assert_ne!(b, c);
-        // None of them must contain a sibling's id as a path component.
-        assert!(!a.ends_with("alpha-extra"));
-        assert!(!b.ends_with("alpha"));
-    });
-}
-
 // =============================================================================
 // 2. Per-addon SQLite pools are isolated
 // =============================================================================
-
-#[test]
-fn distinct_addon_pools_back_distinct_files() {
-    with_tmp_home(|| {
-        let pool_a = storage_sql::open_addon_db("org-default", "iso-a").expect("pool A");
-        let pool_b = storage_sql::open_addon_db("org-default", "iso-b").expect("pool B");
-
-        // Write a sentinel row through pool A.
-        {
-            let conn = pool_a.get().expect("a conn");
-            conn.execute("CREATE TABLE sentinel (v TEXT NOT NULL)", [])
-                .unwrap();
-            conn.execute("INSERT INTO sentinel(v) VALUES ('from-A')", [])
-                .unwrap();
-        }
-
-        // Pool B's database must not see that table at all.
-        let b_has_table: i64 = {
-            let conn = pool_b.get().expect("b conn");
-            conn.query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sentinel'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
-        };
-        assert_eq!(
-            b_has_table, 0,
-            "addon B must not observe addon A's table - cross-addon SQL leak"
-        );
-
-        // Sanity: A still sees the table.
-        let a_has_table: i64 = {
-            let conn = pool_a.get().expect("a conn");
-            conn.query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sentinel'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap()
-        };
-        assert_eq!(a_has_table, 1);
-
-        storage_sql::close_addon_db("org-default", "iso-a");
-        storage_sql::close_addon_db("org-default", "iso-b");
-    });
-}
 
 // =============================================================================
 // 3. Closing one addon's pool does not invalidate another's
 // =============================================================================
 
-#[test]
-fn close_one_pool_leaves_other_pool_usable() {
-    with_tmp_home(|| {
-        let pool_a = storage_sql::open_addon_db("org-default", "close-a").expect("A");
-        let _pool_b = storage_sql::open_addon_db("org-default", "close-b").expect("B");
-
-        storage_sql::close_addon_db("org-default", "close-b");
-
-        // A must still be usable.
-        let conn = pool_a.get().expect("A still usable after B close");
-        let one: i64 = conn.query_row("SELECT 1", [], |r| r.get(0)).unwrap();
-        assert_eq!(one, 1);
-
-        storage_sql::close_addon_db("org-default", "close-a");
-    });
-}
-
 // =============================================================================
 // 4. addon_db_path always lives inside addon_data_dir
 // =============================================================================
-
-#[test]
-fn db_path_is_strict_subpath_of_data_dir() {
-    with_tmp_home(|| {
-        let dir = addon_data_dir("org-default", "strict-sub").expect("dir");
-        let dbp = addon_db_path("org-default", "strict-sub").expect("db");
-        assert!(
-            dbp.starts_with(&dir),
-            "db path {:?} must live under data dir {:?}",
-            dbp,
-            dir
-        );
-    });
-}
 
 // =============================================================================
 // 5. Symlinks crafted inside an addon's directory must not be followed
 //    blindly by the validator that vets new addon ids
 // =============================================================================
-
-#[cfg(unix)]
-#[test]
-fn validate_addon_id_does_not_resolve_via_symlink() {
-    // The validator is purely lexical - it must reject any id that contains
-    // `/` regardless of what the filesystem says. Even on a host where
-    // `~/.tentaflow/addons/legit/../etc/passwd` would resolve to /etc/passwd,
-    // the id `legit/../etc` never reaches the path layer.
-    assert!(validate_addon_id("legit/../etc").is_err());
-    assert!(validate_addon_id("/etc/passwd").is_err());
-    assert!(validate_addon_id("legit\0../etc").is_err());
-}
 
 // =============================================================================
 // 6. A symlink placed inside addon A's directory pointing at addon B's

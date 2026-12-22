@@ -533,8 +533,6 @@ impl Kernels {
                     .scalar(n_tokens_i64),
             )
         };
-        #[cfg(test)]
-        PREPARED_Q8_GEMM_LAUNCHES.fetch_add(1, Ordering::SeqCst);
         self.device.launch(kernel, &cfg, &args, prepared.stream)?;
         if let Err(error) =
             mark_prepared_q8_ready(self.device.as_ref(), &mut prepared.scratch, prepared.stream)
@@ -669,8 +667,6 @@ impl Kernels {
             .buf(prepared.scratch.xsm.as_ref().expect("xsm prepared"))
             .scalar(cols_i64)
             .scalar(n_tokens_i64);
-        #[cfg(test)]
-        PREPARED_Q8_GEMM_LAUNCHES.fetch_add(1, Ordering::SeqCst);
         self.device.launch(kernel, &cfg, &args, prepared.stream)?;
         if let Err(error) =
             mark_prepared_q8_ready(self.device.as_ref(), &mut prepared.scratch, prepared.stream)

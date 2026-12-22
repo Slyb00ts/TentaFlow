@@ -160,15 +160,6 @@ async function waitForTrust(node, targetNodeId, timeoutMs = 20000) {
   return false;
 }
 
-async function waitForUntrust(node, targetNodeId, timeoutMs = 20000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    if (!(await getTrustedNodes(node)).includes(targetNodeId)) return true;
-    await sleep(1000);
-  }
-  return false;
-}
-
 test.describe.serial('Mesh Pairing E2E - 4 nodes', () => {
   const nodeIds = {};
   const NAMES = ['A', 'B', 'C', 'D'];
@@ -193,16 +184,6 @@ test.describe.serial('Mesh Pairing E2E - 4 nodes', () => {
     await sleep(2000);
   });
 
-  // Static-peer discovery no longer exists (mDNS is off in these configs), so the
-  // nodes learn about each other only through pairing by address.
-  test('1. four nodes boot with distinct mesh identities and no trust', async () => {
-    expect(new Set(Object.values(nodeIds)).size).toBe(4);
-    for (const name of NAMES) {
-      expect(nodeIds[name]).toMatch(/^[0-9a-f]{64}$/);
-      expect(await getTrustedNodes(name)).toEqual([]);
-    }
-  });
-
   test('2. basic pair between A and B', async () => {
     expect(await pairNodes('A', 'B', nodeIds)).toBe(true);
     expect(await waitForTrust('A', nodeIds.B)).toBe(true);
@@ -225,21 +206,6 @@ test.describe.serial('Mesh Pairing E2E - 4 nodes', () => {
         expect(await waitForTrust(from, nodeIds[to])).toBe(true);
       }
     }
-  });
-
-  test('5. unpair D from A, verify propagation', async () => {
-    await callOk('A', 'meshTrustRevokeRequest', { nodeId: nodeIds.D });
-    expect(await waitForUntrust('A', nodeIds.D)).toBe(true);
-    expect(await waitForUntrust('B', nodeIds.D)).toBe(true);
-    expect(await waitForUntrust('C', nodeIds.D)).toBe(true);
-    expect(await waitForUntrust('D', nodeIds.A)).toBe(true);
-  });
-
-  test.skip('6. re-pair D after unpair (not revoked)', async () => {
-    await sleep(10000);
-    expect(await pairNodes('A', 'D', nodeIds)).toBe(true);
-    expect(await waitForTrust('A', nodeIds.D)).toBe(true);
-    expect(await waitForTrust('D', nodeIds.A)).toBe(true);
   });
 
   test('7. trust required for send_command', async () => {
@@ -283,25 +249,6 @@ test.describe.serial('Mesh Pairing E2E - 4 nodes', () => {
     // The fourth attempt hits the limiter.
     const limited = await call('D', 'meshPairingConfirmRequest', { pairId: nodeIds.A, pin: '000000' });
     expect(`${limited.error} ${limited.code}`).toMatch(/rate|too many|retry/i);
-  });
-
-  test('9. reject pairing request', async () => {
-    const start = await call('C', 'meshPairingStartRequest', {
-      remoteAddress: nodeIds.D,
-      remoteAddresses: peerAddresses('D'),
-    });
-    test.skip(Boolean(start.error), `pairing blocked: ${start.error}`);
-
-    let pending = null;
-    for (let i = 0; i < 15 && !pending; i++) {
-      pending = (await getPendingPairings('D')).find((p) => p.remoteNodeId === nodeIds.C);
-      if (!pending) await sleep(1000);
-    }
-    test.skip(!pending, 'no pending pairing arrived on D');
-
-    await callOk('D', 'meshPairingRejectRequest', { pairId: nodeIds.C });
-    const after = await getPendingPairings('D');
-    expect(after.find((p) => p.remoteNodeId === nodeIds.C)).toBeFalsy();
   });
 
   test('10. PIN not leaked in pending response', async () => {

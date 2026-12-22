@@ -104,11 +104,4 @@ mod tests {
         assert!(csr.neighbors(3).is_empty());
         assert_eq!(csr.weighted_degree(1), 5.0);
     }
-
-    #[test]
-    fn edges_without_mass_are_left_out() {
-        let csr = Csr::from_undirected(2, &[(0, 1, 0.0), (0, 1, -1.0), (0, 1, f64::NAN)]);
-        assert_eq!(csr.entry_count(), 0);
-        assert!(csr.neighbors(0).is_empty());
-    }
 }

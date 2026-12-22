@@ -303,7 +303,9 @@ impl FaultKind {
             Self::PartitionNotFound => "the topic has no such partition",
             Self::TooManyPartitions => "the topic has more partitions than the route allows",
             Self::RouteInvalid => "the broker refused the route's topic",
-            Self::SourceReset => "the saved read position is beyond the end of the partition",
+            Self::SourceReset => {
+                "the saved read position is beyond the end of the partition or not of this topic"
+            }
             Self::CursorLost => "the saved read position is missing and may have been lost",
             Self::CursorWrite => "the read position could not be saved",
             Self::ClockSkew => "the broker refuses the time of this node (clock skew)",

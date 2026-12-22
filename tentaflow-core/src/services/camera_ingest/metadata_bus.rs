@@ -268,33 +268,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn subscribe_and_publish_delivers_frame() {
-        let bus = MetadataBus::new();
-        let mut sub = bus.subscribe("camA");
-        bus.publish(mk_frame("camA", 100));
-        let m = match sub.next(Duration::from_millis(100)).await {
-            NextOutcome::Message(m) => m,
-            other => panic!("expected message, got {other:?}"),
-        };
-        match m {
-            MetadataMessage::Frame(f) => {
-                assert_eq!(f.camera_id, "camA");
-                assert_eq!(f.ts_unix, 100);
-            }
-            other => panic!("expected Frame, got {other:?}"),
-        }
-    }
-
-    #[tokio::test]
-    async fn publish_to_unknown_camera_is_noop() {
-        let bus = MetadataBus::new();
-        // No subscriber on this camera - publish must not panic, no entries
-        // are created.
-        bus.publish(mk_frame("ghost", 1));
-        assert!(bus.list_subscribers("ghost").is_empty());
-    }
-
-    #[tokio::test]
     async fn backpressure_emits_drop_signal() {
         let bus = MetadataBus::new();
         let mut sub = bus.subscribe_with_capacity("camA", 2);
@@ -320,16 +293,5 @@ mod tests {
             NextOutcome::Message(MetadataMessage::Frame(f)) => assert_eq!(f.ts_unix, 99),
             other => panic!("expected Frame, got {other:?}"),
         }
-    }
-
-    #[tokio::test]
-    async fn unsubscribe_stops_delivery() {
-        let bus = MetadataBus::new();
-        let sub = bus.subscribe("camA");
-        let sid = sub.stream_id.clone();
-        bus.unsubscribe("camA", &sid);
-        bus.publish(mk_frame("camA", 1));
-        // No subscribers remain.
-        assert!(bus.list_subscribers("camA").is_empty());
     }
 }

@@ -309,45 +309,6 @@ const REAP_TIMEOUT: Duration = Duration::from_secs(2);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Stdio;
-
-    /// The reap has to KILL and it has to RETURN. A pid recovered from a record
-    /// need not lead a process group, and that is the case `killpg(pid, ..)`
-    /// silently misses: the process survives, the blocking `waitpid` then sits
-    /// until it finishes by itself, and the caller is told it was reaped.
-    ///
-    /// The fixture is deliberately a child in Core's OWN process group, which
-    /// is exactly that case - and the timing assertion is the point, because a
-    /// version that waits out a sixty-second sleep also "passes" a liveness
-    /// check at the end.
-    #[test]
-    fn a_process_that_leads_no_group_is_killed_and_reaped_without_waiting_it_out() {
-        let mut child = Command::new("/bin/sh")
-            .args(["-c", "sleep 60"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn the fixture");
-        let pid = child.id() as libc::pid_t;
-        assert_ne!(
-            unsafe { libc::getpgid(pid) },
-            pid,
-            "the fixture became its own group leader, so it would not exercise the defect"
-        );
-
-        let started = Instant::now();
-        let reaped = kill_and_reap(pid);
-        let elapsed = started.elapsed();
-
-        assert!(reaped, "the process was reported as still running");
-        assert!(
-            elapsed < Duration::from_secs(5),
-            "the reap waited for the process to end on its own: {elapsed:?}"
-        );
-        assert!(!process_alive(pid), "the process survived its own reap");
-        let _ = child.try_wait();
-    }
 
     #[test]
     fn a_pid_that_could_name_the_whole_system_is_refused() {

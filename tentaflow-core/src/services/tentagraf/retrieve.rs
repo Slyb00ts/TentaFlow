@@ -311,23 +311,6 @@ impl GraphIndex {
     }
 }
 
-#[cfg(test)]
-impl GraphIndex {
-    pub(crate) fn facts(&self) -> &[FactNode] {
-        &self.facts
-    }
-
-    /// Node of entity `id`, if the graph has it.
-    pub(crate) fn entity_node(&self, id: &str) -> Option<usize> {
-        self.entity_ids.binary_search_by(|e| e.as_str().cmp(id)).ok()
-    }
-
-    /// |P(x)| of an entity node.
-    pub(crate) fn entity_passages(&self, node: usize) -> usize {
-        self.entity_passages[node]
-    }
-}
-
 /// Min-max normalized scores of every fact against the unit question vector.
 /// A zero range gives every fact 1 (the reference's convention).
 pub fn fact_scores(index: &GraphIndex, query: &[f32]) -> Vec<f32> {
@@ -745,21 +728,6 @@ impl GraphCache {
         {
             self.entries.remove(0);
         }
-    }
-
-    /// Sources held, least recently used first.
-    #[cfg(test)]
-    pub(crate) fn sources(&self) -> Vec<(&str, i64)> {
-        self.entries
-            .iter()
-            .map(|e| (e.source_key.as_str(), e.graph_version))
-            .collect()
-    }
-
-    /// Bytes the held graphs count against the budget.
-    #[cfg(test)]
-    pub(crate) fn bytes(&self) -> usize {
-        self.entries.iter().map(|e| e.bytes).sum()
     }
 }
 

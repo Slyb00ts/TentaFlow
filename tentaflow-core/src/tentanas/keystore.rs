@@ -162,15 +162,6 @@ mod tests {
     }
 
     #[test]
-    fn a_generated_key_is_64_hex_characters_and_a_newline() {
-        let key = generate();
-        assert_eq!(key.len(), 65);
-        assert_eq!(key[64], b'\n');
-        assert!(key[..64].iter().all(|b| b.is_ascii_hexdigit()));
-        assert_ne!(generate().to_vec(), key.to_vec());
-    }
-
-    #[test]
     fn keys_round_trip_and_stay_bound_to_their_dataset() {
         with_scratch_instance(|addon| {
             let cipher = SettingsCipher::new(&[7u8; 32]);

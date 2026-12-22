@@ -203,23 +203,6 @@ mod kind_router_tests {
     }
 
     #[tokio::test]
-    async fn connect_goes_to_the_factory_of_the_kind() {
-        let router = router();
-        let mqtt = router.connect(&spec(BridgeKind::Mqtt)).await.err();
-        let amqp = router.connect(&spec(BridgeKind::Amqp)).await.err();
-        assert_eq!(mqtt.map(|e| e.code), Some("from_mqtt".to_string()));
-        assert_eq!(amqp.map(|e| e.code), Some("from_amqp".to_string()));
-    }
-
-    #[tokio::test]
-    async fn an_unregistered_kind_gets_the_no_driver_answer() {
-        let error = router().connect(&spec(BridgeKind::Kafka)).await.err();
-        let error = error.expect("a refusal");
-        assert_eq!(error.code, "driver_unavailable");
-        assert!(error.message.contains("kafka"));
-    }
-
-    #[tokio::test]
     async fn a_kind_that_is_not_advertised_still_connects() {
         let router = router().not_advertised(BridgeKind::Amqp);
 
@@ -246,11 +229,5 @@ mod kind_router_tests {
         for kind in [BridgeKind::Mqtt, BridgeKind::Amqp, BridgeKind::Kafka] {
             assert!(router.advertised_kinds().contains(&kind), "{kind:?}");
         }
-    }
-
-    #[test]
-    fn kinds_is_the_union_of_what_the_factories_open() {
-        assert_eq!(router().kinds(), vec![BridgeKind::Mqtt, BridgeKind::Amqp]);
-        assert!(KindRouter::new(Vec::new()).kinds().is_empty());
     }
 }

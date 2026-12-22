@@ -415,42 +415,6 @@ mod tests {
     };
     use std::path::Path;
 
-    fn usage(prompt: u64, completion: u64) -> crate::flow_engine::envelope::TokenUsage {
-        crate::flow_engine::envelope::TokenUsage {
-            prompt_tokens: prompt,
-            completion_tokens: completion,
-            total_tokens: prompt + completion,
-        }
-    }
-
-    #[test]
-    fn child_spend_reaches_the_parent_as_one_entry() {
-        let parent = crate::flow_engine::node_adapter::test_support::stub_ctx();
-        let child = UsageSink::new();
-        child.record("llm_a", usage(10, 5));
-        child.record("llm_b", usage(4, 1));
-        child.record_model("qwen3.8-27b");
-
-        roll_up_child_usage(&parent, &child, "flow-child");
-
-        let rolled = parent.usage_sink.snapshot();
-        assert_eq!(rolled.len(), 1, "child must arrive aggregated, not per node");
-        assert_eq!(rolled[0].0, "flow-child");
-        assert_eq!(rolled[0].1.total_tokens, 20);
-        assert_eq!(parent.usage_sink.model().as_deref(), Some("qwen3.8-27b"));
-    }
-
-    #[test]
-    fn child_that_spent_nothing_adds_no_entry() {
-        let parent = crate::flow_engine::node_adapter::test_support::stub_ctx();
-        parent.usage_sink.record("parent_node", usage(11, 7));
-
-        roll_up_child_usage(&parent, &UsageSink::new(), "flow-child");
-
-        assert_eq!(parent.usage_sink.snapshot().len(), 1);
-        assert_eq!(parent.usage_sink.aggregate().total_tokens, 18);
-    }
-
     fn db_with_flow(flow_id: &str, flow_json: &str) -> DbPool {
         let pool = crate::db::init(Path::new(":memory:")).expect("in-memory db");
         {

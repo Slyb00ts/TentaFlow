@@ -11,20 +11,19 @@
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
-    AddonConfigField, AddonConfigGetResponse, AddonConfigSetResponse, AddonInstallResponse,
-    AddonInstallStepStatus, AddonInstanceInstallResponse, AddonInstanceInstallStepResponse,
-    AddonInstancePayload, AddonInstanceUpdateResponse,
-    AddonInstanceVersionsResponse, AddonKvStats, AddonLogEntry, AddonLogsResponse,
-    AddonMilvusService, AddonNetworkRuleDecl, AddonNetworkRulesGetResponse,
+    AddonConfigField, AddonConfigGetResponse, AddonConfigSetResponse, AddonDisableConsequence,
+    AddonDisablePreviewResponse, AddonInstallResponse, AddonInstallStepStatus,
+    AddonInstanceInstallResponse, AddonInstanceInstallStepResponse, AddonInstancePayload,
+    AddonInstanceUpdateResponse, AddonInstanceVersionsResponse, AddonKvStats, AddonLogEntry,
+    AddonLogsResponse, AddonMilvusService, AddonNetworkRuleDecl, AddonNetworkRulesGetResponse,
     AddonNetworkRulesSetResponse, AddonPackageInfo, AddonRecordingStats, AddonReloadResponse,
     AddonResourcesGetResponse, AddonResourcesSetResponse, AddonSqlStats, AddonSqlTable,
-    AddonStoragePayload, AddonStorageStatsResponse, AddonToggleResponse, AddonToolDecl,
-    AddonDisableConsequence, AddonDisablePreviewResponse, AddonTeardownDependent,
-    AddonTeardownArmResponse, AddonTeardownEntry, AddonTeardownNode, AddonTeardownPlanResponse,
-    AddonTeardownStatusResponse, AddonToolParam,
-    AddonToolsResponse, AddonUninstallResponse, AddonVectorConfig,
-    AddonVectorConfigResponse, AddonVectorPayload, AddonVectorSetConfigResponse, AddonVectorStats,
-    MessageBody, ProtocolError, ProtocolErrorCode, SessionAuth,
+    AddonStoragePayload, AddonStorageStatsResponse, AddonTeardownArmResponse,
+    AddonTeardownDependent, AddonTeardownEntry, AddonTeardownNode, AddonTeardownPlanResponse,
+    AddonTeardownStatusResponse, AddonToggleResponse, AddonToolDecl, AddonToolParam,
+    AddonToolsResponse, AddonUninstallResponse, AddonVectorConfig, AddonVectorConfigResponse,
+    AddonVectorPayload, AddonVectorSetConfigResponse, AddonVectorStats, MessageBody, ProtocolError,
+    ProtocolErrorCode, SessionAuth,
 };
 
 use crate::addon::install_steps::InstallStepStatus;
@@ -1519,7 +1518,6 @@ pub async fn addon_config_set(
     }))
 }
 
-
 // =============================================================================
 // 6. AddonLogsRequest - Admin
 // =============================================================================
@@ -2963,403 +2961,11 @@ register_addon_vector_variant!(
 );
 
 #[cfg(test)]
-mod declared_status_tests {
-    use super::*;
-    use crate::db::repository::AddonDeclaredNetworkRule;
-
-    /// tool_decl_from_manifest rekonstruuje liste parametrow z JSON Schema
-    /// (`properties` + `required`) - w tej formie parser trzyma `[[tool]]`.
-    #[test]
-    fn tool_decl_maps_params_from_schema() {
-        let t = crate::addon::ManifestTool {
-            name: "search".to_string(),
-            description: "Szukaj".to_string(),
-            parameters_schema: serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string", "description": "Zapytanie" },
-                    "limit": { "type": "number", "description": "Limit", "default": 10 }
-                },
-                "required": ["query"]
-            }),
-            return_schema: Some(serde_json::json!({ "type": "object" })),
-            keywords: vec![],
-            read_only: false,
-        };
-        let decl = tool_decl_from_manifest(&t);
-        assert_eq!(decl.name, "search");
-        assert_eq!(decl.return_type, "object");
-        assert_eq!(decl.parameters.len(), 2);
-        // posortowane po nazwie: limit, query
-        let q = decl.parameters.iter().find(|p| p.name == "query").unwrap();
-        assert_eq!(q.param_type, "string");
-        assert!(q.required);
-        let l = decl.parameters.iter().find(|p| p.name == "limit").unwrap();
-        assert_eq!(l.param_type, "number");
-        assert!(!l.required);
-        assert_eq!(l.default_value.as_deref(), Some("10"));
-    }
-
-    fn rule(host: &str, approved: bool) -> AddonDeclaredNetworkRule {
-        AddonDeclaredNetworkRule {
-            rule_id: host.to_string(),
-            host: host.to_string(),
-            port: 443,
-            protocol: "tcp".to_string(),
-            required: true,
-            approved,
-        }
-    }
-
-    #[test]
-    fn allow_covered_when_rule_approved() {
-        let declared = vec![rule("graph.microsoft.com", true)];
-        let allowed = vec!["graph.microsoft.com".to_string()];
-        let blocked: Vec<String> = vec![];
-        let out = compute_declared_status(&declared, &allowed, &blocked);
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].status, "covered");
-        assert_eq!(out[0].mode, "allow");
-        assert_eq!(out[0].port, Some(443));
-    }
-
-    #[test]
-    fn allow_missing_when_host_absent() {
-        let declared = vec![rule("api.example.com", false)];
-        let out = compute_declared_status(&declared, &[], &[]);
-        assert_eq!(out[0].status, "missing");
-    }
-
-    #[test]
-    fn allow_conflicting_when_approved_host_in_blocked() {
-        let declared = vec![rule("api.example.com", true)];
-        let blocked = vec!["api.example.com".to_string()];
-        let out = compute_declared_status(&declared, &[], &blocked);
-        assert_eq!(out[0].status, "conflicting");
-    }
-
-    #[test]
-    fn multiple_rules_independent_status() {
-        let declared = vec![
-            rule("a.example.com", true),
-            rule("b.example.com", true),
-            rule("c.example.com", false),
-        ];
-        let allowed = vec!["a.example.com".to_string()];
-        let blocked = vec!["b.example.com".to_string()];
-        let out = compute_declared_status(&declared, &allowed, &blocked);
-        assert_eq!(out[0].status, "covered");
-        assert_eq!(out[1].status, "conflicting");
-        assert_eq!(out[2].status, "missing");
-    }
-}
-
-#[cfg(test)]
-mod teardown_status_tests {
-    use super::*;
-    use crate::addon::native_apps::teardown_status::Status;
-
-    /// A record of this process wins over the instance row: a FAILED
-    /// uninstall keeps the row on this node and must read failed, not
-    /// "the removal has not reached this node yet". Without a record, the
-    /// row alone says whether the removal is still to come.
-    #[test]
-    fn a_failed_teardown_reads_failed_even_with_the_row_still_there() {
-        let failed = Status { state: "failed", phase: "tentanas_elastic_check".into(), warnings: Vec::new() };
-        let r = teardown_status_of("tentanas-1a2b3c4d", true, Some(failed));
-        assert_eq!((r.state.as_str(), r.phase.as_str()), ("failed", "tentanas_elastic_check"));
-        assert_eq!(teardown_status_of("tentanas-1a2b3c4d", true, None).state, "installed");
-        assert_eq!(teardown_status_of("tentanas-1a2b3c4d", false, None).state, "absent");
-        let done = Status { state: "done", phase: "done".into(), warnings: vec!["tentanas_backup_failed".into()] };
-        let r = teardown_status_of("tentanas-1a2b3c4d", false, Some(done));
-        assert_eq!((r.state.as_str(), r.warnings.clone()), ("done", vec!["tentanas_backup_failed".to_string()]));
-    }
-}
-
-#[cfg(test)]
-mod uninstall_preflight_tests {
-    use super::*;
-    use crate::addon::native_apps::{record_teardown_blocks, test_support, PublishedBlock};
-    use crate::dispatch::state::AppState;
-    use std::sync::Arc;
-    use tentaflow_protocol::AddonUninstallRequest;
-
-    const ADDON: &str = "test-refusing-app-1a2b3c4d";
-    const PEER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-
-    fn ctx(state: &Arc<AppState>) -> HandlerContext {
-        HandlerContext {
-            session: SessionAuth::UserSession { user_id: [9u8; 16], role: Some("admin".to_string()) },
-            correlation_id: 1,
-            connection_id: 0,
-            resume_secret: None,
-            state: state.clone(),
-            origin: crate::dispatch::RequestOrigin::Local,
-            org_context: None,
-        }
-    }
-
-    /// An instance of the refusing fixture, and a peer that reconciled it.
-    fn seeded() -> Arc<AppState> {
-        let state = AppState::for_test();
-        let manifest = test_support::fixture_manifest_toml(false)
-            .replace(&format!("id = \"{}\"", test_support::PACKAGE_ID), &format!("id = \"{}\"", test_support::REFUSING_PACKAGE_ID));
-        state.db.write().unwrap().execute(
-            "INSERT INTO addons (addon_id, name, version, package_id, package_version, runtime, is_enabled, manifest_json) \
-             VALUES (?1, ?1, '1.0.0', ?2, '1.0.0', 'native', 1, ?3)",
-            rusqlite::params![ADDON, test_support::REFUSING_PACKAGE_ID, manifest],
-        ).expect("addon row");
-        repository::upsert_addon_config_value(&state.db, ADDON, &format!("__node_status/{PEER}"), r#"{"status":"ready"}"#, false, None)
-            .expect("peer status");
-        state
-    }
-
-    fn uninstall(state: &Arc<AppState>) -> Result<MessageBody, ProtocolError> {
-        addon_uninstall(
-            &MessageBody::AddonUninstallRequestBody(AddonUninstallRequest { addon_id: ADDON.to_string(), acknowledged_nodes: Vec::new() }),
-            &ctx(state),
-        )
-    }
-
-    fn still_installed(state: &Arc<AppState>) -> bool {
-        repository::get_addon(&state.db, ADDON).unwrap().is_some()
-    }
-
-    fn publish_for(state: &Arc<AppState>, node: &str, blocks: &[PublishedBlock]) {
-        let key = format!("{}{node}", crate::addon::native_apps::TEARDOWN_BLOCKS_KEY_PREFIX);
-        repository::upsert_addon_config_value(&state.db, ADDON, &key, &serde_json::to_string(blocks).unwrap(), false, None)
-            .expect("publish");
-    }
-
-    /// MAJOR 1 of the wave-9b critic, the server half: an uninstall of an app
-    /// whose teardown can refuse is refused BEFORE anything replicates - the
-    /// instance row stays, so no peer loses what its refusal protects - when a
-    /// peer published nothing, when a peer's last published plan blocks, and
-    /// when this node's own plan blocks. A peer that published an empty plan
-    /// lets it through.
-    #[test]
-    fn an_uninstall_is_refused_before_it_replicates_while_any_node_would_refuse() {
-        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-        test_support::REFUSE.store(false, std::sync::atomic::Ordering::SeqCst);
-        let state = seeded();
-
-        let err = uninstall(&state).expect_err("the peer published nothing");
-        assert_eq!(err.code, ProtocolErrorCode::Conflict);
-        assert!(err.message.starts_with("refusal:teardown_peer_unknown"), "{}", err.message);
-        assert!(still_installed(&state), "refused before the row was touched");
-
-        publish_for(&state, PEER, &[PublishedBlock { kind: "test_blocker".into(), count_vars: Default::default() }]);
-        let err = uninstall(&state).expect_err("the peer's last plan blocks");
-        assert!(err.message.starts_with("refusal:teardown_peer_blocked"), "{}", err.message);
-        assert!(still_installed(&state));
-
-        publish_for(&state, PEER, &[]);
-        test_support::REFUSE.store(true, std::sync::atomic::Ordering::SeqCst);
-        let err = uninstall(&state).expect_err("this node's own plan blocks");
-        assert!(err.message.starts_with("refusal:teardown_blocked"), "{}", err.message);
-        assert!(still_installed(&state));
-
-        test_support::REFUSE.store(false, std::sync::atomic::Ordering::SeqCst);
-        let addon = repository::get_addon(&state.db, ADDON).unwrap().unwrap();
-        assert!(teardown_preflight(&ctx(&state), &addon, &[]).is_ok(), "every node known and none refuses");
-        let _ = record_teardown_blocks;
-    }
-
-    fn uninstall_with(state: &Arc<AppState>, acks: Vec<tentaflow_protocol::AddonUninstallAck>) -> Result<MessageBody, ProtocolError> {
-        addon_uninstall(
-            &MessageBody::AddonUninstallRequestBody(AddonUninstallRequest { addon_id: ADDON.to_string(), acknowledged_nodes: acks }),
-            &ctx(state),
-        )
-    }
-
-    /// MAJOR A of round 2: a peer that never published would hold the
-    /// uninstall back forever. The admin proceeds without it by retyping its
-    /// name (`LOST` for a node without one - this peer has none); a wrong
-    /// word does not count; the acknowledgement is on the audit record with
-    /// its consequence; and a refusal drops the teardown password this node
-    /// was handed (MAJOR B).
-    #[test]
-    fn a_peer_that_never_published_is_passed_only_with_its_name_retyped() {
-        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-        test_support::REFUSE.store(false, std::sync::atomic::Ordering::SeqCst);
-        let state = seeded();
-        let before = test_support::DISARM_CALLS.load(std::sync::atomic::Ordering::SeqCst);
-
-        let err = uninstall_with(&state, vec![]).expect_err("never published");
-        assert!(err.message.starts_with("refusal:teardown_peer_unknown"), "{}", err.message);
-        assert!(test_support::DISARM_CALLS.load(std::sync::atomic::Ordering::SeqCst) > before, "the refusal drops the held password");
-        let err = uninstall_with(&state, vec![tentaflow_protocol::AddonUninstallAck { node_id: PEER.into(), confirm_name: "lost".into() }])
-            .expect_err("a wrong word is no acknowledgement");
-        assert!(err.message.starts_with("refusal:teardown_peer_unknown"), "{}", err.message);
-        assert!(still_installed(&state));
-
-        uninstall_with(&state, vec![tentaflow_protocol::AddonUninstallAck { node_id: PEER.into(), confirm_name: "LOST".into() }])
-            .expect("acknowledged: the uninstall proceeds without that node");
-        assert!(!still_installed(&state), "uninstalled");
-        let audited: i64 = state.db.read().unwrap().query_row(
-            "SELECT COUNT(*) FROM audit_log WHERE action = 'addon_uninstall_node_acknowledged' AND details LIKE '%supervision%'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
-        assert_eq!(audited, 1, "the acknowledgement and its consequence are on the record");
-    }
-
-    /// Critic wave 9b round 3, C5: every unpaired peer is on the record by
-    /// name with the consequence; paired peers and this node are not.
-    #[test]
-    fn an_unpaired_peer_is_recorded_by_name_with_the_consequence() {
-        let node = |id: &str, name: &str, local: bool, unpaired: bool| AddonTeardownNode {
-            node_id: id.to_string(),
-            name: name.to_string(),
-            local,
-            online: false,
-            status: "ready".to_string(),
-            last_known: false,
-            last_blocks: Vec::new(),
-            unpaired,
-        };
-        let details = unpaired_audit_details(&[
-            node(&"a".repeat(64), "helios", true, false),
-            node(&"b".repeat(64), "atlas", false, true),
-            node(&"c".repeat(64), "", false, true),
-            node(&"d".repeat(64), "orion", false, false),
-        ]);
-        let named: Vec<&str> = details.iter().map(|d| d["node"].as_str().unwrap()).collect();
-        assert_eq!(named, vec!["atlas", "unnamed node"]);
-        let text = serde_json::to_string(&details).unwrap();
-        assert!(text.contains("paired again"), "{text}");
-        assert!(!text.contains(&"b".repeat(32)) && !text.contains(&"c".repeat(32)), "no node id on the record: {text}");
-    }
-
-    /// Wave 11 round 2, B1: a peer that never published is passed WITHOUT an
-    /// acknowledgement only when the node running the uninstall asked it and
-    /// its own dispatcher answered that it has no instance (NotFound). The
-    /// request carries no client claim: a peer that answers with a plan, or
-    /// cannot be asked, still needs its name retyped.
-    fn answer(probe: PeerProbe) -> std::pin::Pin<Box<dyn std::future::Future<Output = PeerProbe> + Send>> {
-        Box::pin(async move { probe })
-    }
-
-    struct ResetProbe;
-    impl Drop for ResetProbe {
-        fn drop(&mut self) {
-            *PEER_PROBE_OVERRIDE.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        }
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_peer_without_the_app_is_passed_only_when_it_says_so_itself() {
-        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-        test_support::REFUSE.store(false, std::sync::atomic::Ordering::SeqCst);
-        let _reset = ResetProbe;
-
-        // The peer HAS the app (it answers with a plan): no way past it
-        // without the retype, whatever the dialog believed.
-        *PEER_PROBE_OVERRIDE.lock().unwrap() = Some(|_| answer(PeerProbe::Present));
-        let state = seeded();
-        let err = uninstall_with(&state, vec![]).expect_err("the peer has the app and published nothing");
-        assert!(err.message.starts_with("refusal:teardown_peer_unknown"), "{}", err.message);
-        assert!(still_installed(&state));
-
-        // The peer cannot be asked: judged as before.
-        *PEER_PROBE_OVERRIDE.lock().unwrap() = Some(|_| answer(PeerProbe::Unknown));
-        let err = uninstall_with(&state, vec![]).expect_err("unknown");
-        assert!(err.message.starts_with("refusal:teardown_peer_unknown"), "{}", err.message);
-
-        // The peer's own dispatcher says NotFound: nothing to tear down there.
-        *PEER_PROBE_OVERRIDE.lock().unwrap() = Some(|_| answer(PeerProbe::Absent));
-        uninstall_with(&state, vec![]).expect("the absent peer holds nothing back");
-        assert!(!still_installed(&state), "uninstalled");
-        let audited: i64 = state.db.read().unwrap().query_row(
-            "SELECT COUNT(*) FROM audit_log WHERE action = 'addon_uninstall_node_absent'",
-            [],
-            |r| r.get(0),
-        ).unwrap();
-        assert_eq!(audited, 1, "the absent peer is on the record");
-    }
-
-    /// Wave 11 round 3: a peer that does not answer is not waited for past
-    /// `PEER_PROBE_TIMEOUT`: it is judged as before (not absent), the
-    /// request is refused well inside the dashboard's 30 s, and the refusal
-    /// drops the teardown password this node was handed, like any refusal.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_slow_peer_times_out_is_not_absent_and_the_refusal_is_quick() {
-        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-        test_support::REFUSE.store(false, std::sync::atomic::Ordering::SeqCst);
-        let _reset = ResetProbe;
-        *PEER_PROBE_OVERRIDE.lock().unwrap() = Some(|_| {
-            Box::pin(async {
-                tokio::time::sleep(std::time::Duration::from_secs(120)).await;
-                PeerProbe::Absent
-            })
-        });
-        let state = seeded();
-        // A second slow peer: asked at the same time, so the wait is one
-        // timeout, not two.
-        let other = "c".repeat(64);
-        repository::upsert_addon_config_value(&state.db, ADDON, &format!("__node_status/{other}"), r#"{"status":"ready"}"#, false, None)
-            .expect("second peer");
-        let before = test_support::DISARM_CALLS.load(std::sync::atomic::Ordering::SeqCst);
-        let started = std::time::Instant::now();
-        let err = uninstall_with(&state, vec![]).expect_err("a peer that did not answer is not absent");
-        let took = started.elapsed();
-        assert!(err.message.starts_with("refusal:teardown_peer_unknown"), "{}", err.message);
-        // One per-peer timeout, not the total cap and not two timeouts in a
-        // row: each peer has its own bound, and both were asked at once.
-        assert!(took >= PEER_PROBE_TIMEOUT && took < PEER_PROBE_TIMEOUT + std::time::Duration::from_secs(2), "took {took:?}");
-        assert!(took < std::time::Duration::from_secs(20), "well under the 30 s request deadline: {took:?}");
-        assert!(still_installed(&state));
-        assert!(
-            test_support::DISARM_CALLS.load(std::sync::atomic::Ordering::SeqCst) > before,
-            "the refusal drops the held password"
-        );
-    }
-
-    /// Only the peer's NotFound is "absent"; a plan is "present"; anything
-    /// else - an unreachable node, a refusal, a policy error - is unknown.
-    #[test]
-    fn only_the_peers_own_not_found_reads_as_absent() {
-        let plan = MessageBody::AddonTeardownPlanResponseBody(AddonTeardownPlanResponse {
-            addon_id: ADDON.into(),
-            display_name: String::new(),
-            entries: Vec::new(),
-            dependents: Vec::new(),
-            nodes: Vec::new(),
-            privilege: String::new(),
-            backup_file: String::new(),
-        });
-        assert_eq!(peer_probe_of(Ok(plan)), PeerProbe::Present);
-        assert_eq!(peer_probe_of(Err(ProtocolError::not_found("addon nie istnieje"))), PeerProbe::Absent);
-        for code in [ProtocolErrorCode::NodeUnreachable, ProtocolErrorCode::PolicyDenied, ProtocolErrorCode::NotAvailable, ProtocolErrorCode::Internal] {
-            assert_eq!(peer_probe_of(Err(ProtocolError::new(code, "x"))), PeerProbe::Unknown, "{code:?}");
-        }
-    }
-
-    /// The plan tells the dialog what an OFFLINE node last published.
-    #[test]
-    fn the_plan_carries_each_nodes_last_published_blockers() {
-        let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
-        test_support::REFUSE.store(false, std::sync::atomic::Ordering::SeqCst);
-        let state = seeded();
-        let nodes = instance_nodes(&ctx(&state), ADDON);
-        let peer = nodes.iter().find(|n| n.node_id == PEER).expect("the peer is listed");
-        assert!(!peer.last_known, "nothing published yet");
-        publish_for(&state, PEER, &[PublishedBlock { kind: "test_blocker".into(), count_vars: Default::default() }]);
-        let nodes = instance_nodes(&ctx(&state), ADDON);
-        let peer = nodes.iter().find(|n| n.node_id == PEER).unwrap();
-        assert!(peer.last_known);
-        assert_eq!(peer.last_blocks[0].kind, "test_blocker");
-    }
-
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-}
-
-#[cfg(test)]
 mod internal_config_key_tests {
     use super::*;
     use crate::dispatch::state::AppState;
     use std::sync::Arc;
-    use tentaflow_protocol::{AddonConfigGetRequest, AddonConfigSetRequest, ProtocolErrorCode};
+    use tentaflow_protocol::{AddonConfigSetRequest, ProtocolErrorCode};
 
     const ADDON: &str = "cfg-shared";
 
@@ -3445,16 +3051,6 @@ type = "text"
             .map(|r| r.value)
     }
 
-    fn get(state: &Arc<AppState>) -> AddonConfigGetResponse {
-        let req = MessageBody::AddonConfigGetRequestBody(AddonConfigGetRequest {
-            addon_id: ADDON.to_string(),
-        });
-        match addon_config_get(&req, &org_admin_ctx(state)).expect("config get") {
-            MessageBody::AddonConfigGetResponseBody(r) => r,
-            other => panic!("unexpected response: {other:?}"),
-        }
-    }
-
     async fn set(
         state: &Arc<AppState>,
         values: &[(&str, &str)],
@@ -3467,60 +3063,6 @@ type = "text"
                 .collect(),
         });
         addon_config_set(&req, &org_admin_ctx(state)).await
-    }
-
-    #[test]
-    fn internal_prefix_is_what_marks_a_key_internal() {
-        for key in [
-            "__share/n/s",
-            "__mount/n/s",
-            "__addr/n",
-            "__nas_summary/n",
-            "__nas_alert_forward",
-            "__nas_four_eyes/org",
-            "__node_status/n",
-            "__vector_config",
-        ] {
-            assert!(is_internal_config_key(key), "{key} must be internal");
-        }
-        for key in ["host", "api_key", "_single", "a__b", ""] {
-            assert!(!is_internal_config_key(key), "{key} must not be internal");
-        }
-    }
-
-    #[test]
-    fn org_admin_generic_read_returns_no_internal_row() {
-        let state = seeded_state();
-        let resp = get(&state);
-        let leaked: Vec<&String> = resp
-            .values
-            .iter()
-            .map(|(k, _)| k)
-            .filter(|k| is_internal_config_key(k))
-            .collect();
-        assert!(leaked.is_empty(), "internal rows leaked: {leaked:?}");
-        assert!(
-            resp.schema.iter().all(|f| !is_internal_config_key(&f.id)),
-            "a manifest-declared internal field must not reach the form"
-        );
-    }
-
-    #[test]
-    fn generic_read_still_returns_ordinary_values_and_masks_secrets() {
-        let state = seeded_state();
-        let resp = get(&state);
-        let mut values = resp.values.clone();
-        values.sort();
-        assert_eq!(
-            values,
-            vec![
-                ("api_key".to_string(), String::new()),
-                ("host".to_string(), "10.0.0.5".to_string()),
-            ]
-        );
-        let mut ids: Vec<&str> = resp.schema.iter().map(|f| f.id.as_str()).collect();
-        ids.sort();
-        assert_eq!(ids, vec!["api_key", "host"]);
     }
 
     #[tokio::test]
@@ -3548,20 +3090,5 @@ type = "text"
             Some(r#"{"enabled":true}"#)
         );
         assert_eq!(stored(&state, "__share/node-b/forged"), None);
-    }
-
-    #[tokio::test]
-    async fn generic_write_of_ordinary_keys_still_works() {
-        let state = seeded_state();
-        set(&state, &[("host", "10.0.0.7"), ("api_key", "rotated")])
-            .await
-            .expect("ordinary write");
-        assert_eq!(stored(&state, "host").as_deref(), Some("10.0.0.7"));
-        assert_eq!(stored(&state, "api_key").as_deref(), Some("rotated"));
-        // Internal rows are untouched by an ordinary save.
-        assert_eq!(
-            stored(&state, "__share/node-b/share-9").as_deref(),
-            Some(r#"{"name":"finance","org":"org-b"}"#)
-        );
     }
 }

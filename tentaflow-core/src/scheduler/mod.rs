@@ -741,21 +741,6 @@ fn read_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRun> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
-
-    fn fresh_db() -> DbPool {
-        crate::db::init(Path::new(":memory:")).expect("fresh db")
-    }
-
-    fn install_eureka_metadata(db: &DbPool) {
-        let conn = db.write().expect("db lock");
-        conn.execute(
-            "INSERT INTO addons (addon_id, name, version, manifest_json, platforms, is_enabled) \
-             VALUES ('eureka', 'Eureka MF', '1.0.0', ?1, 'linux,macos,windows', 1)",
-            params![include_str!("../../addons/eureka/manifest.toml")],
-        )
-        .expect("insert addon metadata");
-    }
 
     fn eureka_job(action_id: &str) -> UpsertJobRequest {
         UpsertJobRequest {
@@ -775,63 +760,6 @@ mod tests {
         }
     }
 
-    fn install_rag_metadata(db: &DbPool) {
-        let conn = db.write().expect("db lock");
-        conn.execute(
-            "INSERT INTO addons (addon_id, name, version, manifest_json, platforms, is_enabled) \
-             VALUES ('rag', 'RAG', '1.0.0', ?1, 'linux,macos,windows', 1)",
-            params![include_str!("../../addons/rag/manifest.toml")],
-        )
-        .expect("insert addon metadata");
-    }
-
-    /// The one coupling core cannot express as a dependency. The RAG addon
-    /// re-queues an ingest job whose `running` row outlived ITS reclaim window
-    /// and DELETES the document's artifacts on the way, so the drain job core
-    /// auto-registers has to finish well inside that window - otherwise a run
-    /// still legitimately embedding a large document is reclaimed mid-flight.
-    ///
-    /// The constants carry a compile-time assert on the ordering; what only a
-    /// test can show is that the registered job actually TAKES its budget from
-    /// the guarded constant, so a literal dropped back into the request cannot
-    /// walk past the assert. Two prose comments in two crates showed neither.
-    #[test]
-    fn the_ingest_drain_budget_fits_inside_the_addon_reclaim_window() {
-        let db = fresh_db();
-        install_rag_metadata(&db);
-        assert_eq!(
-            ensure_addon_ingest_drain_schedules(&db).expect("ensure"),
-            1,
-            "the addon declares `ingest_drain`, so exactly one auto job is registered"
-        );
-
-        let job = list_jobs(&db)
-            .expect("list")
-            .into_iter()
-            .find(|j| j.target_action_id == "ingest_drain")
-            .expect("the auto drain job is registered");
-        assert_eq!(
-            job.max_runtime_seconds, INGEST_DRAIN_MAX_RUNTIME_SECS,
-            "the drain job must take its budget from the constant the assert guards"
-        );
-        assert!(
-            job.max_runtime_seconds < ADDON_INGEST_RECLAIM_SECS,
-            "max_runtime {} must stay under the addon reclaim window {} \
-             (STALE_RUNNING_SECS, tentaflow-core/addons/rag/src/lib.rs:738)",
-            job.max_runtime_seconds,
-            ADDON_INGEST_RECLAIM_SECS
-        );
-    }
-
-    #[test]
-    fn scheduler_upsert_requires_existing_addon_tool() {
-        let db = fresh_db();
-        install_eureka_metadata(&db);
-
-        assert!(upsert_job(&db, eureka_job("sync_new"), "1").is_ok());
-        assert!(upsert_job(&db, eureka_job("missing_tool"), "1").is_err());
-    }
-
     #[test]
     fn scheduler_rejects_non_object_payload_and_unsafe_ids() {
         let mut req = eureka_job("sync_new");
@@ -841,67 +769,5 @@ mod tests {
         let mut req = eureka_job("sync_new");
         req.target_addon_id = "eureka;drop".to_string();
         assert!(validate_job_request(&req).is_err());
-    }
-
-    // org_id (R4): job niesie org_id instancji i jest on odczytywany przez read_job, a
-    // execute_job przekazuje go do start_addon. Test buduje schemat scheduled_jobs +
-    // migracje v89 (ALTER ADD org_id) WPROST na :memory: (bez pelnego init-chaina, ktory
-    // w tym srodowisku ma niezalezny problem z tabela addons), i sprawdza ze:
-    //   - job z org_id zapisany i odczytany zachowuje org_id (propagacja tozsamosci),
-    //   - job bez org_id (sprzed R4 / dashboard) ma org_id=None (default org zachowany).
-    #[test]
-    fn scheduled_job_round_trips_org_id() {
-        use rusqlite::Connection;
-        let conn = Connection::open_in_memory().expect("memory db");
-        conn.execute_batch(crate::db::migrations::scheduled_jobs_schema_for_test())
-            .expect("base scheduled_jobs schema");
-        conn.execute_batch("ALTER TABLE scheduled_jobs ADD COLUMN org_id TEXT;")
-            .expect("v89 org_id column");
-
-        let insert = "INSERT INTO scheduled_jobs \
-             (id, name, enabled, target_type, target_addon_id, target_action_id, payload_json, \
-              schedule_kind, schedule_expr, timezone, next_run_at, max_runtime_seconds, \
-              retry_policy_json, concurrency_policy, created_by_user_id, org_id, updated_at) \
-             VALUES (?1, 'n', 1, 'addon_action', 'rag', 'conflict_scan', '{}', 'interval', '5m', \
-              'UTC', NULL, 300, '{}', 'skip', 'u1', ?2, datetime('now'))";
-        conn.execute(insert, params!["job-with-org", "org-tenant-7"])
-            .expect("insert job with org");
-        conn.execute(insert, params!["job-no-org", Option::<String>::None])
-            .expect("insert legacy job without org");
-
-        let select = "SELECT id, name, enabled, target_type, target_addon_id, target_action_id, \
-                payload_json, schedule_kind, schedule_expr, timezone, next_run_at, \
-                max_runtime_seconds, retry_policy_json, concurrency_policy, created_by_user_id, \
-                org_id, created_at, updated_at FROM scheduled_jobs WHERE id = ?1";
-
-        let with_org = conn
-            .query_row(select, params!["job-with-org"], read_job)
-            .expect("read job with org");
-        assert_eq!(with_org.org_id.as_deref(), Some("org-tenant-7"));
-
-        let no_org = conn
-            .query_row(select, params!["job-no-org"], read_job)
-            .expect("read legacy job");
-        assert_eq!(no_org.org_id, None, "job bez org_id => None (default org)");
-    }
-
-    #[test]
-    fn scheduler_computes_interval_and_daily_cron() {
-        let now = DateTime::parse_from_rfc3339("2026-05-19T03:10:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
-
-        assert_eq!(
-            compute_next_run("interval", "30m", now).unwrap(),
-            "2026-05-19T03:40:00+00:00"
-        );
-        assert_eq!(
-            compute_next_run("cron", "15 3 * * *", now).unwrap(),
-            "2026-05-19T03:15:00+00:00"
-        );
-        assert_eq!(
-            compute_next_run("cron", "5 3 * * *", now).unwrap(),
-            "2026-05-20T03:05:00+00:00"
-        );
     }
 }

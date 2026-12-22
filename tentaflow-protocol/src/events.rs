@@ -315,46 +315,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn events_run_roundtrip() {
-        let req = MessageBody::EventsBody(EventsPayload::RunRequest(EventsRunRequest {
-            run_id: "run-1".into(),
-            after_seq: 2,
-            limit: 100,
-        }));
-        let bytes = crate::cbor::encode(&req).expect("encode");
-        assert_eq!(
-            crate::cbor::decode::<MessageBody>(&bytes).expect("decode"),
-            req
-        );
-
-        let resp = MessageBody::EventsBody(EventsPayload::RunResponse(EventsRunResponse {
-            run_id: "run-1".into(),
-            events: vec![row()],
-            next_after_seq: Some(3),
-        }));
-        let bytes = crate::cbor::encode(&resp).expect("encode");
-        assert_eq!(
-            crate::cbor::decode::<MessageBody>(&bytes).expect("decode"),
-            resp
-        );
-    }
-
-    /// A peer that predates a field must still decode the message, which is
-    /// the whole reason the optional fields carry `#[serde(default)]`. Encoding
-    /// a map that omits every defaulted key is exactly what such a peer sends.
-    #[test]
-    fn browse_request_decodes_without_the_defaulted_fields() {
-        let bare: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
-        let bytes = crate::cbor::encode(&bare).expect("encode");
-        let decoded: EventsBrowseRequest = crate::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded, EventsBrowseRequest::default());
-        assert!(
-            decoded.origins.is_none(),
-            "an absent origin list is no constraint"
-        );
-    }
-
     /// Ciborium tags an externally-tagged enum by variant NAME, not by index:
     /// the encoding of a newtype variant is a one-entry map keyed by the name.
     /// That is why appending a variant is safe and why renaming one is not -

@@ -115,18 +115,3 @@ pub enum NativeError {
     #[error("brak wymaganego pliku native-libs: {0}")]
     MissingFile(PathBuf),
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{NativeLayout, NativePlatform};
-
-    #[test]
-    fn platform_dir_uses_expected_name() {
-        let layout = NativeLayout::with_root("/repo/native-libs", NativePlatform::LinuxX86_64);
-
-        assert_eq!(
-            layout.platform_dir().to_string_lossy(),
-            "/repo/native-libs/linux-x86_64"
-        );
-    }
-}

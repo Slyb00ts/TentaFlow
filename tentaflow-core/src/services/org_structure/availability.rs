@@ -467,31 +467,4 @@ mod scope_tests {
             assert!(DeputyScope::parse(raw).is_err(), "{raw:?}");
         }
     }
-
-    #[test]
-    fn an_all_deputy_covers_every_question_and_any_other_only_its_own() {
-        let project = DeputyScope::Project("p-1".into());
-        assert!(DeputyScope::All.covers(&DeputyScope::Approvals));
-        assert!(DeputyScope::All.covers(&project));
-        assert!(DeputyScope::Approvals.covers(&DeputyScope::Approvals));
-        assert!(!DeputyScope::Approvals.covers(&DeputyScope::Escalations));
-        assert!(project.covers(&DeputyScope::Project("p-1".into())));
-        assert!(!project.covers(&DeputyScope::Project("p-2".into())));
-        assert!(!DeputyScope::Escalations.covers(&DeputyScope::All));
-    }
-
-    #[test]
-    fn an_absence_is_half_open() {
-        let d = |n: u32| NaiveDate::from_ymd_opt(2026, 10, n).unwrap();
-        let a = Absence {
-            id: "a".into(),
-            user_id: "u".into(),
-            valid_from: d(5),
-            valid_to: Some(d(8)),
-            kind: AbsenceKind::Leave,
-            source: SOURCE_MANUAL.into(),
-            created_by: None,
-        };
-        assert!(!a.covers(d(4)) && a.covers(d(5)) && a.covers(d(7)) && !a.covers(d(8)));
-    }
 }

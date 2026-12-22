@@ -19,5 +19,4 @@ crc32c = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-approx = { workspace = true }
 tempfile = { workspace = true }

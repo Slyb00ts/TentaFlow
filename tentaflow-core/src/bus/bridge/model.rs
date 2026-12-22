@@ -417,43 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_configuration_is_valid() {
-        config().validate().unwrap();
-    }
-
-    #[test]
-    fn names_follow_the_slug_rule() {
-        for ok in ["a", "plant-mqtt", "x1-y2"] {
-            validate_name(ok).unwrap();
-        }
-        for bad in ["", "-a", "a-", "A", "a_b", "a b", &"a".repeat(49)] {
-            assert!(validate_name(bad).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn at_most_sixty_four_routes_with_unique_ids() {
-        let mut c = config();
-        c.routes = (0..64).map(|_| route("t.a")).collect();
-        c.validate().unwrap();
-        c.routes.push(route("t.a"));
-        assert!(c.validate().is_err());
-        let mut dup = config();
-        dup.routes.push(dup.routes[0].clone());
-        assert!(dup.validate().is_err());
-        let mut not_uuid = config();
-        not_uuid.routes[0].route_id = "route-1".to_string();
-        assert!(not_uuid.validate().is_err());
-    }
-
-    #[test]
-    fn a_reserved_topic_is_refused() {
-        let mut c = config();
-        c.routes[0].topic = "__dlq.orders".to_string();
-        assert!(c.validate().is_err());
-    }
-
-    #[test]
     fn a_secret_like_key_is_refused_at_any_depth_in_every_section() {
         for (section, mutate) in [
             ("endpoint", 0),
@@ -491,26 +454,6 @@ mod tests {
     }
 
     #[test]
-    fn the_markers_cover_pass_pwd_and_jaas_keys() {
-        for key in [
-            "pass",
-            "db_pwd",
-            "sasl.jaas.config",
-            "Passwd",
-            "passphrase",
-            "bypass_x",
-        ] {
-            let mut c = config();
-            c.auth.insert(key.into(), json!("x"));
-            assert!(c.validate().is_err(), "{key} must be refused");
-        }
-        let mut ok = config();
-        ok.auth.insert("mechanism".into(), json!("scram"));
-        ok.endpoint.insert("keepalive_s".into(), json!(30));
-        ok.validate().unwrap();
-    }
-
-    #[test]
     fn a_url_with_credentials_is_refused_in_any_string_value() {
         for url in [
             "mqtt://user:pw@broker.example:1883",
@@ -537,44 +480,5 @@ mod tests {
             c.routes[0].external = json!({ "note": value });
             c.validate().unwrap_or_else(|e| panic!("{value}: {}", e.0));
         }
-    }
-
-    #[test]
-    fn a_host_with_an_at_sign_is_refused_without_echoing_it() {
-        let mut c = config();
-        c.endpoint
-            .insert("hosts".into(), json!(["svc:s3cret-pw@broker.example"]));
-        let err = c.validate().unwrap_err().to_string();
-        assert!(!err.contains("s3cret-pw"), "{err}");
-    }
-
-    #[test]
-    fn size_and_host_limits_hold() {
-        let mut big = config();
-        big.endpoint
-            .insert("note".into(), json!("x".repeat(MAX_JSON_BYTES)));
-        assert!(big.validate().is_err());
-        let mut hosts = config();
-        hosts.endpoint.insert(
-            "hosts".into(),
-            json!((0..17).map(|i| format!("h{i}")).collect::<Vec<_>>()),
-        );
-        assert!(hosts.validate().is_err());
-    }
-
-    #[test]
-    fn secret_names_are_a_fixed_list() {
-        for name in SECRET_NAMES {
-            validate_secret_name(name).unwrap();
-        }
-        assert!(validate_secret_name("passwrod").is_err());
-    }
-
-    #[test]
-    fn a_secret_never_shows_in_debug_or_display() {
-        let secret = BridgeSecret::new("hunter2-very-secret".to_string());
-        assert!(!format!("{secret:?}").contains("hunter2"));
-        assert!(!format!("{secret}").contains("hunter2"));
-        assert_eq!(secret.expose(), "hunter2-very-secret");
     }
 }

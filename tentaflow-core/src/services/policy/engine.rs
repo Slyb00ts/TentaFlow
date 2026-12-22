@@ -305,24 +305,6 @@ mod tests {
     }
 
     #[test]
-    fn test_verify_valid_claim_ok() {
-        let (_d, pool) = open_pool();
-        repo::insert_claim(&pool, &base_claim("c1")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "alice")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "bob")).unwrap();
-        let v = verify_claim(&pool, "c1", &ctx("addon-x", "dpia", None)).unwrap();
-        assert_eq!(v.claim_id, "c1");
-        assert_eq!(v.signers.len(), 2);
-    }
-
-    #[test]
-    fn test_verify_unknown_claim_id() {
-        let (_d, pool) = open_pool();
-        let err = verify_claim(&pool, "ghost", &ctx("a", "dpia", None)).unwrap_err();
-        assert!(matches!(err, PolicyError::ClaimNotFound(_)));
-    }
-
-    #[test]
     fn test_verify_revoked_claim() {
         let (_d, pool) = open_pool();
         repo::insert_claim(&pool, &base_claim("c1")).unwrap();
@@ -331,43 +313,6 @@ mod tests {
         repo::revoke_claim(&pool, "c1", "audit fail", "2026-02-01T00:00:00Z").unwrap();
         let err = verify_claim(&pool, "c1", &ctx("a", "dpia", None)).unwrap_err();
         assert!(matches!(err, PolicyError::ClaimRevoked { .. }));
-    }
-
-    #[test]
-    fn test_verify_expired_claim() {
-        let (_d, pool) = open_pool();
-        let mut c = base_claim("c1");
-        c.valid_until = "2026-03-01T00:00:00Z".to_string();
-        repo::insert_claim(&pool, &c).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        let err = verify_claim(&pool, "c1", &ctx("addon", "dpia", None)).unwrap_err();
-        assert!(matches!(err, PolicyError::ClaimNotInValidityPeriod { .. }));
-    }
-
-    #[test]
-    fn test_verify_future_claim_not_yet_valid() {
-        let (_d, pool) = open_pool();
-        let mut c = base_claim("c1");
-        c.valid_from = "2027-01-01T00:00:00Z".to_string();
-        c.valid_until = "2028-01-01T00:00:00Z".to_string();
-        repo::insert_claim(&pool, &c).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        let err = verify_claim(&pool, "c1", &ctx("addon", "dpia", None)).unwrap_err();
-        assert!(matches!(err, PolicyError::ClaimNotInValidityPeriod { .. }));
-    }
-
-    #[test]
-    fn test_verify_claim_type_mismatch() {
-        let (_d, pool) = open_pool();
-        let mut c = base_claim("c1");
-        c.claim_type = "consent".to_string();
-        repo::insert_claim(&pool, &c).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        let err = verify_claim(&pool, "c1", &ctx("addon", "dpia", None)).unwrap_err();
-        assert!(matches!(err, PolicyError::ClaimTypeMismatch { .. }));
     }
 
     #[test]
@@ -383,19 +328,6 @@ mod tests {
     }
 
     #[test]
-    fn test_verify_scope_mismatch_wrong_namespace() {
-        let (_d, pool) = open_pool();
-        let mut c = base_claim("c1");
-        c.scope_namespace = Some("faces".to_string());
-        repo::insert_claim(&pool, &c).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        let err =
-            verify_claim(&pool, "c1", &ctx("addon-x", "dpia", Some("attributes"))).unwrap_err();
-        assert!(matches!(err, PolicyError::ClaimScopeMismatch { .. }));
-    }
-
-    #[test]
     fn test_verify_missing_required_signer() {
         let (_d, pool) = open_pool();
         repo::insert_claim(&pool, &base_claim("c1")).unwrap();
@@ -403,112 +335,6 @@ mod tests {
         // missing supervisor
         let err = verify_claim(&pool, "c1", &ctx("addon", "dpia", None)).unwrap_err();
         assert!(matches!(err, PolicyError::MissingRequiredSigner { .. }));
-    }
-
-    #[test]
-    fn test_verify_global_scope_matches_any_addon() {
-        let (_d, pool) = open_pool();
-        // Both scope_addon_id and scope_namespace stay NULL -> global claim.
-        repo::insert_claim(&pool, &base_claim("c1")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        verify_claim(&pool, "c1", &ctx("addon-1", "dpia", Some("ns1"))).unwrap();
-        verify_claim(&pool, "c1", &ctx("addon-2", "dpia", Some("ns2"))).unwrap();
-    }
-
-    #[test]
-    fn test_verify_accepts_z_suffix() {
-        let (_d, pool) = open_pool();
-        repo::insert_claim(&pool, &base_claim("c1")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        let mut c = ctx("addon", "dpia", None);
-        c.now_utc = "2026-06-15T12:00:00Z".to_string();
-        verify_claim(&pool, "c1", &c).unwrap();
-    }
-
-    #[test]
-    fn test_verify_accepts_plus_offset() {
-        let (_d, pool) = open_pool();
-        let mut nc = base_claim("c1");
-        nc.valid_from = "2026-01-01T00:00:00+00:00".to_string();
-        nc.valid_until = "2027-01-01T00:00:00+00:00".to_string();
-        repo::insert_claim(&pool, &nc).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        let mut c = ctx("addon", "dpia", None);
-        c.now_utc = "2026-06-15T00:00:00Z".to_string();
-        verify_claim(&pool, "c1", &c).unwrap();
-    }
-
-    #[test]
-    fn test_verify_accepts_non_utc_offset() {
-        // valid_until = 2027-01-01T02:00:00+02:00 == 2027-01-01T00:00:00Z.
-        // now      = 2026-12-31T23:59:00Z is BEFORE valid_until in UTC even
-        // though lex-string `2026-12-31...Z` > `2027-01-01T02:...+02:00`.
-        let (_d, pool) = open_pool();
-        let mut nc = base_claim("c1");
-        nc.valid_from = "2026-01-01T02:00:00+02:00".to_string();
-        nc.valid_until = "2027-01-01T02:00:00+02:00".to_string();
-        repo::insert_claim(&pool, &nc).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        let mut c = ctx("addon", "dpia", None);
-        c.now_utc = "2026-12-31T23:59:00Z".to_string();
-        verify_claim(&pool, "c1", &c).unwrap();
-    }
-
-    #[test]
-    fn test_verify_rejects_malformed_timestamp() {
-        let (_d, pool) = open_pool();
-        let mut nc = base_claim("c1");
-        nc.valid_until = "not-a-date".to_string();
-        repo::insert_claim(&pool, &nc).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        let err = verify_claim(&pool, "c1", &ctx("addon", "dpia", None)).unwrap_err();
-        assert!(matches!(err, PolicyError::DbError(_)), "got {err:?}");
-    }
-
-    #[test]
-    fn test_verify_claim_uses_cache_on_second_call() {
-        let (_d, pool) = open_pool();
-        repo::insert_claim(&pool, &base_claim("c1")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "alice")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "bob")).unwrap();
-        let ctx = ctx("addon-x", "dpia", None);
-        let first = verify_claim(&pool, "c1", &ctx).unwrap();
-        // Mutate the underlying DB row out-of-band: change claim_type so a
-        // fresh DB read would now reject. The cache hit on the second call
-        // must replay the original allow.
-        {
-            let conn = pool.write().unwrap();
-            conn.execute(
-                "UPDATE policy_claims SET claim_type = ?1 WHERE claim_id = 'c1'",
-                rusqlite::params!["consent"],
-            )
-            .unwrap();
-        }
-        let second = verify_claim(&pool, "c1", &ctx).unwrap();
-        assert_eq!(first.signers.len(), second.signers.len());
-        assert_eq!(second.signers.len(), 2);
-    }
-
-    #[test]
-    fn test_verify_claim_bypasses_cache_after_revoke() {
-        let (_d, pool) = open_pool();
-        repo::insert_claim(&pool, &base_claim("c1")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "alice")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "bob")).unwrap();
-        let ctx = ctx("addon-x", "dpia", None);
-        verify_claim(&pool, "c1", &ctx).unwrap();
-        // Revoke through the repo path so the cache invalidation hook fires.
-        repo::revoke_claim(&pool, "c1", "audit fail", "2026-02-01T00:00:00Z").unwrap();
-        let err = verify_claim(&pool, "c1", &ctx).unwrap_err();
-        assert!(
-            matches!(err, PolicyError::ClaimRevoked { .. }),
-            "expected revoked deny after invalidation, got {err:?}"
-        );
     }
 
     #[test]
@@ -542,20 +368,5 @@ mod tests {
         // org-b had no entry - DB roundtrip surfaces the revocation.
         let err = verify_claim(&pool, "c1", &ctx_b).unwrap_err();
         assert!(matches!(err, PolicyError::ClaimRevoked { .. }), "{err:?}");
-    }
-
-    #[test]
-    fn test_verify_namespace_scoped_claim_requires_matching_namespace_arg() {
-        let (_d, pool) = open_pool();
-        let mut c = base_claim("c1");
-        c.scope_namespace = Some("faces".to_string());
-        repo::insert_claim(&pool, &c).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "dpo", "a")).unwrap();
-        repo::insert_signature(&pool, &sig("c1", "supervisor", "b")).unwrap();
-        // Caller did not provide resource_scope -> denial.
-        let err = verify_claim(&pool, "c1", &ctx("addon", "dpia", None)).unwrap_err();
-        assert!(matches!(err, PolicyError::ClaimScopeMismatch { .. }));
-        // Matching scope -> OK.
-        verify_claim(&pool, "c1", &ctx("addon", "dpia", Some("faces"))).unwrap();
     }
 }

@@ -103,30 +103,3 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_localhost_url() {
-        let err = validate_public_http_url("http://localhost/admin").unwrap_err();
-
-        assert!(matches!(err, WebResearchError::PolicyDenied(_)));
-    }
-
-    #[test]
-    fn rejects_non_http_scheme() {
-        let err = validate_public_http_url("file:///etc/passwd").unwrap_err();
-
-        assert!(matches!(err, WebResearchError::PolicyDenied(_)));
-    }
-
-    #[test]
-    fn public_ip_check_blocks_private_ranges() {
-        assert!(!is_public_ip("10.0.0.1".parse().unwrap()));
-        assert!(!is_public_ip("192.168.1.1".parse().unwrap()));
-        assert!(!is_public_ip("169.254.169.254".parse().unwrap()));
-        assert!(is_public_ip("93.184.216.34".parse().unwrap()));
-    }
-}

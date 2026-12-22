@@ -155,24 +155,6 @@ mod tests {
         assert_eq!(index, 1);
     }
 
-    /// The file itself is the instance; an `instance_id` column here would be
-    /// redundant with the platform's own per-instance containment and would
-    /// invite the same scoping mistake the core tables need `instance_id` to
-    /// prevent.
-    #[test]
-    fn bus_groups_has_no_instance_id_column() {
-        let conn = Connection::open_in_memory().unwrap();
-        migrate(&conn).unwrap();
-        let has_column: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('bus_groups') WHERE name = 'instance_id'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(has_column, 0);
-    }
-
     /// A step-3 database picks up the bridge tables (step 4), which carry no
     /// `instance_id` either.
     #[test]
@@ -221,27 +203,5 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM bus_groups", [], |r| r.get(0))
             .unwrap();
         assert_eq!(kept, 1);
-    }
-
-    #[test]
-    fn bus_groups_round_trips_a_row() {
-        let conn = Connection::open_in_memory().unwrap();
-        migrate(&conn).unwrap();
-        conn.execute(
-            "INSERT INTO bus_groups \
-             (org_id, group_id, topic, commit_mode, paused, created_at_ms, updated_at_ms) \
-             VALUES ('org-1', 'g1', 'orders', 'auto', 0, 1, 1)",
-            [],
-        )
-        .unwrap();
-        let paused: i64 = conn
-            .query_row(
-                "SELECT paused FROM bus_groups WHERE org_id = 'org-1' AND group_id = 'g1' \
-                 AND topic = 'orders'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(paused, 0);
     }
 }

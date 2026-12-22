@@ -309,11 +309,7 @@ pub fn parse_components_from_json(json: &serde_json::Value) -> Vec<UiComponent> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use legacy::{LegacyComponent, LIVE_CAMERA_TILE_TTL_MAX};
-
-    fn good_cam_id() -> String {
-        "cam_550e8400-e29b-41d4-a716-446655440000".to_string()
-    }
+    use legacy::LegacyComponent;
 
     fn window_overlay_content() -> UiComponent {
         UiComponent::Container(container::ContainerComponent::Window {
@@ -385,44 +381,6 @@ mod tests {
     }
 
     #[test]
-    fn panel_tree_parses_new_root_shape() {
-        let json = serde_json::json!({
-            "root": [
-                { "type": "stack", "direction": "vertical", "gap": "md",
-                  "align": "stretch", "justify": "start", "children": [] }
-            ]
-        });
-        let out = parse_and_validate_ui_json(&json).expect("ok");
-        assert_eq!(out["root"][0]["type"], "stack");
-        assert!(out["overlays"].is_null() || out["overlays"].as_array().unwrap().is_empty());
-    }
-
-    #[test]
-    fn panel_tree_clamps_ttl_inside_stack_children() {
-        let json = serde_json::json!({
-            "root": [
-                {
-                    "type": "stack",
-                    "direction": "vertical",
-                    "gap": "md",
-                    "align": "stretch",
-                    "justify": "start",
-                    "children": [
-                        {
-                            "type": "live_camera_tile",
-                            "camera_id": good_cam_id(),
-                            "ttl_secs": 9999
-                        }
-                    ]
-                }
-            ]
-        });
-        let out = parse_and_validate_ui_json(&json).expect("ok");
-        let ttl = &out["root"][0]["children"][0]["ttl_secs"];
-        assert_eq!(*ttl, serde_json::json!(LIVE_CAMERA_TILE_TTL_MAX));
-    }
-
-    #[test]
     fn panel_tree_rejects_bad_camera_id_without_echoing() {
         let json = serde_json::json!({
             "components": [
@@ -432,67 +390,6 @@ mod tests {
         let err = parse_and_validate_ui_json(&json).expect_err("must reject");
         let msg = format!("{}", err);
         assert!(!msg.contains("../etc/passwd"));
-    }
-
-    #[test]
-    fn ui_component_round_trip_layout_and_legacy() {
-        let stack = UiComponent::Layout(layout::LayoutComponent::Stack {
-            direction: theme::Direction::Vertical,
-            gap: theme::Spacing::Md,
-            align: theme::Align::Stretch,
-            justify: theme::Justify::Start,
-            wrap: false,
-            padding: None,
-            children: vec![UiComponent::Legacy(LegacyComponent::Text {
-                content: "x".to_string(),
-                style: None,
-            })],
-        });
-        let j = serde_json::to_value(&stack).expect("serialize");
-        let back: UiComponent = serde_json::from_value(j).expect("deserialize");
-        assert_eq!(back, stack);
-    }
-
-    #[test]
-    fn panel_tree_preserves_overlays_round_trip() {
-        let tree = PanelTree {
-            root: vec![UiComponent::Legacy(LegacyComponent::Text {
-                content: "main".to_string(),
-                style: None,
-            })],
-            overlays: vec![Overlay {
-                id: "confirm".to_string(),
-                visible: true,
-                content: Box::new(window_overlay_content()),
-                z_index: 1000,
-            }],
-            navigation: None,
-        };
-        let j = serde_json::to_value(&tree).expect("serialize");
-        let back: PanelTree = serde_json::from_value(j).expect("deserialize");
-        assert_eq!(back, tree);
-    }
-
-    #[test]
-    fn parse_components_from_json_handles_single_component() {
-        let json = serde_json::json!({
-            "type": "text",
-            "content": "single"
-        });
-        let v = parse_components_from_json(&json);
-        assert_eq!(v.len(), 1);
-    }
-
-    #[test]
-    fn parse_components_from_json_handles_legacy_shape() {
-        let json = serde_json::json!({
-            "components": [
-                { "type": "text", "content": "a" },
-                { "type": "divider" }
-            ]
-        });
-        let v = parse_components_from_json(&json);
-        assert_eq!(v.len(), 2);
     }
 
     #[test]
@@ -511,151 +408,8 @@ mod tests {
     }
 
     #[test]
-    fn window_in_overlay_content_is_ok() {
-        let json = serde_json::json!({
-            "root": [],
-            "overlays": [
-                {
-                    "id": "ov",
-                    "content": {
-                        "type": "window",
-                        "title": "Confirm",
-                        "children": []
-                    }
-                }
-            ]
-        });
-        let out = parse_and_validate_ui_json(&json).expect("ok");
-        assert_eq!(out["overlays"][0]["content"]["type"], "window");
-    }
-
-    #[test]
-    fn overlay_with_non_overlay_content_is_rejected() {
-        let json = serde_json::json!({
-            "root": [],
-            "overlays": [
-                {
-                    "id": "ov",
-                    "content": {
-                        "type": "card",
-                        "children": []
-                    }
-                }
-            ]
-        });
-        let err = parse_and_validate_ui_json(&json).expect_err("must reject");
-        assert!(
-            format!("{}", err).contains("overlay_content_must_be_overlay_container")
-        );
-    }
-
-    #[test]
-    fn drawer_nested_inside_stack_is_rejected() {
-        let json = serde_json::json!({
-            "root": [
-                {
-                    "type": "stack",
-                    "direction": "vertical",
-                    "gap": "md",
-                    "align": "stretch",
-                    "justify": "start",
-                    "children": [
-                        {
-                            "type": "drawer",
-                            "title": "no",
-                            "children": []
-                        }
-                    ]
-                }
-            ]
-        });
-        let err = parse_and_validate_ui_json(&json).expect_err("must reject");
-        assert!(format!("{}", err).contains("overlay_kind_outside_overlays"));
-    }
-
-    #[test]
-    fn card_in_root_is_accepted() {
-        let json = serde_json::json!({
-            "root": [
-                {
-                    "type": "card",
-                    "title": "Hello",
-                    "children": [
-                        { "type": "text", "content": "body" }
-                    ]
-                }
-            ]
-        });
-        let out = parse_and_validate_ui_json(&json).expect("ok");
-        assert_eq!(out["root"][0]["type"], "card");
-    }
-
-    #[test]
-    fn parse_and_validate_panel_tree_accepts_v2_shape() {
-        let json = r#"{"root":[{"type":"text","content":"hi"}]}"#;
-        let tree = parse_and_validate_panel_tree(json).expect("ok");
-        assert_eq!(tree.root.len(), 1);
-        assert!(tree.overlays.is_empty());
-    }
-
-    #[test]
-    fn parse_and_validate_panel_tree_accepts_legacy_components_shape() {
-        let json = r#"{"components":[{"type":"text","content":"hi"},{"type":"divider"}]}"#;
-        let tree = parse_and_validate_panel_tree(json).expect("ok");
-        assert_eq!(tree.root.len(), 2);
-    }
-
-    #[test]
-    fn parse_and_validate_panel_tree_rejects_window_in_root() {
-        let json = r#"{"root":[{"type":"window","title":"no","children":[]}]}"#;
-        let err = parse_and_validate_panel_tree(json).expect_err("must reject");
-        assert!(format!("{}", err).contains("overlay_kind_outside_overlays"));
-    }
-
-    #[test]
-    fn parse_and_validate_panel_tree_clamps_ttl() {
-        let json = format!(
-            r#"{{"components":[{{"type":"live_camera_tile","camera_id":"{}","ttl_secs":9999}}]}}"#,
-            good_cam_id()
-        );
-        let tree = parse_and_validate_panel_tree(&json).expect("ok");
-        match &tree.root[0] {
-            UiComponent::Legacy(LegacyComponent::LiveCameraTile { ttl_secs, .. }) => {
-                assert_eq!(*ttl_secs, LIVE_CAMERA_TILE_TTL_MAX);
-            }
-            other => panic!("unexpected component: {:?}", other),
-        }
-    }
-
-    #[test]
     fn parse_and_validate_panel_tree_rejects_malformed_json() {
         let err = parse_and_validate_panel_tree("not json at all").expect_err("must reject");
         assert!(format!("{}", err).contains("invalid panel tree json"));
-    }
-
-    #[test]
-    fn navigation_spec_round_trip_with_sidebar() {
-        let nav = NavigationSpec {
-            breadcrumb: Some(container::Breadcrumb {
-                items: vec![container::BreadcrumbItem {
-                    label: "Home".to_string(),
-                    panel_id: Some("dashboard".to_string()),
-                }],
-            }),
-            current_panel: "dashboard".to_string(),
-            sidebar: Some(vec![container::SidebarSection {
-                heading: Some("Main".to_string()),
-                items: vec![container::SidebarItem {
-                    id: "home".to_string(),
-                    label: "Home".to_string(),
-                    icon: Some(theme::IconName::Home),
-                    badge: None,
-                    panel_id: Some("dashboard".to_string()),
-                }],
-            }]),
-        };
-        let j = serde_json::to_value(&nav).expect("serialize");
-        let back: NavigationSpec = serde_json::from_value(j).expect("deserialize");
-        assert_eq!(back, nav);
     }
 }

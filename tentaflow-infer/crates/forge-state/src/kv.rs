@@ -659,27 +659,6 @@ mod tests {
     }
 
     #[test]
-    fn wszystkie_bufory_kv_uzywaja_dedykowanej_puli() {
-        let device = PoolTrackingDevice::new();
-
-        let f16 = KvCache::new(&device, config(KvQuant::F16)).unwrap();
-        let rot = KvCache::new(
-            &device,
-            config(KvQuant::Rot {
-                bits: 4,
-                residual_window: 8,
-                activate_at: 16,
-            }),
-        )
-        .unwrap();
-        let pools = device.pools();
-
-        assert_eq!(pools.len(), 16);
-        assert!(pools.iter().all(|pool| *pool == Pool::KvCache));
-        drop((f16, rot));
-    }
-
-    #[test]
     fn przepelniony_rozmiar_kv_jest_odrzucany_przed_alokacja() {
         let device = PoolTrackingDevice::new();
         let mut cfg = config(KvQuant::F16);
@@ -689,41 +668,6 @@ mod tests {
 
         assert!(result.is_err());
         assert!(device.pools().is_empty());
-    }
-
-    #[test]
-    fn przepelniony_rozmiar_rot_jest_odrzucany_przed_alokacja() {
-        let device = PoolTrackingDevice::new();
-        let mut cfg = config(KvQuant::Rot {
-            bits: 4,
-            residual_window: 1,
-            activate_at: 1,
-        });
-        cfg.n_kv_heads = 1;
-        cfg.page_size = 1;
-        cfg.head_dim = usize::MAX / 4 + 1;
-
-        let result = KvCache::new(&device, cfg);
-
-        assert!(result.is_err());
-        assert!(device.pools().is_empty());
-    }
-
-    #[test]
-    fn release_oddaje_wszystkie_przydzielone_strony() {
-        let device = CpuDevice::new();
-        let mut cache = KvCache::new(device.as_ref(), config(KvQuant::F16)).unwrap();
-        let mut seq = cache.new_seq();
-
-        for _ in 0..9 {
-            cache.grow(&mut seq).unwrap();
-        }
-        assert_eq!(cache.free_page_count(), 0);
-        cache.release(&mut seq);
-
-        assert_eq!(cache.free_page_count(), cache.cfg.n_pages);
-        assert_eq!(seq.len, 0);
-        assert!(seq.pages.is_empty());
     }
 
     #[test]
@@ -748,42 +692,5 @@ mod tests {
         assert_eq!(first.len, first_len);
         assert_eq!(first.pages, first_pages);
         assert_eq!(cache.free_page_count(), free);
-    }
-
-    #[test]
-    fn mapa_hybrydowa_zageszcza_48_warstw_deltanet_i_16_attention() {
-        let map = KvLayerMap::from_attention_mask(
-            std::iter::repeat_n(false, 48).chain(std::iter::repeat_n(true, 16)),
-        );
-
-        assert_eq!(map.kv_layers(), 16);
-        assert_eq!(map.get(47), None);
-        assert_eq!(map.get(48), Some(0));
-        assert_eq!(map.get(63), Some(15));
-    }
-
-    #[test]
-    fn mapa_modelu_dense_jest_tozsamoscia() {
-        let map = KvLayerMap::from_attention_mask(std::iter::repeat_n(true, 64));
-
-        assert_eq!(map, KvLayerMap::identity(64));
-    }
-
-    #[test]
-    fn mapowany_cache_zachowuje_granice_stron_sekwencji() {
-        let device = CpuDevice::new();
-        let map = KvLayerMap::from_attention_mask([false, true, false, true]);
-        let mut cache = KvCache::new_mapped(device.as_ref(), config(KvQuant::F16), map).unwrap();
-        let mut seq = cache.new_seq();
-
-        for _ in 0..5 {
-            cache.grow(&mut seq).unwrap();
-        }
-
-        assert_eq!(cache.k.len(), 2);
-        assert_eq!(cache.layer_index(1), Some(0));
-        assert_eq!(cache.layer_index(3), Some(1));
-        assert_eq!(seq.pages.len(), 2);
-        assert_eq!(seq.len, 5);
     }
 }

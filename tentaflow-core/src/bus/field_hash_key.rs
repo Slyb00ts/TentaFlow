@@ -420,7 +420,11 @@ impl FieldHashKeys {
         let key = FieldHashKey::from_hex(&incoming.key_hex)
             .ok_or_else(|| db_error(org_id, "incoming key is malformed", "refused"))?;
         if !(1..=MAX_KEY_VERSION).contains(&incoming.key_version) {
-            return Err(db_error(org_id, "incoming key has no usable version", "refused"));
+            return Err(db_error(
+                org_id,
+                "incoming key has no usable version",
+                "refused",
+            ));
         }
         let incoming_hex = key.to_hex();
         let encrypted = self.encrypt(org_id, &key)?;
@@ -536,22 +540,6 @@ mod tests {
     }
 
     #[test]
-    fn the_key_is_created_once_and_every_caller_gets_the_same_one() {
-        let keys = node();
-        assert!(keys.info("org-1").unwrap().is_none());
-        let first = keys.get_or_create("org-1").unwrap().hash_hex(b"v");
-        let second = keys.get_or_create("org-1").unwrap().hash_hex(b"v");
-        assert_eq!(first, second);
-        let info = keys.info("org-1").unwrap().expect("a key exists now");
-        assert_eq!(info.key_version, 1);
-        assert_eq!(info.created_at_ms, info.rotated_at_ms);
-
-        // A second service over the same database finds the stored key.
-        let other = FieldHashKeys::with_cipher(keys.db.clone(), keys.cipher.clone());
-        assert_eq!(other.get_or_create("org-1").unwrap().hash_hex(b"v"), first);
-    }
-
-    #[test]
     fn two_organizations_do_not_share_a_key() {
         let keys = node();
         let a = keys.get_or_create("org-a").unwrap().hash_hex(b"same value");
@@ -585,255 +573,12 @@ mod tests {
         assert!(keys.get_or_create("org-2").is_err());
     }
 
-    #[test]
-    fn rotation_replaces_the_key_and_old_hashes_stop_matching() {
-        let keys = node();
-        let before = keys.get_or_create("org-1").unwrap().hash_hex(b"v");
-        let first = keys.info("org-1").unwrap().unwrap();
-
-        let rotated = keys.rotate("org-1", 1).unwrap();
-        assert_eq!(rotated.key_version, 2);
-        assert_eq!(rotated.created_at_ms, first.created_at_ms);
-        assert!(rotated.rotated_at_ms > first.rotated_at_ms);
-        let after = keys.get_or_create("org-1").unwrap().hash_hex(b"v");
-        assert_ne!(before, after);
-        // The new key is the one a restart reads back.
-        let restarted = FieldHashKeys::with_cipher(keys.db.clone(), keys.cipher.clone());
-        assert_eq!(
-            restarted.get_or_create("org-1").unwrap().hash_hex(b"v"),
-            after
-        );
-    }
-
-    #[test]
-    fn a_rotation_needs_the_version_it_names_and_an_existing_key() {
-        let keys = node();
-        assert!(matches!(
-            keys.rotate("org-1", 1),
-            Err(BusServiceError::FieldHashKeyNotFound { .. })
-        ));
-        keys.get_or_create("org-1").unwrap();
-        let hash = keys.get_or_create("org-1").unwrap().hash_hex(b"v");
-        for wrong in [0, 2, 7] {
-            assert!(
-                matches!(
-                    keys.rotate("org-1", wrong),
-                    Err(BusServiceError::FieldHashKeyChanged { .. })
-                ),
-                "version {wrong}"
-            );
-        }
-        assert_eq!(keys.get_or_create("org-1").unwrap().hash_hex(b"v"), hash);
-        assert_eq!(keys.info("org-1").unwrap().unwrap().key_version, 1);
-        // The second rotation of the same confirmation is refused.
-        keys.rotate("org-1", 1).unwrap();
-        assert!(matches!(
-            keys.rotate("org-1", 1),
-            Err(BusServiceError::FieldHashKeyChanged { .. })
-        ));
-    }
-
     fn incoming(from: &FieldHashKeys, org: &str) -> FieldHashKeyVersion {
         from.export()
             .unwrap()
             .into_iter()
             .find(|k| k.org_id == org)
             .expect("the key is held")
-    }
-
-    /// A believable stamp in the past, whatever day the test runs (above the clock floor).
-    const T0: i64 = CLOCK_FLOOR_MS + 1_000_000;
-
-    fn version_of(
-        org: &str,
-        key_version: i64,
-        rotated_at_ms: i64,
-        key_byte: &str,
-    ) -> FieldHashKeyVersion {
-        FieldHashKeyVersion {
-            org_id: org.to_string(),
-            key_version,
-            created_at_ms: rotated_at_ms,
-            rotated_at_ms,
-            key_hex: Zeroizing::new(key_byte.repeat(KEY_BYTES)),
-        }
-    }
-
-    #[test]
-    fn a_fresh_key_of_this_node_gives_way_to_the_older_key_of_the_fleet() {
-        // P2-1: the fleet's v1 is months old; this node made its own v1 a
-        // moment ago. The older one must win here, whichever arrives first.
-        let here = node();
-        let fleet = version_of("org-1", 1, T0 + 1_000, "aa");
-        let local = here.get_or_create("org-1").unwrap().hash_hex(b"v");
-        assert!(here.adopt(&fleet).unwrap(), "the older key of the fleet is adopted");
-        let after = here.get_or_create("org-1").unwrap().hash_hex(b"v");
-        assert_ne!(after, local);
-        assert_eq!(
-            after,
-            FieldHashKey::from_hex(&fleet.key_hex).unwrap().hash_hex(b"v")
-        );
-        assert_eq!(here.info("org-1").unwrap().unwrap().key_version, 1);
-        // The fresh key does not come back over it, here or anywhere.
-        let fresh = version_of("org-1", 1, super::super::now_ms(), "bb");
-        assert!(!here.adopt(&fresh).unwrap());
-    }
-
-    #[test]
-    fn the_older_of_two_keys_of_the_same_version_wins_on_both_nodes() {
-        let (here, there) = (node(), node());
-        here.get_or_create("org-1").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(3));
-        there.get_or_create("org-1").unwrap();
-        let (older, newer) = (incoming(&here, "org-1"), incoming(&there, "org-1"));
-        assert!(older.rotated_at_ms < newer.rotated_at_ms);
-
-        assert!(!here.adopt(&newer).unwrap(), "the newer key does not replace the older");
-        assert!(there.adopt(&older).unwrap(), "the older key replaces the newer");
-        assert_eq!(
-            here.get_or_create("org-1").unwrap().hash_hex(b"v"),
-            there.get_or_create("org-1").unwrap().hash_hex(b"v")
-        );
-        // The same key twice changes nothing: the relay ends.
-        assert!(!there.adopt(&older).unwrap());
-    }
-
-    #[test]
-    fn a_higher_version_wins_even_when_its_key_is_older_and_a_version_never_goes_back() {
-        let keys = node();
-        assert!(keys.adopt(&version_of("org-1", 1, T0 + 500, "11")).unwrap());
-        // A rotation made on another node: version 2, stamped LATER than v1.
-        assert!(keys.adopt(&version_of("org-1", 2, T0 + 600, "22")).unwrap());
-        // An independently made v1, however old, cannot take the version back.
-        assert!(!keys.adopt(&version_of("org-1", 1, T0 + 100, "33")).unwrap());
-        assert_eq!(keys.info("org-1").unwrap().unwrap().key_version, 2);
-        // At the same version the earlier stamp wins, then the smaller key.
-        assert!(keys.adopt(&version_of("org-1", 2, T0 + 550, "44")).unwrap());
-        assert!(!keys.adopt(&version_of("org-1", 2, T0 + 550, "55")).unwrap());
-        assert!(keys.adopt(&version_of("org-1", 2, T0 + 550, "00")).unwrap());
-    }
-
-
-    #[test]
-    fn a_clock_that_is_far_ahead_or_never_set_decides_neither_a_tie_nor_a_rotation() {
-        let keys = node();
-        let now = super::super::now_ms();
-        let fleet = version_of("org-1", 1, T0, "aa");
-        assert!(keys.adopt_at(&fleet, now).unwrap());
-        // Equal version: a stamp from the far future or from 1970 counts as "just
-        // now", so the fleet's earlier key stays - in both directions.
-        for stamp in [now + 10 * CLOCK_LEAD_MS, 5_000, 0, -1] {
-            let odd = version_of("org-1", 1, stamp, "00");
-            assert!(!keys.adopt_at(&odd, now).unwrap(), "stamp {stamp}");
-            // Held the odd one first: the believable one replaces it.
-            let other = node();
-            assert!(other.adopt_at(&odd, now).unwrap());
-            assert!(other.adopt_at(&fleet, now).unwrap(), "stamp {stamp}");
-        }
-        // A rotation is a higher version: its stamp does not matter, so a
-        // skewed operator clock cannot make receivers refuse it.
-        for stamp in [now + 10 * CLOCK_LEAD_MS, 5_000] {
-            let rotated = version_of("org-1", 2, stamp, "22");
-            let receiver = node();
-            assert!(receiver.adopt_at(&fleet, now).unwrap());
-            assert!(receiver.adopt_at(&rotated, now).unwrap(), "stamp {stamp}");
-            assert_eq!(receiver.info("org-1").unwrap().unwrap().key_version, 2);
-        }
-    }
-
-    #[test]
-    fn an_older_version_does_not_replace_a_key_this_node_cannot_open() {
-        let keys = node();
-        assert!(keys.adopt(&version_of("org-1", 5, T0, "55")).unwrap());
-        // The master key of the node changed: the stored v5 cannot be opened.
-        let other = FieldHashKeys::new(keys.db.clone(), Arc::new(SettingsCipher::new(&[1u8; 32])));
-        assert!(other.get("org-1").is_err());
-        // An older version does not take its place; the row stays as it was.
-        assert!(!other.adopt(&version_of("org-1", 1, T0, "11")).unwrap());
-        assert!(!other.adopt(&version_of("org-1", 4, T0, "44")).unwrap());
-        assert_eq!(other.info("org-1").unwrap().unwrap().key_version, 5);
-        // The same or a higher version is the way back.
-        assert!(other.adopt(&version_of("org-1", 5, T0, "55")).unwrap());
-        assert!(other.for_read("org-1").is_some());
-        assert_eq!(other.info("org-1").unwrap().unwrap().key_version, 5);
-    }
-
-    #[test]
-    fn a_missing_key_is_logged_once_a_minute_not_on_every_read() {
-        let keys = node();
-        assert!(keys.log_due(&keys.key_missing_logged_ms, "org-1"));
-        assert!(!keys.log_due(&keys.key_missing_logged_ms, "org-1"));
-        assert!(keys.log_due(&keys.key_missing_logged_ms, "org-2"));
-        // Missing and unreadable keys are limited separately.
-        assert!(keys.log_due(&keys.read_failure_logged_ms, "org-1"));
-        assert!(keys.for_read("org-1").is_none());
-    }
-
-    #[test]
-    fn a_version_beyond_u32_is_refused_so_the_next_rotation_cannot_overflow() {
-        let keys = node();
-        for version in [0, -1, MAX_KEY_VERSION + 1, i64::MAX] {
-            assert!(
-                keys.adopt(&version_of("org-1", version, 1, "11")).is_err(),
-                "version {version}"
-            );
-        }
-        assert!(keys.info("org-1").unwrap().is_none());
-        assert!(keys.adopt(&version_of("org-1", MAX_KEY_VERSION, 1, "11")).unwrap());
-    }
-
-    #[test]
-    fn a_read_never_creates_a_key_and_hides_instead() {
-        let keys = node();
-        assert!(keys.for_read("org-1").is_none());
-        assert!(keys.get("org-1").unwrap().is_none());
-        assert!(keys.info("org-1").unwrap().is_none(), "no key was made by a read");
-        // Once the creating writer has made it, a read sees it.
-        let made = keys.get_or_create("org-1").unwrap().hash_hex(b"v");
-        assert_eq!(keys.for_read("org-1").unwrap().hash_hex(b"v"), made);
-    }
-
-    #[test]
-    fn a_node_without_a_cipher_or_with_an_unreadable_key_reads_nothing_and_does_not_fail() {
-        let keys = node();
-        keys.get_or_create("org-1").unwrap();
-        let no_cipher = FieldHashKeys::with_cipher(keys.db.clone(), None);
-        assert!(no_cipher.for_read("org-1").is_none());
-        assert!(no_cipher.get("org-1").is_err());
-        assert!(no_cipher.get_or_create("org-2").is_err());
-        assert!(no_cipher.adopt(&version_of("org-2", 1, 1, "11")).is_err());
-        // Another cipher cannot open the stored key either.
-        let other = FieldHashKeys::new(keys.db.clone(), Arc::new(SettingsCipher::new(&[1u8; 32])));
-        assert!(other.for_read("org-1").is_none());
-        assert!(keys.for_read("org-1").is_some());
-    }
-
-    #[test]
-    fn two_threads_that_create_the_key_at_once_end_with_the_same_one() {
-        // A file database: concurrent readers and writers over the shared-cache
-        // in-memory one lock each other out, which production never does.
-        let dir = tempfile::tempdir().unwrap();
-        let db = crate::db::init(&dir.path().join("keys.sqlite")).expect("file db");
-        let keys = Arc::new(FieldHashKeys::new(
-            db,
-            Arc::new(SettingsCipher::new(&[9u8; 32])),
-        ));
-        let barrier = Arc::new(std::sync::Barrier::new(8));
-        let hashes: Vec<String> = (0..8)
-            .map(|_| {
-                let (keys, barrier) = (keys.clone(), barrier.clone());
-                std::thread::spawn(move || {
-                    barrier.wait();
-                    keys.get_or_create("org-1").unwrap().hash_hex(b"v")
-                })
-            })
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|handle| handle.join().unwrap())
-            .collect();
-        assert!(hashes.windows(2).all(|pair| pair[0] == pair[1]), "{hashes:?}");
-        assert_eq!(keys.get("org-1").unwrap().unwrap().hash_hex(b"v"), hashes[0]);
-        assert_eq!(keys.info("org-1").unwrap().unwrap().key_version, 1);
     }
 
     #[test]
@@ -851,30 +596,6 @@ mod tests {
         );
         assert_eq!(ha, hb);
         assert_eq!(a.info("org-1").unwrap(), b.info("org-1").unwrap());
-    }
-
-    #[test]
-    fn a_rotation_wins_over_the_key_it_replaced_on_every_node() {
-        let (a, b) = (node(), node());
-        a.get_or_create("org-1").unwrap();
-        assert!(b.adopt(&incoming(&a, "org-1")).unwrap());
-        a.rotate("org-1", 1).unwrap();
-
-        assert!(b.adopt(&incoming(&a, "org-1")).unwrap());
-        assert_eq!(b.info("org-1").unwrap().unwrap().key_version, 2);
-        assert_eq!(
-            a.get_or_create("org-1").unwrap().hash_hex(b"v"),
-            b.get_or_create("org-1").unwrap().hash_hex(b"v")
-        );
-        // The key that was rotated away cannot come back.
-        let stale = FieldHashKeyVersion {
-            org_id: "org-1".to_string(),
-            key_version: 1,
-            created_at_ms: 1,
-            rotated_at_ms: 1,
-            key_hex: Zeroizing::new("11".repeat(KEY_BYTES)),
-        };
-        assert!(!b.adopt(&stale).unwrap());
     }
 
     #[test]

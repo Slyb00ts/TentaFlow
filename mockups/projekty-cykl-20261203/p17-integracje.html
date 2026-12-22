@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Integracje git (P17)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p17.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="przeglad">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P17</span><h2>Integracje git</h2>
+    <div class="desc">GitLab self-managed i GitHub App: co bierzemy od dostawcy, repozytoria przypisane do projektów, doręczenia webhooków z „Doręcz ponownie”, łączenie kont i zdarzenia jako wiadomości procedur.</div>
+    <!-- mockup only: every view of the toolbar switch is also a URL (?scene=) -->
+    <nav class="pj-scenes" aria-label="Widoki (tylko mockup)">
+      <span class="pj-scenes-label">Widok</span>
+      <a href="?scene=przeglad" data-scene-set="przeglad">przegląd</a>
+      <a href="?scene=repozytoria" data-scene-set="repozytoria">repozytoria</a>
+      <a href="?scene=webhooki" data-scene-set="webhooki">webhooki</a>
+      <a href="?scene=konta" data-scene-set="konta">konta</a>
+      <a href="?scene=zdarzenia" data-scene-set="zdarzenia">zdarzenia</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="org:integracje" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Integracje" data-home-icon="plug"></div>
+            <!-- view toolbar: view switch, filter chips of the view, search, spacer, the primary action of the view -->
+            <div class="pj-toolbar">
+              <div class="segmented" data-p17="views" role="group" aria-label="Widok">
+                <button type="button" data-view="przeglad">Przegląd</button>
+                <button type="button" data-view="repozytoria">Repozytoria</button>
+                <button type="button" data-view="webhooki">Webhooki</button>
+                <button type="button" data-view="konta">Konta</button>
+                <button type="button" data-view="zdarzenia">Zdarzenia</button>
+              </div>
+              <div class="pj-fchips" data-p17="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search" data-p17="searchbox"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p17="search" placeholder="Szukaj" aria-label="Szukaj w widoku" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span data-p17="primary"></span>
+            </div>
+            <div class="pj-body" data-p17="body">
+              <div class="pj-body-scroll p17-page" data-p17-view="przeglad"></div>
+              <div class="p17-tablehost" data-p17-view="repozytoria" hidden></div>
+              <div class="p17-tablehost" data-p17-view="webhooki" hidden></div>
+              <div class="p17-tablehost" data-p17-view="konta" hidden></div>
+              <div class="pj-body-scroll p17-page" data-p17-view="zdarzenia" hidden></div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p17.js?v=1"></script>
+</body>
+</html>

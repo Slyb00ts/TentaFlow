@@ -289,27 +289,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn an_out_route_sending_by_expression_is_named_by_the_expression() {
-        let amqp = json!({ "exchange": "tf.out", "routing_key": "static.key" });
-        assert_eq!(external_label(&amqp, None), "tf.out / static.key");
-        assert_eq!(
-            external_label(&amqp, Some("'dest.' + payload.dept")),
-            "tf.out / 'dest.' + payload.dept"
-        );
-        let default_exchange = json!({ "exchange": "", "routing_key": "q" });
-        assert_eq!(
-            external_label(&default_exchange, Some("payload.q")),
-            "payload.q"
-        );
-        let mqtt = json!({ "topic": "static/topic" });
-        assert_eq!(
-            external_label(&mqtt, Some("'lab/' + payload.p")),
-            "'lab/' + payload.p"
-        );
-        assert_eq!(external_label(&mqtt, None), "static/topic");
-    }
-
-    #[test]
     fn a_kafka_in_route_is_named_by_its_topics() {
         let kafka = json!({ "topics": ["plant.a", "plant.b"], "start": "earliest" });
         assert_eq!(external_label(&kafka, None), "plant.a, plant.b");

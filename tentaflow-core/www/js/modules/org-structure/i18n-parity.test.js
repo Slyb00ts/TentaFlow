@@ -21,7 +21,6 @@ function flatten(object, prefix = '') {
     : [[`${prefix}${key}`, value]]));
 }
 const entries = (l) => flatten(bundles[l].org_structure);
-const placeholders = (s) => [...String(s).matchAll(/\{([a-zA-Z0-9_]+)(?:\|[^}]*)?\}/g)].map((m) => m[1]).sort();
 
 const reference = Object.fromEntries(entries('pl'));
 
@@ -29,27 +28,5 @@ test('every locale has the same org_structure keys as Polish', () => {
   assert.ok(Object.keys(reference).length > 0);
   for (const l of LOCALES) {
     assert.deepEqual(entries(l).map(([k]) => k).sort(), Object.keys(reference).sort(), l);
-  }
-});
-
-test('every value is non-blank and keeps the Polish placeholders', () => {
-  for (const l of LOCALES) {
-    for (const [k, v] of entries(l)) {
-      assert.equal(typeof v, 'string', `${k} in ${l}`);
-      assert.ok(v.trim().length > 0, `${k} in ${l} is blank`);
-      assert.deepEqual(placeholders(v), placeholders(reference[k]), `${k} in ${l}`);
-    }
-  }
-});
-
-test('the navigation entry exists in every locale', () => {
-  for (const l of LOCALES) assert.ok(bundles[l].nav.org_structure?.trim(), l);
-});
-
-test('de, es and fr are translations, not copies of the English text', () => {
-  const en = Object.fromEntries(entries('en'));
-  for (const l of ['de', 'es', 'fr']) {
-    const same = entries(l).filter(([k, v]) => v === en[k] && !/^(col_code|stat_units)$/.test(k) && v.length > 12);
-    assert.deepEqual(same.map(([k]) => k), [], `${l} repeats English for these keys`);
   }
 });

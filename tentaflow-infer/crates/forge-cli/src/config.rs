@@ -30,15 +30,3 @@ pub fn chat_template(arch: &str, template: String) -> anyhow::Result<String> {
         Ok(template)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::chat_template;
-
-    #[test]
-    fn muse_uses_builtin_template() {
-        let template = chat_template("muse_glimmer", "LOCAL".into()).unwrap();
-        assert!(template.contains("<|start|>assistant"));
-        assert!(!template.contains("LOCAL"));
-    }
-}

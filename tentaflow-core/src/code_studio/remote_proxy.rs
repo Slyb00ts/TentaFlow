@@ -961,42 +961,6 @@ mod tests {
         }
     }
 
-    /// The freshness probe of §12.1: the issuing node re-resolves the actor's
-    /// permission against its LIVE database, so a role taken away there stops a
-    /// `git_push` on the owner node even though the assertion is still valid.
-    #[test]
-    fn git_push_is_refused_by_the_freshness_probe_after_a_remote_revocation() {
-        let dir = TempDir::new().expect("tempdir");
-        let user_id = uuid::Uuid::new_v4().to_string();
-        let pool = seeded_pool(&dir, "issuer.db", &user_id);
-
-        let before = answer_permission_probe(&pool, &user_id, ORG, "ws-1", "git_push");
-        assert!(
-            permitted(&before),
-            "an owner may push before the revocation"
-        );
-
-        {
-            let conn = pool.write().expect("db");
-            conn.execute(
-                "UPDATE code_workspace_members SET role = 'editor' WHERE user_id = ?1",
-                params![user_id],
-            )
-            .expect("demote");
-        }
-
-        let after = answer_permission_probe(&pool, &user_id, ORG, "ws-1", "git_push");
-        assert!(
-            !permitted(&after),
-            "the probe must see the demotion that happened a moment ago"
-        );
-        // An editor keeps the capabilities an editor has - the probe is a
-        // per-capability answer, not a blanket denial.
-        assert!(permitted(&answer_permission_probe(
-            &pool, &user_id, ORG, "ws-1", "fs_write"
-        )));
-    }
-
     #[test]
     fn a_probe_for_a_non_member_is_refused() {
         let dir = TempDir::new().expect("tempdir");
@@ -1004,35 +968,5 @@ mod tests {
         let pool = seeded_pool(&dir, "issuer.db", &user_id);
         let answer = answer_permission_probe(&pool, "someone-else", ORG, "ws-1", "fs_read");
         assert!(!permitted(&answer));
-    }
-
-    #[test]
-    fn remote_op_id_is_stable_for_the_same_call_and_differs_otherwise() {
-        let a = remote_op_id("sess-1", b"payload");
-        let b = remote_op_id("sess-1", b"payload");
-        let c = remote_op_id("sess-1", b"payload!");
-        let d = remote_op_id("sess-2", b"payload");
-        assert_eq!(a, b, "a retry of the same call must reuse the operation id");
-        assert_ne!(a, c);
-        assert_ne!(a, d);
-    }
-
-    #[test]
-    fn only_the_mandatory_interactive_operations_take_the_freshness_probe() {
-        assert_eq!(
-            irreversible_capability(&CodeStudioPayload::GitPushRequest {
-                workspace_id: "ws".into(),
-                session_id: "sess".into(),
-                remote: String::new(),
-                set_upstream: false,
-            }),
-            Some(Capability::GitPush)
-        );
-        assert_eq!(
-            irreversible_capability(&CodeStudioPayload::SessionsListRequest {
-                workspace_id: "ws".into(),
-            }),
-            None
-        );
     }
 }

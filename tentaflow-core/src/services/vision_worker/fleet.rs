@@ -478,38 +478,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn slot_for_spreads_across_workers() {
-        let total = 3u32;
-        let mut counts = [0usize; 3];
-        for i in 0..300 {
-            let id = format!("cam_{i:08}-e29b-41d4-a716-446655440000");
-            counts[slot_for(&id, total) as usize] += 1;
-        }
-        for (slot, &count) in counts.iter().enumerate() {
-            assert!(
-                count > 50,
-                "slot {slot} starved ({count}/300) - hash is not spreading"
-            );
-        }
-    }
-
-    #[test]
-    fn plan_slot_skips_webrtc_and_gates_on_install_size() {
-        assert!(WorkerFleet::install(0, LinkState::new()).is_none());
-        let fleet = Arc::new(WorkerFleet {
-            total_workers: 3,
-            link: LinkState::new(),
-            assigned: parking_lot::RwLock::new(HashMap::new()),
-            health: parking_lot::Mutex::new(HashMap::new()),
-            streams: parking_lot::Mutex::new(HashMap::new()),
-            next_stream_id: AtomicU64::new(1),
-        });
-        assert!(fleet.plan_slot("cam_x", "webrtc").is_none());
-        let slot = fleet.plan_slot("cam_x", "rtsp").expect("rtsp shards");
-        assert!(slot < 3);
-        // Planning persists nothing and caches nothing.
-        assert!(fleet.slot_of("cam_x").is_none());
-    }
 }

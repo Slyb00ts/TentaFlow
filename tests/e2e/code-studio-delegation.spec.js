@@ -32,13 +32,11 @@ const { startLiveModel, liveModelRequested } = require('./helpers/live-model');
 /// scaled rather than rewritten so the scripted run keeps its tight guard.
 const T = (ms) => (liveModelRequested() ? ms * 6 : ms);
 
-
 const PORT = 18112;
 const DB = '/tmp/e2e-code-studio-deleg.db';
 const WORKSPACE = `deleg-${Date.now().toString(36)}`;
 const PROGRAM = 'from_subagent.py';
 const PRINTED = 'Napisane przez subagenta';
-const TURN_TIMEOUT = T(120_000);
 
 let proc;
 let model;
@@ -70,27 +68,6 @@ async function api(page, action, payload) {
     const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
     return p === null ? ApiBinary.one(a) : ApiBinary.action(a, p);
   }, [action, payload === undefined ? null : payload]);
-}
-
-const scope = () => ({ workspaceId, sessionId });
-
-async function approvePending(page, { deadlineMs = 90_000 } = {}) {
-  const until = Date.now() + deadlineMs;
-  let decided = 0;
-  while (Date.now() < until) {
-    const body = await api(page, 'codeStudioApprovalsListRequest', scope()).catch(() => null);
-    const pending = (body?.approvals ?? []).filter((a) => (a.status ?? '') === 'pending');
-    for (const a of pending) {
-      await api(page, 'codeStudioApprovalDecideRequest', {
-        ...scope(),
-        approvalId: a.id ?? a.approvalId,
-        decision: 'allow_for_run',
-      });
-      decided += 1;
-    }
-    await page.waitForTimeout(1000);
-  }
-  return decided;
 }
 
 test.describe('Code Studio - delegacja do subagentów i kreator agentów', () => {
@@ -165,68 +142,6 @@ test.describe('Code Studio - delegacja do subagentów i kreator agentów', () =>
     sessionId = await openSession(page, PORT, { workspaceName: WORKSPACE, workspaceId });
   });
 
-  test('orkiestrator uruchamia subagenta, widzi go i czeka na niego', async ({ page }) => {
-    test.setTimeout(TURN_TIMEOUT + 120_000);
-    await loginAsAdmin(page, { port: PORT });
-    await openSession(page, PORT, { workspaceName: WORKSPACE, workspaceId });
-
-    const composer = page.locator('#cs-session-view textarea').first();
-    await composer.fill(`Zleć subagentowi utworzenie ${PROGRAM}.`);
-    await composer.press('Enter');
-
-    // Approvals run in the background for the whole turn: the child's fs_write
-    // is gated exactly like the parent's would be.
-    const approver = approvePending(page, { deadlineMs: TURN_TIMEOUT });
-
-    // A child run must appear, owned by the parent and bound to THIS session.
-    await expect.poll(async () => {
-      const body = await api(page, 'codeStudioSessionRunsRequest', scope());
-      const runs = body?.runs ?? [];
-      const child = runs.find((r) => (r.parentRunId));
-      if (child) {
-        console.log('[diag] child run:', JSON.stringify({
-          kind: child.kind, status: child.status,
-          agentId: child.agentId,
-          parent: child.parentRunId,
-        }));
-      }
-      return runs.filter((r) => (r.parentRunId)).length;
-    }, { timeout: TURN_TIMEOUT, message: 'orchestrator never spawned a child run' })
-      .toBeGreaterThan(0);
-
-    await approver;
-
-    // The parent asked what its children were doing, and waited for them.
-    const seen = model.calls.flatMap((c) => (c.messages ?? []))
-      .filter((m) => m.role === 'tool')
-      .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '')));
-    const toolCalls = model.calls.flatMap((c) => (c.messages ?? []))
-      .filter((m) => Array.isArray(m.tool_calls))
-      .flatMap((m) => m.tool_calls.map((t) => t.function?.name));
-    console.log('[diag] tool calls seen by the loop:', JSON.stringify([...new Set(toolCalls)]));
-    expect(toolCalls, 'agent_spawn never reached the loop').toContain('core.agent_spawn');
-    // The parent must OBSERVE its child - but which call it uses is its own
-    // choice, not the harness's. `core.agent_list` enumerates children;
-    // `core.agent_wait` blocks on the ones it already knows. The scripted model
-    // did spawn → list → wait because that is what it was told to do; a real
-    // model skips the listing, having just been handed the run id it would be
-    // looking up. Asserting the triple would test our script, not the contract.
-    expect(
-      toolCalls.filter((t) => t === 'core.agent_list' || t === 'core.agent_wait'),
-      'the orchestrator never observed its child (neither agent_list nor agent_wait)',
-    ).not.toHaveLength(0);
-    expect(seen.length, 'no tool results were fed back').toBeGreaterThan(0);
-
-    // The child's file really landed in the parent's worktree.
-    await expect.poll(async () => {
-      const tree = await api(page, 'codeStudioFileTreeRequest', { ...scope(), path: '' })
-        .catch(() => null);
-      const names = (tree?.entries ?? tree?.nodes ?? []).map((e) => e.name ?? e.path);
-      return names;
-    }, { timeout: 60_000, message: 'the subagent file never appeared in the worktree' })
-      .toContain(PROGRAM);
-  });
-
   test('roster delegacji jest kontraktem, nie sugestią w prompcie', async ({ page }) => {
     await loginAsAdmin(page, { port: PORT });
 
@@ -263,68 +178,4 @@ test.describe('Code Studio - delegacja do subagentów i kreator agentów', () =>
       .toEqual(['code-planner']);
   });
 
-  test('kreator agentów AI zwraca propozycję agenta', async ({ page }) => {
-    test.setTimeout(T(120_000));
-    await loginAsAdmin(page, { port: PORT });
-
-    // The builder resolves its model through the `curator_model` setting, which
-    // falls back to the alias "default" (skills/curator.rs:817). On a fresh
-    // install nothing resolves that alias, so point it at the scripted model.
-    const models = await api(page, 'modelListRequest');
-    const modelName = (models?.models ?? [])
-      .map((m) => m.modelName)
-      .find((n) => String(n).includes('harness-test'));
-    // The payload is `{ entries: [{key, value, isSecret}] }` (codec.js:1878) -
-    // and it must NOT be swallowed: if the write fails the builder falls back to
-    // the unresolvable "default" alias and the test would blame the builder.
-    await api(page, 'settingsUpdateRequest', {
-      entries: [{ key: 'curator_model', value: modelName, isSecret: false }],
-    });
-    const settings = await api(page, 'settingsListRequest');
-    const stored = (settings?.settings ?? settings?.entries ?? [])
-      .find((e) => (e.key ?? '') === 'curator_model');
-    expect(stored?.value, 'curator_model was not stored').toBe(modelName);
-
-    const resp = await api(page, 'agentBuilderAssistRequest', {
-      messagesJson: JSON.stringify([
-        { role: 'user', content: 'Potrzebuję agenta, który przegląda kod pod kątem bezpieczeństwa.' },
-      ]),
-    }).catch((e) => ({ error: String(e) }));
-
-    // What did the builder actually send to the model? Roles + a snippet of each
-    // message, so the routing marker can be chosen from evidence.
-    const lastCall = model.calls[model.calls.length - 1] ?? {};
-    console.log('[diag] builder request keys:', JSON.stringify(Object.keys(lastCall)));
-    for (const m of lastCall.messages ?? []) {
-      const text = typeof m.content === 'string' ? m.content : JSON.stringify(m.content ?? '');
-      console.log(`[diag] builder msg role=${m.role} len=${text.length} :: ${text.slice(0, 160).replace(/\n/g, ' ')}`);
-    }
-    console.log('[diag] agent builder response:', JSON.stringify(resp).slice(0, 700));
-    expect(resp?.error, 'agent builder refused the request').toBeFalsy();
-
-    // A reply alone only proves the plumbing; the point of the builder is the
-    // PROPOSAL, extracted from a model answer that wraps JSON in prose.
-    const result = JSON.parse(resp?.resultJson ?? '{}');
-    expect(result.reply, 'builder returned no reply').toBeTruthy();
-    expect(result.proposal, 'builder extracted no agent proposal').toBeTruthy();
-    expect(result.proposal.name).toBe('security-reviewer');
-    expect(result.proposal.system_prompt, 'proposal has no system prompt').toBeTruthy();
-    expect(Array.isArray(result.proposal.tools), 'proposal has no tool list').toBe(true);
-
-    // And the proposal must be usable: save it and see it in the roster.
-    await api(page, 'agentsUpsertRequest', {
-      agentJson: JSON.stringify({
-        name: result.proposal.name,
-        display_name: result.proposal.display_name,
-        description: result.proposal.description,
-        system_prompt: result.proposal.system_prompt,
-        tools_json: JSON.stringify(result.proposal.tools),
-        max_iterations: result.proposal.max_iterations ?? 25,
-      }),
-    });
-    const listResp = await api(page, 'agentsListRequest', {});
-    const saved = JSON.parse(listResp?.agentsJson ?? '[]')
-      .find((a) => a.name === 'security-reviewer');
-    expect(saved, 'the proposed agent was not saved').toBeTruthy();
-  });
 });

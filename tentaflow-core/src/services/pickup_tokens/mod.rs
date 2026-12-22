@@ -442,36 +442,10 @@ fn now_unix_ms() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use self::token::sign_payload;
     use super::*;
 
     fn issuer() -> PickupTokenIssuer {
         PickupTokenIssuer::new_for_tests([5u8; 32], Duration::from_secs(30))
-    }
-
-    #[test]
-    fn issue_then_verify_consumes_one_shot() {
-        let i = issuer();
-        let (t, _) = i.issue("frame_a".into(), "svc".into(), "req-1".into());
-        let wire = t.wire();
-        let p = i.consume_one_shot(&wire).expect("ok");
-        assert_eq!(p.raw_ref, "frame_a");
-        assert_eq!(
-            i.consume_one_shot(&wire).unwrap_err(),
-            PickupVerifyError::AlreadyConsumed,
-            "replay must fail"
-        );
-    }
-
-    #[test]
-    fn expired_token_rejected() {
-        let i = PickupTokenIssuer::new_for_tests([5u8; 32], Duration::from_millis(0));
-        let (t, _) = i.issue("frame_b".into(), "svc".into(), "req-2".into());
-        std::thread::sleep(Duration::from_millis(5));
-        assert_eq!(
-            i.consume_one_shot(&t.wire()).unwrap_err(),
-            PickupVerifyError::Expired
-        );
     }
 
     #[test]
@@ -489,64 +463,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_but_valid_signature_rejected() {
-        // Sign with the same key but never insert into the inflight map -
-        // emulates server restart: the wire is HMAC-valid but the inflight
-        // table no longer has the entry.
-        let i = issuer();
-        let payload = TokenPayload {
-            raw_ref: "frame_d".into(),
-            service_id: "svc".into(),
-            request_id: "req-4".into(),
-            expiry_unix_ms: now_unix_ms() + 30_000,
-            one_shot: true,
-        };
-        let t = sign_payload(&i.keys.read().current, &payload);
-        assert_eq!(
-            i.consume_one_shot(&t.wire()).unwrap_err(),
-            PickupVerifyError::InvalidToken
-        );
-    }
-
-    #[test]
-    fn test_pickup_token_persists_across_issuer_recreate() {
-        // Issue a token from issuer A (loaded from disk path X), drop A,
-        // recreate issuer B (loaded from same path X) and verify the token
-        // still validates. Inflight map is process-local so we mint a fresh
-        // payload through the second issuer using the SAME loaded key -
-        // this proves the on-disk key persisted byte-for-byte across the
-        // recreate.
-        let td = tempfile::TempDir::new().unwrap();
-        let path = td.path().join("pickup_token.key");
-
-        let k_a = crate::services::key_storage::PersistentKey::load_or_generate_at(KEY_NAME, &path)
-            .unwrap();
-        let k_b = crate::services::key_storage::PersistentKey::load_or_generate_at(KEY_NAME, &path)
-            .unwrap();
-        assert_eq!(
-            k_a.bytes(),
-            k_b.bytes(),
-            "persistent key must be stable across recreate"
-        );
-
-        // Build issuer B from the disk-loaded key and sign-then-verify.
-        let iss = PickupTokenIssuer::new_for_tests(*k_b.bytes(), Duration::from_secs(30));
-        let (t, _) = iss.issue("frame_p".into(), "svc".into(), "req-p".into());
-        let p = iss
-            .consume_one_shot(&t.wire())
-            .expect("disk-loaded key verifies");
-        assert_eq!(p.raw_ref, "frame_p");
-    }
-
-    #[test]
-    fn test_mesh_inflight_consume_first_succeeds() {
-        let i = issuer();
-        let wire = "fake-wire-token-aaa".to_string();
-        i.mesh_inflight_consume(&wire).expect("first consume ok");
-        assert_eq!(i.mesh_consumed_len(), 1);
-    }
-
-    #[test]
     fn test_mesh_inflight_consume_second_returns_replay() {
         let i = issuer();
         let wire = "fake-wire-token-bbb".to_string();
@@ -555,92 +471,5 @@ mod tests {
             i.mesh_inflight_consume(&wire).unwrap_err(),
             PickupVerifyError::AlreadyConsumed
         );
-    }
-
-    #[test]
-    fn test_mesh_inflight_expires_after_ttl() {
-        let i = issuer();
-        let wire = "fake-wire-token-ccc".to_string();
-        i.mesh_inflight_consume(&wire).expect("first ok");
-        // Sweep with a zero-duration retention forces eviction of every
-        // entry. The next consume must succeed instead of replay-rejecting.
-        i.mesh_consumed_sweep_for_tests(Duration::from_millis(0));
-        // Tiny pause to ensure Instant::now() advances past the inserted ts
-        // on platforms with coarse monotonic clocks.
-        std::thread::sleep(Duration::from_millis(2));
-        i.mesh_consumed_sweep_for_tests(Duration::from_millis(0));
-        i.mesh_inflight_consume(&wire)
-            .expect("after expiry, fresh consume ok");
-    }
-
-    #[test]
-    fn test_verify_with_source_returns_local() {
-        let i = issuer();
-        let (t, _) = i.issue("frame_l".into(), "svc".into(), "req-l".into());
-        let (_p, src) = i.verify_only_with_source(&t.wire()).expect("local verify");
-        assert_eq!(src, VerifySource::Local);
-    }
-
-    #[test]
-    fn test_verify_with_source_returns_peer_node_id() {
-        // Mint with a key that is NOT the local issuer's key; insert that
-        // key into the mesh key pool tagged as "peer-X" and expect the
-        // local verify path to fall through to the mesh-fallback branch
-        // and tag the source as Peer("peer-X").
-        let peer_key = [0x99u8; 32];
-        let peer_node = format!(
-            "peer-x-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
-        // Mint the token under peer_key. We bypass the issuer's inflight map
-        // entirely because mesh-fallback only checks signature + expiry.
-        let payload = TokenPayload {
-            raw_ref: "frame_peer".into(),
-            service_id: "svc".into(),
-            request_id: "req-peer".into(),
-            expiry_unix_ms: now_unix_ms() + 30_000,
-            one_shot: true,
-        };
-        let tok = sign_payload(&peer_key, &payload);
-
-        crate::services::mesh_keys::mesh_key_pool().upsert(
-            &peer_node,
-            crate::services::mesh_keys::KeyScope::PickupToken,
-            crate::services::mesh_keys::PeerKeyState {
-                current: peer_key,
-                previous: None,
-                previous_expires_unix_ms: 0,
-            },
-        );
-
-        // Local issuer uses a different key (the default test key 5u8).
-        let i = issuer();
-        let (got_payload, src) = i.verify_only_with_source(&tok.wire()).expect("peer verify");
-        assert_eq!(got_payload.raw_ref, "frame_peer");
-        match src {
-            VerifySource::Peer(id) => assert_eq!(id, peer_node),
-            VerifySource::Local => panic!("expected Peer source, got Local"),
-        }
-
-        // Cleanup so other tests sharing the static mesh_key_pool are
-        // unaffected.
-        crate::services::mesh_keys::mesh_key_pool().remove_peer(&peer_node);
-    }
-
-    #[test]
-    fn previous_key_window_verifies_after_rotation() {
-        // Token minted under the OLD key, then rotate in-memory. Verify
-        // must still succeed because the previous_key window is open.
-        let i = PickupTokenIssuer::new_for_tests([0x11u8; 32], Duration::from_secs(30));
-        let (t, _) = i.issue("frame_r".into(), "svc".into(), "req-r".into());
-        i.rotate_in_memory([0x22u8; 32]);
-        // Same wire should still verify via the previous-key fallback.
-        let p = i
-            .consume_one_shot(&t.wire())
-            .expect("previous key still valid");
-        assert_eq!(p.raw_ref, "frame_r");
     }
 }

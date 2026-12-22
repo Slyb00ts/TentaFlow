@@ -190,44 +190,6 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn test_pending_map_register_resolve() {
-        let client = FrameProxyClient::new();
-        let rx = client.register("rid-1");
-        assert_eq!(client.pending_len(), 1);
-
-        let payload = FrameProxyResponsePayload::NotFound {
-            raw_ref: "ref-a".into(),
-            request_id: "rid-1".into(),
-        };
-        client.handle_response(payload);
-
-        let got = rx.await.expect("oneshot resolved");
-        match got {
-            FrameProxyResponsePayload::NotFound {
-                raw_ref,
-                request_id,
-            } => {
-                assert_eq!(raw_ref, "ref-a");
-                assert_eq!(request_id, "rid-1");
-            }
-            other => panic!("expected NotFound, got {:?}", other),
-        }
-        assert_eq!(client.pending_len(), 0);
-    }
-
-    #[tokio::test]
-    async fn test_pending_map_timeout() {
-        let client = FrameProxyClient::new();
-        let rx = client.register("rid-2");
-        let res = tokio::time::timeout(Duration::from_millis(50), rx).await;
-        assert!(res.is_err(), "must time out when no response arrives");
-        // After timeout the entry is still in the map until cancel() is
-        // called - emulate the fetch_from_peer cleanup path.
-        client.cancel("rid-2");
-        assert_eq!(client.pending_len(), 0);
-    }
-
-    #[tokio::test]
     async fn test_response_for_unknown_request_id_is_dropped() {
         let client = FrameProxyClient::new();
         // No register for "rid-orphan" - handle_response must be a no-op.

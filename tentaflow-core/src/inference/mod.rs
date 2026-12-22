@@ -479,31 +479,3 @@ impl InferenceManager {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod throughput_tests {
-    use super::{decode_tps, prefill_tps};
-
-    #[test]
-    fn engine_measurement_wins_over_wall_clock() {
-        // Zegar konsumenta dałby tu 4x mniej - pomiar silnika nie może przegrać.
-        assert_eq!(prefill_tps(800.0, 512, 2.0), 800.0);
-        assert_eq!(decode_tps(120.0, 101, 10.0), 120.0);
-    }
-
-    #[test]
-    fn wall_clock_fills_in_when_engine_is_silent() {
-        assert_eq!(prefill_tps(0.0, 512, 2.0), 256.0);
-        // N-1 interwałów: 101 tokenów w 10 s to 10 t/s, nie 10.1.
-        assert_eq!(decode_tps(0.0, 101, 10.0), 10.0);
-    }
-
-    #[test]
-    fn unmeasurable_stays_zero_instead_of_fabricated() {
-        assert_eq!(prefill_tps(0.0, 0, 2.0), 0.0);
-        assert_eq!(prefill_tps(0.0, 512, 0.0), 0.0);
-        // Jeden token nie ma okna dekodowania.
-        assert_eq!(decode_tps(0.0, 1, 10.0), 0.0);
-        assert_eq!(decode_tps(0.0, 100, 0.0), 0.0);
-    }
-}

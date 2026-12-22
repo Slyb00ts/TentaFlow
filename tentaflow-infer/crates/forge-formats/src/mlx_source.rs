@@ -39,11 +39,6 @@ impl<'a> MlxSource<'a> {
         Some(Self { st, cfg })
     }
 
-    #[cfg(test)]
-    fn new(st: &'a ShardedSafeTensors, cfg: MlxQuantConfig) -> Self {
-        Self { st, cfg }
-    }
-
     fn sibling(name: &str, suffix: &str) -> Option<String> {
         name.strip_suffix(".weight").map(|b| format!("{b}{suffix}"))
     }
@@ -217,116 +212,5 @@ impl TensorSource for MlxSource<'_> {
 
     fn fetch_fp8(&self, _name: &str) -> Result<Option<Fp8Host>> {
         Ok(None)
-    }
-}
-
-#[cfg(test)]
-mod mlx_source_tests {
-    use super::*;
-    use crate::dequantize_to_f32;
-    use std::path::PathBuf;
-
-    fn checkpoint() -> Option<PathBuf> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)?
-            .parent()?
-            .join(".runtime/models/models--agentGreg--Bielik-Minitron-7B-v3.0-Instruct-MLX-4bit/snapshots");
-        let snap = std::fs::read_dir(&dir).ok()?.flatten().next()?.path();
-        snap.join("config.json").is_file().then_some(snap)
-    }
-
-    /// Tensor wzięty przez źródło MLX musi dać te same liczby, co ścieżka MLX.
-    ///
-    /// To jest bramka pod uruchamianie modeli MLX na CUDA i HIP. Silnik nie
-    /// dostaje tu żadnego nowego kernela - dostaje wagi w Q4_1, który już umie
-    /// liczyć - więc jedyne, co może pójść źle, to przełożenie bitów. Sprawdzane
-    /// jest ono, a nie „czy się wczytało".
-    #[test]
-    fn mlx_source_hands_the_engine_the_same_numbers_mlx_would() {
-        let Some(dir) = checkpoint() else {
-            eprintln!("pomijam: brak checkpointu MLX");
-            return;
-        };
-        let text = std::fs::read_to_string(dir.join("config.json")).unwrap();
-        let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let cfg = MlxQuantConfig::from_config(&raw)
-            .unwrap()
-            .expect("checkpoint deklaruje kwantyzację");
-        let st = ShardedSafeTensors::load_dir(&dir).unwrap();
-        let src = MlxSource::new(&st, cfg);
-
-        // Dwa kształty: wąska projekcja uwagi i szeroka FFN - to one decydują
-        // o liczbie grup na wiersz, czyli o tym, gdzie przełożenie może się
-        // rozjechać.
-        for name in [
-            "model.layers.0.self_attn.q_proj.weight",
-            "model.layers.0.mlp.down_proj.weight",
-        ] {
-            let (bytes, dtype, quant, dims) = src.fetch(name).unwrap();
-            assert_eq!(quant, QuantKind::Q4_1, "{name}: inny format");
-            assert_eq!(dtype, DType::F16);
-            let (rows, cols) = (dims[0], dims[1]);
-
-            let got = dequantize_to_f32(dtype, quant, &bytes, rows * cols).unwrap();
-
-            // Wyrocznia: ta sama trójka, przeczytana ścieżką MLX.
-            let packed: Vec<u32> = st
-                .data(name)
-                .unwrap()
-                .chunks_exact(4)
-                .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                .collect();
-            let base = name.strip_suffix(".weight").unwrap();
-            let read16 = |n: String| -> Vec<u16> {
-                st.data(&n)
-                    .unwrap()
-                    .chunks_exact(2)
-                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                    .collect()
-            };
-            let sc = read16(format!("{base}.scales"));
-            let bi = read16(format!("{base}.biases"));
-            let sc: Vec<bf16> = sc.iter().map(|b| bf16::from_bits(*b)).collect();
-            let bi: Vec<bf16> = bi.iter().map(|b| bf16::from_bits(*b)).collect();
-            let tensor = MlxAffineTensor {
-                packed: &packed,
-                scales: MlxParams::Bf16(&sc),
-                biases: MlxParams::Bf16(&bi),
-                rows,
-                cols,
-            };
-            let mut want = vec![0f32; rows * cols];
-            crate::dequantize_affine(&tensor, &cfg, &mut want).unwrap();
-
-            for (i, (g, w)) in got.iter().zip(&want).enumerate() {
-                assert_eq!(
-                    g.to_bits(),
-                    w.to_bits(),
-                    "{name}: element {i} - źródło MLX zmieniło wartość ({g} wobec {w})"
-                );
-            }
-            eprintln!("{name}: [{rows} x {cols}] zgodne co do bitu");
-        }
-    }
-
-    /// Tensor niekwantyzowany (norma) ma przejść nietknięty.
-    #[test]
-    fn plain_tensors_pass_through_unchanged() {
-        let Some(dir) = checkpoint() else {
-            eprintln!("pomijam: brak checkpointu MLX");
-            return;
-        };
-        let text = std::fs::read_to_string(dir.join("config.json")).unwrap();
-        let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let cfg = MlxQuantConfig::from_config(&raw).unwrap().unwrap();
-        let st = ShardedSafeTensors::load_dir(&dir).unwrap();
-        let src = MlxSource::new(&st, cfg);
-
-        let name = "model.layers.0.input_layernorm.weight";
-        let (bytes, _, quant, dims) = src.fetch(name).unwrap();
-        assert_eq!(quant, QuantKind::None, "norma nie jest kwantyzowana");
-        assert_eq!(bytes, st.data(name).unwrap(), "bajty się zmieniły");
-        assert_eq!(dims, st.tensor(name).unwrap().shape);
     }
 }

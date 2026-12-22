@@ -1,0 +1,64 @@
+/* ===== File: p25.css - P25 Agenci projektu: agents table, agent panel (permissions, limits), history with human decisions, add window ===== */
+.p25-small { font-size: 12px; }
+.p25-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p25-view[hidden] { display: none; }
+.pj-row.is-static { cursor: default; }
+.p25-wait { font-size: 12px; font-weight: 700; color: var(--warning); }
+.p25-wait:hover { color: var(--text); }
+.pj-tr.is-muted .pj-td { opacity: .55; }
+.pj-tr.is-muted .pj-td:has(.toggle), .pj-tr.is-muted .pj-td:last-child { opacity: 1; }
+
+/* ----- agent panel ----- */
+.p25-perm .p25-small { margin-top: 2px; font-size: 11px; }
+.p25-level { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-card); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; text-align: left; transition: border-color var(--dur-fast) var(--ease); }
+.p25-level:hover { border-color: var(--border-hover); }
+.p25-level.is-none { color: var(--text-3); }
+.p25-never { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-2); }
+.p25-never li { display: flex; align-items: center; gap: 6px; }
+.p25-never .icon { color: var(--danger); flex-shrink: 0; }
+.p25-lim { display: flex; flex-direction: column; gap: 6px; }
+.p25-lim-h { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); }
+.p25-lim-h b { color: var(--text); font-variant-numeric: tabular-nums; }
+.p25-lim .pj-progress > i { background: var(--agent); }
+.p25-lim .pj-progress.is-warn > i { background: var(--warning); }
+.p25-ev { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.pj-ctx .pj-box-title .pj-spacer { flex: 1; }
+
+/* ----- history ----- */
+.p25-dec { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.p25-dec .cell-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.p25-block { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; color: var(--warning); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pj-tr.p25-row-block { box-shadow: inset 2px 0 0 var(--warning); }
+
+/* ----- remove window ----- */
+.p25-del { display: flex; flex-direction: column; gap: 12px; font-size: 12.5px; }
+.p25-del ul { margin: 4px 0 0; padding-left: 18px; color: var(--text-2); line-height: 1.55; }
+
+/* ----- add window ----- */
+.p25-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 22px; }
+.p25-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.p25-col .pj-options { margin-top: 0; }
+.p25-lbl { margin-top: 6px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.p25-col > .p25-lbl:first-child { margin-top: 0; }
+.p25-steps { display: flex; flex-direction: column; gap: 6px; }
+.p25-check { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; font-size: 12px; color: var(--text); transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.p25-check:has(input:checked) { border-color: var(--accent-1); background: var(--pj-tint); }
+.p25-check input { accent-color: var(--accent-1); }
+.p25-check span { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.p25-check small { font-size: 11px; color: var(--text-3); }
+.p25-check > .icon { color: var(--k-conf); }
+.p25-models { display: flex; flex-direction: column; gap: 6px; }
+.p25-models .pj-option { padding: 8px 10px; }
+.p25-models .pj-option.is-disabled { opacity: .55; cursor: not-allowed; }
+.p25-models .pj-option b .pj-muted { font-weight: 500; font-size: 11.5px; }
+.p25-lockmsg:empty { display: none; }
+.p25-human { margin-top: 6px; }
+@container pjframe (max-width: 1099px) { .p25-add { grid-template-columns: minmax(0, 1fr); } }
+
+/* ----- agents view: table sized to its rows, pending decisions under it ----- */
+.p25-agents-t { --n: 5; flex: 0 1 auto; display: flex; flex-direction: column; height: calc(var(--n) * 56px + 64px); min-height: 180px; }
+.p25-pend { flex: 1 1 0; min-height: 150px; margin: 12px 14px 14px; }
+.p25-pend .pj-panel-head .pj-link { margin-left: auto; padding-right: 4px; }
+.p25-pend-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p25-pend .pj-row { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.p25-pend .p25-block { vertical-align: -2px; }

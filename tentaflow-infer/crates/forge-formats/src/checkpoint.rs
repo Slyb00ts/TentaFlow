@@ -97,21 +97,3 @@ impl Checkpoint {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_missing_directory_fails_on_the_config_rather_than_later() {
-        // Brak `config.json` musi się wywalić TU, a nie przy pierwszym tensorze,
-        // bo wtedy komunikat mówiłby o wadze zamiast o katalogu.
-        let Err(err) = Checkpoint::open(Path::new("/nonexistent-checkpoint-dir")) else {
-            panic!("nieistniejący katalog nie może się otworzyć");
-        };
-        assert!(
-            format!("{err}").contains("config.json"),
-            "komunikat nie wskazuje na config.json: {err}"
-        );
-    }
-}

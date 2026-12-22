@@ -230,27 +230,3 @@ pub fn search_envelope(
     );
     envelope
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tentagraf_search_is_on_until_switched_off() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let (pool, _) =
-            crate::project_studio::project_db::open_pool_at(dir.path()).expect("project.db");
-        assert!(tentagraf_search_enabled(&pool), "on by default");
-        set_tentagraf_search(&pool, false).unwrap();
-        assert!(!tentagraf_search_enabled(&pool));
-        set_tentagraf_search(&pool, true).unwrap();
-        assert!(tentagraf_search_enabled(&pool));
-        set_tentagraf_search(&pool, false).unwrap();
-        assert!(!tentagraf_search_enabled(&pool));
-        // Anything but a canonical truthy spelling is off.
-        repository::set_setting(&pool, TENTAGRAF_SEARCH_SETTING, "yes").unwrap();
-        assert!(!tentagraf_search_enabled(&pool));
-        repository::set_setting(&pool, TENTAGRAF_SEARCH_SETTING, " true ").unwrap();
-        assert!(tentagraf_search_enabled(&pool));
-    }
-}

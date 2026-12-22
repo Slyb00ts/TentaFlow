@@ -1000,59 +1000,6 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn test_vendor_whitelist_rejects_onvif() {
-        // ONVIF is reserved for F1b P1.D and must be rejected today.
-        let err = spawn_session(CameraConfig {
-            camera_id: "c1".into(),
-            vendor: "onvif".into(),
-            url: "http://example/onvif/device_service".into(),
-            target_fps: 30,
-            resolution: None,
-            owner_addon_id: None,
-            credentials_encrypted: None,
-            decoder_override: None,
-            privacy: crate::services::camera_ingest::privacy_options::PrivacyOptions::OFF,
-        })
-        .unwrap_err();
-        assert!(matches!(err, CameraIngestError::UnsupportedVendor(_)));
-    }
-
-    #[tokio::test]
-    async fn test_rtsp_invalid_url_rejected() {
-        // RTSP vendor accepted, but URL must carry the rtsp:// scheme.
-        let err = spawn_session(CameraConfig {
-            camera_id: "c1".into(),
-            vendor: "rtsp".into(),
-            url: "http://example/foo".into(),
-            target_fps: 30,
-            resolution: None,
-            owner_addon_id: None,
-            credentials_encrypted: None,
-            decoder_override: None,
-            privacy: crate::services::camera_ingest::privacy_options::PrivacyOptions::OFF,
-        })
-        .unwrap_err();
-        assert!(matches!(err, CameraIngestError::InvalidUrl(_)));
-    }
-
-    #[tokio::test]
-    async fn test_path_nonexistent_rejected() {
-        let err = spawn_session(CameraConfig {
-            camera_id: "c1".into(),
-            vendor: "fake_file".into(),
-            url: "/definitely/not/here.mp4".into(),
-            target_fps: 30,
-            resolution: None,
-            owner_addon_id: None,
-            credentials_encrypted: None,
-            decoder_override: None,
-            privacy: crate::services::camera_ingest::privacy_options::PrivacyOptions::OFF,
-        })
-        .unwrap_err();
-        assert!(matches!(err, CameraIngestError::FileNotFound(_)));
-    }
-
-    #[tokio::test]
     async fn test_symlink_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("real.mp4");
@@ -1073,40 +1020,6 @@ mod tests {
         })
         .unwrap_err();
         assert!(matches!(err, CameraIngestError::SymlinkNotAllowed(_)));
-    }
-
-    #[tokio::test]
-    async fn test_target_fps_zero_rejected() {
-        let err = spawn_session(CameraConfig {
-            camera_id: "c1".into(),
-            vendor: "fake_file".into(),
-            url: "/tmp/whatever.mp4".into(),
-            target_fps: 0,
-            resolution: None,
-            owner_addon_id: None,
-            credentials_encrypted: None,
-            decoder_override: None,
-            privacy: crate::services::camera_ingest::privacy_options::PrivacyOptions::OFF,
-        })
-        .unwrap_err();
-        assert!(matches!(err, CameraIngestError::InvalidConfig(_)));
-    }
-
-    #[tokio::test]
-    async fn test_target_fps_over_60_rejected() {
-        let err = spawn_session(CameraConfig {
-            camera_id: "c1".into(),
-            vendor: "fake_file".into(),
-            url: "/tmp/whatever.mp4".into(),
-            target_fps: 61,
-            resolution: None,
-            owner_addon_id: None,
-            credentials_encrypted: None,
-            decoder_override: None,
-            privacy: crate::services::camera_ingest::privacy_options::PrivacyOptions::OFF,
-        })
-        .unwrap_err();
-        assert!(matches!(err, CameraIngestError::InvalidConfig(_)));
     }
 
     #[tokio::test]

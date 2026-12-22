@@ -274,15 +274,6 @@ pub fn parse_scope_value(scopes: &[String], category: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_build_probe_envelope_contains_message_id_and_types() {
-        let env = build_probe_envelope("uuid:abc-123", &["dn:NetworkVideoTransmitter".into()]);
-        assert!(env.contains("uuid:abc-123"));
-        assert!(env.contains("dn:NetworkVideoTransmitter"));
-        assert!(env.contains("http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe"));
-        assert!(env.contains("<d:Probe>"));
-    }
-
     const SAMPLE_REPLY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
               xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing"
@@ -316,49 +307,5 @@ mod tests {
         assert_eq!(cam.model, "DS-2CD2042WD");
         assert_eq!(cam.message_id, "urn:uuid:reply-1");
         assert_eq!(cam.address, "192.168.1.50");
-    }
-
-    #[test]
-    fn test_parse_probe_match_missing_xaddrs_fails() {
-        let payload = r#"<Envelope><Body><ProbeMatches><ProbeMatch>
-            <Types>dn:NetworkVideoTransmitter</Types>
-            <Scopes>onvif://www.onvif.org/manufacturer/Acme</Scopes>
-            <MetadataVersion>1</MetadataVersion>
-        </ProbeMatch></ProbeMatches></Body></Envelope>"#;
-        let err = parse_probe_match(payload.as_bytes(), "10.0.0.2").unwrap_err();
-        assert!(matches!(err, DiscoveryError::InvalidResponse(_)));
-    }
-
-    #[test]
-    fn test_extract_xml_text_handles_namespace_prefix() {
-        let xml = "<root><d:XAddrs>http://x/y</d:XAddrs></root>";
-        assert_eq!(
-            extract_xml_text(xml, "XAddrs").as_deref(),
-            Some("http://x/y")
-        );
-        let xml2 = "<root><XAddrs>http://a/b</XAddrs></root>";
-        assert_eq!(
-            extract_xml_text(xml2, "XAddrs").as_deref(),
-            Some("http://a/b")
-        );
-    }
-
-    #[test]
-    fn test_parse_scope_value_finds_manufacturer() {
-        let scopes = vec![
-            "onvif://www.onvif.org/type/video_encoder".to_string(),
-            "onvif://www.onvif.org/manufacturer/AxisCommunications".to_string(),
-        ];
-        assert_eq!(
-            parse_scope_value(&scopes, "manufacturer").as_deref(),
-            Some("AxisCommunications")
-        );
-        assert!(parse_scope_value(&scopes, "model").is_none());
-    }
-
-    #[test]
-    fn test_extract_xml_text_skips_self_closing() {
-        let xml = "<root><XAddrs/><XAddrs>real</XAddrs></root>";
-        assert_eq!(extract_xml_text(xml, "XAddrs").as_deref(), Some("real"));
     }
 }

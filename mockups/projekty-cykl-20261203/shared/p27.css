@@ -1,0 +1,65 @@
+/* ===== File: p27.css - P27 Skrzynka: platform inbox (sidebar bell, filter column, day-grouped list, channel settings window) ===== */
+/* Colours only from tokens; motion only opacity, transform and colour. */
+
+/* the "Skrzynka" item of the TentaFlow sidebar with its badge is in pj.css (every screen) */
+
+/* left column: filters instead of the project panel (same structure as P20) */
+.p27-side .p27-side-head { gap: 10px; padding: 0 6px 0 12px; }
+.p27-side .p27-side-head .cell-2 { flex: 1; }
+.p27-side .pj-switch-ico { --_k: var(--accent-2); }
+.p27-side .p27-sec { padding: 10px 12px 4px; margin: 0; }
+.p27-side .pj-side-foot { padding: 6px; }
+
+/* the list fills the work area and scrolls on its own */
+.p27-list { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p27-inner { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 12px 16px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p27-foot { flex: 0 0 auto; }
+.p27-day { position: sticky; top: -6px; z-index: 1; padding: 12px 8px 6px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); background: var(--bg); }
+
+.p27-row { position: relative; display: flex; align-items: center; border-radius: 8px; transition: background-color var(--dur-fast) var(--ease); }
+.p27-row:hover, .p27-row:focus-within { background: var(--pj-hover); }
+.p27-row.is-active { background: var(--pj-tint); box-shadow: inset 2px 0 0 var(--accent-1); }
+.p27-hit { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 6px; cursor: pointer; outline: none; border-radius: 8px; }
+.p27-hit:focus-visible { box-shadow: 0 0 0 2px var(--accent-1); }
+.p27-hit > .cell-2 { flex: 1; min-width: 0; }
+.p27-dot { flex: 0 0 7px; height: 7px; border-radius: 50%; background: transparent; }
+.p27-row.is-unread .p27-dot { background: var(--accent-1); }
+.p27-ico { flex: 0 0 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--_k, var(--text-2)); background: color-mix(in srgb, var(--_k, var(--text-3)) 14%, transparent); }
+.p27-ico .icon { width: 15px; height: 15px; }
+[data-app="projekty"] { --_k: var(--accent-1); } [data-app="kontakty"] { --_k: var(--k-client); } [data-app="sprzedaz"] { --_k: var(--success); }
+[data-app="notatki"] { --_k: var(--av-4); } [data-app="serwisy"] { --_k: var(--agent); } [data-app="system"] { --_k: var(--text-3); }
+.p27-text { font-size: 13px; line-height: 1.4; color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.p27-row.is-unread .p27-text { color: var(--text); font-weight: 700; }
+.p27-lock { color: var(--k-conf); vertical-align: -2px; }
+.p27-tag { display: flex; align-items: center; min-width: 0; margin-top: 2px; font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p27-app { display: inline-flex; align-items: center; flex-shrink: 0; margin-right: 6px; padding: 0 6px; border-radius: 5px; font-size: 10px; font-weight: 700; line-height: 17px; color: var(--_k); background: color-mix(in srgb, var(--_k) 14%, transparent); }
+.p27-meta { flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
+.p27-mail { display: inline-grid; color: var(--text-3); }
+.p27-mail .icon { width: 13px; height: 13px; }
+.p27-acts { flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding-right: 6px; opacity: .35; transition: opacity var(--dur-fast) var(--ease); }
+.p27-row:hover .p27-acts, .p27-row:focus-within .p27-acts, .p27-row.is-active .p27-acts { opacity: 1; }
+@container pjwork (max-width: 720px) { .p27-meta .st { display: none; } }
+@container pjwork (max-width: 560px) { .p27-acts .pj-icon-btn:not([data-menu]) { display: none; } }
+
+/* context panel */
+.p27-ctx-text { font-size: 14px; line-height: 1.5; font-weight: 600; color: var(--text); margin-bottom: 12px; }
+.p27-deliv { flex-direction: column; align-items: flex-start !important; gap: 2px !important; }
+
+/* channel settings window */
+.p27-set-intro { margin: 0 0 12px; font-size: 12px; }
+.p27-set-table th.is-c, .p27-set-table td.is-c { width: 110px; text-align: center; }
+.p27-set-table td { padding: 6px 8px; }
+.p27-set-app td { padding-top: 14px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); border-bottom-color: var(--border); }
+.p27-set-app .icon { width: 13px; height: 13px; margin-right: 7px; vertical-align: -2px; color: var(--accent-2); }
+.p27-set-table tr.is-focus td { background: var(--pj-tint); }
+.p27-set-table button.toggle { padding: 0; font: inherit; vertical-align: middle; }
+.p27-set-table .toggle.is-locked { opacity: .6; cursor: not-allowed; }
+.p27-lockchip { margin-left: 6px; }
+.p27-set-extra { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.p27-set-extra .toggle-row { align-items: flex-start; }
+.p27-set-extra button.toggle { padding: 0; margin-top: 2px; font: inherit; }
+.p27-set-note { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  .p27-row, .p27-acts { transition: none; }
+}

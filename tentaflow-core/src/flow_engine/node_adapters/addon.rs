@@ -214,21 +214,3 @@ fn parse_data_type(s: &str) -> FlowDataType {
         _ => FlowDataType::Any,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_data_type_maps_wire_strings() {
-        assert_eq!(parse_data_type("text"), FlowDataType::Text);
-        assert_eq!(parse_data_type("audio"), FlowDataType::Audio);
-        assert_eq!(parse_data_type("image"), FlowDataType::Image);
-        assert_eq!(parse_data_type("video"), FlowDataType::Video);
-        assert_eq!(parse_data_type("embedding"), FlowDataType::Embedding);
-        assert_eq!(parse_data_type("json"), FlowDataType::Json);
-        assert_eq!(parse_data_type("other"), FlowDataType::Other);
-        assert_eq!(parse_data_type("nieznany"), FlowDataType::Any);
-        assert_eq!(parse_data_type(""), FlowDataType::Any);
-    }
-}

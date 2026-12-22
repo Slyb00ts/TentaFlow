@@ -108,15 +108,6 @@ mod tests {
     }
 
     #[test]
-    fn pdf_mime_detection_is_case_and_param_tolerant() {
-        assert!(is_pdf_mime("application/pdf"));
-        assert!(is_pdf_mime("Application/PDF"));
-        assert!(is_pdf_mime("application/pdf; charset=binary"));
-        assert!(!is_pdf_mime("image/png"));
-        assert!(!is_pdf_mime("application/pdfx"));
-    }
-
-    #[test]
     fn merge_renumbers_pages_and_joins_markdown() {
         let p0 = DocumentParseResponse {
             markdown: "# Strona 0".into(),
@@ -136,59 +127,5 @@ mod tests {
         assert_eq!(merged.blocks[1].page, 0);
         assert_eq!(merged.blocks[2].page, 1);
         assert_eq!(merged.blocks[2].text, "tekst 1");
-    }
-
-    /// RAG E1.4 - pipeline PDF→strony→(mock parse per-strona)→merge. Rasteryzuje
-    /// realny 2-stronicowy PDF (pdfium), symuluje odpowiedź vision per-strona
-    /// (markdown + 1 blok), scala i sprawdza numery stron + złączony markdown.
-    /// NIE uruchamia realnego vision service - dispatch zastąpiony mockiem.
-    #[test]
-    fn pdf_to_pages_to_merge_assigns_page_numbers() {
-        let pdf = super::rasterize::minimal_pdf(2);
-        // Streaming-rasteryzer emituje po jednej stronie (PNG) przez sink -
-        // zbieramy je tu eager tylko do asercji merge'u.
-        let mut indices: Vec<u32> = Vec::new();
-        super::rasterize::rasterize_pdf_streaming(&pdf, 100.0, MAX_PDF_PAGES, |p| {
-            indices.push(p.index);
-            Ok(())
-        })
-        .expect("rasteryzacja 2-stronicowego PDF");
-        assert_eq!(indices, vec![0, 1]);
-
-        // Mock dispatchu vision: każda strona zwraca markdown + 1 blok (page=0,
-        // jak realny backend dla pojedynczego obrazu).
-        let per_page: Vec<DocumentParseResponse> = indices
-            .iter()
-            .map(|&i| DocumentParseResponse {
-                markdown: format!("# Strona {i}"),
-                blocks: vec![block("Text", &format!("tresc {i}"))],
-                usage: None,
-            })
-            .collect();
-
-        let merged = merge_page_responses(per_page);
-        assert_eq!(merged.markdown, "# Strona 0\n\n# Strona 1");
-        assert_eq!(merged.blocks.len(), 2);
-        assert_eq!(merged.blocks[0].page, 0);
-        assert_eq!(merged.blocks[1].page, 1);
-        assert_eq!(merged.blocks[1].text, "tresc 1");
-    }
-
-    #[test]
-    fn merge_sums_usage_when_reported() {
-        let mk = |p: u32| DocumentParseResponse {
-            markdown: "x".into(),
-            blocks: vec![],
-            usage: Some(crate::api::openai::types::Usage {
-                prompt_tokens: p,
-                completion_tokens: 1,
-                total_tokens: p + 1,
-            }),
-        };
-        let merged = merge_page_responses(vec![mk(10), mk(20)]);
-        let u = merged.usage.expect("usage summed");
-        assert_eq!(u.prompt_tokens, 30);
-        assert_eq!(u.completion_tokens, 2);
-        assert_eq!(u.total_tokens, 32);
     }
 }

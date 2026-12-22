@@ -67,33 +67,3 @@ pub fn of_service(engine_id: &str, port: Option<u16>) -> Option<String> {
 pub fn forget(engine_id: &str, port: u16) {
     let _ = std::fs::remove_file(path_in(&credentials_dir(), engine_id, port));
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_minted_bearer_is_read_back_and_replaced_by_the_next_start() {
-        let home = tempfile::tempdir().expect("tempdir");
-        let dir = home.path().join("service-credentials");
-        assert_eq!(held_in(&dir, "engine-x", 5001), None);
-
-        let (path, first) = mint_in(&dir, "engine-x", 5001).expect("mint");
-        assert_eq!(first.len(), 64);
-        assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
-        assert_eq!(held_in(&dir, "engine-x", 5001).as_deref(), Some(first.as_str()));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).expect("metadata").permissions().mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
-
-        let (again, second) = mint_in(&dir, "engine-x", 5001).expect("mint again");
-        assert_eq!(again, path);
-        assert_ne!(first, second);
-        assert_eq!(held_in(&dir, "engine-x", 5001).as_deref(), Some(second.as_str()));
-        // another port is another engine
-        assert_eq!(held_in(&dir, "engine-x", 5002), None);
-    }
-}

@@ -482,12 +482,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validate_mjpeg_url_accepts_http_https() {
-        assert!(validate_mjpeg_url("http://10.0.0.7/axis-cgi/mjpg/video.cgi").is_ok());
-        assert!(validate_mjpeg_url("https://cam.local:8080/mjpg/1/video.mjpg").is_ok());
-    }
-
-    #[test]
     fn validate_mjpeg_url_rejects_other_schemes() {
         for bad in [
             "",

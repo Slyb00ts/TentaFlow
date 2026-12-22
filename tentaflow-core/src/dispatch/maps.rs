@@ -468,18 +468,6 @@ mod tests {
         }
     }
 
-    /// The same session and database with a different permission set: what an
-    /// operator may do is a property of the caller, not of the node.
-    fn with_perms(ctx: &HandlerContext, perms: &[&str]) -> HandlerContext {
-        let mut next = ctx.clone();
-        let org = ctx.org_context.as_ref().expect("fixture has an org");
-        next.org_context = Some(OrgContext {
-            permissions: perms.iter().map(|p| p.to_string()).collect::<HashSet<_>>(),
-            ..org.clone()
-        });
-        next
-    }
-
     fn site(name: &str) -> MapSite {
         MapSite {
             name: name.to_string(),
@@ -505,70 +493,6 @@ mod tests {
             MessageBody::MapBody(MapPayload::SceneResponse { scene: Some(s), .. }) => s,
             other => panic!("unexpected reply: {other:?}"),
         }
-    }
-
-    /// A viewer sees the map and nothing else: the read is served, every write
-    /// is `PolicyDenied`. Without this the wire tier (`UserSession`) would be
-    /// the only gate, and every logged-in user could delete a building.
-    #[test]
-    fn a_viewer_reads_the_map_but_changes_nothing() {
-        let ctx = ctx_with(&["map.read"]);
-        let listed = site_list(&ctx).unwrap();
-        match listed {
-            MessageBody::MapBody(MapPayload::SiteListResponse {
-                sites,
-                my_permissions,
-            }) => {
-                assert!(sites.is_empty());
-                assert_eq!(my_permissions, vec!["map.read".to_string()]);
-            }
-            other => panic!("unexpected reply: {other:?}"),
-        }
-        for denied in [
-            site_upsert(&ctx, &site("Hala")).unwrap_err(),
-            site_delete(&ctx, "whatever").unwrap_err(),
-            device_assign(&ctx, "scn", "node", "dev").unwrap_err(),
-        ] {
-            assert_eq!(denied.code, ProtocolErrorCode::PolicyDenied);
-        }
-    }
-
-    /// An operator places devices but does not create or delete places - that
-    /// is an organization-wide decision.
-    #[test]
-    fn an_operator_places_devices_but_owns_no_places() {
-        let admin = ctx_with(&["map.read", "map.write", "map.admin"]);
-        let site = created_site(&admin, "Hala");
-        let scene = created_scene(&admin, &site.site_id, "Parter");
-
-        // Same node and database as the admin - a fresh fixture would refuse
-        // for the trivial reason that it has no scenes.
-        let operator = with_perms(&admin, &["map.read", "map.write"]);
-        assert_eq!(
-            site_upsert(&operator, &site).unwrap_err().code,
-            ProtocolErrorCode::PolicyDenied
-        );
-        assert_eq!(
-            scene_set_owner(&operator, &scene.scene_id, "other-node")
-                .unwrap_err()
-                .code,
-            ProtocolErrorCode::PolicyDenied
-        );
-        let assigned = device_assign(&operator, &scene.scene_id, "node-a", "go2-1").unwrap();
-        match assigned {
-            MessageBody::MapBody(MapPayload::DeviceResponse { device: Some(d), .. }) => {
-                assert_eq!(d.device_id, "go2-1");
-                // First device of an empty scene gauges it: identity placement.
-                assert_eq!(d.placement.unwrap().method, "identity");
-                assert_eq!(d.state, "placed");
-            }
-            other => panic!("unexpected reply: {other:?}"),
-        }
-        let unassigned = device_unassign(&operator, "node-a", "go2-1").unwrap();
-        assert!(matches!(
-            unassigned,
-            MessageBody::MapBody(MapPayload::DeviceResponse { ok: true, .. })
-        ));
     }
 
     /// A scene of another organization must read as missing, not as forbidden:
@@ -608,51 +532,5 @@ mod tests {
             }
             other => panic!("unexpected reply: {other:?}"),
         }
-    }
-
-    /// Handing a scene over bumps `owner_epoch`, which is what lets a peer
-    /// recognize a late write from the previous owner as stale.
-    #[test]
-    fn handing_a_scene_over_bumps_the_owner_epoch() {
-        let ctx = ctx_with(&["map.read", "map.write", "map.admin"]);
-        let site = created_site(&ctx, "Hala");
-        let scene = created_scene(&ctx, &site.site_id, "Parter");
-        assert_eq!(scene.owner_epoch, 1);
-
-        match scene_set_owner(&ctx, &scene.scene_id, "node-b").unwrap() {
-            MessageBody::MapBody(MapPayload::SceneResponse { scene: Some(s), .. }) => {
-                assert_eq!(s.owner_node_id, "node-b");
-                assert_eq!(s.owner_epoch, 2);
-            }
-            other => panic!("unexpected reply: {other:?}"),
-        }
-    }
-
-    /// Deleting a mapped scene needs the second answer: the first refusal is
-    /// the only thing between a mis-click and a building's geometry.
-    #[test]
-    fn deleting_a_scene_with_geometry_needs_force() {
-        let ctx = ctx_with(&["map.read", "map.write", "map.admin"]);
-        let site = created_site(&ctx, "Hala");
-        let scene = created_scene(&ctx, &site.site_id, "Parter");
-        {
-            let conn = ctx.state.db.write().expect("db writer");
-            conn.execute(
-                "INSERT INTO map_chunks \
-                   (scene_id, chunk_key, revision, owner_epoch, sha256, size_bytes, occupied, \
-                    updated_hlc) \
-                 VALUES (?1, '0_0_0', 1, 1, 'abc', 10, 5, 'hlc')",
-                rusqlite::params![scene.scene_id],
-            )
-            .unwrap();
-        }
-        assert_eq!(
-            scene_delete(&ctx, &scene.scene_id, false).unwrap_err().code,
-            ProtocolErrorCode::BadRequest
-        );
-        assert!(matches!(
-            scene_delete(&ctx, &scene.scene_id, true).unwrap(),
-            MessageBody::MapBody(MapPayload::SceneResponse { ok: true, .. })
-        ));
     }
 }

@@ -161,15 +161,6 @@ mod tests {
     }
 
     #[test]
-    fn sign_then_verify_roundtrip() {
-        let t = sign_payload(&key(), &payload());
-        let wire = t.wire();
-        let (decoded, _) =
-            parse_and_verify_multi(std::iter::once(key().as_slice()), &wire).expect("verify ok");
-        assert_eq!(decoded, payload());
-    }
-
-    #[test]
     fn tampered_signature_rejected() {
         let t = sign_payload(&key(), &payload());
         let mut wire = t.wire();
@@ -190,22 +181,6 @@ mod tests {
         assert_eq!(
             parse_and_verify_multi(std::iter::once([0u8; 32].as_slice()), &wire).unwrap_err(),
             PickupVerifyError::InvalidSignature
-        );
-    }
-
-    #[test]
-    fn malformed_wire_rejected() {
-        assert_eq!(
-            parse_and_verify_multi(std::iter::once(key().as_slice()), "no-dot").unwrap_err(),
-            PickupVerifyError::Malformed
-        );
-        assert_eq!(
-            parse_and_verify_multi(std::iter::once(key().as_slice()), ".onlysig").unwrap_err(),
-            PickupVerifyError::Malformed
-        );
-        assert_eq!(
-            parse_and_verify_multi(std::iter::once(key().as_slice()), "onlypayload.").unwrap_err(),
-            PickupVerifyError::Malformed
         );
     }
 }

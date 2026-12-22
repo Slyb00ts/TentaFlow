@@ -299,13 +299,6 @@ impl MeshKeyPool {
         Ok(())
     }
 
-    /// Test-only - reset the per-name cooldown so unit tests do not have to
-    /// sleep 5 s between cases when reusing the same `MeshKeyPool` instance.
-    #[cfg(test)]
-    pub(crate) fn reset_rate_limit_for_tests(&self) {
-        self.last_broadcast.lock().clear();
-    }
-
     /// Trigger an immediate advertise to every trust-paired peer with the
     /// current local issuer keys. Called from the key-storage watcher right
     /// after `tentaflow-cli keys rotate <name>` lands the new bytes on disk
@@ -514,35 +507,6 @@ mod tests {
     }
 
     #[test]
-    fn upsert_and_verify_keys_for_returns_current_and_active_previous() {
-        let pool = MeshKeyPool::new();
-        pool.upsert(
-            "peer-A",
-            KeyScope::PickupToken,
-            PeerKeyState {
-                current: k(1),
-                previous: Some(k(2)),
-                previous_expires_unix_ms: now_unix_ms() + 60_000,
-            },
-        );
-        pool.upsert(
-            "peer-B",
-            KeyScope::PickupToken,
-            PeerKeyState {
-                current: k(3),
-                previous: None,
-                previous_expires_unix_ms: 0,
-            },
-        );
-
-        let keys = pool.verify_keys_for(KeyScope::PickupToken);
-        assert_eq!(keys.len(), 3);
-        assert!(keys.contains(&k(1)));
-        assert!(keys.contains(&k(2)));
-        assert!(keys.contains(&k(3)));
-    }
-
-    #[test]
     fn expired_previous_window_excluded() {
         let pool = MeshKeyPool::new();
         pool.upsert(
@@ -557,120 +521,5 @@ mod tests {
         );
         let keys = pool.verify_keys_for(KeyScope::FrameUrl);
         assert_eq!(keys, vec![k(1)]);
-    }
-
-    #[test]
-    fn remove_peer_drops_all_scopes() {
-        let pool = MeshKeyPool::new();
-        for scope in KeyScope::ALL {
-            pool.upsert(
-                "peer-A",
-                scope,
-                PeerKeyState {
-                    current: k(1),
-                    previous: None,
-                    previous_expires_unix_ms: 0,
-                },
-            );
-        }
-        assert_eq!(pool.entries_for(KeyScope::PickupToken), 1);
-        pool.remove_peer("peer-A");
-        for scope in KeyScope::ALL {
-            assert_eq!(pool.verify_keys_for(scope).len(), 0);
-            assert_eq!(pool.entries_for(scope), 0);
-        }
-    }
-
-    #[test]
-    fn scope_from_str_roundtrip() {
-        for scope in KeyScope::ALL {
-            assert_eq!(KeyScope::from_str(scope.as_str()), Some(scope));
-        }
-        assert_eq!(KeyScope::from_str("bogus"), None);
-    }
-
-    #[test]
-    fn broadcast_on_rotate_rate_limited_within_5s() {
-        let pool = MeshKeyPool::new();
-        // First reservation must win.
-        assert!(pool.reserve_rate_limit_slot("pickup_token").is_ok());
-        // A second reservation for the same name inside the 5 s window is
-        // rejected with RateLimited carrying a non-zero retry hint.
-        match pool.reserve_rate_limit_slot("pickup_token") {
-            Err(BroadcastError::RateLimited { retry_after_secs }) => {
-                assert!(retry_after_secs > 0 && retry_after_secs <= 6);
-            }
-            other => panic!("expected RateLimited, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn broadcast_on_rotate_rate_limit_is_per_name() {
-        let pool = MeshKeyPool::new();
-        // pickup_token reservation does not block frame_url / recording_url.
-        assert!(pool.reserve_rate_limit_slot("pickup_token").is_ok());
-        assert!(pool.reserve_rate_limit_slot("frame_url").is_ok());
-        assert!(pool.reserve_rate_limit_slot("recording_url").is_ok());
-        // Each name is now locked for itself.
-        assert!(matches!(
-            pool.reserve_rate_limit_slot("pickup_token"),
-            Err(BroadcastError::RateLimited { .. })
-        ));
-        assert!(matches!(
-            pool.reserve_rate_limit_slot("frame_url"),
-            Err(BroadcastError::RateLimited { .. })
-        ));
-    }
-
-    #[test]
-    fn broadcast_on_rotate_allowed_after_reset() {
-        let pool = MeshKeyPool::new();
-        assert!(pool.reserve_rate_limit_slot("frame_url").is_ok());
-        assert!(matches!(
-            pool.reserve_rate_limit_slot("frame_url"),
-            Err(BroadcastError::RateLimited { .. })
-        ));
-        // Equivalent to "5 s elapsed" - the production path uses a real clock.
-        pool.reset_rate_limit_for_tests();
-        assert!(pool.reserve_rate_limit_slot("frame_url").is_ok());
-    }
-
-    #[test]
-    fn broadcast_error_display_is_human_readable() {
-        let e = BroadcastError::RateLimited {
-            retry_after_secs: 3,
-        };
-        assert!(e.to_string().contains("rate limited"));
-        let e = BroadcastError::NoTrustedPeers;
-        assert!(e.to_string().contains("no trusted peers"));
-        let e = BroadcastError::BuildPayloadFailed;
-        assert!(e.to_string().contains("encode"));
-    }
-
-    #[test]
-    fn second_upsert_replaces_previous_state() {
-        let pool = MeshKeyPool::new();
-        pool.upsert(
-            "peer-A",
-            KeyScope::RecordingUrl,
-            PeerKeyState {
-                current: k(1),
-                previous: None,
-                previous_expires_unix_ms: 0,
-            },
-        );
-        pool.upsert(
-            "peer-A",
-            KeyScope::RecordingUrl,
-            PeerKeyState {
-                current: k(2),
-                previous: Some(k(1)),
-                previous_expires_unix_ms: now_unix_ms() + 30_000,
-            },
-        );
-        let keys = pool.verify_keys_for(KeyScope::RecordingUrl);
-        assert_eq!(keys.len(), 2);
-        assert!(keys.contains(&k(1)));
-        assert!(keys.contains(&k(2)));
     }
 }

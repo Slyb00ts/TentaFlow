@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Procedury (P13)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p13.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="sla" data-rola-default="pm">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P13</span><h2>Procedury</h2>
+    <div class="desc">Biblioteka 7 procedur organizacji z liczbą instancji, diagram wybranej procedury z legendą terminów, instancje w toku; klik w instancję podświetla jej krok.</div>
+    <!-- mockup only: one scene per procedure; ?rola=wlasciciel signs in the process owner (Magdalena Kamińska) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=rozwoj" data-scene-set="rozwoj">rozwój</a>
+      <a href="?scene=blad" data-scene-set="blad">błąd</a>
+      <a href="?scene=sla" data-scene-set="sla">SLA</a>
+      <a href="?scene=podatnosc" data-scene-set="podatnosc">podatność</a>
+      <a href="?scene=incydent" data-scene-set="incydent">incydent</a>
+      <a href="?scene=wydanie" data-scene-set="wydanie">wydanie</a><a href="?scene=akceptacja" data-scene-set="akceptacja">akceptacja budżetu</a>
+      <a href="?scene=podatnosc&amp;rola=wlasciciel" data-rola-set="wlasciciel">jako właściciel procesów</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <!-- the instances column is part of the view; the context panel opens only on demand -->
+        <div class="pj-shell" data-side="open" data-side-auto="mid" data-ctx="closed" data-nav="org:procedury" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Procedury" data-home-icon="workflow"></div>
+            <!-- view toolbar: search in instances, meta of the selected procedure, the primary action (process owner only) -->
+            <div class="pj-toolbar">
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p13="search" placeholder="Szukaj instancji" aria-label="Szukaj instancji" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta" data-p13="meta"></span>
+              <button class="pj-icon-btn" type="button" data-menu="p13-proc" aria-haspopup="menu" aria-label="Więcej akcji procedury" data-tip="Kopia dla projektu, wycofanie wersji"><svg class="icon"><use href="#i-more"/></svg></button>
+              <button class="btn btn-primary" type="button" data-p13="edit"><svg class="icon"><use href="#i-edit"/></svg><span class="pj-btn-text">Edytuj w Flow Builder</span></button>
+            </div>
+            <div class="pj-body" data-p13="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p13.js?v=1"></script>
+</body>
+</html>

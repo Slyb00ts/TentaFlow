@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:tentaflow="https://tentaflow.app/bpmn/1" xmlns="https://tentaflow.app/procesy/akceptacja-budzetu" xmlns:tns="https://tentaflow.app/procesy/akceptacja-budzetu" id="Definitions_AkceptacjaBudzetu" targetNamespace="https://tentaflow.app/procesy/akceptacja-budzetu">
+  <bpmn:process id="AkceptacjaBudzetu" name="Akceptacja budżetu" isExecutable="true">
+    <bpmn:extensionElements><tentaflow:variables>{&quot;offerId&quot;:&quot;&quot;,&quot;dealId&quot;:&quot;&quot;,&quot;offerVersion&quot;:&quot;&quot;,&quot;value&quot;:0,&quot;margin&quot;:0,&quot;authorId&quot;:&quot;&quot;,&quot;approverLevel&quot;:&quot;kierownik&quot;,&quot;approverId&quot;:&quot;&quot;,&quot;decision&quot;:&quot;&quot;,&quot;decisionNote&quot;:&quot;&quot;,&quot;approvedBy&quot;:&quot;&quot;,&quot;clientDecision&quot;:&quot;&quot;}</tentaflow:variables><tentaflow:timerTimezone>Europe/Warsaw</tentaflow:timerTimezone><tentaflow:workCalendar>{&quot;name&quot;:&quot;Kalendarz zespołu: pn-pt 8-16, święta PL&quot;,&quot;weekly_windows&quot;:[{&quot;weekday&quot;:1,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:2,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:3,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:4,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960},{&quot;weekday&quot;:5,&quot;start_minute&quot;:480,&quot;end_minute&quot;:960}],&quot;manual_days_off&quot;:[],&quot;holiday_policy&quot;:&quot;PolandStatutory&quot;}</tentaflow:workCalendar></bpmn:extensionElements>
+    <bpmn:laneSet id="LaneSet_Main">
+      <bpmn:lane id="Lane_Sales" name="Handlowiec">
+        <bpmn:flowNodeRef>Start_Offer</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_VersionMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Catch_NewVersion</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Calculate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Request</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Send</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Decision</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Decided</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Automat" name="Automat">
+        <bpmn:flowNodeRef>Script_Threshold</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_ApproverMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Catch_OtherApprover</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_Approver</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_NotifyApprover</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_Remind</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_Escalate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Remind</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Escalate</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Approver" name="Zatwierdzający (dyrektor / zarząd)">
+        <bpmn:flowNodeRef>Task_Approve</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Timer_Remind</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Timer_Escalate</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Script_Sod</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Decision</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Throw_NewVersion</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Throw_OtherApprover</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_SalesSystem" name="Sprzedaż (system)">
+        <bpmn:flowNodeRef>Svc_Approved</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_Rejected</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Rejected</bpmn:flowNodeRef>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Offer" name="Oferta do akceptacji"/>
+    <bpmn:exclusiveGateway id="Gw_VersionMerge" name=""/>
+    <bpmn:intermediateCatchEvent id="Catch_NewVersion" name="Nowa wersja"><bpmn:linkEventDefinition id="Catch_NewVersion_Def" name="nowa-wersja"/></bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Task_Calculate" name="Kalkulacja oferty (wersja)"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;offerVersion&quot;:&quot;outputs.version&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:userTask id="Task_Request" name="Wniosek o akceptację"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;value&quot;:&quot;outputs.value&quot;,&quot;margin&quot;:&quot;outputs.margin&quot;,&quot;authorId&quot;:&quot;outputs.authorId&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:scriptTask id="Script_Threshold" name="Próg roli: marża &lt; 25% lub wartość &gt; 250 000 zł" scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;approverLevel&quot;:&quot;outputs.approverLevel&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'approverLevel': (vars.margin &lt; 0.25 || vars.value &gt; 250000.0) ? 'dyrektor' : 'kierownik'}</bpmn:script></bpmn:scriptTask>
+    <bpmn:exclusiveGateway id="Gw_ApproverMerge" name=""/>
+    <bpmn:intermediateCatchEvent id="Catch_OtherApprover" name="Inny zatwierdzający"><bpmn:linkEventDefinition id="Catch_OtherApprover_Def" name="inny-zatwierdzajacy"/></bpmn:intermediateCatchEvent>
+    <bpmn:serviceTask id="Svc_Approver" name="Zatwierdzający z łańcucha struktury"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Struktura organizacyjna: org.escalation_chain od autora oferty do roli z progu (kierownik / dyrektor / zarząd), z pominięciem autora i nieobecnych" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;authorId&quot;:&quot;vars.authorId&quot;,&quot;level&quot;:&quot;vars.approverLevel&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;approverId&quot;:&quot;outputs.approverId&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.approverId != ''</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:serviceTask id="Svc_NotifyApprover" name="Powiadomienie: Skrzynka i e-mail"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienia platformy: Skrzynka i e-mail z odnośnikiem do aplikacji (bez linku z tokenem)" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;offerId&quot;:&quot;vars.offerId&quot;,&quot;approverId&quot;:&quot;vars.approverId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:userTask id="Task_Approve" name="Akceptacja budżetu (w aplikacji)"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;decision&quot;:&quot;outputs.decision&quot;,&quot;decisionNote&quot;:&quot;outputs.note&quot;,&quot;approvedBy&quot;:&quot;outputs.approverId&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:boundaryEvent id="Timer_Remind" name="1 dzień rob. bez decyzji" attachedToRef="Task_Approve" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:extensionElements><tentaflow:workingDuration seconds="28800"/></bpmn:extensionElements></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+    <bpmn:boundaryEvent id="Timer_Escalate" name="3 dni rob. bez decyzji" attachedToRef="Task_Approve" cancelActivity="false"><bpmn:timerEventDefinition><bpmn:extensionElements><tentaflow:workingDuration seconds="86400"/></bpmn:extensionElements></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+    <bpmn:serviceTask id="Svc_Remind" name="Przypomnienie: Skrzynka i e-mail"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Powiadomienia platformy: przypomnienie zatwierdzającemu (Skrzynka i e-mail z odnośnikiem do aplikacji)" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;offerId&quot;:&quot;vars.offerId&quot;,&quot;approverId&quot;:&quot;vars.approverId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:serviceTask id="Svc_Escalate" name="Eskalacja: zastępca lub przełożony"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Struktura organizacyjna i powiadomienia: zastępca albo przełożony zatwierdzającego dostaje powiadomienie i prawo decyzji" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;offerId&quot;:&quot;vars.offerId&quot;,&quot;approverId&quot;:&quot;vars.approverId&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'sent'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:endEvent id="End_Remind" name=""/>
+    <bpmn:endEvent id="End_Escalate" name=""/>
+    <bpmn:scriptTask id="Script_Sod" name="Rozdział obowiązków: zatwierdzający ≠ autor" scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;decision&quot;:&quot;outputs.decision&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'decision': vars.decision == 'zatwierdzona' &amp;&amp; vars.approvedBy == vars.authorId ? 'inny zatwierdzający' : vars.decision}</bpmn:script></bpmn:scriptTask>
+    <bpmn:exclusiveGateway id="Gw_Decision" name="Decyzja"/>
+    <bpmn:intermediateThrowEvent id="Throw_NewVersion" name="Nowa wersja"><bpmn:linkEventDefinition id="Throw_NewVersion_Def" name="nowa-wersja"/></bpmn:intermediateThrowEvent>
+    <bpmn:intermediateThrowEvent id="Throw_OtherApprover" name="Inny zatwierdzający"><bpmn:linkEventDefinition id="Throw_OtherApprover_Def" name="inny-zatwierdzajacy"/></bpmn:intermediateThrowEvent>
+    <bpmn:serviceTask id="Svc_Approved" name="Oferta zatwierdzona: wiadomość do Sprzedaży"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Sprzedaż: zdarzenie sales.offer_approved (wersja oferty, zatwierdzający) - odblokowuje wysyłkę i etap commit" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;offerId&quot;:&quot;vars.offerId&quot;,&quot;version&quot;:&quot;vars.offerVersion&quot;,&quot;approvedBy&quot;:&quot;vars.approvedBy&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'recorded'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:serviceTask id="Svc_Rejected" name="Oferta odrzucona: wiadomość do Sprzedaży"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Sprzedaż: zdarzenie sales.offer_rejected z uzasadnieniem" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;offerId&quot;:&quot;vars.offerId&quot;,&quot;note&quot;:&quot;vars.decisionNote&quot;}</tentaflow:inputMapping><tentaflow:condition>outputs.status == 'recorded'</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:endEvent id="End_Rejected" name="Odrzucona"/>
+    <bpmn:userTask id="Task_Send" name="Wysyłka do klienta"/>
+    <bpmn:userTask id="Task_Decision" name="Decyzja klienta"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;clientDecision&quot;:&quot;outputs.decision&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:endEvent id="End_Decided" name="Oferta rozstrzygnięta"/>
+    <bpmn:sequenceFlow id="Flow_Start_Offer_Gw_VersionMerge" sourceRef="Start_Offer" targetRef="Gw_VersionMerge"/>
+    <bpmn:sequenceFlow id="Flow_Catch_NewVersion_Gw_VersionMerge" sourceRef="Catch_NewVersion" targetRef="Gw_VersionMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_VersionMerge_Task_Calculate" sourceRef="Gw_VersionMerge" targetRef="Task_Calculate"/>
+    <bpmn:sequenceFlow id="Flow_Task_Calculate_Task_Request" sourceRef="Task_Calculate" targetRef="Task_Request"/>
+    <bpmn:sequenceFlow id="Flow_Task_Request_Script_Threshold" sourceRef="Task_Request" targetRef="Script_Threshold"/>
+    <bpmn:sequenceFlow id="Flow_Script_Threshold_Gw_ApproverMerge" sourceRef="Script_Threshold" targetRef="Gw_ApproverMerge"/>
+    <bpmn:sequenceFlow id="Flow_Catch_OtherApprover_Gw_ApproverMerge" sourceRef="Catch_OtherApprover" targetRef="Gw_ApproverMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_ApproverMerge_Svc_Approver" sourceRef="Gw_ApproverMerge" targetRef="Svc_Approver"/>
+    <bpmn:sequenceFlow id="Flow_Svc_Approver_Svc_NotifyApprover" sourceRef="Svc_Approver" targetRef="Svc_NotifyApprover"/>
+    <bpmn:sequenceFlow id="Flow_Svc_NotifyApprover_Task_Approve" sourceRef="Svc_NotifyApprover" targetRef="Task_Approve"/>
+    <bpmn:sequenceFlow id="Flow_Task_Approve_Script_Sod" sourceRef="Task_Approve" targetRef="Script_Sod"/>
+    <bpmn:sequenceFlow id="Flow_Script_Sod_Gw_Decision" sourceRef="Script_Sod" targetRef="Gw_Decision"/>
+    <bpmn:sequenceFlow id="Flow_Timer_Remind_Svc_Remind" sourceRef="Timer_Remind" targetRef="Svc_Remind"/>
+    <bpmn:sequenceFlow id="Flow_Svc_Remind_End_Remind" sourceRef="Svc_Remind" targetRef="End_Remind"/>
+    <bpmn:sequenceFlow id="Flow_Timer_Escalate_Svc_Escalate" sourceRef="Timer_Escalate" targetRef="Svc_Escalate"/>
+    <bpmn:sequenceFlow id="Flow_Svc_Escalate_End_Escalate" sourceRef="Svc_Escalate" targetRef="End_Escalate"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Decision_Throw_NewVersion" sourceRef="Gw_Decision" targetRef="Throw_NewVersion"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.decision == 'zmiany'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Decision_Throw_OtherApprover" sourceRef="Gw_Decision" targetRef="Throw_OtherApprover"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.decision == 'inny zatwierdzający'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Decision_Svc_Approved" sourceRef="Gw_Decision" targetRef="Svc_Approved"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.decision == 'zatwierdzona'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Decision_Svc_Rejected" sourceRef="Gw_Decision" targetRef="Svc_Rejected"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.decision == 'odrzucona'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Svc_Rejected_End_Rejected" sourceRef="Svc_Rejected" targetRef="End_Rejected"/>
+    <bpmn:sequenceFlow id="Flow_Svc_Approved_Task_Send" sourceRef="Svc_Approved" targetRef="Task_Send"/>
+    <bpmn:sequenceFlow id="Flow_Task_Send_Task_Decision" sourceRef="Task_Send" targetRef="Task_Decision"/>
+    <bpmn:sequenceFlow id="Flow_Task_Decision_End_Decided" sourceRef="Task_Decision" targetRef="End_Decided"/>
+  </bpmn:process>
+  <bpmn:collaboration id="Collaboration_AkceptacjaBudzetu">
+    <bpmn:participant id="Participant_AkceptacjaBudzetu" name="Akceptacja budżetu" processRef="AkceptacjaBudzetu"/>
+  </bpmn:collaboration>
+  <bpmndi:BPMNDiagram id="Diagram_AkceptacjaBudzetu">
+    <bpmndi:BPMNPlane id="Plane_AkceptacjaBudzetu" bpmnElement="AkceptacjaBudzetu">
+      <bpmndi:BPMNShape id="DI_Lane_Sales" bpmnElement="Lane_Sales"><dc:Bounds x="30" y="0" width="2780" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Automat" bpmnElement="Lane_Automat"><dc:Bounds x="30" y="240" width="2780" height="300"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Approver" bpmnElement="Lane_Approver"><dc:Bounds x="30" y="540" width="2780" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_SalesSystem" bpmnElement="Lane_SalesSystem"><dc:Bounds x="30" y="780" width="2780" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Start_Offer" bpmnElement="Start_Offer"><dc:Bounds x="157" y="42" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_VersionMerge" bpmnElement="Gw_VersionMerge"><dc:Bounds x="300" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Catch_NewVersion" bpmnElement="Catch_NewVersion"><dc:Bounds x="307" y="162" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Calculate" bpmnElement="Task_Calculate"><dc:Bounds x="415" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Request" bpmnElement="Task_Request"><dc:Bounds x="565" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Script_Threshold" bpmnElement="Script_Threshold"><dc:Bounds x="715" y="255" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_ApproverMerge" bpmnElement="Gw_ApproverMerge"><dc:Bounds x="900" y="265" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Catch_OtherApprover" bpmnElement="Catch_OtherApprover"><dc:Bounds x="907" y="372" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Approver" bpmnElement="Svc_Approver"><dc:Bounds x="1015" y="255" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_NotifyApprover" bpmnElement="Svc_NotifyApprover"><dc:Bounds x="1165" y="255" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Approve" bpmnElement="Task_Approve"><dc:Bounds x="1465" y="565" width="270" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Timer_Remind" bpmnElement="Timer_Remind"><dc:Bounds x="1501" y="547" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Timer_Escalate" bpmnElement="Timer_Escalate"><dc:Bounds x="1663" y="547" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Remind" bpmnElement="Svc_Remind"><dc:Bounds x="1459" y="355" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Escalate" bpmnElement="Svc_Escalate"><dc:Bounds x="1621" y="355" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Remind" bpmnElement="End_Remind"><dc:Bounds x="1501" y="272" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Escalate" bpmnElement="End_Escalate"><dc:Bounds x="1663" y="272" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Script_Sod" bpmnElement="Script_Sod"><dc:Bounds x="1765" y="565" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Decision" bpmnElement="Gw_Decision"><dc:Bounds x="1950" y="575" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Throw_NewVersion" bpmnElement="Throw_NewVersion"><dc:Bounds x="2107" y="582" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Throw_OtherApprover" bpmnElement="Throw_OtherApprover"><dc:Bounds x="2107" y="702" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Approved" bpmnElement="Svc_Approved"><dc:Bounds x="2065" y="805" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Rejected" bpmnElement="Svc_Rejected"><dc:Bounds x="2065" y="925" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Rejected" bpmnElement="End_Rejected"><dc:Bounds x="2257" y="942" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Send" bpmnElement="Task_Send"><dc:Bounds x="2365" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Decision" bpmnElement="Task_Decision"><dc:Bounds x="2515" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Decided" bpmnElement="End_Decided"><dc:Bounds x="2707" y="42" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_Start_Offer_Gw_VersionMerge" bpmnElement="Flow_Start_Offer_Gw_VersionMerge"><di:waypoint x="193" y="60"/><di:waypoint x="300" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Catch_NewVersion_Gw_VersionMerge" bpmnElement="Flow_Catch_NewVersion_Gw_VersionMerge"><di:waypoint x="325" y="162"/><di:waypoint x="325" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_VersionMerge_Task_Calculate" bpmnElement="Flow_Gw_VersionMerge_Task_Calculate"><di:waypoint x="350" y="60"/><di:waypoint x="415" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Calculate_Task_Request" bpmnElement="Flow_Task_Calculate_Task_Request"><di:waypoint x="535" y="60"/><di:waypoint x="565" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Request_Script_Threshold" bpmnElement="Flow_Task_Request_Script_Threshold"><di:waypoint x="685" y="60"/><di:waypoint x="700" y="60"/><di:waypoint x="700" y="290"/><di:waypoint x="715" y="290"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Script_Threshold_Gw_ApproverMerge" bpmnElement="Flow_Script_Threshold_Gw_ApproverMerge"><di:waypoint x="835" y="290"/><di:waypoint x="900" y="290"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Catch_OtherApprover_Gw_ApproverMerge" bpmnElement="Flow_Catch_OtherApprover_Gw_ApproverMerge"><di:waypoint x="925" y="372"/><di:waypoint x="925" y="315"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_ApproverMerge_Svc_Approver" bpmnElement="Flow_Gw_ApproverMerge_Svc_Approver"><di:waypoint x="950" y="290"/><di:waypoint x="1015" y="290"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Approver_Svc_NotifyApprover" bpmnElement="Flow_Svc_Approver_Svc_NotifyApprover"><di:waypoint x="1135" y="290"/><di:waypoint x="1165" y="290"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_NotifyApprover_Task_Approve" bpmnElement="Flow_Svc_NotifyApprover_Task_Approve"><di:waypoint x="1285" y="290"/><di:waypoint x="1375" y="290"/><di:waypoint x="1375" y="600"/><di:waypoint x="1465" y="600"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Approve_Script_Sod" bpmnElement="Flow_Task_Approve_Script_Sod"><di:waypoint x="1735" y="600"/><di:waypoint x="1765" y="600"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Script_Sod_Gw_Decision" bpmnElement="Flow_Script_Sod_Gw_Decision"><di:waypoint x="1885" y="600"/><di:waypoint x="1950" y="600"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Timer_Remind_Svc_Remind" bpmnElement="Flow_Timer_Remind_Svc_Remind"><di:waypoint x="1519" y="547"/><di:waypoint x="1519" y="425"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Remind_End_Remind" bpmnElement="Flow_Svc_Remind_End_Remind"><di:waypoint x="1519" y="355"/><di:waypoint x="1519" y="308"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Timer_Escalate_Svc_Escalate" bpmnElement="Flow_Timer_Escalate_Svc_Escalate"><di:waypoint x="1681" y="547"/><di:waypoint x="1681" y="425"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Escalate_End_Escalate" bpmnElement="Flow_Svc_Escalate_End_Escalate"><di:waypoint x="1681" y="355"/><di:waypoint x="1681" y="308"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Decision_Throw_NewVersion" bpmnElement="Flow_Gw_Decision_Throw_NewVersion"><di:waypoint x="2000" y="600"/><di:waypoint x="2107" y="600"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Decision_Throw_OtherApprover" bpmnElement="Flow_Gw_Decision_Throw_OtherApprover"><di:waypoint x="1975" y="625"/><di:waypoint x="1975" y="720"/><di:waypoint x="2107" y="720"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Decision_Svc_Approved" bpmnElement="Flow_Gw_Decision_Svc_Approved"><di:waypoint x="1975" y="625"/><di:waypoint x="1975" y="840"/><di:waypoint x="2065" y="840"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Decision_Svc_Rejected" bpmnElement="Flow_Gw_Decision_Svc_Rejected"><di:waypoint x="1975" y="625"/><di:waypoint x="1975" y="960"/><di:waypoint x="2065" y="960"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Rejected_End_Rejected" bpmnElement="Flow_Svc_Rejected_End_Rejected"><di:waypoint x="2185" y="960"/><di:waypoint x="2257" y="960"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Approved_Task_Send" bpmnElement="Flow_Svc_Approved_Task_Send"><di:waypoint x="2185" y="840"/><di:waypoint x="2275" y="840"/><di:waypoint x="2275" y="60"/><di:waypoint x="2365" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Send_Task_Decision" bpmnElement="Flow_Task_Send_Task_Decision"><di:waypoint x="2485" y="60"/><di:waypoint x="2515" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Decision_End_Decided" bpmnElement="Flow_Task_Decision_End_Decided"><di:waypoint x="2635" y="60"/><di:waypoint x="2707" y="60"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diagram_Collaboration_AkceptacjaBudzetu">
+    <bpmndi:BPMNPlane id="Plane_Collaboration_AkceptacjaBudzetu" bpmnElement="Collaboration_AkceptacjaBudzetu">
+      <bpmndi:BPMNShape id="DI_Participant_AkceptacjaBudzetu" bpmnElement="Participant_AkceptacjaBudzetu"><dc:Bounds x="0" y="0" width="2810" height="1020"/></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

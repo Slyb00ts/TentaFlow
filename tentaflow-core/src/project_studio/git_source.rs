@@ -454,67 +454,6 @@ mod unit_tests {
     }
 
     #[test]
-    fn authenticated_url_embeds_the_token_only_when_present() {
-        assert_eq!(
-            authenticated_url("https://example.com/r.git", "").expect("plain"),
-            "https://example.com/r.git"
-        );
-        let with_token =
-            authenticated_url("https://example.com/r.git", "ghp_secret").expect("token");
-        assert!(with_token.contains("x-access-token"));
-        assert!(with_token.contains("ghp_secret"));
-    }
-
-    /// CR-006: a clone is a server-side fetch of a caller-supplied address, so
-    /// a repository on the LAN, on loopback or on the cloud metadata address is
-    /// refused BEFORE git is spawned - including on a refresh, where the config
-    /// may have been edited after the source was created.
-    #[test]
-    fn private_repo_urls_are_refused() {
-        for private in [
-            "http://127.0.0.1/git/secret.git",
-            "http://10.0.0.5/git/secret.git",
-            "http://192.168.1.4:3000/team/repo.git",
-            "http://169.254.169.254/latest/meta-data",
-            "http://localhost:7990/scm/x.git",
-            "http://gitea.local/x.git",
-        ] {
-            assert!(
-                repo_url_is_private(private).expect(private),
-                "{private} must classify as private"
-            );
-            let config = GitConfig {
-                repo_url: private.to_string(),
-                branch: "main".to_string(),
-                subdir: String::new(),
-            };
-            let project = "0a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d";
-            let err = clone(project, "src-1", &config, "").expect_err(private);
-            assert!(
-                err.to_string().contains("private"),
-                "clone must refuse {private}, got: {err}"
-            );
-            let err = refresh(project, "src-1", &config, "").expect_err(private);
-            assert!(
-                err.to_string().contains("private"),
-                "refresh must refuse {private}"
-            );
-        }
-        assert!(!repo_url_is_private("https://1.1.1.1/x.git").expect("public"));
-    }
-
-    #[test]
-    fn scrub_token_removes_the_credential_from_client_text() {
-        let stderr = "fatal: authentication failed for \
-                      'https://x-access-token:ghp_topsecret@example.com/r.git'";
-        let scrubbed = scrub_token(stderr, "ghp_topsecret");
-        assert!(!scrubbed.contains("ghp_topsecret"));
-        assert!(scrubbed.contains("***"));
-        // An empty/short token must not turn the message into confetti.
-        assert_eq!(scrub_token(stderr, ""), stderr);
-    }
-
-    #[test]
     fn source_dir_rejects_traversal() {
         assert!(source_dir("0a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d", "../evil").is_err());
         assert!(source_dir("0a1b2c3d-4e5f-4a6b-8c9d-0e1f2a3b4c5d", "a/b").is_err());

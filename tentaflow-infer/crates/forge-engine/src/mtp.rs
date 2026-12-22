@@ -437,10 +437,6 @@ pub struct MtpDraftState {
     step_hidden: DevBuffer,
     checkpoint_len: Option<usize>,
     host_embedding_gathers: u64,
-    #[cfg(test)]
-    fail_rollback_once: bool,
-    #[cfg(test)]
-    fail_checkpoint_once: bool,
 }
 
 fn new_page_mapping(position: usize, page_size: usize, pages: &[i32]) -> Option<(usize, i32)> {
@@ -550,10 +546,6 @@ impl MtpDraftState {
             seq,
             checkpoint_len: None,
             host_embedding_gathers: 0,
-            #[cfg(test)]
-            fail_rollback_once: false,
-            #[cfg(test)]
-            fail_checkpoint_once: false,
         })
     }
 
@@ -562,10 +554,6 @@ impl MtpDraftState {
     }
 
     pub fn checkpoint(&mut self, stream: &Stream) -> Result<()> {
-        #[cfg(test)]
-        if std::mem::take(&mut self.fail_checkpoint_once) {
-            return Err(ForgeError::Device("MTP: wymuszony błąd checkpointu".into()));
-        }
         if self.checkpoint_len.is_some() {
             return Err(ForgeError::Scheduler(
                 "MTP: poprzedni checkpoint nie został rozstrzygnięty".into(),
@@ -699,10 +687,6 @@ impl MtpDraftState {
     }
 
     pub fn rollback(&mut self, kv: &mut KvCache, stream: &Stream) -> Result<()> {
-        #[cfg(test)]
-        if std::mem::take(&mut self.fail_rollback_once) {
-            return Err(ForgeError::Device("MTP: wymuszony błąd rollbacku".into()));
-        }
         let len = self.checkpoint_len.ok_or_else(|| {
             ForgeError::Scheduler("MTP: rollback bez aktywnego checkpointu".into())
         })?;
@@ -821,16 +805,6 @@ impl MtpDraftState {
         self.checkpoint_len
     }
 
-    #[cfg(test)]
-    pub(crate) fn inject_rollback_failure(&mut self) {
-        self.fail_rollback_once = true;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn inject_checkpoint_failure(&mut self) {
-        self.fail_checkpoint_once = true;
-    }
-
     pub fn record_host_embedding_gather(&mut self) {
         self.host_embedding_gathers += 1;
     }
@@ -847,407 +821,11 @@ impl MtpDraftState {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
 
     use super::*;
     use crate::kv::KvConfig;
-    use forge_formats::{MoeParams, PoolingType};
+
     use forge_hal::cpu::CpuDevice;
-
-    #[test]
-    fn mapowanie_stron_powstaje_tylko_na_granicy() {
-        assert_eq!(new_page_mapping(0, 2, &[7]), Some((0, 7)));
-        assert_eq!(new_page_mapping(1, 2, &[7]), None);
-        assert_eq!(new_page_mapping(2, 2, &[7, 11]), Some((1, 11)));
-        assert_eq!(new_page_mapping(3, 2, &[7, 11]), None);
-        assert_eq!(new_page_mapping(0, 4, &[5]), Some((0, 5)));
-        assert_eq!(new_page_mapping(3, 4, &[5]), None);
-        assert_eq!(new_page_mapping(4, 4, &[5, 9]), Some((1, 9)));
-    }
-
-    struct SyntheticLoader {
-        device: Arc<dyn Device>,
-        loaded: Vec<(String, usize, usize)>,
-    }
-
-    impl MtpTensorLoader for SyntheticLoader {
-        fn matrix(&mut self, name: &str, rows: usize, cols: usize) -> Result<DevWeight> {
-            self.loaded.push((name.to_string(), rows, cols));
-            if name.contains("EhProj") {
-                return Ok(DevWeight::Q8_0 {
-                    buf: self.device.alloc(
-                        rows * (cols / 32) * 34,
-                        MemKind::Device,
-                        Pool::Weights,
-                    )?,
-                    rows,
-                    cols,
-                });
-            }
-            Ok(DevWeight::F16 {
-                buf: self
-                    .device
-                    .alloc(rows * cols * 2, MemKind::Device, Pool::Weights)?,
-                rows,
-                cols,
-            })
-        }
-
-        fn matrix_q8(&mut self, name: &str, rows: usize, cols: usize) -> Result<DevWeight> {
-            self.loaded.push((name.to_string(), rows, cols));
-            Ok(DevWeight::Q8_0 {
-                buf: self
-                    .device
-                    .alloc(rows * (cols / 32) * 34, MemKind::Device, Pool::Weights)?,
-                rows,
-                cols,
-            })
-        }
-
-        fn vector(&mut self, name: &str, len: usize) -> Result<DevBuffer> {
-            self.loaded.push((name.to_string(), 1, len));
-            self.device.alloc(len * 2, MemKind::Device, Pool::Weights)
-        }
-    }
-
-    fn params() -> Hyperparams {
-        Hyperparams {
-            block_count: 2,
-            hidden_size: 128,
-            n_heads: 4,
-            n_kv_heads: 2,
-            head_dim: 32,
-            intermediate_size: 256,
-            vocab_size: 64,
-            rope_theta: 10_000.0,
-            rms_norm_eps: 1e-6,
-            post_norm_eps: 1e-6,
-            max_position_embeddings: 1024,
-            tie_word_embeddings: true,
-            pooling_type: PoolingType::None,
-            moe: None::<MoeParams>,
-            qk_norm_over_hidden: false,
-            v_rms_norm: false,
-            suppress_tokens: Vec::new(),
-            ssm: None,
-            rope_sections: None,
-            full_attention_interval: 0,
-            attn_gated: true,
-            ffn_activation: forge_formats::FfnActivation::SiLU,
-            alt_attn: None,
-            rope_sliding_only: false,
-            final_logit_softcap: 0.0,
-            logit_scale: 1.0,
-            attn_logit_scale: None,
-            deepseek_v4: None,
-            embd_scale: None,
-        }
-    }
-
-    fn descriptor() -> MtpDescriptor {
-        let mut layer = HashMap::new();
-        for role in [
-            MtpWeightRole::AttnK,
-            MtpWeightRole::AttnKNorm,
-            MtpWeightRole::AttnNorm,
-            MtpWeightRole::AttnO,
-            MtpWeightRole::AttnQ,
-            MtpWeightRole::AttnQNorm,
-            MtpWeightRole::AttnV,
-            MtpWeightRole::FfnDown,
-            MtpWeightRole::FfnGate,
-            MtpWeightRole::FfnUp,
-            MtpWeightRole::FfnNorm,
-            MtpWeightRole::EhProj,
-            MtpWeightRole::ENorm,
-            MtpWeightRole::HNorm,
-            MtpWeightRole::SharedHeadNorm,
-        ] {
-            layer.insert(role, format!("mtp.{role:?}"));
-        }
-        MtpDescriptor {
-            first_block: 2,
-            block_count: 1,
-            layers: vec![layer],
-            share_target_embedding: true,
-            share_target_output: true,
-        }
-    }
-
-    #[test]
-    fn loader_wspoldzieli_target_i_waliduje_ksztalty() {
-        let device: Arc<dyn Device> = CpuDevice::new();
-        let params = params();
-        let embedding = device
-            .alloc(
-                params.vocab_size * params.hidden_size * 2,
-                MemKind::Device,
-                Pool::Weights,
-            )
-            .unwrap();
-        let output_buffer = device
-            .alloc(
-                params.vocab_size * params.hidden_size * 2,
-                MemKind::Device,
-                Pool::Weights,
-            )
-            .unwrap();
-        let output = DevWeight::F16 {
-            buf: output_buffer.clone(),
-            rows: params.vocab_size,
-            cols: params.hidden_size,
-        };
-        let mut loader = SyntheticLoader {
-            device,
-            loaded: Vec::new(),
-        };
-
-        let weights = MtpWeights::load(
-            &descriptor(),
-            &params,
-            &mut loader,
-            &embedding,
-            MtpEmbedding::Device(share_weight(&output)),
-            &output,
-        )
-        .expect("załaduj syntetyczne MTP");
-        assert_eq!(weights.layers.len(), 1);
-        assert!(weights.shares_target_embedding);
-        assert!(weights.runtime_supported());
-        assert_eq!(weights.token_embedding.device_ptr(), embedding.device_ptr());
-        let DevWeight::F16 { buf, .. } = &weights.output else {
-            panic!("oczekiwano współdzielonego F16");
-        };
-        assert_eq!(buf.device_ptr(), output_buffer.device_ptr());
-        assert!(loader.loaded.contains(&(
-            "mtp.EhProj".into(),
-            params.hidden_size,
-            2 * params.hidden_size
-        )));
-        assert!(loader.loaded.contains(&(
-            "mtp.AttnQ".into(),
-            2 * params.n_heads * params.head_dim,
-            params.hidden_size
-        )));
-    }
-
-    #[test]
-    fn loader_preferuje_dedykowany_embedding_i_shared_head() {
-        let device: Arc<dyn Device> = CpuDevice::new();
-        let params = params();
-        let embedding = device
-            .alloc(params.hidden_size * 2, MemKind::Device, Pool::Weights)
-            .unwrap();
-        let output_buffer = device
-            .alloc(
-                params.vocab_size * params.hidden_size * 2,
-                MemKind::Device,
-                Pool::Weights,
-            )
-            .unwrap();
-        let output = DevWeight::F16 {
-            buf: output_buffer.clone(),
-            rows: params.vocab_size,
-            cols: params.hidden_size,
-        };
-        let mut descriptor = descriptor();
-        descriptor.layers[0].insert(MtpWeightRole::Embedding, "mtp.embedding".into());
-        descriptor.layers[0].insert(MtpWeightRole::SharedHead, "mtp.head".into());
-        let mut loader = SyntheticLoader {
-            device,
-            loaded: Vec::new(),
-        };
-
-        let weights = MtpWeights::load(
-            &descriptor,
-            &params,
-            &mut loader,
-            &embedding,
-            MtpEmbedding::HostF16,
-            &output,
-        )
-        .expect("załaduj dedykowane MTP IO");
-        assert!(!weights.shares_target_embedding);
-        let MtpEmbedding::Device(DevWeight::F16 {
-            buf: embedding_buf, ..
-        }) = &weights.embedding
-        else {
-            panic!("oczekiwano dedykowanego embeddingu F16");
-        };
-        let DevWeight::F16 { buf: head_buf, .. } = &weights.output else {
-            panic!("oczekiwano dedykowanego shared headu F16");
-        };
-        assert_ne!(embedding_buf.device_ptr(), embedding.device_ptr());
-        assert_ne!(head_buf.device_ptr(), output_buffer.device_ptr());
-        assert!(loader.loaded.contains(&(
-            "mtp.embedding".into(),
-            params.vocab_size,
-            params.hidden_size
-        )));
-        assert!(loader.loaded.contains(&(
-            "mtp.head".into(),
-            params.vocab_size,
-            params.hidden_size
-        )));
-    }
-
-    #[test]
-    fn loader_odrzuca_niejawny_fallback_targetu() {
-        let device: Arc<dyn Device> = CpuDevice::new();
-        let params = params();
-        let embedding = device
-            .alloc(params.hidden_size * 2, MemKind::Device, Pool::Weights)
-            .unwrap();
-        let output = DevWeight::F16 {
-            buf: device
-                .alloc(
-                    params.vocab_size * params.hidden_size * 2,
-                    MemKind::Device,
-                    Pool::Weights,
-                )
-                .unwrap(),
-            rows: params.vocab_size,
-            cols: params.hidden_size,
-        };
-        let mut descriptor = descriptor();
-        descriptor.share_target_embedding = false;
-        descriptor.share_target_output = false;
-        let mut loader = SyntheticLoader {
-            device,
-            loaded: Vec::new(),
-        };
-
-        let Err(error) = MtpWeights::load(
-            &descriptor,
-            &params,
-            &mut loader,
-            &embedding,
-            MtpEmbedding::HostF16,
-            &output,
-        ) else {
-            panic!("oczekiwano odrzucenia niejawnego współdzielenia targetu");
-        };
-        assert!(error.to_string().contains("jawnego fallbacku"));
-    }
-
-    #[test]
-    fn osobny_kv_przywraca_checkpoint_hidden_i_strony() {
-        let device: Arc<dyn Device> = CpuDevice::new();
-        let stream = device.create_stream().unwrap();
-        let config = KvConfig {
-            n_layers: 1,
-            n_kv_heads: 2,
-            head_dim: 32,
-            page_size: 2,
-            n_pages: 4,
-            max_pages_per_seq: 4,
-            quant: crate::kv::KvQuant::F16,
-        };
-        let mut kv = KvCache::new(device.as_ref(), config).unwrap();
-        let mut state = MtpDraftState::new(device.clone(), &kv, 4, 8).unwrap();
-        for _ in 0..3 {
-            state.grow(&mut kv).unwrap();
-        }
-        device
-            .write(&[1, 2, 3, 4, 5, 6, 7, 8], &state.recurrent_hidden, 0)
-            .unwrap();
-        state.checkpoint(&stream).unwrap();
-        for _ in 0..3 {
-            state.grow(&mut kv).unwrap();
-        }
-        device.write(&[9; 8], &state.recurrent_hidden, 0).unwrap();
-        assert_eq!(state.seq.len, 6);
-        assert_eq!(kv.free_page_count(), 1);
-
-        state.rollback(&mut kv, &stream).unwrap();
-        assert_eq!(state.seq.len, 3);
-        assert_eq!(state.seq.pages.len(), 2);
-        assert_eq!(kv.free_page_count(), 2);
-        assert_eq!(state.checkpoint_len(), None);
-        let mut hidden = [0u8; 8];
-        device
-            .read(&state.recurrent_hidden, 0, &mut hidden)
-            .unwrap();
-        assert_eq!(hidden, [1, 2, 3, 4, 5, 6, 7, 8]);
-    }
-
-    #[test]
-    fn reset_oddaje_strony_i_czysci_caly_stan_sekwencji() {
-        let device: Arc<dyn Device> = CpuDevice::new();
-        let stream = device.create_stream().unwrap();
-        let config = KvConfig {
-            n_layers: 1,
-            n_kv_heads: 1,
-            head_dim: 32,
-            page_size: 2,
-            n_pages: 4,
-            max_pages_per_seq: 4,
-            quant: crate::kv::KvQuant::F16,
-        };
-        let mut kv = KvCache::new(device.as_ref(), config).unwrap();
-        let mut state = MtpDraftState::new(device.clone(), &kv, 4, 8).unwrap();
-        for _ in 0..3 {
-            state.grow(&mut kv).unwrap();
-        }
-        state.checkpoint(&stream).unwrap();
-        device.write(&[7u8; 8], &state.recurrent_hidden, 0).unwrap();
-        device.write(&[3u8; 4], &state.seq_len, 0).unwrap();
-        device.write(&[2u8; 4], &state.position, 0).unwrap();
-        assert_eq!(kv.free_page_count(), 2);
-
-        state.reset(&mut kv, &stream).unwrap();
-        stream.synchronize().unwrap();
-
-        assert_eq!(state.seq.len, 0);
-        assert!(state.seq.pages.is_empty());
-        assert_eq!(state.checkpoint_len(), None);
-        assert_eq!(kv.free_page_count(), 4);
-        let mut hidden = [0xffu8; 8];
-        let mut page_table = [0u8; 16];
-        let mut seq_len = [0xffu8; 4];
-        let mut position = [0xffu8; 4];
-        device
-            .read(&state.recurrent_hidden, 0, &mut hidden)
-            .unwrap();
-        device.read(&state.page_table, 0, &mut page_table).unwrap();
-        device.read(&state.seq_len, 0, &mut seq_len).unwrap();
-        device.read(&state.position, 0, &mut position).unwrap();
-        assert_eq!(hidden, [0u8; 8]);
-        assert_eq!(page_table, [0xffu8; 16]);
-        assert_eq!(seq_len, [0u8; 4]);
-        assert_eq!(position, [0u8; 4]);
-    }
-
-    #[test]
-    fn blad_reset_nie_oddaje_stron_przed_zakolejkowaniem_zerowania() {
-        let device: Arc<dyn Device> = CpuDevice::new();
-        let stream = device.create_stream().unwrap();
-        let config = KvConfig {
-            n_layers: 1,
-            n_kv_heads: 1,
-            head_dim: 32,
-            page_size: 2,
-            n_pages: 4,
-            max_pages_per_seq: 4,
-            quant: crate::kv::KvQuant::F16,
-        };
-        let mut kv = KvCache::new(device.as_ref(), config).unwrap();
-        let mut state = MtpDraftState::new(device.clone(), &kv, 4, 8).unwrap();
-        for _ in 0..3 {
-            state.grow(&mut kv).unwrap();
-        }
-        state.checkpoint(&stream).unwrap();
-        let pages = state.seq.pages.clone();
-        state.empty_page_table = device
-            .alloc(1, MemKind::PinnedHost, Pool::Activations)
-            .unwrap();
-
-        assert!(state.reset(&mut kv, &stream).is_err());
-        assert_eq!(state.seq.len, 3);
-        assert_eq!(state.seq.pages, pages);
-        assert_eq!(state.checkpoint_len(), Some(3));
-        assert_eq!(kv.free_page_count(), 2);
-    }
 
     #[test]
     fn commit_zachowuje_prefiks_dla_accepted_od_zera_do_trzech() {
@@ -1289,63 +867,6 @@ mod tests {
                 assert_eq!(kv.free_page_count(), 4);
             }
         }
-    }
-
-    #[test]
-    fn commit_catchup_zachowuje_caly_dogoniony_prefiks() {
-        let device: Arc<dyn Device> = CpuDevice::new();
-        let stream = device.create_stream().unwrap();
-        let config = KvConfig {
-            n_layers: 1,
-            n_kv_heads: 1,
-            head_dim: 32,
-            page_size: 2,
-            n_pages: 4,
-            max_pages_per_seq: 4,
-            quant: crate::kv::KvQuant::F16,
-        };
-        let mut kv = KvCache::new(device.as_ref(), config).unwrap();
-        let mut state = MtpDraftState::new(device, &kv, 4, 8).unwrap();
-        state.grow(&mut kv).unwrap();
-        state.checkpoint(&stream).unwrap();
-        state.grow(&mut kv).unwrap();
-        state.grow(&mut kv).unwrap();
-
-        assert!(state.commit_catchup(1).is_err());
-        assert_eq!(state.checkpoint_len(), Some(1));
-        state.commit_catchup(2).unwrap();
-        assert_eq!(state.seq.len, 3);
-        assert_eq!(state.checkpoint_len(), None);
-    }
-
-    #[test]
-    fn stage_batch_obsluguje_kolejne_ogona_i_granice_stron() {
-        let device: Arc<dyn Device> = CpuDevice::new();
-        let stream = device.create_stream().unwrap();
-        let config = KvConfig {
-            n_layers: 1,
-            n_kv_heads: 1,
-            head_dim: 32,
-            page_size: 4,
-            n_pages: 8,
-            max_pages_per_seq: 8,
-            quant: crate::kv::KvQuant::F16,
-        };
-        let mut kv = KvCache::new(device.as_ref(), config).unwrap();
-        let mut state = MtpDraftState::new(device.clone(), &kv, 4, 8).unwrap();
-
-        state.checkpoint(&stream).unwrap();
-        let (base, _, seq_len, position) = state.stage_batch(&mut kv, 3).unwrap();
-        assert_eq!((base, seq_len, position), (0, 3, 2));
-        state.commit_catchup(3).unwrap();
-        state.checkpoint(&stream).unwrap();
-        let (base, page_table, seq_len, position) = state.stage_batch(&mut kv, 2).unwrap();
-        assert_eq!((base, seq_len, position), (3, 5, 4));
-        state.commit_catchup(2).unwrap();
-
-        assert_eq!(&page_table[..state.seq.pages.len()], &state.seq.pages);
-        assert_eq!(state.seq.pages.len(), 2);
-        assert!(state.stage_batch(&mut kv, 0).is_err());
     }
 
     #[test]

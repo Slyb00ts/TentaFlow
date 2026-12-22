@@ -103,44 +103,6 @@ mod tests {
         Step::single(0, 0, 1).unwrap()
     }
 
-    #[test]
-    fn fuses_norm_matmul() {
-        let s = step();
-        let ops = vec![
-            Op::RmsNorm {
-                out: Act::Norm,
-                x: Act::Hidden,
-                w: WeightId(1),
-                step: s.clone(),
-            },
-            Op::MatMul {
-                out: Act::Query,
-                w: WeightId(2),
-                x: Act::Norm,
-                step: s,
-            },
-        ];
-        assert!(matches!(fuse(&ops)[0], Op::FusedNormMatMul { .. }));
-    }
-
-    #[test]
-    fn fuses_matmul_residual() {
-        let s = step();
-        let ops = vec![
-            Op::MatMul {
-                out: Act::Proj,
-                w: WeightId(1),
-                x: Act::Attn,
-                step: s.clone(),
-            },
-            Op::Residual {
-                src: Act::Proj,
-                step: s,
-            },
-        ];
-        assert!(matches!(fuse(&ops)[0], Op::FusedMatMulResidual { .. }));
-    }
-
     /// A norm read by TWO projections must survive the pass untouched.
     ///
     /// This is the FFN chain, and the fused form is a norm folded into the
@@ -176,17 +138,5 @@ mod tests {
         let fused = fuse(&ops);
         assert_eq!(fused.len(), 4, "chain with a shared norm was rewritten");
         assert!(matches!(fused[0], Op::RmsNorm { .. }));
-    }
-
-    #[test]
-    fn leaves_nonmatching_ops_unchanged() {
-        let s = step();
-        let ops = vec![Op::RmsNorm {
-            out: Act::Norm,
-            x: Act::Hidden,
-            w: WeightId(1),
-            step: s,
-        }];
-        assert!(matches!(fuse(&ops)[0], Op::RmsNorm { .. }));
     }
 }

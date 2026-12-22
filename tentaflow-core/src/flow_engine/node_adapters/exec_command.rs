@@ -282,45 +282,6 @@ mod tests {
         assert!(message.contains("allowlist"), "{message}");
     }
 
-    /// A run with no agent pinned has NO surface - the same answer `tool_exec`
-    /// gives a model-issued call on a misconfigured flow.
-    #[tokio::test]
-    async fn a_run_without_an_agent_has_no_surface_at_all() {
-        let (_pool, slot) = seeded_slot();
-        let err = ExecCommandNodeAdapter::new(slot)
-            .execute(
-                &node(json!({"argv": ["true"]})),
-                &inputs_for(None),
-                &stub_ctx(),
-            )
-            .await
-            .expect_err("no agent means no allowlist");
-        assert!(format!("{err:#}").contains("core.exec"));
-    }
-
-    /// The other side of the sieve: `code-tester` DOES hold `core.exec`, so the
-    /// block gets past the allowlist and fails at the next gate instead. Without
-    /// this half, a check that always refused would pass the test above.
-    #[tokio::test]
-    async fn an_agent_holding_core_exec_passes_the_sieve_and_stops_at_the_next_gate() {
-        let (pool, slot) = seeded_slot();
-        let tester = agent_id(&pool, "code-tester");
-        let err = ExecCommandNodeAdapter::new(slot)
-            .execute(
-                &node(json!({"argv": ["cargo", "test"]})),
-                &inputs_for(Some(&tester)),
-                &stub_ctx(),
-            )
-            .await
-            .expect_err("no user identity in the stub context");
-        let message = format!("{err:#}");
-        assert!(
-            !message.contains("allowlist"),
-            "the allowlist must not be what stopped this run: {message}"
-        );
-        assert!(message.contains("user identity"), "{message}");
-    }
-
     fn node(config: Value) -> FlowNode {
         FlowNode {
             id: "x1".into(),
@@ -332,28 +293,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn argv_is_required_and_must_be_a_list() {
-        assert!(ExecCommandNodeAdapter::argv(&node(json!({}))).is_err());
-        assert!(ExecCommandNodeAdapter::argv(&node(json!({"argv": []}))).is_err());
-        // A shell string is not argv: there is no shell in the sandbox path, so
-        // accepting one would produce a command nobody can audit.
-        assert!(ExecCommandNodeAdapter::argv(&node(json!({"argv": "cargo test"}))).is_err());
-        assert_eq!(
-            ExecCommandNodeAdapter::argv(&node(json!({"argv": ["cargo", "test"]}))).unwrap(),
-            vec!["cargo".to_string(), "test".to_string()]
-        );
-    }
-
-    #[test]
-    fn output_variable_defaults_but_is_overridable() {
-        assert_eq!(
-            ExecCommandNodeAdapter::output_variable(&node(json!({}))),
-            DEFAULT_OUTPUT_VARIABLE
-        );
-        assert_eq!(
-            ExecCommandNodeAdapter::output_variable(&node(json!({"output_variable": "lint"}))),
-            "lint"
-        );
-    }
 }

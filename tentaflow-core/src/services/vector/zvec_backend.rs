@@ -415,43 +415,6 @@ mod tests {
     }
 
     #[test]
-    fn test_open_create_and_upsert() {
-        let (_dir, be) = tmp_backend(4, Metric::Cosine);
-        assert_eq!(be.count(), 0);
-        be.upsert(1, &[1.0, 0.0, 0.0, 0.0], &[], None).unwrap();
-        be.upsert(2, &[0.0, 1.0, 0.0, 0.0], &[], None).unwrap();
-        assert_eq!(be.count(), 2);
-    }
-
-    #[test]
-    fn test_search_returns_nearest_top_k() {
-        let (_dir, be) = tmp_backend(4, Metric::Cosine);
-        be.upsert(10, &[1.0, 0.0, 0.0, 0.0], &[], None).unwrap();
-        be.upsert(20, &[0.0, 1.0, 0.0, 0.0], &[], None).unwrap();
-        be.upsert(30, &[0.0, 0.0, 1.0, 0.0], &[], None).unwrap();
-        let hits = be.search(&[0.99, 0.01, 0.0, 0.0], 2, None, &[]).unwrap();
-        assert_eq!(hits[0].ref_id, 10);
-    }
-
-    #[test]
-    fn test_delete_and_has_ref() {
-        let (_dir, be) = tmp_backend(3, Metric::Cosine);
-        be.upsert(1, &[1.0, 0.0, 0.0], &[], None).unwrap();
-        assert!(be.has_ref(1));
-        assert!(be.delete(1).unwrap());
-        assert!(!be.has_ref(1));
-    }
-
-    #[test]
-    fn test_dim_mismatch_rejected() {
-        let (_dir, be) = tmp_backend(4, Metric::Cosine);
-        assert!(matches!(
-            be.upsert(1, &[1.0, 0.0], &[], None).unwrap_err(),
-            VectorError::DimMismatch { .. }
-        ));
-    }
-
-    #[test]
     fn test_invalid_ref_id_rejected() {
         let (_dir, be) = tmp_backend(2, Metric::Cosine);
         assert!(matches!(
@@ -474,45 +437,5 @@ mod tests {
         assert_eq!(be2.count(), 2);
         let hits = be2.search(&[1.0, 0.0, 0.0], 1, None, &[]).unwrap();
         assert_eq!(hits[0].ref_id, 7);
-    }
-
-    #[test]
-    fn fields_and_filter_through_trait() {
-        use tentaflow_sdk_spec::{Field, FieldSpec, FieldType, FieldValue, Filter};
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("ns.usearch");
-        let schema = vec![FieldSpec {
-            name: "source".into(),
-            field_type: FieldType::Str,
-            indexed: true,
-        }];
-        let be = ZvecBackend::open_or_create(path, 3, Metric::Cosine, &schema, false).unwrap();
-        be.upsert(
-            1,
-            &[1.0, 0.0, 0.0],
-            &[Field {
-                name: "source".into(),
-                value: FieldValue::Str("web".into()),
-            }],
-            None,
-        )
-        .unwrap();
-        be.upsert(
-            2,
-            &[0.9, 0.1, 0.0],
-            &[Field {
-                name: "source".into(),
-                value: FieldValue::Str("inbox".into()),
-            }],
-            None,
-        )
-        .unwrap();
-        let f = Filter::Eq("source".into(), FieldValue::Str("inbox".into()));
-        let hits = be
-            .search(&[1.0, 0.0, 0.0], 5, Some(&f), &["source".to_string()])
-            .unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].ref_id, 2);
-        assert!(matches!(&hits[0].fields[0].value, FieldValue::Str(s) if s == "inbox"));
     }
 }

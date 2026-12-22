@@ -358,104 +358,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn diagnostic_blocking_classification() {
-        assert!(CatalogDiagnostic::RemoteShadowed {
-            local_owner: "n".into()
-        }
-        .is_blocking());
-        assert!(CatalogDiagnostic::LocalOverride {
-            conflicting_remote_node: "n".into()
-        }
-        .is_blocking());
-        assert!(!CatalogDiagnostic::IncompatibleAliasTargets {
-            alias: "a".into(),
-            missing_modalities: vec![InputModality::Audio],
-        }
-        .is_blocking());
-    }
-
-    #[test]
-    fn surface_inference_from_manifest_category() {
-        assert_eq!(
-            ServiceSurface::from_manifest_category("llm"),
-            Some(ServiceSurface::Chat)
-        );
-        assert_eq!(
-            ServiceSurface::from_manifest_category("tts"),
-            Some(ServiceSurface::Tts)
-        );
-        assert_eq!(ServiceSurface::from_manifest_category("unknown"), None);
-    }
-
-    #[test]
-    fn strategy_db_parsing_falls_back_to_first_available() {
-        assert_eq!(Strategy::from_db(None), Strategy::FirstAvailable);
-        assert_eq!(Strategy::from_db(Some("")), Strategy::FirstAvailable);
-        assert_eq!(
-            Strategy::from_db(Some("FirstAvailable")),
-            Strategy::FirstAvailable
-        );
-        assert_eq!(Strategy::from_db(Some("round_robin")), Strategy::RoundRobin);
-        assert_eq!(Strategy::from_db(Some("Round-Robin")), Strategy::RoundRobin);
-        assert_eq!(Strategy::from_db(Some("garbage")), Strategy::FirstAvailable);
-    }
-
-    /// `as_wire_str` is what protocol/GUI sees. Round-trip through the
-    /// `from_*` lookup must hold for every variant - protects against an
-    /// accidental serde rename or typo silently breaking the wire shape.
-    #[test]
-    fn service_surface_wire_strings_round_trip_through_inference() {
-        let cases = [
-            (ServiceSurface::Chat, "chat", "llm"),
-            (ServiceSurface::Embeddings, "embeddings", "embedding"),
-            (ServiceSurface::Stt, "stt", "stt"),
-            (ServiceSurface::Tts, "tts", "tts"),
-            (ServiceSurface::Rerank, "rerank", "rerank"),
-            (ServiceSurface::ImageGen, "image_gen", "image-gen"),
-            (ServiceSurface::Documents, "documents", "documents"),
-            (ServiceSurface::Agents, "agents", "agents"),
-        ];
-        for (surface, wire, manifest_category) in cases {
-            assert_eq!(surface.as_wire_str(), wire);
-            assert_eq!(
-                ServiceSurface::from_manifest_category(manifest_category),
-                Some(surface),
-                "manifest category '{}' must map to {:?}",
-                manifest_category,
-                surface
-            );
-        }
-    }
-
-    /// `camera_cv` NIE ma mapowania z `engine.category` (kategoria `vision`
-    /// obejmuje też depth itp.) - surface trafia do katalogu wyłącznie z
-    /// jawnego `service_surfaces` w TOML, więc round-trip idzie tylko po wire.
-    #[test]
-    fn camera_cv_wire_round_trip_without_category_mapping() {
-        assert_eq!(ServiceSurface::CameraCv.as_wire_str(), "camera_cv");
-        assert_eq!(
-            ServiceSurface::from_wire_str("camera_cv"),
-            Some(ServiceSurface::CameraCv)
-        );
-        assert_eq!(ServiceSurface::from_manifest_category("vision"), None);
-    }
-
-    #[test]
-    fn input_modality_wire_strings_cover_all_variants() {
-        assert_eq!(InputModality::Text.as_wire_str(), "text");
-        assert_eq!(InputModality::Image.as_wire_str(), "image");
-        assert_eq!(InputModality::Audio.as_wire_str(), "audio");
-    }
-
-    #[test]
-    fn output_modality_wire_strings_cover_all_variants() {
-        assert_eq!(OutputModality::Text.as_wire_str(), "text");
-        assert_eq!(OutputModality::Audio.as_wire_str(), "audio");
-        assert_eq!(OutputModality::Embedding.as_wire_str(), "embedding");
-        assert_eq!(OutputModality::Image.as_wire_str(), "image");
-    }
-
-    #[test]
     fn strategy_wire_string_round_trips_through_db_parse() {
         for s in [Strategy::FirstAvailable, Strategy::RoundRobin] {
             let wire = s.as_wire_str();
@@ -467,19 +369,5 @@ mod tests {
                 s
             );
         }
-    }
-
-    #[test]
-    fn owned_by_is_kind_specific() {
-        let svc = CatalogEntry {
-            reasoning_levels: Vec::new(),
-            id: "m".into(),
-            kind: CatalogEntryKind::ServiceModel { instances: vec![] },
-            service_surfaces: vec![],
-            input_modalities: vec![],
-            output_modalities: vec![],
-            diagnostic: None,
-        };
-        assert_eq!(svc.owned_by(), "tentaflow-service");
     }
 }

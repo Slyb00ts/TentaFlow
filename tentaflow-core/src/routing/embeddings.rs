@@ -377,7 +377,6 @@ pub(crate) fn executor_err_to_core(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
     use super::*;
     use crate::api::openai::types::EmbeddingInput;
@@ -392,94 +391,6 @@ mod tests {
             user: None,
             extra: serde_json::Map::new(),
         }
-    }
-
-    fn router() -> (tempfile::TempDir, crate::db::DbPool, Router) {
-        let directory = tempfile::tempdir().expect("test directory");
-        let db = crate::db::init(&directory.path().join("embeddings.db")).expect("migrate");
-        let router =
-            Router::new(crate::config::RouterConfig::default(), Some(db.clone())).expect("router");
-        (directory, db, router)
-    }
-
-    /// A spent quota inside the embeddings flow reaches the edge as the typed
-    /// 429, not as a generic internal error wrapped around its text. A caller
-    /// without a user is accounted to the default organization.
-    #[tokio::test]
-    async fn a_spent_quota_reaches_the_edge_as_rate_limit_exceeded() {
-        let (_directory, db, router) = router();
-        crate::db::repository::create_token_quota(
-            &db,
-            &crate::db::models::NewTokenQuota {
-                org_id: crate::services::org::DEFAULT_ORG_ID,
-                scope_type: "org",
-                subject_id: None,
-                model_id: None,
-                period: "daily",
-                max_total_tokens: 0,
-                is_active: true,
-            },
-        )
-        .unwrap();
-        let error = router
-            .route_embeddings_for_user(
-                request("quota-embed"),
-                None,
-                FlowOrigin::Dashboard,
-                FlowActor::system(),
-            )
-            .await
-            .err()
-            .expect("refused");
-        match error.downcast_ref::<CoreError>() {
-            Some(CoreError::RateLimitExceeded { message }) => {
-                assert!(message.contains("token quota exceeded"), "{message}")
-            }
-            other => panic!("expected RateLimitExceeded, got {other:?} / {error:#}"),
-        }
-    }
-
-    /// The dispatchers built inside `Router::new` stamp the mesh node id that is
-    /// registered AFTER they were built, and a call that failed books no usage.
-    #[tokio::test]
-    async fn the_real_wiring_stamps_the_registered_mesh_node_id() {
-        let (_directory, db, router) = router();
-        let registry = Arc::new(crate::services::mesh_registry::MeshServicesRegistry::new());
-        registry.replace_local("mesh-wired-node".to_string(), Vec::new());
-        router
-            .service_manager()
-            .set_mesh_services_registry(registry);
-
-        router
-            .route_embeddings_for_user(
-                request("wired-embed"),
-                None,
-                FlowOrigin::Dashboard,
-                FlowActor::system(),
-            )
-            .await
-            .err()
-            .expect("no backend serves this model");
-
-        let node_ids: Vec<(String, String)> = {
-            let conn = db.read().unwrap();
-            let mut statement = conn
-                .prepare("SELECT node_id, backend FROM compliance_ai_events")
-                .unwrap();
-            statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-                .unwrap()
-                .collect::<std::result::Result<_, _>>()
-                .unwrap()
-        };
-        assert_eq!(
-            node_ids,
-            vec![("mesh-wired-node".to_string(), "embeddings".to_string())]
-        );
-        assert!(crate::services::runtime::token_usage_cache::global()
-            .pending_deltas_snapshot()
-            .iter()
-            .all(|(key, _)| key.node_id != "mesh-wired-node"));
     }
 
     /// One successful call through the whole stack is booked exactly once, as

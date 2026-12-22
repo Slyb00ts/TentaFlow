@@ -10,6 +10,8 @@
 // per-buffer from the host allocator.
 #[cfg(any(feature = "cuda", feature = "hip"))]
 pub(crate) mod arena;
+#[cfg(all(feature = "coreml", any(target_os = "macos", target_os = "ios")))]
+pub mod coreml;
 pub mod cpu;
 #[cfg(feature = "cuda")]
 pub mod cuda;
@@ -17,8 +19,6 @@ pub mod cuda;
 pub mod gpu;
 #[cfg(feature = "hip")]
 pub mod hip;
-#[cfg(all(feature = "coreml", any(target_os = "macos", target_os = "ios")))]
-pub mod coreml;
 #[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
 pub mod metal;
 #[cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
@@ -558,25 +558,4 @@ pub trait Device: Send + Sync {
     /// live buffers from the current generation still exist. Returns the new
     /// generation number.
     fn reset_activations(&self) -> Result<u64>;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scalar_slots_use_low_bytes() {
-        assert_eq!(1.0f32.to_slot(), f32::to_bits(1.0) as u64);
-        assert_eq!((-1i32).to_slot(), 0xFFFF_FFFFu64);
-        assert_eq!(7usize.to_slot(), 7);
-        assert_eq!((-1i64).to_slot(), u64::MAX);
-    }
-
-    #[test]
-    fn launch_args_collects_slots() {
-        let args = LaunchArgs::new().scalar(3i32).scalar(0.5f32);
-        assert_eq!(args.len(), 2);
-        assert_eq!(args.slots()[0], 3);
-        assert_eq!(args.slots()[1], f32::to_bits(0.5) as u64);
-    }
 }

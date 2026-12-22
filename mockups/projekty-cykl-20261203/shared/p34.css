@@ -1,0 +1,100 @@
+/* ===== File: p34.css - P34 Kontakty: panel of the application, company and person cards with sections of their owners, list table ===== */
+/* Colours only from tokens; motion only opacity, transform and colour (prefers-reduced-motion at the end). */
+
+/* panel of Kontakty instead of the project panel (same structure as P20 and P27) */
+.p34-side .p34-side-head { gap: 10px; padding: 0 6px 0 12px; }
+.p34-side .p34-side-head .cell-2 { flex: 1; }
+.p34-side .pj-switch-ico { --_k: var(--k-client); }
+.p34-side .p34-sec { padding: 10px 12px 4px; margin: 0; }
+.p34-side .pj-side-foot { padding: 6px; }
+.p34-side .pj-nav-item.is-ghost { color: var(--text-3); }
+
+/* the card fills the work area and scrolls on its own */
+.p34-card, .p34-table { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p34-card { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p34-card[hidden], .p34-table[hidden] { display: none; }
+.p34-inner { max-width: 1240px; width: 100%; margin: 0 auto; padding: 18px 22px 32px; }
+
+.p34-head { display: flex; align-items: flex-start; gap: 14px; }
+.p34-logo { flex: 0 0 52px; height: 52px; display: grid; place-items: center; border-radius: 12px; font-size: 18px; font-weight: 800; letter-spacing: -.02em; color: var(--k-client); background: color-mix(in srgb, var(--k-client) 14%, transparent); border: 1px solid color-mix(in srgb, var(--k-client) 30%, transparent); }
+.p34-logo.is-person { border-radius: 50%; color: var(--av-4); background: color-mix(in srgb, var(--av-4) 16%, transparent); border-color: color-mix(in srgb, var(--av-4) 32%, transparent); }
+.p34-head-main { flex: 1; min-width: 0; }
+.p34-head-kicker { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--text-3); }
+.p34-head-kicker > .icon { width: 13px; height: 13px; }
+.p34-head-row { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.p34-head-row h1 { flex: 1; min-width: 0; margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.01em; line-height: 1.25; }
+.p34-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin-top: 6px; font-size: 12px; color: var(--text-2); }
+.p34-facts > span { display: inline-flex; align-items: center; gap: 6px; }
+.p34-facts > span > .icon { width: 13px; height: 13px; color: var(--text-3); }
+.p34-facts b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.p34-kpis { margin-top: 16px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+.p34-kpi .pj-kpi-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p34-kpi-key { font: 700 18px var(--pj-mono); letter-spacing: 0; }
+
+.p34-cols { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; margin-top: 16px; align-items: start; }
+.p34-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.p34-sec-card { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); }
+.p34-sec-head { display: flex; align-items: center; gap: 7px; padding: 10px 12px 6px; }
+.p34-sec-head > .icon { width: 14px; height: 14px; color: var(--text-3); }
+.p34-sec-head h2 { margin: 0; font-size: 13px; font-weight: 800; color: var(--text); }
+.p34-sec-head .n { padding: 0 6px; border-radius: 8px; background: var(--bg-3); color: var(--text-2); font-size: 11px; font-weight: 700; }
+.p34-sec-head .pj-link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; }
+.p34-owner { padding: 0 6px; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 17px; color: var(--text-3); background: var(--bg-3); white-space: nowrap; }
+.p34-sec-body { padding: 0 6px 8px; }
+.p34-sec-none { padding: 4px 12px 12px; font-size: 12px; color: var(--text-3); }
+.p34-sec-card .pj-row { width: 100%; text-decoration: none; color: inherit; }
+.p34-r .cell-title { white-space: normal; line-height: 1.35; }
+.p34-r .cell-sub { white-space: normal; line-height: 1.4; }
+.p34-r .cell-sub .pj-prio { transform: scale(.9); }
+.p34-r.is-sub { padding-left: 30px; }
+.p34-r.is-more { display: none; }
+.p34-sec-card.is-all .p34-r.is-more:not([hidden]) { display: flex; }
+.p34-r[hidden] { display: none; }
+.p34-r.is-planned .cell-ico { color: var(--info); }
+.p34-ext { flex-shrink: 0; display: grid; place-items: center; color: var(--text-3); opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
+.p34-ext .icon { width: 12px; height: 12px; }
+.p34-r:hover .p34-ext, .p34-r:focus-visible .p34-ext { opacity: 1; }
+.p34-av { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; font-size: 11px; font-weight: 800; color: var(--av-4); }
+.p34-roles { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.p34-role { display: inline-flex; align-items: center; height: 19px; padding: 0 7px; border-radius: 10px; font-size: 10px; font-weight: 700; white-space: nowrap; color: var(--_k, var(--text-2)); background: color-mix(in srgb, var(--_k, var(--text-3)) 14%, transparent); }
+.p34-role.is-contract { --_k: var(--k-client); } .p34-role.is-deal { --_k: var(--success); }
+.p34-amount { font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
+.p34-note { display: flex; align-items: flex-start; gap: 6px; margin: 4px 6px 2px; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.p34-note .icon { flex-shrink: 0; margin-top: 2px; }
+.p34-grp { padding: 8px 8px 2px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.p34-more { display: inline-flex; align-items: center; gap: 4px; margin: 6px 8px 0; font-size: 12px; }
+.p34-small { font-size: 12px; padding: 4px 8px; }
+.p34-props { grid-template-columns: 130px minmax(0, 1fr); padding: 4px 6px; }
+.p34-ctx-acts { margin-top: 14px; }
+
+/* SLA strip of the tickets section */
+.p34-sla { display: flex; align-items: stretch; gap: 8px; margin: 2px 6px 8px; }
+.p34-sla-n { display: flex; flex-direction: column; justify-content: center; min-width: 64px; padding: 6px 10px; border-radius: 8px; background: var(--bg); }
+.p34-sla-n b { font-size: 20px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--text); }
+.p34-sla-n span { font-size: 11px; color: var(--text-3); }
+.p34-sla-n.is-warn b { color: var(--warning); } .p34-sla-n.is-bad b { color: var(--danger); } .p34-sla-n.is-muted b { color: var(--text-2); }
+.p34-sla-month { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); text-decoration: none; color: inherit; transition: border-color var(--dur-fast) var(--ease); }
+.p34-sla-month:hover { border-color: var(--border-hover); }
+.p34-sla-month span { font-size: 11px; color: var(--text-3); }
+.p34-sla-month b { font-size: 22px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.p34-sla-month.is-bad b { color: var(--danger); } .p34-sla-month.is-ok b { color: var(--success); }
+.p34-sla-month small { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* card opened in a tab of the tab strip */
+.p34-card-tab .p34-inner { padding-top: 22px; }
+
+@container pjwork (max-width: 1060px) {
+  .p34-cols { grid-template-columns: minmax(0, 1fr); }
+  .p34-kpi .pj-kpi-value { font-size: 22px; }
+  .p34-kpi-key { font-size: 15px; }
+}
+@container pjwork (max-width: 640px) {
+  .p34-inner { padding: 14px 12px 24px; }
+  .p34-sla { flex-wrap: wrap; }
+  .p34-sla-month { flex-basis: 100%; }
+  .p34-r .pj-row-meta { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .p34-ext, .p34-sla-month { transition: none; }
+}

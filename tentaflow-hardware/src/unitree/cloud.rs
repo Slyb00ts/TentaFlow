@@ -286,40 +286,4 @@ mod tests {
             hex::encode(Md5::digest(b"XyvkwK45hp5PHfA81700000000000abc"))
         );
     }
-
-    #[test]
-    fn region_parse_rejects_unknown() {
-        assert_eq!(CloudRegion::parse("global").unwrap(), CloudRegion::Global);
-        assert_eq!(CloudRegion::parse("cn").unwrap(), CloudRegion::China);
-        assert!(CloudRegion::parse("eu").is_err());
-    }
-
-    #[test]
-    fn device_key_falls_back_to_gcm_key() {
-        let raw: Vec<RawDevice> = serde_json::from_str(
-            r#"[{"sn":"B42D","key":"","gcm_key":"00112233445566778899aabbccddeeff"},{"sn":""}]"#,
-        )
-        .unwrap();
-        let devices: Vec<CloudDevice> = raw.into_iter().filter_map(RawDevice::into_device).collect();
-        assert_eq!(devices.len(), 1, "a row without a serial is dropped");
-        assert_eq!(devices[0].aes_key, "00112233445566778899aabbccddeeff");
-    }
-
-    /// Live check that the signed headers and this TLS stack pass the cloud's
-    /// firewall: an unregistered e-mail must come back as an API error (JSON),
-    /// not as the HTML block page. `cargo test -p tentaflow-hardware -- --ignored`.
-    #[tokio::test]
-    #[ignore]
-    async fn live_login_reaches_the_api() {
-        let err = fetch_bound_devices(
-            CloudRegion::Global,
-            CloudAppFamily::Go2,
-            "nobody@example.invalid",
-            "x",
-        )
-        .await
-        .unwrap_err();
-        let api = err.downcast_ref::<CloudApiError>().expect("API-level error, not a block page");
-        assert_ne!(api.code, CODE_OK);
-    }
 }

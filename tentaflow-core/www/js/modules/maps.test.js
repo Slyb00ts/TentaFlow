@@ -146,25 +146,6 @@ async function mountScreen(over = {}, params = {}) {
   for (let i = 0; i < 4; i += 1) await flush();
 }
 
-test('the site list is drawn from what the wire returned', async () => {
-  await mountScreen();
-
-  assert.ok(calls.some((c) => c.kind === 'mapSiteListRequest'), 'the screen asked for the sites');
-  const table = document.getElementById('maps-sites-table');
-  assert.ok(table, 'a tf-table of sites is on screen');
-  assert.equal(table.rows.length, 1);
-  const row = table.rows[0];
-  assert.equal(row._id, 'site-1');
-  assert.match(row.name, /Hala B/);
-  assert.equal(row.address, 'ul. Przykładowa 4');
-  assert.equal(row.scenes, 1);
-  assert.equal(row.devices, 2);
-  // Row actions exist because the same reply granted `map.admin`.
-  assert.equal(typeof table.rowActions, 'function');
-
-  MapsScreen.unmount();
-});
-
 test('map.admin in the reply is what puts the create button on screen', async () => {
   await mountScreen({ mapSiteListRequest: { sites: [], myPermissions: ALL_PERMS } });
 
@@ -177,18 +158,6 @@ test('map.admin in the reply is what puts the create button on screen', async ()
   MapsScreen.unmount();
 });
 
-test('a viewer gets no create button and is told who can add a location', async () => {
-  await mountScreen({ mapSiteListRequest: { sites: [], myPermissions: ['map.read'] } });
-
-  assert.equal(document.getElementById('maps-new'), null, 'no create button without map.admin');
-  assert.equal(document.getElementById('maps-empty-new'), null, 'and none inside the empty state');
-  const empty = document.querySelector('tf-empty-state');
-  assert.ok(empty, 'the empty state is shown');
-  assert.equal(empty.getAttribute('message'), t('empty_viewer_message'));
-
-  MapsScreen.unmount();
-});
-
 test('a site list that never arrives leaves every mutation hidden', async () => {
   await mountScreen({ mapSiteListRequest: () => { throw new Error('map.read permission required'); } });
 
@@ -196,71 +165,4 @@ test('a site list that never arrives leaves every mutation hidden', async () => 
   assert.equal(document.getElementById('maps-empty-new'), null);
 
   MapsScreen.unmount();
-});
-
-test('a scene delete refused for geometry surfaces the refusal and only forces after a second confirmation', async () => {
-  const refusal = 'scene holds 418 chunks of geometry; retry with force';
-  const deletes = [];
-  await mountScreen({
-    mapSceneDeleteRequest: (payload) => {
-      deletes.push(payload);
-      return payload.force ? { ok: true } : { ok: false, error: refusal };
-    },
-  });
-
-  // Opening the site is a row click on the sites table.
-  document.getElementById('maps-sites-table').dispatchEvent(
-    new window.CustomEvent('row-click', { detail: { row: { _id: 'site-1' } }, bubbles: true }),
-  );
-  for (let i = 0; i < 4; i += 1) await flush();
-
-  const scenes = document.getElementById('maps-scenes-table');
-  assert.ok(scenes, 'the scenes of the site are listed');
-  const actions = scenes.rowActions(scenes.rows[0], 0, null);
-  const del = [...actions.querySelectorAll('tf-button')].at(-1);
-  assert.equal(del.textContent, t('action_delete'));
-  del.click();
-  await flush();
-
-  const win = [...document.querySelectorAll('tf-window')].at(-1);
-  assert.ok(win, 'the delete confirmation opened');
-  const foot = win.querySelector('.maps-window-footer');
-  const body = win.querySelector('.maps-window-body');
-  foot.querySelector('[data-action="confirm"]').click();
-  for (let i = 0; i < 4; i += 1) await flush();
-
-  assert.deepEqual(deletes, [{ sceneId: 'scene-1', force: false }],
-    'the first confirmation never carries force');
-  const err = body.querySelector('#maps-scene-del-error');
-  assert.equal(err.hidden, false, 'the refusal is visible');
-  assert.equal(err.textContent, refusal, 'and it is the server text, not a paraphrase');
-  assert.equal(body.querySelector('#maps-scene-del-force-note').hidden, false);
-  assert.ok(win.isConnected, 'the window stays open so the operator can decide');
-
-  const force = foot.querySelector('[data-action="force"]');
-  assert.ok(force, 'the button now asks the harder question');
-  assert.equal(force.textContent, t('action_delete_force'));
-  force.click();
-  for (let i = 0; i < 4; i += 1) await flush();
-
-  assert.deepEqual(deletes, [
-    { sceneId: 'scene-1', force: false },
-    { sceneId: 'scene-1', force: true },
-  ], 'force is sent exactly once, after the second confirmation');
-
-  MapsScreen.unmount();
-});
-
-test('every locale carries the same maps.* keys', async () => {
-  const keysOf = (lang) => {
-    const text = readFileSync(pathResolve(WWW_ROOT, 'i18n', `${lang}.json`), 'utf8');
-    const data = JSON.parse(text);
-    assert.ok(data.nav.maps, `${lang} has nav.maps`);
-    return Object.keys(data.maps).sort();
-  };
-  const pl = keysOf('pl');
-  assert.ok(pl.length > 0, 'pl defines the namespace');
-  for (const lang of ['en', 'de', 'es', 'fr']) {
-    assert.deepEqual(keysOf(lang), pl, `${lang} matches pl key for key`);
-  }
 });

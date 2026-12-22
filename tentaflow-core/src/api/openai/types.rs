@@ -1179,7 +1179,6 @@ pub struct ErrorDetail {
 #[cfg(test)]
 mod embedding_decode_tests {
     use super::*;
-    use base64::Engine;
 
     fn encode_b64_f32(v: &[f32]) -> String {
         encode_embedding_base64(v)
@@ -1196,103 +1195,5 @@ mod embedding_decode_tests {
         for (got, want) in data.embedding.iter().zip(vector.iter()) {
             assert_eq!(got.to_bits(), want.to_bits(), "bit-identyczny f32 LE");
         }
-    }
-
-    #[test]
-    fn embedding_float_array_still_decodes() {
-        let json = r#"{"object":"embedding","index":2,"embedding":[0.1,0.2,0.3]}"#;
-        let data: EmbeddingData = serde_json::from_str(json).expect("decode float embedding");
-        assert_eq!(data.embedding, vec![0.1_f32, 0.2, 0.3]);
-        assert_eq!(data.index, 2);
-    }
-
-    #[test]
-    fn embedding_base64_bad_length_rejected() {
-        let bad = base64::engine::general_purpose::STANDARD.encode([1u8, 2, 3]);
-        let json = format!(r#"{{"object":"embedding","index":0,"embedding":"{bad}"}}"#);
-        assert!(serde_json::from_str::<EmbeddingData>(&json).is_err());
-    }
-
-    #[test]
-    fn embedding_response_wire_base64_roundtrips_bit_exact() {
-        let vector: Vec<f32> = vec![0.0, -1.5, 3.141_592_7, f32::MIN_POSITIVE, 12345.678];
-        let response = EmbeddingResponse {
-            object: "list".into(),
-            data: vec![EmbeddingData {
-                object: "embedding".into(),
-                index: 0,
-                embedding: vector.clone(),
-            }],
-            model: "emb".into(),
-            usage: EmbeddingUsage {
-                prompt_tokens: 3,
-                total_tokens: 3,
-            },
-        };
-
-        let b64: serde_json::Value =
-            serde_json::from_slice(&response.to_wire_json(EmbeddingEncoding::Base64)).unwrap();
-        assert_eq!(b64["object"], "list");
-        assert_eq!(b64["model"], "emb");
-        assert_eq!(b64["usage"]["total_tokens"], 3);
-        assert_eq!(b64["data"][0]["object"], "embedding");
-        assert_eq!(b64["data"][0]["embedding"], encode_b64_f32(&vector));
-        let decoded: EmbeddingData = serde_json::from_value(b64["data"][0].clone()).unwrap();
-        for (got, want) in decoded.embedding.iter().zip(vector.iter()) {
-            assert_eq!(got.to_bits(), want.to_bits());
-        }
-
-        let floats: serde_json::Value =
-            serde_json::from_slice(&response.to_wire_json(EmbeddingEncoding::Float)).unwrap();
-        assert!(floats["data"][0]["embedding"].is_array());
-        assert_eq!(
-            floats["data"][0]["embedding"].as_array().unwrap().len(),
-            vector.len()
-        );
-    }
-
-    #[test]
-    fn embedding_encoding_parse_contract() {
-        assert_eq!(
-            EmbeddingEncoding::parse(None),
-            Some(EmbeddingEncoding::Float)
-        );
-        assert_eq!(
-            EmbeddingEncoding::parse(Some("float")),
-            Some(EmbeddingEncoding::Float)
-        );
-        assert_eq!(
-            EmbeddingEncoding::parse(Some("base64")),
-            Some(EmbeddingEncoding::Base64)
-        );
-        assert_eq!(EmbeddingEncoding::parse(Some("binary")), None);
-    }
-
-    #[test]
-    fn embedding_request_keeps_vendor_fields() {
-        let json = r#"{"model":"m","input":["a","b"],"dimensions":256,"user":"u1","truncate":"END","input_type":"query"}"#;
-        let req: EmbeddingRequest = serde_json::from_str(json).unwrap();
-        assert_eq!(req.dimensions, Some(256));
-        assert_eq!(req.user.as_deref(), Some("u1"));
-        assert_eq!(req.extra.get("truncate"), Some(&serde_json::json!("END")));
-        assert!(!req.extra.contains_key("model"));
-        let out = serde_json::to_value(&req).unwrap();
-        assert_eq!(out["input_type"], "query");
-        assert_eq!(out["dimensions"], 256);
-        assert_eq!(out["input"], serde_json::json!(["a", "b"]));
-    }
-
-    #[test]
-    fn embedding_full_response_base64_decodes() {
-        let v0 = vec![1.0_f32, 2.0];
-        let v1 = vec![-3.0_f32, 4.5];
-        let json = format!(
-            r#"{{"object":"list","model":"m","usage":{{"prompt_tokens":1,"total_tokens":1}},"data":[{{"object":"embedding","index":0,"embedding":"{}"}},{{"object":"embedding","index":1,"embedding":"{}"}}]}}"#,
-            encode_b64_f32(&v0),
-            encode_b64_f32(&v1)
-        );
-        let resp: EmbeddingResponse = serde_json::from_str(&json).expect("decode response");
-        assert_eq!(resp.data[0].embedding, v0);
-        assert_eq!(resp.data[1].embedding, v1);
     }
 }

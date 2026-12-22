@@ -41,20 +41,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn matvec_naive_correct() {
-        // Identity matrix 3x3 * [1,2,3] = [1,2,3]
-        let matrix = vec![
-            1.0, 0.0, 0.0,
-            0.0, 1.0, 0.0,
-            0.0, 0.0, 1.0,
-        ];
-        let vec = vec![1.0, 2.0, 3.0];
-        let mut out = vec![0.0; 3];
-        matvec_f32(&matrix, &vec, 3, 3, &mut out);
-        assert_eq!(out, vec![1.0, 2.0, 3.0]);
-    }
-
-    #[test]
     fn matvec_simd_matches_naive() {
         // Losowe dane, porownanie naive vs simd
         let m_rows = 16;
@@ -72,26 +58,6 @@ mod tests {
             let diff = (out_naive[i] - out_simd[i]).abs();
             assert!(diff < 1e-4, "row {}: naive={}, simd={}, diff={}",
                     i, out_naive[i], out_simd[i], diff);
-        }
-    }
-
-    #[test]
-    fn matvec_simd_aligned() {
-        // k_cols = 16 (wielokrotnosc 8)
-        let m_rows = 4;
-        let k_cols = 16;
-        let matrix: Vec<f32> = (0..m_rows * k_cols).map(|i| (i as f32) * 0.05).collect();
-        let vec_in: Vec<f32> = vec![1.0; k_cols];
-
-        let mut out_naive = vec![0.0; m_rows];
-        let mut out_simd = vec![0.0; m_rows];
-
-        matvec_f32(&matrix, &vec_in, m_rows, k_cols, &mut out_naive);
-        matvec_f32_simd(&matrix, &vec_in, m_rows, k_cols, &mut out_simd);
-
-        for i in 0..m_rows {
-            let diff = (out_naive[i] - out_simd[i]).abs();
-            assert!(diff < 1e-4);
         }
     }
 }

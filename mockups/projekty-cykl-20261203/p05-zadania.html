@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Zadania (P05)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p05.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="tablica">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P05</span><h2>Zadania</h2>
+    <div class="desc">Tablica z kolumnami z kategorii kroków procedur i pasem zgłoszeń klientów z SLA; lista pogrupowana po kroku; backlog i Sprint 50. Operacje: nowe zadanie (typ wybiera procedurę), archiwizacja i usuwanie w oknie skutków, przeniesienie do innego projektu z aliasem klucza.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=tablica" data-scene-set="tablica">tablica</a>
+      <a href="?scene=lista" data-scene-set="lista">lista</a>
+      <a href="?scene=backlog" data-scene-set="backlog">backlog</a>
+      <a href="?scene=nowe" data-scene-set="nowe">nowe</a>
+      <a href="?scene=usun" data-scene-set="usun">usuń</a>
+      <a href="?scene=przenies" data-scene-set="przenies">przenieś</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <!-- the context panel starts closed: the board needs the width until a card is clicked -->
+        <div class="pj-shell" data-side="open" data-side-auto="mid" data-ctx="closed" data-nav="mod:zadania" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Zadania" data-home-icon="board"></div>
+            <!-- view toolbar: view switch, filter chips, search, (columns), the primary action of the view -->
+            <div class="pj-toolbar">
+              <div class="segmented" data-p05="views" role="group" aria-label="Widok">
+                <button type="button" data-view="tablica" aria-label="Tablica"><svg class="icon"><use href="#i-board"/></svg>Tablica</button>
+                <button type="button" data-view="lista" aria-label="Lista"><svg class="icon"><use href="#i-list"/></svg>Lista</button>
+                <button type="button" data-view="backlog" aria-label="Backlog i sprint"><svg class="icon"><use href="#i-sprint"/></svg>Backlog i sprint</button>
+              </div>
+              <div class="pj-fchips" data-p05="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p05="search" placeholder="Szukaj po kluczu lub tytule" aria-label="Szukaj po kluczu lub tytule" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span data-p05="tools"></span>
+              <span data-p05="primary"></span>
+            </div>
+            <div class="pj-body" data-p05="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p05.js?v=1"></script>
+</body>
+</html>

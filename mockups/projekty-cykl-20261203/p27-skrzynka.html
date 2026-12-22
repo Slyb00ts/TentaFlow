@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Skrzynka (P27)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p27.css?v=1">
+</head>
+<body class="pj-page p27-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P27</span><h2>Skrzynka</h2>
+    <div class="desc">Ekran platformy: powiadomienia wszystkich aplikacji (Projekty, Kontakty, Sprzedaż, Notatki, Serwisy, System). Znacznik aplikacji i obiektu, przejście otwiera obiekt w nowej karcie, archiwizacja, ustawienia kanałów; eskalacje SLA i CRA zawsze e-mailem.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">domyślna</a>
+      <a href="?scene=wymaga" data-scene-set="wymaga">wymaga działania</a>
+      <a href="?scene=kontakty" data-scene-set="kontakty">z Kontaktów</a>
+      <a href="?scene=archiwum" data-scene-set="archiwum">archiwum</a>
+      <a href="?scene=ustawienia" data-scene-set="ustawienia">ustawienia kanałów</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- platform screen: the TentaFlow sidebar gets "Skrzynka" (bell with the unread count) under Pulpit, marked active by p27.js -->
+      <aside class="sidebar" data-active="skrzynka"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="skrzynka" data-project="nextapp">
+          <!-- instead of the project panel: filters of the inbox (kind, application, archive) with counts, filled by shared/p27.js -->
+          <aside class="pj-side p27-side" aria-label="Filtry skrzynki"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Skrzynka" data-home-icon="bell" data-new="off" data-side-tip="Pokaż filtry skrzynki"></div>
+            <!-- view toolbar: project and state chips, search, unread count, the one primary action -->
+            <div class="pj-toolbar">
+              <div class="pj-fchips" data-p27="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p27="search" placeholder="Szukaj w powiadomieniach" aria-label="Szukaj w powiadomieniach" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta" data-p27="meta"></span>
+              <button class="btn btn-primary" type="button" data-p27="read-all" aria-label="Oznacz wszystkie jako przeczytane"><svg class="icon"><use href="#i-check"/></svg><span class="pj-btn-text">Oznacz przeczytane</span></button>
+            </div>
+            <div class="pj-body">
+              <div class="p27-list" data-p27="list" role="list" aria-label="Powiadomienia"></div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p27.js?v=1"></script>
+</body>
+</html>

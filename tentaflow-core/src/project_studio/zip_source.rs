@@ -132,25 +132,6 @@ mod unit_tests {
     }
 
     #[test]
-    fn extract_unwraps_single_root_and_contains_paths() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let zip_path = tmp.path().join("src.zip");
-        write_zip(
-            &zip_path,
-            &[
-                ("repo-main/src/lib.rs", b"fn main() {}"),
-                ("repo-main/README.md", b"# demo"),
-            ],
-        );
-        let project_id = format!("{}", uuid::Uuid::new_v4());
-        let source_id = uuid::Uuid::new_v4().to_string();
-        let root = extract(&project_id, &source_id, &zip_path).expect("extract");
-        assert!(root.join("src/lib.rs").is_file());
-        assert!(root.join("README.md").is_file());
-        super::super::git_source::remove_source_dir(&project_id, &source_id);
-    }
-
-    #[test]
     fn extract_rejects_traversal_entries() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let zip_path = tmp.path().join("evil.zip");

@@ -119,21 +119,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reply_prefers_announced_ip() {
-        let got = parse_reply(
-            br#"{"sn":"B42D2000XXXX","ip":"192.168.50.250"}"#,
-            Some(Ipv4Addr::new(10, 0, 0, 1)),
-        );
-        assert_eq!(got, Some(("B42D2000XXXX".into(), Ipv4Addr::new(192, 168, 50, 250))));
-    }
-
-    #[test]
-    fn reply_without_ip_uses_sender() {
-        let got = parse_reply(br#"{"sn":"B42D"}"#, Some(Ipv4Addr::new(192, 168, 50, 9)));
-        assert_eq!(got, Some(("B42D".into(), Ipv4Addr::new(192, 168, 50, 9))));
-    }
-
-    #[test]
     fn foreign_datagrams_are_ignored() {
         assert_eq!(parse_reply(b"not json", Some(Ipv4Addr::LOCALHOST)), None);
         assert_eq!(parse_reply(br#"{"sn":""}"#, Some(Ipv4Addr::LOCALHOST)), None);

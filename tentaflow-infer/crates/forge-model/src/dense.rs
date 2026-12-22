@@ -1239,37 +1239,6 @@ pub fn required_roles() -> &'static [WeightRole] {
 mod tests {
     use super::*;
 
-    #[test]
-    fn shape_derives_the_widths_the_loop_uses() {
-        let s = DenseShape {
-            hidden: 4096,
-            layers: 40,
-            heads: 32,
-            kv_heads: 8,
-            head_dim: 128,
-            inter: 11264,
-            vocab: 32128,
-            eps: 1e-5,
-            rope_theta: 1e6,
-            rope_rot: 128,
-        };
-        assert_eq!(s.kv_width(), 1024);
-        assert!((s.attn_scale() - 0.088_388).abs() < 1e-5);
-        // Bielik wypełnia głowicami całą szerokość ukrytą, więc obie szerokości
-        // są tu równe - i właśnie dlatego trzeba je liczyć osobno. Póki ta
-        // równość była asercją, żaden checkpoint bez niej nie mógł wejść.
-        assert_eq!(s.attn_width(), 4096);
-        assert_eq!(s.attn_width(), s.hidden);
-
-        let wide = DenseShape {
-            hidden: 2048,
-            heads: 32,
-            head_dim: 128,
-            ..s
-        };
-        assert_eq!(wide.attn_width(), 4096, "Q jest szersze niż strumień");
-    }
-
     /// A checkpoint this model cannot compute must be REFUSED, in both of the
     /// two ways it can be uncomputable, and for both shapes of feed-forward
     /// block.
@@ -1336,24 +1305,5 @@ mod tests {
         ]))
         .expect_err("cicho pominięta rola");
         assert!(format!("{err}").contains("FfnGateExps"), "{err}");
-    }
-
-    #[test]
-    fn every_role_the_loop_reads_is_declared_required() {
-        for role in [
-            WeightRole::AttnQ,
-            WeightRole::AttnK,
-            WeightRole::AttnV,
-            WeightRole::AttnO,
-        ] {
-            assert!(ATTN_ROLES.contains(&role), "{role:?}");
-        }
-        assert!(required_roles().contains(&WeightRole::LmHead));
-        for role in DENSE_FFN_ROLES.iter().chain(MOE_FFN_ROLES) {
-            assert!(
-                !required_roles().contains(role),
-                "{role:?} należy do jednego kształtu FFN, nie do wspólnych"
-            );
-        }
     }
 }

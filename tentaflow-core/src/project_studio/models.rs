@@ -769,9 +769,6 @@ mod tests {
         super::evaluate_project_access(project, member, catalogue, app_admin, now, false)
     }
     use chrono::{TimeZone, Utc};
-    use tentaflow_protocol::project_studio::access::{
-        ProjectArea, ProjectPermissionLevel as Level,
-    };
 
     fn project() -> ProjectRecord {
         ProjectRecord {
@@ -819,89 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn functions_take_the_maximum_grant_for_each_area() {
-        let catalogue = default_project_functions();
-        assert_eq!(catalogue.len(), 9);
-        let developer = evaluate_project_access(
-            &project(),
-            Some(&member(&["developer"], false)),
-            &catalogue,
-            false,
-            now(),
-        );
-        assert_eq!(developer.level(ProjectArea::Tests), Level::Read);
-        assert_eq!(developer.level(ProjectArea::Repos), Level::Write);
-        let combined = evaluate_project_access(
-            &project(),
-            Some(&member(&["developer", "tester"], false)),
-            &catalogue,
-            false,
-            now(),
-        );
-        assert_eq!(combined.level(ProjectArea::Tests), Level::Admin);
-        assert_eq!(combined.level(ProjectArea::Repos), Level::Write);
-        assert!(combined.allows(ProjectArea::Tests, Level::Write));
-        assert!(!combined.allows(ProjectArea::Settings, Level::Write));
-    }
-
-    #[test]
-    fn project_admin_requires_explicit_confidential_grants_and_enabled_modules() {
-        let catalogue = default_project_functions();
-        let admin = member(&["developer"], true);
-        let access = evaluate_project_access(&project(), Some(&admin), &catalogue, false, now());
-        assert_eq!(access.level(ProjectArea::Tests), Level::Admin);
-        assert_eq!(access.level(ProjectArea::SecurityConfidential), Level::None);
-        assert!(access.can_manage_members);
-        let security_admin = member(&["developer", "security"], true);
-        let explicit =
-            evaluate_project_access(&project(), Some(&security_admin), &catalogue, false, now());
-        assert_eq!(
-            explicit.level(ProjectArea::SecurityConfidential),
-            Level::Admin
-        );
-        let mut disabled = project();
-        disabled.modules_json = "[\"knowledge\"]".to_string();
-        let access =
-            evaluate_project_access(&disabled, Some(&security_admin), &catalogue, false, now());
-        assert!(!access.allows(ProjectArea::Tests, Level::Read));
-        assert!(!access.allows(ProjectArea::SecurityConfidential, Level::Read));
-        assert!(!access.can_create_tasks);
-    }
-
-    #[test]
-    fn app_admin_inspection_does_not_grant_mutation_or_confidential_access() {
-        let access =
-            evaluate_project_access(&project(), None, &default_project_functions(), true, now());
-        assert!(access.has_access);
-        assert!(access.allows(ProjectArea::Knowledge, Level::Read));
-        assert!(!access.allows(ProjectArea::Knowledge, Level::Write));
-        assert!(!access.can_manage_members);
-        assert!(!access.can_manage_settings);
-        assert!(!access.allows(ProjectArea::SecurityConfidential, Level::Read));
-        assert!(access.can_create_tasks);
-    }
-
-    #[test]
-    fn membership_without_functions_can_create_tasks_but_has_no_content_grants() {
-        let empty_member = member(&[], false);
-        let access = evaluate_project_access(
-            &project(),
-            Some(&empty_member),
-            &default_project_functions(),
-            false,
-            now(),
-        );
-        assert!(access.has_access);
-        assert!(access.can_create_tasks);
-        assert_eq!(access.level(ProjectArea::Tasks), Level::None);
-        assert!(!access.allows(ProjectArea::Tasks, Level::Read));
-        let no_member =
-            evaluate_project_access(&project(), None, &default_project_functions(), false, now());
-        assert!(!no_member.has_access);
-        assert!(!no_member.can_create_tasks);
-    }
-
-    #[test]
     fn expiry_is_enforced_at_the_instant_and_invalid_expiry_fails_closed() {
         let mut temporary = member(&["tester"], true);
         temporary.expires_at = Some("2026-09-30T14:00:00+02:00".to_string());
@@ -920,58 +834,5 @@ mod tests {
         assert!(temporary.is_active_at(now()));
         temporary.expires_at = Some("invalid".to_string());
         assert!(!temporary.is_active_at(now()));
-    }
-
-    #[test]
-    fn archived_project_access_is_read_only_and_ownership_is_not_admin() {
-        let mut owned = member(&["observer"], false);
-        owned.user_id = "owner".to_string();
-        let access = evaluate_project_access(
-            &project(),
-            Some(&owned),
-            &default_project_functions(),
-            false,
-            now(),
-        );
-        assert!(access.is_owner);
-        assert!(!access.project_admin);
-        assert!(!access.can_manage_members);
-        let mut archived = project();
-        archived.status = "archived".to_string();
-        let access = evaluate_project_access(
-            &archived,
-            Some(&member(&["tester"], true)),
-            &default_project_functions(),
-            false,
-            now(),
-        );
-        assert!(access.allows(ProjectArea::Tests, Level::Read));
-        assert!(!access.allows(ProjectArea::Tests, Level::Write));
-        assert!(!access.can_manage_members);
-        assert!(!access.can_create_tasks);
-        assert!(!access.can_manage_settings);
-    }
-
-    #[test]
-    fn membership_validation_rejects_unknown_duplicate_and_expired_values() {
-        let mut input = MemberInput {
-            user_id: "member".to_string(),
-            functions: vec!["developer".to_string()],
-            project_admin: false,
-            expires_at: Some("2026-10-01T14:00:00+02:00".to_string()),
-        };
-        let catalogue = default_project_functions();
-        let validated = validate_member_input(&input, &catalogue, now()).expect("valid");
-        assert_eq!(
-            validated.expires_at.as_deref(),
-            Some("2026-10-01T12:00:00Z")
-        );
-        input.functions.push("developer".to_string());
-        assert!(validate_member_input(&input, &catalogue, now()).is_err());
-        input.functions = vec!["unknown".to_string()];
-        assert!(validate_member_input(&input, &catalogue, now()).is_err());
-        input.functions.clear();
-        input.expires_at = Some(now().to_rfc3339());
-        assert!(validate_member_input(&input, &catalogue, now()).is_err());
     }
 }

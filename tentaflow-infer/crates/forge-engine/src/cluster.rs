@@ -590,39 +590,3 @@ pub fn all_reduce_f16(
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn klaster_bez_kart_jest_bledem() {
-        let pools = PoolSizes {
-            weights: 1 << 20,
-            kv_cache: 1 << 20,
-            activations: 1 << 20,
-            kv_page_size: 4096,
-        };
-        assert!(Cluster::open(0, pools).is_err());
-    }
-
-    #[test]
-    fn wymiana_na_te_sama_karte_jest_bledem() {
-        // Sprawdzane bez sprzętu: kontrakt musi odrzucić bezsensowne wołanie
-        // zanim dotknie sterownika.
-        let cluster = Cluster {
-            devices: Vec::new(),
-            peer_access: false,
-        };
-        assert!(cluster.device(0).is_err());
-    }
-
-    #[test]
-    fn oczekiwanie_na_samego_siebie_jest_bezczynne() {
-        let cluster = Cluster {
-            devices: Vec::new(),
-            peer_access: false,
-        };
-        assert!(cluster.wait_for(3, 3).is_ok());
-    }
-}

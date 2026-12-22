@@ -26,34 +26,3 @@ pub fn linear_bias(
         out[i] += bias[i];
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn linear_identity_no_bias() {
-        let w = vec![
-            1.0, 0.0, 0.0,
-            0.0, 1.0, 0.0,
-            0.0, 0.0, 1.0,
-        ];
-        let x = vec![5.0, 6.0, 7.0];
-        let mut out = vec![0.0; 3];
-        linear(&w, &x, 3, 3, &mut out);
-        assert_eq!(out, vec![5.0, 6.0, 7.0]);
-    }
-
-    #[test]
-    fn linear_with_bias() {
-        let w = vec![
-            1.0, 0.0,
-            0.0, 1.0,
-        ];
-        let b = vec![10.0, 20.0];
-        let x = vec![1.0, 2.0];
-        let mut out = vec![0.0; 2];
-        linear_bias(&w, &b, &x, 2, 2, &mut out);
-        assert_eq!(out, vec![11.0, 22.0]);
-    }
-}

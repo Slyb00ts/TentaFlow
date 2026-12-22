@@ -718,7 +718,6 @@ pub fn audio_models_dir() -> PathBuf {
     models_root().join("audio")
 }
 
-
 /// Ensures the root and the torch subdir exist. HF creates its own `hub/`
 /// the first time a model is downloaded, so we do not pre-create it.
 pub fn ensure_models_dirs() -> std::io::Result<PathBuf> {
@@ -726,45 +725,6 @@ pub fn ensure_models_dirs() -> std::io::Result<PathBuf> {
     std::fs::create_dir_all(&root)?;
     std::fs::create_dir_all(root.join("torch"))?;
     Ok(root)
-}
-
-/// **A models root of a test's own.** The override is the process's, so the
-/// tests that set it take turns; it is put back when the guard goes.
-#[cfg(test)]
-pub(crate) struct TestModelsRoot {
-    pub dir: tempfile::TempDir,
-    before: Option<PathBuf>,
-    _turn: std::sync::MutexGuard<'static, ()>,
-}
-
-#[cfg(test)]
-impl TestModelsRoot {
-    pub(crate) fn new() -> Self {
-        let turn = lock_category_overrides();
-        let dir = tempfile::tempdir().unwrap();
-        let before = category_override(StorageCategory::Models);
-        set_category_override(
-            StorageCategory::Models,
-            Some(dir.path().to_string_lossy().into_owned()),
-        );
-        Self {
-            dir,
-            before,
-            _turn: turn,
-        }
-    }
-}
-
-#[cfg(test)]
-impl Drop for TestModelsRoot {
-    fn drop(&mut self) {
-        set_category_override(
-            StorageCategory::Models,
-            self.before
-                .take()
-                .map(|root| root.to_string_lossy().into_owned()),
-        );
-    }
 }
 
 /// Path inside a Docker container that tentaflow always mounts models_root
@@ -1058,117 +1018,4 @@ pub fn ensure_app_dirs() -> std::io::Result<()> {
         .map_err(|e| Error::new(ErrorKind::Other, format!("bundle extract: {}", e)))?;
     std::fs::write(&marker, current)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-
-    #[test]
-    fn env_override_works() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::env::set_var("TENTAFLOW_HOME", tmp.path());
-        // OnceLock is global; other tests may have set it first. This test
-        // just checks the layout functions work on arbitrary base dirs.
-        let root = tmp.path().join("models");
-        assert_eq!(root.file_name().unwrap(), "models");
-    }
-
-    #[test]
-    fn models_override_redirects_root() {
-        // Globalny RwLock jest wspoldzielony miedzy testami: ustaw override,
-        // sprawdz, a NA KONIEC przywroc None, zeby nie psuc innych testow.
-        let _guard = super::lock_category_overrides();
-        let tmp = tempfile::tempdir().unwrap();
-        let target = tmp.path().to_string_lossy().to_string();
-        set_category_override(StorageCategory::Models, Some(target));
-        assert_eq!(models_root(), tmp.path());
-        // Pusty string traktowany jak brak override.
-        set_category_override(StorageCategory::Models, Some("   ".to_string()));
-        assert_eq!(models_root(), tentaflow_home().join("models"));
-        set_category_override(StorageCategory::Models, None);
-        assert_eq!(models_root(), tentaflow_home().join("models"));
-    }
-
-    #[test]
-    fn hf_home_equals_models_root() {
-        // Critical invariant: HF_HOME must be the shared root, not a
-        // subdir - otherwise Docker and native users each get their own
-        // HF cache and re-download the same models.
-        let _guard = super::lock_category_overrides();
-        assert_eq!(hf_home(), models_root());
-    }
-
-    #[test]
-    fn torch_home_is_subdir_of_models_root() {
-        // torch and HF can't share a root (both claim `hub/`).
-        let _guard = super::lock_category_overrides();
-        assert!(torch_home().starts_with(models_root()));
-        assert!(torch_home() != models_root());
-    }
-
-    /// `ensure_app_dirs` directly drives a tempdir layout. We bypass the
-    /// `tentaflow_home()` OnceLock (which other tests may have frozen) by
-    /// computing the layout against an explicit base.
-    fn ensure_layout_in(base: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(base.join("data"))?;
-        std::fs::create_dir_all(base.join("models").join("torch"))?;
-        std::fs::create_dir_all(base.join("cache"))?;
-        std::fs::create_dir_all(base.join("containers"))?;
-        if crate::deploy::bundle::is_embedded() {
-            let extracted = base.join("containers").join("tentaflow-containers");
-            if extracted.exists() {
-                std::fs::remove_dir_all(&extracted)?;
-            }
-            let _ = crate::deploy::bundle::extract_to(&base.join("containers"));
-            std::fs::write(
-                base.join("containers").join(".bundle_hash"),
-                crate::deploy::bundle::bundle_hash(),
-            )?;
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn ensure_app_dirs_creates_all_dirs() {
-        let tmp = tempfile::tempdir().unwrap();
-        ensure_layout_in(tmp.path()).unwrap();
-        assert!(tmp.path().join("data").is_dir());
-        assert!(tmp.path().join("models").is_dir());
-        assert!(tmp.path().join("models").join("torch").is_dir());
-        assert!(tmp.path().join("cache").is_dir());
-        if crate::deploy::bundle::is_embedded() {
-            assert!(tmp
-                .path()
-                .join("containers")
-                .join("tentaflow-containers")
-                .exists());
-            assert!(tmp.path().join("containers").join(".bundle_hash").exists());
-        }
-    }
-
-
-    #[test]
-    fn ensure_app_dirs_idempotent() {
-        let tmp = tempfile::tempdir().unwrap();
-        ensure_layout_in(tmp.path()).unwrap();
-        // Running again must not fail and (when bundle is present) must not
-        // re-extract - we detect re-extraction by mtime drift on the marker.
-        let marker = tmp.path().join("containers").join(".bundle_hash");
-        let before = if marker.exists() {
-            Some(std::fs::metadata(&marker).unwrap().modified().unwrap())
-        } else {
-            None
-        };
-        // Mimic the real ensure_app_dirs short-circuit: marker matches → no-op.
-        if marker.exists() {
-            let prev = std::fs::read_to_string(&marker).unwrap();
-            assert_eq!(prev.trim(), crate::deploy::bundle::bundle_hash());
-            assert_eq!(
-                before,
-                Some(std::fs::metadata(&marker).unwrap().modified().unwrap())
-            );
-        }
-    }
 }

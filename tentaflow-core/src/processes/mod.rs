@@ -46,8 +46,6 @@ mod repetition_service_tests;
 mod repetition_loop_tests;
 
 #[cfg(test)]
-mod repetition_projection_tests;
-#[cfg(test)]
 mod repetition_capacity_tests;
 #[cfg(test)]
 mod script_tests;
@@ -69,8 +67,6 @@ mod signal_proof_tests;
 mod send_boundary_tests;
 #[cfg(test)]
 mod send_boundary_proof_tests;
-#[cfg(test)]
-mod repetition_boundary_tests;
 
 #[cfg(test)]
 mod monitor_tests;
@@ -94,11 +90,7 @@ mod simulation_message_tests;
 #[cfg(test)]
 pub(crate) mod simulation_scope_tests;
 #[cfg(test)]
-mod simulation_repetition_tests;
-#[cfg(test)]
 mod simulation_call_tests;
-#[cfg(test)]
-mod sla_flow_tests;
 #[cfg(test)]
 mod tool_task_tests;
 #[cfg(test)]

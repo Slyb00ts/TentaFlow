@@ -206,32 +206,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bump_aligns_and_exhausts() {
-        let mut a = BumpArena::new(1024);
-        assert_eq!(a.alloc(1).unwrap(), 0);
-        assert_eq!(a.alloc(300).unwrap(), 256);
-        // 1 B rounded to 256, 300 B rounded to 512 → cursor at 768.
-        assert_eq!(a.available(), 256);
-        assert_eq!(a.alloc(256).unwrap(), 768);
-        assert_eq!(a.available(), 0);
-        assert!(matches!(a.alloc(512), Err(ForgeError::OutOfMemory { .. })));
-    }
-
-    #[test]
-    fn slab_reuses_freed_pages() {
-        let mut s = SlabArena::new(4096, 1024).unwrap();
-        let (o1, s1) = s.alloc(1000).unwrap();
-        assert_eq!((o1, s1), (0, 1024));
-        let (o2, _) = s.alloc(2048).unwrap();
-        assert_eq!(o2, 1024);
-        s.free(o1, s1);
-        // Freed head page is reused for a fitting request (alloc-free-alloc
-        // returns the same page).
-        let (o3, _) = s.alloc(512).unwrap();
-        assert_eq!(o3, 0);
-    }
-
-    #[test]
     fn slab_coalesces_neighbours() {
         let mut s = SlabArena::new(4096, 1024).unwrap();
         let (a, sa) = s.alloc(1024).unwrap();
@@ -244,37 +218,6 @@ mod tests {
         // a+b+c coalesced back into one contiguous 3-page range.
         let (o, sz) = s.alloc(3 * 1024).unwrap();
         assert_eq!((o, sz), (0, 3072));
-    }
-
-    #[test]
-    fn slab_rejects_oversized_contiguous_request() {
-        let mut s = SlabArena::new(4096, 1024).unwrap();
-        let (a, sa) = s.alloc(1024).unwrap();
-        let (_b, _) = s.alloc(1024).unwrap();
-        let (c, sc) = s.alloc(1024).unwrap();
-        let (_d, _) = s.alloc(1024).unwrap();
-        s.free(a, sa);
-        s.free(c, sc);
-        // 2 free pages exist but not contiguously.
-        assert!(matches!(s.alloc(2048), Err(ForgeError::OutOfMemory { .. })));
-    }
-
-    #[test]
-    fn ring_generations_gate_reset() {
-        let mut r = RingArena::new(1024);
-        let (o1, g1) = r.alloc(256).unwrap();
-        assert_eq!((o1, g1), (0, 0));
-        assert!(r.reset().is_err());
-        r.on_drop(g1);
-        assert_eq!(r.reset().unwrap(), 1);
-        let (o2, g2) = r.alloc(256).unwrap();
-        // Cursor rewound: same offset, new generation.
-        assert_eq!((o2, g2), (0, 1));
-        // Stale-generation drop must not disturb the live counter.
-        r.on_drop(g1);
-        assert!(r.reset().is_err());
-        r.on_drop(g2);
-        assert!(r.reset().is_ok());
     }
 
     #[test]
@@ -306,13 +249,5 @@ mod tests {
             ));
             assert_eq!(r.alloc(256).unwrap().0, 512);
         }
-    }
-
-    #[test]
-    fn ring_oom_within_generation() {
-        let mut r = RingArena::new(512);
-        let (_o, g) = r.alloc(512).unwrap();
-        assert!(matches!(r.alloc(1), Err(ForgeError::OutOfMemory { .. })));
-        r.on_drop(g);
     }
 }

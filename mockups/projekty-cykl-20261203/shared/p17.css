@@ -1,0 +1,57 @@
+/* ===== File: p17.css - P17 Integracje git: owner rule banner, provider cards, table of differences, deliveries and accounts tables ===== */
+/* Loaded after pj.css; colours only from tokens. */
+.p17-page { padding: 0; }
+.p17-inner { max-width: 1120px; padding: 16px 20px 40px; display: flex; flex-direction: column; gap: 16px; }
+.p17-tablehost { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p17-intro { font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.p17-small { font-size: 12px; font-weight: 600; }
+.p17-mono { font-family: var(--pj-mono); font-size: 12px; font-weight: 600; }
+.p17-end { align-items: flex-end; }
+.p17-bad { color: var(--danger); }
+.pj-tr.p17-row-warn .pj-td.is-first { box-shadow: inset 2px 0 0 var(--warning); }
+
+[data-prov="gitlab"] { --_k: var(--warning); } [data-prov="github"] { --_k: var(--text); }
+.p17-prov { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text-2); }
+.p17-prov .icon { width: 13px; height: 13px; color: var(--_k); }
+
+/* the owner rule: what we take from the provider */
+.p17-rule { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--accent-1) 45%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--accent-1) 9%, var(--bg-2)); }
+.p17-rule > .icon { width: 26px; height: 26px; flex-shrink: 0; color: var(--accent-2); }
+.p17-rule > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.p17-rule b { font-size: 14px; font-weight: 800; color: var(--text); line-height: 1.4; }
+.p17-rule span { font-size: 12px; line-height: 1.55; color: var(--text-2); }
+.p17-rule .btn { flex-shrink: 0; }
+
+.p17-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@container pjwork (max-width: 760px) { .p17-cards { grid-template-columns: minmax(0, 1fr); } .p17-rule { flex-wrap: wrap; } }
+.p17-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); }
+.p17-card-head { display: flex; align-items: center; gap: 10px; }
+.p17-card-head .cell-2 { flex: 1; }
+.p17-card-head b { font-size: 14px; font-weight: 800; }
+.p17-card-ico { width: 34px; height: 34px; flex-shrink: 0; display: grid; place-items: center; border-radius: 9px; color: var(--_k); background: color-mix(in srgb, var(--_k) 14%, var(--bg-3)); }
+.p17-card-ico .icon { width: 17px; height: 17px; }
+.p17-card .pj-props { grid-template-columns: 110px minmax(0, 1fr); }
+
+.p17-sec .pj-sec-title { margin-bottom: 8px; }
+.p17-tablewrap { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); overflow-x: auto; }
+.p17-tablewrap .pj-matrix th { padding: 9px 12px; background: var(--bg-2); }
+.p17-tablewrap .pj-matrix td { padding: 9px 12px; color: var(--text-2); }
+.p17-tablewrap .pj-matrix td b { color: var(--text); font-weight: 700; }
+.p17-diff tr.is-own td { background: color-mix(in srgb, var(--accent-1) 5%, transparent); }
+.p17-events tr.is-off td { color: var(--text-3); }
+.p17-events .toggle { padding: 0; }
+.p17-foot { margin-top: 8px; font-size: 11px; color: var(--text-3); }
+.p17-foot .pj-link { font-size: 11px; }
+
+.p17-mini { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--pj-line); font-size: 12px; }
+.p17-mini .st { align-self: flex-start; }
+
+.p17-choices { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.p17-choice { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color var(--dur-fast) var(--ease); }
+.p17-choice:hover { border-color: var(--border-hover); }
+.p17-choice > .icon { width: 18px; height: 18px; color: var(--accent-2); flex-shrink: 0; }
+.p17-choice b { font-size: 13px; }
+.p17-choice .cell-sub { white-space: normal; }
+.p17-tablehost .pj-td .btn { white-space: nowrap; }
+.p17-mini { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.p17-mini .pj-muted { flex-basis: 100%; }

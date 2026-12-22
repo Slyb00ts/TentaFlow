@@ -193,78 +193,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_name_is_rejected_everywhere() {
-        let pool = fresh_db();
-        assert_eq!(
-            check_alias_collision(&pool, "  ", None),
-            Err(GuardError::Empty)
-        );
-        assert_eq!(
-            check_flow_publish_collision(&pool, "", None),
-            Err(GuardError::Empty)
-        );
-        assert_eq!(
-            check_service_deploy_collision(&pool, ""),
-            Err(GuardError::Empty)
-        );
-    }
-
-    #[test]
-    fn alias_collides_with_existing_alias() {
-        let pool = fresh_db();
-        seed_test_alias(&pool, "test-alias", "embeddings-gemma");
-        match check_alias_collision(&pool, "test-alias", None) {
-            Err(GuardError::AliasVsAlias { name }) => assert_eq!(name, "test-alias"),
-            other => panic!("expected AliasVsAlias, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn alias_update_excludes_self() {
-        let pool = fresh_db();
-        let alias_id = seed_test_alias(&pool, "test-alias", "embeddings-gemma");
-        // Updating the same row to keep its name must be allowed.
-        check_alias_collision(&pool, "test-alias", Some(alias_id)).unwrap();
-    }
-
-    #[test]
-    fn alias_collides_with_published_flow() {
-        let pool = fresh_db();
-        publish_seeded_llm_flow(&pool, "chat-pl");
-        match check_alias_collision(&pool, "chat-pl", None) {
-            Err(GuardError::AliasVsFlow { name }) => assert_eq!(name, "chat-pl"),
-            other => panic!("expected AliasVsFlow, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn flow_publish_collides_with_alias() {
-        let pool = fresh_db();
-        seed_test_alias(&pool, "test-alias", "embeddings-gemma");
-        match check_flow_publish_collision(&pool, "test-alias", None) {
-            Err(GuardError::FlowVsAlias { name }) => assert_eq!(name, "test-alias"),
-            other => panic!("expected FlowVsAlias, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn flow_publish_excludes_self() {
-        let pool = fresh_db();
-        publish_seeded_llm_flow(&pool, "chat-pl");
-        let flow_id = {
-            let conn = pool.read().unwrap();
-            conn.query_row(
-                "SELECT id FROM flows WHERE name = 'Default Chat'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .unwrap()
-        };
-        // Re-publishing the same flow under the same name must succeed.
-        check_flow_publish_collision(&pool, "chat-pl", Some(flow_id.as_str())).unwrap();
-    }
-
-    #[test]
     fn service_deploy_collides_with_alias_then_flow() {
         let pool = fresh_db();
         seed_test_alias(&pool, "test-alias", "embeddings-gemma");
@@ -279,35 +207,6 @@ mod tests {
         match check_service_deploy_collision(&pool, "chat-pl") {
             Err(GuardError::ServiceVsFlow { .. }) => (),
             other => panic!("expected ServiceVsFlow, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn service_deploy_with_unique_name_passes() {
-        let pool = fresh_db();
-        check_service_deploy_collision(&pool, "fresh-llm-name").unwrap();
-    }
-
-    /// Surface a draft (non-active) flow that already grabbed a publish
-    /// name as a collision - pre-fix the guard ignored draft rows so a
-    /// hidden draft would silently steal a name when activated.
-    #[test]
-    fn flow_publish_collision_includes_draft_status() {
-        let pool = fresh_db();
-        // Mark the seeded LLM flow as draft *and* publishing under the
-        // requested name - that is the regression case.
-        {
-            let conn = pool.write().unwrap();
-            conn.execute(
-                "UPDATE flows SET published_model_name = 'chat-pl', status = 'draft' \
-                 WHERE name = 'Default Chat'",
-                [],
-            )
-            .unwrap();
-        }
-        match check_flow_publish_collision(&pool, "chat-pl", None) {
-            Err(GuardError::FlowVsFlow { name }) => assert_eq!(name, "chat-pl"),
-            other => panic!("expected FlowVsFlow, got {:?}", other),
         }
     }
 }

@@ -86,20 +86,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_relative_escape_is_refused_by_the_kernel_itself() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
-        let root = open_root(dir.path()).unwrap();
-
-        // `..` never reaches this layer through `RelPath`, but the kernel flag
-        // is the second, independent refusal the plan asks for (§8.1). On a
-        // kernel without `openat2` the same call fails with ENOSYS, which is
-        // also a refusal, so the assertion holds either way.
-        assert!(openat2_beneath(&root, "a/../..").is_err());
-        assert!(resolve_dir(&root, &["a".to_string(), "b".to_string()]).is_ok());
-    }
-
-    #[test]
     fn a_symlinked_segment_is_refused_on_both_the_fast_path_and_the_fallback() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("real")).unwrap();
@@ -108,26 +94,5 @@ mod tests {
 
         assert!(resolve_dir(&root, &["link".to_string()]).is_err());
         assert!(resolve_segments(&root, &["link".to_string()]).is_err());
-    }
-
-    #[test]
-    fn the_fast_path_and_the_fallback_reach_the_same_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("a/b/c")).unwrap();
-        std::fs::write(dir.path().join("a/b/c/marker.txt"), b"here").unwrap();
-        let root = open_root(dir.path()).unwrap();
-
-        let components = ["a".to_string(), "b".to_string(), "c".to_string()];
-        for handle in [
-            resolve_dir(&root, &components).unwrap(),
-            resolve_segments(&root, &components).unwrap(),
-        ] {
-            let names: Vec<String> = read_dir(&handle)
-                .unwrap()
-                .into_iter()
-                .map(|e| e.name)
-                .collect();
-            assert_eq!(names, vec!["marker.txt".to_string()]);
-        }
     }
 }

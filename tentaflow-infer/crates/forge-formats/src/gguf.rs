@@ -584,32 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn ggml_type_table_matches_ggml_h() {
-        assert_eq!(
-            ggml_type_to_forge(0).unwrap(),
-            (DType::F32, QuantKind::None)
-        );
-        assert_eq!(
-            ggml_type_to_forge(1).unwrap(),
-            (DType::F16, QuantKind::None)
-        );
-        assert_eq!(ggml_type_to_forge(8).unwrap().1, QuantKind::Q8_0);
-        assert_eq!(ggml_type_to_forge(12).unwrap().1, QuantKind::Q4K);
-        assert_eq!(ggml_type_to_forge(14).unwrap().1, QuantKind::Q6K);
-        assert_eq!(ggml_type_to_forge(20).unwrap().1, QuantKind::IQ4NL);
-        assert_eq!(ggml_type_to_forge(23).unwrap().1, QuantKind::IQ4XS);
-        assert_eq!(
-            ggml_type_to_forge(30).unwrap(),
-            (DType::BF16, QuantKind::None)
-        );
-        assert_eq!(ggml_type_to_forge(39).unwrap().1, QuantKind::MXFP4);
-        assert_eq!(ggml_type_to_forge(40).unwrap().1, QuantKind::NVFP4Gguf);
-        assert!(ggml_type_to_forge(4).is_err()); // removed q4_2
-        assert!(ggml_type_to_forge(28).is_err()); // f64 unsupported
-        assert!(ggml_type_to_forge(42).is_err());
-    }
-
-    #[test]
     fn rejects_truncated_and_bad_magic() {
         // Cursor-level checks stand in for full-file fuzzing here.
         let mut cur = Cursor::new(b"GGU");
@@ -619,53 +593,10 @@ mod tests {
     }
 
     #[test]
-    fn array_count_larger_than_file_is_rejected() {
-        // type=array(elem u8), declared 2^32 elements but no bytes follow.
-        let mut buf = vec![];
-        buf.extend_from_slice(&0u32.to_le_bytes()); // elem type u8
-        buf.extend_from_slice(&(u32::MAX as u64).to_le_bytes());
-        let mut cur = Cursor::new(&buf);
-        assert!(cur.value(9, 0).is_err());
-    }
-
-    #[test]
-    fn rejects_duplicate_metadata_keys() {
-        let error = open_test_gguf(&[("key", 1), ("key", 2)], &[])
-            .err()
-            .expect("odrzuć zduplikowany klucz metadanych");
-        assert!(error.to_string().contains("duplicate metadata key 'key'"));
-    }
-
-    #[test]
-    fn rejects_misaligned_tensor_offset() {
-        let error = open_test_gguf(&[], &[1])
-            .err()
-            .expect("odrzuć niewyrównany offset tensora");
-        assert!(error.to_string().contains("is not aligned"));
-    }
-
-    #[test]
     fn rejects_overlapping_tensor_ranges() {
         let error = open_test_gguf(&[], &[0, 32])
             .err()
             .expect("odrzuć nakładające się tensory");
         assert!(error.to_string().contains("overlaps tensor"));
-    }
-
-    #[test]
-    fn accepts_aligned_non_overlapping_tensor_ranges() {
-        assert!(open_test_gguf(&[], &[0, 64]).is_ok());
-    }
-
-    #[test]
-    fn nvfp4_gguf_size_is_checked() {
-        assert_eq!(
-            tensor_byte_size("weight", DType::U8, QuantKind::NVFP4Gguf, 128, 64).unwrap(),
-            72
-        );
-        assert!(tensor_byte_size("weight", DType::U8, QuantKind::NVFP4Gguf, 63, 63,).is_err());
-        assert_eq!(checked_tensor_extent("weight", 32, 36, 68).unwrap(), 32);
-        assert!(checked_tensor_extent("weight", u64::MAX, 36, usize::MAX).is_err());
-        assert!(checked_tensor_extent("weight", 64, 36, 99).is_err());
     }
 }

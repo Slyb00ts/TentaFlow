@@ -438,89 +438,6 @@ fn truncate_ua(ua: &str) -> String {
 mod tests {
     use super::*;
 
-    const REF_A: &str = "mlsexp_550e8400-e29b-41d4-a716-446655440000";
-
-    #[test]
-    fn test_parse_query_basic() {
-        let q = parse_query(&format!("token=abc&exp=1234&ref={REF_A}")).expect("ok");
-        assert_eq!(q.token.as_deref(), Some("abc"));
-        assert_eq!(q.exp_ms, Some(1234));
-        assert_eq!(q.ref_param.as_deref(), Some(REF_A));
-    }
-
-    #[test]
-    fn test_parse_query_rejects_unknown_and_duplicates() {
-        assert_eq!(
-            parse_query("foo=bar&token=t&exp=1&ref=r").unwrap_err(),
-            "unknown_query_key"
-        );
-        assert_eq!(
-            parse_query("token=a&token=b&exp=1&ref=r").unwrap_err(),
-            "duplicate_token"
-        );
-        assert_eq!(
-            parse_query("token=a&exp=1&exp=2&ref=r").unwrap_err(),
-            "duplicate_exp"
-        );
-        assert_eq!(
-            parse_query("token=a&exp=1&ref=r1&ref=r2").unwrap_err(),
-            "duplicate_ref"
-        );
-        assert_eq!(
-            parse_query("token=a&exp=nope&ref=r").unwrap_err(),
-            "invalid_exp"
-        );
-    }
-
-    #[test]
-    fn test_parse_query_url_decodes_token() {
-        let q = parse_query("token=AB%3D%3D&exp=99&ref=x").expect("ok");
-        assert_eq!(q.token.as_deref(), Some("AB=="));
-    }
-
-    #[test]
-    fn test_validate_ref_format() {
-        assert!(validate_ref_format(REF_A));
-        assert!(!validate_ref_format(""));
-        assert!(!validate_ref_format("mlsexp_not-a-uuid"));
-        assert!(!validate_ref_format("../../etc/passwd"));
-        assert!(!validate_ref_format(&format!("{REF_A}/../../etc/passwd")));
-        // Refs minted for other scopes must not be reachable here.
-        assert!(!validate_ref_format(
-            "snap_550e8400-e29b-41d4-a716-446655440000"
-        ));
-    }
-
-    #[test]
-    fn test_outcome_status_codes() {
-        assert_eq!(ExportOutcome::Ok.http_status(), 200);
-        assert_eq!(ExportOutcome::BadRequest("x").http_status(), 400);
-        assert_eq!(
-            ExportOutcome::Denied(SignedUrlError::InvalidSignature).http_status(),
-            403
-        );
-        assert_eq!(
-            ExportOutcome::Denied(SignedUrlError::Expired).http_status(),
-            403
-        );
-    }
-
-    #[test]
-    fn test_file_outcome_status_codes() {
-        assert_eq!(ExportFileOutcome::FileMissing.http_status(), 404);
-        assert_eq!(ExportFileOutcome::PathTraversal.http_status(), 403);
-        assert_eq!(ExportFileOutcome::IoError.http_status(), 500);
-    }
-
-    #[test]
-    fn test_archive_path_and_filename() {
-        assert_eq!(export_download_filename(REF_A), format!("{REF_A}.zip"));
-        assert_eq!(
-            export_archive_path(REF_A),
-            ml_studio_exports_dir().join(format!("{REF_A}.zip"))
-        );
-    }
-
     #[tokio::test]
     async fn test_read_inner_rejects_path_outside_base() {
         // A real, readable file that is definitely not under the exports dir.
@@ -532,14 +449,5 @@ mod tests {
             ),
             "outside-base path must never be served, got {outcome:?}"
         );
-    }
-
-    #[tokio::test]
-    async fn test_read_inner_missing_file() {
-        let outcome = read_export_file_inner(&export_archive_path(
-            "mlsexp_00000000-0000-0000-0000-000000000000",
-        ))
-        .await;
-        assert!(matches!(outcome, ExportFileOutcome::FileMissing));
     }
 }

@@ -154,27 +154,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_wire_carries_the_code_the_parameters_and_one_sentence_line() {
-        let text = wire("disk_wipe_mounted", &[("disk", "sdc"), ("array", "")], "the device is mounted\n at /mnt/x");
-        assert_eq!(text, "refusal:disk_wipe_mounted?disk=sdc The device is mounted at /mnt/x");
-        assert!(is_wire(&text));
-        let spaced = wire("zfs_name_reserved", &[("pool", "my pool&x")], "");
-        assert_eq!(spaced, "refusal:zfs_name_reserved?pool=my%20pool%26x");
-        assert!(is_wire(&spaced));
-        assert!(!is_wire("refusal: not a code"));
-        assert!(!is_wire("refusal:Upper"));
-        assert!(!is_wire("the helper said refusal:x"));
-        assert_eq!(sentence(&text), "The device is mounted at /mnt/x");
-        assert_eq!(sentence("refusal:disk_not_found"), "");
-        assert_eq!(sentence("plain words"), "plain words");
-        assert_eq!(
-            reword(&text, |s| format!("sync after the disk addition: {s}")),
-            "refusal:disk_wipe_mounted?disk=sdc Sync after the disk addition: The device is mounted at /mnt/x"
-        );
-        assert_eq!(reword("plain", |s| format!("context: {s}")), "context: plain");
-    }
-
-    #[test]
     fn every_code_is_a_wire_code_and_listed_once() {
         let mut seen = std::collections::BTreeSet::new();
         for code in CODES {

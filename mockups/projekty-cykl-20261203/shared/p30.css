@@ -1,0 +1,114 @@
+/* ===== File: p30.css - P30 Szanse: KPI strip, signal box, board of stages with draggable deal cards, deal panel, "Przekaż do realizacji" window ===== */
+/* Only what pj.css does not give; colours come from the tokens. */
+.p30-meta b { color: var(--text-2); font-weight: 700; }
+@container pjwork (max-width: 760px) { .p30-seg-l, .p30-meta { display: none; } }
+
+.p30-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.p30-head { flex: 0 0 auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 0; }
+.p30-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.p30-kpis .pj-kpi { padding: 9px 12px; }
+.p30-kpis .pj-kpi-value { font-size: 22px; }
+@container pjwork (max-width: 760px) { .p30-kpis .pj-kpi-sub { display: none; } .p30-kpis .pj-kpi-value { font-size: 18px; } }
+@container pjwork (max-width: 520px) { .p30-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.p30-signal .pj-box-title .icon { color: var(--warning); }
+.p30-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+
+/* Board: columns share the width; below 200 px each the board scrolls sideways inside the body, never the page */
+.p30-board { flex: 1; min-height: 0; display: flex; gap: 10px; padding: 12px 14px 14px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p30-col { flex: 1 1 0; min-width: 132px; display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.p30-col.has-cards { flex-grow: 2.2; min-width: 232px; }
+.p30-col.is-over { border-color: var(--accent-1); background: var(--pj-tint); }
+.p30-col-head { flex: 0 0 36px; display: flex; align-items: center; gap: 7px; padding: 0 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.p30-col-sum { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.p30-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); flex-shrink: 0; }
+.p30-dot[data-tone="info"] { background: var(--info); } .p30-dot[data-tone="accent"] { background: var(--accent-2); }
+.p30-dot[data-tone="ok"] { background: var(--success); } .p30-dot[data-tone="bad"] { background: var(--danger); }
+.p30-col-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 8px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p30-col-empty { padding: 14px 8px; border: 1px dashed var(--border); border-radius: 8px; font-size: 11px; line-height: 1.5; color: var(--text-3); text-align: center; }
+
+.p30-card { --_k: var(--info); }
+.p30-card[data-stage="lead"] { --_k: var(--text-3); } .p30-card[data-stage="commit"] { --_k: var(--accent-2); }
+.p30-card[data-stage="wygrana"] { --_k: var(--success); } .p30-card[data-stage="przegrana"] { --_k: var(--danger); }
+.p30-card:focus-visible { outline: 2px solid var(--accent-1); outline-offset: 1px; }
+.p30-card.is-drag { opacity: .45; }
+.p30-card .pj-card-top .icon { width: 12px; height: 12px; }
+.p30-co { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-weight: 600; }
+.p30-val { display: flex; align-items: baseline; gap: 4px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.p30-val b { font-size: 17px; font-weight: 800; color: var(--text); letter-spacing: -.01em; }
+.p30-prob { padding: 1px 6px; border-radius: 8px; background: var(--bg-3); color: var(--text-2); font-weight: 700; font-size: 11px; }
+.p30-offer { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-2); min-width: 0; }
+.p30-offer .icon { width: 12px; height: 12px; flex-shrink: 0; color: var(--text-3); }
+.p30-offer.is-wait { color: var(--warning); } .p30-offer.is-wait .icon { color: var(--warning); }
+.p30-offer.is-ok { color: var(--success); } .p30-offer.is-ok .icon { color: var(--success); }
+.p30-next { display: flex; align-items: center; gap: 6px; padding: 5px 7px; border-radius: 6px; background: var(--bg-3); font-size: 11px; color: var(--text-2); min-width: 0; }
+.p30-next .icon { width: 12px; height: 12px; flex-shrink: 0; color: var(--accent-2); }
+.p30-next span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p30-team { display: inline-flex; }
+.p30-team .pj-av { margin-left: -2px; box-shadow: 0 0 0 2px var(--bg-card); }
+.p30-weighted { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.p30-list { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: 10px; }
+.p30-small { font-size: 12px; font-weight: 500; }
+.p30-elsewhere { width: min(520px, 100%); display: flex; flex-direction: column; gap: 2px; margin-top: 4px; border: 1px solid var(--border); border-radius: var(--radius); padding: 4px; text-align: left; }
+
+/* Deal panel */
+.p30-ctx-val { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.p30-ctx-val > div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-card); min-width: 0; }
+.p30-ctx-val b { font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p30-ctx-val small { font-size: 11px; font-weight: 600; color: var(--text-3); }
+.p30-person { cursor: default; min-height: 40px; }
+.p30-person:hover { background: transparent; }
+.p30-nextbox .pj-box-title .icon { color: var(--accent-2); }
+.p30-page-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.p30-hint { margin-top: 10px; grid-column: auto; }
+
+/* "Przekaż do realizacji": preview of the changes, grouped by the application that owns them */
+.p30-hintro { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 14px; padding: 9px 12px; border-radius: var(--radius); background: var(--pj-tint); font-size: 12px; line-height: 1.55; color: var(--text-2); }
+.p30-hintro .icon { width: 15px; height: 15px; flex-shrink: 0; margin-top: 1px; color: var(--accent-2); }
+.p30-hgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.p30-hgrid > .p30-hsec:first-child, .p30-hgrid > .p30-hsec:nth-child(2) { grid-column: span 1; }
+.p30-hgrid > .p30-hsec:last-child { grid-column: 1 / -1; }
+@container pjframe (max-width: 1099px) { .p30-hgrid { grid-template-columns: minmax(0, 1fr); } }
+.p30-hsec { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); min-width: 0; }
+.p30-hsec > header { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--pj-line); font-size: 13px; }
+.p30-hsec > header .icon { width: 14px; height: 14px; color: var(--accent-2); }
+.p30-hnum { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--bg-3); font-size: 10px; font-weight: 800; color: var(--text-2); }
+.p30-owner { font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+.p30-hbody { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; font-size: 12px; }
+.p30-opts { margin-top: 0; }
+.p30-diff, .p30-sub { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.p30-diff-t { font-size: 12px; color: var(--text); line-height: 1.45; }
+.p30-diff .cell-sub, .p30-sub .cell-sub { white-space: normal; line-height: 1.45; }
+.p30-diff-mark { flex: 0 0 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; font: 700 12px var(--pj-mono); background: var(--bg-3); color: var(--text-2); }
+.p30-diff-mark .icon { width: 11px; height: 11px; }
+.p30-diff[data-mark="add"] .p30-diff-mark, .p30-diff-mark[data-mark="add"] { background: color-mix(in srgb, var(--success) 16%, transparent); color: var(--success); }
+.p30-diff[data-mark="change"] .p30-diff-mark { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+.p30-diff[data-mark="link"] .p30-diff-mark { background: color-mix(in srgb, var(--info) 16%, transparent); color: var(--info); }
+.p30-diff[data-mark="freeze"] .p30-diff-mark { background: color-mix(in srgb, var(--accent-1) 18%, transparent); color: var(--accent-2); }
+.p30-subform { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+.p30-subform label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-3); }
+.p30-subform .input, .p30-subform .select { font-size: 12px; padding: 4px 8px; width: 150px; }
+.p30-subform .p30-key-in { width: 64px; font-family: var(--pj-mono); text-transform: uppercase; }
+.p30-teamtab .select { font-size: 12px; padding: 3px 8px; }
+.p30-budget { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.p30-budget > div { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; border-radius: 8px; background: var(--bg-3); min-width: 0; }
+.p30-budget b { font-size: 13px; font-variant-numeric: tabular-nums; }
+.p30-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 12px; }
+.p30-file { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 2px; font-size: 12px; cursor: pointer; }
+.p30-file input { accent-color: var(--accent-1); }
+.p30-file .icon { width: 14px; height: 14px; color: var(--text-3); flex-shrink: 0; }
+.p30-file .cell-title { flex: 1; min-width: 0; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p30-foot-note { font-size: 12px; color: var(--text-3); }
+.window-foot .pj-spacer { flex: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .p30-col, .p30-card { transition: none; }
+}
+.p30-close { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* narrow work area: empty stages fold into slim labelled strips, so the stages with deals keep their width (drops still land on them) */
+@container pjwork (max-width: 1020px) {
+  .p30-col:not(.has-cards) { flex: 0 0 46px; min-width: 46px; }
+  .p30-col:not(.has-cards) .p30-col-head { flex: 1; flex-direction: column; justify-content: flex-start; gap: 8px; padding: 10px 0; border-bottom: 0; }
+  .p30-col:not(.has-cards) .p30-col-head b { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+  .p30-col:not(.has-cards) .p30-col-head .pj-spacer, .p30-col:not(.has-cards) .p30-col-sum, .p30-col:not(.has-cards) .p30-col-body { display: none; }
+}

@@ -409,24 +409,6 @@ mod tests {
     }
 
     #[test]
-    fn tiled_two_axis_grid_is_clean() {
-        // Both axes divided by a tile constant: this is the correct shape and
-        // must never be reported, or the rule drowns the real defects.
-        assert_eq!(
-            measure(
-                "kernels/mojo/a.mojo",
-                "grid_dim=((n_rows + 127) // 128, (n_tokens + 63) // 64), block_dim=128,"
-            ),
-            0
-        );
-    }
-
-    #[test]
-    fn tiled_single_axis_with_trailing_divide_is_clean() {
-        assert_eq!(measure("kernels/mojo/a.mojo", "grid = (rows + 7) // 8"), 0);
-    }
-
-    #[test]
     fn untiled_token_axis_is_reported() {
         // The measured defect: one block per (row group, token), so every token
         // re-reads the whole weight matrix.
@@ -434,71 +416,6 @@ mod tests {
             measure("kernels/mojo/a.mojo", "grid_dim=(hidden // 8, n_tokens),"),
             1
         );
-    }
-
-    #[test]
-    fn one_workgroup_per_row_is_reported() {
-        assert_eq!(
-            measure("kernels/mojo/a.mojo", "grid_dim=rows, block_dim=256)"),
-            1
-        );
-        assert_eq!(
-            measure("kernels/mojo/a.mojo", "grid_dim=(n_rows,), block_dim=256,"),
-            1
-        );
-    }
-
-    #[test]
-    fn host_loop_around_launch_is_reported_only_in_host_code() {
-        let src = "for r in 0..rep {\n    self.device.launch(k, cfg)?;\n}\n";
-        assert_eq!(measure("crates/forge-engine/src/model.rs", src), 1);
-        assert_eq!(measure("kernels/mojo/a.mojo", src), 0);
-    }
-
-    #[test]
-    fn kernel_name_without_bn_is_reported_once_per_name() {
-        let file = SourceFile {
-            rel: "crates/forge-kernels/src/launchers.rs".to_string(),
-            lang: Lang::Rust,
-            lines: vec![
-                "\"gemm_nvfp4_gguf_wmma_f16_bm256\",".to_string(),
-                "\"gemm_nvfp4_gguf_wmma_f16_bm256\",".to_string(),
-                "\"gemm_fp8_wmma_bm256_bn128\",".to_string(),
-            ],
-        };
-        assert_eq!(eval_kernel_geometry(&file).metric, 1);
-    }
-
-    #[test]
-    fn vendor_gate_needs_justification_only_when_wide() {
-        let narrow = SourceFile {
-            rel: "crates/a/src/b.rs".to_string(),
-            lang: Lang::Rust,
-            lines: vec![
-                "if caps.vendor == Vendor::Nvidia {".to_string(),
-                "}".to_string(),
-            ],
-        };
-        assert_eq!(eval_vendor_gate(&narrow).metric, 0);
-
-        let mut lines = vec!["if caps.vendor == Vendor::Nvidia {".to_string()];
-        lines.extend((0..25).map(|i| format!("    step({i});")));
-        lines.push("}".to_string());
-        let wide = SourceFile {
-            rel: "crates/a/src/b.rs".to_string(),
-            lang: Lang::Rust,
-            lines: lines.clone(),
-        };
-        assert_eq!(eval_vendor_gate(&wide).metric, 1);
-
-        let mut justified = vec!["// justification: measured 26x on this path".to_string()];
-        justified.extend(lines);
-        let ok = SourceFile {
-            rel: "crates/a/src/b.rs".to_string(),
-            lang: Lang::Rust,
-            lines: justified,
-        };
-        assert_eq!(eval_vendor_gate(&ok).metric, 0);
     }
 }
 

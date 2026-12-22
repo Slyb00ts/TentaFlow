@@ -301,15 +301,3 @@ export function createNodeLink(screen, { transport = ApiBinary, setTimer = setTi
     },
   };
 }
-
-// Exported for the tests: the words the card is made of, in the reader's
-// language, so a missing key fails a test instead of printing itself.
-export const NODE_LINK_KEYS = [
-  'unreachable.title', 'unreachable.title_unnamed', 'unreachable.heading', 'unreachable.desc', 'unreachable.desc_unnamed',
-  'unreachable.keep', 'unreachable.keep_unnamed', 'unreachable.retry_line', 'unreachable.retry_in', 'unreachable.retry_attempt',
-  'unreachable.btn_fleet', 'unreachable.btn_refresh', 'unreachable.btn_retry', 'unreachable.log_manual',
-  'unreachable.error', 'unreachable.log_lost', 'unreachable.log_lost_unnamed',
-  'unreachable.log_no_answer', 'unreachable.log_no_answer_unnamed', 'unreachable.log_restored',
-  'unreachable.log_mesh_connected', 'unreachable.log_mesh_connected_unnamed',
-  'unreachable.log_mesh_offline', 'unreachable.log_mesh_offline_unnamed',
-];

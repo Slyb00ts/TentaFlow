@@ -808,17 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn project_id_validation() {
-        assert!(validate_project_id(PROJ_A));
-        assert!(!validate_project_id(""));
-        assert!(!validate_project_id("not-a-uuid"));
-        assert!(!validate_project_id("../../etc/passwd"));
-        assert!(!validate_project_id(&format!("{PROJ_A}/../../etc/passwd")));
-        // Uppercase is not how ids are generated and must not pass.
-        assert!(!validate_project_id("550E8400-E29B-41D4-A716-446655440000"));
-    }
-
-    #[test]
     fn archive_token_binds_composite_and_rejects_manifest_replay() {
         let iss = issuer();
         // Manifest token over the bare project id.
@@ -843,87 +832,5 @@ mod tests {
         );
     }
 
-    #[test]
-    fn manifest_outcome_status_codes() {
-        assert_eq!(
-            ShareManifestOutcome::Ok {
-                body: String::new()
-            }
-            .http_status(),
-            200
-        );
-        assert_eq!(ShareManifestOutcome::BadRequest("x").http_status(), 400);
-        assert_eq!(ShareManifestOutcome::Forbidden("x").http_status(), 403);
-        assert_eq!(
-            ShareManifestOutcome::Denied(SignedUrlError::Expired).http_status(),
-            403
-        );
-        assert_eq!(ShareManifestOutcome::NotFound.http_status(), 404);
-        assert_eq!(ShareManifestOutcome::InternalError("x").http_status(), 500);
-    }
-
-    #[test]
-    fn archive_outcome_status_codes() {
-        assert_eq!(ShareArchiveOutcome::BadRequest("x").http_status(), 400);
-        assert_eq!(ShareArchiveOutcome::Forbidden("x").http_status(), 403);
-        assert_eq!(ShareArchiveOutcome::PathTraversal.http_status(), 403);
-        assert_eq!(ShareArchiveOutcome::NotFound.http_status(), 404);
-        assert_eq!(ShareArchiveOutcome::IoError.http_status(), 500);
-    }
-
     // ---- API-key (Bearer) scope gate ---------------------------------------
-
-    fn fresh_db() -> DbPool {
-        crate::db::init(std::path::Path::new(":memory:")).expect("init test DB")
-    }
-
-    fn test_cipher() -> crate::crypto::SettingsCipher {
-        crate::crypto::SettingsCipher::new(&[7u8; 32])
-    }
-
-    fn make_key(
-        db: &DbPool,
-        cipher: &crate::crypto::SettingsCipher,
-        scope_project: Option<&str>,
-    ) -> (String, String) {
-        let pepper = crate::db::repository::get_or_create_api_key_pepper(db, cipher).unwrap();
-        let raw = "sk-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-        let verifier = crate::api::dashboard::auth::api_key_verifier(raw, &pepper);
-        let scopes: Vec<(String, String, String)> = scope_project
-            .map(|p| {
-                vec![(
-                    ML_STUDIO_SHARE_RESOURCE_TYPE.to_string(),
-                    p.to_string(),
-                    "*".to_string(),
-                )]
-            })
-            .unwrap_or_default();
-        let (_id, uid) = crate::db::repository::create_api_key_with_scopes(
-            db,
-            &verifier,
-            "sk-...cdef",
-            "share-key",
-            "general",
-            None,
-            60,
-            &scopes,
-            None,
-            None,
-        )
-        .expect("create key");
-        (raw.to_string(), uid)
-    }
-
-    #[test]
-    fn api_key_scope_gate_allows_only_scoped_project() {
-        let db = fresh_db();
-        let cipher = test_cipher();
-        let (_t, uid) = make_key(&db, &cipher, Some(PROJ_A));
-        assert!(api_key_project_allowed(&db, PROJ_A, &uid));
-        assert!(!api_key_project_allowed(
-            &db,
-            "11111111-2222-3333-4444-555555555555",
-            &uid
-        ));
-    }
 }

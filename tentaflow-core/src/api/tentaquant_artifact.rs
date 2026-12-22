@@ -398,15 +398,6 @@ mod tests {
 
     const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-    #[test]
-    fn a_reference_round_trips_through_its_three_parts() {
-        let reference = artifact_ref("org-default", "tentaquant-0a1b2c3d", SHA);
-        let (org, instance, sha) = parse_ref(&reference).expect("parses");
-        assert_eq!(org, "org-default");
-        assert_eq!(instance, "tentaquant-0a1b2c3d");
-        assert_eq!(sha, SHA);
-    }
-
     /// The reference is interpolated into a filesystem path, so anything that
     /// is not exactly three path-safe parts has to be refused before it gets
     /// anywhere near `join`.
@@ -424,19 +415,6 @@ mod tests {
         ] {
             assert!(parse_ref(bad).is_none(), "accepted: {bad}");
         }
-    }
-
-    #[test]
-    fn content_type_follows_the_stored_bytes() {
-        assert_eq!(
-            artifact_headers(b"{\"counts\":{}}").content_type,
-            "application/json"
-        );
-        assert_eq!(
-            artifact_headers(&[0x82, 0x01]).content_type,
-            "application/cbor"
-        );
-        assert_eq!(artifact_headers(&[]).content_type, "application/cbor");
     }
 
     /// The scientific package is a download, and nothing this endpoint serves

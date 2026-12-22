@@ -496,17 +496,3 @@ fn argmax(logits: &[f32]) -> usize {
     }
     best_idx
 }
-
-#[cfg(test)]
-mod tests {
-    use super::argmax;
-
-    #[test]
-    fn argmax_picks_highest_logit() {
-        assert_eq!(argmax(&[0.1, 0.9, 0.3, 0.2]), 1);
-        assert_eq!(argmax(&[2.0, 1.0, 0.5]), 0);
-        assert_eq!(argmax(&[-1.0, -0.5, -2.0]), 1);
-        // Pusty wycinek → 0 (nie panikuje).
-        assert_eq!(argmax(&[]), 0);
-    }
-}

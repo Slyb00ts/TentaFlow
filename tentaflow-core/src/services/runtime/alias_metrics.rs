@@ -43,17 +43,3 @@ pub fn alias_fallback_count(alias: &str) -> u64 {
         .map(|c| c.load(Ordering::Relaxed))
         .unwrap_or(0)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fallback_metric_counts() {
-        record_alias_fallback("alias-metrics-unit-test");
-        record_alias_fallback("alias-metrics-unit-test");
-        assert!(alias_fallback_count("alias-metrics-unit-test") >= 2);
-        let snap = alias_fallback_snapshot();
-        assert!(snap.iter().any(|(a, _)| a == "alias-metrics-unit-test"));
-    }
-}

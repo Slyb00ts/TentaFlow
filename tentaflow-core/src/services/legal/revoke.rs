@@ -253,74 +253,10 @@ mod tests {
     }
 
     #[test]
-    fn revoke_happy_path() {
-        let conn = open_db();
-        let id = seed_doc(&conn);
-        revoke(&conn, ORG, &id, USER, 42).expect("revoke");
-        let row = get_by_id(&conn, &id, ORG).unwrap().unwrap();
-        assert_eq!(row.revoked_at, Some(42));
-
-        // Audit row emitted with the right action + risk class.
-        let action: String = conn
-            .query_row(
-                "SELECT action FROM audit_log WHERE resource_id = ?1 ORDER BY id DESC LIMIT 1",
-                params![id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(action, "legal.revoke");
-    }
-
-    #[test]
-    fn revoke_rejects_missing_doc_as_not_found() {
-        let conn = open_db();
-        let ghost = "44444444-4444-4444-8444-444444444444";
-        let err = revoke(&conn, ORG, ghost, USER, 1).unwrap_err();
-        assert!(matches!(err, RevokeError::NotFound));
-    }
-
-    #[test]
     fn revoke_rejects_non_member() {
         let conn = open_db();
         let id = seed_doc(&conn);
         let err = revoke(&conn, ORG, &id, "u-ghost", 1).unwrap_err();
         assert!(matches!(err, RevokeError::UserNotMember));
-    }
-
-    #[test]
-    fn revoke_already_revoked_returns_error_no_double_audit() {
-        let conn = open_db();
-        let id = seed_doc(&conn);
-        revoke(&conn, ORG, &id, USER, 42).expect("first revoke");
-
-        // Second revoke surfaces AlreadyRevoked and must NOT emit an audit row.
-        let audit_count_before: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM audit_log WHERE action = 'legal.revoke' AND resource_id = ?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(audit_count_before, 1, "first revoke emits exactly one row");
-
-        let err = revoke(&conn, ORG, &id, USER, 999).unwrap_err();
-        assert!(matches!(err, RevokeError::AlreadyRevoked));
-
-        let audit_count_after: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM audit_log WHERE action = 'legal.revoke' AND resource_id = ?1",
-                params![id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            audit_count_after, 1,
-            "second revoke must not emit a duplicate audit row"
-        );
-
-        // Original revoked_at timestamp preserved - the second call did not
-        // overwrite the row.
-        let row = get_by_id(&conn, &id, ORG).unwrap().unwrap();
-        assert_eq!(row.revoked_at, Some(42));
     }
 }

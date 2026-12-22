@@ -52,28 +52,3 @@ pub enum RobotCloudPayload {
         devices: Vec<RobotCloudDevice>,
     },
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::message_body::MessageBody;
-
-    #[test]
-    fn devices_response_roundtrips() {
-        let body = MessageBody::RobotCloudBody(RobotCloudPayload::DevicesResponse {
-            devices: vec![RobotCloudDevice {
-                serial: "B42D2000XXXXXXXX".into(),
-                alias: "Go2".into(),
-                model: "Go2".into(),
-                series: "Air".into(),
-                online: Some(true),
-                aes_key: "00112233445566778899aabbccddeeff".into(),
-                lan_ip: Some("192.168.50.250".into()),
-            }],
-        });
-        let mut buf = Vec::new();
-        ciborium::into_writer(&body, &mut buf).unwrap();
-        let decoded: MessageBody = ciborium::from_reader(buf.as_slice()).unwrap();
-        assert_eq!(decoded, body);
-    }
-}

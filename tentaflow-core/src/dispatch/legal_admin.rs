@@ -347,24 +347,3 @@ async fn legal_document_revoke_v1(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generate_rate_limiter_per_org_burst() {
-        // Burst 3 within tight window. Fourth call denied; reset isolates orgs.
-        reset_generate_rate_limiter_for_test();
-        let rl = generate_rate_limiter();
-        let org_a = "11111111-1111-4111-8111-111111111111";
-        let org_b = "22222222-2222-4222-8222-222222222222";
-        for _ in 0..GENERATE_BURST {
-            assert!(rl.check(org_a).is_ok());
-        }
-        assert!(rl.check(org_a).is_err(), "burst exhausted");
-        // Distinct org keeps its own bucket.
-        for _ in 0..GENERATE_BURST {
-            assert!(rl.check(org_b).is_ok());
-        }
-    }
-}

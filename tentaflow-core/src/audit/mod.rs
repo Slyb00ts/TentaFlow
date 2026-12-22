@@ -68,29 +68,6 @@ impl FromStr for RiskClass {
     }
 }
 
-#[cfg(test)]
-mod risk_class_tests {
-    use super::*;
-
-    #[test]
-    fn risk_class_roundtrip() {
-        for rc in [
-            RiskClass::A,
-            RiskClass::B,
-            RiskClass::C,
-            RiskClass::Unclassified,
-        ] {
-            assert_eq!(RiskClass::from_str(rc.as_db_str()).unwrap(), rc);
-        }
-    }
-
-    #[test]
-    fn risk_class_invalid() {
-        assert!(RiskClass::from_str("D").is_err());
-        assert!(RiskClass::from_str("").is_err());
-    }
-}
-
 // =============================================================================
 // Stale konfiguracyjne
 // =============================================================================

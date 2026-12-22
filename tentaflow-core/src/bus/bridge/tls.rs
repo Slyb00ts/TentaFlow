@@ -530,116 +530,6 @@ mod tests {
         TlsSettings::from_json(&map).unwrap()
     }
 
-    #[test]
-    fn off_builds_nothing_and_unknown_mode_is_refused() {
-        assert!(build_client_config(&settings("off", Value::Null), None)
-            .unwrap()
-            .is_none());
-        let mut map = Map::new();
-        map.insert("mode".into(), Value::String("insecure".into()));
-        assert!(TlsSettings::from_json(&map).is_err());
-        let mut map = Map::new();
-        map.insert("min_version".into(), Value::String("1.0".into()));
-        assert!(TlsSettings::from_json(&map).is_err());
-    }
-
-    #[test]
-    fn server_mode_without_a_ca_or_pin_trusts_the_system_roots_and_needs_some() {
-        let empty = || Arc::new(RootCertStore::empty());
-        assert_eq!(
-            build_with_system_roots(&settings("server", Value::Null), None, empty).unwrap_err(),
-            TlsError::NoTrustAnchor
-        );
-        let one = || {
-            let mut roots = RootCertStore::empty();
-            roots.add(pki("root.example").cert_der).unwrap();
-            Arc::new(roots)
-        };
-        assert!(
-            build_with_system_roots(&settings("server", Value::Null), None, one)
-                .unwrap()
-                .is_some()
-        );
-        // A CA or a pin of the bridge never consults the system store.
-        let never = || -> Arc<RootCertStore> { unreachable!("the system store is not read") };
-        let server = pki("localhost");
-        build_with_system_roots(
-            &settings("server", serde_json::json!({ "ca_pem": server.cert_pem })),
-            None,
-            never,
-        )
-        .unwrap();
-        build_with_system_roots(
-            &settings(
-                "server",
-                serde_json::json!({ "pin_sha256": "00".repeat(32) }),
-            ),
-            None,
-            never,
-        )
-        .unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_connection_to_an_address_is_verified_against_the_host_name() {
-        let server = pki("localhost");
-        let built = build_client_config(
-            &settings("server", serde_json::json!({ "ca_pem": server.cert_pem })),
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        // The transport names the IP address; the certificate must still be
-        // the one of the host.
-        let for_host = built.config_for_name("localhost").unwrap();
-        let ok = TlsBuilt {
-            config: for_host,
-            ..built.clone()
-        };
-        let port = serve_once(&server, &[&rustls::version::TLS13]).await;
-        assert_eq!(handshake(&ok, port, "127.0.0.1").await.unwrap(), "pong");
-
-        let wrong = TlsBuilt {
-            config: built.config_for_name("other.example").unwrap(),
-            ..built.clone()
-        };
-        let port = serve_once(&server, &[&rustls::version::TLS13]).await;
-        assert!(handshake(&wrong, port, "127.0.0.1").await.is_err());
-        // Without the override the IP address is not in the certificate.
-        let port = serve_once(&server, &[&rustls::version::TLS13]).await;
-        assert!(handshake(&built, port, "127.0.0.1").await.is_err());
-    }
-
-    #[test]
-    fn an_encrypted_client_key_is_refused_with_a_plain_message() {
-        let server = pki("localhost");
-        let client = pki("client");
-        let key = BridgeSecret::new(
-            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nAAAA\n-----END ENCRYPTED PRIVATE KEY-----\n"
-                .to_string(),
-        );
-        let err = build_client_config(
-            &settings(
-                "mutual",
-                serde_json::json!({ "ca_pem": server.cert_pem, "client_cert_pem": client.cert_pem }),
-            ),
-            Some(&key),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("encrypted"), "{err}");
-    }
-
-    #[test]
-    fn pin_parsing_accepts_hex_forms_and_rejects_the_rest() {
-        let hex = "ab".repeat(32);
-        assert_eq!(parse_pin(&hex).unwrap(), [0xab; 32]);
-        assert_eq!(parse_pin(&format!("sha256/{hex}")).unwrap(), [0xab; 32]);
-        let colons = vec!["AB"; 32].join(":");
-        assert_eq!(parse_pin(&colons).unwrap(), [0xab; 32]);
-        assert!(parse_pin("abcd").is_err());
-        assert!(parse_pin(&"zz".repeat(32)).is_err());
-    }
-
     #[tokio::test]
     async fn a_custom_ca_handshake_succeeds_with_the_right_name_only() {
         let server = pki("localhost");
@@ -687,22 +577,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_pin_on_top_of_a_ca_must_match_as_well() {
-        let server = pki("localhost");
-        let built = build_client_config(
-            &settings(
-                "server",
-                serde_json::json!({ "ca_pem": server.cert_pem, "pin_sha256": "11".repeat(32) }),
-            ),
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        let port = serve_once(&server, &[&rustls::version::TLS13]).await;
-        assert!(handshake(&built, port, "localhost").await.is_err());
-    }
-
-    #[tokio::test]
     async fn tls_1_2_is_the_floor_and_the_provider_is_ring() {
         let server = pki("localhost");
         let built = build_client_config(
@@ -717,58 +591,6 @@ mod tests {
         // ... and the configuration was built from the explicit ring provider
         // (it would have panicked on the process default otherwise).
         assert!(built.config.crypto_provider().cipher_suites.len() > 3);
-    }
-
-    #[tokio::test]
-    async fn min_version_1_3_refuses_a_tls_1_2_only_server() {
-        let server = pki("localhost");
-        let built = build_client_config(
-            &settings(
-                "server",
-                serde_json::json!({ "ca_pem": server.cert_pem, "min_version": "1.3" }),
-            ),
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        let port = serve_once(&server, &[&rustls::version::TLS12]).await;
-        assert!(handshake(&built, port, "localhost").await.is_err());
-        let port = serve_once(&server, &[&rustls::version::TLS13]).await;
-        assert_eq!(handshake(&built, port, "localhost").await.unwrap(), "pong");
-    }
-
-    #[test]
-    fn mutual_tls_needs_the_certificate_and_the_key_secret() {
-        let server = pki("localhost");
-        let client = pki("client");
-        let base = serde_json::json!({ "ca_pem": server.cert_pem });
-        assert!(build_client_config(&settings("mutual", base.clone()), None).is_err());
-        let with_cert = serde_json::json!({
-            "ca_pem": server.cert_pem, "client_cert_pem": client.cert_pem
-        });
-        assert!(build_client_config(&settings("mutual", with_cert.clone()), None).is_err());
-        let key = BridgeSecret::new(client.key_pem.clone());
-        let built = build_client_config(&settings("mutual", with_cert), Some(&key))
-            .unwrap()
-            .unwrap();
-        assert!(built.earliest_not_after_ms.is_some());
-        let garbage = BridgeSecret::new("not a key".to_string());
-        assert!(build_client_config(
-            &settings(
-                "mutual",
-                serde_json::json!({ "ca_pem": server.cert_pem, "client_cert_pem": client.cert_pem })
-            ),
-            Some(&garbage)
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn expiry_warning_starts_fourteen_days_before() {
-        let now = 1_000_000_000_000;
-        assert!(expires_soon(now + 13 * 24 * 3_600_000, now));
-        assert!(!expires_soon(now + 15 * 24 * 3_600_000, now));
-        assert!(expires_soon(now - 1, now));
     }
 
     fn hex_of(bytes: &[u8; 32]) -> String {

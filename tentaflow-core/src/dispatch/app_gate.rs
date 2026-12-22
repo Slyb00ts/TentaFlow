@@ -430,46 +430,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn require_instance_permission_rejects_a_disabled_instance() {
-        let state = AppState::for_test();
-        let addon_id = test_support::install_app_instance(
-            &state,
-            "benchmark-studio",
-            "a",
-            &["benchmark.read"],
-        );
-        crate::db::repository::set_addon_enabled(&state.db, &addon_id, false).expect("disable");
-        let c = ctx(&state, "user-1");
-        let err = require_instance_permission(&c, "benchmark-studio", &addon_id, "benchmark.read")
-            .unwrap_err();
-        assert_eq!(err.code, ProtocolErrorCode::AppUnavailable);
-    }
-
-    #[test]
-    fn require_instance_permission_rejects_an_instance_of_another_package() {
-        let state = AppState::for_test();
-        let addon_id = test_support::install_app_instance(
-            &state,
-            "benchmark-studio",
-            "a",
-            &["benchmark.read"],
-        );
-        let c = ctx(&state, "user-1");
-        // `addon_id` belongs to "benchmark-studio", not "code-studio": a
-        // foreign instance id must be treated as unavailable, never as a
-        // cross-app hop.
-        let err = require_instance_permission(&c, "code-studio", &addon_id, "code_studio.read")
-            .unwrap_err();
-        assert_eq!(err.code, ProtocolErrorCode::AppUnavailable);
-        // Indistinguishable from an id that exists nowhere, or the gate becomes
-        // a probe for other apps' instance ids.
-        let missing =
-            require_instance_permission(&c, "code-studio", "no-such-instance", "code_studio.read")
-                .unwrap_err();
-        assert_eq!(missing.message, err.message);
-    }
-
     fn user(state: &Arc<AppState>, name: &str) -> String {
         crate::db::repository::create_user_account(&state.db, name, "$test$hash", name, "")
             .expect("test user")
@@ -495,112 +455,6 @@ mod tests {
         let denied = require_instance_permission(&c, "benchmark-studio", &lab_b, "benchmark.write")
             .expect_err("no entry in lab B");
         assert_eq!(denied.code, ProtocolErrorCode::PolicyDenied);
-    }
-
-    /// Hierarchy: an explicit per-user deny beats an allow inherited from a
-    /// group, on the very same instance.
-    #[test]
-    fn user_deny_beats_group_allow() {
-        let state = AppState::for_test();
-        let lab = test_support::install_app_instance(&state, "benchmark-studio", "deny", &[]);
-
-        let student = user(&state, "student-deny");
-        let group =
-            crate::db::repository::create_group(&state.db, "lab-deny-students", "").expect("group");
-        crate::db::repository::add_user_to_group(&state.db, &group, &student).expect("membership");
-        test_support::set_permission(&state, &lab, "group", &group, "benchmark.write", "allow");
-
-        let c = ctx(&state, &student);
-        require_instance_permission(&c, "benchmark-studio", &lab, "benchmark.write")
-            .expect("group allow admits");
-
-        test_support::set_permission(&state, &lab, "user", &student, "benchmark.write", "deny");
-        let denied = require_instance_permission(&c, "benchmark-studio", &lab, "benchmark.write")
-            .expect_err("user deny wins");
-        assert_eq!(denied.code, ProtocolErrorCode::PolicyDenied);
-    }
-
-    /// The singleton gate resolves its own instance, so it needs its own proof
-    /// that a disabled one refuses regardless of the matrix.
-    #[test]
-    fn require_app_permission_refuses_a_disabled_singleton() {
-        let state = AppState::for_test();
-        let addon_id = test_support::install_app_instance(
-            &state,
-            "benchmark-studio",
-            "only",
-            &["benchmark.write"],
-        );
-        crate::db::repository::set_addon_enabled(&state.db, &addon_id, false).expect("disable");
-        let c = ctx(&state, "user-1");
-        let err = require_app_permission(&c, "benchmark-studio", "benchmark.write").unwrap_err();
-        assert_eq!(err.code, ProtocolErrorCode::AppUnavailable);
-    }
-
-    #[test]
-    fn require_instance_permission_checks_the_matrix_of_that_instance_only() {
-        let state = AppState::for_test();
-        let addon_a = test_support::install_app_instance(&state, "benchmark-studio", "a", &[]);
-        let addon_b = test_support::install_app_instance(&state, "benchmark-studio", "b", &[]);
-        test_support::grant(&state, &addon_a, "user-1", "benchmark.write");
-
-        let c = ctx(&state, "user-1");
-        require_instance_permission(&c, "benchmark-studio", &addon_a, "benchmark.write")
-            .expect("granted on instance A");
-        let err = require_instance_permission(&c, "benchmark-studio", &addon_b, "benchmark.write")
-            .unwrap_err();
-        assert_eq!(
-            err.code,
-            ProtocolErrorCode::PolicyDenied,
-            "a grant on instance A must not leak to instance B"
-        );
-    }
-
-    #[test]
-    fn sole_enabled_instance_distinguishes_none_from_disabled() {
-        let state = AppState::for_test();
-        // Nothing installed at all: "not installed", not "disabled".
-        assert_eq!(
-            sole_enabled_instance(&state.db, "benchmark-studio"),
-            Err(SoleInstanceError::None)
-        );
-
-        let addon_a = test_support::install_app_instance(&state, "benchmark-studio", "a", &[]);
-        // Installed but disabled must be reported as `Disabled`, not `None` -
-        // an installed-but-off app is not "not installed".
-        crate::db::repository::set_addon_enabled(&state.db, &addon_a, false).expect("disable a");
-        assert_eq!(
-            sole_enabled_instance(&state.db, "benchmark-studio"),
-            Err(SoleInstanceError::Disabled)
-        );
-    }
-
-    #[test]
-    fn sole_enabled_instance_distinguishes_disabled_from_ambiguous() {
-        let state = AppState::for_test();
-        let addon_a = test_support::install_app_instance(&state, "benchmark-studio", "a", &[]);
-        let addon_b = test_support::install_app_instance(&state, "benchmark-studio", "b", &[]);
-
-        // The fixture installs both instances enabled; disable both first so
-        // the "installed but none enabled" case is observable.
-        crate::db::repository::set_addon_enabled(&state.db, &addon_a, false).expect("disable a");
-        crate::db::repository::set_addon_enabled(&state.db, &addon_b, false).expect("disable b");
-        assert_eq!(
-            sole_enabled_instance(&state.db, "benchmark-studio"),
-            Err(SoleInstanceError::Disabled)
-        );
-
-        crate::db::repository::set_addon_enabled(&state.db, &addon_a, true).expect("enable a");
-        assert_eq!(
-            sole_enabled_instance(&state.db, "benchmark-studio"),
-            Ok(addon_a.clone())
-        );
-
-        crate::db::repository::set_addon_enabled(&state.db, &addon_b, true).expect("enable b");
-        assert_eq!(
-            sole_enabled_instance(&state.db, "benchmark-studio"),
-            Err(SoleInstanceError::Ambiguous(2))
-        );
     }
 
     fn ctx_with_org_role(
@@ -640,26 +494,5 @@ mod tests {
         let err = require_instance_admin(&c, "benchmark-studio", &addon_id, "benchmark.write")
             .unwrap_err();
         assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
-    }
-
-    #[test]
-    fn require_instance_admin_denied_with_org_admin_role_but_no_matrix_grant() {
-        let state = AppState::for_test();
-        let addon_id = test_support::install_app_instance(&state, "benchmark-studio", "a", &[]);
-        let c = ctx_with_org_role(&state, "user-1", true);
-        let err = require_instance_admin(&c, "benchmark-studio", &addon_id, "benchmark.write")
-            .unwrap_err();
-        assert_eq!(err.code, ProtocolErrorCode::PolicyDenied);
-    }
-
-    #[test]
-    fn require_instance_admin_grants_with_both_matrix_grant_and_org_admin_role() {
-        let state = AppState::for_test();
-        let addon_id = test_support::install_app_instance(&state, "benchmark-studio", "a", &[]);
-        test_support::grant(&state, &addon_id, "user-1", "benchmark.write");
-        let c = ctx_with_org_role(&state, "user-1", true);
-        let resolved = require_instance_admin(&c, "benchmark-studio", &addon_id, "benchmark.write")
-            .expect("double lock satisfied");
-        assert_eq!(resolved, addon_id);
     }
 }

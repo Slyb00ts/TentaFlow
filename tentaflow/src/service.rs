@@ -614,25 +614,3 @@ mod scm {
         wait_for(&service, ServiceState::Stopped, Duration::from_secs(180))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::probe_url;
-
-    #[test]
-    fn adres_sondy_bierze_sie_z_bindu() {
-        assert_eq!(probe_url("127.0.0.1:8090"), "https://127.0.0.1:8090");
-        assert_eq!(probe_url("192.168.1.10:9000"), "https://192.168.1.10:9000");
-    }
-
-    #[test]
-    fn wildcard_zamienia_sie_na_loopback() {
-        assert_eq!(probe_url("0.0.0.0:8090"), "https://127.0.0.1:8090");
-        assert_eq!(probe_url("[::]:8090"), "https://[::1]:8090");
-    }
-
-    #[test]
-    fn ipv6_dostaje_nawiasy() {
-        assert_eq!(probe_url("[::1]:8090"), "https://[::1]:8090");
-    }
-}

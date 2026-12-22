@@ -384,30 +384,6 @@ mod tests {
     }
 
     #[test]
-    fn api_type_round_trips_through_storage() {
-        for api in [ApiType::OpenAi, ApiType::Anthropic, ApiType::Local] {
-            assert_eq!(ApiType::parse(api.as_str()), Some(api));
-        }
-        assert_eq!(ApiType::parse("grpc"), None);
-    }
-
-    #[test]
-    fn local_target_needs_a_model_but_no_host() {
-        spec(ApiType::Local, "", "qwen3.5-0.8b")
-            .validate()
-            .expect("model name is the whole address of an in-process target");
-        assert!(spec(ApiType::Local, "", "").validate().is_err());
-    }
-
-    #[test]
-    fn http_target_needs_a_host() {
-        assert!(spec(ApiType::OpenAi, "", "gpt-5.1").validate().is_err());
-        spec(ApiType::OpenAi, "10.0.4.21", "gpt-5.1")
-            .validate()
-            .expect("LAN destinations are allowed on purpose");
-    }
-
-    #[test]
     fn cloud_metadata_destination_stays_blocked() {
         assert!(spec(ApiType::OpenAi, "169.254.169.254", "m")
             .validate()

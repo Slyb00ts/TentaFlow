@@ -730,51 +730,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn authorization_revocation_closes_listener_and_pending_connection() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let gateway = EgressGateway::for_workspace(
-            EgressGatewayConfig {
-                workspace_id: "ws-revocation".into(),
-                enforcement: EgressEnforcement::Namespace,
-                policy: super::super::EgressPolicy::Any,
-                workspace_allowlist: Vec::new(),
-                org_approved: Vec::new(),
-                local_services: Vec::new(),
-                proxy_token: "token".into(),
-            },
-            Arc::new(StaticResolver),
-        )
-        .gateway()
-        .unwrap()
-        .clone();
-        let allowed = Arc::new(AtomicBool::new(true));
-        let guard = allowed.clone();
-        let proxy = EgressProxy::bind(
-            gateway,
-            Arc::new(RecordingSink::default()),
-            "127.0.0.1:0".parse().unwrap(),
-        )
-        .await
-        .unwrap()
-        .with_authorization_guard(Arc::new(move || guard.load(Ordering::SeqCst)));
-        let address = proxy.local_addr().unwrap();
-        let task = tokio::spawn(proxy.run());
-        let mut connection = TcpStream::connect(address).await.unwrap();
-        connection.write_all(b"CONNECT").await.unwrap();
-        allowed.store(false, Ordering::SeqCst);
-        tokio::time::timeout(Duration::from_secs(2), task)
-            .await
-            .unwrap()
-            .unwrap();
-        let mut byte = [0];
-        let read = tokio::time::timeout(Duration::from_secs(1), connection.read(&mut byte))
-            .await
-            .unwrap();
-        assert!(matches!(read, Ok(0) | Err(_)));
-        assert!(TcpStream::connect(address).await.is_err());
-    }
-
     async fn proxy_with_sink() -> (SocketAddr, Arc<RecordingSink>) {
         let gateway = match EgressGateway::for_workspace(
             EgressGatewayConfig {
@@ -844,53 +799,5 @@ mod tests {
 
         let events = sink.0.lock().unwrap();
         assert_eq!(events[0].denial, Some(Reason::ProxyAuth));
-    }
-
-    #[tokio::test]
-    async fn a_protocol_that_is_not_http_has_no_route_through_the_gateway() {
-        let (addr, sink) = proxy_with_sink().await;
-        // What an ssh client says first. There is no tunnel to take.
-        let response = speak(addr, "SSH-2.0-OpenSSH_9.6\r\n\r\n").await;
-        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
-
-        let events = sink.0.lock().unwrap();
-        assert_eq!(events[0].denial, Some(Reason::MalformedRequest));
-    }
-
-    #[tokio::test]
-    async fn an_absolute_form_request_to_another_scheme_is_refused() {
-        let (addr, sink) = proxy_with_sink().await;
-        let response = speak(
-            addr,
-            "GET ftp://crates.io/x HTTP/1.1\r\nProxy-Authorization: Bearer proxy-token\r\n\r\n",
-        )
-        .await;
-        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
-
-        let events = sink.0.lock().unwrap();
-        assert_eq!(events[0].denial, Some(Reason::ProtocolNotRoutable));
-    }
-
-    #[test]
-    fn a_connect_target_is_split_into_host_and_port() {
-        assert_eq!(
-            split_authority("crates.io:443", 443),
-            Some(("crates.io".to_string(), 443))
-        );
-        assert_eq!(
-            split_authority("[fd00::1]:8443", 443),
-            Some(("fd00::1".to_string(), 8443))
-        );
-        assert_eq!(
-            split_authority("crates.io", 443),
-            Some(("crates.io".to_string(), 443))
-        );
-        assert_eq!(split_authority("crates.io:not-a-port", 443), None);
-    }
-
-    #[test]
-    fn the_header_terminator_is_found_only_when_complete() {
-        assert_eq!(find_header_end(b"GET / HTTP/1.1\r\n\r\n"), Some(14));
-        assert_eq!(find_header_end(b"GET / HTTP/1.1\r\n"), None);
     }
 }

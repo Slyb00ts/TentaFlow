@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Kosz i usuwanie (P28)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p28.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="kosz">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P28</span><h2>Kosz i usuwanie</h2>
+    <div class="desc">Kosz projektu (elementy danych, zadania, dokumenty: kto, kiedy, ile dni zostało; przywróć albo usuń trwale) i kosz organizacji z projektami. Jedno okno usuwania: co zniknie z liczbami, co zostaje, do kiedy da się cofnąć, blokady prawne.</div>
+    <!-- mockup only: scenes are URLs (?scene=); ?projekt=<id> with usun-projekt shows the window for another project -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=kosz" data-scene-set="kosz">kosz</a>
+      <a href="?scene=usun-element" data-scene-set="usun-element">usuń element</a>
+      <a href="?scene=usun-projekt" data-scene-set="usun-projekt">usuń projekt</a>
+      <a href="?scene=blokada" data-scene-set="blokada">blokada</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <!-- nothing is selected at start, so the context panel gives its space to the table -->
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="kosz" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Kosz" data-home-icon="trash"></div>
+            <!-- view toolbar: project trash or organisation trash, filter chips, search, retention note, one action of the view -->
+            <div class="pj-toolbar">
+              <div class="segmented" data-p28="views" role="group" aria-label="Kosz">
+                <button type="button" data-view="projekt">Kosz projektu</button>
+                <button type="button" data-view="org">Projekty organizacji</button>
+              </div>
+              <div class="pj-fchips" data-p28="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p28="search" placeholder="Szukaj w koszu" aria-label="Szukaj w koszu" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <span class="pj-toolbar-meta" data-p28="meta"></span>
+              <span data-p28="action"></span>
+            </div>
+            <div class="pj-body" data-p28="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p28.js?v=1"></script>
+</body>
+</html>

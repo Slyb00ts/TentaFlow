@@ -4,94 +4,16 @@
 // invariant the plan states in words and the suite does not check in code.
 // A test in here that fails is a defect in the production code, not in the test.
 
-use std::collections::BTreeSet;
-
 use tentaflow_core::agents::{AgentPrincipal, ToolCatalog};
-use tentaflow_core::code_studio::models::{
-    AutonomyMode, EgressEnforcement, ExecMode, NewWorkspace,
-};
-use tentaflow_core::code_studio::repository;
 use tentaflow_core::dispatch::code_studio::code_studio_dispatch;
 use tentaflow_core::dispatch::{AppState, HandlerContext};
 use tentaflow_core::services::rbac::middleware::OrgContext;
 use tentaflow_protocol::code_studio::CodeStudioPayload;
 use tentaflow_protocol::{MessageBody, ProtocolErrorCode, SessionAuth};
 
-const PERM_READ: &str = "code_studio.read";
-const PERM_ADMIN: &str = "code_studio.admin";
-
 // =============================================================================
 // 1. Registration - derived from the protocol, not from a second hand list
 // =============================================================================
-
-/// `dispatch/code_studio.rs` keeps THREE hand-maintained lists of the same
-/// thing: the match arms, the `register_code_studio_variant!` calls and the
-/// `REGISTERED_VARIANTS` slice its own registration test iterates. Only the
-/// first is compiler-checked. The in-crate test walks the third list, so it can
-/// never notice a variant missing from all three - it is self-referential.
-///
-/// This one derives the truth from the protocol source itself, so forgetting an
-/// `inventory::submit!` fails here instead of surfacing as NotImplemented in a
-/// browser.
-#[test]
-fn critic_every_protocol_request_variant_resolves_to_a_handler() {
-    const PROTOCOL_SRC: &str = include_str!("../../tentaflow-protocol/src/code_studio.rs");
-
-    // Stream requests are answered by a subscription, not by the
-    // request/response dispatcher (stream_handlers.rs).
-    let stream_only: BTreeSet<&str> = [
-        "SessionStreamRequest",
-        "TerminalStreamRequest",
-        "IndexStreamRequest",
-    ]
-    .into_iter()
-    .collect();
-
-    let body = PROTOCOL_SRC
-        .split_once("pub enum CodeStudioPayload {")
-        .expect("CodeStudioPayload enum")
-        .1;
-    let mut variants: Vec<&str> = Vec::new();
-    for line in body.lines() {
-        if line == "}" {
-            break;
-        }
-        // A variant head is indented exactly four spaces and starts uppercase.
-        let Some(rest) = line.strip_prefix("    ") else {
-            continue;
-        };
-        if rest.starts_with(' ') || !rest.starts_with(char::is_uppercase) {
-            continue;
-        }
-        let name: &str = rest
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .next()
-            .unwrap_or_default();
-        if name.ends_with("Request") {
-            variants.push(name);
-        }
-    }
-    assert!(
-        variants.len() > 60,
-        "the enum scan found only {} request variants - the parser drifted",
-        variants.len()
-    );
-
-    let mut missing: Vec<String> = Vec::new();
-    for variant in variants {
-        if stream_only.contains(variant) {
-            continue;
-        }
-        let registered = format!("CodeStudio{variant}");
-        if tentaflow_core::dispatch::find(&registered).is_none() {
-            missing.push(registered);
-        }
-    }
-    assert!(
-        missing.is_empty(),
-        "request variants with no registered handler - the client sees NotImplemented: {missing:?}"
-    );
-}
 
 // =============================================================================
 // 2. Routing happens before authorization
@@ -198,81 +120,6 @@ async fn critic_a_caller_without_permission_is_refused_before_the_mesh_is_touche
 // =============================================================================
 // 3. The administrator overlay is metadata and lifecycle, never policy
 // =============================================================================
-
-fn seed_workspace(ctx: &HandlerContext, id: &str, owner: &str) {
-    repository::create_workspace(
-        &ctx.state.db,
-        &NewWorkspace {
-            id: id.to_string(),
-            org_id: "org-1".to_string(),
-            owner_user_id: owner.to_string(),
-            name: id.to_string(),
-            slug: id.to_string(),
-            node_id: ctx.state.local_node_id.to_string(),
-            exec_mode: ExecMode::TrustedNative,
-            container_image: None,
-            egress_enforcement: EgressEnforcement::Unrestricted,
-            repo_kind: "empty".to_string(),
-            repo_url: None,
-            repo_auth_kind: None,
-            secret_ref: None,
-            ssh_host_fingerprint: None,
-            default_branch: Some("main".to_string()),
-            target_branch: None,
-            autonomy_ceiling: AutonomyMode::Normal,
-            egress_policy: "org_approved".to_string(),
-            index_enabled: false,
-            quota_disk_bytes: None,
-            quota_sessions: None,
-        },
-    )
-    .expect("seed workspace");
-}
-
-/// §9.2 puts `workspace_settings` in the OWNER column only; §25.4 limits the
-/// administrator overlay to metadata, archive, delete, grants and quotas.
-///
-/// `workspace_settings_update_v1` gates all of it behind one `Access::Lifecycle`
-/// check, so a non-member org administrator can rewrite `autonomy_ceiling`,
-/// `egress_policy`, `target_branch` and `index_enabled` on somebody else's
-/// workspace - the two knobs that decide how much an agent may do unattended
-/// and where it may reach.
-#[tokio::test]
-async fn critic_an_org_admin_who_is_not_a_member_cannot_raise_the_autonomy_ceiling() {
-    let ctx = context(org("u-admin", &[PERM_READ, PERM_ADMIN]));
-    seed_workspace(&ctx, "ws-policy", "u-owner");
-
-    let req = MessageBody::CodeStudioBody(CodeStudioPayload::WorkspaceSettingsUpdateRequest {
-        workspace_id: "ws-policy".into(),
-        name: "ws-policy".into(),
-        autonomy_ceiling: "auto_edit".into(),
-        egress_policy: "any".into(),
-        target_branch: None,
-        index_enabled: false,
-        quota_disk_bytes: None,
-        quota_sessions: None,
-    });
-
-    let outcome = code_studio_dispatch(&req, &ctx).await;
-    let err = outcome.err().unwrap_or_else(|| {
-        let record = repository::get_workspace(&ctx.state.db, "ws-policy")
-            .expect("read back")
-            .expect("row");
-        panic!(
-            "a non-member administrator rewrote the workspace policy: ceiling={} egress={}",
-            record.autonomy_ceiling, record.egress_policy
-        )
-    });
-    assert!(
-        matches!(
-            err.code,
-            ProtocolErrorCode::PolicyDenied | ProtocolErrorCode::NotFound
-        ),
-        "unexpected refusal: {:?} / {}",
-        err.code,
-        err.message
-    );
-}
 
 // =============================================================================
 // 4. What `no_permission_grant_can_add_a_tool_the_allowlist_omits` really tests

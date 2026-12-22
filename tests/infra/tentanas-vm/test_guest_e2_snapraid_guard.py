@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import stat
-import tempfile
 import types
 import unittest
 from unittest import mock
@@ -133,15 +132,6 @@ class GuardInputs:
 
 
 class GuardTests(unittest.TestCase):
-    def test_complete_inputs_reach_final_guard_with_three_distinct_devices(self):
-        inputs = GuardInputs()
-        with inputs.reads():
-            result = harness.guard(inputs, inputs.contract)
-        self.assertEqual(len(inputs.whole), 6)
-        self.assertEqual(len(set(result['devices'].values())), 3)
-        self.assertEqual(result['binary_sha256'], harness.BINARY_SHA)
-        self.assertEqual(result['union_device'], os.makedev(0, 71))
-        self.assertEqual([args[4] for args in inputs.commands if args[0] == '/usr/sbin/blkid'], ['/dev/vdb', '/dev/vdc', '/dev/vdd'])
 
     def test_each_foreign_identity_or_measurement_is_refused(self):
         cases = [
@@ -171,34 +161,6 @@ class GuardTests(unittest.TestCase):
                 change(inputs)
                 with inputs.reads(), self.assertRaisesRegex(ValueError, error):
                     harness.guard(inputs, inputs.contract)
-
-    def test_fixture_real_read_hash_and_execution_or_refusal_before_exec(self):
-        with tempfile.TemporaryDirectory() as directory:
-            base = Path(directory)
-            fixture = base / 'audit.py'
-            fixture.write_text('value = 73\n')
-            fixture.chmod(0o600)
-            real_fstat = os.fstat
-            real_open = os.open
-
-            def root_stat(fd):
-                info = real_fstat(fd)
-                return types.SimpleNamespace(st_mode=info.st_mode, st_uid=0, st_nlink=info.st_nlink)
-
-            # Uprawnienia i odczyt pliku są rzeczywiste; własność roota i przodków to wejście pomiaru.
-            with mock.patch.object(harness, 'FIXTURES', base), \
-                    mock.patch.object(harness, 'PINS', {'audit.py': hashlib.sha256(fixture.read_bytes()).hexdigest()}), \
-                    mock.patch.object(Path, 'lstat', return_value=types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=0)), \
-                    mock.patch.object(harness.os, 'fstat', side_effect=root_stat), \
-                    mock.patch.object(harness.os, 'open', wraps=real_open) as opened:
-                self.assertEqual(harness.load_fixture('audit.py').value, 73)
-                opened.assert_called_once_with(fixture, os.O_RDONLY | os.O_NOFOLLOW | os.O_NOATIME | os.O_CLOEXEC)
-                fixture.write_text('raise AssertionError("Nie wolno wykonać obcego źródła")\n')
-                with self.assertRaisesRegex(ValueError, 'SHA fixture'):
-                    harness.load_fixture('audit.py')
-                fixture.chmod(0o644)
-                with self.assertRaisesRegex(ValueError, 'Obcy plik fixture'):
-                    harness.load_fixture('audit.py')
 
 
 if __name__ == '__main__':

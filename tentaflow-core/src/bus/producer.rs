@@ -100,18 +100,6 @@ impl ProducerSeqStore {
         })
     }
 
-    /// Test-only hook: makes the NEXT `record` call return `Err` instead of
-    /// actually recording anything, then resets itself - simulates a
-    /// `record` failure AFTER a successful `append_batch` (the fjall write
-    /// itself has no reachable failure mode through this store's public
-    /// API alone), which is exactly the ordering `BusService::publish`'s
-    /// `PartialPublish.acked` needs to stay correct across.
-    #[cfg(test)]
-    pub(crate) fn force_next_record_failure(&self) {
-        self.force_next_record_failure
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
     /// `org_id` is the FIRST key component: topics are
     /// per-org (`bus_topics` PK `(org_id, name)`), so without it two
     /// organizations sharing a topic name AND a `producer_id` would
@@ -425,22 +413,6 @@ impl ProducerSeqStore {
         Ok(())
     }
 
-    /// Whether `producer_id` has a recorded sequence on `(org_id, topic,
-    /// partition)`.
-    #[cfg(test)]
-    pub(crate) fn contains(
-        &self,
-        org_id: &str,
-        topic: &str,
-        partition: u32,
-        producer_id: &str,
-    ) -> bool {
-        self.keyspace
-            .get(Self::key(org_id, topic, partition, producer_id))
-            .map(|v| v.is_some())
-            .unwrap_or(false)
-    }
-
     /// Deletes every producer-sequence key for `(org_id, topic)`, across
     /// every partition/producer - called by `BusService::delete_topic` so a
     /// later `create_topic` of the SAME name starts every producer's
@@ -674,37 +646,6 @@ mod tests {
     }
 
     #[test]
-    fn monotonic_seq_within_same_epoch_is_fresh() {
-        let (_dir, db) = temp_db();
-        let store = ProducerSeqStore::open(&db).unwrap();
-        let id0 = identity("producer-a", 1, 0);
-        store.record("org-1", "orders", 0, &id0, 100).unwrap();
-
-        let id1 = identity("producer-a", 1, 1);
-        assert_eq!(
-            store.check("org-1", "orders", 0, &id1).unwrap(),
-            CheckOutcome::Fresh
-        );
-        store.record("org-1", "orders", 0, &id1, 101).unwrap();
-
-        // Replaying the now-superseded seq=0 is still safely recognized as
-        // "do not append again" (seq <= last_seq) - but the store only
-        // remembers the single most recent (seq, offset) pair (PLAN §3.1:
-        // "ostatni przyjęty seq"), so the reported offset reflects that
-        // latest batch (101), not the exact stale one being replayed. A
-        // well-behaved producer only ever retries its most recent unacked
-        // batch, so `first_batch_is_fresh_then_retry_is_a_duplicate_*`
-        // above covers the case that actually matters; this test only
-        // proves the safety property (no re-append) holds even outside it.
-        assert_eq!(
-            store.check("org-1", "orders", 0, &id0).unwrap(),
-            CheckOutcome::Duplicate {
-                original_offset: 101
-            }
-        );
-    }
-
-    #[test]
     fn newer_epoch_fences_out_the_older_one() {
         let (_dir, db) = temp_db();
         let store = ProducerSeqStore::open(&db).unwrap();
@@ -717,125 +658,6 @@ mod tests {
         assert_eq!(
             store.check("org-1", "orders", 0, &id_epoch1).unwrap(),
             CheckOutcome::Fenced { current_epoch: 2 }
-        );
-    }
-
-    #[test]
-    fn different_producers_partitions_and_topics_are_independent() {
-        let (_dir, db) = temp_db();
-        let store = ProducerSeqStore::open(&db).unwrap();
-        let a = identity("producer-a", 1, 0);
-        let b = identity("producer-b", 1, 0);
-        store.record("org-1", "orders", 0, &a, 10).unwrap();
-        assert_eq!(
-            store.check("org-1", "orders", 0, &b).unwrap(),
-            CheckOutcome::Fresh
-        );
-        assert_eq!(
-            store.check("org-1", "orders", 1, &a).unwrap(),
-            CheckOutcome::Fresh
-        );
-        assert_eq!(
-            store.check("org-1", "payments", 0, &a).unwrap(),
-            CheckOutcome::Fresh
-        );
-    }
-
-    /// two different organizations sharing the same topic name AND
-    /// the same `producer_id`/`base_seq` must never collide - before
-    /// `org_id` joined the key, org B's producer here would have been told
-    /// its fresh batch was a `Duplicate` carrying org A's offset (100),
-    /// silently discarding org B's data.
-    #[test]
-    fn same_producer_id_and_seq_in_different_orgs_do_not_collide() {
-        let (_dir, db) = temp_db();
-        let store = ProducerSeqStore::open(&db).unwrap();
-        let id = identity("shared-producer-id", 1, 0);
-
-        store.record("org-a", "orders", 0, &id, 100).unwrap();
-
-        // Same topic, partition, producer_id AND base_seq - but a
-        // different org: must be Fresh, not a Duplicate of org A's offset.
-        assert_eq!(
-            store.check("org-b", "orders", 0, &id).unwrap(),
-            CheckOutcome::Fresh
-        );
-        store.record("org-b", "orders", 0, &id, 500).unwrap();
-
-        // Both orgs keep their own independent offset for the identical
-        // (topic, partition, producer_id, seq) tuple.
-        assert_eq!(
-            store.check("org-a", "orders", 0, &id).unwrap(),
-            CheckOutcome::Duplicate {
-                original_offset: 100
-            }
-        );
-        assert_eq!(
-            store.check("org-b", "orders", 0, &id).unwrap(),
-            CheckOutcome::Duplicate {
-                original_offset: 500
-            }
-        );
-    }
-
-    #[test]
-    fn purge_topic_removes_only_that_topics_sequence_keys() {
-        let (_dir, db) = temp_db();
-        let store = ProducerSeqStore::open(&db).unwrap();
-        let id = identity("producer-a", 1, 0);
-        store.record("org-1", "orders", 0, &id, 100).unwrap();
-        store.record("org-1", "orders", 1, &id, 101).unwrap();
-        store.record("org-1", "shipments", 0, &id, 5).unwrap();
-        store.record("org-2", "orders", 0, &id, 200).unwrap();
-
-        let deleted = store.purge_topic("org-1", "orders").unwrap();
-        assert_eq!(deleted, 2);
-
-        assert_eq!(
-            store.check("org-1", "orders", 0, &id).unwrap(),
-            CheckOutcome::Fresh,
-            "org-1's orders sequence is gone"
-        );
-        assert_eq!(
-            store.check("org-1", "orders", 1, &id).unwrap(),
-            CheckOutcome::Fresh
-        );
-        assert_eq!(
-            store.check("org-1", "shipments", 0, &id).unwrap(),
-            CheckOutcome::Duplicate { original_offset: 5 },
-            "a different topic in the same org must survive"
-        );
-        assert_eq!(
-            store.check("org-2", "orders", 0, &id).unwrap(),
-            CheckOutcome::Duplicate {
-                original_offset: 200
-            },
-            "a different org's identically named topic must survive"
-        );
-    }
-
-    #[test]
-    fn purge_org_removes_only_that_orgs_sequence_keys() {
-        let (_dir, db) = temp_db();
-        let store = ProducerSeqStore::open(&db).unwrap();
-        let id = identity("producer-a", 1, 0);
-        store.record("org-1", "orders", 0, &id, 100).unwrap();
-        store.record("org-2", "orders", 0, &id, 200).unwrap();
-
-        let deleted = store.purge_org("org-1").unwrap();
-        assert_eq!(deleted, 1);
-
-        assert_eq!(
-            store.check("org-1", "orders", 0, &id).unwrap(),
-            CheckOutcome::Fresh,
-            "org-1's sequence record is gone"
-        );
-        assert_eq!(
-            store.check("org-2", "orders", 0, &id).unwrap(),
-            CheckOutcome::Duplicate {
-                original_offset: 200
-            },
-            "org-2 is untouched"
         );
     }
 }

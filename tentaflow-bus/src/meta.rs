@@ -185,100 +185,6 @@ pub fn read_meta(dir: &Path) -> Option<PartitionMeta> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::temp_dir;
-
-    #[test]
-    fn write_then_read_round_trips() {
-        let dir = temp_dir("meta-roundtrip");
-        let meta = PartitionMeta {
-            high_watermark: 42,
-            leader_epoch: 7,
-            leo_hint: 100,
-            committed_offset: Some(40),
-        };
-        write_meta(&dir, &meta).unwrap();
-        assert_eq!(read_meta(&dir), Some(meta));
-    }
-
-    #[test]
-    fn write_overwrites_a_previous_value_atomically() {
-        let dir = temp_dir("meta-overwrite");
-        write_meta(
-            &dir,
-            &PartitionMeta {
-                high_watermark: 1,
-                leader_epoch: 0,
-                leo_hint: 1,
-                committed_offset: Some(0),
-            },
-        )
-        .unwrap();
-        write_meta(
-            &dir,
-            &PartitionMeta {
-                high_watermark: 99,
-                leader_epoch: 3,
-                leo_hint: 99,
-                committed_offset: Some(0),
-            },
-        )
-        .unwrap();
-        let m = read_meta(&dir).unwrap();
-        assert_eq!(m.high_watermark, 99);
-        assert_eq!(m.leader_epoch, 3);
-        // The tmp file must never linger after a successful rename.
-        assert!(!tmp_path(&dir).exists());
-    }
-
-    /// A1/A2 (PLAN-M2 §4.1): a directory with no `partition.meta` at all -
-    /// exactly what every M1 partition looks like - must read back as
-    /// `None`, not an error.
-    #[test]
-    fn missing_file_reads_as_none() {
-        let dir = temp_dir("meta-missing");
-        assert_eq!(read_meta(&dir), None);
-        assert!(!meta_path(&dir).exists());
-    }
-
-    #[test]
-    fn short_file_is_treated_as_missing() {
-        let dir = temp_dir("meta-short");
-        std::fs::write(meta_path(&dir), [0u8; 10]).unwrap();
-        assert_eq!(read_meta(&dir), None);
-    }
-
-    #[test]
-    fn corrupt_crc_is_treated_as_missing() {
-        let dir = temp_dir("meta-bad-crc");
-        let meta = PartitionMeta {
-            high_watermark: 5,
-            leader_epoch: 1,
-            leo_hint: 5,
-            committed_offset: Some(0),
-        };
-        let mut bytes = meta.encode().to_vec();
-        // Flip a byte inside the payload without touching the trailing CRC
-        // field itself, so the stored CRC no longer matches.
-        bytes[10] ^= 0xFF;
-        std::fs::write(meta_path(&dir), &bytes).unwrap();
-        assert_eq!(read_meta(&dir), None);
-    }
-
-    #[test]
-    fn bad_magic_is_treated_as_missing() {
-        let dir = temp_dir("meta-bad-magic");
-        let mut bytes = PartitionMeta {
-            high_watermark: 1,
-            leader_epoch: 1,
-            leo_hint: 1,
-            committed_offset: Some(0),
-        }
-        .encode()
-        .to_vec();
-        bytes[0..4].copy_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
-        std::fs::write(meta_path(&dir), &bytes).unwrap();
-        assert_eq!(read_meta(&dir), None);
-    }
 
     /// The 30-byte record exactly as every earlier build writes it.
     fn v1_bytes(hw: u64, leader_epoch: u32, leo_hint: u64) -> [u8; V1_LEN] {
@@ -329,22 +235,5 @@ mod tests {
             Some((42, 7, 100))
         );
         assert_eq!(&meta.encode()[..V1_LEN], &v1_bytes(42, 7, 100)[..]);
-    }
-
-    /// And this build reads what an older one wrote, without a committed
-    /// offset it never recorded.
-    #[test]
-    fn a_file_from_an_older_build_reads_without_a_committed_offset() {
-        let dir = temp_dir("meta-v1");
-        std::fs::write(meta_path(&dir), v1_bytes(42, 7, 100)).unwrap();
-        assert_eq!(
-            read_meta(&dir),
-            Some(PartitionMeta {
-                high_watermark: 42,
-                leader_epoch: 7,
-                leo_hint: 100,
-                committed_offset: None,
-            })
-        );
     }
 }

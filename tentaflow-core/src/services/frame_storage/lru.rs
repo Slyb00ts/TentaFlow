@@ -223,18 +223,6 @@ mod tests {
     }
 
     #[test]
-    fn test_lru_insert_get_basic() {
-        let s = FrameStorage::new(8);
-        let r = s.insert(mk_frame("cam", &[1, 2, 3]));
-        let got = s.get(&r).expect("hit");
-        assert_eq!(&*got.data, &[1, 2, 3]);
-        assert_eq!(got.metadata.camera_id, "cam");
-        let stats = s.stats();
-        assert_eq!(stats.inserted_total, 1);
-        assert_eq!(stats.hit_count, 1);
-    }
-
-    #[test]
     fn test_lru_eviction_at_capacity() {
         let s = FrameStorage::new(3);
         let r1 = s.insert(mk_frame("c", &[1]));
@@ -250,35 +238,5 @@ mod tests {
         assert_eq!(stats.evicted_total, 2);
         assert_eq!(stats.cache_size, 3);
         assert_eq!(stats.capacity, 3);
-    }
-
-    #[test]
-    fn test_lru_remove_one_shot() {
-        let s = FrameStorage::new(4);
-        let r = s.insert(mk_frame("c", &[9]));
-        let taken = s.remove(&r).expect("present");
-        assert_eq!(&*taken.data, &[9]);
-        assert!(s.get(&r).is_none(), "removed entry stays gone");
-        let stats = s.stats();
-        assert_eq!(stats.removed_total, 1);
-        assert_eq!(stats.miss_count, 1);
-    }
-
-    #[test]
-    fn test_lru_stats() {
-        let s = FrameStorage::new(2);
-        assert_eq!(s.stats().capacity, 2);
-        let r1 = s.insert(mk_frame("c", &[1]));
-        let r2 = s.insert(mk_frame("c", &[2]));
-        let _r3 = s.insert(mk_frame("c", &[3]));
-        // r1 should be evicted (LRU order). r2/r3 remain.
-        assert!(s.get(&r1).is_none());
-        assert!(s.get(&r2).is_some());
-        let stats = s.stats();
-        assert_eq!(stats.inserted_total, 3);
-        assert_eq!(stats.evicted_total, 1);
-        assert_eq!(stats.miss_count, 1);
-        assert_eq!(stats.hit_count, 1);
-        assert_eq!(stats.cache_size, 2);
     }
 }

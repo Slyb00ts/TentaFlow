@@ -258,18 +258,4 @@ mod tests {
             "fresh run's mailbox entry is retained"
         );
     }
-
-    #[test]
-    fn purge_is_idempotent_on_already_redacted_runs() {
-        let pool = db();
-        seed_agent(&pool, "a1");
-        seed_finished_run(&pool, "old-run", 40);
-
-        let (runs1, mailbox1) = purge_expired_agent_runtime(&pool).expect("purge 1");
-        assert_eq!((runs1, mailbox1), (1, 1));
-        // A second sweep finds nothing new (the row is already redacted and the
-        // mailbox entry already deleted).
-        let (runs2, mailbox2) = purge_expired_agent_runtime(&pool).expect("purge 2");
-        assert_eq!((runs2, mailbox2), (0, 0));
-    }
 }

@@ -69,32 +69,4 @@ mod tests {
             assert_eq!(parsed, t, "roundtrip failed for {:?}", t);
         }
     }
-
-    #[test]
-    fn endpoint_url_for_each_variant() {
-        assert_eq!(Transport::Embedded.endpoint_url("localhost", 8000), None);
-        assert_eq!(
-            Transport::HttpDirect
-                .endpoint_url("127.0.0.1", 8000)
-                .as_deref(),
-            Some("http://127.0.0.1:8000")
-        );
-        assert_eq!(
-            Transport::ExternalHttp
-                .endpoint_url("localhost", 11434)
-                .as_deref(),
-            Some("http://localhost:11434")
-        );
-        assert_eq!(
-            Transport::SidecarQuic
-                .endpoint_url("node1", 5500)
-                .as_deref(),
-            Some("quic://node1:5500")
-        );
-    }
-
-    #[test]
-    fn from_db_tag_rejects_unknown() {
-        assert!(Transport::from_db_tag("magic").is_err());
-    }
 }

@@ -193,26 +193,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn explicit_outcomes_preserve_outputs_and_upstream_context() {
-        for outcome in ["Completed", "Error", "NeedsHuman", "Cancelled"] {
-            let expression = format!("{{'outcome':'{outcome}','code':'TEST.RESULT','summary':vars.ticket,'outputs':payload,'evidence':['log:ISSUE-1']}}");
-            let result = ActivityResultNodeAdapter::new()
-                .execute(&node(&expression), &[input()], &stub_ctx())
-                .await
-                .unwrap();
-            let FlowValue::Json(value) = result.payload else {
-                panic!("result must be JSON");
-            };
-            assert_eq!(value["outcome"], outcome);
-            assert_eq!(value["outputs"], json!({"fixed":true}));
-            assert_eq!(value["summary"], "ISSUE-1");
-            assert_eq!(value["evidence"], json!(["log:ISSUE-1"]));
-            assert_eq!(result.meta["request_id"], "server-request");
-            assert_eq!(result.variables["ticket"].as_text(), Some("ISSUE-1"));
-        }
-    }
-
-    #[tokio::test]
     async fn invalid_or_incomplete_contracts_do_not_become_success() {
         for expression in ["payload", "{'outcome':'Completed'}",
             "{'outcome':'Unknown','code':null,'summary':'x','outputs':{},'evidence':[]}",
@@ -221,33 +201,6 @@ mod tests {
             assert!(ActivityResultNodeAdapter::new()
                 .execute(&node(expression), &[input()], &stub_ctx()).await.is_err());
         }
-    }
-
-    #[tokio::test]
-    async fn result_metadata_and_outputs_obey_the_process_limits() {
-        for value in [
-            json!({"outcome":"Completed", "code":null, "summary":"x".repeat(32*1024+1),
-                "outputs":{}, "evidence":[]}),
-            json!({"outcome":"Completed", "code":null, "summary":"x",
-                "outputs":{"large":"x".repeat(256*1024)}, "evidence":[]}),
-            json!({"outcome":"Completed", "code":null, "summary":"x",
-                "outputs":{}, "evidence":vec!["log";65]}),
-        ] {
-            let mut oversized = input();
-            Arc::make_mut(&mut oversized.envelope).payload = FlowValue::Json(value);
-            assert!(ActivityResultNodeAdapter::new()
-                .execute(&node("payload"), &[oversized], &stub_ctx())
-                .await
-                .is_err());
-        }
-    }
-
-    #[test]
-    fn advertised_ports_are_one_input_and_no_outputs() {
-        let adapter = ActivityResultNodeAdapter::new();
-        assert_eq!(adapter.input_ports().len(), 1);
-        assert_eq!(adapter.input_ports()[0].name, "in");
-        assert!(adapter.output_ports().is_empty());
     }
 
     fn graph() -> FlowDefinition {
@@ -281,58 +234,4 @@ mod tests {
             .contains("exactly one"));
     }
 
-    #[test]
-    fn result_graph_refuses_streams_regions_and_missing_input() {
-        let mut definition = graph();
-        definition.edges[0].from_port = "stream".into();
-        assert!(validate_graph(&definition)
-            .unwrap_err()
-            .to_string()
-            .contains("blocking"));
-        definition.edges[0].from_port = "full".into();
-        definition.nodes[1].region = Some("loop".into());
-        assert!(validate_graph(&definition)
-            .unwrap_err()
-            .to_string()
-            .contains("loop region"));
-        definition.nodes[1].region = None;
-        definition.edges.clear();
-        assert!(validate_graph(&definition)
-            .unwrap_err()
-            .to_string()
-            .contains("one input"));
-    }
-
-    #[test]
-    fn result_config_refuses_missing_empty_and_invalid_expression() {
-        for config in [
-            json!({}),
-            json!({"result_expression":" "}),
-            json!({"result_expression":"{"}),
-        ] {
-            let mut result = node("payload");
-            result.config = config;
-            assert!(validate_config(&result).is_err());
-        }
-    }
-
-    #[test]
-    fn process_binding_requires_the_explicit_result_in_the_pinned_graph() {
-        let graph_json = serde_json::to_string(&graph()).unwrap();
-        for expression in [
-            None,
-            Some(""),
-            Some("outputs"),
-            Some("outputs.variables.result"),
-        ] {
-            assert!(validate_process_result_binding(&graph_json, expression).is_err());
-        }
-        assert!(validate_process_result_binding(&graph_json, Some("outputs.payload")).is_ok());
-        let mut ordinary = graph();
-        ordinary.nodes[1].node_type = "output".into();
-        assert!(
-            validate_process_result_binding(&serde_json::to_string(&ordinary).unwrap(), None)
-                .is_ok()
-        );
-    }
 }

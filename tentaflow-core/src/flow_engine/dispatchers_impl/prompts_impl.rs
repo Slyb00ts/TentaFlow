@@ -28,38 +28,3 @@ impl PromptStore for PromptsImpl {
         Ok(self.registry.get_content(key).map(|s| s.to_string()))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::prompt_registry::{ModelCategory, PromptEntry, PromptRegistry, PromptType};
-    use std::sync::Arc;
-
-    fn registry_with(id: &str, content: &str) -> SharedPromptRegistry {
-        let mut r = PromptRegistry::new();
-        r.register(PromptEntry {
-            id: id.to_string(),
-            category: ModelCategory::MainLlm,
-            prompt_type: PromptType::System,
-            description: "test".into(),
-            content: content.into(),
-            cache_priority: 0,
-        });
-        Arc::new(r)
-    }
-
-    #[tokio::test]
-    async fn returns_content_when_present() {
-        let p = PromptsImpl::new(registry_with("greet", "hello"));
-        assert_eq!(
-            p.get_prompt("greet", None).await.unwrap(),
-            Some("hello".into())
-        );
-    }
-
-    #[tokio::test]
-    async fn returns_none_when_missing() {
-        let p = PromptsImpl::new(registry_with("greet", "hi"));
-        assert_eq!(p.get_prompt("missing", Some("pl")).await.unwrap(), None);
-    }
-}

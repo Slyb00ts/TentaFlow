@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · SBOM (P11)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p11.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P11</span><h2>SBOM</h2>
+    <div class="desc">SBOM wydania z własnego generatora (syft): komponenty z licencją, dostawcą i skrótem SHA-512, drzewo „kto to wciąga”, porównanie z poprzednim wydaniem, eksport CycloneDX i SPDX z osobnym VEX, podpis, provenance i listy kontrolne BSI i CISA.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">domyślna</a>
+      <a href="?scene=porownanie" data-scene-set="porownanie">porównanie</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+                <div class="pj-shell" data-side="open" data-ctx="open" data-nav="mod:sbom" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="SBOM" data-home-icon="package"></div>
+            <!-- view toolbar: release, Komponenty | Porównanie, filter chips, search, the primary action -->
+            <div class="pj-toolbar">
+              <button class="pj-fchip is-on p11-rel" type="button" data-menu="p11-release" aria-haspopup="menu" data-tip="Wydanie, którego SBOM oglądasz"><svg class="icon"><use href="#i-rocket"/></svg><b data-p11="rel">2.5.0-rc.2</b><svg class="icon"><use href="#i-chevron-d"/></svg></button>
+              <div class="segmented" data-p11="view" role="group" aria-label="Widok">
+                <button type="button" data-view="komponenty" class="active">Komponenty</button>
+                <button type="button" data-view="porownanie">Porównanie</button>
+              </div>
+              <div class="pj-fchips" data-p11="chips" aria-label="Filtry"></div>
+              <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p11="search" placeholder="Szukaj komponentu" aria-label="Szukaj komponentu" autocomplete="off" spellcheck="false"></label>
+              <span class="pj-toolbar-spacer"></span>
+              <button class="pj-icon-btn" type="button" data-p11="cols" aria-label="Kolumny" data-tip="Kolumny" aria-haspopup="menu"><svg class="icon"><use href="#i-columns"/></svg></button>
+              <button class="btn btn-primary" type="button" data-menu="p11-export" data-menu-align="end" aria-haspopup="menu"><svg class="icon"><use href="#i-download"/></svg><span class="pj-btn-text">Eksportuj</span><svg class="icon"><use href="#i-chevron-d"/></svg></button>
+            </div>
+            <div class="pj-body">
+              <div class="p11" data-p11="body">
+                <div class="p11-summary" data-p11="summary"></div>
+                <div class="p11-table" data-p11="table"></div>
+                <div class="p11-diff" data-p11="diff" hidden></div>
+              </div>
+            </div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p11.js?v=1"></script>
+</body>
+</html>

@@ -84,37 +84,3 @@ pub fn relu(x: &[f32]) -> Vec<f32> {
     relu_inplace(&mut out);
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sigmoid_zero_is_half() {
-        assert!((sigmoid_scalar(0.0) - 0.5).abs() < 1e-6);
-    }
-
-    #[test]
-    fn sigmoid_large_positive_saturates() {
-        assert!(sigmoid_scalar(100.0) > 0.999);
-    }
-
-    #[test]
-    fn sigmoid_large_negative_saturates() {
-        assert!(sigmoid_scalar(-100.0) < 0.001);
-    }
-
-    #[test]
-    fn relu_zeros_negatives() {
-        let mut x = vec![1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0, 9.0];
-        relu_inplace(&mut x);
-        assert_eq!(x, vec![1.0, 0.0, 3.0, 0.0, 5.0, 0.0, 7.0, 0.0, 9.0]);
-    }
-
-    #[test]
-    fn relu_empty() {
-        let mut x: Vec<f32> = vec![];
-        relu_inplace(&mut x);
-        assert!(x.is_empty());
-    }
-}

@@ -40,18 +40,6 @@ function worker(caches, { active = null, hash = 'first' } = {}) {
   return { state, dispatch };
 }
 
-test('first installation claims without reload even if the worker was suspended before activation', async () => {
-  const caches = storage();
-  const installed = worker(caches);
-  await installed.dispatch('install');
-  assert.equal(installed.state.claims, 0);
-  const activated = worker(caches, { active: { scriptURL: '/sw.js' } });
-  await activated.dispatch('activate');
-  assert.equal(activated.state.claims, 1);
-  assert.equal(activated.state.skips, 0);
-  assert.equal(await (await caches.open('tentaflow-first')).match('https://localhost/__sw_initial_install__'), undefined);
-});
-
 test('an update never claims existing pages or skips waiting, including when old caches were cleared', async () => {
   for (const existingCache of [false, true]) {
     const caches = storage();

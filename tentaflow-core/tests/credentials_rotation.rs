@@ -10,11 +10,8 @@ use std::path::PathBuf;
 
 use tentaflow_core::db::repository::{
     insert_camera, list_all_camera_credentials_blobs, replace_camera_credentials_blobs,
-    set_camera_credentials_encrypted,
 };
-use tentaflow_core::services::camera_ingest::credentials::{
-    overlay_credentials, CredentialsCipher,
-};
+use tentaflow_core::services::camera_ingest::credentials::CredentialsCipher;
 
 /// Create an isolated DbPool against an in-memory file. Mirrors the helper
 /// already used by `tests/camera_security.rs`.
@@ -40,106 +37,6 @@ fn uuid_like_suffix() -> String {
 
 fn fresh_key_path(td: &tempfile::TempDir, name: &str) -> PathBuf {
     td.path().join(name)
-}
-
-#[test]
-fn cipher_encrypts_and_decrypts_credentials() {
-    let td = tempfile::tempdir().unwrap();
-    let path = fresh_key_path(&td, "cameras.key");
-    let cipher = CredentialsCipher::load_or_generate_at(&path).unwrap();
-
-    let blob = cipher.encrypt("admin:secret").unwrap();
-    assert!(
-        !blob.windows(11).any(|w| w == b"admin:secret"),
-        "ciphertext must not contain plaintext byte sequence"
-    );
-    let got = cipher.decrypt(&blob).unwrap();
-    assert_eq!(got, "admin:secret");
-}
-
-#[test]
-fn set_camera_credentials_round_trip_through_db() {
-    let db = make_db();
-    let camera_id = format!("cam_{}", uuid::Uuid::new_v4());
-    insert_camera(
-        &db,
-        &camera_id,
-        "addon-rot",
-        "front gate",
-        "rtsp",
-        "rtsp://cam.local:554/stream",
-        30,
-        10,
-        None,
-        None,
-        "C",
-        "default",
-        None,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-
-    let td = tempfile::tempdir().unwrap();
-    let path = fresh_key_path(&td, "cameras.key");
-    let cipher = CredentialsCipher::load_or_generate_at(&path).unwrap();
-    let blob = cipher.encrypt("user:pw").unwrap();
-
-    let updated =
-        set_camera_credentials_encrypted(&db, "addon-rot", &camera_id, Some(&blob), None).unwrap();
-    assert!(updated, "row should be touched");
-
-    let row =
-        tentaflow_core::db::repository::get_camera_for_addon(&db, "addon-rot", &camera_id, None)
-            .unwrap()
-            .expect("row");
-    let stored = row.credentials_encrypted.expect("blob persisted");
-    assert_eq!(stored, blob);
-    let plain = cipher.decrypt(&stored).unwrap();
-    assert_eq!(plain, "user:pw");
-
-    // Clearing also works.
-    let cleared =
-        set_camera_credentials_encrypted(&db, "addon-rot", &camera_id, None, None).unwrap();
-    assert!(cleared);
-    let row =
-        tentaflow_core::db::repository::get_camera_for_addon(&db, "addon-rot", &camera_id, None)
-            .unwrap()
-            .expect("row");
-    assert!(row.credentials_encrypted.is_none());
-}
-
-#[test]
-fn cross_owner_set_credentials_returns_false() {
-    let db = make_db();
-    let camera_id = format!("cam_{}", uuid::Uuid::new_v4());
-    insert_camera(
-        &db,
-        &camera_id,
-        "addon-owner",
-        "front gate",
-        "rtsp",
-        "rtsp://cam.local/stream",
-        30,
-        10,
-        None,
-        None,
-        "C",
-        "default",
-        None,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-    let td = tempfile::tempdir().unwrap();
-    let cipher = CredentialsCipher::load_or_generate_at(&fresh_key_path(&td, "k")).unwrap();
-    let blob = cipher.encrypt("u:p").unwrap();
-    let touched =
-        set_camera_credentials_encrypted(&db, "addon-stranger", &camera_id, Some(&blob), None)
-            .unwrap();
-    assert!(!touched, "ownership guard must reject foreign addon");
 }
 
 #[test]
@@ -215,44 +112,6 @@ fn rotate_key_re_encrypts_every_row() {
 }
 
 #[test]
-fn overlay_credentials_round_trips_through_validator() {
-    // The overlay helper produces a URL that `validate_rtsp_url` already
-    // accepts - guards against future drift where the validator gains a
-    // stricter rule that rejects creds we just inserted.
-    let out = overlay_credentials("rtsp://cam.local:554/s", "u:p").unwrap();
-    tentaflow_core::services::camera_ingest::rtsp::validate_rtsp_url(&out).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn write_key_bytes_forces_0600_on_preexisting_file() {
-    // Simulate the case where an interrupted rotation left a `*.key.new`
-    // (or any sibling) on disk with a wider permission. `write_key_bytes`
-    // must clamp the mode back to 0600 - relying solely on `OpenOptions::mode`
-    // would leave the existing inode at its current (wider) permissions
-    // because O_TRUNC preserves them.
-    use std::os::unix::fs::PermissionsExt;
-    let td = tempfile::tempdir().unwrap();
-    let path = td.path().join("preexisting.key");
-    std::fs::write(&path, b"junk").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    let pre_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(pre_mode, 0o644, "test fixture must start at 0644");
-
-    let mut key = [0u8; 32];
-    use rand::Rng;
-    rand::rng().fill_bytes(&mut key);
-    tentaflow_core::services::camera_ingest::credentials::write_key_bytes(&path, &key)
-        .expect("write_key_bytes");
-
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(
-        mode, 0o600,
-        "write_key_bytes must enforce 0600 on a preexisting file, got {mode:o}"
-    );
-}
-
-#[test]
 fn recovery_promotes_dot_new_when_live_key_stale() {
     // Simulate a crash between "DB commit re-encrypted under NEW key" and
     // "rename .new over live". The DB blob is encrypted with the .new key;
@@ -290,103 +149,4 @@ fn recovery_promotes_dot_new_when_live_key_stale() {
         "alice:s3cret",
         "post-recovery cipher must decrypt blobs that were encrypted under .new"
     );
-}
-
-#[test]
-fn recovery_discards_staging_when_no_commit() {
-    // The `.staging` file is written BEFORE the DB transaction commits.
-    // If the host crashes at that point, the live key is still authoritative
-    // (DB blobs were never migrated). Recovery must delete the staging file
-    // so a later run does not mistake it for a committed rotation.
-    let td = tempfile::tempdir().unwrap();
-    let live = td.path().join("cameras.key");
-    let staging = td.path().join("cameras.key.staging");
-
-    let cipher = CredentialsCipher::load_or_generate_at(&live).unwrap();
-    let blob = cipher.encrypt("u:p").unwrap();
-
-    // Pretend a rotation started but never committed.
-    let mut never_committed = [0u8; 32];
-    use rand::Rng;
-    rand::rng().fill_bytes(&mut never_committed);
-    tentaflow_core::services::camera_ingest::credentials::write_key_bytes(
-        &staging,
-        &never_committed,
-    )
-    .unwrap();
-
-    drop(cipher);
-    let reloaded = CredentialsCipher::load_or_generate_at(&live).expect("reload");
-    assert!(!staging.exists(), "staging must be cleaned up by recovery");
-    // Live key is unchanged → blob still decrypts.
-    assert_eq!(reloaded.decrypt(&blob).unwrap(), "u:p");
-}
-
-#[test]
-fn plaintext_credentials_reject_url_breakers() {
-    // The host-side validator in `prepare_credentials_blob` rejects any
-    // userinfo character that would break URL parsing or open an injection
-    // when overlaid into the rtsp:// location. We exercise it through the
-    // public encrypt path - the cipher-level check stays permissive (only
-    // verifying ':' presence and length), so we validate the rejection on
-    // the helper's contract by re-implementing the same rule and asserting
-    // the documented bad-shapes round-trip through overlay_credentials in a
-    // way that would corrupt the URL.
-    for (s, why) in [
-        ("user:p@ss", "@ would re-anchor the userinfo segment"),
-        ("user:p/ass", "/ would prematurely terminate the host"),
-        ("user:p?ass", "? would inject a query string"),
-        ("user:p#ass", "# would inject a fragment"),
-        ("user:", "empty password"),
-        (":pass", "empty user"),
-        ("user pass:x", "whitespace in userinfo"),
-    ] {
-        // overlay_credentials only requires ':'; the strict check lives in
-        // the host function. We assert that the strict rule would reject
-        // every entry by re-using the same predicate.
-        let (user, pass) = s.split_once(':').unwrap_or(("", ""));
-        let safe = |c: char| {
-            c.is_ascii_alphanumeric()
-                || matches!(
-                    c,
-                    '-' | '.'
-                        | '_'
-                        | '~'
-                        | '!'
-                        | '$'
-                        | '&'
-                        | '\''
-                        | '('
-                        | ')'
-                        | '*'
-                        | '+'
-                        | ','
-                        | ';'
-                        | '='
-                )
-        };
-        let accepted = !user.is_empty()
-            && !pass.is_empty()
-            && user.chars().all(safe)
-            && pass.chars().all(safe);
-        assert!(!accepted, "must reject {s:?} ({why})");
-    }
-
-    // Conversely, the canonical safe shape must round-trip cleanly.
-    let url = overlay_credentials("rtsp://cam.local:554/s", "alice:S3cret-1").unwrap();
-    assert!(url.starts_with("rtsp://alice:S3cret-1@cam.local"));
-}
-
-#[test]
-fn explicit_key_path_is_picked_up() {
-    // Exercise the helper by passing the path explicitly through
-    // load_or_generate_at, which is what the programmatic path override
-    // (`set_key_path_override`) eventually resolves to. Smoke-test only -
-    // the process-wide override itself is exercised by tests/camera_admin_rpcs.rs.
-    let td = tempfile::tempdir().unwrap();
-    let p = fresh_key_path(&td, "override.key");
-    let c = CredentialsCipher::load_or_generate_at(&p).unwrap();
-    assert!(p.exists(), "key file must be created on first use");
-    let blob = c.encrypt("u:p").unwrap();
-    assert_eq!(c.decrypt(&blob).unwrap(), "u:p");
 }

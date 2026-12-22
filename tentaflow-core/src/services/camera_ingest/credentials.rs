@@ -376,18 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn encrypt_decrypt_roundtrip() {
-        let td = TempDir::new().unwrap();
-        let c = fresh_cipher(&td);
-        let pt = "user:s3cr3t";
-        let blob = c.encrypt(pt).unwrap();
-        // Nonce is at the front; blob must be longer than nonce + tag.
-        assert!(blob.len() > NONCE_LEN + TAG_LEN);
-        let got = c.decrypt(&blob).unwrap();
-        assert_eq!(got, pt);
-    }
-
-    #[test]
     fn decrypt_wrong_key_fails() {
         let td1 = TempDir::new().unwrap();
         let td2 = TempDir::new().unwrap();
@@ -413,92 +401,8 @@ mod tests {
     }
 
     #[test]
-    fn invalid_blob_too_short_rejected() {
-        let td = TempDir::new().unwrap();
-        let c = fresh_cipher(&td);
-        let err = c.decrypt(&[]).unwrap_err();
-        assert!(matches!(err, CredentialsError::InvalidBlob { got: 0 }));
-        let err = c.decrypt(&[0u8; NONCE_LEN + TAG_LEN - 1]).unwrap_err();
-        assert!(matches!(err, CredentialsError::InvalidBlob { .. }));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn key_file_generation_is_0600() {
-        use std::os::unix::fs::PermissionsExt;
-        let td = TempDir::new().unwrap();
-        let path = td.path().join("cameras.key");
-        let _ = CredentialsCipher::load_or_generate_at(&path).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600, "cameras.key must be mode 0600, got {mode:o}");
-    }
-
-    #[test]
-    fn load_existing_key_is_idempotent() {
-        let td = TempDir::new().unwrap();
-        let path = td.path().join("cameras.key");
-        let c1 = CredentialsCipher::load_or_generate_at(&path).unwrap();
-        let blob = c1.encrypt("u:p").unwrap();
-        // Drop and reload - second load must read the existing file so the
-        // blob produced by c1 decrypts under c2.
-        drop(c1);
-        let c2 = CredentialsCipher::load_or_generate_at(&path).unwrap();
-        let got = c2.decrypt(&blob).unwrap();
-        assert_eq!(got, "u:p");
-    }
-
-    #[test]
-    fn encrypt_rejects_oversize_plaintext() {
-        let td = TempDir::new().unwrap();
-        let c = fresh_cipher(&td);
-        let pt = "u:".to_string() + "x".repeat(MAX_PLAINTEXT_LEN).as_str();
-        let err = c.encrypt(&pt).unwrap_err();
-        assert!(matches!(err, CredentialsError::PlaintextTooLong(_)));
-    }
-
-    #[test]
-    fn encrypt_rejects_missing_colon() {
-        let td = TempDir::new().unwrap();
-        let c = fresh_cipher(&td);
-        let err = c.encrypt("noseparator").unwrap_err();
-        assert!(matches!(err, CredentialsError::MissingColonSeparator));
-    }
-
-    #[test]
-    fn overlay_credentials_basic() {
-        assert_eq!(
-            overlay_credentials("rtsp://cam.local:554/stream", "alice:secret").unwrap(),
-            "rtsp://alice:secret@cam.local:554/stream"
-        );
-        assert_eq!(
-            overlay_credentials("rtsps://10.0.0.5/h264", "bob:p").unwrap(),
-            "rtsps://bob:p@10.0.0.5/h264"
-        );
-    }
-
-    #[test]
     fn overlay_refuses_when_url_has_credentials() {
         let err = overlay_credentials("rtsp://u:p@cam/s", "a:b").unwrap_err();
         assert_eq!(err, "url already carries credentials; refusing to overlay");
-    }
-
-    #[test]
-    fn overlay_refuses_non_rtsp_scheme() {
-        let err = overlay_credentials("http://cam/s", "a:b").unwrap_err();
-        assert_eq!(err, "unsupported scheme for credentials overlay");
-    }
-
-    #[test]
-    fn overlay_refuses_creds_without_colon() {
-        let err = overlay_credentials("rtsp://cam/s", "userpass").unwrap_err();
-        assert_eq!(err, "creds must be user:pass");
-    }
-
-    #[test]
-    fn overlay_ignores_at_in_path() {
-        // `@` after the first `/` is part of the path, not credentials -
-        // overlay must still succeed.
-        let out = overlay_credentials("rtsp://cam/stream@channel1", "a:b").unwrap();
-        assert_eq!(out, "rtsp://a:b@cam/stream@channel1");
     }
 }

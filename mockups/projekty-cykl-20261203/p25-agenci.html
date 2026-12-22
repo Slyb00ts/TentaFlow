@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Agenci projektu (P25)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p25.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P25</span><h2>Agenci projektu</h2>
+    <div class="desc">Agenci jako członkowie NextApp: funkcja, model i miejsce wykonania (lokalny albo zewnętrzny, zewnętrzny zablokowany dla procedur poufnych), uprawnienia, limity, historia działań z decyzjami ludzi, włączanie i wyłączanie.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">domyślna</a>
+      <a href="?scene=dodaj" data-scene-set="dodaj">dodaj</a>
+      <a href="?scene=historia" data-scene-set="historia">historia</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:agenci" data-project="nextapp" data-projects="nextapp,tentaflow,en,wd">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Agenci" data-home-icon="bot"></div>
+            <!-- view toolbar: ONE row. Segmented view switch, filter chips of the view, search, spacer, the primary action of the view (rendered by p25.js) -->
+            <div class="pj-toolbar" data-p25="toolbar"></div>
+            <!-- agents table or history of actions (rendered by p25.js) -->
+            <div class="pj-body" data-p25="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p25.js?v=1"></script>
+</body>
+</html>

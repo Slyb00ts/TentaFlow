@@ -1,0 +1,104 @@
+/* ===== File: p13.css - P13 Procedury: library, diagram column and instances (the viewer itself is .pj-dv in pj.css) ===== */
+/* Only tokens from styles.css and pj.css. Movement is transform and opacity only; reduced motion is handled by pj.css. */
+
+/* ----- P13 layout: library | diagram | instances ----- */
+.p13 { flex: 1; min-height: 0; display: grid; grid-template-columns: 224px minmax(0, 1fr) 296px; }
+.p13-lib-col, .p13-inst-col { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.p13-lib-col { border-right: 1px solid var(--border); background: var(--bg-2); }
+.p13-inst-col { padding: 12px 12px 12px 0; gap: 10px; }
+.p13-col-title { flex: 0 0 auto; padding: 12px 14px 6px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }
+.p13-lib { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 0 6px 8px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p13-lib-item {
+  display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2);
+  cursor: pointer; font: inherit; text-align: left; transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.p13-lib-item:hover { background: var(--pj-hover); color: var(--text); }
+.p13-lib-item.is-on { background: var(--pj-tint); color: var(--text); box-shadow: inset 2px 0 0 var(--accent-1); }
+.p13-lib-ico { flex: 0 0 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; background: var(--bg-3); color: var(--accent-2); }
+.p13-lib-ico .icon { width: 14px; height: 14px; }
+.p13-lib-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.p13-lib-name { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 700; line-height: 1.3; }
+.p13-lib-sub { font-size: 11px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p13-lock { display: inline-grid; color: var(--k-conf); }
+.p13-lock .icon { width: 12px; height: 12px; }
+.p13-lib-n { flex-shrink: 0; min-width: 26px; text-align: right; font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); }
+.p13-lib-n.is-zero { color: var(--text-3); }
+
+/* engine gaps: discreet, collapsed by default */
+.p13-gaps { margin: auto 8px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); font-size: 12px; }
+.p13-gaps summary { display: flex; align-items: center; gap: 6px; padding: 7px 9px; cursor: pointer; list-style: none; color: var(--text-3); font-size: 11px; font-weight: 700; }
+.p13-gaps summary::-webkit-details-marker { display: none; }
+.p13-gaps summary .icon { width: 13px; height: 13px; }
+.p13-gaps summary > span:first-of-type { flex: 1; }
+.p13-gaps-n { padding: 0 6px; border-radius: 8px; background: var(--bg-3); color: var(--text-2); }
+.p13-gaps-chev { transition: transform var(--dur-fast) var(--ease); }
+.p13-gaps[open] .p13-gaps-chev { transform: rotate(180deg); }
+.p13-gaps[open] summary { color: var(--text-2); border-bottom: 1px solid var(--border); }
+.p13-gaps-body { max-height: 300px; overflow-y: auto; padding: 8px 10px 10px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p13-gaps-body p { margin: 0 0 8px; color: var(--text-3); font-size: 11px; line-height: 1.5; }
+.p13-gaps-body ol { margin: 0 0 8px; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.p13-gaps-body li { color: var(--text-3); font-size: 11px; line-height: 1.45; }
+.p13-gaps-body li b { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-2); font-weight: 700; }
+.p13-gaps-body li span { display: block; }
+.p13-gaps-body li.is-hit b { color: var(--text); }
+.p13-gaps-body .st { height: 16px; font-size: 10px; }
+.p13-gaps-body > a { font-size: 11px; }
+.p13-gaps.in-inst { display: none; margin: 0; }
+
+/* centre: diagram */
+.p13-center { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 14px; }
+.p13-dhead { flex: 0 0 auto; margin-bottom: 8px; }
+.p13-dtitle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.p13-dtitle h3 { font-size: 16px; font-weight: 800; letter-spacing: -.01em; }
+.p13-dsub { margin-top: 2px; font-size: 12px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p13-dwrap { position: relative; flex: 1; min-height: 0; }
+.p13-dv { position: absolute; inset: 0; }
+.p13-sel { position: absolute; left: 8px; bottom: 30px; z-index: 2; max-width: calc(100% - 16px); display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border-radius: 9px; font-size: 12px; white-space: nowrap; }
+.p13-sel > span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.p13-sel-step { font-weight: 700; color: var(--text); }
+.p13-sel .btn { padding: 3px 8px; }
+
+/* instances */
+.p13-inst-panel { flex: 1; min-height: 0; }
+.p13-inst {
+  display: flex; flex-direction: column; gap: 4px; padding: 8px 9px; border-radius: 8px; cursor: pointer; outline: none;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+.p13-inst + .p13-inst { margin-top: 2px; }
+.p13-inst:hover { background: var(--pj-hover); }
+.p13-inst:focus-visible { box-shadow: inset 0 0 0 2px var(--accent-1); }
+.p13-inst.is-on { background: var(--pj-tint); box-shadow: inset 2px 0 0 var(--accent-1); }
+.p13-inst-top { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--text-3); }
+.p13-inst-top .st { height: 18px; font-size: 10px; }
+.p13-inst-lock { width: 12px; height: 12px; color: var(--k-conf); }
+.p13-inst-client { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p13-inst-more { opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
+.p13-inst:hover .p13-inst-more, .p13-inst.is-on .p13-inst-more, .p13-inst-more[aria-expanded="true"], .p13-inst-more:focus-visible { opacity: 1; }
+.p13-inst-title { font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--text); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.p13-inst-foot { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; color: var(--text-2); }
+.p13-inst-step { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p13-inst-foot .pj-clock { flex-shrink: 1; min-width: 0; font-size: 11px; }
+.p13-inst-foot .st { height: 18px; font-size: 10px; }
+.p13-inst-foot-note { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 7px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-3); }
+.p13-inst-foot-note .icon { width: 12px; height: 12px; }
+.p13-fb-hint { margin-bottom: 4px; }
+
+/* the work area narrows: the library becomes a strip above the diagram, gaps move under the instances */
+/* the procedure picker of the toolbar replaces the library when the work area narrows (no second row of tabs) */
+.p13-pick { display: none; }
+.p13-pick .p13-pick-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container pjwork (max-width: 1040px) {
+  .p13 { grid-template-columns: minmax(0, 1fr) 268px; }
+  .p13-lib-col { display: none; }
+  .p13-gaps.in-inst { display: block; flex: 0 0 auto; }
+}
+@container pjwork (max-width: 1040px) {
+  .p13-pick { display: inline-flex; }
+}
+@container pjwork (max-width: 680px) {
+  .p13 { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(320px, 1fr) minmax(260px, 40%); overflow-y: auto; }
+  .p13-inst-col { padding: 0 12px 12px; }
+}
+/* instances: the step sits under the title on its own line, the person and the clock below it (nothing cut at 1280) */
+.p13-inst-foot { flex-wrap: wrap; row-gap: 3px; }
+.p13-inst-step { flex: 1 1 100%; order: -1; white-space: normal; }

@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:tentaflow="https://tentaflow.app/bpmn/1" xmlns="https://tentaflow.app/procesy/rozwoj-funkcji" xmlns:tns="https://tentaflow.app/procesy/rozwoj-funkcji" id="Definitions_RozwojFunkcji" targetNamespace="https://tentaflow.app/procesy/rozwoj-funkcji">
+  <bpmn:message id="Msg_MrOpened" name="git.mr_opened"/>
+  <bpmn:message id="Msg_Pipeline" name="git.pipeline_finished"/>
+  <bpmn:message id="Msg_MrMerged" name="git.mr_merged"/>
+  <bpmn:message id="Msg_Scans" name="scan.finished"/>
+  <bpmn:message id="Msg_Release" name="release.published"/>
+  <bpmn:process id="RozwojFunkcji" name="Rozwój funkcji (SSDLC)" isExecutable="true">
+    <bpmn:extensionElements><tentaflow:variables>{&quot;taskKey&quot;:&quot;&quot;,&quot;title&quot;:&quot;&quot;,&quot;acceptanceCriteria&quot;:&quot;&quot;,&quot;securityImpact&quot;:&quot;none&quot;,&quot;uiNeeded&quot;:false,&quot;threatModelRef&quot;:&quot;&quot;,&quot;uiDesignRef&quot;:&quot;&quot;,&quot;mrUrl&quot;:&quot;&quot;,&quot;reviewNotes&quot;:&quot;&quot;,&quot;reviewApproved&quot;:false,&quot;pipeline&quot;:{&quot;unitTests&quot;:&quot;&quot;,&quot;commit&quot;:&quot;&quot;},&quot;scanJobId&quot;:&quot;&quot;,&quot;scans&quot;:{&quot;sast&quot;:&quot;&quot;,&quot;secrets&quot;:&quot;&quot;,&quot;sca&quot;:&quot;&quot;,&quot;report&quot;:&quot;&quot;},&quot;gatesPassed&quot;:false,&quot;securityVerdict&quot;:&quot;n/a&quot;,&quot;testEnvUrl&quot;:&quot;&quot;,&quot;testerVerdict&quot;:&quot;&quot;,&quot;agentTestVerdict&quot;:&quot;&quot;,&quot;round&quot;:0,&quot;maxRounds&quot;:5,&quot;targetVersion&quot;:&quot;&quot;,&quot;releasedVersion&quot;:&quot;&quot;,&quot;pmDecision&quot;:&quot;&quot;}</tentaflow:variables></bpmn:extensionElements>
+    <bpmn:laneSet id="LaneSet_Main">
+      <bpmn:lane id="Lane_PM" name="PM">
+        <bpmn:flowNodeRef>Start_Feature</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Analysis</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_SecImpact</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_SecMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_Ui</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_UiDesign</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_UiMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_PmDecision</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Stopped</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Security" name="Security / PSO">
+        <bpmn:flowNodeRef>Task_ThreatModel</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Developer" name="Developer">
+        <bpmn:flowNodeRef>Task_Implement</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Catch_Rework</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Fix</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_CodeReview</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_ReworkMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Script_Round</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_RoundLimit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Throw_Rework</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Tester" name="Tester">
+        <bpmn:flowNodeRef>Gw_TestSplit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Task_Test</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_TestJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_TestOk</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Release" name="Release Manager">
+        <bpmn:flowNodeRef>Task_ReadyRelease</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_DevOps" name="DevOps">
+        <bpmn:flowNodeRef>Svc_DeployTest</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Automat" name="Automat (CI i skanery)">
+        <bpmn:flowNodeRef>Recv_MrOpened</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_RoundMerge</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_VerifySplit</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Recv_Pipeline</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Svc_Scans</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Recv_Scans</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Script_Gates</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_VerifyJoin</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Gw_VerifyOk</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Recv_MrMerged</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>Recv_Release</bpmn:flowNodeRef>
+        <bpmn:flowNodeRef>End_Released</bpmn:flowNodeRef>
+      </bpmn:lane>
+      <bpmn:lane id="Lane_Agent" name="Agent">
+        <bpmn:childLaneSet id="Lane_Agent_Set">
+          <bpmn:lane id="Lane_AgentReview" name="Agent review">
+            <bpmn:flowNodeRef>Agent_Review</bpmn:flowNodeRef>
+          </bpmn:lane>
+          <bpmn:lane id="Lane_AgentSecurity" name="Agent security">
+            <bpmn:flowNodeRef>Agent_Security</bpmn:flowNodeRef>
+          </bpmn:lane>
+          <bpmn:lane id="Lane_AgentTest" name="Agent testujący">
+            <bpmn:flowNodeRef>Agent_Test</bpmn:flowNodeRef>
+          </bpmn:lane>
+        </bpmn:childLaneSet>
+      </bpmn:lane>
+    </bpmn:laneSet>
+    <bpmn:startEvent id="Start_Feature" name="Nowa funkcja"/>
+    <bpmn:userTask id="Task_Analysis" name="Analiza i wymagania"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;acceptanceCriteria&quot;:&quot;outputs.acceptanceCriteria&quot;,&quot;securityImpact&quot;:&quot;outputs.securityImpact&quot;,&quot;uiNeeded&quot;:&quot;outputs.uiNeeded&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_SecImpact" name="Wpływ na bezpieczeństwo?" default="Flow_Gw_SecImpact_Gw_SecMerge"/>
+    <bpmn:userTask id="Task_ThreatModel" name="Model zagrożeń"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;threatModelRef&quot;:&quot;outputs.threatModelRef&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_SecMerge" name=""/>
+    <bpmn:exclusiveGateway id="Gw_Ui" name="Projekt UI?" default="Flow_Gw_Ui_Gw_UiMerge"/>
+    <bpmn:userTask id="Task_UiDesign" name="Projekt UI (Designer)"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;uiDesignRef&quot;:&quot;outputs.uiDesignRef&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:exclusiveGateway id="Gw_UiMerge" name=""/>
+    <bpmn:userTask id="Task_Implement" name="Implementacja na gałęzi &lt;KLUCZ&gt;-…"/>
+    <bpmn:receiveTask id="Recv_MrOpened" name="MR/PR otwarty" messageRef="tns:Msg_MrOpened" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.taskKey&quot;,&quot;output_mapping&quot;:{&quot;mrUrl&quot;:&quot;outputs.url&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+    <bpmn:intermediateCatchEvent id="Catch_Rework" name="Poprawki"><bpmn:linkEventDefinition id="Catch_Rework_Def" name="poprawki"/></bpmn:intermediateCatchEvent>
+    <bpmn:userTask id="Task_Fix" name="Wprowadź poprawki (push do MR)"/>
+    <bpmn:exclusiveGateway id="Gw_RoundMerge" name=""/>
+    <bpmn:inclusiveGateway id="Gw_VerifySplit" name="Weryfikacja zmian"/>
+    <bpmn:serviceTask id="Agent_Review" name="Agent review: wstępny przegląd MR"><bpmn:extensionElements><tentaflow:service implementation="agent" agentId="agent-review" maxIterations="30" timeoutSeconds="3600" verification="condition"><tentaflow:outputMapping>{&quot;reviewNotes&quot;:&quot;outputs.summary&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.summary != ''</tentaflow:condition><tentaflow:agentConfig>{&quot;goal_expression&quot;:&quot;'Wstępny przegląd MR ' + vars.mrUrl + ' zadania ' + vars.taskKey + ': ryzyka, brakujące testy, zgodność z kryteriami akceptacji'&quot;,&quot;allowed_tools&quot;:[]}</tentaflow:agentConfig></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:userTask id="Task_CodeReview" name="Code review (inna osoba)"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;reviewApproved&quot;:&quot;outputs.approved&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:receiveTask id="Recv_Pipeline" name="Pipeline zakończony" messageRef="tns:Msg_Pipeline" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.taskKey&quot;,&quot;output_mapping&quot;:{&quot;pipeline&quot;:&quot;outputs&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+    <bpmn:serviceTask id="Svc_Scans" name="Skany własne: semgrep, gitleaks, trivy/grype, osv"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Narzędzia TentaFlow (kontenery security): zlecenie skanów SAST, sekretów i SCA dla commita z pipeline" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;taskKey&quot;:&quot;vars.taskKey&quot;,&quot;commit&quot;:&quot;vars.pipeline.commit&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;scanJobId&quot;:&quot;outputs.jobId&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.jobId != ''</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:receiveTask id="Recv_Scans" name="Wyniki skanów" messageRef="tns:Msg_Scans" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.scanJobId&quot;,&quot;output_mapping&quot;:{&quot;scans&quot;:&quot;outputs&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+    <bpmn:scriptTask id="Script_Gates" name="Bramki: SAST, sekrety, SCA, testy jedn." scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;gatesPassed&quot;:&quot;outputs.gatesPassed&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'gatesPassed': vars.pipeline.unitTests == 'pass' &amp;&amp; vars.scans.sast == 'pass' &amp;&amp; vars.scans.secrets == 'pass' &amp;&amp; vars.scans.sca == 'pass'}</bpmn:script></bpmn:scriptTask>
+    <bpmn:serviceTask id="Agent_Security" name="Agent security: przegląd zmian"><bpmn:extensionElements><tentaflow:service implementation="agent" agentId="agent-security" maxIterations="40" timeoutSeconds="3600" verification="condition"><tentaflow:outputMapping>{&quot;securityVerdict&quot;:&quot;outputs.verdict&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.verdict == 'pass' || outputs.verdict == 'fail'</tentaflow:condition><tentaflow:agentConfig>{&quot;goal_expression&quot;:&quot;'Przegląd bezpieczeństwa zmian ' + vars.mrUrl + ' wobec modelu zagrożeń ' + vars.threatModelRef&quot;,&quot;allowed_tools&quot;:[],&quot;output_schema&quot;:{&quot;type&quot;:&quot;object&quot;,&quot;properties&quot;:{&quot;verdict&quot;:{&quot;type&quot;:&quot;string&quot;,&quot;enum&quot;:[&quot;pass&quot;,&quot;fail&quot;]},&quot;summary&quot;:{&quot;type&quot;:&quot;string&quot;}},&quot;required&quot;:[&quot;verdict&quot;,&quot;summary&quot;]}}</tentaflow:agentConfig></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:inclusiveGateway id="Gw_VerifyJoin" name=""/>
+    <bpmn:exclusiveGateway id="Gw_VerifyOk" name="Weryfikacja zaliczona?" default="Flow_Gw_VerifyOk_Gw_ReworkMerge"/>
+    <bpmn:receiveTask id="Recv_MrMerged" name="MR scalony" messageRef="tns:Msg_MrMerged" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.taskKey&quot;,&quot;output_mapping&quot;:{}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+    <bpmn:serviceTask id="Svc_DeployTest" name="Wdrożenie na środowisko testowe"><bpmn:extensionElements><tentaflow:service implementation="unbound" origin="Integracja DevOps: wdrożenie scalonej zmiany na środowisko testowe zadania" timeoutSeconds="300" verification="condition"><tentaflow:inputMapping>{&quot;taskKey&quot;:&quot;vars.taskKey&quot;}</tentaflow:inputMapping><tentaflow:outputMapping>{&quot;testEnvUrl&quot;:&quot;outputs.url&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.url != ''</tentaflow:condition></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gw_TestSplit" name=""/>
+    <bpmn:userTask id="Task_Test" name="Testy funkcjonalne"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;testerVerdict&quot;:&quot;outputs.verdict&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:serviceTask id="Agent_Test" name="Agent testujący: E2E i eksploracja"><bpmn:extensionElements><tentaflow:service implementation="agent" agentId="agent-testujacy" maxIterations="60" timeoutSeconds="3600" verification="condition"><tentaflow:outputMapping>{&quot;agentTestVerdict&quot;:&quot;outputs.verdict&quot;}</tentaflow:outputMapping><tentaflow:condition>outputs.verdict == 'pass' || outputs.verdict == 'fail'</tentaflow:condition><tentaflow:agentConfig>{&quot;goal_expression&quot;:&quot;'Przetestuj zadanie ' + vars.taskKey + ' na ' + vars.testEnvUrl + ' wobec kryteriów: ' + vars.acceptanceCriteria&quot;,&quot;allowed_tools&quot;:[],&quot;output_schema&quot;:{&quot;type&quot;:&quot;object&quot;,&quot;properties&quot;:{&quot;verdict&quot;:{&quot;type&quot;:&quot;string&quot;,&quot;enum&quot;:[&quot;pass&quot;,&quot;fail&quot;]},&quot;summary&quot;:{&quot;type&quot;:&quot;string&quot;}},&quot;required&quot;:[&quot;verdict&quot;,&quot;summary&quot;]}}</tentaflow:agentConfig></tentaflow:service></bpmn:extensionElements></bpmn:serviceTask>
+    <bpmn:parallelGateway id="Gw_TestJoin" name=""/>
+    <bpmn:exclusiveGateway id="Gw_TestOk" name="Testy zaliczone?" default="Flow_Gw_TestOk_Gw_ReworkMerge"/>
+    <bpmn:userTask id="Task_ReadyRelease" name="Gotowe do wydania: wersja docelowa"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;targetVersion&quot;:&quot;outputs.targetVersion&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:receiveTask id="Recv_Release" name="Wydanie opublikowane" messageRef="tns:Msg_Release" implementation="##unspecified" instantiate="false"><bpmn:extensionElements><tentaflow:receiveTask>{&quot;correlation_expression&quot;:&quot;vars.taskKey&quot;,&quot;output_mapping&quot;:{&quot;releasedVersion&quot;:&quot;outputs.version&quot;}}</tentaflow:receiveTask></bpmn:extensionElements></bpmn:receiveTask>
+    <bpmn:endEvent id="End_Released" name="Wydane"/>
+    <bpmn:exclusiveGateway id="Gw_ReworkMerge" name=""/>
+    <bpmn:scriptTask id="Script_Round" name="Runda +1" scriptFormat="application/vnd.tentaflow.cel"><bpmn:extensionElements><tentaflow:scriptTask><tentaflow:outputMapping>{&quot;round&quot;:&quot;outputs.round&quot;}</tentaflow:outputMapping></tentaflow:scriptTask></bpmn:extensionElements><bpmn:script>{'round': vars.round + 1}</bpmn:script></bpmn:scriptTask>
+    <bpmn:exclusiveGateway id="Gw_RoundLimit" name="Limit rund?" default="Flow_Gw_RoundLimit_Throw_Rework"/>
+    <bpmn:intermediateThrowEvent id="Throw_Rework" name="Do poprawek"><bpmn:linkEventDefinition id="Throw_Rework_Def" name="poprawki"/></bpmn:intermediateThrowEvent>
+    <bpmn:userTask id="Task_PmDecision" name="Decyzja PM: przekroczony limit rund"><bpmn:extensionElements><tentaflow:user><tentaflow:outputMapping>{&quot;pmDecision&quot;:&quot;outputs.decision&quot;}</tentaflow:outputMapping></tentaflow:user></bpmn:extensionElements></bpmn:userTask>
+    <bpmn:endEvent id="End_Stopped" name="Wstrzymane"/>
+    <bpmn:sequenceFlow id="Flow_Start_Feature_Task_Analysis" sourceRef="Start_Feature" targetRef="Task_Analysis"/>
+    <bpmn:sequenceFlow id="Flow_Task_Analysis_Gw_SecImpact" sourceRef="Task_Analysis" targetRef="Gw_SecImpact"/>
+    <bpmn:sequenceFlow id="Flow_Gw_SecImpact_Task_ThreatModel" sourceRef="Gw_SecImpact" targetRef="Task_ThreatModel"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.securityImpact == 'high'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_SecImpact_Gw_SecMerge" sourceRef="Gw_SecImpact" targetRef="Gw_SecMerge"/>
+    <bpmn:sequenceFlow id="Flow_Task_ThreatModel_Gw_SecMerge" sourceRef="Task_ThreatModel" targetRef="Gw_SecMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_SecMerge_Gw_Ui" sourceRef="Gw_SecMerge" targetRef="Gw_Ui"/>
+    <bpmn:sequenceFlow id="Flow_Gw_Ui_Task_UiDesign" sourceRef="Gw_Ui" targetRef="Task_UiDesign"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.uiNeeded == true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_Ui_Gw_UiMerge" sourceRef="Gw_Ui" targetRef="Gw_UiMerge"/>
+    <bpmn:sequenceFlow id="Flow_Task_UiDesign_Gw_UiMerge" sourceRef="Task_UiDesign" targetRef="Gw_UiMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_UiMerge_Task_Implement" sourceRef="Gw_UiMerge" targetRef="Task_Implement"/>
+    <bpmn:sequenceFlow id="Flow_Task_Implement_Recv_MrOpened" sourceRef="Task_Implement" targetRef="Recv_MrOpened"/>
+    <bpmn:sequenceFlow id="Flow_Recv_MrOpened_Gw_RoundMerge" sourceRef="Recv_MrOpened" targetRef="Gw_RoundMerge"/>
+    <bpmn:sequenceFlow id="Flow_Catch_Rework_Task_Fix" sourceRef="Catch_Rework" targetRef="Task_Fix"/>
+    <bpmn:sequenceFlow id="Flow_Task_Fix_Gw_RoundMerge" sourceRef="Task_Fix" targetRef="Gw_RoundMerge"/>
+    <bpmn:sequenceFlow id="Flow_Gw_RoundMerge_Gw_VerifySplit" sourceRef="Gw_RoundMerge" targetRef="Gw_VerifySplit"/>
+    <bpmn:sequenceFlow id="Flow_Gw_VerifySplit_Agent_Review" sourceRef="Gw_VerifySplit" targetRef="Agent_Review"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_VerifySplit_Recv_Pipeline" sourceRef="Gw_VerifySplit" targetRef="Recv_Pipeline"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">true</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_VerifySplit_Agent_Security" sourceRef="Gw_VerifySplit" targetRef="Agent_Security"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.securityImpact == 'high'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Agent_Review_Task_CodeReview" sourceRef="Agent_Review" targetRef="Task_CodeReview"/>
+    <bpmn:sequenceFlow id="Flow_Task_CodeReview_Gw_VerifyJoin" sourceRef="Task_CodeReview" targetRef="Gw_VerifyJoin"/>
+    <bpmn:sequenceFlow id="Flow_Recv_Pipeline_Svc_Scans" sourceRef="Recv_Pipeline" targetRef="Svc_Scans"/>
+    <bpmn:sequenceFlow id="Flow_Svc_Scans_Recv_Scans" sourceRef="Svc_Scans" targetRef="Recv_Scans"/>
+    <bpmn:sequenceFlow id="Flow_Recv_Scans_Script_Gates" sourceRef="Recv_Scans" targetRef="Script_Gates"/>
+    <bpmn:sequenceFlow id="Flow_Script_Gates_Gw_VerifyJoin" sourceRef="Script_Gates" targetRef="Gw_VerifyJoin"/>
+    <bpmn:sequenceFlow id="Flow_Agent_Security_Gw_VerifyJoin" sourceRef="Agent_Security" targetRef="Gw_VerifyJoin"/>
+    <bpmn:sequenceFlow id="Flow_Gw_VerifyJoin_Gw_VerifyOk" sourceRef="Gw_VerifyJoin" targetRef="Gw_VerifyOk"/>
+    <bpmn:sequenceFlow id="Flow_Gw_VerifyOk_Recv_MrMerged" sourceRef="Gw_VerifyOk" targetRef="Recv_MrMerged"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.reviewApproved == true &amp;&amp; vars.gatesPassed == true &amp;&amp; vars.securityVerdict != 'fail'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_VerifyOk_Gw_ReworkMerge" sourceRef="Gw_VerifyOk" targetRef="Gw_ReworkMerge"/>
+    <bpmn:sequenceFlow id="Flow_Recv_MrMerged_Svc_DeployTest" sourceRef="Recv_MrMerged" targetRef="Svc_DeployTest"/>
+    <bpmn:sequenceFlow id="Flow_Svc_DeployTest_Gw_TestSplit" sourceRef="Svc_DeployTest" targetRef="Gw_TestSplit"/>
+    <bpmn:sequenceFlow id="Flow_Gw_TestSplit_Task_Test" sourceRef="Gw_TestSplit" targetRef="Task_Test"/>
+    <bpmn:sequenceFlow id="Flow_Gw_TestSplit_Agent_Test" sourceRef="Gw_TestSplit" targetRef="Agent_Test"/>
+    <bpmn:sequenceFlow id="Flow_Task_Test_Gw_TestJoin" sourceRef="Task_Test" targetRef="Gw_TestJoin"/>
+    <bpmn:sequenceFlow id="Flow_Agent_Test_Gw_TestJoin" sourceRef="Agent_Test" targetRef="Gw_TestJoin"/>
+    <bpmn:sequenceFlow id="Flow_Gw_TestJoin_Gw_TestOk" sourceRef="Gw_TestJoin" targetRef="Gw_TestOk"/>
+    <bpmn:sequenceFlow id="Flow_Gw_TestOk_Task_ReadyRelease" sourceRef="Gw_TestOk" targetRef="Task_ReadyRelease"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.testerVerdict == 'pass' &amp;&amp; vars.agentTestVerdict == 'pass'</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_TestOk_Gw_ReworkMerge" sourceRef="Gw_TestOk" targetRef="Gw_ReworkMerge"/>
+    <bpmn:sequenceFlow id="Flow_Task_ReadyRelease_Recv_Release" sourceRef="Task_ReadyRelease" targetRef="Recv_Release"/>
+    <bpmn:sequenceFlow id="Flow_Recv_Release_End_Released" sourceRef="Recv_Release" targetRef="End_Released"/>
+    <bpmn:sequenceFlow id="Flow_Gw_ReworkMerge_Script_Round" sourceRef="Gw_ReworkMerge" targetRef="Script_Round"/>
+    <bpmn:sequenceFlow id="Flow_Script_Round_Gw_RoundLimit" sourceRef="Script_Round" targetRef="Gw_RoundLimit"/>
+    <bpmn:sequenceFlow id="Flow_Gw_RoundLimit_Task_PmDecision" sourceRef="Gw_RoundLimit" targetRef="Task_PmDecision"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression" language="https://cel.dev/spec">vars.round &gt;= vars.maxRounds</bpmn:conditionExpression></bpmn:sequenceFlow>
+    <bpmn:sequenceFlow id="Flow_Gw_RoundLimit_Throw_Rework" sourceRef="Gw_RoundLimit" targetRef="Throw_Rework"/>
+    <bpmn:sequenceFlow id="Flow_Task_PmDecision_End_Stopped" sourceRef="Task_PmDecision" targetRef="End_Stopped"/>
+  </bpmn:process>
+  <bpmn:collaboration id="Collaboration_RozwojFunkcji">
+    <bpmn:participant id="Participant_RozwojFunkcji" name="Rozwój funkcji (SSDLC)" processRef="RozwojFunkcji"/>
+  </bpmn:collaboration>
+  <bpmndi:BPMNDiagram id="Diagram_RozwojFunkcji">
+    <bpmndi:BPMNPlane id="Plane_RozwojFunkcji" bpmnElement="RozwojFunkcji">
+      <bpmndi:BPMNShape id="DI_Lane_PM" bpmnElement="Lane_PM"><dc:Bounds x="30" y="0" width="4430" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Security" bpmnElement="Lane_Security"><dc:Bounds x="30" y="240" width="4430" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Developer" bpmnElement="Lane_Developer"><dc:Bounds x="30" y="360" width="4430" height="240"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Tester" bpmnElement="Lane_Tester"><dc:Bounds x="30" y="600" width="4430" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Release" bpmnElement="Lane_Release"><dc:Bounds x="30" y="720" width="4430" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_DevOps" bpmnElement="Lane_DevOps"><dc:Bounds x="30" y="840" width="4430" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Automat" bpmnElement="Lane_Automat"><dc:Bounds x="30" y="960" width="4430" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_Agent" bpmnElement="Lane_Agent"><dc:Bounds x="30" y="1080" width="4430" height="360"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_AgentReview" bpmnElement="Lane_AgentReview"><dc:Bounds x="60" y="1080" width="4400" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_AgentSecurity" bpmnElement="Lane_AgentSecurity"><dc:Bounds x="60" y="1200" width="4400" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Lane_AgentTest" bpmnElement="Lane_AgentTest"><dc:Bounds x="60" y="1320" width="4400" height="120"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Start_Feature" bpmnElement="Start_Feature"><dc:Bounds x="157" y="42" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Analysis" bpmnElement="Task_Analysis"><dc:Bounds x="265" y="25" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_SecImpact" bpmnElement="Gw_SecImpact"><dc:Bounds x="450" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_ThreatModel" bpmnElement="Task_ThreatModel"><dc:Bounds x="565" y="265" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_SecMerge" bpmnElement="Gw_SecMerge"><dc:Bounds x="750" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_Ui" bpmnElement="Gw_Ui"><dc:Bounds x="900" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_UiDesign" bpmnElement="Task_UiDesign"><dc:Bounds x="1015" y="145" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_UiMerge" bpmnElement="Gw_UiMerge"><dc:Bounds x="1200" y="35" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Implement" bpmnElement="Task_Implement"><dc:Bounds x="1315" y="385" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Recv_MrOpened" bpmnElement="Recv_MrOpened"><dc:Bounds x="1465" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Catch_Rework" bpmnElement="Catch_Rework"><dc:Bounds x="1357" y="522" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Fix" bpmnElement="Task_Fix"><dc:Bounds x="1465" y="505" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_RoundMerge" bpmnElement="Gw_RoundMerge"><dc:Bounds x="1650" y="995" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_VerifySplit" bpmnElement="Gw_VerifySplit"><dc:Bounds x="1800" y="995" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Agent_Review" bpmnElement="Agent_Review"><dc:Bounds x="1915" y="1105" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_CodeReview" bpmnElement="Task_CodeReview"><dc:Bounds x="2065" y="385" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Recv_Pipeline" bpmnElement="Recv_Pipeline"><dc:Bounds x="1915" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_Scans" bpmnElement="Svc_Scans"><dc:Bounds x="2065" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Recv_Scans" bpmnElement="Recv_Scans"><dc:Bounds x="2215" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Script_Gates" bpmnElement="Script_Gates"><dc:Bounds x="2365" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Agent_Security" bpmnElement="Agent_Security"><dc:Bounds x="1915" y="1225" width="420" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_VerifyJoin" bpmnElement="Gw_VerifyJoin"><dc:Bounds x="2550" y="995" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_VerifyOk" bpmnElement="Gw_VerifyOk"><dc:Bounds x="2700" y="995" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Recv_MrMerged" bpmnElement="Recv_MrMerged"><dc:Bounds x="2815" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Svc_DeployTest" bpmnElement="Svc_DeployTest"><dc:Bounds x="2965" y="865" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_TestSplit" bpmnElement="Gw_TestSplit"><dc:Bounds x="3150" y="635" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_Test" bpmnElement="Task_Test"><dc:Bounds x="3265" y="625" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Agent_Test" bpmnElement="Agent_Test"><dc:Bounds x="3265" y="1345" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_TestJoin" bpmnElement="Gw_TestJoin"><dc:Bounds x="3450" y="635" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_TestOk" bpmnElement="Gw_TestOk"><dc:Bounds x="3600" y="635" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_ReadyRelease" bpmnElement="Task_ReadyRelease"><dc:Bounds x="3715" y="745" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Recv_Release" bpmnElement="Recv_Release"><dc:Bounds x="3865" y="985" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Released" bpmnElement="End_Released"><dc:Bounds x="4057" y="1002" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_ReworkMerge" bpmnElement="Gw_ReworkMerge"><dc:Bounds x="3750" y="515" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Script_Round" bpmnElement="Script_Round"><dc:Bounds x="3865" y="505" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Gw_RoundLimit" bpmnElement="Gw_RoundLimit"><dc:Bounds x="4050" y="515" width="50" height="50"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Throw_Rework" bpmnElement="Throw_Rework"><dc:Bounds x="4207" y="522" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_Task_PmDecision" bpmnElement="Task_PmDecision"><dc:Bounds x="4165" y="145" width="120" height="70"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNShape id="DI_End_Stopped" bpmnElement="End_Stopped"><dc:Bounds x="4357" y="162" width="36" height="36"/></bpmndi:BPMNShape>
+      <bpmndi:BPMNEdge id="DI_Flow_Start_Feature_Task_Analysis" bpmnElement="Flow_Start_Feature_Task_Analysis"><di:waypoint x="193" y="60"/><di:waypoint x="265" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Analysis_Gw_SecImpact" bpmnElement="Flow_Task_Analysis_Gw_SecImpact"><di:waypoint x="385" y="60"/><di:waypoint x="450" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_SecImpact_Task_ThreatModel" bpmnElement="Flow_Gw_SecImpact_Task_ThreatModel"><di:waypoint x="475" y="85"/><di:waypoint x="475" y="300"/><di:waypoint x="565" y="300"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_SecImpact_Gw_SecMerge" bpmnElement="Flow_Gw_SecImpact_Gw_SecMerge"><di:waypoint x="500" y="60"/><di:waypoint x="750" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_ThreatModel_Gw_SecMerge" bpmnElement="Flow_Task_ThreatModel_Gw_SecMerge"><di:waypoint x="685" y="300"/><di:waypoint x="775" y="300"/><di:waypoint x="775" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_SecMerge_Gw_Ui" bpmnElement="Flow_Gw_SecMerge_Gw_Ui"><di:waypoint x="800" y="60"/><di:waypoint x="900" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Ui_Task_UiDesign" bpmnElement="Flow_Gw_Ui_Task_UiDesign"><di:waypoint x="925" y="85"/><di:waypoint x="925" y="180"/><di:waypoint x="1015" y="180"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_Ui_Gw_UiMerge" bpmnElement="Flow_Gw_Ui_Gw_UiMerge"><di:waypoint x="950" y="60"/><di:waypoint x="1200" y="60"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_UiDesign_Gw_UiMerge" bpmnElement="Flow_Task_UiDesign_Gw_UiMerge"><di:waypoint x="1135" y="180"/><di:waypoint x="1225" y="180"/><di:waypoint x="1225" y="85"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_UiMerge_Task_Implement" bpmnElement="Flow_Gw_UiMerge_Task_Implement"><di:waypoint x="1225" y="85"/><di:waypoint x="1225" y="420"/><di:waypoint x="1315" y="420"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Implement_Recv_MrOpened" bpmnElement="Flow_Task_Implement_Recv_MrOpened"><di:waypoint x="1435" y="420"/><di:waypoint x="1450" y="420"/><di:waypoint x="1450" y="1020"/><di:waypoint x="1465" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Recv_MrOpened_Gw_RoundMerge" bpmnElement="Flow_Recv_MrOpened_Gw_RoundMerge"><di:waypoint x="1585" y="1020"/><di:waypoint x="1650" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Catch_Rework_Task_Fix" bpmnElement="Flow_Catch_Rework_Task_Fix"><di:waypoint x="1393" y="540"/><di:waypoint x="1465" y="540"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Fix_Gw_RoundMerge" bpmnElement="Flow_Task_Fix_Gw_RoundMerge"><di:waypoint x="1585" y="540"/><di:waypoint x="1675" y="540"/><di:waypoint x="1675" y="995"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_RoundMerge_Gw_VerifySplit" bpmnElement="Flow_Gw_RoundMerge_Gw_VerifySplit"><di:waypoint x="1700" y="1020"/><di:waypoint x="1800" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_VerifySplit_Agent_Review" bpmnElement="Flow_Gw_VerifySplit_Agent_Review"><di:waypoint x="1825" y="1045"/><di:waypoint x="1825" y="1140"/><di:waypoint x="1915" y="1140"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_VerifySplit_Recv_Pipeline" bpmnElement="Flow_Gw_VerifySplit_Recv_Pipeline"><di:waypoint x="1850" y="1020"/><di:waypoint x="1915" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_VerifySplit_Agent_Security" bpmnElement="Flow_Gw_VerifySplit_Agent_Security"><di:waypoint x="1825" y="1045"/><di:waypoint x="1825" y="1260"/><di:waypoint x="1915" y="1260"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Agent_Review_Task_CodeReview" bpmnElement="Flow_Agent_Review_Task_CodeReview"><di:waypoint x="2035" y="1140"/><di:waypoint x="2050" y="1140"/><di:waypoint x="2050" y="420"/><di:waypoint x="2065" y="420"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_CodeReview_Gw_VerifyJoin" bpmnElement="Flow_Task_CodeReview_Gw_VerifyJoin"><di:waypoint x="2185" y="420"/><di:waypoint x="2575" y="420"/><di:waypoint x="2575" y="995"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Recv_Pipeline_Svc_Scans" bpmnElement="Flow_Recv_Pipeline_Svc_Scans"><di:waypoint x="2035" y="1020"/><di:waypoint x="2065" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_Scans_Recv_Scans" bpmnElement="Flow_Svc_Scans_Recv_Scans"><di:waypoint x="2185" y="1020"/><di:waypoint x="2215" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Recv_Scans_Script_Gates" bpmnElement="Flow_Recv_Scans_Script_Gates"><di:waypoint x="2335" y="1020"/><di:waypoint x="2365" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Script_Gates_Gw_VerifyJoin" bpmnElement="Flow_Script_Gates_Gw_VerifyJoin"><di:waypoint x="2485" y="1020"/><di:waypoint x="2550" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Agent_Security_Gw_VerifyJoin" bpmnElement="Flow_Agent_Security_Gw_VerifyJoin"><di:waypoint x="2335" y="1260"/><di:waypoint x="2575" y="1260"/><di:waypoint x="2575" y="1045"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_VerifyJoin_Gw_VerifyOk" bpmnElement="Flow_Gw_VerifyJoin_Gw_VerifyOk"><di:waypoint x="2600" y="1020"/><di:waypoint x="2700" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_VerifyOk_Recv_MrMerged" bpmnElement="Flow_Gw_VerifyOk_Recv_MrMerged"><di:waypoint x="2750" y="1020"/><di:waypoint x="2815" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_VerifyOk_Gw_ReworkMerge" bpmnElement="Flow_Gw_VerifyOk_Gw_ReworkMerge"><di:waypoint x="2725" y="995"/><di:waypoint x="2725" y="540"/><di:waypoint x="3750" y="540"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Recv_MrMerged_Svc_DeployTest" bpmnElement="Flow_Recv_MrMerged_Svc_DeployTest"><di:waypoint x="2935" y="1020"/><di:waypoint x="2950" y="1020"/><di:waypoint x="2950" y="900"/><di:waypoint x="2965" y="900"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Svc_DeployTest_Gw_TestSplit" bpmnElement="Flow_Svc_DeployTest_Gw_TestSplit"><di:waypoint x="3085" y="900"/><di:waypoint x="3175" y="900"/><di:waypoint x="3175" y="685"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_TestSplit_Task_Test" bpmnElement="Flow_Gw_TestSplit_Task_Test"><di:waypoint x="3200" y="660"/><di:waypoint x="3265" y="660"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_TestSplit_Agent_Test" bpmnElement="Flow_Gw_TestSplit_Agent_Test"><di:waypoint x="3175" y="685"/><di:waypoint x="3175" y="1380"/><di:waypoint x="3265" y="1380"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_Test_Gw_TestJoin" bpmnElement="Flow_Task_Test_Gw_TestJoin"><di:waypoint x="3385" y="660"/><di:waypoint x="3450" y="660"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Agent_Test_Gw_TestJoin" bpmnElement="Flow_Agent_Test_Gw_TestJoin"><di:waypoint x="3385" y="1380"/><di:waypoint x="3475" y="1380"/><di:waypoint x="3475" y="685"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_TestJoin_Gw_TestOk" bpmnElement="Flow_Gw_TestJoin_Gw_TestOk"><di:waypoint x="3500" y="660"/><di:waypoint x="3600" y="660"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_TestOk_Task_ReadyRelease" bpmnElement="Flow_Gw_TestOk_Task_ReadyRelease"><di:waypoint x="3625" y="685"/><di:waypoint x="3625" y="780"/><di:waypoint x="3715" y="780"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_TestOk_Gw_ReworkMerge" bpmnElement="Flow_Gw_TestOk_Gw_ReworkMerge"><di:waypoint x="3650" y="660"/><di:waypoint x="3775" y="660"/><di:waypoint x="3775" y="565"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_ReadyRelease_Recv_Release" bpmnElement="Flow_Task_ReadyRelease_Recv_Release"><di:waypoint x="3835" y="780"/><di:waypoint x="3850" y="780"/><di:waypoint x="3850" y="1020"/><di:waypoint x="3865" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Recv_Release_End_Released" bpmnElement="Flow_Recv_Release_End_Released"><di:waypoint x="3985" y="1020"/><di:waypoint x="4057" y="1020"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_ReworkMerge_Script_Round" bpmnElement="Flow_Gw_ReworkMerge_Script_Round"><di:waypoint x="3800" y="540"/><di:waypoint x="3865" y="540"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Script_Round_Gw_RoundLimit" bpmnElement="Flow_Script_Round_Gw_RoundLimit"><di:waypoint x="3985" y="540"/><di:waypoint x="4050" y="540"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_RoundLimit_Task_PmDecision" bpmnElement="Flow_Gw_RoundLimit_Task_PmDecision"><di:waypoint x="4075" y="515"/><di:waypoint x="4075" y="180"/><di:waypoint x="4165" y="180"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Gw_RoundLimit_Throw_Rework" bpmnElement="Flow_Gw_RoundLimit_Throw_Rework"><di:waypoint x="4100" y="540"/><di:waypoint x="4207" y="540"/></bpmndi:BPMNEdge>
+      <bpmndi:BPMNEdge id="DI_Flow_Task_PmDecision_End_Stopped" bpmnElement="Flow_Task_PmDecision_End_Stopped"><di:waypoint x="4285" y="180"/><di:waypoint x="4357" y="180"/></bpmndi:BPMNEdge>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+  <bpmndi:BPMNDiagram id="Diagram_Collaboration_RozwojFunkcji">
+    <bpmndi:BPMNPlane id="Plane_Collaboration_RozwojFunkcji" bpmnElement="Collaboration_RozwojFunkcji">
+      <bpmndi:BPMNShape id="DI_Participant_RozwojFunkcji" bpmnElement="Participant_RozwojFunkcji"><dc:Bounds x="0" y="0" width="4460" height="1440"/></bpmndi:BPMNShape>
+    </bpmndi:BPMNPlane>
+  </bpmndi:BPMNDiagram>
+</bpmn:definitions>

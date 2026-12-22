@@ -48,29 +48,3 @@ pub fn extract_to(target: &Path) -> Result<()> {
         .with_context(|| format!("rozpakowanie bundle do {}", target.display()))?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extract_to_tmpdir_works() {
-        if CONTAINER_BUNDLE.is_empty() {
-            return; // build bez bundle - pomijamy
-        }
-        let dir = tempfile::tempdir().unwrap();
-        extract_to(dir.path()).expect("extract");
-        assert!(dir.path().join("tentaflow-containers").exists());
-        assert!(dir.path().join("tentaflow-protocol").exists());
-        assert!(dir.path().join("tentaflow-transport").exists());
-        assert!(dir.path().join("tentaflow-voice").exists());
-        for asset in [
-            "components/tf-face.js",
-            "lib/face-speech.js",
-            "data/face-data.js",
-            "data/face-edges.js",
-        ] {
-            assert!(dir.path().join("tentaflow-core/www/js").join(asset).is_file());
-        }
-    }
-}

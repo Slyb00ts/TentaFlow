@@ -408,36 +408,6 @@ impl BinaryProjector {
         }
     }
 
-    /// Refused derivations remembered so far (tests).
-    #[cfg(test)]
-    pub(crate) fn derivation_refusals_cached(&self) -> usize {
-        self.derived
-            .lock()
-            .iter()
-            .filter(|(_, entry)| entry.is_err())
-            .count()
-    }
-
-    /// Scans of a subject's versions run so far (tests).
-    #[cfg(test)]
-    pub(crate) fn scans_run(&self) -> usize {
-        self.scans_run.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// Forgets which version every sub-schema id was derived from, as a
-    /// restart does (tests).
-    #[cfg(test)]
-    pub(crate) fn forget_sources(&self) {
-        self.sources.lock().clear();
-    }
-
-    /// Whether anything is cached (tests: a topic without rules must leave
-    /// this empty).
-    #[cfg(test)]
-    pub(crate) fn is_untouched(&self) -> bool {
-        self.versions.lock().is_empty() && self.derived.lock().is_empty()
-    }
-
     pub(crate) fn field_policy_walk_budget(org_id: &str) -> ValidationBudget {
         ValidationBudget::for_batch(org_id, 0)
     }

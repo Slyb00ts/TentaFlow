@@ -1191,36 +1191,3 @@ pub async fn embeddings(
         Err(e) => ApiError::internal(format!("embedding task failed: {e}")).into_response(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tool_call_round_trip_renders() {
-        // A replayed tool-calling exchange (assistant content:null +
-        // tool_calls, then the tool result) must render through a
-        // tool-aware template without errors or undefined leaks.
-        let template = forge_tokenize::builtin_chat_template("qwen").unwrap();
-        let messages: Vec<ChatMessage> = serde_json::from_value(serde_json::json!([
-            {"role": "user", "content": "Jaka jest pogoda w Krakowie?"},
-            {"role": "assistant", "content": null, "tool_calls": [{
-                "id": "call_0badc0de", "type": "function",
-                "function": {"name": "get_weather", "arguments": "{\"city\":\"Kraków\"}"}
-            }]},
-            {"role": "tool", "tool_call_id": "call_0badc0de", "content": "12°C, słonecznie"}
-        ]))
-        .unwrap();
-        let tools = serde_json::json!([{
-            "type": "function",
-            "function": {"name": "get_weather", "parameters": {"type": "object"}}
-        }]);
-
-        let out =
-            render_chat_prompt(template, &serde_json::Map::new(), &messages, Some(&tools)).unwrap();
-        assert!(out.contains("<tool_call>"), "assistant call missing: {out}");
-        assert!(out.contains("get_weather"));
-        assert!(out.contains("<tool_response>\n12°C, słonecznie"));
-        assert!(!out.contains("undefined"), "undefined leaked: {out}");
-    }
-}

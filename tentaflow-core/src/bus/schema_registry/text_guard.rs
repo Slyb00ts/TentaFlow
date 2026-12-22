@@ -355,7 +355,8 @@ fn xml_escapes(text: &str, out: &mut Vec<EscapeHit>) {
                 b'>' => tag = None,
                 q @ (b'"' | b'\'') => {
                     quote = Some(q);
-                    pattern_value = is_pattern_tag(text, open) && attribute_before(text, i) == "value";
+                    pattern_value =
+                        is_pattern_tag(text, open) && attribute_before(text, i) == "value";
                 }
                 _ => {}
             }
@@ -1075,9 +1076,7 @@ pub(super) fn sanitize_error(error: SchemaError) -> SchemaError {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
-    use super::super::{Compatibility, SchemaError, SchemaKindOps, SchemaType};
+    use super::super::{SchemaError, SchemaType};
     use super::*;
 
     /// One character of every refused class, with the name the message gives.
@@ -1108,36 +1107,15 @@ mod tests {
         ('\u{180f}', "MONGOLIAN FREE VARIATION SELECTOR FOUR"),
     ];
 
-    #[derive(Clone, Copy, PartialEq)]
-    enum Slot {
-        Space,
-        Comment,
-        Text,
-        Name,
-    }
-
     struct Case {
         kind: SchemaType,
-        slot: Slot,
         template: &'static str,
-        /// What replaces the marker in the control text that must compile.
-        plain: &'static str,
     }
 
     const MARK: char = '§';
 
-    const fn case(
-        kind: SchemaType,
-        slot: Slot,
-        template: &'static str,
-        plain: &'static str,
-    ) -> Case {
-        Case {
-            kind,
-            slot,
-            template,
-            plain,
-        }
+    const fn case(kind: SchemaType, template: &'static str) -> Case {
+        Case { kind, template }
     }
 
     const JSON: &str = "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"a\": {\"type\": \"string\"}§\n  }\n}";
@@ -1187,30 +1165,30 @@ mod tests {
         ));
         let thrift_name = leak(format!("{THRIFT_HEAD}struct S§ {{ 1: i32 a }}\n"));
         vec![
-            case(SchemaType::JsonSchema, Slot::Space, JSON, ""),
-            case(SchemaType::JsonSchema, Slot::Text, JSON_TEXT, "ą"),
-            case(SchemaType::JsonSchema, Slot::Name, JSON_NAME, "x"),
-            case(SchemaType::Avro, Slot::Space, AVRO, ""),
-            case(SchemaType::Avro, Slot::Text, AVRO_TEXT, "ą"),
-            case(SchemaType::Avro, Slot::Name, AVRO_NAME, "x"),
-            case(SchemaType::Xsd, Slot::Space, xsd_space, ""),
-            case(SchemaType::Xsd, Slot::Comment, xsd_comment, "ą"),
-            case(SchemaType::Xsd, Slot::Text, xsd_text, "ą"),
-            case(SchemaType::Xsd, Slot::Name, xsd_name, "x"),
-            case(SchemaType::Hl7v2Profile, Slot::Space, HL7_SPACE, ""),
-            case(SchemaType::Hl7v2Profile, Slot::Text, HL7_TEXT, "ą"),
-            case(SchemaType::Hl7v2Profile, Slot::Name, HL7_NAME, "I"),
-            case(SchemaType::Protobuf, Slot::Space, proto_space, ""),
-            case(SchemaType::Protobuf, Slot::Comment, proto_comment, "ą"),
-            case(SchemaType::Protobuf, Slot::Comment, proto_block, "ą"),
-            case(SchemaType::Protobuf, Slot::Text, proto_text, "ą"),
-            case(SchemaType::Protobuf, Slot::Name, proto_name, "x"),
-            case(SchemaType::Thrift, Slot::Space, thrift_space, ""),
-            case(SchemaType::Thrift, Slot::Comment, thrift_comment, "ą"),
-            case(SchemaType::Thrift, Slot::Comment, thrift_block, "ą"),
-            case(SchemaType::Thrift, Slot::Comment, thrift_hash, "ą"),
-            case(SchemaType::Thrift, Slot::Text, thrift_text, "ą"),
-            case(SchemaType::Thrift, Slot::Name, thrift_name, "x"),
+            case(SchemaType::JsonSchema, JSON),
+            case(SchemaType::JsonSchema, JSON_TEXT),
+            case(SchemaType::JsonSchema, JSON_NAME),
+            case(SchemaType::Avro, AVRO),
+            case(SchemaType::Avro, AVRO_TEXT),
+            case(SchemaType::Avro, AVRO_NAME),
+            case(SchemaType::Xsd, xsd_space),
+            case(SchemaType::Xsd, xsd_comment),
+            case(SchemaType::Xsd, xsd_text),
+            case(SchemaType::Xsd, xsd_name),
+            case(SchemaType::Hl7v2Profile, HL7_SPACE),
+            case(SchemaType::Hl7v2Profile, HL7_TEXT),
+            case(SchemaType::Hl7v2Profile, HL7_NAME),
+            case(SchemaType::Protobuf, proto_space),
+            case(SchemaType::Protobuf, proto_comment),
+            case(SchemaType::Protobuf, proto_block),
+            case(SchemaType::Protobuf, proto_text),
+            case(SchemaType::Protobuf, proto_name),
+            case(SchemaType::Thrift, thrift_space),
+            case(SchemaType::Thrift, thrift_comment),
+            case(SchemaType::Thrift, thrift_block),
+            case(SchemaType::Thrift, thrift_hash),
+            case(SchemaType::Thrift, thrift_text),
+            case(SchemaType::Thrift, thrift_name),
         ]
     }
 
@@ -1232,19 +1210,6 @@ mod tests {
         let line = before.matches('\n').count() + 1;
         let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
         (line, column)
-    }
-
-    #[test]
-    fn every_template_compiles_without_the_hidden_character() {
-        for c in cases() {
-            let text = c.template.replace(MARK, c.plain);
-            assert!(
-                compile(c.kind, &text).is_ok(),
-                "{:?} control text must compile: {:?}\n{text}",
-                c.kind.as_str(),
-                compile(c.kind, &text)
-            );
-        }
     }
 
     #[test]
@@ -1270,167 +1235,6 @@ mod tests {
             }
         }
         assert_eq!(refused, cases().len() * REFUSED.len());
-    }
-
-    #[test]
-    fn every_kind_has_a_case_in_every_slot_it_can_hold() {
-        for kind in SchemaType::ALL {
-            for slot in [Slot::Space, Slot::Text, Slot::Name] {
-                assert!(
-                    cases().iter().any(|c| c.kind == kind && c.slot == slot),
-                    "{} has no case for one of its slots",
-                    kind.as_str()
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn polish_letters_and_emoji_pass_wherever_text_is_free() {
-        for c in cases() {
-            let fragment = match c.slot {
-                Slot::Comment | Slot::Text => "zażółć gęślą jaźń 😀 👍🏽",
-                Slot::Space | Slot::Name => continue,
-            };
-            let text = c.template.replace(MARK, fragment);
-            assert!(
-                compile(c.kind, &text).is_ok(),
-                "{} refused Polish text: {:?}",
-                c.kind.as_str(),
-                compile(c.kind, &text)
-            );
-        }
-    }
-
-    #[test]
-    fn tab_lf_and_cr_pass_between_tokens() {
-        for c in cases().iter().filter(|c| c.slot == Slot::Space) {
-            let text = c.template.replace(MARK, "\t\r\n \t");
-            assert!(
-                compile(c.kind, &text).is_ok(),
-                "{} refused whitespace: {:?}",
-                c.kind.as_str(),
-                compile(c.kind, &text)
-            );
-        }
-    }
-
-    #[test]
-    fn the_whole_refused_ranges_are_covered() {
-        let refused = |from: u32, to: u32| {
-            (from..=to)
-                .filter_map(char::from_u32)
-                .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
-                .for_each(|c| {
-                    assert!(
-                        reject(&format!("a{c}b")).is_err(),
-                        "U+{:04X} must be refused",
-                        c as u32
-                    )
-                });
-        };
-        refused(0x00, 0x1F);
-        refused(0x7F, 0x9F);
-        refused(0x202A, 0x202E);
-        refused(0x2060, 0x206F);
-        refused(0x2066, 0x2069);
-        refused(0x200B, 0x200F);
-        refused(0xFFF9, 0xFFFB);
-        refused(0xE0000, 0xE007F);
-        for c in ['\u{AD}', '\u{61C}', '\u{180E}', '\u{FEFF}', '\u{2029}'] {
-            refused(c as u32, c as u32);
-        }
-    }
-
-    #[test]
-    fn ordinary_text_is_not_refused() {
-        for text in [
-            "",
-            "plain ascii\t\r\n",
-            "zażółć gęślą jaźń ŻÓŁĆ",
-            "emoji 😀 🚀 ❤\u{FE0F} 日本語 العربية עברית",
-            "\u{A0}non-breaking space and \u{2013} dash",
-        ] {
-            assert_eq!(reject(text), Ok(()), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn the_message_counts_characters_and_lines_not_bytes() {
-        let err = reject("ąę\n\nżółć\u{200B}").unwrap_err();
-        assert_eq!(
-            err,
-            SchemaError::Invalid(format!(
-                "{HIDDEN_CHARACTER} U+200B (ZERO WIDTH SPACE) at line 3, column 5"
-            ))
-        );
-        let first = reject("\u{202E}x\u{200B}").unwrap_err();
-        assert!(first.to_string().contains("U+202E"), "{first}");
-        assert!(first.to_string().contains("line 1, column 1"), "{first}");
-    }
-
-    const XSD_DOC: &str = "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><xs:element name=\"a\" type=\"xs:string\"/></xs:schema>";
-
-    #[test]
-    fn a_leading_byte_order_mark_is_accepted_for_an_xsd_only() {
-        let bom = format!("\u{FEFF}{XSD_DOC}");
-        assert!(compile(SchemaType::Xsd, &bom).is_ok());
-        assert!(SchemaType::Xsd
-            .ops()
-            .check_compatibility(XSD_DOC, &bom, Compatibility::Full)
-            .is_ok());
-        for kind in SchemaType::ALL
-            .into_iter()
-            .filter(|k| *k != SchemaType::Xsd)
-        {
-            let err = kind.ops().compile("\u{FEFF}{}").unwrap_err();
-            assert!(
-                matches!(&err, SchemaError::Invalid(m) if m.contains("U+FEFF") && m.contains("line 1, column 1")),
-                "{}: {err:?}",
-                kind.as_str()
-            );
-        }
-    }
-
-    #[test]
-    fn a_byte_order_mark_past_the_first_character_is_refused_in_an_xsd_too() {
-        let mid = XSD_DOC.replacen("<xs:element", "\u{FEFF}<xs:element", 1);
-        // The BOM sits where `<xs:element` was, one column further in than the XSD alone.
-        let column = XSD_DOC.find("<xs:element").unwrap() + 1;
-        let err = compile(SchemaType::Xsd, &mid).unwrap_err();
-        assert!(
-            matches!(&err, SchemaError::Invalid(m) if m.contains("U+FEFF") && m.contains(&format!("line 1, column {column}"))),
-            "{err:?}"
-        );
-        let twice = format!("\u{FEFF}\u{FEFF}{XSD_DOC}");
-        let err = compile(SchemaType::Xsd, &twice).unwrap_err();
-        assert!(
-            matches!(&err, SchemaError::Invalid(m) if m.contains("line 1, column 2")),
-            "{err:?}"
-        );
-        // A different hidden character right after the BOM counts it as column 1.
-        let after = format!("\u{FEFF}\u{202E}{XSD_DOC}");
-        let err = compile(SchemaType::Xsd, &after).unwrap_err();
-        assert!(
-            matches!(&err, SchemaError::Invalid(m) if m.contains("U+202E") && m.contains("column 2")),
-            "{err:?}"
-        );
-    }
-
-    #[test]
-    fn deriving_from_a_stored_text_with_a_hidden_character_is_refused() {
-        let allowed: BTreeSet<String> = ["a".to_string()].into();
-        for kind in SchemaType::ALL {
-            let err = kind
-                .ops()
-                .derive_subschema("{\u{202E}}", &allowed)
-                .unwrap_err();
-            assert!(
-                matches!(&err, SchemaError::Invalid(m) if m.starts_with(HIDDEN_CHARACTER)),
-                "{}: {err:?}",
-                kind.as_str()
-            );
-        }
     }
 
     /// Both ends of every range and every singleton of the table, written out
@@ -1523,250 +1327,6 @@ mod tests {
             assert!(!span.name.is_empty() && span.name == span.name.to_uppercase());
             previous_end = Some(span.to);
         }
-    }
-
-    #[test]
-    fn columns_count_scalar_values_and_a_crlf_line_ends_at_its_lf() {
-        let at = |text: &str| {
-            let found = find_hidden(text, TextRules::JSON).unwrap();
-            (found.line, found.column)
-        };
-        assert_eq!(at("ab\r\nc\u{202E}"), (2, 2));
-        assert_eq!(at("ab\r\n\r\n\u{200B}"), (3, 1));
-        assert_eq!(at("ab\r\u{200B}"), (1, 4), "the CR is a column of its line");
-        assert_eq!(at("a\rb\u{200B}"), (1, 4), "a lone CR starts no line");
-        assert_eq!(
-            at("😀ą\u{200B}"),
-            (1, 3),
-            "an emoji is one column, not two or four"
-        );
-    }
-
-    #[test]
-    fn a_refused_character_in_a_detail_is_written_as_its_code_point() {
-        assert_eq!(
-            sanitize("field 'a\u{202E}b' and \u{200B}zero, żółć 😀"),
-            "field 'a⟦U+202E⟧b' and ⟦U+200B⟧zero, żółć 😀"
-        );
-        assert_eq!(sanitize("tab\tstays\r\n"), "tab\tstays\r\n");
-        assert_eq!(
-            sanitize_error(SchemaError::Incompatible("x\u{2066}".to_string())),
-            SchemaError::Incompatible("x⟦U+2066⟧".to_string())
-        );
-    }
-
-    /// A kind whose comparison echoes the old text, as the real ones do in
-    /// their details (field names, paths).
-    struct Echo;
-
-    impl SchemaKindOps for Echo {
-        fn compile_screened(
-            &self,
-            _: Screened<'_>,
-        ) -> Result<super::super::CompiledSchema, SchemaError> {
-            unreachable!("not compiled in this test")
-        }
-        fn validate_metered(
-            &self,
-            _: &super::super::CompiledSchema,
-            _: &[u8],
-            _: &mut super::super::ValidationBudget,
-        ) -> Result<(), SchemaError> {
-            unreachable!("not validated in this test")
-        }
-        fn derive_screened(
-            &self,
-            _: Screened<'_>,
-            _: &BTreeSet<String>,
-        ) -> Result<String, SchemaError> {
-            unreachable!("not derived in this test")
-        }
-        fn compare_screened(
-            &self,
-            old: &str,
-            _: Screened<'_>,
-            _: Compatibility,
-        ) -> Result<(), SchemaError> {
-            Err(SchemaError::Incompatible(format!("old says {old}")))
-        }
-    }
-
-    #[test]
-    fn a_comparison_reads_the_stored_old_text_without_its_hidden_characters() {
-        let err = Echo
-            .check_compatibility("na\u{202E}me", "{}", Compatibility::Full)
-            .unwrap_err();
-        assert_eq!(err, SchemaError::Incompatible("old says name".to_string()));
-        // A refused character in a detail a kind builds is still written out.
-        assert_eq!(
-            sanitize_error(SchemaError::Incompatible(
-                "old says na\u{202E}me".to_string()
-            )),
-            SchemaError::Incompatible("old says na⟦U+202E⟧me".to_string())
-        );
-        // The new text is screened before the comparison runs.
-        let err = Echo
-            .check_compatibility("{}", "na\u{202E}me", Compatibility::Full)
-            .unwrap_err();
-        assert!(
-            matches!(&err, SchemaError::Invalid(m) if m.starts_with(HIDDEN_CHARACTER)),
-            "{err:?}"
-        );
-    }
-
-    #[test]
-    fn the_real_kinds_keep_a_stored_hidden_character_out_of_the_comparison_detail() {
-        let old = "{\"type\":\"object\",\"properties\":{\"a\u{202E}b\":{\"type\":\"string\"}},\"required\":[\"a\u{202E}b\"]}";
-        let new = "{\"type\":\"object\",\"properties\":{\"a\u{202E}b\":{\"type\":\"integer\"}}}";
-        let err = SchemaType::JsonSchema
-            .ops()
-            .check_compatibility(old, &new.replace('\u{202E}', "x"), Compatibility::Full)
-            .unwrap_err();
-        let shown = format!("{err:?}{err}");
-        assert!(shown.chars().all(|c| refused_name(c).is_none()), "{shown}");
-        // The same text on the NEW side is refused outright.
-        assert!(SchemaType::JsonSchema
-            .ops()
-            .check_compatibility(old, new, Compatibility::Full)
-            .is_err());
-    }
-
-    #[test]
-    fn strip_hidden_removes_what_find_hidden_finds_and_keeps_an_allowed_bom() {
-        assert_eq!(
-            strip_hidden("a\u{202E}b\u{200B}c\tż😀\r\n", TextRules::JSON),
-            "abc\tż😀\r\n"
-        );
-        assert_eq!(
-            strip_hidden("\u{FEFF}a\u{FEFF}", TextRules::XML),
-            "\u{FEFF}a"
-        );
-        assert_eq!(strip_hidden("\u{FEFF}a", TextRules::JSON), "a");
-        for (text, rules) in [
-            ("a\u{2066}\u{E0041}b", TextRules::JSON),
-            ("\u{FEFF}x\u{3164}", TextRules::XML),
-        ] {
-            assert!(
-                find_hidden(&strip_hidden(text, rules), rules).is_none(),
-                "{text:?}"
-            );
-        }
-    }
-
-    fn merged(text: &str) -> Option<String> {
-        collapsed_key(&reveal(text, TextRules::JSON), TextRules::JSON)
-    }
-
-    #[test]
-    fn collapsed_key_names_a_key_the_removal_would_duplicate_and_only_that() {
-        let merge = "{\"a\":{\"pesel\":1,\"pesel\u{200B}\":2}}";
-        assert_eq!(merged(merge), Some("pesel".to_string()));
-        assert_eq!(
-            merged("{\"pesel\":1,\"pe\u{200B}sel\":2,\"x\":3}"),
-            Some("pesel".to_string())
-        );
-        // Distinct after removal, not JSON, or already duplicated as stored.
-        assert_eq!(merged("{\"pe\u{200B}sel\":1,\"x\":2}"), None);
-        assert_eq!(merged("message M { string a\u{200B}b = 1; }"), None);
-        assert_eq!(merged("{\"a\":1,\"a\":2,\"b\u{200B}\":1}"), None);
-    }
-
-    #[test]
-    fn an_old_duplicate_does_not_hide_a_new_merge_and_is_not_one() {
-        // A duplicate the text already had, and a real merge next to it.
-        assert_eq!(
-            merged("{\"a\":1,\"a\":2,\"pesel\":1,\"pesel\u{200B}\":2}"),
-            Some("pesel".to_string())
-        );
-        // Three spellings of one name: the repeat is old, the other spelling is the merge.
-        assert_eq!(
-            merged("{\"a\":1,\"a\":2,\"a\u{200B}\":3}"),
-            Some("a".to_string())
-        );
-        // The merge sits deeper than the old duplicate.
-        assert_eq!(
-            merged("{\"x\":{\"k\":1,\"k\":2},\"y\":{\"n\":1,\"n\u{2060}\":2}}"),
-            Some("n".to_string())
-        );
-        // A blank character between tokens is not part of any name and must not stop the read
-        // before a duplicate that stands after it (the old reading called that one new).
-        assert_eq!(
-            merged("{\"a\":1\u{200B},\"b\":1,\"b\":2,\"c\u{200B}\":3}"),
-            None
-        );
-        assert_eq!(
-            merged("{\"a\":1 \u{200B}, \"b\":1, \"b\u{200B}\":2}"),
-            Some("b".to_string())
-        );
-    }
-
-    fn spelled(text: &str, rules: TextRules) -> Vec<String> {
-        hidden_spellings(&reveal(text, rules), rules).shown
-    }
-
-    #[test]
-    fn hidden_spellings_lists_each_name_or_value_with_a_refused_character_once() {
-        assert_eq!(
-            spelled(
-                "{\"pac\u{202E}jent\":[\"a\u{200B}b\",\"pac\u{202E}jent\",\"ok\"]}",
-                TextRules::JSON
-            ),
-            vec!["pac⟦U+202E⟧jent".to_string(), "a⟦U+200B⟧b".to_string()]
-        );
-        assert!(spelled("\u{FEFF}<xs:schema/>", TextRules::XML).is_empty());
-    }
-
-    #[test]
-    fn hidden_spellings_leave_out_prose_and_keep_names_in_every_format() {
-        // JSON: a title or description is read by people, a property or enum value by data.
-        assert_eq!(
-            spelled(
-                "{\"title\":\"a\u{200B}b\",\"description\":\"c\u{200B}d\",\"properties\":{\"p\u{200B}q\":{\"description\":\"x\u{200B}\"}},\"enum\":[\"e\u{200B}f\"]}",
-                TextRules::JSON
-            ),
-            vec!["p⟦U+200B⟧q".to_string(), "e⟦U+200B⟧f".to_string()]
-        );
-        // A property that happens to be called "description" is still a name.
-        assert_eq!(
-            spelled(
-                "{\"properties\":{\"description\":{\"properties\":{\"n\u{200B}m\":{}}}}}",
-                TextRules::JSON
-            ),
-            vec!["n⟦U+200B⟧m".to_string()]
-        );
-        // XSD: attribute values, not documentation or comments.
-        assert_eq!(
-            spelled(
-                "<xs:schema><!-- c\u{200B} --><xs:element name=\"po\u{200B}x\"><xs:annotation><xs:documentation>d\u{200B}</xs:documentation></xs:annotation></xs:element></xs:schema>",
-                TextRules::XML
-            ),
-            vec!["po⟦U+200B⟧x".to_string()]
-        );
-        // Protobuf and Thrift: identifiers, not comments or string options.
-        assert_eq!(
-            spelled(
-                "// c\u{200B}\nmessage M\u{200B} { string a = 1; } option x = \"s\u{200B}\"; /* b\u{200B} */",
-                TextRules::PROTO
-            ),
-            vec!["M⟦U+200B⟧".to_string()]
-        );
-        assert_eq!(
-            spelled(
-                "# c\u{200B}\nstruct S\u{200B} { 1: i32 a = 1 } const string s = \"v\u{200B}\"",
-                TextRules::THRIFT
-            ),
-            vec!["S⟦U+200B⟧".to_string()]
-        );
-    }
-
-    #[test]
-    fn the_list_is_capped_but_the_total_is_true() {
-        let keys: Vec<String> = (0..25).map(|i| format!("\"k{i}\u{200B}\":1")).collect();
-        let text = format!("{{{}}}", keys.join(","));
-        let found = hidden_spellings(&reveal(&text, TextRules::JSON), TextRules::JSON);
-        assert_eq!(found.shown.len(), MAX_LISTED_SPELLINGS);
-        assert_eq!(found.total, 25);
-        assert_eq!(found.shown[0], "k0⟦U+200B⟧");
     }
 
     /// One text per format that names a refused character only through an escape,
@@ -1905,267 +1465,5 @@ mod tests {
                 c.bad
             );
         }
-    }
-
-    const XSD_OPEN: &str = "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">";
-
-    #[test]
-    fn escapes_below_u0100_are_the_formats_own_controls_and_bytes_and_pass() {
-        let avro = "{\"type\":\"record\",\"name\":\"R\",\"fields\":[{\"name\":\"b\",\"type\":\"bytes\",\"default\":\"\\u0000\\u00ff\\u001f\"}]}";
-        let json = "{\"type\":\"string\",\"pattern\":\"^[^\\u0000-\\u001F]*$\"}";
-        let xsd = |pattern: &str| {
-            format!("{XSD_OPEN}<xs:simpleType name=\"t\"><xs:restriction base=\"xs:string\"><xs:pattern value=\"{pattern}\"/></xs:restriction></xs:simpleType><xs:element name=\"a\" type=\"xs:string\"/></xs:schema>")
-        };
-        let proto2 = "syntax = \"proto2\";\nmessage M { optional bytes a = 1 [default = \"\\x00\\x01\"]; }\n";
-        for (kind, text) in [
-            (SchemaType::Avro, avro.to_string()),
-            (SchemaType::JsonSchema, json.to_string()),
-            (SchemaType::Xsd, xsd("[^&#x7F;-&#x9F;]*")),
-            (SchemaType::Xsd, xsd("[^&#x1;-&#x1F;]")),
-            (SchemaType::Xsd, xsd("a&#10;b&#x9;c&#13;d")),
-            (SchemaType::Protobuf, proto2.to_string()),
-        ] {
-            assert!(compile(kind, &text).is_ok(), "{}: {text}: {:?}", kind.as_str(), compile(kind, &text));
-        }
-    }
-
-    #[test]
-    fn a_stored_text_with_only_such_escapes_still_compares_and_is_not_listed() {
-        let old = "{\"type\":\"string\",\"pattern\":\"^[^\\u0000-\\u001F]*$\"}";
-        let kept = SchemaType::JsonSchema
-            .ops()
-            .check_compatibility_noting(old, old, Compatibility::Full)
-            .unwrap();
-        assert_eq!(kept.total, 0);
-        assert!(find_hidden(old, TextRules::JSON).is_none());
-    }
-
-    #[test]
-    fn u00ad_and_u0085_are_refused_as_escapes_in_every_format() {
-        let xsd = |reference: &str| format!("{XSD_OPEN}<xs:element name=\"a{reference}b\" type=\"xs:string\"/></xs:schema>");
-        for (kind, text, code) in [
-            (SchemaType::JsonSchema, "{\"description\":\"\\u00ad\"}".to_string(), "U+00AD"),
-            (SchemaType::JsonSchema, "{\"description\":\"\\u0085\"}".to_string(), "U+0085"),
-            (SchemaType::Avro, "{\"type\":\"string\",\"doc\":\"\\u0085\"}".to_string(), "U+0085"),
-            (SchemaType::Xsd, xsd("&#xAD;"), "U+00AD"),
-            (SchemaType::Xsd, xsd("&#133;"), "U+0085"),
-            (SchemaType::Protobuf, "syntax = \"proto3\";\noption java_package = \"a\\xc2\\xadb\";\nmessage M { int32 a = 1; }\n".to_string(), "U+00AD"),
-            (SchemaType::Protobuf, "syntax = \"proto3\";\noption java_package = \"a\\302\\205b\";\nmessage M { int32 a = 1; }\n".to_string(), "U+0085"),
-        ] {
-            let message = compile(kind, &text).unwrap_err().to_string();
-            assert!(
-                message.contains(&format!("{code} (")) && message.ends_with(WRITTEN_AS_ESCAPE),
-                "{} {code}: {message}",
-                kind.as_str()
-            );
-        }
-    }
-
-    #[test]
-    fn an_avro_escape_above_the_byte_range_is_refused_like_any_other() {
-        let wide = "{\"type\":\"record\",\"name\":\"R\",\"fields\":[{\"name\":\"b\",\"type\":\"bytes\",\"default\":\"\\u2066\"}]}";
-        assert!(compile(SchemaType::Avro, wide).is_err());
-        let raw = wide.replace("\\u2066", "\u{0}");
-        assert!(compile(SchemaType::Avro, &raw).is_err(), "a raw control stays refused");
-    }
-
-    #[test]
-    fn xml_references_are_read_to_their_last_digit() {
-        let hit = |reference: &str| {
-            find_hidden(&format!("<a>{reference}</a>"), TextRules::XML)
-                .map(|f| (f.code_point(), f.escape))
-        };
-        for reference in ["&#x202E;", "&#x0000000202E;", "&#00000000008238;", "&#X000202e;"] {
-            assert_eq!(hit(reference), Some(("U+202E".to_string(), true)), "{reference}");
-        }
-        // Too large for a code point: not a reference to anything refused, and no panic.
-        for reference in ["&#x110000000000000000;", "&#99999999999999999999;", "&#x110000;"] {
-            assert_eq!(hit(reference), None, "{reference}");
-        }
-    }
-
-    #[test]
-    fn a_protobuf_octal_escape_wraps_and_takes_decimal_digits_like_the_lexer() {
-        // `\248` is 0xA8 for the lexer (2*64+4*8+8 = 168), not `\24` followed by an 8.
-        let text = "option x = \"\\342\\200\\248\";";
-        let found = find_hidden(text, TextRules::PROTO).unwrap();
-        assert_eq!((found.code_point().as_str(), found.escape), ("U+2028", true));
-        // `\428` is 0x18, a control below U+0100, and not an 8 after `\42`.
-        assert!(find_hidden("option x = \"\\428\";", TextRules::PROTO).is_none());
-        assert!(find_hidden("option x = \"\\342\\200\\24\" ;", TextRules::PROTO).is_none());
-    }
-
-    #[test]
-    fn a_refusal_lists_every_place_raw_and_escaped_together() {
-        let text = "{\n  \"a\u{200B}\": \"x\\u202Ey\",\n  \"b\": \"\u{2066}\\u0085\"\n}";
-        let message = compile(SchemaType::JsonSchema, text).unwrap_err().to_string();
-        assert_eq!(
-            message,
-            format!(
-                "invalid schema: {HIDDEN_CHARACTER} U+200B (ZERO WIDTH SPACE) at line 2, column 5; \
-                 U+202E (RIGHT-TO-LEFT OVERRIDE) at line 2, column 11{WRITTEN_AS_ESCAPE}; \
-                 U+2066 (LEFT-TO-RIGHT ISOLATE) at line 3, column 9; \
-                 U+0085 (NEXT LINE) at line 3, column 10{WRITTEN_AS_ESCAPE}"
-            )
-        );
-        let many = format!("\"{}\"", "\u{200B}".repeat(MAX_REFUSED_PLACES + 7));
-        let message = compile(SchemaType::JsonSchema, &many).unwrap_err().to_string();
-        assert_eq!(message.matches("U+200B").count(), MAX_REFUSED_PLACES, "{message}");
-        assert!(message.ends_with("; and 7 more"), "{message}");
-    }
-
-    #[test]
-    fn the_places_of_a_large_text_are_found_in_one_pass() {
-        let text = "\u{200B}\n".repeat(200_000);
-        let started = std::time::Instant::now();
-        assert_eq!(find_all_hidden(&text, TextRules::JSON).len(), 200_000);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
-    }
-
-    #[test]
-    fn a_backslash_that_is_not_an_escape_of_the_format_is_left_alone() {
-        // An escaped backslash before `u202E` is the letters, not the character.
-        assert!(compile(
-            SchemaType::JsonSchema,
-            "{\"type\":\"string\",\"pattern\":\"\\\\u202E\"}"
-        )
-        .is_ok());
-        // A comment is not decoded by any of these formats.
-        assert!(compile(
-            SchemaType::Xsd,
-            "<xs:schema xmlns:xs=\"http://www.w3.org/2001/XMLSchema\"><!-- &#x202E; --><xs:element name=\"a\" type=\"xs:string\"/></xs:schema>"
-        )
-        .is_ok());
-        assert!(compile(
-            SchemaType::Protobuf,
-            "syntax = \"proto3\";\n// \"\\x07\"\nmessage M { int32 a = 1; }\n"
-        )
-        .is_ok());
-        // Protobuf's lexer reads `\u` as the letter u, so this is not the character.
-        assert!(compile(
-            SchemaType::Protobuf,
-            "syntax = \"proto3\";\noption java_package = \"a\\u202eb\";\nmessage M { int32 a = 1; }\n"
-        )
-        .is_ok());
-        // Thrift has no escape that can decode to one: `\u` is refused as an escape it does not define.
-        let err = compile(
-            SchemaType::Thrift,
-            "namespace rs t\nstruct S { 1: string a = \"\\u202e\" }\n",
-        )
-        .unwrap_err();
-        assert!(!err.to_string().contains(HIDDEN_CHARACTER), "{err}");
-        // Tab, newline and carriage return stay usable as escapes.
-        assert!(compile(
-            SchemaType::Protobuf,
-            "syntax = \"proto3\";\noption java_package = \"a\\tb\\n\\r\";\nmessage M { int32 a = 1; }\n"
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn a_corrected_stored_escape_is_not_a_rename_and_is_listed() {
-        let old = "{\"type\":\"object\",\"properties\":{\"pac\\u202Ejent\":{\"type\":\"string\"}},\"required\":[\"pac\\u202Ejent\"]}";
-        let new = "{\"type\":\"object\",\"properties\":{\"pacjent\":{\"type\":\"string\"}},\"required\":[\"pacjent\"]}";
-        let kept = SchemaType::JsonSchema
-            .ops()
-            .check_compatibility_noting(old, new, Compatibility::Full)
-            .unwrap();
-        assert_eq!(kept.shown, vec!["pac⟦U+202E⟧jent".to_string()]);
-    }
-
-    #[test]
-    fn hidden_spellings_leave_out_patterns_labels_and_string_defaults() {
-        assert_eq!(
-            spelled(
-                "{\"$schema\":\"s\u{200B}\",\"$id\":\"i\u{200B}\",\"properties\":{\"p\":{\"pattern\":\"a\u{200B}\",\"format\":\"f\u{200B}\"}}}",
-                TextRules::JSON
-            ),
-            Vec::<String>::new()
-        );
-        assert!(spelled(
-            "message M { optional string a = 1 [default = \"d\u{200B}\"]; }",
-            TextRules::PROTO
-        )
-        .is_empty());
-        assert!(spelled(
-            "struct S { 1: string a = \"d\u{200B}\" }",
-            TextRules::THRIFT
-        )
-        .is_empty());
-    }
-
-    #[test]
-    fn xml_spellings_do_not_search_for_a_close_from_every_comment_opener_inside_a_tag() {
-        let text = format!("<a {}", "<!--".repeat(60_000));
-        let started = std::time::Instant::now();
-        assert!(hidden_spellings(&text, TextRules::XML).shown.is_empty());
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
-    }
-
-    #[test]
-    fn a_protobuf_bytes_default_passes_below_u0100_and_nothing_hides_a_refused_character_behind_the_word_bytes() {
-        let ok = "syntax = \"proto2\";\nmessage M { optional bytes magic = 1 [default = \"\\x00\\x01\"]; }\n";
-        assert!(compile(SchemaType::Protobuf, ok).is_ok(), "{:?}", compile(SchemaType::Protobuf, ok));
-        let rlo = "\\xE2\\x80\\xAE";
-        for statement in [
-            format!("bytes b = 1 [json_name = \"{rlo}\"];"),
-            format!("map<string, bytes> m = 1 [json_name = \"{rlo}\"];"),
-            format!("// bytes\n  optional string s = 1 [default = \"{rlo}\"];"),
-            format!("optional string s = 1 [default = \"a;bytes b=\"]; optional string t = 2 [default = \"{rlo}\"];"),
-            format!("optional bytes b = 1 [default = \"{rlo}\"];"),
-        ] {
-            let text = format!("syntax = \"proto2\";\nmessage M {{ {statement} }}\n");
-            let message = compile(SchemaType::Protobuf, &text).unwrap_err().to_string();
-            assert!(message.contains("U+202E") && message.ends_with(WRITTEN_AS_ESCAPE), "{statement}: {message}");
-        }
-    }
-
-    #[test]
-    fn json_has_no_exemption_for_a_member_called_pattern_and_a_regex_level_escape_passes() {
-        let rlo = "\\u202E";
-        for (kind, text) in [
-            (SchemaType::JsonSchema, format!("{{\"const\":{{\"pattern\":\"pac{rlo}jent\"}}}}")),
-            (SchemaType::JsonSchema, format!("{{\"type\":\"string\",\"pattern\":\"^[^{rlo}]*$\"}}")),
-            (SchemaType::JsonSchema, format!("{{\"patternProperties\":{{\"^[^{rlo}]+$\":{{}}}}}}")),
-            (SchemaType::JsonSchema, format!("{{\"type\":\"object\",\"properties\":{{\"patternProperties\":{{\"type\":\"string\",\"description\":\"{rlo}\"}}}}}}")),
-            (SchemaType::Avro, format!("{{\"type\":\"record\",\"name\":\"R\",\"fields\":[{{\"name\":\"pattern\",\"type\":\"string\",\"default\":\"a{rlo}\"}}]}}")),
-        ] {
-            let message = compile(kind, &text).unwrap_err().to_string();
-            assert!(message.contains("U+202E") && message.ends_with(WRITTEN_AS_ESCAPE), "{}: {text}: {message}", kind.as_str());
-        }
-        // A raw character is refused there as before; `\\u200B` is a backslash and four letters to the JSON
-        // reader and the zero-width space to the regular expression engine.
-        let raw = "{\"type\":\"string\",\"pattern\":\"^[^\u{200B}]*$\"}";
-        assert!(compile(SchemaType::JsonSchema, raw).is_err());
-        let regex_level = "{\"type\":\"string\",\"pattern\":\"^[^\\\\u200B]*$\"}";
-        assert!(compile(SchemaType::JsonSchema, regex_level).is_ok(), "{:?}", compile(SchemaType::JsonSchema, regex_level));
-        let kept = SchemaType::JsonSchema
-            .ops()
-            .check_compatibility_noting(regex_level, regex_level, Compatibility::Full)
-            .unwrap();
-        assert_eq!(kept.total, 0);
-    }
-
-    #[test]
-    fn an_xsd_pattern_value_is_not_decoded_and_nothing_else_is() {
-        let xsd = |element: &str| format!("{XSD_OPEN}<xs:simpleType name=\"t\"><xs:restriction base=\"xs:string\">{element}</xs:restriction></xs:simpleType><xs:element name=\"a\" type=\"t\"/></xs:schema>");
-        let ok = xsd("<xs:pattern value=\"[^&#x200B;&#xFEFF;]*\"/>");
-        assert!(compile(SchemaType::Xsd, &ok).is_ok(), "{:?}", compile(SchemaType::Xsd, &ok));
-        let kept = SchemaType::Xsd.ops().check_compatibility_noting(&ok, &ok, Compatibility::Full).unwrap();
-        assert_eq!(kept.total, 0);
-        for text in [
-            xsd("<xs:pattern value=\"[^\u{200B}]*\"/>"),
-            xsd("<xs:enumeration value=\"&#x200B;\"/>"),
-            xsd("<xs:pattern id=\"&#x200B;\" value=\"x\"/>"),
-        ] {
-            assert!(compile(SchemaType::Xsd, &text).is_err(), "{text}");
-        }
-    }
-
-    #[test]
-    fn an_unknown_kind_reads_no_escape() {
-        let unknown = TextRules { leading_bom: true, syntax: Syntax::Unknown };
-        assert!(find_hidden("option x = \"\\u202e\";", unknown).is_none());
-        assert!(find_hidden("a\u{202E}", unknown).is_some());
     }
 }

@@ -75,6 +75,10 @@ const MIN_FETCH_BYTES: usize = 64 * 1024;
 /// Failures of one partition in a row that make `receive` report them.
 const STRIKES: usize = 3;
 
+/// What the fetch that looks at the record behind a saved position asks for:
+/// the broker returns the first batch whatever its size.
+const IDENTITY_FETCH_BYTES: i32 = 1024;
+
 const SLOT_BITS: u32 = 48;
 const SLOT_MASK: u64 = (1 << SLOT_BITS) - 1;
 
@@ -387,7 +391,9 @@ impl Session {
 /// Where the position of a partition comes from.
 #[derive(Debug, Clone, Copy)]
 enum Origin {
-    Saved(i64),
+    /// The saved position, and the timestamp of the record behind it (0 when
+    /// none was kept).
+    Saved { next: i64, last_ts_ms: i64 },
     /// A partition that came into being since the route was last seen.
     Earliest,
     /// The rule of the route.
@@ -427,15 +433,20 @@ async fn place(
     )
     .map_err(|f| open_error(&f))?;
     let next = match origin {
-        Origin::Saved(saved) if saved > latest => return Err(FaultKind::SourceReset.into_error()),
-        Origin::Saved(saved) if saved < earliest => {
+        Origin::Saved { next: saved, .. } if saved > latest => {
+            return Err(FaultKind::SourceReset.into_error())
+        }
+        Origin::Saved { next: saved, .. } if saved < earliest => {
             return Ok(Placed {
                 next: earliest,
                 latest,
                 gap: u64::try_from(earliest - saved).unwrap_or(0),
             })
         }
-        Origin::Saved(saved) => saved,
+        Origin::Saved { next, last_ts_ms } => {
+            confirm_same_topic(source, topic, partition, earliest, next, last_ts_ms).await?;
+            next
+        }
         Origin::Earliest | Origin::Rule(StartAt::Earliest) => earliest,
         Origin::Rule(StartAt::Latest) => latest,
         Origin::Rule(StartAt::Timestamp(ms)) => {
@@ -464,6 +475,54 @@ async fn place(
         latest,
         gap: 0,
     })
+}
+
+/// A topic made again under the same name starts at offset 0, and once it
+/// holds more records than the saved position counts, the position alone no
+/// longer shows that it is another topic: reading on from it would skip the
+/// first records of the new one without a word. The record behind the saved
+/// position tells: it must have the timestamp the cursor kept for it. Nothing
+/// is concluded when there is nothing to compare (no timestamp kept, the record
+/// is gone to retention or compaction, or is a marker that a fetch does not
+/// return).
+async fn confirm_same_topic(
+    source: &dyn Source,
+    topic: &str,
+    partition: i32,
+    earliest: i64,
+    next: i64,
+    last_ts_ms: i64,
+) -> Result<(), DriverError> {
+    if last_ts_ms <= 0 || next <= earliest {
+        return Ok(());
+    }
+    let behind = next - 1;
+    let fetched = match source
+        .fetch(
+            topic,
+            partition,
+            behind,
+            IDENTITY_FETCH_BYTES,
+            Duration::ZERO,
+        )
+        .await
+    {
+        Ok(fetched) => fetched,
+        // Retention moved on between the two questions: the position is
+        // placed again by the next open.
+        Err(failure) if matches!(failure.root_cause(), Failure::OffsetOutOfRange) => return Ok(()),
+        Err(failure) => return Err(open_error(&failure)),
+    };
+    let same = fetched
+        .records
+        .iter()
+        .find(|r| r.offset == behind)
+        .is_none_or(|r| r.record.timestamp.timestamp_millis() == last_ts_ms);
+    if same {
+        Ok(())
+    } else {
+        Err(FaultKind::SourceReset.into_error())
+    }
 }
 
 /// The partitions of `topics` as a route reads them, with the rights and the
@@ -723,9 +782,9 @@ impl InState {
             let saved_at = saved
                 .iter()
                 .find(|p| p.topic == *topic && p.partition == *partition)
-                .map(|p| p.next_offset);
+                .map(|p| (p.next_offset, p.last_ts_ms));
             let origin = match saved_at {
-                Some(offset) => Origin::Saved(offset),
+                Some((next, last_ts_ms)) => Origin::Saved { next, last_ts_ms },
                 // A partition the saved picture lacks, of a topic it has.
                 None if saved.iter().any(|p| p.topic == *topic) => Origin::Earliest,
                 None => Origin::Rule(settings.start),

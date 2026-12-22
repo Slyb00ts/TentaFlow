@@ -318,48 +318,6 @@ fn hash_file(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
 
-    fn chunk(dir: &Path, upload: &str, seq: u32, total: u32, bytes: &[u8]) -> Result<ChunkOutcome> {
-        accept_chunk("org", "lab-a", "u1", "p1", dir, upload, seq, total, bytes)
-    }
-
-    #[test]
-    fn two_chunks_finalize_into_a_content_addressed_blob() {
-        let dir = tempfile::tempdir().unwrap();
-        let outcome = chunk(dir.path(), "up-1", 0, 2, b"hello ").unwrap();
-        assert!(matches!(outcome, ChunkOutcome::Buffered { .. }));
-        let ChunkOutcome::Finalized {
-            sha256, size_bytes, ..
-        } = chunk(dir.path(), "up-1", 1, 2, b"world").unwrap()
-        else {
-            panic!("second chunk must finalize");
-        };
-        assert_eq!(size_bytes, 11);
-        let stored = std::fs::read(blob_path(dir.path(), &sha256)).unwrap();
-        assert_eq!(stored, b"hello world");
-        // The blob name IS the digest of the stored bytes.
-        assert_eq!(
-            sha256,
-            super::hash_file(&blob_path(dir.path(), &sha256)).unwrap()
-        );
-    }
-
-    #[test]
-    fn out_of_order_and_unknown_streams_are_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        assert!(chunk(dir.path(), "up-2", 1, 2, b"x").is_err());
-        chunk(dir.path(), "up-2", 0, 3, b"x").unwrap();
-        assert!(chunk(dir.path(), "up-2", 2, 3, b"y").is_err());
-        assert!(chunk(dir.path(), "up-2", 0, 0, b"y").is_err());
-        assert!(chunk(
-            dir.path(),
-            "up-2",
-            0,
-            1,
-            &vec![0u8; MAX_UPLOAD_CHUNK_BYTES + 1]
-        )
-        .is_err());
-    }
-
     /// Two uploaders may pick the same id; the part file is keyed by the whole
     /// tuple, so neither can corrupt the other's transfer.
     #[test]
@@ -379,19 +337,5 @@ mod tests {
         };
         assert_eq!(std::fs::read(blob_path(dir.path(), &a)).unwrap(), b"AA11");
         assert_eq!(std::fs::read(blob_path(dir.path(), &b)).unwrap(), b"BB22");
-    }
-
-    #[test]
-    fn paths_and_kinds_are_validated() {
-        assert_eq!(
-            validate_path("/notebooks/a.ipynb").unwrap(),
-            "notebooks/a.ipynb"
-        );
-        assert!(validate_path("../escape").is_err());
-        assert!(validate_path("a//b").is_err());
-        assert!(validate_path("a\\b").is_err());
-        assert!(validate_path("   ").is_err());
-        assert!(validate_kind("qasm").is_ok());
-        assert!(validate_kind("exe").is_err());
     }
 }

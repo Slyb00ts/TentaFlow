@@ -5647,7 +5647,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
- "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -5739,9 +5738,7 @@ dependencies = [
  "forge-graph",
  "forge-hal",
  "forge-kernels",
- "forge-tokenize",
  "forge-types",
- "serde_json",
 ]
 
 [[package]]
@@ -5769,7 +5766,6 @@ version = "0.6.0-beta"
 dependencies = [
  "anyhow",
  "axum",
- "bytemuck",
  "forge-engine",
  "forge-formats",
  "forge-grammar",
@@ -5783,7 +5779,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
- "tempfile",
  "tokio",
  "tokio-stream",
  "tracing",
@@ -15106,7 +15101,6 @@ dependencies = [
 name = "tentaflow-slam"
 version = "0.1.0"
 dependencies = [
- "approx 0.5.1",
  "crc32c",
  "lz4_flex",
  "nalgebra",

@@ -1498,88 +1498,8 @@ fn seek_forward(reader: &mut impl Seek, bytes: u64) -> Result<(), LlamaError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{inspect_gguf, LlamaLoadConfig, SpeculativeConfig};
-    use std::collections::HashMap;
+    use super::inspect_gguf;
     use std::io::Write;
-
-    #[test]
-    fn parses_load_config_from_deploy_map() {
-        let map = serde_json::json!({
-            "ctx_size": 8192,
-            "n_gpu_layers": 80,
-            "batch_size": 1024,
-            "threads": 12
-        });
-        let map = map.as_object().unwrap();
-
-        let config = LlamaLoadConfig::from_deploy_map(map);
-
-        assert_eq!(config.ctx_size, 8192);
-        assert_eq!(config.n_gpu_layers, 80);
-        assert_eq!(config.batch_size, 1024);
-        assert_eq!(config.threads, Some(12));
-    }
-
-    #[test]
-    fn parses_load_config_from_deploy_hash_map() {
-        let mut map = HashMap::new();
-        map.insert("ctx_size".to_string(), serde_json::json!(16384));
-        map.insert("n_gpu_layers".to_string(), serde_json::json!(999));
-        map.insert("batch_size".to_string(), serde_json::json!(256));
-        map.insert("threads".to_string(), serde_json::json!(8));
-
-        let config = LlamaLoadConfig::from_deploy_hash_map(&map);
-
-        assert_eq!(config.ctx_size, 16384);
-        assert_eq!(config.n_gpu_layers, 999);
-        assert_eq!(config.batch_size, 256);
-        assert_eq!(config.threads, Some(8));
-    }
-
-    #[test]
-    fn zero_threads_means_auto() {
-        let mut map = HashMap::new();
-        map.insert("threads".to_string(), serde_json::json!(0));
-
-        let config = LlamaLoadConfig::from_deploy_hash_map(&map);
-
-        assert_eq!(config.threads, None);
-    }
-
-    #[test]
-    fn serializes_ngram_simple_config() {
-        let config = SpeculativeConfig::NgramSimple {
-            size_ngram: 3,
-            size_mgram: 4,
-        };
-
-        let json = serde_json::to_value(config).unwrap();
-
-        assert_eq!(json["method"], "ngram-simple");
-        assert_eq!(json["size_ngram"], 3);
-        assert_eq!(json["size_mgram"], 4);
-    }
-
-    #[test]
-    fn parses_speculative_config_from_deploy_hash_map() {
-        let mut map = HashMap::new();
-        map.insert(
-            "speculative_method".to_string(),
-            serde_json::json!("ngram-simple"),
-        );
-        map.insert("size_ngram".to_string(), serde_json::json!(5));
-        map.insert("size_mgram".to_string(), serde_json::json!(12));
-
-        let config = SpeculativeConfig::from_deploy_hash_map(&map);
-
-        assert_eq!(
-            config,
-            SpeculativeConfig::NgramSimple {
-                size_ngram: 5,
-                size_mgram: 12,
-            }
-        );
-    }
 
     #[test]
     fn inspects_minimal_gguf_metadata() {

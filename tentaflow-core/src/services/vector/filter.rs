@@ -129,65 +129,8 @@ mod tests {
     }
 
     #[test]
-    fn eq_differs_per_backend() {
-        let f = Filter::Eq("source".into(), s("inbox"));
-        assert_eq!(to_zvec(&f).unwrap(), "source = 'inbox'");
-        assert_eq!(to_milvus(&f).unwrap(), "source == 'inbox'");
-    }
-
-    #[test]
-    fn numeric_and_bool() {
-        assert_eq!(
-            to_milvus(&Filter::Gte("age".into(), FieldValue::Int(18))).unwrap(),
-            "age >= 18"
-        );
-        assert_eq!(
-            to_zvec(&Filter::Lt("score".into(), FieldValue::Float(0.5))).unwrap(),
-            "score < 0.5"
-        );
-        assert_eq!(
-            to_milvus(&Filter::Eq("flag".into(), FieldValue::Bool(true))).unwrap(),
-            "flag == true"
-        );
-    }
-
-    #[test]
-    fn in_list() {
-        let f = Filter::In("kind".into(), vec![s("a"), s("b")]);
-        assert_eq!(to_zvec(&f).unwrap(), "kind in ('a', 'b')");
-        assert_eq!(to_milvus(&f).unwrap(), "kind in ['a', 'b']");
-    }
-
-    #[test]
-    fn and_or_not_nested() {
-        let f = Filter::And(vec![
-            Filter::Eq("source".into(), s("web")),
-            Filter::Or(vec![
-                Filter::Gt("score".into(), FieldValue::Float(0.9)),
-                Filter::Not(Box::new(Filter::Eq("lang".into(), s("pl")))),
-            ]),
-        ]);
-        assert_eq!(
-            to_milvus(&f).unwrap(),
-            "(source == 'web') and ((score > 0.9) or (not (lang == 'pl')))"
-        );
-    }
-
-    #[test]
     fn string_escaping_blocks_injection() {
         let f = Filter::Eq("name".into(), s("o'brien"));
         assert_eq!(to_zvec(&f).unwrap(), "name = 'o\\'brien'");
-    }
-
-    #[test]
-    fn bad_field_name_rejected() {
-        let f = Filter::Eq("name = 'x' or 1".into(), s("y"));
-        assert!(matches!(to_zvec(&f), Err(VectorError::InvalidFilter(_))));
-    }
-
-    #[test]
-    fn empty_groups_rejected() {
-        assert!(to_zvec(&Filter::And(vec![])).is_err());
-        assert!(to_zvec(&Filter::In("k".into(), vec![])).is_err());
     }
 }

@@ -1,0 +1,51 @@
+/* ===== File: p01.css - P01 Moja praca: "Na dziś" strip and the queue grid that fills the screen ===== */
+.p01 { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 16px; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p01-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
+.p01-head h3 { font-size: 15px; font-weight: 800; letter-spacing: -.01em; }
+.p01-head .pj-muted { font-size: 12px; }
+.p01-today { flex: 0 0 auto; }
+.p01-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(168px, 1fr); gap: 10px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+.p01-card {
+  min-width: 0; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px 11px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-2); color: inherit; cursor: pointer; font: inherit; text-align: left;
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.p01-card:hover { border-color: var(--border-hover); background: var(--bg-card); }
+.p01-card.is-active { border-color: var(--accent-1); box-shadow: 0 0 0 1px var(--accent-1); }
+.p01-card-top { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 11px; color: var(--text-3); }
+.p01-card-top .cell-ico { width: 22px; height: 22px; border-radius: 6px; }
+.p01-card-top .cell-ico .icon { width: 13px; height: 13px; }
+.p01-kind { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p01-lock { width: 12px; height: 12px; color: var(--k-conf); }
+.p01-card-title { font-size: 13px; font-weight: 700; line-height: 1.35; color: var(--text); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.p01-card-why { font-size: 12px; line-height: 1.45; color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.p01-card-foot { margin-top: auto; padding-top: 4px; min-width: 0; }
+.p01-due { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+.p01-due .icon { width: 13px; height: 13px; color: var(--text-3); }
+.p01-due.is-soon { color: var(--warning); }
+.p01-due.is-soon .icon { color: var(--warning); }
+
+/* the queues fill the rest of the screen: 2 or 3 columns by the width of the work area, each panel scrolls on its own */
+.p01-queues { --cols: 1; flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: minmax(230px, 1fr); gap: 12px; }
+@container pjwork (min-width: 600px) { .p01-queues { --cols: 2; } }
+@container pjwork (min-width: 900px) { .p01-queues[data-n="3"], .p01-queues[data-n="5"], .p01-queues[data-n="6"] { --cols: 3; } }
+@container pjwork (max-width: 599px) { .p01-queues { grid-auto-rows: minmax(240px, auto); } }
+.p01-more { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.p01-more + .pj-panel-count { order: -1; }
+.p01-matrix td { white-space: nowrap; }
+.p01-empty { padding: 18px 10px; }
+.p01-empty b { font-size: 13px; }
+/* in a card the clock label sits on its own line, so the remaining time is never cut */
+.p01-card-foot .pj-clock { align-items: flex-start; white-space: normal; }
+.p01-card-foot .pj-clock-t { white-space: normal; }
+.p01-card-foot .pj-clock-l { display: block; }
+/* "Więcej": the queues after the third wait folded in one row under the main three */
+.p01-queues:has(> .p01-moreq) { grid-template-rows: minmax(230px, 1fr) auto; grid-auto-rows: auto; }
+.p01-moreq { grid-column: 1 / -1; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card); }
+.p01-moreq > summary { display: flex; align-items: center; gap: 8px; padding: 9px 12px; cursor: pointer; list-style: none; font-size: 12px; min-width: 0; }
+.p01-moreq > summary::-webkit-details-marker { display: none; }
+.p01-moreq > summary .pj-muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p01-moreq-t { font-weight: 700; color: var(--text); }
+.p01-moreq-chev { width: 14px; height: 14px; transition: transform .15s; transform: rotate(-90deg); flex-shrink: 0; }
+.p01-moreq[open] .p01-moreq-chev { transform: none; }
+.p01-moreq-body { padding: 0 12px 12px; grid-auto-rows: 260px; }

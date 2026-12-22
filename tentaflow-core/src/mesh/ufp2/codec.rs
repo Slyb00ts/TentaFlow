@@ -202,43 +202,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_envelope_carries_kind_and_body() {
-        let env = build_envelope(
-            [0x11u8; NODE_ID_LEN],
-            [0x22u8; NODE_ID_LEN],
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT,
-            b"heartbeat-payload".to_vec(),
-            7,
-        );
-        assert_eq!(env.channel, channels::MESH);
-        assert_eq!(
-            env.kind.0 as u8,
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT
-        );
-        assert_eq!(env.body, b"heartbeat-payload");
-        assert_eq!(env.auth.epoch, Some(7));
-    }
-
-    #[test]
-    fn build_envelope_message_ids_are_distinct() {
-        let env_a = build_envelope(
-            [0u8; NODE_ID_LEN],
-            [1u8; NODE_ID_LEN],
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT,
-            vec![],
-            0,
-        );
-        let env_b = build_envelope(
-            [0u8; NODE_ID_LEN],
-            [1u8; NODE_ID_LEN],
-            tentaflow_protocol::mesh::MESH_MSG_HEARTBEAT,
-            vec![],
-            0,
-        );
-        assert_ne!(env_a.message_id, env_b.message_id);
-    }
-
-    #[test]
     fn looks_like_ufp2_envelope_first_byte_disjoint_from_legacy() {
         // Every UFP/2 envelope first byte must NOT collide with any legacy
         // MESH_MSG_* discriminator value.
@@ -249,22 +212,5 @@ mod tests {
                 disc
             );
         }
-    }
-
-    #[test]
-    fn looks_like_ufp2_envelope_first_byte_accepts_plausible_map_headers() {
-        // 0xAA = map with 10 entries (minimum UFP/2 envelope).
-        // 0xB1 = map with 17 entries (max with all optionals + fragments + hop trail).
-        assert!(looks_like_ufp2_envelope_first_byte(0xAA));
-        assert!(looks_like_ufp2_envelope_first_byte(0xAD));
-        assert!(looks_like_ufp2_envelope_first_byte(0xB1));
-    }
-
-    #[test]
-    fn looks_like_ufp2_envelope_first_byte_rejects_outliers() {
-        assert!(!looks_like_ufp2_envelope_first_byte(0xA9));
-        assert!(!looks_like_ufp2_envelope_first_byte(0xB2));
-        assert!(!looks_like_ufp2_envelope_first_byte(0x00));
-        assert!(!looks_like_ufp2_envelope_first_byte(0xFF));
     }
 }

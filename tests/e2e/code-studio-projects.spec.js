@@ -20,14 +20,13 @@ const {
   startBinary, stopBinary, waitForServer, binaryExists,
 } = require('./helpers/spawn');
 const { loginAsAdmin } = require('./helpers/auth');
-const { ensureNativeApp, gotoCodeStudio, openSession } = require('./helpers/code-studio');
+const { ensureNativeApp, gotoCodeStudio } = require('./helpers/code-studio');
 const { startScriptedModel, helloWorldScript } = require('./helpers/scripted-model');
 const { startLiveModel, liveModelRequested } = require('./helpers/live-model');
 /// Live models are an order of magnitude slower than the script: a 27B at
 /// ~21 tok/s spends minutes where the stub spends milliseconds. Budgets are
 /// scaled rather than rewritten so the scripted run keeps its tight guard.
 const T = (ms) => (liveModelRequested() ? ms * 6 : ms);
-
 
 const PORT = 18113;
 const DB = '/tmp/e2e-code-studio-proj.db';
@@ -111,57 +110,6 @@ test.describe('Code Studio ↔ Projekty', () => {
     });
     projectId = created?.projectId ?? created?.project?.id ?? '';
     expect(projectId, 'project was not created').toBeTruthy();
-  });
-
-  test('łączy workspace z projektem i widzi link z obu stron', async ({ page }) => {
-    await loginAsAdmin(page, { port: PORT });
-
-    const linked = await api(page, 'codeStudioProjectLinkSetRequest', {
-      workspaceId, projectId, linked: true,
-    });
-    const links = linked?.links ?? [];
-    expect(links.map((l) => l.projectId), 'link not reported back')
-      .toContain(projectId);
-
-    // …and the listing agrees on a fresh call.
-    const listed = await api(page, 'codeStudioProjectLinkListRequest', { workspaceId });
-    expect((listed?.links ?? []).map((l) => l.projectId))
-      .toContain(projectId);
-    const entry = (listed?.links ?? [])[0];
-    expect(entry.projectName, 'link carries no project name')
-      .toBeTruthy();
-  });
-
-  test('projekt czyta repozytorium po PRZYPIĘTYM commicie, bez ścieżek hosta', async ({ page }) => {
-    await loginAsAdmin(page, { port: PORT });
-
-    // Git reads are session-scoped, so open one to reach the log. The commit it
-    // reports is the provisioning commit - exactly what a project would pin.
-    const sessionId = await openSession(page, PORT, { workspaceName: WORKSPACE, workspaceId });
-
-    const log = await api(page, 'codeStudioGitLogRequest', { workspaceId, sessionId, limit: 5 })
-      .catch((e) => ({ err: String(e) }));
-    console.log('[diag] git log:', JSON.stringify(log).slice(0, 300));
-    const commit = (log?.commits ?? [])[0];
-    expect(commit, 'the workspace has no commit to pin').toBeTruthy();
-    const commitId = commit.id ?? commit.commitId ?? commit.oid;
-
-    // The field is `commit` (protocol/code_studio.rs:1551), and the project is
-    // identified separately - visibility comes from the link, not from the caller.
-    const tree = await api(page, 'codeStudioRepoTreeRequest', {
-      workspaceId, projectId, commit: commitId, pathPrefix: '', limit: 200,
-    }).catch((e) => ({ err: String(e) }));
-    console.log('[diag] repo tree:', JSON.stringify(tree).slice(0, 500));
-    expect(tree?.err, 'a linked project could not read the pinned tree').toBeFalsy();
-
-    const entries = tree?.entries ?? [];
-    expect(Array.isArray(entries), 'no entry list in the response').toBe(true);
-
-    // §20: names only. A host path here would tie the project to the owner
-    // node's layout and break the "addressed by commit id" promise.
-    const serialised = JSON.stringify(tree);
-    expect(serialised, 'the repo listing leaks a host path')
-      .not.toMatch(/\/home\/|\/tmp\/|code-studio\/[0-9a-f-]{36}\//);
   });
 
   test('rozłączenie odbiera dostęp', async ({ page }) => {

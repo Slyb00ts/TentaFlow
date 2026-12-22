@@ -304,12 +304,6 @@ impl MatrixCache {
     pub(crate) fn forget(&mut self, source_key: &str) {
         self.entries.retain(|e| e.source_key != source_key);
     }
-
-    /// Sources held, least recently used first.
-    #[cfg(test)]
-    pub(crate) fn sources(&self) -> Vec<&str> {
-        self.entries.iter().map(|e| e.source_key.as_str()).collect()
-    }
 }
 
 fn cache() -> &'static parking_lot::Mutex<MatrixCache> {

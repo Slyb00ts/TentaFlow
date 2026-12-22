@@ -1126,7 +1126,10 @@ mod connection {
         };
         assert_eq!(io(std::io::ErrorKind::ConnectionReset), Failure::Closed);
         assert_eq!(io(std::io::ErrorKind::BrokenPipe), Failure::Closed);
-        assert_eq!(io(std::io::ErrorKind::UnexpectedEof), Failure::Protocol);
+        // A killed broker closes its sockets: the stream ends. Whether that
+        // is a mismatch is for the first connection to say (`driver_error`).
+        assert_eq!(io(std::io::ErrorKind::UnexpectedEof), Failure::Closed);
+        assert_eq!(io(std::io::ErrorKind::InvalidData), Failure::Protocol);
         assert_eq!(
             io(std::io::ErrorKind::TimedOut),
             Failure::Net(NetFault::Timeout)
@@ -1180,6 +1183,44 @@ mod connection {
             failure_of(&ClientError::InvalidResponse("x".into())),
             Failure::Protocol
         );
+    }
+
+    #[test]
+    fn a_stream_that_ended_is_a_protocol_mismatch_only_at_the_first_connection() {
+        let ended = failure_of(&ClientError::Request(RequestError::IO(
+            std::io::ErrorKind::UnexpectedEof.into(),
+        )));
+        let first = driver_error(&ended, false);
+        assert_eq!(
+            (first.class, first.code.as_str()),
+            (ErrorClass::Config, "protocol")
+        );
+        let later = driver_error(&ended, true);
+        assert_eq!(
+            (later.class, later.scope, later.code.as_str()),
+            (ErrorClass::Transient, ErrorScope::Connection, "closed")
+        );
+        // One broker of a round that ended its stream does not make the round
+        // a mismatch when another one only was not reachable.
+        let round = Failure::Retried(vec![ended, Failure::Net(NetFault::Network)]);
+        assert_ne!(round.root_cause(), &Failure::Protocol);
+    }
+
+    #[test]
+    fn a_leader_the_metadata_lost_is_an_election_not_a_protocol_error() {
+        // A killed broker is gone from the broker list a moment before its
+        // partitions have a new leader.
+        let failure = failure_of(&ClientError::InvalidResponse(
+            "Partition leader 3 not found in metadata response".into(),
+        ));
+        assert_eq!(failure, Failure::LeaderNotAvailable);
+        assert!(matches!(
+            super::super::kafka::errors::classify(
+                &failure,
+                super::super::kafka::errors::TopicSource::Fixed
+            ),
+            super::super::kafka::errors::Verdict::Retry("leader_not_available")
+        ));
     }
 
     #[test]
@@ -2655,7 +2696,7 @@ mod connection {
             .unwrap_err();
         assert_eq!(
             (error.class, error.scope, error.code.as_str()),
-            (ErrorClass::Transient, ErrorScope::Connection, "timeout")
+            (ErrorClass::Transient, ErrorScope::Route, "timeout")
         );
         assert!(started.elapsed() < Duration::from_secs(5));
 
@@ -2742,7 +2783,7 @@ mod connection {
         assert_eq!(
             sent,
             vec![
-                SendOutcome::Transient("timeout".to_string()),
+                SendOutcome::Retry("timeout".to_string()),
                 SendOutcome::Delivered,
                 SendOutcome::Delivered
             ]
@@ -3569,7 +3610,6 @@ mod out_routes {
     async fn a_lost_connection_is_a_connection_fault_when_nothing_was_answered() {
         let route = fixed_topic("orders");
         for (failure, code) in [
-            (Failure::Net(NetFault::Timeout), "timeout"),
             (Failure::Net(NetFault::Network), "network"),
             (Failure::Closed, "closed"),
         ] {
@@ -3580,6 +3620,16 @@ mod out_routes {
                 "{failure:?}"
             );
         }
+        // A request that ran out of time costs the connection of its leader
+        // inside `Connection`; the pump has no connection of the bridge to
+        // drop for it (the in routes share that one).
+        let error = outcome_of(Failure::Net(NetFault::Timeout), &route)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (error.class, error.scope, error.code.as_str()),
+            (ErrorClass::Transient, ErrorScope::Route, "timeout")
+        );
         let error = outcome_of(Failure::UnsupportedVersion, &route)
             .await
             .unwrap_err();
@@ -3592,6 +3642,24 @@ mod out_routes {
     #[tokio::test]
     async fn a_connection_fault_of_one_group_is_transient_for_its_messages_only() {
         let fake = Fake::with(&[("orders", 2)]);
+        fake.script(1, vec![Some(Failure::Closed)]);
+        let out = state(1_000_000)
+            .send(&fake, &fixed_topic("orders"), vec![on(0, "a"), on(1, "b")])
+            .await
+            .unwrap();
+        assert_eq!(
+            out,
+            vec![
+                SendOutcome::Delivered,
+                SendOutcome::Transient("closed".to_string())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_timeout_of_one_group_is_a_retry_for_its_messages_and_does_not_suspect_the_connection(
+    ) {
+        let fake = Fake::with(&[("orders", 2)]);
         fake.script(1, vec![Some(Failure::Net(NetFault::Timeout))]);
         let out = state(1_000_000)
             .send(&fake, &fixed_topic("orders"), vec![on(0, "a"), on(1, "b")])
@@ -3601,7 +3669,7 @@ mod out_routes {
             out,
             vec![
                 SendOutcome::Delivered,
-                SendOutcome::Transient("timeout".to_string())
+                SendOutcome::Retry("timeout".to_string())
             ]
         );
     }
@@ -4882,6 +4950,79 @@ mod in_routes {
         // It stays stopped, and nothing was written over the position.
         assert_eq!(rig.receive(10, BIG).await.unwrap_err().code, "source_reset");
         assert_eq!(rig.cursor.saved.lock().len(), 1);
+    }
+
+    /// A cursor whose partition 0 of `orders` is at `next`, the record behind
+    /// it having the timestamp `last_ts_ms`.
+    fn cursor_at(next: i64, last_ts_ms: i64) -> Arc<Memory> {
+        let cursor = Arc::new(Memory::default());
+        let mut at = pos("orders", 0, next);
+        at.last_ts_ms = last_ts_ms;
+        cursor
+            .saved
+            .lock()
+            .push(CursorRecord::new("r1", 1, vec![at], 1));
+        cursor
+    }
+
+    #[tokio::test]
+    async fn the_record_behind_the_saved_position_that_matches_lets_the_route_read_on() {
+        // `log_of` gives the record at offset n the time n seconds: the record
+        // behind position 5 is offset 4, at 4000 ms.
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::over(fake, cursor_at(5, 4_000), orders(json!({})), limits());
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
+    }
+
+    #[tokio::test]
+    async fn a_topic_made_again_that_outgrew_the_saved_position_is_a_reset_not_a_resume() {
+        // The new topic has 10 records, so the position 5 is inside it: only
+        // the record behind the position can tell it is another topic (it is
+        // from a later time than the one the cursor remembers).
+        let mut fresh = log_of(0..10);
+        for record in &mut fresh.records {
+            record.timestamp += rskafka::chrono::Duration::seconds(100_000);
+        }
+        let fake = Fake::with("orders", vec![fresh]);
+        let rig = Rig::over(
+            fake.clone(),
+            cursor_at(5, 4_000),
+            orders(json!({})),
+            limits(),
+        );
+        let error = rig.receive(10, BIG).await.unwrap_err();
+        assert_eq!(
+            shape(&error),
+            (ErrorClass::Config, ErrorScope::Route, "source_reset")
+        );
+        // It stays stopped, nothing was read from the new topic, and the
+        // position was not written over.
+        assert_eq!(rig.receive(10, BIG).await.unwrap_err().code, "source_reset");
+        assert!(fake
+            .fetches
+            .lock()
+            .iter()
+            .all(|(_, _, offset, _)| *offset == 4));
+        assert_eq!(rig.cursor.saved.lock().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn nothing_to_compare_means_no_verdict_on_the_topic() {
+        // No timestamp kept for the position: it is trusted, as it was before
+        // timestamps were compared.
+        let fake = Fake::with("orders", vec![log_of(0..10)]);
+        let rig = Rig::over(fake.clone(), cursor_at(5, 0), orders(json!({})), limits());
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
+        assert!(fake
+            .fetches
+            .lock()
+            .iter()
+            .all(|(_, _, offset, _)| *offset >= 5));
+        // The record behind the position is gone to retention: the position is
+        // at the start of the partition.
+        let fake = Fake::with("orders", vec![log_of(5..10)]);
+        let rig = Rig::over(fake, cursor_at(5, 4_000), orders(json!({})), limits());
+        assert_eq!(offsets(&rig.take(5).await), vec![5, 6, 7, 8, 9]);
     }
 
     #[tokio::test]

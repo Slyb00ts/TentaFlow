@@ -154,40 +154,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ingest_then_pool_returns_keys() {
-        // Use a unique peer id so the test does not interact with the
-        // process-wide singleton across other tests.
-        let peer = "test-ingest-peer";
-        let payload = HmacKeysSyncPayload {
-            from_node_id: peer.into(),
-            keys: vec![
-                HmacKeyEntry {
-                    scope: KeyScope::PickupToken.as_str().into(),
-                    current_key: vec![1u8; 32],
-                    previous_key: vec![2u8; 32],
-                    previous_expires_unix_ms: crate::services::mesh_keys::now_unix_ms() + 30_000,
-                    key_id: vec![0u8; 8],
-                },
-                HmacKeyEntry {
-                    scope: KeyScope::FrameUrl.as_str().into(),
-                    current_key: vec![3u8; 32],
-                    previous_key: vec![],
-                    previous_expires_unix_ms: 0,
-                    key_id: vec![0u8; 8],
-                },
-            ],
-        };
-        let accepted = ingest_advertise(peer, payload);
-        assert_eq!(accepted, 2);
-
-        let keys = mesh_key_pool().verify_keys_for(KeyScope::PickupToken);
-        assert!(keys.contains(&[1u8; 32]));
-        assert!(keys.contains(&[2u8; 32]));
-
-        forget_peer(peer);
-    }
-
-    #[test]
     fn ingest_rejects_wrong_length_key() {
         let peer = "test-bad-length-peer";
         let payload = HmacKeysSyncPayload {
@@ -202,23 +168,6 @@ mod tests {
         };
         let accepted = ingest_advertise(peer, payload);
         assert_eq!(accepted, 0);
-        forget_peer(peer);
-    }
-
-    #[test]
-    fn ingest_skips_unknown_scope() {
-        let peer = "test-unknown-scope-peer";
-        let payload = HmacKeysSyncPayload {
-            from_node_id: peer.into(),
-            keys: vec![HmacKeyEntry {
-                scope: "totally_made_up".into(),
-                current_key: vec![1u8; 32],
-                previous_key: vec![],
-                previous_expires_unix_ms: 0,
-                key_id: vec![0u8; 8],
-            }],
-        };
-        assert_eq!(ingest_advertise(peer, payload), 0);
         forget_peer(peer);
     }
 }

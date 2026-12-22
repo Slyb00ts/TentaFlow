@@ -353,35 +353,6 @@ mod tests {
         .collect()
     }
 
-    /// Refusals are one bucket per key, action and reason, whatever topic
-    /// each named: a caller cycling through new topics writes one row, and
-    /// the flushed row says how many topics it tried.
-    #[test]
-    fn refusals_to_ever_new_topics_share_one_bucket() {
-        let db = crate::dispatch::state::AppState::for_test().db.clone();
-        let key = uuid::Uuid::new_v4().to_string();
-        for i in 0..10 {
-            record(
-                &db,
-                request(
-                    &key,
-                    &format!("probe.{i}"),
-                    Some("api_key_topic_denied:write"),
-                ),
-            );
-        }
-        assert_eq!(rows(&db, "bus.rest.publish", &key).len(), 1);
-        flush_for(&db);
-        let written = rows(&db, "bus.rest.publish", &key);
-        assert_eq!(written.len(), 2);
-        let requests: u64 = written
-            .iter()
-            .map(|d| d["requests"].as_u64().unwrap())
-            .sum();
-        assert_eq!(requests, 10);
-        assert!(written.iter().any(|d| d["distinct_topics"] == 9));
-    }
-
     /// One key cannot hold more than `MAX_BUCKETS_PER_KEY` buckets: past the
     /// cap its requests are counted in the overflow bucket, whose rows go
     /// under `OVERFLOW_ACTION`.

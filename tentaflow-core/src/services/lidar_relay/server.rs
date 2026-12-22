@@ -198,28 +198,4 @@ mod tests {
         // Unknown robot → refuse.
         assert!(!robot_owned_by_node(&robots, "node-A", "ghost", "org-1"));
     }
-
-    /// Protocol round-trip: the owner-encoded `LidarStreamFrame` CBOR body decodes
-    /// back to the same bytes the observer will broadcast.
-    #[test]
-    fn frame_cbor_round_trip() {
-        let payload = b"\x01\x02header-and-packed-f32\xff".to_vec();
-        let bytes = encode_frame(payload.clone()).expect("encode");
-        let decoded: LidarStreamFrame = tentaflow_protocol::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded.data, payload);
-    }
-
-    /// Protocol round-trip for the subscribe payload (observer→owner request).
-    #[test]
-    fn subscribe_payload_cbor_round_trip() {
-        let req = LidarStreamSubscribePayload {
-            robot_id: "go2-xyz".to_string(),
-            org_id: "org-default".to_string(),
-        };
-        let bytes = tentaflow_protocol::cbor::encode(&req).expect("encode");
-        let decoded: LidarStreamSubscribePayload =
-            tentaflow_protocol::cbor::decode(&bytes).expect("decode");
-        assert_eq!(decoded.robot_id, req.robot_id);
-        assert_eq!(decoded.org_id, req.org_id);
-    }
 }

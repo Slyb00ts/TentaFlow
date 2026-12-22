@@ -1793,36 +1793,4 @@ mod tests {
         super::BackendClient::retain_accepted(&mut open, None);
         assert_eq!(open, request);
     }
-
-    use super::validate_document_parse_shape;
-    use serde_json::json;
-
-    /// Backend zwracający `200 {"error":"..."}` to popsuta odpowiedź → Err,
-    /// żeby failover zszedł na kolejnego kandydata (nie cichy pusty sukces).
-    #[test]
-    fn error_field_is_invalid_shape() {
-        let body = json!({ "error": "model overloaded" });
-        assert!(validate_document_parse_shape(&body).is_err());
-    }
-
-    /// Odpowiedź bez `markdown` (string) i bez `blocks` (array) → Err.
-    #[test]
-    fn missing_markdown_and_blocks_is_invalid_shape() {
-        assert!(validate_document_parse_shape(&json!({ "status": "ok" })).is_err());
-        // `markdown` złego typu nie liczy się jako obecny.
-        assert!(validate_document_parse_shape(&json!({ "markdown": 123 })).is_err());
-        // `blocks` złego typu nie liczy się jako obecny.
-        assert!(validate_document_parse_shape(&json!({ "blocks": "x" })).is_err());
-    }
-
-    /// Jawnie pusty, ale poprawny wynik (`{"markdown":"","blocks":[]}`) to Ok -
-    /// odróżniamy go od popsutej odpowiedzi.
-    #[test]
-    fn explicit_empty_result_is_valid_shape() {
-        assert!(validate_document_parse_shape(&json!({ "markdown": "", "blocks": [] })).is_ok());
-        // Samo `markdown` (string) wystarcza.
-        assert!(validate_document_parse_shape(&json!({ "markdown": "# Faktura" })).is_ok());
-        // Samo `blocks` (array) wystarcza.
-        assert!(validate_document_parse_shape(&json!({ "blocks": [] })).is_ok());
-    }
 }

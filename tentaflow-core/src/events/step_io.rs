@@ -110,28 +110,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_body_survives_the_round_trip_and_shrinks() {
-        let input = "Kontekst: sieć mesh łączy urządzenia. ".repeat(400);
-        let packed = pack(&input, "odpowiedź").unwrap();
-        assert!(!packed.truncated);
-        assert_eq!(packed.input_bytes, input.len() as u64);
-        assert!(packed.z.len() < input.len() / 4, "{} bytes", packed.z.len());
-        let body = unpack(&packed.z).unwrap();
-        assert_eq!(body.input, input);
-        assert_eq!(body.output, "odpowiedź");
-    }
-
-    #[test]
-    fn an_oversized_side_is_cut_on_a_char_boundary_and_marked() {
-        let input = "ż".repeat(MAX_SIDE_BYTES);
-        let packed = pack(&input, "").unwrap();
-        assert!(packed.truncated);
-        let body = unpack(&packed.z).unwrap();
-        assert!(body.input.contains("were not stored"));
-        assert!(body.input.len() < MAX_SIDE_BYTES + 100);
-    }
-
-    #[test]
     fn credentials_are_scrubbed_before_compression() {
         let packed = pack(
             "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz0123456789",

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Czas pracy (P24)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p24.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P24</span><h2>Czas pracy</h2>
+    <div class="desc">Tydzień osoby (dni × zadania, licznik), zatwierdzanie tygodni przez PM, szacunek kontra wykonanie bez rankingu osób i rozliczenie czasu na zgłoszenia według umowy w projekcie klienta.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna" data-scenario="zalogowany Marek Nowak (developer): jego tydzień">tydzień</a>
+      <a href="?scene=zatwierdzanie" data-scene-set="zatwierdzanie">zatwierdzanie</a>
+      <a href="?scene=szacunek" data-scene-set="szacunek" data-scenario="zalogowany Marek Nowak (developer)">szacunek</a>
+      <a href="?scene=rozliczenie" data-scene-set="rozliczenie" data-scenario="scena przełącza panel na Utrzymanie NextApp (EC) i zalogowaną osobę na Annę Kowalską (PM)">rozliczenie</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:czas" data-project="nextapp">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Czas pracy" data-home-icon="timer"></div>
+            <!-- view toolbar: ONE row. Segmented view switch, filter chips of the view, search, spacer, the primary action of the view (rendered by p24.js) -->
+            <div class="pj-toolbar" data-p24="toolbar"></div>
+            <!-- one container per view (week, approvals, estimates, contract billing), built when first shown -->
+            <div class="pj-body" data-p24="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p24.js?v=1"></script>
+</body>
+</html>

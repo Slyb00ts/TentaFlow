@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Aktywności (P32)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p32.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P32</span><h2>Aktywności</h2>
+    <div class="desc">Oś projektu z podprojektami (np. Energetyka - DCIM): e-maile (także zgłoszenia przyjęte e-mailem), spotkania, telefony, notatki z rozmów i zaplanowane kroki ze stanem; filtr po osobie klienta i podprojekcie, szybki wpis.</div>
+    <!-- mockup only: scenes are URLs (?scene=) -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">oś</a>
+      <a href="?scene=osoba" data-scene-set="osoba">osoba klienta</a>
+      <a href="?scene=podprojekt" data-scene-set="podprojekt">podprojekt</a>
+      <a href="?scene=zgloszenia" data-scene-set="zgloszenia">e-maile i zgłoszenia</a>
+      <a href="?scene=wpis" data-scene-set="wpis">szybki wpis</a>
+      <a href="?scene=kroki" data-scene-set="kroki">zaplanowane kroki</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="mod:aktywnosci" data-project="en">
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Aktywności" data-home-icon="activity"></div>
+            <!-- view toolbar: ONE row. Filter chips (person of the client, subproject, kind; + Filtr), search, spacer, the primary action (rendered by p32.js) -->
+            <div class="pj-toolbar" data-p32="toolbar"></div>
+            <!-- quick entry on top, the timeline under it; activities belong to the core service Aktywności -->
+            <div class="pj-body" data-p32="body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p32.js?v=1"></script>
+</body>
+</html>

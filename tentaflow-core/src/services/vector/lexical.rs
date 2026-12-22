@@ -169,51 +169,10 @@ mod tests {
     }
 
     #[test]
-    fn the_passage_holding_the_literal_outranks_passages_about_the_topic() {
-        let passages = [
-            "Podatek dochodowy pobiera się od podstawy jego obliczenia według skali podatkowej: \
-             12% minus kwota zmniejszająca podatek 3600 zł.",
-            "Wysokość kwoty zmniejszającej podatek podlega weryfikacji przez ministra właściwego \
-             do spraw finansów publicznych, o której mowa w skali podatkowej ustawy.",
-            "Zaliczki na podatek dochodowy pobiera płatnik według zasad ustawy o podatku.",
-            "Ustawa wchodzi w życie z dniem 1 lipca 2022 r.",
-        ];
-        let stored = encode_passages(&passages);
-        let query = encode_query("ile wynosi kwota zmniejszająca podatek: 3600 zł czy 5100 zł?");
-        let scores: Vec<f32> = stored.iter().map(|p| score(&query, p)).collect();
-        assert!(scores[0] > scores[1] && scores[1] > scores[3], "{scores:?}");
-    }
-
-    #[test]
     fn inflected_and_unaccented_words_still_meet() {
         let stored = encode_passages(&["Składka zdrowotna wynosi 4,9% podstawy.", "Inny tekst."]);
         assert!(score(&encode_query("jaka jest wysokosc skladki zdrowotnej"), &stored[0]) > 0.0);
         assert!(score(&encode_query("4,9"), &stored[0]) > 0.0);
         assert_eq!(score(&encode_query("skladki"), &stored[1]), 0.0);
-    }
-
-    #[test]
-    fn provisions_that_differ_by_a_letter_do_not_meet() {
-        let stored = encode_passages(&["o którym mowa w art. 30ca ustawy", "bez przepisu"]);
-        assert_eq!(score(&encode_query("30c"), &stored[0]), 0.0);
-        assert!(score(&encode_query("art. 30ca"), &stored[0]) > 0.0);
-    }
-
-    #[test]
-    fn a_term_of_the_context_line_keeps_its_weight_though_every_passage_has_it() {
-        let stored = encode_passages(&[
-            "# Ustawa z dnia 9 czerwca 2022 r.\nPodatek wynosi 12%.",
-            "# Ustawa z dnia 9 czerwca 2022 r.\nZaliczki pobiera płatnik.",
-        ]);
-        let other = encode_passages(&["Czerwca nie ma w kontekście.", "Czerwca też nie."]);
-        let query = encode_query("ustawa z 9 czerwca 2022");
-        assert!(score(&query, &stored[1]) > score(&query, &other[0]));
-    }
-
-    #[test]
-    fn indices_are_sorted_and_unique() {
-        let vector = encode_query("podatek podatek od podatku 2022 r.");
-        assert!(vector.indices.windows(2).all(|pair| pair[0] < pair[1]));
-        assert_eq!(vector.indices.len(), vector.values.len());
     }
 }

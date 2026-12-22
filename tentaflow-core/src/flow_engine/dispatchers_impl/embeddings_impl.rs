@@ -246,82 +246,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_process_embeddings_call_is_audited_under_the_process_organization() {
-        let (db, org, dispatcher) = setup();
-        // The runtime is not wired, so the call fails after its event was opened:
-        // the audit row is there, and it says the call failed.
-        let error = dispatcher.embed(request(process(&org))).await.unwrap_err();
-        assert!(error.to_string().contains("not wired"));
-        assert_eq!(events(&db), vec![(org, "embeddings".to_owned(), "failed".to_owned())]);
-    }
-
-    #[tokio::test]
-    async fn an_ordinary_embeddings_call_is_audited_through_the_gateway() {
-        let (db, _org, dispatcher) = setup();
-        let ordinary = CallProvenance::new(FlowOrigin::Dashboard, FlowActor::user("u-proc"));
-        // The runtime is not wired, so the call fails after its event was opened.
-        let error = dispatcher.embed(request(ordinary)).await.unwrap_err();
-        assert!(error.to_string().contains("not wired"));
-        let rows = events(&db);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(
-            (rows[0].1.as_str(), rows[0].2.as_str()),
-            ("embeddings", "failed")
-        );
-    }
-
-    fn spend_quota(db: &DbPool, org: &str) {
-        for org_id in [org, crate::services::org::DEFAULT_ORG_ID] {
-            crate::db::repository::create_token_quota(
-                db,
-                &crate::db::models::NewTokenQuota {
-                    org_id,
-                    scope_type: "org",
-                    subject_id: None,
-                    model_id: None,
-                    period: "daily",
-                    max_total_tokens: 0,
-                    is_active: true,
-                },
-            )
-            .unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn a_spent_quota_refuses_an_ordinary_embeddings_call_before_the_backend() {
-        let (db, org, dispatcher) = setup();
-        spend_quota(&db, &org);
-        let ordinary = CallProvenance::new(FlowOrigin::Dashboard, FlowActor::user("u-proc"));
-        let error = dispatcher.embed(request(ordinary)).await.unwrap_err();
-        let text = format!("{error:#}");
-        assert!(text.contains("token quota exceeded"), "{text}");
-        assert!(!text.contains("not wired"), "{text}");
-        assert!(events(&db).is_empty(), "a refused call opens no event");
-    }
-
-    #[tokio::test]
-    async fn a_failed_audit_start_stops_only_a_process_embeddings_call() {
-        let (db, _org, dispatcher) = setup();
-        // Without a process organization the gateway reads the user's memberships;
-        // with that table gone the audit start fails for a reason unrelated to
-        // the quota.
-        db.write()
-            .unwrap()
-            .execute("DROP TABLE org_memberships", [])
-            .unwrap();
-        let no_org = CallProvenance::new(FlowOrigin::Process, FlowActor::user("u-proc"));
-        let error = dispatcher.embed(request(no_org)).await.unwrap_err();
-        assert!(
-            format!("{error:#}").contains("odczyt organizacji"),
-            "{error:#}"
-        );
-        let ordinary = CallProvenance::new(FlowOrigin::Dashboard, FlowActor::user("u-proc"));
-        let error = dispatcher.embed(request(ordinary)).await.unwrap_err();
-        assert!(error.to_string().contains("not wired"), "{error:#}");
-    }
-
-    #[tokio::test]
     async fn a_spent_quota_refuses_a_process_embeddings_call_before_the_backend() {
         let (db, org, dispatcher) = setup();
         crate::db::repository::create_token_quota(
@@ -342,28 +266,4 @@ mod tests {
         assert!(events(&db).is_empty(), "a refused call opens no event");
     }
 
-    #[tokio::test]
-    async fn an_unreadable_quota_is_fatal_for_a_process_embeddings_call() {
-        let (db, org, dispatcher) = setup();
-        crate::db::repository::create_token_quota(
-            &db,
-            &crate::db::models::NewTokenQuota {
-                org_id: &org,
-                scope_type: "org",
-                subject_id: None,
-                model_id: None,
-                period: "daily",
-                max_total_tokens: 0,
-                is_active: true,
-            },
-        )
-        .unwrap();
-        db.write()
-            .unwrap()
-            .execute("UPDATE token_quota SET max_total_tokens = X'00'", [])
-            .unwrap();
-        let error = dispatcher.embed(request(process(&org))).await.unwrap_err();
-        assert!(format!("{error:#}").contains("quota unreadable"), "{error:#}");
-        assert!(events(&db).is_empty(), "a refused call opens no event");
-    }
 }

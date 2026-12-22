@@ -471,6 +471,17 @@ Project components live under `tentaflow-core/www/js/components/` - currently: `
 - Code review (human or `code-reviewer` agent) rejects any diff violating these rules.
 - If an agent reports "I added a stub because X" or "I kept the old function for compat" - that is a reject condition; the work goes back for a real implementation.
 
+10. **Testy tylko dla rzeczy faktycznie istotnych.** Zostają wyłącznie testy, które muszą być
+    sprawdzane cyklicznie: bezpieczeństwo (sandbox, autoryzacja, izolacja, walidacja wejścia),
+    kontrakty binarne i formaty trwałe (protokół, codec, warianty serializowane, golden testy),
+    migracje i integralność danych, krytyczne algorytmy (replikacja, sync, rozliczenia, dispatch)
+    oraz regresje, które już raz realnie wystąpiły. Nie testujemy getterów, konstruktorów,
+    serde dla zwykłych struktur, oczywistych mapowań, renderowania UI ani tego, co gwarantuje
+    kompilator. Podczas developowania można pisać testy pomocnicze bez ograniczeń, ale **przed
+    zamknięciem zadania wszystko zbędne trzeba usunąć** (razem z fixture'ami i helperami, które
+    stały się nieużywane). Jeden reprezentatywny przypadek zamiast wielu wariantów tego samego.
+    Test, który nie złapałby realnego błędu, jest kosztem, nie zabezpieczeniem.
+
 ## gstack
 
 For all web browsing, use the `/browse` skill from gstack. Never use `mcp__claude-in-chrome__*` tools.

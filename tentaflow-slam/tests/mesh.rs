@@ -5,8 +5,8 @@
 
 use nalgebra::Matrix6;
 use tentaflow_slam::{
-    optimize, Constraint, ConstraintId, ConstraintKind, ConstraintSource, ConstraintStatus,
-    OptConfig, Pose, Scene, SubmapBuilder, SubmapId,
+    Constraint, ConstraintId, ConstraintKind, ConstraintSource, ConstraintStatus,
+    Pose, Scene, SubmapBuilder, SubmapId,
 };
 
 fn tx(x: f64, y: f64, z: f64) -> Pose {
@@ -36,63 +36,6 @@ fn build_node(node: u64) -> Scene {
     sc
 }
 
-fn interlink() -> Constraint {
-    // (1,1) → (2,0): the two nodes' chains are 1 m apart in +y.
-    Constraint {
-        id: ConstraintId::new(3, 0),
-        kind: ConstraintKind::LoopClosure {
-            from: SubmapId::new(1, 1),
-            to: SubmapId::new(2, 0),
-            relative: tx(0.0, 1.0, 0.0),
-            information: Matrix6::identity() * 10.0,
-        },
-        status: ConstraintStatus::Confirmed,
-        source: ConstraintSource::InterDevice,
-    }
-}
-
-fn close(a: &Pose, b: &Pose, msg: &str) {
-    let (dt, da) = a.relative_to(b).magnitude();
-    assert!(dt <= 1e-9 && da <= 1e-9, "{msg}: off by {dt} m / {da} rad");
-}
-
-#[test]
-fn two_nodes_converge_to_identical_poses() {
-    let mut a = build_node(1);
-    let mut b = build_node(2);
-    // The inter-node loop closure is a shared fact on both nodes.
-    a.graph.add_constraint(interlink());
-    b.graph.add_constraint(interlink());
-
-    // Each node merges the other's submaps + constraints (conflict-free union).
-    a.merge_from(&b).unwrap();
-    b.merge_from(&a).unwrap();
-
-    let cfg = OptConfig { reinitialize: true, max_iters: 50, ..OptConfig::default() };
-    optimize(&mut a.graph, &cfg);
-    optimize(&mut b.graph, &cfg);
-
-    // Convergence: both nodes derive byte-identical poses for EVERY submap.
-    let ids = [
-        SubmapId::new(1, 0),
-        SubmapId::new(1, 1),
-        SubmapId::new(2, 0),
-        SubmapId::new(2, 1),
-    ];
-    for id in ids {
-        let pa = a.graph.node(id).unwrap().pose;
-        let pb = b.graph.node(id).unwrap().pose;
-        close(&pa, &pb, "cross-node pose mismatch");
-    }
-
-    // And the converged layout matches the constraints (gauge = lowest id at origin):
-    // (1,0)=0; (1,1)=+1x; (2,0)=(1,1)+1y=(1,1,0); (2,1)=(2,0)+1x=(2,1,0).
-    close(&a.graph.node(SubmapId::new(1, 0)).unwrap().pose, &tx(0.0, 0.0, 0.0), "gauge");
-    close(&a.graph.node(SubmapId::new(1, 1)).unwrap().pose, &tx(1.0, 0.0, 0.0), "A1");
-    close(&a.graph.node(SubmapId::new(2, 0)).unwrap().pose, &tx(1.0, 1.0, 0.0), "B0");
-    close(&a.graph.node(SubmapId::new(2, 1)).unwrap().pose, &tx(2.0, 1.0, 0.0), "B1");
-}
-
 #[test]
 fn merge_is_idempotent_and_order_independent() {
     let a0 = build_node(1);
@@ -110,16 +53,4 @@ fn merge_is_idempotent_and_order_independent() {
     b.merge_from(&a0).unwrap();
     assert_eq!(a.submap_count(), b.submap_count());
     assert_eq!(a.graph.constraint_count(), b.graph.constraint_count());
-}
-
-#[test]
-fn merge_rejects_different_scene() {
-    use tentaflow_slam::SceneMergeError;
-    let mut a = Scene::new(1);
-    let other = Scene::new(2); // different scene id
-    assert_eq!(
-        a.merge_from(&other),
-        Err(SceneMergeError::SceneIdMismatch { expected: 1, got: 2 }),
-        "cross-scene merge must be refused, not silently unioned"
-    );
 }

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Projekty · Dane (P03)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/p03.css?v=1">
+</head>
+<body class="pj-page" data-scene-default="domyslna">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">P03</span><h2>Dane</h2>
+    <div class="desc">Elementy projektu w trzech widokach: tabela, przeszukiwanie treści i graf TentaGraf. Panel elementu z zakładkami, przetwarzanie z logiem faz, edycja z wersjami pliku, usuwanie przez okno skutków.</div>
+    <!-- mockup only: scenes are URLs (?scene=), "Przywróć układ" clears the stored layout -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=domyslna" data-scene-set="domyslna">domyślna</a>
+      <a href="?scene=podglad" data-scene-set="podglad">podgląd</a>
+      <a href="?scene=dodawanie" data-scene-set="dodawanie">dodawanie</a>
+      <a href="?scene=przetwarzanie" data-scene-set="przetwarzanie">przetwarzanie</a>
+      <a href="?scene=bledy" data-scene-set="bledy">błędy</a>
+      <a href="?scene=repo" data-scene-set="repo">repozytorium</a>
+      <a href="?scene=openapi" data-scene-set="openapi">OpenAPI</a>
+      <a href="?scene=szukaj" data-scene-set="szukaj">przeszukaj</a>
+      <a href="?scene=graf" data-scene-set="graf">graf</a>
+      <a href="?scene=edytuj" data-scene-set="edytuj">edytuj</a>
+      <a href="?scene=usun" data-scene-set="usun">usuń</a>
+      <a href="?scene=wiedza" data-scene-set="wiedza">dokumenty i chat</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <!-- TentaFlow sidebar: rendered by pj.js (active item: Projekty) -->
+      <aside class="sidebar" data-active="projekty"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="open" data-nav="mod:dane" data-project="nextapp">
+          <!-- project panel: switcher, Dla mnie, project modules, Organizacja (rendered by pj.js) -->
+          <aside class="pj-side" aria-label="Panel projektu"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <!-- tab strip: the view's own tab "Dane", tabs opened from links, magnifier, "+ Nowe", context toggle (rendered) -->
+            <div class="pj-tabs" data-home-title="Dane" data-home-icon="database"></div>
+            <!-- view toolbar: ONE row. One segmented switches the view; each view brings its own controls and at most one primary action -->
+            <div class="pj-toolbar">
+              <div class="segmented" role="group" aria-label="Widok" data-p03="views">
+                <button type="button" data-p03-set="elementy" class="active"><svg class="icon"><use href="#i-list"/></svg><span class="pj-btn-text">Elementy</span></button>
+                <button type="button" data-p03-set="szukaj"><svg class="icon"><use href="#i-search-text"/></svg><span class="pj-btn-text">Przeszukaj</span></button>
+                <button type="button" data-p03-set="graf"><svg class="icon"><use href="#i-graph"/></svg><span class="pj-btn-text">Graf</span></button>
+              </div>
+              <!-- Elementy: filter chips (Typ, Stan pinned; + Filtr), search by name, columns, "Dodaj" -->
+              <div class="p03-tb" data-p03-tb="elementy">
+                <div class="pj-fchips" data-p03="chips" aria-label="Filtry"></div>
+                <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-pj-search="dane" placeholder="Szukaj po nazwie" aria-label="Szukaj po nazwie" autocomplete="off" spellcheck="false"></label>
+                <span class="pj-toolbar-spacer"></span>
+                <button class="pj-icon-btn" type="button" data-p03="cols" aria-label="Kolumny" data-tip="Kolumny" aria-haspopup="menu"><svg class="icon"><use href="#i-columns"/></svg></button>
+                <button class="btn btn-primary" type="button" data-menu="dane-add" data-menu-align="end" aria-haspopup="menu"><svg class="icon"><use href="#i-upload"/></svg><span class="pj-btn-text">Dodaj</span><svg class="icon"><use href="#i-chevron-d"/></svg></button>
+              </div>
+              <!-- Przeszukaj: the question, the elements it is limited to (chips), "Szukaj" -->
+              <div class="p03-tb" data-p03-tb="szukaj" hidden>
+                <label class="search-box p03-q"><svg class="icon"><use href="#i-search-text"/></svg><input type="text" data-p03="q" placeholder="Czego szukasz w treści? np. limity importu OPC" aria-label="Zapytanie do danych projektu" autocomplete="off" spellcheck="false"></label>
+                <div class="pj-fchips p03-scope" data-p03="scope" aria-label="Elementy w zakresie"></div>
+                <span class="pj-toolbar-spacer"></span>
+                <button class="btn btn-primary" type="button" data-p03="run"><svg class="icon"><use href="#i-search"/></svg><span class="pj-btn-text">Szukaj</span></button>
+              </div>
+              <!-- Graf: filter of the relation and entity table, the search switch from the project settings -->
+              <div class="p03-tb" data-p03-tb="graf" hidden>
+                <label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p03="gq" placeholder="Szukaj encji lub relacji" aria-label="Szukaj encji lub relacji" autocomplete="off" spellcheck="false"></label>
+                <span class="pj-toolbar-spacer"></span>
+                <a class="pj-toolbar-meta p03-tgsw" href="p04-ustawienia.html?scene=dane" data-p03="tgsw" data-tip-wide data-tip="Przełącznik „TentaGraf w wyszukiwaniu” jest w Ustawieniach projektu, sekcja Dane i wyszukiwanie."></a>
+              </div>
+            </div>
+            <!-- the body holds the three views; files dropped anywhere on the table are added as new rows -->
+            <div class="pj-body" data-p03="body">
+              <div class="p03-view" data-p03-view="elementy"></div>
+              <div class="p03-view" data-p03-view="szukaj" hidden></div>
+              <div class="p03-view" data-p03-view="graf" hidden></div>
+            </div>
+          </section>
+          <!-- context panel: element with tabs Streszczenie / Podgląd / Fragmenty / Graf / Historia / Użycie (rendered) -->
+          <aside class="pj-ctx" aria-label="Panel kontekstu"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/p03.js?v=1"></script>
+</body>
+</html>

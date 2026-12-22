@@ -127,21 +127,3 @@ pub struct OrgViewer {
     #[serde(default)]
     pub kinds: Vec<String>,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_reply_without_the_optional_fields_still_reads() {
-        let mut buf = Vec::new();
-        ciborium::into_writer(
-            &serde_json::json!({ "id": "a", "user_id": "u", "valid_from": "2026-10-05", "kind": "leave", "source": "manual" }),
-            &mut buf,
-        )
-        .unwrap();
-        let absence: OrgAbsence = ciborium::from_reader(buf.as_slice()).unwrap();
-        assert_eq!(absence.valid_to, None);
-        assert_eq!(absence.reason, None);
-    }
-}

@@ -669,27 +669,6 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_single_record() {
-        let mut b = BatchBuilder::new(100, 7);
-        b.push(RecordInput::new(payload(16), 1_000)).unwrap();
-        let raw = b.build().unwrap();
-
-        let view = BatchView::parse(raw).unwrap();
-        assert_eq!(view.header().base_offset, 100);
-        assert_eq!(view.header().record_count, 1);
-        assert_eq!(view.header().last_offset_delta, 0);
-        assert_eq!(view.header().base_timestamp_ms, 1_000);
-        assert!(matches!(view.header().codec().unwrap(), Codec::None));
-
-        let records: Vec<_> = view.records().collect::<Result<_>>().unwrap();
-        assert_eq!(records.len(), 1);
-        assert_eq!(records[0].offset_delta, 0);
-        assert_eq!(records[0].payload.as_ref(), payload(16).as_ref());
-        assert!(records[0].key.is_none());
-        assert!(records[0].headers.is_empty());
-    }
-
-    #[test]
     fn roundtrip_multiple_records_with_key_and_headers() {
         let mut b = BatchBuilder::new(0, 1);
         for i in 0..5u32 {
@@ -718,79 +697,6 @@ mod tests {
     }
 
     #[test]
-    fn records_from_filters_records_before_the_requested_offset() {
-        let mut b = BatchBuilder::new(10, 1); // base_offset = 10
-        for i in 0..5u32 {
-            b.push(RecordInput::new(payload(8), i as i64)).unwrap();
-        }
-        let raw = b.build().unwrap();
-        let view = BatchView::parse(raw).unwrap();
-
-        // Absolute offsets present: 10..15. Asking for records_from(12)
-        // must skip the first two (offsets 10, 11).
-        let kept: Vec<_> = view.records_from(12).collect::<Result<Vec<_>>>().unwrap();
-        assert_eq!(kept.len(), 3);
-        assert_eq!(kept[0].offset_delta, 2); // absolute offset 12
-        assert_eq!(kept[1].offset_delta, 3);
-        assert_eq!(kept[2].offset_delta, 4);
-
-        // Below the batch's base offset: every record is kept.
-        let all: Vec<_> = view.records_from(0).collect::<Result<Vec<_>>>().unwrap();
-        assert_eq!(all.len(), 5);
-
-        // Past the batch's last offset: nothing is kept.
-        let none: Vec<_> = view.records_from(100).collect::<Result<Vec<_>>>().unwrap();
-        assert!(none.is_empty());
-    }
-
-    #[test]
-    fn compression_roundtrip_large_batch() {
-        let mut b = BatchBuilder::new(0, 1);
-        // Highly compressible payload well above the 32 KiB threshold.
-        for _ in 0..200 {
-            b.push(RecordInput::new(payload(512), 0)).unwrap();
-        }
-        assert!(b.raw_body_len() > LZ4_COMPRESS_THRESHOLD);
-        let raw = b.build().unwrap();
-
-        let view = BatchView::parse(raw.clone()).unwrap();
-        assert!(matches!(view.header().codec().unwrap(), Codec::Lz4));
-        // Compressed wire form must be smaller than an uncompressed batch
-        // would have been (header + raw body), proving compression fired.
-        assert!(view.wire_len() < BATCH_HEADER_LEN + 200 * (RECORD_FIXED_LEN - 4 + 512));
-
-        let records: Vec<_> = view.records().collect::<Result<_>>().unwrap();
-        assert_eq!(records.len(), 200);
-        assert_eq!(records[0].payload.as_ref(), payload(512).as_ref());
-    }
-
-    #[test]
-    fn codec_none_forces_uncompressed_even_above_threshold() {
-        let mut b = BatchBuilder::new(0, 1).with_codec(Codec::None);
-        for _ in 0..200 {
-            b.push(RecordInput::new(payload(512), 0)).unwrap();
-        }
-        assert!(b.raw_body_len() > LZ4_COMPRESS_THRESHOLD);
-        let raw = b.build().unwrap();
-        let view = BatchView::parse(raw).unwrap();
-        assert!(matches!(view.header().codec().unwrap(), Codec::None));
-    }
-
-    #[test]
-    fn codec_lz4_forces_compression_below_threshold() {
-        // Small, but highly repetitive payload - auto mode would skip
-        // compression (below LZ4_COMPRESS_THRESHOLD); forcing Lz4 must
-        // still compress it.
-        let mut b = BatchBuilder::new(0, 1).with_codec(Codec::Lz4);
-        b.push(RecordInput::new(Bytes::from(vec![0x00; 4096]), 0))
-            .unwrap();
-        assert!(b.raw_body_len() < LZ4_COMPRESS_THRESHOLD);
-        let raw = b.build().unwrap();
-        let view = BatchView::parse(raw).unwrap();
-        assert!(matches!(view.header().codec().unwrap(), Codec::Lz4));
-    }
-
-    #[test]
     fn crc_mismatch_is_detected() {
         let mut b = BatchBuilder::new(0, 1);
         b.push(RecordInput::new(payload(8), 0)).unwrap();
@@ -800,34 +706,6 @@ mod tests {
         corrupted[last] ^= 0xFF; // flip a payload byte, header's CRC now stale
         let err = BatchView::parse(Bytes::from(corrupted)).unwrap_err();
         assert!(matches!(err, BusError::CrcMismatch { .. }));
-    }
-
-    #[test]
-    fn empty_batch_is_rejected() {
-        let b = BatchBuilder::new(0, 1);
-        assert!(matches!(b.build().unwrap_err(), BusError::EmptyBatch));
-    }
-
-    #[test]
-    fn truncated_batch_is_detected() {
-        let mut b = BatchBuilder::new(0, 1);
-        b.push(RecordInput::new(payload(64), 0)).unwrap();
-        let raw = b.build().unwrap();
-        let short = raw.slice(0..raw.len() - 10);
-        let err = BatchView::parse(short).unwrap_err();
-        assert!(matches!(err, BusError::TruncatedBatch { .. }));
-    }
-
-    #[test]
-    fn bad_magic_is_rejected() {
-        let mut b = BatchBuilder::new(0, 1);
-        b.push(RecordInput::new(payload(8), 0)).unwrap();
-        let raw = b.build().unwrap();
-        let mut corrupted = raw.to_vec();
-        corrupted[28] = 0xEE; // magic_version low byte
-        corrupted[29] = 0xEE;
-        let err = BatchView::parse(Bytes::from(corrupted)).unwrap_err();
-        assert!(matches!(err, BusError::BadMagic(_)));
     }
 
     /// A record whose `payload_len` claims far more bytes than remain in

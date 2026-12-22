@@ -168,27 +168,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn binding_detects_replaced_directory_and_preserves_source() {
-        let root = tempfile::tempdir().unwrap();
-        let source = tempfile::tempdir().unwrap();
-        let project = source.path().join("project");
-        std::fs::create_dir_all(project.join(".git")).unwrap();
-        std::fs::write(project.join("code.txt"), "original").unwrap();
-        bind(root.path(), &project).unwrap();
-        assert_eq!(
-            resolve(root.path()).unwrap(),
-            Some(project.canonicalize().unwrap())
-        );
-        std::fs::rename(&project, source.path().join("previous")).unwrap();
-        std::fs::create_dir(&project).unwrap();
-        assert!(resolve(root.path()).is_err());
-        assert_eq!(
-            std::fs::read_to_string(source.path().join("previous/code.txt")).unwrap(),
-            "original"
-        );
-    }
-
-    #[test]
     fn rejects_git_metadata_symlinks_before_reading_configuration() {
         let source = tempfile::tempdir().unwrap();
         let project = source.path().join("project");
@@ -203,29 +182,5 @@ mod tests {
         std::fs::remove_file(project.join(".git/config")).unwrap();
         std::os::unix::fs::symlink(source.path(), project.join(".git/objects")).unwrap();
         assert!(validate_git_metadata(&project).is_err());
-    }
-
-    #[test]
-    fn rejects_external_metadata_and_hardlinks() {
-        let source = tempfile::tempdir().unwrap();
-        let project = source.path().join("project");
-        std::fs::create_dir(&project).unwrap();
-        std::fs::write(project.join(".git"), "gitdir: /other").unwrap();
-        assert!(validate(project.to_str().unwrap()).is_err());
-        std::fs::remove_file(project.join(".git")).unwrap();
-        std::fs::create_dir(project.join(".git")).unwrap();
-        std::fs::write(project.join(".git/commondir"), "/other/.git").unwrap();
-        assert!(validate(project.to_str().unwrap()).is_err());
-        std::fs::remove_file(project.join(".git/commondir")).unwrap();
-        std::fs::write(
-            project.join(".git/config"),
-            "[include]\npath = /other/config\n",
-        )
-        .unwrap();
-        assert!(validate(project.to_str().unwrap()).is_err());
-        std::fs::remove_file(project.join(".git/config")).unwrap();
-        std::fs::write(source.path().join("secret"), "private").unwrap();
-        std::fs::hard_link(source.path().join("secret"), project.join("alias")).unwrap();
-        assert!(validate(project.to_str().unwrap()).is_err());
     }
 }

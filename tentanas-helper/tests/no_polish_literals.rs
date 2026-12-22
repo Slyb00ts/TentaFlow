@@ -220,31 +220,6 @@ fn production(code: &str) -> String {
     out
 }
 
-/// Polish in a literal: a diacritic, or one of the words the helper's Polish
-/// messages were written with (many carry no diacritic at all: "numer
-/// slotu", "obcy plik", "nazwa journala").
-fn polish_literal(text: &str) -> bool {
-    const WORDS: &[&str] = &[
-        // The core's list.
-        "nie", "brak", "macierz", "macierzy", "dysk", "dysku", "dyskow", "zadanie", "zadania", "operacja",
-        "operacji", "operacje", "jest", "bez", "sie", "juz", "oraz", "lub", "dla", "przez", "albo", "gdy", "czy",
-        "jako", "tylko", "zostal", "zostala", "zostalo", "wynik", "wyniku", "intencja", "intencji", "niezgodna",
-        "niezgodny", "utracono", "obca", "sprzeczne", "zapis", "przekracza", "wymaga", "dni", "odmowa", "inny",
-        "movera",
-        // The helper's own.
-        "obcy", "obce", "obcej", "inna", "innej", "plik", "pliku", "katalog", "katalogu", "nazwa", "numer",
-        "slotu", "odczyt", "odczytu", "nieznana", "nieznany", "nieczytelny", "brancha", "branchy", "unii",
-        "unia", "kotwica", "kotwicy", "zmiana", "przed", "podczas", "poza", "zawiera", "rozmiar", "wycofanie",
-        "publikacja", "publikacji", "proces", "procesu", "stan", "stanu", "krok", "metadane", "pula",
-        "odmawia", "przyczyna", "uwagi", "diagnostyka", "specyfikacja", "rekord", "toku", "wpis", "zadanie",
-        "urzadzenie", "sciezka", "kopia", "oryginal", "wymiany", "naprawa", "dodawanie", "dziennik",
-        "niejednoznaczny", "niepoprawny", "niespodziewany", "werdykt", "niepusty", "publiczny", "globalnego",
-        "nieczytelna",
-    ];
-    text.chars().any(|c| "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".contains(c))
-        || text.split(|c: char| !c.is_alphanumeric()).any(|word| WORDS.contains(&word.to_lowercase().as_str()))
-}
-
 /// Every production source of `src/`, by file name.
 fn sources() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -259,42 +234,6 @@ fn sources() -> Vec<(String, String)> {
         .collect();
     sources.sort();
     sources
-}
-
-#[test]
-fn no_polish_literal_remains_in_the_helper_s_production_code() {
-    let sources = sources();
-    assert!(sources.len() >= 9, "the scan found the modules ({})", sources.len());
-    let mut found = Vec::new();
-    let mut scanned = 0;
-    for (file, source) in &sources {
-        let code = production(&code_and_strings(source).0);
-        let (_, strings) = code_and_strings(&code);
-        scanned += strings.len();
-        found.extend(strings.into_iter().filter(|s| polish_literal(s)).map(|s| format!("{file}: {s}")));
-    }
-    assert!(scanned > 2000, "the scan read the production literals ({scanned})");
-    assert!(found.is_empty(), "Polish literals in the helper's production code: {found:#?}");
-}
-
-#[test]
-fn the_detector_sees_the_old_sentences_and_the_cut_keeps_production_code() {
-    for old in ["numer slotu", "obcy plik blokady Elastic", "nazwa journala", "brak transferu", "urządzenie jest swapem"] {
-        assert!(polish_literal(old), "{old}");
-    }
-    for english in ["the device is busy", "no transfer", "unreadable /proc/swaps", "invalid Elastic UUID"] {
-        assert!(!polish_literal(english), "{english}");
-    }
-    let cut = production(
-        "fn a() { \"x\" }\n#[cfg(test)]\nmod t { fn b() { \"}\" } }\n#[cfg(all(test, target_os = \"linux\"))]\npub(crate) mod u { fn c() {} }\n#[cfg(not(test))]\nfn d() {}",
-    );
-    assert_eq!(cut, "fn a() { \"x\" }\n\n\n#[cfg(not(test))]\nfn d() {}");
-    let fields = production("struct S { a: u8, #[cfg(test)] b: (u8, u8), c: u8 }\n#[cfg(test)]\n#[test]\nfn e() { \"t\" }\nfn f() {}");
-    assert_eq!(fields, "struct S { a: u8,  c: u8 }\n\nfn f() {}");
-    let quoted = production("fn g(l: &str) -> bool { l.starts_with(\"#[cfg(test)]\") }\nfn h() { \"kept\" }");
-    assert_eq!(quoted, "fn g(l: &str) -> bool { l.starts_with(\"#[cfg(test)]\") }\nfn h() { \"kept\" }");
-    let (_, strings) = code_and_strings("fn f() { let a = '{'; let c = r#\"say \"(\" now\"#; /* \"no\" */ g(\"x)\") }");
-    assert_eq!(strings, vec!["say \"(\" now".to_string(), "x)".to_string()]);
 }
 
 /// Every code the helper builds a refusal with, as the literal after

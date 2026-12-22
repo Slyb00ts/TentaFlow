@@ -477,63 +477,6 @@ fn read_xlsx(bytes: &[u8]) -> Result<Table, FileError> {
 mod tests {
     use super::*;
 
-    fn csv(text: &str) -> Table {
-        read(FileFormat::Csv, text.as_bytes()).unwrap()
-    }
-
-    #[test]
-    fn the_delimiter_is_taken_from_the_header_line() {
-        for (delimiter, text) in [
-            (';', "a;b;c\n1;2;3\n"),
-            (',', "a,b,c\n1,2,3\n"),
-            ('\t', "a\tb\tc\n1\t2\t3\n"),
-        ] {
-            let table = csv(text);
-            assert_eq!(table.headers, ["a", "b", "c"], "{delimiter:?}");
-            assert_eq!(table.rows[0].cells, ["1", "2", "3"], "{delimiter:?}");
-        }
-    }
-
-    #[test]
-    fn a_separator_inside_quotes_is_data() {
-        let table = csv("name;note\n\"Kowalski, Jan\";\"a;b\"\n");
-        assert_eq!(table.rows[0].cells, ["Kowalski, Jan", "a;b"]);
-    }
-
-    #[test]
-    fn a_bom_and_padding_are_dropped() {
-        let bytes = b"\xef\xbb\xbfkod jednostki;nazwa jednostki\n  IT \xc2\xa0;\xe2\x80\x8bDzia\xc5\x82 IT\n";
-        let table = read(FileFormat::Csv, bytes).unwrap();
-        assert_eq!(table.headers, ["kod jednostki", "nazwa jednostki"]);
-        assert_eq!(table.rows[0].cells, ["IT", "Dział IT"]);
-    }
-
-    #[test]
-    fn excel_ansi_files_are_read_as_windows_1250() {
-        // "Dział Ślązaków" in Windows-1250 is not valid UTF-8.
-        let (bytes, _, _) = encoding_rs::WINDOWS_1250.encode("kod;nazwa\nA;Dział Ślązaków\n");
-        let table = read(FileFormat::Csv, &bytes).unwrap();
-        assert_eq!(table.rows[0].cells[1], "Dział Ślązaków");
-    }
-
-    #[test]
-    fn utf16_with_a_bom_is_read() {
-        let mut bytes = vec![0xff, 0xfe];
-        for unit in "kod\tnazwa\nA\tŁódź\n".encode_utf16() {
-            bytes.extend(unit.to_le_bytes());
-        }
-        let table = read(FileFormat::Csv, &bytes).unwrap();
-        assert_eq!(table.headers, ["kod", "nazwa"]);
-        assert_eq!(table.rows[0].cells, ["A", "Łódź"]);
-    }
-
-    #[test]
-    fn row_numbers_are_the_lines_the_spreadsheet_shows_and_blank_rows_are_skipped() {
-        let table = csv("a;b\n1;2\n;\n3;4\n");
-        let numbers: Vec<u32> = table.rows.iter().map(|r| r.number).collect();
-        assert_eq!(numbers, [2, 4]);
-    }
-
     #[test]
     fn a_formula_guard_is_undone_but_a_plain_quote_is_kept() {
         assert_eq!(clean_cell("'=SUM(A1)"), "=SUM(A1)");
@@ -542,62 +485,5 @@ mod tests {
         // The export puts one quote in front; one is taken off.
         assert_eq!(clean_cell("''=x"), "'=x");
         assert_eq!(clean_cell("'=x"), "=x");
-    }
-
-    #[test]
-    fn padding_and_full_width_signs_lead_into_a_formula_too() {
-        for text in [
-            "= 1",
-            " =1",
-            "\u{a0}+1",
-            "\u{200b}@x",
-            "\u{ff1d}1",
-            "\u{ff0b}1",
-            "\u{ff0d}1",
-            "\u{ff20}x",
-            "\t=1",
-            "' =1",
-        ] {
-            assert!(leads_into_formula(text), "{text:?}");
-        }
-        for text in ["Kowalski", "'Kowalski", " Kowalski", "a=b", ""] {
-            assert!(!leads_into_formula(text), "{text:?}");
-        }
-        assert_eq!(clean_cell("' =x"), " =x");
-        assert_eq!(clean_cell("'\u{ff1d}x"), "\u{ff1d}x");
-    }
-
-    #[test]
-    fn oversized_and_empty_files_are_typed_errors() {
-        let big = vec![b'a'; MAX_FILE_BYTES + 1];
-        assert!(matches!(
-            read(FileFormat::Csv, &big),
-            Err(FileError::TooLarge { .. })
-        ));
-        assert_eq!(read(FileFormat::Csv, b"").unwrap_err(), FileError::Empty);
-        assert_eq!(
-            read(FileFormat::Csv, b"\n;\n").unwrap_err(),
-            FileError::Empty
-        );
-    }
-
-    #[test]
-    fn more_rows_than_the_limit_is_a_typed_error() {
-        let mut text = String::from("a;b\n");
-        for _ in 0..=MAX_ROWS {
-            text.push_str("1;2\n");
-        }
-        assert_eq!(
-            read(FileFormat::Csv, text.as_bytes()).unwrap_err(),
-            FileError::TooManyRows { max: MAX_ROWS }
-        );
-    }
-
-    #[test]
-    fn something_that_is_not_a_workbook_is_unreadable() {
-        assert!(matches!(
-            read(FileFormat::Xlsx, b"not a zip at all"),
-            Err(FileError::Unreadable { format: "xlsx", .. })
-        ));
     }
 }

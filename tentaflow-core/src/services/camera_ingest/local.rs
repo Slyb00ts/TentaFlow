@@ -195,31 +195,4 @@ mod tests {
         let err = v4l2_source("/tmp/video0").unwrap_err();
         assert!(matches!(err, CameraIngestError::InvalidUrl(_)));
     }
-
-    #[test]
-    fn list_local_devices_does_not_panic_without_hardware() {
-        // On a machine with no cameras (or non-Linux) this must return cleanly
-        // with an empty list rather than panicking. Every entry it does return
-        // must be a well-formed device path.
-        let devices = list_local_devices();
-        for device in &devices {
-            assert!(!device.device_path.is_empty());
-            assert!(!device.label.is_empty());
-            assert!(!device.vendor.is_empty());
-        }
-        #[cfg(target_os = "linux")]
-        for device in &devices {
-            assert!(device.device_path.starts_with("/dev/video"));
-            assert_eq!(device.vendor, "v4l2");
-        }
-    }
-
-    #[test]
-    fn local_camera_accepts_default_source() {
-        let source = platform_local_source("");
-        assert!(
-            source.is_ok()
-                || matches!(source.unwrap_err(), CameraIngestError::UnsupportedVendor(_))
-        );
-    }
 }

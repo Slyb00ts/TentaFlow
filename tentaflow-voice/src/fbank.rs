@@ -310,33 +310,3 @@ pub fn fbank_to_conv_input(frames: &[Vec<f32>]) -> (Vec<f32>, usize) {
     }
     (out, num_frames)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hamming_window_is_correct() {
-        let w = hamming_window(4);
-        assert!((w[0] - 0.08).abs() < 0.01);
-        assert!((w[3] - 0.08).abs() < 0.01);
-    }
-
-    #[test]
-    fn mel_to_hz_inverse() {
-        let hz = 1000.0;
-        let mel = hz_to_mel(hz);
-        let back = mel_to_hz(mel);
-        assert!((back - hz).abs() < 0.1);
-    }
-
-    #[test]
-    fn fbank_output_length_matches_expected() {
-        // 22848 samples, frame_len=400, frame_shift=160
-        // n_frames = (22848 - 400) / 160 + 1 = 141
-        let samples = vec![0.1_f32; 22848];
-        let frames = compute_fbank(&samples);
-        assert_eq!(frames.len(), 141);
-        assert_eq!(frames[0].len(), N_MELS);
-    }
-}

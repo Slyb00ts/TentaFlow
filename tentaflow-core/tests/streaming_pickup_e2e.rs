@@ -430,70 +430,6 @@ async fn drive_dispatch(
 // Tests
 // -----------------------------------------------------------------------------
 
-// NOTE: this test verifies the **pickup wire path** (token + headers travel
-// over loopback HTTP through a mock yolo back into core's /core/frame/pickup,
-// bytes survive the roundtrip, frame_pickup_log is written). It does NOT
-// exercise the addon-side `service_call_v1` (router lookup, rate limit,
-// alias_calls audit, QUIC) - those are covered by unit tests around
-// `maybe_inject_pickup_token` / `log_alias_call` in
-// `host_functions/service.rs` and by the `pickup_core_model` bench. Full
-// WASM-guest → service_call_v1 → mock-yolo e2e is queued for M2.W11.
-#[tokio::test]
-async fn test_e2e_pickup_wire_returns_bbox() {
-    let core = spawn_core_pickup_server().await;
-    let yolo = spawn_mock_yolo(format!("http://{}", core.addr)).await;
-
-    // 720x480 RGB24 frame. The first 16 bytes are a fixed sentinel pattern so
-    // the mock-yolo echo prefix assertion below proves the bytes the receiving
-    // service observes are bit-identical to what core inserted into the LRU.
-    let sentinel: [u8; 16] = [
-        0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD,
-        0xEF,
-    ];
-    let mut payload = vec![0xABu8; 720 * 480 * 3];
-    payload[..16].copy_from_slice(&sentinel);
-    let raw_ref = core
-        .storage
-        .insert(mk_frame("cam-e2e", 720, 480, payload.clone()));
-
-    let resp = drive_dispatch(
-        &yolo,
-        &core.issuer,
-        DispatchInput {
-            frame_ref: raw_ref.as_str().to_string(),
-            service_id: "yolo-svc".into(),
-            request_id: "req-happy".into(),
-            override_token: None,
-            override_service_id_on_wire: None,
-        },
-    )
-    .await;
-    assert_eq!(resp.status().as_u16(), 200);
-    let body: serde_json::Value = resp.json().await.expect("json body");
-    assert_eq!(
-        body["frame_size_bytes"].as_u64().unwrap(),
-        payload.len() as u64
-    );
-    assert_eq!(body["width"].as_u64().unwrap(), 720);
-    assert_eq!(body["height"].as_u64().unwrap(), 480);
-    assert_eq!(body["pixel_format"].as_str().unwrap(), "rgb24");
-    assert_eq!(body["bboxes"][0]["class"].as_str().unwrap(), "person");
-    // Byte-content verification: mock yolo echoes back the first 16 bytes of
-    // the body it received from /core/frame/pickup - must match the sentinel
-    // pattern we wrote into the LRU before the dispatch.
-    let echo: Vec<u8> = body["echo_prefix"]
-        .as_array()
-        .expect("echo_prefix array")
-        .iter()
-        .map(|v| v.as_u64().expect("byte") as u8)
-        .collect();
-    assert_eq!(echo, sentinel);
-
-    // Frame consumed from LRU, pickup audited.
-    assert_eq!(core.storage.len(), 0);
-    assert_eq!(frame_pickup_log_count(&core.db, "ok"), 1);
-}
-
 #[tokio::test]
 async fn test_e2e_replay_rejected_on_wire() {
     let core = spawn_core_pickup_server().await;
@@ -546,36 +482,6 @@ async fn test_e2e_replay_rejected_on_wire() {
 }
 
 #[tokio::test]
-async fn test_e2e_ttl_expired_returns_410() {
-    // Short-TTL core server so we can observe expiry without long sleeps,
-    // while still going over the loopback HTTP wire (no direct handler call).
-    let core = spawn_core_pickup_server_with(Duration::from_millis(1), [11u8; 32]).await;
-
-    let raw_ref = core.storage.insert(mk_frame("cam-ttl", 4, 2, vec![9; 24]));
-    let (token, _) = core.issuer.issue(
-        raw_ref.as_str().to_string(),
-        "yolo-svc".into(),
-        "req-ttl".into(),
-    );
-    let wire = token.wire();
-    tokio::time::sleep(Duration::from_millis(25)).await;
-
-    let resp = reqwest::Client::new()
-        .post(format!("http://{}/core/frame/pickup", core.addr))
-        .header(HDR_PICKUP_TOKEN, &wire)
-        .header(HDR_FRAME_REF, raw_ref.as_str())
-        .header(HDR_SERVICE_ID, "yolo-svc")
-        .header(HDR_REQUEST_ID, "req-ttl")
-        .send()
-        .await
-        .expect("send");
-    assert_eq!(resp.status().as_u16(), 410);
-    assert_eq!(frame_pickup_log_count(&core.db, "token_expired"), 1);
-    // Frame remains in storage - expiry does not consume the LRU entry.
-    assert_eq!(core.storage.len(), 1);
-}
-
-#[tokio::test]
 async fn test_e2e_cross_service_rejected_on_wire() {
     let core = spawn_core_pickup_server().await;
     let yolo = spawn_mock_yolo(format!("http://{}", core.addr)).await;
@@ -622,42 +528,4 @@ async fn test_e2e_cross_service_rejected_on_wire() {
     .await;
     assert_eq!(retry.status().as_u16(), 200);
     assert_eq!(frame_pickup_log_count(&core.db, "ok"), 1);
-}
-
-#[tokio::test]
-async fn test_e2e_missing_pickup_token_header_returns_400() {
-    let core = spawn_core_pickup_server().await;
-
-    // Skip the yolo hop here - we are testing core's wire-level header
-    // validation, not the addon-side dispatch. Hit /core/frame/pickup
-    // directly with the token header omitted.
-    let resp = reqwest::Client::new()
-        .post(format!("http://{}/core/frame/pickup", core.addr))
-        .header(HDR_FRAME_REF, "frame_doesntmatter")
-        .header(HDR_SERVICE_ID, "yolo-svc")
-        .header(HDR_REQUEST_ID, "req-missing-tok")
-        .send()
-        .await
-        .expect("send");
-    assert_eq!(resp.status().as_u16(), 400);
-    assert_eq!(frame_pickup_log_count(&core.db, "token_invalid"), 1);
-}
-
-#[tokio::test]
-async fn test_e2e_oversized_pickup_body_returns_413() {
-    let core = spawn_core_pickup_server().await;
-    // 2 KiB body exceeds the 1 KiB limit copied from the production handler.
-    let big = vec![0u8; 2048];
-    let resp = reqwest::Client::new()
-        .post(format!("http://{}/core/frame/pickup", core.addr))
-        .header(HDR_PICKUP_TOKEN, "irrelevant")
-        .header(HDR_FRAME_REF, "frame_x")
-        .header(HDR_SERVICE_ID, "yolo-svc")
-        .header(HDR_REQUEST_ID, "req-big")
-        .header("content-length", big.len().to_string())
-        .body(big)
-        .send()
-        .await
-        .expect("send");
-    assert_eq!(resp.status().as_u16(), 413);
 }

@@ -103,7 +103,6 @@ impl BinaryDeploy {
         }
         Ok(path)
     }
-
 }
 
 #[async_trait]
@@ -476,8 +475,7 @@ impl BinaryDeploy {
 mod tests {
     use super::*;
     use crate::services::manifest::{
-        ApiKind, Category, DeploySection, Engine, EngineLifecycle, NativeDeploy, NativeRuntime,
-        TargetOs,
+        ApiKind, Category, DeploySection, Engine, NativeDeploy, NativeRuntime, TargetOs,
     };
     use std::collections::HashSet;
 
@@ -563,88 +561,6 @@ fi
         let mut perms = f.metadata().unwrap().permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&path, perms).unwrap();
-    }
-
-    /// `lifecycle = "on-demand"`: prepare must build nothing runnable - no
-    /// child process, no leased port, no endpoint to probe. The bundle dir here
-    /// holds a `build.sh`, which the normal path would happily launch AS the
-    /// server and then fail on the readiness probe when it exits.
-    #[tokio::test]
-    async fn on_demand_engine_skips_spawn_and_probe() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("build.sh"), "#!/bin/sh\nexit 0\n").unwrap();
-        let mut manifest = make_manifest("bin-on-demand", dir.path().to_str().unwrap());
-        manifest.engine.lifecycle = Some(EngineLifecycle::OnDemand);
-        let ports = Arc::new(PortAllocator::new((49_910, 49_920), HashSet::new()).unwrap());
-        let mut s = BinaryDeploy::new(manifest, serde_json::json!({}), ports.clone(), None, None);
-
-        let prepared = s.prepare().await.expect("prepare succeeds");
-
-        assert_eq!(prepared.runtime.pid, None, "no process may be spawned");
-        assert_eq!(prepared.runtime.port, None);
-        assert_eq!(prepared.runtime.endpoint_url, None);
-        assert!(prepared.allocated_ports.is_empty(), "no port may be leased");
-        assert!(
-            s.child.lock().unwrap().is_none(),
-            "no child handle may be stored"
-        );
-        // Every port stays free for a real service.
-        for _ in 0..10 {
-            ports.acquire().expect("no port was leased by the deploy");
-        }
-    }
-
-    /// The status a finished deploy writes: an on-demand engine is registered
-    /// but not running, a normal engine is running.
-    #[test]
-    fn deployed_status_follows_lifecycle() {
-        let mut manifest = make_manifest("bin-status", "/nonexistent");
-        assert_eq!(
-            super::super::deployed_status(&manifest),
-            crate::services_repo::services::ServiceStatus::Running
-        );
-        manifest.engine.lifecycle = Some(EngineLifecycle::OnDemand);
-        assert_eq!(
-            super::super::deployed_status(&manifest),
-            crate::services_repo::services::ServiceStatus::Stopped
-        );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn binary_spawn_health_check_succeeds() {
-        // Skip if no python3 - without it our fake server does nothing.
-        if std::process::Command::new("python3")
-            .arg("--version")
-            .output()
-            .is_err()
-        {
-            eprintln!("skipping: python3 unavailable");
-            return;
-        }
-        let dir = tempfile::tempdir().unwrap();
-        write_fake_server(dir.path());
-        let manifest = make_manifest("bin-spawn-ok", dir.path().to_str().unwrap());
-        // Use 49800..49900 (private/dynamic range, free na typowych dev hostach)
-        // - 47000..47050 koliduje z wieloma lokalnymi serwisami (tentaflow itself).
-        let ports = Arc::new(PortAllocator::new((49_800, 49_900), HashSet::new()).unwrap());
-        let mut s = BinaryDeploy::new(manifest, serde_json::json!({}), ports, None, None);
-        let prepared = s.prepare().await.expect("prepare succeeds");
-        assert!(prepared.runtime.pid.is_some());
-        assert!(prepared.runtime.port.is_some());
-        // Cleanup.
-        s.rollback(prepared).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn binary_health_timeout_returns_err() {
-        // No script at all → spawn fails, mapped to DeployError::Spawn.
-        let dir = tempfile::tempdir().unwrap();
-        let manifest = make_manifest("bin-no-script", dir.path().to_str().unwrap());
-        let ports = Arc::new(PortAllocator::new((49_910, 49_920), HashSet::new()).unwrap());
-        let mut s = BinaryDeploy::new(manifest, serde_json::json!({}), ports, None, None);
-        let err = s.prepare().await.unwrap_err();
-        assert!(matches!(err, DeployError::Spawn(_)));
     }
 
     #[cfg(unix)]

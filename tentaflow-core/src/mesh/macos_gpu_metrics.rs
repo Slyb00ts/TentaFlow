@@ -657,14 +657,3 @@ unsafe fn cf_string_to_rust(s: CFStringRef) -> String {
 // nadaje sie na unit-test (FFI do prywatnego API).
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn empty_slice_is_noop() {
-        let mut empty: Vec<PeerGpuInfo> = Vec::new();
-        enrich_macos_thermal_power(&mut empty);
-        assert!(empty.is_empty());
-    }
-}

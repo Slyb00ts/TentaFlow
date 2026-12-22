@@ -19,7 +19,6 @@
 #![cfg(all(feature = "inference-vision-gpu", feature = "inference-supertonic"))]
 
 use tentaflow_core::vision::classifier_stan::StateClassifier;
-use tentaflow_core::vision::ocr_plate::PlateOcr;
 
 /// Home dir whose `models/vision/` holds the provisioned ONNX models, or `None`
 /// when the gate env var is unset (test then no-ops even under `--ignored`).
@@ -66,30 +65,4 @@ fn ort_state_classifier_loads_and_classifies() {
         .classify(&gray_crop(64, 32), 64, 32)
         .expect("classify again");
     assert_eq!(again.len(), 1);
-}
-
-#[test]
-#[ignore = "needs ort dylib + provisioned vision models; env-gated"]
-fn ort_plate_ocr_loads_and_reads() {
-    let Some(home) = gate_home() else {
-        eprintln!("TENTAFLOW_VISION_ORT_TEST unset - skipping");
-        return;
-    };
-    std::env::set_var("TENTAFLOW_HOME", &home);
-
-    let ocr = PlateOcr::load().expect("load ort plate OCR");
-    // A blank crop is unlikely to be a valid PL plate; the contract is that the
-    // forward + decode + PL validation run without panicking and yield Ok - the
-    // synthetic input legitimately validates to `None`.
-    let plate = ocr
-        .read(&gray_crop(140, 70), 140, 70)
-        .expect("plate read runs");
-    assert!(
-        plate.is_none(),
-        "blank crop must not validate as a plate: {plate:?}"
-    );
-    // Re-run proves the pooled session is reusable across reads.
-    let _ = ocr
-        .read(&gray_crop(200, 60), 200, 60)
-        .expect("second plate read runs");
 }

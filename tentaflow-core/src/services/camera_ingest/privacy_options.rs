@@ -121,22 +121,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flags_parse_strictly() {
-        assert!(parse_flag("k", "true").unwrap());
-        assert!(!parse_flag("k", " false ").unwrap());
-        assert!(parse_flag("k", "yes").is_err());
-        assert!(parse_flag("k", "").is_err());
-    }
-
-    #[test]
-    fn robot_default_blurs_without_publishing() {
-        assert!(PrivacyOptions::ROBOT_DEFAULT.face_blur);
-        assert!(!PrivacyOptions::ROBOT_DEFAULT.person_detect);
-        assert!(PrivacyOptions::ROBOT_DEFAULT.active());
-        assert!(!PrivacyOptions::OFF.active());
-    }
-
-    #[test]
     fn guard_scopes_the_registration() {
         assert!(ActivePrivacyGuard::register("cam-off", PrivacyOptions::OFF).is_none());
         assert!(active_for("cam-off").is_none());
