@@ -38,7 +38,7 @@ public class MultiModalProjector: Module {
         x = x.transposed(0, 2, 1, 3, 4)                            // [h, w, p1, p2, D]
         x = x.reshaped((gridH / m) * (gridW / m), mergedDim)       // [(h w), (p1 p2 D)]
         x = linear1(x)
-        x = geluApproximate(x)
+        x = gelu(x)
         x = linear2(x)
         return x
     }

@@ -87,13 +87,19 @@ impl NodeAdapter for PiiFilterNodeAdapter {
         };
 
         let rules = compile_rules(ctx.pii_rules.active_rules().await?);
-        let segments = text_rules::rewrite(&rules, &text);
-        let hits = text_rules::hit_counts(&segments);
+        let mut hits = HashMap::<String, u64>::new();
+        // An attached file stays known as that file when a rule changes its wording.
+        let text = ctx.settle.lineage.lock().files.rewrite(&text, |piece| {
+            let segments = text_rules::rewrite(&rules, piece);
+            for (rule_id, count) in text_rules::hit_counts(&segments) {
+                *hits.entry(rule_id).or_default() += count;
+            }
+            text_rules::join(&segments)
+        });
         for (rule_id, count) in &hits {
             debug!(rule_id = %rule_id, count, "pii_filter: zastosowano regule");
         }
         let applied = hits.len() as u32;
-        let text = text_rules::join(&segments);
 
         // Aktualizujemy też ostatnią User message w context.messages, żeby
         // kolejne LLM nody widziały już przefiltrowany input.

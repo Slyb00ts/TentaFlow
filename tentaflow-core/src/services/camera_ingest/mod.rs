@@ -56,6 +56,7 @@ pub mod tracker;
 
 pub mod depth_mapping;
 
+pub(crate) mod evidence;
 pub mod gesture;
 
 pub mod cv_pipeline;

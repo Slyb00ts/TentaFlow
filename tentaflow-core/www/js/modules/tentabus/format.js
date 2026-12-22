@@ -117,13 +117,14 @@ export function fmtDuration(ms) {
 /**
  * How a consumer is named: a key's group (`k:<key id>[.<name>]`) after its
  * key - "Klucz Portal", "Portal · raporty" - the group of a key that no
- * longer exists as such, any other group by its own name.
+ * longer exists as such, any other group by its own name. A key's group the
+ * caller knows no key name for says what it is: its id is no name.
  */
 export function consumerLabel(g) {
   const id = String(g?.group ?? '');
   if (g?.displayLabel) return g.displayLabel;
   if (g?.keyGone) return T('consumers.key_gone');
-  if (!g?.keyName) return id;
+  if (!g?.keyName) return id.startsWith('k:') ? T('consumers.key_sub') : id;
   const dot = id.indexOf('.');
   return dot > 0
     ? T('consumers.key_group_named', { name: g.keyName, suffix: id.slice(dot + 1) })
@@ -234,6 +235,8 @@ export function loadErrorKind(err) {
   const code = String(err?.code || '');
   if (code === 'stats_stream_outdated') return 'outdated';
   const message = String(err?.message || err || '');
+  // Refused for the node, not for the reader: the protocol code alone would say the reader has no right.
+  if (/\bbus\.environment_mismatch\b/.test(message)) return 'environment';
   // The binary client carries the code only in the message ("protocol error AuthRequired: org context required").
   if (code === 'PolicyDenied' || code === 'AuthRequired' || /\bbus\.permission_denied\b|PolicyDenied|AuthRequired/.test(message)) return 'denied';
   if (code === 'AppUnavailable' || /AppUnavailable/.test(message)) return 'unavailable';

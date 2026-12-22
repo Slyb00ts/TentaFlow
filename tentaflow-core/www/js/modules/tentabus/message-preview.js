@@ -11,13 +11,18 @@
 // stamped with it. The server looks through a bounded stretch of the partition
 // per request, so a page can be empty before the partition ends: the window
 // then says how far the search got and offers to go on from the next number.
+//
+// The list says where a message came from in words. Its ids stand whole in
+// the fold under the selected message, and the link to Events carries the
+// correlation id without printing it.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { T, fmtCount, fmtBytes, fmtWhen } from '/js/modules/tentabus/format.js';
 import { bytesToPreviewText, headerText, parseBlobRefJson } from '/js/modules/tentabus/payload.js';
 import { payloadHtml } from '/js/modules/tentabus/payload-view.js';
 import { recordSchemaHtml, wireRecordSchema } from '/js/modules/tentabus/record-schema.js';
-import { shortCorrelation, normalizeCorrelation, eventsCorrelationHref } from '/js/lib/correlation.js';
+import { sourceLabel, isTechnicalKey, technicalHtml } from '/js/modules/tentabus/message-facts.js';
+import { normalizeCorrelation, eventsCorrelationHref } from '/js/lib/correlation.js';
 import '/js/components/tf-window.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-input.js';
@@ -31,12 +36,11 @@ const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}
 export const PREVIEW_PAGE = 50;
 const PAYLOAD_PREVIEW_BYTES = 4096;
 
-/** The "Korelacja" cell: the id shortened, in mono, the whole id in its title; a dash for a message without one. */
-function correlationCell(record) {
-  const id = headerText(record.headers, 'tf.correlation_id');
-  return id
-    ? `<span class="tf-table__cell--mono" title="${escapeAttr(id)}">${escapeHtml(shortCorrelation(id))}</span>`
-    : '-';
+/** The "Klucz" cell: the key a person can read, a word for one that is an id or a hash, a dash for a message without one. */
+function keyCell(key) {
+  if (!key?.length) return '-';
+  if (isTechnicalKey(key)) return escapeHtml(T('fmt.key_technical'));
+  return `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(bytesToPreviewText(key, 64))}</span></span>`;
 }
 
 const highWatermark = (p) => Number(p?.highWatermark ?? p?.logEndOffset) || 0;
@@ -139,6 +143,8 @@ export function openMessagePreview({ instanceId, topic, partitionCount, browse, 
     correlation: normalizeCorrelation(initial?.correlation),
     // The start number came from the link or the reader, so a changed filter keeps it.
     fromExplicit: false,
+    // "Dane techniczne" stays as the reader left it when another message is selected.
+    technicalOpen: false,
   };
   if (Number.isInteger(initial?.partition) || Number.isInteger(initial?.from)) {
     state.chosen = true;
@@ -190,9 +196,9 @@ export function openMessagePreview({ instanceId, topic, partitionCount, browse, 
       <tf-table data-role="table" variant="flush">
         <tf-column key="partition" label="${escapeAttr(T('topics.preview.col_partition'))}" priority="low"></tf-column>
         <tf-column key="offset" label="${escapeAttr(T('topics.preview.col_number'))}" renderer="num"></tf-column>
-        <tf-column key="when" label="${escapeAttr(T('topics.preview.col_when'))}" priority="low"></tf-column>
-        <tf-column key="correlation" label="${escapeAttr(T('topics.preview.col_correlation'))}" renderer="html"></tf-column>
-        <tf-column key="key" label="${escapeAttr(T('topics.preview.col_key'))}" renderer="html" fill></tf-column>
+        <tf-column key="when" label="${escapeAttr(T('topics.preview.col_when'))}"></tf-column>
+        <tf-column key="source" label="${escapeAttr(T('topics.preview.col_source'))}"></tf-column>
+        <tf-column key="key" label="${escapeAttr(T('topics.preview.col_key'))}" renderer="html" priority="low" fill></tf-column>
       </tf-table>
     </div>
     <div class="tb-state" data-role="state"></div>
@@ -215,9 +221,14 @@ export function openMessagePreview({ instanceId, topic, partitionCount, browse, 
     const title = T(`topics.preview.${newest ? 'record_title_newest' : 'record_title'}`, { number: fmtCount(r.offset), partition: fmtCount(r.partition), when: fmtWhen(r.timestampMs) });
     const chips = [
       r.truncated ? `<tf-chip size="sm" variant="outline" status="warn" label="${escapeAttr(T('topics.preview.truncated'))}"></tf-chip>` : '',
-      origin ? `<tf-chip size="sm" variant="outline" status="neutral" label="${escapeAttr(T('topics.preview.origin', { origin }))}"></tf-chip>` : '',
-      correlation ? `<a class="tb-corr-link" data-role="corr-link" href="${escapeAttr(eventsCorrelationHref(correlation))}" title="${escapeAttr(correlation)}">${escapeHtml(T('topics.preview.corr_link', { id: shortCorrelation(correlation) }))}</a>` : '',
+      origin ? `<tf-chip size="sm" variant="outline" status="neutral" label="${escapeAttr(T('topics.preview.origin', { origin: sourceLabel(origin) }))}"></tf-chip>` : '',
+      correlation ? `<a class="tb-corr-link" data-role="corr-link" href="${escapeAttr(eventsCorrelationHref(correlation))}">${escapeHtml(T('topics.preview.corr_link'))}</a>` : '',
     ].join('');
+    const technical = technicalHtml([
+      [T('topics.preview.corr_placeholder'), correlation],
+      [T('topics.preview.col_key'), bytesToPreviewText(r.key, 4096)],
+      [T('topics.preview.col_source'), origin],
+    ], { open: state.technicalOpen });
     host.innerHTML = `
       <div class="tb-preview-record">
         <div class="tb-preview-record-head"><span>${escapeHtml(title)}</span>${chips}</div>
@@ -225,8 +236,10 @@ export function openMessagePreview({ instanceId, topic, partitionCount, browse, 
           ? `<div class="tb-kv-grid"><div class="k">${escapeHtml(T('topics.preview.blob_title'))}</div><div class="v">${escapeHtml(T('topics.preview.blob_text', { size: fmtBytes(blob.size_bytes), mime: blob.mime }))}</div></div>`
           : payloadHtml(r.payloadPreview, { textBytes: PAYLOAD_PREVIEW_BYTES, emptyText: T('topics.preview.payload_empty'), truncated: Boolean(r.truncated) })}
         ${loadRecordSchema ? recordSchemaHtml(r, { empty: !r.payloadPreview?.length, binary: binaryTopic }) : ''}
+        ${technical}
       </div>`;
     host.querySelector('[data-role="corr-link"]')?.addEventListener('click', () => win.close(true));
+    host.querySelector('[data-role="technical"]')?.addEventListener('toggle', (e) => { state.technicalOpen = e.detail.open; });
   };
 
   const paint = () => {
@@ -254,8 +267,8 @@ export function openMessagePreview({ instanceId, topic, partitionCount, browse, 
       partition: T('topics.preview.partition_n', { n: r.partition }),
       offset: fmtCount(r.offset),
       when: fmtWhen(r.timestampMs),
-      correlation: correlationCell(r),
-      key: r.key?.length ? `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(bytesToPreviewText(r.key, 64))}</span></span>` : '-',
+      source: sourceLabel(headerText(r.headers, 'tf.origin')) || '-',
+      key: keyCell(r.key),
       _offset: r.offset,
       _class: i === state.selected ? 'selected' : '',
     }));

@@ -1,0 +1,72 @@
+chat	Przygotuj dla «PERSON|Alicji Nowickiej» potwierdzenie wizyty.
+chat	Napisz do «PERSON|Jana Kowalskiego», że wyślemy umowę w piątek.
+chat	Odpowiedz «PERSON|Zofii Żółkiewskiej» na adres «EMAIL|zofia.z@example.test».
+chat	Czy sprawę «PERSON|Wojciecha Siwca» przejęła «PERSON|Ewa Bąk»?
+chat	Przypomnij «PERSON|Pawłowi», że ma zadzwonić do «PERSON|Agnieszki».
+chat	Porównaj decyzje «PERSON|Anny Wójcik-Kot» i «PERSON|Anny Wójcik».
+chat	Jutro spotkanie z «PERSON|Michałem Dąbrowskim» i «PERSON|Łukaszem Lisem».
+chat	Redaguj bez zmiany sensu. «PERSON|Zuzanno», dziękuję za szybką odpowiedź.
+chat	«PERSON|Marcin Nowak» prosił o zwrot. Napisz do «PERSON|Marcina Nowaka» po polsku.
+chat	daj znac «PERSON|ani kowalskiej» ze paczka wyslana
+chat	«PERSON|K. Malinowski» napisał do nas wczoraj. Co mu odpisać?
+chat	W treści cytatu „«PERSON|Olga Grześ» jest nieobecna” zmień czas na przeszły.
+chat	Adres dostawy to «LOC|ul. Kwiatowa 17/9, 60-123 Poznań». Potwierdź.
+chat	Korespondencja trafiła na «LOC|os. Kolorowe 4 m. 2 w Krakowie».
+chat	Kontakt «PHONE|+48 500 000 001» lub «EMAIL|biuro+klient01@example.test».
+chat	kontakt do klienta «PHONE|500-000-002», proszę o SMS
+chat	Sprawdź, co wynika z załącznika. PESEL «PESEL|79030835344», ur. «DOB|08.03.1979».
+chat	NIP sprzedawcy «NIP|947-328-16-51», sprawdź czy to ta sama faktura.
+chat	Numeryczny identyfikator osoby to «PESEL|81112568446». Zapisz opis.
+chat	Na skanie odczytano PESEL «PESEL|79O30835344». Czy są literówki?
+chat	Wstaw na formularz nr rachunku «IBAN|PL61 1090 1014 0000 0712 1981 2874».
+chat	W treści reklamacji pomiń numer konta «IBAN|61109010140000071219812874».
+chat	Reklamacja klienta «ACCOUNT|KL-90172-Z» dotyczy przesyłki.
+chat	Potwierdź zmianę loginu «USER|zosia_test_77» na «USER|z.wisla_test».
+chat	Problem zgłasza użytkownik z adresu IP «IP|192.0.2.77».
+chat	Czy na dokumencie widzisz numer dowodu «DOWOD|ABC 123456»?
+chat	Proszę opisać zdarzenie dotyczące pojazdu «VEHICLE_PLATE|WX 00001».
+chat	Dr «PERSON|Iga Sądecka» opisała u «PERSON|Adama Pola» «HEALTH|migrenę z aurą».
+chat	«PERSON|Marek» napisał „zapytaj «PERSON|Marka» o termin”. Jak to sformułować?
+chat	👋 Tu «PERSON|Łucja Łęcka». Napisz do «EMAIL|lucja.lecka@example.test» w moim imieniu.
+bus	{"event":"signup","user":{"name":"«PERSON|Piotr Wieczorek»","mail":"«EMAIL|piotr@example.test»"}}
+bus	{"crmId":"«ACCOUNT|U-0088-PL»","contacts":[{"phone":"«PHONE|+48500000003»"},{"phone":"«PHONE|500 000 004»"}]}
+bus	{"person":{"given":"«PERSON|Maja»","family":"«PERSON|Zięba»","birthDate":"«DOB|1981-11-25»"}}
+bus	{"subject":"«PESEL|81112568446»","meta":{"owner":"«PERSON|Daria Żak»"},"amount":78.25}
+bus	{"key":"«ACCOUNT|pkt_00894»","headers":{"x-user":"«EMAIL|odbiorca@example.test»"},"payload":{"ok":true}}
+bus	{"event":"ticket","notes":"Rozmawiałam z «PERSON|Tomaszem Majem» w sprawie zaległości."}
+bus	{"delivery":{"street":"«LOC|Zielona 24a/6»","zip":"«POSTAL|00-001»","town":"«LOC|Warszawa»"}}
+bus	{"resourceType":"Patient","id":"«ACCOUNT|p-382»","name":[{"family":"«PERSON|Mróz»","given":["«PERSON|Joanna»"]}]}
+bus	{"actor":"«USER|test_user_010»","from":"«IP|198.51.100.27»","action":"created"}
+bus	{"text":"U «PERSON|Janiny Bieleckiej» rozpoznano «HEALTH|astmę oskrzelową».","caseId":"«ACCOUNT|CS-72-9»"}
+bus	<Pacjent><Nazwisko>«PERSON|Żmuda»</Nazwisko><Imie>«PERSON|Tadeusz»</Imie><Pesel>«PESEL|79030835344»</Pesel></Pacjent>
+bus	<kontakt adres="«EMAIL|kontakt86@example.test»">«PHONE|500 000 005»</kontakt>
+bus	PID|1||«ACCOUNT|ID-4396»^^^HOSP^MR||«PERSON|Krawiec»^«PERSON|Urszula»||«DOB|19811125»|F
+bus	OBX|1|TX|NOTATKA||Kontakt do «PERSON|Ireny Białej» pod «PHONE|500000006»||||||F
+bus	{"recipient":"«PERSON|Dorota Polak»","payout":"«IBAN|PL61109010140000071219812874»","note":"zwrot"}
+training	Pytanie od «PERSON|Karoliny Stępień». Jak cofnąć ostatnią operację?
+training	— Dzień dobry, z tej strony «PERSON|Antoni Wiśniewski». — W czym pomóc?
+training	Stopka wiadomości. «PERSON|Wiktor Kołodziej» | tel. «PHONE|500 000 007» | «EMAIL|w.k@example.test»
+training	Wniosek złożył «PERSON|Mikołaj Śliwa», zamieszkały w «LOC|Bielsku-Białej».
+training	Osoba z miejscowości «LOC|Nowa Wieś» opisała «HEALTH|cukrzycę typu 1».
+training	Wysłano pismo do «PERSON|Teresy Król» w dniu wczorajszym, numer klienta «ACCOUNT|IK-082391».
+training	«PERSON|Renata Zając» była jedyną osobą z «LOC|Sopotu» w tej grupie.
+training	adres zwrotny to «EMAIL|ewa.poczta+zwrot@example.test» – potwierdź przyjęcie
+training	Pacjent ur. «DOB|25 listopada 1981 r.» poprosił o wyniki.
+training	Zapis rozmowy. Mówi «PERSON|Jarosław Cieśla». Problem ustąpił po restarcie.
+training	Pracownik «USER|t.kot_test» zmienił nazwę widoczną na „«PERSON|Tomasz Kot»”.
+training	P E S E L «PESEL|7 9 0 3 0 8 3 5 3 4 4» widnieje na drugiej stronie.
+training	Skontaktuj się z «PERSON|A. Piątek» pod numerem «PHONE|+48 500-000-008».
+training	Nazwisko: «PERSON|Górska» / imię: «PERSON|Ewelina» / miejscowość: «LOC|Zielona Góra».
+training	P: Czy mogę oddzwonić? O: Tak, mój telefon to «PHONE|500.000.009».
+control	Zestaw koszty za kwiecień i maj. Porównaj z marcem.
+control	Przekaźnik pracuje w zakresie 12–24 V. Budynek A, pompa nr 13.
+control	Napisz przykład sortowania listy w Pythonie.
+control	Przygotuj zestawienie VAT za 2025 r. bez nazw klientów.
+control	Wyjaśnij różnicę między numerem PESEL a NIP.
+control	{"event":"queue.lag","payload":{"size":500,"threshold":800},"version":"1.0"}
+control	Sprawdź procedurę ISO 27001 i instrukcję BHP.
+control	Model Qwen 3 ma maksymalny kontekst wyrażony w tokenach.
+control	Zaktualizuj raport o godzinie 12:45. Limit to 1500 zł.
+control	Suma kontrolna partii to 1234-56-AB, numer katalogowy X500.
+control	Protokół HTTP 429 oznacza przekroczenie limitu zapytań.
+control	<stan><temperatura>21.5</temperatura><status>OK</status></stan>

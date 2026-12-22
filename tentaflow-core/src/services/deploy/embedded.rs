@@ -98,15 +98,11 @@ pub(crate) fn recommended_sampling(
     preset.cloned().unwrap_or_default().or(from_file)
 }
 
-/// Name under which an embedded LLM service keeps its model resident in
-/// `InferenceManager`. The stop and eviction paths hold only the service row,
-/// and with several models resident they must release that service's model and
-/// no other.
-pub(crate) fn embedded_llm_model_name(engine_id: &str, config_json: &str) -> Option<String> {
+/// Name under which an embedded service keeps its model in memory. The stop
+/// and eviction paths hold only the service row, and where another service may
+/// hold its own model they must release that service's model and no other.
+pub(crate) fn embedded_model_name(engine_id: &str, config_json: &str) -> Option<String> {
     let manifest = crate::services::manifest::registry().by_id(engine_id)?;
-    if manifest.engine.category != Category::Llm {
-        return None;
-    }
     let user_config: serde_json::Value = serde_json::from_str(config_json).ok()?;
     select_embedded_model(manifest, &user_config).map(|s| s.model_name)
 }
@@ -205,19 +201,20 @@ impl EmbeddedDeploy {
             return Ok(());
         }
 
-        // PaddleOCR-VL (MLX) - embedded parser dokumentow na Apple (tekst +
-        // struktura tabel + wzory). Pobiera katalog modelu HF (safetensors MLX)
-        // i rejestruje silnik jako globalny in-process DocumentParser
-        // (set_document_parser). Bez feature flag - zawsze na macOS/iOS, jak
-        // apple-ocr. Po rejestracji `documents`/`vision_parse` przez embedded
-        // backend ida przez ten silnik zamiast HTTP do serwisu.
+        // PaddleOCR-VL (MLX) reads pages of documents in this process. Its
+        // weights are a whole Hugging Face directory; the parser takes the
+        // name its service has in the catalog, so a request resolved to this
+        // service finds this model and no other.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if engine_id == "paddle-ocr-mlx" {
-            let repo = self.selected_model_repo();
+        if engine_id == crate::vision::DOCUMENT_PARSER_ENGINE {
+            let model = select_embedded_model(&self.manifest, &self.user_config)
+                .ok_or_else(|| DeployError::Other(format!("{engine_id}: no model to load")))?;
             if let Some(s) = &self.log_sink {
-                s.phase("download-model", &format!("[documents] downloading {repo}"));
+                s.phase(
+                    "download-model",
+                    &format!("[documents] downloading {}", model.repo),
+                );
             }
-            let store = crate::hub::model_store::ModelStore::shared();
             let (progress_tx, mut progress_rx) =
                 tokio::sync::mpsc::channel::<crate::hub::model_store::DownloadProgress>(128);
             let progress_sink = self.log_sink.clone();
@@ -232,27 +229,32 @@ impl EmbeddedDeploy {
                     }
                 }
             });
-            let model_path = store
+            let model_path = crate::hub::model_store::ModelStore::shared()
                 .download_model_selection(
-                    &repo,
+                    &model.repo,
                     None,
                     progress_tx,
                     crate::hub::model_store::ModelDownloadSelection::All,
                 )
                 .await
-                .map_err(|e| DeployError::Other(format!("download paddle-ocr-mlx {repo}: {e}")))?;
+                .map_err(|e| {
+                    DeployError::Other(format!("download {engine_id} {}: {e}", model.repo))
+                })?;
             let _ = progress_task.await;
-            let load_path = model_path.clone();
-            tokio::task::spawn_blocking(move || {
-                crate::vision::paddle_ocr_mlx::register_as_document_parser(&load_path)
-            })
+            let _load_gate = EMBEDDED_LOAD_GATE
+                .acquire()
+                .await
+                .expect("EMBEDDED_LOAD_GATE never closed");
+            crate::vision::paddle_ocr_mlx::register_as_document_parser(
+                model.model_name.clone(),
+                model_path,
+            )
             .await
-            .map_err(|e| DeployError::Other(format!("paddle-ocr-mlx register task: {e}")))?
-            .map_err(|e| DeployError::Other(format!("load embedded paddle-ocr-mlx: {e:#}")))?;
+            .map_err(|e| DeployError::Other(format!("load embedded {engine_id}: {e:#}")))?;
             if let Some(s) = &self.log_sink {
                 s.info(&format!(
-                    "[documents] paddle-ocr-mlx registered as in-process DocumentParser ({})",
-                    model_path.display()
+                    "[documents] {engine_id} reads pages with {}",
+                    model.model_name
                 ));
             }
             return Ok(());
@@ -1138,8 +1140,10 @@ impl DeployStrategy for EmbeddedDeploy {
             crate::vision::apple_ocr::unregister_as_ocr_runner();
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        if self.manifest.engine.id == "paddle-ocr-mlx" {
-            crate::vision::paddle_ocr_mlx::unregister_as_document_parser();
+        if self.manifest.engine.id == crate::vision::DOCUMENT_PARSER_ENGINE {
+            if let Some(model) = select_embedded_model(&self.manifest, &self.user_config) {
+                crate::vision::paddle_ocr_mlx::unregister_as_document_parser(&model.model_name);
+            }
         }
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         if self.manifest.engine.id == "onnx-ocr" {

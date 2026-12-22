@@ -1,9 +1,17 @@
 // ============ File: speech.rs - Opt-in STT samples and supervised speech training ============
+mod catalogue;
+mod trainer;
+mod weights;
+
 use super::{db, repository};
+use crate::compliance::governance::{self, discovery};
+use crate::db::DbPool;
+use crate::dispatch::HandlerContext;
 use crate::flow_engine::dispatcher::FlowOrigin;
+use crate::services::rbac::OrgContext;
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -23,6 +31,10 @@ pub enum Command {
         before: i64,
     },
     Audio {
+        project: String,
+        id: i64,
+    },
+    History {
         project: String,
         id: i64,
     },
@@ -61,6 +73,7 @@ impl Command {
             Self::Configure { project, .. }
             | Self::List { project, .. }
             | Self::Audio { project, .. }
+            | Self::History { project, .. }
             | Self::Review { project, .. }
             | Self::Delete { project, .. }
             | Self::Train { project, .. }
@@ -129,11 +142,10 @@ impl Capture {
         })
     }
 
-    pub fn set_streaming_result(&mut self, reference: Option<String>) {
-        self.comparison_model = Some(std::mem::replace(
-            &mut self.model,
-            crate::meeting::flow_turn::NEMOTRON_MODEL.to_owned(),
-        ));
+    /// The sample carries the words of `model`. The model that was asked for is what they are
+    /// compared with.
+    pub fn set_streaming_result(&mut self, model: String, reference: Option<String>) {
+        self.comparison_model = Some(std::mem::replace(&mut self.model, model));
         self.comparison_text = reference;
     }
 
@@ -172,20 +184,169 @@ impl Capture {
         let duration = wav.len().saturating_sub(44) / 32;
         ensure!(duration > 0, "empty speech sample");
         let pool = db::pool()?;
-        let conn = pool.write()?;
+        let mut conn = pool.write()?;
+        let tx = conn.transaction()?;
         // A disabled or retargeted collector invalidates in-flight transcriptions.
-        conn.execute("INSERT INTO speech_samples(project_id,source,captured_by,model,language,original,transcript,duration_ms,wav,comparison_model,comparison_text)
+        let kept = tx.execute("INSERT INTO speech_samples(project_id,source,captured_by,model,language,original,transcript,duration_ms,wav,comparison_model,comparison_text)
           SELECT p.project_id,?1,c.user_id,?2,?3,?4,?4,?5,?6,?10,?11 FROM speech_capture c
           JOIN projects p ON p.project_id=c.project_id
           JOIN project_members m ON m.project_id=p.project_id AND m.user_id=c.user_id
           WHERE c.user_id=?7 AND c.generation=?8 AND p.project_id=?9 AND p.status='active'
           AND p.project_type='ft_vision_audio' AND m.status='active' AND m.role IN ('owner','editor')",
           params![self.source,self.model,language,text,duration as i64,wav,self.user,self.generation,self.project,self.comparison_model,self.comparison_text])?;
-        Ok(())
+        if kept == 1 {
+            let id = tx.last_insert_rowid();
+            tx.execute(
+                "INSERT INTO speech_changes(project_id,sample_id,revision,state,transcript,actor_id,at)
+                 SELECT project_id,id,revision,state,transcript,captured_by,captured_at
+                 FROM speech_samples WHERE id=?1",
+                [id],
+            )?;
+        }
+        Ok(tx.commit()?)
     }
 }
 
-pub fn execute(command: Command, user: &str, org: &str) -> Result<Value> {
+/// Keeps the catalogue and the disk in step with the recordings of this node.
+pub(crate) fn reconcile(db: &DbPool, node: &str) -> governance::Result<()> {
+    let pool = db::pool()?;
+    trainer::clear_interrupted(&pool, &trainer::root());
+    catalogue::sweep(&pool, db, node)
+}
+
+struct Reviewed<'a> {
+    project: &'a str,
+    id: i64,
+    revision: i64,
+    text: &'a str,
+    state: &'a str,
+}
+
+fn review(conn: &mut Connection, change: Reviewed<'_>, user: &str) -> Result<()> {
+    let Reviewed {
+        project,
+        id,
+        revision,
+        text,
+        state,
+    } = change;
+    let tx = conn.transaction()?;
+    let changed = tx.execute(
+        "UPDATE speech_samples SET transcript=?1,state=?2,revision=revision+1,reviewed_by=?3
+         WHERE project_id=?4 AND id=?5 AND revision=?6",
+        params![text, state, user, project, id, revision],
+    )?;
+    ensure!(
+        changed == 1,
+        "Fragment zmieniono lub usunięto. Odśwież listę."
+    );
+    tx.execute(
+        "INSERT INTO speech_changes(project_id,sample_id,revision,state,transcript,actor_id,at)
+         VALUES(?1,?2,?3,?4,?5,?6,datetime('now'))",
+        params![project, id, revision + 1, state, text, user],
+    )?;
+    Ok(tx.commit()?)
+}
+
+/// Removes the recording with every wording it ever had. The history keeps who did what and when.
+fn erase(conn: &mut Connection, project: &str, id: i64, revision: i64, user: &str) -> Result<()> {
+    // Without it the freed pages would keep the voice and the texts readable in the file.
+    conn.pragma_update(None, "secure_delete", "ON")?;
+    let tx = conn.transaction()?;
+    let removed = tx.execute(
+        "DELETE FROM speech_samples WHERE project_id=?1 AND id=?2 AND revision=?3",
+        params![project, id, revision],
+    )?;
+    ensure!(removed == 1, "Odśwież listę fragmentów");
+    tx.execute(
+        "UPDATE speech_changes SET transcript=NULL WHERE sample_id=?1",
+        [id],
+    )?;
+    tx.execute(
+        "INSERT INTO speech_changes(project_id,sample_id,revision,state,actor_id,at)
+         VALUES(?1,?2,?3,'deleted',?4,datetime('now'))",
+        params![project, id, revision + 1, user],
+    )?;
+    Ok(tx.commit()?)
+}
+
+struct Entry {
+    id: i64,
+    sample: i64,
+    state: String,
+    text: Option<String>,
+    actor: String,
+    at: Option<String>,
+}
+
+/// Entries of the history under the names the people have now. An account that is gone has none.
+fn entries(pool: &DbPool, filter: &str, args: impl rusqlite::Params) -> Result<Vec<Value>> {
+    let entries = {
+        let conn = pool.read()?;
+        let mut statement = conn.prepare(&format!(
+            "SELECT id,sample_id,state,transcript,actor_id,at FROM speech_changes WHERE {filter}"
+        ))?;
+        let entries = statement
+            .query_map(args, |r| {
+                Ok(Entry {
+                    id: r.get(0)?,
+                    sample: r.get(1)?,
+                    state: r.get(2)?,
+                    text: r.get(3)?,
+                    actor: r.get(4)?,
+                    at: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        entries
+    };
+    let actors: Vec<_> = entries.iter().map(|entry| entry.actor.clone()).collect();
+    let names = repository::resolve_display_names(&actors);
+    let shown = entries.into_iter().map(|entry| {
+        json!({"id":entry.id,"sample":entry.sample,"state":entry.state,"text":entry.text,
+            "by":names.get(&entry.actor),"at":entry.at})
+    });
+    Ok(shown.collect())
+}
+
+fn runs(pool: &DbPool, project: &str) -> Result<Vec<Value>> {
+    type Row = (String, String, String, String, Option<String>);
+    let rows: Vec<Row> = {
+        let conn = pool.read()?;
+        let mut statement = conn.prepare(
+            "SELECT t.run_id,t.status,t.started_at,t.config_json,m.metrics_json FROM training_runs t
+             LEFT JOIN models m ON m.model_id=t.model_id
+             WHERE t.project_id=?1 AND json_extract(t.config_json,'$.kind')='speech'
+             ORDER BY t.rowid DESC LIMIT 20",
+        )?;
+        let rows = statement
+            .query_map([project], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        rows
+    };
+    let mut runs = Vec::with_capacity(rows.len());
+    for (id, status, at, config, metrics) in rows {
+        let config: Value = serde_json::from_str(&config)?;
+        let metrics: Value =
+            metrics.map_or(Ok(Value::Null), |metrics| serde_json::from_str(&metrics))?;
+        let by = config["initiated_by"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let by = repository::resolve_display_names(std::slice::from_ref(&by)).remove(&by);
+        runs.push(json!({"id":id,"status":status,"at":at,"by":by,"model":config["base_model"],
+            "revision":config["base_revision"],"epochs":config["epochs"],"samples":config["samples"],
+            "language":config["language"],"seed":config["seed"],"error":config["error"],
+            "loss":metrics["train_loss"],"adapter":metrics["artifact_path"],
+            "weights":metrics["weights_sha256"],"device":metrics["device"],"libraries":metrics["libraries"]}));
+    }
+    Ok(runs)
+}
+
+pub fn execute(ctx: &HandlerContext, scope: &OrgContext, command: Command) -> Result<Value> {
+    let (user, org) = (&*scope.user_id, &*scope.org_id);
     let pool = db::pool()?;
     if let Some(id) = command.project() {
         ensure!(
@@ -226,19 +387,29 @@ pub fn execute(command: Command, user: &str, org: &str) -> Result<Value> {
             before,
         } => {
             ensure!(
-                matches!(state.as_str(), "all" | "pending" | "approved" | "rejected"),
+                matches!(
+                    state.as_str(),
+                    "all" | "pending" | "approved" | "rejected" | "deleted"
+                ),
                 "Nieprawidłowy filtr"
             );
+            let gone =
+                "project_id=?1 AND state='deleted' AND (?2=0 OR id<?2) ORDER BY id DESC LIMIT 21";
+            let erased = match state.as_str() {
+                "deleted" => Some(entries(&pool, gone, params![project, before])?),
+                _ => None,
+            };
             let conn = pool.read()?;
             let mut stmt=conn.prepare("SELECT id,source,captured_at,model,language,original,transcript,state,revision,duration_ms,comparison_model,comparison_text FROM speech_samples
                 WHERE project_id=?1 AND (?2='all' OR state=?2) AND (?3=0 OR id<?3) ORDER BY id DESC LIMIT 21")?;
-            let mut rows=stmt.query_map(params![project,state,before],|r|Ok(json!({
+            let kept=stmt.query_map(params![project,state,before],|r|Ok(json!({
                 "id":r.get::<_,i64>(0)?,"source":r.get::<_,String>(1)?,"at":r.get::<_,String>(2)?,
                 "model":r.get::<_,String>(3)?,"language":r.get::<_,String>(4)?,"original":r.get::<_,String>(5)?,
                 "text":r.get::<_,String>(6)?,"state":r.get::<_,String>(7)?,"revision":r.get::<_,i64>(8)?,
                 "ms":r.get::<_,i64>(9)?,"comparisonModel":r.get::<_,Option<String>>(10)?,
                 "comparisonText":r.get::<_,Option<String>>(11)?
             })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut rows = erased.unwrap_or(kept);
             let more = rows.len() > 20;
             rows.truncate(20);
             let counts=conn.query_row("SELECT count(*),count(*) FILTER(WHERE state='pending'),count(*) FILTER(WHERE state='approved') FROM speech_samples WHERE project_id=?1",[project],
@@ -267,9 +438,15 @@ pub fn execute(command: Command, user: &str, org: &str) -> Result<Value> {
                     && (state != "approved" || !text.trim().is_empty()),
                 "Sprawdź treść transkrypcji"
             );
-            let conn = pool.write()?;
-            ensure!(conn.execute("UPDATE speech_samples SET transcript=?1,state=?2,revision=revision+1,reviewed_by=?3 WHERE project_id=?4 AND id=?5 AND revision=?6",
-             params![text.trim(),state,user,project,id,revision])?==1,"Fragment zmieniono lub usunięto. Odśwież listę.");
+            let change = Reviewed {
+                project: &project,
+                id,
+                revision,
+                text: text.trim(),
+                state: &state,
+            };
+            review(&mut *pool.write()?, change, user)?;
+            discovery::changed();
             Ok(json!({}))
         }
         Command::Delete {
@@ -277,218 +454,282 @@ pub fn execute(command: Command, user: &str, org: &str) -> Result<Value> {
             id,
             revision,
         } => {
-            ensure!(
-                pool.write()?.execute(
-                    "DELETE FROM speech_samples WHERE project_id=?1 AND id=?2 AND revision=?3",
-                    params![project, id, revision]
-                )? == 1,
-                "Odśwież listę fragmentów"
-            );
+            erase(&mut *pool.write()?, &project, id, revision, user)?;
+            // The log of the database still holds the pages as they were.
+            if let Err(error) = db::checkpoint_wal() {
+                tracing::warn!(%error, "log of deleted speech samples not cleared yet");
+            }
+            discovery::changed();
             Ok(json!({}))
+        }
+        Command::History { project, id } => {
+            let of = "project_id=?1 AND sample_id=?2 ORDER BY revision DESC";
+            Ok(json!({"rows":entries(&pool, of, params![project, id])?}))
         }
         Command::Train {
             project,
             model,
             epochs,
             language,
-        } => train(project, model, epochs, language),
+        } => trainer::start(ctx, project, model, epochs, language),
         Command::Runs { project } => {
-            let conn = pool.read()?;
-            let approved: i64 = conn.query_row(
+            let approved: i64 = pool.read()?.query_row(
                 "SELECT count(*) FROM speech_samples WHERE project_id=?1 AND state='approved'",
                 [&project],
                 |r| r.get(0),
             )?;
-            let mut stmt=conn.prepare("SELECT t.run_id,t.status,t.started_at,t.config_json,m.metrics_json FROM training_runs t LEFT JOIN models m ON m.model_id=t.model_id
-                WHERE t.project_id=?1 AND json_extract(t.config_json,'$.kind')='speech' ORDER BY t.rowid DESC LIMIT 20")?;
-            let runs=stmt.query_map([project],|r|Ok(json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"at":r.get::<_,String>(2)?,
-                "config":r.get::<_,String>(3)?,"metrics":r.get::<_,Option<String>>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(json!({"approved":approved,"runs":runs}))
+            Ok(json!({"approved":approved,"runs":runs(&pool, &project)?}))
         }
     }
 }
 
-fn train(project: String, model: String, epochs: u8, language: String) -> Result<Value> {
-    use super::live_view;
-    ensure!(
-        matches!(
-            model.as_str(),
-            "openai/whisper-tiny"
-                | "openai/whisper-base"
-                | "openai/whisper-small"
-                | "openai/whisper-large-v3-turbo"
-        ) && (1..=10).contains(&epochs),
-        "Nieprawidłowe parametry treningu"
-    );
-    ensure!(
-        language.len() == 2 && language.bytes().all(|c| c.is_ascii_lowercase()),
-        "Podaj kod języka ISO 639-1"
-    );
-    let pool = db::pool()?;
-    let run = uuid::Uuid::new_v4().to_string();
-    {
-        let conn = pool.write()?;
-        let tx = conn.unchecked_transaction()?;
-        let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM training_runs WHERE status='running' AND json_extract(config_json,'$.kind')='speech')",[],|r|r.get(0))?;
-        ensure!(!busy, "Trening mowy jest już uruchomiony na tym węźle");
-        let (count,longest):(i64,i64)=tx.query_row("SELECT count(*),coalesce(max(duration_ms),0) FROM speech_samples WHERE project_id=?1 AND state='approved'",[&project],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        ensure!(count > 0, "Brak zatwierdzonych fragmentów");
-        ensure!(
-            longest <= 30000,
-            "Whisper przyjmuje do 30 sekund. Odrzuć dłuższe fragmenty przed treningiem."
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compliance::governance::{training::Training, Error};
+    use crate::db::repository::{create_user_account_with_rights, NewUserAccount};
+    use crate::dispatch::{app_gate::test_support, state::AppState, test_handler_context};
+    use crate::hub::model_store::{sha256_from, ModelStore};
+    use crate::services::{org::DEFAULT_ORG_ID, rbac::resolve_org_context};
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+    const MODEL: &str = "openai/whisper-tiny";
+    const SAID: &str = "Zażółcam-gęślą-jaźń";
+
+    fn studio() -> (HandlerContext, DbPool, String, String) {
+        let home = tempfile::tempdir().unwrap();
+        // The pool is global: whichever test opens it first keeps its file for all the others.
+        db::init(&home.path().join("ml_studio.db")).unwrap();
+        std::mem::forget(home);
+        let state = AppState::for_test();
+        test_support::install_app(&state, "ml-studio", &["mlstudio.read", "mlstudio.write"]);
+        let account = NewUserAccount {
+            username: "trener",
+            password_hash: "x",
+            display_name: "Trener",
+            email: "",
+            role: "user",
+        };
+        let user = create_user_account_with_rights(&state.db, &account, &[]).unwrap();
+        let scope = resolve_org_context(&state.db, &user, Some(DEFAULT_ORG_ID)).unwrap();
+        let name = format!("Mowa {user}");
+        let project =
+            repository::create_project(&user, DEFAULT_ORG_ID, &name, "", "ft_vision_audio")
+                .unwrap()
+                .project
+                .project_id;
+        let ctx = test_handler_context(state, None, Some(scope));
+        (ctx, db::pool().unwrap(), project, user)
+    }
+
+    fn sample(conn: &Connection, project: &str, user: &str, voice: &[u8]) -> i64 {
+        conn.execute(
+            "INSERT INTO speech_samples(project_id,source,captured_by,model,language,original,transcript,duration_ms,wav)
+             VALUES(?1,'chat',?2,'stt','pl',?3,?3,1000,?4)",
+            params![project, user, SAID, voice],
+        )
+        .unwrap();
+        let id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO speech_changes(project_id,sample_id,revision,state,transcript,actor_id,at)
+             VALUES(?1,?2,0,'pending',?3,?4,datetime('now'))",
+            params![project, id, SAID, user],
+        )
+        .unwrap();
+        id
+    }
+
+    fn decide(pool: &DbPool, project: &str, id: i64, revision: i64, text: &str, user: &str) {
+        let change = Reviewed {
+            project,
+            id,
+            revision,
+            text,
+            state: "approved",
+        };
+        review(&mut pool.write().unwrap(), change, user).unwrap();
+    }
+
+    fn count(db: &DbPool, sql: &str, key: &str) -> i64 {
+        let conn = db.read().unwrap();
+        conn.query_row(sql, [key], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_training_names_each_recording_and_stops_when_one_of_them_changes() {
+        let (ctx, pool, project, user) = studio();
+        let (db, node) = (&ctx.state.db, &ctx.state.local_node_id);
+        let [first, second, left_out] =
+            [b"one", b"two", b"six"].map(|v| sample(&pool.write().unwrap(), &project, &user, v));
+        catalogue::sweep(&pool, db, node).unwrap();
+        decide(&pool, &project, first, 0, SAID, &user);
+        decide(&pool, &project, second, 0, SAID, &user);
+
+        let clips = catalogue::clips(&pool, Some(&project)).unwrap();
+        let inputs = catalogue::inputs(&pool, db, node, &clips).unwrap();
+        let versions = "SELECT count(*) FROM data_versions v JOIN data_assets a
+            ON a.org_id=v.org_id AND a.asset_id=v.asset_id WHERE a.namespace_id=?1";
+        assert_eq!(count(db, versions, &project), 3);
+        let training = Training::on_recordings(
+            &ctx,
+            &project,
+            inputs,
+            MODEL,
+            || Ok(COMMIT.into()),
+            |training| trainer::enlist(&pool, &training.id, &project, &json!({}), &clips),
+        )
+        .unwrap();
+
+        let run = training.id.clone();
+        let evidence: (String, String, String, String, i64, i64) = {
+            let conn = db.read().unwrap();
+            conn.query_row(
+                "SELECT j.actor_id,j.personal,a.model_version,a.version_source,a.input_count,
+                   (SELECT count(DISTINCT s.asset_id) FROM ml_job_inputs i JOIN data_assessments s
+                    ON s.org_id=i.org_id AND s.assessment_id=i.assessment_id
+                    WHERE i.task_id=j.task_id AND s.status='uncertain' AND s.reason='voice_recording')
+                 FROM ml_jobs j JOIN ml_job_attempts a ON a.org_id=j.org_id AND a.task_id=j.task_id
+                 WHERE j.task_id=?1",
+                [&run],
+                |r| {
+                    let proof = (r.get(2)?, r.get(3)?);
+                    Ok((r.get(0)?, r.get(1)?, proof.0, proof.1, r.get(4)?, r.get(5)?))
+                },
+            )
+            .unwrap()
+        };
+        let [unknown, commit, by] = ["unknown", COMMIT, "revision"].map(str::to_owned);
+        assert_eq!(evidence, (user.clone(), unknown, commit, by, 2, 2));
+
+        let recorded = training.recordings().unwrap();
+        let known: Vec<_> = recorded.keys().cloned().collect();
+        assert_eq!(known, [first.to_string(), second.to_string()]);
+        let dir = tempfile::tempdir().unwrap();
+        trainer::lay_out(&pool, &run, recorded.clone(), dir.path()).unwrap();
+        assert!(!dir.path().join(format!("{left_out}.wav")).exists());
+
+        decide(&pool, &project, second, 1, "inna treść", &user);
+        let stopped = trainer::lay_out(&pool, &run, recorded, dir.path()).unwrap_err();
+        assert!(matches!(
+            stopped.downcast_ref::<Error>(),
+            Some(Error::Review("evidence_conflict"))
+        ));
+        training.refuse("evidence_conflict");
+        let refused = "SELECT count(*) FROM ml_job_attempts WHERE task_id=?1 AND status='rejected'";
+        assert_eq!(count(db, refused, &run), 1);
+
+        erase(&mut pool.write().unwrap(), &project, first, 1, &user).unwrap();
+        catalogue::sweep(&pool, db, node).unwrap();
+        assert_eq!(count(db, versions, &project), 4);
+        let gone =
+            "SELECT count(*) FROM data_assets WHERE namespace_id=?1 AND removed_at IS NOT NULL";
+        assert_eq!(count(db, gone, &project), 1);
+        let told = "SELECT count(*) FROM compliance_changes WHERE instr(body,?1)";
+        assert_eq!(count(db, told, SAID), 0);
+        assert_eq!(count(db, told, "inna treść"), 0);
+    }
+
+    #[test]
+    fn a_strict_policy_refuses_a_voice_before_the_hub_is_asked() {
+        let (ctx, pool, project, user) = studio();
+        let (db, node) = (&ctx.state.db, &ctx.state.local_node_id);
+        let id = sample(&pool.write().unwrap(), &project, &user, b"voice");
+        decide(&pool, &project, id, 0, SAID, &user);
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO compliance_data_policy(org_id,enforcement,revision,actor_id,changed_at)
+                 VALUES(?1,'strict',1,'u','2026-01-01T00:00:00Z')",
+                [DEFAULT_ORG_ID],
+            )
+            .unwrap();
+        let clips = catalogue::clips(&pool, Some(&project)).unwrap();
+        let inputs = catalogue::inputs(&pool, db, node, &clips).unwrap();
+        let refused = Training::on_recordings(
+            &ctx,
+            &project,
+            inputs,
+            MODEL,
+            || panic!("the hub was asked"),
+            |_| panic!("a run was stored"),
         );
-        let config = json!({"kind":"speech","base_model":model,"epochs":epochs,"language":language,"samples":count});
-        tx.execute("INSERT INTO training_runs(run_id,project_id,status,config_json,started_at) VALUES(?1,?2,'running',?3,datetime('now'))",params![run,project,config.to_string()])?;
-        tx.execute("INSERT INTO speech_run_samples(run_id,sample_id,revision) SELECT ?1,id,revision FROM speech_samples WHERE project_id=?2 AND state='approved'",params![run,project])?;
-        tx.commit()?;
+        assert!(matches!(
+            refused.err().unwrap().downcast_ref::<Error>(),
+            Some(Error::Review("voice_has_no_copy"))
+        ));
+        let kept = "SELECT count(*) FROM ml_jobs WHERE operation=?1 AND status='rejected'";
+        assert_eq!(count(db, kept, "training.speech"), 1);
     }
-    let id = run.clone();
-    live_view::register_local_run(&run);
-    tokio::spawn(async move {
-        let result = run_training(&project, &run, &model, epochs, &language).await;
-        let status = match result {
-            Ok(()) => "succeeded",
-            Err(_) if live_view::is_cancel_requested(&run) => "cancelled",
-            Err(e) => {
-                if let Err(err) = repository::set_training_run_error(&run, &format!("{e:#}")) {
-                    tracing::error!(%err,"speech training error persistence failed");
-                }
-                "failed"
-            }
-        };
-        if let Err(e) = repository::update_training_run_status(&run, status) {
-            tracing::error!(%e,"speech training status persistence failed");
-        }
-        live_view::forget_local_run(&run);
-        live_view::clear_cancel(&run);
-    });
-    Ok(json!({"id":id}))
-}
 
-fn prepare_samples(run: &str, project: &str, dir: &std::path::Path) -> Result<()> {
-    use std::io::Write;
-    let pool = db::pool()?;
-    let mut manifest = std::io::BufWriter::new(std::fs::File::create(dir.join("train.jsonl"))?);
-    let mut cursor = 0i64;
-    loop {
-        // Release the writer between clips on installations with a single connection.
-        let row=pool.read()?.query_row("SELECT r.sample_id,s.wav,s.transcript,s.duration_ms FROM speech_run_samples r
-            LEFT JOIN speech_samples s ON s.id=r.sample_id AND s.revision=r.revision AND s.project_id=?1 AND s.state='approved'
-            WHERE r.run_id=?2 AND r.sample_id>?3 ORDER BY r.sample_id LIMIT 1",params![project,run,cursor],
-            |r|Ok((r.get::<_,i64>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,String>(2)?,r.get::<_,i64>(3)?))).optional().context("Zmieniono próbkę w trakcie przygotowywania zbioru")?;
-        let Some((id, wav, text, ms)) = row else {
-            break;
+    #[test]
+    fn an_erased_sample_leaves_neither_voice_nor_text_in_the_database_file() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("speech.db");
+        let mut conn = Connection::open(&file).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE projects(project_id TEXT PRIMARY KEY);
+             CREATE TABLE training_runs(run_id TEXT PRIMARY KEY);
+             INSERT INTO projects VALUES('p');",
+        )
+        .unwrap();
+        conn.execute_batch(include_str!("speech.sql")).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE speech_samples ADD COLUMN comparison_model TEXT;
+             ALTER TABLE speech_samples ADD COLUMN comparison_text TEXT;",
+        )
+        .unwrap();
+        conn.execute_batch(include_str!("speech_changes.sql"))
+            .unwrap();
+        let voice = b"spoken-by-somebody ".repeat(2000);
+        let id = sample(&conn, "p", "u", &voice);
+        let holds = |text: &[u8]| {
+            let bytes = std::fs::read(&file).unwrap();
+            bytes.windows(text.len()).any(|part| part == text)
         };
-        ensure!(!super::live_view::is_cancel_requested(run), "cancelled");
-        let name = format!("{id}.wav");
-        std::fs::write(dir.join(&name), wav)?;
-        writeln!(
-            manifest,
-            "{}",
-            json!({"audio_filepath":name,"text":text,"duration":ms as f64/1000.0})
-        )?;
-        cursor = id;
+        assert!(holds(b"spoken-by-somebody") && holds(SAID.as_bytes()));
+
+        erase(&mut conn, "p", id, 0, "u").unwrap();
+        assert!(!holds(b"spoken-by-somebody") && !holds(SAID.as_bytes()));
+        let kept: Vec<String> = conn
+            .prepare(
+                "SELECT state||':'||ifnull(transcript,'-') FROM speech_changes ORDER BY revision",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(kept, ["pending:-", "deleted:-"]);
     }
-    manifest.flush()?;
-    ensure!(cursor > 0, "Brak próbek");
-    Ok(())
-}
 
-async fn run_training(
-    project: &str,
-    run: &str,
-    model: &str,
-    epochs: u8,
-    language: &str,
-) -> Result<()> {
-    use std::process::Stdio;
-    let root = crate::paths::data_dir().join("speech-training");
-    std::fs::create_dir_all(&root)?;
-    let dir = tempfile::Builder::new()
-        .prefix("samples-")
-        .tempdir_in(&root)?;
-    let run_id = run.to_owned();
-    let pid = project.to_owned();
-    let dir = tokio::task::spawn_blocking(move || -> Result<_> {
-        prepare_samples(&run_id, &pid, dir.path())?;
-        Ok(dir)
-    })
-    .await??;
-    let script = dir.path().join("train_speech.py");
-    std::fs::write(&script, include_str!("train_speech.py"))?;
-    let output = dir.path().join("adapter");
-    let mut child = tokio::process::Command::new("uv")
-        .args(["run", "--no-project", "--python", "3.12", "--script"])
-        .arg(&script)
-        .arg(dir.path())
-        .arg(model)
-        .arg(epochs.to_string())
-        .arg(language)
-        .arg(&output)
-        .env("HF_HUB_DISABLE_TELEMETRY", "1")
-        .env("HF_HUB_DISABLE_XET", "1")
-        .env("PYTHONNOUSERSITE", "1")
-        .env_remove("PYTHONPATH")
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(std::fs::File::create(
-            dir.path().join("metrics"),
-        )?))
-        .stderr(Stdio::from(std::fs::File::create(
-            dir.path().join("errors"),
-        )?))
-        .kill_on_drop(true)
-        .spawn()
-        .context("Nie można uruchomić uv na węźle")?;
-    let status = loop {
-        tokio::select! {
-            result=child.wait()=>break result?,
-            _=tokio::time::sleep(std::time::Duration::from_secs(1))=>{
-                if super::live_view::is_cancel_requested(run) {
-                    child.kill().await?;
-                    anyhow::bail!("cancelled");
-                }
-            }
+    #[tokio::test]
+    async fn weights_are_taken_only_as_the_commit_names_them() {
+        let home = tempfile::tempdir().unwrap();
+        let store = ModelStore::new(home.path().join("hub"));
+        let repo = store.repo_dir(MODEL);
+        let snapshot = repo.join("snapshots").join(COMMIT);
+        for dir in [&snapshot, &repo.join("blobs"), &repo.join("refs")] {
+            std::fs::create_dir_all(dir).unwrap();
         }
-    };
-    if !status.success() {
-        let errors = std::fs::read_to_string(dir.path().join("errors"))?;
-        anyhow::bail!(
-            "Trening zakończony błędem ({status}). {}",
-            errors
-                .lines()
-                .last()
-                .unwrap_or("")
-                .chars()
-                .take(350)
-                .collect::<String>()
+        std::fs::write(repo.join("refs/main"), COMMIT).unwrap();
+        for file in weights::FILES {
+            let name = match file {
+                weights::WEIGHTS => sha256_from(file.as_bytes()).unwrap(),
+                _ => crate::code_studio::fs::blob_sha(file.as_bytes()),
+            };
+            let blob = repo.join("blobs").join(name);
+            std::fs::write(&blob, file).unwrap();
+            std::fs::hard_link(&blob, snapshot.join(file)).unwrap();
+        }
+        assert_eq!(weights::commit(&store, MODEL).await.unwrap(), COMMIT);
+        let dir = home.path().join("base");
+        assert_eq!(
+            weights::place(&store, MODEL, COMMIT, &dir).unwrap(),
+            sha256_from(weights::WEIGHTS.as_bytes()).unwrap()
         );
+        std::fs::write(snapshot.join("vocab.json"), "damaged").unwrap();
+        weights::place(&store, MODEL, COMMIT, &dir).unwrap_err();
+        let blob = crate::code_studio::fs::blob_sha(b"vocab.json");
+        assert!(!snapshot.join("vocab.json").exists() && !repo.join("blobs").join(blob).exists());
     }
-    ensure!(
-        output.join("adapter_model.safetensors").is_file(),
-        "Brak wag adaptera"
-    );
-    let mut loss = None;
-    for line in std::fs::read_to_string(dir.path().join("metrics"))?.lines() {
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if let (Some(epoch), Some(l)) = (value["epoch"].as_i64(), value["loss"].as_f64()) {
-            repository::record_training_metric(run, epoch, "train_loss", l)?;
-            loss = Some(l);
-        }
-    }
-    let target = root.join(run);
-    std::fs::rename(output, &target)?;
-    let metrics = json!({"artifact_path":target,"train_loss":loss,"language":language});
-    let id = repository::insert_model(
-        project,
-        &format!("Whisper LoRA · {}", &run[..8]),
-        "whisper-lora",
-        model,
-        &metrics.to_string(),
-        None,
-        Some(run),
-    )?;
-    repository::set_training_run_model(run, &id)?;
-    Ok(())
 }

@@ -61,6 +61,7 @@ const {
   __setSessionForTest,
 } = await import('./addon-app.js');
 const { ApiBinary } = await import('../protocol/api-binary-shim.js');
+const { keepSessionToken } = await import('../protocol/session-token.js');
 const { dismissToast } = await import('../utils.js');
 const { I18n } = await import('../i18n.js');
 await import('../protocol/codec.js')
@@ -1431,7 +1432,7 @@ test('a session change tears the open panel down before the token changes', asyn
   const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { value: window.localStorage, configurable: true, writable: true });
   try {
-    window.localStorage.setItem('tentaflow_jwt', 'alice-token');
+    keepSessionToken('alice-token');
     const tokenAtDispose = [];
     const s = w.s;
     const dispose = s.ui.dispose.bind(s.ui);

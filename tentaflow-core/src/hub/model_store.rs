@@ -150,7 +150,7 @@ impl ModelStore {
     /// The same for the revision the caller names: a branch, or the commit
     /// an engine pins its files to. A commit's snapshot is named by the
     /// commit, as the hub's own library names it, and no branch is written.
-    async fn download_at(
+    pub(crate) async fn download_at(
         &self,
         model_id: &str,
         named: &str,
@@ -803,8 +803,10 @@ fn owner_alone_writes(_file: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn sha256_of(path: &Path) -> std::io::Result<String> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
+    sha256_from(std::fs::File::open(path)?)
+}
+
+pub(crate) fn sha256_from(mut file: impl std::io::Read) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0_u8; 1 << 20];
     loop {

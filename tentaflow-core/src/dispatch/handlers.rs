@@ -38,7 +38,7 @@ fn parse_ts_opt(s: &Option<String>) -> Option<u64> {
 }
 
 /// Pobiera 16-bajtowe user_id z kontekstu sesji. Zwraca Err jesli sesja nie ma user_id.
-fn require_user_id(ctx: &HandlerContext) -> Result<[u8; 16], ProtocolError> {
+pub(super) fn require_user_id(ctx: &HandlerContext) -> Result<[u8; 16], ProtocolError> {
     match &ctx.session {
         SessionAuth::UserSession { user_id, .. } => Ok(*user_id),
         _ => Err(ProtocolError::new(
@@ -178,6 +178,17 @@ fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), P
                     ProtocolErrorCode::BadRequest,
                     kind,
                     serde_json::json!({"node": label, "group": group}),
+                    format!("flow validation failed: node '{label}': {detail}"),
+                );
+            }
+        }
+        if let FlowSaveValidationError::ProtectionConfig { node_id, detail } = &e {
+            if let Some(node) = parsed.nodes.iter().find(|n| &n.id == node_id) {
+                let label = node_label(node);
+                return sa_error(
+                    ProtocolErrorCode::BadRequest,
+                    "protection",
+                    serde_json::json!({"node": label}),
                     format!("flow validation failed: node '{label}': {detail}"),
                 );
             }
@@ -1059,19 +1070,37 @@ pub fn auth_me(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, 
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::not_found("user account not found"))?;
 
-    Ok(MessageBody::AuthMeResponseBody(AuthMeResponse {
-        must_change_password: user.must_change_password
-            || matches!(&ctx.session, SessionAuth::UserSession { role: Some(role), .. } if role == "password_change_required"),
-        user_id: user_id_bytes,
-        username: user.username,
-        role: if user.is_admin || user.role == "admin" {
-            "admin".into()
-        } else if user.role == "power_user" {
-            "power_user".into()
-        } else {
-            "user".into()
-        },
-    }))
+    let mut me = describe_session(user_id_bytes, Some(&user), ctx.org_context.as_ref());
+    me.must_change_password |= matches!(&ctx.session, SessionAuth::UserSession { role: Some(role), .. } if role == "password_change_required");
+    Ok(MessageBody::AuthMeResponseBody(me))
+}
+
+/// What the page is told about its session, when it asks and when that changes.
+/// Every request of a barred account is refused, so it has no organization here;
+/// `account` is `None` once it is deleted.
+pub(crate) fn describe_session(
+    user_id: [u8; 16],
+    account: Option<&crate::db::models::UserAccount>,
+    org: Option<&crate::services::rbac::OrgContext>,
+) -> AuthMeResponse {
+    let org = org.filter(|_| account.is_some_and(|account| account.is_active));
+    let mut org_permissions: Vec<String> = org
+        .map(|org| org.permissions.iter().cloned().collect())
+        .unwrap_or_default();
+    org_permissions.sort_unstable();
+    let role = match account {
+        Some(account) if account.is_admin || account.role == "admin" => "admin",
+        Some(account) if account.role == "power_user" => "power_user",
+        _ => "user",
+    };
+    AuthMeResponse {
+        user_id,
+        username: account.map_or_else(String::new, |account| account.username.clone()),
+        role: role.to_owned(),
+        must_change_password: account.is_some_and(|account| account.must_change_password),
+        org_id: org.map(|org| org.org_id.clone()),
+        org_permissions,
+    }
 }
 
 #[handler(variant = "AuthPasswordChangeRequest", since = (1, 0))]
@@ -4589,24 +4618,6 @@ pub fn container_stop(
     }
 }
 
-// =============================================================================
-// Voice profiles
-// =============================================================================
-
-#[handler(variant = "VoiceProfileListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn voice_profile_list(
-    _req: &MessageBody,
-    _ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    // Voice profiles wymagaja inference-diarization feature flag; przy
-    // wylaczonym feature zwracamy puste (UI to obsluguje).
-    Ok(MessageBody::VoiceProfileListResponse {
-        profiles: Vec::new(),
-    })
-}
-
 /// Vision inference: face detection / pose / emotion. Caller dostaje
 /// `service_name` z deploy handler runtime=embedded i przekazuje obrazek
 /// jako encoded JPEG/PNG/WEBP albo raw RGB. Wynik to inner-enum
@@ -4617,7 +4628,7 @@ pub fn voice_profile_list(
 #[observed]
 pub fn vision_infer(
     req: &MessageBody,
-    _ctx: &HandlerContext,
+    ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
     let payload = match req {
         MessageBody::VisionBody(tentaflow_protocol::VisionInferPayload::InferRequest(p)) => p,
@@ -4631,8 +4642,8 @@ pub fn vision_infer(
     let started = std::time::Instant::now();
     let (rgb, w, h) = match &payload.format {
         tentaflow_protocol::VisionImageFormat::RawRgb { width, height } => {
-            let expected = (*width as usize) * (*height as usize) * 3;
-            if payload.image.len() != expected {
+            let expected = (*width as usize).checked_mul(*height as usize).and_then(|n| n.checked_mul(3));
+            if expected != Some(payload.image.len()) || payload.image.is_empty() {
                 return Err(ProtocolError::bad_request(
                     "RawRgb: rozmiar bufora nie pasuje do width*height*3",
                 ));
@@ -4648,8 +4659,13 @@ pub fn vision_infer(
         }
     };
 
-    let out = crate::vision::infer(&payload.service_name, &rgb, w, h)
-        .map_err(|e| ProtocolError::internal(&format!("vision::infer: {e}")))?;
+    let actor = crate::flow_engine::dispatcher::FlowActor::user(user_id_to_uuid(&require_user_id(ctx)?));
+    let mut context = crate::services::runtime::context::ExecutionContext::new(
+        None, crate::flow_engine::dispatcher::FlowOrigin::Dashboard, actor,
+    );
+    context.org_id = ctx.org_context.as_ref().map(|org| org.org_id.clone());
+    let out = crate::vision::infer(&ctx.state.db, &ctx.state.local_node_id, &context, &payload.service_name, &rgb, w, h)
+        .map_err(|_| ProtocolError::internal("vision inference unavailable"))?;
 
     let result = match out {
         crate::vision::InferOutput::Faces(faces) => tentaflow_protocol::VisionInferResult::Faces(
@@ -4736,27 +4752,31 @@ pub async fn rerank(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 
     // ACL po modelu egzekwowany przez resolver (`resolve_proxy_target`) tak samo
     // jak na ścieżce REST; tożsamość bierzemy z zalogowanej sesji.
-    let user_ctx = match &ctx.session {
-        SessionAuth::UserSession { user_id, role } => Some(crate::auth::acl::UserContext::new(
-            user_id_to_uuid(user_id),
-            role.clone().unwrap_or_else(|| "user".to_string()),
-        )),
-        _ => None,
+    let SessionAuth::UserSession { user_id, role } = &ctx.session else {
+        return Err(ProtocolError::bad_request("expected user session"));
     };
-
+    let mut user = crate::auth::acl::UserContext::new(
+        user_id_to_uuid(user_id), role.clone().unwrap_or_else(|| "user".to_string()),
+    );
+    user.org_id = ctx.org_context.as_ref().map(|scope| scope.org_id.clone());
+    let actor = crate::flow_engine::dispatcher::FlowActor::user(user.user_id.clone());
+    let context = crate::services::runtime::context::ExecutionContext::new(
+        Some(user), crate::flow_engine::dispatcher::FlowOrigin::Dashboard, actor,
+    );
+    let request = crate::api::openai::types::RerankRequest {
+        model: payload.model.clone(),
+        query: payload.query.clone(),
+        documents: payload.documents.clone(),
+        top_n: payload.top_n,
+    };
     let result = crate::api::openai::server::rerank_forward(
-        &ctx.state.router,
-        &payload.model,
-        &payload.query,
-        &payload.documents,
-        payload.top_n,
-        payload.return_documents,
-        user_ctx,
-        "rerank (binary)",
-    )
-    .await
-    .map_err(|failure| ProtocolError::internal(failure.message))?;
-
+        &ctx.state.router, request, payload.return_documents, context,
+    ).await.map_err(|error| {
+        let message = error.downcast_ref::<crate::error::CoreError>()
+            .map(crate::error::CoreError::client_message)
+            .unwrap_or_else(|| "ranking unavailable".into());
+        ProtocolError::internal(message)
+    })?;
     Ok(MessageBody::RerankBody(
         tentaflow_protocol::RerankExchange::Response(result),
     ))
@@ -10743,7 +10763,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             | P::ReqUpdateGroup { .. }
             | P::ReqDeleteGroup { .. }
     );
-    let _refresh = crate::addon::permissions::RefreshOnDrop::new(
+    let refresh = crate::addon::permissions::RefreshOnDrop::new(
         ctx.state
             .permission_checker
             .as_deref()
@@ -10836,19 +10856,17 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             P::ResOk
         }
         P::ReqSetUserGroups { user_id, group_ids } => {
-            // Prosty diff - remove z nieobecnych, add brakujace.
-            let current: std::collections::HashSet<String> =
-                repository::get_user_groups(db, user_id)
-                    .map_err(db_err)?
-                    .into_iter()
-                    .map(|g| g.id)
-                    .collect();
-            let target: std::collections::HashSet<String> = group_ids.iter().cloned().collect();
-            for gid in current.difference(&target) {
-                let _ = repository::remove_user_from_group(db, gid, user_id);
-            }
-            for gid in target.difference(&current) {
-                let _ = repository::add_user_to_group(db, gid, user_id);
+            let actor = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
+            let changed = repository::set_user_groups(
+                db,
+                user_id,
+                group_ids,
+                actor.as_deref(),
+                Some(&ctx.state.local_node_id),
+            )
+            .map_err(iam_err)?;
+            if changed {
+                refresh.members_changed();
             }
             P::ResOk
         }
@@ -10893,7 +10911,9 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             P::ResOk
         }
         P::ReqDeleteGroup { group_id } => {
-            repository::delete_group(db, group_id).map_err(db_err)?;
+            if repository::delete_group(db, group_id).map_err(db_err)? {
+                refresh.members_changed();
+            }
             P::ResOk
         }
         P::ReqGroupMembers { group_id } => {
@@ -13840,6 +13860,51 @@ mod system_managed_settings_tests {
         assert_eq!(refused.code, ProtocolErrorCode::BadRequest);
         assert!(refuse_system_managed_settings(&[entry("theme")]).is_ok());
     }
+
+    /// The General tab of the settings offered the stored environment as a
+    /// plain value. Written there, it differed from the one the sync ledger
+    /// and TentaBus went on working in, so the general write is refused and
+    /// stores nothing of the request.
+    #[test]
+    fn the_environment_of_the_node_is_not_written_by_the_general_settings() {
+        use crate::services::environment as env_settings;
+        use tentaflow_protocol::environment::NodeEnvironment;
+
+        let ctx = HandlerContext {
+            session: tentaflow_protocol::SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: crate::dispatch::state::AppState::for_test(),
+            origin: crate::dispatch::RequestOrigin::Local,
+            org_context: None,
+        };
+        let db = &ctx.state.db;
+        env_settings::set_node_environment(db, NodeEnvironment::Test).unwrap();
+        let plain = |key: &str, value: &str| SettingEntry {
+            key: key.to_string(),
+            value: value.to_string(),
+            is_secret: false,
+        };
+        let write =
+            MessageBody::SettingsUpdateRequestBody(tentaflow_protocol::SettingsUpdateRequest {
+                entries: vec![
+                    plain("theme", "dark"),
+                    plain(env_settings::NODE_ENVIRONMENT_SETTING_KEY, "prod"),
+                ],
+            });
+
+        let refused = settings_update(&write, &ctx).expect_err("changed only by its own switch");
+        assert_eq!(refused.code, ProtocolErrorCode::BadRequest);
+        assert_eq!(
+            env_settings::get_node_environment(db),
+            NodeEnvironment::Test
+        );
+        assert_eq!(repository::get_setting(db, "theme").unwrap(), None);
+    }
 }
 
 #[cfg(test)]
@@ -14060,6 +14125,76 @@ mod iam_permission_refresh_tests {
         });
         iam_dispatch(&req, &ctx).expect("activate");
         assert_eq!(org_role(&id), "role-org-operator");
+    }
+
+    /// Regression (S3): each group was a write of its own and a failed one was
+    /// passed over, so the administrator was told that a group had been taken
+    /// away while the person kept it, with the files it gives.
+    #[test]
+    fn the_groups_of_a_person_change_together_or_not_at_all() {
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [0u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: AppState::for_test(),
+            origin: RequestOrigin::Local,
+            org_context: None,
+        };
+        let db = &ctx.state.db;
+        let [kept, left, joined] = ["kept", "left", "joined"]
+            .map(|name| repository::create_group(db, name, "").expect("group"));
+        let member = create_user(&ctx, "regrouped", "user", &[kept.clone(), left.clone()]);
+        let set = |groups: [&str; 2]| {
+            let req = MessageBody::IamBody(IamPayload::ReqSetUserGroups {
+                user_id: member.clone(),
+                group_ids: groups.map(str::to_string).to_vec(),
+            });
+            iam_dispatch(&req, &ctx)
+        };
+        // The groups, what goes to other nodes about them, the audit and the
+        // epoch the synchronization goes by.
+        let state = || {
+            let groups = repository::get_user_groups(db, &member).expect("groups");
+            let mut groups: Vec<String> = groups.into_iter().map(|g| g.name).collect();
+            groups.sort();
+            let org = crate::services::org::DEFAULT_ORG_ID;
+            let epoch = repository::get_sync_permission_epoch(db, org).expect("epoch");
+            let conn = db.read().expect("db lock");
+            let count =
+                |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).expect("count") };
+            let sent = count(
+                "SELECT COUNT(*) FROM __tentaflow_core_sync_captures \
+                 WHERE resource_type = 'core.group_member'",
+            );
+            let audited = count("SELECT COUNT(*) FROM audit_log WHERE action = 'iam.user.groups'");
+            (groups, sent, audited, epoch)
+        };
+        let sql = |sql: &str| {
+            let conn = db.write().expect("db lock");
+            conn.execute_batch(sql).expect("trigger");
+        };
+        let before = state();
+        assert_eq!(before.0, ["kept", "left"]);
+
+        assert!(set([&joined, "gone"]).is_err(), "an unknown group");
+        assert_eq!(state(), before);
+        sql("CREATE TRIGGER stays BEFORE DELETE ON group_members \
+             BEGIN SELECT RAISE(ABORT, 'no'); END");
+        assert!(set([&kept, &joined]).is_err(), "a group that is not left");
+        assert_eq!(state(), before);
+        sql("DROP TRIGGER stays");
+
+        let files = repository::s3::s3_access_changes();
+        set([&kept, &joined]).expect("set groups");
+        let after = state();
+        assert_eq!(after.0, ["joined", "kept"]);
+        assert_eq!((after.1, after.2), (before.1 + 2, before.2 + 1));
+        assert!(after.3 > before.3, "epoch");
+        assert!(files.has_changed().expect("signal"), "S3 was not told");
     }
 
     /// Regression (verification review, 1): leaving the only group an addon

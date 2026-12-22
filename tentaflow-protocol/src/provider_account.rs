@@ -13,8 +13,9 @@
 //
 //          Core resolves every human-readable name (`owner_display_name`,
 //          `node_name`, `user_display_name`, `agent_name`, grant
-//          `display_name`) the same way `analytics.js` expects: the dashboard
-//          never renders a bare UUID as a title.
+//          `display_name`). A name it does not know travels as an empty string
+//          or `None`, never as the id: the id has its own field, and the
+//          dashboard words the missing name in the reader's language.
 //
 //          Append-only, and a rename is the one change that breaks every
 //          deployed peer while the round-trip tests stay green - ciborium tags
@@ -49,7 +50,8 @@ pub struct ProviderAccountInfo {
     /// 'api_key' | 'provider_login'.
     pub credential_kind: String,
     /// The provider's own identity for this account (an e-mail, an account id),
-    /// learned at the first successful login and immutable afterwards.
+    /// learned at the first successful login and immutable afterwards. Only an
+    /// e-mail names somebody; an account id belongs in technical details.
     pub provider_subject: Option<String>,
     pub plan_label: Option<String>,
     /// 'pending' | 'active' | 'needs_login' | 'disabled'.
@@ -66,8 +68,7 @@ pub struct ProviderAccountInfo {
     /// session cell must say "no data" instead of "Brak aktywnych sesji.".
     ///
     /// There is deliberately no `home_lost_node_name`: no node can resolve a
-    /// display name for a node that is gone, and the client shortens the id the
-    /// same way it shortens every other id Core cannot name.
+    /// display name for a node that is gone, and the client says so without it.
     #[serde(default)]
     pub home_lost_node_id: Option<String>,
     pub credential_revision: i64,
@@ -107,6 +108,8 @@ pub struct ProviderAccountInfo {
 pub struct GrantEntry {
     pub subject_type: String,
     pub subject_id: String,
+    /// Empty when this node cannot name the subject; the raw id is never sent
+    /// in its place.
     pub display_name: String,
     /// How many people a group grant covers; `None` for a user or org subject.
     pub member_count: Option<u32>,
@@ -128,12 +131,16 @@ pub struct GrantEntry {
 pub struct AccountSessionInfo {
     pub session_id: String,
     pub user_id: String,
+    /// Empty when the answering node cannot name the person.
     pub user_display_name: String,
     pub agent_id: Option<String>,
+    /// `None` beside an `agent_id` is an agent this node cannot name, and
+    /// without one a session no agent runs. `workspace_name` reads the same.
     pub agent_name: Option<String>,
     pub workspace_id: Option<String>,
     pub workspace_name: Option<String>,
     pub node_id: String,
+    /// Empty when the answering node cannot name the node.
     pub node_name: String,
     pub started_at: String,
     pub last_used_at: Option<String>,
@@ -145,6 +152,7 @@ pub struct AccountSessionInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AccountNodeInfo {
     pub node_id: String,
+    /// Empty when the answering node cannot name the node.
     pub node_name: String,
     pub receives_accounts: bool,
     pub applied_revision: i64,
@@ -197,6 +205,7 @@ pub struct MyAccountInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct RuntimeNodeInfo {
     pub node_id: String,
+    /// Empty when the answering node cannot name the node.
     pub node_name: String,
     pub online: bool,
     /// Whether the node can isolate a CLI process at all. A node that cannot
@@ -261,6 +270,7 @@ pub struct EngineSummary {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AccountUsageNode {
     pub node_id: String,
+    /// Empty when the answering node cannot name the node.
     pub node_name: String,
 }
 

@@ -15,6 +15,8 @@
 // The smartcore models use an explicit seed so the leaderboard is reproducible.
 // Everything is bounded (rows/features) and every failure on the data path is a
 // `Result` or a skipped model - never a panic.
+// Every model is an operation of its own in the evidence of the training, recorded before
+// its fit starts. The evidence names algorithms and parameters, never columns or values.
 
 use anyhow::{bail, Result};
 use smartcore::ensemble::random_forest_classifier::{
@@ -30,6 +32,8 @@ use smartcore::tree::decision_tree_classifier::{
 use smartcore::tree::decision_tree_regressor::{
     DecisionTreeRegressor, DecisionTreeRegressorParameters,
 };
+
+use crate::compliance::governance::training::Training;
 
 /// Hard cap on training rows. Beyond this the table is truncated (the trainer is
 /// a CPU baseline, not a large-scale learner).
@@ -77,6 +81,10 @@ const L2_LAMBDA: f64 = 1e-4;
 /// Stable framework label for the smartcore (pure-Rust) tree/forest models.
 const SMARTCORE_FRAMEWORK: &str = "smartcore (Rust)";
 
+/// The smartcore release this build links, as the evidence of its models names it. Parameters
+/// the trainer does not set are the defaults of exactly this release.
+const SMARTCORE_VERSION: &str = "0.5.0";
+
 /// Seed for smartcore's random forest / tree split sampling. A fixed value keeps
 /// the leaderboard reproducible across runs (deterministic tests).
 const SMARTCORE_SEED: u64 = 0x5EED;
@@ -121,6 +129,8 @@ impl Task {
 /// regression it is the reverse. `train_secs` is wall-clock training time.
 #[derive(Debug, Clone)]
 pub struct LeaderboardEntry {
+    /// The recorded operation that trained the model.
+    pub operation_id: String,
     pub model_name: String,
     pub framework: String,
     pub accuracy: Option<f64>,
@@ -146,11 +156,79 @@ pub struct TrainOutcome {
     pub best_loss_curve: Vec<f64>,
 }
 
+/// Holdout metrics of one model; which pair is set follows from the task.
+#[derive(Default)]
+struct Scores {
+    accuracy: Option<f64>,
+    f1_macro: Option<f64>,
+    rmse: Option<f64>,
+    r2: Option<f64>,
+}
+
+impl Scores {
+    fn classification((accuracy, f1_macro): (f64, f64)) -> Self {
+        Self {
+            accuracy: Some(accuracy),
+            f1_macro: Some(f1_macro),
+            ..Self::default()
+        }
+    }
+
+    fn regression((rmse, r2): (f64, f64)) -> Self {
+        Self {
+            rmse: Some(rmse),
+            r2: Some(r2),
+            ..Self::default()
+        }
+    }
+}
+
+/// Fits and scores one model as its own recorded operation. `model` is what the evidence calls
+/// it, whatever language the leaderboard names it in. The outer error means that the evidence
+/// could not be written, and it ends the training; the inner one is the model's.
+fn run_model(
+    training: &Training,
+    model: &str,
+    model_name: &str,
+    framework: &str,
+    algorithm: &str,
+    work: impl FnOnce() -> Result<Scores>,
+) -> Result<Result<LeaderboardEntry>> {
+    let (operation_id, outcome) = training.fit(model, algorithm, || {
+        let start = std::time::Instant::now();
+        let scores = work()?;
+        Ok((scores, start.elapsed().as_secs_f64()))
+    })?;
+    Ok(outcome.map(|(scores, train_secs)| LeaderboardEntry {
+        operation_id,
+        model_name: model_name.to_string(),
+        framework: framework.to_string(),
+        accuracy: scores.accuracy,
+        f1_macro: scores.f1_macro,
+        rmse: scores.rmse,
+        r2: scores.r2,
+        train_secs,
+    }))
+}
+
+fn gradient_descent() -> String {
+    format!("iterations={GD_ITERS} learning_rate={LEARNING_RATE} l2={L2_LAMBDA}")
+}
+
+fn smartcore_tree() -> String {
+    format!("smartcore {SMARTCORE_VERSION} max_depth={TREE_MAX_DEPTH} seed={SMARTCORE_SEED}")
+}
+
+fn smartcore_forest() -> String {
+    format!("{} n_trees={RF_N_TREES}", smartcore_tree())
+}
+
 /// Trains the tabular baseline. `headers`/`rows` come from
 /// `profile::parse_table`; `target_col` names the label column; `task` selects
 /// classification vs regression. Returns a ranked leaderboard with REAL holdout
 /// metrics. All error paths return `Err` (no panics).
-pub fn train_tabular(
+pub(crate) fn train_tabular(
+    training: &Training,
     headers: &[String],
     rows: &[Vec<String>],
     target_col: &str,
@@ -198,8 +276,10 @@ pub fn train_tabular(
     let split = split_indices(kept.len());
 
     match task {
-        Task::Classification => train_classification(&encoded, &targets, &split, target_col),
-        Task::Regression => train_regression(&encoded, &targets, &split, target_col),
+        Task::Classification => {
+            train_classification(training, &encoded, &targets, &split, target_col)
+        }
+        Task::Regression => train_regression(training, &encoded, &targets, &split, target_col),
     }
 }
 
@@ -450,6 +530,7 @@ fn parse_num(v: &str) -> Option<f64> {
 // ----------------------------------------------------------------------------
 
 fn train_classification(
+    training: &Training,
     enc: &Encoded,
     targets: &[&str],
     split: &Split,
@@ -490,93 +571,42 @@ fn train_classification(
     }
     let label_index = |s: &str| labels.iter().position(|l| l == s).unwrap();
     let y: Vec<usize> = targets.iter().map(|t| label_index(t)).collect();
+    // A rare class may be in the holdout alone. A model that saw one class has learned nothing,
+    // however well it scores there.
+    if split.train.windows(2).all(|pair| y[pair[0]] == y[pair[1]]) {
+        bail!("training rows hold fewer than 2 classes after the split");
+    }
 
     let n_classes = labels.len();
-    let n_feat = enc.feature_names.len();
-
-    // --- Most-frequent-class baseline ---
-    let baseline_start = std::time::Instant::now();
-    let mut class_counts = vec![0usize; n_classes];
-    for &i in &split.train {
-        class_counts[y[i]] += 1;
-    }
-    let majority = class_counts
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, c)| **c)
-        .map(|(k, _)| k)
-        .unwrap_or(0);
-    let baseline_pred: Vec<usize> = split.holdout.iter().map(|_| majority).collect();
-    let baseline_truth: Vec<usize> = split.holdout.iter().map(|&i| y[i]).collect();
-    let (b_acc, b_f1) = classification_metrics(&baseline_truth, &baseline_pred, n_classes);
-    let baseline_secs = baseline_start.elapsed().as_secs_f64();
-
-    // --- Multinomial logistic regression via gradient descent ---
-    let lr_start = std::time::Instant::now();
-    // Weight matrix: n_classes rows, (n_feat + 1) cols (last col = bias).
-    let mut w = vec![vec![0.0f64; n_feat + 1]; n_classes];
-    let train_n = split.train.len() as f64;
+    let truth: Vec<usize> = split.holdout.iter().map(|&i| y[i]).collect();
     let mut loss_curve: Vec<f64> = Vec::with_capacity(GD_ITERS);
 
-    for _iter in 0..GD_ITERS {
-        // Accumulate gradient over the training set.
-        let mut grad = vec![vec![0.0f64; n_feat + 1]; n_classes];
-        let mut epoch_loss = 0.0f64;
-        for &i in &split.train {
-            let x = &enc.matrix[i];
-            let logits = forward_logits(&w, x, n_feat);
-            let probs = softmax(&logits);
-            epoch_loss += -(probs[y[i]].max(1e-12)).ln();
-            for k in 0..n_classes {
-                let err = probs[k] - if k == y[i] { 1.0 } else { 0.0 };
-                for j in 0..n_feat {
-                    grad[k][j] += err * x[j];
-                }
-                grad[k][n_feat] += err; // bias
-            }
-        }
-        for k in 0..n_classes {
-            for j in 0..=n_feat {
-                let mut g = grad[k][j] / train_n;
-                if j < n_feat {
-                    g += L2_LAMBDA * w[k][j]; // weight decay (not on bias)
-                }
-                w[k][j] -= LEARNING_RATE * g;
-            }
-        }
-        loss_curve.push(epoch_loss / train_n);
-    }
-
-    let lr_pred: Vec<usize> = split
-        .holdout
-        .iter()
-        .map(|&i| {
-            let logits = forward_logits(&w, &enc.matrix[i], n_feat);
-            argmax(&logits)
-        })
-        .collect();
-    let (lr_acc, lr_f1) = classification_metrics(&baseline_truth, &lr_pred, n_classes);
-    let lr_secs = lr_start.elapsed().as_secs_f64();
-
     let mut leaderboard = vec![
-        LeaderboardEntry {
-            model_name: "Regresja logistyczna".to_string(),
-            framework: "rust-logreg".to_string(),
-            accuracy: Some(lr_acc),
-            f1_macro: Some(lr_f1),
-            rmse: None,
-            r2: None,
-            train_secs: lr_secs,
-        },
-        LeaderboardEntry {
-            model_name: "Klasa większościowa".to_string(),
-            framework: "rust-baseline".to_string(),
-            accuracy: Some(b_acc),
-            f1_macro: Some(b_f1),
-            rmse: None,
-            r2: None,
-            train_secs: baseline_secs,
-        },
+        run_model(
+            training,
+            "tentaflow/LogisticRegression",
+            "Regresja logistyczna",
+            "rust-logreg",
+            &gradient_descent(),
+            || {
+                Ok(fit_logistic(
+                    enc,
+                    &y,
+                    n_classes,
+                    split,
+                    &truth,
+                    &mut loss_curve,
+                ))
+            },
+        )??,
+        run_model(
+            training,
+            "tentaflow/MajorityClass",
+            "Klasa większościowa",
+            "rust-baseline",
+            "most frequent class",
+            || Ok(fit_majority(&y, n_classes, split, &truth)),
+        )??,
     ];
 
     // smartcore - drzewo decyzyjne i las losowy na TYM SAMYM splicie. Te modele
@@ -584,15 +614,28 @@ fn train_classification(
     // wtedy logujemy ostrzezenie i pomijamy wpis, nie przerywajac calego treningu.
     if let Some(x_train) = dense_from_indices(enc, &split.train) {
         let y_train: Vec<i64> = split.train.iter().map(|&i| y[i] as i64).collect();
-        let truth = &baseline_truth;
 
-        match fit_tree_classifier(&x_train, &y_train, n_classes, enc, split, truth) {
+        match run_model(
+            training,
+            "smartcore/DecisionTreeClassifier",
+            "Drzewo decyzyjne",
+            SMARTCORE_FRAMEWORK,
+            &smartcore_tree(),
+            || fit_tree_classifier(&x_train, &y_train, n_classes, enc, split, &truth),
+        )? {
             Ok(entry) => leaderboard.push(entry),
             Err(e) => {
                 tracing::warn!(error = %e, "smartcore decision tree (classification) skipped")
             }
         }
-        match fit_forest_classifier(&x_train, &y_train, n_classes, enc, split, truth) {
+        match run_model(
+            training,
+            "smartcore/RandomForestClassifier",
+            "Las losowy",
+            SMARTCORE_FRAMEWORK,
+            &smartcore_forest(),
+            || fit_forest_classifier(&x_train, &y_train, n_classes, enc, split, &truth),
+        )? {
             Ok(entry) => leaderboard.push(entry),
             Err(e) => {
                 tracing::warn!(error = %e, "smartcore random forest (classification) skipped")
@@ -628,6 +671,76 @@ fn train_classification(
         best_model_name,
         best_loss_curve,
     })
+}
+
+/// Most-frequent-class baseline.
+fn fit_majority(y: &[usize], n_classes: usize, split: &Split, truth: &[usize]) -> Scores {
+    let mut class_counts = vec![0usize; n_classes];
+    for &i in &split.train {
+        class_counts[y[i]] += 1;
+    }
+    let majority = class_counts
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, c)| **c)
+        .map(|(k, _)| k)
+        .unwrap_or(0);
+    let pred = vec![majority; truth.len()];
+    Scores::classification(classification_metrics(truth, &pred, n_classes))
+}
+
+/// Multinomial logistic regression via gradient descent.
+fn fit_logistic(
+    enc: &Encoded,
+    y: &[usize],
+    n_classes: usize,
+    split: &Split,
+    truth: &[usize],
+    loss_curve: &mut Vec<f64>,
+) -> Scores {
+    let n_feat = enc.feature_names.len();
+    // Weight matrix: n_classes rows, (n_feat + 1) cols (last col = bias).
+    let mut w = vec![vec![0.0f64; n_feat + 1]; n_classes];
+    let train_n = split.train.len() as f64;
+
+    for _iter in 0..GD_ITERS {
+        // Accumulate gradient over the training set.
+        let mut grad = vec![vec![0.0f64; n_feat + 1]; n_classes];
+        let mut epoch_loss = 0.0f64;
+        for &i in &split.train {
+            let x = &enc.matrix[i];
+            let logits = forward_logits(&w, x, n_feat);
+            let probs = softmax(&logits);
+            epoch_loss += -(probs[y[i]].max(1e-12)).ln();
+            for k in 0..n_classes {
+                let err = probs[k] - if k == y[i] { 1.0 } else { 0.0 };
+                for j in 0..n_feat {
+                    grad[k][j] += err * x[j];
+                }
+                grad[k][n_feat] += err; // bias
+            }
+        }
+        for k in 0..n_classes {
+            for j in 0..=n_feat {
+                let mut g = grad[k][j] / train_n;
+                if j < n_feat {
+                    g += L2_LAMBDA * w[k][j]; // weight decay (not on bias)
+                }
+                w[k][j] -= LEARNING_RATE * g;
+            }
+        }
+        loss_curve.push(epoch_loss / train_n);
+    }
+
+    let pred: Vec<usize> = split
+        .holdout
+        .iter()
+        .map(|&i| {
+            let logits = forward_logits(&w, &enc.matrix[i], n_feat);
+            argmax(&logits)
+        })
+        .collect();
+    Scores::classification(classification_metrics(truth, &pred, n_classes))
 }
 
 fn forward_logits(w: &[Vec<f64>], x: &[f64], n_feat: usize) -> Vec<f64> {
@@ -711,6 +824,7 @@ fn classification_metrics(truth: &[usize], pred: &[usize], n_classes: usize) -> 
 // ----------------------------------------------------------------------------
 
 fn train_regression(
+    training: &Training,
     enc: &Encoded,
     targets: &[&str],
     split: &Split,
@@ -724,97 +838,51 @@ fn train_regression(
             anyhow::anyhow!("regression target '{}' has non-numeric values", target_col)
         })?;
 
-    let n_feat = enc.feature_names.len();
-
-    // --- Mean baseline ---
-    let baseline_start = std::time::Instant::now();
-    let train_mean = {
-        let s: f64 = split.train.iter().map(|&i| y[i]).sum();
-        s / split.train.len() as f64
-    };
-    let holdout_truth: Vec<f64> = split.holdout.iter().map(|&i| y[i]).collect();
-    let baseline_pred: Vec<f64> = holdout_truth.iter().map(|_| train_mean).collect();
-    let (b_rmse, b_r2) = regression_metrics(&holdout_truth, &baseline_pred);
-    let baseline_secs = baseline_start.elapsed().as_secs_f64();
-
-    // --- Linear regression via full-batch gradient descent ---
-    let lin_start = std::time::Instant::now();
-    let mut w = vec![0.0f64; n_feat + 1]; // last = bias
-    let train_n = split.train.len() as f64;
+    let truth: Vec<f64> = split.holdout.iter().map(|&i| y[i]).collect();
     let mut loss_curve: Vec<f64> = Vec::with_capacity(GD_ITERS);
 
-    for _iter in 0..GD_ITERS {
-        let mut grad = vec![0.0f64; n_feat + 1];
-        let mut mse = 0.0f64;
-        for &i in &split.train {
-            let x = &enc.matrix[i];
-            let mut pred = w[n_feat];
-            for j in 0..n_feat {
-                pred += w[j] * x[j];
-            }
-            let err = pred - y[i];
-            mse += err * err;
-            for j in 0..n_feat {
-                grad[j] += err * x[j];
-            }
-            grad[n_feat] += err;
-        }
-        for j in 0..=n_feat {
-            let mut g = grad[j] / train_n;
-            if j < n_feat {
-                g += L2_LAMBDA * w[j];
-            }
-            w[j] -= LEARNING_RATE * g;
-        }
-        loss_curve.push(mse / train_n);
-    }
-
-    let lin_pred: Vec<f64> = split
-        .holdout
-        .iter()
-        .map(|&i| {
-            let x = &enc.matrix[i];
-            let mut pred = w[n_feat];
-            for j in 0..n_feat {
-                pred += w[j] * x[j];
-            }
-            pred
-        })
-        .collect();
-    let (lin_rmse, lin_r2) = regression_metrics(&holdout_truth, &lin_pred);
-    let lin_secs = lin_start.elapsed().as_secs_f64();
-
     let mut leaderboard = vec![
-        LeaderboardEntry {
-            model_name: "Regresja liniowa".to_string(),
-            framework: "rust-linreg".to_string(),
-            accuracy: None,
-            f1_macro: None,
-            rmse: Some(lin_rmse),
-            r2: Some(lin_r2),
-            train_secs: lin_secs,
-        },
-        LeaderboardEntry {
-            model_name: "Średnia (baseline)".to_string(),
-            framework: "rust-baseline".to_string(),
-            accuracy: None,
-            f1_macro: None,
-            rmse: Some(b_rmse),
-            r2: Some(b_r2),
-            train_secs: baseline_secs,
-        },
+        run_model(
+            training,
+            "tentaflow/LinearRegression",
+            "Regresja liniowa",
+            "rust-linreg",
+            &gradient_descent(),
+            || Ok(fit_linear(enc, &y, split, &truth, &mut loss_curve)),
+        )??,
+        run_model(
+            training,
+            "tentaflow/Mean",
+            "Średnia (baseline)",
+            "rust-baseline",
+            "training mean",
+            || Ok(fit_mean(&y, split, &truth)),
+        )??,
     ];
 
     // smartcore - drzewo i las regresyjny na tym samym splicie; bledy fit pomijamy.
     if let Some(x_train) = dense_from_indices(enc, &split.train) {
         let y_train: Vec<f64> = split.train.iter().map(|&i| y[i]).collect();
-        let truth = &holdout_truth;
 
-        match fit_tree_regressor(&x_train, &y_train, enc, split, truth) {
+        match run_model(
+            training,
+            "smartcore/DecisionTreeRegressor",
+            "Drzewo decyzyjne",
+            SMARTCORE_FRAMEWORK,
+            &smartcore_tree(),
+            || fit_tree_regressor(&x_train, &y_train, enc, split, &truth),
+        )? {
             Ok(entry) => leaderboard.push(entry),
             Err(e) => tracing::warn!(error = %e, "smartcore decision tree (regression) skipped"),
         }
-        match fit_forest_regressor(&x_train, &y_train, enc, split, truth) {
+        match run_model(
+            training,
+            "smartcore/RandomForestRegressor",
+            "Las losowy",
+            SMARTCORE_FRAMEWORK,
+            &smartcore_forest(),
+            || fit_forest_regressor(&x_train, &y_train, enc, split, &truth),
+        )? {
             Ok(entry) => leaderboard.push(entry),
             Err(e) => tracing::warn!(error = %e, "smartcore random forest (regression) skipped"),
         }
@@ -848,6 +916,66 @@ fn train_regression(
         best_model_name,
         best_loss_curve,
     })
+}
+
+/// Mean baseline.
+fn fit_mean(y: &[f64], split: &Split, truth: &[f64]) -> Scores {
+    let sum: f64 = split.train.iter().map(|&i| y[i]).sum();
+    let pred = vec![sum / split.train.len() as f64; truth.len()];
+    Scores::regression(regression_metrics(truth, &pred))
+}
+
+/// Linear regression via full-batch gradient descent.
+fn fit_linear(
+    enc: &Encoded,
+    y: &[f64],
+    split: &Split,
+    truth: &[f64],
+    loss_curve: &mut Vec<f64>,
+) -> Scores {
+    let n_feat = enc.feature_names.len();
+    let mut w = vec![0.0f64; n_feat + 1]; // last = bias
+    let train_n = split.train.len() as f64;
+
+    for _iter in 0..GD_ITERS {
+        let mut grad = vec![0.0f64; n_feat + 1];
+        let mut mse = 0.0f64;
+        for &i in &split.train {
+            let x = &enc.matrix[i];
+            let mut pred = w[n_feat];
+            for j in 0..n_feat {
+                pred += w[j] * x[j];
+            }
+            let err = pred - y[i];
+            mse += err * err;
+            for j in 0..n_feat {
+                grad[j] += err * x[j];
+            }
+            grad[n_feat] += err;
+        }
+        for j in 0..=n_feat {
+            let mut g = grad[j] / train_n;
+            if j < n_feat {
+                g += L2_LAMBDA * w[j];
+            }
+            w[j] -= LEARNING_RATE * g;
+        }
+        loss_curve.push(mse / train_n);
+    }
+
+    let pred: Vec<f64> = split
+        .holdout
+        .iter()
+        .map(|&i| {
+            let x = &enc.matrix[i];
+            let mut pred = w[n_feat];
+            for j in 0..n_feat {
+                pred += w[j] * x[j];
+            }
+            pred
+        })
+        .collect();
+    Scores::regression(regression_metrics(truth, &pred))
 }
 
 /// Root-mean-squared error and coefficient of determination (R^2).
@@ -929,28 +1057,19 @@ fn fit_tree_classifier(
     enc: &Encoded,
     split: &Split,
     truth: &[usize],
-) -> Result<LeaderboardEntry> {
-    let start = std::time::Instant::now();
+) -> Result<Scores> {
     // Pojedyncze drzewo jest deterministyczne (brak losowego samplingu cech),
     // ale ustawiamy seed jawnie dla powtarzalnosci tie-breakow w splitach.
     let mut params = DecisionTreeClassifierParameters::default().with_max_depth(TREE_MAX_DEPTH);
     params.seed = Some(SMARTCORE_SEED);
     let model = DecisionTreeClassifier::fit(x_train, &y_train.to_vec(), params)
         .map_err(|e| anyhow::anyhow!("smartcore tree fit failed: {e}"))?;
-    let (acc, f1) = score_classifier(enc, split, n_classes, truth, |x| {
+    let metrics = score_classifier(enc, split, n_classes, truth, |x| {
         model
             .predict(x)
             .map_err(|e| anyhow::anyhow!("smartcore tree predict failed: {e}"))
     })?;
-    Ok(LeaderboardEntry {
-        model_name: "Drzewo decyzyjne".to_string(),
-        framework: SMARTCORE_FRAMEWORK.to_string(),
-        accuracy: Some(acc),
-        f1_macro: Some(f1),
-        rmse: None,
-        r2: None,
-        train_secs: start.elapsed().as_secs_f64(),
-    })
+    Ok(Scores::classification(metrics))
 }
 
 fn fit_forest_classifier(
@@ -960,28 +1079,19 @@ fn fit_forest_classifier(
     enc: &Encoded,
     split: &Split,
     truth: &[usize],
-) -> Result<LeaderboardEntry> {
-    let start = std::time::Instant::now();
+) -> Result<Scores> {
     let params = RandomForestClassifierParameters::default()
         .with_n_trees(RF_N_TREES)
         .with_max_depth(TREE_MAX_DEPTH)
         .with_seed(SMARTCORE_SEED);
     let model = RandomForestClassifier::fit(x_train, &y_train.to_vec(), params)
         .map_err(|e| anyhow::anyhow!("smartcore forest fit failed: {e}"))?;
-    let (acc, f1) = score_classifier(enc, split, n_classes, truth, |x| {
+    let metrics = score_classifier(enc, split, n_classes, truth, |x| {
         model
             .predict(x)
             .map_err(|e| anyhow::anyhow!("smartcore forest predict failed: {e}"))
     })?;
-    Ok(LeaderboardEntry {
-        model_name: "Las losowy".to_string(),
-        framework: SMARTCORE_FRAMEWORK.to_string(),
-        accuracy: Some(acc),
-        f1_macro: Some(f1),
-        rmse: None,
-        r2: None,
-        train_secs: start.elapsed().as_secs_f64(),
-    })
+    Ok(Scores::classification(metrics))
 }
 
 fn fit_tree_regressor(
@@ -990,26 +1100,17 @@ fn fit_tree_regressor(
     enc: &Encoded,
     split: &Split,
     truth: &[f64],
-) -> Result<LeaderboardEntry> {
-    let start = std::time::Instant::now();
+) -> Result<Scores> {
     let mut params = DecisionTreeRegressorParameters::default().with_max_depth(TREE_MAX_DEPTH);
     params.seed = Some(SMARTCORE_SEED);
     let model = DecisionTreeRegressor::fit(x_train, &y_train.to_vec(), params)
         .map_err(|e| anyhow::anyhow!("smartcore tree regressor fit failed: {e}"))?;
-    let (rmse, r2) = score_regressor(enc, split, truth, |x| {
+    let metrics = score_regressor(enc, split, truth, |x| {
         model
             .predict(x)
             .map_err(|e| anyhow::anyhow!("smartcore tree regressor predict failed: {e}"))
     })?;
-    Ok(LeaderboardEntry {
-        model_name: "Drzewo decyzyjne".to_string(),
-        framework: SMARTCORE_FRAMEWORK.to_string(),
-        accuracy: None,
-        f1_macro: None,
-        rmse: Some(rmse),
-        r2: Some(r2),
-        train_secs: start.elapsed().as_secs_f64(),
-    })
+    Ok(Scores::regression(metrics))
 }
 
 fn fit_forest_regressor(
@@ -1018,26 +1119,17 @@ fn fit_forest_regressor(
     enc: &Encoded,
     split: &Split,
     truth: &[f64],
-) -> Result<LeaderboardEntry> {
-    let start = std::time::Instant::now();
+) -> Result<Scores> {
     let params = RandomForestRegressorParameters::default()
         .with_n_trees(RF_N_TREES as usize)
         .with_max_depth(TREE_MAX_DEPTH)
         .with_seed(SMARTCORE_SEED);
     let model = RandomForestRegressor::fit(x_train, &y_train.to_vec(), params)
         .map_err(|e| anyhow::anyhow!("smartcore forest regressor fit failed: {e}"))?;
-    let (rmse, r2) = score_regressor(enc, split, truth, |x| {
+    let metrics = score_regressor(enc, split, truth, |x| {
         model
             .predict(x)
             .map_err(|e| anyhow::anyhow!("smartcore forest regressor predict failed: {e}"))
     })?;
-    Ok(LeaderboardEntry {
-        model_name: "Las losowy".to_string(),
-        framework: SMARTCORE_FRAMEWORK.to_string(),
-        accuracy: None,
-        f1_macro: None,
-        rmse: Some(rmse),
-        r2: Some(r2),
-        train_secs: start.elapsed().as_secs_f64(),
-    })
+    Ok(Scores::regression(metrics))
 }

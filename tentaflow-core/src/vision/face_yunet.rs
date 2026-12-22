@@ -78,6 +78,7 @@ pub(crate) struct StrideOutputs<'a> {
 /// Loaded YuNet detector: one ort session pool, `&self` detect (the pool is
 /// internally concurrent), shared by every privacy camera.
 pub struct YuNetDetector {
+    pub(crate) version: crate::inference::artifact::Version,
     pool: crate::vision::ort_common::SessionPool,
 }
 
@@ -108,7 +109,10 @@ impl YuNetDetector {
             onnx_path.display(),
             pool.len()
         );
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            version: crate::inference::artifact::Version::measure(&onnx_path)?,
+        })
     }
 
     /// Number of pooled ort sessions.

@@ -220,6 +220,7 @@ async fn decompose(
             5,
             1800,
         ) as u64),
+        task_kind: None,
     };
     let response = model_call::chat(
         node,

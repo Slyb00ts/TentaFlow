@@ -129,7 +129,7 @@ public class PaddleOCREncoder: Module {
 
     /// Pojedynczy obraz: grid (gh, gw), N = gh*gw. Buduje 2D rope i przepuszcza
     /// przez warstwy (pelna uwaga).
-    public func callAsFunction(_ hidden: MLXArray, gridH: Int, gridW: Int) -> MLXArray {
+    public func callAsFunction(_ hidden: MLXArray, gridH: Int, gridW: Int) throws -> MLXArray {
         let n = gridH * gridW
         // height/width position ids (t=1): hids = idx // w, wids = idx % w
         var hids = [Int32](); hids.reserveCapacity(n)
@@ -151,6 +151,9 @@ public class PaddleOCREncoder: Module {
         var h = hidden
         for layer in layers {
             h = layer(h, ropeCos: cos, ropeSin: sin)
+            // The whole tower in one evaluation queues seconds of GPU work and holds its memory,
+            // and a failure is noticed only after the layers behind it ran on broken values.
+            try checkedEval(h)
         }
         return h
     }
@@ -190,8 +193,14 @@ public class PaddleOCRVisionEmbeddings: Module {
         if side == gridH && side == gridW {
             return table.reshaped(1, gridH * gridW, hiddenSize)
         }
+        // Upsample truncates side * scale, and for some grids (58, 116, 126) the rounded quotient
+        // falls one row short of the picture.
+        let scale = { (grid: Int) -> Float in
+            let exact = Float(grid) / Float(side)
+            return Int(exact * Float(side)) < grid ? exact.nextUp : exact
+        }
         let up = Upsample(
-            scaleFactor: [Float(gridH) / Float(side), Float(gridW) / Float(side)],
+            scaleFactor: [scale(gridH), scale(gridW)],
             mode: .linear(alignCorners: false)
         )
         let resized = up(table)  // [1, gh, gw, D]
@@ -225,9 +234,9 @@ public class NaViTVisionEncoder: Module {
     }
 
     /// Zwraca per-patch features [1, N, D] (sciezka VLM).
-    public func getImageFeatures(_ pixelValues: MLXArray, gridH: Int, gridW: Int) -> MLXArray {
+    public func getImageFeatures(_ pixelValues: MLXArray, gridH: Int, gridW: Int) throws -> MLXArray {
         var h = embeddings(pixelValues, gridH: gridH, gridW: gridW)
-        h = encoder(h, gridH: gridH, gridW: gridW)
+        h = try encoder(h, gridH: gridH, gridW: gridW)
         h = postLayerNorm(h)
         return h
     }

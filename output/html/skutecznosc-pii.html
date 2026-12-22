@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PII w polskich wiadomościach z zagranicznymi nazwiskami</title>
+  <style>
+    * { box-sizing: border-box }
+    :root { color-scheme: light dark; --text: var(--foreground,CanvasText); --sub: var(--muted-foreground,GrayText); --rule: var(--border, color-mix(in srgb, currentColor 18%, transparent)); --ink: var(--chart-1,#348eab); --warm: var(--warning,#b67a27) }
+    html, body { margin: 0 }
+    body { font: 13px/1.45 var(--font-sans,system-ui),sans-serif; color: var(--text); font-variant-numeric: tabular-nums }
+    main { min-width: 0 }
+    p { margin: 0 }
+    .note, .caption, .head, .name span, .mob { color: var(--sub) }
+    .caption { line-height: 1.5; margin: 0 0 14px; font-size: 13px }
+    strong, b { font-weight: 630 }
+    strong { color: var(--text) }
+    .row, .head { display: grid; grid-template-columns: minmax(160px,1.58fr) minmax(116px,1.45fr) minmax(76px,.72fr) minmax(88px,.82fr) minmax(56px,.6fr); align-items: center; gap: 14px; text-align: right }
+    .head { font-size: 11.5px; line-height: 1.27; padding-bottom: 10px; align-items: end }
+    .row { border-top: 1px solid var(--rule); padding: 10px 0 }
+    .head div:first-child, .head div:nth-child(2), .name { text-align: left }
+    .head div:nth-child(3)::before, .head div:nth-child(4)::before { display: block; content: ''; margin-bottom: 1px }
+    .name { font-weight: 570; line-height: 1.35 }
+    .name span { display: block; font-size: 11.5px; font-weight: 430; margin-top: 2px }
+    .stat { display: grid; grid-template-columns: 1fr 47px; align-items: center; gap: 7px }
+    .bars { height: 9px; background: color-mix(in srgb,var(--text) 10%,transparent); border-radius: 2px; position: relative }
+    .bars i { display: block; height: 9px; border-radius: 2px; background: var(--ink) }
+    .bars::after { content: ''; position: absolute; top: -3px; bottom: -3px; right: .5%; width: 1px; background: var(--text); opacity: .8 }
+    .mob { display: none }
+    .note { border-top: 1px solid var(--rule); padding-top: 10px; font-size: 12px; line-height: 1.55 }
+    .binary { margin-top: 9px; font-size: 12.5px; line-height: 1.55 }
+    .err b, .over b { font-weight: 500 }
+    @media(max-width: 570px) {
+      .head { display: none }
+      .caption { margin-bottom: 11px }
+      .row { grid-template-columns: 1fr 1.3fr .8fr; gap: 7px 8px; padding: 12px 0 10px }
+      .name { grid-column: 1/-1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 5px }
+      .name span { font-size: 11px }
+      .stat { grid-column: 1/-1 }
+      .mob { display: block; font-size: 10.5px; line-height: 1.35 }
+      .err, .over, .ok { text-align: left }
+      .row b { display: block; font-size: 13px; margin-top: 1px }
+      .stat b { margin-top: 0 }
+      .note, .binary { font-size: 12px }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <p class="caption"><strong>1000 krótkich polskich wiadomości z zagranicznymi nazwiskami.</strong> Słupki pokazują, w ilu wiadomościach ukryto wszystkie dane. Kreska oznacza próg 99,5%. Dopuszczalne jest do 5 wiadomości z pominięciem i 0 ze zmianą poza PII.</p>
+  <div class="head"><div>Detektor</div><div>Ukryto wszystkie dane</div><div>Z pominięciem</div><div>Ze zmianą<br>poza PII</div><div>Bez<br>błędu</div></div>
+  <div role="list" aria-label="Wyniki testu na danych syntetycznych">
+  <div class="row" role="listitem">
+    <div class="name">BardsAI v2 + GLiNER2 PL<span>HerBERT i reguły</span></div>
+    <div class="stat"><div class="bars" aria-hidden="true"><i style="width:99.4%"></i></div><b>99,4%</b></div>
+    <div class="err"><span class="mob">Z pominięciem</span><b>6</b></div>
+    <div class="over"><span class="mob">Zmieniono poza PII</span><b>12</b></div>
+    <div class="ok"><span class="mob">Bez błędu</span><b>982</b></div>
+  </div>
+  <div class="row" role="listitem">
+    <div class="name">BardsAI v2<span>wielojęzyczny</span></div>
+    <div class="stat"><div class="bars" aria-hidden="true"><i style="width:97.8%"></i></div><b>97,8%</b></div>
+    <div class="err"><span class="mob">Z pominięciem</span><b>22</b></div>
+    <div class="over"><span class="mob">Zmieniono poza PII</span><b>4</b></div>
+    <div class="ok"><span class="mob">Bez błędu</span><b>974</b></div>
+  </div>
+  <div class="row" role="listitem">
+    <div class="name">PII Guard NER<span>watt-mind</span></div>
+    <div class="stat"><div class="bars" aria-hidden="true"><i style="width:95.0%"></i></div><b>95,0%</b></div>
+    <div class="err"><span class="mob">Z pominięciem</span><b>50</b></div>
+    <div class="over"><span class="mob">Zmieniono poza PII</span><b>10</b></div>
+    <div class="ok"><span class="mob">Bez błędu</span><b>940</b></div>
+  </div>
+  <div class="row" role="listitem">
+    <div class="name">Privacy Filter z polskim<span>adaptacja emiemimi</span></div>
+    <div class="stat"><div class="bars" aria-hidden="true"><i style="width:72.0%"></i></div><b>72,0%</b></div>
+    <div class="err"><span class="mob">Z pominięciem</span><b>280</b></div>
+    <div class="over"><span class="mob">Zmieniono poza PII</span><b>100</b></div>
+    <div class="ok"><span class="mob">Bez błędu</span><b>647</b></div>
+  </div>
+  <div class="row" role="listitem">
+    <div class="name">OpenAI Privacy Filter<span>ONNX INT8</span></div>
+    <div class="stat"><div class="bars" aria-hidden="true"><i style="width:69.2%"></i></div><b>69,2%</b></div>
+    <div class="err"><span class="mob">Z pominięciem</span><b>308</b></div>
+    <div class="over"><span class="mob">Zmieniono poza PII</span><b>182</b></div>
+    <div class="ok"><span class="mob">Bez błędu</span><b>527</b></div>
+  </div>
+  <div class="row" role="listitem">
+    <div class="name">OpenAI Privacy Filter<span>oryginalne wagi i kod</span></div>
+    <div class="stat"><div class="bars" aria-hidden="true"><i style="width:68.8%"></i></div><b>68,8%</b></div>
+    <div class="err"><span class="mob">Z pominięciem</span><b>312</b></div>
+    <div class="over"><span class="mob">Zmieniono poza PII</span><b>175</b></div>
+    <div class="ok"><span class="mob">Bez błędu</span><b>529</b></div>
+  </div>
+  </div>
+  <p class="note">Wyniki dotyczą danych syntetycznych. Jedna wiadomość może zawierać oba rodzaje błędów. Ostatnia kolumna uwzględnia wyłącznie wiadomości bez obu błędów.</p>
+  <p class="binary"><strong>IBM Granite · osobna próba.</strong> Adapter ocenia tylko obecność PII. Przeoczył 13 z 360 wiadomości z danymi i zgłosił 26 z 212 czystych.</p>
+</main>
+</body>
+</html>

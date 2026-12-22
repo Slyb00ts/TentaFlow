@@ -23,8 +23,7 @@
 //                 steps that ran inside it, or parallel branches - get
 //                 separate rows,
 //     turn        turn_start → turn_end, drawn as a boundary by the widget.
-//                 A row after a turn_end belongs to no turn: each stretch of a
-//                 run (before, inside and after its turns) is a `segment`.
+//                 Turn membership follows the recorded call chain, since turns may overlap.
 //   An opener with no closer among the loaded rows keeps `duration: null`, so
 //   the widget draws a start marker instead of a bar. No end is ever guessed,
 //   substituted with "now", or dropped.
@@ -33,13 +32,23 @@
 //   kinds, not screen chrome - the same event reads the same on every host.
 // =============================================================================
 
+import { linkInvocations } from './event-lineage.js';
 import { I18n } from '/js/i18n.js';
+import { protectionStop } from '/js/lib/protection-stop.js';
+import { describeTool } from '/js/lib/tool-names.js';
 
 function t(key, vars) { return I18n.t(`events.${key}`, vars ?? null); }
 
 // -----------------------------------------------------------------------------
 // Wire rows
 // -----------------------------------------------------------------------------
+
+// A label left as the builder first wrote it only repeats the type, and a type
+// is said in the reader's language.
+function givenLabel(label, payload) {
+  const type = payload?.step ?? payload?.stage;
+  return label && label.toLowerCase().replaceAll(' ', '_') !== type ? label : null;
+}
 
 export function normalizeRow(raw) {
   const runId = String(raw.runId ?? '');
@@ -75,14 +84,13 @@ export function normalizeRow(raw) {
     // of an agent's inner flow has neither; `parentName` (deriveTimeline) then
     // says which agent it ran inside.
     flowBlock: raw.flowBlock === true,
-    nodeLabel: raw.nodeLabel ?? null,
+    nodeLabel: givenLabel(raw.nodeLabel, payload),
     parentName: null,
     callId: raw.callId ?? null,
     payload,
     payloadJson,
     // Filled by deriveTimeline().
     turn: null,
-    segment: 0,
     bandId: null,
     durationMs: null,
   };
@@ -106,8 +114,9 @@ function truncate(text, max = 160) {
 }
 
 /** A block type in the reader's language; the raw type when it has no name. */
-function blockTypeName(type) {
+export function blockTypeName(type) {
   if (!type) return '';
+  if (type === 'loop_region') return t('tree_loop');
   const key = `flows.node_names.${type}`;
   const name = I18n.t(key);
   return name && name !== key ? name : type;
@@ -119,13 +128,19 @@ function stepType(row) {
   return row.kind === 'error' ? p.stage : p.step;
 }
 
+/** Why a step failed: a stop by data protection in the reader's words, any other error as recorded. */
+export function failureMessage(row) {
+  const message = String(row.payload?.message ?? '');
+  return protectionStop(message) || message;
+}
+
 /**
  * A step named for a person: the block's own label, else its type, prefixed
  * with the agent it ran inside. A node id (`m1`, `k1`) is never the name - it
  * repeats in every agent and says nothing.
  */
 export function stepName(row) {
-  const own = row.nodeLabel || blockTypeName(stepType(row)) || row.nodeId || '';
+  const own = row.nodeLabel || blockTypeName(stepType(row)) || t('unknown_step');
   return row.parentName ? `${row.parentName} › ${own}` : own;
 }
 
@@ -139,7 +154,7 @@ export function rowName(row) {
       return p.model ?? '';
     case 'tool_call':
     case 'tool_result':
-      return p.name ?? row.callId ?? '';
+      return describeTool(p.name).name || t('unknown_tool');
     case 'step_start':
     case 'step_end':
     case 'error':
@@ -149,11 +164,13 @@ export function rowName(row) {
   }
 }
 
-const FINISH_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+// How a step, a turn or a whole run ended, whichever word its writer used.
+const CLOSINGS = { ok: 'completed', completed: 'completed', error: 'failed', failed: 'failed', cancelled: 'cancelled', skipped: 'skipped' };
+export const closing = (status) => CLOSINGS[status] ?? null;
 
-/** The label of a `request_finished` status; an unknown status stays visible as text. */
-export function finishStatusLabel(status) {
-  return FINISH_STATUSES.has(status) ? t(`status_${status}`) : String(status ?? '');
+/** The words for a closing status; an unknown one stays visible as text. */
+export function closingLabel(status) {
+  return closing(status) ? t(`status_${closing(status)}`) : String(status ?? '');
 }
 
 /**
@@ -183,7 +200,7 @@ function assistantBody(p) {
   const body = p.body;
   if (!body || typeof body !== 'object') return '';
   if (typeof body.text === 'string') return truncate(body.text);
-  if (typeof body.omitted === 'string') return t('body_omitted', { reason: body.omitted });
+  if (typeof body.omitted === 'string') return t('body_omitted');
   return '';
 }
 
@@ -198,19 +215,14 @@ export function rowDetail(row) {
   const p = row.payload ?? {};
   switch (row.kind) {
     case 'request_started':
-      return [p.service_type, p.modality, row.flowName].filter(Boolean).join(' · ');
-    case 'first_token':
-      return t('detail_first_token');
+      return row.flowName ?? '';
     case 'assistant_message': {
       const parts = [assistantBody(p)];
       if (typeof p.tokens === 'number') parts.push(t('detail_tokens', { count: p.tokens }));
       return parts.filter(Boolean).join(' · ');
     }
-    case 'tool_call': {
-      const parts = [toolArguments(p)];
-      if (row.callId) parts.push(t('detail_call', { id: row.callId }));
-      return parts.filter(Boolean).join(' · ');
-    }
+    case 'tool_call':
+      return toolArguments(p);
     case 'tool_result': {
       const status = p.ok === false ? t('result_failed') : t('result_ok');
       return [status, truncate(p.summary ?? '')].filter(Boolean).join(' · ');
@@ -219,15 +231,13 @@ export function rowDetail(row) {
       return row.nodeLabel ? blockTypeName(p.step) : '';
     case 'step_end':
       // The type only where the name is the block's own label, not the type.
-      return [row.nodeLabel ? blockTypeName(p.step) : null, p.status].filter(Boolean).join(' · ');
+      return [row.nodeLabel ? blockTypeName(p.step) : null, closingLabel(p.status)].filter(Boolean).join(' · ');
     case 'turn_start':
       return t('detail_turn', { turn: p.turn ?? '?' });
     case 'turn_end':
-      return [t('detail_turn', { turn: p.turn ?? '?' }), p.status].filter(Boolean).join(' · ');
+      return [t('detail_turn', { turn: p.turn ?? '?' }), closingLabel(p.status)].filter(Boolean).join(' · ');
     case 'error':
-      return [p.stage, truncate(p.message ?? '')].filter(Boolean).join(' · ');
-    case 'request_finished':
-      return finishStatusLabel(p.status);
+      return [blockTypeName(p.stage), truncate(failureMessage(row))].filter(Boolean).join(' · ');
     default:
       return '';
   }
@@ -250,6 +260,8 @@ function newBand(row, lane, name) {
     actor: actorLabel(row),
     actorKind: row.actorKind,
     name,
+    // The technical key behind a tool's name; empty when the name is the key.
+    toolKey: '',
     detail: rowDetail(row),
     turn: row.turn,
     ttft: null,
@@ -279,13 +291,11 @@ export function deriveTimeline(rows) {
   const records = [];
   for (const runRows of byRun.values()) {
     runRows.sort((a, b) => a.seq - b.seq);
-    let turn = null;
-    let turnStart = null;
-    let segment = 0;
     let request = null;
     const openTools = new Map();
     const openSteps = new Map();
-    const openAgents = [];
+    linkInvocations(runRows);
+    const byKey = new Map(runRows.map((row) => [row.key, row]));
     const stepBands = [];
     // The closing rule is decided per run, before the walk: a run that has a
     // request_finished row is closed by it alone.
@@ -293,27 +303,18 @@ export function deriveTimeline(rows) {
 
     for (const row of runRows) {
       const p = row.payload ?? {};
-      if (row.kind === 'turn_start') {
-        turn = p.turn ?? null;
-        turnStart = row;
-        segment += 1;
+      const parent = byKey.get(row.parentKey);
+      const opening = byKey.get(row.startKey);
+      if (opening?.kind === 'step_start') {
+        row.flowBlock = opening.flowBlock;
+        row.nodeLabel = opening.nodeLabel;
       }
-      row.turn = turn;
-      row.segment = segment;
-
-      // A step that is not a block of the run's flow ran inside the agent
-      // block open at that moment.
-      const isStep = row.kind === 'step_start' || row.kind === 'step_end' || (row.kind === 'error' && row.nodeId);
-      if (isStep && !row.flowBlock && openAgents.length) {
-        row.parentName = openAgents[openAgents.length - 1].name;
-      }
-      if (row.flowBlock && stepType(row) === 'agent') {
-        if (row.kind === 'step_start') {
-          openAgents.push({ nodeId: row.nodeId, name: stepName(row) });
-        } else if (isStep) {
-          const at = openAgents.findLastIndex((a) => a.nodeId === row.nodeId);
-          if (at >= 0) openAgents.splice(at, 1);
-        }
+      row.turn = row.kind === 'turn_start' || row.kind === 'turn_end'
+        ? p.turn ?? null : opening?.turn ?? parent?.turn ?? null;
+      if (parent) {
+        if (parent.kind === 'turn_start') row.parentName = t('tree_turn', { n: parent.turn });
+        else if (parent.kind === 'tool_call') row.parentName = rowName(parent);
+        else row.parentName = parent.nodeLabel || blockTypeName(stepType(parent));
       }
 
       switch (row.kind) {
@@ -327,15 +328,27 @@ export function deriveTimeline(rows) {
           break;
         }
         case 'first_token': {
-          if (request) {
+          const generating = openSteps.get(row.parentKey);
+          if (generating) {
+            generating.ttft = row.atMs - generating.start;
+            row.bandId = generating.id;
+            row.durationMs = generating.ttft;
+          }
+          if (request && request.ttft === null) {
             request.ttft = row.atMs - request.start;
-            row.bandId = request.id;
-            row.durationMs = request.ttft;
+            if (!generating) {
+              row.bandId = request.id;
+              row.durationMs = request.ttft;
+            }
           }
           break;
         }
         case 'assistant_message': {
-          if (request) {
+          const generating = openSteps.get(row.parentKey);
+          if (generating) {
+            row.bandId = generating.id;
+            row.durationMs = row.atMs - generating.start - (generating.ttft ?? 0);
+          } else if (request) {
             const span = row.atMs - request.start;
             row.bandId = request.id;
             // The decode leg when a first_token was recorded, otherwise the
@@ -349,22 +362,21 @@ export function deriveTimeline(rows) {
           break;
         }
         case 'tool_call': {
-          const band = newBand(row, 'tools', p.name ?? t('unknown_tool'));
+          const band = newBand(row, 'tools', rowName(row));
+          band.toolKey = describeTool(p.name).key;
           records.push(band);
           row.bandId = band.id;
-          // No call_id means no way to pair it - the band stays open rather
-          // than borrowing the end of a same-named call.
-          if (row.callId) openTools.set(row.callId, band);
+          openTools.set(row.key, band);
           break;
         }
         case 'tool_result': {
-          const band = row.callId ? openTools.get(row.callId) : null;
+          const band = openTools.get(row.startKey);
           if (band) {
             band.duration = row.atMs - band.start;
             band.error = p.ok === false;
             row.bandId = band.id;
             row.durationMs = band.duration;
-            openTools.delete(row.callId);
+            openTools.delete(row.startKey);
           }
           break;
         }
@@ -373,30 +385,22 @@ export function deriveTimeline(rows) {
           records.push(band);
           stepBands.push(band);
           row.bandId = band.id;
-          const stepKey = row.nodeId ?? p.step;
-          if (stepKey) openSteps.set(stepKey, band);
+          openSteps.set(row.key, band);
           break;
         }
         case 'step_end': {
-          const stepKey = row.nodeId ?? p.step;
-          const band = stepKey ? openSteps.get(stepKey) : null;
+          const band = openSteps.get(row.startKey);
           if (band) {
             band.duration = row.atMs - band.start;
             band.error = p.status === 'error' || p.status === 'failed';
             row.bandId = band.id;
             row.durationMs = band.duration;
-            openSteps.delete(stepKey);
+            openSteps.delete(row.startKey);
           }
           break;
         }
         case 'turn_end': {
-          if (turnStart && turnStart.turn === (p.turn ?? null)) {
-            row.durationMs = row.atMs - turnStart.atMs;
-          }
-          // What follows is outside the turn: its own stretch of the run.
-          turn = null;
-          turnStart = null;
-          segment += 1;
+          if (opening) row.durationMs = row.atMs - opening.atMs;
           break;
         }
         case 'request_finished': {
@@ -416,6 +420,15 @@ export function deriveTimeline(rows) {
           break;
         }
         case 'error': {
+          const failed = openSteps.get(row.startKey);
+          if (failed) {
+            failed.error = true;
+            failed.duration = row.atMs - failed.start;
+            row.bandId = failed.id;
+            row.durationMs = failed.duration;
+            openSteps.delete(row.startKey);
+            break;
+          }
           // Without a request_finished in the run, an error closes the open
           // request; with one it is just an event (a step failed, the run may
           // have gone on) and the run's own end decides. With no open request

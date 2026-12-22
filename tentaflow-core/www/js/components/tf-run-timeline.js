@@ -63,10 +63,10 @@ const LANES = ['model', 'messages', 'tools'];
 // Band geometry in CSS px, kept in sync with the .tf-rt__track height in
 // controls.css. Tool calls alternate between two sub-rows so two parallel
 // calls in one turn stay two visible bands instead of one overlap.
-const LANE_TOP = [8, 32, 56];
+const LANE_TOP = [16, 40, 64];
 const TOOL_STAGGER = 14;
 const BAND_H = 12;
-const TRACK_H = 82;
+const TRACK_H = 90;
 const MINIMAP_H = 22;
 
 // A band never gets thinner than this fraction of the track, otherwise a 22 ms
@@ -436,8 +436,8 @@ export class TfRunTimeline extends HTMLElement {
     this._hint = hint;
 
     // The tooltip lives on the root, not on the track: the track clips its
-    // children so the bands stay inside the view, and a tooltip clipped at the
-    // 82nd pixel would lose its last lines.
+    // children so the bands stay inside the view, and a tooltip clipped at its
+    // edge would lose its last lines.
     this._tip = document.createElement('div');
     this._tip.className = 'tf-rt__tip';
     this._tip.hidden = true;

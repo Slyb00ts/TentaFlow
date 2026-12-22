@@ -1,18 +1,10 @@
 // ===== File: lib/correlation.js - correlation id helpers shared by Events, TentaBus and Flows (TB-02.4) =====
 //
-// Pure functions: how a correlation id is shortened for a table, which
-// address each screen is reached by, and where the record that triggered a
-// bus run sits. The id is an untrusted label, so every address is built with
-// `encodeURIComponent` and every id is only ever put into text or attributes
-// through the caller's escaping.
-
-const SHORT_MAX = 16;
-
-/** "0193c7e2-5b1a-7c3e-9a40-2f6d8e1b7a55" → "0193c7e2…7a55"; short ids stay whole. */
-export function shortCorrelation(id) {
-  const text = String(id ?? '');
-  return text.length > SHORT_MAX ? `${text.slice(0, 8)}…${text.slice(-4)}` : text;
-}
+// Pure functions: what a correlation filter holds, which address each screen
+// is reached by, and where the record that triggered a bus run sits. The id is
+// an untrusted label, so every address is built with `encodeURIComponent` and
+// every id is only ever put into text or attributes through the caller's
+// escaping.
 
 /** The text a filter input holds, or `null` when it names no correlation. */
 export function normalizeCorrelation(text) {

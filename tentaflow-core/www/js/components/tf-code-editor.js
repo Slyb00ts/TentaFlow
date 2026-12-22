@@ -13,8 +13,9 @@
 //   highlights) is custom, which is what makes folding + virtualization exact.
 //
 //   Attributes: language (python|javascript|typescript|json|yaml|markdown|
-//     gherkin|rust|csharp|html|css|shell|toml|plain), readonly, wrap, tab-size,
-//     aria-label.
+//     gherkin|rust|csharp|html|css|shell|toml|plain), readonly, wrap (rows end
+//     at the column limit, as code wants; wrap="word": prose, a word moves to
+//     the next row whole), tab-size, aria-label.
 //   Properties: value, language, readOnly, wrap, tabSize, dirty (read-only),
 //     labels (dict of host wordings; a key it leaves out is read from
 //     the `code_editor` i18n namespace).
@@ -1242,6 +1243,19 @@ function advancePos(from, text) {
   return { line: from.line + lines.length - 1, ch: lines[lines.length - 1].length };
 }
 
+// A blank a row may end after; the no-break spaces hold their neighbours together.
+const BREAKING_SPACE = /[^\S\u00a0\u2007\u202f\ufeff]/;
+
+// Index where the character holding index `i` starts, as a reader counts them: a
+// letter with its accents or an emoji with its modifiers is one. `from` is a
+// character boundary before it. Below U+0300 nothing joins its neighbour.
+let graphemes = null;
+function characterStart(text, from, i) {
+  if (text.charCodeAt(i) < 0x300 && text.charCodeAt(i - 1) < 0x300) return i;
+  graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  return from + graphemes.segment(text.slice(from, i + 2)).containing(i - from).index;
+}
+
 function fmt(template, vars) {
   return String(template).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
 }
@@ -1603,7 +1617,9 @@ export class TfCodeEditor extends HTMLElement {
   set readOnly(v) { v ? this.setAttribute('readonly', '') : this.removeAttribute('readonly'); }
 
   get wrap() { return this.hasAttribute('wrap'); }
-  set wrap(v) { v ? this.setAttribute('wrap', '') : this.removeAttribute('wrap'); }
+  set wrap(v) { v ? this.setAttribute('wrap', v === 'word' ? 'word' : '') : this.removeAttribute('wrap'); }
+
+  get _byWord() { return this.getAttribute('wrap') === 'word'; }
 
   get tabSize() {
     const attr = parseInt(this.getAttribute('tab-size') || '', 10);
@@ -1843,7 +1859,7 @@ export class TfCodeEditor extends HTMLElement {
       for (let i = f.start + 1; i <= f.end && i < n; i++) hidden[i] = 1;
     }
     const rowStart = new Int32Array(n + 1);
-    const wrapOn = this.wrap;
+    const wrapOn = this.wrap, byWord = this._byWord;
     if (wrapOn) {
       const vw = this._scroller.clientWidth - this._gutterW - PAD_X * 2;
       this._cols = Math.max(16, Math.floor(vw / this._charW));
@@ -1851,7 +1867,10 @@ export class TfCodeEditor extends HTMLElement {
     let acc = 0;
     for (let i = 0; i < n; i++) {
       rowStart[i] = acc;
-      if (!hidden[i]) acc += wrapOn ? Math.max(1, Math.ceil(this._expandedLen(i) / this._cols)) : 1;
+      if (hidden[i]) continue;
+      if (!wrapOn) acc += 1;
+      else if (byWord) acc += this._expandedLen(i) > this._cols ? this._segments(i).breaks.length : 1;
+      else acc += Math.max(1, Math.ceil(this._expandedLen(i) / this._cols));
     }
     rowStart[n] = acc;
     this._rowStart = rowStart;
@@ -1879,9 +1898,16 @@ export class TfCodeEditor extends HTMLElement {
   _segments(lineIdx) {
     const text = this._lines[lineIdx];
     if (!this.wrap) return { breaks: [0], starts: [0] };
-    const ts = this.tabSize, cols = this._cols;
+    const ts = this.tabSize, cols = this._cols, byWord = this._byWord;
     const cached = this._segCache.get(lineIdx);
-    if (cached && cached.text === text && cached.cols === cols && cached.ts === ts) return cached;
+    if (cached && cached.text === text && cached.cols === cols && cached.ts === ts && cached.byWord === byWord) return cached;
+    const { breaks, starts } = byWord ? this._proseRows(text, cols, ts) : this._codeRows(text, cols, ts);
+    const seg = { text, cols, ts, byWord, breaks, starts };
+    this._segCache.set(lineIdx, seg);
+    return seg;
+  }
+
+  _codeRows(text, cols, ts) {
     const breaks = [0], starts = [0];
     let col = 0, abs = 0;
     for (let i = 0; i < text.length; i++) {
@@ -1890,9 +1916,49 @@ export class TfCodeEditor extends HTMLElement {
       col += w;
       abs += w;
     }
-    const seg = { text, cols, ts, breaks, starts };
-    this._segCache.set(lineIdx, seg);
-    return seg;
+    return { breaks, starts };
+  }
+
+  // A row of prose ends after its last blank, so a word is never cut while it fits
+  // a row of its own; the blank behind a word that fills the row stays on it, in
+  // the padding. Only a sequence longer than a row is cut, between two characters,
+  // and it does not leave its indentation behind as an empty row.
+  _proseRows(text, cols, ts) {
+    const breaks = [0], starts = [0];
+    let row = 0, rowAbs = 0;       // where the row starts: index, expanded column
+    let gap = 0, gapAbs = 0;       // the same behind its last blank
+    let word = false;              // the row holds more than its indentation
+    let gapWord = false;           // as it was at the last blank
+    let abs = 0;
+    const fitsRow = (from) => {
+      for (let i = from; i - from <= cols; i++) if (i >= text.length || BREAKING_SPACE.test(text[i])) return true;
+      return false;
+    };
+    for (let i = 0; i < text.length; i++) {
+      const blank = BREAKING_SPACE.test(text[i]);
+      const w = text[i] === '\t' ? ts - (abs % ts) : 1;
+      while (abs + w - rowAbs > cols && i > row && !(blank && w === 1 && abs - rowAbs === cols)) {
+        const whole = gap > row && (gapWord || fitsRow(gap));
+        const at = whole ? gap : characterStart(text, row, i);
+        if (at <= row) break;
+        rowAbs = whole ? gapAbs : abs - (i - at);
+        row = at;
+        word = i > row;
+        breaks.push(row);
+        starts.push(rowAbs);
+      }
+      abs += w;
+      if (blank) { gap = i + 1; gapAbs = abs; gapWord = word; }
+      else word = true;
+    }
+    return { breaks, starts };
+  }
+
+  // The last place for the caret on a row. Where a row ends the next one starts,
+  // and there the caret is drawn; prose rows end short of the edge, so a click or
+  // an arrow behind the last word stays before the blank that follows it.
+  _caretEnd(text, segEnd) {
+    return this._byWord && segEnd < text.length && BREAKING_SPACE.test(text[segEnd - 1]) ? segEnd - 1 : segEnd;
   }
 
   _segBreaks(lineIdx) { return this._segments(lineIdx).breaks; }
@@ -1939,7 +2005,7 @@ export class TfCodeEditor extends HTMLElement {
     const segEnd = seg + 1 < breaks.length ? breaks[seg + 1] : text.length;
     const prefixCol = this._prefixCol(line, segStart);
     // binary search for the closest column
-    let lo = segStart, hi = segEnd;
+    let lo = segStart, hi = this._caretEnd(text, segEnd);
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       const w = this._textWidth(this._expand(text.slice(segStart, mid + 1), prefixCol));
@@ -2130,8 +2196,8 @@ export class TfCodeEditor extends HTMLElement {
     const lastSeg = seg === breaks.length - 1;
     const fold = lastSeg ? this._foldAt(line) : null;
 
-    // --- text layer (rebuilt only when the line/tokens/fold changed) ---
-    const tkey = `${this._loadGen}:${line}:${seg}:${this._vers[line]}:${this._states[line]}:${fold ? fold.end : ''}`;
+    // --- text layer (rebuilt only when the line/its part/tokens/fold changed) ---
+    const tkey = `${this._loadGen}:${line}:${segStart}-${segEnd}:${this._vers[line]}:${this._states[line]}:${fold ? fold.end : ''}`;
     if (div._tkey !== tkey) {
       div._tkey = tkey;
       const txt = div._txt;
@@ -2793,7 +2859,7 @@ export class TfCodeEditor extends HTMLElement {
     const segEnd = seg + 1 < breaks.length ? breaks[seg + 1] : text.length;
     const prefixCol = this._prefixCol(line, segStart);
     const rel = x - PAD_X;
-    let lo = segStart, hi = segEnd;
+    let lo = segStart, hi = this._caretEnd(text, segEnd);
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       const w = this._textWidth(this._expand(text.slice(segStart, mid + 1), prefixCol));

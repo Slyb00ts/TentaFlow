@@ -45,6 +45,7 @@ import { showHidden } from '/js/modules/tentabus/hidden-characters.js';
 import { sentenceHtml } from '/js/modules/tentabus/hidden-notice.js';
 import { subjectTitle, subjectSub } from '/js/modules/tentabus/topic-access.js';
 import { HL7_FIELDS, HL7_IMPLICIT_FIELDS, hl7FieldLabel } from '/js/modules/tentabus/hl7-fields.js';
+import { protectionCardHtml } from '/js/modules/tentabus/topic-protection.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-table.js';
 import '/js/components/tf-alert.js';
@@ -913,6 +914,7 @@ export function ruleImpact({ who, everyone = false, saved = false, direction, fo
 function skeleton() {
   return `
     <div data-role="notice"></div>
+    <div data-role="protection" hidden></div>
     <div class="section-card">
       <div class="section-card-head">
         <div class="title">${sprite('shield')} ${escapeHtml(T('hiding.title'))} <span data-role="count"></span></div>
@@ -1094,6 +1096,9 @@ export function paintHidingSection(host, view, ctx) {
   patchHtml(host.querySelector('[data-role="notice"]'), view.notice
     ? `<tf-alert tone="${escapeAttr(view.notice.tone || 'success')}" title="${escapeAttr(view.notice.title)}" message="${escapeAttr(view.notice.text || '')}"></tf-alert>`
     : '');
+  const protection = host.querySelector('[data-role="protection"]');
+  protection.hidden = !view.protection;
+  patchHtml(protection, view.protection ? protectionCardHtml(view.protection) : '');
 
   const count = host.querySelector('[data-role="count"]');
   if (loaded) {
@@ -1138,7 +1143,7 @@ export function paintHidingSection(host, view, ctx) {
   const preview = host.querySelector('[data-role="preview"]');
   const previewOff = !previewAvailable(source);
   setAttr(preview, 'disabled', !view.access?.canRead || !loaded || previewOff);
-  setAttr(preview, 'title', !view.access?.canRead ? T('detail.preview_no_read', { name: view.topic.name }) : previewOff ? texts.preview : null);
+  setAttr(preview, 'title', !view.access?.canRead ? view.previewBlocked : previewOff ? texts.preview : null);
 
   const table = host.querySelector('[data-role="rules"]');
   table.hidden = rows.length === 0;

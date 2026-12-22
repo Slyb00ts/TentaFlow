@@ -19,7 +19,9 @@
 //
 //   `fixed` positions the bubble against the viewport, measured on every show,
 //   so a trigger inside a scrolling or clipping container (the sidebar's nav
-//   list) does not cut the bubble off.
+//   list) does not cut the bubble off. Above or under its trigger such a bubble
+//   also wraps a long text and keeps clear of the sides of the screen. A trigger
+//   with a tabindex shows it on a tap too, where there is no pointer to hover.
 // =============================================================================
 
 class TfTooltip extends HTMLElement {
@@ -147,11 +149,25 @@ class TfTooltip extends HTMLElement {
       }
     }
     const s = this._bubble.style;
-    s.left = `${left}px`;
-    s.top = `${top}px`;
+    s.left = '0px';
+    s.top = '0px';
     s.right = 'auto';
     s.bottom = 'auto';
+    s.transform = 'none';
+    // Inside a window `fixed` counts from the window (its blur makes it so), not
+    // from the viewport the trigger was measured against.
+    const origin = this._bubble.getBoundingClientRect();
+    left -= origin.left;
+    top -= origin.top;
+    s.left = `${left}px`;
+    s.top = `${top}px`;
     s.transform = transform;
+    if (this.side === 'left' || this.side === 'right') return;
+    const edge = 8;
+    const b = this._bubble.getBoundingClientRect();
+    const room = document.documentElement.clientWidth - edge;
+    const shift = Math.max(edge - b.left, Math.min(0, room - b.right));
+    if (shift) s.left = `${left + shift}px`;
   }
 
   _clearTimer() {

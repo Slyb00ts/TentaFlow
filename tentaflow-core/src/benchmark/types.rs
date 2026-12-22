@@ -178,6 +178,11 @@ impl TargetSpec {
         if self.host.trim().is_empty() {
             anyhow::bail!("target has no host");
         }
+        let base=self.base_url();
+        let url=reqwest::Url::parse(&base).map_err(|_| anyhow::anyhow!("invalid benchmark endpoint"))?;
+        anyhow::ensure!(matches!(url.scheme(),"http"|"https") && url.host().is_some() && url.username().is_empty()
+            && url.password().is_none() && url.query().is_none() && url.fragment().is_none()
+            && base.len()<=224, "benchmark endpoint must be a plain HTTP(S) base URL");
         let host = self.host_only();
         if let Ok(ip) = host.parse::<IpAddr>() {
             let blocked = match ip {

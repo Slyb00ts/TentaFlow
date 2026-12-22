@@ -6,8 +6,7 @@
 // `Transcript` / `TextDelta` / `AudioChunk` / `Done` back. The bot never picks
 // models or flows - everything is resolved from the session row.
 
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::stream::BoxStream;
@@ -25,9 +24,13 @@ use crate::db::repository::transcripts::{self as sessions_repo, SessionRow};
 use crate::db::seed::MEETING_BOT_FLOW_ID;
 use crate::db::DbPool;
 use crate::flow_engine::dispatcher::{DispatchError, FlowActor, FlowOrigin, FlowRequestMeta};
+use crate::flow_engine::dispatchers::Recognition;
 use crate::flow_engine::envelope::{ArtifactProvenance, EnvelopeDelta, FlowEnvelope, FlowValue};
+use crate::flow_engine::node_adapter::Heard;
+use crate::meeting::hearing::{self, Recognized};
 use crate::meeting::manager::{DEFAULT_LLM_ALIAS, DEFAULT_STT_ALIAS, DEFAULT_TTS_ALIAS};
-use crate::routing::transcript_store::{self, TranscriptBuilder};
+use crate::meeting::{display_name, Identity};
+use crate::routing::transcript_store::{self, TranscriptEntry};
 use crate::routing::Router;
 
 /// Identity of the sidecar that opened the reverse stream, as registered in
@@ -51,6 +54,8 @@ const EARLY_GUARD_MAX: usize = 32;
 /// EARLY_GUARD_MAX characters of text can justify, so crossing it means the
 /// flow is misbehaving and the turn is aborted instead of buffering forever.
 const HELD_AUDIO_MAX_BYTES: usize = 512 * 1024;
+/// How the LLM context names a participant Teams did not single out.
+const NOT_IDENTIFIED: &str = "not identified";
 /// How many previous utterances of the meeting go into the LLM context.
 const CONTEXT_TRANSCRIPT_ENTRIES: usize = 8;
 /// Budget of a whole turn (STT + LLM + TTS); the bot times out at 30 s for
@@ -58,12 +63,8 @@ const CONTEXT_TRANSCRIPT_ENTRIES: usize = 8;
 const TURN_DEADLINE: Duration = Duration::from_secs(120);
 /// The bot's microphone plays 16 kHz mono 16-bit PCM and nothing else.
 const BOT_PCM_RATE: u32 = 16_000;
-pub(crate) const NEMOTRON_MODEL: &str = "nemotron-3.5-asr-streaming-0.6b";
-/// Label of speech nobody could attribute.
-const UNKNOWN_SPEAKER: &str = "Nieznany";
-/// Segments in which a voice cluster was heard under one Teams name before
-/// that name is lent to the cluster's unattributed speech.
-const VOICE_NAME_MIN_VOTES: u32 = 2;
+/// Far above what 15 s of speech holds. A decoder that says more has run away.
+const MAX_HEARD_BYTES: usize = 8192;
 
 /// Result of draining the flow stream into protocol chunks.
 #[derive(Debug, PartialEq, Eq)]
@@ -213,6 +214,31 @@ pub async fn run_flow_turn(
         }
     }
 
+    // The bot cannot name whose meeting it is: `lookup_owned_session` tied this turn to the row
+    // whose container name matches the registered service, and that row knows.
+    let who = match Identity::of(&db, &meeting_id) {
+        Ok(who) => who,
+        Err(e) => {
+            warn!(target: "meeting::flow_turn", service = %caller.service_name, "{e}");
+            emit(error_chunk(
+                ErrorType::InvalidRequest,
+                "FlowInvoke: nobody answers for this meeting",
+            ));
+            return;
+        }
+    };
+    let recognition = match bot_recognition(&meeting_id, &payload).await {
+        Ok(recognition) => recognition,
+        Err(msg) => {
+            warn!(target: "meeting::flow_turn", service = %caller.service_name, "{msg}");
+            emit(error_chunk(
+                ErrorType::InvalidRequest,
+                &format!("FlowInvoke: {msg}"),
+            ));
+            return;
+        }
+    };
+
     let pipeline = SessionPipeline::from_row(&session);
     let flow_id = payload
         .flow_id
@@ -233,19 +259,10 @@ pub async fn run_flow_turn(
                 None
             }
         },
-        active_speaker: meta_get("active_speaker"),
+        active_speaker: meta_get("active_speaker").and_then(|name| display_name(&name)),
         roster_json: meta_get("roster"),
         hint: payload.text.clone().filter(|t| !t.trim().is_empty()),
     };
-
-    // Diarization runs on the raw segment concurrently with the flow (it is
-    // CPU-bound and independent of the transcript); joined after the
-    // transcript is known, exactly like the plain STT reverse path.
-    let diarization = spawn_diarization(
-        router.db.clone(),
-        payload.audio.as_ref().map(|a| a.audio_data.as_slice()),
-        &meeting_id,
-    );
 
     let mut envelope = match build_turn_envelope(
         dispatcher.blobs(),
@@ -275,39 +292,34 @@ pub async fn run_flow_turn(
         respond,
     );
 
-    // Only the registered meeting sidecar supplies live decoder output. Empty
-    // output is meaningful and must not be replaced by the reference recognizer.
-    let live = payload.meta.iter().find(|(k, _)| k == "nemotron_transcript");
-    if let Some((_, text)) = live {
-        if payload.audio.is_none() || text.len() > 8192 {
-            emit(error_chunk(ErrorType::InvalidRequest, "Invalid streaming STT result"));
-            return;
-        }
-        envelope.meta.insert("nemotron_transcript".into(), text.clone().into());
-    }
-
-    // §2.5 - a person invited the bot to this meeting, and the session row
-    // records who. The bot cannot claim it: `lookup_owned_session` already tied
-    // this turn to the row whose container name matches the registered service,
-    // so the owner is resolved server-side and never taken from the payload. A
-    // row predating the owner column has nobody to name, and naming the meeting
-    // is the honest answer there rather than inventing a user.
-    let actor = match session.owner_user_id.as_deref() {
-        Some(owner) => FlowActor::user(owner),
-        None => FlowActor::system_component(meeting_id.clone()),
-    };
     // The run is keyed by an id the server mints. The sidecar's `request_id`
     // names the reverse stream the chunks go back on and nothing else: it is a
     // peer's value, and two meetings could send the same one.
-    let mut req_meta = FlowRequestMeta::new(
-        format!("meeting-{}", uuid::Uuid::new_v4()),
-        FlowOrigin::Meeting,
-        actor,
-    );
-    req_meta.user_id = session.owner_user_id.clone();
+    let run = match &recognition {
+        Some((done, _)) => done.run.clone(),
+        None => format!("meeting-{}", uuid::Uuid::new_v4()),
+    };
+    let mut req_meta =
+        FlowRequestMeta::new(run, FlowOrigin::Meeting, FlowActor::user(who.owner.clone()));
+    req_meta.user_id = Some(who.owner.clone());
     req_meta.session_id = Some(meeting_id.clone());
     req_meta.deadline = Some(Instant::now() + TURN_DEADLINE);
-    crate::routing::start_recording(&mut req_meta, Some(&db), None);
+    crate::routing::start_recording(&mut req_meta, Some(&db), Some(&who.org));
+    if let (Some((done, text)), FlowValue::Audio { blob_ref, .. }) =
+        (recognition, &envelope.payload)
+    {
+        // The answer to a segment belongs to the task in which the segment was recognized.
+        req_meta.settle.lineage.lock().task_id = done.task;
+        let _ = req_meta.settle.heard.set(Heard {
+            audio_sha256: blob_ref.sha256.clone(),
+            recognition: Recognition {
+                model: done.model.name().to_owned(),
+                language: Some(hearing::RECOGNIZER_LANGUAGE.to_owned()),
+                text,
+            },
+        });
+    }
+    let settle = req_meta.settle.clone();
     // Subscribed before dispatch so the first block is not missed; aborted
     // when the turn returns.
     let _steps = forward_flow_steps(&req_meta.progress_scope(), tx.clone(), request_id.clone());
@@ -318,7 +330,7 @@ pub async fn run_flow_turn(
     let cancel_guard = cancel.clone().drop_guard();
 
     let exec = match dispatcher
-        .dispatch_by_flow_id_streaming(flow_id.clone(), envelope, req_meta)
+        .dispatch_by_flow_id_streaming(flow_id.clone(), None, envelope, req_meta)
         .await
     {
         Ok(exec) => exec,
@@ -358,19 +370,25 @@ pub async fn run_flow_turn(
             });
             return;
         }
+        // A flow may give its `stt` block other audio than the bot sent, and
+        // then the session's alias has recognized it.
+        let model = settle
+            .heard
+            .get()
+            .map(|heard| &heard.recognition)
+            .filter(|done| done.text.trim() == transcript)
+            .map_or(pipeline.stt_alias.as_str(), |done| done.model.as_str());
         record_transcript(
             &meeting_id,
             &transcript,
-            if live.is_some() { NEMOTRON_MODEL } else { &pipeline.stt_alias },
+            model,
             TranscriptSource {
                 timestamp_ms: meta_get("timestamp_ms").and_then(|v| v.parse().ok()),
-                browser_speaker: context.active_speaker.as_deref(),
+                speaker: context.active_speaker.as_deref(),
                 language: language.as_deref(),
                 started: turn_started,
             },
-            diarization,
-        )
-        .await;
+        );
         let addressed = calls_assistant(pipeline.assistant.as_deref(), &transcript);
         emit(StreamChunkType::Transcript(transcript));
         addressed
@@ -421,6 +439,31 @@ pub async fn run_flow_turn(
             warn!(target: "meeting::flow_turn", meeting_id = %meeting_id, "meeting turn failed: {msg}");
             emit(error_chunk(ErrorType::InternalError, &msg));
         }
+    }
+}
+
+/// What the bot's own recognizer made of the sound of a turn. It listened under a permission and a
+/// record that are older than the turn, see `hearing`; without them its words are refused.
+async fn bot_recognition(
+    meeting_id: &str,
+    payload: &FlowInvokePayload,
+) -> Result<Option<(Recognized, String)>, &'static str> {
+    let said = |name: &str| {
+        let entry = payload.meta.iter().find(|(key, _)| key == name);
+        entry.map(|(_, value)| value.clone())
+    };
+    let done = match &payload.audio {
+        Some(audio) => {
+            hearing::claim(meeting_id, said("hearing"), audio.audio_data.clone()).await?
+        }
+        None => None,
+    };
+    match (done, said("recognized_text")) {
+        // An empty text is a result: nothing was said, and no other model is asked about it.
+        (Some(done), Some(text)) if text.len() <= MAX_HEARD_BYTES => Ok(Some((done, text))),
+        (None, None) => Ok(None),
+        (Some(_), _) => Err("the recognizer gave no usable text"),
+        (None, Some(_)) => Err("a text from no recognizer"),
     }
 }
 
@@ -587,11 +630,10 @@ pub(crate) fn apply_pipeline_meta(
 /// prompt decides how to use them.
 pub(crate) fn build_context_text(context: &TurnContext, meeting_id: &str) -> String {
     let mut lines: Vec<String> = vec!["Meeting context:".to_string()];
-    if let Some(speaker) = context.active_speaker.as_deref().map(str::trim) {
-        if !speaker.is_empty() {
-            lines.push(format!("Active speaker: {speaker}"));
-        }
-    }
+    lines.push(match context.active_speaker.as_deref() {
+        Some(speaker) => format!("Active speaker: {speaker}"),
+        None => format!("Active speaker: {NOT_IDENTIFIED}, never guess who it is"),
+    });
     let participants = roster_names(context.roster_json.as_deref());
     if !participants.is_empty() {
         lines.push(format!("Participants: {}", participants.join(", ")));
@@ -612,7 +654,11 @@ pub(crate) fn build_context_text(context: &TurnContext, meeting_id: &str) -> Str
     if !recent.is_empty() {
         lines.push("Recent transcript:".to_string());
         for entry in recent {
-            lines.push(format!("[{}]: {}", entry.speaker, entry.text));
+            let speaker = match entry.speaker.as_str() {
+                "" => NOT_IDENTIFIED,
+                name => name,
+            };
+            lines.push(format!("[{speaker}]: {}", entry.text));
         }
     }
     lines.push("Current utterance:".to_string());
@@ -653,13 +699,7 @@ fn roster_names(roster_json: Option<&str>) -> Vec<String> {
                 .or_else(|| e.get("speaker_id").and_then(|v| v.as_str()))
                 .or_else(|| e.get("name").and_then(|v| v.as_str()))
         })
-        .map(|s| {
-            s.chars()
-                .filter(|c| !c.is_control())
-                .take(128)
-                .collect::<String>()
-        })
-        .filter(|s| !s.trim().is_empty())
+        .filter_map(display_name)
         .take(64)
         .collect()
 }
@@ -701,141 +741,40 @@ fn now_ms() -> u64 {
 }
 
 // -----------------------------------------------------------------------------
-// Transcript persistence shared with the plain STT reverse path
+// Transcript persistence
 // -----------------------------------------------------------------------------
 
-/// Speaker identification job started before the transcript exists.
-pub(crate) struct DiarizationTask {
-    #[cfg(feature = "inference-diarization")]
-    handle: Option<tokio::task::JoinHandle<Option<crate::diarization::service::IdentifyResult>>>,
-}
-
-/// Starts WeSpeaker identification of the segment (CPU-bound, so
-/// `spawn_blocking`) when diarization is compiled in and a DB is available.
-pub(crate) fn spawn_diarization(
-    db: Option<DbPool>,
-    audio: Option<&[u8]>,
-    meeting_id: &str,
-) -> DiarizationTask {
-    #[cfg(feature = "inference-diarization")]
-    {
-        let handle = match (db, audio) {
-            (Some(pool), Some(bytes)) => {
-                let audio_clone = bytes.to_vec();
-                let mid = meeting_id.to_string();
-                Some(tokio::task::spawn_blocking(move || {
-                    crate::diarization::identify_speaker_with_profiles(&pool, &audio_clone, &mid)
-                }))
-            }
-            _ => None,
-        };
-        DiarizationTask { handle }
-    }
-    #[cfg(not(feature = "inference-diarization"))]
-    {
-        let _ = (db, audio, meeting_id);
-        DiarizationTask {}
-    }
-}
-
-/// What a voice embedding said about a segment.
-struct VoiceMatch {
-    label: String,
-    profile_id: Option<i64>,
-    confidence: Option<f32>,
-    is_enrolled: bool,
-}
-
-async fn await_diarization(task: DiarizationTask) -> Option<VoiceMatch> {
-    #[cfg(feature = "inference-diarization")]
-    {
-        let ident = task.handle?.await.ok().flatten()?;
-        Some(VoiceMatch {
-            label: ident.label,
-            profile_id: ident.profile_id,
-            confidence: ident.confidence,
-            is_enrolled: ident.is_enrolled,
-        })
-    }
-    #[cfg(not(feature = "inference-diarization"))]
-    {
-        let _ = task;
-        None
-    }
-}
-
 /// Where a transcript came from, beyond its text.
-pub(crate) struct TranscriptSource<'a> {
-    pub timestamp_ms: Option<u64>,
-    /// The name the bot's browser heard speaking (Teams display name).
-    pub browser_speaker: Option<&'a str>,
-    pub language: Option<&'a str>,
-    pub started: Instant,
+struct TranscriptSource<'a> {
+    timestamp_ms: Option<u64>,
+    /// The Teams display name of the one participant heard; `None` when Teams'
+    /// signals did not single one out.
+    speaker: Option<&'a str>,
+    language: Option<&'a str>,
+    started: Instant,
 }
 
-/// Records the utterance (live store + DB) and shows it in the dashboard.
-/// The speaker is the Teams name the browser heard; without one, the name a
-/// voice cluster was heard under earlier in the meeting; without that, the
-/// voice cluster or enrolled profile itself. Empty text is never recorded.
-pub(crate) async fn record_transcript(
-    meeting_id: &str,
-    text: &str,
-    model: &str,
-    source: TranscriptSource<'_>,
-    diarization: DiarizationTask,
-) -> Option<String> {
+/// Records the utterance (live store + DB) and shows it in the dashboard. A
+/// speaker nobody could name is stored as an empty name, and every view puts
+/// its own words there. Empty text is never recorded.
+fn record_transcript(meeting_id: &str, text: &str, model: &str, source: TranscriptSource<'_>) {
     if text.trim().is_empty() {
-        return None;
+        return;
     }
-    let voice = await_diarization(diarization).await;
-    let browser_speaker = source
-        .browser_speaker
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let (Some(name), Some(v)) = (browser_speaker, voice.as_ref()) {
-        voice_names::observe(meeting_id, &v.label, name);
-    }
-
-    let mut builder = TranscriptBuilder::new(text, model).meeting_id(meeting_id);
-    let mut is_enrolled = false;
-    let mut confidence = None;
-    match (browser_speaker, voice) {
-        (Some(name), _) => builder = builder.speaker(name),
-        (None, Some(v)) => match voice_names::name_for(meeting_id, &v.label) {
-            Some(name) => {
-                builder = builder.speaker(name);
-                confidence = v.confidence;
-            }
-            None => {
-                builder = builder.speaker(v.label);
-                if let Some(pid) = v.profile_id {
-                    builder = builder.profile_id(pid);
-                }
-                if let Some(c) = v.confidence {
-                    builder = builder.confidence(c);
-                }
-                is_enrolled = v.is_enrolled;
-                confidence = v.confidence;
-            }
-        },
-        (None, None) => builder = builder.speaker(UNKNOWN_SPEAKER),
-    }
-    let speaker = builder.speaker.clone();
-    let profile_id = builder.profile_id;
-    let mut entry = builder.build();
-    if let Some(timestamp) = source.timestamp_ms {
-        entry.timestamp_ms = timestamp;
-    }
-    let timestamp_ms = entry.timestamp_ms as i64;
-    transcript_store::push_entry(entry);
+    let speaker = source.speaker.unwrap_or_default();
+    let timestamp_ms = source.timestamp_ms.unwrap_or_else(now_ms);
+    transcript_store::push_entry(TranscriptEntry {
+        timestamp_ms,
+        speaker: speaker.to_owned(),
+        meeting_id: meeting_id.to_owned(),
+        text: text.to_owned(),
+        model: model.to_owned(),
+    });
     crate::dispatch::meeting_live_broadcast::publish(MeetingLiveEvent {
         meeting_key: meeting_id.to_string(),
-        timestamp_ms,
+        timestamp_ms: timestamp_ms as i64,
         payload: MeetingEventPayload::TranscriptEntry {
-            speaker_id: speaker.clone(),
-            speaker_name: Some(speaker.clone()),
-            is_enrolled,
-            speaker_confidence: confidence,
+            speaker_name: source.speaker.map(str::to_owned),
             text: text.to_string(),
             language: source.language.map(str::to_string),
             resolved_stt_model: model.to_string(),
@@ -843,55 +782,14 @@ pub(crate) async fn record_transcript(
         },
     });
     // Metrics only: the utterance and the speaker's name are personal data of
-    // meeting participants and must never reach the log. The diarization
-    // profile id (a database key) is the only speaker reference kept here.
+    // meeting participants and must never reach the log.
     info!(
         target: "meeting::flow_turn",
         model = %model,
         chars = text.chars().count(),
-        browser_named = browser_speaker.is_some(),
-        profile_id = ?profile_id,
+        speaker_known = source.speaker.is_some(),
         "transcript recorded"
     );
-    Some(speaker)
-}
-
-/// Per-meeting memory of which Teams name each voice cluster was heard under,
-/// so speech the browser could not attribute (several people at once, a
-/// participant without a tile) still gets a name once that voice has been
-/// heard named. Held only while the meeting runs.
-pub(crate) mod voice_names {
-    use super::*;
-
-    type Votes = HashMap<String, HashMap<String, u32>>;
-
-    fn meetings() -> &'static parking_lot::Mutex<HashMap<String, Votes>> {
-        static MAP: OnceLock<parking_lot::Mutex<HashMap<String, Votes>>> = OnceLock::new();
-        MAP.get_or_init(|| parking_lot::Mutex::new(HashMap::new()))
-    }
-
-    pub(crate) fn observe(meeting_id: &str, voice: &str, name: &str) {
-        let mut map = meetings().lock();
-        *map.entry(meeting_id.to_string())
-            .or_default()
-            .entry(voice.to_string())
-            .or_default()
-            .entry(name.to_string())
-            .or_insert(0) += 1;
-    }
-
-    /// The name a clear majority of the voice's named segments carried.
-    pub(crate) fn name_for(meeting_id: &str, voice: &str) -> Option<String> {
-        let map = meetings().lock();
-        let votes = map.get(meeting_id)?.get(voice)?;
-        let total: u32 = votes.values().sum();
-        let (name, best) = votes.iter().max_by_key(|(_, v)| **v)?;
-        (*best >= VOICE_NAME_MIN_VOTES && best * 2 > total).then(|| name.clone())
-    }
-
-    pub(crate) fn forget(meeting_id: &str) {
-        meetings().lock().remove(meeting_id);
-    }
 }
 
 // -----------------------------------------------------------------------------
@@ -1106,6 +1004,60 @@ mod tests {
         assert!(calls_assistant(Some("jarvis"), "DŻARWIS!"));
         assert!(!calls_assistant(Some("jarvis"), "TentaFlow, czy mnie słyszysz?"));
         assert!(!calls_assistant(Some("jarvis"), "Opowiedz o Jarvisie i SuperJarvis."));
+    }
+
+    #[tokio::test]
+    async fn sound_or_words_without_a_permission_to_listen_make_no_turn() {
+        let turn = |audio: bool, meta: &[(&str, &str)]| FlowInvokePayload {
+            flow_id: None,
+            audio: audio.then(|| tentaflow_protocol::FlowInvokeAudio {
+                audio_data: vec![0; 4],
+                mime: "audio/pcm".into(),
+                sample_rate: Some(BOT_PCM_RATE),
+                language: None,
+            }),
+            text: Some("hint".into()),
+            meta: meta
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect(),
+            session_id: None,
+        };
+        let words = [("hearing", "made-up"), ("recognized_text", "Jarvis")];
+        for refused in [turn(true, &[]), turn(true, &words), turn(false, &words)] {
+            assert!(bot_recognition("nobody-listens", &refused).await.is_err());
+        }
+        let plain = bot_recognition("nobody-listens", &turn(false, &[])).await;
+        assert!(plain.unwrap().is_none());
+    }
+
+    #[test]
+    fn a_speaker_teams_did_not_single_out_gets_no_name_and_no_identifier() {
+        let guid = "3f2b8c1e-0a4d-4c55-9b1e-7d2f6a8c9e10";
+        let address = format!("8:orgid:{guid}");
+        for raw in [" ", guid, &address, "29:1aBcD", "Nieznany", "SPEAKER_03"] {
+            assert_eq!(display_name(raw), None, "{raw}");
+        }
+        let name = display_name(" Ala Kowalska-Nowak\n");
+        assert_eq!(name.as_deref(), Some("Ala Kowalska-Nowak"));
+
+        for (speaker, text) in [(name.as_deref(), "Dzień dobry"), (None, "Cześć")] {
+            let source = TranscriptSource {
+                timestamp_ms: None,
+                speaker,
+                language: None,
+                started: Instant::now(),
+            };
+            record_transcript("mtg-unnamed", text, "stt", source);
+        }
+        let context = TurnContext {
+            roster_json: Some(format!(r#"["Ala Kowalska-Nowak","{guid}"]"#)),
+            ..Default::default()
+        };
+        let text = build_context_text(&context, "mtg-unnamed");
+        assert!(text.contains("Active speaker: not identified"));
+        assert!(text.contains("Participants: Ala Kowalska-Nowak\n"));
+        assert!(text.contains("[Ala Kowalska-Nowak]: Dzień dobry\n[not identified]: Cześć"));
     }
 
     // ---- migration 131: session pipeline columns ----

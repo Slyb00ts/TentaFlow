@@ -739,107 +739,12 @@ fn load_voice(dir: &Path, name: &str) -> Result<Style> {
     parse_voice_style(&bytes, &path.display().to_string())
 }
 
-/// `ort` runs in `load-dynamic` mode, so it needs to locate `libonnxruntime` at
-/// runtime. We set `ORT_DYLIB_PATH` once - the runtime already mapped into the
-/// process first, then the binary dir and standard locations - so a deploy
-/// needs no env wiring.
-fn ensure_ort_dylib() {
-    use std::sync::Once;
-    static INIT: Once = Once::new();
-    INIT.call_once(|| {
-        // The runtime sherpa-onnx linked wins, even over ORT_DYLIB_PATH: any
-        // other copy would be a second ONNX Runtime in the process.
-        if let Some(mapped) = crate::inference::onnxruntime::mapped_onnxruntime() {
-            std::env::set_var("ORT_DYLIB_PATH", &mapped);
-            tracing::info!("[supertonic] ORT_DYLIB_PATH -> {} (already mapped)", mapped.display());
-            return;
-        }
-        if std::env::var_os("ORT_DYLIB_PATH").is_some() {
-            return;
-        }
-        let libname = if cfg!(target_os = "macos") {
-            "libonnxruntime.dylib"
-        } else if cfg!(target_os = "windows") {
-            "onnxruntime.dll"
-        } else {
-            "libonnxruntime.so"
-        };
-        let mut search_dirs: Vec<std::path::PathBuf> = Vec::new();
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                search_dirs.push(dir.to_path_buf());
-                search_dirs.push(dir.join("lib"));
-            }
-        }
-        // Katalogi z linkera (`LD_LIBRARY_PATH` / `DYLD_*`) - deploy uruchamia
-        // binarke z `native-libs/<platform>/lib-dynamic` na tej liscie, gdzie
-        // lezy (czesto wylacznie wersjonowany) libonnxruntime.
-        let linker_var = if cfg!(target_os = "macos") {
-            "DYLD_LIBRARY_PATH"
-        } else if cfg!(target_os = "windows") {
-            "PATH"
-        } else {
-            "LD_LIBRARY_PATH"
-        };
-        if let Some(paths) = std::env::var_os(linker_var) {
-            for dir in std::env::split_paths(&paths) {
-                search_dirs.push(dir);
-            }
-        }
-        for base in [
-            "/usr/lib",
-            "/usr/lib64",
-            "/usr/local/lib",
-            "/opt/onnxruntime/lib",
-            "/usr/lib/x86_64-linux-gnu",
-            "/usr/lib/aarch64-linux-gnu",
-        ] {
-            search_dirs.push(std::path::PathBuf::from(base));
-        }
-
-        // Najpierw dokladna nazwa (`libonnxruntime.so`), potem wersjonowana
-        // (`libonnxruntime.so.1.22.0`) - native-libs dostarcza tylko wersjonowany
-        // plik, wiec bez tego fallbacku ort load-dynamic nie znajduje runtime'u.
-        let found = search_dirs.iter().map(|d| d.join(libname)).find(|p| p.exists())
-            .or_else(|| find_versioned_dylib(&search_dirs, libname));
-        if let Some(found) = found {
-            std::env::set_var("ORT_DYLIB_PATH", &found);
-            tracing::info!("[supertonic] ORT_DYLIB_PATH -> {}", found.display());
-        } else {
-            tracing::warn!(
-                "[supertonic] nie znaleziono {libname} (ani wersjonowanego) - ort load-dynamic zawiedzie"
-            );
-        }
-    });
-}
-
-/// Szuka wersjonowanego `<libname>.<ver>` (np. `libonnxruntime.so.1.22.0`) w
-/// podanych katalogach - `ensure_ort_dylib` probuje go gdy brak dokladnej nazwy.
-fn find_versioned_dylib(dirs: &[std::path::PathBuf], libname: &str) -> Option<std::path::PathBuf> {
-    let prefix = format!("{libname}.");
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|n| n.starts_with(&prefix))
-            {
-                return Some(entry.path());
-            }
-        }
-    }
-    None
-}
-
 impl SupertonicTtsEngine {
     /// Builds the four sessions from a model directory (a snapshot of the
     /// repository: `onnx/` and `voice_styles/`) and loads the voice. Apart
     /// from `load_model`, since a voice change at run time uses it too.
     fn build_loaded(&self, model_dir: &Path) -> Result<(Loaded, String)> {
-        ensure_ort_dylib();
+        crate::inference::onnxruntime::ensure_ort_dylib();
         let graphs = model_dir.join(MODEL_DIRECTORY);
         let cfg_bytes = std::fs::read(graphs.join("tts.json"))
             .with_context(|| format!("no tts.json in {}", graphs.display()))?;

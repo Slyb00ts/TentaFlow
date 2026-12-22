@@ -7,6 +7,109 @@
 //       future-proof so those later phases emit without extending it.
 // =============================================================================
 
+tokio::task_local! {
+    static INVOCATION: String;
+}
+
+/// Node ids repeat in loops. The scope belongs to one poll chain, including nested model steps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepInvocation {
+    pub id: String,
+    pub parent: Option<String>,
+}
+
+impl StepInvocation {
+    pub(crate) fn new() -> Self {
+        Self {
+            id: uuid::Uuid::now_v7().to_string(),
+            parent: Self::current(),
+        }
+    }
+
+    pub(crate) fn current() -> Option<String> {
+        INVOCATION.try_with(Clone::clone).ok()
+    }
+
+    pub(crate) async fn run<F: std::future::Future>(&self, work: F) -> F::Output {
+        INVOCATION.scope(self.id.clone(), work).await
+    }
+
+    pub(crate) fn spawn_with_parent<F>(&self, work: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if let Some(parent) = self.parent.clone() {
+            tokio::spawn(INVOCATION.scope(parent, work));
+        } else {
+            tokio::spawn(work);
+        }
+    }
+}
+
+pub(crate) struct ProgressTurn {
+    sink: std::sync::Arc<dyn ProgressSink>,
+    scope: String,
+    invocation: StepInvocation,
+    node: String,
+    index: u32,
+    settled: bool,
+}
+
+impl ProgressTurn {
+    pub(crate) fn start(ctx: &crate::flow_engine::node_adapter::ExecutionContext, node: &str, index: u32, max: u32) -> Self {
+        let invocation = StepInvocation::new();
+        ctx.progress.emit(&ctx.progress_scope, ProgressEvent::IterationStarted {
+            invocation: invocation.clone(),
+            node_id: node.into(),
+            n: index,
+            max,
+        });
+        Self { sink: ctx.progress.clone(), scope: ctx.progress_scope.clone(), invocation, node: node.into(), index, settled: false }
+    }
+
+    fn finish(&mut self, status: &str) {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        self.sink.emit(&self.scope, ProgressEvent::IterationFinished {
+            node_id: self.node.clone(), n: self.index, status: status.into(), call_id: self.invocation.id.clone(),
+        });
+    }
+
+    pub(crate) async fn run<T>(mut self, work: impl std::future::Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+        let result = self.invocation.run(work).await;
+        self.finish(if result.is_ok() { "completed" } else { "error" });
+        result
+    }
+
+    pub(crate) async fn stream(mut self, work: impl std::future::Future<Output = anyhow::Result<crate::flow_engine::executor::StreamingExecution>>) -> anyhow::Result<futures::stream::BoxStream<'static,anyhow::Result<crate::flow_engine::envelope::EnvelopeDelta>>> {
+        use futures::StreamExt;
+        let execution = self.invocation.run(work).await.map_err(|error| {
+            self.finish("error");
+            error
+        })?;
+        Ok(futures::stream::unfold((self, execution.stream), |(mut turn, mut stream)| async move {
+            match turn.invocation.run(stream.next()).await {
+                Some(delta) => {
+                    if delta.is_err() { turn.finish("error"); }
+                    Some((delta,(turn,stream)))
+                }
+                None => {
+                    turn.finish("completed");
+                    None
+                }
+            }
+        }).boxed())
+    }
+}
+
+impl Drop for ProgressTurn {
+    fn drop(&mut self) {
+        self.finish("cancelled");
+    }
+}
+
 /// One ephemeral progress signal from a running flow. Events are NOT persisted
 /// (durable record is `run_log`); a production sink fans them out over a
 /// broadcast channel keyed by scope (session / run_id) so the dashboard can
@@ -19,27 +122,31 @@
 pub enum ProgressEvent {
     /// A node began executing (engine-level, one per node incl. the streaming
     /// producer). `node_type` lets the UI pick an icon without a flow lookup.
-    NodeStarted { node_id: String, node_type: String },
+    NodeStarted {
+        node_id: String,
+        node_type: String,
+        invocation: StepInvocation,
+    },
     /// A node settled. `status` is the trace status label (`ok` / `error` /
     /// `skipped`) so the UI mirrors the trace without carrying the full step.
-    NodeFinished { node_id: String, status: String },
+    NodeFinished { call_id: String, node_id: String, status: String },
     /// Why a node is about to settle as `error`, in words that are safe to
     /// store: the executor emits it only for a failure the adapter raised as a
     /// [`SafeFailure`], right before the node's `NodeFinished(error)`.
     /// Never carries record content or the raw error text of a node.
-    NodeFailed { node_id: String, reason: String },
+    NodeFailed { call_id: String, node_id: String, reason: String },
     /// The streaming producer delivered its first visible token for the current
     /// step. TTFT is `request_started -> first_token` and decoding is
     /// `first_token -> assistant_message`, so this event exists to keep both as
     /// DIFFERENCES BETWEEN EVENTS - no adapter measures its own latency.
     /// Emitted once per streaming step (per harness iteration), never per run.
-    FirstToken { node_id: String },
+    FirstToken { call_id: String, node_id: String },
     /// What a node received and what it returned, as JSON text, so the event
     /// log can keep the content behind a step. Either side may be absent: the
     /// engine reports what it saw, and a later event for the same node
     /// replaces an earlier one (the `llm` node reports its exact prompt, which
     /// is more than the generic envelope snapshot). Carries no timing.
-    NodeIo {
+    NodeIo { call_id: String,
         node_id: String,
         input: Option<String>,
         output: Option<String>,
@@ -49,7 +156,7 @@ pub enum ProgressEvent {
     /// it ran. Fields arrive in separate events (the request is built before
     /// the answer exists) and merge per node; an absent field never erases one
     /// already reported.
-    NodeModel {
+    NodeModel { call_id: String,
         node_id: String,
         requested: Option<String>,
         served: Option<String>,
@@ -58,9 +165,9 @@ pub enum ProgressEvent {
     },
     /// A `loop` body iteration began (phase 5 emits). `max` is the configured
     /// iteration budget (0 = unbounded / until-only).
-    IterationStarted { node_id: String, n: u32, max: u32 },
+    IterationStarted { invocation: StepInvocation, node_id: String, n: u32, max: u32 },
     /// A `loop` body iteration settled (phase 5 emits).
-    IterationFinished { node_id: String, n: u32 },
+    IterationFinished { call_id: String, status: String, node_id: String, n: u32 },
     /// A `map` element began (phase 5 emits). `total` is the element count.
     MapElement {
         node_id: String,
@@ -73,7 +180,7 @@ pub enum ProgressEvent {
     /// wywolania tego samego narzedzia sa nierozroznialne - a odkad wywolania jada
     /// obok siebie, parowanie po nazwie potrafi zlaczyc start jednego z koncem
     /// drugiego i wyliczyc z tego bzdurny czas.
-    ToolCallStarted { call_id: String, name: String },
+    ToolCallStarted { invocation: StepInvocation, call_id: String, name: String },
     /// The content of one tool call, for a sink that keeps content: the
     /// arguments the model sent (reported just before the call starts) and the
     /// text the tool returned (just before the call settles). Never reaches a
@@ -85,6 +192,7 @@ pub enum ProgressEvent {
     },
     /// A tool call settled (phase 3/5 harness emits).
     ToolCallFinished {
+        invocation_id: String,
         call_id: String,
         name: String,
         status: String,
@@ -230,9 +338,52 @@ pub struct ParentRun {
     pub origin: crate::flow_engine::dispatcher::FlowOrigin,
     pub sink: Option<std::sync::Arc<dyn ProgressSink>>,
     pub scope: String,
+    /// `None` for a run this node keeps no evidence of: its calls account for themselves.
+    work: Option<std::sync::Arc<Work>>,
+}
+
+/// What a run leaves to the calls an addon makes on its behalf. Only Core reads it: the addon
+/// neither sees nor chooses what its calls are tied to.
+#[derive(PartialEq, Eq)]
+pub(crate) struct Work {
+    pub lineage: crate::compliance::governance::jobs::Lineage,
+    pub documents: Option<std::sync::Arc<crate::flow_engine::node_adapter::DocumentInput>>,
 }
 
 impl ParentRun {
+    /// The run of an `addon.*` block. The block receives what its branch carries, so its calls
+    /// are tied to the same sources as those of any other block standing there.
+    pub(crate) fn of_block(ctx: &crate::flow_engine::node_adapter::ExecutionContext) -> Self {
+        Self::of(ctx, |lineage| lineage)
+    }
+
+    /// The run of an addon tool. The tool receives only the arguments a model wrote, so its
+    /// calls belong to the run and claim none of the run's sources.
+    pub(crate) fn of_tool(ctx: &crate::flow_engine::node_adapter::ExecutionContext) -> Self {
+        Self::of(ctx, |lineage| lineage.without_sources())
+    }
+
+    fn of(
+        ctx: &crate::flow_engine::node_adapter::ExecutionContext,
+        given: impl FnOnce(
+            crate::compliance::governance::jobs::Lineage,
+        ) -> crate::compliance::governance::jobs::Lineage,
+    ) -> Self {
+        let run = ctx.provenance();
+        let mut parent = Self::new(ctx.origin, ctx.progress.clone(), ctx.progress_scope.clone());
+        parent.work = run.lineage.map(|lineage| {
+            std::sync::Arc::new(Work {
+                lineage: given(lineage).hand_to_guest(&run.actor),
+                documents: run.private_documents,
+            })
+        });
+        parent
+    }
+
+    pub(crate) fn work(&self) -> Option<&Work> {
+        self.work.as_deref()
+    }
+
     /// A parent run. The sink is kept only for an origin whose content is
     /// recorded (never Bus or Mesh) and only when the sink stores content.
     pub fn new(
@@ -249,6 +400,7 @@ impl ParentRun {
             origin,
             sink: records.then_some(sink),
             scope,
+            work: None,
         }
     }
 
@@ -259,6 +411,7 @@ impl ParentRun {
             origin,
             sink: None,
             scope: String::new(),
+            work: None,
         }
     }
 }
@@ -277,6 +430,7 @@ impl PartialEq for ParentRun {
     fn eq(&self, other: &Self) -> bool {
         self.origin == other.origin
             && self.scope == other.scope
+            && self.work == other.work
             && match (&self.sink, &other.sink) {
                 (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
                 (None, None) => true,
@@ -312,6 +466,7 @@ fn private_documents_stop_in_flight_content_events_without_hiding_usage() {
     assert!(!progress.wants_io());
     for event in [
         ProgressEvent::NodeIo {
+            call_id: "private".into(),
             node_id: "answer".into(),
             input: Some("protected passage".into()),
             output: Some("protected answer".into()),
@@ -322,6 +477,7 @@ fn private_documents_stop_in_flight_content_events_without_hiding_usage() {
             result: Some("protected fragment".into()),
         },
         ProgressEvent::NodeModel {
+            call_id: "private".into(),
             node_id: "answer".into(),
             requested: None,
             served: None,

@@ -25,11 +25,16 @@ use crate::api::openai::{
     types::{ChatCompletionRequest, EmbeddingInput, EmbeddingRequest, Message, MessageContent},
 };
 use crate::auth::acl::{Principal, UserContext};
+use crate::compliance::governance::{
+    jobs::Lineage,
+    passages::{Passage, Passages},
+};
 use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
 use crate::project_studio::{ingest::VECTOR_NAMESPACE, knowledge::access_denied};
 use crate::routing::router::Router;
 use crate::services::{
     catalog::CatalogEntryKind,
+    knowledge::KnowledgeHandle,
     runtime::context::ExecutionContext,
     tentagraf::{
         retrieve::{self, GraphIndex, Retrieval},
@@ -77,6 +82,8 @@ struct Models<'a> {
     router: &'a Router,
     viewer: &'a Viewer,
     grants: &'a Grants,
+    /// One question is one piece of work, whatever number of models it takes.
+    work: &'a Lineage,
 }
 
 impl Models<'_> {
@@ -93,7 +100,25 @@ impl Models<'_> {
             Some(self.viewer.org.clone()),
         );
         ctx.exact_model = true;
+        ctx.lineage = self.work.clone();
+        ctx.lineage.performer = Some(FlowActor::addon(self.viewer.addon.as_str()));
         ctx
+    }
+
+    /// The part of a result put before the model, under the handle its source has in a flow.
+    fn shown(&self, hit: &KnowledgeResult, chunk: u32, text: &str) -> Result<Passage> {
+        let (handle, document) = match (&hit.doc_id, &hit.project_id, &hit.file_id) {
+            (Some(note), _, _) => (self.viewer.handle(), note),
+            (None, Some(project), Some(file)) => (KnowledgeHandle::Project(project.clone()), file),
+            _ => return Err(access_denied()),
+        };
+        Ok(Passage::part(
+            &handle.to_string(),
+            document,
+            chunk,
+            &hit.text,
+            text,
+        ))
     }
 
     async fn embed(&self, query: &str) -> Result<Vec<f32>> {
@@ -154,16 +179,19 @@ impl Models<'_> {
         &self,
         view: &View,
         hits: &[KnowledgeResult],
+        chunks: &[u32],
         tx: &mpsc::Sender<Vec<u8>>,
     ) -> Result<()> {
         let mut remaining = 24_000usize;
         let mut sources = Vec::new();
-        for hit in hits {
+        let mut passages = Passages::new();
+        for (hit, chunk) in hits.iter().zip(chunks) {
             if remaining == 0 {
                 break;
             }
             let text: String = hit.text.chars().take(remaining.min(2400)).collect();
             remaining -= text.chars().count();
+            passages.insert(self.shown(hit, *chunk, &text)?);
             sources.push(serde_json::json!({
                 "number":hit.number, "title":hit.title, "source":hit.project_name,
                 "location":hit.location, "content":text,
@@ -175,11 +203,10 @@ impl Models<'_> {
             message("user", prompt.to_string()),
         ], true)?;
         let executor = self.router.executor().ok_or_else(access_denied)?;
-        let mut stream = tokio::time::timeout(
-            CALL_TIMEOUT,
-            executor.stream_chat(request, &mut self.context()),
-        )
-        .await??;
+        let mut ctx = self.context();
+        ctx.lineage.passages = passages;
+        let mut stream =
+            tokio::time::timeout(CALL_TIMEOUT, executor.stream_chat(request, &mut ctx)).await??;
         let mut sent = 0;
         while let Some(chunk) = tokio::time::timeout(CALL_TIMEOUT, stream.next()).await? {
             for choice in chunk?.choices {
@@ -709,6 +736,7 @@ async fn with_snapshot<T: Send + 'static>(
     .await?
 }
 
+/// Only an `Ask` calls a model here, to pick the facts, and that call is recorded under `work`.
 pub(super) async fn retrieve(
     manager: &Arc<AddonManager>,
     viewer: &Viewer,
@@ -716,12 +744,14 @@ pub(super) async fn retrieve(
     request: &KnowledgeViewInput,
     vector: Vec<f32>,
     selection: &[String],
+    work: &Lineage,
 ) -> Result<(Vec<RankedDocument>, bool, Sources)> {
     let router = manager.router.read().clone();
     let models = router.as_deref().map(|router| Models {
         router,
         viewer,
         grants,
+        work,
     });
     let probe = vector.clone();
     let mut search = with_snapshot(
@@ -886,11 +916,14 @@ pub(super) struct Ranking {
     vector: Option<(String, Vec<f32>)>,
     rows: Vec<KnowledgeResult>,
     pending: Option<bool>,
+    work: Lineage,
 }
 
 pub(super) struct Reply {
     pub sources: Sources,
     pub hits: Vec<KnowledgeResult>,
+    /// The fragment each hit was taken from, in the same order.
+    chunks: Vec<u32>,
     pending: bool,
 }
 
@@ -912,6 +945,7 @@ impl Ranking {
                     router: &router,
                     viewer,
                     grants,
+                    work: &self.work,
                 };
                 match models.embed(&request.query).await {
                     Ok(v) => {
@@ -933,11 +967,15 @@ impl Ranking {
             request.limit = request.limit.min(12);
         }
         let (ranked, pending, sources) =
-            retrieve(manager, viewer, grants, &request, vector, &[]).await?;
-        let hits = ranked.into_iter().map(|row| row.result).collect();
+            retrieve(manager, viewer, grants, &request, vector, &[], &self.work).await?;
+        let (hits, chunks) = ranked
+            .into_iter()
+            .map(|row| (row.result, row.chunk))
+            .unzip();
         Ok(Reply {
             sources,
             hits,
+            chunks,
             pending,
         })
     }
@@ -1029,9 +1067,10 @@ impl Ranking {
                 router: &router,
                 viewer: &view.viewer,
                 grants,
+                work: &self.work,
             };
             models
-                .answer(view, &reply.hits[..self.rows.len()], tx)
+                .answer(view, &reply.hits[..self.rows.len()], &reply.chunks, tx)
                 .await?;
         }
         self.pending = Some(reply.pending);

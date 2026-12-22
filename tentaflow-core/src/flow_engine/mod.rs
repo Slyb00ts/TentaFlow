@@ -9,6 +9,7 @@ pub mod block_names;
 pub mod blob_store;
 pub mod cache;
 pub mod cancel_on_drop;
+pub mod chat_turn;
 pub mod converter;
 pub mod dispatcher;
 pub mod dispatchers;

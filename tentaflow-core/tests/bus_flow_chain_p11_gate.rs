@@ -39,6 +39,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use tentaflow_core::agents::{AgentPrincipal, ReactorFlowDispatch};
+use tentaflow_core::bus::evidence::Records;
 use tentaflow_core::bus::{
     self, groups::CommitMode, topics, BusAction, BusCallContext, BusInitConfig, BusService,
     BusServiceError, ConsumerConfig, PublishBatch, PublishRecord,
@@ -400,6 +401,7 @@ impl ReactorFlowDispatch for FlowRunDispatch {
         _flow_id: String,
         initial: FlowEnvelope,
         _principal: AgentPrincipal,
+        _records: Option<Records>,
     ) -> anyhow::Result<()> {
         {
             let mut guard = self.first_dispatch_at.lock().unwrap();

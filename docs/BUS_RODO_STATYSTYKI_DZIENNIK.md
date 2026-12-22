@@ -60,7 +60,7 @@ Jeden wiersz na wiadomość. Kolumny, które mogą dotyczyć osoby:
 | `topic_partition`, `msg_offset` | miejsce wiadomości | nie |
 | `key_hash` | hasz blake3 z kluczem organizacji z klucza wiadomości | pośrednio: hasz stałej wartości jest stałym znacznikiem tej osoby (pozwala łączyć wiadomości), choć nie ujawnia wartości |
 | `correlation_id`, `trace_id` | identyfikatory śladu | pośrednio, gdy system nadawcy wkłada w nie identyfikator osoby |
-| `producer` | tożsamość nadawcy z nagłówka `tf.actor` (użytkownik, klucz API, przepływ) | tak, gdy nadawcą jest użytkownik |
+| `producer` | tożsamość nadawcy z nagłówka `tf.actor` (użytkownik, klucz API, przepływ); puste, gdy temat ma regułę anonimizacji przed zapisem | tak, gdy nadawcą jest użytkownik |
 | `logged_by` | node, który zapisał | nie |
 | `headers` | **tylko** nagłówki `tf.*` | nie (nagłówki użytkownika nie są zapisywane nigdy) |
 | `size_bytes`, `content_type`, `schema_id` | rozmiar i typ | nie |

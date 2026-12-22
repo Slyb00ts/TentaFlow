@@ -19,8 +19,8 @@ use base64::Engine;
 use futures::stream::{Stream, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::RwLock;
-use tracing::warn;
 
+use super::client::{read_json, SseLines};
 use crate::api::openai::types::ContentPart;
 use crate::api::openai::types::{
     ChatCompletionChunk, ChatCompletionRequest, ChatCompletionResponse, Choice, ChunkChoice, Delta,
@@ -161,14 +161,9 @@ async fn refresh(client: &reqwest::Client, creds: &mut CodexCreds) -> Result<()>
             source: e.into(),
         })?;
     if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        return Err(CoreError::BackendError {
-            backend_url: OAUTH_TOKEN_URL.to_string(),
-            message: format!("Codex token refresh failed ({status}): {body}"),
-            source: None,
-        }
-        .into());
+        return Err(refused("Codex token refresh", OAUTH_TOKEN_URL, resp)
+            .await
+            .into());
     }
     let body: Value = resp.json().await.map_err(|e| CoreError::BackendError {
         backend_url: OAUTH_TOKEN_URL.to_string(),
@@ -321,35 +316,123 @@ fn usage_from_completed(ev: &Value) -> Option<Usage> {
     })
 }
 
-/// Extract the assistant text and the final usage from a fully-buffered
-/// Responses SSE body. Usage is `None` when no `response.completed` arrived.
-fn collect_output_text(sse_body: &str) -> (String, Option<Usage>) {
-    let mut out = String::new();
-    let mut usage = None;
-    for line in sse_body.lines() {
-        let Some(data) = line.trim().strip_prefix("data:") else {
-            continue;
-        };
-        let data = data.trim();
-        if data.is_empty() || data == "[DONE]" {
-            continue;
-        }
-        if let Ok(ev) = serde_json::from_str::<Value>(data) {
-            match ev.get("type").and_then(Value::as_str) {
-                Some("response.output_text.delta") => {
-                    if let Some(d) = ev.get("delta").and_then(Value::as_str) {
-                        out.push_str(d);
-                    }
-                }
-                Some("response.completed") => usage = usage_from_completed(&ev),
-                _ => {}
-            }
-        }
+fn backend_error(endpoint: &str, message: String) -> CoreError {
+    CoreError::BackendError {
+        backend_url: endpoint.to_string(),
+        message,
+        source: None,
     }
-    (out, usage)
 }
 
-fn build_chat_response(model: &str, text: &str, usage: Option<Usage>) -> ChatCompletionResponse {
+/// The name a provider gives an error, such as `rate_limit_exceeded`. Its message may quote the
+/// conversation, so it is never taken.
+fn error_code(error: &Value) -> &str {
+    [&error["code"], &error["type"], error]
+        .into_iter()
+        .find_map(Value::as_str)
+        .filter(|code| {
+            code.len() <= 64
+                && code
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
+        .unwrap_or("unknown")
+}
+
+/// The error for an answer with a non-success status.
+async fn refused(what: &str, endpoint: &str, resp: reqwest::Response) -> CoreError {
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or_default();
+    let code = error_code(&body["error"]);
+    backend_error(endpoint, format!("{what} returned {status} ({code})"))
+}
+
+/// What an event of a Responses stream brings to the chat.
+enum Event {
+    Text(String),
+    /// The finish reason and the usage.
+    End(&'static str, Option<Usage>),
+}
+
+/// The next event for the chat among the lines that are complete. A line that cannot be read is
+/// an error: passed over, it would leave a gap in the answer.
+fn next_event(
+    lines: &mut SseLines,
+    endpoint: &str,
+) -> Option<std::result::Result<Event, CoreError>> {
+    while let Some((number, line)) = lines.take() {
+        let Some(data) = line.trim_ascii().strip_prefix(b"data:") else {
+            continue;
+        };
+        let data = data.trim_ascii();
+        if data.is_empty() || data == b"[DONE]" {
+            continue;
+        }
+        let event: Value = match read_json(endpoint, format_args!("Codex, line {number}"), data) {
+            Ok(event) => event,
+            Err(e) => return Some(Err(e)),
+        };
+        let response = &event["response"];
+        return Some(match event["type"].as_str() {
+            Some("response.output_text.delta") => match event["delta"].as_str() {
+                Some(text) => Ok(Event::Text(text.to_string())),
+                None => Err(backend_error(
+                    endpoint,
+                    format!("Codex text event without text, line {number}"),
+                )),
+            },
+            Some("response.completed") => Ok(Event::End("stop", usage_from_completed(&event))),
+            // The answer ends early, but what it says is whole.
+            Some("response.incomplete") => {
+                let reason = match response["incomplete_details"]["reason"].as_str() {
+                    Some("content_filter") => "content_filter",
+                    _ => "length",
+                };
+                Ok(Event::End(reason, usage_from_completed(&event)))
+            }
+            Some("response.failed") => Err(backend_error(
+                endpoint,
+                format!("Codex response.failed ({})", error_code(&response["error"])),
+            )),
+            _ => continue,
+        });
+    }
+    None
+}
+
+/// The connection ended before the backend said that the answer is over.
+fn cut_short(endpoint: &str) -> CoreError {
+    backend_error(
+        endpoint,
+        "Codex stream ended before the answer was complete".to_string(),
+    )
+}
+
+/// The text, the finish reason and the usage of a fully-buffered Responses SSE body.
+fn collect_answer(
+    body: &[u8],
+    endpoint: &str,
+) -> std::result::Result<(String, &'static str, Option<Usage>), CoreError> {
+    let mut lines = SseLines::default();
+    lines.push(body);
+    // The last line may lack its line feed.
+    lines.push(b"\n");
+    let mut text = String::new();
+    while let Some(event) = next_event(&mut lines, endpoint) {
+        match event? {
+            Event::Text(part) => text.push_str(&part),
+            Event::End(reason, usage) => return Ok((text, reason, usage)),
+        }
+    }
+    Err(cut_short(endpoint))
+}
+
+fn build_chat_response(
+    model: &str,
+    text: String,
+    finish_reason: &str,
+    usage: Option<Usage>,
+) -> ChatCompletionResponse {
     ChatCompletionResponse {
         id: format!("chatcmpl-{}", uuid::Uuid::new_v4()),
         object: "chat.completion".to_string(),
@@ -359,10 +442,10 @@ fn build_chat_response(model: &str, text: &str, usage: Option<Usage>) -> ChatCom
             index: 0,
             message: Message {
                 role: "assistant".to_string(),
-                content: Some(MessageContent::Text(text.to_string())),
+                content: Some(MessageContent::Text(text)),
                 ..Default::default()
             },
-            finish_reason: Some("stop".to_string()),
+            finish_reason: Some(finish_reason.to_string()),
             logprobs: None,
         }],
         usage,
@@ -487,24 +570,22 @@ pub async fn chat_completion(
             })?;
     }
 
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        return Err(CoreError::BackendError {
-            backend_url: endpoint.to_string(),
-            message: format!("Codex responses returned {status}: {text}"),
-            source: None,
-        }
-        .into());
+    if !resp.status().is_success() {
+        return Err(refused("Codex responses", endpoint, resp).await.into());
     }
 
-    let raw = resp.text().await.map_err(|e| CoreError::BackendError {
+    let raw = resp.bytes().await.map_err(|e| CoreError::BackendError {
         backend_url: endpoint.to_string(),
         message: format!("Codex responses: read body: {e}"),
         source: Some(e.into()),
     })?;
-    let (text, usage) = collect_output_text(&raw);
-    Ok(build_chat_response(&request.model, &text, usage))
+    let (text, finish_reason, usage) = collect_answer(&raw, endpoint)?;
+    Ok(build_chat_response(
+        &request.model,
+        text,
+        finish_reason,
+        usage,
+    ))
 }
 
 fn role_chunk(id: &str, model: &str, created: u64) -> ChatCompletionChunk {
@@ -531,14 +612,20 @@ fn content_chunk(id: &str, model: &str, created: u64, delta: &str) -> ChatComple
     )
 }
 
-fn finish_chunk(id: &str, model: &str, created: u64, usage: Option<Usage>) -> ChatCompletionChunk {
+fn finish_chunk(
+    id: &str,
+    model: &str,
+    created: u64,
+    finish_reason: &str,
+    usage: Option<Usage>,
+) -> ChatCompletionChunk {
     chunk(
         id,
         model,
         created,
         None,
         None,
-        Some("stop".to_string()),
+        Some(finish_reason.to_string()),
         usage,
     )
 }
@@ -601,30 +688,36 @@ pub async fn chat_completion_stream(
             source: e.into(),
         })?;
 
-    let status = resp.status();
-    if !status.is_success() {
-        let text = resp.text().await.unwrap_or_default();
-        return Err(CoreError::BackendError {
-            backend_url: endpoint.to_string(),
-            message: format!("Codex responses stream returned {status}: {text}"),
-            source: None,
-        }
-        .into());
+    if !resp.status().is_success() {
+        return Err(refused("Codex responses stream", endpoint, resp)
+            .await
+            .into());
     }
 
-    let model = request.model.clone();
+    Ok(Box::pin(chat_chunks(
+        resp.bytes_stream(),
+        request.model.clone(),
+        endpoint.to_string(),
+    )))
+}
+
+fn chat_chunks(
+    reads: impl Stream<Item = reqwest::Result<impl AsRef<[u8]> + Send>> + Send,
+    model: String,
+    endpoint: String,
+) -> impl Stream<Item = Result<ChatCompletionChunk>> + Send {
     let id = format!("chatcmpl-{}", uuid::Uuid::new_v4());
     let created = now_secs();
-    let byte_stream = resp.bytes_stream();
-
-    let stream = async_stream::stream! {
+    async_stream::stream! {
         yield Ok(role_chunk(&id, &model, created));
-        let mut buffer = String::new();
-        futures::pin_mut!(byte_stream);
-        while let Some(chunk_result) = byte_stream.next().await {
-            let bytes = match chunk_result {
-                Ok(b) => b,
-                Err(e) => {
+        let mut lines = SseLines::default();
+        futures::pin_mut!(reads);
+        loop {
+            let read = reads.next().await;
+            let ended = read.is_none();
+            match read {
+                Some(Ok(bytes)) => lines.push(bytes.as_ref()),
+                Some(Err(e)) => {
                     yield Err(CoreError::NetworkError {
                         message: format!("Codex stream read: {e}"),
                         source: e.into(),
@@ -632,47 +725,28 @@ pub async fn chat_completion_stream(
                     .into());
                     return;
                 }
-            };
-            buffer.push_str(&String::from_utf8_lossy(&bytes));
-            while let Some(nl) = buffer.find('\n') {
-                let line: String = buffer[..nl].trim().to_string();
-                buffer.drain(..=nl);
-                let Some(data) = line.strip_prefix("data:") else { continue };
-                let data = data.trim();
-                if data.is_empty() || data == "[DONE]" {
-                    continue;
-                }
-                let Ok(ev) = serde_json::from_str::<Value>(data) else { continue };
-                match ev.get("type").and_then(Value::as_str) {
-                    Some("response.output_text.delta") => {
-                        if let Some(d) = ev.get("delta").and_then(Value::as_str) {
-                            yield Ok(content_chunk(&id, &model, created, d));
-                        }
-                    }
-                    Some("response.completed") => {
-                        yield Ok(finish_chunk(&id, &model, created, usage_from_completed(&ev)));
+                // The last line may lack its line feed.
+                None => lines.push(b"\n"),
+            }
+            while let Some(event) = next_event(&mut lines, &endpoint) {
+                match event {
+                    Ok(Event::Text(text)) => yield Ok(content_chunk(&id, &model, created, &text)),
+                    Ok(Event::End(reason, usage)) => {
+                        yield Ok(finish_chunk(&id, &model, created, reason, usage));
                         return;
                     }
-                    Some("response.failed") => {
-                        warn!("Codex response.failed: {ev}");
-                        yield Err(CoreError::BackendError {
-                            backend_url: CHATGPT_CODEX_RESPONSES_URL.to_string(),
-                            message: format!("Codex response.failed: {ev}"),
-                            source: None,
-                        }
-                        .into());
+                    Err(e) => {
+                        yield Err(e.into());
                         return;
                     }
-                    _ => {}
                 }
             }
+            if ended {
+                yield Err(cut_short(&endpoint).into());
+                return;
+            }
         }
-        // Stream ended without an explicit response.completed - emit a stop
-        // without usage rather than guessing token counts.
-        yield Ok(finish_chunk(&id, &model, created, None));
-    };
-
-    Ok(Box::pin(stream))
+    }
 }
 
 #[cfg(test)]
@@ -688,5 +762,62 @@ mod tests {
         assert_eq!(usage.prompt_tokens, 120);
         assert_eq!(usage.completion_tokens, 45);
         assert_eq!(usage.total_tokens, 165);
+    }
+
+    /// Wherever the network cuts the body, the answer is whole. One that breaks off, is damaged or
+    /// is given up by the backend is an error on both ways, and the error does not quote it.
+    #[test]
+    fn an_answer_is_whole_or_an_error_that_does_not_quote_it() {
+        let text = "Zażółć gęślą jaźń. Smørrebrød, größe, ευχαριστώ, спасибо, ありがとう 🙂";
+        let event = |value: Value| format!("event: x\ndata: {value}\n\n");
+        let delta = event(json!({"type": "response.output_text.delta", "delta": text}));
+        let streamed = |body: &[u8], size: usize| {
+            let reads: Vec<_> = body.chunks(size).map(|part| Ok(part.to_vec())).collect();
+            let chunks = chat_chunks(futures::stream::iter(reads), "m".into(), "test".into());
+            futures::executor::block_on(chunks.collect::<Vec<_>>())
+                .into_iter()
+                .collect::<Result<Vec<_>>>()
+        };
+
+        let body = format!("{delta}data: {COMPLETED}\n\n").into_bytes();
+        assert_eq!(collect_answer(&body, "test").unwrap().0, text);
+        for size in 1..=body.len() {
+            let chunks = streamed(&body, size).unwrap();
+            let answer: String = chunks
+                .iter()
+                .filter_map(|c| c.choices[0].delta.content.as_deref())
+                .collect();
+            assert_eq!(answer, text, "reads of {size} bytes");
+            let last = chunks.last().unwrap();
+            assert_eq!(last.choices[0].finish_reason.as_deref(), Some("stop"));
+            assert!(last.usage.is_some());
+        }
+
+        let reason = json!({"incomplete_details": {"reason": "max_output_tokens"}});
+        let limited = event(json!({"type": "response.incomplete", "response": reason}));
+        let answer = collect_answer(format!("{delta}{limited}").as_bytes(), "test").unwrap();
+        assert_eq!((answer.0.as_str(), answer.1), (text, "length"));
+
+        let refused = |body: &[u8]| {
+            for error in [
+                collect_answer(body, "test").err().unwrap().into(),
+                streamed(body, 7).err().unwrap(),
+            ] {
+                let told = format!("{error:?} {error:#}");
+                assert!(!told.contains("Smørrebrød"));
+                assert!(!told.contains("jaźń"));
+            }
+        };
+        // Without its two line feeds the last event is still whole, one byte less is a cut.
+        for end in 0..body.len() - 2 {
+            refused(&body[..end]);
+        }
+        let mut damaged = body.clone();
+        let letter = damaged.iter().position(|byte| !byte.is_ascii()).unwrap();
+        damaged[letter + 1] = b' ';
+        refused(&damaged);
+        let error = json!({"code": text, "message": text});
+        let failed = event(json!({"type": "response.failed", "response": {"error": error}}));
+        refused(format!("{delta}{failed}").as_bytes());
     }
 }

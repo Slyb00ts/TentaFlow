@@ -151,11 +151,7 @@ impl NodeAdapter for AddonNodeAdapter {
         let user_id = ctx.user_id.clone();
         let correlation_id = ctx.correlation_id.clone();
         let org_id = ctx.org_id.clone();
-        let parent = crate::flow_engine::dispatchers::ParentRun::new(
-            ctx.origin,
-            ctx.progress.clone(),
-            ctx.progress_scope.clone(),
-        );
+        let parent = crate::flow_engine::dispatchers::ParentRun::of_block(ctx);
         let node_type = self.node_type.clone();
 
         let response = tokio::task::spawn_blocking(move || {

@@ -33,12 +33,20 @@ import { TfAgentActivity } from '/js/components/tf-agent-activity.js';
 import { renderMarkdown } from '/js/lib/md-lite.js';
 import { DecodeMeter, SessionMetrics, sparkMarkup, fmtRate } from '/js/lib/chat-metrics.js';
 import { activityLabels } from '/js/lib/agent-activity-bridge.js';
+import { protectionStop, withoutIds } from '/js/lib/protection-stop.js';
+import { describeTool } from '/js/lib/tool-names.js';
+import { personName } from '/js/lib/user-names.js';
 import { openActionMenu, openConfirmWindow, openHandoverWindow, showUndoToast } from '/js/lib/actions/index.js';
 import { openHandover } from '/js/modules/org-structure/handover-nav.js';
 import { PROJECT_AREAS, PERMISSION_LEVELS, BUILTIN_FUNCTIONS, allowsArea, canCreateTask, projectTabs, catalogueLabel, memberGroup, expiryToInstant, expiryToLocal } from './project-studio-access.js';
 import { TASK_LINK_KINDS, projectKeySuggestion, taskTypeLabel, taskTypeDescription, taskDuration, taskEventValue, taskEventReferences, taskEventAttachments, taskNotificationText, orgNotificationText, activeTaskTypes, parentCandidates } from './project-studio-tasks.js';
 import { projectAncestors, projectRoots, projectTreeNodes, readTaskScope, writeTaskScope } from './project-studio-tree.js';
-import { uploadProjectAttachment, pendingAttachmentUploads, cancelAttachmentUpload, refreshAttachmentUpload, acknowledgeAttachmentUploads, openAttachmentStream, downloadProjectAttachment } from './project-studio-media.js';
+import { uploadProjectAttachment, pendingAttachmentUploads, cancelAttachmentUpload, refreshAttachmentUpload, acknowledgeAttachmentUploads, openAttachmentStream, downloadProjectAttachment, downloadSourceOriginal } from './project-studio-media.js';
+import { addSourceProblem, fileProblem, ingestLogLine, isOutOfReach, originalProblem, previewProblem, sourceProblem, technicalHtml } from './project-studio-files.js';
+import { fragmentName, isNotText, showIndexedText } from './project-studio-index-text.js';
+import { showOriginal } from './project-studio-original.js';
+import { whileShown } from '/js/lib/session-rights.js';
+import { assess, assessmentChip, assessmentLink, entryOf, followAssessments, seesAssessments } from './data-assessment.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-input.js';
@@ -115,6 +123,9 @@ const FILE_STATUS_CHIP = { pending: 'info', indexing: 'accent', ready: 'ok', ski
 // limit, so the connection was closed for every file above ~1 MiB.
 const UPLOAD_CHUNK_BYTES = 512 * 1024;
 const FILES_PAGE_SIZE = 50;
+// Files read as sentences: a paragraph is one long line there. The language says
+// too little, "text" also stands for code without a tokenizer and for tables.
+const PROSE_FILE = /\.(txt|md|markdown|rst)$/i;
 const INGEST_POLL_MS = 3000;
 const INGEST_LOG_CAP = 200;
 
@@ -227,9 +238,12 @@ const state = {
   kbQuery: '',
   kbSelectedSources: new Set(),
   kbHits: null,
-  kbSearching: false,
+  // The question whose answer is awaited.
+  kbAsked: null,
   kbError: '',
-  files: { sourceId: null, offset: 0, filter: '', rows: [], total: 0, mode: 'tree' },
+  files: freshFiles(),
+  filePreview: null,
+  closeFilePreview: null,
   // Chat
   chats: [],
   chatId: null,
@@ -271,6 +285,11 @@ const state = {
   // F4 - live export/import job: { jobId, kind, unsub, pollTimer, log }.
   archiveJob: null,
 };
+
+// The files of one source on the screen; `request` marks the load it waits for.
+function freshFiles(sourceId = null, mode = 'tree') {
+  return { sourceId, offset: 0, filter: '', rows: [], total: 0, assessments: null, request: null, mode };
+}
 
 // Fresh F2 state for every opened project - drill-in views, pollers and
 // selections never leak between projects.
@@ -380,6 +399,15 @@ function initials(name) {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
   if (!parts.length) return '?';
   return parts.slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+}
+
+// Someone who can be added to a project, by name and by the address that tells namesakes apart ('' when there is
+// none or the name already is it). An account without a name goes by its address, never by the id the server repeats.
+function personIdentity({ userId, displayName, email }) {
+  const address = String(email || '').trim();
+  const own = displayName === userId ? '' : String(displayName || '').trim();
+  const name = personName(own || address, userId);
+  return { name, email: address.toLowerCase() === name.toLowerCase() ? '' : address };
 }
 
 // AuthMe user_id arrives as Uint8Array(16); project rows carry string ids
@@ -522,6 +550,14 @@ const ProjectStudioScreen = {
     const me = await ApiBinary.one('authMeRequest').catch(() => null);
     state.me = me;
     state.isAdmin = false;
+    followAssessments(byId('ps-project-view'), me, (reader) => {
+      state.me = reader;
+      state.files.assessments = null;
+      if (!byId('ps-files-table-host') || !state.files.rows.length) return;
+      byId('ps-files-incomplete').hidden = true;
+      renderFilesTable();
+      assessFiles();
+    });
 
     byId('ps-refresh')?.addEventListener('click', () => loadProjects());
     byId('ps-new')?.addEventListener('click', () => openWizard());
@@ -571,10 +607,9 @@ const ProjectStudioScreen = {
     state.tab = 'overview';
     state.kbView = 'sources';
     state.sources = [];
-    state.kbHits = null;
-    state.kbQuery = '';
+    forgetKbSearch();
     state.kbSelectedSources = new Set();
-    state.files = { sourceId: null, offset: 0, filter: '', rows: [], total: 0 };
+    state.files = freshFiles();
     state.chats = [];
     state.chatId = null;
     state.chatMessages = [];
@@ -1047,6 +1082,16 @@ function projectTreeActions(project, anchor) {
   openActionMenu(anchor, items, project.name);
 }
 
+// tf-tree only reports what the user wants to open; the screen holds the answer.
+function openTree(tree) {
+  const expanded = [];
+  const expand = (nodes) => { for (const node of nodes) if (node.children?.length) { expanded.push(node.id); expand(node.children); } };
+  expand(tree.nodes);
+  tree.expandedIds = expanded;
+  tree.addEventListener('expand', (event) => { tree.expandedIds = [...new Set([...tree.expandedIds, event.detail.id])]; });
+  tree.addEventListener('collapse', (event) => { tree.expandedIds = [...tree.expandedIds].filter((id) => id !== event.detail.id); });
+}
+
 function fillProjectTree(tree, projects, { onSelect, allowMove = false, breadcrumbs = state.breadcrumbs } = {}) {
   tree.nodes = projectTreeNodes(projects, breadcrumbs, (project) => {
     const actions = document.createElement('tf-button');
@@ -1055,12 +1100,7 @@ function fillProjectTree(tree, projects, { onSelect, allowMove = false, breadcru
     return { actions, draggable: allowMove && canProject('move', project), droppable: allowMove && project.depth < 4 && project.access.isOwner && !project.access.archived && !project.access.ended,
       badge: { text: t('tree_open_count', { own: project.ownOpenTasks, descendants: project.descendantOpenTasks }), tone: 'info' } };
   });
-  const expanded = [];
-  const expand = (nodes) => { for (const node of nodes) if (node.children.length) { expanded.push(node.id); expand(node.children); } };
-  expand(tree.nodes);
-  tree.expandedIds = expanded;
-  tree.addEventListener('expand', (event) => { tree.expandedIds = [...new Set([...tree.expandedIds, event.detail.id])]; });
-  tree.addEventListener('collapse', (event) => { tree.expandedIds = [...tree.expandedIds].filter((id) => id !== event.detail.id); });
+  openTree(tree);
   tree.addEventListener('select', (event) => {
     const project = projects.find((row) => row.projectId === event.detail.id);
     if (project) (onSelect || ((row) => switchProject(row.projectId)))(project);
@@ -1465,7 +1505,7 @@ function openWizard() {
     const rows = wz.members.map((member, index) => `
       <div class="ps-wizard-access" data-team-member="${index}">
         <div class="ps-members-toolbar">
-          <div class="ps-member-main"><b>${escapeHtml(member.displayName)}</b><div class="ps-member-mail">${escapeHtml(member.email || '')}</div></div>
+          <div class="ps-member-main"><b>${escapeHtml(member.name)}</b>${member.email ? `<div class="ps-member-mail">${escapeHtml(member.email)}</div>` : ''}</div>
           <tf-button variant="ghost" size="sm" icon="trash" data-team-remove="${index}" title="${escapeAttr(t('wizard_member_remove'))}"></tf-button>
         </div>
         ${memberAccessFields(member, BUILTIN_FUNCTIONS, String(index))}
@@ -1486,12 +1526,13 @@ function openWizard() {
     host.innerHTML = wz.candidates.map((u) => {
       const userId = u.userId;
       if (chosen.has(userId) || isMe(userId)) return '';
+      const { name, email } = personIdentity(u);
       return `
         <div class="ps-candidate-row" data-candidate="${escapeAttr(userId)}" role="button" tabindex="0">
-          <div class="ps-av-mini">${escapeHtml(initials(u.displayName))}</div>
-          <div>
-            <div class="ps-candidate-name">${escapeHtml(u.displayName ?? '')}</div>
-            <div class="ps-candidate-mail">${escapeHtml(u.email || '')}</div>
+          <div class="ps-av-mini">${escapeHtml(initials(name))}</div>
+          <div class="ps-candidate-who">
+            <div class="ps-candidate-name">${escapeHtml(name)}</div>
+            ${email ? `<div class="ps-candidate-mail">${escapeHtml(email)}</div>` : ''}
           </div>
         </div>
       `;
@@ -1620,8 +1661,7 @@ function openWizard() {
       if (user) {
         wz.members.push({
           userId,
-          displayName: user.displayName ?? '',
-          email: user.email || '',
+          ...personIdentity(user),
           functions: ['tester'],
           projectAdmin: false,
           expiresAt: null,
@@ -1693,9 +1733,10 @@ async function openProject(projectId, deep = null) {
   catch (error) { state.project = null; toast(`${t('members_failed')}: ${error.message}`, 'error'); return; }
   state.tab = 'overview';
   state.kbView = 'sources';
-  state.kbHits = null;
-  state.kbQuery = '';
+  forgetKbSearch();
   state.kbSelectedSources = new Set();
+  state.sources = [];
+  state.files = freshFiles(null, state.files.mode);
   state.chats = [];
   state.chatId = null;
   state.chatMessages = [];
@@ -1809,7 +1850,7 @@ function renderProjectShell() {
       <span slot="badges" class="ps-head-badges">
         <tf-chip status="accent">${sprite('users')} ${escapeHtml(t('head_members', { count: memberCount }))}</tf-chip>
         <tf-chip>${escapeHtml(accessSummary(project))}</tf-chip>
-        <tf-chip status="info">${sprite('database')} ${escapeHtml(t('head_sources', { count: sourceCount }))}</tf-chip>
+        <tf-chip status="info" id="ps-source-count" label="${escapeAttr(t('head_sources', { count: sourceCount }))}"></tf-chip>
         <tf-chip status="info">${sprite('grid-rows')} ${escapeHtml(t('modules_chip'))}: ${escapeHtml(orientationLabel(project))}</tf-chip>
       </span>
       <span slot="actions">
@@ -1823,7 +1864,7 @@ function renderProjectShell() {
       </span>
     </tf-detail-header>
 
-    <tf-tabs variant="underline" value="${escapeAttr(state.tab)}" id="ps-project-tabs" class="ps-project-tabs">
+    <tf-tabs variant="underline" scroll-align="center" scroll-arrows value="${escapeAttr(state.tab)}" id="ps-project-tabs" class="ps-project-tabs">
       ${tabs.map((tab) => {
         const c = tabCount(tab.id);
         return `<tf-tab id="${tab.id}" icon="${tab.icon}"${c ? ` count="${escapeAttr(String(c))}"` : ''}>${escapeHtml(t(`tab_${tab.id}`))}</tf-tab>`;
@@ -1944,15 +1985,18 @@ function updateTabCounts() {
 async function renderOverview() {
   const panel = byId('ps-tab-panel');
   if (!panel) return;
+  const project = projectId();
   let kpis = null;
   try {
-    const resp = await ApiBinary.one('projectStudioOverviewRequest', { projectId: projectId() });
+    const resp = await ApiBinary.one('projectStudioOverviewRequest', { projectId: project });
+    if (projectId() !== project) return;
     kpis = resp.kpis;
     state.kpis = kpis;
     updateTabCounts();
     state.activity = Array.isArray(resp.activity) ? resp.activity : [];
     state.activityHasMore = state.activity.length >= 20;
   } catch (err) {
+    if (projectId() !== project || state.tab !== 'overview') return;
     panel.innerHTML = `<div class="ps-form-error">${escapeHtml(`${t('overview_failed')}: ${err.message}`)}</div>`;
     return;
   }
@@ -2186,21 +2230,66 @@ async function loadOverviewCharts() {
   }];
 }
 
-function activityEntryHtml(entry) {
-  const kind = entry.actorKind;
-  const actorName = entry.actorName ?? '';
-  const av = kind === 'agent' || kind === 'system'
-    ? `<div class="ps-activity-av is-agent">${sprite(kind === 'agent' ? 'sparkle' : 'settings')}</div>`
-    : `<div class="ps-activity-av">${escapeHtml(initials(actorName))}</div>`;
+// Actions whose wording follows from an outcome, and the detail that records it.
+const ACTIVITY_OUTCOMES = {
+  'settings.graph_extraction_changed': 'enabled',
+  'settings.tentagraf_search_changed': 'enabled',
+  'settings.rag_flow_changed': 'kind',
+  'source.secret_set': 'cleared',
+  'run.closed': 'cancelled',
+  'generation.finished': 'status',
+  'environment.decided': 'decision',
+  'schedule.toggled': 'enabled',
+};
+
+function activityDetails(entry) {
+  try {
+    return JSON.parse(entry.detailsJson || '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function activityLabel(entry, details) {
   const action = String(entry.action || '');
-  const actionKey = `activity_${action.replace(/\./g, '_')}`;
-  const translated = I18n.t(`project_studio.${actionKey}`);
-  const actionLabel = translated === `project_studio.${actionKey}` ? action : translated;
+  const key = `activity_${action.replace(/\./g, '_')}`;
+  const count = Number(details.count ?? details.created ?? 1);
+  // An action this version does not know still reads as a change, never as its raw name.
+  for (const name of [`${key}_${details[ACTIVITY_OUTCOMES[action]]}`, key]) {
+    const label = t(name, { count });
+    if (label !== `project_studio.${name}`) return label;
+  }
+  return t('activity_other');
+}
+
+// The name an entry recorded for its object; '' for the project itself, whose name is the page title.
+function activityObjectName(entry, details) {
+  if (entry.objectType === 'project') return '';
+  const fn = String(entry.action).startsWith('function.') ? details.after ?? details.before : null;
+  const name = fn
+    ? functionLabel({ functionId: fn.function_id, name: fn.name, builtin: fn.builtin })
+    : [details.name, details.title, details.path, details.task_key].find((value) => value && typeof value === 'string');
+  const text = withoutIds(name || '').trim();
+  return /[\p{L}\p{N}]/u.test(text) ? text : '';
+}
+
+function activityEntryHtml(entry, details, objectName) {
+  const known = !!entry.actorName && entry.actorName !== entry.actorUserId;
+  const agent = entry.actorKind === 'agent';
+  const system = entry.actorKind === 'system';
+  let actor = personName(entry.actorName, entry.actorUserId);
+  if (agent) actor = t('activity_actor_agent');
+  else if (system && !known) actor = t('activity_actor_system');
+  const av = agent || system
+    ? `<div class="ps-activity-av is-agent">${sprite(agent ? 'sparkle' : 'settings')}</div>`
+    : `<div class="ps-activity-av">${known ? escapeHtml(initials(actor)) : sprite('user')}</div>`;
+  const label = activityLabel(entry, details);
+  const object = objectName ? ` · ${objectName}` : '';
   return `
     <div class="ps-activity-item">
       ${av}
-      <div>
-        <div class="ps-activity-text"><b>${escapeHtml(actorName)}</b> ${escapeHtml(actionLabel)}${entry.objectId ? ` · <span class="ps-kb-path">${escapeHtml(entry.objectType ?? '')}</span>` : ''}</div>
+      <div class="ps-activity-main">
+        <div class="ps-activity-text" title="${escapeAttr(`${actor} ${label}${object}`)}"><b>${escapeHtml(actor)}</b> ${escapeHtml(label)}${escapeHtml(object)}</div>
         <div class="ps-activity-time">${escapeHtml(formatTimestamp(entry.createdAt))}</div>
       </div>
     </div>
@@ -2213,7 +2302,13 @@ function renderActivityFeed() {
   if (!state.activity.length) {
     feed.innerHTML = `<div class="ps-field-hint">${escapeHtml(t('activity_empty'))}</div>`;
   } else {
-    feed.innerHTML = state.activity.map(activityEntryHtml).join('');
+    const rows = state.activity.map((entry) => {
+      const details = activityDetails(entry);
+      return { entry, details, object: `${entry.objectType}:${entry.objectId}`, name: activityObjectName(entry, details) };
+    });
+    // Deleting or re-indexing records no name: the newest other entry about the object has it.
+    const names = new Map(rows.filter((row) => row.name && row.entry.objectId).reverse().map((row) => [row.object, row.name]));
+    feed.innerHTML = rows.map((row) => activityEntryHtml(row.entry, row.details, row.name || names.get(row.object))).join('');
   }
   const more = byId('ps-activity-more');
   if (more) more.hidden = !state.activityHasMore;
@@ -2228,6 +2323,8 @@ async function loadMoreActivity() {
       beforeId: String(last.id),
       limit: 50,
     });
+    // The list was replaced or extended meanwhile: this page no longer follows it.
+    if (state.activity.at(-1) !== last) return;
     const entries = Array.isArray(resp.entries) ? resp.entries : [];
     state.activity = state.activity.concat(entries);
     state.activityHasMore = !!(resp.hasMore);
@@ -2263,15 +2360,41 @@ async function renderKnowledge() {
     if (view !== 'sources') stopAllJobTracking();
     renderKnowledgeView();
   });
+  // The names of sources and files are as private as their content.
+  whileShown(byId('ps-kb-host'), state.me, null, async () => {
+    const { files, kbHits } = state;
+    if (!await checkKnowledge()) return;
+    if (state.kbView === 'files' && state.files !== files) renderFilesView();
+    if (state.kbHits !== kbHits) renderKbResults();
+  });
   await renderKnowledgeView();
 }
 
+// Whether the reader may still see the knowledge of the project. When the server does not
+// confirm it, nothing read before stays, and the list of sources says why.
+async function checkKnowledge() {
+  const id = projectId();
+  try {
+    await loadSources();
+    return id === projectId();
+  } catch {
+    if (id !== projectId() || state.tab !== 'knowledge') return false;
+    forgetKbSearch();
+    state.sources = [];
+    state.files = freshFiles(null, state.files.mode);
+    state.kbView = 'sources';
+    renderKnowledge();
+    return false;
+  }
+}
+
 async function renderKnowledgeView() {
+  leaveFilePreview();
   const host = byId('ps-kb-host');
   if (!host) return;
   host.innerHTML = `<div class="ps-loading">${escapeHtml(t('loading'))}</div>`;
   if (state.kbView === 'sources') await renderSources();
-  else if (state.kbView === 'search') renderKbSearch();
+  else if (state.kbView === 'search') await renderKbSearch();
   else if (state.kbView === 'graph') await renderKnowledgeGraph();
   else await renderFilesView();
 }
@@ -2441,6 +2564,7 @@ async function renderKnowledgeGraph() {
 }
 
 function stopProjectWatches() {
+  leaveFilePreview();
   state.stopNotesWatch?.();
   state.chatAccess?.dispose();
 }
@@ -2452,7 +2576,10 @@ function clearPrivateContent() {
   state.chatMessages = [];
   state.chats = [];
   state.chatMetrics.clear();
-  if (state.tab === 'chat' || state.tab === 'notes') byId('ps-tab-panel')?.replaceChildren();
+  forgetKbSearch();
+  state.sources = [];
+  state.files = freshFiles(null, state.files.mode);
+  if (['chat', 'notes', 'knowledge'].includes(state.tab)) byId('ps-tab-panel')?.replaceChildren();
 }
 
 function refreshVisibleContent() {
@@ -2637,9 +2764,33 @@ async function renderProjectNotes(panel) {
 // W01 - sources list + live ingest
 // =============================================================================
 
+const sourceRequests = { sent: 0, shown: 0 };
+
+// The project's counter of sources counts this very list, so the header and the
+// tab follow it. An answer is dropped when its project was left in the meantime
+// or when a later request was answered first.
 async function loadSources() {
-  const resp = await ApiBinary.one('projectStudioSourcesListRequest', { projectId: projectId() });
-  state.sources = Array.isArray(resp.sources) ? resp.sources : [];
+  const id = projectId();
+  sourceRequests.sent += 1;
+  const request = sourceRequests.sent;
+  const resp = await ApiBinary.one('projectStudioSourcesListRequest', { projectId: id });
+  if (id !== projectId() || request < sourceRequests.shown) return;
+  sourceRequests.shown = request;
+  applySources(Array.isArray(resp.sources) ? resp.sources : []);
+}
+
+function applySources(sources) {
+  state.sources = sources;
+  // A choice or a result kept from a source that is gone would show, or ask the
+  // server for, what was deleted with it.
+  const present = new Set(sources.map((source) => source.sourceId));
+  if (state.files.sourceId && !present.has(state.files.sourceId)) state.files = freshFiles(null, state.files.mode);
+  for (const sourceId of state.kbSelectedSources) if (!present.has(sourceId)) state.kbSelectedSources.delete(sourceId);
+  if (state.kbHits?.some((hit) => !present.has(hit.sourceId))) state.kbHits = null;
+
+  state.project.sourceCount = sources.length;
+  byId('ps-source-count')?.setAttribute('label', t('head_sources', { count: sources.length }));
+  updateTabCounts();
 }
 
 function canSourceWrite(source) {
@@ -2653,6 +2804,44 @@ function canRefreshRepo() {
 function canFileWrite(file) {
   const sourceId = file?.sourceId || state.files.sourceId;
   return canSourceWrite(state.sources.find((source) => source?.sourceId === sourceId));
+}
+
+function problemOfSource(source) {
+  return sourceProblem(source.error, { canChange: canSourceWrite(source), fileCount: source.fileCount ?? 0, fileError: source.fileError });
+}
+
+function sourceProblemHtml(source) {
+  const problem = problemOfSource(source);
+  if (!problem) return '';
+  return `
+    <div class="ps-source-error">${escapeHtml(problem.text)}</div>
+    <div class="ps-source-hint">
+      <span>${escapeHtml(problem.hint)}</span>
+      ${problem.showFiles ? `<tf-button variant="ghost" size="sm" icon="file-text" data-source-files="${escapeAttr(source.sourceId)}" data-files-mode="table">${escapeHtml(t('action_show_files'))}</tf-button>` : ''}
+    </div>
+    ${technicalHtml(problem.technical)}
+  `;
+}
+
+// The server counts the failed files of a source and keeps the cause with the file.
+// When the only file failed, its cause belongs in the row; one request at a time, and
+// a list drawn since then ends the round.
+async function explainFailedSources() {
+  const rows = state.sources;
+  const id = projectId();
+  for (const source of rows) {
+    if (!problemOfSource(source)?.needsFile) continue;
+    let files;
+    try {
+      ({ files } = await ApiBinary.one('projectStudioSourceFilesListRequest', { projectId: id, sourceId: source.sourceId, offset: 0, limit: 1, filter: '' }));
+    } catch {
+      continue; // The row already says that the file was not indexed.
+    }
+    if (state.sources !== rows || id !== projectId()) return;
+    source.fileError = files?.[0]?.error ?? '';
+    const slot = document.querySelector(`[data-source-id="${CSS.escape(source.sourceId)}"] [data-source-problem]`);
+    if (slot) slot.innerHTML = sourceProblemHtml(source);
+  }
 }
 
 function sourceRowHtml(source) {
@@ -2731,7 +2920,7 @@ function sourceRowHtml(source) {
           <tf-chip status="${SOURCE_STATUS_CHIP[status] || 'info'}" dot>${escapeHtml(t(`source_status_${status}`))}</tf-chip>
         </div>
         <div class="ps-source-meta">${meta.map((m) => `<span>${escapeHtml(m)}</span>`).join('')}</div>
-        ${source.error ? `<div class="ps-source-error">${escapeHtml(source.error)}</div>` : ''}
+        <div data-source-problem>${sourceProblemHtml(source)}</div>
         ${ingestHtml}
       </div>
       <div class="ps-source-actions">${actions.join('')}</div>
@@ -2739,16 +2928,18 @@ function sourceRowHtml(source) {
   `;
 }
 
+// Loads the list after a source was added or removed, and draws it when it is on
+// the screen; any other view stays as it is.
 async function renderSources() {
+  const id = projectId();
+  let failure = null;
+  try { await loadSources(); } catch (err) { failure = err; }
   const host = byId('ps-kb-host');
-  if (!host) return;
-  try {
-    await loadSources();
-  } catch (err) {
-    host.innerHTML = `<div class="ps-form-error">${escapeHtml(`${t('sources_failed')}: ${err.message}`)}</div>`;
+  if (!host || id !== projectId() || state.tab !== 'knowledge' || state.kbView !== 'sources') return;
+  if (failure) {
+    host.innerHTML = `<div class="ps-form-error">${escapeHtml(isOutOfReach(failure) ? I18n.t('governance.denied') : `${t('sources_failed')}: ${failure.message}`)}</div>`;
     return;
   }
-  if (state.tab !== 'knowledge' || state.kbView !== 'sources') return;
 
   const ready = state.sources.filter((s) => s.status === 'ready').length;
   const indexing = state.sources.filter((s) => s.status === 'indexing' || s.status === 'pending').length;
@@ -2786,7 +2977,7 @@ async function renderSources() {
     const endpoints = e.target.closest('[data-endpoints]');
     if (endpoints) { openApiSpecEndpoints(endpoints.dataset.endpoints); return; }
     const filesBtn = e.target.closest('[data-source-files]');
-    if (filesBtn) { showFilesFor(filesBtn.dataset.sourceFiles); }
+    if (filesBtn) { showFilesFor(filesBtn.dataset.sourceFiles, filesBtn.dataset.filesMode); }
   });
   list?.addEventListener('action', (e) => {
     const row = e.target.closest('[data-source-id]');
@@ -2812,10 +3003,11 @@ async function renderSources() {
       trackIngestJob(job.jobId);
     }
   }
+  explainFailedSources();
 }
 
-function showFilesFor(sourceId) {
-  state.files = { sourceId, offset: 0, filter: '', rows: [], total: 0 };
+function showFilesFor(sourceId, mode = state.files.mode) {
+  state.files = freshFiles(sourceId, mode);
   state.kbView = 'files';
   byId('ps-kb-view')?.setAttribute('value', 'files');
   renderKnowledgeView();
@@ -2920,6 +3112,7 @@ async function cancelIngest(jobId) {
 
 function confirmDeleteSource(source) {
   const sourceId = source.sourceId;
+  const id = projectId();
   openDeleteWindow({
     title: t('delete_source_title'),
     targetName: source.name,
@@ -2930,16 +3123,18 @@ function confirmDeleteSource(source) {
       {
         icon: 'file-text',
         name: t('delete_source_item_files'),
-        sub: t('delete_source_item_files_sub', {
-          files: source.fileCount ?? 0,
-          chunks: source.chunkCount ?? 0,
-        }),
+        sub: `${t('source_files_count', { count: source.fileCount ?? 0 })} · ${t('source_chunks_count', { count: source.chunkCount ?? 0 })}`,
       },
     ],
     confirmLabel: t('delete_forever'),
     onConfirm: async () => {
-      await ApiBinary.one('projectStudioSourceDeleteRequest', { projectId: projectId(), sourceId });
+      await ApiBinary.one('projectStudioSourceDeleteRequest', { projectId: id, sourceId });
       toast(t('delete_source_ok'), 'success');
+      if (id !== projectId()) return;
+      // A list asked for before the deletion still names the source, and the one
+      // asked for now may fail; the source is gone either way.
+      sourceRequests.shown = sourceRequests.sent + 1;
+      applySources(state.sources.filter((row) => row.sourceId !== sourceId));
       await renderSources();
     },
   });
@@ -2949,7 +3144,7 @@ function confirmDeleteSource(source) {
 
 function trackIngestJob(jobId) {
   if (!jobId || state.jobs.has(jobId)) return;
-  const entry = { job: null, log: [], unsub: null };
+  const entry = { job: null, log: [], hints: new Set(), unsub: null };
   state.jobs.set(jobId, entry);
 
   ApiBinary.subscribe(
@@ -2961,8 +3156,15 @@ function trackIngestJob(jobId) {
         if (!state.jobs.has(jobId)) return;
         const kind = body.kind;
         if (kind === 'log' || kind === 'phase' || kind === 'file') {
-          const line = kind === 'phase' ? `[${body.phase}] ${body.line}` : body.line;
-          entry.log.push(line);
+          const source = state.sources.find((row) => row.lastJob?.jobId === jobId);
+          const { text, hint } = ingestLogLine(kind, body.line, canSourceWrite(source));
+          if (!text) return;
+          entry.log.push(text);
+          // Many files can stop for one reason; what to do about it is said once.
+          if (hint && !entry.hints.has(hint)) {
+            entry.hints.add(hint);
+            entry.log.push(hint);
+          }
           if (entry.log.length > INGEST_LOG_CAP) entry.log.splice(0, entry.log.length - INGEST_LOG_CAP);
           const logEl = document.querySelector(`[data-job-log="${CSS.escape(jobId)}"]`);
           if (logEl) {
@@ -3018,7 +3220,8 @@ function ensureJobsPoll() {
         state.jobs.delete(jobId);
         anyFinished = true;
         if (job.status === 'failed' && job.error) {
-          toast(`${t('ingest_failed')}: ${job.error}`, 'error');
+          const source = state.sources.find((row) => row.sourceId === job.sourceId);
+          toast(sourceProblem(job.error, { fileCount: source?.fileCount }).text, 'error');
         } else if (job.status === 'success') {
           toast(t('ingest_done'), 'success');
         }
@@ -3051,7 +3254,10 @@ function openSourceWindow() {
     icon: 'database',
     width: 640,
   });
+  body.classList.add('ps-source-form');
 
+  // The upload outlives a change of project, and the source belongs to the one it was added in.
+  const id = projectId();
   const sw = {
     kind: canArea('knowledge', 'write') ? 'document' : 'git',
     // [{ file, progress (0-100 | null), ref }]
@@ -3137,9 +3343,13 @@ function openSourceWindow() {
     el.textContent = message || '';
   };
 
+  // The field tells what this window will save, not what the last pick held.
+  const showPicked = (selector) => body.querySelector(selector)?.showFiles(sw.files.map(({ file }) => file));
+
   const renderFileList = () => {
     const host = body.querySelector('[data-file-list]');
     if (!host) return;
+    showPicked('#ps-src-files');
     host.innerHTML = sw.files.map((f, i) => `
       <div class="ps-added-file">
         <span class="ps-af-ico">${sprite('file-text')}</span>
@@ -3157,7 +3367,7 @@ function openSourceWindow() {
   body.querySelectorAll('[data-kind-form]').forEach((form) => { form.hidden = form.dataset.kindForm !== sw.kind; });
   body.querySelector('[data-kind-grid]')?.addEventListener('click', (e) => {
     const card = e.target.closest('[data-kind]');
-    if (!card || sw.busy) return;
+    if (!card || sw.busy || card.dataset.kind === sw.kind) return;
     sw.kind = card.dataset.kind;
     // Every kind owns its own upload slot, so the queue never leaks across a
     // switch (a document queue must not become the ZIP archive).
@@ -3165,6 +3375,7 @@ function openSourceWindow() {
     body.querySelectorAll('[data-file-list], [data-zip-file], [data-spec-file]').forEach((slot) => {
       slot.innerHTML = '';
     });
+    body.querySelectorAll('tf-file-input').forEach((input) => input.clear());
     body.querySelectorAll('[data-kind]').forEach((c) => {
       c.classList.toggle('is-selected', c.dataset.kind === sw.kind);
     });
@@ -3175,8 +3386,8 @@ function openSourceWindow() {
   });
 
   body.querySelector('#ps-src-files')?.addEventListener('change', (e) => {
-    const files = e.detail?.files;
-    if (!files) return;
+    // What is dropped while the upload runs is not saved, so it is not listed either.
+    const files = sw.busy ? [] : e.detail?.files ?? [];
     for (const file of Array.from(files)) {
       const dup = sw.files.some((f) => f.file.name === file.name && f.file.size === file.size);
       if (!dup) sw.files.push({ file, progress: null, ref: null });
@@ -3185,26 +3396,27 @@ function openSourceWindow() {
   });
 
   // ZIP archives and OpenAPI specs are single-file sources: the newest pick
-  // replaces the previous one instead of queueing.
-  const singleFilePicked = (selector, file) => {
-    sw.files = file ? [{ file, progress: null, ref: null }] : [];
-    const slot = body.querySelector(selector);
-    if (!slot) return;
-    slot.innerHTML = file ? `
+  // replaces the previous one instead of queueing. A pick without a file (dropped
+  // text) leaves the chosen one.
+  const singleFilePicked = (input, selector, file) => {
+    if (file && !sw.busy) {
+      sw.files = [{ file, progress: null, ref: null }];
+      body.querySelector(selector).innerHTML = `
       <div class="ps-added-file">
         <span class="ps-af-ico">${sprite('folder')}</span>
         <div class="ps-af-main">
           <div class="ps-af-name">${escapeHtml(file.name)}</div>
           <div class="ps-af-size">${escapeHtml(formatBytes(file.size))}</div>
         </div>
-      </div>
-    ` : '';
+      </div>`;
+    }
+    showPicked(input);
   };
   body.querySelector('#ps-src-zip')?.addEventListener('change', (e) => {
-    singleFilePicked('[data-zip-file]', e.detail?.files?.[0] ?? null);
+    singleFilePicked('#ps-src-zip', '[data-zip-file]', e.detail?.files?.[0]);
   });
   body.querySelector('#ps-src-spec')?.addEventListener('change', (e) => {
-    singleFilePicked('[data-spec-file]', e.detail?.files?.[0] ?? null);
+    singleFilePicked('#ps-src-spec', '[data-spec-file]', e.detail?.files?.[0]);
   });
 
   body.addEventListener('click', (e) => {
@@ -3225,7 +3437,7 @@ function openSourceWindow() {
     for (let seq = 0; seq < totalChunks; seq += 1) {
       const chunk = new Uint8Array(await item.file.slice(seq * UPLOAD_CHUNK_BYTES, Math.min((seq + 1) * UPLOAD_CHUNK_BYTES, item.file.size)).arrayBuffer());
       const resp = await ApiBinary.one('projectStudioSourceUploadChunkRequest', {
-        projectId: projectId(),
+        projectId: id,
         uploadId,
         filename: item.file.name,
         mime: item.file.type || 'application/octet-stream',
@@ -3284,7 +3496,7 @@ function openSourceWindow() {
         }
       }
       const resp = await ApiBinary.one('projectStudioSourceCreateRequest', {
-        projectId: projectId(),
+        projectId: id,
         kind: sw.kind,
         name,
         configJson,
@@ -3292,15 +3504,14 @@ function openSourceWindow() {
       });
       toast(t('source_created'), 'success');
       cleanup();
-      const jobId = resp.jobId;
-      if (state.tab === 'knowledge' && state.kbView === 'sources') await renderSources();
-      if (jobId) trackIngestJob(jobId);
+      if (id === projectId()) await renderSources();
+      if (resp.jobId && id === projectId()) trackIngestJob(resp.jobId);
     } catch (err) {
       sw.busy = false;
       btn.removeAttribute('disabled');
       sw.files.forEach((f) => { f.progress = null; });
-      renderFileList();
-      showError(`${t('source_create_failed')}: ${err.message}`);
+      if (sw.kind === 'document') renderFileList();
+      showError(addSourceProblem(err, t('source_submit')));
     }
   });
 }
@@ -3313,6 +3524,7 @@ function openSourceEditWindow(source) {
     icon: 'edit',
     width: 520,
   });
+  body.classList.add('ps-source-form');
 
   let config = {};
   try { config = JSON.parse(source.configJson ?? '{}') || {}; } catch { config = {}; }
@@ -3417,14 +3629,14 @@ function openSourceEditWindow(source) {
 // W03 - knowledge-base search
 // =============================================================================
 
-function renderKbSearch() {
+async function renderKbSearch() {
   const host = byId('ps-kb-host');
   if (!host) return;
 
   host.innerHTML = `
     <tf-section-card title="${escapeAttr(t('kb_search_title'))}" icon="search">
       <div class="ps-kb-bar">
-        <tf-searchbox id="ps-kb-query" placeholder="${escapeAttr(t('kb_query_placeholder'))}" value="${escapeAttr(state.kbQuery)}"></tf-searchbox>
+        <tf-searchbox id="ps-kb-query" submit placeholder="${escapeAttr(t('kb_query_placeholder'))}" value="${escapeAttr(state.kbQuery)}"></tf-searchbox>
         <tf-button variant="primary" icon="search" id="ps-kb-run">${escapeHtml(t('kb_search_btn'))}</tf-button>
       </div>
       <div class="ps-kb-filters">
@@ -3435,88 +3647,85 @@ function renderKbSearch() {
     </tf-section-card>
   `;
 
-  const chips = byId('ps-kb-sources-filter');
-  if (chips) {
-    chips.filters = state.sources.map((s) => ({
+  const fillSources = () => {
+    byId('ps-kb-sources-filter').filters = state.sources.map((s) => ({
       id: s.sourceId,
       label: s.name,
       active: state.kbSelectedSources.has(s.sourceId),
     }));
-    chips.addEventListener('change', (e) => {
-      const id = e.detail?.id;
-      if (!id) return;
-      if (e.detail.active) state.kbSelectedSources.add(id);
-      else state.kbSelectedSources.delete(id);
-    });
-  }
-
-  byId('ps-kb-run')?.addEventListener('click', () => runKbSearch());
-  // tf-searchbox swallows Enter and emits its own "search" event, so the keydown
-  // handler alone never fired the query - pressing Enter looked like nothing
-  // happened at all.
-  byId('ps-kb-query')?.addEventListener('search', (e) => {
-    state.kbQuery = String(e.detail?.value ?? '');
-    runKbSearch();
+  };
+  fillSources();
+  byId('ps-kb-sources-filter').addEventListener('change', (e) => {
+    const id = e.detail?.id;
+    if (!id) return;
+    if (e.detail.active) state.kbSelectedSources.add(id);
+    else state.kbSelectedSources.delete(id);
   });
 
+  // The second half of a double click does not ask again.
+  byId('ps-kb-run').addEventListener('click', (e) => { if (e.detail < 2) runKbSearch(); });
+  byId('ps-kb-query').addEventListener('search', () => runKbSearch());
+  // Emptied by the reader, the box takes its answer with it, also one still on its way.
+  byId('ps-kb-query').addEventListener('input', (e) => {
+    if (e.currentTarget.value) return;
+    forgetKbSearch();
+    renderKbResults();
+  });
+
+  // Results kept from before wait until the right to them is confirmed.
+  const results = byId('ps-kb-results');
+  if (state.kbHits) results.innerHTML = `<div class="ps-loading">${escapeHtml(t('loading'))}</div>`;
+  else renderKbResults();
+  if (!await checkKnowledge() || !results.isConnected) return;
+  fillSources();
   renderKbResults();
-  // Source chips need the source list - lazy-load it when the operator lands
-  // straight on the search view.
-  if (!state.sources.length) {
-    loadSources().then(() => {
-      if (state.kbView !== 'search') return;
-      const chipHost = byId('ps-kb-sources-filter');
-      if (chipHost) {
-        chipHost.filters = state.sources.map((s) => ({
-          id: s.sourceId,
-          label: s.name,
-          active: state.kbSelectedSources.has(s.sourceId),
-        }));
-      }
-    }).catch(() => { /* chips just stay empty */ });
-  }
 }
 
-async function runKbSearch() {
-  const query = String(byId('ps-kb-query')?.value ?? state.kbQuery ?? '').trim();
-  if (!query) return;
-  state.kbQuery = query;
-  state.kbSearching = true;
+function forgetKbSearch() {
+  state.kbAsked = null;
+  state.kbHits = null;
   state.kbError = '';
+  state.kbQuery = '';
+}
+
+// Every question goes to a model and to the record of what was sent to it, so only a question the
+// reader submits is asked, and the same one is not asked again while its answer is on the way.
+async function runKbSearch() {
+  const query = String(byId('ps-kb-query')?.value ?? '').trim();
+  if (!query) return;
+  const asked = { projectId: projectId(), query, sourceIds: [...state.kbSelectedSources], limit: 20 };
+  if (JSON.stringify(state.kbAsked) === JSON.stringify(asked)) return;
+  forgetKbSearch();
+  state.kbAsked = asked;
+  state.kbQuery = query;
   renderKbResults();
+  let hits = null;
+  let failure = '';
   try {
-    const resp = await ApiBinary.one('projectStudioKbSearchRequest', {
-      projectId: projectId(),
-      query,
-      sourceIds: [...state.kbSelectedSources],
-      limit: 20,
-    });
-    state.kbHits = Array.isArray(resp.hits) ? resp.hits : [];
-  } catch (err) {
-    state.kbHits = null;
-    state.kbError = err.message;
-    toast(`${t('kb_search_failed')}: ${err.message}`, 'error');
-  } finally {
-    state.kbSearching = false;
-    renderKbResults();
-  }
+    hits = (await ApiBinary.one('projectStudioKbSearchRequest', asked)).hits;
+  } catch (err) { failure = err.message; }
+  // Another question, project or account, or a right withdrawn meanwhile.
+  if (state.kbAsked !== asked) return;
+  state.kbAsked = null;
+  state.kbHits = hits;
+  state.kbError = failure;
+  if (failure) toast(`${t('kb_search_failed')}: ${failure}`, 'error');
+  renderKbResults();
 }
 
 function kbHitHtml(hit) {
-  const score = Number(hit.score ?? 0);
   return `
     <div class="ps-kb-result">
       <div class="ps-kb-head">
         <div class="ps-kb-ico">${sprite(SOURCE_KIND_ICON[hit.sourceKind] || 'file-text')}</div>
         <div>
           <div class="ps-kb-title">${escapeHtml(hit.sourceName ?? '')}</div>
-          <div class="ps-kb-path">${escapeHtml(hit.filePath ?? '')} · ${escapeHtml(hit.location || '')} · #${hit.chunkIndex ?? 0}</div>
+          <div class="ps-kb-path">${escapeHtml([hit.filePath, hit.location, fragmentName(hit.chunkIndex)].filter(Boolean).join(' · '))}</div>
         </div>
-        <tf-chip class="ps-kb-score" status="accent">${escapeHtml(score.toFixed(2))}</tf-chip>
       </div>
       <div class="ps-kb-snippet">${escapeHtml(hit.snippet || '')}</div>
       <div class="ps-kb-foot">
-        <tf-button variant="ghost" size="sm" icon="eye" data-kb-preview="${escapeAttr(hit.fileId)}">${escapeHtml(t('kb_preview'))}</tf-button>
+        <tf-button variant="ghost" size="sm" icon="eye" data-kb-preview>${escapeHtml(t('kb_preview'))}</tf-button>
         <tf-button variant="ghost" size="sm" icon="file-text" data-kb-open-file="${escapeAttr(hit.sourceId)}">${escapeHtml(t('kb_open_in_files'))}</tf-button>
       </div>
     </div>
@@ -3526,7 +3735,7 @@ function kbHitHtml(hit) {
 function renderKbResults() {
   const host = byId('ps-kb-results');
   if (!host) return;
-  if (state.kbSearching) {
+  if (state.kbAsked) {
     host.innerHTML = `<div class="ps-loading"><tf-spinner size="sm"></tf-spinner> ${escapeHtml(t('kb_searching'))}</div>`;
     return;
   }
@@ -3543,11 +3752,12 @@ function renderKbResults() {
     return;
   }
   host.innerHTML = `
-    <div class="ps-kb-meta">${escapeHtml(t('kb_results_meta', { count: state.kbHits.length }))}</div>
+    <div class="ps-kb-meta">${escapeHtml(t('kb_results_meta', { count: state.kbHits.length, query: state.kbQuery }))}</div>
     ${state.kbHits.map(kbHitHtml).join('')}
   `;
-  host.querySelectorAll('[data-kb-preview]').forEach((btn) => {
-    btn.addEventListener('click', () => openFilePreview(btn.dataset.kbPreview));
+  host.querySelectorAll('[data-kb-preview]').forEach((btn, i) => {
+    const { fileId, filePath, sourceId } = state.kbHits[i];
+    btn.addEventListener('click', () => openFilePreview({ fileId, path: filePath, sourceId }));
   });
   host.querySelectorAll('[data-kb-open-file]').forEach((btn) => {
     btn.addEventListener('click', () => showFilesFor(btn.dataset.kbOpenFile));
@@ -3563,6 +3773,7 @@ async function renderFilesView() {
   if (!host) return;
   if (!state.sources.length) {
     try { await loadSources(); } catch { /* select stays empty */ }
+    if (!host.isConnected || state.kbView !== 'files') return;
   }
   if (!state.files.sourceId && state.sources.length) {
     state.files.sourceId = state.sources[0].sourceId;
@@ -3585,6 +3796,7 @@ async function renderFilesView() {
         </tf-select>
         <tf-searchbox id="ps-files-filter" placeholder="${escapeAttr(t('files_filter_placeholder'))}" debounce="300" value="${escapeAttr(state.files.filter)}"></tf-searchbox>
       </div>
+      <div class="ps-banner-info" id="ps-files-incomplete" hidden>${sprite('info')}<span>${escapeHtml(I18n.t('data_assessment.incomplete'))}</span></div>
       <div id="ps-files-table-host"></div>
       <div class="ps-files-pager" id="ps-files-pager" hidden>
         <span id="ps-files-range"></span>
@@ -3620,14 +3832,18 @@ async function renderFilesView() {
     loadFilesPage();
   });
 
-  if (state.files.sourceId) await loadFilesPage();
-  else byId('ps-files-table-host').innerHTML = `<tf-empty-state icon="file-text" title="${escapeAttr(t('files_no_source'))}"></tf-empty-state>`;
+  await loadFilesPage();
 }
 
 async function loadFilesPage() {
   const tableHost = byId('ps-files-table-host');
   if (!tableHost) return;
+  if (!state.files.sourceId) { renderFilesTable(); return; }
   tableHost.innerHTML = `<div class="ps-loading">${escapeHtml(t('loading'))}</div>`;
+  // Only the newest load of the choice still on the screen may answer: another
+  // source, page or filter replaces the request, a deleted source the whole choice.
+  const request = {};
+  state.files.request = request;
   try {
     const resp = await ApiBinary.one('projectStudioSourceFilesListRequest', {
       projectId: projectId(),
@@ -3636,13 +3852,50 @@ async function loadFilesPage() {
       limit: FILES_PAGE_SIZE,
       filter: state.files.filter,
     });
+    if (state.files.request !== request) return;
     state.files.rows = Array.isArray(resp.files) ? resp.files : [];
     state.files.total = Number(resp.total ?? state.files.rows.length);
+    state.files.assessments = null;
   } catch (err) {
+    if (state.files.request !== request) return;
     tableHost.innerHTML = `<div class="ps-form-error">${escapeHtml(`${t('files_failed')}: ${err.message}`)}</div>`;
     return;
   }
   renderFilesTable();
+  await assessFiles();
+}
+
+// The decisions follow the list, so a slow catalogue never holds the files back.
+async function assessFiles() {
+  const rows = state.files.rows;
+  // A web page keeps no digest of what was read from it, so there is nothing to compare.
+  const url = state.sources.find((source) => source.sourceId === state.files.sourceId)?.kind === 'url';
+  const assessments = await assess(state.me, url ? 'project_url' : 'project_file', projectId(),
+    rows.map((f) => ({ id: f.fileId, version: url ? undefined : f.sha256 ?? '' })));
+  if (!assessments || state.files.rows !== rows) return;
+  state.files.assessments = assessments;
+  const table = byId('ps-files-table');
+  if (table) table.rows = filesTableRows();
+  const tree = byId('ps-files-tree');
+  if (tree) tree.nodes = buildFileTree(rows);
+  showFileAssessment();
+  const notice = byId('ps-files-incomplete');
+  if (notice) notice.hidden = !assessments.incomplete;
+}
+
+function showFileAssessment() {
+  const slot = document.querySelector('#ps-files-preview [data-assessment]');
+  if (!slot) return;
+  const current = () => entryOf(state.files.assessments, slot.dataset.assessment);
+  slot.innerHTML = assessmentChip(current());
+  const link = assessmentLink(state.me, current, { labelled: true });
+  if (link) slot.appendChild(link);
+}
+
+function assessmentMark(file) {
+  const mark = document.createElement('span');
+  mark.innerHTML = assessmentChip(entryOf(state.files.assessments, file.fileId));
+  return mark;
 }
 
 // Files arrive as a flat list of paths; the tree view (mockup W04) folds them
@@ -3674,6 +3927,7 @@ function buildFileTree(rows) {
         id: `file:${file.fileId}`,
         label: name,
         icon: 'file-text',
+        metadata: seesAssessments(state.me) ? assessmentMark(file) : null,
       }));
     return [...dirs, ...files];
   };
@@ -3691,9 +3945,11 @@ function renderFilesTree(host) {
   `;
   const tree = byId('ps-files-tree');
   tree.nodes = buildFileTree(state.files.rows);
+  openTree(tree);
   tree.addEventListener('select', (e) => {
     const id = String(e.detail?.id || '');
     if (!id.startsWith('file:')) return;
+    tree.selectedId = id;
     renderFilePreviewPane(id.slice(5));
   });
 }
@@ -3703,21 +3959,9 @@ async function renderFilePreviewPane(fileId) {
   if (!pane) return;
   const file = state.files.rows.find((f) => (f.fileId) === fileId);
   if (!file) return;
-  pane.innerHTML = `<div class="ps-loading"><tf-spinner size="sm"></tf-spinner> ${escapeHtml(t('loading'))}</div>`;
-  let content = '';
-  let truncated = false;
-  try {
-    const resp = await ApiBinary.one('projectStudioSourceFilePreviewRequest', {
-      projectId: projectId(), fileId, maxBytes: 256 * 1024,
-    });
-    content = String(resp.content ?? '');
-    truncated = !!resp.truncated;
-  } catch (err) {
-    pane.innerHTML = `<div class="ps-form-error">${escapeHtml(err.message)}</div>`;
-    return;
-  }
-  if (byId('ps-files-preview') !== pane) return;
-
+  const current = newFilePreview();
+  const problem = fileProblem(file.error, canFileWrite(file));
+  // What is known about the file does not depend on whether its text can be shown.
   pane.innerHTML = `
     <div class="ps-files-preview-head">
       <div>
@@ -3728,21 +3972,52 @@ async function renderFilePreviewPane(fileId) {
           · ${escapeHtml(formatTimestamp(file.updatedAt))}
         </div>
       </div>
-      <tf-chip status="${FILE_STATUS_CHIP[file.status] || 'info'}">${escapeHtml(t(`file_status_${file.status}`))}</tf-chip>
       <span class="ps-toolbar-spacer"></span>
+      ${file.sha256 ? `<tf-button variant="ghost" size="sm" icon="download" id="ps-files-original">${escapeHtml(t('attachment_download_original'))}</tf-button>` : ''}
       <tf-button variant="ghost" size="sm" icon="copy" id="ps-files-copy-path">${escapeHtml(t('files_copy_path'))}</tf-button>
       ${canFileWrite(file) ? `<tf-button variant="ghost" size="sm" icon="trash" id="ps-files-remove">${escapeHtml(t('files_remove_from_index'))}</tf-button>` : ''}
     </div>
-    ${truncated ? `<div class="ps-banner-info">${sprite('info')}<span>${escapeHtml(t('preview_truncated'))}</span></div>` : ''}
-    <tf-code-editor id="ps-files-code" language="${escapeAttr(codeLanguageFor(file.path))}" readonly></tf-code-editor>
+    <div class="ps-download" data-download></div>
+    <dl class="ps-files-facts">
+      <div><dt>${escapeHtml(t('files_col_status'))}</dt>
+        <dd><tf-chip status="${FILE_STATUS_CHIP[file.status] || 'info'}">${escapeHtml(t(`file_status_${file.status}`))}</tf-chip></dd></div>
+      ${seesAssessments(state.me) ? `<div><dt>${escapeHtml(I18n.t('data_assessment.column'))}</dt><dd data-assessment="${escapeAttr(fileId)}"></dd></div>` : ''}
+    </dl>
+    ${problem ? `
+      <div class="ps-files-problem">
+        <p class="ps-files-note ${file.status === 'error' ? 'is-error' : ''}">${escapeHtml(problem.cause)}</p>
+        ${problem.hint ? `<p class="ps-files-note">${escapeHtml(problem.hint)}</p>` : ''}
+        ${technicalHtml(problem.technical)}
+      </div>` : ''}
+    <div data-preview><div class="ps-loading"><tf-spinner size="sm"></tf-spinner> ${escapeHtml(t('loading'))}</div></div>
   `;
-  const editor = byId('ps-files-code');
-  if (editor) editor.value = content;
+  showFileAssessment();
+  offerOriginal(byId('ps-files-original'), pane.querySelector('[data-download]'), file);
   byId('ps-files-copy-path')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(file.path);
     toast(t('files_path_copied'), 'success');
   });
   byId('ps-files-remove')?.addEventListener('click', () => confirmDeleteFile({ _id: fileId, path: file.path }));
+
+  const host = pane.querySelector('[data-preview]');
+  let preview;
+  try {
+    preview = await ApiBinary.one('projectStudioSourceFilePreviewRequest', {
+      projectId: projectId(), fileId, maxBytes: 256 * 1024,
+    });
+  } catch (err) {
+    if (!current()) return;
+    if (isNotText(err)) state.closeFilePreview = showFileContent(host, file);
+    else if (isOutOfReach(err)) fileOutOfReach();
+    else host.innerHTML = `<div class="ps-field-hint">${escapeHtml(previewProblem(err))}</div>`;
+    return;
+  }
+  if (!current()) return;
+  host.innerHTML = `
+    ${preview.truncated ? `<div class="ps-banner-info">${sprite('info')}<span>${escapeHtml(t('preview_truncated'))}</span></div>` : ''}
+    <tf-code-editor id="ps-files-code" language="${escapeAttr(codeLanguageFor(file.path))}" ${PROSE_FILE.test(file.path) ? 'wrap="word"' : ''} readonly></tf-code-editor>
+  `;
+  byId('ps-files-code').value = String(preview.content ?? '');
 }
 
 function codeLanguageFor(path) {
@@ -3754,11 +4029,34 @@ function codeLanguageFor(path) {
   }[ext] || 'text';
 }
 
+function fileNoteHtml(file) {
+  const problem = fileProblem(file.error, canFileWrite(file));
+  if (!problem) return '-';
+  return `<div class="tf-table__cell-title">${escapeHtml(problem.cause)}</div>${problem.hint ? `<div class="tf-table__cell-sub">${escapeHtml(problem.hint)}</div>` : ''}`;
+}
+
+function filesTableRows() {
+  return state.files.rows.map((f) => ({
+    _id: f.fileId,
+    _status: f.status,
+    _file: f,
+    path: f.path,
+    status: { status: FILE_STATUS_CHIP[f.status] || 'info', label: t(`file_status_${f.status}`) },
+    assessment: assessmentChip(entryOf(state.files.assessments, f.fileId)),
+    // Skip/error reason surfaces inline (skipped files carry it in `error`).
+    note: fileNoteHtml(f),
+    size: formatBytes(Number(f.sizeBytes ?? 0)),
+    chunks: f.chunkCount ?? 0,
+    updated: formatTimestamp(f.updatedAt),
+  }));
+}
+
 function renderFilesTable() {
+  leaveFilePreview();
   const tableHost = byId('ps-files-table-host');
   if (!tableHost) return;
   if (!state.files.rows.length) {
-    tableHost.innerHTML = `<tf-empty-state icon="file-text" title="${escapeAttr(t('files_empty'))}"></tf-empty-state>`;
+    tableHost.innerHTML = `<tf-empty-state icon="file-text" title="${escapeAttr(t(state.files.sourceId ? 'files_empty' : 'files_no_source'))}"></tf-empty-state>`;
     const emptyPager = byId('ps-files-pager');
     if (emptyPager) emptyPager.hidden = true;
     return;
@@ -3772,25 +4070,15 @@ function renderFilesTable() {
     <tf-table id="ps-files-table">
       <tf-column key="path" label="${escapeAttr(t('files_col_path'))}"></tf-column>
       <tf-column key="status" label="${escapeAttr(t('files_col_status'))}" renderer="chip"></tf-column>
-      <tf-column key="note" label="${escapeAttr(t('files_col_note'))}"></tf-column>
+      ${seesAssessments(state.me) ? `<tf-column key="assessment" label="${escapeAttr(I18n.t('data_assessment.column'))}" renderer="html"></tf-column>` : ''}
+      <tf-column key="note" label="${escapeAttr(t('files_col_note'))}" renderer="html"></tf-column>
       <tf-column key="size" label="${escapeAttr(t('files_col_size'))}"></tf-column>
       <tf-column key="chunks" label="${escapeAttr(t('files_col_chunks'))}" renderer="num"></tf-column>
       <tf-column key="updated" label="${escapeAttr(t('files_col_updated'))}"></tf-column>
     </tf-table>
   `;
   const table = byId('ps-files-table');
-  table.rows = state.files.rows.map((f) => ({
-    _id: f.fileId,
-    _status: f.status,
-    _file: f,
-    path: f.path,
-    status: { status: FILE_STATUS_CHIP[f.status] || 'info', label: t(`file_status_${f.status}`) },
-    // Skip/error reason surfaces inline (skipped files carry it in `error`).
-    note: f.error || '-',
-    size: formatBytes(Number(f.sizeBytes ?? 0)),
-    chunks: f.chunkCount ?? 0,
-    updated: formatTimestamp(f.updatedAt),
-  }));
+  table.rows = filesTableRows();
   table.rowActions = (row, idx, currentRow) => {
     const live = () => currentRow?.() ?? row;
     const wrap = document.createElement('div');
@@ -3800,8 +4088,10 @@ function renderFilesTable() {
     previewBtn.setAttribute('size', 'sm');
     previewBtn.setAttribute('icon', 'eye');
     previewBtn.setAttribute('title', t('kb_preview'));
-    previewBtn.addEventListener('click', (e) => { e.stopPropagation(); openFilePreview(live()._id); });
+    previewBtn.addEventListener('click', (e) => { e.stopPropagation(); openFilePreview(live()._file); });
     wrap.appendChild(previewBtn);
+    const link = assessmentLink(state.me, () => entryOf(state.files.assessments, live()._id));
+    if (link) wrap.appendChild(link);
     if (canFileWrite(row._file)) {
       const delBtn = document.createElement('tf-button');
       delBtn.setAttribute('variant', 'ghost');
@@ -3814,8 +4104,8 @@ function renderFilesTable() {
     return wrap;
   };
   table.addEventListener('row-click', (e) => {
-    const id = e.detail?.row?._id;
-    if (id) openFilePreview(id);
+    const file = e.detail?.row?._file;
+    if (file) openFilePreview(file);
   });
 
   updateFilesPager();
@@ -3847,22 +4137,89 @@ function confirmDeleteFile(row) {
   });
 }
 
-async function openFilePreview(fileId) {
+// Only the newest preview asked for is shown. Another file, view, project or account
+// takes what a file holds off the screen and drops the answers still on their way.
+function leaveFilePreview() {
+  state.filePreview = null;
+  state.closeFilePreview?.();
+  state.closeFilePreview = null;
+}
+
+function newFilePreview() {
+  leaveFilePreview();
+  const asked = {};
+  state.filePreview = asked;
+  return () => state.filePreview === asked;
+}
+
+async function fileOutOfReach() {
+  leaveFilePreview();
+  toast(I18n.t('project_files.index_denied'), 'error');
+  if (await checkKnowledge() && state.kbView === 'files') loadFilesPage();
+}
+
+// A scan or an office document: how the file looks beside what was read from it.
+function showFileContent(place, file) {
+  const asked = { projectId: projectId(), fileId: file.fileId, me: state.me, outOfReach: fileOutOfReach };
+  place.innerHTML = `
+    <div class="ps-compare">
+      <div class="ps-compare-columns">
+        <div data-original></div>
+        <section>
+          <h3 class="ps-index-title">${escapeHtml(I18n.t('project_files.index_title'))}</h3>
+          <div data-text></div>
+        </section>
+      </div>
+    </div>`;
+  const closers = [
+    showOriginal(place.querySelector('[data-original]'), asked),
+    showIndexedText(place.querySelector('[data-text]'), { ...asked, canChange: canFileWrite(file) }),
+  ];
+  return () => { for (const close of closers) close(); };
+}
+
+function offerOriginal(button, place, file) {
+  const asked = { projectId: projectId(), fileId: file.fileId };
+  button?.addEventListener('click', () => runDownload(button, place, () => downloadSourceOriginal(asked), (error) => {
+    if (isOutOfReach(error)) fileOutOfReach();
+    else place.innerHTML = `<p class="ps-files-note is-error" role="alert">${escapeHtml(originalProblem(error).text)}</p>`;
+  }));
+}
+
+function openPreviewWindow(file, width) {
+  const { body, foot, cleanup, signal } = openWindow({ title: t('preview_title'), subtitle: file.path, icon: 'eye', width });
+  state.closeFilePreview = cleanup;
+  // The closing animation would keep the content on the screen.
+  signal.addEventListener('abort', () => body.replaceChildren(), { once: true });
+  foot.innerHTML = `
+    <div class="ps-download" data-download></div>
+    <div class="ps-footer-right">
+      <tf-button variant="ghost" data-action="close-preview">${escapeHtml(t('action_close'))}</tf-button>
+      <tf-button variant="primary" icon="download" data-action="original">${escapeHtml(t('attachment_download_original'))}</tf-button>
+    </div>
+  `;
+  foot.querySelector('[data-action="close-preview"]').addEventListener('click', cleanup);
+  offerOriginal(foot.querySelector('[data-action="original"]'), foot.querySelector('[data-download]'), file);
+  return { body, signal };
+}
+
+async function openFilePreview(file) {
+  const current = newFilePreview();
   let preview = null;
   try {
     preview = await ApiBinary.one('projectStudioSourceFilePreviewRequest', {
-      projectId: projectId(), fileId, maxBytes: 262144,
+      projectId: projectId(), fileId: file.fileId, maxBytes: 262144,
     });
   } catch (err) {
-    toast(`${t('preview_failed')}: ${err.message}`, 'error');
+    if (!current()) return;
+    if (isOutOfReach(err)) { fileOutOfReach(); return; }
+    if (!isNotText(err)) { toast(previewProblem(err), 'error'); return; }
+    const { body, signal } = openPreviewWindow(file, 1180);
+    signal.addEventListener('abort', showFileContent(body, file), { once: true });
     return;
   }
-  const { body, foot, cleanup } = openWindow({
-    title: t('preview_title'),
-    subtitle: preview.mime || '',
-    icon: 'eye',
-    width: 820,
-  });
+  if (!current()) return;
+  const { body } = openPreviewWindow(file, 820);
   const content = String(preview.content ?? '');
   const lines = content.split('\n');
   const gutter = lines.map((_, i) => i + 1).join('\n');
@@ -3873,15 +4230,6 @@ async function openFilePreview(fileId) {
       <pre class="ps-preview-code">${escapeHtml(content)}</pre>
     </div>
   `;
-  foot.innerHTML = `
-    <div class="ps-footer-left"></div>
-    <div class="ps-footer-right">
-      <tf-button variant="ghost" data-action="close-preview">${escapeHtml(t('action_close'))}</tf-button>
-    </div>
-  `;
-  foot.addEventListener('click', (e) => {
-    if (e.target.closest('[data-action="close-preview"]')) cleanup();
-  });
 }
 
 // =============================================================================
@@ -4518,7 +4866,7 @@ function updateChatMetrics() {
 function chatStatusText(raw) {
   let status;
   try { status = JSON.parse(raw); } catch { return ''; }
-  if (status?.tool) return chatT('status_tool', { tool: status.tool });
+  if (status?.tool) return chatT('status_tool', { tool: describeTool(status.tool).name });
   if (!status?.type) return '';
   if (status.label) return status.label;
   const key = `flows.node_names.${status.type}`;
@@ -4590,9 +4938,10 @@ async function sendChatMessage(text) {
     state.chatUnsub = null;
     endChatMeter(meter, chatId, false);
     assistant.streaming = false;
-    assistant.content = t('chat_stream_error');
+    const stopped = protectionStop(message);
+    assistant.content = stopped || t('chat_stream_error');
     assistant.citationsJson = '';
-    toast(`${t('chat_stream_failed')}${message ? `: ${message}` : ''}`, 'error');
+    toast(stopped || `${t('chat_stream_failed')}${message ? `: ${message}` : ''}`, 'error');
     renderChatMessages();
     refreshChatPreviews();
   };
@@ -4761,7 +5110,7 @@ async function renderMembers() {
       <span slot="subtitle">${escapeHtml(t('members_agents_hint'))}</span>
       <div class="ps-agent-bindings">${state.memberAgents.filter((binding) => binding?.agentId).map((binding) => `
         <div class="ps-agent-binding"><tf-chip status="accent">${escapeHtml(t(`agents_fn_${binding.function}`))}</tf-chip>
-          <span>${escapeHtml(binding?.agentName || binding?.agentId)}</span>
+          <span>${escapeHtml(binding?.agentName || I18n.t('references.unavailable.agents'))}</span>
           <span class="ps-field-hint">${escapeHtml(binding?.modelLabel || '')}</span></div>`).join('') || `<div class="ps-field-hint">${escapeHtml(t('members_agents_empty'))}</div>`}</div>
     </tf-section-card>` : ''}
     <tf-section-card title="${escapeAttr(t('function_catalogue'))}" icon="shield">
@@ -4841,7 +5190,7 @@ function renderMembersList() {
     table.rowKey = '_id';
     table.rows = visible.filter((member) => memberGroup(member) === group).map((member) => {
       const userId = member?.userId;
-      const name = member?.displayName || userId;
+      const name = personName(member?.displayName, userId);
       return {
         _id: userId, _member: member,
         person: `<div class="ps-member-person"><div class="ps-av-mini">${escapeHtml(initials(name))}</div><div><b>${escapeHtml(name)}</b>
@@ -4966,7 +5315,7 @@ function openFunctionWindow(definition = null) {
 
 function openMemberAccessWindow(member) {
   if (!canManageMembers()) return;
-  const { body, foot, cleanup } = openWindow({ title: t(member.inherited ? 'members_add_local' : 'access_edit'), subtitle: member?.displayName || member?.userId, icon: 'users', width: 640 });
+  const { body, foot, cleanup } = openWindow({ title: t(member.inherited ? 'members_add_local' : 'access_edit'), subtitle: personName(member?.displayName, member?.userId), icon: 'users', width: 640 });
   body.innerHTML = `${memberAccessFields(member, state.functions)}${member.originProjects?.some((row) => row.projectId !== projectId()) ? `<div class="ps-field-hint">${escapeHtml(t('members_local_removal_hint'))}</div>` : ''}<div class="ps-field-hint">${escapeHtml(t('access_no_functions_hint'))}</div><div class="ps-form-error" data-form-error hidden></div>`;
   foot.innerHTML = `<div class="ps-footer-left"></div><div class="ps-footer-right"><tf-button variant="ghost" data-action="cancel">${escapeHtml(t('action_cancel'))}</tf-button><tf-button variant="primary" icon="check" data-action="save">${escapeHtml(t('action_save'))}</tf-button></div>`;
   foot.addEventListener('click', async (event) => {
@@ -5020,7 +5369,7 @@ function openInviteWindow() {
   foot.innerHTML = `<div class="ps-footer-left"></div><div class="ps-footer-right"><tf-button variant="ghost" data-action="cancel">${escapeHtml(t('action_cancel'))}</tf-button><tf-button variant="primary" icon="plus" data-action="save">${escapeHtml(t('invite_submit'))}</tf-button></div>`;
   const renderSelected = () => {
     const host = body.querySelector('[data-invite-chips]');
-    host.innerHTML = invite.selected.map((person, index) => `<tf-chip status="accent" removable data-invite-chip="${index}">${escapeHtml(person?.displayName || person?.userId)}</tf-chip>`).join('');
+    host.innerHTML = invite.selected.map((person, index) => `<tf-chip status="accent" removable data-invite-chip="${index}">${escapeHtml(personIdentity(person).name)}</tf-chip>`).join('');
     host.querySelectorAll('[data-invite-chip]').forEach((chip) => chip.addEventListener('remove', () => {
       invite.selected.splice(Number(chip.dataset.inviteChip), 1);
       renderSelected();
@@ -5033,7 +5382,11 @@ function openInviteWindow() {
     const effectiveIds = new Set(state.members.filter((member) => member.access.hasAccess).map((member) => member.userId));
     const rows = invite.candidates.filter((person) => !chosen.has(person?.userId) && !effectiveIds.has(person?.userId));
     host.hidden = !rows.length;
-    host.innerHTML = rows.map((person) => `<tf-button variant="ghost" data-invite-candidate="${escapeAttr(person?.userId)}">${escapeHtml(`${person?.displayName || ''} · ${person.email || ''}`)}</tf-button>`).join('');
+    host.innerHTML = rows.map((person) => {
+      const { name, email } = personIdentity(person);
+      // The separator keeps to the address, so a label on two lines does not end its first one with it.
+      return `<tf-button variant="ghost" wrap data-invite-candidate="${escapeAttr(person.userId)}">${escapeHtml(email ? `${name} ·\u00a0${email}` : name)}</tf-button>`;
+    }).join('');
   };
   body.querySelector('[data-invite-search]').addEventListener('search', async (event) => {
     const query = String(event.detail?.value || '').trim();
@@ -5145,7 +5498,7 @@ async function renderSettings() {
     ];
     // Keep an unknown current binding visible even when the agent list failed.
     if (agentId && !state.agentOptions.some((a) => a.id === agentId)) {
-      options.push(`<option value="${escapeAttr(agentId)}" selected>${escapeHtml(binding?.agentName || agentId)}</option>`);
+      options.push(`<option value="${escapeAttr(agentId)}" selected>${escapeHtml(binding?.agentName || I18n.t('references.unavailable.agents'))}</option>`);
     }
     return options.join('');
   };
@@ -5607,13 +5960,6 @@ function formatDate(value) {
   return date.toLocaleDateString(I18n.getLanguage());
 }
 
-// UUIDs are unreadable in dense lists; the first segment is enough to tell
-// two rows apart and matches how the mockups label cases (TC-118).
-function shortId(id) {
-  const s = String(id || '');
-  return s.length > 8 ? s.slice(0, 8) : s;
-}
-
 function caseStatusChipHtml(status) {
   return `<tf-chip status="${CASE_STATUS_CHIP[status] || 'info'}" dot>${escapeHtml(t(`case_status_${status}`))}</tf-chip>`;
 }
@@ -5678,6 +6024,24 @@ async function uploadAttachmentFile(file, options = {}) {
 
 function attachmentError(error) {
   return ['attachment_stream_reload', 'attachment_resume_file_mismatch'].includes(error.message) ? t(error.message) : error.message;
+}
+
+// Says in `place` how far a download is and lets it be stopped; `fail` shows what stopped it.
+async function runDownload(button, place, start, fail) {
+  button.setAttribute('disabled', '');
+  try {
+    const download = await start();
+    place.innerHTML = `<div class="ps-task-comment-tools"><span>${escapeHtml(t('attachment_download_started'))}</span><tf-button variant="ghost" data-download-cancel>${escapeHtml(t('action_cancel'))}</tf-button></div>`;
+    place.querySelector('[data-download-cancel]').addEventListener('click', () => { download.close(); place.textContent = t('attachment_download_canceled'); });
+    download.onProgress = ({ offset, total }) => {
+      const caption = place.querySelector('span');
+      if (caption) caption.textContent = t('attachment_upload_bytes', { done: formatBytes(offset), total: formatBytes(total) });
+    };
+    download.onComplete = () => { if (place.isConnected) place.textContent = t('attachment_download_complete'); };
+    download.onCancel = () => { if (place.isConnected) place.textContent = t('attachment_download_canceled'); };
+    download.onError = (error) => { if (place.isConnected) { place.textContent = t('attachment_download_failed'); fail(error); } };
+  } catch (error) { fail(error); }
+  finally { button.removeAttribute('disabled'); }
 }
 
 async function openAttachmentPreview(attachment, owner) {
@@ -5752,21 +6116,7 @@ async function openAttachmentPreview(attachment, owner) {
     if (localFile) {
       const url = URL.createObjectURL(localFile); downloadUrl(url, attachment.name); setTimeout(() => URL.revokeObjectURL(url), 30000); return;
     }
-    button.setAttribute('disabled', '');
-    try {
-      const download = await downloadProjectAttachment(owner, attachment);
-      const progress = body.querySelector('[data-download-progress]');
-      progress.innerHTML = `<div class="ps-task-comment-tools"><span>${escapeHtml(t('attachment_download_started'))}</span><tf-button variant="ghost" data-download-cancel>${escapeHtml(t('action_cancel'))}</tf-button></div>`;
-      progress.querySelector('[data-download-cancel]').addEventListener('click', () => { download.close(); progress.textContent = t('attachment_download_canceled'); });
-      download.onProgress = ({ offset, total }) => {
-        const caption = progress.querySelector('span');
-        if (caption) caption.textContent = t('attachment_upload_bytes', { done: formatBytes(offset), total: formatBytes(total) });
-      };
-      download.onComplete = () => { if (progress.isConnected) progress.textContent = t('attachment_download_complete'); };
-      download.onCancel = () => { if (progress.isConnected) progress.textContent = t('attachment_download_canceled'); };
-      download.onError = (error) => { if (progress.isConnected) { progress.textContent = t('attachment_download_failed'); fail(error); } };
-    } catch (error) { fail(error); }
-    finally { button.removeAttribute('disabled'); }
+    runDownload(button, body.querySelector('[data-download-progress]'), () => downloadProjectAttachment(owner, attachment), fail);
   });
   startPreview();
 }
@@ -6082,8 +6432,7 @@ function renderCasesTable() {
         _id: caseId,
         _row: c,
         _selected: s.cases.selected.has(caseId),
-        title: `<div class="tf-table__cell-title">${escapeHtml(c.title)}</div>`
-          + `<div class="tf-table__cell-sub">${escapeHtml(shortId(caseId))}</div>`,
+        title: `<div class="tf-table__cell-title">${escapeHtml(c.title)}</div>`,
         kind: chipCell('info', t(`case_kind_${c.kind}`)),
         priority: chipCell(PRIORITY_CHIP[c.priority], t(`prio_${c.priority}`)),
         tags: (c?.tagIds || []).map(tagNameById).filter(Boolean).join(', ') || '-',
@@ -7148,7 +7497,7 @@ async function startCodeAssist(ed) {
           const el = byId('ps-ai-stream');
           if (el) el.hidden = true;
           if (body?.error) {
-            toast(`${t('ai_failed')}: ${body.error}`, 'error');
+            toast(protectionStop(body.error) || `${t('ai_failed')}: ${body.error}`, 'error');
             return;
           }
           renderAssistProposal(ed, String(body?.proposal ?? ed.assist.stream));
@@ -7817,7 +8166,7 @@ function renderGenerationsTable() {
     if (s.gensStatus && g.status !== s.gensStatus) return false;
     if (s.gensKind && g.kind !== s.gensKind) return false;
     if (!needle) return true;
-    return `${g?.agentName || ''} ${g.instructions || ''} ${g?.genId}`.toLowerCase().includes(needle);
+    return `${g?.agentName || ''} ${g.instructions || ''}`.toLowerCase().includes(needle);
   });
   if (!rows.length) {
     tableHost.innerHTML = `<tf-empty-state icon="sparkle" title="${escapeAttr(s.gens.length ? t('gens_no_match') : t('gens_empty'))}"></tf-empty-state>`;
@@ -7839,17 +8188,16 @@ function renderGenerationsTable() {
   table.rows = rows.map((g) => ({
     _id: g?.genId,
     _row: g,
-    name: `<div class="tf-table__cell-title">${escapeHtml((g.instructions || t('gens_untitled')).slice(0, 70))}</div>`
-      + `<div class="tf-table__cell-sub">${escapeHtml(shortId(g?.genId))}</div>`,
+    name: `<div class="tf-table__cell-title">${escapeHtml((g.instructions || t('gens_untitled')).slice(0, 70))}</div>`,
     kind: chipCell(CASE_KIND_CHIP[g.kind] || 'info', t(`case_kind_${g.kind}`)),
     status: chipCell(GEN_STATUS_CHIP[g.status], t(`gen_status_${g.status}`)),
-    agent: g?.agentName || '-',
+    agent: g?.agentName || I18n.t('references.unavailable.agents'),
     progress: t('gens_progress', {
       generated: Number(g?.casesGenerated ?? 0),
       accepted: Number(g?.casesAccepted ?? 0),
       rejected: Number(g?.casesRejected ?? 0),
     }),
-    startedBy: g?.startedByName || '',
+    startedBy: personName(g?.startedByName, g?.startedBy),
     startedAt: formatTimestamp(g?.startedAt),
   }));
   table.rowActions = (row, idx, currentRow) => {
@@ -7947,7 +8295,7 @@ async function renderGenDetailView() {
       <tf-button variant="ghost" icon="chevron-left" id="ps-gen-back">${escapeHtml(t('back_to_gens'))}</tf-button>
       <div class="ps-editor-title-static">
         <div class="ps-detail-name">${escapeHtml(t('gen_detail_title'))}</div>
-        <div class="ps-detail-sub">${escapeHtml(run?.agentName || '')} · ${escapeHtml(run?.startedByName || '')} · ${escapeHtml(formatTimestamp(run?.startedAt))}</div>
+        <div class="ps-detail-sub">${escapeHtml(run?.agentName || I18n.t('references.unavailable.agents'))} · ${escapeHtml(personName(run?.startedByName, run?.startedBy))} · ${escapeHtml(formatTimestamp(run?.startedAt))}</div>
       </div>
       <div class="ps-editor-badges">
         <tf-chip status="${GEN_STATUS_CHIP[run.status] || 'info'}" dot>${escapeHtml(t(`gen_status_${run.status}`))}</tf-chip>
@@ -8644,7 +8992,7 @@ function visibleSuites() {
   const needle = (s.suitesFilter || '').trim().toLowerCase();
   const health = s.suitesHealth || 'all';
   return s.suites.filter((suite) => {
-    if (needle && !`${suite.name} ${suite?.suiteId || ''}`.toLowerCase().includes(needle)) return false;
+    if (needle && !`${suite.name} ${suite.description || ''}`.toLowerCase().includes(needle)) return false;
     if (health === 'ok' && suite?.hasDeprecated) return false;
     if (health === 'deprecated' && !suite?.hasDeprecated) return false;
     return true;
@@ -8677,7 +9025,7 @@ function renderSuitesTable() {
       _id: suite?.suiteId,
       _row: suite,
       name: `<div class="tf-table__cell-title">${escapeHtml(suite.name)}</div>`
-        + `<div class="tf-table__cell-sub">${escapeHtml(shortId(suite?.suiteId))}${suite.description ? ` · ${escapeHtml(suite.description)}` : ''}</div>`,
+        + (suite.description ? `<div class="tf-table__cell-sub">${escapeHtml(suite.description)}</div>` : ''),
       cases: Number(suite?.caseCount ?? 0),
       deprecated: suite?.hasDeprecated
         ? chipCell('warn', t('suites_has_deprecated'))
@@ -8936,7 +9284,7 @@ function renderSuitePool(editable) {
     const id = c?.caseId;
     if (chosen.has(id)) return false;
     if (se.poolKind !== 'all' && (c.kind || 'manual') !== se.poolKind) return false;
-    if (query && !`${c.title} ${id}`.toLowerCase().includes(query)) return false;
+    if (query && !String(c.title).toLowerCase().includes(query)) return false;
     return true;
   });
   // Selections of now-hidden rows would silently add invisible cases on
@@ -8960,7 +9308,6 @@ function renderSuitePool(editable) {
       <div class="ps-pane-row-main">
         <div class="ps-pane-row-title">${escapeHtml(c.title)}</div>
         <div class="ps-pane-row-meta">
-          <span class="ps-pane-row-id">${escapeHtml(shortId(id))}</span>
           <tf-chip status="${CASE_KIND_CHIP[c.kind] || 'info'}">${escapeHtml(t(`case_kind_${c.kind || 'manual'}`))}</tf-chip>
           <tf-chip status="${PRIORITY_CHIP[c.priority] || 'info'}">${escapeHtml(t(`prio_${c.priority}`))}</tf-chip>
         </div>
@@ -9013,7 +9360,7 @@ function renderSuiteMembers(editable) {
   const query = (se.memberFilter || '').trim().toLowerCase();
   const shown = se.cases
     .map((c, i) => ({ c, i }))
-    .filter(({ c }) => !query || `${c.title} ${c.caseId}`.toLowerCase().includes(query));
+    .filter(({ c }) => !query || String(c.title).toLowerCase().includes(query));
   if (!shown.length) {
     host.innerHTML = `<tf-empty-state icon="search" title="${escapeAttr(t('suite_members_no_match'))}"></tf-empty-state>`;
     return;
@@ -9024,7 +9371,6 @@ function renderSuiteMembers(editable) {
       <div class="ps-pane-row-main">
         <div class="ps-pane-row-title">${escapeHtml(c.title)}</div>
         <div class="ps-pane-row-meta">
-          <span class="ps-pane-row-id">${escapeHtml(shortId(c.caseId))}</span>
           <tf-chip status="${CASE_KIND_CHIP[c.kind] || 'info'}">${escapeHtml(t(`case_kind_${c.kind || 'manual'}`))}</tf-chip>
           ${c.status === 'deprecated' ? `<tf-chip status="warn">${escapeHtml(t('case_status_deprecated'))}</tf-chip>` : ''}
         </div>
@@ -12372,7 +12718,7 @@ async function openTaskWindow(opts = {}) {
     pin.innerHTML = note ? `<tf-section-card title="${escapeAttr(t('task_handover_note'))}" icon="pin"><div class="ps-task-handover-note"><b>${escapeHtml(note.authorName)}</b><span>${escapeHtml(formatTimestamp(note.createdAt))}</span><div class="ps-task-markdown">${renderMarkdown(note.bodyMd)}</div></div></tf-section-card>` : '';
     host.innerHTML = tw.comments.length ? tw.comments.map((comment, index) => {
       const own = isMe(comment.authorUserId);
-      return `<div class="ps-task-comment" data-task-comment="${escapeAttr(comment.commentId)}"><div class="ps-av-mini">${escapeHtml(initials(comment.authorName))}</div><div class="ps-task-comment-main"><div class="ps-task-comment-head"><b>${escapeHtml(comment.authorName)}</b><span>${escapeHtml(formatTimestamp(comment.createdAt))}${comment.editedAt ? ` · ${escapeHtml(t('task_comment_edited'))}` : ''}</span></div><div class="ps-task-markdown">${renderMarkdown(comment.bodyMd)}</div><div class="ps-task-mentioned">${comment.mentionUserIds.map((id) => `<tf-chip status="accent">@${escapeHtml(memberName(id) || id)}</tf-chip>`).join('')}</div></div><div class="ps-task-comment-actions">${mayComment && own ? `<tf-button variant="ghost" size="sm" icon="edit" data-comment-edit="${index}" title="${escapeAttr(t('action_edit'))}"></tf-button>` : ''}${mayComment && (own || canArea('tasks', 'admin')) ? `<tf-button variant="ghost" size="sm" icon="trash" data-comment-delete="${index}" title="${escapeAttr(t('action_delete'))}"></tf-button>` : ''}</div></div>`;
+      return `<div class="ps-task-comment" data-task-comment="${escapeAttr(comment.commentId)}"><div class="ps-av-mini">${escapeHtml(initials(comment.authorName))}</div><div class="ps-task-comment-main"><div class="ps-task-comment-head"><b>${escapeHtml(comment.authorName)}</b><span>${escapeHtml(formatTimestamp(comment.createdAt))}${comment.editedAt ? ` · ${escapeHtml(t('task_comment_edited'))}` : ''}</span></div><div class="ps-task-markdown">${renderMarkdown(comment.bodyMd)}</div><div class="ps-task-mentioned">${comment.mentionUserIds.map((id) => `<tf-chip status="accent">@${escapeHtml(personName(memberName(id), id))}</tf-chip>`).join('')}</div></div><div class="ps-task-comment-actions">${mayComment && own ? `<tf-button variant="ghost" size="sm" icon="edit" data-comment-edit="${index}" title="${escapeAttr(t('action_edit'))}"></tf-button>` : ''}${mayComment && (own || canArea('tasks', 'admin')) ? `<tf-button variant="ghost" size="sm" icon="trash" data-comment-delete="${index}" title="${escapeAttr(t('action_delete'))}"></tf-button>` : ''}</div></div>`;
     }).join('') : `<span class="ps-field-hint">${escapeHtml(t('task_comments_empty'))}</span>`;
     host.querySelectorAll('[data-comment-edit]').forEach((button) => button.addEventListener('click', () => openTaskCommentEditor(tw.comments[Number(button.dataset.commentEdit)], readers, refreshRecorded)));
     host.querySelectorAll('[data-comment-delete]').forEach((button) => button.addEventListener('click', async () => {

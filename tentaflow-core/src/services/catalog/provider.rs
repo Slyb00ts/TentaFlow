@@ -542,6 +542,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "combine",
     // Writes a file from the payload's spec; it adds no media modality.
     "document_create",
+    "data_protection",
     "pii_filter",
     "tts_clean",
     "sentence_buffer",

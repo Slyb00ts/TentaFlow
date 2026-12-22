@@ -11,6 +11,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::flow_engine::dispatchers_impl::dispatcher_failure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::page_branch::parse_page_blobs;
@@ -90,9 +91,9 @@ impl NodeAdapter for PageDetectPagesNodeAdapter {
                 .infer(&model, &image, &page.blob_ref.mime, TASK, ctx.provenance())
                 .await
                 .map_err(|e| {
-                    anyhow!(
-                        "page_detect_pages: detektor zawiódł (strona {}): {e}",
-                        page.index
+                    dispatcher_failure(
+                        &format!("page_detect_pages: detektor zawiódł (strona {})", page.index),
+                        e,
                     )
                 })?;
             let blocks: Vec<serde_json::Value> =

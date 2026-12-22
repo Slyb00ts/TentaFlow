@@ -65,6 +65,7 @@ function mount({ answer = () => ({ rows: [row()], fromMs: 0, toMs: 1, backend: '
     canManageBridges: () => false,
     openBridges: () => {},
     nodeName: (id, label) => label || id,
+    listNodeName: (id, label) => label || 'node bez nazwy',
   });
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -160,6 +161,34 @@ test('the preview indents without rounding and "Kopiuj" copies the stored text',
   assert.deepEqual(copied, [STORED]);
   win.remove();
   button.remove();
+});
+
+test('a row and its window say who sent the message in words, and its ids stand whole in the closed fold only', async () => {
+  const ids = {
+    keyHash: '9f'.repeat(32), correlationId: 'e4f299ab-5b1a-4c3e-9a40-2f6d8e1b8274',
+    producer: '0193c7e2-5b1a-7c3e-9a40-2f6d8e1b7a55', loggedBy: 'a1b2c3d4'.repeat(8),
+  };
+  const headers = JSON.stringify({ 'tf.origin': 'ui', 'tf.actor_kind': 'user', 'tf.actor': ids.producer });
+  const m = mount({ answer: () => ({ rows: [row({ ...ids, nodeLabel: '', headers })], fromMs: 0, toMs: 1, backend: 'postgres' }) });
+  m.view.draw(m.host);
+  await settle();
+  const noIds = (text, where) => { for (const id of Object.values(ids)) assert.ok(!text.includes(id.slice(0, 8)), `${where}: ${id}`); };
+  const { _key, ...cells } = m.q('table').rows[0];
+  noIds(JSON.stringify(cells), 'list');
+  assert.match(cells.producer, />Panel<.*>użytkownik</);
+  assert.match(cells.node, />node bez nazwy</);
+
+  const button = m.q('table').rowActions(m.q('table').rows[0], 0);
+  button.click();
+  await settle();
+  const win = [...document.querySelectorAll('tf-window')].at(-1);
+  noIds(win.querySelector('.tb-stat-rows').outerHTML, 'window');
+  const fold = win.querySelector('[data-role="technical"]');
+  assert.equal(fold.hasAttribute('open'), false);
+  for (const id of Object.values(ids)) assert.ok(fold.textContent.includes(id), id);
+  win.querySelector('[data-act="trace"]').click();
+  await settle();
+  assert.equal(m.queries().at(-1).correlationId, ids.correlationId, 'the trail is still asked for by the whole id');
 });
 
 test('leaving the tab drops a load on the way, and coming back reads it', async () => {

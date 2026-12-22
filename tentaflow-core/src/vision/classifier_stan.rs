@@ -59,6 +59,7 @@ struct ClassesFile {
 
 /// Loaded state classifier + config + backend.
 pub struct StateClassifier {
+    pub(crate) version: crate::inference::artifact::Version,
     /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) - ścieżka ort. Wewnętrznie
     /// współbieżna, więc `classify` bierze `&self` (interior mutability).
     #[cfg(feature = "vision-ort")]
@@ -140,6 +141,7 @@ impl StateClassifier {
                 pool.len()
             );
             Ok(Self {
+                version: crate::inference::artifact::Version::with_classes(&onnx_path, &classes_bytes)?,
                 pool,
                 classes: parsed.classes,
                 mean: parsed.mean,
@@ -172,6 +174,7 @@ impl StateClassifier {
                 parsed.img_size
             );
             Ok(Self {
+                version: crate::inference::artifact::Version::with_classes(&weights_path, &classes_bytes)?,
                 model,
                 device,
                 classes: parsed.classes,

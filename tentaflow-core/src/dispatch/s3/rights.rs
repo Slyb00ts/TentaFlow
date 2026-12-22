@@ -113,13 +113,14 @@ impl<'a> Asked<'a> {
         })
     }
 
-    /// Whether one request would pass, and why.
+    /// Whether one request would pass, and why. A `version` is asked about by
+    /// its id, as the request names it.
     async fn ask(
         &self,
         operation: &str,
         key: Option<&str>,
         list: Option<&str>,
-        version: bool,
+        version: Option<&str>,
     ) -> Result<(bool, ErrorReason), ProtocolError> {
         let ground = Mutex::new(None);
         let own = |req: &tentaflow_s3::AuthzRequest<'_>| {
@@ -136,7 +137,7 @@ impl<'a> Asked<'a> {
             away: false,
             facts: Facts {
                 prefix: list.filter(|p| !p.is_empty()).map(str::to_string),
-                version_id: version.then(|| ANY.to_string()),
+                version_id: version.map(str::to_string),
                 ..Default::default()
             },
         };
@@ -234,11 +235,12 @@ impl<'a> Asked<'a> {
             let answer = if op.starts_with("List") {
                 // A single file or a pattern is not listed by itself.
                 let Some(prefix) = list else { continue };
-                self.ask(op, None, Some(prefix), false).await?
+                self.ask(op, None, Some(prefix), None).await?
             } else {
                 let version = *op == "DeleteObjectVersion";
                 let op = if version { "DeleteObject" } else { op };
-                self.ask(op, Some(key), None, version).await?
+                self.ask(op, Some(key), None, version.then_some(ANY))
+                    .await?
             };
             if !answer.0 {
                 return Ok(answer);
@@ -296,7 +298,7 @@ impl<'a> Asked<'a> {
         let person = person.filter(|_| self.row.kind == app::console::KIND);
         let Some(user) = person else {
             let (allowed, why) = self
-                .ask("PutBucketLifecycleConfiguration", None, None, false)
+                .ask("PutBucketLifecycleConfiguration", None, None, None)
                 .await?;
             return Ok(plain("settings", allowed, why));
         };
@@ -711,6 +713,132 @@ pub(super) fn shared_buckets(
         away: all.away,
         incomplete: all.incomplete,
     })
+}
+
+/// The bucket the data catalogue names by its id, with its instance; `None` for a caller whom that
+/// instance would refuse anyway.
+fn catalogued(
+    ctx: &HandlerContext,
+    bucket_id: &str,
+) -> Result<Option<(String, repo::DbS3Bucket)>, ProtocolError> {
+    let org = org_of(ctx)?;
+    let db = &ctx.state.db;
+    for (instance_id, ..) in repository::list_package_instances(db, PACKAGE_ID).map_err(db_err)? {
+        let row = repo::s3_bucket_by_id(db, &instance_id, bucket_id).map_err(db_err)?;
+        let Some(row) = row else { continue };
+        let owner = repo::s3_instance_org(db, &instance_id).map_err(db_err)?;
+        let admitted = row.org_id == org
+            && owner.as_deref() == Some(org)
+            && require_files(ctx, &instance_id).is_ok();
+        return Ok(admitted.then_some((instance_id, row)));
+    }
+    Ok(None)
+}
+
+/// Which versions of a file the caller may open, by the check the request that opens one goes
+/// through. The bucket's home answers. Everything else is left out without a reason: whoever reads
+/// the catalogue learns nothing here about a place that is not theirs.
+pub(super) fn openable(
+    ctx: &HandlerContext,
+    bucket_id: &str,
+    key: &str,
+    source_versions: &[String],
+) -> Result<S3Payload, ProtocolError> {
+    if source_versions.len() > MAX_KEYS {
+        return Err(refuse("too_many", [("limit", MAX_KEYS.to_string())]));
+    }
+    let answer = |instance_id, bucket, source_versions| S3Payload::ObjectOpenableResponse {
+        instance_id,
+        bucket,
+        source_versions,
+    };
+    let nothing = || answer(String::new(), String::new(), vec![]);
+    let Some((instance_id, row)) = catalogued(ctx, bucket_id)? else {
+        return Ok(nothing());
+    };
+    let bucket = row.bucket.clone();
+    let here = |run: &app::Running, rows: Vec<repo::DbS3Bucket>| {
+        // Another node keeps the bucket.
+        let Some(row) = rows.first() else {
+            return Ok(vec![]);
+        };
+        let who = Who::person(run, &instance_id, org_of(ctx)?, user_id(ctx)?)?;
+        let open = about(row, async {
+            let asked = Asked::new(ctx, run, &instance_id, row, &who).await?;
+            let held = run
+                .engine
+                .versions_written(&row.bucket, key, source_versions.to_vec())
+                .await
+                .map_err(engine_err)?;
+            let mut open = Vec::new();
+            for (write, version) in source_versions.iter().zip(held) {
+                let Some((version_id, latest)) = version else {
+                    continue;
+                };
+                // The current version is opened without naming it: whoever reads the file need
+                // not have the right to read versions.
+                let version = (!latest).then_some(version_id.as_str());
+                if asked.ask("GetObject", Some(key), None, version).await?.0 {
+                    open.push(write.clone());
+                }
+            }
+            Ok(open)
+        })?;
+        Ok(open.unwrap_or_default())
+    };
+    let all = everywhere(
+        ctx,
+        &instance_id,
+        vec![row],
+        S3Payload::ObjectOpenableRequest {
+            bucket_id: bucket_id.to_string(),
+            key: key.to_string(),
+            source_versions: source_versions.to_vec(),
+        },
+        here,
+        |p| match p {
+            S3Payload::ObjectOpenableResponse {
+                source_versions, ..
+            } => Some(source_versions),
+            _ => None,
+        },
+    )?;
+    let open: Vec<String> = all.parts.into_iter().flatten().collect();
+    if open.is_empty() {
+        return Ok(nothing());
+    }
+    Ok(answer(instance_id, bucket, open))
+}
+
+/// What the data catalogue may tell the caller about files of one bucket: its name and, for each
+/// of `keys`, whether they may read that file; `None` when they may not know the bucket. Another
+/// node is not asked about a bucket it keeps, which could hold the answer about all the others:
+/// who may know of that bucket is known here, who may read a file of it is not.
+pub(crate) fn known_files(
+    ctx: &HandlerContext,
+    bucket_id: &str,
+    keys: &[&str],
+) -> Result<Option<(String, Vec<bool>)>, ProtocolError> {
+    let Some((instance_id, row)) = catalogued(ctx, bucket_id)? else {
+        return Ok(None);
+    };
+    let here = row.home_node == app::local_node_id();
+    let Some(run) = app::running(&instance_id).filter(|_| here) else {
+        let known = may_know_home(ctx, &instance_id, &row)?;
+        return Ok(known.then(|| (row.bucket.clone(), vec![false; keys.len()])));
+    };
+    let who = Who::person(&run, &instance_id, org_of(ctx)?, user_id(ctx)?)?;
+    let readable = about(&row, async {
+        let asked = Asked::new(ctx, &run, &instance_id, &row, &who).await?;
+        let mut readable = Vec::with_capacity(keys.len());
+        for key in keys {
+            readable.push(asked.ask("GetObject", Some(key), None, None).await?.0);
+        }
+        Ok(readable)
+    })?;
+    Ok(readable
+        .filter(|files| files.contains(&true))
+        .map(|files| (row.bucket.clone(), files)))
 }
 
 pub(super) fn of_keys(

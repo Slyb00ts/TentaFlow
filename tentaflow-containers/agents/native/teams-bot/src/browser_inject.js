@@ -262,15 +262,15 @@
     }, reconnectDelay);
   }
 
-  function sendCapturedPcm(i16) {
-    // The speaker tally is reset with every chunk, sent or not, so a chunk
-    // never carries names from a stretch of audio the bridge did not get.
-    const speakers = takeChunkSpeakers();
+  function sendCapturedPcm(i16, chunkEnd) {
+    // Taken with every chunk, sent or not, so a chunk never carries what was
+    // seen during audio the bridge did not get.
+    const ticks = takeChunkTicks(chunkEnd - i16.length / TARGET_RATE, chunkEnd);
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     // Text frame first: the bridge attaches it to the binary chunk that
-    // follows, so the names describe exactly that audio.
+    // follows, so the ticks describe exactly that audio.
     try {
-      ws.send(JSON.stringify({ type: 'speakers', speakers: speakers }));
+      ws.send(JSON.stringify({ type: 'speakers', ticks: ticks }));
     } catch (e) {
       console.warn('[tentaflow] ws.send(speakers) blad:', e);
     }
@@ -299,54 +299,46 @@
   //   * The speaking outline of a participant tile (`vdi-frame-occlusion` on
   //     `voice-level-stream-outline`): carries the name, but turns on ~0.5 s
   //     after speech starts and stays ~1.3 s after it ends.
-  // The tracker learns CSRC -> name from moments where exactly one CSRC is in
-  // the mix and exactly one tile is lit, then names speech by CSRC. Before a
-  // CSRC is learned (or on calls without CSRCs) the lit tiles are the answer.
-  // Every 250 ms audio chunk is sent with the names seen during it.
+  // The page only reports what it sees; `speakers.rs` decides what the signals
+  // prove about a stretch of speech.
   const SPEAKER_TICK_MS = 80;
   const CSRC_FRESH_MS = 350;
-  // A CSRC must stay fresh past the outline's start lag before a lit tile can
-  // vote for it; otherwise the previous speaker's held outline votes wrong.
-  const CSRC_LEARN_AFTER_MS = 700;
-  const CSRC_MIN_VOTES = 3;
-  // Contributing-source entries outlive the speech by ~10 s; while any was
-  // seen recently the call is known to carry CSRCs.
-  const CSRC_MODE_HOLD_MS = 15000;
-  const csrcVotes = new Map();
-  const csrcFreshSince = new Map();
-  let csrcLastSeenAt = 0;
-  let chunkSpeakerTicks = new Map();
+  let speakerTicks = [];
 
   function isBotName(name) {
     const bot = (window.__tentaflowBotName || '').toString();
     return !!bot && (name === bot || name.indexOf(bot + ' (') === 0);
   }
 
-  // Display name of a Teams tile. `aria-label` first ("Name, video, ..."),
-  // then the name element of the People panel, then `data-tid`, which holds
-  // the name on the call stage but briefly a GUID during React commits.
-  function tileDisplayName(tile) {
-    const al = tile.getAttribute('aria-label') || '';
-    const trimmedAl = al.split(',')[0].trim();
-    if (trimmedAl) return trimmedAl;
-    const nameEl = tile.querySelector('[data-tid="participant-name"]');
-    if (nameEl) {
-      const t = (nameEl.textContent || '').trim();
-      if (t) return t;
-    }
-    const tid = tile.getAttribute('data-tid') || '';
-    if (tid && !/^[a-f0-9-]{20,}$/i.test(tid)) return tid;
-    return null;
+  // During React commits, and for accounts without a display name, Teams puts
+  // an identifier where the name belongs: a GUID or an address like `8:orgid:...`.
+  const TECHNICAL_ID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|^[0-9a-f-]{20,}$|^\d+:\S+$/i;
+
+  function readableName(raw) {
+    const name = (raw || '').trim();
+    return name && !TECHNICAL_ID.test(name) ? name : null;
   }
 
+  // Display name of a Teams tile. `aria-label` first ("Name, video, ..."),
+  // then the name element of the People panel, then `data-tid`, which holds
+  // the name on the call stage only.
+  function tileDisplayName(tile) {
+    const nameEl = tile.querySelector('[data-tid="participant-name"]');
+    return readableName((tile.getAttribute('aria-label') || '').split(',')[0])
+      || readableName(nameEl && nameEl.textContent)
+      || (tile.hasAttribute('data-stream-type') ? readableName(tile.getAttribute('data-tid')) : null);
+  }
+
+  // A lit tile without a readable name is still somebody speaking, reported as
+  // an empty name so that nobody else is taken for the only one.
   function litTileNames() {
     const out = [];
     document.querySelectorAll('[data-tid="voice-level-stream-outline"].vdi-frame-occlusion')
       .forEach(function (outline) {
         const tile = outline.closest('[data-tid][data-stream-type]');
         if (!tile) return;
-        const name = tileDisplayName(tile);
-        if (!name || isBotName(name) || out.indexOf(name) !== -1) return;
+        const name = tileDisplayName(tile) || '';
+        if (isBotName(name) || out.indexOf(name) !== -1) return;
         out.push(name);
       });
     return out;
@@ -365,7 +357,6 @@
         let sources;
         try { sources = r.getContributingSources(); } catch (_) { return; }
         sources.forEach(function (src) {
-          csrcLastSeenAt = now;
           if (now - src.timestamp < CSRC_FRESH_MS && fresh.indexOf(src.source) === -1) {
             fresh.push(src.source);
           }
@@ -375,74 +366,25 @@
     return fresh;
   }
 
-  function csrcName(csrc) {
-    const votes = csrcVotes.get(csrc);
-    if (!votes) return null;
-    let best = null;
-    let bestVotes = 0;
-    let total = 0;
-    votes.forEach(function (v, name) {
-      total += v;
-      if (v > bestVotes) { best = name; bestVotes = v; }
-    });
-    return bestVotes >= CSRC_MIN_VOTES && bestVotes * 2 > total ? best : null;
-  }
-
   function speakerTick() {
-    const now = Date.now();
-    const fresh = freshCsrcs(now);
-    const lit = litTileNames();
-
-    for (const csrc of Array.from(csrcFreshSince.keys())) {
-      if (fresh.indexOf(csrc) === -1) csrcFreshSince.delete(csrc);
-    }
-    fresh.forEach(function (csrc) {
-      if (!csrcFreshSince.has(csrc)) csrcFreshSince.set(csrc, now);
-    });
-    if (fresh.length === 1 && lit.length === 1
-        && now - csrcFreshSince.get(fresh[0]) >= CSRC_LEARN_AFTER_MS) {
-      let votes = csrcVotes.get(fresh[0]);
-      if (!votes) { votes = new Map(); csrcVotes.set(fresh[0], votes); }
-      votes.set(lit[0], (votes.get(lit[0]) || 0) + 1);
-    }
-
-    let names;
-    if (now - csrcLastSeenAt < CSRC_MODE_HOLD_MS) {
-      names = [];
-      let unnamed = 0;
-      fresh.forEach(function (csrc) {
-        const name = csrcName(csrc);
-        if (!name) { unnamed++; return; }
-        if (names.indexOf(name) === -1) names.push(name);
-      });
-      if (unnamed > 0) {
-        // A lit tile already owned by another CSRC is that speaker's held
-        // outline, not the unnamed voice.
-        const owned = new Set();
-        csrcVotes.forEach(function (_, csrc) {
-          const n = csrcName(csrc);
-          if (n) owned.add(n);
-        });
-        lit.forEach(function (name) {
-          if (!owned.has(name) && names.indexOf(name) === -1) names.push(name);
-        });
-      }
-    } else {
-      names = lit;
-    }
-    names.forEach(function (name) {
-      chunkSpeakerTicks.set(name, (chunkSpeakerTicks.get(name) || 0) + 1);
+    if (!captureCtx) return;
+    speakerTicks.push({
+      clock: captureCtx.currentTime,
+      at: Math.round(performance.now()),
+      sources: freshCsrcs(Date.now()),
+      lit: litTileNames(),
     });
   }
 
-  function takeChunkSpeakers() {
-    const out = [];
-    chunkSpeakerTicks.forEach(function (ticks, name) {
-      out.push({ name: name, ticks: ticks });
-    });
-    chunkSpeakerTicks = new Map();
-    out.sort(function (a, b) { return b.ticks - a.ticks; });
-    return out;
+  // A blocked main thread gets its audio chunks late and in a burst. The
+  // capture clock keeps every tick with the audio it was seen in, and audio
+  // nobody watched goes out without ticks.
+  function takeChunkTicks(chunkStart, chunkEnd) {
+    const upTo = speakerTicks.findIndex((tick) => tick.clock > chunkEnd);
+    const due = speakerTicks.splice(0, upTo < 0 ? speakerTicks.length : upTo);
+    return due
+      .filter((tick) => tick.clock > chunkStart)
+      .map(({ at, sources, lit }) => ({ at, sources, lit }));
   }
 
   // --------------------------------------------------------------------------
@@ -488,7 +430,8 @@
           const value = channel ? Math.max(-1, Math.min(1, channel[i])) : 0;
           this.chunk[this.offset++] = Math.round(value * (value < 0 ? 32768 : 32767));
           if (this.offset === this.chunk.length) {
-            this.port.postMessage(this.chunk, [this.chunk.buffer]);
+            const end = currentTime + (i + 1) / sampleRate;
+            this.port.postMessage({ samples: this.chunk, end }, [this.chunk.buffer]);
             this.chunk = new Int16Array(sampleRate / 4);
             this.offset = 0;
           }
@@ -524,7 +467,7 @@
       node.port.onmessage = ({ data }) => {
         if (node !== captureNode) return;
         lastCaptureAt = performance.now();
-        sendCapturedPcm(data);
+        sendCapturedPcm(data.samples, data.end);
       };
       node.onprocessorerror = () => console.error('[tentaflow] capture processor stopped');
       merger.connect(node);
@@ -740,6 +683,8 @@
         try { captureCtx.close(); } catch (_) {}
         captureCtx = null;
         captureNode = null;
+        // The next context starts its clock from zero.
+        speakerTicks = [];
       }
     } catch (e) {
       console.warn('[tentaflow] rebuild cleanup blad:', e);

@@ -28,7 +28,7 @@ test('a reader sees only what reading allows; a protected file keeps its delete 
   assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete'), file, { nowMs: NOW })), ['download', 'link', 'remove', 'tags']);
   assert.deepEqual(shown(R.fileButtons(may('read', 'write', 'delete', 'protect'), file, { nowMs: NOW })), ['download', 'link', 'remove', 'protect', 'tags']);
   const locked = { key: 'a.jpg', protection: { known: true, untilMs: NOW + YEAR, mode: 'GOVERNANCE' } };
-  assert.equal(R.fileButtons(may('read', 'write', 'delete'), locked, { nowMs: NOW }).remove.off, 'Najpierw zmień ochronę pliku');
+  assert.equal(R.fileButtons(may('read', 'write', 'delete'), locked, { nowMs: NOW }).remove.off, 'Nie można usunąć, dopóki działa ochrona');
   const passed = { key: 'a.jpg', protection: { known: true, untilMs: NOW - 1, mode: 'GOVERNANCE' } };
   assert.equal(R.fileButtons(may('read', 'write', 'delete'), passed, { nowMs: NOW }).remove.off, '');
 });

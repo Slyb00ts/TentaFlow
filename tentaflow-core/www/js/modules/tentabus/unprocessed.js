@@ -19,7 +19,7 @@
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { patchHtml, patchKeyedList, setAttr, setText, setRowsIfChanged } from '/js/lib/dom-patch.js';
-import { T, fmtCount, fmtDayTime, readablePath } from '/js/modules/tentabus/format.js';
+import { T, fmtCount, fmtDayTime, readablePath, consumerLabel } from '/js/modules/tentabus/format.js';
 import { TB, groupsWithBridgeLabels } from '/js/modules/tentabus/bridge-model.js';
 import { headerText } from '/js/modules/tentabus/payload.js';
 import { isInternalTopic } from '/js/modules/tentabus/model.js';
@@ -56,8 +56,6 @@ function bridgeOrigin(h) {
   const why = h('dlq.bridge_reason');
   return {
     name: name || null,
-    id: h('dlq.bridge_id') || null,
-    route: h('dlq.bridge_route') || null,
     external: h('dlq.bridge_external') || null,
     direction: direction === 'in' || direction === 'out' ? direction : null,
     why: BRIDGE_REASONS.includes(why) ? why : null,
@@ -67,17 +65,21 @@ function bridgeOrigin(h) {
 /** The reason a bridge gave for refusing a message ("niezgodna ze wzorem"), or an empty text. */
 export const bridgeWhyText = (origin) => (origin?.why ? TB(`dlq_origin.why.${origin.why}`) : '');
 
-/** "z mostka x (odczyty/#, z zewnątrz)": the route by where it points outside (`dlq.bridge_external`), else by its short id. */
+/** "z mostka x (odczyty/#, z zewnątrz)": the route by where it points outside (`dlq.bridge_external`), when the headers say it. */
 export function bridgeFromText(origin) {
   if (!origin?.name) return '';
-  const where = [origin.external || (origin.route ? TB('dlq_origin.route', { route: origin.route.slice(0, 8) }) : ''), origin.direction ? TB(`dlq_origin.dir_${origin.direction}`) : ''].filter(Boolean).join(', ');
+  const where = [origin.external, origin.direction ? TB(`dlq_origin.dir_${origin.direction}`) : ''].filter(Boolean).join(', ');
   return where ? TB('dlq_origin.from_bridge_where', { name: origin.name, where }) : TB('dlq_origin.from_bridge', { name: origin.name });
 }
 
-/** Both together: "z mostka x (trasa a1b2c3d4, z zewnątrz) - niezgodna ze wzorem"; just the reason when the headers named no bridge. */
+/** Both together: "z mostka x (odczyty/#, z zewnątrz) - niezgodna ze wzorem"; just the reason when the headers named no bridge. */
 export function bridgeOriginText(origin) {
   return [bridgeFromText(origin), bridgeWhyText(origin)].filter(Boolean).join(' - ');
 }
+
+// What the broker leaves in place of the body and the error of a message that failed on a topic with an anonymization
+// rule (`bus/privacy.rs` `protect_batch`): the original could hold personal data, so it is not kept.
+const WITHHELD = 'content withheld by data policy';
 
 const asNumber = (text) => (text != null && /^\d+$/.test(text) ? Number(text) : null);
 
@@ -85,13 +87,14 @@ const asNumber = (text) => (text != null && /^\d+$/.test(text) ? Number(text) : 
  * One wire record of `__dlq.<topic>` as the screen reads it. `source*` is
  * where the message sits in its topic (a message rejected at write never
  * got there), `arrivalMs` when it became unprocessed - the server's own
- * ordering key (`dlq::arrival_ms`).
+ * ordering key (`dlq::arrival_ms`), `withheld` that its body was not kept.
  */
 export function unprocessedRecord(topic, r) {
   const h = (k) => headerText(r.headers, k);
   const rejectedMs = asNumber(h('dlq.rejected_at_ms'));
   const lastFailedMs = asNumber(h('dlq.last_failed_at_ms'));
   const reason = h('dlq.reason');
+  const errorMessage = h('dlq.error_message') || '';
   return {
     topic,
     key: `${topic}\u0000${r.partition}:${r.offset}`,
@@ -104,7 +107,8 @@ export function unprocessedRecord(topic, r) {
     reason: REASONS.includes(reason) ? reason : 'unknown',
     atWrite: rejectedMs != null,
     attempts: asNumber(h('dlq.attempts')),
-    errorMessage: h('dlq.error_message') || '',
+    errorMessage,
+    withheld: errorMessage === WITHHELD,
     // The server blanks the text for a reader under the topic's data-hiding rules.
     errorHidden: h('dlq.error_message_hidden') === '1',
     writtenMs: Number(r.timestampMs),
@@ -318,6 +322,9 @@ export function plainCheckError(text) {
   return pathed ? pathSentence(pathed[1], pathed[2]) : '';
 }
 
+/** Whether "Ponów" can bring the message back: not one the pattern refused, nor one whose body was not kept. */
+export const canRetry = (rec) => !rec.atWrite && !rec.withheld;
+
 /** "Program odbiorcy zgłosił błąd". */
 export const reasonLabel = (reason) => T(`unprocessed.reason.${REASONS.includes(reason) ? reason : 'unknown'}`);
 
@@ -382,15 +389,16 @@ export function commonReason(records) {
 /**
  * What "Ponów wszystkie" of one topic would republish: `total` = what waits
  * (the stats snapshot), `records`/`hasMore` = the loaded page. Messages
- * rejected at write stay (the server leaves them). `exact` is false while
- * part of the list is not loaded: the count of those rejected at write among
- * them is not known.
+ * rejected at write stay (the server leaves them), and so do those whose body
+ * was not kept. `exact` is false while part of the list is not loaded: how
+ * many of those are among them is not known.
  */
 export function retryAllPlan({ total, records, hasMore }) {
-  const atWrite = (records || []).filter((r) => r.atWrite).length;
-  const retryable = Math.max(0, (hasMore ? Number(total) || 0 : (records || []).length) - atWrite);
+  const withheld = (records || []).filter((r) => r.withheld).length;
+  const atWrite = (records || []).filter((r) => r.atWrite && !r.withheld).length;
+  const retryable = Math.max(0, (hasMore ? Number(total) || 0 : (records || []).length) - atWrite - withheld);
   const batch = Math.min(retryable, RETRY_ALL_MAX);
-  return { retryable, atWrite, batch, rest: retryable - batch, exact: !hasMore };
+  return { retryable, atWrite, withheld, batch, rest: retryable - batch, exact: !hasMore };
 }
 
 // "Ponów", "Ponów wszystkie" and "Odrzuć" act on the node that leads the partitions; the page may be served by another one.
@@ -431,7 +439,9 @@ export async function atPartitionLeader(send) {
 
 /** Consumers reading `topic` in the stats snapshot (the broker's own `tf-*` excluded); a bridge's group by its bridge and route. */
 export function topicConsumers(stats, topic) {
-  return [...new Set((stats?.groups || []).filter((g) => g.topic === topic && !String(g.group).startsWith('tf-')).map((g) => g.displayLabel || g.group))].sort();
+  // Counted by group: two consumers may read the same ("Odbiorca mostka").
+  const groups = (stats?.groups || []).filter((g) => g.topic === topic && !String(g.group).startsWith('tf-'));
+  return [...new Map(groups.map((g) => [g.group, consumerLabel(g)])).values()].sort();
 }
 
 const listFormat = (names) => new Intl.ListFormat(I18n.getLanguage(), { type: 'conjunction' }).format(names);
@@ -489,26 +499,26 @@ function reasonCell(rec) {
 }
 
 /**
- * How the consumer group of a record reads: a bridge's group (`k:<key uid>.br-<route id>`) as "Mostek x · trasa ...", any
- * other group as it is. `raw` is the group itself (for a `title`); `bridges` = the bridge list with routes, `null` while unknown.
+ * How the consumer group of a record reads: a bridge's group (`k:<key uid>.br-<route id>`) as "Mostek x · trasa ...", a key's
+ * group after its key, any other group as it is. `bridges` = the bridge list with routes, `null` while unknown; `groups` =
+ * the stats snapshot's groups, which know the names of the keys.
  */
-export function groupLabel(group, bridges) {
-  const label = groupsWithBridgeLabels([{ group }], bridges)[0].displayLabel;
-  return { text: label || group, raw: group };
+export function groupLabel(group, bridges, groups = null) {
+  const known = (groups || []).find((g) => g.group === group) || { group };
+  return consumerLabel(groupsWithBridgeLabels([known], bridges)[0]);
 }
 
-function consumerCell(rec, bridges) {
+function consumerCell(rec, bridges, groups) {
   if (!rec.group) return '-';
-  const { text, raw } = groupLabel(rec.group, bridges);
-  return `<span class="tf-table__cell--mono" title="${escapeAttr(raw)}"><span class="tf-table__cell-title">${escapeHtml(text)}</span></span>`;
+  return `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(groupLabel(rec.group, bridges, groups))}</span></span>`;
 }
 
 /** A row of the instance list: the topic above where the message sits. */
-export function instanceRow(rec, maxAttempts, nowMs, bridges = null) {
+export function instanceRow(rec, maxAttempts, nowMs, bridges = null, groups = null) {
   return {
     when: whenCell(rec, nowMs),
     source: `<span class="tf-table__cell--mono"><span class="tf-table__cell-title tf-table__cell-title--strong">${escapeHtml(rec.topic)}</span></span><div class="tf-table__cell-sub">${escapeHtml(sourceText(rec))}</div>`,
-    consumer: consumerCell(rec, bridges),
+    consumer: consumerCell(rec, bridges, groups),
     reason: reasonCell(rec),
     attempts: attemptsText(rec, maxAttempts),
     _key: rec.key,
@@ -517,15 +527,15 @@ export function instanceRow(rec, maxAttempts, nowMs, bridges = null) {
 }
 
 /** A row of a topic's section. */
-export function sectionRow(rec, maxAttempts, nowMs, bridges = null) {
+export function sectionRow(rec, maxAttempts, nowMs, bridges = null, groups = null) {
   return {
     when: whenCell(rec, nowMs),
     source: escapeHtml(sourceText(rec)),
-    consumer: consumerCell(rec, bridges),
+    consumer: consumerCell(rec, bridges, groups),
     reason: reasonCell(rec),
     attempts: attemptsText(rec, maxAttempts),
     _key: rec.key,
-    _atWrite: rec.atWrite,
+    _canRetry: canRetry(rec),
   };
 }
 
@@ -710,7 +720,7 @@ function paintInstance(body, view, topics) {
   else if (failed && !shownRows.length) stateHtml = `<div class="tb-state tb-state--error">${sprite('alert')}<span>${escapeHtml(failed)}</span><tf-button variant="secondary" size="sm" icon="refresh" data-go="retry">${escapeHtml(T('unprocessed.retry_load'))}</tf-button></div>`;
   patchHtml(stateHost, stateHtml);
   table.hidden = shownRows.length === 0;
-  setRowsIfChanged(table, shownRows.map((r) => instanceRow(r, access.get(r.topic)?.maxAttempts ?? null, nowMs, view.groupBridges)));
+  setRowsIfChanged(table, shownRows.map((r) => instanceRow(r, access.get(r.topic)?.maxAttempts ?? null, nowMs, view.groupBridges, view.stats?.groups)));
   const count = body.querySelector('[data-role="list-count"]');
   patchHtml(count, '<tf-chip size="sm" variant="outline" status="neutral"></tf-chip>');
   setAttr(count.firstElementChild, 'label', fmtCount(total));
@@ -789,7 +799,7 @@ export function paintUnprocessedSection(host, view, ctx) {
   const shownRows = records.slice(0, view.shown);
   const table = host.querySelector('[data-role="table"]');
   table.hidden = shownRows.length === 0;
-  table.rowActionsKey = (row) => `${row._key}|${row._atWrite}|${canAdmin}`;
+  table.rowActionsKey = (row) => `${row._key}|${row._canRetry}|${canAdmin}`;
   if (table.__tbAdmin !== canAdmin) {
     table.__tbAdmin = canAdmin;
     table.rowActions = (row, idx, currentRow) => {
@@ -806,13 +816,13 @@ export function paintUnprocessedSection(host, view, ctx) {
         wrap.appendChild(b);
       };
       add('view', T('unprocessed.action_view'));
-      if (canAdmin && !row._atWrite) add('retry', T('unprocessed.action_retry'));
+      if (canAdmin && row._canRetry) add('retry', T('unprocessed.action_retry'));
       if (canAdmin) add('discard', T('unprocessed.action_discard'));
       return wrap;
     };
     table.__tfRowsSig = null;
   }
-  setRowsIfChanged(table, shownRows.map((r) => sectionRow(r, maxAttempts, nowMs, view.groupBridges)));
+  setRowsIfChanged(table, shownRows.map((r) => sectionRow(r, maxAttempts, nowMs, view.groupBridges, stats?.groups)));
   host.querySelector('[data-role="footer-row"]').hidden = shownRows.length === 0;
   patchHtml(host.querySelector('[data-role="footer"]'), shownRows.length ? footerHtml(shownRows.length, Math.max(total, records.length)) : '');
   const more = host.querySelector('[data-role="more"]');

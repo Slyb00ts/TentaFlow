@@ -466,6 +466,7 @@ impl AddonExports for Addon {
     fn transcribe(
         &self,
         _addon_id: &str,
+        _org_id: &str,
         _user_id: &str,
         _audio: Vec<u8>,
         _mime: &str,

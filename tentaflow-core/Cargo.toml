@@ -54,7 +54,6 @@ vision-metal = ["vision-burn", "burn/metal"]
 # CUDA-only preprocessing klatek NV12/RGB dla ścieżki zero-copy ORT.
 # Buildy AMD/Intel korzystają ze ścieżki hosta i nie wymagają nvcc.
 vision-cuda-preprocess = []
-inference-diarization = ["dep:tentaflow-voice"]
 rdma-probe = []
 # Udostępnia `flow_engine::node_adapter::test_support` (stub dispatcherów +
 # stub_ctx) poza testami, żeby benchmarki mogły konstruować ExecutionContext
@@ -84,7 +83,9 @@ vector-milvus = ["dep:milvus-sdk-rust"]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(bridge_dhat)'] }
 
 [dependencies]
+walkdir = { workspace = true }
 # Protocol (zawsze)
+tentaflow-privacy = { workspace = true }
 tentaflow-protocol = { workspace = true }
 # TentaNas privilege channel: the typed command catalog shared with the
 # root-side helper binary (tentanas-helper crate).
@@ -251,6 +252,7 @@ thiserror = { workspace = true }
 # ~10-30 ms/twarz na M1; akceptowalnie szybko, jednolicie cross-platform.
 tract-onnx = { workspace = true }
 image = { workspace = true, features = ["jpeg", "png", "webp"] }
+indexmap = { workspace = true }
 
 # Embedowanie kontekstu kontenerow w binarce (deploy::bundle)
 flate2 = { workspace = true, default-features = true }
@@ -362,10 +364,6 @@ burn = { workspace = true, optional = true }
 burn-store = { workspace = true, features = ["std", "burnpack"], optional = true }
 rand_distr = { workspace = true, optional = true }
 symphonia = { workspace = true, features = ["mp3", "ogg", "vorbis", "pcm", "wav"] }
-
-# Speaker diarization - pure Rust forward pass przez tentaflow-voice
-# Cross-platform (Linux/macOS/Windows/iOS/Android), bez ort/onnxruntime ABI hell
-tentaflow-voice = { workspace = true, optional = true }
 
 # Embedded static files - generowane przez build.rs (bez include_dir!)
 # MIME detection jest w build.rs

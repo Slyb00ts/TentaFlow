@@ -1,0 +1,42 @@
+/* =============================================================================
+ * File: css/addon-perms-cells.css
+ * Description: The permissions of an add-on: what a tf-table draws inside its
+ * shadow root, where addons.css does not reach. Linked with data-shadow-scope
+ * (js/components/shared-styles.js), so it never joins the document cascade.
+ * ========================================================================== */
+
+.tf-table__cell-title { font-size: 12.5px; }
+.tf-table__cell-sub, .tf-table thead th, .tf-table td[data-label]::before { color: var(--tf-text-2); }
+/* Red on its own tint is below 4.5:1 on a card. */
+.tf-chip.err { color: color-mix(in srgb, var(--tf-danger) 80%, var(--tf-text)); }
+
+/* The matrix. One column per permission can be far wider than the card: the table scrolls under
+   the pinned names. A button reached with Tab stops far enough from either edge to show the
+   name of its column, which is wider than the button. */
+.tf-table-wrap--flush { --pinned: 240px; container-type: inline-size; scroll-padding: 0 40px 0 calc(var(--pinned) + 40px); scroll-snap-type: none; }
+.tf-table--variant-flush { min-width: 0; }
+.tf-table--variant-flush tbody tr { cursor: default; }
+/* A name is read in full, so it wraps instead of being cut. */
+.tf-table--variant-flush thead th, .tf-table--variant-flush td { white-space: normal; }
+.tf-table--variant-flush td:first-child { overflow-wrap: anywhere; }
+.tf-table--variant-flush :is(th, td):not(:first-child) { min-width: 90px; text-align: center; }
+/* No name is wider than what is left beside the pinned ones, so each can be brought into sight whole. */
+.tf-table--variant-flush thead th:not(:first-child) { padding-inline: 8px; max-width: calc(100cqi - var(--pinned) - 16px); overflow-wrap: break-word; }
+.tf-table--variant-flush .tf-table__sticky-col { box-sizing: border-box; min-width: var(--pinned); max-width: var(--pinned); }
+.tf-table--variant-flush tbody tr.perm-default > td { background: rgba(99, 102, 241, 0.06); }
+/* What scrolls under a pinned cell must not show through it. */
+.tf-table--variant-flush thead th.tf-table__sticky-col { background: var(--tf-bg-card); }
+.tf-table--variant-flush tbody tr.perm-default > .tf-table__sticky-col {
+  background: linear-gradient(rgba(99, 102, 241, 0.06), rgba(99, 102, 241, 0.06)), var(--tf-bg-card);
+}
+.tf-table--variant-flush tbody tr:hover > .tf-table__sticky-col { background: var(--tf-bg-card-hover); }
+.tf-table--variant-flush tbody tr.perm-default .tf-table__cell-title { color: var(--tf-accent-2); }
+
+/* The marks of the legend under the matrix. */
+.tf-btn.tf-btn-outline:is(.tf-btn--tone-success, .tf-btn--tone-critical) { border-color: currentColor; }
+.tf-btn.tf-btn-outline:not(.tf-btn--tone-success, .tf-btn--tone-critical) { border-style: dashed; border-color: var(--tf-text-3); }
+
+@media (max-width: 640px) {
+  .tf-table-wrap--flush { --pinned: 132px; }
+  .tf-table--variant-flush :is(th, td):not(:first-child) { min-width: 72px; }
+}

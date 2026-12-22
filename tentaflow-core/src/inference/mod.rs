@@ -14,10 +14,10 @@ pub mod llama_aux;
 #[cfg(feature = "inference-mlx")]
 pub mod mlx_swift_bridge;
 
+pub(crate) mod artifact;
 pub mod call_turn;
 pub mod local;
 pub mod model_manager;
-#[cfg(any(feature = "vision-ort", feature = "inference-supertonic"))]
 pub mod onnxruntime;
 
 use async_trait::async_trait;
@@ -365,6 +365,7 @@ pub trait InferenceEngine: Send + Sync {
 
 /// One embedded model resident in this process, with the engine that holds it.
 struct LoadedModel {
+    artifact: artifact::Version,
     engine: Arc<dyn InferenceEngine>,
     /// Typed deploy params of this model: load-time tunables were consumed by
     /// the engine, request-time defaults are read per request by
@@ -428,6 +429,10 @@ impl InferenceManager {
     }
 
     /// Names of the models currently resident.
+    pub(crate) fn version(&self,name:&str)->Option<artifact::Version>{
+        self.models.get(name).map(|m|m.artifact.clone())
+    }
+
     pub fn loaded_models(&self) -> Vec<String> {
         self.models.keys().cloned().collect()
     }
@@ -459,10 +464,12 @@ impl InferenceManager {
             .ok_or_else(|| anyhow::anyhow!("Backend '{}' nie jest dostępny", backend))?;
 
         self.unload_model(model_name).await?;
+        let artifact=artifact::Version::load(model_path).await?;
         let info = engine.load_model(model_path, &deploy_params).await?;
         self.models.insert(
             model_name.to_string(),
             LoadedModel {
+                artifact,
                 engine,
                 deploy_params,
             },

@@ -11,6 +11,8 @@
 //   await I18n.setLanguage('fr');
 // =============================================================================
 
+import { sessionToken } from '/js/protocol/session-token.js';
+
 // The protocol shim is loaded where a preference is synced, not with this
 // module: components read their texts through I18n, and none of them should
 // pull the binary codec in just to be created.
@@ -140,11 +142,11 @@ function t(path, vars = null) {
 // Próbuje pobrać zapisaną w backendzie preferencję języka. Best-effort:
 // brak sesji jest cichy, błędy sieciowe nie blokują startu UI.
 //
-// Pre-check JWT w localStorage zanim odpalimy request - niezalogowany user
+// Pre-check JWT zanim odpalimy request - niezalogowany user
 // nie powinien w ogole strzelac do backendu o preferencje.
 async function syncFromBackend() {
   try {
-    if (typeof localStorage !== 'undefined' && !localStorage.getItem('tentaflow_jwt')) {
+    if (!sessionToken()) {
       return;
     }
     const data = await (await loadApi()).one('mePreferencesGetRequest');

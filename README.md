@@ -133,7 +133,6 @@ managed services:
 | **Embeddings & rerankers** | Jina v5 / Nemotron / IBM Granite embeddings; Jina, Qwen3 and Nemotron rerankers (incl. multimodal) - each in vLLM, MLX and GGUF variants |
 | **Vision** | face (YOLOv8 / SCRFD), pose (MoveNet / YOLOv8-pose), emotion (HSEmotion), object detection (RF-DETR), depth (Depth Anything V2/V3, native Rust ~27 ms), OCR (PaddleOCR, Apple OCR, ONNX OCR, license plates), NVIDIA Nemotron document-AI (parse, page elements, tables, graphics) |
 | **Image generation** | ComfyUI, stable-diffusion.cpp |
-| **Speaker diarization** | pure-Rust VAD + speaker embeddings (`tentaflow-voice`), voice-profile enrollment |
 
 Services deploy as **Docker containers, native bundles (Python venv / prebuilt binaries) or external
 endpoints** - the 4-step wizard detects your hardware (CUDA / Metal / Vulkan / XPU / CPU),
@@ -246,10 +245,10 @@ IMU, GPS, barometer with ESKF fusion).
 
 ### 🗣️ Meetings
 
-The **Meeting Bot** joins calls (MS Teams), transcribes them live with speaker diarization, and
-produces AI summaries and **extracted action items** in a live two-column view. Each session runs in
-its own per-meeting container with a VNC window into the bot, and transcripts persist in SQLite -
-searchable and downloadable after the fact.
+The **Meeting Bot** joins calls (MS Teams), transcribes them live with the speaker names Teams
+shows, and produces AI summaries and **extracted action items** in a live two-column view. Each
+session runs in its own per-meeting container with a VNC window into the bot, and transcripts persist
+in SQLite - searchable and downloadable after the fact.
 
 ### 🧩 Addons: extend everything, in your language
 
@@ -358,7 +357,7 @@ The phone's camera, depth sensor, IMU and GPS can also feed the mesh as a roamin
 | `tentaflow-wrappers` | Native engine wrappers - llama.cpp continuous-batching engine with speculative decoding (ngram / MTP), whisper.cpp |
 | `tentaflow-desktop` | Native desktop app (egui/wgpu) with system tray - macOS, Windows, Linux |
 | `tentaflow-mobile` | Mobile runtime - Android (JNI/Kotlin) + iOS (Swift bridge, MLX/Whisper/Kokoro engines) |
-| `tentaflow-voice` | Pure-Rust VAD + speaker embeddings (diarization), no onnxruntime |
+| `tentaflow-voice` | Pure-Rust voice activity detection (Silero VAD), no onnxruntime |
 | `tentaflow-zvec` / `-sys` | Embedded vector database |
 | `tentaflow-slam` | Unified SLAM core - ESKF, LiDAR odometry, loop closure, pose graph |
 | `tentaflow-voxel-wasm` | Browser WebGPU/WebGL point-cloud renderer (LiDAR 3D view) |
@@ -401,7 +400,7 @@ before it downloads the archive or changes the system.
 
 | Edition | Contains | Catalog |
 |---------|----------|---------|
-| `full` | llama.cpp (Vulkan / Metal), whisper, vision, TTS, diarization | everything |
+| `full` | llama.cpp (Vulkan / Metal), whisper, vision, TTS | everything |
 | `slim` | gateway, mesh, flows, dashboard, addons, containers, meeting bot | cloud providers + utility infra, no local engines |
 
 `slim` is for machines whose GPU makes local inference pointless - every native library
@@ -591,8 +590,8 @@ Dependency versions and purposes: [dependency audit](docs/cargo-dependencies-aud
 Open the dashboard at **https://localhost:8090**.
 
 Useful `tentaflow-core` features: `inference-llamacpp`,
-`inference-whisper` (default), `inference-sherpa`, `inference-mlx*` (Apple), `inference-diarization`,
-`gpu-cuda`, `gpu-vulkan`, `docker`.
+`inference-whisper` (default), `inference-sherpa`, `inference-mlx*` (Apple), `gpu-cuda`,
+`gpu-vulkan`, `docker`.
 
 Variants of the main vision path:
 

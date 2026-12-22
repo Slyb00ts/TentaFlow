@@ -43,6 +43,7 @@ const DEDICATED_KEYS = new Set([
   'hf_token',
   'oauth_redirect_base_url',
   'ngc_api_key',
+  'node_environment',
 ]);
 
 // Klucze martwe - nie pokazywane w zakladce Ogólne (czekaja na usuniecie z DB

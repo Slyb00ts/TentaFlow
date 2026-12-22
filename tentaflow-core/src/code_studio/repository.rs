@@ -12,14 +12,15 @@
 
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, OptionalExtension};
 
 use super::models::{
     NewWorkspace, SagaStepRecord, SagaStepStatus, WorkspaceMemberRecord, WorkspaceRecord,
     WorkspaceRole, WorkspaceStatus,
 };
-use super::{paths, pep, sync_capture, workspace_db};
+use super::{paths, pep, session, sync_capture, workspace_db};
+use crate::db::models::ConversationOwner;
 use crate::db::DbPool;
 
 fn read_err(e: impl std::fmt::Display) -> anyhow::Error {
@@ -275,6 +276,39 @@ pub fn list_workspaces_on_node(db: &DbPool, node_id: &str) -> Result<Vec<Workspa
         .query_map(params![node_id], read_workspace)
         .map_err(read_err)?;
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(read_err)
+}
+
+/// Conversations of the sessions whose workspace database is on this node, as
+/// (conversation, owner). They were stored before `conversation_messages`
+/// recorded whose they are, and only the workspace says who opened a session.
+pub(crate) fn conversation_owners(db: &DbPool) -> Result<Vec<(String, ConversationOwner)>> {
+    let workspaces: Vec<(String, String)> = {
+        let conn = db.read().map_err(read_err)?;
+        let mut stmt = conn
+            .prepare("SELECT id, org_id FROM code_workspaces WHERE org_id <> ''")
+            .map_err(read_err)?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(read_err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(read_err)?
+    };
+    let mut owners = Vec::new();
+    for (workspace_id, org_id) in workspaces {
+        // The registry is replicated, the database is only on the owner node.
+        if !paths::workspace_db_path(&workspace_id)?.is_file() {
+            continue;
+        }
+        let sessions = workspace_db::open(&workspace_id)
+            .and_then(|pool| session::session_owners(&pool))
+            .with_context(|| format!("sessions of workspace {workspace_id}"))?;
+        owners.extend(sessions.into_iter().map(|(session_id, user_id)| {
+            (
+                session::conversation_key(&session_id),
+                ConversationOwner::user(&org_id, &user_id),
+            )
+        }));
+    }
+    Ok(owners)
 }
 
 /// Moves the workspace to a new status. `status_detail` carries the reason for

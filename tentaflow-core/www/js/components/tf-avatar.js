@@ -2,9 +2,12 @@
 // File: tf-avatar.js
 // Opis: User avatar component. Shows an image when src is set, otherwise
 //       renders initials with a toned background. Supports xs/sm/md/lg sizes.
+//       `icon` (a name from the sprite) stands for who is no person.
 //       `color` (#rrggbb) replaces the tone with a person's own colour, the
 //       one their caret and their changes carry in a shared document.
 // =============================================================================
+
+import { safeIconName } from './icon-name.js';
 
 const VALID_SIZES = new Set(['xs', 'sm', 'md', 'lg']);
 const COLOR = /^#[0-9a-f]{6}$/i;
@@ -12,7 +15,7 @@ const VALID_TONES = new Set(['accent', 'success', 'danger']);
 
 class TfAvatar extends HTMLElement {
   static get observedAttributes() {
-    return ['initials', 'size', 'tone', 'src', 'color'];
+    return ['initials', 'size', 'tone', 'src', 'color', 'icon'];
   }
 
   constructor() {
@@ -46,6 +49,7 @@ class TfAvatar extends HTMLElement {
       ? this.getAttribute('tone')
       : 'accent';
     const src = (this.getAttribute('src') || '').trim();
+    const icon = safeIconName(this.getAttribute('icon'));
 
     const color = this.getAttribute('color') || '';
     this._root.className = `tf-avatar ${size} ${COLOR.test(color) ? 'colored' : tone}`;
@@ -58,6 +62,8 @@ class TfAvatar extends HTMLElement {
       img.alt = initials;
       img.src = src;
       this._root.replaceChildren(img);
+    } else if (icon) {
+      this._root.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${icon}"/></svg>`;
     } else {
       this._root.textContent = initials;
     }

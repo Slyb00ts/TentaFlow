@@ -145,12 +145,49 @@ pub async fn compliance_admin_dispatch(
     };
 
     match payload {
+        ComplianceAdminPayload::GovernanceRequest { org_id, action } => {
+            let org = require_org(ctx)?.clone();
+            let uid = super::handlers::user_id_to_uuid(&super::handlers::require_user_id(ctx)?);
+            if org.org_id != *org_id || org.user_id != uid {
+                return Err(ProtocolError::new(ProtocolErrorCode::PolicyDenied, "organization changed"));
+            }
+            let db = ctx.state.db.clone();
+            let node = ctx.state.local_node_id.clone();
+            let action = action.clone();
+            if matches!(action, tentaflow_protocol::compliance::DataAction::InstallDetector) {
+                crate::compliance::governance::policy::authorize_install(&db, &org, &node)?;
+                crate::compliance::privacy::install().await?;
+            }
+            use tentaflow_protocol::compliance::{DataAction, DataResult};
+            let handler = ctx.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                if matches!(action,DataAction::TrainingTargets{..}|DataAction::PrepareTraining{..}|DataAction::TrainingPage{..}) {
+                    return crate::compliance::governance::training::execute(&handler,action)
+                }
+                // Each place an asset is kept in has rules of its own, which only the request knows.
+                if let DataAction::AssetLabels { asset_ids } = &action {
+                    return crate::compliance::governance::places::labels(&handler, asset_ids);
+                }
+                let mut result = crate::compliance::governance::execute(&db, &org, &node, action)?;
+                // The register and the event log have rights of their own: seeing
+                // a job does not mean its run may be opened, or that it is still kept.
+                if let DataResult::Task { row, run_opens, .. } = &mut result {
+                    *run_opens = row.run_id.as_deref()
+                        .is_some_and(|run| super::events_browser::run_opens(&handler, run));
+                }
+                Ok(result)
+            }).await.map_err(|_| ProtocolError::internal("data operation interrupted"))??;
+            Ok(MessageBody::ComplianceAdminBody(
+                ComplianceAdminPayload::GovernanceResponse { org_id: org_id.clone(), result },
+            ))
+        }
         ComplianceAdminPayload::ListDataCategoriesRequest => list_data_categories_v1(ctx),
         ComplianceAdminPayload::ListRetentionPoliciesRequest => list_retention_policies_v1(ctx),
         ComplianceAdminPayload::ListAiEventsRequest(filter) => {
             list_ai_events_v1(ctx, filter.clone())
         }
-        ComplianceAdminPayload::ListDataCategoriesResponse { .. }
+        ComplianceAdminPayload::GovernanceResponse { .. }
+        | ComplianceAdminPayload::ListDataCategoriesResponse { .. }
         | ComplianceAdminPayload::ListRetentionPoliciesResponse { .. }
         | ComplianceAdminPayload::ListAiEventsResponse { .. } => Err(ProtocolError::bad_request(
             "response variant cannot be sent as a request",
@@ -173,6 +210,10 @@ macro_rules! register_compliance_admin_variant {
     };
 }
 
+register_compliance_admin_variant!(
+    "ComplianceGovernanceRequest",
+    "tentaflow_ws_handler_compliance_governance"
+);
 register_compliance_admin_variant!(
     "ComplianceDataCategoriesListRequest",
     "tentaflow_ws_handler_compliance_categories_list"

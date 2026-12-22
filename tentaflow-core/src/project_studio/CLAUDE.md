@@ -10,9 +10,10 @@ migrations on every open, strict `validate_project_id` path guard, `checkpoint_a
 shutdown). UI `www/js/modules/project-studio.js`, apps-home tile `projekty` WITHOUT
 `requiresPowerUser`.
 
-**Wire contract.** One `MessageBody::ProjectStudioBody(ProjectStudioPayload)`, currently 248
-variants - strictly append-only (ciborium tags by variant NAME: never rename or reorder; golden
-test `project_studio_wire_golden`). There is **no** 256-variant cap - that claim, still repeated
+**Wire contract.** One `MessageBody::ProjectStudioBody(ProjectStudioPayload)` - strictly
+append-only (ciborium tags by variant NAME: never rename or reorder; the current list is the enum
+itself in `tentaflow-protocol/src/project_studio.rs`, golden test `project_studio_wire_golden`
+beside it). There is **no** 256-variant cap - that claim, still repeated
 in a few file headers, is wrong on both counts: the dependency is ciborium 0.2.2 (there is no
 0.8), and `MessageBody` ships well over 256 variants. Tags are NAMES, proved by
 `events::tests::message_body_is_tagged_by_variant_name`. So the binding rule is **never rename a
@@ -75,8 +76,9 @@ is cut into windows, each is summarised, the partials are folded level by level,
 more than 24 windows is covered by evenly spaced ones (`coverage_pct` says how much). A reply cut off by
 its token cap is retried shorter, never stored. Agent tools `core.knowledge_file_summaries` (list /
 random / by id) and `core.knowledge_digest` (folds many summaries into one text of a requested size);
-a run that read a source as a whole sets `meta["rag_overview_done"]`. Summaries are keyed by file
-sha256, so a re-ingest of unchanged content keeps them.
+a run that read a source as a whole sets `meta["rag_overview_done"]`. A summary belongs to one reading
+of its file (`source_files.reading_id`), because the same bytes can be read into another text later. A
+re-ingest checks it again, and when the text is the same (`text_sha256`) it stays without a model call.
 
 **Chat and RAG flows.** A project chat turn runs the project's SEARCH flow by id
 (`project_studio/rag_settings.rs`: settings `rag_search_flow` / `rag_ingest_flow` /
@@ -303,5 +305,6 @@ metric/dim/field fingerprint matches - otherwise the import re-indexes from arch
 
 **UI conventions** pinned by `mockups/projekty-20260723/`: one toolbar row (searchbox + selects,
 primary action right-aligned via `.ps-toolbar-spacer`), a `.ps-table-footer` summary under every
-list, two-line table cells (`tf-table__cell-title` + `tf-table__cell-sub` with the short id), and
-KPI rows built from full `tf-stat-card`s in `.ps-kpi-grid`.
+list, two-line table cells (`tf-table__cell-title` + `tf-table__cell-sub` with a readable detail), and
+KPI rows built from full `tf-stat-card`s in `.ps-kpi-grid`. Lists never show an id, not even a short
+one: a linked item goes by its name, or by a neutral "unavailable" text when it has none to show.
