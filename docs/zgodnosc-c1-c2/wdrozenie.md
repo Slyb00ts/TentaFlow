@@ -23,7 +23,7 @@ Najpierw przejdź całość na kopii testowej z fikcyjnymi danymi.
 6. **Uruchom pierwszy węzeł.** Poczekaj na migracje i sprawdź dziennik. Potem uruchamiaj kolejne.
 7. **Zainstaluj detektor na każdym węźle**, który przyjmuje pracę.
 8. **Ustaw tryb i wersje modeli** w „Ochrona danych”, zakładka „Ustawienia”.
-9. **Nadaj prawa.** Administrator organizacji i inspektor ochrony danych dostają prawa do rejestrów przy migracji. Ustawieniami ochrony zarządza administrator organizacji. Pozostałe osoby wymagają wskazania w „Dostęp do danych”.
+9. **Nadaj prawa.** Administrator organizacji i inspektor ochrony danych dostają prawa do rejestrów przy migracji. Ustawieniami ochrony zarządza administrator organizacji. Pozostałe osoby wymagają wskazania w „Dostęp do danych”. Role przydziela administrator platformy w „Organizacje”, także sobie, więc może uzyskać prawa do rejestrów bez udziału innej osoby. Zmiana roli nie rusza praw ustawionych osobno, dlatego po każdej sprawdź [„Dostęp do danych”](obsluga.md#prawa).
 10. **Dodaj reguły celu**, a po nich profile dla TentaBus i treningu.
 11. **Wykonaj [kontrole odbiorowe](#kontrole-odbiorowe)** i zapisz wynik wraz z wersją programu.
 12. **Dopuść użytkowników**, zaczynając od małej grupy.

@@ -252,7 +252,11 @@ Prawa nadaje administrator organizacji w „Użytkownicy”, na karcie osoby, w 
 
 Zapis w Katalogu nie daje prawa do pliku. „Otwórz plik” i „Otwórz tę wersję” widzi tylko osoba, która ma w Magazynie danych prawo do danej wersji. Do poprzednich wersji potrzebne jest osobne prawo odczytu wersji. Brak przycisku może też oznaczać, że wersji już nie ma albo węzeł z plikiem nie odpowiada.
 
-Aby cofnąć dostęp, usuń zaznaczenie i kliknij „Zapisz prawa”. „Przywróć prawa z roli” usuwa ustawienia wyjątkowe. Nikt nie zmienia własnych praw. Cofnięcie nie usuwa plików CSV, które ktoś wcześniej pobrał.
+Aby cofnąć dostęp, usuń zaznaczenie i kliknij „Zapisz prawa”. Cofnięcie nie usuwa plików CSV, które ktoś wcześniej pobrał. W zakładce „Dostęp do danych” nikt nie zmienia własnych praw, robi to inny administrator organizacji.
+
+Bez osobnych ustawień osoba ma prawa swojej roli i zmieniają się one razem z rolą. Gdy zapiszesz inny zestaw, zakładka pokazuje „Ustawione osobno”. Od tej chwili obowiązuje cały zapisany zestaw praw z tabeli powyżej, także to, co odznaczono, a zmiana roli niczego w nim nie dodaje ani nie odbiera. Prawo do ustawień ochrony i pozostałe uprawnienia w organizacji nadal wynikają z roli. Aby wrócić do praw z roli, kliknij „Przywróć prawa z roli”, a potem „Zapisz prawa”.
+
+Role przydziela administrator platformy w „Organizacje”, przyciskiem „Członkowie i role”. Może tam także dodać do organizacji siebie i zmienić własną rolę, ale nie może siebie usunąć. Usunięcie osoby z organizacji kasuje jej osobny zestaw, a po ponownym dodaniu zaczyna ona od praw wybranej roli. Po zmianie roli sprawdź „Dostęp do danych” tej osoby.
 
 Zmiana praw działa też w otwartym widoku, bez odświeżania strony.
 
