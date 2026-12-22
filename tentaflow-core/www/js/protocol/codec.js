@@ -3550,6 +3550,30 @@ export const encode = {
     );
   },
 
+  /** MessageBody::TlsCertificateSetRequest { certPem, keyPem }. */
+  tlsCertificateSetRequest(correlationId, payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTlsCertificateSetRequest(String(payload.certPem), String(payload.keyPem));
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
+  /** MessageBody::TlsCertificateResetRequest (unit). */
+  tlsCertificateResetRequest(correlationId, sequence = 1) {
+    assertReady();
+    const body = requests.encodeTlsCertificateResetRequest();
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
   /** MessageBody::NgcStatusRequest (unit). */
   ngcStatusRequest(correlationId, sequence = 1) {
     assertReady();

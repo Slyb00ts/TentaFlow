@@ -1509,6 +1509,16 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "relay_from_config_file",
             MigrationStep::Sql(RELAY_FROM_CONFIG_FILE),
         ),
+        (
+            262,
+            "drop_unused_tls_settings",
+            // The console stored a certificate and its key here, and nothing
+            // served them. `api::tls_store` keeps them in files now. A deleted
+            // row stays readable in the file, so the key is written over first.
+            MigrationStep::Sql(
+                "UPDATE settings SET value = printf('%*s', length(value), '') WHERE key = 'tls_key_pem';
+                 DELETE FROM settings WHERE key IN ('tls_cert_pem', 'tls_key_pem');",
+            ),
         ),
     ]
 }
@@ -16766,6 +16776,7 @@ mod tests {
                 (243, "assistant_and_minutes".into()),
                 (244, "meeting_note_exports".into()),
                 (261, "relay_from_config_file".into()),
+                (262, "drop_unused_tls_settings".into()),
             ]
         );
         conn.execute(
@@ -16897,7 +16908,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 261);
+        assert_eq!(head, 262);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();

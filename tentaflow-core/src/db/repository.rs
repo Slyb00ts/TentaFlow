@@ -24829,7 +24829,6 @@ mod shared_setting_allowlist_tests {
             "encryption_master_key",
             "jwt_secret",
             "addon_oauth_master_key",
-            "tls_key_pem",
             "mesh.bind_ipv4",
             "mesh.bind_mode",
             "mesh.advertise_excluded_interfaces",

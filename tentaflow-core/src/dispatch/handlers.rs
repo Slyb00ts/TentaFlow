@@ -4287,20 +4287,117 @@ pub fn sso_provider_delete(
     ))
 }
 
+fn tls_status_now(
+    ctx: &HandlerContext,
+) -> Result<tentaflow_protocol::TlsStatusResponse, ProtocolError> {
+    let store = crate::api::tls_store::node();
+    let now = store
+        .describe()
+        .map_err(|e| ProtocolError::internal(format!("the certificate: {e:#}")))?;
+    let console = store.console_address().map(|address| tentaflow_protocol::TlsPort {
+        kind: "console".into(),
+        name: String::new(),
+        address: address.into(),
+        own_certificate: false,
+    });
+    let mut ports: Vec<_> = console.into_iter().collect();
+    for (id, run) in crate::s3::all_running() {
+        let addon = repository::get_addon(&ctx.state.db, &id).map_err(db_err)?;
+        ports.push(tentaflow_protocol::TlsPort {
+            kind: "s3".into(),
+            name: addon.map(|a| a.display_name).filter(|n| !n.is_empty()).unwrap_or(id),
+            address: run.settings.bind.clone(),
+            own_certificate: run.own_certificate.is_some(),
+        });
+    }
+    Ok(tentaflow_protocol::TlsStatusResponse {
+        automatic: now.automatic,
+        subject: now.subject,
+        issuer: now.issuer,
+        names: now.names,
+        not_before_ms: now.not_before_ms,
+        not_after_ms: now.not_after_ms,
+        sha256: now.sha256,
+        uncovered_names: now.uncovered,
+        problem: now.problem.map(tls_problem),
+        ports,
+    })
+}
+
+fn tls_problem(problem: crate::api::tls_check::Problem) -> tentaflow_protocol::TlsProblem {
+    tentaflow_protocol::TlsProblem {
+        code: problem.code.into(),
+        name: problem.name,
+        at_ms: problem.at_ms,
+    }
+}
+
+fn tls_not_stored(e: anyhow::Error) -> ProtocolError {
+    ProtocolError::internal(format!("the certificate was not stored: {e:#}"))
+}
+
 #[handler(variant = "TlsStatusRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
 pub fn tls_status(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
-    let cert = repository::get_setting(&ctx.state.db, "tls_cert_pem")
-        .map_err(db_err)?
-        .unwrap_or_default();
-    let key = repository::get_setting(&ctx.state.db, "tls_key_pem")
-        .map_err(db_err)?
-        .unwrap_or_default();
-    Ok(MessageBody::TlsStatusResponseBody(
-        tentaflow_protocol::TlsStatusResponse {
-            has_cert: !cert.is_empty(),
-            has_key: !key.is_empty(),
+    Ok(MessageBody::TlsStatusResponseBody(tls_status_now(ctx)?))
+}
+
+#[handler(variant = "TlsCertificateSetRequest", since = (1, 0))]
+#[policy(Admin)]
+#[observed]
+pub fn tls_certificate_set(
+    req: &MessageBody,
+    ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    use crate::api::tls_store::Refused;
+    let MessageBody::TlsCertificateSetRequestBody(new) = req else {
+        return Err(ProtocolError::bad_request("expected TlsCertificateSetRequest"));
+    };
+    let refused = match crate::api::tls_store::node().install(&new.cert_pem, &new.key_pem) {
+        Ok(()) => None,
+        Err(Refused::Certificate(problem)) => Some(tls_problem(problem)),
+        Err(Refused::Storage(e)) => return Err(tls_not_stored(e)),
+    };
+    let status = tls_status_now(ctx)?;
+    if refused.is_none() {
+        let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
+        audit(
+            ctx,
+            user_id.as_deref(),
+            "tls.certificate.set",
+            Some(&status.subject),
+            Some(&format!("issuer={} sha256={}", status.issuer, status.sha256)),
+        );
+    }
+    Ok(MessageBody::TlsCertificateChangeResponseBody(
+        tentaflow_protocol::TlsCertificateChangeResponse { refused, status },
+    ))
+}
+
+#[handler(variant = "TlsCertificateResetRequest", since = (1, 0))]
+#[policy(Admin)]
+#[observed]
+pub fn tls_certificate_reset(
+    _req: &MessageBody,
+    ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    crate::api::tls_store::node()
+        .use_automatic()
+        .map_err(tls_not_stored)?;
+    let status = tls_status_now(ctx)?;
+    let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
+    audit(
+        ctx,
+        user_id.as_deref(),
+        "tls.certificate.reset",
+        Some(&status.subject),
+        Some(&format!("sha256={}", status.sha256)),
+    );
+    Ok(MessageBody::TlsCertificateChangeResponseBody(
+        tentaflow_protocol::TlsCertificateChangeResponse {
+            refused: None,
+            status,
         },
     ))
 }

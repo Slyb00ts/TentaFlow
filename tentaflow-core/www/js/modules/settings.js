@@ -4,7 +4,7 @@
 //       1) Ogólne       - surowe pary klucz/wartosc z binary protocol
 //       2) SSO / OIDC   - CRUD providerow SSO
 //       3) OAuth        - oauth_redirect_base_url
-//       4) TLS          - tls_cert_pem, tls_key_pem
+//       4) TLS          - https certificate of the server (settings-tls.js)
 //       5) Dostępy zewnętrzne - hf_token, ngc_api_key, rejestry kontenerów
 //      Wszystkie klucze bazy danych sa snake_case (tabela settings). Sekcja
 //      "Ogólne" filtruje klucze obslugiwane w dedykowanych zakladkach oraz
@@ -21,6 +21,7 @@ import { TfWindow } from '/js/components/tf-window.js';
 import { speechSettings } from '/js/modules/ml-speech.js';
 import { renderMeshTab, bindMeshTab } from '/js/modules/settings-network.js';
 import { renderAlertCollectorsCard, bindAlertCollectorsCard, ALLOWLIST_SETTING } from '/js/modules/settings-alert-collectors.js';
+import { loadTlsTab, renderTlsTab, bindTlsTab } from '/js/modules/settings-tls.js';
 import {
   loadEnvironmentTab,
   renderEnvironmentTab,
@@ -41,8 +42,6 @@ import '/js/components/tf-table.js';
 const DEDICATED_KEYS = new Set([
   'hf_token',
   'oauth_redirect_base_url',
-  'tls_cert_pem',
-  'tls_key_pem',
   'ngc_api_key',
 ]);
 
@@ -201,7 +200,7 @@ function renderTab() {
     case 'general': host.innerHTML = renderGeneralTab(); bindGeneralTab(); break;
     case 'sso': host.innerHTML = renderSsoTab(); bindSsoTab(); break;
     case 'oauth': host.innerHTML = renderOauthTab(); bindOauthTab(); break;
-    case 'tls': host.innerHTML = renderTlsTab(); bindTlsTab(); break;
+    case 'tls': void showTlsTab(host); break;
     case 'mesh':
       host.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
       renderMeshTab().then((html) => {
@@ -225,6 +224,14 @@ function renderTab() {
       });
       break;
   }
+}
+
+async function showTlsTab(host) {
+  host.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
+  await loadTlsTab();
+  if (currentTab !== 'tls') return;
+  host.innerHTML = renderTlsTab();
+  bindTlsTab(host);
 }
 
 // ==========================================================================
@@ -670,103 +677,6 @@ function bindOauthTab() {
       toast(I18n.t('settings.oauth_saved'), 'success');
     } catch (err) {
       toast(I18n.t('settings.save_error', { error: err.message }), 'error');
-    }
-  });
-}
-
-// ==========================================================================
-// Zakladka: TLS
-// ==========================================================================
-
-function renderTlsTab() {
-  // Backend maskuje certyfikat/klucz jako "<redacted>" w listingu settings.
-  // Do statusu TLS uzywamy dedykowanego tlsStatusRequest (binary) aby nie
-  // opierac sie na maskowanym polu value.
-  const certMasked = getSetting('tls_cert_pem', '');
-  const keyMasked = getSetting('tls_key_pem', '');
-  // Jesli backend maskuje, nie pokazuj tego jako tresc PEM w textarea.
-  const cleanMask = (v) => (v === '<redacted>' || v === '***' ? '' : v);
-  const certValue = cleanMask(certMasked);
-  const keyValue = cleanMask(keyMasked);
-
-  const placeholderStatus = `<tf-chip status="info" id="tls-status-chip">…</tf-chip>`;
-
-  return `
-    <div class="card">
-      <div class="card-header">
-        <h3>${escapeHtml(I18n.t('settings.tls.title'))} ${placeholderStatus}</h3>
-      </div>
-      <div class="card-body">
-        <p class="form-hint" style="margin:0 0 16px;">${escapeHtml(I18n.t('settings.tls.subtitle'))}</p>
-        <div style="display:flex;gap:16px;flex-wrap:wrap;">
-          <div style="flex:1;min-width:280px;">
-            <label class="tf-label">${escapeHtml(I18n.t('settings.tls.cert_label'))}</label>
-            <input type="file" id="tls-cert-file" accept=".pem,.crt,.key" style="margin-bottom:8px;">
-            <textarea id="tls-cert-pem" rows="10" placeholder="-----BEGIN CERTIFICATE-----..." style="width:100%;font-family:monospace;font-size:11px;resize:vertical;padding:8px;background:var(--bg-2);color:var(--text-1);border:1px solid var(--border-1);border-radius:4px;">${escapeHtml(certValue)}</textarea>
-          </div>
-          <div style="flex:1;min-width:280px;">
-            <label class="tf-label">${escapeHtml(I18n.t('settings.tls.key_label'))}</label>
-            <input type="file" id="tls-key-file" accept=".pem,.crt,.key" style="margin-bottom:8px;">
-            <textarea id="tls-key-pem" rows="10" placeholder="-----BEGIN PRIVATE KEY-----..." style="width:100%;font-family:monospace;font-size:11px;resize:vertical;padding:8px;background:var(--bg-2);color:var(--text-1);border:1px solid var(--border-1);border-radius:4px;">${escapeHtml(keyValue)}</textarea>
-          </div>
-        </div>
-        <div style="display:flex;gap:8px;margin-top:16px;">
-          <tf-button variant="primary" icon="check" id="tls-save">${escapeHtml(I18n.t('settings.tls.save'))}</tf-button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function bindTlsTab() {
-  // Refresh chip ze statusem po stronie serwera (binary).
-  (async () => {
-    try {
-      const { hasCert, hasKey } = await ApiBinary.one('tlsStatusRequest');
-      const chip = byId('tls-status-chip');
-      if (!chip) return;
-      if (hasCert && hasKey) {
-        chip.setAttribute('status', 'ok');
-        chip.textContent = I18n.t('settings.tls_active');
-      } else {
-        chip.setAttribute('status', 'warn');
-        chip.textContent = I18n.t('settings.tls_missing');
-      }
-    } catch (_) {
-      // Jesli status niedostepny, zostaw placeholder.
-    }
-  })();
-
-  byId('tls-cert-file')?.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => { byId('tls-cert-pem').value = ev.target.result; };
-    reader.readAsText(file);
-  });
-  byId('tls-key-file')?.addEventListener('change', (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => { byId('tls-key-pem').value = ev.target.result; };
-    reader.readAsText(file);
-  });
-
-  byId('tls-save')?.addEventListener('click', async () => {
-    const cert = byId('tls-cert-pem')?.value?.trim() || '';
-    const key = byId('tls-key-pem')?.value?.trim() || '';
-    if (!cert || !key) {
-      toast(I18n.t('settings.tls_save_required'), 'error');
-      return;
-    }
-    try {
-      await saveSettingKey('tls_cert_pem', cert);
-      await saveSettingKey('tls_key_pem', key);
-      toast(I18n.t('settings.tls.save_success'), 'success');
-      await loadAll();
-      renderTab();
-    } catch (err) {
-      toast(I18n.t('settings.tls.save_error', { error: err.message }), 'error');
     }
   });
 }
