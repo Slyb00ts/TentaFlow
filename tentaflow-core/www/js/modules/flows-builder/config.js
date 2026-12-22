@@ -9,7 +9,7 @@ import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { loadOptions, loadedOptions, pickerRows, referenceName, refreshOptions } from '/js/modules/flows-builder/references.js';
-import { getNodeName, getNodeDisplayTitle, getPortName, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
+import { getNodeName, getNodeDescription, getNodeDisplayTitle, getPortName, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
 import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
 import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-consumer.js';
 import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic.js';
@@ -1916,7 +1916,9 @@ export class FlowConfig {
     }
 
     if (keys.length === 0 && harness.length === 0 && !visionField && !isRegionEntry) {
-      html += `<div class="fb-field-hint">${escapeHtml(I18n.t('flows_config.no_params_hint'))}</div>`;
+      // With nothing to set, what the block does is all there is to know before it is used.
+      html += [getNodeDescription(n.type, this.template?.description), I18n.t('flows_config.no_params_hint')].filter(Boolean)
+        .map((text) => `<div class="fb-field-hint">${escapeHtml(text)}</div>`).join('');
     }
 
     // Preview input/output

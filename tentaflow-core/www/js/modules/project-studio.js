@@ -19,7 +19,7 @@
 // export / import archives.
 // tf-* components only; every visible string comes from i18n project_studio.*.
 
-import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { ApiBinary as Connection } from '/js/protocol/api-binary-shim.js';
 import { patchHtml, patchKeyedList, setAttr, setRowsIfChanged, setText } from '/js/lib/dom-patch.js';
 import { patchInner } from '/js/lib/patch.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
@@ -127,6 +127,14 @@ const FILES_PAGE_SIZE = 50;
 // too little, "text" also stands for code without a tokenizer and for tables.
 const PROSE_FILE = /\.(txt|md|markdown|rst)$/i;
 const INGEST_POLL_MS = 3000;
+// Nobody is told that someone else indexes a source again, so an open file asks now and then.
+const OPEN_FILE_POLL_MS = 10000;
+// How long one kind of question that finds its part of the project gone does not ask about the project again:
+// a poll may keep asking for such a part.
+const PROJECT_ASK_MS = 30000;
+// The most rows the server lists at once.
+const FILES_LIST_MAX = 500;
+const FILE_FACTS = ['status', 'error', 'chunkCount', 'updatedAt', 'sizeBytes', 'sha256'];
 const INGEST_LOG_CAP = 200;
 
 // ---- F3 constants ----------------------------------------------------------
@@ -224,6 +232,9 @@ const state = {
   searchQuery: '',
   // Open project context
   project: null,
+  // The question whether the reader still sees the open project, and when each kind of request last led to it.
+  projectAsked: null,
+  partMissing: new Map(),
   tab: 'overview',
   // P03
   activity: [],
@@ -243,7 +254,6 @@ const state = {
   kbError: '',
   files: freshFiles(),
   filePreview: null,
-  closeFilePreview: null,
   // Chat
   chats: [],
   chatId: null,
@@ -1516,16 +1526,11 @@ function openWizard() {
   const renderCandidates = () => {
     const host = body.querySelector('[data-candidates]');
     if (!host) return;
-    if (!wz.candidates.length) {
-      host.hidden = true;
-      host.innerHTML = '';
-      return;
-    }
     const chosen = new Set(wz.members.map((m) => m.userId));
-    host.hidden = false;
-    host.innerHTML = wz.candidates.map((u) => {
-      const userId = u.userId;
-      if (chosen.has(userId) || isMe(userId)) return '';
+    const free = wz.candidates.filter(({ userId }) => !chosen.has(userId) && !isMe(userId));
+    host.hidden = !free.length;
+    host.innerHTML = free.map((u) => {
+      const { userId } = u;
       const { name, email } = personIdentity(u);
       return `
         <div class="ps-candidate-row" data-candidate="${escapeAttr(userId)}" role="button" tabindex="0">
@@ -1712,12 +1717,14 @@ async function openProject(projectId, deep = null) {
     } catch (error) { toast(`${t('task_load_failed')}: ${error.message}`, 'error'); return; }
   }
   let project = null;
+  let functions = [];
   try {
-    const resp = await ApiBinary.one('projectStudioProjectGetRequest', { projectId });
-    project = resp.project;
+    ({ project } = await ApiBinary.one('projectStudioProjectGetRequest', { projectId }));
+    functions = await loadCatalogue(projectId);
   } catch (err) {
-    // NotFound (or any access error) returns to the list with a message.
-    toast(`${t('project_open_failed')}: ${err.message}`, 'error');
+    toast(isOutOfReach(err) ? t('project_lost') : `${t('project_open_failed')}: ${err.message}`, 'error');
+    // The card that led here is out of date.
+    if (err.code === 'NotFound' && state.projects.some((row) => row.projectId === projectId)) loadProjects();
     return;
   }
   if (!project) {
@@ -1729,8 +1736,9 @@ async function openProject(projectId, deep = null) {
   stopChatStream();
   stopTestsLive();
   state.project = project;
-  try { state.functions = await loadCatalogue(projectId); }
-  catch (error) { state.project = null; toast(`${t('members_failed')}: ${error.message}`, 'error'); return; }
+  state.functions = functions;
+  state.partMissing.clear();
+  state.kpis = null;
   state.tab = 'overview';
   state.kbView = 'sources';
   forgetKbSearch();
@@ -1776,8 +1784,11 @@ function closeProject() {
   stopProjectWatches();
   stopAllJobTracking();
   stopChatStream();
+  stopTestsLive();
   stopArchiveJob();
   state.project = null;
+  // An answer still on its way was asked for by a tab that is not there any more.
+  state.tab = 'overview';
   state.connections = null;
   if (Router.current()) Router.replaceParams({ ...Router.currentParams(), projectId: null, tab: null, taskKey: null, taskId: null, eventId: null, commentId: null });
   const listView = byId('ps-list-view');
@@ -1788,14 +1799,15 @@ function closeProject() {
 }
 
 async function refreshProjectHeader() {
-  const projectId = state.project?.projectId;
-  if (!projectId) return;
+  const id = projectId();
+  if (!id) return;
   try {
-    const resp = await ApiBinary.one('projectStudioProjectGetRequest', { projectId });
-    if (resp.project) {
-      state.project = resp.project;
-      try { state.functions = await loadCatalogue(projectId); }
-  catch (error) { state.project = null; toast(`${t('members_failed')}: ${error.message}`, 'error'); return; }
+    const { project } = await ApiBinary.one('projectStudioProjectGetRequest', { projectId: id });
+    const functions = await loadCatalogue(id);
+    // The project may have been left meanwhile.
+    if (project && projectId() === id) {
+      state.project = project;
+      state.functions = functions;
       if (!projectTabs(projectAccess()).includes(state.tab)) state.tab = 'overview';
       renderProjectShell();
       renderTabsValue();
@@ -1950,6 +1962,54 @@ async function switchTab(tab) {
 
 function projectId() {
   return state.project?.projectId;
+}
+
+// What the screen asks goes through here, because nobody tells it that the reader's access to the open project ended
+// or that the project was deleted. The server then answers everything with NotFound, the same as for one part of the
+// project that is gone, so such an answer makes the screen ask about the project itself.
+const ApiBinary = {
+  __proto__: Connection,
+  async one(kind, ...args) {
+    try {
+      return await Connection.one(kind, ...args);
+    } catch (error) {
+      const id = args[0]?.projectId;
+      if (error?.code !== 'NotFound' || !id || id !== projectId()) throw error;
+      if (kind === 'projectStudioProjectGetRequest') leaveLostProject();
+      else if (!(Date.now() - state.partMissing.get(kind) < PROJECT_ASK_MS)) {
+        state.partMissing.set(kind, Date.now());
+        projectStays();
+      }
+      throw Object.assign(new Error(t('part_gone')), { code: error.code });
+    }
+  },
+};
+
+// Whether the reader still sees the open project; one question for everybody who asks meanwhile. A lost connection
+// or another account says nothing about it. When the project is out of reach, the screen has left it.
+function projectStays() {
+  const id = projectId();
+  if (state.projectAsked?.id === id) return state.projectAsked.answer;
+  const session = Connection.sessionGeneration();
+  const asked = { id };
+  asked.answer = Connection.one('projectStudioProjectGetRequest', { projectId: id }).then(() => true, (error) => {
+    const lost = isOutOfReach(error) && session === Connection.sessionGeneration();
+    if (lost && projectId() === id) leaveLostProject();
+    return !lost;
+  }).finally(() => { if (state.projectAsked === asked) state.projectAsked = null; });
+  state.projectAsked = asked;
+  return asked.answer;
+}
+
+// Takes everything of a project the reader may not see any more off the screen, its name and card included.
+function leaveLostProject() {
+  const id = projectId();
+  closeAllWindows();
+  clearPrivateContent();
+  state.projects = state.projects.filter((project) => project.projectId !== id);
+  renderProjectGrid();
+  closeProject();
+  toast(t('project_lost'), 'warning', 10000);
 }
 
 // =============================================================================
@@ -2431,7 +2491,7 @@ function tentagrafStatusCard(status) {
     </div>`;
   const buildCost = (fragments) => t('tentagraf_cost_build', { count: fragments, calls: fragments * 2 });
   return `
-    <tf-section-card title="${escapeAttr(t('tentagraf_status_title'))}" icon="network">
+    <tf-section-card title="${escapeAttr(t('tentagraf_status_title'))}" icon="network" data-tentagraf-state="${state}">
       <tf-chip slot="actions" status="${TENTAGRAF_STATE_CHIP[state]}" dot>${escapeHtml(t(`tentagraf_state_${state}`))}</tf-chip>
       ${hints.map((hint) => `<div class="ps-field-hint">${escapeHtml(hint)}</div>`).join('')}
       <div class="ps-kpi-grid">
@@ -2460,9 +2520,28 @@ async function startTentagrafBuild(scope) {
   if (state.kbView === 'graph') await renderKnowledgeGraph();
 }
 
+// The card of a running build offers no action, so it must not outlive the build, whoever
+// started it. Asks only while that card is on the screen.
+async function followTentagrafBuild(card) {
+  const id = projectId();
+  while (card) {
+    await new Promise((resolve) => { setTimeout(resolve, INGEST_POLL_MS); });
+    if (!card.isConnected) return;
+    try {
+      const { status } = await ApiBinary.one('projectStudioTentaGrafStatusRequest', { projectId: id });
+      if (status?.state === 'building') continue;
+    } catch {
+      continue;
+    }
+    if (card.isConnected) renderKnowledgeGraph();
+    return;
+  }
+}
+
 async function renderKnowledgeGraph() {
   const host = byId('ps-kb-host');
   if (!host) return;
+  const left = () => state.kbView !== 'graph' || host !== byId('ps-kb-host');
   let graph;
   let status = null;
   try {
@@ -2473,15 +2552,16 @@ async function renderKnowledgeGraph() {
         .catch((err) => { toast(`${t('tentagraf_status_load_failed')}: ${err.message}`, 'error'); return null; }),
     ]);
   } catch (err) {
-    host.innerHTML = `<tf-empty-state icon="alert" title="${escapeAttr(t('graph_load_failed'))}" description="${escapeAttr(err.message)}"></tf-empty-state>`;
+    if (!left()) host.innerHTML = `<tf-empty-state icon="alert" title="${escapeAttr(t('graph_load_failed'))}" description="${escapeAttr(err.message)}"></tf-empty-state>`;
     return;
   }
-  if (state.kbView !== 'graph') return;
+  if (left()) return;
   const statusCard = status ? tentagrafStatusCard(status) : '';
   const bindBuild = () => {
     host.querySelectorAll('[data-tentagraf-build]').forEach((button) => {
       button.addEventListener('click', () => startTentagrafBuild(button.dataset.tentagrafBuild));
     });
+    followTentagrafBuild(host.querySelector('[data-tentagraf-state="building"]'));
   };
   const entities = Array.isArray(graph.entities) ? graph.entities : [];
   const relations = Array.isArray(graph.relations) ? graph.relations : [];
@@ -2589,6 +2669,7 @@ function refreshVisibleContent() {
     return;
   }
   state.chatAccess?.schedule();
+  if (state.filePreview) followFile(state.filePreview);
   if (state.tab === 'chat' && !state.chatBusy && byId('ps-chat-msgs')) {
     if (state.chatId) loadChatHistory();
     refreshChatPreviews();
@@ -2807,7 +2888,20 @@ function canFileWrite(file) {
 }
 
 function problemOfSource(source) {
-  return sourceProblem(source.error, { canChange: canSourceWrite(source), fileCount: source.fileCount ?? 0, fileError: source.fileError });
+  const canChange = canSourceWrite(source);
+  // The build is started for the project's knowledge, and its job writes the source as well.
+  const canBuildGraph = canChange && canArea('knowledge', 'write');
+  return sourceProblem(source.error, { canChange, canBuildGraph, fileCount: source.fileCount ?? 0, fileError: source.fileError });
+}
+
+// The server knows one error of a source for every cause. A source whose text is whole and that
+// lacks only its graph can be searched, so it is not shown as one that was not indexed.
+const lacksOnlyGraph = (source) => source.status === 'error' && !!problemOfSource(source)?.graphOnly;
+
+function sourceStatus(source) {
+  return lacksOnlyGraph(source)
+    ? { tone: 'warn', label: t('source_status_no_graph') }
+    : { tone: SOURCE_STATUS_CHIP[source.status] || 'info', label: t(`source_status_${source.status}`) };
 }
 
 function sourceProblemHtml(source) {
@@ -2818,6 +2912,7 @@ function sourceProblemHtml(source) {
     <div class="ps-source-hint">
       <span>${escapeHtml(problem.hint)}</span>
       ${problem.showFiles ? `<tf-button variant="ghost" size="sm" icon="file-text" data-source-files="${escapeAttr(source.sourceId)}" data-files-mode="table">${escapeHtml(t('action_show_files'))}</tf-button>` : ''}
+      ${problem.showGraph ? `<tf-button variant="ghost" size="sm" icon="network" data-show-graph>${escapeHtml(t('action_show_graph'))}</tf-button>` : ''}
     </div>
     ${technicalHtml(problem.technical)}
   `;
@@ -2846,7 +2941,8 @@ async function explainFailedSources() {
 
 function sourceRowHtml(source) {
   const sourceId = source.sourceId;
-  const status = source.status;
+  const status = sourceStatus(source);
+  const rowState = lacksOnlyGraph(source) ? 'is-incomplete' : source.status === 'error' ? 'is-error' : '';
   const job = source.lastJob;
   const jobId = job ? (job.jobId) : null;
   const running = job && job.status === 'running';
@@ -2912,12 +3008,12 @@ function sourceRowHtml(source) {
   }
 
   return `
-    <div class="ps-source-row ${status === 'error' ? 'is-error' : ''}" data-source-id="${escapeAttr(sourceId)}">
+    <div class="ps-source-row ${rowState}" data-source-id="${escapeAttr(sourceId)}">
       <div class="ps-source-ico">${sprite(SOURCE_KIND_ICON[source.kind] || 'file-text')}</div>
       <div class="ps-source-main">
         <div class="ps-source-name">
           ${escapeHtml(source.name)}
-          <tf-chip status="${SOURCE_STATUS_CHIP[status] || 'info'}" dot>${escapeHtml(t(`source_status_${status}`))}</tf-chip>
+          <tf-chip status="${status.tone}" dot>${escapeHtml(status.label)}</tf-chip>
         </div>
         <div class="ps-source-meta">${meta.map((m) => `<span>${escapeHtml(m)}</span>`).join('')}</div>
         <div data-source-problem>${sourceProblemHtml(source)}</div>
@@ -2941,13 +3037,14 @@ async function renderSources() {
     return;
   }
 
-  const ready = state.sources.filter((s) => s.status === 'ready').length;
+  const noGraph = state.sources.filter(lacksOnlyGraph).length;
+  const ready = state.sources.filter((s) => s.status === 'ready').length + noGraph;
   const indexing = state.sources.filter((s) => s.status === 'indexing' || s.status === 'pending').length;
-  const errors = state.sources.filter((s) => s.status === 'error').length;
+  const errors = state.sources.filter((s) => s.status === 'error').length - noGraph;
 
   host.innerHTML = `
     <tf-section-card title="${escapeAttr(t('sources_title'))}" icon="database">
-      <span slot="subtitle">${escapeHtml(t('sources_stats', { ready, indexing, errors }))}</span>
+      <span slot="subtitle">${escapeHtml(t(noGraph ? 'sources_stats_no_graph' : 'sources_stats', { ready, noGraph, indexing, errors }))}</span>
       <span slot="actions">
         ${canArea('knowledge', 'write') || canArea('repos', 'write') ? `<tf-button variant="primary" size="sm" icon="plus" id="ps-add-source">${escapeHtml(t('add_source'))}</tf-button>` : ''}
       </span>
@@ -2977,7 +3074,8 @@ async function renderSources() {
     const endpoints = e.target.closest('[data-endpoints]');
     if (endpoints) { openApiSpecEndpoints(endpoints.dataset.endpoints); return; }
     const filesBtn = e.target.closest('[data-source-files]');
-    if (filesBtn) { showFilesFor(filesBtn.dataset.sourceFiles, filesBtn.dataset.filesMode); }
+    if (filesBtn) { showFilesFor(filesBtn.dataset.sourceFiles, filesBtn.dataset.filesMode); return; }
+    if (e.target.closest('[data-show-graph]')) showKnowledgeView('graph');
   });
   list?.addEventListener('action', (e) => {
     const row = e.target.closest('[data-source-id]');
@@ -3006,11 +3104,15 @@ async function renderSources() {
   explainFailedSources();
 }
 
+function showKnowledgeView(view) {
+  state.kbView = view;
+  byId('ps-kb-view')?.setAttribute('value', view);
+  renderKnowledgeView();
+}
+
 function showFilesFor(sourceId, mode = state.files.mode) {
   state.files = freshFiles(sourceId, mode);
-  state.kbView = 'files';
-  byId('ps-kb-view')?.setAttribute('value', 'files');
-  renderKnowledgeView();
+  showKnowledgeView('files');
 }
 
 async function reingestSource(sourceId) {
@@ -3221,7 +3323,8 @@ function ensureJobsPoll() {
         anyFinished = true;
         if (job.status === 'failed' && job.error) {
           const source = state.sources.find((row) => row.sourceId === job.sourceId);
-          toast(sourceProblem(job.error, { fileCount: source?.fileCount }).text, 'error');
+          const problem = sourceProblem(job.error, { fileCount: source?.fileCount });
+          toast(problem.text, problem.graphOnly ? 'warning' : 'error');
         } else if (job.status === 'success') {
           toast(t('ingest_done'), 'success');
         }
@@ -3874,13 +3977,17 @@ async function assessFiles() {
     rows.map((f) => ({ id: f.fileId, version: url ? undefined : f.sha256 ?? '' })));
   if (!assessments || state.files.rows !== rows) return;
   state.files.assessments = assessments;
+  showAssessments();
+  const notice = byId('ps-files-incomplete');
+  if (notice) notice.hidden = !assessments.incomplete;
+}
+
+function showAssessments() {
   const table = byId('ps-files-table');
   if (table) table.rows = filesTableRows();
   const tree = byId('ps-files-tree');
-  if (tree) tree.nodes = buildFileTree(rows);
+  if (tree) tree.nodes = buildFileTree(state.files.rows);
   showFileAssessment();
-  const notice = byId('ps-files-incomplete');
-  if (notice) notice.hidden = !assessments.incomplete;
 }
 
 function showFileAssessment() {
@@ -3954,43 +4061,52 @@ function renderFilesTree(host) {
   });
 }
 
-async function renderFilePreviewPane(fileId) {
+function renderFilePreviewPane(fileId) {
   const pane = byId('ps-files-preview');
   if (!pane) return;
   const file = state.files.rows.find((f) => (f.fileId) === fileId);
   if (!file) return;
-  const current = newFilePreview();
-  const problem = fileProblem(file.error, canFileWrite(file));
+  const open = newFilePreview(file);
   // What is known about the file does not depend on whether its text can be shown.
   pane.innerHTML = `
     <div class="ps-files-preview-head">
       <div>
         <div class="ps-files-preview-path">${escapeHtml(file.path)}</div>
-        <div class="ps-files-preview-meta">
-          ${escapeHtml(t('files_chunk_count', { count: file.chunkCount ?? 0 }))}
-          · ${escapeHtml(formatBytes(Number(file.sizeBytes ?? 0)))}
-          · ${escapeHtml(formatTimestamp(file.updatedAt))}
-        </div>
+        <div class="ps-files-preview-meta" data-file-meta></div>
       </div>
       <span class="ps-toolbar-spacer"></span>
-      ${file.sha256 ? `<tf-button variant="ghost" size="sm" icon="download" id="ps-files-original">${escapeHtml(t('attachment_download_original'))}</tf-button>` : ''}
+      <tf-button variant="ghost" size="sm" icon="download" id="ps-files-original">${escapeHtml(t('attachment_download_original'))}</tf-button>
       <tf-button variant="ghost" size="sm" icon="copy" id="ps-files-copy-path">${escapeHtml(t('files_copy_path'))}</tf-button>
       ${canFileWrite(file) ? `<tf-button variant="ghost" size="sm" icon="trash" id="ps-files-remove">${escapeHtml(t('files_remove_from_index'))}</tf-button>` : ''}
     </div>
     <div class="ps-download" data-download></div>
     <dl class="ps-files-facts">
-      <div><dt>${escapeHtml(t('files_col_status'))}</dt>
-        <dd><tf-chip status="${FILE_STATUS_CHIP[file.status] || 'info'}">${escapeHtml(t(`file_status_${file.status}`))}</tf-chip></dd></div>
+      <div><dt>${escapeHtml(t('files_col_status'))}</dt><dd data-file-status></dd></div>
       ${seesAssessments(state.me) ? `<div><dt>${escapeHtml(I18n.t('data_assessment.column'))}</dt><dd data-assessment="${escapeAttr(fileId)}"></dd></div>` : ''}
     </dl>
-    ${problem ? `
+    <div data-file-problem></div>
+    <div data-preview><div class="ps-loading"><tf-spinner size="sm"></tf-spinner> ${escapeHtml(t('loading'))}</div></div>
+  `;
+  let problemHtml = '';
+  open.paint = () => {
+    pane.querySelector('[data-file-meta]').textContent = [
+      t('files_chunk_count', { count: file.chunkCount ?? 0 }), formatBytes(Number(file.sizeBytes ?? 0)), formatTimestamp(file.updatedAt),
+    ].join(' · ');
+    byId('ps-files-original').hidden = !file.sha256;
+    pane.querySelector('[data-file-status]').innerHTML = `<tf-chip status="${FILE_STATUS_CHIP[file.status] || 'info'}">${escapeHtml(t(`file_status_${file.status}`))}</tf-chip>`;
+    const problem = fileProblem(file.error, canFileWrite(file));
+    const html = problem ? `
       <div class="ps-files-problem">
         <p class="ps-files-note ${file.status === 'error' ? 'is-error' : ''}">${escapeHtml(problem.cause)}</p>
         ${problem.hint ? `<p class="ps-files-note">${escapeHtml(problem.hint)}</p>` : ''}
         ${technicalHtml(problem.technical)}
-      </div>` : ''}
-    <div data-preview><div class="ps-loading"><tf-spinner size="sm"></tf-spinner> ${escapeHtml(t('loading'))}</div></div>
-  `;
+      </div>` : '';
+    // The same problem keeps its unfolded details.
+    if (html === problemHtml) return;
+    problemHtml = html;
+    pane.querySelector('[data-file-problem]').innerHTML = html;
+  };
+  open.paint();
   showFileAssessment();
   offerOriginal(byId('ps-files-original'), pane.querySelector('[data-download]'), file);
   byId('ps-files-copy-path')?.addEventListener('click', () => {
@@ -4000,24 +4116,17 @@ async function renderFilePreviewPane(fileId) {
   byId('ps-files-remove')?.addEventListener('click', () => confirmDeleteFile({ _id: fileId, path: file.path }));
 
   const host = pane.querySelector('[data-preview]');
-  let preview;
-  try {
-    preview = await ApiBinary.one('projectStudioSourceFilePreviewRequest', {
-      projectId: projectId(), fileId, maxBytes: 256 * 1024,
+  open.read = async () => {
+    const answer = await readFilePreview(open);
+    if (answer) showFilePreview(open, host, answer, (preview) => {
+      host.innerHTML = `
+        ${preview.truncated ? `<div class="ps-banner-info">${sprite('info')}<span>${escapeHtml(t('preview_truncated'))}</span></div>` : ''}
+        <tf-code-editor id="ps-files-code" language="${escapeAttr(codeLanguageFor(file.path))}" ${PROSE_FILE.test(file.path) ? 'wrap="word"' : ''} readonly></tf-code-editor>
+      `;
+      byId('ps-files-code').value = String(preview.content ?? '');
     });
-  } catch (err) {
-    if (!current()) return;
-    if (isNotText(err)) state.closeFilePreview = showFileContent(host, file);
-    else if (isOutOfReach(err)) fileOutOfReach();
-    else host.innerHTML = `<div class="ps-field-hint">${escapeHtml(previewProblem(err))}</div>`;
-    return;
-  }
-  if (!current()) return;
-  host.innerHTML = `
-    ${preview.truncated ? `<div class="ps-banner-info">${sprite('info')}<span>${escapeHtml(t('preview_truncated'))}</span></div>` : ''}
-    <tf-code-editor id="ps-files-code" language="${escapeAttr(codeLanguageFor(file.path))}" ${PROSE_FILE.test(file.path) ? 'wrap="word"' : ''} readonly></tf-code-editor>
-  `;
-  byId('ps-files-code').value = String(preview.content ?? '');
+  };
+  open.read();
 }
 
 function codeLanguageFor(path) {
@@ -4140,26 +4249,102 @@ function confirmDeleteFile(row) {
 // Only the newest preview asked for is shown. Another file, view, project or account
 // takes what a file holds off the screen and drops the answers still on their way.
 function leaveFilePreview() {
+  const open = state.filePreview;
+  if (!open) return;
   state.filePreview = null;
-  state.closeFilePreview?.();
-  state.closeFilePreview = null;
+  clearTimeout(open.timer);
+  open.content?.close();
+  open.close?.();
 }
 
-function newFilePreview() {
+// `paint` shows the facts about the file, `read` its text, `content` its pages beside the
+// indexed text, `close` closes its window.
+function newFilePreview(file) {
   leaveFilePreview();
-  const asked = {};
-  state.filePreview = asked;
-  return () => state.filePreview === asked;
+  const open = { file, paint: null, read: null, content: null, close: null, timer: 0, asking: false, turn: null };
+  state.filePreview = open;
+  followFile(open);
+  return open;
+}
+
+// Reads the row of the open file again for as long as it is open and the page is looked at: every
+// few seconds while it is being indexed, seldom otherwise. Nothing of its content is asked for here.
+async function followFile(open) {
+  clearTimeout(open.timer);
+  if (open.asking || document.visibilityState === 'hidden') return;
+  open.asking = true;
+  const { file } = open;
+  const list = await ApiBinary.one('projectStudioSourceFilesListRequest', {
+    projectId: projectId(), sourceId: file.sourceId, offset: 0, limit: FILES_LIST_MAX, filter: file.path,
+  }).catch((error) => ({ error }));
+  open.asking = false;
+  if (state.filePreview !== open) return;
+  const row = list.files?.find(({ fileId }) => fileId === file.fileId);
+  const removed = list.files && !row && Number(list.total) <= list.files.length;
+  if (removed || isOutOfReach(list.error)) { fileOutOfReach(); return; }
+  // A lost connection says nothing about the file; the next time may.
+  if (row) fileRowChanged(open, row);
+  open.timer = setTimeout(() => followFile(open), ['pending', 'indexing'].includes(file.status) ? INGEST_POLL_MS : OPEN_FILE_POLL_MS);
+}
+
+function fileRowChanged(open, row) {
+  const { file } = open;
+  if (FILE_FACTS.every((fact) => file[fact] === row[fact])) return;
+  const known = file.status !== undefined;
+  const replaced = file.sha256 !== row.sha256;
+  // The row itself is updated: the list, the buttons and the preview of the file all hold it.
+  Object.assign(file, row);
+  // A search result names only the path of a file. Its content was asked for just now.
+  if (!known) return;
+  if (state.files.rows.includes(file)) {
+    if (replaced) {
+      // The decision was about the version before, and so is one still on its way.
+      state.files.rows = [...state.files.rows];
+      state.files.assessments?.byId.delete(file.fileId);
+      showAssessments();
+      assessFiles();
+    } else {
+      const table = byId('ps-files-table');
+      if (table) table.rows = filesTableRows();
+    }
+  }
+  open.paint?.();
+  if (open.content) open.content.follow();
+  else if (replaced) open.read();
+}
+
+// Null when the file was left or is being read again meanwhile.
+async function readFilePreview(open) {
+  const turn = {};
+  open.turn = turn;
+  let answer;
+  try {
+    answer = { preview: await ApiBinary.one('projectStudioSourceFilePreviewRequest', {
+      projectId: projectId(), fileId: open.file.fileId, maxBytes: 256 * 1024,
+    }) };
+  } catch (error) { answer = { error }; }
+  return state.filePreview === open && open.turn === turn ? answer : null;
+}
+
+function showFilePreview(open, place, { preview, error }, drawText) {
+  if (!error) drawText(preview);
+  else if (isNotText(error)) showFileContent(open, place);
+  else if (isOutOfReach(error)) fileOutOfReach();
+  else place.innerHTML = `<div class="ps-field-hint">${escapeHtml(previewProblem(error))}</div>`;
 }
 
 async function fileOutOfReach() {
   leaveFilePreview();
+  const id = projectId();
+  // A project that went with its file is left as a whole, and its message says it all.
+  if (!await projectStays() || projectId() !== id) return;
   toast(I18n.t('project_files.index_denied'), 'error');
   if (await checkKnowledge() && state.kbView === 'files') loadFilesPage();
 }
 
 // A scan or an office document: how the file looks beside what was read from it.
-function showFileContent(place, file) {
+function showFileContent(open, place) {
+  const { file } = open;
   const asked = { projectId: projectId(), fileId: file.fileId, me: state.me, outOfReach: fileOutOfReach };
   place.innerHTML = `
     <div class="ps-compare">
@@ -4171,11 +4356,12 @@ function showFileContent(place, file) {
         </section>
       </div>
     </div>`;
-  const closers = [
-    showOriginal(place.querySelector('[data-original]'), asked),
-    showIndexedText(place.querySelector('[data-text]'), { ...asked, canChange: canFileWrite(file) }),
-  ];
-  return () => { for (const close of closers) close(); };
+  const original = showOriginal(place.querySelector('[data-original]'), { ...asked, version: file.sha256 });
+  const text = showIndexedText(place.querySelector('[data-text]'), { ...asked, canChange: canFileWrite(file) });
+  open.content = {
+    follow() { original.follow(file.sha256); text.refresh(); },
+    close() { original.close(); text.close(); },
+  };
 }
 
 function offerOriginal(button, place, file) {
@@ -4186,11 +4372,16 @@ function offerOriginal(button, place, file) {
   }));
 }
 
-function openPreviewWindow(file, width) {
+function openPreviewWindow(open, width) {
+  const { file } = open;
   const { body, foot, cleanup, signal } = openWindow({ title: t('preview_title'), subtitle: file.path, icon: 'eye', width });
-  state.closeFilePreview = cleanup;
-  // The closing animation would keep the content on the screen.
-  signal.addEventListener('abort', () => body.replaceChildren(), { once: true });
+  open.close = cleanup;
+  signal.addEventListener('abort', () => {
+    open.close = null;
+    if (state.filePreview === open) leaveFilePreview();
+    // The closing animation would keep the content on the screen.
+    body.replaceChildren();
+  }, { once: true });
   foot.innerHTML = `
     <div class="ps-download" data-download></div>
     <div class="ps-footer-right">
@@ -4200,36 +4391,38 @@ function openPreviewWindow(file, width) {
   `;
   foot.querySelector('[data-action="close-preview"]').addEventListener('click', cleanup);
   offerOriginal(foot.querySelector('[data-action="original"]'), foot.querySelector('[data-download]'), file);
-  return { body, signal };
+  return body;
 }
 
-async function openFilePreview(file) {
-  const current = newFilePreview();
-  let preview = null;
-  try {
-    preview = await ApiBinary.one('projectStudioSourceFilePreviewRequest', {
-      projectId: projectId(), fileId: file.fileId, maxBytes: 262144,
+function openFilePreview(file) {
+  const open = newFilePreview(file);
+  let body = null;
+  open.read = async () => {
+    const answer = await readFilePreview(open);
+    if (!answer) return;
+    const { error } = answer;
+    if (!body) {
+      if (error && !isNotText(error) && !isOutOfReach(error)) {
+        leaveFilePreview();
+        toast(previewProblem(error), 'error');
+        return;
+      }
+      if (!isOutOfReach(error)) body = openPreviewWindow(open, error ? 1180 : 820);
+    }
+    showFilePreview(open, body, answer, (preview) => {
+      const content = String(preview.content ?? '');
+      const lines = content.split('\n');
+      const gutter = lines.map((_, i) => i + 1).join('\n');
+      body.innerHTML = `
+        ${(preview.truncated ?? false) ? `<div class="ps-banner-info">${sprite('info')}<span>${escapeHtml(t('preview_truncated'))}</span></div>` : ''}
+        <div class="ps-preview-body">
+          <div class="ps-preview-gutter">${gutter}</div>
+          <pre class="ps-preview-code">${escapeHtml(content)}</pre>
+        </div>
+      `;
     });
-  } catch (err) {
-    if (!current()) return;
-    if (isOutOfReach(err)) { fileOutOfReach(); return; }
-    if (!isNotText(err)) { toast(previewProblem(err), 'error'); return; }
-    const { body, signal } = openPreviewWindow(file, 1180);
-    signal.addEventListener('abort', showFileContent(body, file), { once: true });
-    return;
-  }
-  if (!current()) return;
-  const { body } = openPreviewWindow(file, 820);
-  const content = String(preview.content ?? '');
-  const lines = content.split('\n');
-  const gutter = lines.map((_, i) => i + 1).join('\n');
-  body.innerHTML = `
-    ${(preview.truncated ?? false) ? `<div class="ps-banner-info">${sprite('info')}<span>${escapeHtml(t('preview_truncated'))}</span></div>` : ''}
-    <div class="ps-preview-body">
-      <div class="ps-preview-gutter">${gutter}</div>
-      <pre class="ps-preview-code">${escapeHtml(content)}</pre>
-    </div>
-  `;
+  };
+  open.read();
 }
 
 // =============================================================================
@@ -4271,8 +4464,15 @@ function watchChatAccess() {
     renderChatConvs();
   }
 
+  // An answer taken away may be the first sign that the whole project is out of reach.
+  function revoked(watch, hidden) {
+    if (!live() || active !== watch) return;
+    remove(watch, hidden);
+    projectStays();
+  }
+
   async function subscribe(watch, messageIds) {
-    const lost = () => remove(watch, new Set(messageIds));
+    const lost = () => revoked(watch, new Set(messageIds));
     try {
       const close = await ApiBinary.subscribe('projectStudioChatAccessWatchRequest', {
         projectId: project, messageIds,
@@ -4283,7 +4483,7 @@ function watchChatAccess() {
             lost();
             return;
           }
-          if (data.hiddenMessageIds.length) remove(watch, new Set(data.hiddenMessageIds));
+          if (data.hiddenMessageIds.length) revoked(watch, new Set(data.hiddenMessageIds));
           else if (--watch.pending === 0) shell.removeAttribute('data-checking-access');
         },
         onError: lost,
@@ -4971,7 +5171,7 @@ async function sendChatMessage(text) {
             scheduleAssistantBody(assistant);
           }
         },
-        onError: (body) => fail(body?.message ?? ''),
+        onError: (body) => fail(body?.code === 'NotFound' ? t('part_gone') : body?.message ?? ''),
         onEnd: (body) => {
           if (!live()) return;
           if (body && (body.error || body.status === 'error')) {
@@ -5190,12 +5390,12 @@ function renderMembersList() {
     table.rowKey = '_id';
     table.rows = visible.filter((member) => memberGroup(member) === group).map((member) => {
       const userId = member?.userId;
-      const name = personName(member?.displayName, userId);
+      const { name, email } = personIdentity(member);
       return {
         _id: userId, _member: member,
         person: `<div class="ps-member-person"><div class="ps-av-mini">${escapeHtml(initials(name))}</div><div><b>${escapeHtml(name)}</b>
           ${isMe(userId) ? `<tf-chip status="accent">${escapeHtml(t('you_chip'))}</tf-chip>` : ''}
-          <div class="ps-member-mail">${escapeHtml(member.email || '')}</div>
+          ${email ? `<div class="ps-member-mail">${escapeHtml(email)}</div>` : ''}
           <div class="ps-member-markers">${member?.isOwner ? `<tf-chip status="accent">${escapeHtml(t('access_owner'))}</tf-chip>` : ''}
           ${member?.projectAdmin ? `<tf-chip status="accent">${escapeHtml(t('access_project_admin'))}</tf-chip>` : ''}</div>${member.originProjects?.some((row) => row.projectId !== projectId()) ? `<div class="ps-field-hint">${escapeHtml(t('members_origin', { projects: member.originProjects.filter((row) => row.projectId !== projectId()).map((row) => row.name).join(', ') }))}</div>` : ''}</div></div>`,
         functions: `<div class="ps-member-function-chips">${functionChips(member.functions)}</div>`,
@@ -5205,11 +5405,14 @@ function renderMembersList() {
       };
     });
     if (canManageMembers() || canTransferOwnership()) table.rowActions = (row) => {
+      const { name, email } = personIdentity(row._member);
+      const label = t('members_more', { person: email ? `${name}, ${email}` : name });
       const button = document.createElement('tf-button');
       button.setAttribute('variant', 'ghost');
       button.setAttribute('size', 'sm');
       button.setAttribute('icon', 'more');
-      button.setAttribute('title', t('action_more'));
+      button.setAttribute('title', label);
+      button.setAttribute('aria-label', label);
       button.addEventListener('click', () => {
         const member = row._member;
         const owner = !!member?.isOwner;
@@ -5220,7 +5423,7 @@ function renderMembersList() {
         if (canManageMembers() && !member.inherited) items.push({ label: t('members_handover'), icon: 'arrow', danger: true, disabled: owner || self,
           reason: t(owner ? 'members_owner_handover' : 'members_self_remove'),
           run: () => openHandover({ userId: row._id, reason: 'project_removal', projectId: projectId() }) });
-        openActionMenu(button, items, member?.displayName || row._id);
+        openActionMenu(button, items, name);
       });
       return button;
     };
@@ -6023,7 +6226,7 @@ async function uploadAttachmentFile(file, options = {}) {
 }
 
 function attachmentError(error) {
-  return ['attachment_stream_reload', 'attachment_resume_file_mismatch'].includes(error.message) ? t(error.message) : error.message;
+  return ['attachment_stream_reload', 'attachment_stream_unavailable', 'attachment_resume_file_mismatch'].includes(error.message) ? t(error.message) : error.message;
 }
 
 // Says in `place` how far a download is and lets it be stopped; `fail` shows what stopped it.
@@ -7938,15 +8141,16 @@ function openGenerationWindow() {
     hostEl.innerHTML = state.sources.map((src) => {
       const sid = src?.sourceId;
       const ready = src.status === 'ready';
+      const status = sourceStatus(src);
       return `
-        <div class="ps-gen-source-row ${ready ? '' : 'is-disabled'}" title="${ready ? '' : escapeAttr(t(`source_status_${src.status}`))}">
+        <div class="ps-gen-source-row ${ready ? '' : 'is-disabled'}" title="${ready ? '' : escapeAttr(status.label)}">
           <tf-checkbox data-gen-source="${escapeAttr(sid)}" ${gw.sourceIds.has(sid) ? 'checked' : ''} ${ready ? '' : 'disabled'}></tf-checkbox>
           <div class="ps-source-ico">${sprite(SOURCE_KIND_ICON[src.kind] || 'file-text')}</div>
           <div class="ps-gen-source-main">
             <div class="ps-gen-source-name">${escapeHtml(src.name)}</div>
-            <div class="ps-gen-source-meta">${escapeHtml(t(`kind_${src.kind}`))} · ${escapeHtml(t('source_chunks_count', { count: src?.chunkCount ?? 0 }))}</div>
+            <div class="ps-gen-source-meta">${escapeHtml(t(`kind_${src.kind}`))} · ${escapeHtml(t('source_chunks_count', { count: src?.chunkCount ?? 0 }))}${lacksOnlyGraph(src) ? ` · ${escapeHtml(t('gen_source_no_graph'))}` : ''}</div>
           </div>
-          <tf-chip status="${SOURCE_STATUS_CHIP[src.status] || 'info'}" dot>${escapeHtml(t(`source_status_${src.status}`))}</tf-chip>
+          <tf-chip status="${status.tone}" dot>${escapeHtml(status.label)}</tf-chip>
         </div>
       `;
     }).join('');

@@ -27,7 +27,9 @@ const { Router } = await import('../router.js');
 const { default: screen } = await import('./project-studio.js');
 afterEach(() => screen.unmount());
 after(async () => { screen.unmount(); await window.happyDOM.close(); });
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+// A test may mock the timers of the screen, but not those it waits with.
+const wait = globalThis.setTimeout;
+const flush = () => new Promise((resolve) => { wait(resolve, 0); });
 const calls = [];
 const navigation = [];
 const pushListeners = [];
@@ -639,6 +641,88 @@ test('a file that was not indexed says what happened and what to do, in the log,
   assert.doesNotMatch(notes.join(), RAW_PARTS);
 });
 
+test('a source that lacks only its graph is ready for its reader and leads whoever may build it to the graph, and any other failure stays one', async () => {
+  const source = (sourceId, fileCount, error, extra = {}) => ({ sourceId, name: sourceId, kind: 'document', status: 'error', fileCount, chunkCount: fileCount, error, ...extra });
+  const sources = [
+    source('scan', 1, 'TentaGraf failed for 1 of 1 file(s)'), source('many', 5, 'TentaGraf failed for 2 of 5 file(s)'),
+    // The last job built the graph of one file again: what the four others went through is not known.
+    source('part', 5, 'TentaGraf failed for 1 of 1 file(s)'),
+    source('both', 5, '1 of 5 file(s) failed; TentaGraf failed for 2 of 5 file(s)'), source('other', 1, 'TentaGraf failed for 1 of 1 file(s); something new'),
+    source('code', 1, 'TentaGraf failed for 1 of 1 file(s)', { kind: 'git' }),
+  ];
+  let built = false;
+  const open = (access) => mount(access, {
+    projectStudioSourcesListRequest: { sources },
+    projectStudioKnowledgeGraphRequest: { entities: [], relations: [] },
+    projectStudioTentaGrafStatusRequest: () => ({ status: { state: built ? 'building' : 'failed', enabled: true, filesReady: 12, documentsFailed: 5 } }),
+    projectStudioTentaGrafBuildRequest: () => { built = true; return { jobIds: ['job'] }; },
+  }, { projectId: 'p0-project', tab: 'knowledge' });
+  const row = (id) => document.querySelector(`[data-source-id="${id}"]`);
+  const look = (id) => [row(id).querySelector('tf-chip').textContent, row(id).classList.contains('is-error'), !!row(id).querySelector('[data-show-graph]')];
+  const said = (id) => [row(id).querySelector('.ps-source-error').textContent, row(id).querySelector('.ps-source-hint span').textContent];
+  const retry = 'To retry the graph alone, use “Retry failed” in the “Graph” view. It covers every file of the project whose graph could not be built.';
+  const ask = 'Ask someone who can change the project knowledge and this source to retry the graph alone.';
+  const usable = 'The text is indexed: it can be searched and used in answers.';
+
+  await open(sourceWriter());
+  await settle();
+  assert.equal(document.querySelector('#ps-kb-host [slot="subtitle"]').textContent, '3 ready, including 3 without a graph · 0 indexing · 3 failed');
+  assert.deepEqual([look('scan'), said('scan')], [['ready, no graph', false, true], [`${usable} Only the knowledge graph is missing.`, retry]]);
+  assert.deepEqual([look('many'), said('many')], [['ready, no graph', false, true], [`${usable} Without a knowledge graph: 2 of 5 files.`, retry]]);
+  assert.deepEqual([look('part'), said('part')], [['error', true, true], ['The last job did not build the knowledge graph for 1 file.', `The list of files shows which files of the source are indexed. ${retry}`]]);
+  assert.deepEqual([look('both'), said('both')], [['error', true, false], ['1 of 5 files was not indexed. Without a knowledge graph: 2 of 5 files.', 'The causes are shown next to the files.']]);
+  assert.deepEqual([look('other'), said('other')[0]], [['error', true, false], 'Indexing failed. The cause was not recognised.']);
+
+  click(row('scan').querySelector('[data-show-graph]'));
+  await settle();
+  assert.equal(document.querySelector('#ps-kb-view').getAttribute('value'), 'graph');
+  assert.equal(calls.some((call) => call.kind === 'projectStudioTentaGrafBuildRequest'), false, 'opening the graph builds nothing');
+  click(document.querySelector('[data-tentagraf-build="failed"]'));
+  await settle();
+  assert.deepEqual(calls.find((call) => call.kind === 'projectStudioTentaGrafBuildRequest').payload, { projectId: 'p0-project', scope: 'failed' });
+
+  const levels = (knowledge, repos) => access({ areas: PROJECT_AREAS.map((area) => ({ area, enabled: true, level: { knowledge, repos }[area] ?? 'none' })) });
+  for (const [rights, id] of [[levels('read', 'none'), 'scan'], [levels('read', 'write'), 'code'], [levels('write', 'read'), 'code']]) {
+    await open(rights);
+    await settle();
+    assert.deepEqual([look(id), said(id)[1]], [['ready, no graph', false, false], ask]);
+    assert.equal(calls.some((call) => /TentaGraf|KnowledgeGraph|SourceFilesList/.test(call.kind)), false, 'the row asks for nothing more');
+  }
+});
+
+test('the graph follows a running build to its end, and asks for nothing once it was left', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let status = { state: 'building', enabled: true, filesReady: 1, documentsFailed: 1 };
+  await mount(sourceWriter(), {
+    projectStudioSourcesListRequest: { sources: [] },
+    projectStudioKnowledgeGraphRequest: { entities: [], relations: [] },
+    projectStudioTentaGrafStatusRequest: () => ({ status }),
+  }, { projectId: 'p0-project', tab: 'knowledge' });
+  await settle();
+  const show = async (view) => { document.querySelector('#ps-kb-view').dispatchEvent(new CustomEvent('change', { detail: { value: view }, bubbles: true })); await settle(); };
+  const asked = () => calls.filter((call) => call.kind === 'projectStudioTentaGrafStatusRequest').length;
+  const later = async () => { t.mock.timers.tick(3000); await settle(); };
+  const shown = () => document.querySelector('[data-tentagraf-state]').dataset.tentagrafState;
+
+  await show('graph');
+  await later();
+  assert.deepEqual([asked(), shown()], [2, 'building']);
+  status = { ...status, state: 'ready', documentsReady: 1, documentsFailed: 0 };
+  await later();
+  assert.equal(shown(), 'ready');
+  const done = asked();
+  await later();
+  assert.equal(asked(), done);
+
+  status = { ...status, state: 'building' };
+  await show('sources');
+  await show('graph');
+  await show('sources');
+  const left = asked();
+  await later();
+  assert.equal(asked(), left);
+});
+
 const refusalOf = (code, message) => Object.assign(new Error(message), { code });
 const NOT_TEXT = 'protocol error BadRequest: preview available only for text files';
 
@@ -770,6 +854,153 @@ test('a scan is shown page by page beside its text, and a withdrawn right takes 
   assert.equal(document.querySelector('.ps-compare, #ps-files-tree'), null);
   assert.doesNotMatch(document.querySelector('#ps-kb-host').textContent, /Scans|one\.pdf|two\.png/);
   assert.match(document.querySelector('#ps-kb-host').textContent, /Access denied/i);
+});
+
+test('an open scan follows an indexing started by someone else, and keeps its page until the file is another one', async (t) => {
+  t.mock.method(URL, 'createObjectURL', () => 'blob:page');
+  t.mock.method(URL, 'revokeObjectURL', () => {});
+  const row = { fileId: 'one', path: 'one.pdf', sizeBytes: 10 };
+  let stored = { ...row, status: 'ready', chunkCount: 1, updatedAt: '2026-12-01 10:00:00', sha256: 'v1', error: null };
+  const checks = [];
+  const lists = () => calls.filter((call) => call.kind === 'projectStudioSourceFilesListRequest').length;
+  const { asks, draws, pick, pane, part } = await mountIndexedFiles({
+    projectStudioSourceFilesListRequest: () => ({ files: stored ? [{ ...stored }] : [], total: stored ? 1 : 0 }),
+    projectStudioSourceFileOriginalRequest: (payload) => {
+      checks.push(payload);
+      if (payload.revision !== stored.sha256) throw refusalOf('Conflict', 'the file was replaced by another version');
+      return {};
+    },
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const later = async (ms) => { t.mock.timers.tick(ms); await settle(); };
+  const page = () => pane().querySelector('.ps-original img')?.alt;
+  const status = () => document.querySelector('[data-file-status]').textContent.trim();
+  await pick('one');
+  draws[0].resolve({ image: new Uint8Array(1), pages: 2, revision: 'v1' });
+  asks[0].resolve(part('r1', 0, ['before'], 1));
+  await settle();
+  click(pane().querySelector('[data-next]'));
+  await settle();
+  draws[1].resolve({ image: new Uint8Array(1), pages: 2, revision: 'v1' });
+  await settle();
+  const sheet = pane().querySelector('[data-sheet]');
+  const zoom = () => pane().querySelector('[data-zoom]').getAttribute('label');
+  assert.equal(zoom(), 'Enlarge');
+  click(pane().querySelector('[data-zoom]'));
+  assert.equal(zoom(), 'Reduce');
+  sheet.focus();
+
+  stored = { ...stored, status: 'indexing', updatedAt: '2026-12-01 10:01:00' };
+  await later(10000);
+  assert.equal(status(), 'indexing');
+  asks[1].reject(refusalOf('NotAvailable', 'the file is not in the index'));
+  await settle();
+  assert.match(pane().textContent, /not in the index now/);
+  assert.doesNotMatch(pane().textContent, /before/);
+  await later(3000);
+  assert.equal(asks.length, 2, 'the text is asked for only when the row of the file changed');
+
+  stored = { ...stored, status: 'ready', chunkCount: 2, updatedAt: '2026-12-01 10:02:00' };
+  await later(3000);
+  assert.deepEqual(asks[2].payload, { projectId: 'p0-project', fileId: 'one', revision: '', offset: 0, limit: 50 });
+  asks[2].resolve(part('r2', 0, ['after', 'the end'], 2));
+  await settle();
+  assert.equal(status(), 'ready');
+  assert.match(pane().textContent, /after.*2 of 2 passages/s);
+  assert.equal(page(), 'Page 2 of 2 of the original');
+  assert.equal(pane().querySelector('[data-sheet]'), sheet);
+  assert.equal(document.activeElement, sheet);
+  assert.equal(pane().querySelector('.ps-original').classList.contains('is-large'), true);
+  assert.deepEqual([draws.length, checks.length], [2, 0], 'the same bytes are neither drawn nor checked again');
+
+  stored = { ...stored, status: 'error', error: RAW_READ, chunkCount: 0, updatedAt: '2026-12-01 10:03:00', sha256: 'v2' };
+  await later(10000);
+  assert.match(document.querySelector('#ps-files-preview').textContent, /could not be read from the image or scan/);
+  assert.equal(page(), undefined, 'a page of the version before does not stay');
+  assert.match(pane().querySelector('.ps-original').textContent, /replaced by another version/);
+  assert.equal(zoom(), 'Enlarge', 'another version starts at its normal size');
+  assert.equal(draws.length, 2);
+
+  document.querySelector('#ps-kb-view').dispatchEvent(new CustomEvent('change', { detail: { value: 'sources' }, bubbles: true }));
+  await settle();
+  const asked = lists();
+  await later(60000);
+  assert.equal(lists(), asked, 'a file that was left is not followed');
+});
+
+test('a file out of reach keeps the project open, and a project out of reach is left whole, from any of its views', async (t) => {
+  t.mock.method(URL, 'createObjectURL', () => 'blob:page');
+  t.mock.method(URL, 'revokeObjectURL', () => {});
+  const watches = [];
+  t.mock.method(ApiBinary, 'subscribe', async (kind, payload, handlers) => { watches.push(handlers); return () => {}; });
+  const project = projectFixture(access({ areas: ['knowledge', 'chat'].map((area) => ({ area, enabled: true, level: 'read' })) }));
+  let ended = false;
+  let fileGone = false;
+  const fixtures = {
+    projectStudioProjectTreeRequest: () => ({ projects: ended ? [] : [project], breadcrumbs: [], canCreate: false, canAdminister: false }),
+    projectStudioProjectGetRequest: { project },
+    projectStudioOverviewRequest: { kpis: {}, activity: [] },
+    projectStudioCatalogueGetRequest: { functions: catalogue() },
+    projectStudioSourcesListRequest: { sources: [{ sourceId: 'scans', name: 'Scans', kind: 'document', status: 'ready' }] },
+    projectStudioSourceFilesListRequest: { files: [{ fileId: 'one', path: 'one.pdf', status: 'ready', chunkCount: 1 }], total: 1 },
+    projectStudioSourceFileOriginalRequest: () => { if (fileGone) throw refusalOf('NotFound', 'file not found'); return {}; },
+    projectStudioChatsListRequest: () => ({ chats: [{ chatId: 'chat-one', title: 'Private', previewMessageId: '9', lastMessagePreview: 'answer' }] }),
+  };
+  for (const [kind, answer] of Object.entries(fixtures)) {
+    if (kind === 'projectStudioProjectTreeRequest') continue;
+    fixtures[kind] = (payload) => {
+      if (ended) throw refusalOf('NotFound', 'protocol error NotFound: project not found');
+      return typeof answer === 'function' ? answer(payload) : answer;
+    };
+  }
+  const openScan = async () => {
+    ended = false;
+    const { draws, pick, rightsChanged } = await mountIndexedFiles(fixtures);
+    await pick('one');
+    draws[0].resolve({ image: new Uint8Array(1), pages: 1, revision: 'v1' });
+    await settle();
+    assert.ok(document.querySelector('.ps-original img'));
+    return rightsChanged;
+  };
+  const show = (tab) => document.querySelector('#ps-project-tabs')?.dispatchEvent(new CustomEvent('change', { detail: { value: tab }, bubbles: true }));
+  const asked = () => calls.filter(({ kind }) => kind === 'projectStudioProjectGetRequest').length;
+  const left = () => {
+    assert.equal(document.querySelector('#ps-list-view').hidden, false);
+    assert.equal(document.querySelector('#ps-project-view').textContent, '');
+    assert.doesNotMatch(document.querySelector('main').textContent, /Workflow|Private|NotFound|not found/);
+  };
+
+  let recheck = await openScan();
+  fileGone = true;
+  await recheck();
+  assert.equal(document.querySelector('.ps-original'), null);
+  assert.match(document.querySelector('#ps-project-view').textContent, /Workflow/);
+
+  fileGone = false;
+  recheck = await openScan();
+  ended = true;
+  await recheck();
+  left();
+  assert.equal(asked(), 2, 'opened once and asked about once, however many answers were refused');
+
+  await openScan();
+  ended = true;
+  show('overview'); show('chat');
+  await settle();
+  left();
+
+  ended = false;
+  await mount(project.access, fixtures, { projectId: 'p0-project', tab: 'chat' });
+  await settle();
+  watches.at(-1).onChunk({ _variant: 'ProjectStudioBody.ChatVisibility', hiddenMessageIds: ['9'] });
+  await settle();
+  assert.ok(document.querySelector('#ps-chat-shell'), 'one answer out of reach is not the project');
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  ended = true;
+  watches.at(-1).onEnd();
+  await settle();
+  left();
 });
 
 test('the knowledge is searched once per submitted question, and no other answer is ever shown', async () => {

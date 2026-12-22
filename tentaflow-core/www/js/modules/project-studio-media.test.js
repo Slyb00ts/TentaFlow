@@ -69,3 +69,16 @@ test('an original is read as one version of the file, without its type, and neve
   assert.equal((await next).type, 'revoked');
   assert.equal(requests.length, 2);
 });
+
+test('a page without its worker is loaded again only when the browser has one for it', async (t) => {
+  t.mock.method(ApiBinary, 'one', () => assert.fail('nothing is read without a way to hand it to the page'));
+  const refused = (code) => assert.rejects(openAttachmentStream({ projectId: 'project' }, { sha256: 'hash' }), { message: code });
+  serviceWorker.controller = null;
+  serviceWorker.getRegistration = async () => ({});
+  await refused('attachment_stream_reload');
+  // An untrusted certificate: the registration was rejected, so there is none.
+  serviceWorker.getRegistration = async () => undefined;
+  await refused('attachment_stream_unavailable');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {} });
+  await refused('attachment_stream_unavailable');
+});
