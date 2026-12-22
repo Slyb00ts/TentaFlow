@@ -1,18 +1,15 @@
 [package]
-name = "tentaflow-addon-template"
-version = "0.1.1"
+name = "my-addon"
+version = "1.0.0"
 edition = "2021"
-description = "Przykladowy addon dla TentaFlow - szablon do tworzenia wlasnych addonow"
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-tentaflow-addon-sdk = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true, default-features = true }
-minicbor = { workspace = true, features = ["alloc", "derive"] }
+# The SDK from the TentaFlow sources of the version your server runs. After
+# copying this folder elsewhere, point the path at that `addon-sdk/sdk`.
+tentaflow-addon-sdk = { path = "../sdk" }
 
-[features]
-# client.wasm: `#[client]` handlers and the server-call stubs only.
-client = ["tentaflow-addon-sdk/client"]
+# This package builds on its own, wherever the folder is copied.
+[workspace]

@@ -1,0 +1,66 @@
+[addon]
+id = "template"
+name = "Template Addon"
+version = "0.1.1"
+description = "Demo addon - shows how to create addons for TentaFlow"
+category = "demo"
+keywords = ["template", "demo", "test", "example", "greeting"]
+author = "TentaFlow"
+license = "MIT"
+runtime = "wasmtime"
+platforms = ["linux", "macos", "windows"]
+wasm_file = "addon.wasm"
+
+# The addon ships client.wasm: `#[client]` handlers run in the browser.
+[client]
+max_memory_mb = 16
+
+# `on_panel_open("main")` renders the greeting panel.
+[application]
+entry_panel = "main"
+title = "Template"
+icon = "users"
+description = "Demo addon - shows how to create addons for TentaFlow"
+
+[[permission]]
+id = "ui"
+display_name = "Greeting panel"
+description = "Renders the template's greeting panel."
+risk = "low"
+
+[[permission]]
+id = "storage.read"
+display_name = "Read addon storage"
+description = "Reads the greeting text and the addon state."
+risk = "low"
+
+[[permission]]
+id = "storage.write"
+display_name = "Write addon storage"
+description = "Stores the greeting text and the addon state."
+risk = "medium"
+
+[visibility]
+admin_only = false
+default_groups = []
+show_in_catalog = true
+
+[resources]
+memory_mb = 64
+fuel_limit = 10000000
+
+[lifecycle]
+background = false
+auto_start = false
+
+[[tool]]
+id = "hello"
+display_name = "Hello"
+description = "Returns a greeting message"
+keywords = ["hello", "greeting", "demo", "test", "welcome"]
+
+[[tool.parameter]]
+name = "name"
+param_type = "string"
+description = "Name of the person to greet"
+required = false

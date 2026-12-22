@@ -18,6 +18,11 @@ if sys.version_info < (3, 11):
 import tomllib
 
 
+# Szablon dla autorów dodatków spoza repozytorium: kopiuje się go gdziekolwiek,
+# więc musi budować się bez tego workspace.
+STANDALONE = "tentaflow-core/addon-sdk/template/Cargo.toml"
+
+
 def dependency_sections(document):
     for kind in ("dependencies", "build-dependencies", "dev-dependencies"):
         if kind in document:
@@ -68,7 +73,7 @@ def validate(root):
             if path.resolve() in members:
                 errors.append(f"Zewnętrzny pakiet nie może być członkiem workspace: {relative}")
             continue
-        if path == root / "Cargo.toml":
+        if path == root / "Cargo.toml" or relative == STANDALONE:
             continue
         document = tomllib.loads(path.read_text(encoding="utf-8"))
         for key in ("profile", "patch", "workspace"):

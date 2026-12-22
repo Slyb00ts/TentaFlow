@@ -38,7 +38,9 @@ przy zmianie treści. Nie należy obserwować całego katalogu wyników Cargo;
 kopiowane binarki zachowują mtime, gdy ich zawartość się nie zmieniła.
 
 `python3 scripts/check-cargo-workspace.py` egzekwuje te zasady dla wszystkich
-własnych pakietów, w tym addonów z `tentaflow-core/addons/`. Szczegóły retencji,
+własnych pakietów, w tym addonów z `tentaflow-core/addons/`. Jedyny wyjątek to
+`tentaflow-core/addon-sdk/template/`, szablon kopiowany przez autorów spoza
+repozytorium: buduje się sam, bez workspace. Szczegóły retencji,
 opcjonalnego sccache i audytu:
 [docs/build-performance.md](docs/build-performance.md) oraz
 [docs/cargo-dependencies-audit.md](docs/cargo-dependencies-audit.md).

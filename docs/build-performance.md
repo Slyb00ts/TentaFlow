@@ -563,7 +563,7 @@ python3 scripts/export-workspace.py --output /tmp/tentaflow-sidecar-context \
 
 # Szablon addonu wraz z bibliotekami wymaganymi do budowania poza repo.
 python3 scripts/export-workspace.py --output /tmp/tentaflow-addon-context \
-  --archive /tmp/tentaflow-addon-context.tar.gz --member tentaflow-core/addon-sdk/template
+  --archive /tmp/tentaflow-addon-context.tar.gz --member tentaflow-core/addon-sdk/template-bundled
 ```
 
 Na macOS w tych przykładach użyj `/private/tmp` zamiast `/tmp`, ponieważ
