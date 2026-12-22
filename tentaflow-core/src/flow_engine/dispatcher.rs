@@ -192,6 +192,24 @@ pub enum FlowSaveValidationError {
     /// values.
     #[error("node '{node_id}': {detail}")]
     BusConsumeConfig { node_id: String, detail: String },
+    /// A `condition` rule that can never decide: an operator the block does
+    /// not know, a pattern that does not compile, an order against something
+    /// that is neither a number nor a date.
+    #[error("node '{node_id}': {error}")]
+    ConditionRule {
+        node_id: String,
+        error: crate::flow_engine::node_adapters::condition::RuleError,
+    },
+    /// A CEL expression that cannot run: `unknown_name` is the name it reads
+    /// that no flow has, otherwise the text does not parse.
+    #[error("node '{node_id}': {key}: {detail}")]
+    Expression {
+        node_id: String,
+        key: String,
+        expression: String,
+        unknown_name: Option<String>,
+        detail: String,
+    },
 }
 
 /// Parses every `bus_consume` node's `config` with the same
@@ -215,6 +233,78 @@ fn validate_bus_consume_configs(def: &FlowDefinition) -> Result<(), FlowSaveVali
             return Err(FlowSaveValidationError::BusConsumeConfig {
                 node_id: node.id.clone(),
                 detail: e.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The CEL expressions in a node's config, by config key, with the names each
+/// one may read besides [`EXPRESSION_ROOTS`]. A key `input_mapping` computes
+/// is left out: its stored text never runs.
+fn node_expressions(node: &FlowNode) -> Vec<(String, &str, &'static [&'static str])> {
+    let mut found: Vec<(String, &str, &'static [&'static str])> = Vec::new();
+    let mapped = node.config.get("input_mapping").and_then(|v| v.as_object());
+    let own: &[(&str, &'static [&'static str])] = match node.node_type.as_str() {
+        "condition" | "bus_transform" => &[("expression", &[])],
+        "bus_publish" => &[("key", &[]), ("headers", &[])],
+        "loop" => &[("until", &["iteration"])],
+        "map" => &[("items", &[])],
+        _ => &[],
+    };
+    let computed = |key: &str| mapped.is_some_and(|mapping| mapping.contains_key(key));
+    let sources = own
+        .iter()
+        .copied()
+        .filter(|(key, _)| !computed(key))
+        .chain([("input_mapping", &[] as &[&str]), ("output_mapping", &[])]);
+    for (key, extra) in sources {
+        match node.config.get(key) {
+            Some(serde_json::Value::String(text)) if !text.trim().is_empty() => {
+                found.push((key.to_string(), text, extra));
+            }
+            Some(serde_json::Value::Object(entries)) => {
+                found.extend(entries.iter().filter_map(|(name, text)| {
+                    Some((format!("{key}.{name}"), text.as_str()?, extra))
+                }));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// What every flow expression can read.
+const EXPRESSION_ROOTS: [&str; 4] = ["payload", "vars", "meta", "artifacts"];
+
+/// Refuses at SAVE a rule or an expression no message could ever satisfy, so
+/// the author hears about it instead of the messages quietly going the wrong
+/// way. Not part of `validation::validate` for the same reason as
+/// [`validate_bus_consume_configs`]: a flow already stored must still load.
+fn validate_rules_and_expressions(def: &FlowDefinition) -> Result<(), FlowSaveValidationError> {
+    use crate::flow_engine::expr;
+    for node in &def.nodes {
+        if node.node_type == "condition" {
+            crate::flow_engine::node_adapters::condition::check_rule(&node.config).map_err(
+                |error| FlowSaveValidationError::ConditionRule {
+                    node_id: node.id.clone(),
+                    error,
+                },
+            )?;
+        }
+        for (key, expression, extra) in node_expressions(node) {
+            let known: Vec<&str> = EXPRESSION_ROOTS.iter().chain(extra).copied().collect();
+            let refusal = match expr::unknown_name(expression, &known) {
+                Ok(None) => continue,
+                Ok(Some(name)) => (format!("nothing is called '{name}' here"), Some(name)),
+                Err(error) => (error.cause, None),
+            };
+            return Err(FlowSaveValidationError::Expression {
+                node_id: node.id.clone(),
+                key,
+                expression: expression.to_string(),
+                detail: refusal.0,
+                unknown_name: refusal.1,
             });
         }
     }
@@ -1033,7 +1123,8 @@ impl FlowDispatcher {
                 };
             validation::validate_bus_instances(def, &installed)?;
         }
-        validate_bus_consume_configs(def)
+        validate_bus_consume_configs(def)?;
+        validate_rules_and_expressions(def)
     }
 
     /// Wpina addon manager jako resolver custom flow blocks. Wołane raz
@@ -3201,9 +3292,77 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Save-path `bus_consume` config validation (PLAN §6.3)
+    // Save-path rule and expression validation
     // -------------------------------------------------------------------
 
+    fn save_refusal(node_type: &str, config: serde_json::Value) -> Option<FlowSaveValidationError> {
+        let def: FlowDefinition = serde_json::from_value(serde_json::json!({
+            "nodes": [{"id": "n1", "type": node_type, "config": config}], "edges": []
+        }))
+        .unwrap();
+        validate_rules_and_expressions(&def).err()
+    }
+
+    #[test]
+    fn a_save_refuses_what_could_never_decide() {
+        use crate::flow_engine::node_adapters::condition::RuleError;
+        let rule = |operator: &str, value: &str| {
+            save_refusal(
+                "condition",
+                serde_json::json!({"field": "payload", "operator": operator, "value": value}),
+            )
+        };
+        assert!(matches!(
+            rule("sounds_like", "x"),
+            Some(FlowSaveValidationError::ConditionRule { error: RuleError::UnknownOperator(_), .. })
+        ));
+        assert!(matches!(
+            rule("matches", "alarm("),
+            Some(FlowSaveValidationError::ConditionRule { error: RuleError::InvalidPattern { .. }, .. })
+        ));
+        assert!(matches!(
+            rule("gt", "7,5"),
+            Some(FlowSaveValidationError::ConditionRule { error: RuleError::NotComparable { .. }, .. })
+        ));
+        for (operator, value) in [("matches", "^alarm"), ("gt", "7.5"), ("gt", ""), ("eq", "x")] {
+            assert!(rule(operator, value).is_none(), "{operator} {value}");
+        }
+
+        for (node_type, config, name) in [
+            ("condition", serde_json::json!({"expression": "payload.kwota >"}), None),
+            ("condition", serde_json::json!({"expression": "kwota > 100"}), Some("kwota")),
+            ("bus_transform", serde_json::json!({"expression": "{'a': "}), None),
+            ("bus_publish", serde_json::json!({"headers": {"source": "laboratorium"}}), Some("laboratorium")),
+            ("loop", serde_json::json!({"until": "meta.done =="}), None),
+            ("map", serde_json::json!({"items": "item"}), Some("item")),
+            ("llm", serde_json::json!({"input_mapping": {"model": "vars.("}}), None),
+        ] {
+            match save_refusal(node_type, config) {
+                Some(FlowSaveValidationError::Expression { unknown_name, .. }) => {
+                    assert_eq!(unknown_name.as_deref(), name, "{node_type}")
+                }
+                other => panic!("{node_type}: {other:?}"),
+            }
+        }
+        for (node_type, config) in [
+            ("condition", serde_json::json!({"operator": "bzdura", "expression": "payload.kwota > 100"})),
+            ("condition", serde_json::json!({"expression": "payload.items.exists(x, x.kwota > 100)"})),
+            ("condition", serde_json::json!({"operator": "gt", "value": "auto", "input_mapping": {"value": "vars.limit"}})),
+            ("loop", serde_json::json!({"until": "iteration > 3"})),
+            ("bus_publish", serde_json::json!({"key": "", "headers": {"source": "'laboratorium'"}})),
+        ] {
+            assert!(save_refusal(node_type, config.clone()).is_none(), "{config}");
+        }
+    }
+
+    #[test]
+    fn factory_flows_pass_the_save_check() {
+        for id in crate::db::seed::FACTORY_FLOW_IDS {
+            let json = crate::db::seed::factory_flow_json(id).unwrap();
+            let def: FlowDefinition = serde_json::from_str(&json).unwrap();
+            validate_rules_and_expressions(&def).unwrap();
+        }
+    }
 }
 
 #[cfg(test)]

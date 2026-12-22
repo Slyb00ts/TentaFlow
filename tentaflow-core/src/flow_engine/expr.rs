@@ -364,6 +364,34 @@ pub fn references_variable(expr: &str, variable: &str) -> Result<bool, ExprError
     Ok(compile_checked(expr, None)?.references().has_variable(variable))
 }
 
+/// The first top-level name `expr` reads that is not in `known`, so evaluating
+/// it would fail on an undeclared reference. Names a comprehension binds itself
+/// (`payload.items.exists(x, x > 1)`) also show up as references and are
+/// recognised by standing first in a macro call.
+pub fn unknown_name(expr: &str, known: &[&str]) -> Result<Option<String>, ExprError> {
+    let program = compile_checked(expr, None)?;
+    let references = program.references();
+    let bound = |name: &str| {
+        expr.match_indices(name).any(|(at, _)| {
+            let before = expr[..at].trim_end().strip_suffix('(');
+            let after = expr[at + name.len()..].trim_start();
+            after.starts_with(',')
+                && before.is_some_and(|before| {
+                    ["all", "exists", "exists_one", "filter", "map"]
+                        .iter()
+                        .any(|call| before.trim_end().ends_with(&format!(".{call}")))
+                })
+        })
+    };
+    let mut unknown: Vec<&str> = references
+        .variables()
+        .into_iter()
+        .filter(|name| !name.starts_with('@') && !known.contains(name) && !bound(name))
+        .collect();
+    unknown.sort_unstable();
+    Ok(unknown.first().map(|name| name.to_string()))
+}
+
 fn evaluate_cel(
     expr: &str,
     scope: &ExprScope,

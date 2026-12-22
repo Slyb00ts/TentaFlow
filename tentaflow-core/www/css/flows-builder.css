@@ -707,6 +707,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.fb-node-row .fb-val:only-child { max-width: 100%; text-align: left; }
 .fb-node-row .fb-val.missing { color: var(--tf-danger, #ef4444); }
 /* Consumer state of a bus_consume flow: only a state that needs attention is coloured. */
 .fb-node-consumer .fb-key { font-weight: 600; }

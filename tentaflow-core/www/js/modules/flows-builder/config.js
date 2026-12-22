@@ -11,6 +11,8 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { getNodeName, getNodeDisplayTitle, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
 import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
 import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-consumer.js';
+import { conditionOperator, needsValue, opensOnExpression, operatorLabel, valueHint } from '/js/modules/flows-builder/condition.js';
+import { celPath, knownFields, loadPatternFields, messageFields, messageOrigin, readMessageFields } from '/js/modules/flows-builder/message-fields.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-toggle.js';
@@ -27,6 +29,9 @@ import { ModelModalities } from './model-modalities.js';
 
 const RETRY_POLICY_KEYS = ['retryAttempts', 'retryDelaySeconds', 'retryBackoff', 'retryFactorPercent', 'retryMaxDelaySeconds'];
 const PROCESS_RETRY_MAX_ATTEMPTS = PROCESS_RETRY_LIMITS.attempts;
+
+// The config key of each block that is an expression over the message.
+const FIELD_EXPRESSIONS = { condition: 'expression', bus_transform: 'expression', bus_publish: 'key', map: 'items' };
 
 // Hardcoded prompt/config fields per harness node type (Part 4-5). Backend reads
 // these from `node.config`; an empty value means "use the built-in default".
@@ -2014,13 +2019,15 @@ export class FlowConfig {
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
 
-    for (const key of keys) {
+    if (n.type === 'condition') html += this._renderCondition(props);
+    else for (const key of keys) {
       if (harnessKeys.has(key)) continue;
       const def = props[key];
       if (!def) continue;
       const value = n.config?.[key];
-      html += this._renderField(key, def, value, required.includes(key));
+      html += this._renderField(key, this._withRealFields(key, def), value, required.includes(key));
       html += this._renderBusConsumeNote(key);
+      if (FIELD_EXPRESSIONS[n.type] === key) html += this._renderMessageFields();
     }
 
     for (const f of harness) {
@@ -2062,6 +2069,145 @@ export class FlowConfig {
       </div>
     `;
     return html;
+  }
+
+  // The block decides on one field or on an expression. Which one is in use is
+  // told by the config itself (a written expression wins), so the choice made
+  // here is kept only until the block has something to show for it, and the
+  // expression put aside comes back when the author returns to it.
+  _renderCondition(props) {
+    const config = this.node.config || {};
+    if (this._condition?.nodeId !== this.node.id) {
+      this._condition = { nodeId: this.node.id, expression: opensOnExpression(config), text: config.expression || '' };
+    }
+    const byExpression = this._condition.expression;
+    const mode = byExpression ? 'expression' : 'field';
+    let html = `
+      <div class="fb-field">
+        <tf-segmented data-role="condition-mode" size="sm" label="${escapeAttr(I18n.t('flows_config.condition.mode'))}" value="${mode}">
+          <option value="field">${escapeHtml(I18n.t('flows_config.condition.mode_field'))}</option>
+          <option value="expression">${escapeHtml(I18n.t('flows_config.condition.mode_expression'))}</option>
+        </tf-segmented>
+      </div>`;
+    if (byExpression) {
+      return html + this._renderField('expression', this._withRealFields('expression', props.expression), config.expression, true)
+        + this._renderMessageFields();
+    }
+    const operator = conditionOperator(config);
+    html += `
+      <div class="fb-field">
+        <tf-combobox data-bind="field" data-type="string" data-role="field-options" free-input label="${escapeAttr(I18n.t(props.field.title_key))} *"
+          placeholder="${escapeAttr(this._exampleField().join('.'))}" value="${escapeAttr(config.field || '')}"></tf-combobox>
+      </div>
+      ${this._renderMessageFields()}
+      ${this._renderField('operator', props.operator, operator, true)}`;
+    if (needsValue(config)) {
+      html += this._renderField('value', { ...props.value, description: valueHint(config) }, config.value, Boolean(valueHint(config)));
+    }
+    return html;
+  }
+
+  _bindCondition(body) {
+    const node = this.node;
+    if (node.type !== 'condition') return;
+    body.querySelector('[data-role="condition-mode"]')?.addEventListener('change', (event) => {
+      const byExpression = event.detail.value === 'expression';
+      if (byExpression === this._condition.expression) return;
+      if (!byExpression) this._condition.text = node.config?.expression || '';
+      this._condition.expression = byExpression;
+      this.opts.onConfigChange?.(node.id, { expression: byExpression ? this._condition.text : undefined });
+      this._renderBody();
+    });
+    // The operator decides whether a value is asked for and how it is written.
+    const shown = conditionOperator(node.config);
+    body.querySelector('[data-bind="operator"]')?.addEventListener('change', () => {
+      if (this.node === node && conditionOperator(node.config) !== shown) this._renderBody();
+    });
+  }
+
+  _messageOrigin() {
+    const canvas = this.opts.getCanvas?.();
+    return messageOrigin(this.node.id, canvas?.nodes ?? [], canvas?.edges ?? []);
+  }
+
+  _messageFields() {
+    const origin = this._messageOrigin();
+    return messageFields(origin, origin.entry ? knownFields(origin.entry) : null, this._declaredVariables());
+  }
+
+  /** A field this flow has, for an example: the first one inside the message, else the message itself. */
+  _exampleField() {
+    const fields = this._messageFields();
+    return (fields.find((field) => field.path[0] === 'payload' && field.path.length > 1) ?? { path: ['payload'] }).path;
+  }
+
+  // An example written into a form must work when it is copied, so the ones that
+  // name a field name one this flow has.
+  _withRealFields(key, def) {
+    if (FIELD_EXPRESSIONS[this.node.type] !== key || !def) return def;
+    const field = celPath(this._exampleField());
+    if (this.node.type === 'condition') return { ...def, placeholder: `${field} == 'ok'` };
+    return this.node.type === 'bus_transform' ? { ...def, placeholder: `{'wynik': ${field}}` } : def;
+  }
+
+  _renderMessageFields() {
+    return '<div class="fb-field" data-role="message-fields"></div>';
+  }
+
+  // The fields open to this block, and for a topic the way to learn more of them.
+  _fillMessageFields(body, status = '') {
+    const host = body.querySelector('[data-role="message-fields"]');
+    if (!host) return;
+    const fields = this._messageFields();
+    const picker = body.querySelector('[data-role="field-options"]');
+    if (picker) {
+      picker.options = fields.map(({ path, note }) => ({
+        value: path.join('.'),
+        label: path.join('.'),
+        description: note ? I18n.t(`flows_config.message_fields.note_${note}`) : '',
+      }));
+      picker.setAttribute('placeholder', this._exampleField().join('.'));
+    } else {
+      const bound = body.querySelector(`[data-bind="${FIELD_EXPRESSIONS[this.node.type]}"]`);
+      const placeholder = this._withRealFields(bound?.dataset.bind, {}).placeholder;
+      if (placeholder) bound.setAttribute('placeholder', placeholder);
+    }
+    const list = fields.map(({ path }) => celPath(path)).join(', ');
+    const lines = [];
+    if (!fields.length) lines.push(I18n.t('flows_config.message_fields.connect'));
+    else if (picker) lines.push(I18n.t('flows_config.message_fields.pick', { example: this._exampleField().join('.') }));
+    else lines.push(I18n.t('flows_config.message_fields.available', { fields: list }));
+    if (status) lines.push(status);
+    const { shaper } = this._messageOrigin();
+    const readable = shaper?.type === 'bus_consume' && shaper.config?.topic && !this.readOnly;
+    host.innerHTML = `${lines.map((line) => `<div class="fb-field-hint">${escapeHtml(line)}</div>`).join('')}
+      ${readable ? `<div><tf-button variant="ghost" size="sm" icon="eye" data-action="read-fields" title="${escapeAttr(I18n.t('flows_config.message_fields.read_audit'))}">${escapeHtml(I18n.t('flows_config.message_fields.read'))}</tf-button></div>` : ''}`;
+    host.querySelector('[data-action="read-fields"]')?.addEventListener('click', (event) => this._readMessageFields(event.currentTarget, body, shaper));
+  }
+
+  async _readMessageFields(button, body, consume) {
+    button.setAttribute('disabled', '');
+    let status;
+    try {
+      const { messages, readable } = await readMessageFields(consume);
+      status = messages === 0 ? I18n.t('flows_config.message_fields.none')
+        : readable === 0 ? I18n.t('flows_config.message_fields.not_json') : '';
+    } catch (err) {
+      status = I18n.t('flows_config.message_fields.failed', { error: err.message });
+    }
+    if (body.contains(button)) this._fillMessageFields(body, status);
+  }
+
+  _bindMessageFields(body) {
+    if (!body.querySelector('[data-role="message-fields"]')) return;
+    this._fillMessageFields(body);
+    const { entry } = this._messageOrigin();
+    if (entry?.type !== 'bus_consume' || knownFields(entry)) return;
+    const node = this.node;
+    // Without the pattern the author still has the button and the free text.
+    loadPatternFields(entry).then(() => {
+      if (this.node === node && body.querySelector('[data-role="message-fields"]')) this._fillMessageFields(body);
+    }, (err) => console.warn('[fb-config] message pattern load failed:', err));
   }
 
   // `bus_consume` runs as a service account: its consumer group is that key's
@@ -2124,7 +2270,14 @@ export class FlowConfig {
     }
 
     if (Array.isArray(def.enum)) {
-      const opts = def.enum.map((opt) => {
+      // A value saved elsewhere that the list does not have is shown as such,
+      // never as if another option were chosen.
+      const known = def.enum.some((opt) => String(typeof opt === 'object' ? opt.value : opt) === String(curVal));
+      const stray = known || curVal === '' ? [] : [{
+        value: curVal,
+        label: this.node?.type === 'condition' ? operatorLabel(curVal) : I18n.t('flows_config.enum_unsupported', { value: curVal }),
+      }];
+      const opts = [...def.enum, ...stray].map((opt) => {
         const v = typeof opt === 'object' ? opt.value : opt;
         const l = typeof opt === 'object' ? (opt.label_key ? I18n.t(opt.label_key) : opt.label) : opt;
         const sel = String(curVal) === String(v) ? 'selected' : '';
@@ -2314,6 +2467,9 @@ export class FlowConfig {
         }
       });
     });
+
+    this._bindCondition(body);
+    this._bindMessageFields(body);
 
     // Async populate dynamic_enum tf-select. Bierzemy aktualna wartosc z
     // node.config zeby zachowac selekcje po refresh listy. Jak fetch

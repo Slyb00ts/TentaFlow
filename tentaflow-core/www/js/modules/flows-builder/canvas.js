@@ -11,6 +11,7 @@ import { getNodeDisplayTitle, isAutoNodeLabel } from '/js/modules/flows-builder/
 import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
+import { conditionText, missingConditionKeys } from '/js/modules/flows-builder/condition.js';
 import { CRITIC_CRITERIA_MAX_BYTES, processCriteriaBytes, processToCanvas, canvasToProcess, processBody, cloneProcessBody, cloneProcessActivityIo, processNodeKind, processNodeConfig, processBoundaryKind, processServiceKind, processNodeWarnings, processWarningText, processHandlerName, processBoundaryHosts, processBoundaryRefusals, processEscalationPathProblem, processTimeoutProblem, processRetryRefusalText, processHasTimer, processTimezoneCanonical, processTimezoneGaps, processTimezoneProblem, processTimezoneText } from './bpmn.js';
 import { planProcessLabels } from './label-layout.js';
 import '/js/components/tf-menu.js';
@@ -2087,6 +2088,8 @@ export class FlowCanvas {
 
   _renderNodeSummary(n, withPlaceholder = true) {
     const c = n.config || {};
+    const rule = n.type === 'condition' ? conditionText(c) : '';
+    if (rule) return `<div class="fb-node-row" title="${escapeAttr(rule)}"><span class="fb-val">${escapeHtml(rule)}</span></div>`;
     const keys = Object.keys(c).filter((k) => c[k] !== null && c[k] !== undefined && c[k] !== '');
     if (keys.length === 0) {
       return withPlaceholder ? '<div class="fb-node-row"><span class="fb-key">-</span></div>' : '';
@@ -2106,14 +2109,16 @@ export class FlowCanvas {
     let schema;
     try { schema = typeof tmpl.paramsSchema === 'string' ? JSON.parse(tmpl.paramsSchema) : tmpl.paramsSchema; }
     catch (_) { return []; }
-    const missing = [];
-    for (const key of schema.required || []) {
+    const empty = (key) => {
       const v = n.config?.[key];
-      if (v === null || v === undefined || v === '') {
-        missing.push(schema.properties?.[key]?.title || key);
-      }
-    }
-    return missing;
+      return v === null || v === undefined || v === '';
+    };
+    const missing = n.type === 'condition' ? missingConditionKeys(n.config) : (schema.required || []).filter(empty);
+    // A value computed by the input mapping is there when the block runs.
+    return missing.filter((key) => !n.config?.input_mapping?.[key]).map((key) => {
+      const field = schema.properties?.[key];
+      return (field?.title_key ? I18n.t(field.title_key) : field?.title) || key;
+    });
   }
 
   /** Ile bloków na płótnie ma nieuzupełnione pola wymagane - czyli ile nosi
