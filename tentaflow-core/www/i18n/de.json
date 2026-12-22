@@ -10158,7 +10158,12 @@
         "wear": "{n}% abgenutzt",
         "no_smart_data": "keine SMART-Daten",
         "zfs_faulted": "ZFS hat das Laufwerk als defekt entfernt (FAULTED)",
-        "zfs_unavail": "ZFS sieht das Laufwerk nicht (UNAVAIL)"
+        "zfs_unavail": "ZFS sieht das Laufwerk nicht (UNAVAIL)",
+        "zfs_removed": "ZFS nutzt das Laufwerk nicht mehr, weil es getrennt war (REMOVED)",
+        "zfs_degraded": "ZFS sieht zu viele Fehler auf dem Laufwerk (DEGRADED)",
+        "zfs_offline": "das Laufwerk ist im Pool abgeschaltet (OFFLINE)",
+        "zfs_errors": "ZFS hat Lese- oder Schreibfehler auf dem Laufwerk gezählt",
+        "disk_missing": "das Laufwerk ist vom Server verschwunden - Anschluss prüfen oder Laufwerk ersetzen"
       }
     },
     "role": {
@@ -10232,6 +10237,13 @@
       "reason_temp": "{t}°C",
       "reason_zfs_faulted": "ZFS: ausgefallen (FAULTED)",
       "reason_zfs_unavail": "ZFS: nicht verfügbar (UNAVAIL)",
+      "reason_zfs_removed": "ZFS: war getrennt (REMOVED)",
+      "reason_zfs_degraded": "ZFS: zu viele Fehler (DEGRADED)",
+      "reason_zfs_offline": "ZFS: abgeschaltet (OFFLINE)",
+      "reason_zfs_errors": "ZFS: Lese- oder Schreibfehler",
+      "reason_missing": "vom Server verschwunden",
+      "missing_name": "{name} (fehlt)",
+      "missing_unnamed": "fehlendes Laufwerk",
       "reason_no_smart": "keine SMART-Daten"
     },
     "disk": {
@@ -10570,6 +10582,7 @@
     "node": {
       "head_sub_node": "Knoten {name}",
       "chip_disks_warn": "Achtung: {n} {n|Festplatte|Festplatten}",
+      "chip_disks_failed": "Ausfall: {n} {n|Festplatte|Festplatten}",
       "chip_ok": "Festplatten OK",
       "badge_zfs": "OpenZFS {v}",
       "badge_channel": "Rechtekanal: {mode}",

@@ -10158,7 +10158,12 @@
         "wear": "usure de {n} %",
         "no_smart_data": "aucune donnée SMART",
         "zfs_faulted": "ZFS a retiré le disque comme défaillant (FAULTED)",
-        "zfs_unavail": "ZFS ne voit pas le disque (UNAVAIL)"
+        "zfs_unavail": "ZFS ne voit pas le disque (UNAVAIL)",
+        "zfs_removed": "ZFS n'utilise plus le disque car il a été débranché (REMOVED)",
+        "zfs_degraded": "ZFS voit trop d'erreurs sur le disque (DEGRADED)",
+        "zfs_offline": "le disque est désactivé dans son pool (OFFLINE)",
+        "zfs_errors": "ZFS a compté des erreurs de lecture ou d'écriture sur le disque",
+        "disk_missing": "le disque a disparu du serveur - vérifiez qu'il est branché ou remplacez-le"
       }
     },
     "role": {
@@ -10232,6 +10237,13 @@
       "reason_temp": "{t}°C",
       "reason_zfs_faulted": "ZFS : en panne (FAULTED)",
       "reason_zfs_unavail": "ZFS : indisponible (UNAVAIL)",
+      "reason_zfs_removed": "ZFS : a été débranché (REMOVED)",
+      "reason_zfs_degraded": "ZFS : trop d'erreurs (DEGRADED)",
+      "reason_zfs_offline": "ZFS : désactivé (OFFLINE)",
+      "reason_zfs_errors": "ZFS : erreurs de lecture ou d'écriture",
+      "reason_missing": "disparu du serveur",
+      "missing_name": "{name} (manquant)",
+      "missing_unnamed": "disque manquant",
       "reason_no_smart": "aucune donnée SMART"
     },
     "disk": {
@@ -10570,6 +10582,7 @@
     "node": {
       "head_sub_node": "nœud {name}",
       "chip_disks_warn": "Attention : {n} {n|disque|disques}",
+      "chip_disks_failed": "Panne : {n} {n|disque|disques}",
       "chip_ok": "Disques OK",
       "badge_zfs": "OpenZFS {v}",
       "badge_channel": "Canal de privilèges : {mode}",

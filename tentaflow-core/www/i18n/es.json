@@ -10158,7 +10158,12 @@
         "wear": "{n}% de desgaste",
         "no_smart_data": "sin datos SMART",
         "zfs_faulted": "ZFS retiró el disco como averiado (FAULTED)",
-        "zfs_unavail": "ZFS no ve el disco (UNAVAIL)"
+        "zfs_unavail": "ZFS no ve el disco (UNAVAIL)",
+        "zfs_removed": "ZFS dejó de usar el disco porque estuvo desconectado (REMOVED)",
+        "zfs_degraded": "ZFS ve demasiados errores en el disco (DEGRADED)",
+        "zfs_offline": "el disco está apagado en su pool (OFFLINE)",
+        "zfs_errors": "ZFS contó errores de lectura o escritura en el disco",
+        "disk_missing": "el disco ha desaparecido del servidor - compruebe que esté conectado o sustitúyalo"
       }
     },
     "role": {
@@ -10232,6 +10237,13 @@
       "reason_temp": "{t}°C",
       "reason_zfs_faulted": "ZFS: averiado (FAULTED)",
       "reason_zfs_unavail": "ZFS: no disponible (UNAVAIL)",
+      "reason_zfs_removed": "ZFS: estuvo desconectado (REMOVED)",
+      "reason_zfs_degraded": "ZFS: demasiados errores (DEGRADED)",
+      "reason_zfs_offline": "ZFS: apagado (OFFLINE)",
+      "reason_zfs_errors": "ZFS: errores de lectura o escritura",
+      "reason_missing": "desaparecido del servidor",
+      "missing_name": "{name} (falta)",
+      "missing_unnamed": "disco que falta",
       "reason_no_smart": "sin datos SMART"
     },
     "disk": {
@@ -10570,6 +10582,7 @@
     "node": {
       "head_sub_node": "nodo {name}",
       "chip_disks_warn": "Atención: {n} {n|disco|discos}",
+      "chip_disks_failed": "Avería: {n} {n|disco|discos}",
       "chip_ok": "Discos OK",
       "badge_zfs": "OpenZFS {v}",
       "badge_channel": "Canal de privilegios: {mode}",

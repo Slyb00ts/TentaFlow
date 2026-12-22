@@ -8689,7 +8689,12 @@
         "wear": "{n}% worn",
         "no_smart_data": "no SMART data",
         "zfs_faulted": "ZFS took the disk out as faulted (FAULTED)",
-        "zfs_unavail": "ZFS cannot see the disk (UNAVAIL)"
+        "zfs_unavail": "ZFS cannot see the disk (UNAVAIL)",
+        "zfs_removed": "ZFS stopped using the disk because it was unplugged (REMOVED)",
+        "zfs_degraded": "ZFS sees too many errors on the disk (DEGRADED)",
+        "zfs_offline": "the disk is switched off in its pool (OFFLINE)",
+        "zfs_errors": "ZFS counted read or write errors on the disk",
+        "disk_missing": "the disk is gone from the server - check that it is connected, or replace it"
       }
     },
     "role": {
@@ -8763,6 +8768,13 @@
       "reason_temp": "{t}°C",
       "reason_zfs_faulted": "ZFS: faulted (FAULTED)",
       "reason_zfs_unavail": "ZFS: unavailable (UNAVAIL)",
+      "reason_zfs_removed": "ZFS: was unplugged (REMOVED)",
+      "reason_zfs_degraded": "ZFS: too many errors (DEGRADED)",
+      "reason_zfs_offline": "ZFS: switched off (OFFLINE)",
+      "reason_zfs_errors": "ZFS: read or write errors",
+      "reason_missing": "gone from the server",
+      "missing_name": "{name} (missing)",
+      "missing_unnamed": "missing disk",
       "reason_no_smart": "no SMART data"
     },
     "disk": {
@@ -10603,6 +10615,7 @@
     "node": {
       "head_sub_node": "node {name}",
       "chip_disks_warn": "Warning: {n} {n|disk|disks}",
+      "chip_disks_failed": "Failure: {n} {n|disk|disks}",
       "chip_ok": "Disks OK",
       "badge_zfs": "OpenZFS {v}",
       "badge_channel": "Permission channel: {mode}",
