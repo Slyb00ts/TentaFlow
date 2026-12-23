@@ -26,7 +26,7 @@ import { BindingsTab } from '/js/modules/addons/bindings.js';
 import { openInstallSteps } from '/js/modules/addons/install-steps.js';
 import { openUninstallDialog } from '/js/modules/addons/uninstall-dialog.js';
 import { confirmDisable } from '/js/modules/addons/disable-dialog.js';
-import { wireRevRefusalText } from '/js/modules/addons/wire-rev.js';
+import { packageRefusalText, wireRevRefusalText } from '/js/modules/addons/wire-rev.js';
 import { openRobotCloudDialog, robotCloudFieldValues, robotCloudVendorName } from '/js/modules/addons/robot-cloud-dialog.js';
 
 // The one package that finishes installing unable to do its job. TentaNas can
@@ -944,7 +944,7 @@ async function onInstallZip() {
       renderActive();
       toast(I18n.t('addons.uploaded_to_catalog'), 'success');
     } catch (err) {
-      toast(`${I18n.t('common.error')}: ${err.message}`, 'error');
+      toast(packageRefusalText(err.message) ?? `${I18n.t('common.error')}: ${err.message}`, 'error');
     }
   });
 

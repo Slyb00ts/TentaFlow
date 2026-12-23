@@ -1024,103 +1024,21 @@ Osobny mechanizm (nie przez CRDT - pliki za duze):
 
 ## 7. Addon SDK API (Rust template)
 
-### 7.1 Cargo.toml addonu
+SDK nie jest publikowane w crates.io. Dodatek wskazuje je ścieżką do źródeł
+TentaFlow w wersji serwera, a SDK dopisuje do modułu sekcję
+`tentaflow.wire_rev` z wersją formatu danych. Serwer sprawdza ją przy wgraniu
+paczki i przy włączaniu.
 
-```toml
-[package]
-name = "addon-hello-world"
-version = "0.1.0"
-edition = "2021"
+| Szablon | Do czego |
+|---|---|
+| `addon-sdk/template/` | dodatek instalowany z pliku ZIP; instrukcja krok po kroku w `README.md` |
+| `addon-sdk/template-bundled/` | dodatek wbudowany w TentaFlow, z kodem dla przeglądarki (`#[client]`, `#[server]`) |
 
-[lib]
-crate-type = ["cdylib"]  # kompilacja do .wasm
-
-[dependencies]
-tentaflow-addon-sdk = "0.1"
-
-[profile.release]
-opt-level = "s"        # optymalizuj na rozmiar
-lto = true
-strip = true
-```
-
-### 7.2 src/lib.rs (szablon)
-
-```rust
-// =============================================================================
-// Plik: lib.rs
-// Opis: Szablon addonu TentaFlow.AI - Hello World
-// =============================================================================
-
-use tentaflow_addon_sdk::prelude::*;
-
-#[addon_main]
-struct HelloWorldAddon;
-
-#[addon_lifecycle]
-impl HelloWorldAddon {
-    fn on_install(&self) -> AddonResult<()> {
-        log::info("Hello World addon zainstalowany");
-        Ok(())
-    }
-
-    fn on_start(&self) -> AddonResult<()> {
-        // Subskrybuj eventy
-        events::subscribe("message_received", None)?;
-
-        // Zarejestruj timer (co 60 sekund)
-        timer::set_interval(60_000)?;
-
-        // Wyrenderuj poczatkowy UI
-        ui::render_panel("main", &ui::column(vec![
-            ui::text("Hello World Addon").bold(),
-            ui::text("Status: aktywny").color("green"),
-            ui::button("Wyslij pozdrowienia").on_click("greet"),
-        ]))?;
-
-        Ok(())
-    }
-
-    fn on_stop(&self) -> AddonResult<()> {
-        log::info("Hello World addon zatrzymany");
-        Ok(())
-    }
-
-    fn on_event(&self, event: Event) -> AddonResult<()> {
-        match event.event_type.as_str() {
-            "message_received" => {
-                let msg: String = event.payload.get_string("content")?;
-                log::info(&format!("Otrzymano wiadomosc: {}", msg));
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
-    fn on_ui_action(&self, action: UiAction) -> AddonResult<()> {
-        if action.action_id == "greet" {
-            ui::show_notification("Pozdrowienia!", "Witaj z Hello World Addon!", "info")?;
-        }
-        Ok(())
-    }
-
-    fn on_timer(&self, timer_id: u32) -> AddonResult<()> {
-        log::info("Tick!");
-        Ok(())
-    }
-}
-
-// Rejestracja tools (opcjonalna)
-#[tool(
-    name = "hello_greet",
-    description = "Pozdrow uzytkownika po imieniu",
-    parameters = r#"{"type":"object","properties":{"name":{"type":"string","description":"Imie uzytkownika"}},"required":["name"]}"#
-)]
-fn greet(params: ToolParams) -> AddonResult<String> {
-    let name = params.get_string("name")?;
-    Ok(format!("Czesc, {}! Pozdrowienia z Hello World Addon!", name))
-}
-```
+Moduł eksportuje zwykłe funkcje `extern "C"`: `on_install`, `on_start`,
+`on_stop` oraz `on_request`, przez które serwer woła narzędzia i bloki
+przepływów. Wywołanie bloku ma nazwę `block.<type z blocks.json>`, w parametrach
+niesie całą kopertę przepływu i oczekuje koperty w odpowiedzi. Działający
+przykład: `addon-sdk/template/src/lib.rs`.
 
 ---
 

@@ -87,6 +87,7 @@ fn reject_external_artifacts(dir: &Path, manifest: &str) -> Result<()> {
 }
 
 fn validate_package_code(
+    package_id: &str,
     bytes: &[u8],
     bundle: Option<&super::bundled::BundledAddon>,
 ) -> Result<()> {
@@ -98,6 +99,8 @@ fn validate_package_code(
             &[]
         }
     };
+    // First, as its refusal is the one the console words for the author.
+    super::check_wire_rev(package_id, bytes)?;
     check::validate_server(bytes, descriptor)
 }
 
@@ -967,7 +970,7 @@ fn install_core(
     } else {
         super::bundled::local_bundle(package_id, package_version)
     };
-    validate_package_code(&wasm_bytes, bundle)?;
+    validate_package_code(package_id, &wasm_bytes, bundle)?;
     let wasm_size = wasm_bytes.len() as i64;
 
     // Materializuj pakiet do wersjonowanego store'u packages/{id}/{version}/.
@@ -1732,7 +1735,7 @@ pub(crate) fn materialize_synced_addon_package(
             if !wasm.starts_with(staging.canonicalize()?) {
                 bail!("wasm_file outside package");
             }
-            validate_package_code(&std::fs::read(wasm)?, None)?;
+            validate_package_code(&manifest.addon_id, &std::fs::read(wasm)?, None)?;
         }
         // The blob id is untrusted metadata - the extracted manifest is the
         // truth. Refuse a mismatch (e.g. blob 'a:1' carrying manifest for 'b:2').
@@ -2294,6 +2297,7 @@ fn upgrade_core(
 
     let wasm = std::fs::read(&wasm_path)?;
     validate_package_code(
+        package_id,
         &wasm,
         super::bundled::local_bundle(package_id, package_version),
     )?;
@@ -5134,13 +5138,49 @@ fn sync_network_rules(
 mod tests {
     use super::*;
 
-    /// Addon authors start from the SDK template, so Core must accept its
-    /// manifest as it is.
+    /// Addon authors start from the SDK templates, so Core must accept their
+    /// manifests and blocks as they are.
     #[test]
-    fn sdk_template_manifest_is_accepted() {
-        let manifest =
-            parse_manifest_toml(include_str!("../../addon-sdk/template/manifest.toml")).unwrap();
-        validate_manifest(&manifest).unwrap();
+    fn sdk_template_manifests_are_accepted() {
+        for manifest in [
+            include_str!("../../addon-sdk/template/manifest.toml"),
+            include_str!("../../addon-sdk/template-bundled/manifest.toml"),
+        ] {
+            validate_manifest(&parse_manifest_toml(manifest).unwrap()).unwrap();
+        }
+        let blocks = crate::addon::flow_blocks::parse_blocks_json(
+            "my-addon",
+            include_str!("../../addon-sdk/template/blocks.json"),
+        )
+        .unwrap();
+        assert_eq!(blocks[0].block_type, "addon.my-addon.greeting");
+    }
+
+    /// The console words this refusal by its prefix; the author must hear which
+    /// revision the package speaks and which one the server needs.
+    #[test]
+    fn upload_names_the_wire_revision_it_refuses() {
+        let db = fresh_db();
+        let package = tempfile::tempdir().unwrap();
+        std::fs::write(package.path().join("manifest.toml"), BASE_MANIFEST).unwrap();
+        let refusal = |section: &str| {
+            let wasm = wat::parse_str(format!("(module {section})")).unwrap();
+            std::fs::write(package.path().join("addon.wasm"), wasm).unwrap();
+            install_package_to_catalog(package.path(), &db)
+                .unwrap_err()
+                .to_string()
+        };
+        let expected = tentaflow_sdk_spec::ADDON_WIRE_REV;
+        let missing = refusal("");
+        assert!(
+            missing.starts_with(&format!("addon_wire_rev_refused:missing:{expected}:")),
+            "{missing}"
+        );
+        let older = refusal(r#"(@custom "tentaflow.wire_rev" "\01\00\00\00")"#);
+        assert!(
+            older.starts_with(&format!("addon_wire_rev_refused:1:{expected}:")),
+            "{older}"
+        );
     }
 
     #[test]

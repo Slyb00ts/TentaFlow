@@ -12,7 +12,7 @@ import { getCategoryTag, getNodeDisplayTitle, getNodeName, getPortName, isAutoNo
 import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
-import { conditionRequired } from '/js/modules/flows-builder/condition.js';
+import { conditionRequired, conditionUnused } from '/js/modules/flows-builder/condition.js';
 import { protectionMissing, protectionPort, protectionProblem, protectionSources, protectionSummary } from '/js/modules/flows-builder/data-protection.js';
 import { configValueText, loadOptions, referenceCaption, referenceName, referencePending, referenceSource } from '/js/modules/flows-builder/references.js';
 import { CRITIC_CRITERIA_MAX_BYTES, processCriteriaBytes, processToCanvas, canvasToProcess, processBody, cloneProcessBody, cloneProcessActivityIo, processNodeKind, processNodeConfig, processBoundaryKind, processServiceKind, processNodeWarnings, processWarningText, processHandlerName, processBoundaryHosts, processBoundaryRefusals, processEscalationPathProblem, processTimeoutProblem, processRetryRefusalText, processHasTimer, processTimezoneCanonical, processTimezoneGaps, processTimezoneProblem, processTimezoneText } from './bpmn.js';
@@ -2222,8 +2222,10 @@ export class FlowCanvas {
     if (n.type === 'data_protection') return this._renderProtection(n);
     const c = n.config || {};
     const mapped = c.input_mapping ?? {};
-    const unread = UNREAD_SETTINGS[n.type] ?? [];
-    const own = this._paramsSchema(n).properties || {};
+    const schema = this._paramsSchema(n);
+    const own = schema.properties || {};
+    // A rule computed at run time is not known here, so all of it is shown.
+    const unread = n.type === 'condition' && own.operator && !Object.keys(mapped).length ? conditionUnused(c, schema) : UNREAD_SETTINGS[n.type] ?? [];
     const props = { ...LOOP_SETTINGS, ...own };
     const keys = [...new Set([...Object.keys(c), ...Object.keys(mapped)])].filter((k) => k !== 'input_mapping' && !unread.includes(k)
       && (Object.hasOwn(mapped, k) || !(c[k] == null || c[k] === '' || (typeof c[k] === 'object' && !Object.keys(c[k]).length))));

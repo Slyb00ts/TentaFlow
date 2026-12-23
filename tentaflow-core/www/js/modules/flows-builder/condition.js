@@ -21,11 +21,14 @@ function savedOperator(config, schema) {
 const operatorEntry = (schema, name) => schema.properties.operator.enum
   .find((entry) => entry.value === name || entry.aliases?.includes(name));
 
-/** What the operator compares with: `number`, `text`, `none`, or `any` JSON value of the same type. */
+/** What the operator compares with: `any` value, `text`, a `pattern`, an `order` of numbers or dates, or `none`. */
 const operandOf = (schema, name) => operatorEntry(schema, name)?.operand ?? 'any';
 
+/** What to type where not every text will do. */
+const VALUE_HINTS = { order: 'value_order_hint', pattern: 'value_pattern_hint' };
+
 function comparisonRequires(config, schema) {
-  return operandOf(schema, savedOperator(config, schema)) === 'number' ? [...schema.required, 'value'] : schema.required;
+  return operandOf(schema, savedOperator(config, schema)) in VALUE_HINTS ? [...schema.required, 'value'] : schema.required;
 }
 
 /** The settings the condition cannot work without; an expression decides alone and needs none of them. */
@@ -33,44 +36,24 @@ export function conditionRequired(config, schema) {
   return byExpression(config) ? [] : comparisonRequires(config, schema);
 }
 
-/** The kind of a saved value. The server compares types strictly: the text "5" is not the number 5. */
-const kindOf = (value) => ({ string: 'text', number: 'number', boolean: 'bool' })[typeof value] ?? 'json';
-
-/** `value` as the author would expect it after choosing another kind; unchanged when it has no such form. */
-function converted(value, kind) {
-  if (kind === 'text') return typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
-  if (kind === 'bool') return String(value).trim() === 'true';
-  const text = typeof value === 'string' ? value.trim() : '';
-  return kind === 'number' && text && Number.isFinite(Number(text)) ? Number(text) : value;
+/** Saved settings the decision does not look at. */
+export function conditionUnused(config, schema) {
+  if (byExpression(config)) return ['field', 'operator', 'value'];
+  return operandOf(schema, savedOperator(config, schema)) === 'none' ? ['value'] : [];
 }
 
 const option = (value, label, selected) => `<option value="${escapeAttr(value)}"${selected ? ' selected' : ''}>${escapeHtml(label)}</option>`;
 
-function valueInput(kind, saved, label) {
-  if (kind === 'bool') {
-    return `<tf-select data-condition="value" label="${label}" value="${saved}">
-      ${option('true', t('true'), saved)}${option('false', t('false'), !saved)}</tf-select>`;
-  }
-  if (kind === 'json') return `<tf-input readonly label="${label}" value="${escapeAttr(JSON.stringify(saved ?? null))}"></tf-input>`;
-  const fits = kindOf(saved) === kind;
-  const wrong = !fits && saved != null && saved !== '';
-  const error = wrong ? ` error="${escapeAttr(t('value_mismatch', { value: typeof saved === 'string' ? saved : JSON.stringify(saved) }))}"` : '';
-  return `<tf-input type="${kind}"${kind === 'number' ? ' step="any"' : ''} data-condition="value" label="${label}" value="${fits ? escapeAttr(String(saved)) : ''}"${error}></tf-input>`;
-}
-
-/** The value of the comparison; `chosen` is a kind the author has just picked, not saved yet. */
-function valueForm(config, schema, chosen) {
+/** The value of the comparison. The server reads the text "5" as the number 5, so what is typed needs no kind. */
+function valueForm(config, schema) {
   const operand = operandOf(schema, savedOperator(config, schema));
   if (operand === 'none') return '';
-  const saved = config?.value;
-  const label = escapeAttr(t('value') + (operand === 'number' ? ' *' : ''));
-  if (operand !== 'any') return valueInput(operand, saved, label);
-  const own = kindOf(saved);
-  const kind = chosen ?? own;
-  const kinds = ['text', 'number', 'bool', ...(own === 'json' ? ['json'] : [])];
-  return `<tf-select data-condition="kind" label="${escapeAttr(t('value_kind'))}" value="${kind}">
-      ${kinds.map((name) => option(name, t(`kind_${name}`), name === kind)).join('')}</tf-select>
-    ${valueInput(kind, saved, label)}`;
+  const saved = config?.value ?? '';
+  const hint = VALUE_HINTS[operand];
+  const label = escapeAttr(t('value') + (hint ? ' *' : ''));
+  // A list or an object cannot be typed here; one saved elsewhere is shown and kept.
+  if (typeof saved === 'object') return `<tf-input readonly label="${label}" value="${escapeAttr(JSON.stringify(saved))}"></tf-input>`;
+  return `<tf-input type="text" data-condition="value" label="${label}"${hint ? ` hint="${escapeAttr(t(hint))}"` : ''} value="${escapeAttr(String(saved))}"></tf-input>`;
 }
 
 function operatorForm(config, schema) {
@@ -86,7 +69,7 @@ function operatorForm(config, schema) {
 
 const compareLabel = (config) => t(byExpression(config) ? 'compare_unused' : 'compare');
 
-/** The form of the block. `field(key, required)` draws one setting of its schema. */
+/** The form of the block. `field(key, required)` draws one of its settings. */
 export function conditionForm(config, schema, field) {
   return `<tf-disclosure class="fb-condition-compare" data-role="condition-compare" label="${escapeAttr(compareLabel(config))}"${byExpression(config) ? '' : ' open'}>
       ${field('field', true)}
@@ -104,29 +87,14 @@ export function conditionForm(config, schema, field) {
 export function bindCondition(body, node, schema, { change, expressionProblem }) {
   const compare = body.querySelector('[data-role="condition-compare"]');
   const slot = body.querySelector('[data-role="condition-value"]');
-  const drawValue = (kind) => { slot.innerHTML = valueForm(node.config, schema, kind); };
 
   const parts = {
     operator({ value: operator }) {
-      const patch = { operator };
-      const operand = operandOf(schema, operator);
-      const value = operand === 'any' ? node.config?.value ?? '' : converted(node.config?.value ?? '', operand);
-      if (operand !== 'none' && value !== node.config?.value) patch.value = value;
-      change(patch);
+      change({ operator });
       body.querySelector('[data-role="condition-operator-warning"]').hidden = !!operatorEntry(schema, operator);
-      drawValue();
+      slot.innerHTML = valueForm(node.config, schema);
     },
-    kind({ value: kind }) {
-      if (kind !== 'json') change({ value: converted(node.config?.value, kind) });
-      drawValue(kind);
-      slot.querySelector('[data-condition="kind"]').focus();
-    },
-    value(el) {
-      const isNumber = el.getAttribute('type') === 'number' && el.value !== '';
-      const value = el.tagName === 'TF-SELECT' ? el.value === 'true' : isNumber ? Number(el.value) : el.value;
-      change({ value });
-      el.removeAttribute('error');
-    },
+    value: ({ value }) => change({ value }),
   };
   compare.addEventListener('change', ({ target }) => parts[target.dataset.condition]?.(target));
 

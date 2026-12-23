@@ -969,12 +969,29 @@ fn build_envelope(
                 serde_json::json!(String::from_utf8_lossy(key)),
             );
         }
+        env.meta
+            .insert("bus_headers".into(), headers_json(&record.headers));
     } else {
         env.payload = FlowValue::Json(serde_json::Value::Array(values.to_vec()));
         env.meta
             .insert("bus_batch_count".into(), serde_json::json!(records.len()));
     }
     env
+}
+
+/// The headers the sender wrote, by name. The broker's own stay out, and a
+/// repeated name keeps its first value.
+fn headers_json(headers: &[(bytes::Bytes, bytes::Bytes)]) -> serde_json::Value {
+    let mut by_name = serde_json::Map::new();
+    for (name, value) in headers {
+        let name = String::from_utf8_lossy(name);
+        if !name.starts_with(super::RESERVED_HEADER_PREFIX) {
+            by_name
+                .entry(name)
+                .or_insert_with(|| serde_json::json!(String::from_utf8_lossy(value)));
+        }
+    }
+    by_name.into()
 }
 
 /// Holds a unit or a cycle back for `retry_after_ms`, the gate's own estimate,
@@ -2477,6 +2494,20 @@ mod tests {
             payload: Bytes::from(payload.to_string()),
             schema_id: 0,
         }
+    }
+
+    #[test]
+    fn a_single_record_carries_its_key_and_headers() {
+        let config = consume_config(TEST_KEY_UID, json!({}));
+        let mut one = record("orders.raw", 0, 7, r#"{"kod":"K"}"#);
+        one.key = Some(Bytes::from("lab-1"));
+        one.headers = [("source", "his"), ("source", "copy"), ("tf.internal", "x")]
+            .map(|(k, v)| (Bytes::from(k), Bytes::from(v)))
+            .to_vec();
+        let env = build_envelope(&config, &[one], &[json!({"kod": "K"})]);
+        assert_eq!(env.payload, FlowValue::Json(json!({"kod": "K"})));
+        assert_eq!(env.meta["bus_key"], json!("lab-1"));
+        assert_eq!(env.meta["bus_headers"], json!({"source": "his"}));
     }
 
     /// No-op `ReactorFlowDispatch` for `reconcile` tests - they only care

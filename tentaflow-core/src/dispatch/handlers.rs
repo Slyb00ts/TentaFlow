@@ -193,8 +193,66 @@ fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), P
                 );
             }
         }
-        ProtocolError::bad_request(format!("flow validation failed: {}", e))
+        rule_refusal(&parsed, &e)
+            .unwrap_or_else(|| ProtocolError::bad_request(format!("flow validation failed: {e}")))
     })
+}
+
+/// A condition rule or an expression refused at save, with the block named by
+/// its label and in the words the Builder localises.
+fn rule_refusal(
+    flow: &crate::flow_engine::types::FlowDefinition,
+    error: &crate::flow_engine::dispatcher::FlowSaveValidationError,
+) -> Option<ProtocolError> {
+    use crate::flow_engine::dispatcher::FlowSaveValidationError as Refusal;
+    use crate::flow_engine::node_adapters::condition::RuleError;
+    let (node_id, kind, mut params) = match error {
+        Refusal::ConditionRule { node_id, error } => match error {
+            RuleError::UnknownOperator(operator) => (
+                node_id,
+                "condition_operator",
+                serde_json::json!({"operator": operator}),
+            ),
+            RuleError::InvalidPattern { pattern, .. } => (
+                node_id,
+                "condition_pattern",
+                serde_json::json!({"pattern": pattern}),
+            ),
+            // An unfinished block is saved as it is.
+            RuleError::MissingValue { .. } => return None,
+            RuleError::NotComparable { value, .. } => (
+                node_id,
+                "condition_value",
+                serde_json::json!({"value": value}),
+            ),
+        },
+        Refusal::Expression {
+            node_id,
+            expression,
+            unknown_name,
+            ..
+        } => match unknown_name {
+            Some(name) => (
+                node_id,
+                "expression_name",
+                serde_json::json!({"expression": expression, "name": name}),
+            ),
+            None => (
+                node_id,
+                "expression_syntax",
+                serde_json::json!({"expression": expression}),
+            ),
+        },
+        _ => return None,
+    };
+    let node = flow.nodes.iter().find(|n| &n.id == node_id)?;
+    params["node"] = node_label(node).into();
+    Some(sa_error(
+        ProtocolErrorCode::BadRequest,
+        kind,
+        params,
+        format!("flow validation failed: {error}"),
+    ))
 }
 
 /// One `bus_consume` node's service-account binding: the identity, the topic
@@ -277,7 +335,7 @@ fn diff_service_account_bindings(before: Option<&str>, now: Option<&str>) -> Bin
     }
 }
 
-/// A refusal of a service-account binding. The English `message` stands alone;
+/// A refused save the author can put right. The English `message` stands alone;
 /// the trailing `[sa:<kind> <json params>]` is what the Builder localises (the
 /// `flows_config.sa_error.<kind>` strings), so a person sees the node by its
 /// label and the key by its name, in their own language.

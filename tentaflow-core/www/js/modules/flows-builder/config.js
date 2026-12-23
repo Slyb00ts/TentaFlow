@@ -14,6 +14,7 @@ import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals
 import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-consumer.js';
 import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic.js';
 import { bindCondition, conditionForm } from '/js/modules/flows-builder/condition.js';
+import { celPath, knownFields, loadPatternFields, messageFields, messageOrigin, readMessageFields } from '/js/modules/flows-builder/message-fields.js';
 import { bindProtection, fixedSetting, protectionForm, protectionMismatches, protectionPatch, protectionPort } from '/js/modules/flows-builder/data-protection.js';
 import { consumerLabel } from '/js/modules/tentabus/format.js';
 import '/js/components/tf-input.js';
@@ -38,6 +39,12 @@ const TYPING_REST_MS = 5000;
 
 const RETRY_POLICY_KEYS = ['retryAttempts', 'retryDelaySeconds', 'retryBackoff', 'retryFactorPercent', 'retryMaxDelaySeconds'];
 const PROCESS_RETRY_MAX_ATTEMPTS = PROCESS_RETRY_LIMITS.attempts;
+
+// The config key of each block that is an expression over the message.
+const FIELD_EXPRESSIONS = { condition: 'expression', bus_transform: 'expression', bus_publish: 'key', map: 'items' };
+// Fields named in one line before the rest is left to the list of the picker.
+const FIELDS_IN_LINE = 20;
+const MESSAGE_FIELDS = '<div class="fb-field" data-role="message-fields"></div>';
 
 // Hardcoded prompt/config fields per harness node type (Part 4-5). Backend reads
 // these from `node.config`; an empty value means "use the built-in default".
@@ -1877,7 +1884,11 @@ export class FlowConfig {
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
     const isCondition = n.type === 'condition' && !!props.operator;
-    if (isCondition) html += conditionForm(n.config, schema, (key, needed) => this._renderField(key, props[key], n.config?.[key], needed));
+    if (isCondition) {
+      html += MESSAGE_FIELDS + conditionForm(n.config, schema, (key, needed) => (key === 'field'
+        ? this._renderFieldPicker(key, props[key], n.config?.[key])
+        : this._renderField(key, props[key], n.config?.[key], needed)));
+    }
 
     for (const key of isCondition ? [] : keys) {
       if (harnessKeys.has(key)) continue;
@@ -1886,6 +1897,7 @@ export class FlowConfig {
       const value = n.config?.[key];
       html += this._renderField(key, def, value, required.includes(key));
       html += this._renderBusConsumeNote(key);
+      if (FIELD_EXPRESSIONS[n.type] === key) html += MESSAGE_FIELDS;
     }
 
     for (const f of harness) {
@@ -2003,7 +2015,11 @@ export class FlowConfig {
     }
 
     if (Array.isArray(def.enum)) {
-      const opts = def.enum.map((opt) => {
+      // A value saved elsewhere that the list does not have is shown as such,
+      // never as if another option were chosen.
+      const known = curVal === '' || def.enum.some((opt) => String(typeof opt === 'object' ? opt.value : opt) === String(curVal));
+      const stray = known ? [] : [{ value: curVal, label: I18n.t('flows_config.enum_unsupported', { value: curVal }) }];
+      const opts = [...def.enum, ...stray].map((opt) => {
         const v = typeof opt === 'object' ? opt.value : opt;
         const l = typeof opt === 'object' ? (opt.label_key ? I18n.t(opt.label_key) : opt.label) : opt;
         const sel = String(curVal) === String(v) ? 'selected' : '';
@@ -2244,7 +2260,86 @@ export class FlowConfig {
     const graph = this.opts.getCanvas?.();
     if (!this.node || !graph || this.mode === 'bpmn') return;
     this._refreshRouteWarnings(graph);
+    this._refreshMessageFields(graph);
     this.root.querySelectorAll('[data-suggest-source]').forEach((el) => this._fillSuggestions(el, this.node, graph));
+  }
+
+  /** A field of the message: one of those it has at this place of the flow, or any other name. */
+  _renderFieldPicker(key, def, value) {
+    return `
+      <div class="fb-field">
+        <tf-combobox free-input keep-typed data-bind="${escapeAttr(key)}" data-type="string" data-role="field-options"
+          label="${escapeAttr(`${I18n.t(def.title_key)} *`)}" value="${escapeAttr(String(value ?? ''))}"></tf-combobox>
+      </div>`;
+  }
+
+  // The fields open to this block, and for a topic the way to learn more of them.
+  // `status` tells how reading the messages went; without one the last word stays.
+  _refreshMessageFields(graph, status) {
+    const host = this.root.querySelector('[data-role="message-fields"]');
+    if (!host) return;
+    if (status !== undefined) host.dataset.status = status;
+    const { shaper, entry } = messageOrigin(this.node.id, graph.nodes, graph.edges);
+    const known = entry && knownFields(entry);
+    const fields = messageFields({ shaper, entry }, known, this._declaredVariables());
+    if (entry?.type === 'bus_consume' && !known) this._askPattern(host, entry);
+    const readable = shaper?.type === 'bus_consume' && shaper.config?.topic && !this.readOnly;
+    const shown = JSON.stringify([fields, readable, host.dataset.status]);
+    // Drawn again only when it changed: the list may be open under the cursor.
+    if (host.dataset.shown === shown) return;
+    host.dataset.shown = shown;
+
+    // An example must work when it is copied, so it names a field this flow has.
+    const example = (fields.find(({ path }) => path[0] === 'payload' && path.length > 1) ?? { path: ['payload'] }).path;
+    const picker = this.root.querySelector('[data-role="field-options"]');
+    if (picker) {
+      picker.setAttribute('placeholder', example.join('.'));
+      picker.options = fields.map(({ path, note }) => ({
+        value: path.join('.'),
+        label: path.join('.'),
+        description: note ? I18n.t(`flows_config.message_fields.note_${note}`) : '',
+      }));
+    }
+    const placeholder = { condition: `${celPath(example)} == 'ok'`, bus_transform: `{'wynik': ${celPath(example)}}` }[this.node.type];
+    if (placeholder) this.root.querySelector('[data-bind="expression"]')?.setAttribute('placeholder', placeholder);
+
+    const names = fields.slice(0, FIELDS_IN_LINE).map(({ path }) => celPath(path)).join(', ');
+    const lines = [
+      fields.length ? I18n.t('flows_config.message_fields.available', { fields: fields.length > FIELDS_IN_LINE ? `${names}…` : names })
+        : I18n.t('flows_config.message_fields.connect'),
+      host.dataset.status,
+    ].filter(Boolean);
+    host.innerHTML = `${lines.map((line) => `<div class="fb-field-hint">${escapeHtml(line)}</div>`).join('')}
+      ${readable ? `<div><tf-button variant="ghost" size="sm" icon="eye" data-action="read-fields" title="${escapeAttr(I18n.t('flows_config.message_fields.read_audit'))}">${escapeHtml(I18n.t('flows_config.message_fields.read'))}</tf-button></div>` : ''}`;
+    host.querySelector('[data-action="read-fields"]')?.addEventListener('click', (event) => this._readMessageFields(host, event.currentTarget, shaper));
+  }
+
+  // The pattern of the topic is asked for once per form and topic. Without it the
+  // author still has the button and the free text.
+  _askPattern(host, consume) {
+    const topic = JSON.stringify([consume.config?.instance_id, consume.config?.topic]);
+    if (host.dataset.asked === topic) return;
+    host.dataset.asked = topic;
+    loadPatternFields(consume).then(
+      () => { if (host.isConnected) this.refreshContext(); },
+      // eslint-disable-next-line no-console
+      (err) => console.warn('[fb-config] message pattern load failed:', err),
+    );
+  }
+
+  async _readMessageFields(host, button, consume) {
+    button.setAttribute('disabled', '');
+    let status;
+    try {
+      const { messages, readable } = await readMessageFields(consume);
+      status = messages === 0 ? I18n.t('flows_config.message_fields.none')
+        : readable === 0 ? I18n.t('flows_config.message_fields.not_json') : '';
+    } catch (err) {
+      status = I18n.t('flows_config.message_fields.failed', { error: err.message });
+    }
+    if (!host.isConnected) return;
+    this._refreshMessageFields(this.opts.getCanvas(), status);
+    host.querySelector('[data-action="read-fields"]')?.removeAttribute('disabled');
   }
 
   // Protected data on its way to a model or a topic other than the approved one.

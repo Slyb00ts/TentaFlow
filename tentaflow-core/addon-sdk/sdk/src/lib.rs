@@ -5464,6 +5464,15 @@ pub fn node_resources_get(node_id: &str) -> Result<NodeResources, AbiError> {
 // Alokator pamieci WASM - eksportowany dla hosta
 // =============================================================================
 
+/// The wire revision this SDK speaks, as the custom section the server reads
+/// before it admits a module. It sits next to `alloc` on purpose: the linker
+/// takes from a library only the object files something needs, and the exported
+/// `alloc` makes it take this one.
+#[cfg(all(target_arch = "wasm32", not(feature = "client")))]
+#[used]
+#[link_section = "tentaflow.wire_rev"]
+static WIRE_REV: [u8; 4] = (tentaflow_sdk_spec::ADDON_WIRE_REV as u32).to_le_bytes();
+
 /// Alokuje bufor w pamieci guest WASM.
 /// Eksportowane jako funkcja WASM "alloc" dla hosta. The client build has
 /// `tentaflow_client_alloc` / `tentaflow_client_free` instead.

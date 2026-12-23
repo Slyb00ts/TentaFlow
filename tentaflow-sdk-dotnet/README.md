@@ -97,6 +97,35 @@ complete template, including `Directory.Build.rsp` and `nuget.config`):
 </ItemGroup>
 ```
 
+### An addon outside this repository
+
+Use the TentaFlow sources of the version your server runs: the addon and the
+server must speak the same wire revision, which the publish step writes into
+the module.
+
+1. Copy `tentaflow-core/addons/hello-dotnet/` to a folder of your own.
+2. Put a `Directory.Build.props` beside the `.csproj`. It brings the compiler
+   packages and the wire revision:
+
+   ```xml
+   <Project>
+     <Import Project="/path/to/TentaFlow/tentaflow-core/addons/Directory.Build.props" />
+   </Project>
+   ```
+
+3. In the `.csproj`, point `ProjectReference` at
+   `/path/to/TentaFlow/tentaflow-sdk-dotnet/TentaFlow.Sdk/TentaFlow.Sdk.csproj`.
+4. In `manifest.toml`, give the addon its own `id` and `name`.
+5. Publish as above, copy `publish/<Assembly>.wasm` to `addon.wasm` and pack it
+   with the manifest, both at the top level of the archive:
+
+   ```bash
+   zip my-addon.zip manifest.toml addon.wasm
+   ```
+
+6. In the console: Addons, "Install from ZIP", then install it from the catalog
+   and enable it.
+
 ## SDK surface
 
 - `AddonBase` / `AddonRuntime` - lifecycle dispatch behind the wasm exports.

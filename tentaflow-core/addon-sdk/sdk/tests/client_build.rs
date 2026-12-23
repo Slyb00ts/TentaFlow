@@ -40,7 +40,7 @@ struct Modules {
 }
 
 fn template_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../template")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../template-bundled")
 }
 
 /// Both modules of the template, built once per test binary. The server
@@ -91,6 +91,52 @@ fn modules() -> &'static Modules {
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+/// What an author outside this repository does: the template copied elsewhere,
+/// built with plain cargo, no step of the Core build. The module must pass the
+/// same admission "Zainstaluj z ZIP" runs.
+#[test]
+fn template_built_on_its_own_is_admitted() {
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let template = sdk.join("../template");
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("addon-template-standalone");
+    let copy = target.join("my-addon");
+    std::fs::create_dir_all(copy.join("src")).unwrap();
+    std::fs::copy(template.join("src/lib.rs"), copy.join("src/lib.rs")).unwrap();
+    let manifest = std::fs::read_to_string(template.join("Cargo.toml")).unwrap();
+    let here = format!("path = {:?}", sdk.display().to_string());
+    assert!(manifest.contains("path = \"../sdk\""));
+    std::fs::write(
+        copy.join("Cargo.toml"),
+        manifest.replace("path = \"../sdk\"", &here),
+    )
+    .unwrap();
+    // The versions this workspace already has, so the build needs no network.
+    std::fs::copy(sdk.join("../../../Cargo.lock"), copy.join("Cargo.lock")).unwrap();
+    for profile in ["dev", "release"] {
+        let status = Command::new("cargo")
+            .args([
+                "build",
+                "--offline",
+                "--target",
+                "wasm32-wasip1",
+                "--profile",
+                profile,
+            ])
+            .current_dir(&copy)
+            .env("CARGO_TARGET_DIR", &target)
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .status()
+            .expect("cargo");
+        assert!(status.success(), "{profile} build failed");
+        let dir = if profile == "dev" { "debug" } else { profile };
+        let module =
+            std::fs::read(target.join(format!("wasm32-wasip1/{dir}/my_addon.wasm"))).unwrap();
+        check::reject_external_code(&module).unwrap();
+        check::validate_server(&module, &[]).unwrap_or_else(|e| panic!("{profile}: {e}"));
+    }
 }
 
 #[test]
