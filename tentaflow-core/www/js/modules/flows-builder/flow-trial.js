@@ -204,7 +204,7 @@ export class FlowTrial {
     const { host, outcome, waiting, working } = this;
     const picked = this.steps.get(this.picked);
     const [title, body, texts] = picked ? this._behind(picked) : outcome ? this._over(outcome) : waiting && !this.stopping ? this._before(waiting) : this._moving(working);
-    const step = picked ?? (outcome ? null : waiting ?? (this.free ? null : working));
+    const step = picked ?? (outcome || this.stopping ? null : waiting ?? (this.free ? null : working));
     const node = step && this.canvas.node(step.nodeId);
     const kind = node ? getNodeName(node.type, this.canvas.templates.get(node.type)?.label) : '';
     host.innerHTML = panelHtml({ icon: 'play', type: I18n.t('bpmn.trial_kind'), menu: false, title, sub: kind === title ? '' : escapeHtml(kind),
