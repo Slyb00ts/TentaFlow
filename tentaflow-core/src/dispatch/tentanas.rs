@@ -152,10 +152,7 @@ fn gate_admin(ctx: &HandlerContext) -> Result<Gate, ProtocolError> {
     let g = gate(ctx, PERM_ADMIN)?;
     let is_org_admin = ctx.org_context.as_ref().is_some_and(|o| o.has("org.admin"));
     if !is_org_admin {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "org Admin role required",
-        ));
+        return Err(super::no_right("org Admin role required"));
     }
     Ok(g)
 }

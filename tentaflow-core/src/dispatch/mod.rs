@@ -55,6 +55,7 @@ pub mod ml_studio;
 pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
+pub mod model_register;
 pub(crate) mod model_rights;
 pub(crate) mod read_rights;
 pub mod org_structure;
@@ -84,6 +85,7 @@ pub mod tentanas;
 pub mod tentaquant;
 pub mod tentavm;
 pub mod documents;
+pub mod prompts;
 pub mod text_rules;
 pub mod token_usage;
 pub mod ui_lanes;
@@ -255,6 +257,22 @@ pub fn all_handlers() -> impl Iterator<Item = &'static HandlerMeta> {
 
 const PASSWORD_CHANGE_REQUIRED: &str = "password change required";
 
+/// The reason of a refusal that says no more than that the person lacks the
+/// right. The console knows what it asked for and says it in words.
+const NO_RIGHT: &str = "no_right";
+
+/// Refuses a person who lacks a right; `message` names it for the log.
+pub(crate) fn no_right(message: impl Into<String>) -> ProtocolError {
+    ProtocolError::new(ProtocolErrorCode::PolicyDenied, message).because(NO_RIGHT, [("", ""); 0])
+}
+
+/// Refuses a person whom not an administrator but the owner of the project or
+/// the workspace can let do this.
+pub(crate) fn ask_owner(message: impl Into<String>) -> ProtocolError {
+    ProtocolError::new(ProtocolErrorCode::PolicyDenied, message)
+        .because("ask_owner", [("", ""); 0])
+}
+
 /// Writes in the audit log that this session was refused `operation`. An answer
 /// that is no refusal of a right is left out, also the one that only sends the
 /// person to change their password first.
@@ -269,7 +287,7 @@ pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &Prot
     let (user, reason) = match &ctx.session {
         SessionAuth::UserSession { user_id, .. } => (
             Some(uuid::Uuid::from_bytes(*user_id).to_string()),
-            "no_right",
+            NO_RIGHT,
         ),
         _ => (None, "not_signed_in"),
     };
@@ -406,13 +424,10 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
     };
 
     if !handler.required_auth.session_satisfies(&ctx.session) {
-        let error = ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!(
-                "{} requires {:?} session",
-                variant_name, handler.required_auth
-            ),
-        );
+        let error = no_right(format!(
+            "{} requires {:?} session",
+            variant_name, handler.required_auth
+        ));
         record_refusal(ctx, variant_name, &error);
         return (MessageBody::Error(error), true);
     }
@@ -1329,10 +1344,32 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         MessageBody::FlowDeleteResponse { .. } => "FlowDeleteResponse",
         MessageBody::FlowExecutionsListRequest { .. } => "FlowExecutionsListRequest",
         MessageBody::FlowExecutionsListResponse { .. } => "FlowExecutionsListResponse",
-        MessageBody::PromptListRequest => "PromptListRequest",
-        MessageBody::PromptListResponse { .. } => "PromptListResponse",
-        MessageBody::PromptDetailRequest { .. } => "PromptDetailRequest",
-        MessageBody::PromptDetailResponse(_) => "PromptDetailResponse",
+        MessageBody::PromptsBody(p) => match p {
+            tentaflow_protocol::PromptsPayload::ListRequest => "PromptsListRequest",
+            tentaflow_protocol::PromptsPayload::ListResponse { .. } => "PromptsListResponse",
+            tentaflow_protocol::PromptsPayload::GetRequest { .. } => "PromptsGetRequest",
+            tentaflow_protocol::PromptsPayload::GetResponse { .. } => "PromptsGetResponse",
+            tentaflow_protocol::PromptsPayload::VersionRequest { .. } => "PromptsVersionRequest",
+            tentaflow_protocol::PromptsPayload::VersionResponse { .. } => "PromptsVersionResponse",
+            tentaflow_protocol::PromptsPayload::SaveRequest { .. } => "PromptsSaveRequest",
+            tentaflow_protocol::PromptsPayload::RestoreRequest { .. } => "PromptsRestoreRequest",
+            tentaflow_protocol::PromptsPayload::SavedResponse { .. } => "PromptsSavedResponse",
+            tentaflow_protocol::PromptsPayload::OutdatedResponse { .. } => "PromptsOutdatedResponse",
+            tentaflow_protocol::PromptsPayload::DeleteRequest { .. } => "PromptsDeleteRequest",
+            tentaflow_protocol::PromptsPayload::DeleteResponse { .. } => "PromptsDeleteResponse",
+        },
+        MessageBody::ModelRegisterBody(p) => match p {
+            tentaflow_protocol::model_register::Payload::ListRequest => "ModelRegisterListRequest",
+            tentaflow_protocol::model_register::Payload::ListResponse { .. } => {
+                "ModelRegisterListResponse"
+            }
+            tentaflow_protocol::model_register::Payload::GetRequest { .. } => {
+                "ModelRegisterGetRequest"
+            }
+            tentaflow_protocol::model_register::Payload::GetResponse { .. } => {
+                "ModelRegisterGetResponse"
+            }
+        },
         MessageBody::DeploymentBody(p) => match p {
             tentaflow_protocol::DeploymentPayload::ReqStart(_) => "ServiceManifestDeployRequest",
             tentaflow_protocol::DeploymentPayload::ResStart(_) => "ServiceManifestDeployResponse",

@@ -151,20 +151,14 @@ pub(crate) fn require_project(
 ) -> Result<(ProjectRecord, ProjectAccessWire), ProtocolError> {
     let (record, access) = require_project_access(ctx, org, project_id)?;
     if !access.allows(area, minimum) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "project area access denied",
-        ));
+        return Err(super::ask_owner("project area access denied"));
     }
     Ok((record, access))
 }
 
 fn require_project_admin(access: &ProjectAccessWire) -> Result<(), ProtocolError> {
     if !access.can_manage_members {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "project administration required",
-        ));
+        return Err(super::ask_owner("project administration required"));
     }
     Ok(())
 }
@@ -181,20 +175,14 @@ pub(crate) fn require_task_access(
 ) -> Result<(ProjectRecord, ProjectAccessWire), ProtocolError> {
     let (record, access) = require_project_access(ctx, org, project_id)?;
     if !task_access(&access, minimum) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "project task access denied",
-        ));
+        return Err(super::ask_owner("project task access denied"));
     }
     Ok((record, access))
 }
 
 fn require_owner(access: &ProjectAccessWire) -> Result<(), ProtocolError> {
     if !access.is_owner {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "project ownership required",
-        ));
+        return Err(super::ask_owner("project ownership required"));
     }
     Ok(())
 }
@@ -899,10 +887,7 @@ fn authorized_scope(
         match operation {
             ProjectScopeOperation::Archive => require_owner(&access)?,
             ProjectScopeOperation::Export if !access.project_admin => {
-                return Err(ProtocolError::new(
-                    ProtocolErrorCode::PolicyDenied,
-                    "project export access denied",
-                ))
+                return Err(super::ask_owner("project export access denied"))
             }
             ProjectScopeOperation::Export => {}
         }
@@ -2946,10 +2931,7 @@ fn project_create_v1(
             || repository::has_creator_grant(&org.user_id, &org.org_id)
                 .map_err(|e| db_error("creator_grant", e))?;
         if !can_create {
-            return Err(ProtocolError::new(
-                ProtocolErrorCode::PolicyDenied,
-                "project creation requires a creator grant",
-            ));
+            return Err(super::no_right("project creation requires a creator grant"));
         }
     }
     let inherit_modules = inherit_modules.unwrap_or(parent_id.is_some());
@@ -3338,10 +3320,7 @@ fn member_candidates_v1(
                 || repository::has_creator_grant(&org.user_id, &org.org_id)
                     .map_err(|e| db_error("creator_grant", e))?;
             if !can_create {
-                return Err(ProtocolError::new(
-                    ProtocolErrorCode::PolicyDenied,
-                    "project creation requires a creator grant",
-                ));
+                return Err(super::no_right("project creation requires a creator grant"));
             }
             std::iter::once(org.user_id.clone()).collect()
         }
@@ -12340,10 +12319,7 @@ fn project_export_start_v1(
     // was archived - so `require_active` deliberately does not apply here.
     let (record, _access) = require_project_access(ctx, org, project_id)?;
     if !_access.project_admin {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "project export access denied",
-        ));
+        return Err(super::ask_owner("project export access denied"));
     }
     let nodes = authorized_scope(ctx, project_id, scope, ProjectScopeOperation::Export)?;
     archive::reap_export_archives();
@@ -12428,10 +12404,7 @@ pub(crate) fn require_archive_job_access(
     for project_id in &job.scope_project_ids {
         let (_, access) = require_project_access(ctx, org, project_id)?;
         if !job.export_ref.is_empty() && !access.project_admin {
-            return Err(ProtocolError::new(
-                ProtocolErrorCode::PolicyDenied,
-                "project export access denied",
-            ));
+            return Err(super::ask_owner("project export access denied"));
         }
     }
     Ok(())
@@ -12445,10 +12418,7 @@ fn project_export_status_v1(
     let org = require_read(ctx)?;
     let (_record, _access) = require_project_access(ctx, org, project_id)?;
     if !_access.project_admin {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "project export access denied",
-        ));
+        return Err(super::ask_owner("project export access denied"));
     }
     // Authorize on the job's stored owner - never on the bare job id.
     let job = archive::job(job_id)
@@ -12507,10 +12477,7 @@ pub(crate) fn require_import_grant(ctx: &HandlerContext) -> Result<&OrgContext, 
         || repository::has_creator_grant(&org.user_id, &org.org_id)
             .map_err(|e| db_error("creator_grant", e))?;
     if !can_create {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "importing a project requires a creator grant",
-        ));
+        return Err(super::no_right("importing a project requires a creator grant"));
     }
     Ok(org)
 }

@@ -1627,6 +1627,7 @@ pub fn build_head_serve_cmd(
         gid_index,
         speculative_num_tokens: None,
         generation_config_json: None,
+        requested_by: None,
         config_json: service_cfg,
     };
 
@@ -1761,6 +1762,7 @@ pub async fn stop_distributed(
     db: &crate::db::DbPool,
     ports: std::sync::Arc<crate::services::ports::PortAllocator>,
     deployment_cluster_id: &str,
+    by: &crate::model_history::By,
 ) -> (Vec<i64>, Vec<String>) {
     let mut errors: Vec<String> = Vec::new();
 
@@ -1832,7 +1834,7 @@ pub async fn stop_distributed(
             errors.push(format!("stop service {} nieudany: {}", svc.id, e));
         }
         match db.write() {
-            Ok(conn) => match crate::services_repo::services::delete(&conn, svc.id) {
+            Ok(conn) => match crate::services_repo::services::delete(&conn, svc.id, by) {
                 Ok(()) => removed_ids.push(svc.id),
                 Err(e) => errors.push(format!("delete service {} nieudany: {}", svc.id, e)),
             },
@@ -1868,6 +1870,7 @@ mod tests {
             gid_index: 3,
             speculative_num_tokens: None,
             generation_config_json: None,
+            requested_by: None,
             config_json: String::new(),
         }
     }

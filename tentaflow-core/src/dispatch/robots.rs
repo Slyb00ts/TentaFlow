@@ -462,10 +462,7 @@ pub fn robots_geo_anchor_set(
     };
     let org = require_org(ctx)?;
     if !org.has(PERM_ROBOT_TELEMETRY) {
-        return Err(ProtocolError::new(
-            tentaflow_protocol::ProtocolErrorCode::PolicyDenied,
-            "robot.telemetry permission required",
-        ));
+        return Err(super::no_right("robot.telemetry permission required"));
     }
     let local_node_id = ctx.state.local_node_id.to_string();
     if !local_robot_in_org(&org.org_id, &payload.robot_id, &local_node_id) {
@@ -526,10 +523,7 @@ pub fn robots_geo_anchor_get(
     };
     let org = require_org(ctx)?;
     if !org.has(PERM_ROBOT_TELEMETRY) {
-        return Err(ProtocolError::new(
-            tentaflow_protocol::ProtocolErrorCode::PolicyDenied,
-            "robot.telemetry permission required",
-        ));
+        return Err(super::no_right("robot.telemetry permission required"));
     }
     let local_node_id = ctx.state.local_node_id.to_string();
     if !local_robot_in_org(&org.org_id, &payload.robot_id, &local_node_id) {

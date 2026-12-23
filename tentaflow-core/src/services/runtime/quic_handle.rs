@@ -10,8 +10,6 @@ use crate::config::RouterConfig;
 use crate::error::Result;
 use crate::services::backend::BackendClient;
 
-use crate::prompt_registry::{create_shared_registry, SharedPromptRegistry};
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{watch, RwLock};
@@ -244,9 +242,6 @@ pub struct ServiceManager {
     /// shutdown i zamknac swoje loopy bez zostawiania otwartych portow.
     pub shutdown_rx: watch::Receiver<bool>,
 
-    /// Prompt Registry dla KV cache
-    pub prompt_registry: SharedPromptRegistry,
-
     /// V2 mesh services registry (`services::mesh_registry::MeshServicesRegistry`),
     /// shared with `AppState` and the supervisor. Required by
     /// `live_handles.get_for_model(model, &registry)` lookups.
@@ -282,14 +277,8 @@ pub struct ServiceManager {
 impl ServiceManager {
     /// Tworzy ServiceManager i NATYCHMIAST zwraca.
     /// Wszystkie polaczenia QUIC sa uruchamiane w background taskach.
-    pub fn new(config: Arc<RouterConfig>, db_pool: Option<crate::db::DbPool>) -> Result<Self> {
+    pub fn new(config: Arc<RouterConfig>) -> Result<Self> {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-
-        let prompt_registry = create_shared_registry(db_pool);
-        info!(
-            "PromptRegistry: Zaladowano {} promptow",
-            prompt_registry.all_ids().len()
-        );
 
         info!("ServiceManager: Inicjalizacja (non-blocking, snapshot-driven)...");
 
@@ -299,7 +288,6 @@ impl ServiceManager {
             local_inference_models: dashmap::DashMap::new(),
             shutdown_tx,
             shutdown_rx,
-            prompt_registry,
             mesh_services_registry: parking_lot::RwLock::new(None),
             reverse_router: parking_lot::RwLock::new(None),
             meeting_bots: dashmap::DashMap::new(),

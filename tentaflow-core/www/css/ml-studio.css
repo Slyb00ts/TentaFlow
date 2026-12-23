@@ -673,6 +673,7 @@
   font-size: 11.5px;
   color: var(--text-3);
 }
+p.ml-studio-section-sub { margin-bottom: 12px; }
 
 /* ---------- Pasek właściciela / roli na karcie + akcja Udostępnij ---------- */
 

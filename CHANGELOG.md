@@ -138,7 +138,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   przesunął godzinę, żeby to nadrobić.
 - Paczka konfiguracji ma nowy format. Plik ze starszej wersji TentaFlow da się tu
   wczytać, ale starsza wersja nie przyjmie pliku zapisanego przez tę.
-
 - Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
   prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v256 (`previous_access`)
   zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
@@ -237,6 +236,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### ML Studio i modele
 
+- Ekran „Modele” opowiada historię modelu od danych do wycofania: import,
+  trening, strojenie, ocena, eksport, wdrożenie, publikacja i wycofanie, z osobą,
+  datą, algorytmem, ustawieniami, wynikami i wersją danych. Program zapisuje ją
+  sam przy tych czynnościach. Dane zmienione albo usunięte po treningu zostają
+  w historii z taką uwagą. Usunięcie usługi albo projektu nie kasuje historii,
+  a historia przechodzi na sparowane węzły.
+- Ekran wymaga prawa `models.registry.read`. Modele wytrenowane i uruchomione
+  przed aktualizacją dostają historię odtworzoną z tego, co było zapisane; gdy
+  nie wiadomo, kto coś zrobił, historia mówi to wprost.
+- Projekt dostrajania LLM ma zakładkę „Ewaluacja”: wyniki po treningu obok
+  wyniku modelu bazowego na tych samych pytaniach. Wynik bazowy mają treningi
+  rozpoczęte po aktualizacji obrazu treningowego.
 - Przeglądający w projekcie ML Studio tylko ogląda. Eksport, wdrożenie, rozmowa
   próbna, publikacja i usunięcie modelu, zapis oznaczeń i próbne rozpoznawanie
   wymagają roli właściciela albo edytora. Konto z samym prawem do oglądania
@@ -389,6 +400,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### TentaBus
 
+- Hasło mostka zapamiętuje adres, do którego je wpisano, i trafia tylko tam. Gdy
+  ktoś zmienił adres mostka, drugi serwer mógł przez chwilę znać już nowy adres,
+  a jeszcze nie wiedzieć o skasowaniu hasła, i wysłać stare hasło pod nowy adres
+  (v265).
 - Replikacja partycji między węzłami: lider wybierany z epokami i trwałą
   obietnicą głosu, zestawy kopii i ich zmiana zapisywana w ledgerze, węzeł
   opuszczający zestaw czeka, aż pozostałe kopie znają nowy skład, a nowy lider
@@ -475,6 +490,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   tego, co ktoś zmienił po otwarciu podglądu. Zaimportowany przepływ i alias modelu
   działają od razu. Wcześniej stara wersja przepadała, a nowa zaczynała działać
   dopiero po ponownym uruchomieniu serwera.
+- Ekran „Prompty” pozwala tworzyć, zmieniać, kopiować i usuwać polecenia dla
+  modeli. Każdy zapis to nowa wersja: kto, kiedy i co zmienił. Dwie wersje widać
+  obok siebie, a starszą można przywrócić. „Wypróbuj” zadaje to samo pytanie
+  dwóm wersjom albo dwóm modelom według tych samych zasad ochrony danych co
+  Chat. Prompty i ich historia przechodzą na sparowane węzły.
+- Blok „Model LLM” wskazuje prompt z biblioteki i jego wersję. Nowo wybrany
+  prompt zostaje przy wersji z chwili wyboru, więc cudza zmiana nie zmieni
+  działającego przepływu; „Zawsze najnowsza” trzeba wybrać. Miejsca w nawiasach
+  klamrowych, na przykład `{odbiorca}`, wypełnia się w bloku albo ze zmiennych
+  przepływu.
+- Promptu, którego używa przepływ albo opublikowany proces, nie da się usunąć;
+  ekran mówi, gdzie jest używany. Przepływu z usuniętym promptem albo wersją nie
+  da się zapisać.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,
@@ -491,7 +519,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
   i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na
   liście osób. Ostatniemu czynnemu administratorowi nie da się odebrać roli.
-- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi.
+- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi, także
+  usługi zewnętrzne (bez haseł) i harmonogramy (bez danych dla uruchomień).
   Niczego nie zmienia i nie wchodzi do modułów. W dzienniku ma nową kartę
   „Operacje na plikach (S3)”: kto, kiedy, skąd, jaka operacja, bucket i wynik.
   Zamiast nazwy pliku widzi stały skrót z kluczem serwera; pełną nazwę widzi
@@ -519,6 +548,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   i dacie. Na początku nie pokazuje tego, co moduły robią same dla siebie, na
   przykład zapytań do ich baz; filtr „Wszystkie, także techniczne” to włącza.
   Zapis tego samego prawa drugi raz nie tworzy wpisu.
+- Odmowa mówi zwykłym zdaniem, w której części programu brakuje prawa i kogo
+  o nie poprosić: administratora albo właściciela projektu. Tak samo nazywa
+  odmowy dziennik audytu, także w procesach, kamerach, maszynach wirtualnych
+  i na własnym koncie. Wcześniej widać było nazwę techniczną po angielsku.
 - Komputer, przy którym nikogo nie ma, wylogowuje się sam. Czas ustawia
   administrator w „Użytkownikach” na karcie „Logowanie”. Nowa instalacja zaczyna
   od 30 minut, istniejąca ma to wyłączone. Minutę wcześniej pojawia się pytanie

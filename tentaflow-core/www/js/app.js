@@ -42,6 +42,7 @@ import MyWorkScreen from '/js/modules/my-work.js';
 import FlowBuilderScreen from '/js/modules/flows-builder.js';
 import ChatScreen from '/js/modules/chat.js';
 import PromptsScreen from '/js/modules/prompts.js';
+import ModelsScreen from '/js/modules/models.js';
 import RulesScreen from '/js/modules/rules.js';
 import DocumentsScreen from '/js/modules/documents.js';
 import UsersScreen from '/js/modules/users.js';
@@ -135,7 +136,6 @@ const ADMIN_NAV = [
     items: [
       { id: 'mesh', labelKey: 'nav.mesh', icon: 'network', reads: 'system.read' },
       { id: 'clusters', labelKey: 'nav.clusters', icon: 'cluster' },
-      { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt' },
     ],
   },
   {
@@ -143,7 +143,8 @@ const ADMIN_NAV = [
     icon: 'flow',
     items: [
       { id: 'flows', labelKey: 'nav.flows', icon: 'workflow', userVisible: true },
-      { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock' },
+      { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt', userVisible: true, requiresPowerUser: true, reads: 'system.read' },
+      { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock', reads: 'system.read' },
       { id: 'rules', labelKey: 'nav.rules', icon: 'rules' },
       { id: 'documents', labelKey: 'nav.documents', icon: 'file-text' },
     ],
@@ -163,6 +164,7 @@ const ADMIN_NAV = [
     icon: 'management',
     items: [
       { id: 'services', labelKey: 'nav.services', icon: 'services', reads: 'system.read' },
+      { id: 'models', labelKey: 'nav.models', icon: 'model', reads: 'models.registry.read' },
       { id: 'catalog', labelKey: 'nav.catalog', icon: 'catalog' },
       { id: 'settings', labelKey: 'nav.settings', icon: 'settings', reads: 'system.read' },
       { id: 'addons', labelKey: 'nav.addons', icon: 'puzzle' },
@@ -224,6 +226,15 @@ const USER_NAV = [
     ],
   },
 ];
+
+// The menu of one person. Admin is a superset of user: apps first, then admin sections, account last.
+function menuOf(me, { isAdmin, isPowerUser, isAuditor }) {
+  const opens = (it) => !it.requiresPowerUser || isPowerUser || (it.reads && holds(me, it.reads));
+  return (isAdmin
+    ? [APPS_NAV, ...ADMIN_NAV, ...USER_NAV.slice(1)]
+    : [...(isAuditor ? [] : [APPS_NAV]), ...userVisibleAdminSections(me), ...USER_NAV.slice(1)])
+    .map((section) => ({ ...section, items: section.items.filter(opens) }));
+}
 
 // Refusals that speak about the account itself. Any other failure says nothing about the session.
 const SESSION_REFUSED = new Set(['AuthRequired', 'PolicyDenied', 'NotFound']);
@@ -425,14 +436,7 @@ async function renderApp() {
   });
 
   function paint() {
-    // Admin is a superset of user: apps first, then admin sections, account last.
-    const nav = (isAdmin
-      ? [APPS_NAV, ...ADMIN_NAV, ...USER_NAV.slice(1)]
-      : [...(isAuditor ? [] : [APPS_NAV]), ...userVisibleAdminSections(me), ...USER_NAV.slice(1)])
-      .map((section) => ({
-        ...section,
-        items: section.items.filter((it) => !it.requiresPowerUser || isPowerUser),
-      }));
+    const nav = menuOf(me, { isAdmin, isPowerUser, isAuditor });
     const userClass = isAdmin ? 'admin' : isPowerUser ? 'power' : 'user';
     const roleLabel = sessionRole(me);
     const logoutLabel = I18n.t('nav.logout');
@@ -763,6 +767,7 @@ async function renderApp() {
   Router.register('catalog', CatalogScreen);
   Router.register('prompts', PromptsScreen);
   Router.register('my-work', MyWorkScreen);
+  Router.register('models', ModelsScreen);
   Router.register('flows', FlowsScreen);
   Router.register('flow-builder', FlowBuilderScreen);
   Router.register('scheduler', SchedulerScreen);

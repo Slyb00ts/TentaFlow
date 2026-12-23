@@ -18,6 +18,7 @@ use crate::flow_engine::envelope::{
 use crate::flow_engine::node_adapter::{
     ExecutionContext, LlmAdapter, NodeAdapter, PortSpec, StreamProducerAdapter,
 };
+use crate::flow_engine::node_adapters::library_prompt;
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use futures::stream::{BoxStream, StreamExt};
 
@@ -892,6 +893,7 @@ impl NodeAdapter for LlmNodeAdapter {
         let merged = Self::merge_inputs(inputs)?;
         let envelope: &FlowEnvelope = &merged;
 
+        let node = &*library_prompt::as_system_prompt(node, envelope, ctx).await?;
         let request = Self::build_llm_request(node, envelope, ctx)?;
         let budget = request.max_tokens;
         let mut response = Self::execute_chat_with_retry(node, ctx, request).await?;
@@ -1081,6 +1083,8 @@ impl StreamProducerAdapter for LlmNodeAdapter {
         inputs: &[NodeInput],
         ctx: &ExecutionContext,
     ) -> Result<BoxStream<'static, Result<EnvelopeDelta>>> {
+        let envelope = inputs.first().map(|input| &*input.envelope).unwrap_or(&ctx.initial_envelope);
+        let node = &*library_prompt::as_system_prompt(node, envelope, ctx).await?;
         let request = self.prepare_llm_request(node, inputs, ctx);
         let (progress, scope, node_id) = (
             ctx.progress.clone(),
@@ -1103,7 +1107,6 @@ impl StreamProducerAdapter for LlmNodeAdapter {
                 }
             })
             .boxed();
-        let envelope = inputs.first().map(|input| &*input.envelope).unwrap_or(&ctx.initial_envelope);
         let is_doris = Self::is_doris(envelope);
         let dialogue = Self::spoken_avatar(envelope).then(|| Self::dialogue(envelope));
         if !is_doris && dialogue.is_none() {

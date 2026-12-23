@@ -912,7 +912,7 @@ fn handle_prompt_fetch(
     req: tentaflow_protocol::PromptFetchRequest,
 ) -> tentaflow_protocol::ModelResponse {
     use tentaflow_protocol::*;
-    match crate::db::repository::find_prompt(pool, &req.prompt_id, &req.language) {
+    match crate::prompts::store::find(pool, &req.prompt_id, &req.language) {
         Ok(Some(prompt)) => ModelResponse {
             request_id,
             result: ModelResult::PromptFetched(PromptFetchResponse {

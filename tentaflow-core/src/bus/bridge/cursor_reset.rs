@@ -148,9 +148,8 @@ async fn prepare(
             })?;
             let mut secrets: BTreeMap<String, BridgeSecret> = BTreeMap::new();
             for name in SECRET_NAMES {
-                if let Some(secret) =
-                    store::secret_get(&db, &cipher, &instance, &org, &bridge_id, name)
-                        .map_err(|e| MoveError::Internal(e.to_string()))?
+                if let Some(secret) = store::secret_get(&db, &cipher, &row, name)
+                    .map_err(|e| MoveError::Internal(e.to_string()))?
                 {
                     secrets.insert((*name).to_string(), secret);
                 }

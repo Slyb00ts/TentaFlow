@@ -10,8 +10,8 @@ use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
     ApiKeyCreateResponse, ApiKeySummary, AuditEvent, AuthLoginResponse, AuthMeResponse,
     DashboardSnapshot, FlowDetail, FlowExecutionSummary, FlowSummary, HubEngineSummary,
-    MeshPairInitResponse, MeshPeerSummary, MessageBody, ModelDetail, ModelSummary, PromptDetail,
-    PromptSummary, ProtocolError, ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
+    MeshPairInitResponse, MeshPeerSummary, MessageBody, ModelDetail, ModelSummary, ProtocolError,
+    ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
 };
 
 use super::{model_rights, read_rights, subject_rights, HandlerContext};
@@ -21,14 +21,16 @@ use crate::auth::acl;
 use crate::auth::ready_roles::right;
 use crate::auth::sessions;
 use crate::db::{self, repository};
+use crate::model_history::{places, By};
 use crate::project_studio::citations::{DocumentAccess, Withheld};
+use crate::scheduler::store::ScheduledRun;
 
 // =============================================================================
 // Helpery
 // =============================================================================
 
 /// Parsuje SQLite "YYYY-MM-DD HH:MM:SS" lub ISO 8601 do epoch sekund.
-fn parse_ts(s: &str) -> u64 {
+pub(super) fn parse_ts(s: &str) -> u64 {
     if let Ok(t) = chrono::DateTime::parse_from_rfc3339(s) {
         return t.timestamp() as u64;
     }
@@ -51,6 +53,12 @@ pub(super) fn require_user_id(ctx: &HandlerContext) -> Result<[u8; 16], Protocol
             "this operation requires a logged-in user session",
         )),
     }
+}
+
+/// Whom the history of a model names for what this request does.
+pub(super) fn by(ctx: &HandlerContext) -> By {
+    let person = require_user_id(ctx).ok().map(|id| user_id_to_uuid(&id));
+    By::person(&ctx.state.local_node_id, person.as_deref())
 }
 
 /// Session user_id travels the wire as 16 raw UUID bytes; decode them back into
@@ -111,7 +119,7 @@ pub(super) fn invalidate_flow_cache() {
 
 /// Loguje akcje do DB i jednoczesnie broadcastuje AuditEvent do wszystkich
 /// aktywnych WS klientow (Audit screen otrzymuje live update).
-fn audit(
+pub(super) fn audit(
     ctx: &HandlerContext,
     user_id: Option<&str>,
     event_kind: &str,
@@ -331,6 +339,10 @@ fn rule_refusal(
                 serde_json::json!({"expression": expression}),
             ),
         },
+        Refusal::PromptGone { node_id, version } => {
+            let kind = if *version { "prompt_version_gone" } else { "prompt_gone" };
+            (node_id, kind, serde_json::json!({}))
+        }
         _ => return None,
     };
     let node = flow.nodes.iter().find(|n| &n.id == node_id)?;
@@ -2618,7 +2630,7 @@ pub async fn model_delete(
             .db
             .write()
             .map_err(|_| ProtocolError::internal("db pool poisoned"))?;
-        crate::services_repo::services::delete(&conn, service_id).map_err(db_err)?;
+        crate::services_repo::services::delete(&conn, service_id, &by(ctx)).map_err(db_err)?;
         crate::services_repo::services::list_all(&conn)
             .unwrap_or_default()
             .into_iter()
@@ -4721,69 +4733,6 @@ pub fn dashboard_metrics(
 }
 
 // =============================================================================
-// Prompts
-// =============================================================================
-
-/// Prompts go into the blocks of a flow: whoever builds flows picks from them.
-fn require_builder(ctx: &HandlerContext) -> Result<(), ProtocolError> {
-    if super::SessionAuthKind::PowerUser.session_satisfies(&ctx.session) {
-        return Ok(());
-    }
-    read_rights::require(ctx, right::SYSTEM_READ)
-}
-
-#[handler(variant = "PromptListRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn prompt_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
-    require_builder(ctx)?;
-    let prompts = repository::list_prompts(&ctx.state.db, 0, 1000).map_err(db_err)?;
-    let summaries: Vec<PromptSummary> = prompts
-        .into_iter()
-        .map(|p| PromptSummary {
-            id: p.prompt_id,
-            name: p.name,
-            category: p.prompt_type,
-            updated_at_epoch: parse_ts(&p.updated_at),
-        })
-        .collect();
-    Ok(MessageBody::PromptListResponse { prompts: summaries })
-}
-
-#[handler(variant = "PromptDetailRequest", since = (1, 0))]
-#[policy(UserSession)]
-#[observed]
-pub fn prompt_detail(
-    req: &MessageBody,
-    ctx: &HandlerContext,
-) -> Result<MessageBody, ProtocolError> {
-    let prompt_id = match req {
-        MessageBody::PromptDetailRequest { prompt_id } => prompt_id,
-        _ => return Err(ProtocolError::bad_request("expected PromptDetailRequest")),
-    };
-
-    require_builder(ctx)?;
-    let prompt = repository::get_prompt_by_prompt_id(&ctx.state.db, prompt_id)
-        .map_err(db_err)?
-        .ok_or_else(|| ProtocolError::not_found("prompt not found"))?;
-
-    let variables: Vec<String> = prompt
-        .variables
-        .as_deref()
-        .and_then(|s| serde_json::from_str(s).ok())
-        .unwrap_or_default();
-
-    Ok(MessageBody::PromptDetailResponse(PromptDetail {
-        id: prompt.prompt_id,
-        name: prompt.name,
-        category: prompt.prompt_type,
-        template: prompt.content,
-        variables,
-        updated_at_epoch: parse_ts(&prompt.updated_at),
-    }))
-}
-
-// =============================================================================
 // Registries
 // =============================================================================
 
@@ -6042,6 +5991,7 @@ pub fn model_alias_create(
     )
     .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
 
+    places::alias_changed(&ctx.state.db, &payload.alias, &by(ctx));
     crate::services::models::refresh_router_aliases(&ctx.state.router);
 
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
@@ -6074,6 +6024,7 @@ pub fn model_alias_update(
         }
     };
 
+    let before = repository::get_model_alias(&ctx.state.db, payload.id).map_err(db_err)?;
     let updated = crate::services::models::update_alias(
         &ctx.state.db,
         payload.id,
@@ -6092,6 +6043,10 @@ pub fn model_alias_update(
         )));
     }
 
+    // A renamed alias ends under its old name.
+    for name in before.iter().map(|row| &row.alias).chain([&payload.alias]) {
+        places::alias_changed(&ctx.state.db, name, &by(ctx));
+    }
     crate::services::models::refresh_router_aliases(&ctx.state.router);
 
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
@@ -6124,6 +6079,7 @@ pub fn model_alias_delete(
         }
     };
 
+    let before = repository::get_model_alias(&ctx.state.db, id).map_err(db_err)?;
     let deleted = crate::services::models::delete_alias(&ctx.state.db, id).map_err(db_err)?;
 
     if !deleted {
@@ -6133,6 +6089,9 @@ pub fn model_alias_delete(
         )));
     }
 
+    if let Some(row) = before {
+        places::alias_changed(&ctx.state.db, &row.alias, &by(ctx));
+    }
     crate::services::models::refresh_router_aliases(&ctx.state.router);
 
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
@@ -6233,6 +6192,7 @@ pub async fn service_manifest_deploy(
             engine_id: payload.engine_id.clone(),
             deploy_method: payload.deploy_method.clone(),
             config_json: forwarded_config_json,
+            requested_by: by(ctx).actor_id,
         };
         let iroh =
             ctx.state.quic_mesh.clone().ok_or_else(|| {
@@ -8666,12 +8626,13 @@ fn schedule_refusal(error: crate::scheduler::ScheduleError) -> ProtocolError {
 }
 
 #[handler(variant = "SchedulerJobsListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn scheduler_jobs_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     match req {
         MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::JobsListRequest(_)) => {}
         _ => {
@@ -8681,7 +8642,15 @@ pub fn scheduler_jobs_list(
         }
     }
     let node_name = |node_id: &str| super::app_route::node_display_name(ctx, node_id);
-    let jobs = scheduler(ctx).list(node_name).map_err(db_err)?;
+    let mut jobs = scheduler(ctx).list(node_name).map_err(db_err)?;
+    if !session_is_admin(ctx) {
+        // What a run works on may be anybody's data. Who only reads the settings
+        // sees when it starts and how it ended.
+        for view in &mut jobs {
+            view.job.payload_json.clear();
+            view.last_run = view.last_run.take().map(ScheduledRun::without_data);
+        }
+    }
     let jobs_json = serde_json::to_string(&jobs)
         .map_err(|e| ProtocolError::internal(format!("scheduler jobs encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8692,12 +8661,13 @@ pub fn scheduler_jobs_list(
 }
 
 #[handler(variant = "SchedulerActionsListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn scheduler_actions_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     match req {
         MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::ActionsListRequest(_)) => {
         }
@@ -8718,12 +8688,13 @@ pub fn scheduler_actions_list(
 }
 
 #[handler(variant = "SchedulerRunsListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn scheduler_runs_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let payload = match req {
         MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::RunsListRequest(p)) => p,
         _ => {
@@ -8732,9 +8703,12 @@ pub fn scheduler_runs_list(
             ));
         }
     };
-    let runs = scheduler(ctx)
+    let mut runs = scheduler(ctx)
         .runs(&payload.job_id, payload.limit as i64)
         .map_err(db_err)?;
+    if !session_is_admin(ctx) {
+        runs = runs.into_iter().map(ScheduledRun::without_data).collect();
+    }
     let runs_json = serde_json::to_string(&runs)
         .map_err(|e| ProtocolError::internal(format!("scheduler runs encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8842,12 +8816,13 @@ pub fn scheduler_job_run_now(
 }
 
 #[handler(variant = "SchedulerPreviewRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn scheduler_preview(
     req: &MessageBody,
-    _ctx: &HandlerContext,
+    ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::PreviewRequest(rule)) =
         req
     else {
@@ -12873,6 +12848,7 @@ pub async fn service_delete(
     if let Some(target) = forward_target_node(ctx, &payload.node_id) {
         let cmd = tentaflow_protocol::mesh::MeshCommandType::ServiceDeleteRemote {
             service_id: payload.service_id,
+            requested_by: by(ctx).actor_id,
         };
         let (success, error) = forward_service_action(ctx, target, cmd).await;
         return Ok(MessageBody::ServiceBody(
@@ -12920,7 +12896,8 @@ pub async fn service_delete(
             .db
             .write()
             .map_err(|_| ProtocolError::internal("db pool poisoned"))?;
-        crate::services_repo::services::delete(&conn, payload.service_id).map_err(db_err)?;
+        crate::services_repo::services::delete(&conn, payload.service_id, &by(ctx))
+            .map_err(db_err)?;
         crate::services_repo::services::list_all(&conn)
             .unwrap_or_default()
             .into_iter()
@@ -13296,6 +13273,7 @@ pub async fn service_start(
 /// The mesh command that carries an edit to the node that owns the service.
 fn service_update_remote_command(
     payload: &tentaflow_protocol::ServiceUpdateRequest,
+    requested_by: Option<String>,
 ) -> tentaflow_protocol::mesh::MeshCommandType {
     tentaflow_protocol::mesh::MeshCommandType::ServiceUpdateRemote {
         service_id: payload.service_id,
@@ -13314,6 +13292,7 @@ fn service_update_remote_command(
         timeout_ms: payload.timeout_ms,
         restart_after_save: payload.restart_after_save,
         cpu_cores: payload.cpu_cores,
+        requested_by,
     }
 }
 
@@ -13393,7 +13372,7 @@ pub async fn service_update(
 
     if let Some(target) = forward_target_node(ctx, &payload.node_id) {
         ensure_peer_applies_limits(ctx, target, &payload)?;
-        let cmd = service_update_remote_command(&payload);
+        let cmd = service_update_remote_command(&payload, by(ctx).actor_id);
         let (success, error, restarted) = forward_service_command(ctx, target, cmd).await;
         // The receiver says whether it restarted. A peer that predates the
         // reply field says nothing and applies the old rule itself, which
@@ -13413,7 +13392,7 @@ pub async fn service_update(
 
     let applied = crate::services::edit::apply_edit(
         &ctx.state.db,
-        ctx.state.local_node_id.as_ref(),
+        &by(ctx),
         payload.service_id,
         &service_edit_of(&payload),
     )
@@ -13699,14 +13678,17 @@ pub async fn service_model_selection(
         .collect();
 
     {
-        let conn = ctx
+        let mut conn = ctx
             .state
             .db
             .write()
             .map_err(|_| ProtocolError::internal("db pool poisoned"))?;
-        if let Err(e) =
-            crate::services_repo::models::replace_selection(&conn, payload.service_id, &selected)
-        {
+        let tx = conn.transaction().map_err(db_err)?;
+        let saved =
+            crate::services_repo::models::replace_selection(&tx, payload.service_id, &selected)
+                .and_then(|()| places::service_changed(&tx, payload.service_id, &by(ctx)))
+                .and_then(|()| Ok(tx.commit()?));
+        if let Err(e) = saved {
             return resp(false, Some(e.to_string()));
         }
     }

@@ -671,10 +671,7 @@ fn enforce_lidar_subscribe(ctx: &HandlerContext, robot_id: &str) -> Result<Strin
         ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
     })?;
     if !org.has(PERM_ROBOT_TELEMETRY) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "robot.telemetry permission required",
-        ));
+        return Err(super::no_right("robot.telemetry permission required"));
     }
     let local_node_id = ctx.state.local_node_id.to_string();
     // Resolve the robot in the caller's org (org scoping enforced here, like the
@@ -741,10 +738,7 @@ fn enforce_scene_subscribe(ctx: &HandlerContext, robot_id: &str) -> Result<Strin
         ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
     })?;
     if !org.has(PERM_ROBOT_TELEMETRY) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "robot.telemetry permission required",
-        ));
+        return Err(super::no_right("robot.telemetry permission required"));
     }
     let local_node_id = ctx.state.local_node_id.to_string();
     let robot = crate::mesh::robot_dispatch::global()
@@ -782,10 +776,7 @@ fn enforce_scene_depth_subscribe(
         ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
     })?;
     if !org.has(PERM_ROBOT_TELEMETRY) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "robot.telemetry permission required",
-        ));
+        return Err(super::no_right("robot.telemetry permission required"));
     }
     let local_node_id = ctx.state.local_node_id.to_string();
     let robot = crate::mesh::robot_dispatch::global()
@@ -838,10 +829,7 @@ fn enforce_subscribe_permission(
             ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
         })?;
         if !org.has(PERM_CAMERA_READ) {
-            return Err(ProtocolError::new(
-                ProtocolErrorCode::PolicyDenied,
-                "camera.read permission required",
-            ));
+            return Err(super::no_right("camera.read permission required"));
         }
         // Org scoping: `camera.read` is not consent to read EVERY camera id. The
         // camera must belong to the caller's org, else a user could subscribe to

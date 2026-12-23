@@ -317,6 +317,8 @@ class JobState:
     total_steps: int = 0
     train_loss: Optional[float] = None
     eval_loss: Optional[float] = None
+    # The same measure of the model as it was before the first step.
+    base_eval_loss: Optional[float] = None
     error: Optional[str] = None
     artifact_path: Optional[str] = None
     # SHA-256 of the request body this job runs, and the commits its models were loaded from.
@@ -335,6 +337,7 @@ class JobState:
             "total_steps": self.total_steps,
             "train_loss": self.train_loss,
             "eval_loss": self.eval_loss,
+            "base_eval_loss": self.base_eval_loss,
             "error": self.error,
             "artifact_path": self.artifact_path,
             "request_sha256": self.request_sha256,
@@ -462,7 +465,8 @@ class ProgressCallback(TrainerCallback):
         elif "train_loss" in logs:
             changes["train_loss"] = float(logs["train_loss"])
         if "eval_loss" in logs:
-            changes["eval_loss"] = float(logs["eval_loss"])
+            measured = "eval_loss" if state.global_step else "base_eval_loss"
+            changes[measured] = float(logs["eval_loss"])
         for name, loss in changes.items():
             # No model worth keeping comes out of it, and JSON has no such number.
             if not math.isfinite(loss):
@@ -662,6 +666,7 @@ def _run_sft(req: TrainRequest, job_id: str) -> str:
         # → BrokenPipeError ubija trening. Wyłączamy paski (loss leci przez callback).
         disable_tqdm=True,
         eval_strategy="epoch" if eval_ds is not None else "no",
+        eval_on_start=eval_ds is not None,
     )
 
     peft_config = _peft_config_for(req)
@@ -730,6 +735,7 @@ def _run_dpo(req: TrainRequest, job_id: str) -> str:
         # → BrokenPipeError ubija trening. Wyłączamy paski (loss leci przez callback).
         disable_tqdm=True,
         eval_strategy="epoch" if eval_ds is not None else "no",
+        eval_on_start=eval_ds is not None,
     )
 
     peft_config = _peft_config_for(req)
@@ -797,6 +803,7 @@ def _run_kd(req: TrainRequest, job_id: str) -> str:
         report_to=[],
         disable_tqdm=True,
         eval_strategy="epoch" if eval_ds is not None else "no",
+        eval_on_start=eval_ds is not None,
     )
 
     peft_config = _peft_config_for(req)
@@ -1167,7 +1174,8 @@ def _build_torchrun_cmd(req: TrainRequest, worker: list[str], job_id: str, nproc
 
 def _apply_snapshot(st: "JobState", snap: dict[str, Any]) -> None:
     for key in (
-        "status", "step", "total_steps", "train_loss", "eval_loss", "error", "artifact_path",
+        "status", "step", "total_steps", "train_loss", "eval_loss", "base_eval_loss", "error",
+        "artifact_path",
         "base_revision", "teacher_revision",
     ):
         if key in snap and snap[key] is not None:

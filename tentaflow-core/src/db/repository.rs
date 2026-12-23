@@ -221,27 +221,6 @@ mod core_sync_repository_tests {
     }
 }
 
-/// Mapowanie wiersza na DbPrompt
-fn row_to_prompt(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbPrompt> {
-    Ok(DbPrompt {
-        id: row.get(0)?,
-        prompt_id: row.get(1)?,
-        name: row.get(2)?,
-        description: row.get(3)?,
-        content: row.get(4)?,
-        prompt_type: row.get(5)?,
-        default_model: row.get(6)?,
-        variables: row.get(7)?,
-        cache_priority: row.get(8)?,
-        is_active: row.get(9)?,
-        version: row.get(10)?,
-        language: row.get(11)?,
-        is_system: row.get(12)?,
-        created_at: row.get(13)?,
-        updated_at: row.get(14)?,
-    })
-}
-
 /// Mapowanie wiersza na DbFlow
 fn row_to_flow(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbFlow> {
     Ok(DbFlow {
@@ -1575,94 +1554,6 @@ pub fn update_user_preferences(
         rusqlite::params![user_id, language, assistant],
     )?;
     anyhow::ensure!(changed == 1, "Unknown user account");
-    Ok(())
-}
-
-// --- Prompts ---
-
-const PROMPT_COLS: &str = "id, prompt_id, name, description, content, prompt_type, default_model, variables, cache_priority, is_active, version, language, is_system, created_at, updated_at";
-
-pub fn list_prompts(pool: &DbPool, offset: i64, limit: i64) -> Result<Vec<DbPrompt>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM prompts ORDER BY name LIMIT ?1 OFFSET ?2",
-        PROMPT_COLS
-    ))?;
-    let rows = stmt
-        .query_map(rusqlite::params![limit, offset], row_to_prompt)?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    Ok(rows)
-}
-
-pub fn get_prompt(pool: &DbPool, id: i64) -> Result<Option<DbPrompt>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM prompts WHERE id = ?1",
-        PROMPT_COLS
-    ))?;
-    let result = stmt
-        .query_row(rusqlite::params![id], row_to_prompt)
-        .optional()?;
-    Ok(result)
-}
-
-pub fn get_prompt_by_prompt_id(pool: &DbPool, prompt_id: &str) -> Result<Option<DbPrompt>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM prompts WHERE prompt_id = ?1 ORDER BY (language = 'pl') DESC, language ASC LIMIT 1",
-        PROMPT_COLS
-    ))?;
-    let result = stmt
-        .query_row(rusqlite::params![prompt_id], row_to_prompt)
-        .optional()?;
-    Ok(result)
-}
-
-/// Runtime lookup z fallbackiem na `pl`. Uzywane przez bota gdy chcemy wariant
-/// per-jezyk, ale baza domyslnie ma polski seed wiec ten sam prompt zadziala
-/// gdy lokal nie jest przetlumaczony.
-pub fn find_prompt(pool: &DbPool, prompt_id: &str, language: &str) -> Result<Option<DbPrompt>> {
-    let conn = acquire_read(pool)?;
-    let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM prompts WHERE prompt_id = ?1 AND language = ?2",
-        PROMPT_COLS
-    ))?;
-    let exact = stmt
-        .query_row(rusqlite::params![prompt_id, language], row_to_prompt)
-        .optional()?;
-    if exact.is_some() {
-        return Ok(exact);
-    }
-    if language == "pl" {
-        return Ok(None);
-    }
-    let fallback = stmt
-        .query_row(rusqlite::params![prompt_id, "pl"], row_to_prompt)
-        .optional()?;
-    Ok(fallback)
-}
-
-pub fn create_prompt(pool: &DbPool, params: &NewPrompt<'_>) -> Result<i64> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "INSERT INTO prompts (prompt_id, name, description, content, prompt_type, default_model, variables, cache_priority, language) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        rusqlite::params![params.prompt_id, params.name, params.description, params.content, params.prompt_type, params.default_model, params.variables, params.cache_priority, params.language],
-    )?;
-    Ok(conn.last_insert_rowid())
-}
-
-pub fn update_prompt(pool: &DbPool, params: &UpdatePrompt<'_>) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "UPDATE prompts SET name = ?2, description = ?3, content = ?4, prompt_type = ?5, default_model = ?6, variables = ?7, cache_priority = ?8, is_active = ?9, language = ?10, version = version + 1, updated_at = datetime('now') WHERE id = ?1",
-        rusqlite::params![params.id, params.name, params.description, params.content, params.prompt_type, params.default_model, params.variables, params.cache_priority, params.is_active, params.language],
-    )?;
-    Ok(())
-}
-
-pub fn delete_prompt(pool: &DbPool, id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute("DELETE FROM prompts WHERE id = ?1", rusqlite::params![id])?;
     Ok(())
 }
 
@@ -6756,6 +6647,10 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                     emitted += 1;
                 }
             }
+            K::Prompt | K::PromptVersion => {
+                emitted += crate::prompts::store::reseed(&tx, descriptor.kind)?;
+            }
+            K::ModelEvent => emitted += crate::model_history::store::reseed(&tx)?,
             K::PiiRule => {
                 let mut stmt = tx.prepare(
                     "SELECT id, org_id, name, category, pattern, replacement, is_active, priority, \

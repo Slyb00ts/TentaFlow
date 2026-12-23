@@ -906,6 +906,9 @@ pub struct DbBusBridgeSecret {
     pub org_id: String,
     pub bridge_id: String,
     pub name: String,
+    /// Where the bridge connected to when the secret was entered
+    /// (`bus::bridge::store::place_of`): it is given to a connection to no other.
+    pub place: String,
     pub encrypted_value: Option<String>,
     pub hlc: crate::sync::ledger::HybridLogicalTimestamp,
     pub updated_by: Option<String>,
@@ -923,7 +926,7 @@ impl std::fmt::Debug for DbBusBridgeSecret {
 }
 
 const SECRET_COLUMNS: &str = "instance_id, org_id, bridge_id, name, encrypted_value, \
-     hlc_wall_ms, hlc_logical, hlc_node, updated_by";
+     hlc_wall_ms, hlc_logical, hlc_node, updated_by, place";
 
 fn map_secret_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusBridgeSecret> {
     Ok(DbBusBridgeSecret {
@@ -938,6 +941,7 @@ fn map_secret_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusBridgeSecret
             node_id: row.get(7)?,
         },
         updated_by: row.get(8)?,
+        place: row.get(9)?,
     })
 }
 
@@ -991,11 +995,11 @@ fn secret_upsert_tx(tx: &rusqlite::Transaction<'_>, secret: &DbBusBridgeSecret) 
     tx.execute(
         &format!(
             "INSERT INTO bus_bridge_secrets ({SECRET_COLUMNS}) \
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) \
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) \
              ON CONFLICT(instance_id, org_id, bridge_id, name) DO UPDATE SET \
              encrypted_value = excluded.encrypted_value, hlc_wall_ms = excluded.hlc_wall_ms, \
              hlc_logical = excluded.hlc_logical, hlc_node = excluded.hlc_node, \
-             updated_by = excluded.updated_by"
+             updated_by = excluded.updated_by, place = excluded.place"
         ),
         rusqlite::params![
             secret.instance_id,
@@ -1007,6 +1011,7 @@ fn secret_upsert_tx(tx: &rusqlite::Transaction<'_>, secret: &DbBusBridgeSecret) 
             secret.hlc.logical as i64,
             secret.hlc.node_id,
             secret.updated_by,
+            secret.place,
         ],
     )?;
     Ok(())
@@ -1199,6 +1204,7 @@ mod tests {
             org_id: "default".to_string(),
             bridge_id: "missing".to_string(),
             name: "password".to_string(),
+            place: "kafka-1:9092".to_string(),
             encrypted_value: Some("x".to_string()),
             hlc: crate::sync::runtime::core_hlc_now(),
             updated_by: None,

@@ -1567,14 +1567,15 @@ export const encode = {
   },
 
   /**
-   * MessageBody::ChatStreamRequest (simplified: 1 user message). `attachments` are the files
+   * MessageBody::ChatStreamRequest (simplified: 1 user message, after `systemPrompt` when
+   * there is one). `attachments` are the files
    * attached to it, `{ name, bytes: Uint8Array }`, checked and put into the prompt by the server.
    * `turnId` is the UUID the sender gives this execution of the question, and `repeatOf` that of
    * the one whose answer it is to replace.
    */
-  chatStreamRequest(correlationId, { modelId, userMessage, flowId, sessionId, attachments = [], turnId, repeatOf }, sequence = 1) {
+  chatStreamRequest(correlationId, { modelId, userMessage, systemPrompt, flowId, sessionId, attachments = [], turnId, repeatOf }, sequence = 1) {
     assertReady();
-    const body = requests.encodeChatStreamRequestSimple(modelId, userMessage, flowId ?? null, sessionId ?? null, attachments, turnId ?? null, repeatOf ?? null);
+    const body = requests.encodeChatStreamRequestSimple(modelId, userMessage, flowId ?? null, sessionId ?? null, attachments, turnId ?? null, repeatOf ?? null, systemPrompt);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -2861,31 +2862,59 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
+  // Register of models
+  // -------------------------------------------------------------------------
+
+  /** ModelRegisterBody::ListRequest */
+  modelRegisterListRequest(correlationId, _payload = {}, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeModelRegisterListRequest());
+  },
+
+  /** ModelRegisterBody::GetRequest - one model with everything that happened to it. */
+  modelRegisterGetRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeModelRegisterGetRequest(id));
+  },
+
+  // -------------------------------------------------------------------------
   // Prompts
   // -------------------------------------------------------------------------
 
-  /** MessageBody::PromptListRequest (unit). */
-  promptListRequest(correlationId, sequence = 1) {
+  /** PromptsBody::ListRequest */
+  promptsListRequest(correlationId, _payload = {}, sequence = 1) {
     assertReady();
-    const body = requests.encodePromptListRequest();
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return bodyFrame(correlationId, sequence, requests.encodePromptsListRequest());
   },
 
-  /** MessageBody::PromptDetailRequest { promptId } */
-  promptDetailRequest(correlationId, { promptId }, sequence = 1) {
+  /** PromptsBody::GetRequest - the newest text, the history and the places that use the prompt. */
+  promptsGetRequest(correlationId, { id }, sequence = 1) {
     assertReady();
-    const body = requests.encodePromptDetailRequest(promptId);
-    return _wasm.encodeEnvelopeDirect(
-      BigInt(correlationId),
-      BigInt(sequence),
-      _messageKind.META_HEARTBEAT,
-      body,
-    );
+    return bodyFrame(correlationId, sequence, requests.encodePromptsGetRequest(id));
+  },
+
+  /** PromptsBody::VersionRequest - the text of one version. */
+  promptsVersionRequest(correlationId, { id, versionId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodePromptsVersionRequest(id, versionId));
+  },
+
+  /** PromptsBody::SaveRequest - no `id` creates; `baseVersionId` is the version the text was edited from. */
+  promptsSaveRequest(correlationId, { id = null, baseVersionId = null, name, description = '', content, note = '' }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodePromptsSaveRequest(id, baseVersionId, name, description, content, note));
+  },
+
+  /** PromptsBody::RestoreRequest - an older version saved again as the newest one. */
+  promptsRestoreRequest(correlationId, { id, versionId, baseVersionId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodePromptsRestoreRequest(id, versionId, baseVersionId));
+  },
+
+  /** PromptsBody::DeleteRequest - refused, with the places, while something uses the prompt. */
+  promptsDeleteRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodePromptsDeleteRequest(id));
   },
 
   // -------------------------------------------------------------------------

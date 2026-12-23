@@ -621,6 +621,9 @@ pub fn update_training_run_status(run_id: &str, status: &str) -> Result<()> {
     drop(conn);
     if let Some(db)=crate::db::global_pool(){
         crate::compliance::governance::training::finish(&db,run_id,status)?;
+        if status == "succeeded" {
+            crate::model_history::trained::finished(&db, run_id);
+        }
     }
     Ok(())
 }
@@ -684,6 +687,7 @@ pub(crate) fn complete_training_run(
     if let Err(error) = crate::compliance::governance::training::finish(db, run_id, "succeeded") {
         tracing::error!(run_id, %error, "failed to account for a finished training");
     }
+    crate::model_history::trained::finished(db, run_id);
     Ok(true)
 }
 
@@ -740,9 +744,7 @@ pub fn record_training_metric(run_id: &str, step: i64, key: &str, value: f64) ->
 /// `record_training_result`) i zwraca jego `model_id`. Używane po sukcesie
 /// fine-tuningu LLM - run jest już utworzony, więc model dopinamy osobno przez
 /// `set_training_run_model`.
-/// `dataset_id`/`training_run_id` are the ML 66 lineage links - `None` for
-/// tracks not yet wired to lineage capture (LLM fine-tune) or when the caller
-/// genuinely has no run to point at.
+/// `dataset_id` is `None` for a training on recordings, which are no dataset.
 pub fn insert_model(
     project_id: &str,
     name: &str,
@@ -1532,152 +1534,4 @@ fn parse_capabilities(caps_json: &str) -> Vec<String> {
         Ok(serde_json::Value::Object(map)) => map.into_iter().map(|(k, _)| k).collect(),
         _ => Vec::new(),
     }
-}
-
-// ===== Z9 (ML 66) - full model lineage ==================================
-//
-// `get_model_lineage` walks the chain a wire-level lineage view needs:
-// dataset+version -> training config -> run -> artifact. It stays a single-DB
-// JOIN (models -> training_runs -> datasets, all in `ml_studio.db`) per the
-// task spec - no cross-DB access.
-//
-// TODO: the mockup's extra "wdrożenia" (deployments) stage is NOT covered
-// here - ML Studio has no deployment tracking today. Add a `deployments`
-// field (and the wire type/handler support) once there is a real source of
-// deployment data to populate it from - wave 2, lineage view.
-
-/// One artifact node in the lineage chain - the model itself.
-pub struct LineageModel {
-    pub model_id: String,
-    pub project_id: String,
-    pub name: String,
-    pub framework: String,
-    pub base_model: String,
-    pub metrics_json: String,
-    pub status: String,
-    pub created_at: String,
-}
-
-/// The training run that produced (or is producing) the model - carries the
-/// hyperparameter/config snapshot the mockup labels "konfiguracja".
-pub struct LineageTrainingRun {
-    pub run_id: String,
-    pub status: String,
-    pub config_json: String,
-    pub started_at: Option<String>,
-    pub finished_at: Option<String>,
-}
-
-/// The dataset (+ version, carried in `name`/`kind` today - no separate
-/// version column exists yet) the run trained on.
-pub struct LineageDataset {
-    pub dataset_id: String,
-    pub name: String,
-    pub kind: String,
-    pub row_count: u64,
-}
-
-/// Full lineage chain for one model: dataset -> config -> run -> artifact.
-pub struct LineageChain {
-    pub model: LineageModel,
-    pub training_run: Option<LineageTrainingRun>,
-    pub dataset: Option<LineageDataset>,
-}
-
-/// Resolves the full lineage of `model_id`, or `None` when the model does not
-/// exist. A model that was never trained by a tracked run (imported, or
-/// created before ML Studio tracked lineage) returns a chain with
-/// `training_run: None` and `dataset: None` rather than an error - Z9's DoD
-/// requires this to be the "empty chain" case, not a failure.
-///
-/// Run resolution checks both edges of the link: `models.training_run_id`
-/// (written at insert time from v6 onward) and the older reverse edge
-/// `training_runs.model_id` (set by `set_training_run_model` since the first
-/// version of ML Studio) - so a model row created before v6 still resolves
-/// its run. The dataset is read from whichever side actually recorded it
-/// (`training_runs.dataset_id` first, `models.dataset_id` as fallback), since
-/// historic rows may carry the link on only one side or neither (nullable,
-/// no backfill - Z9 pitfall #2).
-pub fn get_model_lineage(model_id: &str) -> Result<Option<LineageChain>> {
-    let pool = super::db::pool()?;
-    let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
-
-    let model_row: Option<(LineageModel, Option<String>)> = conn
-        .query_row(
-            "SELECT model_id, project_id, name, framework, base_model, metrics_json, status, \
-                    created_at, dataset_id \
-             FROM models WHERE model_id = ?1",
-            params![model_id],
-            |row| {
-                Ok((
-                    LineageModel {
-                        model_id: row.get(0)?,
-                        project_id: row.get(1)?,
-                        name: row.get(2)?,
-                        framework: row.get(3)?,
-                        base_model: row.get(4)?,
-                        metrics_json: row.get(5)?,
-                        status: row.get(6)?,
-                        created_at: row.get(7)?,
-                    },
-                    row.get::<_, Option<String>>(8)?,
-                ))
-            },
-        )
-        .optional()?;
-    let Some((model, model_dataset_id)) = model_row else {
-        return Ok(None);
-    };
-
-    let run_row: Option<(LineageTrainingRun, Option<String>)> = conn
-        .query_row(
-            "SELECT run_id, status, config_json, started_at, finished_at, dataset_id \
-             FROM training_runs \
-             WHERE run_id = (SELECT training_run_id FROM models WHERE model_id = ?1) \
-                OR model_id = ?1 \
-             ORDER BY COALESCE(finished_at, started_at) DESC, run_id DESC LIMIT 1",
-            params![model_id],
-            |row| {
-                Ok((
-                    LineageTrainingRun {
-                        run_id: row.get(0)?,
-                        status: row.get(1)?,
-                        config_json: row.get(2)?,
-                        started_at: row.get(3)?,
-                        finished_at: row.get(4)?,
-                    },
-                    row.get::<_, Option<String>>(5)?,
-                ))
-            },
-        )
-        .optional()?;
-    let (training_run, run_dataset_id) = match run_row {
-        Some((run, ds)) => (Some(run), ds),
-        None => (None, None),
-    };
-
-    let dataset_id = run_dataset_id.or(model_dataset_id);
-    let dataset = match dataset_id {
-        Some(did) => conn
-            .query_row(
-                "SELECT dataset_id, name, kind, row_count FROM datasets WHERE dataset_id = ?1",
-                params![did],
-                |row| {
-                    Ok(LineageDataset {
-                        dataset_id: row.get(0)?,
-                        name: row.get(1)?,
-                        kind: row.get(2)?,
-                        row_count: row.get::<_, i64>(3)?.max(0) as u64,
-                    })
-                },
-            )
-            .optional()?,
-        None => None,
-    };
-
-    Ok(Some(LineageChain {
-        model,
-        training_run,
-        dataset,
-    }))
 }

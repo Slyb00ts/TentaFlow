@@ -464,10 +464,7 @@ async fn camera_discover(ctx: &HandlerContext) -> Result<CameraDiscoverResponse,
     let org = require_org(ctx)?;
     if !org.has(PERM_DISCOVER) {
         audit_row(ctx, "camera.discover", None, "denied: missing_permission");
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "camera.discover permission required",
-        ));
+        return Err(super::no_right("camera.discover permission required"));
     }
     if discover_rate_limiter().check(&org.org_id).is_err() {
         audit_row(ctx, "camera.discover", None, "denied: rate_limited");
@@ -520,10 +517,7 @@ async fn camera_add_onvif(
     let org = require_org(ctx)?;
     if !org.has(PERM_WRITE) {
         audit_row(ctx, "camera.add_onvif", None, "denied: missing_permission");
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "camera.write permission required",
-        ));
+        return Err(super::no_right("camera.write permission required"));
     }
     if let Err(reason) = validate_display_name(&req.display_name) {
         audit_row(ctx, "camera.add_onvif", None, &format!("denied: {reason}"));
@@ -680,10 +674,7 @@ async fn camera_frame_url(
             None,
             &serde_json::json!({"reason": "missing_permission"}),
         );
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            "camera.read permission required",
-        ));
+        return Err(super::no_right("camera.read permission required"));
     }
     if let Err(reason) = validate_camera_id(&req.camera_id) {
         audit_frame_url(

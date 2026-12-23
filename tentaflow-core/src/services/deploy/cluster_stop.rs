@@ -17,6 +17,7 @@ use tracing::warn;
 
 use crate::db::DbPool;
 use crate::mesh::iroh_manager::IrohMeshManager;
+use crate::model_history::By;
 use crate::services::ports::PortAllocator;
 
 /// How long the coordinator waits for one member to remove its container and
@@ -35,6 +36,8 @@ pub struct ClusterStopDeps<'a> {
     pub ports: Arc<PortAllocator>,
     pub mesh: &'a Arc<IrohMeshManager>,
     pub local_node_id: &'a str,
+    /// The account of the person who asked.
+    pub requested_by: Option<&'a str>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,9 +57,13 @@ pub async fn stop_local_member(
     deployment_cluster_id: &str,
 ) -> Vec<String> {
     super::distributed::forget_head_spec(deployment_cluster_id);
-    let (removed, errors) =
-        super::distributed::stop_distributed(deps.db, deps.ports.clone(), deployment_cluster_id)
-            .await;
+    let (removed, errors) = super::distributed::stop_distributed(
+        deps.db,
+        deps.ports.clone(),
+        deployment_cluster_id,
+        &By::person(deps.local_node_id, deps.requested_by),
+    )
+    .await;
     announce_removed(deps.mesh, deps.local_node_id, &removed).await;
     errors
 }
@@ -104,6 +111,7 @@ pub async fn teardown_members(
         } else {
             let cmd = MeshCommandType::ServiceStopDistributed {
                 deployment_cluster_id: deployment_cluster_id.to_string(),
+                requested_by: deps.requested_by.map(str::to_string),
             };
             match deps
                 .mesh
@@ -313,6 +321,7 @@ mod tests {
             ports: ports.clone(),
             mesh: &mesh,
             local_node_id: LOCAL,
+            requested_by: None,
         };
         assert_eq!(
             stop_held(&deps, DEP, "cluster-b").await.unwrap_err(),

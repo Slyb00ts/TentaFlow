@@ -109,6 +109,7 @@ mod tests {
             MeshCommandType::ClusterDeploymentStop {
                 deployment_cluster_id: "dep".to_string(),
                 cluster_id: String::new(),
+                requested_by: None,
             },
         ];
         for command in commands {

@@ -17,6 +17,7 @@ use crate::db::repository::{self, DbBusFieldPolicy};
 use crate::db::DbPool;
 
 use super::model::{self, BridgeConfig, BridgeModelError, BridgeSecret};
+use super::supervisor::parse_hosts;
 use super::KEY_NAME_PREFIX;
 
 #[derive(Debug, thiserror::Error)]
@@ -424,6 +425,62 @@ pub fn secret_context(instance_id: &str, org_id: &str, bridge_id: &str, name: &s
     format!("bus-bridge-secret|{instance_id}|{org_id}|{bridge_id}|{name}").into_bytes()
 }
 
+/// Where an endpoint leads: its hosts with their ports, lowercased and sorted;
+/// one that does not parse by its raw `hosts` and `port`. The bridge row and its
+/// secrets reach another node one after the other, so each secret says the place
+/// it was entered for, and only a connection to that place gets it: a password
+/// must never follow an endpoint somebody redirected.
+pub fn place_of(endpoint: &serde_json::Map<String, serde_json::Value>) -> String {
+    match parse_hosts(endpoint) {
+        Ok(hosts) => {
+            let mut hosts: Vec<String> = hosts
+                .into_iter()
+                .map(|(host, port)| format!("{}:{port}", host.to_lowercase()))
+                .collect();
+            hosts.sort();
+            hosts.join(",")
+        }
+        Err(_) => format!(
+            "raw:{}:{}",
+            endpoint.get("hosts").unwrap_or(&serde_json::Value::Null),
+            endpoint.get("port").unwrap_or(&serde_json::Value::Null)
+        ),
+    }
+}
+
+/// [`place_of`] the endpoint of a stored bridge.
+pub fn place(bridge: &DbBusBridge) -> String {
+    match serde_json::from_str(&bridge.endpoint_json) {
+        Ok(endpoint) => place_of(&endpoint),
+        Err(_) => format!("raw:{}", bridge.endpoint_json),
+    }
+}
+
+/// Migration `bridge_secret_place`: the secrets held so far were entered for the
+/// place their bridge has now; a change of the place cleared them.
+pub fn keep_secret_places(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    conn.execute_batch(
+        "ALTER TABLE bus_bridge_secrets ADD COLUMN place TEXT NOT NULL DEFAULT '';",
+    )?;
+    let mut bridges =
+        conn.prepare("SELECT instance_id, org_id, bridge_id, endpoint_json FROM bus_bridges")?;
+    let mut rows = bridges.query([])?;
+    while let Some(row) = rows.next()? {
+        let endpoint: String = row.get(3)?;
+        conn.execute(
+            "UPDATE bus_bridge_secrets SET place = ?4 \
+             WHERE instance_id = ?1 AND org_id = ?2 AND bridge_id = ?3",
+            rusqlite::params![
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                place_of(&serde_json::from_str(&endpoint)?),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn secret_set(
     pool: &DbPool,
     cipher: &SettingsCipher,
@@ -505,11 +562,13 @@ fn put(
     audit_action: &str,
     reason: Option<&str>,
 ) -> Result<(), BridgeStoreError> {
+    let bridge = get(pool, instance_id, org_id, bridge_id)?.ok_or(BridgeStoreError::NotFound)?;
     let secret = DbBusBridgeSecret {
         instance_id: instance_id.to_string(),
         org_id: org_id.to_string(),
         bridge_id: bridge_id.to_string(),
         name: name.to_string(),
+        place: place(&bridge),
         encrypted_value,
         hlc: crate::sync::runtime::core_hlc_now(),
         updated_by: actor.user_id.map(str::to_string),
@@ -529,17 +588,17 @@ fn put(
     }
 }
 
-/// Which secrets are set, when and by whom. Never a value.
+/// Which secrets of `bridge`, as the caller read it, are set, when and by whom.
+/// Never a value.
 pub fn secret_meta(
     pool: &DbPool,
-    instance_id: &str,
-    org_id: &str,
-    bridge_id: &str,
+    bridge: &DbBusBridge,
 ) -> Result<Vec<SecretMeta>, BridgeStoreError> {
+    let place = place(bridge);
     Ok(
-        repo::bus_bridge_secret_list(pool, instance_id, org_id, bridge_id)?
+        repo::bus_bridge_secret_list(pool, &bridge.instance_id, &bridge.org_id, &bridge.bridge_id)?
             .into_iter()
-            .filter(|s| s.encrypted_value.is_some())
+            .filter(|s| s.encrypted_value.is_some() && s.place == place)
             .map(|s| SecretMeta {
                 name: s.name,
                 set_at_ms: s.hlc.wall_time_ms,
@@ -576,30 +635,44 @@ pub fn secret_signature(
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Whether this node holds a row of the secret, set or cleared. A secret set on
-/// another node has none here until the secrets sync brings it (it travels
-/// apart from the replicated bridge row); a cleared one keeps its tombstone.
-pub(crate) fn secret_known(
+fn held(
     pool: &DbPool,
-    instance_id: &str,
-    org_id: &str,
-    bridge_id: &str,
+    bridge: &DbBusBridge,
     name: &str,
-) -> Result<bool, BridgeStoreError> {
-    Ok(repo::bus_bridge_secret_get(pool, instance_id, org_id, bridge_id, name)?.is_some())
+) -> Result<Option<DbBusBridgeSecret>, BridgeStoreError> {
+    let (instance_id, org_id) = (&bridge.instance_id, &bridge.org_id);
+    Ok(repo::bus_bridge_secret_get(
+        pool,
+        instance_id,
+        org_id,
+        &bridge.bridge_id,
+        name,
+    )?)
 }
 
-/// The value of a secret, for the driver that is about to connect. Not for
-/// anything that answers a user.
+/// Whether this node knows the secret for the place of `bridge`, or that it was
+/// cleared. One set on another node is not here until the secrets sync brings it
+/// (it travels apart from the replicated bridge row); a cleared one keeps its
+/// tombstone.
+pub(crate) fn secret_known(
+    pool: &DbPool,
+    bridge: &DbBusBridge,
+    name: &str,
+) -> Result<bool, BridgeStoreError> {
+    Ok(held(pool, bridge, name)?
+        .is_some_and(|s| s.encrypted_value.is_none() || s.place == place(bridge)))
+}
+
+/// The value of a secret, for the driver that is about to connect to the place
+/// of `bridge`: the row it takes the address from. Not for anything that answers
+/// a user.
 pub(crate) fn secret_get(
     pool: &DbPool,
     cipher: &SettingsCipher,
-    instance_id: &str,
-    org_id: &str,
-    bridge_id: &str,
+    bridge: &DbBusBridge,
     name: &str,
 ) -> Result<Option<BridgeSecret>, BridgeStoreError> {
-    let Some(row) = repo::bus_bridge_secret_get(pool, instance_id, org_id, bridge_id, name)? else {
+    let Some(row) = held(pool, bridge, name)?.filter(|s| s.place == place(bridge)) else {
         return Ok(None);
     };
     let Some(encrypted) = row.encrypted_value else {
@@ -608,7 +681,7 @@ pub(crate) fn secret_get(
     let opened = cipher
         .decrypt_bound(
             &encrypted,
-            &secret_context(instance_id, org_id, bridge_id, name),
+            &secret_context(&row.instance_id, &row.org_id, &row.bridge_id, name),
         )
         .map_err(BridgeStoreError::from)?;
     if !opened.bound {
@@ -718,6 +791,10 @@ mod tests {
             crate::bus::field_policies::BusFieldPolicyExpect::Any,
         )
         .expect("rule");
+    }
+
+    fn row(db: &DbPool, created: &BridgeCreated) -> DbBusBridge {
+        get(db, INSTANCE, ORG, &created.bridge_id).unwrap().unwrap()
     }
 
     fn count(db: &DbPool, sql: &str) -> i64 {
@@ -845,6 +922,7 @@ mod tests {
         )
         .unwrap();
 
+        let was = row(&db, &created);
         let generation_before = crate::services::bus_authorizer::acl_generation();
         let removed = delete_bridge(&db, INSTANCE, ORG, &created.bridge_id, actor()).unwrap();
         assert_eq!(removed.rights_removed, 3);
@@ -874,9 +952,7 @@ mod tests {
             ),
             0
         );
-        assert!(secret_meta(&db, INSTANCE, ORG, &created.bridge_id)
-            .unwrap()
-            .is_empty());
+        assert!(secret_meta(&db, &was).unwrap().is_empty());
         // The bystander keeps everything.
         assert!(get(&db, INSTANCE, ORG, &bystander.bridge_id)
             .unwrap()
@@ -897,12 +973,8 @@ mod tests {
             ),
             1
         );
-        assert_eq!(
-            secret_meta(&db, INSTANCE, ORG, &bystander.bridge_id)
-                .unwrap()
-                .len(),
-            1
-        );
+        let kept = secret_meta(&db, &row(&db, &bystander)).unwrap();
+        assert_eq!(kept.len(), 1);
         // Tombstones were captured for the rights and the rules.
         assert_eq!(count(&db, "SELECT COUNT(*) FROM __tentaflow_core_sync_captures WHERE resource_type = 'core.resource_permission' AND action = 'delete'"), 3);
         let audit: String = db
@@ -934,12 +1006,40 @@ mod tests {
         ));
     }
 
+    /// A password set before the place was kept goes on working after the update.
+    #[test]
+    fn a_password_from_before_the_place_was_kept_stays_with_its_bridge() {
+        let (db, cipher) = (db(), cipher());
+        let bridge = create_bridge(&db, INSTANCE, ORG, &config("a"), actor(), &[]).unwrap();
+        secret_set(
+            &db,
+            &cipher,
+            INSTANCE,
+            ORG,
+            &bridge.bridge_id,
+            "password",
+            BridgeSecret::new(SECRET.to_string()),
+            actor(),
+        )
+        .unwrap();
+        {
+            let conn = db.write().unwrap();
+            conn.execute_batch("ALTER TABLE bus_bridge_secrets DROP COLUMN place;")
+                .unwrap();
+            keep_secret_places(&conn).unwrap();
+        }
+        let bridge = row(&db, &bridge);
+        let kept = secret_get(&db, &cipher, &bridge, "password").unwrap();
+        assert_eq!(kept.unwrap().expose(), SECRET);
+    }
+
     #[test]
     fn secrets_are_write_only_bound_to_their_row_and_cleared_by_tombstone() {
         let db = db();
         let cipher = cipher();
         let a = create_bridge(&db, INSTANCE, ORG, &config("a"), actor(), &[]).unwrap();
         let b = create_bridge(&db, INSTANCE, ORG, &config("b"), actor(), &[]).unwrap();
+        let (a, b) = (row(&db, &a), row(&db, &b));
         secret_set(
             &db,
             &cipher,
@@ -951,13 +1051,13 @@ mod tests {
             actor(),
         )
         .unwrap();
-        let meta = secret_meta(&db, INSTANCE, ORG, &a.bridge_id).unwrap();
+        let meta = secret_meta(&db, &a).unwrap();
         assert_eq!(meta.len(), 1);
         assert_eq!(meta[0].name, "password");
         assert_eq!(meta[0].set_by.as_deref(), Some("admin-1"));
         assert!(!format!("{meta:?}").contains(SECRET));
         assert_eq!(
-            secret_get(&db, &cipher, INSTANCE, ORG, &a.bridge_id, "password")
+            secret_get(&db, &cipher, &a, "password")
                 .unwrap()
                 .unwrap()
                 .expose(),
@@ -970,9 +1070,9 @@ mod tests {
             .unwrap();
         assert!(!row.encrypted_value.clone().unwrap().contains(SECRET));
         assert!(!format!("{row:?}").contains("ciphertext"));
-        for (bridge, name) in [(&b.bridge_id, "password"), (&a.bridge_id, "sasl_password")] {
+        for (bridge, name) in [(&b, "password"), (&a, "sasl_password")] {
             let moved = DbBusBridgeSecret {
-                bridge_id: bridge.clone(),
+                bridge_id: bridge.bridge_id.clone(),
                 name: name.to_string(),
                 hlc: crate::sync::runtime::core_hlc_now(),
                 ..row.clone()
@@ -981,7 +1081,7 @@ mod tests {
                 repo::bus_bridge_secret_put(&db, &moved).unwrap(),
                 SecretPut::Written
             );
-            assert!(secret_get(&db, &cipher, INSTANCE, ORG, bridge, name).is_err());
+            assert!(secret_get(&db, &cipher, bridge, name).is_err());
         }
         assert!(secret_set(
             &db,
@@ -1009,17 +1109,13 @@ mod tests {
         ));
         secret_clear(&db, INSTANCE, ORG, &a.bridge_id, "password", actor()).unwrap();
         // Only the `sasl_password` row planted above is left.
-        let left: Vec<_> = secret_meta(&db, INSTANCE, ORG, &a.bridge_id)
+        let left: Vec<_> = secret_meta(&db, &a)
             .unwrap()
             .into_iter()
             .map(|m| m.name)
             .collect();
         assert_eq!(left, ["sasl_password"]);
-        assert!(
-            secret_get(&db, &cipher, INSTANCE, ORG, &a.bridge_id, "password")
-                .unwrap()
-                .is_none()
-        );
+        assert!(secret_get(&db, &cipher, &a, "password").unwrap().is_none());
         // An older set does not resurrect a cleared secret.
         let stale = DbBusBridgeSecret {
             hlc: crate::sync::ledger::HybridLogicalTimestamp {
