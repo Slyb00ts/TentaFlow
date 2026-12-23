@@ -23,6 +23,7 @@ use crate::db::{repository, DbPool};
 use crate::dispatch::bus::tests::{bridge_session, bridge_wire, bus_fixture, fixture_instance_id};
 use crate::dispatch::{dispatch, seed_session_account, HandlerContext};
 use crate::external_services::ExternalServices;
+use crate::processes::repository as processes;
 use crate::scheduler::store as schedules;
 use crate::scheduler::{Scheduler, UpsertJobRequest};
 
@@ -40,6 +41,7 @@ struct Server {
     bridge: String,
     service: String,
     flow: String,
+    process: String,
     schedule: String,
 }
 
@@ -80,6 +82,7 @@ impl Server {
             bridge: format!("laboratorium-{tag}"),
             service: String::new(),
             flow: String::new(),
+            process: String::new(),
             schedule: String::new(),
             ctx,
             db,
@@ -141,6 +144,36 @@ impl Server {
             &server.flow_params("Wynik do rejestru", &server.graph("opis")),
         )
         .unwrap();
+        let stamp = |command: &str| processes::CommandStamp {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            request_hash: processes::request_hash(&command).unwrap(),
+        };
+        let (db, owner) = (&server.db, server.actor());
+        let model = crate::processes::model::starter_model();
+        let draft = processes::save_definition(
+            db,
+            &owner,
+            &stamp("save"),
+            None,
+            0,
+            "Obieg wyniku",
+            "",
+            &model,
+        )
+        .unwrap();
+        let (id, revision) = (&draft.definition_id, draft.draft_revision);
+        processes::publish_definition(
+            db,
+            &owner,
+            &stamp("publish"),
+            id,
+            revision,
+            &[],
+            None,
+            "Pierwsza wersja",
+        )
+        .unwrap();
+        server.process = draft.definition_id;
         let schedule = server.scheduler().save(
             UpsertJobRequest {
                 id: None,
@@ -161,6 +194,13 @@ impl Server {
         );
         server.schedule = schedule.unwrap().id;
         server
+    }
+
+    fn actor(&self) -> processes::ProcessActor {
+        processes::ProcessActor {
+            org_id: self.org.clone(),
+            user_id: self.user.clone(),
+        }
     }
 
     fn scheduler(&self) -> Scheduler {
@@ -271,6 +311,7 @@ impl Server {
             bus_of(&self.bridge),
             self.service.clone(),
             self.flow.clone(),
+            self.process.clone(),
             self.schedule.clone(),
         ];
         entries
@@ -282,6 +323,9 @@ impl Server {
     async fn remove_everything_but_the_pattern(&self) {
         self.scheduler().delete(&self.schedule, &self.user).unwrap();
         repository::delete_flow(&self.db, &self.flow).unwrap();
+        let sql = "DELETE FROM bpmn_definitions WHERE definition_id = ?1";
+        let deleted = self.db.write().unwrap().execute(sql, [&self.process]);
+        assert_eq!(deleted.unwrap(), 1);
         let services = self
             .ctx
             .state
@@ -356,12 +400,13 @@ async fn a_bundle_brings_everything_back_without_secrets_and_switched_off() {
             "bus_topic",
             "external_service",
             "flows",
+            "process",
             "schedule"
         ]
     );
     let done = server.import(&pull, &chosen).await;
     assert_eq!(done.failed, [], "nothing is refused");
-    assert_eq!(done.imported.len(), 5);
+    assert_eq!(done.imported.len(), 6);
 
     // What the person still has to do, with the block that waits for it.
     assert_eq!(
@@ -388,7 +433,14 @@ async fn a_bundle_brings_everything_back_without_secrets_and_switched_off() {
         [own_need("enable", "", "")]
     );
 
+    assert_eq!(
+        needs(&done.imported, "process"),
+        [own_need("publish_process", "", "")]
+    );
+
     // Nothing starts and nothing is called before someone has looked at it.
+    let (process, _) = processes::get_definition(&db, &server.actor(), &server.process).unwrap();
+    assert_eq!(process.published_version, None);
     let schedule = schedules::get(&db, &server.schedule)
         .unwrap()
         .expect("the schedule");

@@ -28,7 +28,8 @@
 // target environments) - a different, unrelated concept.
 //
 //   items.rs       the parts that are not rows of the flow tables
-//   references.rs  what the blocks of a flow point at
+//   process.rs     a process: what its steps point at and what changes in it
+//   references.rs  what the blocks of a flow and the steps of a process point at
 //   compare.rs     differences between two settings documents
 //   preview.rs     what an import would change here, and what is left to do
 // =============================================================================
@@ -36,6 +37,7 @@
 pub mod compare;
 pub mod items;
 pub mod preview;
+pub mod process;
 pub mod references;
 
 use std::collections::HashSet;
@@ -46,7 +48,7 @@ use sha2::{Digest, Sha256};
 
 use tentaflow_protocol::environment::NodeEnvironment;
 
-use self::items::{Item, MayRead};
+use self::items::{Item, MayRead, Side};
 use self::references::{Known, Named, Settings};
 use crate::db::models::{DbFlow, DbFlowModelBinding, DbModelAlias, FlowParams};
 use crate::db::{repository, DbPool};
@@ -78,7 +80,7 @@ pub struct ConfigBundle {
     pub source_name: String,
     #[serde(default)]
     pub items: Vec<Item>,
-    /// Names of the things the flows point at.
+    /// Names of the things the flows and the processes point at.
     #[serde(default)]
     pub names: Vec<Named>,
 }
@@ -99,6 +101,7 @@ fn read_bundle(
     local_node_id: &str,
     org_id: &str,
     may_read: MayRead<'_>,
+    side: Side,
 ) -> Result<ConfigBundle> {
     let flows: Vec<DbFlow> = repository::list_flows(pool, 0, i64::MAX)?
         .into_iter()
@@ -122,7 +125,7 @@ fn read_bundle(
         source_name: Some(hostname)
             .filter(|name| name != "unknown")
             .unwrap_or_default(),
-        items: items::collect(pool, org_id, may_read)?,
+        items: items::collect(pool, org_id, may_read, side)?,
         names: Vec::new(),
     })
 }
@@ -135,15 +138,17 @@ pub fn export_bundle(
     org_id: &str,
     may_read: MayRead<'_>,
 ) -> Result<ExportedBundle> {
-    let mut bundle = read_bundle(pool, local_node_id, org_id, may_read)?;
+    let mut bundle = read_bundle(pool, local_node_id, org_id, may_read, Side::Source)?;
     let settings = Settings::read(pool)?;
     let known = Known::read(pool, org_id, &[], &bundle.items, &HashSet::new())?;
-    bundle.names = known.names_of(
-        bundle
-            .flows
-            .iter()
-            .flat_map(|flow| settings.of_flow(&flow.flow_json)),
-    );
+    let mut references = Vec::new();
+    for flow in &bundle.flows {
+        references.extend(settings.of_flow(&flow.flow_json));
+    }
+    for item in bundle.items.iter().filter(|item| item.kind == items::PROCESS) {
+        references.extend(process::references(&process::model(item)?, &settings));
+    }
+    bundle.names = known.names_of(references.into_iter());
 
     let mut table_counts = vec![
         ("flows".to_string(), bundle.flows.len() as u64),

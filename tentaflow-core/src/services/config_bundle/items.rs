@@ -1,9 +1,9 @@
 // ===== File: services/config_bundle/items.rs - the parts of a bundle that are not rows of the flow tables =====
 //
-// Message patterns, topics and bridges of the bus, external services and
-// schedules. Each is written the same way on every server, without what belongs
-// to one server only (its environment, ids, switches, copies), so the same
-// thing on two servers compares equal.
+// Message patterns, topics and bridges of the bus, external services, processes
+// and schedules. Each is written the same way on every server, without what
+// belongs to one server only (its environment, ids, switches, copies), so the
+// same thing on two servers compares equal.
 //
 // A secret never gets in: neither store below hands one out here. What had to
 // stay behind is named in `Item::left`, so the importing person learns what to
@@ -22,29 +22,40 @@ use crate::bus::schema_registry::registry;
 use crate::bus::topics::{self, TopicConfig};
 use crate::db::repository::{self, external_services, resource_permissions};
 use crate::db::DbPool;
+use crate::processes::transfer;
 use crate::scheduler::{self, ScheduledJob};
 
 pub const SCHEMA: &str = "bus_schema";
 pub const TOPIC: &str = "bus_topic";
 pub const BRIDGE: &str = "bus_bridge";
 pub const SERVICE: &str = "external_service";
+pub const PROCESS: &str = "process";
 pub const SCHEDULE: &str = "schedule";
 
 /// In the order they are imported: a topic names its pattern, a bridge its
-/// topics, a schedule the flow it starts.
-pub const KINDS: [&str; 5] = [SCHEMA, TOPIC, BRIDGE, SERVICE, SCHEDULE];
+/// topics, a process and a schedule the flow they start.
+pub const KINDS: [&str; 6] = [SCHEMA, TOPIC, BRIDGE, SERVICE, PROCESS, SCHEDULE];
+
+/// What a server is read for. A process has a draft and a version that runs: the
+/// version is what others get, the draft is what an import replaces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Source,
+    Target,
+}
 
 /// Something the importing person has to do themselves.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Need {
-    /// `secret`, `access`, `hidden_fields`, `callback_address`, `enable`,
-    /// `publish`, `draft`, or a source of `references.rs` for a thing that is missing.
+    /// `secret`, `access`, `hidden_fields`, `callback_address`, `enable`, `publish`,
+    /// `draft`, `publish_process`, `publish_process_owner`, `form_binding`, or a
+    /// source of `references.rs` for a thing that is missing.
     pub kind: String,
     /// Which one, when there may be several.
     #[serde(default)]
     pub name: String,
-    /// The block of a flow that needs it, by the name its author gave it and
-    /// by its type.
+    /// The block of a flow or the step of a process that needs it, by the name
+    /// its author gave it and by its type.
     #[serde(default)]
     pub block: String,
     #[serde(default)]
@@ -73,6 +84,9 @@ pub struct Item {
     pub data: Value,
     #[serde(default)]
     pub left: Vec<Need>,
+    /// This server can bring its present state back after an import.
+    #[serde(skip)]
+    pub is_kept: bool,
 }
 
 impl Item {
@@ -105,7 +119,12 @@ pub fn buses(may_read: MayRead<'_>) -> Vec<String> {
 }
 
 /// Everything of the organization a bundle carries, as it is on this server.
-pub fn collect(pool: &DbPool, org_id: &str, may_read: MayRead<'_>) -> Result<Vec<Item>> {
+pub fn collect(
+    pool: &DbPool,
+    org_id: &str,
+    may_read: MayRead<'_>,
+    side: Side,
+) -> Result<Vec<Item>> {
     let mut items = Vec::new();
     for bus in buses(may_read) {
         schemas(pool, &bus, org_id, &mut items)?;
@@ -121,6 +140,10 @@ pub fn collect(pool: &DbPool, org_id: &str, may_read: MayRead<'_>) -> Result<Vec
         }
     }
     services(pool, org_id, &mut items)?;
+    let processes = transfer::list(pool, org_id)?;
+    for process in processes {
+        items.push(process_item(process, side)?);
+    }
     for job in scheduler::store::list(pool)? {
         items.extend(schedule_item(&job).filter(|_| job.org_id() == org_id));
     }
@@ -146,6 +169,7 @@ fn schemas(pool: &DbPool, bus: &str, org_id: &str, items: &mut Vec<Item>) -> Res
                 "schema_text": text,
             }),
             left: Vec::new(),
+            is_kept: true,
         });
     }
     Ok(())
@@ -210,6 +234,7 @@ fn topic_item(pool: &DbPool, topic: &TopicConfig) -> Result<Item> {
         name: name.clone(),
         data,
         left,
+        is_kept: false,
     })
 }
 
@@ -240,6 +265,7 @@ fn bridge_items(pool: &DbPool, bus: &str, org_id: &str, items: &mut Vec<Item>) -
                 .iter()
                 .map(|secret| Need::new("secret", &secret.name))
                 .collect(),
+            is_kept: false,
         });
     }
     Ok(())
@@ -269,9 +295,38 @@ fn services(pool: &DbPool, org_id: &str, items: &mut Vec<Item>) -> Result<()> {
             name: form.name,
             data,
             left,
+            is_kept: false,
         });
     }
     Ok(())
+}
+
+fn process_item(process: transfer::Carried, side: Side) -> Result<Item> {
+    let mut left = Vec::new();
+    if process.published.is_some() {
+        left.push(Need::new("publish_process", ""));
+    }
+    if process.has_form {
+        left.push(Need::new("form_binding", ""));
+    }
+    let is_kept = process.published.as_ref() == Some(&process.draft);
+    let model = match (side, process.published) {
+        (Side::Source, Some(running)) => running,
+        _ => process.draft,
+    };
+    Ok(Item {
+        kind: PROCESS.to_string(),
+        bus: String::new(),
+        key: process.definition_id,
+        name: process.name.clone(),
+        data: json!({
+            "name": process.name,
+            "description": process.description,
+            "model": model,
+        }),
+        left,
+        is_kept,
+    })
 }
 
 /// None for what a server makes for itself and for a single start that has
@@ -298,6 +353,7 @@ fn schedule_item(job: &ScheduledJob) -> Option<Item> {
             "max_runtime_seconds": job.max_runtime_seconds,
         }),
         left: Vec::new(),
+        is_kept: false,
     })
 }
 
@@ -309,6 +365,14 @@ pub fn needs(pool: &DbPool, incoming: &Item, here: Option<&Item>) -> Result<Vec<
     for need in &incoming.left {
         let met = match (need.kind.as_str(), incoming.kind.as_str()) {
             ("secret", SERVICE) => holds_service_secret(pool, incoming)?,
+            // Every import leaves a draft, and only its owner can publish it.
+            ("publish_process", _) if here.is_some() => {
+                let owner = transfer::owner_name(pool, &incoming.key)?;
+                let owner = owner.unwrap_or_default();
+                needs.push(Need::new("publish_process_owner", &owner));
+                true
+            }
+            ("publish_process", _) => false,
             // A secret never follows a connection to another address.
             ("secret", BRIDGE) => {
                 has(need)

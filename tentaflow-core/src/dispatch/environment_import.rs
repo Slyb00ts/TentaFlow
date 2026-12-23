@@ -17,11 +17,12 @@ use tentaflow_protocol::{
 use super::super::{app_gate, bus, external_services, handlers, HandlerContext};
 use super::to_wire_entry;
 use crate::bus::instance::BusInstanceId;
+use crate::processes::{repository::ProcessActor, transfer};
 use crate::services::config_bundle::items::{self, Item, MayRead, Need};
 use crate::services::config_bundle::preview::{
     selection_key, Here, Preview, ALIASES, BINDINGS, FLOWS, SETTINGS,
 };
-use crate::services::config_bundle::{self, ConfigBundle};
+use crate::services::config_bundle::{self, process, ConfigBundle};
 
 /// Whether the caller administers a bus, or its bridges: what an export hands
 /// over and an import writes.
@@ -119,14 +120,15 @@ pub(super) async fn apply(
     // flow or alias would work only after a restart.
     handlers::invalidate_flow_cache();
     crate::services::models::refresh_router_aliases(&ctx.state.router);
-    for kind in [items::BRIDGE, items::SCHEDULE] {
+    for kind in [items::BRIDGE, items::PROCESS, items::SCHEDULE] {
         writes.items(ctx, &before, &bundle, kind, user_id).await;
     }
 
     let mut out = writes.out;
     out.demoted = bindings.demoted_names();
     // What was only going to be here now is, or is not.
-    let mut missing = here(ctx, org_id, &may_read(ctx))?.still_missing(&bundle)?;
+    let after = here(ctx, org_id, &may_read(ctx))?;
+    let mut missing = after.still_missing(&bundle, &before)?;
     for entry in &mut out.imported {
         if let Some(needs) = missing.remove(&selection_key(&entry.table, &entry.resource_id)) {
             entry.needs = needs.into_iter().map(super::to_wire_need).collect();
@@ -219,6 +221,7 @@ async fn write_item(
         items::TOPIC => topic(ctx, item, here).await,
         items::BRIDGE => bridge(ctx, item, here).await,
         items::SERVICE => external_services::bring(ctx, item, user_id).await,
+        items::PROCESS => bring_process(ctx, item, here, user_id),
         _ => handlers::bring_schedule(ctx, item, user_id),
     }
 }
@@ -316,6 +319,39 @@ async fn bridge(
         }
     };
     on_bus(ctx, item, request).await.map(drop)
+}
+
+/// A process comes as a draft: publishing it takes the rights of a person to
+/// everything its steps use.
+fn bring_process(
+    ctx: &HandlerContext,
+    item: &Item,
+    here: Option<&Item>,
+    user_id: &str,
+) -> Result<(), ProtocolError> {
+    let org = ctx.org_context.as_ref();
+    let org = org.ok_or_else(|| ProtocolError::internal("import.unexpected_answer"))?;
+    let actor = ProcessActor {
+        org_id: org.org_id.clone(),
+        user_id: user_id.to_string(),
+    };
+    let model = process::model(item).map_err(unreadable)?;
+    let seen = here.map(process::model).transpose().map_err(unreadable)?;
+    let text = |key: &str| item.data[key].as_str().unwrap_or_default();
+    let (name, description) = (text("name"), text("description"));
+    transfer::save_draft(
+        &ctx.state.db,
+        &actor,
+        &item.key,
+        name,
+        description,
+        &model,
+        seen.as_ref(),
+    )
+    .map_err(|error| match error.to_string() {
+        code if code.starts_with("import.") => ProtocolError::bad_request(code),
+        detail => ProtocolError::bad_request(format!("import.process_invalid: {detail}")),
+    })
 }
 
 fn bridge_config(item: &Item) -> BusBridgeConfigWire {

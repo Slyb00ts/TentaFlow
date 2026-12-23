@@ -50,10 +50,15 @@ pub fn flows(before: &str, after: &str) -> Vec<Change> {
     let ((before, before_edges), (after, after_edges)) = (read(before), read(after));
     let mut out = values(&before, &after);
     if before_edges != after_edges {
+        // The same number twice would look like no difference at all.
+        let count = |edges: &[Value], other: &[Value]| match edges.len() == other.len() {
+            true => String::new(),
+            false => edges.len().to_string(),
+        };
         out.push(Change {
             field: "edges".to_string(),
-            before: Some(before_edges.len().to_string()),
-            after: Some(after_edges.len().to_string()),
+            before: Some(count(&before_edges, &after_edges)),
+            after: Some(count(&after_edges, &before_edges)),
             ..Change::default()
         });
     }

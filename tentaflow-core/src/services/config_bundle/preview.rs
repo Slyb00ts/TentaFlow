@@ -10,11 +10,12 @@ use serde_json::{json, Value};
 use tentaflow_protocol::environment::NodeEnvironment;
 
 use super::compare::{self, Change};
-use super::items::{self, Item, MayRead, Need};
+use super::items::{self, Item, MayRead, Need, Side};
 use super::references::{self, Known, Reference, Settings, MODELS};
-use super::{ConfigBundle, SETTINGS_ALLOWLIST};
+use super::{process, ConfigBundle, SETTINGS_ALLOWLIST};
 use crate::db::models::{DbFlow, DbFlowModelBinding, DbModelAlias};
 use crate::db::{repository, DbPool};
+use crate::processes::transfer;
 
 pub const FLOWS: &str = "flows";
 pub const BINDINGS: &str = "flow_model_bindings";
@@ -77,6 +78,7 @@ pub struct Here<'a> {
     buses: Vec<String>,
     models: HashSet<String>,
     system_flows: HashSet<String>,
+    closed_processes: HashSet<String>,
     settings: Settings,
 }
 
@@ -93,7 +95,7 @@ impl<'a> Here<'a> {
         Ok(Self {
             pool,
             org_id,
-            bundle: super::read_bundle(pool, node_id, org_id, may_read)?,
+            bundle: super::read_bundle(pool, node_id, org_id, may_read, Side::Target)?,
             buses: items::buses(may_read),
             models,
             system_flows: flows
@@ -101,6 +103,7 @@ impl<'a> Here<'a> {
                 .filter(|f| f.is_system)
                 .map(|f| f.id)
                 .collect(),
+            closed_processes: transfer::closed(pool, org_id)?,
             settings: Settings::read(pool)?,
         })
     }
@@ -197,6 +200,12 @@ impl<'a> Here<'a> {
         needs
     }
 
+    /// What the steps of a process still lack.
+    fn process_needs(&self, item: &Item, known: &Known, donor: &ConfigBundle) -> Result<Vec<Need>> {
+        let references = process::references(&process::model(item)?, &self.settings);
+        Ok(references::missing(references, known, &donor.names))
+    }
+
     /// A block holds the id of what it points at; the reader gets its name.
     fn name_references(&self, changes: &mut [Change], known: &Known, donor: &ConfigBundle) {
         for change in changes {
@@ -207,23 +216,35 @@ impl<'a> Here<'a> {
                 .into_iter()
                 .flatten()
             {
-                let named = donor
-                    .names
-                    .iter()
-                    .find(|named| named.source == source && named.id == *id);
-                let name = known
-                    .name(source, id)
-                    .or(named.map(|named| named.name.as_str()));
-                if let Some(name) = name {
-                    *id = name.to_string();
+                if let Some(name) = self.called(source, id, known, donor) {
+                    *id = name;
                 }
             }
         }
     }
 
-    /// What a flow or an alias of the bundle still lacks here, now that the
-    /// import is over.
-    pub fn still_missing(&self, donor: &ConfigBundle) -> Result<HashMap<String, Vec<Need>>> {
+    /// The name of a thing on this server or, when it is not here, on the source.
+    fn called(
+        &self,
+        source: &'static str,
+        id: &str,
+        known: &Known,
+        donor: &ConfigBundle,
+    ) -> Option<String> {
+        let mut names = donor.names.iter();
+        let named = names.find(|named| named.source == source && named.id == id);
+        let name = known.name(source, id);
+        let name = name.or(named.map(|named| named.name.as_str()));
+        name.map(str::to_string)
+    }
+
+    /// What a flow, a process or an alias of the bundle still lacks here, now that
+    /// the import is over. `before` is this server as it was.
+    pub fn still_missing(
+        &self,
+        donor: &ConfigBundle,
+        before: &Here<'_>,
+    ) -> Result<HashMap<String, Vec<Need>>> {
         let known = self.known()?;
         let flows = donor.flows.iter().map(|flow| {
             (
@@ -237,7 +258,14 @@ impl<'a> Here<'a> {
                 alias_needs(alias, &known),
             )
         });
-        Ok(flows.chain(aliases).collect())
+        let mut missing: HashMap<_, _> = flows.chain(aliases).collect();
+        for item in donor.items.iter().filter(|item| item.kind == items::PROCESS) {
+            if let Ok(mut absent) = self.process_needs(item, &known, donor) {
+                absent.extend(items::needs(self.pool, item, before.item(item))?);
+                missing.insert(selection_key(&item.kind, &item.resource_id()), absent);
+            }
+        }
+        Ok(missing)
     }
 
     /// Compares a placed bundle with this server.
@@ -303,20 +331,35 @@ impl<'a> Here<'a> {
                 out.skip(entry, "unsupported");
             } else if item.is_on_a_bus() && !self.buses.contains(&item.bus) {
                 out.skip(entry, "bus_missing");
+            } else if item.kind == items::PROCESS && self.closed_processes.contains(&item.key) {
+                out.skip(entry, "process_closed");
+            } else if item.kind == items::PROCESS && process::model(item).is_err() {
+                // Made by a version that knows steps this one does not.
+                out.skip(entry, "unsupported");
             } else {
                 let here = self.item(item);
-                let needs = items::needs(self.pool, item, here)?;
-                // Only a pattern keeps its versions.
-                let keeps_history = item.kind == items::SCHEMA;
+                let mut needs = items::needs(self.pool, item, here)?;
+                let changes = match (item.kind.as_str(), here) {
+                    (items::PROCESS, here) => {
+                        needs.splice(0..0, self.process_needs(item, &known, donor)?);
+                        let name = |source, id: &str| self.called(source, id, &known, donor);
+                        here.map(|here| process::changes(here, item, &self.settings, &name))
+                            .transpose()?
+                    }
+                    (_, None) => None,
+                    (kind, Some(here)) => {
+                        let mut changes = compare::values(&here.data, &item.data);
+                        if kind == items::SCHEDULE {
+                            name_flows(&mut changes, &known);
+                        }
+                        Some(changes)
+                    }
+                };
                 let entry = Entry {
                     needs,
-                    keeps_history,
+                    keeps_history: here.is_some_and(|here| here.is_kept),
                     ..entry
                 };
-                let mut changes = here.map(|here| compare::values(&here.data, &item.data));
-                if item.kind == items::SCHEDULE {
-                    name_flows(changes.iter_mut().flatten(), &known);
-                }
                 out.add(entry, changes, here.map(|here| here.data.clone()));
             }
         }
@@ -377,8 +420,9 @@ fn entry(table: &str, resource_id: &str, label: &str) -> Entry {
 }
 
 /// A schedule holds the id of the flow it starts; the reader gets its name.
-fn name_flows<'a>(changes: impl Iterator<Item = &'a mut Change>, known: &Known) {
-    for change in changes.filter(|change| change.field == "target_action_id") {
+fn name_flows(changes: &mut [Change], known: &Known) {
+    let targets = changes.iter_mut();
+    for change in targets.filter(|change| change.field == "target_action_id") {
         for id in [&mut change.before, &mut change.after]
             .into_iter()
             .flatten()

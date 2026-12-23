@@ -1314,7 +1314,7 @@ pub struct BoundaryEventIncident {
     pub incident_id: String,
 }
 
-fn now_ms() -> Result<i64> {
+pub(super) fn now_ms() -> Result<i64> {
     Ok(i64::try_from(
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
     )?)
@@ -3517,6 +3517,34 @@ pub fn get_definition(
     })
 }
 
+/// What a draft has to meet, whoever writes it.
+pub(super) fn check_draft(name: &str, description: &str, model: &ProcessModel) -> Result<()> {
+    super::model::validate_draft(model)?;
+    ensure!(
+        !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control),
+        "invalid process name"
+    );
+    ensure!(description.len() <= 1024, "process description is too long");
+    Ok(())
+}
+
+/// A new process of `actor`, as a draft that was never published.
+pub(super) fn insert_draft_on(
+    conn: &Connection,
+    actor: &ProcessActor,
+    definition_id: &str,
+    name: &str,
+    description: &str,
+    model: &ProcessModel,
+    now_ms: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO bpmn_definitions(definition_id,org_id,owner_user_id,name,description,draft_revision,model_json,created_at_ms,updated_at_ms) VALUES(?1,?2,?3,?4,?5,1,?6,?7,?7)",
+        params![definition_id, actor.org_id, actor.user_id, name.trim(), description, json(model)?, now_ms],
+    )?;
+    Ok(())
+}
+
 pub fn save_definition(
     pool: &DbPool,
     actor: &ProcessActor,
@@ -3527,12 +3555,7 @@ pub fn save_definition(
     description: &str,
     model: &ProcessModel,
 ) -> Result<ProcessDefinition> {
-    super::model::validate_draft(model)?;
-    ensure!(
-        !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control),
-        "invalid process name"
-    );
-    ensure!(description.len() <= 1024, "process description is too long");
+    check_draft(name, description, model)?;
     let now = now_ms()?;
     let mut conn = pool.write()?;
     let tx = conn.transaction()?;
@@ -3559,10 +3582,7 @@ pub fn save_definition(
             "new process expected_revision must be zero"
         );
         let id = Uuid::new_v4().to_string();
-        tx.execute(
-            "INSERT INTO bpmn_definitions(definition_id,org_id,owner_user_id,name,description,draft_revision,model_json,created_at_ms,updated_at_ms) VALUES(?1,?2,?3,?4,?5,1,?6,?7,?7)",
-            params![id, actor.org_id, actor.user_id, name.trim(), description, json(model)?, now],
-        )?;
+        insert_draft_on(&tx, actor, &id, name, description, model, now)?;
         id
     };
     let result = definition_on(&tx, &id)?;

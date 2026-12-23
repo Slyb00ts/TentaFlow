@@ -19,6 +19,7 @@ To jednorazowe przeniesienie, a nie synchronizacja: późniejsze zmiany nie węd
 | topik | nazwa w tej samej szynie | przepada |
 | mostek | nazwa w tej samej szynie | przepada |
 | usługa zewnętrzna | identyfikator | przepada |
+| proces | identyfikator | zostaje, jeśli była opublikowana; nieopublikowany szkic przepada |
 | harmonogram | identyfikator | przepada |
 
 Gdy poprzedniej wersji nie da się przywrócić, podgląd mówi o tym przy wierszu. Topiki, wzory
@@ -27,9 +28,23 @@ administratora.
 
 W paczce nie ma haseł, tokenów i kluczy, wiadomości z topików, historii uruchomień, praw osób
 ani niczego, co dotyczy tylko jednego serwera, np. jego środowiska. Nie ma w niej też agentów,
-modeli, rodzajów dokumentów, źródeł wiedzy, kont usługowych szyny, promptów z biblioteki
-i procesów. Jeśli blok przepływu wskazuje taką rzecz, a na drugim serwerze jej nie ma, jest ona
-na liście „Do uzupełnienia” z nazwą bloku.
+modeli, rodzajów dokumentów, źródeł wiedzy, kont usługowych szyny i promptów z biblioteki.
+Jeśli blok przepływu wskazuje taką rzecz, a na drugim serwerze jej nie ma, jest ona na liście
+„Do uzupełnienia” z nazwą bloku.
+
+## Procesy
+
+- Jedzie wersja opublikowana, a gdy proces nie był publikowany, jego szkic. Zmiany zaczęte
+  po publikacji zostają na serwerze źródłowym.
+- Na drugim serwerze proces zapisuje się jako szkic i czeka na publikację. Nowy należy do osoby,
+  która importuje. Proces, który już tam jest, zachowuje właściciela, opublikowaną wersję i sprawy
+  w toku, a nową wersję publikuje jego właściciel.
+- W paczce nie ma spraw, zadań i rekordów formatek. Nie ma też osób, ról, jednostek i dodatków.
+  Krok, który wskazuje kogoś lub coś, czego na drugim serwerze nie ma, jest na liście
+  „Do uzupełnienia”. Paczka zawiera tylko nazwy tych osób i rzeczy, żeby było wiadomo, o kogo chodzi.
+- Wersje procesów liczą się na każdym serwerze od nowa. Krok, który wywołuje inny proces, trzeba
+  po jego publikacji sprawdzić, chyba że pod tym samym numerem jest tam ta sama treść.
+- Powiązanie formatki dodatku z procesem ustawia administrator na drugim serwerze.
 
 Pobranie z ekranu „Mesh” obejmuje organizację domyślną. Inną organizację przenosi się plikiem.
 

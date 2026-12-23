@@ -1,10 +1,11 @@
-// ===== File: services/config_bundle/references.rs - what the blocks of a flow point at =====
+// ===== File: services/config_bundle/references.rs - what the blocks of a flow and the steps of a process point at =====
 //
 // A block may name a prompt, an agent, a model, a service or another flow that
 // is not on the server a flow is imported to; the block then refuses to work.
 // Which settings do that is read from the description of the block
 // (`params_schema`, `dynamic_enum.source`), the same one the editor builds its
-// pickers from, so there is no second list of blocks to keep up to date.
+// pickers from, so there is no second list of blocks to keep up to date. The
+// steps of a process are read in process.rs.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -14,6 +15,7 @@ use serde_json::Value;
 
 use super::items::{self, Item, Need};
 use crate::db::{repository, DbPool};
+use crate::processes::transfer::{self, Present};
 
 pub const AGENTS: &str = "agents";
 pub const FLOWS: &str = "flows";
@@ -22,6 +24,14 @@ pub const PROMPTS: &str = "prompts";
 pub const SERVICES: &str = "external_services";
 pub const BUSES: &str = "bus_instances";
 pub const TOPICS: &str = "bus_topics";
+pub const USERS: &str = "users";
+pub const UNITS: &str = "org_units";
+pub const UNIT_TYPES: &str = "org_unit_types";
+pub const ROLES: &str = "org_roles";
+pub const ADDONS: &str = "addons";
+pub const FORMS: &str = "addon_forms";
+pub const PROCESSES: &str = "processes";
+pub const PROCESS_VERSIONS: &str = "process_versions";
 const ACCOUNTS: &str = "bus_service_accounts";
 const PURPOSES: &str = "document_purposes";
 const KNOWLEDGE: &str = "knowledge_sources";
@@ -52,13 +62,17 @@ pub struct Reference {
     pub block_kind: String,
 }
 
-/// How a server calls something a flow of the bundle points at: the id alone
-/// tells nobody what is missing on the other server.
+/// How a server calls something a flow or a process of the bundle points at: the
+/// id alone tells nobody what is missing on the other server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Named {
     pub source: String,
     pub id: String,
     pub name: String,
+    /// What it holds, where the same id may be something else on another server;
+    /// empty for the rest.
+    #[serde(default)]
+    pub content: String,
 }
 
 /// Which settings of which blocks point at something.
@@ -99,6 +113,27 @@ impl Settings {
         })
     }
 
+    /// What the settings of one block name.
+    pub fn of_block(&self, block_kind: &str, config: &Value) -> Vec<(&'static str, String)> {
+        let mut found = Vec::new();
+        for (key, value) in config.as_object().into_iter().flatten() {
+            let Some(source) = self.source(block_kind, key) else {
+                continue;
+            };
+            let values = match value {
+                Value::Array(values) => values.iter().collect(),
+                value => vec![value],
+            };
+            let values = values.into_iter().filter_map(Value::as_str).map(str::trim);
+            found.extend(
+                values
+                    .filter(|value| names_something(value))
+                    .map(|value| (source, value.to_string())),
+            );
+        }
+        found
+    }
+
     pub fn of_flow(&self, flow_json: &str) -> Vec<Reference> {
         let flow: Value = serde_json::from_str(flow_json).unwrap_or_default();
         let mut found = Vec::new();
@@ -106,8 +141,7 @@ impl Settings {
             let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_string();
             let (block, block_kind) = (text(&node["label"]), text(&node["type"]));
             let mut add = |source, value: String| {
-                // A value put together while the flow runs names nothing yet.
-                if !value.is_empty() && !value.contains('{') {
+                if names_something(&value) {
                     let (block, block_kind) = (block.clone(), block_kind.clone());
                     let reference = Reference {
                         source,
@@ -120,16 +154,8 @@ impl Settings {
                     }
                 }
             };
-            for (key, value) in node["config"].as_object().into_iter().flatten() {
-                let Some(source) = self.source(&block_kind, key) else {
-                    continue;
-                };
-                match value {
-                    Value::Array(values) => {
-                        values.iter().for_each(|value| add(source, text(value)))
-                    }
-                    value => add(source, text(value)),
-                }
+            for (source, value) in self.of_block(&block_kind, &node["config"]) {
+                add(source, value);
             }
             let (bus, topic) = (
                 text(&node["config"]["instance_id"]),
@@ -161,9 +187,21 @@ impl Settings {
     }
 }
 
-/// The things of a server a block can point at, by source and id.
+/// A value put together while the flow runs names nothing yet.
+fn names_something(value: &str) -> bool {
+    !value.is_empty() && !value.contains('{')
+}
+
 #[derive(Default)]
-pub struct Known(HashMap<(&'static str, String), String>);
+struct Thing {
+    name: String,
+    /// See `Named::content`.
+    content: String,
+}
+
+/// The things of a server a block or a step can point at, by source and id.
+#[derive(Default)]
+pub struct Known(HashMap<(&'static str, String), Thing>);
 
 impl Known {
     /// `models` are the names requests can use on this server.
@@ -199,12 +237,30 @@ impl Known {
         for bus in buses {
             known.add(BUSES, bus.clone(), bus.clone());
         }
+        for (what, id, name) in transfer::present(pool, org_id)? {
+            let mut content = String::new();
+            let source = match what {
+                Present::User => USERS,
+                Present::Unit => UNITS,
+                Present::UnitType => UNIT_TYPES,
+                Present::Role => ROLES,
+                Present::Addon => ADDONS,
+                Present::Form => FORMS,
+                Present::Process => PROCESSES,
+                Present::Version { content: held } => {
+                    content = held;
+                    PROCESS_VERSIONS
+                }
+            };
+            known.0.insert((source, id), Thing { name, content });
+        }
         known.add_items(items);
         Ok(known)
     }
 
     pub fn add(&mut self, source: &'static str, id: String, name: String) {
-        self.0.insert((source, id), name);
+        let content = String::new();
+        self.0.insert((source, id), Thing { name, content });
     }
 
     pub fn add_items(&mut self, items: &[Item]) {
@@ -212,13 +268,22 @@ impl Known {
             match item.kind.as_str() {
                 items::TOPIC => self.add(TOPICS, item.resource_id(), item.name.clone()),
                 items::SERVICE => self.add(SERVICES, item.key.clone(), item.name.clone()),
+                items::PROCESS => self.add(PROCESSES, item.key.clone(), item.name.clone()),
                 _ => {}
             }
         }
     }
 
     pub fn name(&self, source: &'static str, id: &str) -> Option<&str> {
-        self.0.get(&(source, id.to_string())).map(String::as_str)
+        let known = self.0.get(&(source, id.to_string()));
+        known.map(|thing| thing.name.as_str())
+    }
+
+    /// Whether what `reference` names is here, and is the same as on the source.
+    fn has(&self, reference: &Reference, named: Option<&Named>) -> bool {
+        let known = self.0.get(&(reference.source, reference.value.clone()));
+        let content = named.map_or("", |named| named.content.as_str());
+        known.is_some_and(|thing| content.is_empty() || thing.content == content)
     }
 
     /// The names of what `references` point at, as far as this server has it.
@@ -226,10 +291,11 @@ impl Known {
         let mut names: Vec<Named> = Vec::new();
         for Reference { source, value, .. } in references {
             let known = self.0.get(&(source, value.clone()));
-            let named = |name: &String| Named {
+            let named = |thing: &Thing| Named {
                 source: source.to_string(),
                 id: value,
-                name: name.clone(),
+                name: thing.name.clone(),
+                content: thing.content.clone(),
             };
             names.extend(known.map(named).filter(|named| !names.contains(named)));
         }
@@ -237,16 +303,19 @@ impl Known {
     }
 }
 
-/// What the blocks of a flow point at and `known` does not have.
+/// What the blocks of a flow or the steps of a process point at and `known` does
+/// not have.
 pub fn missing(references: Vec<Reference>, known: &Known, names: &[Named]) -> Vec<Need> {
+    let named = |reference: &Reference| {
+        let mut names = names.iter();
+        names.find(|named| named.source == reference.source && named.id == reference.value)
+    };
     let absent = references
         .into_iter()
-        .filter(|held| known.name(held.source, &held.value).is_none());
+        .map(|reference| (named(&reference), reference))
+        .filter(|(named, reference)| !known.has(reference, *named));
     absent
-        .map(|reference| {
-            let named = names
-                .iter()
-                .find(|named| named.source == reference.source && named.id == reference.value);
+        .map(|(named, reference)| {
             // A model and a topic are known by the very text the block holds.
             let own = match reference.source {
                 MODELS => reference.value.clone(),
@@ -297,6 +366,7 @@ mod tests {
             source: AGENTS.into(),
             id: "a-2".into(),
             name: "Laboratorium".into(),
+            content: String::new(),
         }];
         let needs = missing(settings().of_flow(&flow), &known, &names);
         let need = |kind: &str, name: &str, block: &str, block_kind: &str| Need {

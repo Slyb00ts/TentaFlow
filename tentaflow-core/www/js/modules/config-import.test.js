@@ -157,3 +157,13 @@ test('codes of the server read as sentences', () => {
   assert.deepEqual(setting('schedule', 'schedule_expr', '0 7 * * *', '15m'), { what: 'kiedy', now: 'Codziennie o 07:00', after: 'Co 15 minut' });
   assert.deepEqual(setting('bus_bridge', 'endpoint.hosts', '["a"]', null), { what: 'adres', now: '["a"]', after: 'puste' });
 });
+
+test('a process reads by its steps and what is set in them', () => {
+  assert.equal(needText(need('users', 'Anna Nowak', 'Sprawdź fakturę', 'bpmn_user_task')), 'Wybierz osobę zamiast „Anna Nowak” (krok „Sprawdź fakturę”)');
+  assert.equal(needText(need('agents', '', '', 'bpmn_service_task')), 'Dodaj brakującego agenta (bez nazwy) (krok „Zadanie automatyczne”)');
+  const step = (...values) => changeRow('process', change(...values, 'Sprawdź fakturę', 'bpmn_user_task'), new Map());
+  assert.deepEqual(step('people', 'Anna', 'Jan'), { what: 'Krok „Sprawdź fakturę”, kto to robi', now: 'Anna', after: 'Jan' });
+  // What two values next to each other would not show is only said.
+  assert.deepEqual(step('form', '', ''), { what: 'Krok „Sprawdź fakturę”, co osoba widzi i wypełnia', now: '', after: 'zostanie zmienione' });
+  assert.equal(reasonText('process_closed').startsWith('Ten proces jest na tym serwerze w archiwum'), true);
+});

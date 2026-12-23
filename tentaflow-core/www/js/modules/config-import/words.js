@@ -21,7 +21,7 @@ const quoted = (text) => T('quoted', { text });
 
 /** In the order a person reads them: first what they work with, then what it stands on. */
 const KINDS = [
-  'flows', 'bus_topic', 'bus_schema', 'bus_bridge', 'external_service', 'schedule', 'model_aliases', 'flow_model_bindings', 'settings',
+  'flows', 'process', 'bus_topic', 'bus_schema', 'bus_bridge', 'external_service', 'schedule', 'model_aliases', 'flow_model_bindings', 'settings',
 ];
 
 const place = ({ table }) => (KINDS.includes(table) ? KINDS.indexOf(table) : KINDS.length);
@@ -37,13 +37,15 @@ export const kindName = (table) => found(`config_import.kind.${table}`) || T('ki
 
 // ----- what is left to do -----
 
-/** What the person does themselves after the import, with the block that waits for it. */
+const isStep = (kind) => kind.startsWith('bpmn_');
+
+/** What the person does themselves after the import, with the block or the step that waits for it. */
 export function needText({ kind, name, block, blockKind }) {
   const what = kind === 'secret'
     ? T(`secret.${['password', 'token', 'key', 'client_secret'].includes(name) ? name : 'other'}`, { name })
-    : T(`need.${kind}`, { name: name ? quoted(name) : '' }).trim();
+    : T(`need.${kind}`, { name: name ? quoted(name) : T('unnamed') });
   const where = block || (blockKind ? getNodeName(blockKind) : '');
-  return where ? T('in_block', { what, block: quoted(where) }) : what;
+  return where ? T(isStep(blockKind) ? 'in_step' : 'in_block', { what, block: quoted(where) }) : what;
 }
 
 // ----- why something was not imported -----
@@ -105,13 +107,13 @@ function fieldName(table, field) {
 }
 
 function partName(table, { part, partKind }) {
-  if (partKind) return T('block', { name: quoted(part || getNodeName(partKind)) });
+  if (partKind) return T(isStep(partKind) ? 'step' : 'block', { name: quoted(part || getNodeName(partKind)) });
   return part ? quoted(part) : '';
 }
 
 function settingName(table, change, templates) {
   const { partKind, field } = change;
-  if (!partKind) return fieldName(table, field);
+  if (!partKind || isStep(partKind)) return fieldName(table, field);
   if (field === 'label') return I18n.t('common.name');
   const properties = templates.get(partKind) ?? {};
   // A setting its block does not describe has only the key it is stored under,
@@ -131,6 +133,8 @@ export function changeRow(table, change, templates) {
   const name = settingName(table, change, templates);
   const what = part ? T('setting_of', { part, setting: name }) : name;
   if (field === 'layout') return { what, now: '', after: T('other_layout') };
+  // It differs in a way that two values next to each other would not show.
+  if (change.before === '' && change.after === '') return { what, now: '', after: T('differs') };
   return { what, now: valueText(field, change.before), after: valueText(field, change.after) };
 }
 
