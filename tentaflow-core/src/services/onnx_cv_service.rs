@@ -20,7 +20,7 @@ use crate::services::transport::Transport;
 use crate::services_repo::services::{DeployMethod, NewService, ServiceStatus};
 use crate::services_repo::{models, services};
 
-const ENGINE_ID: &str = "onnx-cv";
+pub(crate) const ENGINE_ID: &str = "onnx-cv";
 const DISPLAY_NAME: &str = "ONNX CV (modele dynamiczne)";
 
 /// Brings the local `onnx-cv` service row in line with `vision_models`.
@@ -53,8 +53,8 @@ pub fn reconcile(db: &DbPool) -> Result<bool> {
 
     if desired.is_empty() {
         if let Some(svc) = existing {
-            models::delete_for_service(&tx, svc.id)?;
-            services::delete(&tx, svc.id)?;
+            // Its models have a history of their own, as models of the camera pipeline.
+            tx.execute("DELETE FROM services WHERE id = ?1", [svc.id])?;
             tx.commit()?;
             info!("[onnx-cv] no servable registry models - service row removed");
             return Ok(true);

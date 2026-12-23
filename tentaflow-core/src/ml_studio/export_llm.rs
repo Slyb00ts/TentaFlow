@@ -25,6 +25,7 @@ use crate::ml_studio::{
     train_llm::{CONTRACT, ENGINE},
     trainer::{Failure, Service},
 };
+use crate::model_history::{trained, By};
 
 /// Odstęp między kolejnymi odpytaniami `GET /export_status/{id}` serwisu.
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
@@ -39,6 +40,7 @@ const JOB_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// natychmiast - błędy lądują w stanie eksportu na modelu (`failed` +
 /// `export_error`), nie są propagowane.
 pub fn spawn_ft_export(
+    by: By,
     model_id: String,
     base_model: String,
     base_revision: String,
@@ -47,7 +49,7 @@ pub fn spawn_ft_export(
     current_metrics_json: String,
 ) {
     tokio::spawn(async move {
-        if let Err(err) = run_export(
+        let exported = run_export(
             &model_id,
             &base_model,
             &base_revision,
@@ -55,18 +57,21 @@ pub fn spawn_ft_export(
             &outtype,
             &current_metrics_json,
         )
-        .await
-        {
-            tracing::warn!(model_id = %model_id, error = %err, "GGUF export failed");
-            // Zapisz stan błędu na modelu, żeby UI zobaczyło `failed` + komunikat.
-            let merged = merge_export_state(
-                &current_metrics_json,
-                "failed",
-                None,
-                None,
-                Some(&err.to_string()),
-            );
-            let _ = repository::update_model_metrics(&model_id, &merged);
+        .await;
+        match exported {
+            Ok(file) => note(model_id, &file, &outtype, &by),
+            Err(err) => {
+                tracing::warn!(model_id = %model_id, error = %err, "GGUF export failed");
+                // Zapisz stan błędu na modelu, żeby UI zobaczyło `failed` + komunikat.
+                let merged = merge_export_state(
+                    &current_metrics_json,
+                    "failed",
+                    None,
+                    None,
+                    Some(&err.to_string()),
+                );
+                let _ = repository::update_model_metrics(&model_id, &merged);
+            }
         }
     });
 }
@@ -78,7 +83,7 @@ async fn run_export(
     adapter_path: &str,
     outtype: &str,
     current_metrics_json: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     let export = order(base_model, base_revision, adapter_path, outtype, None).await?;
 
     // Pętla pollingu, sleep w async między odpytaniami.
@@ -105,7 +110,7 @@ async fn run_export(
                     None,
                 );
                 repository::update_model_metrics(model_id, &merged)?;
-                return Ok(());
+                return Ok(gguf_path);
             }
             "failed" => {
                 let msg = st
@@ -115,6 +120,19 @@ async fn run_export(
             }
             other => anyhow::bail!("ml-training returned unknown export status '{}'", other),
         }
+    }
+}
+
+/// Adds a finished export to the history of the model. `file` is a GGUF file or, on Apple, a
+/// directory of MLX.
+fn note(model_id: String, file: &str, outtype: &str, by: &By) {
+    let format = if file.to_ascii_lowercase().ends_with(".gguf") {
+        format!("GGUF {}", outtype.to_uppercase())
+    } else {
+        "MLX".to_string()
+    };
+    if let Some(db) = crate::db::global_pool() {
+        trained::exported(&db, &[model_id], &format, by);
     }
 }
 
@@ -296,6 +314,7 @@ pub async fn mesh_export_status(export_id: &str) -> anyhow::Result<String> {
 /// modelu w bazie A. GGUF ląduje NA B (gguf_path wskazuje ścieżkę na B).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_ft_export_mesh(
+    by: By,
     iroh: std::sync::Arc<crate::mesh::iroh_manager::IrohMeshManager>,
     target: String,
     model_id: String,
@@ -306,7 +325,7 @@ pub fn spawn_ft_export_mesh(
     current_metrics_json: String,
 ) {
     tokio::spawn(async move {
-        if let Err(err) = run_export_mesh(
+        let exported = run_export_mesh(
             &iroh,
             &target,
             &model_id,
@@ -316,17 +335,20 @@ pub fn spawn_ft_export_mesh(
             &outtype,
             &current_metrics_json,
         )
-        .await
-        {
-            tracing::warn!(model_id = %model_id, error = %err, "mesh GGUF export failed");
-            let merged = merge_export_state(
-                &current_metrics_json,
-                "failed",
-                None,
-                None,
-                Some(&err.to_string()),
-            );
-            let _ = repository::update_model_metrics(&model_id, &merged);
+        .await;
+        match exported {
+            Ok(file) => note(model_id, &file, &outtype, &by),
+            Err(err) => {
+                tracing::warn!(model_id = %model_id, error = %err, "mesh GGUF export failed");
+                let merged = merge_export_state(
+                    &current_metrics_json,
+                    "failed",
+                    None,
+                    None,
+                    Some(&err.to_string()),
+                );
+                let _ = repository::update_model_metrics(&model_id, &merged);
+            }
         }
     });
 }
@@ -341,7 +363,7 @@ async fn run_export_mesh(
     adapter_path: &str,
     outtype: &str,
     current_metrics_json: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     use tentaflow_protocol::mesh::{MeshCommandResponsePayload, MeshCommandType};
 
     let export_id = uuid::Uuid::new_v4().to_string();
@@ -412,7 +434,7 @@ async fn run_export_mesh(
                     None,
                 );
                 repository::update_model_metrics(model_id, &merged)?;
-                return Ok(());
+                return Ok(gguf_path);
             }
             "failed" => {
                 anyhow::bail!(st.error.unwrap_or_else(|| "remote export failed".into()));

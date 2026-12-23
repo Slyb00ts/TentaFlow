@@ -14,7 +14,9 @@ use std::collections::HashMap;
 
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
+use crate::flow_engine::node_adapters::library_prompt;
 use crate::flow_engine::types::{FlowDataType, FlowNode};
+use crate::prompts::fields::fill;
 
 const NODE_TYPE: &str = "speaker_context";
 const DEFAULT_HIGH: f32 = 0.85;
@@ -33,13 +35,6 @@ impl SpeakerContextNodeAdapter {
             .and_then(|v| v.as_f64())
             .map(|f| f as f32)
             .unwrap_or(default)
-    }
-
-    fn pick_prompt_id<'a>(node: &'a FlowNode, key: &str) -> Option<&'a str> {
-        node.config
-            .get(key)
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
     }
 
     /// Wartość z meta jako f32. Brak / nie-liczba → 0.0.
@@ -146,7 +141,7 @@ impl NodeAdapter for SpeakerContextNodeAdapter {
 
         // Wybór gałęzi zgodny z legacy `speaker_context` po mapowaniu na
         // narrow trait - bez ServiceManager, bez node_results.
-        let (prompt_id_key, vars): (Option<&str>, Vec<(&str, String)>) =
+        let (prompt_key, vars): (Option<&str>, Vec<(&str, String)>) =
             if confidence >= medium && person_id.is_some() {
                 let name = speaker_name.unwrap_or_else(|| "Nieznany".to_string());
                 if confidence >= high {
@@ -155,60 +150,38 @@ impl NodeAdapter for SpeakerContextNodeAdapter {
                     } else {
                         "personalization_continue_prompt"
                     };
-                    (Self::pick_prompt_id(node, key), vec![("name", name)])
+                    (Some(key), vec![("name", name)])
                 } else {
-                    (
-                        Self::pick_prompt_id(node, "medium_confidence_known_prompt"),
-                        vec![("name", name)],
-                    )
+                    (Some("medium_confidence_known_prompt"), vec![("name", name)])
                 }
             } else if let Some(text) = Self::payload_text(envelope) {
                 if Self::is_introduction(text) {
                     if let Some(name) = Self::extract_introduction_name(text) {
-                        (
-                            Self::pick_prompt_id(node, "new_speaker_prompt"),
-                            vec![("name", name)],
-                        )
+                        (Some("new_speaker_prompt"), vec![("name", name)])
                     } else {
                         (None, Vec::new())
                     }
                 } else if confidence >= medium {
-                    (
-                        Self::pick_prompt_id(node, "medium_confidence_unknown_prompt"),
-                        Vec::new(),
-                    )
+                    (Some("medium_confidence_unknown_prompt"), Vec::new())
                 } else if !is_first {
-                    (Self::pick_prompt_id(node, "new_voice_prompt"), Vec::new())
+                    (Some("new_voice_prompt"), Vec::new())
                 } else {
-                    (
-                        Self::pick_prompt_id(node, "unknown_user_prompt"),
-                        Vec::new(),
-                    )
+                    (Some("unknown_user_prompt"), Vec::new())
                 }
             } else {
                 (None, Vec::new())
             };
 
         let mut out: FlowEnvelope = (**envelope).clone();
-        if let Some(pid) = prompt_id_key {
-            if let Some(template) = ctx.prompts.get_prompt(pid, None).await? {
+        if let Some(key) = prompt_key {
+            if let Some(template) = library_prompt::text(node, key, ctx).await? {
                 if !template.is_empty() {
-                    let map: HashMap<&str, String> = vars.into_iter().collect();
-                    let resolved = render_template(&template, &map);
+                    let vars: HashMap<&str, String> = vars.into_iter().collect();
+                    let resolved = fill(&template, |name| vars.get(name).cloned());
                     out.context.system_prompts.push(resolved);
                 }
             }
         }
         Ok(out)
     }
-}
-
-/// Prosty placeholder render: `{key}` → wartość z mapy. Brak zaawansowanej
-/// składni - zgodne z legacy `resolve_prompt`.
-fn render_template(tpl: &str, vars: &HashMap<&str, String>) -> String {
-    let mut out = tpl.to_string();
-    for (k, v) in vars {
-        out = out.replace(&format!("{{{k}}}"), v);
-    }
-    out
 }

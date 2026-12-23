@@ -231,6 +231,34 @@ pub enum FlowSaveValidationError {
     /// An `external_service` block whose settings cannot make a call.
     #[error("node '{node_id}': {error}")]
     ExternalServiceConfig { node_id: String, error: external_service::SettingsError },
+    /// A block points at a prompt, or a version of it, this server does not have.
+    #[error("node '{node_id}': the {} does not exist", if *.version { "chosen version of its prompt" } else { "prompt it points at" })]
+    PromptGone { node_id: String, version: bool },
+    #[error("the prompts of the flow could not be read: {0}")]
+    PromptsUnread(String),
+}
+
+/// Refuses a flow that would stop at its first run, because a prompt it points at
+/// was deleted or never reached this server.
+fn validate_prompts(db: &DbPool, def: &FlowDefinition) -> Result<(), FlowSaveValidationError> {
+    for node in &def.nodes {
+        for reference in crate::prompts::usage::references(&node.config) {
+            let gone = |version| FlowSaveValidationError::PromptGone {
+                node_id: node.id.clone(),
+                version,
+            };
+            let unread = |e: anyhow::Error| FlowSaveValidationError::PromptsUnread(e.to_string());
+            let prompt = crate::prompts::store::resolve(db, &reference.prompt)
+                .map_err(unread)?
+                .ok_or_else(|| gone(false))?;
+            if let Some(version) = &reference.version_id {
+                crate::prompts::store::version(db, &prompt.id, version)
+                    .map_err(unread)?
+                    .ok_or_else(|| gone(true))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Parses every `bus_consume` node's `config` with the same
@@ -996,8 +1024,7 @@ impl FlowDispatcher {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let metrics: Arc<dyn MetricsSink> = Arc::new(NoopMetrics);
 
-        let prompts: Arc<dyn PromptStore> =
-            Arc::new(PromptsImpl::new(service_manager.prompt_registry.clone()));
+        let prompts: Arc<dyn PromptStore> = Arc::new(PromptsImpl::new(db.clone()));
         let audit: Arc<dyn AuditSink> = Arc::new(AuditSinkImpl::new(db.clone()));
         let pii_rules: Arc<dyn PiiRulesStore> = Arc::new(PiiRulesStoreImpl::new(db.clone()));
         let tts_cleaning: Arc<dyn TtsCleaningStore> =
@@ -1201,6 +1228,7 @@ impl FlowDispatcher {
                 FlowSaveValidationError::ExternalServiceConfig { node_id: node.id.clone(), error }
             })?;
         }
+        validate_prompts(&self.db, def)?;
         validate_rules_and_expressions(def)
     }
 

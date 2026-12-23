@@ -11,6 +11,7 @@ use async_trait::async_trait;
 
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
+use crate::flow_engine::node_adapters::library_prompt;
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 const NODE_TYPE: &str = "session_context";
@@ -20,13 +21,6 @@ pub struct SessionContextNodeAdapter;
 impl SessionContextNodeAdapter {
     pub fn new() -> Self {
         Self
-    }
-
-    fn pick_prompt_id<'a>(node: &'a FlowNode, key: &str) -> Option<&'a str> {
-        node.config
-            .get(key)
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
     }
 
     /// Heurystyka noise: payload Text < 3 znaki / same cyfry / sama
@@ -92,20 +86,18 @@ impl NodeAdapter for SessionContextNodeAdapter {
         let is_first = envelope.context.messages.is_empty();
         let is_noise = Self::is_noise(envelope);
 
-        let prompt_id = if is_noise && !is_first {
-            Self::pick_prompt_id(node, "unclear_prompt_id")
+        let prompt_key = if is_noise && !is_first {
+            "unclear_prompt_id"
         } else if is_first {
-            Self::pick_prompt_id(node, "first_prompt_id")
+            "first_prompt_id"
         } else {
-            Self::pick_prompt_id(node, "continue_prompt_id")
+            "continue_prompt_id"
         };
 
         let mut out: FlowEnvelope = (**envelope).clone();
-        if let Some(pid) = prompt_id {
-            if let Some(content) = ctx.prompts.get_prompt(pid, None).await? {
-                if !content.is_empty() {
-                    out.context.system_prompts.push(content);
-                }
+        if let Some(content) = library_prompt::text(node, prompt_key, ctx).await? {
+            if !content.is_empty() {
+                out.context.system_prompts.push(content);
             }
         }
         Ok(out)

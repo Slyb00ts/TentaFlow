@@ -1182,7 +1182,7 @@ pub mod test_support {
     pub struct StubPrompts;
     #[async_trait]
     impl PromptStore for StubPrompts {
-        async fn get_prompt(&self, _key: &str, _locale: Option<&str>) -> Result<Option<String>> {
+        async fn get_prompt(&self, _reference: &str, _version: Option<&str>) -> Result<Option<String>> {
             panic!("stub PromptStore: get_prompt called");
         }
     }

@@ -40,6 +40,9 @@ pub enum CoreSyncResourceKind {
     ApiKey,
     ResourcePermission,
     FlowVersion,
+    Prompt,
+    PromptVersion,
+    ModelEvent,
     PiiRule,
     SttCorrection,
     TtsReadingRule,
@@ -609,6 +612,37 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,
         partition_suffix: "flows",
+    },
+    // The prompt library. In the partition of the flows, so a flow is ordered
+    // after the prompt its author chose for it. A prompt is LWW; its versions are
+    // only ever added, and leave together with their prompt.
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::Prompt,
+        table_name: "prompts",
+        resource_type: "core.prompt",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "flows",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::PromptVersion,
+        table_name: "prompt_versions",
+        resource_type: "core.prompt_version",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "flows",
+    },
+    // The history of models. Events are only ever added, each under an id of its own.
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::ModelEvent,
+        table_name: "model_events",
+        resource_type: "core.model_event",
+        primary_key_column: "event_id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "models",
     },
     // PII redaction rules (org-scoped after the UUID identity redesign). Admins
     // may edit the same rule on different nodes concurrently, so it is LWW.

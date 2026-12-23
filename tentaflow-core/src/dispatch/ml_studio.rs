@@ -37,6 +37,7 @@ use crate::ml_studio::train_llm;
 use crate::ml_studio::train_tabular::{self, Task};
 use crate::ml_studio::trainer::{self, Failure};
 use crate::compliance::governance::training::{still_cleared,Training,checked_bytes};
+use crate::model_history::{places, trained, By};
 use crate::services::rbac::OrgContext;
 use crate::services_repo;
 
@@ -82,6 +83,11 @@ pub(crate) fn require_write(ctx: &HandlerContext) -> Result<&OrgContext, Protoco
 
 fn db_err(e: impl std::fmt::Display) -> ProtocolError {
     ProtocolError::internal(format!("ml_studio database error: {}", e))
+}
+
+/// Whom the history of a model names for what this request does.
+fn by(ctx: &HandlerContext, org: &OrgContext) -> By {
+    By::person(&ctx.state.local_node_id, Some(&org.user_id))
 }
 
 fn to_detail(summary: ProjectSummary) -> MlStudioProjectDetail {
@@ -1969,6 +1975,7 @@ pub fn ml_studio_tabular_train(
     .map_err(db_err)?;
 
     training.complete()?;
+    trained::finished(&ctx.state.db, &run_id);
     let leaderboard = outcome
         .leaderboard
         .iter()
@@ -4623,6 +4630,7 @@ pub fn ml_studio_ft_export_start(
             repository::update_model_metrics(&payload.model_id, &running_metrics)
                 .map_err(db_err)?;
             crate::ml_studio::export_llm::spawn_ft_export_mesh(
+                by(ctx, org),
                 iroh,
                 node,
                 payload.model_id.clone(),
@@ -4638,6 +4646,7 @@ pub fn ml_studio_ft_export_start(
             repository::update_model_metrics(&payload.model_id, &running_metrics)
                 .map_err(db_err)?;
             crate::ml_studio::export_llm::spawn_ft_export(
+                by(ctx, org),
                 payload.model_id.clone(),
                 model.base_model.clone(),
                 base_revision,
@@ -4809,10 +4818,7 @@ pub async fn ml_studio_ft_deploy(
         }
     };
 
-    // Krótki, unikalny alias do routingu /v1 - bez slashy (segment ścieżki URL)
-    // i bez kropek; pierwsze 8 znaków model_id wystarcza na unikalność w UI.
-    let short_id = &payload.model_id[..payload.model_id.len().min(8)];
-    let model_name = format!("ft-{}", short_id);
+    let model_name = trained::service_name(&payload.model_id);
 
     // Format eksportu decyduje o silniku: katalog safetensors (eksport MLX) →
     // engine `mlx` (Apple); plik `.gguf` → `llama-cpp`. Detekcja po rozszerzeniu
@@ -5004,6 +5010,7 @@ pub async fn ml_studio_ft_deploy(
     let model_id = payload.model_id.clone();
     let model_name_bg = model_name.clone();
     let engine_id_bg = engine_id.to_string();
+    let requested_by = org.user_id.clone();
     tokio::spawn(async move {
         run_remote_deploy(
             iroh,
@@ -5014,6 +5021,7 @@ pub async fn ml_studio_ft_deploy(
             artifact_node,
             local_node,
             deploy_node,
+            requested_by,
         )
         .await;
     });
@@ -5079,6 +5087,7 @@ async fn run_remote_deploy(
     artifact_node: String,
     local_node: String,
     deploy_node: String,
+    requested_by: String,
 ) {
     use crate::ml_studio::mesh_artifact;
 
@@ -5193,6 +5202,7 @@ async fn run_remote_deploy(
         engine_id,
         deploy_method: "native".to_string(),
         config_json,
+        requested_by: Some(requested_by),
     };
     match iroh.send_command_and_wait(&deploy_node, cmd, 180).await {
         Ok(resp) if resp.ok => {
@@ -5334,6 +5344,8 @@ pub(crate) fn contained_artifact_file(candidate: &std::path::Path) -> Result<std
 /// resulting path is persisted back into the model metrics so a re-publish
 /// skips the export.
 async fn locate_or_export_onnx(
+    db: &crate::db::DbPool,
+    by: &By,
     model: &crate::ml_studio::repository::ModelRow,
     metrics: &serde_json::Value,
 ) -> Result<(std::path::PathBuf, OnnxSidecar), String> {
@@ -5439,6 +5451,7 @@ async fn locate_or_export_onnx(
             );
             let _ = repository::update_model_metrics(&model.model_id, &updated.to_string());
         }
+        trained::exported(db, &[model.model_id.clone()], "ONNX", by);
         path
     };
 
@@ -5627,6 +5640,7 @@ pub async fn ml_studio_vision_model_publish(
         {
             return match publish_ocr_reader(&metrics).await {
                 Ok(()) => {
+                    places::text_reader_changed(&ctx.state.db, &model.model_id, &by(ctx, org));
                     // Proces trzyma silnik w cache; bez zrzucenia go operator
                     // widziałby sukces i stare odczyty aż do restartu.
                     crate::vision::adr_ocr::invalidate();
@@ -5667,7 +5681,7 @@ pub async fn ml_studio_vision_model_publish(
         );
     }
 
-    let (onnx_path, sidecar) = match locate_or_export_onnx(&model, &metrics).await {
+    let (onnx_path, sidecar) = match locate_or_export_onnx(&ctx.state.db, &by(ctx, org), &model, &metrics).await {
         Ok(v) => v,
         Err(e) => return respond(false, Some(e)),
     };
@@ -5742,6 +5756,10 @@ pub async fn ml_studio_vision_model_publish(
         // reconciler skips file-less rows, so nothing broken is advertised.
         let _ = std::fs::remove_file(&temp_path);
         return respond(false, Some(format!("promocja pliku ONNX nieudana: {e}")));
+    }
+    places::vision_changed(&ctx.state.db, &row.model_name, &by(ctx, org));
+    if let Some(alias) = alias {
+        places::alias_changed(&ctx.state.db, alias, &by(ctx, org));
     }
 
     if alias.is_some() {
@@ -5852,6 +5870,7 @@ pub fn ml_studio_vision_model_delete(
         Ok(row) => row,
         Err(e) => return respond(false, Some(e.to_string())),
     };
+    places::vision_changed(&ctx.state.db, &payload.model_name, &by(ctx, org));
     // Remove the local ONNX only when no other registry row shares the file
     // (e.g. the same export published under two names).
     let still_referenced = crate::db::repository::list_vision_models_all(&ctx.state.db)
@@ -6081,9 +6100,14 @@ pub fn ml_studio_project_export_start(
     } else {
         project_archive::ExportKind::Project(opts)
     };
-    let job_id =
-        project_archive::spawn_export(payload.project_id.clone(), org.user_id.clone(), export, dest)
-            .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+    let job_id = project_archive::spawn_export(
+        payload.project_id.clone(),
+        org.user_id.clone(),
+        &ctx.state.local_node_id,
+        export,
+        dest,
+    )
+    .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
     export_refs()
         .lock()
         .unwrap()
@@ -6478,8 +6502,14 @@ pub fn ml_studio_project_import_apply(
     };
 
     // The org is the caller's session org - NEVER the one recorded in the archive.
-    let job_id = project_archive::spawn_import(path, mode, org.user_id.clone(), org.org_id.clone())
-        .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
+    let job_id = project_archive::spawn_import(
+        path,
+        mode,
+        org.user_id.clone(),
+        org.org_id.clone(),
+        &ctx.state.local_node_id,
+    )
+    .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
     tracing::info!(
         upload_id = %payload.upload_id,
         file = %display_filename,

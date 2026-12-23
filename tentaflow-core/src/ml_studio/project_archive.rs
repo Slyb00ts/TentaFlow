@@ -52,6 +52,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use crate::model_history::{trained, By};
+
 /// Archive format version. Bumped only on a breaking layout change; an import
 /// refuses anything it does not understand rather than guessing.
 pub const ARCHIVE_VERSION: u32 = 1;
@@ -514,6 +516,7 @@ pub enum ExportKind {
 pub fn spawn_export(
     project_id: String,
     owner_user_id: String,
+    node_id: &str,
     kind: ExportKind,
     dest_zip: PathBuf,
 ) -> Result<String> {
@@ -532,13 +535,20 @@ pub fn spawn_export(
     );
 
     let job_task = job_id.clone();
+    let by = By::person(node_id, Some(&owner_user_id));
     tokio::spawn(async move {
         let jid = job_task.clone();
         // Hashing and copying gigabytes is blocking work - keep it off the async worker.
         let result = tokio::task::spawn_blocking(move || {
             match kind {
-                ExportKind::Project(opts) => export_into(Some(&job_task), &project_id, opts, &dest_zip)
-                    .map(|summary| summary.archive_bytes),
+                ExportKind::Project(opts) => {
+                    let models = opts.include_models;
+                    let summary = export_into(Some(&job_task), &project_id, opts, &dest_zip)?;
+                    if let (true, Some(db)) = (models, crate::db::global_pool()) {
+                        trained::archived(&db, &project_id, &by);
+                    }
+                    Ok(summary.archive_bytes)
+                }
                 ExportKind::Speech => export_speech(&job_task, &project_id, &dest_zip),
             }
         })
@@ -1628,6 +1638,7 @@ pub fn spawn_import(
     mode: ImportMode,
     owner_user_id: String,
     org_id: String,
+    node_id: &str,
 ) -> Result<String> {
     let (key, target_project) = match &mode {
         ImportMode::NewProject { .. } => (format!("import:{}", zip_path.display()), String::new()),
@@ -1655,10 +1666,17 @@ pub fn spawn_import(
     );
 
     let job_task = job_id.clone();
+    let by = By::person(node_id, Some(&owner_user_id));
+    // A merge brings pictures into a dataset, and no models.
+    let brings_models = matches!(mode, ImportMode::NewProject { .. });
     tokio::spawn(async move {
         let jid = job_task.clone();
         let result = tokio::task::spawn_blocking(move || {
-            run_import(Some(&job_task), &zip_path, mode, &owner_user_id, &org_id)
+            let summary = run_import(Some(&job_task), &zip_path, mode, &owner_user_id, &org_id)?;
+            if let (true, Some(db)) = (brings_models, crate::db::global_pool()) {
+                trained::imported(&db, &summary.project_id, &by);
+            }
+            anyhow::Ok(summary)
         })
         .await;
         match result {

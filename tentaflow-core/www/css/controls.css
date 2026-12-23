@@ -3347,6 +3347,20 @@ tf-timeline {
   box-shadow: 0 0 14px var(--tf-accent-1);
 }
 
+.tf-timeline:has(> .tf-timeline-item > .tf-timeline-dot--icon)::before { left: 15px; }
+.tf-timeline-dot--icon {
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  background: var(--tf-bg-3);
+  border: 1px solid var(--tf-border);
+  box-shadow: none;
+  color: var(--tf-accent-2);
+}
+.tf-timeline-dot--icon .icon { width: 15px; height: 15px; }
+.tf-timeline-item:hover .tf-timeline-dot--icon { transform: none; box-shadow: none; }
+
 .tf-timeline-content {
   flex: 1;
   min-width: 0;
@@ -3357,7 +3371,7 @@ tf-timeline {
 
 .tf-timeline-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   flex-wrap: wrap;
 }
@@ -3374,6 +3388,8 @@ tf-timeline {
   margin-left: auto;
   white-space: nowrap;
 }
+
+.tf-timeline-by { display: block; text-align: right; }
 
 .tf-timeline-desc {
   font-size: 12px;

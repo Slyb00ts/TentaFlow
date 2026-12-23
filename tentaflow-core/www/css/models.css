@@ -1,0 +1,13 @@
+/* =============================================================================
+ * File: css/models.css
+ * Description: Layout of the Modele screen: the list and the page of a model with
+ * its history. Looks come from the components and the tokens.
+ * ========================================================================== */
+
+.mod-busy { display: flex; justify-content: center; padding: 24px; }
+.mod-toolbar { margin-bottom: 14px; }
+.mod-toolbar tf-searchbox { flex: 1 1 200px; max-width: 320px; }
+.mod-card { margin: 0; }
+.mod-version { display: block; max-width: 320px; margin-bottom: 12px; }
+.mod-more { display: block; margin-top: 6px; }
+.mod-link { color: var(--accent-2); }

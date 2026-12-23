@@ -4,7 +4,7 @@
 // The settings of the node, its nodes, services and pairings, the accounts and
 // their rights and the audit log are for an administrator, and for whoever has
 // the right to read them without changing anything (`auth::ready_roles::right`,
-// the auditor). Of flows, agents, prompts, aliases and models a person sees
+// the auditor). Of flows, agents, aliases and models a person sees
 // those they may use.
 // =============================================================================
 

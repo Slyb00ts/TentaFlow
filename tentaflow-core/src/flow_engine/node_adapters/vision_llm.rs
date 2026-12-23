@@ -17,6 +17,7 @@ use crate::flow_engine::envelope::{
     ChatMessage, ChatMessageContent, ChatRole, FlowEnvelope, FlowValue, MessagePart, NodeInput,
 };
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
+use crate::flow_engine::node_adapters::library_prompt;
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 const NODE_TYPE: &str = "vision_llm";
@@ -162,7 +163,13 @@ impl NodeAdapter for VisionNodeAdapter {
         let envelope = &input.envelope;
 
         let blob_ref = Self::resolve_image_source(envelope)?;
-        let prompt = Self::resolve_prompt(node, envelope)?;
+        let library = library_prompt::filled(node, envelope, ctx).await?;
+        let (instruction, prompt) = match (library, Self::resolve_prompt(node, envelope)) {
+            (Some(text), Ok(question)) => (Some(text), question),
+            // Nobody asked anything about the picture: the instruction is the question.
+            (Some(text), Err(_)) => (None, text),
+            (None, question) => (None, question?),
+        };
         let detail = Self::pick_detail(node);
         let model = Self::pick_model(node, envelope)?;
 
@@ -175,6 +182,7 @@ impl NodeAdapter for VisionNodeAdapter {
             .system_prompts
             .iter()
             .map(String::as_str)
+            .chain(instruction.as_deref())
             .filter(|s| !s.trim().is_empty())
             .collect();
         let mut messages: Vec<ChatMessage> = Vec::new();

@@ -3,6 +3,7 @@
 use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+use crate::model_history::By;
 use crate::services::transport::Transport;
 
 /// Method by which a service was deployed.
@@ -736,10 +737,13 @@ pub fn set_paused(conn: &Connection, id: i64, paused: bool) -> Result<()> {
     Ok(())
 }
 
-/// Deletes a service. Cascades to `model_registry` via FK ON DELETE CASCADE.
-pub fn delete(conn: &Connection, id: i64) -> Result<()> {
-    conn.execute("DELETE FROM services WHERE id = ?1", params![id])?;
-    Ok(())
+/// Deletes a service. Cascades to `model_registry` via FK ON DELETE CASCADE. The history of its
+/// models stays, and ends with whoever removed them.
+pub fn delete(conn: &Connection, id: i64, by: &By) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    crate::model_history::places::service_removed(&tx, id, by)?;
+    tx.execute("DELETE FROM services WHERE id = ?1", params![id])?;
+    Ok(tx.commit()?)
 }
 
 /// Atomowo przejmuje serwis do redeployu: ustawia `status='deploying'` TYLKO
