@@ -387,6 +387,26 @@ fn a_recorded_overrun_outlives_a_milder_category() {
     );
 }
 
+/// A penalty is counted for every begun hour, so the seconds after a full one
+/// matter, and the night after a full day does not.
+#[test]
+fn an_overrun_counts_the_minute_it_has_begun() {
+    for (judged_at, late_minutes) in [
+        ("2026-12-23T09:00:00+01:00", 60),
+        ("2026-12-23T09:00:30+01:00", 61),
+        ("2026-12-23T21:15:00+01:00", 8 * 60),
+    ] {
+        let site = Site::new();
+        let report = site.report(Some(ServiceCategory::Critical), monday());
+        let judged = site.judge(&report, ServiceCategory::Low, at(judged_at));
+        assert_eq!(
+            site.overruns(&judged)[0].late_minutes,
+            late_minutes,
+            "{judged_at}"
+        );
+    }
+}
+
 #[test]
 fn a_workaround_in_time_moves_the_repair_and_never_brings_it_closer() {
     let site = Site::new();

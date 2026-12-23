@@ -119,7 +119,7 @@ fn measure_on(
     // Counted in the unit the overrun was written in, whatever the settings say now.
     let unit: ServiceTimeUnit = serde_json::from_value(serde_json::Value::String(unit))?;
     let late_minutes = until_ms
-        .map(|until| clock.minutes_between(unit, due_ms, until))
+        .map(|until| clock.minutes_late(unit, due_ms, until))
         .transpose()?;
     conn.execute(
         "UPDATE service_report_marks SET until_ms=?2,late_minutes=?3 WHERE mark_id=?1",

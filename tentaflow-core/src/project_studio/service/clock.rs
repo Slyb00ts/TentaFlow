@@ -113,10 +113,21 @@ impl Clock {
         from_ms: i64,
         until_ms: i64,
     ) -> Result<i64> {
-        Ok(match unit {
-            ServiceTimeUnit::CalendarDays => (until_ms - from_ms).max(0),
-            _ => calendar::working_between(&self.pin, from_ms, until_ms)?,
-        } / MINUTE_MS)
+        Ok(self.counted_ms(unit, from_ms, until_ms)? / MINUTE_MS)
+    }
+
+    /// Minutes past a deadline, the begun one included: the contract counts
+    /// every begun hour of an overrun, and a second after a full hour begins
+    /// the next one.
+    pub fn minutes_late(&self, unit: ServiceTimeUnit, due_ms: i64, until_ms: i64) -> Result<i64> {
+        Ok((self.counted_ms(unit, due_ms, until_ms)? + MINUTE_MS - 1) / MINUTE_MS)
+    }
+
+    fn counted_ms(&self, unit: ServiceTimeUnit, from_ms: i64, until_ms: i64) -> Result<i64> {
+        match unit {
+            ServiceTimeUnit::CalendarDays => Ok((until_ms - from_ms).max(0)),
+            _ => calendar::working_between(&self.pin, from_ms, until_ms),
+        }
     }
 
     pub fn day_minutes(&self, unit: ServiceTimeUnit) -> u32 {

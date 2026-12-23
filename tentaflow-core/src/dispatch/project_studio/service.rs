@@ -214,7 +214,7 @@ impl<'a> View<'a> {
             Some(_) => mark.late_minutes,
             None => self
                 .clock
-                .minutes_between(mark.unit, mark.due_ms, self.now_ms)?,
+                .minutes_late(mark.unit, mark.due_ms, self.now_ms)?,
         };
         Ok(ServiceOverrunWire {
             target: mark.target,

@@ -339,7 +339,8 @@ its history (`service_report_entries`) and its warnings and overruns (`service_r
   Rust sources. A step is never taken by one click: `steps.js` opens its window first. `serviceSide`
   in `project-studio-access.js` repeats `Side::of` only to show the tab; the list then says the side.
 - *Overruns in the CSV* (`csv.js`) are exact and as begun hours or days (`startedUnits`), because the
-  contract counts a penalty for each of them. Amounts of money are never counted nor shown.
+  contract counts a penalty for each of them; `Clock::minutes_late` therefore includes the begun
+  minute. Amounts of money are never counted nor shown.
 
 **ML Studio link** (`ml_link.rs`): ONE-WAY project→ML permission mirror (5 project roles →
 editor/viewer). It acts as the ML project OWNER and records what IT granted in a project setting
