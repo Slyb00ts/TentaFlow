@@ -24,16 +24,24 @@ function noRight(code, request, t) {
   return t(`no_right.${what}`, { place: t(place) });
 }
 
-/** `error` with its message in the language of the page, when its reason is one of these. */
-export function inWords(error, t, request) {
-  const code = error?.reason?.code;
-  if (code === 'no_right' || code === 'ask_owner') error.message = noRight(code, request, t);
-  if (PROCESS.has(code)) error.message = t(`no_right.${code}`);
-  if (REFUSED.has(code)) error.message = t(`ready_roles.refused.${code}`);
+/** The sentence for this reason in the language of the page; empty when it is not one of these. */
+function wordsOf(reason, t, request) {
+  const code = reason?.code;
+  if (code === 'no_right' || code === 'ask_owner') return noRight(code, request, t);
+  if (PROCESS.has(code)) return t(`no_right.${code}`);
+  if (REFUSED.has(code)) return t(`ready_roles.refused.${code}`);
   const what = MISSING[code];
-  if (what) {
-    const name = error.reason.params?.[what] ?? '';
-    error.message = name === '*' ? t(`no_right.every_${what}`) : t(`no_right.${what}`, { name });
-  }
+  if (!what) return '';
+  const name = reason.params?.[what] ?? '';
+  return name === '*' ? t(`no_right.every_${what}`) : t(`no_right.${what}`, { name });
+}
+
+/**
+ * `error` with its message in the language of the page, when its reason is one of these. The reason
+ * is then used up: a screen that words reasons of its own would take it for one it does not know.
+ */
+export function inWords(error, t, request) {
+  const words = wordsOf(error?.reason, t, request);
+  if (words) Object.assign(error, { message: words, reason: null });
   return error;
 }
