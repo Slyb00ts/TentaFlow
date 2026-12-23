@@ -20,6 +20,12 @@ Usuwanie plików, które już tu są, trzeba w oknie potwierdzić.
 **Nic nie dzieje się wcześniej niż dobę po zapisaniu ustawienia**, także gdy pliki są
 dużo starsze. Każda następna zmiana ustawienia liczy tę dobę od nowa.
 
+Tak samo jest, gdy serwer z bucketem był wyłączony dłużej niż dobę albo jego zegar
+przeskoczył o więcej niż dobę do przodu lub o więcej niż godzinę do tyłu. Przez
+następną dobę magazyn tylko liczy pliki, których czas minął, a wiersz „Archiwum”
+albo „Usuwanie plików” w ustawieniach mówi, od kiedy ruszy dalej. W tym czasie warto
+sprawdzić datę na serwerze: po dobie magazyn uznaje ją za prawdziwą.
+
 Buckety sprzed aktualizacji i nowe nie mają ustawionego czasu: pliki zostają bez
 terminu.
 

@@ -27063,7 +27063,8 @@
       "none_moved": "Nothing has been moved yet.",
       "none_deleted": "Nothing has been deleted yet.",
       "p_moved": "{count} {n|file|files} moved",
-      "p_deleted": "{count} {n|file|files} deleted"
+      "p_deleted": "{count} {n|file|files} deleted",
+      "rests": "The server was off for a long time, or its date changed. To be safe, files stay here a day longer: the next ones go {when}."
     }
   },
   "data_assessment": {

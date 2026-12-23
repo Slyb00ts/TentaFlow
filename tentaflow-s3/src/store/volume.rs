@@ -3,6 +3,7 @@
 //! ```text
 //! <root>/.tfs3/format.json              identity: format version, instance and node id
 //! <root>/.tfs3/meta/<bucket_id>.db      bucket metadata database
+//! <root>/.tfs3/clock.json               what the server's clock showed last
 //! <root>/.tfs3/tmp/<rand>               writes in progress
 //! <root>/.tfs3/tmp/mpu/<bucket_id>/<upload_id>/<part>-<rand>   uploaded parts
 //! <root>/.tfs3/trash/<rand>             removed trees waiting for unlink
@@ -284,6 +285,11 @@ impl Volume {
 
     pub fn meta_dir(&self) -> PathBuf {
         self.sys.join("meta")
+    }
+
+    /// What the clock of the server showed ([`super::clock`]).
+    pub(super) fn clock_path(&self) -> PathBuf {
+        self.sys.join("clock.json")
     }
 
     /// Gives up the volume lock (the engine closed); a claim or another
@@ -759,6 +765,14 @@ impl DirSyncer {
     }
 }
 
+/// Runs file work outside the threads that serve requests.
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|e| Error::Internal(format!("file work: {e}")))?
+}
+
 #[cfg(unix)]
 pub fn fsync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
@@ -865,7 +879,11 @@ pub fn check_layout(root: &Path) -> Result<()> {
         sys.join("tombstones"),
         root.join("data"),
     ];
-    let files = [sys.join("format.json"), sys.join("lock")];
+    let files = [
+        sys.join("format.json"),
+        sys.join("lock"),
+        sys.join("clock.json"),
+    ];
     let wanted = dirs
         .iter()
         .map(|p| (p, true))

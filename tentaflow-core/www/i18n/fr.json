@@ -27063,7 +27063,8 @@
       "none_moved": "Rien n’a encore été déplacé.",
       "none_deleted": "Rien n’a encore été supprimé.",
       "p_moved": "{count} {n|fichier déplacé|fichiers déplacés}",
-      "p_deleted": "{count} {n|fichier supprimé|fichiers supprimés}"
+      "p_deleted": "{count} {n|fichier supprimé|fichiers supprimés}",
+      "rests": "Le serveur est resté longtemps éteint ou sa date a changé. Par précaution, les fichiers restent ici un jour de plus : la suite {when}."
     }
   },
   "data_assessment": {

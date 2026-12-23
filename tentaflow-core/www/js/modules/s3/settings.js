@@ -103,7 +103,9 @@ export function settingsSection(ctx, view, first, page) {
     // One file may have a time in a bucket where the others have none.
     if (!goesAny(keeping, []) && !said.length) return '';
     if (!p && Number(keeping.startsMs) > Date.now()) return vrow(T(title), esc(T('keep.first_check', { when: whenText(Number(keeping.startsMs)) })));
-    const trouble = p?.problem ? `<div class="s3p-hint is-warn">${esc(errorText({ reason: p.problem }))}</div>` : '';
+    const rests = Number(p?.restsUntilMs);
+    const warnings = [rests > Date.now() ? T('keep.rests', { when: whenText(rests) }) : '', p?.problem ? errorText({ reason: p.problem }) : ''];
+    const trouble = warnings.filter(Boolean).map((text) => `<div class="s3p-hint is-warn">${esc(text)}</div>`).join('');
     return vrow(T(title), esc(said.join(', ') || T(none)) + trouble, {
       hint: p ? T('keep.checked', { when: fmtWhenIn(Number(p.ranMs)) }) : '', action: Number(p?.staying) ? btn(T('keep.see'), { size: 'sm', act: 'staying' }) : '',
     });

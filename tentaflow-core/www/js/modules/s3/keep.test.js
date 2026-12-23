@@ -130,6 +130,9 @@ test('a bucket says how many files went, why the others wait, and which ones sta
   assert.match(said(), /2026\/a\.dcm Program zaszyfrował go swoim kluczem.*b\.dcm Kopia w archiwum nie jest taka sama.*I jeszcze 118 plików/);
   assert.match(top().querySelector('a').getAttribute('href'), /key=2026%2Fa\.dcm/);
   await click('cancel');
+  b.progress = { ...b.progress, problem: null, restsUntilMs: Date.now() + 2 * DAY };
+  await openScreen({ bucket: 'tomografia', section: 'settings' });
+  assert.match(page(), /zostaje tutaj Serwer był długo wyłączony albo zmieniła się na nim data\. .* następne ruszą \d/);
   b.config.keeping = { days: 0, kinds: [], archive: null, startsMs: 1 };
   b.progress = { ranMs: Date.now(), problem: null, gone: 3, waiting: 0, staying: 0, stay: [] };
   await openScreen({ bucket: 'tomografia', section: 'settings' });

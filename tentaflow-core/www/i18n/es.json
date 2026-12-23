@@ -27063,7 +27063,8 @@
       "none_moved": "Todavía no se ha movido nada.",
       "none_deleted": "Todavía no se ha eliminado nada.",
       "p_moved": "{count} {n|archivo movido|archivos movidos}",
-      "p_deleted": "{count} {n|archivo eliminado|archivos eliminados}"
+      "p_deleted": "{count} {n|archivo eliminado|archivos eliminados}",
+      "rests": "El servidor estuvo mucho tiempo apagado o cambió su fecha. Por seguridad, los archivos se quedan aquí un día más: se continúa {when}."
     }
   },
   "data_assessment": {

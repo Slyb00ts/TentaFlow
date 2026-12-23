@@ -1983,7 +1983,8 @@ fn leave_one(
     let Some(version_id) = keeping::may_leave(tx, keeping, &f, at)? else {
         return Ok(Left::Changed);
     };
-    match ensure_removable(tx, &f.key, f.seq, false, now) {
+    // A clock set ahead since the pass began ends no lock.
+    match ensure_removable(tx, &f.key, f.seq, false, now.min(at)) {
         Ok(_) => {}
         Err(Error::AccessDenied(_)) => return Ok(Left::Locked),
         Err(e) => return Err(e),

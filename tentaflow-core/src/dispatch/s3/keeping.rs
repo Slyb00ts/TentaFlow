@@ -72,6 +72,7 @@ fn why_to_wire(p: &Problem) -> ErrorReason {
 fn progress_to_wire(p: Progress) -> S3KeepingProgress {
     S3KeepingProgress {
         ran_ms: p.ran_ms,
+        rests_until_ms: p.rests_until_ms,
         problem: p.problem.as_ref().map(why_to_wire),
         gone: p.gone,
         waiting: p.waiting,

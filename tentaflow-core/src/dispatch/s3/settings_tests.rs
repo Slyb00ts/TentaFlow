@@ -1216,11 +1216,16 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
     own(None).unwrap();
 
     let run = app::running(&l.inst).unwrap();
-    let pass = |days: i64| {
-        let then = chrono::Utc::now().timestamp_millis() + days * DAY_MS;
-        tentaflow_s3::carry::pass(&run.engine, &run.service, B, then)
-    };
-    let report = pass(31).await.unwrap().unwrap();
+    let pass_at = |then: i64| tentaflow_s3::carry::pass(&run.engine, &run.service, B, then);
+    let month = || chrono::Utc::now().timestamp_millis() + 31 * DAY_MS;
+    // The clock has moved by a month: it is not believed for a day.
+    for hours in [30, 12] {
+        let report = pass_at(month() - hours * DAY_MS / 24).await;
+        assert_eq!(report.unwrap().unwrap().gone, 0);
+        let (_, progress) = get(&owner).unwrap();
+        assert!(progress.unwrap().rests_until_ms.is_some());
+    }
+    let report = pass_at(month()).await.unwrap().unwrap();
     assert_eq!((report.gone, report.problem), (1, None));
     assert_eq!(why(head()), "no_such_key");
     let (_, progress) = get(&owner).unwrap();
@@ -1231,7 +1236,7 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
     assert!(l.follow(&link[0], b"skan 2").await.ok());
     let off = "UPDATE user_accounts SET is_active = 0 WHERE id = ?1";
     l.state.db.write().unwrap().execute(off, [&owner]).unwrap();
-    let report = pass(31).await.unwrap().unwrap();
+    let report = pass_at(month()).await.unwrap().unwrap();
     assert_eq!((report.gone, report.waiting), (1, 1));
     let admin = l.user("root", &["s3.admin"]);
     let (_, progress) = get(&admin).unwrap();
@@ -1240,7 +1245,7 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
         l.acl("archiwum", ("user", &admin), action, "allow");
     }
     set(&admin, archive, false, None).unwrap();
-    let report = pass(31).await.unwrap().unwrap();
+    let report = pass_at(month()).await.unwrap().unwrap();
     // Counted from the new setting on.
     assert_eq!((report.gone, report.problem), (1, None));
 }

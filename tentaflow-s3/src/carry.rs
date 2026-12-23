@@ -26,6 +26,7 @@ use crate::local::{Answer, LocalClient};
 use crate::platform::{AuditEvent, Principal};
 use crate::sign::Unsigned;
 use crate::store::checksum::b64;
+use crate::store::clock::full_hour;
 use crate::store::engine::BucketHandle;
 use crate::store::keeping::{
     self, Copy, Due, Keeping, Leaving, Left, Moving, Problem, Progress, Then, Why,
@@ -36,7 +37,6 @@ use crate::store::transfer::SOURCE_SHA256;
 use crate::store::volume::now_ms;
 use crate::store::Engine;
 
-const HOUR_MS: i64 = 3_600_000;
 /// The largest file sent in one piece, and the parts a larger one is sent in:
 /// ten thousand of them make the largest file S3 knows.
 #[cfg(not(test))]
@@ -82,9 +82,13 @@ type Step<T> = std::result::Result<T, Halt>;
 /// another, until the engine closes. The host spawns it and aborts it on
 /// shutdown.
 pub async fn run(engine: Arc<Engine>, service: S3Service) {
+    // Beside the passes: one of them may take days.
+    tokio::join!(engine.watch_clock(), passes(&engine, &service));
+}
+
+async fn passes(engine: &Arc<Engine>, service: &S3Service) {
     loop {
-        let left = HOUR_MS - now_ms().rem_euclid(HOUR_MS);
-        tokio::time::sleep(Duration::from_millis(left as u64)).await;
+        full_hour().await;
         if engine.work().is_err() {
             return;
         }
@@ -96,7 +100,7 @@ pub async fn run(engine: Arc<Engine>, service: S3Service) {
             }
         };
         for b in buckets {
-            match pass(&engine, &service, &b.name, now_ms()).await {
+            match pass(engine, service, &b.name, now_ms()).await {
                 Ok(_) | Err(Error::NoSuchBucket) => {}
                 Err(Error::Stopped) => return,
                 Err(e) => tracing::warn!(bucket = %b.name, "s3: files past their time stay: {e}"),
@@ -106,7 +110,8 @@ pub async fn run(engine: Arc<Engine>, service: S3Service) {
 }
 
 /// One pass over a bucket at `now`. `None`: nobody set how long its files stay,
-/// or none may go yet.
+/// or none may go yet. While the clock is not to be believed
+/// ([`crate::store::clock`]) it only counts them.
 pub async fn pass(
     engine: &Arc<Engine>,
     service: &S3Service,
@@ -123,10 +128,12 @@ pub async fn pass(
     let k = keeping.clone();
     let before = h.db.read(move |c| keeping::progress(c, &k)).await?;
     let before = before.unwrap_or_default();
+    let rests_until_ms = engine.look_at_clock(now).await?;
     let mut pass = Pass {
         report: Progress {
             since_ms: keeping.since_ms,
             ran_ms: now,
+            rests_until_ms,
             gone: before.gone,
             ..Default::default()
         },
@@ -138,7 +145,9 @@ pub async fn pass(
     };
     pass.count().await?;
     pass.tell().await?;
-    pass.work(engine, service).await?;
+    if rests_until_ms.is_none() {
+        pass.work(engine, service).await?;
+    }
     pass.tell().await?;
     let why = |p: &Progress| p.problem.as_ref().map(|p| p.why);
     let Pass {

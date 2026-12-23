@@ -175,12 +175,15 @@ impl Node {
         self.e.change_config(bucket, change, None, None).await
     }
 
-    /// A pass `days` from now.
+    /// A pass `days` from now on a server that has worked all along.
     async fn pass(&self, bucket: &str, days: i64) -> Option<Progress> {
         let then = now_ms() + days * DAY_MS;
-        super::pass(&self.e, &self.service, bucket, then)
-            .await
-            .unwrap()
+        self.e.trust_clock(then);
+        self.pass_at(bucket, then).await.unwrap()
+    }
+
+    async fn pass_at(&self, bucket: &str, then: i64) -> Result<Option<Progress>> {
+        super::pass(&self.e, &self.service, bucket, then).await
     }
 
     /// What keeps the files waiting. A trial of the archive says the same,
@@ -581,7 +584,8 @@ async fn no_file_goes_without_an_entry_and_no_entry_is_without_its_files() {
     .unwrap();
     log.fail_audit(true);
     let then = now_ms();
-    let r = super::pass(&n.e, &n.service, "scans", then).await;
+    n.e.trust_clock(then);
+    let r = n.pass_at("scans", then).await;
     assert!(r.is_err(), "{r:?}");
     let count = |sql: &str| -> i64 { db.query_row(sql, [], |r| r.get(0)).unwrap() };
     let files = "SELECT count(*) FROM versions";
@@ -638,6 +642,90 @@ async fn a_new_time_of_one_file_waits_for_a_day_too() {
     assert!(due > now_ms() + DAY_MS && due <= kept.starts_ms);
     assert_eq!(n.pass("scans", 0).await.unwrap().gone, 0);
     assert_eq!(n.pass("scans", 2).await.unwrap().gone, 1);
+}
+
+/// A server that was off for days, or whose clock was set, takes nothing away
+/// for a day: until then somebody can see that the date is wrong.
+#[tokio::test]
+async fn nothing_goes_by_a_clock_that_jumped() {
+    let n = Node::new(|dir| Arc::new(keys(dir)));
+    n.bucket("scans").await;
+    n.set_long_ago("scans", Then::Remove).await;
+    let old = |key: &'static str| {
+        let n = &n;
+        async move {
+            n.write("scans", key, b"scan", put(b"scan")).await;
+            n.age("scans", 40).await;
+        }
+    };
+    const HOUR: i64 = keeping::HOUR_MS;
+    let start = now_ms().div_euclid(HOUR) * HOUR;
+    // At the full hours from `start` on: how many went so far, and until
+    // when the others wait.
+    let pass = |hours: i64| {
+        let n = &n;
+        async move {
+            let report = n.pass_at("scans", start + hours * HOUR).await;
+            let report = report.unwrap().unwrap();
+            let until = report.rests_until_ms.map(|ms| (ms - start) / HOUR);
+            (report.gone, report.waiting, until)
+        }
+    };
+    old("a").await;
+    n.e.trust_clock(start);
+    assert_eq!(pass(23).await, (1, 0, None), "off for less than a day");
+
+    old("b").await;
+    let back = 23 + 72;
+    assert_eq!(pass(back).await, (1, 1, Some(back + 25)));
+    let (rec, _) = n.read("scans", "b").await;
+    let kept = n.e.kept("scans", "b", &rec.version_id).await;
+    let due = kept.unwrap().unwrap().due_ms;
+    assert_eq!(
+        due,
+        Some(start + (back + 25) * HOUR),
+        "the file says so too"
+    );
+    assert_eq!(pass(back + 1).await, (1, 1, Some(back + 25)));
+    assert_eq!(pass(back + 24).await, (1, 1, Some(back + 25)));
+    assert_eq!(pass(back + 25).await, (2, 0, None));
+
+    // A year ahead, where a file of today is old, and back again.
+    n.write("scans", "new", b"scan", put(b"scan")).await;
+    let now = back + 26;
+    let ahead = now + 365 * 24;
+    assert_eq!(pass(ahead).await, (2, 1, Some(ahead + 25)));
+    assert_eq!(pass(ahead + 1).await, (2, 1, Some(ahead + 25)));
+    old("c").await;
+    assert_eq!(pass(now + 2).await, (2, 2, Some(now + 27)));
+    assert_eq!(pass(now + 26).await, (2, 2, Some(now + 27)));
+    assert_eq!(pass(now + 27).await, (4, 0, None));
+}
+
+/// The day after a time was set is the only one its files wait for.
+#[tokio::test]
+async fn a_new_time_waits_for_one_day_only() {
+    let n = Node::new(|dir| Arc::new(keys(dir)));
+    n.bucket("scans").await;
+    n.write("scans", "a", b"scan", put(b"scan")).await;
+    n.age("scans", 40).await;
+    // The first look at the clock of all is as the server starts.
+    let first = n.e.look_at_clock(now_ms()).await.unwrap().unwrap();
+    let keep = Keeping::new(
+        Term::parse("30").unwrap(),
+        Vec::new(),
+        Then::Remove,
+        &anna(),
+    );
+    let starts = keep.starts_ms();
+    n.set("scans", Some(keep)).await.unwrap();
+    assert!(first <= starts);
+    for hour in [12, 1] {
+        let look = n.e.look_at_clock(starts - hour * keeping::HOUR_MS).await;
+        look.unwrap();
+    }
+    let report = n.pass_at("scans", starts).await.unwrap().unwrap();
+    assert_eq!((report.gone, report.rests_until_ms), (1, None));
 }
 
 /// Somebody deleted an old file and thought better of it: it does not go

@@ -27063,7 +27063,8 @@
       "none_moved": "Jeszcze nic nie przeniesiono.",
       "none_deleted": "Jeszcze nic nie usunięto.",
       "p_moved": "{count} {n|plik przeniesiony|pliki przeniesione|plików przeniesionych}",
-      "p_deleted": "{count} {n|plik usunięty|pliki usunięte|plików usuniętych}"
+      "p_deleted": "{count} {n|plik usunięty|pliki usunięte|plików usuniętych}",
+      "rests": "Serwer był długo wyłączony albo zmieniła się na nim data. Na wszelki wypadek pliki zostają tu o dobę dłużej: następne ruszą {when}."
     }
   },
   "data_assessment": {

@@ -27063,7 +27063,8 @@
       "none_moved": "Es wurde noch nichts verschoben.",
       "none_deleted": "Es wurde noch nichts gelöscht.",
       "p_moved": "{count} {n|Datei|Dateien} verschoben",
-      "p_deleted": "{count} {n|Datei|Dateien} gelöscht"
+      "p_deleted": "{count} {n|Datei|Dateien} gelöscht",
+      "rests": "Der Server war lange aus, oder sein Datum hat sich geändert. Zur Sicherheit bleiben die Dateien einen Tag länger hier: Weiter geht es {when}."
     }
   },
   "data_assessment": {

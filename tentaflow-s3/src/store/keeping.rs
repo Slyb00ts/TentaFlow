@@ -33,7 +33,7 @@ pub const KEEP_DAYS: &str = "keep-days";
 pub const TERMS: [u32; 3] = [30, 60, 90];
 const FOREVER: &str = "forever";
 
-const HOUR_MS: i64 = 3_600_000;
+pub(crate) const HOUR_MS: i64 = 3_600_000;
 
 /// The entry of the audit log about files that went together.
 pub const APPLIED: &str = "s3.keeping.apply";
@@ -498,6 +498,9 @@ pub struct Progress {
     /// [`Keeping::since_ms`] of the setting they went by.
     pub since_ms: i64,
     pub ran_ms: i64,
+    /// None of them went and none goes before: see [`super::clock`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rests_until_ms: Option<i64>,
     /// What keeps every file from going.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<Problem>,
@@ -700,7 +703,12 @@ impl Engine {
             return Ok(None);
         };
         let (key, version) = (key.to_string(), version_id.to_string());
-        h.db.read(move |c| kept(c, &keeping, &key, &version)).await
+        let read = move |c: &Connection| kept(c, &keeping, &key, &version);
+        let mut kept = h.db.read(read).await?;
+        if let Some(due) = kept.as_mut().and_then(|k| k.due_ms.as_mut()) {
+            *due = (*due).max(self.rests_until_ms().await?);
+        }
+        Ok(kept)
     }
 }
 

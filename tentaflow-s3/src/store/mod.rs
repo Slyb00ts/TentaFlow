@@ -1,6 +1,7 @@
 //! Storage engine: volume layout, data path, checksums, metadata, listing.
 
 pub mod checksum;
+pub(crate) mod clock;
 pub mod cors;
 pub mod engine;
 pub mod events;
