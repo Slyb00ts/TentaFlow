@@ -12,13 +12,17 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use reqwest::header::{
     HeaderMap, HeaderName, HeaderValue, ACCEPT, CONTENT_TYPE, LOCATION, RETRY_AFTER,
 };
 use reqwest::{Certificate, Method, StatusCode};
+use serde_json::Value;
 use tentaflow_protocol::environment::NodeEnvironment;
 use tentaflow_protocol::ExternalServiceLogin;
 use url::{Host, Url};
+use zeroize::Zeroizing;
 
 use super::model::{is_transport_header, max_response_bytes, FormError, Secret};
 use super::oauth::Tokens;
@@ -450,8 +454,8 @@ async fn read(
         }
         body.extend_from_slice(&chunk);
     }
-    for secret in login.into_iter().chain(service.secret.as_ref()) {
-        body = conceal(body, secret.expose());
+    for text in login_texts(service, login) {
+        body = conceal(body, &text);
     }
     Ok(Answer {
         status,
@@ -460,6 +464,23 @@ async fn read(
         retry_after,
         duration: started.elapsed(),
     })
+}
+
+/// How the login of a request may stand in the answer: as it is, inside a JSON
+/// text and as the user name and password of a header.
+fn login_texts(service: &Service, login: Option<&Secret>) -> Vec<Zeroizing<String>> {
+    let mut texts = Vec::new();
+    for secret in login.into_iter().chain(service.secret.as_ref()) {
+        let secret = secret.expose();
+        let quoted = Zeroizing::new(Value::from(secret).to_string());
+        texts.push(Zeroizing::new(quoted[1..quoted.len() - 1].to_string()));
+        texts.push(Zeroizing::new(secret.to_string()));
+        if let ExternalServiceLogin::Password { username } = &service.form.login {
+            let pair = Zeroizing::new(format!("{username}:{secret}"));
+            texts.push(Zeroizing::new(BASE64.encode(pair.as_bytes())));
+        }
+    }
+    texts
 }
 
 /// Blanks a secret the service sent back: an echo of the request would carry it
@@ -532,11 +553,5 @@ mod tests {
         }
         assert!(message_header(&login, "X-Request-Id", "7").is_ok());
         assert!(message_header(&login, "X-Request-Id", "7\r\nHost: b").is_err());
-    }
-
-    #[test]
-    fn an_echoed_secret_is_blanked() {
-        let body = conceal(br#"{"token":"tajny-klucz"}"#.to_vec(), "tajny-klucz");
-        assert_eq!(body, br#"{"token":"***"}"#);
     }
 }

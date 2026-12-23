@@ -277,6 +277,80 @@ async fn a_token_is_reused_and_replaced_once_after_a_refusal() {
     assert_eq!(count(), 3, "and only once for a call");
 }
 
+/// Token servers differ in how they say when a token ends; none of the ways may
+/// stop the login.
+#[tokio::test]
+async fn an_odd_lifetime_of_a_token_does_not_stop_the_login() {
+    for (lifetime, fetches) in [
+        (json!(u64::MAX), 1),
+        (json!("3599"), 1),
+        (json!("0"), 2),
+        (json!(3599.5), 1),
+        (json!(-1), 1),
+        (json!("soon"), 1),
+        (Value::Null, 1),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(path("/token"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!({"access_token": "token-number-1", "expires_in": lifetime}),
+                ),
+            )
+            .expect(fetches)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api"))
+            .and(header("Authorization", "Bearer token-number-1"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let services = services();
+        let mut oauth = form(&format!("{}/api", server.uri()));
+        oauth.login = ExternalServiceLogin::ClientCredentials {
+            token_url: format!("{}/token", server.uri()),
+            client_id: "tentaflow".into(),
+            scope: String::new(),
+            secret_in_form: false,
+        };
+        let id = add(&services, oauth, Some("client-secret-1"), None);
+        for _ in 0..2 {
+            let answer = call(&services, &id, Method::GET, "").await;
+            assert_eq!(fault(answer), None, "{lifetime}");
+        }
+        server.verify().await;
+    }
+}
+
+/// A service that repeats the request would carry its password into the flow,
+/// the preview and the log.
+#[tokio::test]
+async fn a_repeated_login_is_blanked_in_every_form_it_has() {
+    let secret = r#"tajne "hasło" \ 1"#;
+    let server = MockServer::start().await;
+    Mock::given(path("/api"))
+        .respond_with(move |request: &Request| {
+            let sent = request.headers["authorization"].to_str().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "authorization": sent, "password": secret, "note": "ok"
+            }))
+        })
+        .mount(&server)
+        .await;
+    let services = services();
+    let mut login = form(&format!("{}/api", server.uri()));
+    login.login = ExternalServiceLogin::Password {
+        username: "szpital".into(),
+    };
+    let id = add(&services, login, Some(secret), None);
+    let answer = call(&services, &id, Method::GET, "").await.unwrap();
+    let body: Value = serde_json::from_slice(&answer.body).unwrap();
+    assert_eq!(
+        body,
+        json!({"authorization": "Basic ***", "password": "***", "note": "ok"})
+    );
+}
+
 #[test]
 fn nobody_uses_a_service_before_it_is_granted() {
     let services = services();

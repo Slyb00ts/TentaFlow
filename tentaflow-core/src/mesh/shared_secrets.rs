@@ -145,15 +145,16 @@ fn bridge_secret_entries(
     Ok(out)
 }
 
-/// Binds a sealed secret of an external service to the service, the name and
-/// the version.
+/// Binds a sealed secret of an external service to the service, the name, the
+/// place it is sent to and the version.
 fn external_service_seal_context(
     service_id: &str,
     name: &str,
+    place: &str,
     hlc: &HybridLogicalTimestamp,
 ) -> Vec<u8> {
     format!(
-        "external-service-secret-seal|{service_id}|{name}|{}|{}|{}",
+        "external-service-secret-seal|{service_id}|{name}|{place}|{}|{}|{}",
         hlc.wall_time_ms, hlc.logical, hlc.node_id
     )
     .into_bytes()
@@ -171,10 +172,8 @@ fn external_service_secret_entries(
         let sealed = match &row.encrypted_value {
             None => Vec::new(),
             Some(encrypted) => {
-                let opened = match security
-                    .settings_cipher()
-                    .decrypt_bound(encrypted, &secret_context(&row.service_id, &row.name))
-                {
+                let context = secret_context(&row.service_id, &row.name, &row.place);
+                let opened = match security.settings_cipher().decrypt_bound(encrypted, &context) {
                     Ok(opened) if opened.bound => Zeroizing::new(opened.value),
                     _ => {
                         warn!(service = %row.service_id, "shared secrets: secret of an external service cannot be opened, not sent");
@@ -183,7 +182,12 @@ fn external_service_secret_entries(
                 };
                 security.seal_for_peer(
                     peer_node_id,
-                    &external_service_seal_context(&row.service_id, &row.name, &row.hlc),
+                    &external_service_seal_context(
+                        &row.service_id,
+                        &row.name,
+                        &row.place,
+                        &row.hlc,
+                    ),
                     opened.as_bytes(),
                 )?
             }
@@ -191,6 +195,7 @@ fn external_service_secret_entries(
         out.push(ExternalServiceSecretEntry {
             service_id: row.service_id,
             name: row.name,
+            place: row.place,
             hlc_wall_ms: row.hlc.wall_time_ms,
             hlc_logical: row.hlc.logical,
             hlc_node: row.hlc.node_id,
@@ -227,22 +232,20 @@ fn adopt_external_service_secret(
     } else {
         let opened = Zeroizing::new(security.open_from_peer(
             sender_node_id,
-            &external_service_seal_context(&entry.service_id, &entry.name, &hlc),
+            &external_service_seal_context(&entry.service_id, &entry.name, &entry.place, &hlc),
             &entry.sealed,
         )?);
         let value = std::str::from_utf8(&opened)
             .map_err(|_| anyhow::anyhow!("secret of an external service is not UTF-8"))?;
-        Some(
-            security
-                .settings_cipher()
-                .encrypt_bound(value, &secret_context(&entry.service_id, &entry.name))?,
-        )
+        let context = secret_context(&entry.service_id, &entry.name, &entry.place);
+        Some(security.settings_cipher().encrypt_bound(value, &context)?)
     };
     let adopted = repository::external_services::adopt_secret(
         &security.db,
         &repository::external_services::DbExternalServiceSecret {
             service_id: entry.service_id,
             name: entry.name,
+            place: entry.place,
             encrypted_value,
             hlc: hlc.clone(),
             updated_by: None,
@@ -1055,7 +1058,7 @@ mod tests {
 
     #[test]
     fn the_login_of_an_external_service_reaches_a_peer_that_knows_the_service() {
-        use crate::external_services::ExternalServices;
+        use crate::external_services::{ExternalServices, OpenError};
         use repository::external_services as services;
         use tentaflow_protocol::{ExternalServiceForm, ExternalServiceLogin};
 
@@ -1076,7 +1079,7 @@ mod tests {
             ..Default::default()
         };
         let org = crate::services::org::DEFAULT_ORG_ID;
-        let id = of(&sender, &sender_id).save(org, None, 0, form, Some("s3cret-token"), "admin").unwrap();
+        let id = of(&sender, &sender_id).save(org, None, 0, form.clone(), Some("s3cret-token"), "admin").unwrap();
 
         let frame = || build_for_peer(&sender, &receiver_id).unwrap().expect("payload");
         assert!(!format!("{:?}", frame()).contains("s3cret-token"));
@@ -1089,6 +1092,34 @@ mod tests {
         assert!(!of(&receiver, &receiver_id).detail(org, &id).unwrap().unwrap().secret_missing);
         assert!(of(&receiver, &receiver_id).load(org, &id).is_ok(), "opens with the node's own key");
         assert_eq!(ingest(&receiver, &sender_id, frame(), now_ms()).unwrap(), 0, "adopted once");
+
+        // The service moves. Its row and its password travel apart, so either
+        // may be first; a password is never used at the other address.
+        let moved = |address: &str, secret: &str| {
+            let stamp = of(&sender, &sender_id).detail(org, &id).unwrap().unwrap().updated_at_ms;
+            let form = ExternalServiceForm { base_url: address.into(), ..form.clone() };
+            of(&sender, &sender_id).save(org, Some(&id), stamp, form, Some(secret), "admin").unwrap();
+            services::get(&sender.db, org, &id).unwrap().unwrap()
+        };
+        let receive_row = |row: &services::DbExternalService| {
+            repository::with_writer_tx(&receiver.db, |tx| services::upsert_tx(tx, row)).unwrap();
+        };
+        let refused = |when: &str| {
+            let node = of(&receiver, &receiver_id);
+            assert_eq!(node.load(org, &id).unwrap_err(), OpenError::SecretMissing, "{when}");
+            assert!(node.list(org, None).unwrap()[0].secret_missing, "{when}");
+        };
+        let row = moved("https://second.example.com/api", "password-of-the-second");
+        receive_row(&row);
+        refused("the row came first");
+        assert_eq!(ingest(&receiver, &sender_id, frame(), now_ms()).unwrap(), 1);
+        assert!(of(&receiver, &receiver_id).load(org, &id).is_ok());
+
+        let row = moved("https://third.example.com/api", "password-of-the-third");
+        assert_eq!(ingest(&receiver, &sender_id, frame(), now_ms()).unwrap(), 1);
+        refused("the password came first");
+        receive_row(&row);
+        assert!(of(&receiver, &receiver_id).load(org, &id).is_ok());
     }
 
     #[test]

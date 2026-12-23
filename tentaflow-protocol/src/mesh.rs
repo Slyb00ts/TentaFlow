@@ -1947,6 +1947,8 @@ pub struct SharedSecretsSyncPayload {
 pub struct ExternalServiceSecretEntry {
     pub service_id: String,
     pub name: String,
+    /// The servers the secret is meant for, empty for a cleared one.
+    pub place: String,
     pub hlc_wall_ms: i64,
     pub hlc_logical: u32,
     pub hlc_node: String,

@@ -1557,7 +1557,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
 // external_services - foreign HTTP systems an administrator let the flows call. The configuration
 // is one JSON document (`tentaflow_protocol::ExternalServiceForm`), so another kind of service, login
 // or a client certificate needs no new column. The secrets stand apart, by name: they never travel
-// with the row.
+// with the row, so each says the place it is sent to and is used for no other.
 //
 // `external_waits` holds the calls that started a job in such a system and wait for its result,
 // so the wait of a process step outlives a restart. The callback token is stored only as a hash.
@@ -1576,6 +1576,7 @@ CREATE INDEX idx_external_services_org ON external_services(org_id);
 CREATE TABLE external_service_secrets (
     service_id      TEXT NOT NULL,
     name            TEXT NOT NULL,
+    place           TEXT NOT NULL,
     encrypted_value TEXT,
     hlc_wall_ms     INTEGER NOT NULL,
     hlc_logical     INTEGER NOT NULL,

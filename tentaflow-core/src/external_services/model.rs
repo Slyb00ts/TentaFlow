@@ -53,24 +53,30 @@ pub fn secret_name(login: &ExternalServiceLogin) -> Option<&'static str> {
     }
 }
 
-/// Everything the stored secret is sent to. A form that sends it elsewhere, or
-/// in another way, needs the secret typed again: whoever edits the address must
-/// not be able to read a password they do not know by pointing it at a server
-/// of their own.
-pub fn secret_binding(form: &ExternalServiceForm) -> Option<(String, &'static str)> {
+/// Which secret a form needs and the only place it may be sent to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretBinding {
+    pub name: &'static str,
+    pub place: String,
+}
+
+/// A form that sends the secret elsewhere, or in another way, needs it typed
+/// again: whoever edits the address must not be able to read a password they do
+/// not know by pointing it at a server of their own.
+pub fn secret_binding(form: &ExternalServiceForm) -> Option<SecretBinding> {
     let name = secret_name(&form.login)?;
     let origin = |address: &str| {
         Url::parse(address)
             .map(|url| url.origin().ascii_serialization())
             .unwrap_or_default()
     };
-    let target = match &form.login {
+    let place = match &form.login {
         ExternalServiceLogin::ClientCredentials { token_url, .. } => {
             format!("{} {}", origin(&form.base_url), origin(token_url))
         }
         _ => origin(&form.base_url),
     };
-    Some((target, name))
+    Some(SecretBinding { name, place })
 }
 
 pub fn max_response_bytes(form: &ExternalServiceForm) -> usize {

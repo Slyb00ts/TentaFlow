@@ -7842,6 +7842,7 @@
     "wait_poll": "Later, the block asks for it",
     "wait_callback": "Later, the service sends it back",
     "wait_limit": "Wait at most (minutes)",
+    "wait_limit_flow": "In a flow, the waiting ends when the server restarts. For long jobs, use a process.",
     "wait_limit_secs": "Wait at most (seconds)",
     "callback_hint": "Give the service the return address: add a field or a header with the value callback_url. The address works once and only until the waiting ends.",
     "poll_path": "Path of the result",

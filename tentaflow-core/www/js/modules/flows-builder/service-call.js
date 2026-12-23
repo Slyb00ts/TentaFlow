@@ -119,11 +119,11 @@ function others(call, setting) {
   return Object.fromEntries(Object.entries(call[setting]).filter(([name]) => !named.has(name)));
 }
 
-function resultFields(call) {
+function resultFields(call, process) {
   const limit = field('wait_limit_secs', t('wait_limit'), Math.max(1, Math.round(call.wait_limit_secs / 60)), {
     type: 'number', attrs: 'min="1" max="43200"',
     hint: call.wait_limit_secs >= 7200 ? fmtDuration(call.wait_limit_secs * 1000, I18n.getLanguage()) : '',
-  });
+  }) + (process ? '' : note(t('wait_limit_flow')));
   if (call.wait === 'poll') {
     return field('poll_path', `${t('poll_path')} *`, call.poll_path, { hint: t('poll_path_hint'), attrs: 'placeholder="/jobs/{id}"' })
       + field('poll_field', t('poll_field'), call.poll_field)
@@ -148,7 +148,7 @@ function render(config, process, readOnly) {
     ${call.operation ? operationFields(call, parts) : byHand()}
     ${process ? note(t('process_hint')) : ''}
     ${select('wait', t('wait'), call.wait, ['none', 'poll', 'callback'].map((way) => [way, t(`wait_${way}`)]))}
-    ${resultFields(call)}
+    ${resultFields(call, process)}
     ${process ? `<div class="fb-field fb-field-row"><div><label class="fb-label">${escapeHtml(t('error_as_result'))}</label>
       ${note(t('error_as_result_hint'))}</div><tf-toggle data-call="error_as_result" aria-label="${escapeAttr(t('error_as_result'))}" ${call.error_as_result ? 'checked' : ''}></tf-toggle></div>` : ''}
     <tf-disclosure data-role="service-more" label="${escapeAttr(t('more'))}">

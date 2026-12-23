@@ -7809,6 +7809,7 @@
     "wait_poll": "Plus tard, le bloc le demande",
     "wait_callback": "Plus tard, le service le renvoie",
     "wait_limit": "Attendre au plus (minutes)",
+    "wait_limit_flow": "Dans un flux, l'attente prend fin au redémarrage du serveur. Pour les tâches longues, utilisez un processus.",
     "wait_limit_secs": "Attendre au plus (secondes)",
     "callback_hint": "Donnez au service l'adresse de retour : ajoutez un champ ou un en-tête de valeur callback_url. L'adresse sert une fois et seulement jusqu'à la fin de l'attente.",
     "poll_path": "Chemin du résultat",

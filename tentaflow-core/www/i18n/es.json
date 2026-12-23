@@ -7809,6 +7809,7 @@
     "wait_poll": "Más tarde, el bloque lo pide",
     "wait_callback": "Más tarde, el servicio lo devuelve",
     "wait_limit": "Esperar como máximo (minutos)",
+    "wait_limit_flow": "En un flujo, la espera termina si el servidor se reinicia. Para tareas largas, usa un proceso.",
     "wait_limit_secs": "Esperar como máximo (segundos)",
     "callback_hint": "Envía al servicio la dirección de retorno: añade un campo o una cabecera con el valor callback_url. La dirección sirve una vez y solo hasta que acabe la espera.",
     "poll_path": "Ruta del resultado",

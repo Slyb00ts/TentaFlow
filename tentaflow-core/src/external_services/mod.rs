@@ -36,7 +36,7 @@ use tentaflow_protocol::{
 };
 
 use self::client::{Answer, Call, CallError, Fault};
-use self::model::{FormError, Secret};
+use self::model::{FormError, Secret, SecretBinding};
 use crate::auth::acl::Principal;
 use crate::auth::actor::ActorKind;
 use crate::crypto::SettingsCipher;
@@ -111,9 +111,9 @@ impl From<anyhow::Error> for SaveError {
     }
 }
 
-/// Binds a stored secret to the service and name it belongs to.
-pub fn secret_context(service_id: &str, name: &str) -> Vec<u8> {
-    format!("external-service-secret|{service_id}|{name}").into_bytes()
+/// Binds a stored secret to the service, its name and the place it is sent to.
+pub fn secret_context(service_id: &str, name: &str, place: &str) -> Vec<u8> {
+    format!("external-service-secret|{service_id}|{name}|{place}").into_bytes()
 }
 
 /// Whose rights a run uses: the person behind it, or a key that stands for no
@@ -249,21 +249,35 @@ impl ExternalServices {
         }
     }
 
+    /// The encrypted secret of the form, if one is held for the very place the
+    /// form sends it to. A service and its secret reach another node apart, so
+    /// an address may be here before the password that belongs to it.
+    fn held_secret(
+        &self,
+        service_id: &str,
+        form: &ExternalServiceForm,
+    ) -> Result<Option<(String, SecretBinding)>> {
+        let Some(binding) = model::secret_binding(form) else {
+            return Ok(None);
+        };
+        Ok(repo::secret(&self.db, service_id, binding.name)?
+            .filter(|secret| secret.place == binding.place)
+            .and_then(|secret| secret.encrypted_value)
+            .map(|value| (value, binding)))
+    }
+
     fn stored_secret(
         &self,
         service_id: &str,
         form: &ExternalServiceForm,
     ) -> Result<Option<Secret>> {
-        let Some(name) = model::secret_name(&form.login) else {
+        let Some((value, binding)) = self.held_secret(service_id, form)? else {
             return Ok(None);
         };
-        let Some(value) = repo::secret(&self.db, service_id, name)?.and_then(|s| s.encrypted_value)
-        else {
-            return Ok(None);
-        };
-        let opened = self
-            .cipher
-            .decrypt_bound(&value, &secret_context(service_id, name))?;
+        let opened = self.cipher.decrypt_bound(
+            &value,
+            &secret_context(service_id, binding.name, &binding.place),
+        )?;
         anyhow::ensure!(
             opened.bound,
             "the stored secret is not bound to its service"
@@ -309,12 +323,8 @@ impl ExternalServices {
     }
 
     fn secret_missing(&self, service_id: &str, form: &ExternalServiceForm) -> Result<bool> {
-        let Some(name) = model::secret_name(&form.login) else {
-            return Ok(false);
-        };
-        Ok(repo::secret(&self.db, service_id, name)?
-            .and_then(|s| s.encrypted_value)
-            .is_none())
+        Ok(model::secret_name(&form.login).is_some()
+            && self.held_secret(service_id, form)?.is_none())
     }
 
     pub fn detail(&self, org_id: &str, service_id: &str) -> Result<Option<ExternalServiceDetail>> {
@@ -367,36 +377,29 @@ impl ExternalServices {
         user_id: &str,
     ) -> Result<String, SaveError> {
         let form = model::check(form)?;
-        let needed = model::secret_name(&form.login);
-        let stored = match service_id {
-            Some(id) => Some(repo::get(&self.db, org_id, id)?.ok_or(SaveError::NotFound)?),
-            None => None,
-        };
         let id = match service_id {
+            Some(id) if repo::get(&self.db, org_id, id)?.is_none() => {
+                return Err(SaveError::NotFound)
+            }
             Some(id) => id.to_string(),
             None => uuid::Uuid::new_v4().to_string(),
         };
-        let change = match (needed, secret) {
+        let change = match (model::secret_binding(&form), secret) {
             (None, _) => SecretChange::Clear,
-            (Some(name), Some(value)) => {
+            (Some(SecretBinding { name, place }), Some(value)) => {
                 model::check_secret(value)?;
                 SecretChange::Set {
                     name,
                     encrypted: self
                         .cipher
-                        .encrypt_bound(value, &secret_context(&id, name))?,
+                        .encrypt_bound(value, &secret_context(&id, name, &place))?,
+                    place,
                 }
             }
-            (Some(_), None) => {
-                let before = stored.as_ref().and_then(form_of);
-                let same_place = before.is_some_and(|before| {
-                    model::secret_binding(&before) == model::secret_binding(&form)
-                });
-                if !same_place || self.secret_missing(&id, &form)? {
-                    return Err(FormError("secret_needed").into());
-                }
-                SecretChange::Keep
+            (Some(_), None) if self.secret_missing(&id, &form)? => {
+                return Err(FormError("secret_needed").into());
             }
+            (Some(_), None) => SecretChange::Keep,
         };
         // Names and addresses are configuration; the login appears by its kind
         // only.
@@ -454,17 +457,12 @@ impl ExternalServices {
                 }
                 (Some(_), None) => {
                     let stored = match &service_id {
-                        Some(id) => repo::get(&this.db, &org, id)?,
-                        None => None,
-                    };
-                    let lent = stored.as_ref().and_then(form_of).is_some_and(|before| {
-                        model::secret_binding(&before) == model::secret_binding(&form)
-                    });
-                    let value = match (&service_id, lent) {
-                        (Some(id), true) => this.stored_secret(id, &form)?,
+                        Some(id) if repo::get(&this.db, &org, id)?.is_some() => {
+                            this.stored_secret(id, &form)?
+                        }
                         _ => None,
                     };
-                    Some(value.ok_or(FormError("secret_needed"))?)
+                    Some(stored.ok_or(FormError("secret_needed"))?)
                 }
             };
             // An id of its own keeps a token of the unsaved form apart.

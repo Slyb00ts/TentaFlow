@@ -7809,6 +7809,7 @@
     "wait_poll": "Später, der Block fragt danach",
     "wait_callback": "Später, der Dienst schickt es zurück",
     "wait_limit": "Höchstens warten (Minuten)",
+    "wait_limit_flow": "In einem Flow endet das Warten mit einem Neustart des Servers. Nutzen Sie für lange Aufgaben einen Prozess.",
     "wait_limit_secs": "Höchstens warten (Sekunden)",
     "callback_hint": "Geben Sie dem Dienst die Rückadresse: ein Feld oder einen Header mit dem Wert callback_url. Die Adresse gilt einmal und nur bis zum Ende des Wartens.",
     "poll_path": "Pfad des Ergebnisses",

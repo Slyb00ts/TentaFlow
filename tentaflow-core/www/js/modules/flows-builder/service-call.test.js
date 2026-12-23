@@ -69,6 +69,7 @@ test('the form offers the services by name and grows with the choices', async ()
   assert.ok(field('body_fields'));
   change(field('wait'), 'callback');
   assert.match(host.textContent, /callback_url/);
+  assert.match(host.textContent, /czekanie kończy się z restartem serwera/);
   change(field('wait_limit_secs'), '90');
   change(field('retries'), '');
   assert.deepEqual(JSON.parse(JSON.stringify(block.config)), {
@@ -107,8 +108,9 @@ test('the block panel of a flow keeps what the form changes', async () => {
 });
 
 test('a process step may take a failed call as its result', async () => {
-  const { host, field, block } = await form({ service_id: 'svc-1' }, { process: true });
+  const { host, field, block } = await form({ service_id: 'svc-1', wait: 'poll' }, { process: true });
   assert.match(host.textContent, /na zakładce „Dane”/);
+  assert.doesNotMatch(host.textContent, /z restartem serwera/, 'a waiting step outlives the server');
   field('error_as_result').dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { checked: true } }));
   assert.equal(block.config.error_as_result, true);
 });

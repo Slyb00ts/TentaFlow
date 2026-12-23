@@ -61,6 +61,8 @@ fn map_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbExternalService> {
 pub struct DbExternalServiceSecret {
     pub service_id: String,
     pub name: String,
+    /// Where the secret is sent to; a service that points elsewhere has none.
+    pub place: String,
     pub encrypted_value: Option<String>,
     pub hlc: crate::sync::ledger::HybridLogicalTimestamp,
     pub updated_by: Option<String>,
@@ -71,6 +73,7 @@ pub enum SecretChange {
     Keep,
     Set {
         name: &'static str,
+        place: String,
         encrypted: String,
     },
     Clear,
@@ -221,9 +224,13 @@ pub fn save(
         capture_tx(tx, &row, crate::sync::runtime::SqlWriteAction::Update)?;
         match &secret {
             SecretChange::Keep => {}
-            SecretChange::Set { name, encrypted } => {
+            SecretChange::Set {
+                name,
+                place,
+                encrypted,
+            } => {
                 clear_secrets_tx(tx, &row.service_id, Some(name), actor)?;
-                write_secret_tx(tx, &row.service_id, name, Some(encrypted), actor)?;
+                write_secret_tx(tx, &row.service_id, name, place, Some(encrypted), actor)?;
             }
             SecretChange::Clear => clear_secrets_tx(tx, &row.service_id, None, actor)?,
         }
@@ -260,7 +267,7 @@ fn clear_secrets_tx(
         names
     };
     for name in names.iter().filter(|name| Some(name.as_str()) != keep) {
-        write_secret_tx(tx, service_id, name, None, actor)?;
+        write_secret_tx(tx, service_id, name, "", None, actor)?;
     }
     Ok(())
 }
@@ -271,6 +278,7 @@ fn write_secret_tx(
     tx: &rusqlite::Transaction<'_>,
     service_id: &str,
     name: &str,
+    place: &str,
     encrypted: Option<&str>,
     actor: &Actor<'_>,
 ) -> Result<()> {
@@ -286,6 +294,7 @@ fn write_secret_tx(
         &DbExternalServiceSecret {
             service_id: service_id.to_string(),
             name: name.to_string(),
+            place: place.to_string(),
             encrypted_value: encrypted.map(str::to_string),
             hlc,
             updated_by: actor.user_id.map(str::to_string),
@@ -317,14 +326,16 @@ fn held_hlc(
 fn upsert_secret(conn: &rusqlite::Connection, secret: &DbExternalServiceSecret) -> Result<()> {
     conn.execute(
         "INSERT INTO external_service_secrets \
-         (service_id, name, encrypted_value, hlc_wall_ms, hlc_logical, hlc_node, updated_by) \
-         VALUES (?1,?2,?3,?4,?5,?6,?7) \
-         ON CONFLICT(service_id, name) DO UPDATE SET encrypted_value = excluded.encrypted_value, \
+         (service_id, name, place, encrypted_value, hlc_wall_ms, hlc_logical, hlc_node, updated_by) \
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8) \
+         ON CONFLICT(service_id, name) DO UPDATE SET \
+         place = excluded.place, encrypted_value = excluded.encrypted_value, \
          hlc_wall_ms = excluded.hlc_wall_ms, hlc_logical = excluded.hlc_logical, \
          hlc_node = excluded.hlc_node, updated_by = excluded.updated_by",
         rusqlite::params![
             secret.service_id,
             secret.name,
+            secret.place,
             secret.encrypted_value,
             secret.hlc.wall_time_ms,
             secret.hlc.logical as i64,
@@ -357,18 +368,19 @@ fn map_secret(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbExternalServiceSecr
     Ok(DbExternalServiceSecret {
         service_id: row.get(0)?,
         name: row.get(1)?,
-        encrypted_value: row.get(2)?,
+        place: row.get(2)?,
+        encrypted_value: row.get(3)?,
         hlc: crate::sync::ledger::HybridLogicalTimestamp {
-            wall_time_ms: row.get(3)?,
-            logical: row.get::<_, i64>(4)? as u32,
-            node_id: row.get(5)?,
+            wall_time_ms: row.get(4)?,
+            logical: row.get::<_, i64>(5)? as u32,
+            node_id: row.get(6)?,
         },
-        updated_by: row.get(6)?,
+        updated_by: row.get(7)?,
     })
 }
 
 const SECRET_COLUMNS: &str =
-    "service_id, name, encrypted_value, hlc_wall_ms, hlc_logical, hlc_node, updated_by";
+    "service_id, name, place, encrypted_value, hlc_wall_ms, hlc_logical, hlc_node, updated_by";
 
 pub fn secret(
     pool: &DbPool,

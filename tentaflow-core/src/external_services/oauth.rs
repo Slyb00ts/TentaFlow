@@ -19,6 +19,8 @@ const MAX_ANSWER: usize = 64 * 1024;
 /// Used when the server does not say how long the token lives (RFC 6749 only
 /// recommends that it does).
 const DEFAULT_LIFETIME: Duration = Duration::from_secs(300);
+/// However long a token is said to live, a new one is fetched at least this often.
+const MAX_LIFETIME: Duration = Duration::from_secs(24 * 3600);
 /// A token is replaced this long before it ends, so it does not end on the way.
 const RENEW_BEFORE: Duration = Duration::from_secs(30);
 
@@ -41,8 +43,21 @@ struct TokenAnswer {
     access_token: String,
     #[serde(default)]
     token_type: Option<String>,
+    /// A number of seconds; some servers send it as text.
     #[serde(default)]
-    expires_in: Option<u64>,
+    expires_in: serde_json::Value,
+}
+
+impl TokenAnswer {
+    fn lifetime(&self) -> Duration {
+        let text = || self.expires_in.as_str()?.trim().parse().ok();
+        match self.expires_in.as_f64().or_else(text) {
+            Some(secs) if secs >= 0.0 => {
+                Duration::from_secs_f64(secs.min(MAX_LIFETIME.as_secs_f64()))
+            }
+            _ => DEFAULT_LIFETIME,
+        }
+    }
 }
 
 impl Tokens {
@@ -144,10 +159,6 @@ async fn fetch(service: &Service) -> Result<(Secret, Duration), CallError> {
     if answer.access_token.is_empty() || !bearer {
         return Err(Fault::Login.into());
     }
-    Ok((
-        Secret::new(answer.access_token),
-        answer
-            .expires_in
-            .map_or(DEFAULT_LIFETIME, Duration::from_secs),
-    ))
+    let lifetime = answer.lifetime();
+    Ok((Secret::new(answer.access_token), lifetime))
 }

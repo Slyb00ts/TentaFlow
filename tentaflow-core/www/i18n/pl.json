@@ -7904,6 +7904,7 @@
     "wait_poll": "Później, blok pyta o wynik",
     "wait_callback": "Później, usługa sama odsyła wynik",
     "wait_limit": "Czekaj najwyżej (minuty)",
+    "wait_limit_flow": "W przepływie czekanie kończy się z restartem serwera. Na długie zadania użyj procesu.",
     "wait_limit_secs": "Czekaj najwyżej (sekundy)",
     "callback_hint": "Wyślij usłudze adres zwrotny: dodaj pole albo nagłówek o wartości callback_url. Adres działa raz i tylko do końca czekania.",
     "poll_path": "Ścieżka wyniku",

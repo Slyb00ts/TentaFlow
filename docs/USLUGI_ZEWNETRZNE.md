@@ -31,7 +31,9 @@ nie łączą się z niczym.
 
 Hasło po zapisie nie wraca na ekran. Gdy zmieni się serwer w adresie albo sposób
 logowania, trzeba je wpisać ponownie. Hasła przechodzą na sparowane węzły tak jak
-hasła mostków TentaBus.
+hasła mostków TentaBus. Każde hasło należy do serwera, dla którego je wpisano: gdy
+nowy adres dotrze na inny węzeł przed nowym hasłem, usługa pokazuje tam brak hasła,
+a stare nigdzie nie jest wysyłane.
 
 ## Co ustawia autor przepływu
 
