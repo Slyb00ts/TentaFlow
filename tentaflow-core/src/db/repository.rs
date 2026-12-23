@@ -8269,8 +8269,15 @@ pub fn create_flow(pool: &DbPool, params: &FlowParams<'_>) -> Result<String> {
 /// `create_flow` under an id the flow already has on another server: schedules,
 /// bindings and other flows refer to it by that id.
 pub fn create_flow_as(pool: &DbPool, id: &str, params: &FlowParams<'_>) -> Result<()> {
-    let mut conn = acquire(pool)?;
-    let tx = conn.transaction()?;
+    with_writer_tx(pool, |tx| create_flow_tx(tx, id, params))
+}
+
+/// `create_flow_as` within a write of the caller.
+pub(crate) fn create_flow_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    params: &FlowParams<'_>,
+) -> Result<()> {
     tx.execute(
         "INSERT INTO flows (id, name, description, is_default, service_type, flow_json, status, published_model_name) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -8286,7 +8293,7 @@ pub fn create_flow_as(pool: &DbPool, id: &str, params: &FlowParams<'_>) -> Resul
         ],
     )?;
     record_core_capture_tx(
-        &tx,
+        tx,
         crate::sync::core_registry::CoreSyncResourceKind::Flow,
         id.to_string(),
         crate::sync::runtime::SqlWriteAction::Insert,
@@ -8296,7 +8303,7 @@ pub fn create_flow_as(pool: &DbPool, id: &str, params: &FlowParams<'_>) -> Resul
     // Nobody else has an entry for a new flow, so its author gets one.
     if let Some(author) = params.actor_user_id {
         access_changes::change_rule_tx(
-            &tx,
+            tx,
             access_changes::By {
                 user_id: Some(author),
                 node_id: crate::sync::runtime::local_node_id().as_deref(),
@@ -8305,7 +8312,7 @@ pub fn create_flow_as(pool: &DbPool, id: &str, params: &FlowParams<'_>) -> Resul
             &[("iam.permission.set", &format!("flow:{id}"))],
             &access_changes::Rule {
                 resource_type: "flow",
-                resource_id: &id,
+                resource_id: id,
                 subject_type: "user",
                 subject_id: author,
                 action: None,
@@ -8313,7 +8320,6 @@ pub fn create_flow_as(pool: &DbPool, id: &str, params: &FlowParams<'_>) -> Resul
             Some("allow"),
         )?;
     }
-    tx.commit()?;
     Ok(())
 }
 
@@ -8502,9 +8508,19 @@ pub fn update_flow_with_snapshot(
     params: &FlowParams<'_>,
     created_by: Option<&str>,
 ) -> Result<()> {
-    let mut conn = acquire(pool)?;
-    let tx = conn.transaction()?;
+    with_writer_tx(pool, |tx| {
+        update_flow_with_snapshot_tx(tx, id, expected_version, params, created_by)
+    })
+}
 
+/// `update_flow_with_snapshot` within a write of the caller.
+pub(crate) fn update_flow_with_snapshot_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    expected_version: i64,
+    params: &FlowParams<'_>,
+    created_by: Option<&str>,
+) -> Result<()> {
     // Pobierz aktualny stan do snapshotu (jesli flow istnieje)
     let current: Option<(String, Option<String>, Option<String>, String)> = tx
         .query_row(
@@ -8542,7 +8558,7 @@ pub fn update_flow_with_snapshot(
             ],
         )?;
         record_core_capture_tx(
-            &tx,
+            tx,
             crate::sync::core_registry::CoreSyncResourceKind::FlowVersion,
             version_id.clone(),
             crate::sync::runtime::SqlWriteAction::Insert,
@@ -8590,7 +8606,7 @@ pub fn update_flow_with_snapshot(
             let mut fields = BTreeMap::new();
             fields.insert("id".to_string(), field_string(pruned_id));
             record_core_capture_tx(
-                &tx,
+                tx,
                 crate::sync::core_registry::CoreSyncResourceKind::FlowVersion,
                 pruned_id.clone(),
                 crate::sync::runtime::SqlWriteAction::Delete,
@@ -8622,7 +8638,7 @@ pub fn update_flow_with_snapshot(
         return Err(anyhow::anyhow!("CONFLICT"));
     }
     record_core_capture_tx(
-        &tx,
+        tx,
         crate::sync::core_registry::CoreSyncResourceKind::Flow,
         id.to_string(),
         crate::sync::runtime::SqlWriteAction::Update,
@@ -8630,7 +8646,6 @@ pub fn update_flow_with_snapshot(
         params.actor_user_id.map(|id| id.to_string()),
     )?;
 
-    tx.commit()?;
     Ok(())
 }
 

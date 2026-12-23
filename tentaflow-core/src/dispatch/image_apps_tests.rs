@@ -176,6 +176,72 @@ async fn a_refused_publication_leaves_nothing_behind() {
     assert_eq!(seen(&author).await, []);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_an_administrator_keeps_away_is_not_let_in_by_an_author() {
+    let state = AppState::for_test();
+    let lab = repository::create_group(&state.db, "Laboratorium", "").unwrap();
+    let ward = repository::create_group(&state.db, "Oddział", "").unwrap();
+    let author = context(&state, "autor", "power_user", &[]);
+    let jan = context(&state, "jan", "user", std::slice::from_ref(&ward));
+    let id = saved(&author, save(None, INSTRUCTION, &[&lab])).await;
+    let before = opened(&author, &id).await.unwrap().unwrap();
+    let forbid = |flow: &str| {
+        resource_permissions::set(&state.db, "flow", flow, "group", &ward, "deny").unwrap()
+    };
+
+    forbid(&id);
+    let change = save(Some((&id, before.version)), "Podaj sam numer.", &[&ward]);
+    let refused = ask(&author, change).await.unwrap_err();
+    let reason = refused.reason.unwrap();
+    assert_eq!(
+        (reason.code.as_str(), reason.params["group"].as_str()),
+        ("group_forbidden", "Oddział")
+    );
+    // The refusal comes after the text and the flow were written: neither of them stays.
+    assert_eq!(opened(&author, &id).await.unwrap().unwrap(), before);
+    assert_eq!(seen(&jan).await, []);
+
+    // A change that says nothing of the group leaves its ban where it is.
+    let change = save(Some((&id, before.version)), INSTRUCTION, &[]);
+    saved(&author, change).await;
+    let rules = resource_permissions::list_for_resource(&state.db, "flow", &id).unwrap();
+    let of_ward: Vec<_> = rules
+        .iter()
+        .filter(|rule| rule.subject_id == ward)
+        .collect();
+    assert_eq!(of_ward.len(), 1);
+    assert_eq!(of_ward[0].access_level, "deny");
+
+    // Kept away from every flow, the group is not let into a new one either.
+    forbid(resource_permissions::EVERY);
+    assert!(ask(&author, save(None, INSTRUCTION, &[&ward]))
+        .await
+        .is_err());
+    assert_eq!(prompts_stored(&state), 1);
+    assert_eq!(seen(&author).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_save_that_fails_midway_leaves_the_application_as_it_was() {
+    let state = AppState::for_test();
+    let author = context(&state, "autor", "power_user", &[]);
+    let id = saved(&author, save(None, INSTRUCTION, &[])).await;
+    let before = opened(&author, &id).await.unwrap().unwrap();
+    for table in ["prompt_versions", "flow_versions"] {
+        let run = |sql: &str| state.db.write().unwrap().execute_batch(sql).unwrap();
+        run(&format!(
+            "CREATE TRIGGER broken BEFORE INSERT ON {table} \
+             BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+        ));
+        let change = save(Some((&id, before.version)), "Podaj sam numer.", &[]);
+        assert!(ask(&author, change).await.is_err(), "{table}");
+        assert_eq!(opened(&author, &id).await.unwrap().unwrap(), before);
+        run("DROP TRIGGER broken");
+    }
+    let change = save(Some((&id, before.version)), "Podaj sam numer.", &[]);
+    assert_eq!(saved(&author, change).await, id);
+}
+
 #[test]
 fn the_model_gets_the_instruction_as_it_was_typed() {
     let settings = settings(MODEL, "p", INSTRUCTION);

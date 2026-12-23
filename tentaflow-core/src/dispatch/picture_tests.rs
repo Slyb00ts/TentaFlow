@@ -395,6 +395,8 @@ async fn the_model_gets_the_picture_with_the_question_and_nothing_keeps_it() {
     assert_eq!(asked[0]["text"], "Co jest na etykiecie?");
 
     let stored = assert_no_trace_of(&state, &picture);
+    // The words for the model are not a part of what the person wrote.
+    assert!(!contains(&stored, b"you cannot see it any more"));
     for name in temporary_names(&stored) {
         assert!(!is_held(&state, &name).await, "{name} stays in memory");
     }

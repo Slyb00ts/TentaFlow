@@ -82,7 +82,8 @@ const answer = ({ handlers }, text) => {
 };
 
 test('a person tries an instruction on a picture and publishes it for groups', async (t) => {
-  const sent = await open(t, {});
+  const answers = {};
+  const sent = await open(t, {}, answers);
   assert.equal(byId('img-model').value, 'widzi', 'the program chooses the model');
   // Larger than one part, so the original travels in several of them.
   await pick(png(600 * 1024));
@@ -109,6 +110,12 @@ test('a person tries an instruction on a picture and publishes it for groups', a
   name.dispatchEvent(new window.Event('input', { bubbles: true }));
   win.querySelector('tf-menu').dispatchEvent(new CustomEvent('action', { detail: { action: 'g1' } }));
   assert.deepEqual([...win.querySelectorAll('tf-chip')].map((chip) => chip.dataset.group), ['g1']);
+  // A refusal is said in the window, and what was typed waits there for a correction.
+  answers.imageAppsSaveRequest = Object.assign(new Error('refused'), { reason: { code: 'group_forbidden', params: { group: 'Magazyn' } } });
+  win.querySelector('[data-publish]').click();
+  await settle();
+  assert.match(win.querySelector('tf-alert').getAttribute('message'), /^Administrator zabronił grupie „Magazyn”/);
+  delete answers.imageAppsSaveRequest;
   win.querySelector('[data-publish]').click();
   await settle();
   assert.deepEqual(sent.saved, [{ id: null, version: undefined, name: 'Ocena paczki', description: '', instruction: 'Opisz uszkodzenie.', groups: ['g1'], model: 'widzi' }]);

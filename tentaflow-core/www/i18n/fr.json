@@ -4034,6 +4034,7 @@
     "no_groups": "Il n’y a pas encore de groupe, vous serez donc seul à la voir pour l’instant. Un administrateur crée les groupes sur l’écran « Utilisateurs ».",
     "changed_meanwhile": "Quelqu’un a modifié cette application entre-temps. Votre consigne est conservée : fermez cette fenêtre, rouvrez l’application et décidez de ce qu’il faut publier.",
     "changed_in_flow": "Cette application a été enrichie dans « Constructeur de flux » et doit y être modifiée.",
+    "group_forbidden": "Un administrateur a interdit cette application au groupe « {group} ». Retirez ce groupe de la liste ou demandez à un administrateur de changer cela.",
     "not_published": "Impossible de publier : {message}"
   },
   "model_register": {

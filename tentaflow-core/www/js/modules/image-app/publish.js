@@ -15,6 +15,7 @@ import '/js/components/tf-menu.js';
 const MAX = { name: 80, description: 300 };
 
 function whyNot(err) {
+  if (err.reason?.code === 'group_forbidden') return T('group_forbidden', err.reason.params);
   const said = err.message ?? '';
   if (/somebody else changed/.test(said)) return T('changed_meanwhile');
   if (/changed in the flow builder/.test(said)) return T('changed_in_flow');

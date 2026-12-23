@@ -4034,6 +4034,7 @@
     "no_groups": "Es gibt noch keine Gruppen, daher sehen vorerst nur Sie sie. Gruppen legt ein Administrator im Bereich „Benutzer“ an.",
     "changed_meanwhile": "Inzwischen hat jemand diese Anwendung geändert. Ihre Anweisung bleibt erhalten: Schließen Sie dieses Fenster, öffnen Sie die Anwendung erneut und entscheiden Sie, was veröffentlicht wird.",
     "changed_in_flow": "Diese Anwendung wurde im „Flow-Builder“ erweitert und muss dort geändert werden.",
+    "group_forbidden": "Ein Administrator hat der Gruppe „{group}“ diese Anwendung untersagt. Entfernen Sie die Gruppe aus der Liste oder bitten Sie einen Administrator um die Änderung.",
     "not_published": "Veröffentlichen fehlgeschlagen: {message}"
   },
   "model_register": {

@@ -4067,6 +4067,7 @@
     "no_groups": "Nie ma jeszcze żadnej grupy, więc na razie zobaczysz ją tylko Ty. Grupy zakłada administrator na ekranie „Użytkownicy”.",
     "changed_meanwhile": "Ktoś w międzyczasie zmienił tę aplikację. Twoje polecenie zostało zachowane: zamknij to okno, otwórz aplikację jeszcze raz i sprawdź, co opublikować.",
     "changed_in_flow": "Tę aplikację rozbudowano na ekranie „Flow Builder” i tam trzeba ją zmieniać.",
+    "group_forbidden": "Administrator zabronił grupie „{group}” korzystania z tej aplikacji. Usuń tę grupę z listy albo poproś administratora o zmianę.",
     "not_published": "Nie udało się opublikować: {message}"
   },
   "model_register": {

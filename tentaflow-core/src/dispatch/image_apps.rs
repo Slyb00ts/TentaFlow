@@ -5,7 +5,7 @@
 // publish one, and gives it to groups. A person who only uses it runs the flow and
 // learns its name and description, never the instruction.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::{json, Value};
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::image_apps::{ImageAppGroup, ImageAppSetup, ImageAppsPayload};
@@ -17,8 +17,9 @@ use super::handlers::{
 };
 use super::{model_rights, picture, HandlerContext, SessionAuthKind};
 use crate::auth::acl;
-use crate::db::models::{DbFlow, FlowParams};
+use crate::db::models::{DbFlow, FlowParams, UserGroup};
 use crate::db::repository::{self, access_changes, resource_permissions};
+use crate::db::DbPool;
 use crate::prompts::store::{self as prompts, Author, Draft, WriteError};
 
 /// `flows.service_type` of such an application. The resolver picks no flow by it.
@@ -241,41 +242,63 @@ fn required<'a>(value: &'a str, max: usize, what: &str) -> Result<&'a str, Proto
     }
 }
 
-/// Lets the chosen groups, and no other ones, use the application.
-fn share(ctx: &HandlerContext, by: &str, id: &str, chosen: &[String]) -> Result<(), ProtocolError> {
+/// Lets the chosen groups, and no other ones, use the application. This screen gives a right and
+/// takes it back; what an administrator has forbidden a group stays forbidden.
+fn share(
+    tx: &Transaction<'_>,
+    by: access_changes::By<'_>,
+    id: &str,
+    known: &[UserGroup],
+    chosen: &[String],
+) -> Result<(), ProtocolError> {
     let about = format!("flow:{id}");
-    let set = |group: &str, level: Option<&str>| {
-        let entry = match level {
-            Some(_) => "iam.permission.set",
-            None => "iam.permission.clear",
+    for group in known {
+        let rule = |resource_id| access_changes::Rule {
+            resource_type: "flow",
+            resource_id,
+            subject_type: "group",
+            subject_id: &group.id,
+            action: None,
         };
-        access_changes::change_rule(
-            &ctx.state.db,
-            access_changes::By {
-                user_id: Some(by),
-                node_id: Some(&ctx.state.local_node_id),
-                module: None,
-            },
-            &[(entry, &about)],
-            &access_changes::Rule {
-                resource_type: "flow",
-                resource_id: id,
-                subject_type: "group",
-                subject_id: group,
-                action: None,
-            },
-            level,
-        )
-        .map_err(db_err)
-    };
-    let had = groups_of(ctx, id)?;
-    for group in had.iter().filter(|group| !chosen.contains(group)) {
-        set(group, None)?;
-    }
-    for group in chosen.iter().filter(|group| !had.contains(group)) {
-        set(group, Some("allow"))?;
+        let level = |of| access_changes::rule_level(tx, &rule(of)).map_err(db_err);
+        let now = level(id)?;
+        let wanted = chosen.contains(&group.id);
+        if wanted == (now.as_deref() == Some("allow")) {
+            continue;
+        }
+        let forbidden = [now, level(resource_permissions::EVERY)?]
+            .iter()
+            .any(|level| level.as_deref() == Some("deny"));
+        let (entry, level) = match (wanted, forbidden) {
+            (true, true) => {
+                return Err(ProtocolError::new(
+                    ProtocolErrorCode::PolicyDenied,
+                    format!("an administrator keeps the group '{}' away", group.name),
+                )
+                .because("group_forbidden", [("group", group.name.as_str())]))
+            }
+            (true, false) => ("iam.permission.set", Some("allow")),
+            (false, _) => ("iam.permission.clear", None),
+        };
+        access_changes::change_rule_tx(tx, by, &[(entry, &about)], &rule(id), level)
+            .map_err(db_err)?;
     }
     Ok(())
+}
+
+/// One write of all that an application is made of: refused or failed midway, it leaves the
+/// application as it was, or none at all.
+fn in_one_write<T>(
+    db: &DbPool,
+    write: impl FnOnce(&Transaction<'_>) -> Result<T, ProtocolError>,
+) -> Result<T, ProtocolError> {
+    let mut conn = db.write().map_err(db_err)?;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_err)?;
+    let written = write(&tx)?;
+    tx.commit().map_err(db_err)?;
+    Ok(written)
 }
 
 #[handler(variant = "ImageAppsSaveRequest", since = (1, 0))]
@@ -322,69 +345,14 @@ pub fn image_apps_save(
         content: instruction,
         note: "",
     };
-    let params = |flow_json| FlowParams {
-        name,
-        description: Some(description).filter(|text| !text.is_empty()),
-        is_default: false,
-        service_type: Some(SERVICE_TYPE),
-        flow_json,
-        status: "active",
-        published_model_name: None,
-        actor_user_id: Some(&user),
-    };
-    let check = |before: Option<&str>, flow_json: &str| {
-        validate_flow_json_str(ctx, flow_json)?;
-        model_rights::require_named_in_flow(ctx, before, flow_json)
-    };
-
-    let (id, entry) = match (id, version) {
-        (None, _) => {
-            // The flow names the prompt, so the right to the model is asked before either exists.
-            check(None, &graph(settings(model, "", instruction)).to_string())?;
-            let prompt = prompts::create(db, draft, author).map_err(db_err)?;
-            let flow = graph(settings(model, &prompt.id, instruction)).to_string();
-            match repository::create_flow(db, &params(&flow)) {
-                Ok(id) => (id, "flow.create"),
-                Err(error) => {
-                    // Nobody would find the text of an application that was not published.
-                    if let Err(left) = prompts::delete(db, &prompt.id, Some(&user)) {
-                        tracing::warn!(prompt = %prompt.id, "a prompt without its application stays: {left}");
-                    }
-                    return Err(flow_write_err(error));
-                }
-            }
-        }
+    let changed = match (id, version) {
+        (None, _) => None,
         (Some(id), Some(version)) => {
-            let existing = app(ctx, id)?;
-            let before = blocks(&existing.flow_json).ok_or_else(|| {
+            let flow = app(ctx, id)?;
+            let before = blocks(&flow.flow_json).ok_or_else(|| {
                 ProtocolError::bad_request("the application was changed in the flow builder")
             })?;
-            let kept = prompts::get(db, &before.prompt).map_err(db_err)?;
-            check(
-                Some(&existing.flow_json),
-                &graph(settings(model, &before.prompt, instruction)).to_string(),
-            )?;
-            let prompt = match &kept {
-                Some(prompt) => prompt.id.clone(),
-                None => prompts::create(db, draft, author).map_err(db_err)?.id,
-            };
-            let flow = graph(settings(model, &prompt, instruction)).to_string();
-            repository::update_flow_with_snapshot(db, id, *version, &params(&flow), Some(&user))
-                .map_err(|error| match error.to_string() {
-                    text if text.contains("CONFLICT") => ProtocolError::new(
-                        ProtocolErrorCode::BadRequest,
-                        "somebody else changed the application in the meantime",
-                    ),
-                    _ => flow_write_err(error),
-                })?;
-            // The version of the flow was checked above, so nobody else is writing the text now.
-            if let Some(prompt) = kept {
-                match prompts::update(db, &prompt.id, &prompt.version_id, draft, author) {
-                    Ok(_) | Err(WriteError::Unchanged) => {}
-                    Err(error) => return Err(db_err(error)),
-                }
-            }
-            (id.clone(), "flow.update")
+            Some((flow, before.prompt, *version))
         }
         (Some(_), None) => {
             return Err(ProtocolError::bad_request(
@@ -392,12 +360,72 @@ pub fn image_apps_save(
             ))
         }
     };
-    share(ctx, &user, &id, groups)?;
+    let kept = match &changed {
+        // A prompt deleted meanwhile is written again as a new one.
+        Some((_, prompt, _)) => prompts::get(db, prompt).map_err(db_err)?,
+        None => None,
+    };
+    let planned = graph(settings(model, "", instruction)).to_string();
+    validate_flow_json_str(ctx, &planned)?;
+    let before = changed.as_ref().map(|(flow, ..)| flow.flow_json.as_str());
+    model_rights::require_named_in_flow(ctx, before, &planned)?;
+
+    let changed_meanwhile =
+        || ProtocolError::bad_request("somebody else changed the application in the meantime");
+    let by = access_changes::By {
+        user_id: Some(&user),
+        node_id: Some(&ctx.state.local_node_id),
+        module: None,
+    };
+    let id = in_one_write(db, |tx| {
+        let prompt = match kept {
+            Some(prompt) => {
+                match prompts::update_tx(tx, &prompt.id, &prompt.version_id, draft, author) {
+                    Ok(_) | Err(WriteError::Unchanged) => prompt.id,
+                    Err(WriteError::Outdated(_)) => return Err(changed_meanwhile()),
+                    Err(error) => return Err(db_err(error)),
+                }
+            }
+            None => prompts::create_tx(tx, draft, author).map_err(db_err)?.id,
+        };
+        let flow_json = graph(settings(model, &prompt, instruction)).to_string();
+        let params = FlowParams {
+            name,
+            description: Some(description).filter(|text| !text.is_empty()),
+            is_default: false,
+            service_type: Some(SERVICE_TYPE),
+            flow_json: &flow_json,
+            status: "active",
+            published_model_name: None,
+            actor_user_id: Some(&user),
+        };
+        let id = match &changed {
+            Some((flow, _, version)) => {
+                let id = flow.id.as_str();
+                repository::update_flow_with_snapshot_tx(tx, id, *version, &params, Some(&user))
+                    .map_err(|error| match error.to_string() {
+                        text if text.contains("CONFLICT") => changed_meanwhile(),
+                        _ => flow_write_err(error),
+                    })?;
+                flow.id.clone()
+            }
+            None => {
+                let id = uuid::Uuid::new_v4().to_string();
+                repository::create_flow_tx(tx, &id, &params).map_err(flow_write_err)?;
+                id
+            }
+        };
+        share(tx, by, &id, &known, groups)?;
+        Ok(id)
+    })?;
     invalidate_flow_cache();
     audit(
         ctx,
         Some(&user),
-        entry,
+        match changed {
+            Some(_) => "flow.update",
+            None => "flow.create",
+        },
         Some(&format!("flow:{id}")),
         Some(name),
     );

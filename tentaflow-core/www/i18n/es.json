@@ -4034,6 +4034,7 @@
     "no_groups": "Todavía no hay grupos, así que por ahora solo la verá usted. Los grupos los crea un administrador en la pantalla «Usuarios».",
     "changed_meanwhile": "Mientras tanto alguien cambió esta aplicación. Su instrucción se conserva: cierre esta ventana, abra de nuevo la aplicación y decida qué publicar.",
     "changed_in_flow": "Esta aplicación se amplió en «Constructor de flujos» y debe cambiarse allí.",
+    "group_forbidden": "Un administrador ha prohibido al grupo «{group}» usar esta aplicación. Quite el grupo de la lista o pida a un administrador que lo cambie.",
     "not_published": "No se pudo publicar: {message}"
   },
   "model_register": {

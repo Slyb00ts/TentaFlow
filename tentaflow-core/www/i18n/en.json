@@ -4067,6 +4067,7 @@
     "no_groups": "There are no groups yet, so for now only you will see it. An administrator creates groups on the “Users” screen.",
     "changed_meanwhile": "Somebody changed this application in the meantime. Your instruction is kept: close this window, open the application again and decide what to publish.",
     "changed_in_flow": "This application was developed further in “Flow Builder” and has to be changed there.",
+    "group_forbidden": "An administrator does not let the group “{group}” use this application. Remove the group from the list or ask an administrator to change that.",
     "not_published": "It could not be published: {message}"
   },
   "model_register": {
