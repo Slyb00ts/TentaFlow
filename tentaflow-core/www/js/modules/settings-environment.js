@@ -125,6 +125,8 @@ function createConfirmWindow({ title, bodyHtml, submitLabel, danger, onSubmit })
     if (win.isConnected) win.remove();
     if (backdrop.isConnected) backdrop.remove();
   };
+  // Escape takes the window away without an `action`.
+  win.addEventListener('closed', cleanup);
 
   win.addEventListener('action', async (e) => {
     const action = e.detail?.action;

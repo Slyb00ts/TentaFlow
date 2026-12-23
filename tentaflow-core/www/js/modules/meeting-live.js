@@ -1394,6 +1394,8 @@ async function onOpenVnc() {
     if (win.parentNode) win.remove();
     if (backdrop.parentNode) backdrop.remove();
   };
+  // Escape takes the window away without an `action`.
+  win.addEventListener('closed', cleanup);
   win.addEventListener('action', (e) => {
     if (e.detail?.action === 'close') cleanup();
   });
@@ -1500,6 +1502,8 @@ async function onOpenDiag() {
     if (win.parentNode) win.remove();
     if (backdrop.parentNode) backdrop.remove();
   };
+  // Escape takes the window away without an `action`.
+  win.addEventListener('closed', cleanup);
   win.addEventListener('action', (e) => {
     if (e.detail?.action === 'close') cleanup();
   });
