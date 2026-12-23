@@ -16,20 +16,29 @@ use serde_json::Value as JsonValue;
 use tentaflow_sdk_spec::protocol::ui::bind::{BindRef, PathSegment, StatePath};
 use tentaflow_sdk_spec::protocol::ui::component::{Component, HandlerMap};
 use tentaflow_sdk_spec::protocol::ui::a11y::EventKind;
-use tentaflow_sdk_spec::protocol::ui::data::{Heading, Text};
+use tentaflow_sdk_spec::protocol::ui::actions::Button;
+use tentaflow_sdk_spec::protocol::ui::data::{Heading, Table, Text};
+use tentaflow_sdk_spec::protocol::ui::domain::ProcessRecords;
 use tentaflow_sdk_spec::protocol::ui::handler::{ActionLane, FailurePolicy, Handler};
-use tentaflow_sdk_spec::protocol::ui::inline::NavTab;
-use tentaflow_sdk_spec::protocol::ui::layout::{NavTabs, Stack};
-use tentaflow_sdk_spec::protocol::ui::molecules::Inspector;
-use tentaflow_sdk_spec::protocol::ui::panel::PanelShell;
+use tentaflow_sdk_spec::protocol::ui::icon_name::IconName;
+use tentaflow_sdk_spec::protocol::ui::inline::{I18nArg, IconRef, MatchCase, TabItem, TableColumn, TableColumnWidth};
+use tentaflow_sdk_spec::protocol::ui::layout::{Stack, Tabs};
+use tentaflow_sdk_spec::protocol::ui::molecules::EmptyState;
+use tentaflow_sdk_spec::protocol::ui::panel::{PanelShell, TemplateDecl};
 use tentaflow_sdk_spec::protocol::ui::patch::{PatchOp, PatchOpKind};
 use tentaflow_sdk_spec::protocol::ui::slot::{
     CachePolicy, SlotDecl, SlotDefault, SlotSemantics, SlotVisibility, StateEntry,
 };
 use tentaflow_sdk_spec::protocol::ui::slot_msg::SlotContent;
-use tentaflow_sdk_spec::protocol::ui::tokens::{FlexAlign, NavTabsVariant, Spacing, TextStyle, Tone};
+use tentaflow_sdk_spec::protocol::ui::tokens::{
+    ButtonSize, ButtonVariant, ColumnRender, Density, EmptyStateVariant, FlexAlign, Spacing,
+    TableSelectMode, TableVariant, TabsVariant, TextAlign, TextStyle, Tone,
+};
 use tentaflow_sdk_spec::protocol::ui::ui_payload::UiPayload;
-use tentaflow_addon_sdk::{answer_flow_block, read_json_tool_request, ui_v1, write_json_response};
+use tentaflow_addon_sdk::{
+    answer_flow_block, read_json_tool_request, ui_v1, write_json_response, ProcessRecord,
+    ProcessRecordState,
+};
 use tentaflow_sdk_spec::protocol::control::CborMap;
 use tentaflow_sdk_spec::protocol::value::Value as CborValue;
 use tentaflow_sdk_spec::protocol::sql::{SqlQueryOneOutput, SqlQueryOutput, SqlValue};
@@ -70,6 +79,13 @@ const BASE_API: &str = "https://wl-api.mf.gov.pl/api/search";
 const DEFAULT_LIMIT: i64 = 25;
 const MAX_LIMIT: i64 = 100;
 const SQL_BUF_SIZE: usize = 65536;
+/// The `[[process_form]]` of the manifest.
+const CHECK_FORM: &str = "company_check";
+const COMPANIES_ROWS: &str = "companies_rows";
+const PERSONS_ROWS: &str = "persons_rows";
+const OPEN_CHECK: &str = "open_check";
+const CHECK_TEMPLATE: &str = "company-check";
+const TABLE_ROWS: i64 = 100;
 
 // =============================================================================
 // Lifecycle exports
@@ -152,6 +168,66 @@ pub extern "C" fn on_request(
     write_json_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
+/// Core brings the newest state of a company check; a state that could not be
+/// stored comes again.
+#[no_mangle]
+pub extern "C" fn on_process_record(ptr: i32, len: i32) -> i32 {
+    let stored = tentaflow_addon_sdk::read_process_record(ptr, len).and_then(|r| store_check(&r));
+    match stored {
+        Ok(()) => 0,
+        Err(e) => {
+            log_warning(&format!("company check not stored: {e}"));
+            1
+        }
+    }
+}
+
+/// Only a check that ended in the stage `accepted` or `rejected` says anything
+/// about the company; one that was withdrawn leaves the earlier outcome.
+fn store_check(record: &ProcessRecord) -> Result<(), String> {
+    if record.form_id != CHECK_FORM {
+        return Ok(());
+    }
+    let values = tentaflow_sdk_spec::protocol::value_json::entries_to_json(
+        record.values.0.iter().map(|(key, value)| (key.as_str(), value)),
+    )
+    .map_err(|e| e.to_string())?;
+    let values = JsonValue::Object(values);
+    let ended = matches!(record.state, ProcessRecordState::Completed | ProcessRecordState::Cancelled);
+    let outcome = match (record.state, record.stage.as_deref()) {
+        (ProcessRecordState::Completed, Some(stage @ ("accepted" | "rejected"))) => Some(stage),
+        _ => None,
+    };
+    let company_id = match &record.external_key {
+        Some(id) => id.clone(),
+        // Checked before it was a contact: only an accepted company becomes one.
+        None if outcome == Some("accepted") => {
+            json_str(&save_company(&values)?, "id").ok_or("a saved company without an id")?
+        }
+        None => return Ok(()),
+    };
+    sql_exec_raw(
+        "UPDATE companies SET checking = ? WHERE id = ?",
+        &sql_params(&[SqlParam::I64(i64::from(!ended)), SqlParam::Str(&company_id)]),
+    )?;
+    let Some(outcome) = outcome else { return Ok(()) };
+    // A rejected company keeps no terms of an earlier acceptance.
+    let (limit, days) = match outcome {
+        "accepted" => (optional_f64(&values, "credit_limit"), optional_f64(&values, "payment_days")),
+        _ => (None, None),
+    };
+    sql_exec_raw(
+        "UPDATE companies SET verification = ?, credit_limit = ?, payment_days = ?, updated_at = ? WHERE id = ?",
+        &sql_params(&[
+            SqlParam::Str(outcome),
+            SqlParam::OptF64(limit),
+            SqlParam::OptI64(days.map(|days| days as i64)),
+            SqlParam::I64(unix_time()),
+            SqlParam::Str(&company_id),
+        ]),
+    )
+}
+
 // =============================================================================
 // UI - CBOR panel shell + slot content
 // =============================================================================
@@ -165,22 +241,23 @@ fn send_ui(payload: &UiPayload) {
 }
 
 fn send_panel_shell(epoch: u64) {
-
-    let mut nav_tabs = NavTabs {
+    let mut layout = Tabs {
+        variant: TabsVariant::Underlined,
         items: vec![
-            nav_tab("all", "Wszystkie"),
-            nav_tab("companies", "Firmy"),
-            nav_tab("persons", "Osoby"),
-            nav_tab("relationship-map", "Mapy relacji"),
-            nav_tab("smart-lists", "Smart lists"),
+            tab_item("all", "tab.all"),
+            tab_item("companies", "tab.companies"),
+            tab_item("checks", "tab.checks"),
+            tab_item("persons", "tab.persons"),
+            tab_item("relationship-map", "tab.relations"),
+            tab_item("smart-lists", "tab.lists"),
         ],
         active_id: bound("active_tab"),
-        variant: NavTabsVariant::Underlined,
-        scroll_overflow: true,
+        content_slot: SLOT_ID.into(),
+        density: Density::Compact,
     }
-    .into_component("nav-tabs")
-    .expect("NavTabs encode");
-    nav_tabs.handlers = Some(HandlerMap(vec![(
+    .into_component("root")
+    .expect("Tabs encode");
+    layout.handlers = Some(HandlerMap(vec![(
         EventKind::Select,
         Handler::Backend {
             action_id: "panel-navigate".into(),
@@ -192,28 +269,6 @@ fn send_panel_shell(epoch: u64) {
             include_state: Vec::new(),
         },
     )]));
-
-    let content_host = Inspector {
-        title: lit("Kontakty"),
-        content_slot: SLOT_ID.into(),
-        actions: vec![],
-        tabs: None,
-        collapsible: false,
-    }
-    .into_component("content-host")
-    .expect("Inspector encode");
-
-    let layout = Stack {
-        gap: Spacing::Md,
-        align: FlexAlign::Stretch,
-        children: vec![nav_tabs, content_host],
-        padding: None,
-        justify: None,
-        style: None,
-        responsive: None,
-    }
-    .into_component("root")
-    .expect("Stack encode");
 
     let shell = PanelShell {
         addon_id: ADDON_ID.into(),
@@ -246,10 +301,13 @@ fn send_panel_shell(epoch: u64) {
                 path: state_path("relations_count"),
                 value: CborValue::U64(0),
             },
+            StateEntry { path: state_path(COMPANIES_ROWS), value: CborValue::Array(vec![]) },
+            StateEntry { path: state_path(PERSONS_ROWS), value: CborValue::Array(vec![]) },
+            StateEntry { path: state_path(OPEN_CHECK), value: CborValue::Null },
         ],
         initial_commands: vec![],
         ui: None,
-        templates: Vec::new(),
+        templates: vec![TemplateDecl { id: CHECK_TEMPLATE.into(), root: check_template() }],
         collections: Vec::new(),
         i18n: None,
         shortcuts: Vec::new(),
@@ -262,7 +320,18 @@ fn send_panel_shell(epoch: u64) {
 }
 
 fn send_tab_content(epoch: u64, tab: &str) {
+    send_tab_with(epoch, tab, Vec::new());
+}
+
+/// `extra` is written together with the tab, so the tab never shows without it.
+fn send_tab_with(epoch: u64, tab: &str, extra: Vec<StateEntry>) {
     let fragment = build_tab_content(tab);
+    let mut overlay = tab_rows(tab);
+    overlay.push(StateEntry {
+        path: state_path("active_tab"),
+        value: CborValue::Text(tab.into()),
+    });
+    overlay.extend(extra);
 
     let slot_content = SlotContent {
         addon_id: ADDON_ID.into(),
@@ -270,12 +339,7 @@ fn send_tab_content(epoch: u64, tab: &str) {
         panel_epoch: epoch,
         slot_id: SLOT_ID.into(),
         fragment,
-        state_overlay: Some(vec![
-            StateEntry {
-                path: state_path("active_tab"),
-                value: CborValue::Text(tab.into()),
-            },
-        ]),
+        state_overlay: Some(overlay),
     };
 
     send_ui(&UiPayload::SlotContent(slot_content));
@@ -300,9 +364,10 @@ fn update_stats_state(epoch: u64) {
 fn build_tab_content(tab: &str) -> Component {
     match tab {
         "companies" | "company-detail" => build_companies_tab(),
+        "checks" => build_checks_tab(),
         "persons" | "person-detail" => build_persons_tab(),
-        "relationship-map" => build_relationship_map_tab(),
-        "smart-lists" => build_smart_lists_tab(),
+        "relationship-map" => stack_component("tab-relations", &[build_relationship_map_tab()]),
+        "smart-lists" => stack_component("tab-lists", &[build_smart_lists_tab()]),
         _ => build_all_tab(),
     }
 }
@@ -312,50 +377,87 @@ fn build_tab_content(tab: &str) -> Component {
 // =============================================================================
 
 fn build_all_tab() -> Component {
-    let companies = count_table("companies").unwrap_or(0);
-    let persons = count_table("persons").unwrap_or(0);
-    let relations = count_table("person_relations").unwrap_or(0);
-
-    let heading = heading_component("heading-all", "Kontakty");
-    let stats = build_stat_row(companies, persons, relations);
-    let table = build_contacts_table(None, 100);
-
-    stack_component("tab-all", &[heading, stats, table])
+    stack_component(
+        "tab-all",
+        &[
+            stats_row(),
+            heading_component("heading-companies", "tab.companies"),
+            companies_table(),
+            heading_component("heading-persons", "tab.persons"),
+            persons_table(),
+        ],
+    )
 }
 
 fn build_companies_tab() -> Component {
-    let heading = heading_component("heading-companies", "Firmy");
-    let form = build_company_form();
-    let table = build_contacts_table(Some("company"), 100);
-
-    stack_component("tab-companies", &[heading, form, table])
+    stack_component("tab-companies", &[companies_table()])
 }
 
 fn build_persons_tab() -> Component {
-    let heading = heading_component("heading-persons", "Osoby");
-    let form = build_person_form();
-    let table = build_persons_table_component();
+    stack_component("tab-persons", &[persons_table()])
+}
 
-    stack_component("tab-persons", &[heading, form, table])
+/// List and pages of the company checks; Core shows them with the rights of
+/// the person who looks.
+fn build_checks_tab() -> Component {
+    ProcessRecords { form_id: CHECK_FORM.into(), open_path: Some(state_path(OPEN_CHECK)) }
+        .into_component("company-checks")
+        .expect("ProcessRecords encode")
+}
+
+/// The rows the tables of a tab read.
+fn tab_rows(tab: &str) -> Vec<StateEntry> {
+    let mut rows = Vec::new();
+    if !matches!(tab, "checks" | "persons" | "person-detail" | "relationship-map" | "smart-lists") {
+        let companies = search_companies("", TABLE_ROWS).unwrap_or_default();
+        rows.push(StateEntry {
+            path: state_path(COMPANIES_ROWS),
+            value: row_values(&companies, &["id", "display_name", "nip", "address_city", "check", "credit_limit", "payment_days"]),
+        });
+    }
+    if !matches!(tab, "checks" | "companies" | "company-detail" | "relationship-map" | "smart-lists") {
+        let persons = search_persons("", TABLE_ROWS).unwrap_or_default();
+        rows.push(StateEntry {
+            path: state_path(PERSONS_ROWS),
+            value: row_values(&persons, &["id", "full_name", "position_title", "company_display_name", "email_primary"]),
+        });
+    }
+    rows
+}
+
+fn row_values(rows: &[JsonValue], keys: &[&str]) -> CborValue {
+    let row = |row: &JsonValue| {
+        let cells = keys.iter().map(|key| (CborValue::Text((*key).into()), cell_value(&row[*key])));
+        CborValue::Map(cells.collect())
+    };
+    CborValue::Array(rows.iter().map(row).collect())
+}
+
+fn cell_value(cell: &JsonValue) -> CborValue {
+    match cell {
+        JsonValue::String(text) => CborValue::Text(text.clone()),
+        JsonValue::Number(number) => number.as_f64().map_or(CborValue::Null, CborValue::F64),
+        _ => CborValue::Null,
+    }
 }
 
 fn build_relationship_map_tab() -> Component {
     let company_id = match first_company_id() {
         Ok(Some(id)) => id,
-        _ => return empty_state_component("rel-empty", "Brak mapy relacji", "Mapa relacji powstanie po dodaniu firmy i osób przypiętych do niej."),
+        _ => return empty_state_component("rel-empty", "empty.relations"),
     };
 
     let graph = match relationship_map_for_company(&company_id) {
         Ok(g) => g,
-        Err(_) => return empty_state_component("rel-err", "Błąd", "Nie można wczytać mapy relacji."),
+        Err(_) => return empty_state_component("rel-err", "error.relations"),
     };
 
     let nodes = graph.get("nodes").and_then(JsonValue::as_array).cloned().unwrap_or_default();
     if nodes.is_empty() {
-        return empty_state_component("rel-empty-nodes", "Brak osób w mapie", "Przypnij osoby do firmy przez attach_person_to_company.");
+        return empty_state_component("rel-empty-nodes", "empty.relation_people");
     }
 
-    text_component("rel-map-info", &format!("Mapa relacji: {} osób w grafie", nodes.len()))
+    text_component("rel-map-info", t_with("relations.people", "count", nodes.len() as i64))
 }
 
 fn build_smart_lists_tab() -> Component {
@@ -366,10 +468,9 @@ fn build_smart_lists_tab() -> Component {
 
     match rows {
         Ok(r) if !r.is_empty() => {
-            let info = format!("{} smart lists", r.len());
-            text_component("smart-lists-info", &info)
+            text_component("smart-lists-info", t_with("lists.count", "count", r.len() as i64))
         }
-        _ => empty_state_component("smart-empty", "Brak smart lists", "Zapisane filtry pojawią się tutaj po utworzeniu listy."),
+        _ => empty_state_component("smart-empty", "empty.lists"),
     }
 }
 
@@ -377,9 +478,9 @@ fn build_smart_lists_tab() -> Component {
 // Component builders
 // =============================================================================
 
-fn text_component(id: &str, content: &str) -> Component {
+fn text_component(id: &str, content: BindRef) -> Component {
     Text {
-        content: lit(content),
+        content,
         style: TextStyle::Body,
         tone: None,
         align: None,
@@ -393,9 +494,9 @@ fn text_component(id: &str, content: &str) -> Component {
     .expect("Text encode")
 }
 
-fn heading_component(id: &str, content: &str) -> Component {
+fn heading_component(id: &str, content_key: &str) -> Component {
     Heading {
-        content: lit(content),
+        content: t(content_key),
         level: 2,
         tone: None,
         align: None,
@@ -418,9 +519,9 @@ fn stack_component(id: &str, children: &[Component]) -> Component {
     .expect("Stack encode")
 }
 
-fn empty_state_component(id: &str, title: &str, message: &str) -> Component {
+fn empty_state_component(id: &str, content_key: &str) -> Component {
     Text {
-        content: lit(&format!("{} - {}", title, message)),
+        content: t(content_key),
         style: TextStyle::Body,
         tone: Some(Tone::Muted),
         align: None,
@@ -434,91 +535,180 @@ fn empty_state_component(id: &str, title: &str, message: &str) -> Component {
     .expect("Text encode")
 }
 
-fn build_stat_row(companies: i64, persons: i64, relations: i64) -> Component {
-    let text = format!(
-        "Firmy: {} | Osoby: {} | Relacje: {}",
-        companies, persons, relations
-    );
-    text_component("stats-row", &text)
+fn stats_row() -> Component {
+    let count = |name: &str| I18nArg { name: name.into(), value: bound(&format!("{name}_count")) };
+    text_component(
+        "stats-row",
+        BindRef::I18n {
+            key: "stats".into(),
+            args: vec![count("companies"), count("persons"), count("relations")],
+        },
+    )
 }
 
-fn build_contacts_table(kind: Option<&str>, limit: i64) -> Component {
-    let mut rows_text = Vec::new();
-
-    if kind != Some("person") {
-        if let Ok(companies) = search_companies("", limit) {
-            for c in &companies {
-                let name = json_str(c, "display_name")
-                    .or_else(|| json_str(c, "name"))
-                    .unwrap_or_else(|| "Firma".into());
-                let nip = json_str(c, "nip").unwrap_or_default();
-                rows_text.push(format!("[Firma] {} (NIP: {})", name, nip));
-            }
-        }
+fn companies_table() -> Component {
+    let mut check = Button {
+        variant: ButtonVariant::Ghost,
+        tone: Tone::Neutral,
+        label: t("company.check"),
+        icon_leading: None,
+        icon_trailing: None,
+        size: ButtonSize::Sm,
+        full_width: false,
+        disabled: None,
+        loading: None,
+        density: Density::Default,
+        icon_position: None,
     }
-
-    if kind != Some("company") {
-        if let Ok(persons) = search_persons("", limit) {
-            for p in &persons {
-                let name = json_str(p, "full_name").unwrap_or_else(|| "Osoba".into());
-                let email = json_str(p, "email_primary").unwrap_or_default();
-                rows_text.push(format!("[Osoba] {} ({})", name, email));
-            }
-        }
-    }
-
-    rows_text.truncate(limit as usize);
-
-    if rows_text.is_empty() {
-        return empty_state_component("table-empty", "Brak kontaktów", "Dodaj firmę albo osobę przez narzędzia Contacts.");
-    }
-
-    let content = rows_text.join("\n");
-    text_component("contacts-table", &content)
+    .into_component("check-company")
+    .expect("Button encode");
+    check.handlers = Some(HandlerMap(vec![(
+        EventKind::Click,
+        Handler::Backend {
+            action_id: "check-company".into(),
+            params: CborMap(vec![]),
+            optimistic: None,
+            on_failure: FailurePolicy::Toast,
+            lane: ActionLane::Serial,
+            include_state: Vec::new(),
+        },
+    )]));
+    let mut verdict = column("check", "column.check", ColumnRender::CustomTemplate, 2);
+    verdict.template_id = Some(CHECK_TEMPLATE.into());
+    data_table(
+        "companies-table",
+        COMPANIES_ROWS,
+        "empty.companies",
+        vec![
+            column("display_name", "column.company", ColumnRender::Text, 4),
+            column("nip", "column.nip", ColumnRender::Text, 2),
+            column("address_city", "column.city", ColumnRender::Text, 2),
+            verdict,
+            column("credit_limit", "column.credit_limit", ColumnRender::Number, 2),
+            column("payment_days", "column.payment_days", ColumnRender::Number, 2),
+        ],
+        vec![check],
+    )
 }
 
-fn build_persons_table_component() -> Component {
-    let persons = search_persons("", 100).unwrap_or_default();
-    if persons.is_empty() {
-        return empty_state_component("persons-table-empty", "Brak osób", "Brak osób w bazie Contacts.");
-    }
-
-    let mut lines = Vec::new();
-    for p in &persons {
-        let name = json_str(p, "full_name").unwrap_or_else(|| "Osoba".into());
-        let role = json_str(p, "position_title").unwrap_or_default();
-        let company = json_str(p, "company_display_name").unwrap_or_default();
-        lines.push(format!("{} | {} | {}", name, role, company));
-    }
-
-    text_component("persons-table", &lines.join("\n"))
+fn persons_table() -> Component {
+    data_table(
+        "persons-table",
+        PERSONS_ROWS,
+        "empty.persons",
+        vec![
+            column("full_name", "column.person", ColumnRender::Text, 3),
+            column("position_title", "column.position", ColumnRender::Text, 3),
+            column("company_display_name", "column.company", ColumnRender::Text, 3),
+            column("email_primary", "column.email", ColumnRender::Text, 3),
+        ],
+        vec![],
+    )
 }
 
-fn build_company_form() -> Component {
-    text_component("company-form-hint", "Nowa firma: użyj narzędzia create_company lub akcji UI create-company-ui")
+fn column(field: &str, header_key: &str, render: ColumnRender, share: u8) -> TableColumn {
+    TableColumn {
+        id: field.into(),
+        header: t(header_key),
+        field_path: vec![PathSegment::Key(field.into())],
+        width: TableColumnWidth::Fr { value: share },
+        align: Some(match render {
+            ColumnRender::Number => TextAlign::End,
+            _ => TextAlign::Start,
+        }),
+        render,
+        format: None,
+        sortable: false,
+        hidden_by_default: false,
+        sticky_left: false,
+        template_id: None,
+    }
 }
 
-fn build_person_form() -> Component {
-    text_component("person-form-hint", "Nowa osoba: użyj narzędzia create_person lub akcji UI create-person-ui")
+fn data_table(
+    id: &str,
+    rows_key: &str,
+    empty_key: &str,
+    columns: Vec<TableColumn>,
+    row_actions: Vec<Component>,
+) -> Component {
+    let empty_state = EmptyState {
+        icon: IconRef::Named { name: IconName::Users, size: None, tone: None },
+        heading: t(empty_key),
+        message: None,
+        primary_action: None,
+        secondary_action: None,
+        variant: EmptyStateVariant::Compact,
+    }
+    .into_component(format!("{id}-empty"))
+    .expect("EmptyState encode");
+    Table {
+        columns,
+        rows_path: state_path(rows_key),
+        row_key_field: "id".into(),
+        variant: TableVariant::Default,
+        density: Density::Default,
+        sortable: false,
+        sort_by: None,
+        selectable: TableSelectMode::None,
+        selected_ids: None,
+        sticky_header: true,
+        sticky_columns: 0,
+        pagination: None,
+        empty_state: Some(empty_state),
+        row_actions,
+        bulk_actions: vec![],
+        virtualize: false,
+        row_expandable: false,
+        expanded_row_template_id: None,
+    }
+    .into_component(id)
+    .expect("Table encode")
+}
+
+/// The cell with the state of a company's check.
+fn check_template() -> Component {
+    let case = |state: &str| MatchCase {
+        when: CborValue::Text(state.into()),
+        then: t(&format!("check.{state}")),
+    };
+    text_component(
+        "check-state",
+        BindRef::Match {
+            on: Box::new(BindRef::Bound(StatePath::new(vec![
+                PathSegment::Key("__item".into()),
+                PathSegment::Key("check".into()),
+            ]))),
+            cases: vec![case("checking"), case("accepted"), case("rejected")],
+            otherwise: Box::new(t("check.none")),
+        },
+    )
 }
 
 // =============================================================================
 // CBOR helpers
 // =============================================================================
 
-fn nav_tab(id: &str, label: &str) -> NavTab {
-    NavTab {
+fn tab_item(id: &str, label_key: &str) -> TabItem {
+    TabItem {
         id: id.into(),
-        label: lit(label),
+        label: t(label_key),
         icon: None,
         badge: None,
-        panel_id: None,
         locked: false,
+        content_template_id: None,
+        visible_when: None,
     }
 }
 
-fn lit(text: &str) -> BindRef {
-    BindRef::Literal(CborValue::Text(text.into()))
+/// Text `key` of `i18n/<locale>.json`.
+fn t(key: &str) -> BindRef {
+    BindRef::I18n { key: key.into(), args: Vec::new() }
+}
+
+fn t_with(key: &str, name: &str, value: i64) -> BindRef {
+    let value = BindRef::Literal(CborValue::I64(value));
+    BindRef::I18n { key: key.into(), args: vec![I18nArg { name: name.into(), value }] }
 }
 
 fn bound(key: &str) -> BindRef {
@@ -535,6 +725,7 @@ fn state_path(key: &str) -> StatePath {
 
 fn register_contacts_tools() {
     register_tool_json("search_contacts", "Wyszukuje firmy i osoby po nazwie, NIP, REGON, emailu albo stanowisku.", r#"{"type":"object","properties":{"query":{"type":"string"},"kind":{"type":"string","enum":["company","person"]},"limit":{"type":"number","minimum":1,"maximum":100}}}"#);
+    register_tool_json("suggest_companies", "Podpowiada firmy z bazy Contacts do pola formularza.", r#"{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"number","minimum":1,"maximum":100}}}"#);
     register_tool_json("create_company", "Tworzy firmę ręcznie albo po aktualnym lookup online z Wykazu VAT MF.", r#"{"type":"object","properties":{"name":{"type":"string"},"nip":{"type":"string"},"regon":{"type":"string"},"online_lookup":{"type":"boolean"}}}"#);
     register_tool_json("create_person", "Tworzy osobę i opcjonalnie przypina ją do firmy.", r#"{"type":"object","properties":{"full_name":{"type":"string"},"first_name":{"type":"string"},"last_name":{"type":"string"},"email":{"type":"string"},"company_id":{"type":"string"},"position_title":{"type":"string"}}}"#);
     register_tool_json("lookup_company_online", "Pobiera aktualne dane firmy z oficjalnego Wykazu VAT MF bez cache.", r#"{"type":"object","properties":{"nip":{"type":"string"},"regon":{"type":"string"}}}"#);
@@ -564,6 +755,7 @@ fn handle_tool(tool_name: &str, params: &JsonValue) -> JsonValue {
     }
     match tool_name {
         "search_contacts" => handle_search_contacts(params),
+        "suggest_companies" => handle_suggest_companies(params),
         "get_company" => handle_get_company(params),
         "get_person" => handle_get_person(params),
         "create_company" => handle_create_company(params),
@@ -587,12 +779,21 @@ fn handle_ui_action(tool_name: &str, params: &JsonValue) -> JsonValue {
     };
     match action_id {
         "panel-navigate" => {
-            let tab = optional_string(params, "panel_id")
-                .or_else(|| optional_string(params, "id"))
-                .unwrap_or_else(|| "all".to_string());
+            let tab = optional_string(params, "item_id").unwrap_or_else(|| "all".to_string());
             send_tab_content(epoch, &tab);
             serde_json::json!({"ok": true, "panel_id": tab})
         }
+        "check-company" => match open_check(params) {
+            Ok(record_id) => {
+                let open = StateEntry {
+                    path: state_path(OPEN_CHECK),
+                    value: CborValue::Text(record_id.clone()),
+                };
+                send_tab_with(epoch, "checks", vec![open]);
+                serde_json::json!({"ok": true, "record_id": record_id})
+            }
+            Err(e) => json_error(e),
+        },
         "refresh" => {
             send_tab_content(epoch, "all");
             serde_json::json!({"ok": true})
@@ -625,6 +826,19 @@ fn handle_ui_action(tool_name: &str, params: &JsonValue) -> JsonValue {
         },
         _ => serde_json::json!({"ok": true, "ignored": action_id}),
     }
+}
+
+/// Opens the check of a known company, or the one already under way.
+fn open_check(params: &JsonValue) -> Result<String, String> {
+    let id = required_string(params, "id")?;
+    let company = get_company_by_id(&id)?.ok_or("Nie ma takiej firmy")?;
+    let known = ["name", "nip", "address_street", "address_city"].into_iter().filter_map(|field| {
+        json_str(&company, field).map(|value| (field.to_string(), CborValue::Text(value)))
+    });
+    let record_id = tentaflow_addon_sdk::process_record_put(CHECK_FORM, &id, CborMap(known.collect()))
+        .map_err(|e| e.to_string())?;
+    sql_exec_raw("UPDATE companies SET checking = 1 WHERE id = ?", &sql_params(&[SqlParam::Str(&id)]))?;
+    Ok(record_id)
 }
 
 fn handle_flow_block(block_type: &str, params: &JsonValue) -> JsonValue {
@@ -662,6 +876,24 @@ fn handle_search_contacts(params: &JsonValue) -> JsonValue {
 
     items.truncate(limit as usize);
     serde_json::json!({"ok": true, "items": items, "count": items.len()})
+}
+
+/// The answer a `lookup` field of a process form expects.
+fn handle_suggest_companies(params: &JsonValue) -> JsonValue {
+    let query = optional_string(params, "query").unwrap_or_default();
+    match search_companies(&query, read_limit(params)) {
+        Ok(companies) => {
+            let suggestion = |company: &JsonValue| {
+                let hint = ["nip", "address_city"].iter().filter_map(|key| json_str(company, key));
+                serde_json::json!({
+                    "value": json_str(company, "display_name"),
+                    "hint": hint.collect::<Vec<_>>().join(", "),
+                })
+            };
+            serde_json::json!({ "suggestions": companies.iter().map(suggestion).collect::<Vec<_>>() })
+        }
+        Err(e) => json_error(e),
+    }
 }
 
 fn handle_get_company(params: &JsonValue) -> JsonValue {
@@ -1096,7 +1328,8 @@ fn search_companies(query: &str, limit: i64) -> Result<Vec<JsonValue>, String> {
         SqlParam::I64(limit),
     ]);
     let rows = sql_query_raw(
-        "SELECT id, name, display_name, nip, regon, address_city, address_street, website, industry
+        "SELECT id, name, display_name, nip, regon, address_city, address_street, website, industry,
+            CASE WHEN checking = 1 THEN 'checking' ELSE verification END, credit_limit, payment_days
         FROM companies
         WHERE is_active = 1 AND (? = '%%' OR name LIKE ? OR nip LIKE ? OR regon LIKE ?)
         ORDER BY display_name
@@ -1133,7 +1366,8 @@ fn get_company_by_id(id: &str) -> Result<Option<JsonValue>, String> {
     let row = sql_query_one_raw(
         "SELECT id, name, display_name, nip, regon, krs, vat_id, address_street, address_city,
             address_postal, address_country, website, phone_main, email_main, industry,
-            size_employees, parent_company_id, parent_share_pct, is_active, created_at, updated_at, source
+            size_employees, parent_company_id, parent_share_pct, is_active, created_at, updated_at, source,
+            CASE WHEN checking = 1 THEN 'checking' ELSE verification END, credit_limit, payment_days
         FROM companies WHERE id = ?",
         &params,
     )?;
@@ -1368,7 +1602,10 @@ fn company_search_row(row: &Vec<JsonValue>) -> JsonValue {
         "address_city": row.get(5),
         "address_street": row.get(6),
         "website": row.get(7),
-        "industry": row.get(8)
+        "industry": row.get(8),
+        "check": row.get(9),
+        "credit_limit": row.get(10),
+        "payment_days": row.get(11)
     })
 }
 
@@ -1409,7 +1646,10 @@ fn company_full_row(row: &Vec<JsonValue>) -> JsonValue {
         "is_active": row.get(18),
         "created_at": row.get(19),
         "updated_at": row.get(20),
-        "source": row.get(21)
+        "source": row.get(21),
+        "check": row.get(22),
+        "credit_limit": row.get(23),
+        "payment_days": row.get(24)
     })
 }
 

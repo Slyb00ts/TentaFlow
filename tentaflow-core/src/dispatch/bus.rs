@@ -280,7 +280,7 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T, ProtocolError> + Send + 'static,
 {
-    tokio::task::spawn_blocking(f)
+    tokio::task::spawn_blocking(crate::audit::client::carry(f))
         .await
         .map_err(|e| ProtocolError::internal(format!("bus.blocking_task_failed: {e}")))?
 }
@@ -3535,36 +3535,51 @@ async fn acl_list_v1(
     let org_id = g.org_id.clone();
     let org_admin = is_org_admin(ctx);
     let (svc, bctx) = (g.svc.clone(), bus_ctx(&g));
-    let entries = run_blocking(move || {
+    let (entries, every_topic) = run_blocking(move || {
         if !topic_visible(svc.topic_access(&bctx, &topic), org_admin) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         let resource_id =
             crate::services::bus_authorizer::topic_acl_resource_id(&instance, &org_id, &topic);
-        let rows = repository::resource_permissions::list_for_resource(&db, "topic", &resource_id)
-            .map_err(|e| db_err("resource_permissions::list_for_resource", e))?;
-        let subjects: Vec<(String, String)> = rows
-            .iter()
-            .map(|r| (r.subject_type.clone(), r.subject_id.clone()))
-            .collect();
-        let labels = SubjectLabels::resolve(&db, &org_id, &subjects, &[])?;
-        Ok(rows
-            .into_iter()
-            .map(|r| {
-                let (subject_label, member_count) = labels.subject(&r.subject_type, &r.subject_id);
-                BusAclEntryWire {
-                    subject_type: r.subject_type,
-                    subject_id: r.subject_id,
-                    access_level: r.access_level,
-                    action: r.action,
-                    subject_label,
-                    member_count,
-                }
-            })
-            .collect())
+        Ok((
+            topic_entries(&db, &org_id, &resource_id)?,
+            topic_entries(&db, &org_id, "*")?,
+        ))
     })
     .await?;
-    Ok(BusPayload::AclListResponse { entries })
+    Ok(BusPayload::AclListResponse {
+        entries,
+        every_topic,
+    })
+}
+
+/// The entries written under `resource_id`, with the names of their subjects.
+fn topic_entries(
+    db: &crate::db::DbPool,
+    org_id: &str,
+    resource_id: &str,
+) -> Result<Vec<BusAclEntryWire>, ProtocolError> {
+    let rows = repository::resource_permissions::list_for_resource(db, "topic", resource_id)
+        .map_err(|e| db_err("resource_permissions::list_for_resource", e))?;
+    let subjects: Vec<(String, String)> = rows
+        .iter()
+        .map(|r| (r.subject_type.clone(), r.subject_id.clone()))
+        .collect();
+    let labels = SubjectLabels::resolve(db, org_id, &subjects, &[])?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            let (subject_label, member_count) = labels.subject(&r.subject_type, &r.subject_id);
+            BusAclEntryWire {
+                subject_type: r.subject_type,
+                subject_id: r.subject_id,
+                access_level: r.access_level,
+                action: r.action,
+                subject_label,
+                member_count,
+            }
+        })
+        .collect())
 }
 
 async fn acl_set_v1(
@@ -3605,7 +3620,7 @@ async fn acl_set_v1(
         ));
     }
     // An addon is its own kind of subject (migration 177), never a user row
-    // carrying the addon's id - see `bus_authorizer::topic_acl_allows`.
+    // carrying the addon's id - see `bus_authorizer::topic_acl`.
     if !matches!(
         subject_type.as_str(),
         "user" | "group" | "api_key" | "addon"
@@ -3674,97 +3689,70 @@ async fn acl_set_v1(
             )));
         }
     }
-    let db = ctx.state.db.clone();
-    let instance = g.instance.as_str().to_string();
-    let (org_id, topic2, subject_type2, subject_id2, access_level2, action2) = (
-        g.org_id.clone(),
-        topic.clone(),
-        subject_type.clone(),
-        subject_id.clone(),
-        access_level.clone(),
-        action.clone(),
-    );
-    run_blocking(move || {
-        let resource_id =
-            crate::services::bus_authorizer::topic_acl_resource_id(&instance, &org_id, &topic2);
-        if access_level2 == "clear" {
-            repository::resource_permissions::clear_with_action(
-                &db,
-                "topic",
-                &resource_id,
-                &subject_type2,
-                &subject_id2,
-                &action2,
-            )
-            .map_err(|e| db_err("resource_permissions::clear_with_action", e))
-        } else {
-            if !matches!(access_level2.as_str(), "allow" | "deny") {
-                return Err(ProtocolError::bad_request(
-                    "bus.invalid_argument: access_level must be 'allow', 'deny' or 'clear'",
-                ));
-            }
-            // An entry belongs to a topic that exists, like a data-hiding rule
-            // (`field_policies::set_policy`); see `set_topic_rule`.
-            let written = repository::resource_permissions::set_topic_rule(
-                &db,
-                &resource_id,
-                &subject_type2,
-                &subject_id2,
-                &action2,
-                &access_level2,
-            )
-            .map_err(|e| db_err("resource_permissions::set_topic_rule", e))?;
-            if written {
-                Ok(())
-            } else {
-                Err(map_bus_error(BusServiceError::TopicNotFound {
-                    name: topic2,
-                }))
-            }
+    let level = match access_level.as_str() {
+        "clear" => None,
+        "allow" | "deny" => Some(access_level),
+        _ => {
+            return Err(ProtocolError::bad_request(
+                "bus.invalid_argument: access_level must be 'allow', 'deny' or 'clear'",
+            ))
         }
+    };
+    let db = ctx.state.db.clone();
+    let node_id = ctx.state.local_node_id.clone();
+    run_blocking(move || {
+        change_topic_rule(
+            &db,
+            &node_id,
+            &g,
+            &topic,
+            (&subject_type, &subject_id),
+            &action,
+            level.as_deref(),
+        )
     })
     .await?;
-    // Any consumer holding a `ConsumerHandle` re-checks its permission
-    // generation on the very next `fetch`/`commit` (PLAN §8.1); this is
-    // what makes that generation counter actually move for an ACL edit -
-    // see `services::bus_authorizer::bump_acl_generation`'s doc.
-    crate::services::bus_authorizer::bump_acl_generation();
-    audit_acl_set(
-        ctx,
-        &g.user_id,
-        &topic,
-        &subject_type,
-        &subject_id,
-        &action,
-        &access_level,
-    );
     Ok(BusPayload::AclSetResponse)
 }
 
-/// The `bus.acl.set` audit row of one topic access change, whichever handler
-/// made it (`acl_set_v1`, or an API key's topic right set from the key's
-/// side, `require_key_topic_rights_admin`).
-pub(crate) fn audit_acl_set(
-    ctx: &HandlerContext,
-    user_id: &str,
+/// Sets, or removes for `None`, one access entry of a topic, and writes its
+/// `bus.acl.set` audit row. Whoever holds an open consumer checks their right
+/// again on the next fetch (PLAN §8.1). An entry belongs to a topic that
+/// exists, like a data-hiding rule (`field_policies::set_policy`).
+pub(crate) fn change_topic_rule(
+    db: &crate::db::DbPool,
+    node_id: &str,
+    g: &Gate,
     topic: &str,
-    subject_type: &str,
-    subject_id: &str,
+    (subject_type, subject_id): (&str, &str),
     action: &str,
-    access_level: &str,
-) {
-    let _ = repository::log_audit(
-        &ctx.state.db,
-        Some(user_id),
-        None,
-        "bus.acl.set",
-        Some(topic),
-        Some(&format!(
-            "subject_type={subject_type:?} subject_id={subject_id:?} action={action} access_level={access_level}"
-        )),
-        None,
-        Some(&ctx.state.local_node_id),
-    );
+    level: Option<&str>,
+) -> Result<(), ProtocolError> {
+    use repository::access_changes::{change_rule, By, NotThere, Rule};
+    let by = By {
+        user_id: Some(&g.user_id),
+        node_id: Some(node_id),
+        module: None,
+    };
+    let instance = g.instance.as_str();
+    let resource_id =
+        crate::services::bus_authorizer::topic_acl_resource_id(instance, &g.org_id, topic);
+    let rule = Rule {
+        resource_type: "topic",
+        resource_id: &resource_id,
+        subject_type,
+        subject_id,
+        action: Some(action),
+    };
+    change_rule(db, by, &[("bus.acl.set", topic)], &rule, level).map_err(|e| {
+        if e.is::<NotThere>() {
+            map_bus_error(BusServiceError::TopicNotFound {
+                name: topic.to_string(),
+            })
+        } else {
+            db_err("access_changes::change_rule", e)
+        }
+    })
 }
 
 /// Package K: an API key's right to a topic's messages is a topic access
@@ -4088,7 +4076,7 @@ fn require_key_maker(
 
 /// Sends the node's shared secrets, which include the organizations' hash
 /// keys, to the trusted peers now instead of at their next connect.
-fn push_shared_secrets(ctx: &HandlerContext) {
+pub(super) fn push_shared_secrets(ctx: &HandlerContext) {
     if let Some(mesh) = ctx.state.quic_mesh.clone() {
         tokio::spawn(async move { mesh.push_shared_secrets_to_trusted(None).await });
     }
@@ -6555,7 +6543,7 @@ fn quota_set_v1(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use tentaflow_protocol::{
         BusBridgeConfigWire, BusBridgeDetailWire, BusBridgeRouteWire, BusBridgeSecretValue,
@@ -6571,7 +6559,7 @@ mod tests {
     /// away, so there is no longer a way to reach "whichever engine happens to
     /// be the only one running". See `bus_fixture`'s doc for why one shared
     /// engine is used process-wide.
-    fn fixture_instance_id() -> bus::instance::BusInstanceId {
+    pub(in crate::dispatch) fn fixture_instance_id() -> bus::instance::BusInstanceId {
         bus::instance::BusInstanceId::parse("tentabus-00000001").expect("valid instance id")
     }
 
@@ -6620,7 +6608,7 @@ mod tests {
     /// truth). Serialized with a `Mutex` because several tests here mutate
     /// shared state (topic creation, ACL rows, audit log) that must not
     /// interleave.
-    fn bus_fixture() -> (std::sync::MutexGuard<'static, ()>, DbPool) {
+    pub(in crate::dispatch) fn bus_fixture() -> (std::sync::MutexGuard<'static, ()>, DbPool) {
         static LOCK: Mutex<()> = Mutex::new(());
         static DB: OnceLock<DbPool> = OnceLock::new();
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -6718,7 +6706,8 @@ mod tests {
 
     /// plan-app-platform §7 W4: grants exactly `perms` through the addon
     /// permission matrix on the shared `bus_fixture` instance for `user_id`
-    /// and refreshes the live checker - the real authority `require_read`/
+    /// together with an entry for every topic, and refreshes the live checker -
+    /// the real authority `require_read`/
     /// `require_admin`/`InstanceBusAuthorizer` all consult. `seed_membership`
     /// (below) is the common "grant everything" case; this is the partial-
     /// grant primitive it (and `capabilities_v1`'s tests, which need
@@ -6738,6 +6727,15 @@ mod tests {
             )
             .unwrap();
         }
+        crate::db::repository::resource_permissions::set(
+            db,
+            "topic",
+            crate::db::repository::resource_permissions::EVERY,
+            "user",
+            user_id,
+            "allow",
+        )
+        .unwrap();
         shared_checker(db).refresh_addon(instance_id.as_str());
         org_id
     }
@@ -6935,8 +6933,6 @@ mod tests {
     /// another member of the organization does. A topic the reader's other
     /// group may read stays listed although its first group is denied writing
     /// to it: the list asks about reading, not about any rule of the topic.
-    /// (Reading is allowed unless denied, `topic_acl_allows`, so a group's
-    /// allow row is never what decides on its own.)
     #[tokio::test]
     async fn the_topic_list_shows_only_the_topics_the_caller_may_read() {
         let (_guard, db) = bus_fixture();
@@ -7102,7 +7098,7 @@ mod tests {
             assert_eq!(used_by.contains(&hidden), sees, "{user}");
             assert!(sees || used_by.len() == 1, "{user}: {used_by:?}");
 
-            let BusPayload::AclListResponse { entries } =
+            let BusPayload::AclListResponse { entries, .. } =
                 acl_list_v1(&ctx, inst.as_str(), hidden.clone())
                     .await
                     .expect("access list")
@@ -8056,7 +8052,7 @@ mod tests {
 
     /// A caller who holds `bus.bridge` and the organisation Admin role, with
     /// the rest of the bus tiers a bridge screen works beside.
-    fn bridge_session(db: &DbPool) -> (HandlerContext, String, String) {
+    pub(in crate::dispatch) fn bridge_session(db: &DbPool) -> (HandlerContext, String, String) {
         let user_id = format!("u-bridge-{}", uuid::Uuid::new_v4());
         let org_id = seed_bus_permissions(
             db,
@@ -8076,7 +8072,7 @@ mod tests {
         (ctx, org_id, user_id)
     }
 
-    fn bridge_wire(name: &str, topic: &str) -> BusBridgeConfigWire {
+    pub(in crate::dispatch) fn bridge_wire(name: &str, topic: &str) -> BusBridgeConfigWire {
         BusBridgeConfigWire {
             name: name.to_string(),
             kind: "mqtt".to_string(),

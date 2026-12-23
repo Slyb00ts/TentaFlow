@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use rusqlite::Connection;
 
+use super::columns::fold;
 use crate::services::org_structure::error::Result;
 use crate::services::org_structure::types::Subject;
 
@@ -262,9 +263,10 @@ impl Directory {
 }
 
 /// The closest name to a typo, by the same rule as `suggest`: one clearly
-/// closest spelling or nothing.
+/// closest spelling or nothing. Letters typed without their accents are no
+/// typo of their own: "Zespul" is one letter away from "Zespół".
 pub fn closest_name<'a>(typed: &str, names: impl IntoIterator<Item = &'a str>) -> Option<String> {
-    let typed: Vec<char> = key(typed).chars().collect();
+    let typed: Vec<char> = fold(typed).chars().collect();
     let allowed = match typed.len() {
         0..=3 => 0,
         4..=7 => 1,
@@ -273,7 +275,7 @@ pub fn closest_name<'a>(typed: &str, names: impl IntoIterator<Item = &'a str>) -
     let mut best: Option<(usize, &str)> = None;
     let mut tied = false;
     for name in names {
-        let distance = edit_distance(&typed, &key(name).chars().collect::<Vec<_>>());
+        let distance = edit_distance(&typed, &fold(name).chars().collect::<Vec<_>>());
         if distance > allowed {
             continue;
         }

@@ -10,6 +10,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeHtml, escapeAttr, toast, createEchoGuard } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { groupName, groupSays } from '/js/lib/ready-roles.js';
 
 let currentAddonId = null;
 let unsubscribePush = null;
@@ -129,9 +130,9 @@ async function loadAndRenderGroups(container) {
 
     list.innerHTML = rows.map((r) => {
       const gid = r.groupId;
-      const gname = r.groupName ?? `#${gid}`;
+      const gname = groupName({ id: gid, name: r.groupName }) ?? `#${gid}`;
       const userCount = Number(r.userCount ?? 0);
-      const groupDesc = r.groupDescription ?? '';
+      const groupDesc = groupSays({ id: gid, description: r.groupDescription });
       const visible = !!r.visible;
       const metaParts = [];
       metaParts.push(I18n.t('addon_visibility.user_count', { n: userCount }));

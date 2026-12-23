@@ -21,7 +21,6 @@ use crate::api::openai::types::{
     FunctionCall, FunctionDefinition, ImageUrl, Message, MessageContent, Tool, ToolCall,
     ToolChoice, Usage,
 };
-use crate::auth::acl::UserContext;
 use crate::compliance::ai_gateway::{AiGateway, AiGatewayContext};
 use crate::db::DbPool;
 use crate::error::CoreError;
@@ -108,11 +107,7 @@ impl LlmDispatcherImpl {
         if is_process {
             gateway = gateway.with_strict_quota_reads();
         }
-        let user = req.user_id.as_ref().map(|uid| UserContext {
-            user_id: uid.clone(),
-            role: req.user_role.clone().unwrap_or_else(|| "user".to_string()),
-            org_id: None,
-        });
+        let user = build_user_context(req.user_id.clone(), req.user_role.as_deref());
         let context = AiGatewayContext {
             parent_run: None,
             caller: None,

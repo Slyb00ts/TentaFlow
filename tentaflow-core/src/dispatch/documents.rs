@@ -365,6 +365,9 @@ fn check_wire(c: crate::documents::TemplateCheck) -> TemplateCheck {
 
 const MAX_CHUNK_BYTES: usize = 1024 * 1024;
 const MAX_STAGED_PER_USER: usize = 8;
+/// Every signed-in person may stage uploads, so what one of them holds in
+/// memory is bounded as a whole.
+const MAX_STAGED_BYTES_PER_USER: usize = 64 * 1024 * 1024;
 const STAGING_TTL: Duration = Duration::from_secs(15 * 60);
 
 struct Staged {
@@ -387,7 +390,7 @@ fn staging() -> &'static Mutex<HashMap<String, Staged>> {
 }
 
 /// Removes and assembles a completed upload of `user_id`.
-fn take_upload(upload_id: &str, user_id: &str) -> Result<Vec<u8>, ProtocolError> {
+pub(super) fn take_upload(upload_id: &str, user_id: &str) -> Result<Vec<u8>, ProtocolError> {
     let mut map = staging()
         .lock()
         .map_err(|_| internal("upload staging poisoned"))?;
@@ -543,7 +546,7 @@ pub fn templates_list(
 }
 
 #[handler(variant = "DocumentsUploadChunkRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn upload_chunk(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
     let DocumentsPayload::UploadChunkRequest {
@@ -588,6 +591,14 @@ pub fn upload_chunk(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
                 touched: Instant::now(),
             },
         );
+    }
+    let held: usize = map.values().filter(|s| s.user_id == uid).map(|s| s.bytes).sum();
+    if held + bytes.len() > MAX_STAGED_BYTES_PER_USER {
+        map.retain(|id, s| id != upload_id || s.user_id != uid);
+        return Err(ProtocolError::new(
+            ProtocolErrorCode::RateLimited,
+            "too many uploads in progress",
+        ));
     }
     let staged = map.get_mut(upload_id).expect("inserted above");
     if staged.user_id != uid || staged.total_chunks != *total_chunks {

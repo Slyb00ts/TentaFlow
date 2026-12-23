@@ -11,6 +11,10 @@ use tentaflow_protocol::processes::{
     ProcessSequenceFlow, ProcessTimerSpec, ServiceImplementation,
 };
 
+use super::human_tasks::spec::{
+    check_application, check_draft_application, check_draft_fields, check_draft_work, check_work,
+};
+use super::human_tasks::TaskRefusal;
 use crate::flow_engine::expr;
 use crate::project_studio::schedules::parse_timezone;
 
@@ -209,6 +213,8 @@ pub fn starter_model() -> ProcessModel {
         modeling: None,
         collaboration: None,
         data_stores: Vec::new(),
+        fields: Vec::new(),
+        application: None,
     }
 }
 
@@ -688,6 +694,8 @@ pub fn validate_draft(model: &ProcessModel) -> Result<()> {
             "invalid data store capacity");
         data_stores.insert(store.id.as_str());
     }
+    check_draft_fields(&model.fields)?;
+    check_draft_application(model)?;
     let mut node_count = 0;
     let mut flow_count = 0;
     validate_draft_body(
@@ -746,6 +754,11 @@ pub fn validate_draft(model: &ProcessModel) -> Result<()> {
     }
     validate_collaboration(model, &mut all_ids)?;
     Ok(())
+}
+
+/// The step a refusal is about, for a message the client can point at.
+pub(super) fn at_node(refusal: TaskRefusal, node: &ProcessNode) -> TaskRefusal {
+    refusal.with("node_id", node.id.clone()).with("node", node.name.clone())
 }
 
 fn validate_draft_body<'a>(
@@ -873,8 +886,13 @@ fn validate_draft_body<'a>(
                     validate_expression(expression, "service result expression", false)?;
                 }
             }
+            ProcessNodeKind::UserTask { output_mapping, work, .. } => {
+                validate_mapping(output_mapping, false)?;
+                if let Some(work) = work {
+                    check_draft_work(work).map_err(|refusal| at_node(refusal, node))?;
+                }
+            }
             ProcessNodeKind::BoundaryEscalation { output_mapping, .. }
-            | ProcessNodeKind::UserTask { output_mapping, .. }
             | ProcessNodeKind::MessageStart { output_mapping, .. }
             | ProcessNodeKind::BoundaryError { output_mapping, .. } => {
                 validate_mapping(output_mapping, false)?
@@ -1083,6 +1101,17 @@ pub fn validate_interchange_model(model: &ProcessModel) -> Result<()> {
 
 fn validate_model_policy(model: &ProcessModel, allow_unbound: bool) -> Result<()> {
     validate_draft(model)?;
+    // An imported or exported process may still wait for its choices, the same
+    // way its service steps may be unbound.
+    if !allow_unbound {
+        check_application(model)?;
+        for node in all_nodes(model) {
+            if let ProcessNodeKind::UserTask { work: Some(work), output_mapping, .. } = &node.kind {
+                check_work(work, model, output_mapping)
+                    .map_err(|refusal| at_node(refusal, node))?;
+            }
+        }
+    }
     let message_ids: HashSet<_> = model
         .messages
         .iter()
@@ -1512,6 +1541,7 @@ fn validate_body<'a>(
             ProcessNodeKind::UserTask {
                 assignee_user_id,
                 output_mapping,
+                work,
             } => {
                 if let Some(user_id) = assignee_user_id {
                     ensure!(
@@ -1520,6 +1550,13 @@ fn validate_body<'a>(
                         node.id
                     );
                 }
+                // The rule and the form decide what an assignee and activity
+                // inputs would decide too; two answers would contradict.
+                ensure!(
+                    work.is_none() || (assignee_user_id.is_none() && node.activity_io.is_none()),
+                    "user task {} has both people settings and an assignee or activity inputs",
+                    node.id
+                );
                 validate_mapping(output_mapping, false)?;
             }
             ProcessNodeKind::MessageStart {
@@ -2041,8 +2078,8 @@ fn validate_body<'a>(
                 }
             }
             _ => ensure!(
-                in_count == 1 && out_count == 1,
-                "activity {} must have one incoming and outgoing flow",
+                in_count >= 1 && out_count == 1,
+                "activity {} must have an incoming and one outgoing flow",
                 node.id
             ),
         }
@@ -2078,13 +2115,8 @@ fn validate_body<'a>(
         })
         .collect();
     let mut graph_outgoing = outgoing.clone();
-    let mut degree: HashMap<&str, usize> = nodes
-        .keys()
-        .map(|id| (*id, incoming.get(id).map_or(0, Vec::len)))
-        .collect();
     for (throw_id, catch_id) in &link_pairs {
         graph_outgoing.entry(*throw_id).or_default().push(*catch_id);
-        *degree.get_mut(*catch_id).context("Link Catch is absent from its body")? += 1;
     }
     for node in graph_nodes {
         if let ProcessNodeKind::BoundaryTimer { attached_to_id, .. }
@@ -2096,75 +2128,42 @@ fn validate_body<'a>(
                 .entry(attached_to_id.as_str())
                 .or_default()
                 .push(node.id.as_str());
-            *degree
-                .get_mut(node.id.as_str())
-                .expect("boundary node validated") += 1;
         }
     }
+    // A case may come back to a step it has left, by an arrow or by a Link. A
+    // loop that never waits is stopped by the runtime
+    // (`limit_immediate_lineage`), so only reachability is asked for here.
     let mut queue = VecDeque::from_iter(starts.iter().map(|start| start.id.as_str()));
     let mut order = Vec::with_capacity(nodes.len());
-    if link_pairs.is_empty() {
-        while let Some(node_id) = queue.pop_front() {
-            order.push(node_id);
-            for target in graph_outgoing.get(node_id).into_iter().flatten() {
-                let remaining = degree.get_mut(target).expect("edge target validated");
-                *remaining -= 1;
-                if *remaining == 0 {
-                    queue.push_back(target);
-                }
-            }
+    let mut reached = HashSet::new();
+    while let Some(node_id) = queue.pop_front() {
+        if !reached.insert(node_id) {
+            continue;
         }
-        ensure!(
-            order.len() == graph_nodes.len(),
-            "process contains a cycle or unreachable node (unsupported in B1)"
-        );
-    } else {
-        let mut reached = HashSet::new();
-        while let Some(node_id) = queue.pop_front() {
-            if !reached.insert(node_id) {
-                continue;
-            }
-            order.push(node_id);
-            queue.extend(graph_outgoing.get(node_id).into_iter().flatten().copied());
+        order.push(node_id);
+        queue.extend(graph_outgoing.get(node_id).into_iter().flatten().copied());
+    }
+    ensure!(order.len() == graph_nodes.len(), "process contains an unreachable node");
+    let mut previous = HashMap::<&str, Vec<&str>>::new();
+    for (source, targets) in &graph_outgoing {
+        for target in targets {
+            previous.entry(*target).or_default().push(*source);
         }
-        ensure!(order.len() == graph_nodes.len(),
-            "Link graph contains an unreachable node");
     }
     let mut can_end = HashSet::new();
-    if link_pairs.is_empty() {
-        for node_id in order.iter().rev() {
-            if matches!(
-                nodes[node_id].kind,
+    let mut reverse: VecDeque<&str> = graph_nodes
+        .iter()
+        .filter(|node| {
+            matches!(
+                node.kind,
                 ProcessNodeKind::End | ProcessNodeKind::ErrorEnd { .. } | ProcessNodeKind::TerminateEnd
-            ) || graph_outgoing
-                .get(node_id)
-                .into_iter()
-                .flatten()
-                .any(|target| can_end.contains(target))
-            {
-                can_end.insert(*node_id);
-            }
-        }
-    } else {
-        let mut previous = HashMap::<&str, Vec<&str>>::new();
-        for (source, targets) in &graph_outgoing {
-            for target in targets {
-                previous.entry(*target).or_default().push(*source);
-            }
-        }
-        let mut reverse = VecDeque::new();
-        for node in graph_nodes {
-            if matches!(node.kind,
-                ProcessNodeKind::End | ProcessNodeKind::ErrorEnd { .. }
-                    | ProcessNodeKind::TerminateEnd)
-            {
-                reverse.push_back(node.id.as_str());
-            }
-        }
-        while let Some(node_id) = reverse.pop_front() {
-            if can_end.insert(node_id) {
-                reverse.extend(previous.get(node_id).into_iter().flatten().copied());
-            }
+            )
+        })
+        .map(|node| node.id.as_str())
+        .collect();
+    while let Some(node_id) = reverse.pop_front() {
+        if can_end.insert(node_id) {
+            reverse.extend(previous.get(node_id).into_iter().flatten().copied());
         }
     }
     ensure!(
@@ -3689,7 +3688,7 @@ mod tests {
     }
 
     #[test]
-    fn starter_publishes_and_cycle_is_rejected() {
+    fn starter_publishes_and_a_flow_out_of_its_end_is_rejected() {
         let model = starter_model();
         validate_model(&model).unwrap();
         let mut cyclic = model;

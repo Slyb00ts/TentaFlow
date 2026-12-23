@@ -24,7 +24,7 @@ mod file;
 mod pg;
 mod plan;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

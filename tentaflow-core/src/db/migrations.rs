@@ -1533,13 +1533,16 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "agent_result_sources",
             MigrationStep::Rust(super::agent_result_sources::settle_results_from_before),
         ),
+        (251, "org_structure_editor", MigrationStep::Rust(org_structure_editor)),
+        (252, "bpmn_task_people", MigrationStep::Sql(BPMN_TASK_PEOPLE)),
+        (253, "app_form_records", MigrationStep::Sql(APP_FORM_RECORDS)),
         (
-            251,
+            254,
             "relay_from_config_file",
             MigrationStep::Sql(RELAY_FROM_CONFIG_FILE),
         ),
         (
-            252,
+            255,
             "drop_unused_tls_settings",
             // The console stored a certificate and its key here, and nothing
             // served them. `api::tls_store` keeps them in files now. A deleted
@@ -1549,8 +1552,121 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  DELETE FROM settings WHERE key IN ('tls_cert_pem', 'tls_key_pem');",
             ),
         ),
+        (
+            256,
+            "previous_access",
+            MigrationStep::Rust(super::repository::previous_access::keep),
+        ),
+        (
+            257,
+            "audit_log_logins",
+            // `signed_in_from` is asked at every login while somebody tries
+            // passwords, so it may not read the whole log of an account.
+            MigrationStep::Sql(
+                "CREATE INDEX idx_audit_log_logins ON audit_log(user_id, ip_address, timestamp) \
+                 WHERE action IN ('user.login', 'sso.login');",
+            ),
+        ),
+        (
+            258,
+            "ready_roles",
+            MigrationStep::Rust(super::repository::ready_roles::create),
+        ),
+        (259, "external_services", MigrationStep::Sql(EXTERNAL_SERVICES)),
+        (260, "external_service_releases", MigrationStep::Sql(EXTERNAL_SERVICE_RELEASES)),
+        (261, "scheduled_jobs_node", MigrationStep::Sql(SCHEDULED_JOBS_NODE)),
+        (
+            262,
+            "login_sessions",
+            MigrationStep::Rust(crate::auth::sessions::create),
+        ),
     ]
 }
+
+// external_services - foreign HTTP systems an administrator let the flows call. The configuration
+// is one JSON document (`tentaflow_protocol::ExternalServiceForm`), so another kind of service, login
+// or a client certificate needs no new column. The secrets stand apart, by name: they never travel
+// with the row, so each says the place it is sent to and is used for no other.
+//
+// `external_waits` holds the calls that started a job in such a system and wait for its result,
+// so the wait of a process step outlives a restart. The callback token is stored only as a hash.
+const EXTERNAL_SERVICES: &str = r#"
+CREATE TABLE external_services (
+    service_id    TEXT PRIMARY KEY,
+    org_id        TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    config_json   TEXT NOT NULL,
+    created_by    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_external_services_org ON external_services(org_id);
+
+CREATE TABLE external_service_secrets (
+    service_id      TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    place           TEXT NOT NULL,
+    encrypted_value TEXT,
+    hlc_wall_ms     INTEGER NOT NULL,
+    hlc_logical     INTEGER NOT NULL,
+    hlc_node        TEXT NOT NULL,
+    updated_by      TEXT,
+    PRIMARY KEY (service_id, name)
+);
+
+CREATE TABLE external_waits (
+    invocation_id       TEXT PRIMARY KEY,
+    job_id              TEXT NOT NULL,
+    attempt             INTEGER NOT NULL,
+    org_id              TEXT NOT NULL,
+    service_id          TEXT NOT NULL,
+    kind                TEXT NOT NULL CHECK (kind IN ('poll', 'callback')),
+    state               TEXT NOT NULL CHECK (state IN ('starting', 'waiting', 'answered', 'done')),
+    plan_json           TEXT NOT NULL,
+    answer_json         TEXT,
+    callback_token_hash TEXT UNIQUE,
+    checks              INTEGER NOT NULL DEFAULT 0,
+    next_check_at_ms    INTEGER NOT NULL,
+    deadline_at_ms      INTEGER NOT NULL,
+    created_at_ms       INTEGER NOT NULL,
+    updated_at_ms       INTEGER NOT NULL
+);
+CREATE INDEX idx_external_waits_job ON external_waits(job_id);
+CREATE INDEX idx_external_waits_due ON external_waits(next_check_at_ms) WHERE state IN ('waiting', 'answered');
+"#;
+
+// scheduled_jobs_node - every server shows a schedule, the one in `node_id` starts it.
+//
+// A daily schedule used to be planned in UTC, whatever its zone said, so a start that is still
+// ahead is planned again. A one-time schedule that has started is now switched off by its start;
+// one left on would look like a schedule that still waits for it.
+const SCHEDULED_JOBS_NODE: &str = r#"
+ALTER TABLE scheduled_jobs ADD COLUMN node_id TEXT;
+UPDATE scheduled_jobs SET next_run_at = NULL
+    WHERE schedule_kind = 'cron' AND next_run_at > strftime('%Y-%m-%dT%H:%M:%S', 'now');
+UPDATE scheduled_jobs SET enabled = 0 WHERE schedule_kind = 'once' AND next_run_at IS NULL;
+"#;
+
+// external_service_releases - the policy may name an external service as a destination of
+// anonymized content. SQLite cannot widen a CHECK in place, so the table is written anew with
+// the same columns and rows; nothing refers to it.
+const EXTERNAL_SERVICE_RELEASES: &str = r#"
+CREATE TABLE compliance_releases_wider (
+    org_id TEXT NOT NULL REFERENCES organizations(org_id) ON DELETE CASCADE,
+    destination TEXT NOT NULL CHECK(destination IN ('bus','training','external_service')),
+    scope TEXT NOT NULL,
+    target TEXT NOT NULL,
+    profile TEXT NOT NULL CHECK(json_valid(profile)),
+    revision INTEGER NOT NULL,
+    actor_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(org_id,destination,scope,target)
+);
+INSERT INTO compliance_releases_wider (org_id,destination,scope,target,profile,revision,actor_id,updated_at)
+    SELECT org_id,destination,scope,target,profile,revision,actor_id,updated_at FROM compliance_releases;
+DROP TABLE compliance_releases;
+ALTER TABLE compliance_releases_wider RENAME TO compliance_releases;
+"#;
 
 // relay_from_config_file - the base schema used to write the public relay into every new database,
 // where it won over config.toml. A value the schema wrote cannot be told from the
@@ -1563,6 +1679,206 @@ WHERE key = 'mesh.iroh_relay_url' AND rtrim(trim(value), '/') IN ('', 'https://r
 DELETE FROM settings
 WHERE key = 'mesh.iroh_relay_url' AND rtrim(trim(value), '/') IN ('', 'https://relay.nextapp.pl');
 "#;
+
+/// v253 - records of the forms addons declare (`processes/app_forms`). A case is
+/// node-local, and so is the record it steers: nothing here replicates.
+/// `instance_id` has no foreign key, because the record names its case in the
+/// transaction that creates it, before the case is written.
+/// `app_form_outbox` marks a record whose newest state the addon has not heard
+/// of; one mark per record, so a slow addon gets the latest state once.
+const APP_FORM_RECORDS: &str = r#"
+CREATE TABLE app_form_bindings (
+    org_id TEXT NOT NULL,
+    addon_id TEXT NOT NULL,
+    form_id TEXT NOT NULL,
+    definition_id TEXT NOT NULL REFERENCES bpmn_definitions(definition_id) ON DELETE CASCADE,
+    bound_by TEXT NOT NULL,
+    bound_at_ms INTEGER NOT NULL,
+    PRIMARY KEY(org_id, addon_id, form_id)
+);
+CREATE INDEX idx_app_form_bindings_definition ON app_form_bindings(definition_id);
+CREATE TABLE app_form_records (
+    record_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    addon_id TEXT NOT NULL,
+    form_id TEXT NOT NULL,
+    external_key TEXT,
+    author_user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT NOT NULL,
+    values_json TEXT NOT NULL CHECK(json_valid(values_json)),
+    stage TEXT,
+    status TEXT NOT NULL CHECK(status IN ('plain','ready','running','halted','completed','cancelled')),
+    instance_id TEXT UNIQUE,
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_app_form_records_form ON app_form_records(org_id, addon_id, form_id, updated_at_ms DESC);
+CREATE UNIQUE INDEX uq_app_form_records_key ON app_form_records(org_id, addon_id, form_id, external_key)
+    WHERE external_key IS NOT NULL;
+CREATE TABLE app_form_comments (
+    comment_id TEXT PRIMARY KEY,
+    record_id TEXT NOT NULL REFERENCES app_form_records(record_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE INDEX idx_app_form_comments_record ON app_form_comments(record_id, at_ms);
+CREATE TABLE app_form_log (
+    record_id TEXT NOT NULL REFERENCES app_form_records(record_id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    at_ms INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    user_id TEXT,
+    data_json TEXT NOT NULL,
+    PRIMARY KEY(record_id, seq)
+);
+CREATE TABLE app_form_files (
+    file_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    uploaded_by TEXT NOT NULL,
+    case_id TEXT,
+    name TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL CHECK(length(sha256) = 64),
+    created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_app_form_files_case ON app_form_files(case_id);
+CREATE INDEX idx_app_form_files_loose ON app_form_files(created_at_ms) WHERE case_id IS NULL;
+CREATE INDEX idx_app_form_files_sha ON app_form_files(sha256);
+CREATE TABLE app_form_outbox (
+    record_id TEXT PRIMARY KEY REFERENCES app_form_records(record_id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_app_form_outbox_due ON app_form_outbox(next_at_ms);
+"#;
+
+/// v252 - the people of a BPMN task, beside the engine's own row: who may do
+/// it, what each of them answered, its deadlines, its history and the notices
+/// about it. A task without a `bpmn_task_work` row runs on the engine's
+/// assignee alone, so every task opened before this version stays as it was.
+/// `bpmn_versions.note` is the author's sentence about what a version changed.
+///
+/// The trigger closes the layer with the task whichever path closes it: an
+/// answer, a cancelled or failed case, a boundary event. A migration that
+/// rebuilds `bpmn_user_tasks` drops it with the table and must recreate it.
+const BPMN_TASK_PEOPLE: &str = r#"
+CREATE TABLE bpmn_task_work (
+    user_task_id TEXT PRIMARY KEY REFERENCES bpmn_user_tasks(user_task_id) ON DELETE CASCADE,
+    org_id TEXT NOT NULL,
+    places INTEGER NOT NULL CHECK(places > 0),
+    due_at_ms INTEGER,
+    remind_at_ms INTEGER,
+    escalate_at_ms INTEGER,
+    reminded_at_ms INTEGER,
+    escalated_at_ms INTEGER,
+    retry_at_ms INTEGER NOT NULL DEFAULT 0,
+    closed_at_ms INTEGER
+);
+CREATE INDEX idx_bpmn_task_work_remind ON bpmn_task_work(remind_at_ms)
+    WHERE closed_at_ms IS NULL AND reminded_at_ms IS NULL AND remind_at_ms IS NOT NULL;
+CREATE INDEX idx_bpmn_task_work_escalate ON bpmn_task_work(escalate_at_ms)
+    WHERE closed_at_ms IS NULL AND escalated_at_ms IS NULL AND escalate_at_ms IS NOT NULL;
+CREATE TABLE bpmn_task_people (
+    user_task_id TEXT NOT NULL REFERENCES bpmn_task_work(user_task_id) ON DELETE CASCADE,
+    place INTEGER NOT NULL CHECK(place >= 0),
+    role TEXT NOT NULL CHECK(role IN ('performer', 'candidate', 'chooser')),
+    user_id TEXT NOT NULL,
+    ord INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('offered', 'working', 'done', 'released')),
+    covering_user_id TEXT,
+    escalated INTEGER NOT NULL DEFAULT 0 CHECK(escalated IN (0, 1)),
+    assigned INTEGER NOT NULL DEFAULT 0 CHECK(assigned IN (0, 1)),
+    answer_json TEXT,
+    answered_at_ms INTEGER,
+    PRIMARY KEY(user_task_id, place, role, user_id)
+);
+CREATE INDEX idx_bpmn_task_people_user ON bpmn_task_people(user_id, state);
+CREATE TABLE bpmn_task_log (
+    user_task_id TEXT NOT NULL REFERENCES bpmn_task_work(user_task_id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    at_ms INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    user_id TEXT,
+    data_json TEXT NOT NULL,
+    PRIMARY KEY(user_task_id, seq)
+);
+CREATE TABLE bpmn_task_notices (
+    notice_id INTEGER PRIMARY KEY,
+    user_task_id TEXT NOT NULL REFERENCES bpmn_task_work(user_task_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    queued_at_ms INTEGER NOT NULL,
+    notified_at_ms INTEGER,
+    suppressed INTEGER NOT NULL DEFAULT 0 CHECK(suppressed IN (0, 1))
+);
+CREATE INDEX idx_bpmn_task_notices_pending
+    ON bpmn_task_notices(user_id, queued_at_ms) WHERE notified_at_ms IS NULL;
+CREATE INDEX idx_bpmn_task_notices_task ON bpmn_task_notices(user_task_id);
+ALTER TABLE bpmn_versions ADD COLUMN note TEXT NOT NULL DEFAULT '';
+CREATE TRIGGER bpmn_user_tasks_close_people
+AFTER UPDATE OF status ON bpmn_user_tasks
+WHEN OLD.status = 'open' AND NEW.status <> 'open'
+BEGIN
+    UPDATE bpmn_task_people SET state = 'released'
+    WHERE user_task_id = NEW.user_task_id AND state IN ('offered', 'working');
+    UPDATE bpmn_task_notices SET notified_at_ms = NEW.updated_at_ms, suppressed = 1
+    WHERE user_task_id = NEW.user_task_id AND notified_at_ms IS NULL;
+    INSERT INTO bpmn_task_log(user_task_id, seq, at_ms, code, data_json)
+    SELECT w.user_task_id,
+        (SELECT COALESCE(MAX(l.seq), 0) + 1 FROM bpmn_task_log l WHERE l.user_task_id = w.user_task_id),
+        NEW.updated_at_ms, 'cancelled', '{}'
+    FROM bpmn_task_work w
+    WHERE w.user_task_id = NEW.user_task_id AND NEW.status = 'cancelled';
+    UPDATE bpmn_task_work SET closed_at_ms = NEW.updated_at_ms
+    WHERE user_task_id = NEW.user_task_id AND closed_at_ms IS NULL;
+END;
+"#;
+
+// v251 - what the structure editor needs. `sort_order` is nullable: a row from a
+// peer's ledger written before this version carries none and sorts last by name.
+// `org_structure_drafts` is the one table of the structure that does not
+// replicate: it is what an administrator is typing on this node, not a fact.
+fn org_structure_editor(conn: &Connection) -> Result<()> {
+    for (table, column, definition) in [
+        ("org_units", "short_name", "TEXT"),
+        ("org_units", "sort_order", "INTEGER"),
+        ("org_positions", "sort_order", "INTEGER"),
+        ("org_unit_types", "sort_order", "INTEGER"),
+        ("org_change_sets", "note", "TEXT"),
+        ("org_change_sets", "reject_reason", "TEXT"),
+        ("org_handovers", "undo", "TEXT"),
+        ("org_handovers", "cancelled_at_ms", "INTEGER"),
+    ] {
+        if !column_exists(conn, table, column)? {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        }
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS org_person_photos (
+            id                 TEXT PRIMARY KEY,
+            org_id             TEXT NOT NULL,
+            user_id            TEXT,
+            external_person_id TEXT,
+            image              TEXT NOT NULL,
+            rev                TEXT NOT NULL,
+            updated_by         TEXT,
+            CHECK ((user_id IS NULL) <> (external_person_id IS NULL))
+         );
+         CREATE INDEX IF NOT EXISTS org_person_photos_org ON org_person_photos(org_id);
+         CREATE TABLE IF NOT EXISTS org_structure_drafts (
+            org_id        TEXT NOT NULL,
+            user_id       TEXT NOT NULL,
+            payload       TEXT NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (org_id, user_id)
+         );",
+    )?;
+    Ok(())
+}
 
 // v249 - one execution of a question asked in the chat, written before the run
 // starts, because a run that fails or is stopped leaves no message. It is kept
@@ -6515,8 +6831,8 @@ CREATE INDEX IF NOT EXISTS org_absences_validity ON org_absences(org_id, valid_f
 // assignments, deputies) are ordinary org writes and replicate as such.
 //
 // `org_handover_items.status` is the resumable state of one item: `pending`
-// (recorded before the write), `done`, `scheduled` (a membership that ends on
-// the departure date), `failed` (`reason` names the rule), `skipped` (nothing
+// (recorded before the write), `done`, `scheduled` (waits for the departure
+// date), `failed` (`reason` names the rule), `skipped` (nothing
 // to do any more), and for a temporary handover `returned` or `kept` (the taker
 // closed or changed it). `detail` is what the item's provider needs to put the
 // work back. No foreign keys, like the rest of the org tables.
@@ -10221,6 +10537,11 @@ fn child_remaps() -> Vec<ChildRemap> {
         f("org_deputies", "created_by", UserAccounts),
         f("org_absences", "user_id", UserAccounts),
         f("org_absences", "created_by", UserAccounts),
+        // -- org structure (251): whose photo, who set it, whose unsaved draft --
+        f("org_person_photos", "user_id", UserAccounts),
+        f("org_person_photos", "updated_by", UserAccounts),
+        f("meeting_note_attendees", "user_id", UserAccounts),
+        f("org_structure_drafts", "user_id", UserAccounts),
         // -- org structure (182): who handed work over, from whom, to whom --
         f("org_handovers", "user_id", UserAccounts),
         f("org_handovers", "created_by", UserAccounts),
@@ -10399,6 +10720,18 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
              the start, never an integer id",
         ),
         t(
+            "external_services",
+            "created_by",
+            "created long after the v56 identity flip: free-text audit attribution \
+             of the creating user, no FK, never an integer id",
+        ),
+        t(
+            "external_service_secrets",
+            "updated_by",
+            "created long after the v56 identity flip: free-text audit attribution \
+             of the editing user, no FK, never an integer id",
+        ),
+        t(
             "service_sla_policies",
             "updated_by",
             "created by v211, long after the v56 identity flip: free-text audit attribution \
@@ -10449,6 +10782,44 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "TEXT recipient born in v208 (the instance initiator or the definition owner); no \
              user_accounts FK, so a purged account never blocks the notice, and an inactive \
              one is settled without a push",
+        ),
+        t(
+            "bpmn_task_people",
+            "user_id",
+            "TEXT person of a task (v252); what they answered is part of the case and outlives \
+             the account, and a closed account holds no place",
+        ),
+        t(
+            "bpmn_task_people",
+            "covering_user_id",
+            "TEXT id of the person a deputy stood in for (v252), kept with the answer",
+        ),
+        t(
+            "bpmn_task_log",
+            "user_id",
+            "TEXT id of who did what with a task (v252); the history outlives the account",
+        ),
+        t(
+            "bpmn_task_notices",
+            "user_id",
+            "TEXT recipient born in v252; no user_accounts FK, so a purged account never blocks \
+             the notice, and an inactive one is settled without a push",
+        ),
+        t(
+            "app_form_records",
+            "author_user_id",
+            "TEXT author of an application record (v253); the record belongs to the organization \
+             and outlives the account",
+        ),
+        t(
+            "app_form_comments",
+            "user_id",
+            "TEXT author of a comment (v253); part of the record, outlives the account",
+        ),
+        t(
+            "app_form_log",
+            "user_id",
+            "TEXT id of who did what with a record (v253); the history outlives the account",
         ),
         t(
             "legal_documents",
@@ -14825,13 +15196,6 @@ CREATE INDEX IF NOT EXISTS idx_scheduled_runs_status
     ON scheduled_runs(status);
 "#;
 
-/// Bazowy schemat scheduled_jobs (sprzed v89, bez kolumny org_id) - udostepniony testom
-/// schedulera, by mogly zbudowac tabele bez calego init-chaina migracji.
-#[cfg(test)]
-pub fn scheduled_jobs_schema_for_test() -> &'static str {
-    SCHEDULED_JOBS
-}
-
 const COMPLIANCE_CORE_FOUNDATION: &str = r#"
 CREATE TABLE IF NOT EXISTS compliance_data_categories (
     category_id TEXT PRIMARY KEY,
@@ -16027,6 +16391,7 @@ pub(crate) fn bpmn_boundary_migration_fixture(conn: &Connection) -> (String, Str
         kind: ProcessNodeKind::UserTask {
             assignee_user_id: Some("boundary-owner".into()),
             output_mapping: Default::default(),
+            work: None,
         },
     });
     model.nodes.push(ProcessNode { activity_io: None, repeat: None,
@@ -17058,8 +17423,18 @@ mod tests {
                 (248, "model_call_performers".into()),
                 (249, "conversation_turns".into()),
                 (250, "agent_result_sources".into()),
-                (251, "relay_from_config_file".into()),
-                (252, "drop_unused_tls_settings".into()),
+                (251, "org_structure_editor".into()),
+                (252, "bpmn_task_people".into()),
+                (253, "app_form_records".into()),
+                (254, "relay_from_config_file".into()),
+                (255, "drop_unused_tls_settings".into()),
+                (256, "previous_access".into()),
+                (257, "audit_log_logins".into()),
+                (258, "ready_roles".into()),
+                (259, "external_services".into()),
+                (260, "external_service_releases".into()),
+                (261, "scheduled_jobs_node".into()),
+                (262, "login_sessions".into()),
             ]
         );
         conn.execute(
@@ -17182,6 +17557,41 @@ mod tests {
         assert_eq!(audited(), first);
     }
 
+    #[test]
+    fn a_service_becomes_a_destination_and_the_former_rules_stay() {
+        let conn = Connection::open_in_memory().unwrap();
+        let widening = get_migrations()
+            .into_iter()
+            .find(|(_, name, _)| *name == "external_service_releases")
+            .unwrap()
+            .0;
+        run_ladder_up_to(&conn, widening - 1);
+        let add = |destination: &str| {
+            conn.execute(
+                "INSERT INTO compliance_releases(org_id,destination,scope,target,profile,revision,actor_id,updated_at)
+                 VALUES ('org-default',?1,'s','t','{\"enabled\":true}',4,'u','2026-01-01')",
+                [destination],
+            )
+        };
+        add("bus").unwrap();
+        add("external_service").unwrap_err();
+        run(&conn).unwrap();
+        add("external_service").unwrap();
+        add("elsewhere").unwrap_err();
+        let rules: Vec<(String, String, i64)> = conn
+            .prepare("SELECT destination,profile,revision FROM compliance_releases ORDER BY destination")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let profile = "{\"enabled\":true}".to_string();
+        assert_eq!(
+            rules,
+            [("bus".to_string(), profile.clone(), 4), ("external_service".to_string(), profile, 4)]
+        );
+    }
+
     /// The ladder has no gaps and a database at main's v179 upgrades to the head,
     /// applying exactly the org-structure and BPMN rungs after it.
     #[test]
@@ -17191,7 +17601,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 252);
+        assert_eq!(head, 262);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17212,7 +17622,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 73);
+        assert_eq!(applied_after_179.len(), 83);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17275,8 +17685,18 @@ mod tests {
         assert_eq!(applied_after_179[68], "model_call_performers");
         assert_eq!(applied_after_179[69], "conversation_turns");
         assert_eq!(applied_after_179[70], "agent_result_sources");
-        assert_eq!(applied_after_179[71], "relay_from_config_file");
-        assert_eq!(applied_after_179[72], "drop_unused_tls_settings");
+        assert_eq!(applied_after_179[71], "org_structure_editor");
+        assert_eq!(applied_after_179[72], "bpmn_task_people");
+        assert_eq!(applied_after_179[73], "app_form_records");
+        assert_eq!(applied_after_179[74], "relay_from_config_file");
+        assert_eq!(applied_after_179[75], "drop_unused_tls_settings");
+        assert_eq!(applied_after_179[76], "previous_access");
+        assert_eq!(applied_after_179[77], "audit_log_logins");
+        assert_eq!(applied_after_179[78], "ready_roles");
+        assert_eq!(applied_after_179[79], "external_services");
+        assert_eq!(applied_after_179[80], "external_service_releases");
+        assert_eq!(applied_after_179[81], "scheduled_jobs_node");
+        assert_eq!(applied_after_179[82], "login_sessions");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
@@ -17601,7 +18021,7 @@ mod tests {
         for branch in 0..9 {
             let node_id = format!("Branch_{branch}");
             model.nodes.push(ProcessNode { activity_io: None, repeat: None, id: node_id.clone(), name: node_id.clone(),
-                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: Default::default() } });
+                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: Default::default(), work: None } });
             model.sequence_flows.push(ProcessSequenceFlow { call_start_node_id: None,
                 id: format!("To_{branch}"), source_id: "Split".into(), target_id: node_id.clone(), condition: None,
             });

@@ -5,8 +5,9 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { sessionRole } from '/js/lib/ready-roles.js';
 import { byId, escapeHtml, toast } from '/js/utils.js';
-import { userIdText } from '/js/modules/org-structure/tree.js';
+import { userIdText } from '/js/modules/org-structure/user-id.js';
 
 function sprite(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;
@@ -36,23 +37,16 @@ const ProfileScreen = {
       const me = await ApiBinary.one('authMeRequest');
       const card = byId('profile-card');
       const initials = (me?.username ?? '?').slice(0, 2).toUpperCase();
-      const roleValue = (me?.role ?? 'user').toLowerCase();
-      const roleKey =
-        roleValue === 'admin'
-          ? 'role.administrator'
-          : roleValue === 'power_user'
-            ? 'users.role_power'
-            : 'role.user';
       card.innerHTML = `
         <div class="profile-header">
           <div class="profile-avatar">${escapeHtml(initials)}</div>
           <div class="profile-identity">
             <div class="profile-name">${escapeHtml(me?.username ?? '-')}</div>
-            <div class="profile-role">${escapeHtml(I18n.t(roleKey))}</div>
+            <div class="profile-role">${escapeHtml(sessionRole(me))}</div>
           </div>
         </div>
         <div class="form-row"><span class="label">${escapeHtml(I18n.t('profile.username'))}</span><div>${escapeHtml(me?.username ?? '-')}</div></div>
-        <div class="form-row"><span class="label">${escapeHtml(I18n.t('profile.role'))}</span><div>${escapeHtml(I18n.t(roleKey))}</div></div>
+        <div class="form-row"><span class="label">${escapeHtml(I18n.t('profile.role'))}</span><div>${escapeHtml(sessionRole(me))}</div></div>
         ${me?.userId ? `<div class="form-row"><span class="label">${escapeHtml(I18n.t('profile.user_id'))}</span><div><code>${escapeHtml(userIdText(me.userId))}</code></div></div>` : ''}
       `;
     } catch (err) {

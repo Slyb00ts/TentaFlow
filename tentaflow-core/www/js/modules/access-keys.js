@@ -1,6 +1,6 @@
 // =============================================================================
 // File: modules/access-keys.js
-// Purpose: "Dostęp i klucze API" admin screen. Three tabs:
+// Purpose: "Dostęp i klucze API" admin screen. Four tabs:
 //   - Klucze: API key list (type user/group/general, scope, sync) + create
 //     wizard modal (3 steps, deploy-style step indicator) + rotate/revoke.
 //   - Macierz dostępu: addon-style permission matrix (rows = subjects, columns
@@ -10,6 +10,7 @@
 //     instance × organisation × read/write, because those grants exist only
 //     for general keys and read never implies write or the other way round.
 //   - Wg zasobu: same data, transposed (pick a resource → who can access it).
+//   - Strony internetowe: sites that may use the API from a browser (sites.js).
 // All writes go through the binary protocol; default-DENY is enforced server
 // side, this screen only edits resource_permissions / api-key scopes.
 // =============================================================================
@@ -39,6 +40,9 @@ import { TB as TBB, scopeTopicsText, bridgeErrorText } from '/js/modules/tentabu
 import '/js/components/tf-chip.js';
 import { openBridgeKeyDisableWindow } from '/js/modules/tentabus/bridge-windows.js';
 import { orgDisplayName } from '/js/lib/org-name.js';
+import { lockForReaders } from '/js/lib/read-only.js';
+import { groupName } from '/js/lib/ready-roles.js';
+import { mountSites } from '/js/modules/access-keys/sites.js';
 
 let host = null;
 let activeTab = 'keys';
@@ -68,6 +72,7 @@ const AccessKeysScreen = {
     host = document.getElementById('main');
     activeTab = 'keys';
     bindTabs();
+    lockForReaders(host.querySelector('#ak-body'), 'button.perm-btn');
     await loadKeys();
     renderActiveTab();
   },
@@ -99,6 +104,7 @@ function shellHtml() {
         <button class="tf-tab-btn" data-tab="keys"><svg class="icon icon-sm"><use href="#i-key"/></svg>${escapeHtml(I18n.t('access_keys.tab_keys'))}</button>
         <button class="tf-tab-btn" data-tab="matrix"><svg class="icon icon-sm"><use href="#i-shield"/></svg>${escapeHtml(I18n.t('access_keys.tab_matrix'))}</button>
         <button class="tf-tab-btn" data-tab="byresource"><svg class="icon icon-sm"><use href="#i-model"/></svg>${escapeHtml(I18n.t('access_keys.tab_by_resource'))}</button>
+        <button class="tf-tab-btn" data-tab="sites"><svg class="icon icon-sm"><use href="#i-globe"/></svg>${escapeHtml(I18n.t('access_keys.tab_sites'))}</button>
       </div>
       <div id="ak-body" class="access-keys-body"></div>
     </div>`;
@@ -128,7 +134,11 @@ function renderActiveTab() {
   });
   if (activeTab === 'keys') renderKeysTab(body);
   else if (activeTab === 'matrix') renderMatrixTab(body);
-  else renderByResourceTab(body);
+  else if (activeTab === 'sites') {
+    const tab = document.createElement('div');
+    body.replaceChildren(tab);
+    mountSites(tab);
+  } else renderByResourceTab(body);
 }
 
 // ---------------------------------------------------------------------------
@@ -241,7 +251,7 @@ function renderKeysTab(body) {
         const topicsLine = k.keyType === 'general' ? topicRightsHtml(k) : '';
         const bridgeChip = locked ? ` <span class="tf-chip">${escapeHtml(TBB('integ.keys.bridge_chip', { name: k.bridge?.name || '' }))}</span>` : '';
         const scopeBtn = k.keyType === 'general' && !locked
-          ? `<tf-button size="sm" variant="ghost" icon="shield" data-scope="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.scope'))}</tf-button>`
+          ? `<tf-button data-write size="sm" variant="ghost" icon="shield" data-scope="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.scope'))}</tf-button>`
           : '';
         return `<tr>
           <td><div class="strong">${escapeHtml(k.name)}${bridgeChip}</div><div class="cell-sub mono">${escapeHtml(k.keyId)}</div>${locked ? `<div class="cell-sub">${escapeHtml(TBB('integ.keys.locked_note'))}</div>` : ''}</td>
@@ -253,9 +263,9 @@ function renderKeysTab(body) {
             ${scopeBtn}
             ${locked
               ? `<tf-button size="sm" variant="ghost" icon="network" data-open-bridge="${escapeAttr(k.keyId)}"${k.bridge ? '' : ' disabled'}>${escapeHtml(TBB('integ.keys.open_bridge'))}</tf-button>
-            <tf-button size="sm" variant="secondary" icon="${k.isActive === false ? 'play' : 'pause'}" data-bridge-key-toggle="${escapeAttr(k.keyId)}"${k.bridge ? '' : ` disabled title="${escapeAttr(TBB('integ.keys.no_bridge_here'))}"`}>${escapeHtml(TBB(k.isActive === false ? 'integ.keys.enable' : 'integ.keys.disable'))}</tf-button>`
-              : `<tf-button size="sm" variant="ghost" icon="refresh" data-rotate="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.rotate'))}</tf-button>
-            <tf-button size="sm" variant="danger" icon="trash" data-revoke="${escapeAttr(k.keyId)}" aria-label="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}" title="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}"></tf-button>`}
+            <tf-button data-write size="sm" variant="secondary" icon="${k.isActive === false ? 'play' : 'pause'}" data-bridge-key-toggle="${escapeAttr(k.keyId)}"${k.bridge ? '' : ` disabled title="${escapeAttr(TBB('integ.keys.no_bridge_here'))}"`}>${escapeHtml(TBB(k.isActive === false ? 'integ.keys.enable' : 'integ.keys.disable'))}</tf-button>`
+              : `<tf-button data-write size="sm" variant="ghost" icon="refresh" data-rotate="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.rotate'))}</tf-button>
+            <tf-button data-write size="sm" variant="danger" icon="trash" data-revoke="${escapeAttr(k.keyId)}" aria-label="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}" title="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}"></tf-button>`}
           </td>
         </tr>`;
       }).join('');
@@ -265,7 +275,7 @@ function renderKeysTab(body) {
       <div class="ak-toolbar">
         <div class="ak-info">${escapeHtml(I18n.t('access_keys.deny_hint'))}</div>
         <tf-button variant="ghost" size="sm" icon="refresh" id="ak-refresh">${escapeHtml(I18n.t('access_keys.refresh'))}</tf-button>
-        <tf-button variant="primary" size="sm" icon="plus" id="ak-create">${escapeHtml(I18n.t('access_keys.new_key'))}</tf-button>
+        <tf-button data-write variant="primary" size="sm" icon="plus" id="ak-create">${escapeHtml(I18n.t('access_keys.new_key'))}</tf-button>
       </div>
       <table class="tf-table">
         <thead><tr>
@@ -767,7 +777,7 @@ function legend() {
 }
 
 async function subjectRows() {
-  if (matrixSubtab === 'group') return groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: g.name, meta: `${g.memberCount ?? 0}` }));
+  if (matrixSubtab === 'group') return groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: groupName(g), meta: `${g.memberCount ?? 0}` }));
   if (matrixSubtab === 'user') return users.map((u) => ({ subjectType: 'user', subjectId: u.id, label: u.username || u.displayName || u.id, meta: u.role || '' }));
   if (matrixSubtab === 'api_key') return keys.filter((k) => k.keyType === 'general').map((k) => ({ subjectType: 'api_key', subjectId: k.keyId, label: k.name, locked: k.bridgeLocked === true, meta: k.bridgeLocked === true ? TBB('integ.keys.locked_note') : I18n.t('access_keys.meta_general_key') }));
   return [];
@@ -1000,7 +1010,7 @@ async function renderResourceMatrix(grid, rtype, rid, resourceName) {
   // Only general keys can hold a schema-registry grant; users and groups
   // never reach that REST surface.
   const subjects = rtype === BUS_SCHEMA_REGISTRY || rtype === 'topic' ? generalKeys : [
-    ...groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: g.name, meta: I18n.t('access_keys.meta_group') })),
+    ...groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: groupName(g), meta: I18n.t('access_keys.meta_group') })),
     ...users.map((u) => ({ subjectType: 'user', subjectId: u.id, label: u.username || u.id, meta: I18n.t('access_keys.meta_user') })),
     ...generalKeys,
   ];

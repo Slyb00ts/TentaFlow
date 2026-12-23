@@ -1174,16 +1174,39 @@ fn insert_addon_row(
     Ok(())
 }
 
-/// Seeds `addon_permission_defaults` from the manifest's `default = "allow"`
-/// declarations. Per-row `DO NOTHING` with NO sync capture (see
-/// `repository::seed_permission_default`), so it is safe to run at install AND
-/// on every sync reconcile: an admin's edit - local or synced in - is never
-/// overwritten. Deny needs no row: the PermissionChecker hierarchy already
-/// ends in deny.
+/// Seeds what the manifest lets everybody (`default = "allow"`) and each ready
+/// role (`roles`) do. Per-row `DO NOTHING` with NO sync capture (see
+/// `repository::seed_permission_default`), so it is safe to run at install, on
+/// every sync reconcile AND at every start: an admin's edit - local or synced
+/// in - is never overwritten. Deny needs no row: the PermissionChecker hierarchy
+/// already ends in deny.
+///
+/// The row of a native module may come from an older build than the one that
+/// runs, so what it declares is read from this build.
 pub(crate) fn seed_permission_defaults(db: &DbPool, manifest: &AddonManifest) -> Result<()> {
-    for perm in &manifest.declared_permissions {
-        if perm.default_grant == "allow" {
-            crate::db::repository::seed_permission_default(db, &manifest.addon_id, &perm.id)?;
+    let of_this_build = crate::addon::native_apps::package_of_instance(&manifest.addon_id)
+        .filter(|_| manifest.is_native())
+        .and_then(crate::addon::native_apps::hooks_for)
+        .map(|hooks| parse_manifest_toml(hooks.manifest))
+        .transpose()?;
+    let declared = match &of_this_build {
+        Some(manifest) => &manifest.declared_permissions,
+        None => &manifest.declared_permissions,
+    };
+    for perm in declared.iter().filter(|perm| perm.default_grant == "allow") {
+        crate::db::repository::seed_permission_default(db, &manifest.addon_id, &perm.id)?;
+    }
+    crate::db::repository::ready_roles::seed_module(db, &manifest.addon_id, declared)
+}
+
+/// [`seed_permission_defaults`] for every installed module: one installed before
+/// there were roles, or by a build that gave them less, brings its rights now.
+pub(crate) fn seed_installed_modules(db: &DbPool) -> Result<()> {
+    for addon in crate::db::repository::list_addons(db)? {
+        let seeded = parse_manifest_toml(&addon.manifest_json)
+            .and_then(|manifest| seed_permission_defaults(db, &manifest));
+        if let Err(e) = seeded {
+            tracing::warn!("module '{}': rights of its manifest: {e:#}", addon.addon_id);
         }
     }
     Ok(())
@@ -2685,6 +2708,16 @@ fn validate_platform_contract(manifest: &AddonManifest) -> Result<()> {
                 perm.default_grant
             );
         }
+        if let Some(role) = perm
+            .roles
+            .iter()
+            .find(|role| !crate::auth::ready_roles::a_module_may_name(role))
+        {
+            bail!(
+                "permission '{}': '{role}' is not a role a module may give rights to",
+                perm.id
+            );
+        }
         for (field, key) in [
             ("display_name_key", &perm.display_name_key),
             ("description_key", &perm.description_key),
@@ -3023,6 +3056,14 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
                         .and_then(|v| v.as_str())
                         .unwrap_or("deny")
                         .to_string(),
+                    roles: p
+                        .get("roles")
+                        .and_then(|v| v.as_array())
+                        .map(|roles| {
+                            let keys = roles.iter().filter_map(|v| v.as_str());
+                            keys.map(String::from).collect()
+                        })
+                        .unwrap_or_default(),
                 })
                 .collect()
         })
@@ -3348,6 +3389,7 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
     let runtime_overrides = parse_runtime_section(top.get("runtime"))?;
     let robot = parse_robot_section(top.get("robot"));
     let install_steps = crate::addon::install_steps::parse_install_steps(top.get("install_step"))?;
+    let process_forms = crate::addon::process_forms::parse_process_forms(top.get("process_form"))?;
     let local_capabilities = parse_local_capabilities(top.get("local_capabilities"))?;
     let local_tables = parse_local_tables(top.get("local_table"), storage.as_ref())?;
     let knowledge_sources =
@@ -3459,6 +3501,7 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         runtime_overrides,
         robot,
         install_steps,
+        process_forms,
         local_capabilities,
         local_tables,
         collab_store,

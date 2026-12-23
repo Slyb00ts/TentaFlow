@@ -96,7 +96,16 @@ display_name = "Read addon storage"
 description = "Czyta zapisany counter."
 risk = "low"                                         # low|medium|high|critical
 gate = "d4-historical"                               # opcjonalne, ref do [[gate]]
+default = "deny"                                     # allow|deny, domyslnie deny
+roles = ["analyst", "researcher"]                    # opcjonalne, gotowe role
 ```
+
+`roles` wymienia gotowe role, ktore maja to uprawnienie od instalacji:
+`analyst`, `researcher`, `biobank_operator`. Administrator ma wszystko, a rola
+audytora dostaje zakaz na kazde uprawnienie modulu. Instalacja dopisuje tylko
+brakujace wpisy, wiec pozniejsza zmiana administratora zostaje. `default =
+"allow"` otwiera uprawnienie kazdemu, kto ma konto, takze bez roli: uzywaj go
+tylko dla tego, co naprawde jest dla wszystkich.
 
 `id` ma postac `<domena>.<akcja>` i odpowiada nazwie host-function/grupy
 host-functions. Znane identyfikatory uzywane przez rdzen i addony:

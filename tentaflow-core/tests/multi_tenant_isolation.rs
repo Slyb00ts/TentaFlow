@@ -264,7 +264,7 @@ fn rbac_invalidate_after_membership_remove() {
     // remove_membership invalidates the global cache so the next read sees
     // the new state. PermissionMatrix is process-wide so we use the same
     // singleton the repo writes against.
-    org_repo::remove_membership(&pool, &org_a, "user-2").unwrap();
+    org_repo::remove_membership(&pool, &org_a, "user-2", None).unwrap();
     let err = m
         .has_permission(&pool, "user-2", &org_a, "org.read")
         .unwrap_err();

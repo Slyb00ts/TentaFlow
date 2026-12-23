@@ -28,6 +28,7 @@ pub mod addon_files;
 mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
+pub mod api_sites;
 pub mod app_route;
 pub mod audit_broadcast;
 pub mod benchmark;
@@ -42,6 +43,8 @@ pub mod collab;
 pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
+pub mod external_services;
+pub mod flow_trial;
 pub mod handlers;
 pub mod legal_admin;
 pub mod maps;
@@ -52,12 +55,16 @@ pub mod ml_studio;
 pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
+pub(crate) mod model_rights;
+pub(crate) mod read_rights;
 pub mod org_structure;
 pub mod organizations;
+mod process_records;
 pub mod processes;
 pub mod project_studio;
 pub mod provider_account;
 pub mod recorder;
+pub mod request_log;
 pub mod resume_token;
 pub mod robot_cloud;
 pub mod robots;
@@ -70,6 +77,7 @@ pub mod state;
 pub mod storage_admin;
 pub mod stream;
 pub mod stream_handlers;
+mod subject_rights;
 pub mod subscription;
 pub mod system_event_broadcast;
 pub mod tentanas;
@@ -245,12 +253,53 @@ pub fn all_handlers() -> impl Iterator<Item = &'static HandlerMeta> {
 // Dispatch helper - glowny entry point dla ws_binary
 // =============================================================================
 
-pub fn check_password_rotation(
+const PASSWORD_CHANGE_REQUIRED: &str = "password change required";
+
+/// Writes in the audit log that this session was refused `operation`. An answer
+/// that is no refusal of a right is left out, also the one that only sends the
+/// person to change their password first.
+pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &ProtocolError) {
+    if error.code != ProtocolErrorCode::PolicyDenied || error.message == PASSWORD_CHANGE_REQUIRED {
+        return;
+    }
+    // The gate of the model or the flow has written which one it was.
+    if error.reason.as_ref().is_some_and(model_rights::names_what_is_missing) {
+        return;
+    }
+    let (user, reason) = match &ctx.session {
+        SessionAuth::UserSession { user_id, .. } => (
+            Some(uuid::Uuid::from_bytes(*user_id).to_string()),
+            "no_right",
+        ),
+        _ => (None, "not_signed_in"),
+    };
+    crate::audit::access::refused(
+        &ctx.state.db,
+        user.as_deref(),
+        format!("operation:{operation}"),
+        reason,
+        &error.message,
+    );
+}
+
+/// Lets a request of a connection in, with the role its account has now: the
+/// connection outlives the role it was opened with.
+pub fn admit(body: &MessageBody, ctx: &mut HandlerContext) -> Result<(), ProtocolError> {
+    let account = check_account(body, ctx)?;
+    if let (Some(account), SessionAuth::UserSession { role, .. }) = (account, &mut ctx.session) {
+        *role = Some(account.session_role().to_string());
+    }
+    Ok(())
+}
+
+/// Refuses a request of an account that is gone, switched off or has to change
+/// its password first. `None` for what such an account may ask all the same.
+fn check_account(
     body: &MessageBody,
     ctx: &HandlerContext,
-) -> Result<(), ProtocolError> {
+) -> Result<Option<crate::db::models::UserAccount>, ProtocolError> {
     let SessionAuth::UserSession { user_id, role } = &ctx.session else {
-        return Ok(());
+        return Ok(None);
     };
     if matches!(
         body,
@@ -259,8 +308,12 @@ pub fn check_password_rotation(
             | MessageBody::AuthPasswordChangeRequest { .. }
             | MessageBody::MetaHeartbeat { .. }
             | MessageBody::MetaSchemaVersionCheck { .. }
+            | MessageBody::IamBody(
+                tentaflow_protocol::IamPayload::ReqLogout
+                    | tentaflow_protocol::IamPayload::ReqSessionActivity { .. }
+            )
     ) {
-        return Ok(());
+        return Ok(None);
     }
     let user = crate::db::repository::get_user_account_by_id(
         &ctx.state.db,
@@ -283,16 +336,16 @@ pub fn check_password_rotation(
     {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "password change required",
+            PASSWORD_CHANGE_REQUIRED,
         ));
     }
-    Ok(())
+    Ok(Some(user))
 }
 
 /// Test-only: makes the context's session a REAL, active, non-rotating account
 /// in the context's own database.
 ///
-/// `dispatch()` runs `check_password_rotation` before any policy gate, so a
+/// `dispatch()` runs `check_account` before any policy gate, so a
 /// fixture session whose `user_id` has no `user_accounts` row is refused with
 /// `AuthRequired: account unavailable` - every per-handler assertion behind it
 /// (policy denial, NotFound, the handler's own answer) would then never be
@@ -336,7 +389,7 @@ pub fn run_sync_handler<R>(f: impl FnOnce() -> R) -> R {
 /// Zwraca (response_body, is_error_flag_needed). Signatura jest async -
 /// sync handlery sa owijane w `async move` przez makro `#[handler]`.
 pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody, bool) {
-    if let Err(error) = check_password_rotation(body, ctx) {
+    if let Err(error) = check_account(body, ctx) {
         return (MessageBody::Error(error), true);
     }
     let variant_name = variant_name_of(body);
@@ -353,18 +406,15 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
     };
 
     if !handler.required_auth.session_satisfies(&ctx.session) {
-        return (
-            MessageBody::Error(ProtocolError {
-                code: ProtocolErrorCode::PolicyDenied,
-                message: format!(
-                    "{} requires {:?} session",
-                    variant_name, handler.required_auth
-                ),
-                trace_id: None,
-                reason: None,
-            }),
-            true,
+        let error = ProtocolError::new(
+            ProtocolErrorCode::PolicyDenied,
+            format!(
+                "{} requires {:?} session",
+                variant_name, handler.required_auth
+            ),
         );
+        record_refusal(ctx, variant_name, &error);
+        return (MessageBody::Error(error), true);
     }
 
     // Opt-in recording: jesli recorder zainicjalizowany (TENTAFLOW_TRACE_WSS=1),
@@ -402,6 +452,9 @@ pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody,
         Err(err) => (MessageBody::Error(err), true),
     };
     timer.finish(result.1);
+    if let MessageBody::Error(error) = &result.0 {
+        record_refusal(ctx, variant_name, error);
+    }
 
     if let Some(rec) = recorder::global() {
         let body_bytes = if is_sensitive_variant(&result.0) {
@@ -467,6 +520,16 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
                 | tentaflow_protocol::s3::S3Payload::KeyBundleImportResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportRequest { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportResponse { .. }
+        )
+    ) {
+        return true;
+    }
+    // The password or key of an external service, on its way in.
+    if matches!(
+        body,
+        MessageBody::ExternalServiceBody(
+            tentaflow_protocol::ExternalServicePayload::SaveRequest { .. }
+                | tentaflow_protocol::ExternalServicePayload::CheckRequest { .. }
         )
     ) {
         return true;
@@ -718,6 +781,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::SchedulerPayload::JobRunNowResponse(_) => {
                 "SchedulerJobRunNowResponse"
             }
+            tentaflow_protocol::SchedulerPayload::PreviewRequest(_) => "SchedulerPreviewRequest",
+            tentaflow_protocol::SchedulerPayload::PreviewResponse(_) => "SchedulerPreviewResponse",
         },
         MessageBody::AddonDocumentBody(p) => match p {
             tentaflow_protocol::AddonDocumentPayload::UploadChunkRequest(_) => {
@@ -1684,6 +1749,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ResListPermissions { .. } => {
                 "IamListPermissionsResponse"
             }
+            tentaflow_protocol::IamPayload::ReqSubjectRights { .. } => "IamSubjectRightsRequest",
+            tentaflow_protocol::IamPayload::ResSubjectRights { .. } => "IamSubjectRightsResponse",
             tentaflow_protocol::IamPayload::ResOk => "IamOkResponse",
             tentaflow_protocol::IamPayload::ReqListOrganizations => "IamListOrganizationsRequest",
             tentaflow_protocol::IamPayload::ResListOrganizations { .. } => {
@@ -1737,6 +1804,17 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ReqRemoveOrganizationMember { .. } => {
                 "IamRemoveOrganizationMemberRequest"
             }
+            tentaflow_protocol::IamPayload::ReqLogout => "IamLogoutRequest",
+            tentaflow_protocol::IamPayload::ReqSessionActivity { .. } => {
+                "IamSessionActivityRequest"
+            }
+            tentaflow_protocol::IamPayload::ResSessionActivity { .. } => {
+                "IamSessionActivityResponse"
+            }
+            tentaflow_protocol::IamPayload::ReqApiSites => "IamApiSitesRequest",
+            tentaflow_protocol::IamPayload::ReqApiSiteAdd { .. } => "IamApiSiteAddRequest",
+            tentaflow_protocol::IamPayload::ReqApiSiteRemove { .. } => "IamApiSiteRemoveRequest",
+            tentaflow_protocol::IamPayload::ResApiSites { .. } => "IamApiSitesResponse",
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",
@@ -3169,6 +3247,38 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 P::InstanceTokensGetResponse { .. } => "ProcessInstanceTokensGetResponse",
                 P::InstanceModelGetRequest { .. } => "ProcessInstanceModelGetRequest",
                 P::InstanceModelGetResponse { .. } => "ProcessInstanceModelGetResponse",
+                P::PeopleOptionsRequest { .. } => "ProcessPeopleOptionsRequest",
+                P::PeopleOptionsResponse { .. } => "ProcessPeopleOptionsResponse",
+                P::TaskPeoplePreviewRequest { .. } => "ProcessTaskPeoplePreviewRequest",
+                P::TaskPeoplePreviewResponse { .. } => "ProcessTaskPeoplePreviewResponse",
+                P::TaskListRequest { .. } => "ProcessTaskListRequest",
+                P::TaskListResponse { .. } => "ProcessTaskListResponse",
+                P::TaskTakeRequest { .. } => "ProcessTaskTakeRequest",
+                P::TaskReleaseRequest { .. } => "ProcessTaskReleaseRequest",
+                P::TaskAssignRequest { .. } => "ProcessTaskAssignRequest",
+                P::TaskPeopleResponse { .. } => "ProcessTaskPeopleResponse",
+                P::FormListRequest { .. } => "ProcessFormListRequest",
+                P::FormListResponse { .. } => "ProcessFormListResponse",
+                P::FormBindingSetRequest { .. } => "ProcessFormBindingSetRequest",
+                P::FormBindingSetResponse { .. } => "ProcessFormBindingSetResponse",
+                P::RecordListRequest { .. } => "ProcessRecordListRequest",
+                P::RecordListResponse { .. } => "ProcessRecordListResponse",
+                P::RecordGetRequest { .. } => "ProcessRecordGetRequest",
+                P::RecordCreateRequest { .. } => "ProcessRecordCreateRequest",
+                P::RecordStartRequest { .. } => "ProcessRecordStartRequest",
+                P::RecordEditRequest { .. } => "ProcessRecordEditRequest",
+                P::RecordCommentAddRequest { .. } => "ProcessRecordCommentAddRequest",
+                P::RecordCommentRemoveRequest { .. } => "ProcessRecordCommentRemoveRequest",
+                P::RecordActionRequest { .. } => "ProcessRecordActionRequest",
+                P::RecordRemindRequest { .. } => "ProcessRecordRemindRequest",
+                P::RecordTaskCompleteRequest { .. } => "ProcessRecordTaskCompleteRequest",
+                P::RecordResponse { .. } => "ProcessRecordResponse",
+                P::RecordFileAddRequest { .. } => "ProcessRecordFileAddRequest",
+                P::RecordFileAddResponse { .. } => "ProcessRecordFileAddResponse",
+                P::RecordFileReadRequest { .. } => "ProcessRecordFileReadRequest",
+                P::RecordFileReadResponse { .. } => "ProcessRecordFileReadResponse",
+                P::RecordLookupRequest { .. } => "ProcessRecordLookupRequest",
+                P::RecordLookupResponse { .. } => "ProcessRecordLookupResponse",
                 P::SimulationStartRequest { .. } => "ProcessSimulationStartRequest",
                 P::SimulationStartResponse { .. } => "ProcessSimulationStartResponse",
                 P::SimulationViewRequest { .. } => "ProcessSimulationViewRequest",
@@ -3251,9 +3361,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 O::TimezoneSetRequest { .. } => "OrgStructureTimezoneSetRequest",
                 O::RecomputeRequest {} => "OrgStructureRecomputeRequest",
                 O::ImportDryRunRequest { .. } => "OrgStructureImportDryRunRequest",
-                O::ImportApplyRequest { .. } => "OrgStructureImportApplyRequest",
                 O::ExportRequest { .. } => "OrgStructureExportRequest",
-                O::ExportErrorsRequest { .. } => "OrgStructureExportErrorsRequest",
                 O::StructureResponse { .. } => "OrgStructureStructureResponse",
                 O::ReportsChainResponse { .. } => "OrgStructureReportsChainResponse",
                 O::SubordinatesResponse { .. } => "OrgStructureSubordinatesResponse",
@@ -3269,7 +3377,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 O::CoverRequest { .. } => "OrgStructureCoverRequest",
                 O::MemberListRequest { .. } => "OrgStructureMemberListRequest",
                 O::MemberListResponse { .. } => "OrgStructureMemberListResponse",
+                O::PositionTransferRequest { .. } => "OrgStructurePositionTransferRequest",
+                O::FunctionalLineEndRequest { .. } => "OrgStructureFunctionalLineEndRequest",
+                O::OrderSetRequest { .. } => "OrgStructureOrderSetRequest",
+                O::DraftGetRequest { .. } => "OrgStructureDraftGetRequest",
+                O::DraftSaveRequest { .. } => "OrgStructureDraftSaveRequest",
+                O::DraftResponse { .. } => "OrgStructureDraftResponse",
+                O::PhotoListRequest { .. } => "OrgStructurePhotoListRequest",
+                O::PhotoListResponse { .. } => "OrgStructurePhotoListResponse",
+                O::PhotoSetRequest { .. } => "OrgStructurePhotoSetRequest",
                 O::CoverResponse { .. } => "OrgStructureCoverResponse",
+                O::CoverRangeRequest { .. } => "OrgStructureCoverRangeRequest",
+                O::CoverRangeResponse { .. } => "OrgStructureCoverRangeResponse",
                 O::AvailabilityRequest { .. } => "OrgStructureAvailabilityRequest",
                 O::AvailabilityResponse { .. } => "OrgStructureAvailabilityResponse",
                 O::EscalationChainRequest { .. } => "OrgStructureEscalationChainRequest",
@@ -3298,6 +3417,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 O::ChangeSetSaveRequest { .. } => "OrgStructureChangeSetSaveRequest",
                 O::ChangeSetSubmitRequest { .. } => "OrgStructureChangeSetSubmitRequest",
                 O::ChangeSetApproveRequest { .. } => "OrgStructureChangeSetApproveRequest",
+                O::ChangeSetRejectRequest { .. } => "OrgStructureChangeSetRejectRequest",
                 O::ChangeSetWithdrawRequest { .. } => "OrgStructureChangeSetWithdrawRequest",
                 O::ChangeSetPreviewRequest { .. } => "OrgStructureChangeSetPreviewRequest",
                 O::ChangeSetResponse { .. } => "OrgStructureChangeSetResponse",
@@ -3307,6 +3427,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 O::HandoverApplyRequest { .. } => "OrgStructureHandoverApplyRequest",
                 O::HandoverApplyResponse { .. } => "OrgStructureHandoverApplyResponse",
                 O::HandoverRetryRequest { .. } => "OrgStructureHandoverRetryRequest",
+                O::HandoverCancelRequest { .. } => "OrgStructureHandoverCancelRequest",
                 O::HandoverPendingRequest { .. } => "OrgStructureHandoverPendingRequest",
                 O::HandoverPendingResponse { .. } => "OrgStructureHandoverPendingResponse",
                 O::HandoverRecordsRequest { .. } => "OrgStructureHandoverRecordsRequest",
@@ -3341,6 +3462,43 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::BreachListResponse { .. } => "SlaBreachListResponse",
             }
         }
+        MessageBody::ExternalServiceBody(p) => {
+            use tentaflow_protocol::ExternalServicePayload as P;
+            match p {
+                P::ListRequest {} => "ExternalServiceListRequest",
+                P::ListResponse { .. } => "ExternalServiceListResponse",
+                P::GetRequest { .. } => "ExternalServiceGetRequest",
+                P::GetResponse { .. } => "ExternalServiceGetResponse",
+                P::SaveRequest { .. } => "ExternalServiceSaveRequest",
+                P::SaveResponse { .. } => "ExternalServiceSaveResponse",
+                P::DeleteRequest { .. } => "ExternalServiceDeleteRequest",
+                P::DeleteResponse {} => "ExternalServiceDeleteResponse",
+                P::CheckRequest { .. } => "ExternalServiceCheckRequest",
+                P::CheckResponse { .. } => "ExternalServiceCheckResponse",
+                P::AccessSetRequest { .. } => "ExternalServiceAccessSetRequest",
+                P::AccessSetResponse { .. } => "ExternalServiceAccessSetResponse",
+                P::SubjectSearchRequest { .. } => "ExternalServiceSubjectSearchRequest",
+                P::SubjectSearchResponse { .. } => "ExternalServiceSubjectSearchResponse",
+                P::OperationsRequest { .. } => "ExternalServiceOperationsRequest",
+                P::OperationsResponse { .. } => "ExternalServiceOperationsResponse",
+            }
+        }
+        MessageBody::FlowTrialBody(p) => match p {
+            tentaflow_protocol::FlowTrialPayload::Request { .. } => "FlowTrialRequest",
+            tentaflow_protocol::FlowTrialPayload::Response {} => "FlowTrialResponse",
+        },
+        MessageBody::RequestLogBody(p) => {
+            use tentaflow_protocol::request_log::RequestLogPayload as R;
+            match p {
+                R::ListRequest { .. } => "RequestLogListRequest",
+                R::ListResponse { .. } => "RequestLogListResponse",
+                R::ExportRequest { .. } => "RequestLogExportRequest",
+                R::ExportResponse { .. } => "RequestLogExportResponse",
+                R::StoreRequest { .. } => "RequestLogStoreRequest",
+                R::StoreSetRequest { .. } => "RequestLogStoreSetRequest",
+                R::StoreResponse { .. } => "RequestLogStoreResponse",
+            }
+        }
         MessageBody::S3Body(p) => {
             use tentaflow_protocol::s3::S3Payload as S;
             // A request for one bucket only goes by its own name.
@@ -3356,6 +3514,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::NodeSettingsSetResponse { .. } => "S3NodeSettingsSetResponse",
                 S::AccessLogVerifyRequest { .. } => "S3AccessLogVerifyRequest",
                 S::AccessLogVerifyResponse { .. } => "S3AccessLogVerifyResponse",
+                S::AccessLogRequest { .. } => "S3AccessLogRequest",
+                S::AccessLogResponse { .. } => "S3AccessLogResponse",
                 S::BucketListRequest { .. } => "S3BucketListRequest",
                 S::BucketListResponse { .. } => "S3BucketListResponse",
                 S::BucketCreateRequest { .. } => "S3BucketCreateRequest",
@@ -3570,6 +3730,13 @@ pub(crate) fn test_handler_context(
         org_context,
     }
 }
+
+#[cfg(test)]
+mod access_log_tests;
+#[cfg(test)]
+mod ready_roles_tests;
+#[cfg(test)]
+mod unreadable_rights_tests;
 
 #[cfg(test)]
 mod wire_name_guard {
@@ -3807,7 +3974,7 @@ mod tests {
             state,
             org_context: None,
         };
-        assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_err());
+        assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_err());
         let change = |current: &str, new: &str| MessageBody::AuthPasswordChangeRequest {
             current_password: current.into(),
             new_password: new.into(),
@@ -3836,19 +4003,19 @@ mod tests {
             "repl-pw8",
             &user.password_hash
         ));
-        assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_err());
+        assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_err());
         if let SessionAuth::UserSession { role, .. } = &mut ctx.session {
             *role = Some("user".into());
         }
-        assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_ok());
+        assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_ok());
         ctx.state.db.write().unwrap().execute(
             "UPDATE user_accounts SET password_hash = '!synced-account-no-local-password!', must_change_password = 1 WHERE id = ?1", [&id],
         ).unwrap();
-        assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_err());
+        assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_err());
         crate::code_studio::remote_proxy::with_remote_origin(
             "verified-test-assertion".into(),
             async {
-                assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_ok());
+                assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_ok());
             },
         )
         .await;
@@ -3858,7 +4025,7 @@ mod tests {
         crate::code_studio::remote_proxy::with_remote_origin(
             "verified-test-assertion".into(),
             async {
-                assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_err());
+                assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_err());
             },
         )
         .await;

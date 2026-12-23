@@ -51,7 +51,7 @@ id = "vm.read"
 display_name = "View machines"
 description = "Browse hosts, machines, containers and jobs of this environment."
 risk = "low"
-default = "allow"
+default = "deny"
 
 [[permission]]
 id = "vm.operate"

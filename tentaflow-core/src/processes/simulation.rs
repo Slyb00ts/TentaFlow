@@ -1864,6 +1864,11 @@ impl SimulationStore {
                 .any(|id| id == &self.actor.user_id),
             "actor is outside the captured simulation ACL"
         );
+        let context = repository::task_context_on(&self.conn, &snapshot.instance.instance_id, task_id)?;
+        let outputs = match &context {
+            Some(context) => super::human_tasks::simulated_result(context, &outputs)?,
+            None => outputs,
+        };
         let now = self.clock.next_time()?;
         self.prepare_ids();
         let command_id = self.next_id("command");

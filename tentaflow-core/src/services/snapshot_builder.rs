@@ -12,6 +12,7 @@ use anyhow::Result;
 use rusqlite::Connection;
 use tentaflow_protocol::{KeyValue, RequestTimeParameters, ServiceInfo, ServiceModelEntry};
 
+use crate::services::cpu_limit;
 use crate::services_repo;
 
 /// Wyciagniecie typed `request_time_parameters` z `services.config_json`.
@@ -104,13 +105,14 @@ pub fn project_service_row(
     let gpu_selection = gpu_selection_summary(&svc.config_json);
     let (max_concurrent, timeout_ms) =
         crate::services::supervisor::configured_limits(&svc.config_json);
+    let config: serde_json::Value = serde_json::from_str(&svc.config_json).unwrap_or_default();
+    let cpu_cores = cpu_limit::configured(&svc.engine_id, svc.deploy_method, &config);
+    let cpu_cores_max = cpu_limit::most(&svc.engine_id, svc.deploy_method, &config);
     // The `_distributed` block's deployment id and coordinator travel in mesh
     // snapshots (both empty for ordinary services), so a stop/delete of a
     // member row on ANY dashboard can reach the whole cluster and the node
     // holding its record (ClusterDeployStopRequest).
-    let distributed = serde_json::from_str::<serde_json::Value>(&svc.config_json)
-        .ok()
-        .and_then(|v| v.get("_distributed").cloned());
+    let distributed = config.get("_distributed").cloned();
     let distributed_field = |key: &str| {
         distributed
             .as_ref()
@@ -173,6 +175,8 @@ pub fn project_service_row(
         limits_editable: true,
         max_concurrent,
         timeout_ms,
+        cpu_cores,
+        cpu_cores_max,
         cluster_deployment_id,
         cluster_coordinator_node_id,
     })

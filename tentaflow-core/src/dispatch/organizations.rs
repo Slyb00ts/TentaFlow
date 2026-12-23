@@ -167,6 +167,7 @@ fn not_found() -> ProtocolError {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ProtocolError> + Send + 'static,
 ) -> Result<T, ProtocolError> {
+    let work = crate::audit::client::carry(work);
     tokio::task::spawn_blocking(work).await.map_err(internal)?
 }
 
@@ -413,7 +414,10 @@ fn recall_finished(db: &DbPool, mut nodes: Vec<Node>) -> anyhow::Result<Vec<Node
 }
 
 /// `(id, name, last seen)` of the paired nodes that share the organizations.
-fn other_nodes(state: &AppState, here: &str) -> anyhow::Result<Vec<(String, String, Option<i64>)>> {
+pub(super) fn other_nodes(
+    state: &AppState,
+    here: &str,
+) -> anyhow::Result<Vec<(String, String, Option<i64>)>> {
     use tentaflow_protocol::environment::NodeEnvironment;
     let environment = crate::services::environment::try_node_environment(&state.db)?;
     let mut nodes = Vec::new();
@@ -1170,7 +1174,8 @@ async fn remove_member(
 ) -> Result<(), ProtocolError> {
     // The page would lose the organization it works in; another administrator
     // can do it, or the command line.
-    if actor(ctx)? == user_id {
+    let removed_by = actor(ctx)?;
+    if removed_by == user_id {
         return Err(ProtocolError::new(
             ProtocolErrorCode::Conflict,
             "organizations.member_self: you cannot remove yourself",
@@ -1183,7 +1188,7 @@ async fn remove_member(
     );
     blocking(move || {
         in_use(&db, &id)?;
-        org::remove_membership(&db, &id, &user).map_err(internal)?;
+        org::remove_membership(&db, &id, &user, Some(&removed_by)).map_err(internal)?;
         Ok(())
     })
     .await

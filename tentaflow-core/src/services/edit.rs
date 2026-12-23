@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 
 use crate::db::DbPool;
 use crate::deploy::launch_dialect::{apply_service_tuning, ServiceTuningPatch};
+use crate::services::cpu_limit;
 use crate::services_repo::services::{self, ServiceRow, ServiceStatus};
 
 /// Config keys that apply without a restart.
@@ -22,6 +23,8 @@ pub struct ServiceEdit {
     /// `Some(0)` clears the limit.
     pub max_concurrent: Option<u32>,
     pub timeout_ms: Option<u32>,
+    /// `Some(0)` leaves the processor cores to the engine again.
+    pub cpu_cores: Option<u32>,
 }
 
 impl ServiceEdit {
@@ -49,8 +52,8 @@ pub struct EditApplied {
     pub before: ServiceRow,
     /// The config as stored.
     pub config_json: String,
-    /// Something other than the two limit keys changed (config, pinned or
-    /// paused). Only such an edit can ask for a restart.
+    /// Something other than the two limit keys changed (config with the
+    /// processor cores, pinned or paused). Only such an edit can ask for a restart.
     pub changed_beyond_limits: bool,
 }
 
@@ -117,8 +120,12 @@ pub fn apply_edit(
         // builds argv from that string, so scalar-only edits would be inert.
         apply_service_tuning(&before.engine_id, cfg_obj, &edit.tuning);
         services::merge_service_limits(cfg_obj, edit.max_concurrent, edit.timeout_ms);
+        if let Some(cores) = edit.cpu_cores {
+            cpu_limit::set(&before.engine_id, before.deploy_method, &mut cfg, cores)
+                .map_err(EditError::Invalid)?;
+        }
 
-        let changed_beyond_limits = comparable(cfg_obj) != config_before
+        let changed_beyond_limits = cfg.as_object().map(comparable) != Some(config_before)
             || edit.pinned.is_some_and(|p| p != before.pinned)
             || edit.paused.is_some_and(|p| p != before.paused);
 
@@ -143,4 +150,38 @@ pub fn apply_edit(
         crate::services::supervisor::apply_limits_from_row(db, local_node_id, service_id);
     }
     Ok(applied)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processor_cores_ask_for_a_restart_and_a_refused_edit_writes_nothing() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        db.write()
+            .unwrap()
+            .execute_batch(
+                r#"INSERT INTO services (id, engine_id, category, display_name, deploy_method, transport, status, config_json)
+                VALUES (1, 'llama-cpp', 'llm', 'a', 'native_embedded', 'embedded', 'running', '{}'),
+                       (2, 'vllm', 'llm', 'b', 'native_python_bundle', 'http_direct', 'running', '{}');"#,
+            )
+            .unwrap();
+        let cores = |service, cores| {
+            let edit = ServiceEdit {
+                cpu_cores: Some(cores),
+                ..Default::default()
+            };
+            apply_edit(&db, "node", service, &edit)
+        };
+        assert!(!cores(1, 0).unwrap().restart_wanted(true));
+        let applied = cores(1, 1).unwrap();
+        assert!(applied.restart_wanted(true) && !applied.restart_wanted(false));
+        assert_eq!(applied.config_json, r#"{"parameters":{"threads":1}}"#);
+        assert_eq!(cpu_limit::of_service(&db, 1), Some(1));
+
+        assert!(matches!(cores(1, u32::MAX), Err(EditError::Invalid(_))));
+        assert!(matches!(cores(2, 1), Err(EditError::Invalid(_))));
+        assert_eq!(cpu_limit::of_service(&db, 1), Some(1));
+    }
 }

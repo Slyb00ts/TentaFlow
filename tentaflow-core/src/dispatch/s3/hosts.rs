@@ -30,6 +30,11 @@ fn require_host_admin(ctx: &HandlerContext, instance_id: &str) -> Result<(), Pro
         })
 }
 
+/// [`require_host_admin`] as an answer.
+pub(super) fn administers_hosts(ctx: &HandlerContext, instance_id: &str) -> bool {
+    require_host_admin(ctx, instance_id).is_ok()
+}
+
 /// The refusal of settings, with the reason the console words.
 fn settings_refused(e: anyhow::Error) -> ProtocolError {
     let refused = ProtocolError::bad_request(format!("{e:#}"));

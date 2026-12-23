@@ -10,7 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tentaflow_protocol::processes::{
     ActivityOutcome, ActivityResult, PinnedFlowInfo, ServiceImplementationKind, ProcessCallPinInfo, ProcessCallStatus, ProcessCallSummary,
-    ProcessCallActivity, ProcessCallTarget, ProcessDefinition, ProcessDefinitionSummary, ProcessEvent, ProcessEventRaceStatus,
+    ProcessCallActivity, ProcessCallTarget, ProcessDefinition, ProcessDefinitionActivity, ProcessDefinitionSummary, ProcessEvent, ProcessEventRaceStatus,
     ProcessEventRaceSummary, ProcessIncident, ProcessIncidentAttempts, ProcessIncidentRetry, ProcessIncidentSelection, ProcessInstance,
     ProcessInstanceAccess, ProcessInstanceListScope, ProcessInstancePageInfo,
     ProcessInstancePageRequest, ProcessInstanceStatus, ProcessInstanceSummary,
@@ -23,12 +23,13 @@ use tentaflow_protocol::processes::{
     ProcessRepetitionOccurrenceSummary, ProcessRepetitionValueKind, ProcessActivityResultOrigin,
     ProcessScopeSummary, ProcessSubscriptionKind, ProcessSubscriptionStatus,
     ProcessSubscriptionSummary, ProcessTerminalError, ProcessTimerKind, ProcessTimerSpec,
-    ProcessTimerStatus, ProcessTimerSummary, ProcessUserTask, ProcessUserTaskInput,
+    ProcessTimerStatus, ProcessTimerSummary, ProcessUserTask, ProcessUserTaskWork, ProcessUserTaskInput,
     ProcessUserTaskInputValue, ProcessUserTaskKind, ProcessUserTaskStatus,
     ProcessUserTaskSummary, ProcessVersion, ProcessVersionSummary,
 };
 use uuid::Uuid;
 
+use super::human_tasks::{OrgDay, Reader, TaskContext};
 use super::retry_class::{classify_code, RetryClass};
 use super::model::{
     retry_delay_seconds, starter_model, validate_model, validate_variables, GatewayKind,
@@ -80,36 +81,53 @@ impl std::fmt::Display for ProcessOperationDenied {
 impl std::error::Error for ProcessOperationDenied {}
 
 /// Which grounds of reading count. Everything that authorizes a mutation or a
-/// message keeps to the participants; only the monitor read paths widen it.
+/// message keeps to the participants. `TaskPeople` adds whoever the people
+/// settings of a task gave a part in it; the monitor read paths widen it more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AccessReach {
     Participants,
+    TaskPeople,
     Observers,
 }
 
-trait InstanceAccessRights {
-    fn is_initiator(self) -> bool;
+/// On what ground an instance is read, and whether its values are shown.
+#[derive(Debug, Clone, Copy)]
+struct InstanceReader {
+    access: ProcessInstanceAccess,
+    /// Variable values and event data are shown. A monitor sees names and
+    /// types; so does a person of a task, who reads the values through the
+    /// fields that task shows them.
+    values: bool,
+}
+
+impl InstanceReader {
+    fn of(access: ProcessInstanceAccess) -> Self {
+        Self { access, values: access != ProcessInstanceAccess::Monitor }
+    }
+    fn task_person() -> Self {
+        Self { access: ProcessInstanceAccess::Assignee, values: false }
+    }
+    fn is_initiator(self) -> bool {
+        self.access == ProcessInstanceAccess::Initiator
+    }
     /// Retrying acts in the initiator's name; the owner of the definition may
     /// ask for it, a participant or a monitor may not.
-    fn may_retry(self) -> bool;
-    /// Variable values and event data are shown; a monitor sees names and types.
-    fn sees_values(self) -> bool;
-}
-
-impl InstanceAccessRights for ProcessInstanceAccess {
-    fn is_initiator(self) -> bool {
-        self == ProcessInstanceAccess::Initiator
-    }
     fn may_retry(self) -> bool {
-        matches!(self, ProcessInstanceAccess::Initiator | ProcessInstanceAccess::Owner)
+        matches!(self.access, ProcessInstanceAccess::Initiator | ProcessInstanceAccess::Owner)
+    }
+    fn may_send_message(self) -> bool {
+        self.values
+            && matches!(
+                self.access,
+                ProcessInstanceAccess::Initiator | ProcessInstanceAccess::Assignee
+            )
     }
     fn sees_values(self) -> bool {
-        self != ProcessInstanceAccess::Monitor
+        self.values
     }
 }
 
-/// Filters of the instance list. `Default` is every instance the caller
-/// started or holds a task of.
+/// Filters of the instance list. `Default` is every instance the caller may read.
 #[derive(Debug, Clone, Default)]
 pub struct InstanceFilter {
     pub definition_id: Option<String>,
@@ -3021,14 +3039,14 @@ fn repetition_claim_context_hash(context: &Value) -> Result<String> {
     Ok(hex::encode(hash.finalize()))
 }
 
-fn actor_active_on(conn: &Connection, actor: &ProcessActor) -> Result<bool> {
+pub(super) fn actor_active_on(conn: &Connection, actor: &ProcessActor) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM user_accounts u JOIN org_memberships m ON m.user_id=u.id JOIN organizations o ON o.org_id=m.org_id WHERE u.id=?1 AND m.org_id=?2 AND u.is_active=1 AND o.status='active')",
         params![actor.user_id, actor.org_id], |row| row.get(0),
     )?)
 }
 
-fn require_actor(conn: &Connection, actor: &ProcessActor) -> Result<()> {
+pub(super) fn require_actor(conn: &Connection, actor: &ProcessActor) -> Result<()> {
     if !actor_active_on(conn, actor)? {
         return Err(ProcessAuthorityDenied(
             "process actor is not active in the current organization",
@@ -3042,6 +3060,17 @@ fn actor_owns_on(conn: &Connection, actor: &ProcessActor, definition_id: &str) -
         "SELECT EXISTS(SELECT 1 FROM bpmn_definitions WHERE definition_id=?1 AND org_id=?2 AND owner_user_id=?3)",
         params![definition_id, actor.org_id, actor.user_id], |row| row.get(0),
     )?)
+}
+
+/// Running a process, as opposed to editing it: also open to whoever an
+/// administrator let run it by binding it to an application form.
+fn require_runner(conn: &Connection, actor: &ProcessActor, definition_id: &str) -> Result<()> {
+    if !actor_owns_on(conn, actor, definition_id)?
+        && !super::app_forms::definition_runs_for_on(conn, actor, definition_id)?
+    {
+        return Err(ProcessAuthorityDenied("process definition not found").into());
+    }
+    Ok(())
 }
 
 fn require_owner(conn: &Connection, actor: &ProcessActor, definition_id: &str) -> Result<()> {
@@ -3070,14 +3099,14 @@ pub(super) fn require_source_current(
     flow_id: &str,
     expected: Option<&PinnedServiceSnapshot>,
 ) -> Result<()> {
-    let role: String = conn
-        .query_row(
-            "SELECT role FROM user_accounts WHERE id=?1 AND is_active=1",
-            [&actor.user_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or(ProcessAuthorityDenied("process actor is inactive"))?;
+    let active: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_accounts WHERE id=?1 AND is_active=1)",
+        [&actor.user_id],
+        |row| row.get(0),
+    )?;
+    if !active {
+        return Err(ProcessAuthorityDenied("process actor is inactive").into());
+    }
     if let Some(node_type) = tentaflow_protocol::processes::parse_block_source_ref(flow_id) {
         // A block has no row to look up: it is current while it is still on the
         // allow-list, and (at publication) while the pin is exactly the graph
@@ -3142,13 +3171,7 @@ pub(super) fn require_source_current(
         )
         .optional()?
         .ok_or(ProcessAuthorityDenied("source flow is no longer active"))?;
-    if !crate::db::repository::resource_permissions::check_default_allow(
-            conn,
-            "flow",
-            flow_id,
-            &actor.user_id,
-            &role
-        )? {
+    if !crate::auth::acl::may_use_flow(conn, &actor.user_id, flow_id, None)? {
         return Err(ProcessAuthorityDenied(
             "process actor no longer has source flow access",
         ).into());
@@ -3167,9 +3190,9 @@ pub(super) fn require_source_current(
     Ok(())
 }
 
-/// Whether the actor's role holds `processes.monitor`. Read from the stored
-/// role, not from a caller-supplied flag, so the repository decides by itself.
-fn actor_monitors_on(conn: &Connection, actor: &ProcessActor) -> Result<bool> {
+/// Whether the actor's role holds the permission. Read from the stored role,
+/// not from a caller-supplied flag, so the repository decides by itself.
+fn actor_holds_on(conn: &Connection, actor: &ProcessActor, permission: &str) -> Result<bool> {
     let permissions: Option<String> = conn
         .query_row(
             "SELECT r.permissions_json FROM org_memberships m JOIN roles r ON r.role_id=m.role_id WHERE m.user_id=?1 AND m.org_id=?2",
@@ -3179,18 +3202,36 @@ fn actor_monitors_on(conn: &Connection, actor: &ProcessActor) -> Result<bool> {
         .optional()?;
     Ok(permissions
         .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
-        .is_some_and(|list| list.iter().any(|permission| permission == "processes.monitor")))
+        .is_some_and(|list| list.iter().any(|held| held == permission)))
+}
+
+fn actor_monitors_on(conn: &Connection, actor: &ProcessActor) -> Result<bool> {
+    actor_holds_on(conn, actor, "processes.monitor")
+}
+
+pub(super) fn actor_administers_on(conn: &Connection, actor: &ProcessActor) -> Result<bool> {
+    actor_holds_on(conn, actor, "org.admin")
+}
+
+/// Whether the actor minds the tasks of a process nobody can do: its owner or
+/// an administrator of the organization.
+pub(super) fn minds_task_queue_on(
+    conn: &Connection,
+    actor: &ProcessActor,
+    owner_user_id: &str,
+) -> Result<bool> {
+    Ok(actor.user_id == owner_user_id || actor_administers_on(conn, actor)?)
 }
 
 /// The one gate for reading an instance: initiator, then owner of the
-/// definition, then holder of a task, then monitor. A caller with none of them
+/// definition, then holder of a task, then a person of a task, then monitor. A caller with none of them
 /// gets the answer of an instance that does not exist.
 fn instance_access_on(
     conn: &Connection,
     actor: &ProcessActor,
     instance_id: &str,
     reach: AccessReach,
-) -> Result<ProcessInstanceAccess> {
+) -> Result<InstanceReader> {
     let row: Option<(String, String)> = conn
         .query_row(
             "SELECT i.initiator_user_id,d.owner_user_id FROM bpmn_instances i JOIN bpmn_definitions d ON d.definition_id=i.definition_id WHERE i.instance_id=?1 AND i.org_id=?2",
@@ -3200,10 +3241,18 @@ fn instance_access_on(
         .optional()?;
     let (initiator, owner) = row.ok_or(ProcessAuthorityDenied("process instance not found"))?;
     if initiator == actor.user_id {
-        return Ok(ProcessInstanceAccess::Initiator);
+        // Somebody who started a case from an application form reads its values in
+        // the form, where the process says what they see; here they get the path.
+        if reach == AccessReach::Observers
+            && owner != initiator
+            && super::app_forms::has_record_on(conn, instance_id)?
+        {
+            return Ok(InstanceReader::task_person());
+        }
+        return Ok(InstanceReader::of(ProcessInstanceAccess::Initiator));
     }
     if reach == AccessReach::Observers && owner == actor.user_id {
-        return Ok(ProcessInstanceAccess::Owner);
+        return Ok(InstanceReader::of(ProcessInstanceAccess::Owner));
     }
     let assigned: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM bpmn_user_tasks WHERE instance_id=?1 AND assignee_user_id=?2)",
@@ -3211,12 +3260,23 @@ fn instance_access_on(
         |row| row.get(0),
     )?;
     if assigned {
-        return Ok(ProcessInstanceAccess::Assignee);
+        return Ok(InstanceReader::of(ProcessInstanceAccess::Assignee));
+    }
+    if reach != AccessReach::Participants
+        && super::human_tasks::reads_instance_on(conn, instance_id, &actor.user_id)?
+    {
+        return Ok(InstanceReader::task_person());
     }
     if reach == AccessReach::Observers && actor_monitors_on(conn, actor)? {
-        return Ok(ProcessInstanceAccess::Monitor);
+        return Ok(InstanceReader::of(ProcessInstanceAccess::Monitor));
     }
     Err(ProcessAuthorityDenied("process instance not found").into())
+}
+
+/// A caller of a command on one task: a participant or a person of a task.
+/// What they may do with it is decided by the task.
+fn require_task_reader(conn: &Connection, actor: &ProcessActor, instance_id: &str) -> Result<()> {
+    instance_access_on(conn, actor, instance_id, AccessReach::TaskPeople).map(|_| ())
 }
 
 /// `true` when the actor started the instance; a holder of one of its tasks
@@ -3243,8 +3303,8 @@ pub(super) fn incident_notice_reader_on(
         return Ok(false);
     }
     match instance_access_on(conn, &actor, instance_id, AccessReach::Observers) {
-        Ok(access) => Ok(matches!(
-            access,
+        Ok(reader) => Ok(matches!(
+            reader.access,
             ProcessInstanceAccess::Initiator | ProcessInstanceAccess::Owner
         )),
         Err(error) if error.downcast_ref::<ProcessAuthorityDenied>().is_some() => Ok(false),
@@ -3252,7 +3312,7 @@ pub(super) fn incident_notice_reader_on(
     }
 }
 
-fn command_replay<T: for<'de> Deserialize<'de>>(
+pub(super) fn command_replay<T: for<'de> Deserialize<'de>>(
     tx: &Transaction<'_>,
     actor: &ProcessActor,
     stamp: &CommandStamp,
@@ -3276,7 +3336,7 @@ fn command_replay<T: for<'de> Deserialize<'de>>(
     Ok(None)
 }
 
-fn store_command<T: Serialize>(
+pub(super) fn store_command<T: Serialize>(
     tx: &Transaction<'_>,
     actor: &ProcessActor,
     stamp: &CommandStamp,
@@ -3309,7 +3369,7 @@ fn definition_on(conn: &Connection, definition_id: &str) -> Result<ProcessDefini
     Ok(definition)
 }
 
-fn page(offset: u32, limit: u32) -> Result<()> {
+pub(super) fn page(offset: u32, limit: u32) -> Result<()> {
     ensure!(
         (1..=100).contains(&limit) && offset <= 100_000,
         "process page is out of bounds"
@@ -3317,7 +3377,7 @@ fn page(offset: u32, limit: u32) -> Result<()> {
     Ok(())
 }
 
-fn read_snapshot<T>(pool: &DbPool, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+pub(super) fn read_snapshot<T>(pool: &DbPool, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
     let conn = pool.read()?;
     let tx = conn.unchecked_transaction()?;
     let result = read(&tx)?;
@@ -3339,7 +3399,7 @@ pub fn list_definitions(
             params![actor.org_id, actor.user_id],
             |row| row.get(0),
         )?;
-        let mut stmt = conn.prepare("SELECT definition_id,name,description,owner_user_id,draft_revision,published_version,archived,model_json FROM bpmn_definitions WHERE org_id=?1 AND owner_user_id=?2 ORDER BY updated_at_ms DESC,definition_id DESC LIMIT ?3 OFFSET ?4")?;
+        let mut stmt = conn.prepare("SELECT d.definition_id,d.name,d.description,d.owner_user_id,d.draft_revision,d.published_version,d.archived,d.model_json,v.published_at_ms,COALESCE(v.model_json<>d.model_json,0),(SELECT COUNT(*) FROM bpmn_instances i WHERE i.definition_id=d.definition_id AND i.status NOT IN ('completed','cancelled','error')) FROM bpmn_definitions d LEFT JOIN bpmn_versions v ON v.definition_id=d.definition_id AND v.version=d.published_version WHERE d.org_id=?1 AND d.owner_user_id=?2 ORDER BY d.updated_at_ms DESC,d.definition_id DESC LIMIT ?3 OFFSET ?4")?;
         let definitions = stmt
             .query_map(params![actor.org_id, actor.user_id, limit, offset], |row| {
                 Ok((
@@ -3352,6 +3412,11 @@ pub fn list_definitions(
                         published_version: row.get(5)?,
                         archived: row.get(6)?,
                         calendar_pin_state: None,
+                        activity: Some(ProcessDefinitionActivity {
+                            published_at_ms: row.get(8)?,
+                            changed_since_publish: row.get(9)?,
+                            open_instances: row.get(10)?,
+                        }),
                     },
                     row.get::<_, String>(7)?,
                 ))
@@ -3708,7 +3773,7 @@ fn require_call_version_on(
     new_admission: bool,
 ) -> Result<()> {
     require_actor(conn, actor)?;
-    require_owner(conn, actor, &version.definition_id)?;
+    require_runner(conn, actor, &version.definition_id)?;
     if new_admission && definition_on(conn, &version.definition_id)?.archived {
         return Err(CallTransitionRejected("called process definition is archived").into());
     }
@@ -4013,7 +4078,7 @@ fn model_on(conn: &Connection, definition_id: &str, version: u32) -> Result<Proc
 fn version_on(conn: &Connection, definition_id: &str, version: u32) -> Result<ProcessVersion> {
     let call_activities = call_pins_on(conn, definition_id, version)?;
     conn.query_row(
-        "SELECT model_json,published_at_ms,published_by,model_sha256,service_snapshots_json FROM bpmn_versions WHERE definition_id=?1 AND version=?2",
+        "SELECT model_json,published_at_ms,published_by,model_sha256,service_snapshots_json,note FROM bpmn_versions WHERE definition_id=?1 AND version=?2",
         params![definition_id, version],
         |row| {
             let model_json: String = row.get(0)?;
@@ -4021,7 +4086,7 @@ fn version_on(conn: &Connection, definition_id: &str, version: u32) -> Result<Pr
             let model: ProcessModel = serde_json::from_str(&model_json).map_err(|error| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error)))?;
             let snapshots: Vec<PinnedServiceSnapshot> = serde_json::from_str(&snapshots_json).map_err(|error| rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, Box::new(error)))?;
             Ok(ProcessVersion { definition_id: definition_id.to_string(), version, model,
-                published_at_ms: row.get(1)?, published_by: row.get(2)?, model_sha256: row.get(3)?,
+                published_at_ms: row.get(1)?, published_by: row.get(2)?, model_sha256: row.get(3)?, note: row.get(5)?,
                 service_flows: snapshots.into_iter().map(|snapshot| snapshot.info).collect(), call_activities:call_activities.clone() })
         },
     ).map_err(Into::into)
@@ -4043,7 +4108,7 @@ pub fn list_versions(
             [definition_id],
             |row| row.get(0),
         )?;
-        let mut stmt = conn.prepare("SELECT version,published_at_ms,published_by,model_sha256 FROM bpmn_versions WHERE definition_id=?1 ORDER BY version DESC LIMIT ?2 OFFSET ?3")?;
+        let mut stmt = conn.prepare("SELECT version,published_at_ms,published_by,model_sha256,note FROM bpmn_versions WHERE definition_id=?1 ORDER BY version DESC LIMIT ?2 OFFSET ?3")?;
         let versions = stmt
             .query_map(params![definition_id, limit, offset], |row| {
                 Ok(ProcessVersionSummary {
@@ -4052,6 +4117,7 @@ pub fn list_versions(
                     published_at_ms: row.get(1)?,
                     published_by: row.get(2)?,
                     model_sha256: row.get(3)?,
+                    note: row.get(4)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -4085,7 +4151,7 @@ pub(crate) fn capture_simulation_source(
     pool: &DbPool,
     actor: &ProcessActor,
     definition_id: &str,
-    version_number: u32,
+    version_number: Option<u32>,
     selected_process_id: &str,
     start_node_id: &str,
     variables: &Value,
@@ -4093,26 +4159,18 @@ pub(crate) fn capture_simulation_source(
     horizon_ms: i64,
     tick_duration_ms: i64,
 ) -> Result<AuthenticatedSimulationSource> {
-    read_snapshot(pool, |conn| {
-        require_actor(conn, actor)?;
-        require_owner(conn, actor, definition_id)?;
-        let definition = definition_on(conn, definition_id)?;
-        ensure!(
-            !definition.archived && definition.published_version == Some(version_number),
-            "simulation requires the current published process version"
-        );
-        let version = version_on(conn, definition_id, version_number)?;
-        require_version_execution_on(conn, actor, definition_id, version_number)?;
-        let call_closure = simulation_call_closure_on(conn, actor, &version)?;
+    let source = |conn: &Connection, definition: &ProcessDefinition, version: &ProcessVersion| {
+        require_version_execution_on(conn, actor, definition_id, version.version)?;
+        let call_closure = simulation_call_closure_on(conn, actor, version)?;
         let body = super::model::selected_body(&version.model, selected_process_id, &[])?;
         let start = body
             .nodes
             .iter()
             .find(|node| node.id == start_node_id)
-            .context("simulation Start is absent from the published process body")?;
+            .context("simulation Start is absent from the process body")?;
         ensure!(
             matches!(&start.kind, ProcessNodeKind::Start),
-            "simulation requires a plain published Start node"
+            "simulation requires a plain Start node"
         );
         let mut permitted_user_ids = vec![definition.owner_user_id.clone()];
         for node in super::model::all_nodes(&version.model) {
@@ -4149,7 +4207,7 @@ pub(crate) fn capture_simulation_source(
             &definition.owner_user_id,
             definition_id,
             &definition.name,
-            version_number,
+            version.version,
             &version.model,
             &version.model_sha256,
             selected_process_id,
@@ -4161,7 +4219,45 @@ pub(crate) fn capture_simulation_source(
             tick_duration_ms,
             call_closure,
         )
+    };
+    let Some(version_number) = version_number else {
+        // The draft is pinned by the publication code itself, in a transaction that
+        // never commits: a trial resolves its calls exactly as the version would.
+        let mut conn = pool.write()?;
+        let tx = conn.transaction()?;
+        require_actor(&tx, actor)?;
+        require_owner(&tx, actor, definition_id)?;
+        let definition = definition_on(&tx, definition_id)?;
+        ensure!(!definition.archived, "an archived process cannot be simulated");
+        let model = publishable_model(&definition.model, Some(true))?;
+        let model_json = json(&model)?;
+        let version = draft_version_number(&definition)?;
+        tx.execute(
+            "INSERT INTO bpmn_versions(definition_id,version,model_json,model_sha256,service_snapshots_json,published_at_ms,published_by) VALUES(?1,?2,?3,?4,'[]',?5,?6)",
+            params![definition_id, version, model_json, hex::encode(Sha256::digest(model_json.as_bytes())), now_ms()?, actor.user_id],
+        )?;
+        publish_call_pins_on(&tx, actor, definition_id, version, &model, &model_json, "[]")?;
+        let version = version_on(&tx, definition_id, version)?;
+        let captured = source(&tx, &definition, &version)?;
+        tx.rollback()?;
+        return Ok(captured);
+    };
+    read_snapshot(pool, |conn| {
+        require_actor(conn, actor)?;
+        require_owner(conn, actor, definition_id)?;
+        let definition = definition_on(conn, definition_id)?;
+        ensure!(
+            !definition.archived && definition.published_version == Some(version_number),
+            "simulation requires the current published process version"
+        );
+        source(conn, &definition, &version_on(conn, definition_id, version_number)?)
     })
+}
+
+/// The number the draft would be published under. A simulation pinned to it runs
+/// the draft: no version has that number until the next publication.
+fn draft_version_number(definition: &ProcessDefinition) -> Result<u32> {
+    definition.published_version.unwrap_or(0).checked_add(1).context("process version overflow")
 }
 
 fn call_pin_rows_on(
@@ -4331,6 +4427,15 @@ pub(crate) fn authorize_simulation_action(
             "simulation source belongs to another organization"
         );
         let definition = definition_on(conn, &source.definition_id)?;
+        if !definition.archived && source.version == draft_version_number(&definition)? {
+            // A draft belongs to its owner alone, and the run holds its own copy of
+            // it: editing the draft meanwhile takes nothing away from the trial.
+            ensure!(
+                actor.user_id == definition.owner_user_id,
+                "simulation actor is no longer permitted by the published process ACL"
+            );
+            return Ok(simulation_action(source, actor));
+        }
         ensure!(
             !definition.archived && definition.published_version == Some(source.version),
             "simulation source is no longer the current published process version"
@@ -4376,14 +4481,18 @@ pub(crate) fn authorize_simulation_action(
             permitted.contains(actor.user_id.as_str()),
             "simulation actor is no longer permitted by the published process ACL"
         );
-        Ok(AuthenticatedSimulationAction::from_live(
-            &source.simulation_id,
-            actor,
-            &source.definition_id,
-            source.version,
-            &source.model_sha256,
-        ))
+        Ok(simulation_action(source, actor))
     })
+}
+
+fn simulation_action(source: &SimulationSourcePin, actor: &ProcessActor) -> AuthenticatedSimulationAction {
+    AuthenticatedSimulationAction::from_live(
+        &source.simulation_id,
+        actor,
+        &source.definition_id,
+        source.version,
+        &source.model_sha256,
+    )
 }
 
 /// Authorizes cleanup of a detached simulation from the live actor identity.
@@ -4413,7 +4522,7 @@ pub(crate) fn authorize_simulation_release(
 
 /// Reports whether a retained private run can still be authorized by anyone: its
 /// owner is an active member of the organization and its pinned version is still
-/// the published, unarchived one with the same model digest. A run for which this
+/// the published, unarchived one with the same model digest, or the owner's draft. A run for which this
 /// is false only consumes the node-wide pool, so the registry reclaims it.
 pub(crate) fn simulation_source_is_live(
     pool: &DbPool,
@@ -4442,7 +4551,13 @@ pub(crate) fn simulation_source_is_live(
             return Ok(false);
         }
         let definition = definition_on(conn, definition_id)?;
-        if definition.archived || definition.published_version != Some(version) {
+        if definition.archived {
+            return Ok(false);
+        }
+        if version == draft_version_number(&definition)? {
+            return Ok(definition.owner_user_id == owner_user_id);
+        }
+        if definition.published_version != Some(version) {
             return Ok(false);
         }
         Ok(version_on(conn, definition_id, version)?.model_sha256 == model_sha256)
@@ -4624,24 +4739,13 @@ pub(crate) fn install_simulation_source(
         .context("commit private published process source")?;
     Ok(())
 }
-pub fn publish_definition(
-    pool: &DbPool,
-    actor: &ProcessActor,
-    stamp: &CommandStamp,
-    definition_id: &str,
-    expected_revision: u64,
-    snapshots: &[PinnedServiceSnapshot],
-    repin_calendar: Option<bool>,
-) -> Result<(ProcessDefinition, ProcessVersion)> {
-    if let Some(result) = replay_definition_publication(pool, actor, stamp, definition_id)? {
-        return Ok(result);
-    }
-    let (original, _) = get_definition(pool, actor, definition_id)?;
-    ensure!(
-        !original.archived && original.draft_revision == expected_revision,
-        "process draft revision conflict or archived definition"
-    );
-    let mut prepared_model = original.model.clone();
+/// One sentence of the version history.
+const MAX_VERSION_NOTE_CHARS: usize = 500;
+
+/// The draft as a version would hold it: its calendar pinned to today's data and
+/// the whole model checked.
+fn publishable_model(draft: &ProcessModel, repin_calendar: Option<bool>) -> Result<ProcessModel> {
+    let mut prepared_model = draft.clone();
     let state = super::calendar::calendar_pin_state(&prepared_model)?;
     if state == Some(tentaflow_protocol::processes::ProcessCalendarPinState::Stale) {
         ensure!(
@@ -4663,6 +4767,33 @@ pub fn publish_definition(
         }
     }
     validate_model(&prepared_model)?;
+    Ok(prepared_model)
+}
+
+pub fn publish_definition(
+    pool: &DbPool,
+    actor: &ProcessActor,
+    stamp: &CommandStamp,
+    definition_id: &str,
+    expected_revision: u64,
+    snapshots: &[PinnedServiceSnapshot],
+    repin_calendar: Option<bool>,
+    note: &str,
+) -> Result<(ProcessDefinition, ProcessVersion)> {
+    let note = note.trim();
+    ensure!(
+        note.chars().count() <= MAX_VERSION_NOTE_CHARS && !note.chars().any(char::is_control),
+        "publication note must be one line of at most 500 characters"
+    );
+    if let Some(result) = replay_definition_publication(pool, actor, stamp, definition_id)? {
+        return Ok(result);
+    }
+    let (original, _) = get_definition(pool, actor, definition_id)?;
+    ensure!(
+        !original.archived && original.draft_revision == expected_revision,
+        "process draft revision conflict or archived definition"
+    );
+    let prepared_model = publishable_model(&original.model, repin_calendar)?;
     let model_json = json(&prepared_model)?;
     ensure!(
         model_json.len() <= MAX_MODEL_BYTES,
@@ -4704,6 +4835,8 @@ pub fn publish_definition(
                 == Some(tentaflow_protocol::processes::ProcessCalendarPinState::Current),
         "publication needs a Current verified calendar pin"
     );
+    super::human_tasks::spec::check_references_on(&tx, &actor.org_id, &prepared_model)?;
+    super::app_forms::check_model_on(&tx, &prepared_model)?;
     let mut service_nodes = HashSet::new();
     // The node ids that ask for a machine verification, with the reference the
     // verifier's pin must carry and the kind of source it is.
@@ -4796,15 +4929,11 @@ pub fn publish_definition(
                 &snapshot.graph_json, result_expression.as_deref())?;
         }
     }
-    let version = definition
-        .published_version
-        .unwrap_or(0)
-        .checked_add(1)
-        .context("process version overflow")?;
+    let version = draft_version_number(&definition)?;
     let now = now_ms()?;
     tx.execute(
-        "INSERT INTO bpmn_versions(definition_id,version,model_json,model_sha256,service_snapshots_json,published_at_ms,published_by) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![definition_id, version, model_json, hex::encode(Sha256::digest(model_json.as_bytes())), json(&snapshots)?, now, actor.user_id],
+        "INSERT INTO bpmn_versions(definition_id,version,model_json,model_sha256,service_snapshots_json,published_at_ms,published_by,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![definition_id, version, model_json, hex::encode(Sha256::digest(model_json.as_bytes())), json(&snapshots)?, now, actor.user_id, note],
     )?;
     publish_call_pins_on(
         &tx,
@@ -5196,7 +5325,7 @@ fn task_kind_text(kind: &ProcessUserTaskKind) -> &'static str {
     }
 }
 
-fn task_kind_from_text(kind: &str) -> Result<ProcessUserTaskKind> {
+pub(super) fn task_kind_from_text(kind: &str) -> Result<ProcessUserTaskKind> {
     match kind {
         "work" => Ok(ProcessUserTaskKind::Work),
         "verification" => Ok(ProcessUserTaskKind::Verification),
@@ -5214,7 +5343,7 @@ fn task_status_from_text(status: &str) -> Result<ProcessUserTaskStatus> {
     }
 }
 
-fn current_version_model_on(
+pub(super) fn current_version_model_on(
     conn: &Connection,
     definition_id: &str,
     version: u32,
@@ -5533,7 +5662,8 @@ fn tasks_on(
                 let kind = task_kind_from_text(&kind)?;
                 let status = task_status_from_text(&status)?;
                 let can_complete = status == ProcessUserTaskStatus::Open
-                    && assignee_user_id == actor.user_id
+                    && super::human_tasks::may_finish_on(conn, &user_task_id, &actor.user_id)?
+                        .unwrap_or(assignee_user_id == actor.user_id)
                     && !task_output_blocked_on(conn, instance_id,
                         &user_task_id, token_id.as_deref())?;
                 let activity_inputs = if include_activity_inputs {
@@ -5556,6 +5686,7 @@ fn tasks_on(
                     token_id,
                     instructions: None,
                     activity_inputs,
+                    work: None,
                     scope_id: conn.query_row(
                         "SELECT scope_id FROM bpmn_user_tasks WHERE user_task_id=?1",
                         [&user_task_id],
@@ -5631,10 +5762,14 @@ fn task_summaries_on(
             |(user_task_id, node_id, name, assignee_user_id, kind, status, revision, token_id)| {
                 let status = task_status_from_text(&status)?;
                 let can_complete = status == ProcessUserTaskStatus::Open
-                    && assignee_user_id == actor.user_id
+                    && super::human_tasks::may_finish_on(conn, &user_task_id, &actor.user_id)?
+                        .unwrap_or(assignee_user_id == actor.user_id)
                     && !task_output_blocked_on(conn, instance_id,
                         &user_task_id, token_id.as_deref())?;
+                let (due_at_ms, unassigned) = super::human_tasks::summary_on(conn, &user_task_id)?;
                 Ok(ProcessUserTaskSummary {
+                    due_at_ms,
+                    unassigned,
                     scope_id: conn.query_row(
                         "SELECT scope_id FROM bpmn_user_tasks WHERE user_task_id=?1",
                         [&user_task_id],
@@ -5719,7 +5854,7 @@ fn job_answered_with_failure_on(conn: &Connection, job_id: &str, instance_id: &s
 /// is the first value of the pair.
 fn incident_retry_on(
     conn: &Connection,
-    access: ProcessInstanceAccess,
+    access: InstanceReader,
     instance_id: &str,
     code: &str,
     job_id: Option<&str>,
@@ -6124,7 +6259,7 @@ fn retry_runs_as_initiator_on(
     )?;
     let stages: [(ProcessRetryDenied, &dyn Fn() -> Result<()>); 4] = [
         (ProcessRetryDenied::InitiatorUnavailable, &|| require_actor(conn, &initiator)),
-        (ProcessRetryDenied::InitiatorNotOwner, &|| require_owner(conn, &initiator, &definition_id)),
+        (ProcessRetryDenied::InitiatorNotOwner, &|| require_runner(conn, &initiator, &definition_id)),
         (ProcessRetryDenied::SourceUnavailable, &|| match job_id {
             Some(job_id) => require_source_current(conn, &initiator, &job_source_ref_on(conn, job_id)?, None),
             None => Ok(()),
@@ -6175,7 +6310,7 @@ fn retry_refusal_text(retry: &ProcessIncidentRetry) -> &'static str {
 /// incident of an instance in `Incident` can be retried by the reader.
 fn instance_can_retry_on(
     conn: &Connection,
-    access: ProcessInstanceAccess,
+    access: InstanceReader,
     instance_id: &str,
     status: &ProcessInstanceStatus,
 ) -> Result<bool> {
@@ -6198,7 +6333,7 @@ fn instance_can_retry_on(
 
 fn incident_on(
     conn: &Connection,
-    access: ProcessInstanceAccess,
+    access: InstanceReader,
     instance_id: &str,
     id: &str,
     model: &ProcessModel,
@@ -6246,7 +6381,7 @@ fn incident_on(
 }
 fn incidents_on(
     conn: &Connection,
-    access: ProcessInstanceAccess,
+    access: InstanceReader,
     instance_id: &str,
     model: &ProcessModel,
 ) -> Result<Vec<ProcessIncident>> {
@@ -6260,7 +6395,7 @@ fn incidents_on(
 }
 fn subscription_summary(
     conn: &Connection,
-    access: ProcessInstanceAccess,
+    access: InstanceReader,
     s: &EventSubscription,
     model: &ProcessModel,
 ) -> Result<ProcessSubscriptionSummary> {
@@ -6364,7 +6499,7 @@ fn instance_on(
     instance_id: &str,
     pages: Option<&ProcessInstancePageRequest>,
 ) -> Result<ProcessInstance> {
-    let access = instance_access_on(conn, actor, instance_id, AccessReach::Participants)?;
+    let access = instance_access_on(conn, actor, instance_id, AccessReach::TaskPeople)?;
     instance_state_on(conn, actor, instance_id, pages, access)
 }
 
@@ -6500,7 +6635,7 @@ fn instance_state_on(
     actor: &ProcessActor,
     instance_id: &str,
     pages: Option<&ProcessInstancePageRequest>,
-    access: ProcessInstanceAccess,
+    access: InstanceReader,
 ) -> Result<ProcessInstance> {
     let (definition_id,version,initiator_user_id,revision,status,variables_json,created_at_ms,updated_at_ms,process_id,start_node_id):(String,u32,String,u64,String,String,i64,i64,String,String)=conn.query_row("SELECT definition_id,version,initiator_user_id,revision,status,variables_json,created_at_ms,updated_at_ms,selected_process_id,start_node_id FROM bpmn_instances WHERE instance_id=?1 AND org_id=?2",params![instance_id,actor.org_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,row_u64(r,3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?))).context("process instance not found")?;
     let model = current_version_model_on(conn, &definition_id, version)?;
@@ -6637,11 +6772,7 @@ fn instance_state_on(
         outgoing_messages,
         message_names,
         can_send_message: Some(
-            !closed
-                && matches!(
-                    access,
-                    ProcessInstanceAccess::Initiator | ProcessInstanceAccess::Assignee
-                ),
+            !closed && access.may_send_message(),
         ),
         pages: Some(page_info),
         selected_user_task,
@@ -6654,7 +6785,7 @@ fn instance_state_on(
             .filter(|_| access.sees_values()),
         process_id,
         start_node_id,
-        access: Some(access),
+        access: Some(access.access),
         variables_redacted: !access.sees_values(),
         terminal_error: conn
             .query_row(
@@ -6728,12 +6859,13 @@ pub fn get_instance(
     })
 }
 
+/// The last value tells whether the variables are redacted for this reader.
 pub fn get_scope(
     pool: &DbPool,
     actor: &ProcessActor,
     instance_id: &str,
     scope_id: &str,
-) -> Result<(ProcessScopeSummary, Value, Vec<String>, ProcessInstanceAccess)> {
+) -> Result<(ProcessScopeSummary, Value, Vec<String>, bool)> {
     read_snapshot(pool, |conn| {
         require_actor(conn, actor)?;
         let access = instance_access_on(conn, actor, instance_id, AccessReach::Observers)?;
@@ -6768,7 +6900,7 @@ pub fn get_scope(
             frame.len() <= 900 * 1024,
             "process scope detail exceeds the wire budget"
         );
-        Ok((scope, variables, active_node_ids, access))
+        Ok((scope, variables, active_node_ids, !access.sees_values()))
     })
 }
 
@@ -7109,40 +7241,306 @@ pub fn get_user_task(
 ) -> Result<ProcessUserTask> {
     read_snapshot(pool, |conn| {
         require_actor(conn, actor)?;
-        let is_initiator = require_instance_reader(conn, actor, instance_id)?;
-        let mut task = tasks_on(conn, actor, instance_id, Some(user_task_id), true)?
-            .pop()
-            .context("user task not found")?;
-        ensure!(
-            is_initiator || task.assignee_user_id == actor.user_id,
-            "user task not found"
-        );
-        if task.kind == ProcessUserTaskKind::Manual || !task.activity_inputs.is_empty() {
-            let (definition_id, version): (String, u32) = conn.query_row(
-                "SELECT definition_id,version FROM bpmn_instances WHERE instance_id=?1",
-                [instance_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-            let model = current_version_model_on(conn, &definition_id, version)?;
-            let scopes = scopes_on(conn, instance_id, &model)?;
-            let selected_process_id = selected_process_id_on(conn, instance_id)?;
-            let node = scope_node(&model, &selected_process_id, &scopes, instance_id,
-                &task.scope_id, &task.node_id)?;
-            if task.kind == ProcessUserTaskKind::Manual {
-                let ProcessNodeKind::ManualTask { instructions, .. } = &node.kind else {
-                    bail!("manual task differs from its pinned node")
-                };
-                task.instructions = Some(instructions.clone());
-            }
-            if let Some(io) = &node.activity_io {
-                for input in &mut task.activity_inputs {
-                    input.name = io.data_inputs.iter()
-                        .find(|declaration| declaration.id == input.declaration_id)
-                        .and_then(|declaration| declaration.name.clone());
-                }
-            }
-        }
-        super::runtime::ensure_user_task_wire_budget(&task)?;
-        Ok(task)
+        user_task_for_on(conn, actor, instance_id, user_task_id, None)
     })
+}
+
+/// One task as this reader may see it. `fallback` is the ground of a reader
+/// who has just lost theirs by their own command.
+pub(super) fn user_task_for_on(
+    conn: &Connection,
+    actor: &ProcessActor,
+    instance_id: &str,
+    user_task_id: &str,
+    fallback: Option<Reader>,
+) -> Result<ProcessUserTask> {
+    let not_found = ProcessAuthorityDenied("user task not found");
+    let mut task = match tasks_on(conn, actor, instance_id, Some(user_task_id), true)?.pop() {
+        Some(task) => task,
+        None => return Err(not_found.into()),
+    };
+    let Some(context) = task_context_on(conn, instance_id, user_task_id)? else {
+        let is_initiator = require_instance_reader(conn, actor, instance_id)?;
+        if !is_initiator && task.assignee_user_id != actor.user_id {
+            return Err(not_found.into());
+        }
+        let (definition_id, version) = pinned_version_on(conn, instance_id)?;
+        let model = current_version_model_on(conn, &definition_id, version)?;
+        let scopes = scopes_on(conn, instance_id, &model)?;
+        let selected_process_id = selected_process_id_on(conn, instance_id)?;
+        enrich_user_task_on(instance_id, &mut task, &model, &scopes, &selected_process_id)?;
+        return Ok(task);
+    };
+    if context.org_id != actor.org_id {
+        return Err(not_found.into());
+    }
+    let minds_queue = minds_task_queue_on(conn, actor, &context.owner)?;
+    // The starter of a case with a record reads it through the form, which may
+    // hide a section from them; a task gives them no way around it.
+    let is_starter = actor.user_id == context.starter && !context.has_record;
+    let reader = if is_starter || actor.user_id == context.owner {
+        Some(Reader::Case)
+    } else if super::human_tasks::has_part_on(conn, user_task_id, &actor.user_id)? {
+        Some(Reader::Person)
+    } else if minds_queue && super::human_tasks::summary_on(conn, user_task_id)?.1 {
+        Some(Reader::Queue)
+    } else {
+        fallback
+    };
+    let reader = reader.ok_or(not_found)?;
+    let (work, outputs) = super::human_tasks::work_on(
+        conn, &context, &task.outputs, reader, &actor.user_id, minds_queue)?;
+    task.work = Some(work);
+    task.outputs = outputs;
+    super::runtime::ensure_user_task_wire_budget(&task)?;
+    Ok(task)
+}
+
+/// A task somebody else has: its name, people and deadline, and no value, note
+/// or instruction meant for them.
+pub(super) fn waiting_task_on(
+    conn: &Connection,
+    actor: &ProcessActor,
+    instance_id: &str,
+    user_task_id: &str,
+) -> Result<ProcessUserTask> {
+    let mut task = tasks_on(conn, actor, instance_id, Some(user_task_id), false)?
+        .pop()
+        .ok_or(ProcessAuthorityDenied("user task not found"))?;
+    let context = task_context_on(conn, instance_id, user_task_id)?
+        .ok_or(ProcessAuthorityDenied("user task not found"))?;
+    let minds_queue = minds_task_queue_on(conn, actor, &context.owner)?;
+    let (work, _) = super::human_tasks::work_on(
+        conn, &context, &task.outputs, Reader::Queue, &actor.user_id, minds_queue)?;
+    task.outputs = Value::Null;
+    task.work = Some(ProcessUserTaskWork {
+        instructions: String::new(),
+        sees: Vec::new(),
+        form: Vec::new(),
+        outcomes: Vec::new(),
+        log: Vec::new(),
+        ..work
+    });
+    Ok(task)
+}
+
+/// The revision a command on the case must name, `None` for a case of another
+/// organization.
+pub(super) fn instance_revision_on(
+    conn: &Connection,
+    org_id: &str,
+    instance_id: &str,
+) -> Result<Option<u64>> {
+    Ok(conn
+        .query_row(
+            "SELECT revision FROM bpmn_instances WHERE instance_id=?1 AND org_id=?2",
+            params![instance_id, org_id],
+            |row| row_u64(row, 0),
+        )
+        .optional()?)
+}
+
+/// Writes values of a running case outside any task. The case does not move: no
+/// token, no plan, only its variables, its revision and one line of history that
+/// names the fields and not what is in them. A transition planned on the older
+/// revision is refused and planned again on the new values.
+pub(super) fn set_case_values_on(
+    tx: &Connection,
+    instance_id: &str,
+    user_id: &str,
+    values: &serde_json::Map<String, Value>,
+    at_ms: i64,
+) -> Result<()> {
+    ensure!(!tx.is_autocommit(), "changing the values of a case requires a transaction");
+    let mut variables: Value = parse(tx.query_row(
+        "SELECT variables_json FROM bpmn_instances WHERE instance_id=?1",
+        [instance_id],
+        |row| row.get::<_, String>(0),
+    )?)?;
+    variables
+        .as_object_mut()
+        .context("process variables must be an object")?
+        .extend(values.iter().map(|(key, value)| (key.clone(), value.clone())));
+    validate_variables(&variables)?;
+    let changed = tx.execute(
+        "UPDATE bpmn_instances SET variables_json=?1,revision=revision+1,updated_at_ms=?2 \
+         WHERE instance_id=?3 AND status NOT IN ('completed','cancelled','error')",
+        params![json(&variables)?, at_ms, instance_id],
+    )?;
+    ensure!(changed == 1, RevisionConflict("process instance revision conflict or closed instance"));
+    let seq: u64 = tx.query_row(
+        "SELECT COALESCE(MAX(seq),0)+1 FROM bpmn_events WHERE instance_id=?1",
+        [instance_id],
+        |row| row_u64(row, 0),
+    )?;
+    let event = PlannedEvent {
+        scope_id: instance_id.to_owned(),
+        kind: "fields_changed".into(),
+        node_id: None,
+        data: serde_json::json!({ "fields": values.keys().collect::<Vec<_>>() }),
+    };
+    insert_event_on(tx, instance_id, seq, Some(user_id), &event, at_ms, None)?;
+    Ok(())
+}
+
+/// Ends a case with a button of its form. Whether the person may press it is
+/// decided by the form, so this only does what its initiator could do.
+pub(super) fn cancel_case_on(
+    tx: &Connection,
+    actor: &ProcessActor,
+    instance_id: &str,
+    at_ms: i64,
+) -> Result<Vec<CancelledJobClaim>> {
+    let revision = instance_revision_on(tx, &actor.org_id, instance_id)?
+        .ok_or(ProcessAuthorityDenied("process instance not found"))?;
+    cancel_instance_on(tx, actor, instance_id, revision, at_ms, None, None, true)
+}
+
+fn pinned_version_on(conn: &Connection, instance_id: &str) -> Result<(String, u32)> {
+    Ok(conn.query_row(
+        "SELECT definition_id,version FROM bpmn_instances WHERE instance_id=?1",
+        [instance_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?)
+}
+
+/// What the people layer needs to know of a task; `None` for a task whose
+/// pinned step has no people settings.
+pub(super) fn task_context_on(
+    conn: &Connection,
+    instance_id: &str,
+    user_task_id: &str,
+) -> Result<Option<TaskContext>> {
+    let row: Option<(String, String, String, String)> = conn
+        .query_row(
+            "SELECT kind,status,scope_id,node_id FROM bpmn_user_tasks WHERE instance_id=?1 AND user_task_id=?2",
+            params![instance_id, user_task_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    let Some((kind, status, scope_id, node_id)) = row else { return Ok(None) };
+    if kind != "work" {
+        return Ok(None);
+    }
+    let (definition_id, version) = pinned_version_on(conn, instance_id)?;
+    let model = current_version_model_on(conn, &definition_id, version)?;
+    let scopes = scopes_on(conn, instance_id, &model)?;
+    let selected_process_id = selected_process_id_on(conn, instance_id)?;
+    let node = scope_node(&model, &selected_process_id, &scopes, instance_id, &scope_id, &node_id)?;
+    let ProcessNodeKind::UserTask { work: Some(work), .. } = &node.kind else {
+        return Ok(None);
+    };
+    let variables = if status == "open" {
+        let root = scope_variables_on(conn, instance_id, instance_id)?;
+        let mut locals = BTreeMap::new();
+        for scope in scopes.iter().filter(|scope| scope.scope_id != instance_id) {
+            let values = scope_variables_on(conn, instance_id, &scope.scope_id)?;
+            locals.insert(scope.scope_id.clone(), values);
+        }
+        effective_scope_variables(&scopes, &locals, instance_id, &root, &scope_id)?
+    } else {
+        Value::Null
+    };
+    let (org_id, starter, owner) = conn.query_row(
+        "SELECT i.org_id,i.initiator_user_id,d.owner_user_id FROM bpmn_instances i JOIN bpmn_definitions d ON d.definition_id=i.definition_id WHERE i.instance_id=?1",
+        [instance_id],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    let asks_for_steps = work.sections.iter().any(|shown| {
+        matches!(shown.when, Some(tentaflow_protocol::processes::ProcessCaseCondition::Step { .. }))
+    });
+    let before = if status == "open" {
+        step_before_on(conn, instance_id, user_task_id, &scope_id, &node_id, &model)?
+    } else {
+        None
+    };
+    Ok(Some(TaskContext {
+        before,
+        done: if asks_for_steps { super::app_forms::done_steps_on(conn, instance_id)? } else { HashSet::new() },
+        has_record: super::app_forms::has_record_on(conn, instance_id)?,
+        case_id: super::app_forms::files::case_id_on(conn, instance_id)?,
+        org_id,
+        task_id: user_task_id.to_owned(),
+        starter,
+        owner,
+        work: work.clone(),
+        fields: model.fields.clone(),
+        variables,
+    }))
+}
+
+/// The answered task this one follows, if the person who answered it left a note:
+/// whoever gets a case sent back has to know why.
+fn step_before_on(
+    conn: &Connection,
+    instance_id: &str,
+    user_task_id: &str,
+    scope_id: &str,
+    node_id: &str,
+    model: &ProcessModel,
+) -> Result<Option<super::human_tasks::StepBefore>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT t.user_task_id,t.node_id,t.name,t.outputs_json FROM bpmn_user_tasks t \
+         JOIN bpmn_user_tasks o ON o.instance_id=t.instance_id AND o.user_task_id=?2 \
+         WHERE t.instance_id=?1 AND t.scope_id=?3 AND t.kind='work' AND t.status='completed' AND t.rowid<o.rowid \
+         ORDER BY t.updated_at_ms DESC,t.rowid DESC LIMIT 20",
+    )?;
+    let answered = statement
+        .query_map(params![instance_id, user_task_id, scope_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(String, String, String, String)>>>()?;
+    let last = answered
+        .into_iter()
+        .find(|(_, from, _, _)| super::app_forms::leads_straight_to(model, from, node_id));
+    let Some((task_id, from, step, outputs)) = last else { return Ok(None) };
+    let outputs: Value = serde_json::from_str(&outputs)?;
+    let text = |key: &str| outputs.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let (id, note) = (text("outcome"), text("note"));
+    if note.is_empty() {
+        return Ok(None);
+    }
+    let work = super::model::all_nodes(model).into_iter().find(|node| node.id == from).and_then(|node| match &node.kind {
+        ProcessNodeKind::UserTask { work, .. } => work.as_ref(),
+        _ => None,
+    });
+    let outcome = work
+        .and_then(|work| work.outcomes.iter().find(|outcome| outcome.id == id))
+        .map_or(id, |outcome| outcome.label.clone());
+    Ok(Some(super::human_tasks::StepBefore { task_id, step, outcome, note }))
+}
+
+/// Gives every task this transition opened to its people. Runs once the
+/// variables of the transition are stored, and only for a durable case: a
+/// private simulation has nobody to ask.
+fn open_people_on(
+    tx: &Transaction<'_>,
+    instance_id: &str,
+    plan: &RuntimePlan,
+    model: &ProcessModel,
+    selected_process_id: &str,
+    at_ms: i64,
+) -> Result<()> {
+    let additional =
+        model.additional_processes.iter().find(|body| body.process_id == selected_process_id);
+    let (calendar, timezone) = match additional {
+        Some(body) => (body.calendar_pin.as_ref(), body.timer_timezone.as_deref()),
+        None => (model.calendar_pin.as_ref(), model.timer_timezone.as_deref()),
+    };
+    for task in plan.create_user_tasks.iter().filter(|task| task.kind == ProcessUserTaskKind::Work) {
+        let still_open: bool = tx.query_row(
+            "SELECT status='open' FROM bpmn_user_tasks WHERE instance_id=?1 AND user_task_id=?2",
+            params![instance_id, task.user_task_id],
+            |row| row.get(0),
+        )?;
+        if !still_open {
+            continue;
+        }
+        if let Some(context) = task_context_on(tx, instance_id, &task.user_task_id)? {
+            super::human_tasks::open_on(tx, &context, calendar, timezone, at_ms)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn list_instances(
@@ -7155,17 +7553,20 @@ pub fn list_instances(
     page(offset, limit)?;
     read_snapshot(pool, |conn| {
         require_actor(conn, actor)?;
-        let scope = filter.scope.unwrap_or(ProcessInstanceListScope::Mine);
         let monitors = actor_monitors_on(conn, actor)?;
-        if scope == ProcessInstanceListScope::Monitor && !monitors {
+        if filter.scope == Some(ProcessInstanceListScope::Monitor) && !monitors {
             return Err(ProcessOperationDenied("processes.monitor permission required").into());
         }
         let status = filter.status.as_ref().map(status_text);
-        let where_sql = " FROM bpmn_instances i JOIN bpmn_definitions d ON d.definition_id=i.definition_id WHERE i.org_id=?1 AND (?2=2 OR (?2=0 AND (i.initiator_user_id=?3 OR EXISTS(SELECT 1 FROM bpmn_user_tasks t WHERE t.instance_id=i.instance_id AND t.assignee_user_id=?3))) OR (?2=1 AND d.owner_user_id=?3)) AND (?4 IS NULL OR i.definition_id=?4) AND (?5 IS NULL OR i.version=?5) AND (?6 IS NULL OR i.status=?6) AND (?7 IS NULL OR ?7=EXISTS(SELECT 1 FROM bpmn_incidents x WHERE x.instance_id=i.instance_id AND x.resolved_at_ms IS NULL))";
-        let scope_code = match scope {
-            ProcessInstanceListScope::Mine => 0,
-            ProcessInstanceListScope::Owned => 1,
-            ProcessInstanceListScope::Monitor => 2,
+        let holds = format!("(EXISTS(SELECT 1 FROM bpmn_user_tasks t WHERE t.instance_id=i.instance_id AND t.assignee_user_id=?3) OR {})",
+            super::human_tasks::reader_sql("i.instance_id", "?3"));
+        let where_sql = format!(" FROM bpmn_instances i JOIN bpmn_definitions d ON d.definition_id=i.definition_id WHERE i.org_id=?1 AND (?2=2 OR (?2 IN (0,3) AND (i.initiator_user_id=?3 OR {holds})) OR (?2 IN (1,3) AND d.owner_user_id=?3)) AND (?4 IS NULL OR i.definition_id=?4) AND (?5 IS NULL OR i.version=?5) AND (?6 IS NULL OR i.status=?6) AND (?7 IS NULL OR ?7=EXISTS(SELECT 1 FROM bpmn_incidents x WHERE x.instance_id=i.instance_id AND x.resolved_at_ms IS NULL))");
+        let scope_code = match filter.scope {
+            Some(ProcessInstanceListScope::Mine) => 0,
+            Some(ProcessInstanceListScope::Owned) => 1,
+            Some(ProcessInstanceListScope::Monitor) => 2,
+            None if monitors => 2,
+            None => 3,
         };
         let filter_params = params![
             actor.org_id,
@@ -7181,7 +7582,7 @@ pub fn list_instances(
             filter_params,
             |row| row.get(0),
         )?;
-        let sql = format!("SELECT i.instance_id,i.definition_id,d.name,i.initiator_user_id,i.version,i.revision,i.status,i.created_at_ms,i.updated_at_ms,i.selected_process_id,d.owner_user_id,EXISTS(SELECT 1 FROM bpmn_user_tasks t WHERE t.instance_id=i.instance_id AND t.assignee_user_id=?3){where_sql} ORDER BY i.updated_at_ms DESC,i.instance_id DESC LIMIT ?8 OFFSET ?9");
+        let sql = format!("SELECT i.instance_id,i.definition_id,d.name,i.initiator_user_id,i.version,i.revision,i.status,i.created_at_ms,i.updated_at_ms,i.selected_process_id,d.owner_user_id,{holds}{where_sql} ORDER BY i.updated_at_ms DESC,i.instance_id DESC LIMIT ?8 OFFSET ?9");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt
             .query_map(
@@ -7214,6 +7615,7 @@ pub fn list_instances(
                 },
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut standing = super::standing::Standing::default();
         let instances = rows
             .into_iter()
             .map(
@@ -7233,7 +7635,7 @@ pub fn list_instances(
                 )| {
                     let status = status_from_text(&status)?;
                     // The same order as `instance_access_on`, decided from the row.
-                    let access = if initiator_user_id == actor.user_id {
+                    let access = InstanceReader::of(if initiator_user_id == actor.user_id {
                         ProcessInstanceAccess::Initiator
                     } else if owner_user_id == actor.user_id {
                         ProcessInstanceAccess::Owner
@@ -7241,14 +7643,22 @@ pub fn list_instances(
                         ProcessInstanceAccess::Assignee
                     } else {
                         ProcessInstanceAccess::Monitor
-                    };
+                    });
                     let closed = matches!(
                         status,
                         ProcessInstanceStatus::Completed
                             | ProcessInstanceStatus::Cancelled
                             | ProcessInstanceStatus::Error
                     );
+                    let steps = if closed {
+                        Vec::new()
+                    } else {
+                        standing.steps_on(conn, &instance_id, &definition_id, version, || {
+                            current_version_model_on(conn, &definition_id, version)
+                        })?
+                    };
                     Ok(ProcessInstanceSummary {
+                        steps,
                         can_cancel: access.is_initiator() && !closed,
                         can_retry: instance_can_retry_on(conn, access, &instance_id, &status)?,
                         instance_id,
@@ -7261,7 +7671,7 @@ pub fn list_instances(
                         created_at_ms,
                         updated_at_ms,
                         process_id,
-                        access: Some(access),
+                        access: Some(access.access),
                     })
                 },
             )
@@ -7270,13 +7680,14 @@ pub fn list_instances(
     })
 }
 
+/// The last value tells whether the event data is redacted for this reader.
 pub fn list_events(
     pool: &DbPool,
     actor: &ProcessActor,
     instance_id: &str,
     after_seq: u64,
     limit: u32,
-) -> Result<(Vec<ProcessEvent>, u64, bool, ProcessInstanceAccess)> {
+) -> Result<(Vec<ProcessEvent>, u64, bool, bool)> {
     ensure!((1..=200).contains(&limit), "history limit must be 1..=200");
     read_snapshot(pool, |conn| {
         require_actor(conn, actor)?;
@@ -7347,7 +7758,7 @@ pub fn list_events(
             params![instance_id, sql_integer(next_seq)?],
             |row| row.get(0),
         )?;
-        Ok((events, next_seq, has_more, access))
+        Ok((events, next_seq, has_more, !access.sees_values()))
     })
 }
 
@@ -8083,6 +8494,11 @@ pub(crate) fn simulation_user_tasks_on(
             &scopes,
             &selected_process_id,
         )?;
+        if let Some(context) = task_context_on(conn, instance_id, &task.user_task_id)? {
+            let open = task.status == ProcessUserTaskStatus::Open;
+            task.work =
+                Some(super::human_tasks::simulated_work(&context, open, &task.outputs));
+        }
     }
     Ok(tasks)
 }
@@ -24255,6 +24671,10 @@ fn apply_plan_with_mode_on(
         affected == 1,
         RevisionConflict("process instance revision conflict or closed instance")
     );
+    if mode == ExecutionMode::Durable {
+        open_people_on(tx, instance_id, plan, &model, &selected_process_id, at_ms)?;
+        super::app_forms::case_changed_on(tx, instance_id, at_ms)?;
+    }
     if status == ProcessInstanceStatus::Cancelled {
         notify_parent_of_cancelled_call_child_on(tx, instance_id, actor_id,
             plan.repetition_capacity.is_some(), at_ms)?;
@@ -24297,7 +24717,7 @@ pub fn replay_instance_command(
     read_snapshot(pool, |conn| {
         require_actor(conn, actor)?;
         if let Some(id) = instance_id {
-            require_instance_reader(conn, actor, id)?;
+            require_task_reader(conn, actor, id)?;
         }
         ensure!(
             Uuid::parse_str(&stamp.command_id).is_ok(),
@@ -24310,7 +24730,7 @@ pub fn replay_instance_command(
                 "command_id was reused for a different request"
             );
             let prior: StoredInstanceIdentity = parse(result)?;
-            require_instance_reader(conn, actor, &prior.instance_id)?;
+            require_task_reader(conn, actor, &prior.instance_id)?;
             return Ok(Some(reproject_instance_on(
                 conn,
                 actor,
@@ -24457,7 +24877,7 @@ pub(super) fn require_call_control_authority_on(
                 "called process actor differs from actual initiator",
             ).into());
         }
-        require_owner(conn, actor, &definition)?;
+        require_runner(conn, actor, &definition)?;
         require_version_execution_on(conn, actor, &definition, version)?;
         let Some(call) = calls_on(conn, &id)?
             .into_iter()
@@ -25353,7 +25773,7 @@ fn prepare_call_plan<'pool>(
             let mut authority = BTreeMap::new();
             if let Some((definition_id, version, variables, process_id, start_node_id)) = initial {
                 require_actor(conn, actor)?;
-                require_owner(conn, actor, definition_id)?;
+                require_runner(conn, actor, definition_id)?;
                 let ver = version_on(conn, definition_id, version)?;
                 let services=parse(conn.query_row("SELECT service_snapshots_json FROM bpmn_versions WHERE definition_id=?1 AND version=?2",params![definition_id,version],|r|r.get::<_,String>(0))?)?;
                 let mut versions =
@@ -25480,6 +25900,7 @@ fn prepare_call_plan<'pool>(
     Err(RevisionConflict("process call transition revision conflict after bounded replanning").into())
 }
 
+/// Starts a case for the owner of the process.
 pub fn start_instance(
     pool: &DbPool,
     actor: &ProcessActor,
@@ -25493,10 +25914,30 @@ pub fn start_instance(
     plan_input: ProcessPlanInput<'_>,
     at_ms: i64,
 ) -> Result<ProcessInstance> {
+    start_case(pool, actor, stamp, instance_id, definition_id, version, initial_variables,
+        process_id, start_node_id, plan_input, at_ms, None)
+}
+
+/// Starts a case; with `record` it is the case of that record of an application
+/// form, and whoever may create the record may start it.
+pub(super) fn start_case(
+    pool: &DbPool,
+    actor: &ProcessActor,
+    stamp: &CommandStamp,
+    instance_id: &str,
+    definition_id: &str,
+    version: u32,
+    initial_variables: &Value,
+    process_id: Option<&str>,
+    start_node_id: Option<&str>,
+    plan_input: ProcessPlanInput<'_>,
+    at_ms: i64,
+    record: Option<&super::app_forms::Opening>,
+) -> Result<ProcessInstance> {
     if let Some(prior) = replay_instance_command(pool, actor, stamp, None)? {
         return read_snapshot(pool, |conn| {
             require_actor(conn, actor)?;
-            require_owner(conn, actor, definition_id)?;
+            require_runner(conn, actor, definition_id)?;
             reproject_instance_on(conn, actor, &prior.instance_id)
         });
     }
@@ -25511,10 +25952,18 @@ pub fn start_instance(
     };
     let tx = conn.transaction()?;
     require_actor(&tx, actor)?;
-    require_owner(&tx, actor, definition_id)?;
+    // A process bound to a form starts only together with a record of the form;
+    // anywhere else a case is started by whoever owns the process.
+    match record {
+        Some(_) => require_runner(&tx, actor, definition_id)?,
+        None => require_owner(&tx, actor, definition_id)?,
+    }
     if let Some(prior) = command_replay::<StoredInstanceIdentity>(&tx, actor, stamp)? {
         require_instance_reader(&tx, actor, &prior.instance_id)?;
         return reproject_instance_on(&tx, actor, &prior.instance_id);
+    }
+    if let Some(record) = record {
+        record.claim_on(&tx, definition_id, version, instance_id, at_ms)?;
     }
     let canonical;
     let plan = if let Some(composite) = composite.as_ref() {
@@ -25640,7 +26089,7 @@ fn start_instance_on(
     }
     require_actor(tx, actor)?;
     if mode == ExecutionMode::Durable {
-        require_owner(tx, actor, definition_id)?;
+        require_runner(tx, actor, definition_id)?;
     }
     let definition = definition_on(tx, definition_id)?;
     ensure!(
@@ -26187,9 +26636,9 @@ pub fn complete_user_task(
     };
     let tx = conn.transaction()?;
     require_actor(&tx, actor)?;
-    require_instance_reader(&tx, actor, instance_id)?;
+    require_task_reader(&tx, actor, instance_id)?;
     if let Some(prior) = command_replay::<StoredInstanceIdentity>(&tx, actor, stamp)? {
-        require_instance_reader(&tx, actor, &prior.instance_id)?;
+        require_task_reader(&tx, actor, &prior.instance_id)?;
         return Ok(ProcessTransitionOutcome {
             instance: reproject_instance_on(&tx, actor, &prior.instance_id)?,
             cancelled_claims: Vec::new(),
@@ -26202,8 +26651,11 @@ pub fn complete_user_task(
         activation_live && call_control_live_on(&tx, instance_id)?,
         "user task activation is no longer waiting"
     );
+    // Who may answer a task with people settings is decided by its own people,
+    // after the revision check, together with what they answered.
+    let people = task_context_on(&tx, instance_id, user_task_id)?;
     ensure!(
-        assignee == actor.user_id && status == "open",
+        status == "open" && (people.is_some() || assignee == actor.user_id),
         "user task is not currently completable"
     );
     ensure!(!task_output_blocked_on(&tx, instance_id, user_task_id,
@@ -26218,6 +26670,26 @@ pub fn complete_user_task(
         [instance_id], |row| row_u64(row, 0))?;
     ensure!(actual_revision == expected_revision,
         "process instance revision conflict or closed instance");
+    let merged;
+    let (outputs, runs_as) = match &people {
+        None => (outputs, actor.clone()),
+        Some(context) => {
+            ensure!(composite.is_none(), "a task with people is planned from its merged answers");
+            let org = OrgDay::today(&tx, &actor.org_id)?;
+            let answered = super::human_tasks::answer_on(
+                &tx, context, &org, &actor.user_id, outputs, at_ms)?;
+            let Some(result) = answered else {
+                let result = instance_on(&tx, actor, instance_id, None)?;
+                store_command(&tx, actor, stamp, &result, at_ms)?;
+                tx.commit()?;
+                return Ok(ProcessTransitionOutcome { instance: result, cancelled_claims: Vec::new() });
+            };
+            merged = result;
+            // The person need not see the values the next steps are planned
+            // from; the case runs as its initiator, as it does everywhere else.
+            (&merged, call_initiator_on(&tx, instance_id)?)
+        }
+    };
     let task_revision: u64 = tx.query_row(
         "SELECT revision FROM bpmn_user_tasks WHERE instance_id=?1 AND user_task_id=?2",
         params![instance_id,user_task_id], |row| row_u64(row,0))?;
@@ -26230,7 +26702,7 @@ pub fn complete_user_task(
     let plan = if let Some(composite) = composite.as_ref() {
         composite
     } else {
-        let snapshot = runtime_snapshot_on(&tx, actor, instance_id)?;
+        let snapshot = runtime_snapshot_on(&tx, &runs_as, instance_id)?;
         let resolve = |prefix: &RuntimePlan, signal: &PlannedSignal,
             accepted: Option<&AcceptedInputRef>| {
             let sender = call_initiator_on(&tx, instance_id)?;
@@ -26349,6 +26821,9 @@ pub fn cancel_instance(
     require_actor(&tx, actor)?;
     let initiator = require_instance_reader(&tx, actor, instance_id)?;
     ensure!(initiator, "only process initiator may cancel");
+    if super::app_forms::has_record_on(&tx, instance_id)? && !actor_owns_on(&tx, actor, &pinned_version_on(&tx, instance_id)?.0)? {
+        return Err(super::human_tasks::TaskRefusal::denied("record_ends_in_application").into());
+    }
     if let Some(prior) = command_replay::<StoredInstanceIdentity>(&tx, actor, stamp)? {
         return Ok(ProcessTransitionOutcome {
             instance: reproject_instance_on(&tx, actor, &prior.instance_id)?,
@@ -26632,6 +27107,10 @@ pub(crate) fn cancel_instance_on(
             tx.execute("UPDATE bpmn_repetition_groups SET retained_bytes=?1 WHERE instance_id=?2 AND group_id=?3",
                 params![sql_integer(actual)?,instance_id,group.group_id])?;
         }
+    }
+    // The migration that runs without witnesses is older than the records.
+    if witnesses {
+        super::app_forms::case_changed_on(tx, instance_id, at_ms)?;
     }
     Ok(cancelled_claims)
 }
@@ -30696,7 +31175,7 @@ pub fn recover_jobs(
 ) -> Result<u32> {
     let conn = pool.read()?;
     let mut statement = conn.prepare(
-        "SELECT j.job_id,j.attempt,j.fence,COALESCE(v.dispatch_worker_id,j.worker_id),v.phase,j.instance_id,i.org_id,i.initiator_user_id,v.observed_result_json FROM bpmn_jobs j JOIN bpmn_service_invocations v ON v.job_id=j.job_id JOIN bpmn_instances i ON i.instance_id=j.instance_id WHERE ((j.status='running' AND v.phase IN ('prepared','may_have_executed')) OR v.phase='observed') AND (?1 IS NULL OR v.dispatch_worker_id=?1 OR v.phase='prepared' AND j.worker_id=?1) ORDER BY j.created_at_ms,j.job_id")?;
+        "SELECT j.job_id,j.attempt,j.fence,COALESCE(v.dispatch_worker_id,j.worker_id),v.phase,j.instance_id,i.org_id,i.initiator_user_id,v.observed_result_json FROM bpmn_jobs j JOIN bpmn_service_invocations v ON v.job_id=j.job_id JOIN bpmn_instances i ON i.instance_id=j.instance_id WHERE ((j.status='running' AND v.phase IN ('prepared','may_have_executed')) OR v.phase='observed') AND (?1 IS NULL OR v.dispatch_worker_id=?1 OR v.phase='prepared' AND j.worker_id=?1) AND NOT (v.phase='may_have_executed' AND EXISTS(SELECT 1 FROM external_waits w WHERE w.invocation_id=v.invocation_id AND w.state IN ('waiting','answered'))) ORDER BY j.created_at_ms,j.job_id")?;
     let jobs = statement.query_map([worker_id], |row| {
         Ok((row.get::<_, String>(0)?,row.get::<_, u32>(1)?,row_u64(row,2)?,
             row.get::<_, String>(3)?,row.get::<_, String>(4)?,row.get::<_, String>(5)?,
@@ -32771,11 +33250,11 @@ fn require_message_source_on(
             }
             let parent_actor = call_initiator_on(conn, &call.parent_instance_id)?;
             require_actor(conn, &parent_actor)?;
-            require_owner(conn, &parent_actor, &call.definition_id)?;
+            require_runner(conn, &parent_actor, &call.definition_id)?;
             require_version_execution_on(conn, &parent_actor, &call.definition_id, call.version)?;
             source_ancestor = call.parent_instance_id;
         }
-        require_owner(conn, actor, &definition_id)?;
+        require_runner(conn, actor, &definition_id)?;
         require_version_execution_on(conn, actor, &definition_id, version)?;
     }
     let model = current_version_model_on(conn, &definition_id, version)?;
@@ -35678,6 +36157,7 @@ mod tests {
             draft.draft_revision,
             &[],
             None,
+            "",
         )
         .unwrap();
         let instance_id = Uuid::new_v4().to_string();
@@ -35825,6 +36305,7 @@ mod tests {
                 kind: ProcessNodeKind::UserTask {
                     assignee_user_id: Some(assignee.into()),
                     output_mapping: Default::default(),
+                    work: None,
                 },
                 repeat: None,
                 activity_io: None,
@@ -35878,6 +36359,7 @@ mod tests {
             definition.draft_revision,
             &[],
             None,
+            "",
         )
         .unwrap();
         assert_eq!(published.published_version, Some(1));

@@ -160,6 +160,14 @@ pub struct ServiceInfo {
     /// then waits its default).
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// Processor cores the service is held to; `None` = the engine decides.
+    #[serde(default)]
+    pub cpu_cores: Option<u32>,
+    /// The most cores it can be given on its node. `None` = the node cannot
+    /// hold this service to a number of cores (or is too old to say), so the
+    /// limit is not offered.
+    #[serde(default)]
+    pub cpu_cores_max: Option<u32>,
     /// Gdy niepuste: ten wiersz jest czlonkiem distributed-deploymentu klastra
     /// (head/worker kontenera TP) i niesie `deployment_cluster_id` calego
     /// klastra. GUI uzywa go do skierowania akcji stop/usun na CALY klaster
@@ -322,6 +330,11 @@ pub struct ServiceUpdateRequest {
     /// `None` leaves it unchanged. Applied at once, without a restart.
     #[serde(default)]
     pub timeout_ms: Option<u32>,
+    /// Processor cores the service may use (1..=`cpu_cores_max` of its row).
+    /// `None` leaves it unchanged, `Some(0)` leaves it to the engine again.
+    /// Works from the next start of the service.
+    #[serde(default)]
+    pub cpu_cores: Option<u32>,
     /// `true` = stop running service + respawn z nowym configiem.
     /// `false` = tylko zapisz do DB (zmiany aktywne po następnym restarcie).
     /// A request that carries only limits never restarts the service.
@@ -763,6 +776,9 @@ pub struct AuthMeResponse {
     pub must_change_password: bool,
     pub org_id: Option<String>,
     pub org_permissions: Vec<String>,
+    /// The key of the ready role (`UserInfo::ready_role`), to name the person by.
+    #[serde(default)]
+    pub ready_role: Option<String>,
 }
 
 // =============================================================================
@@ -1028,6 +1044,11 @@ pub struct FlowInvokeRequest {
     /// `ChatStreamRequest::turn_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// A trial that stops before every block, reports each of them with
+    /// `FlowInvokeChunk::TrialStep` and goes on with `FlowTrialPayload`. Only for a
+    /// run started by hand, so together with `graph_sha256`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stepwise: bool,
 }
 
 /// Pojedynczy chunk odpowiedzi flow - odwzorowanie `EnvelopeDelta`. Klient
@@ -1074,6 +1095,51 @@ pub enum FlowInvokeChunk {
     Run {
         run_id: String,
     },
+    /// Where a trial stands at one block.
+    TrialStep {
+        /// What `FlowTrialPayload` names the trial by.
+        run_id: String,
+        node_id: String,
+        /// The other blocks of a repeated part, which runs as one step.
+        together: Vec<String>,
+        /// `waiting` before the block; `ok`, `error` or `skipped` once it is behind.
+        state: String,
+        /// What the block does outside the run: `sends`, `writes`, `calls` (a service),
+        /// `runs` (other steps) or `unknown`. `None` is a block that does nothing there.
+        effect: Option<String>,
+        input: Option<FlowTrialData>,
+        output: Option<FlowTrialData>,
+    },
+}
+
+/// What a block of a trial was given or handed on, for the window of its author only.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct FlowTrialData {
+    pub text: String,
+    /// The text is longer; only its beginning is here.
+    pub cut: bool,
+    /// The run read private documents, so the content is not shown and `text` is empty.
+    pub hidden: bool,
+}
+
+/// What the author of a trial asks for - see `FlowInvokeRequest::stepwise`.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum FlowTrialPayload {
+    Request {
+        run_id: String,
+        command: FlowTrialCommand,
+    },
+    Response {},
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum FlowTrialCommand {
+    /// Let this block go and stop before the one after it. A block the trial does not
+    /// wait before is refused, so a second click never lets go of an unseen one.
+    Next { node_id: String },
+    /// Run to the end without stopping.
+    Finish,
+    Stop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1374,6 +1440,20 @@ pub struct AuditLogFilters {
     pub from_date: Option<String>,
     pub to_date: Option<String>,
     pub search: Option<String>,
+    /// `info`, `warn` or `err`.
+    #[serde(default)]
+    pub severity: Option<String>,
+    /// Part of a name, or an id: entries by this person and about them.
+    #[serde(default)]
+    pub person: Option<String>,
+    /// `logins`, `refusals`, `changes` (of accounts, keys and rights), `rights`
+    /// (the last two together) or `main` (all but what modules do inside).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// `user:<id>` or `group:<id>`: the changes of its rights and what it was
+    /// refused.
+    #[serde(default)]
+    pub subject: Option<String>,
 }
 
 /// Single audit log row as returned to the Admin screen.
@@ -1400,6 +1480,9 @@ pub struct AuditLogEntry {
     /// `correlation_id` it is not part of `AuditRowHashInput`.
     #[serde(default)]
     pub severity: Option<String>,
+    /// The login `user_id` has now, `None` once the account is gone.
+    #[serde(default)]
+    pub user_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1495,6 +1578,20 @@ pub struct SchedulerJobRunNowResponse {
     pub run_json: String,
 }
 
+/// The next starts of a rule that is still being typed.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SchedulerPreviewRequest {
+    pub schedule_kind: String,
+    pub schedule_expr: String,
+    pub timezone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SchedulerPreviewResponse {
+    /// RFC 3339 instants, the nearest first.
+    pub starts: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum SchedulerPayload {
     JobsListRequest(SchedulerJobsListRequest),
@@ -1509,6 +1606,8 @@ pub enum SchedulerPayload {
     JobDeleteResponse(SchedulerJobDeleteResponse),
     JobRunNowRequest(SchedulerJobRunNowRequest),
     JobRunNowResponse(SchedulerJobRunNowResponse),
+    PreviewRequest(SchedulerPreviewRequest),
+    PreviewResponse(SchedulerPreviewResponse),
 }
 
 // ----- ML Studio screen (UserSession) -----
@@ -8118,6 +8217,10 @@ pub struct UserInfo {
     /// starego payloadu.
     pub role: String,
     pub group_ids: Vec<String>,
+    /// `administrator` | `analyst` | `researcher` | `biobank_operator` |
+    /// `auditor`; `None` for an account nobody picked a role for.
+    #[serde(default)]
+    pub ready_role: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8333,6 +8436,59 @@ pub struct OrganizationErasureOnNode {
     pub databases: Vec<OrganizationDatabase>,
 }
 
+/// Everything a person or a group has rights to.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectRights {
+    /// An administrator of the server needs no entry, so nothing is listed.
+    pub administrator: bool,
+    /// False for an account that is switched off: it may do nothing.
+    pub active: bool,
+    pub things: Vec<SubjectThing>,
+}
+
+/// One module, model, alias, flow or topic.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectThing {
+    /// `module`, `model`, `alias`, `flow` or `topic`.
+    pub kind: String,
+    /// What an entry names it by; `*` for every thing of the kind, also those
+    /// that come later.
+    pub id: String,
+    pub name: String,
+    /// The TentaBus a topic is in, by its id and its name.
+    pub instance: String,
+    pub place: String,
+    pub rights: Vec<SubjectRight>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SubjectRight {
+    /// The permission of a module, `read`, `write` or `admin` of a topic, `*`
+    /// for a thing with one right.
+    pub right: String,
+    /// What the module calls its permission.
+    pub name: String,
+    pub allowed: bool,
+    /// What decides: `own` (an entry of this person or group), `group` (of
+    /// `groups`), `default` (of the module), `module` (the person has or lacks
+    /// the right `needs` of the TentaBus), `target` (an alias leads to `needs`)
+    /// or `none` (no entry, which means no).
+    pub from: String,
+    pub groups: Vec<RightHolder>,
+    /// The entry that decides is the one for every thing of the kind.
+    pub every: bool,
+    /// The entry of this person or group about this very thing: `allow`,
+    /// `deny` or empty.
+    pub own: String,
+    pub needs: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct RightHolder {
+    pub id: String,
+    pub name: String,
+}
+
 /// Inner-enum pack dla calego Identity & Access Management -
 /// users + groups + resource permissions. Jeden slot w MessageBody (IamBody).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8353,6 +8509,8 @@ pub enum IamPayload {
         password: String,
         display_name: String,
         email: String,
+        /// The key of a ready role (`UserInfo::ready_role`); empty for an account
+        /// without one, which may do nothing until it is given a right.
         role: String,
         group_ids: Vec<String>,
     },
@@ -8364,6 +8522,8 @@ pub enum IamPayload {
         display_name: String,
         email: String,
         is_active: bool,
+        /// The key of the ready role to give instead of the one there is; empty
+        /// leaves the role as it is.
         role: String,
     },
     ReqDeleteUser {
@@ -8432,6 +8592,15 @@ pub enum IamPayload {
     },
     ResListPermissions {
         entries: Vec<PermissionEntry>,
+    },
+    /// What a person may do, or what the entries of a group say, and which entry
+    /// decides. subject_type: 'user' | 'group'
+    ReqSubjectRights {
+        subject_type: String,
+        subject_id: String,
+    },
+    ResSubjectRights {
+        rights: SubjectRights,
     },
 
     // Generic OK dla mutacji (delete/update/set) bez specyficznego response.
@@ -8506,6 +8675,39 @@ pub enum IamPayload {
         org_id: String,
         user_id: String,
     },
+    /// The signed-in person ends their session.
+    ReqLogout,
+    /// For how long nobody has touched any page of the session. Work in one tab
+    /// is work in the session; what a page does by itself is not.
+    ReqSessionActivity {
+        idle_ms: u64,
+    },
+    /// How long nobody may be there before the session ends (0 = no limit), and
+    /// for how long nobody has been, as the server sees it.
+    ResSessionActivity {
+        limit_ms: u64,
+        idle_ms: u64,
+    },
+    /// The sites whose pages may use the API straight from a browser.
+    ReqApiSites,
+    ReqApiSiteAdd {
+        address: String,
+    },
+    ReqApiSiteRemove {
+        address: String,
+    },
+    ResApiSites {
+        sites: Vec<ApiSite>,
+    },
+}
+
+/// A site as a browser names it (`https://portal.example.org`), and who let it in.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ApiSite {
+    pub address: String,
+    pub added_at: i64,
+    /// Empty once the account is gone.
+    pub added_by: String,
 }
 
 /// Jeden fragment pliku wgrywanego z panelu UI addona do JEGO document store.
@@ -9485,6 +9687,15 @@ pub enum MessageBody {
     // request its pages. Project content never traverses an addon instance.
     KnowledgeCbor(#[serde(with = "serde_bytes")] Vec<u8>),
     KnowledgeEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+    // ----- External services (Settings, "Usługi zewnętrzne") -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). ONE
+    // variant for the family (request+response) in `ExternalServicePayload`.
+    ExternalServiceBody(crate::external_services::ExternalServicePayload),
+    // ----- Trial run of a flow, block by block -----
+    // Appended at the END of the enum (ciborium tags by variant NAME).
+    FlowTrialBody(FlowTrialPayload),
+    /// The requests sent to the HTTP addresses of the server.
+    RequestLogBody(crate::request_log::RequestLogPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

@@ -10,7 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 - Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
   jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
-  parowaniu (`SCHEMA_VERSION` 36). Zmiany dla niego czekają w kolejce do jego
+  parowaniu (`SCHEMA_VERSION` 37). Zmiany dla niego czekają w kolejce do jego
   aktualizacji.
 - Migracje v238 (`bus_topic_ack_guarantee`), v239 (`erasure_jobs`) i v240
   (`s3_cluster`). Bazę testową, która przeszła przez roboczą migrację 238
@@ -44,6 +44,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   przebiegu i własne polecenia widać jak dotąd. Pozostałą pracę trzeba zlecić
   ponownie, a potrzebne wyniki warto skopiować przed aktualizacją. Kontrolę
   skutków opisuje `docs/zgodnosc-c1-c2/wdrozenie.md`.
+- Migracja v251 (`org_structure_editor`) dodaje edytor struktury organizacyjnej:
+  stanowiska, zastępstwa, wersje robocze i archiwum struktury. v252
+  (`bpmn_task_people`) zapisuje, komu i dlaczego przypadło zadanie procesu,
+  a v253 (`app_form_records`) łączy procesy z formularzami aplikacji. Bazę
+  testową, która przeszła przez robocze migracje 245-247 o tych nazwach, trzeba
+  założyć od nowa.
 - Cztery czynności, które system zakłada w rejestrze przy tworzeniu organizacji,
   są teraz szkicami. Istniejące wpisy zostają bez zmian, a oba rejestry pokazują,
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
@@ -122,6 +128,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Dodatek zainstalowany w wersji 0.6.0-beta nie uruchomi się po aktualizacji,
   dopóki nie klikniesz „Aktualizuj” na jego karcie w „Addons”. Własny dodatek
   z pliku ZIP zbuduj najpierw jeszcze raz z SDK tej wersji.
+- Migracje `external_services` i `external_service_releases` dodają
+  listę usług zewnętrznych, zapis czekania na ich wyniki i zgody na wysyłanie do
+  nich treści po anonimizacji. Jeśli przed TentaFlow stoi serwer pośredniczący,
+  przepuść przez niego `POST /v1/callbacks/`, gdy usługi mają same odsyłać wyniki.
+- Migracja `scheduled_jobs_node` przypisuje harmonogramy z ekranu „Scheduler” do
+  serwera, który je uruchamia. Harmonogram z godziną uruchomi się teraz o tej godzinie
+  w strefie, którą ma zapisaną, a nie w UTC. Sprawdź najbliższe terminy, jeśli ktoś
+  przesunął godzinę, żeby to nadrobić.
+- Paczka konfiguracji ma nowy format. Plik ze starszej wersji TentaFlow da się tu
+  wczytać, ale starsza wersja nie przyjmie pliku zapisanego przez tę.
+
+- Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
+  prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v256 (`previous_access`)
+  zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
+  wszystkich modeli, aliasów, przepływów i topików i dodaje do niej wszystkie
+  dotychczasowe konta. Nowe konto i nowy dodatek nie dostają żadnego z tych
+  praw, dopóki administrator ich nie nada, na przykład wybierając osobie gotową
+  rolę. Aby ograniczyć dostęp, nadaj osobom z tej grupy role albo usuń jej wpisy.
+- Migracja v258 (`ready_roles`) zakłada gotowe role: analityk, badacz, operator
+  biobanku i audytor. Dotychczasowe konta nie dostają roli i zachowują dostęp
+  przez grupę „Dotychczasowy dostęp”, także do modułów, które wcześniej
+  wpuszczały każdego (Projekty, ML Studio, Bot spotkań i inne). Moduł
+  zainstalowany później otwiera się tylko rolom ze swojego manifestu.
+- Dostawca logowania SSO bez grupy domyślnej zakłada konta dalej w grupie
+  „Dotychczasowy dostęp”. Nowy dostawca wymaga wyboru roli.
+- Tworzenie konta przez protokół (`IamCreateUserRequest`) przyjmuje w polu
+  `role` klucz gotowej roli albo pusty tekst. Dawne wartości `admin`,
+  `power_user` i `user` są odrzucane.
+- Migracja v262 (`login_sessions`) zapisuje logowania na serwerze. Po
+  aktualizacji każdy loguje się jeszcze raz. Kluczy API i kont usług to nie
+  dotyczy.
+- Każdy serwer zapisuje żądania do API w pliku `api-requests.db` w katalogu
+  danych i kasuje je po 90 dniach. Przy dużym ruchu zostaw na to miejsce na dysku
+  albo skróć ten czas w „Dzienniku audytu”.
 
 ### Sieć i certyfikat
 
@@ -152,6 +192,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   zmieniło.
 - Serwer nie pobiera już przy starcie pliku z github.com, z którego nic nie
   korzystało. Bot spotkań dostaje swój model wykrywania mowy przy wdrożeniu.
+
+### Procesy, przepływy i struktura firmy
+
+- Edytor przepływów i procesów BPMN ma nowy, wspólny wygląd: panel klocków
+  z wyszukiwarką, karty bloków z najważniejszymi ustawieniami, linie, które
+  omijają bloki, próbę procesu bez publikowania i pełną obsługę na telefonie.
+- Strukturę organizacyjną rysuje się na schemacie: działy, stanowiska, osoby
+  i zastępstwa. Zmiany powstają w wersji roboczej, a wcześniejsze struktury
+  zostają w archiwum. Schemat można wyeksportować.
+- Zadanie procesu może trafić do osoby wynikającej ze struktury, na przykład do
+  kierownika zgłaszającego albo do stanowiska w dziale. Kto i od jakiej kwoty
+  zatwierdza, ustawia się wyłącznie w zadaniu procesu.
+- „Moja praca” zbiera zadania człowieka ze wszystkich procesów: decyzje,
+  formularze i zatwierdzanie dokumentów.
+- Proces może sterować formularzem aplikacji: które pola są widoczne, wymagane
+  i do zmiany na danym etapie oraz kto może je zmienić. Aplikacja opisuje swoje
+  formularze w manifeście, więc działa to dla każdego dodatku.
+- Kontakty sprawdzają firmę w rejestrach i podpowiadają istniejące wpisy, zanim
+  powstanie nowy.
 
 ### Czat i Zdarzenia
 
@@ -188,6 +247,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   nie myśli na głos, odpowiada zwykłym tekstem zamiast w okienku „THINKING”.
   Modele wdrożone wcześniej trzeba wdrożyć ponownie.
 - Wstrzymany model nie wraca już sam na kartę graficzną.
+- W edycji serwisu można ograniczyć, ile rdzeni procesora zajmuje kontener albo
+  wbudowany silnik liczący na procesorze. Pole jest tylko tam, gdzie limit naprawdę
+  działa. Dawna „Maks. liczba wątków” nazywa się teraz „Zapytania naraz”, bo tym
+  była. Opis: `docs/SLA_POLITYKI_ADMIN.md`.
+- Zapis w oknie edycji serwisu nie zmienia już modelu, którego nikt nie wybierał.
+  Wcześniej okno zaznaczało model zalecany przez silnik i każdy zapis, nawet samego
+  limitu, przestawiał na niego serwis.
 - Detektor w wariancie „nano” da się opublikować do kamer.
 - Trening w kontenerze znów się uruchamia, a wytrenowany w nim model zostaje po
   ponownym uruchomieniu TentaFlow.
@@ -360,6 +426,53 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Dodatki i przepływy
 
+- Nowy blok „Wywołaj usługę” łączy przepływy i procesy z cudzymi systemami REST.
+  Systemy dodaje administrator w „Ustawieniach” na zakładce „Usługi zewnętrzne”:
+  adres, logowanie (także OAuth2 client credentials), własny urząd certyfikatów
+  i osoby z prawem użycia. Na początku lista jest pusta. Blok ma osobne wyjście
+  na błąd, a na wynik zleconego zadania może poczekać: pyta o stan albo dostaje
+  wynik na jednorazowy adres `/v1/callbacks/…`. Krok procesu czeka także po
+  restarcie serwera. Opis: `docs/USLUGI_ZEWNETRZNE.md`.
+- Osoba zarządzająca ochroną danych może pozwolić na wysyłanie treści po
+  anonimizacji do wybranej usługi zewnętrznej („Ochrona danych”, „Dodaj usługę
+  zewnętrzną”). Zgoda dotyczy jednej usługi pod jednym adresem, po zmianie adresu
+  przestaje działać, a jej wycofanie zatrzymuje także wywołania w toku.
+- „Wybierz z OpenAPI” w bloku „Wywołaj usługę” pokazuje listę wywołań z opisu
+  usługi (OpenAPI 3.x albo Swagger 2.0, z adresu albo z pliku) i wypełnia blok:
+  metodę, ścieżkę, pola z objaśnieniami i pola odpowiedzi dla kolejnych bloków.
+- Opublikowany przepływ może mieć własny adres REST, `/v1/flows/<nazwa>`: włącza
+  się go w „Ustawieniach” przepływu. System zewnętrzny wysyła dane w JSON i dostaje
+  wynik przepływu, a dane niezgodne z opisem są odrzucane przed uruchomieniem.
+  Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
+  którego nie ma. Usługa podaje własny opis OpenAPI.
+  Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- „Scheduler” uruchamia także przepływy, nie tylko akcje dodatków: codziennie,
+  w wybrane dni tygodnia, w dniu miesiąca, co ile minut albo raz. Przed zapisem
+  pokazuje najbliższe terminy. Dzień 29., 30. albo 31. w krótszym miesiącu oznacza
+  jego ostatni dzień. Harmonogram widać na wszystkich połączonych serwerach, a
+  uruchamia go jeden; na innym można go przejąć. Po wyłączeniu serwera jest jeden
+  zaległy start. Harmonogram przepływu zakłada się też z jego „Ustawień”.
+  Opis: `docs/HARMONOGRAMY.md`.
+- Harmonogram z godziną uruchamia się o tej godzinie w swojej strefie czasowej, także
+  po zmianie czasu. Wcześniej strefa była zapisana, ale godzina liczyła się w UTC.
+- Uruchomienie z harmonogramu przerwane wyłączeniem serwera nie blokuje już
+  następnych i ma stan „przerwane”. Długie uruchomienie nie zostawia już na liście
+  fałszywych wpisów „pominięto” dla własnego terminu.
+- Gdy przepływ się nie uda, „Scheduler”, „Zdarzenia” i okno próby mówią, na którym
+  bloku stanął i dlaczego, zwykłym zdaniem w języku konsoli. Wcześniej powód bloku
+  „Wywołaj usługę” był po angielsku.
+- Przebieg przepływu przerwany wyłączeniem serwera kończy się w historii błędem.
+  Wcześniej zostawał na liście jako trwający.
+- Plik z „Ustawień”, zakładki „Środowisko”, przenosi na inny serwer także topiki,
+  wzory wiadomości, mostki, usługi zewnętrzne i harmonogramy. Haseł w nim nie ma.
+  Przed importem widać, co jest nowe, a co się zmieni i jak, a po nim listę rzeczy do
+  uzupełnienia z nazwą bloku, którego dotyczą. To samo okno pokazuje ustawienia
+  pobrane z drugiego serwera w „Mesh”. Zaimportowane mostki i harmonogramy są
+  wyłączone. Opis: `docs/PRZENOSZENIE_KONFIGURACJI.md`.
+- Import zapisuje dotychczasową wersję przepływu w jego historii i nie nadpisuje
+  tego, co ktoś zmienił po otwarciu podglądu. Zaimportowany przepływ i alias modelu
+  działają od razu. Wcześniej stara wersja przepadała, a nowa zaczynała działać
+  dopiero po ponownym uruchomieniu serwera.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,
@@ -372,6 +485,59 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Bezpieczeństwo
 
+- Administrator zakłada konto i wybiera gotową rolę: administrator, analityk,
+  badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
+  i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na
+  liście osób. Ostatniemu czynnemu administratorowi nie da się odebrać roli.
+- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi.
+  Niczego nie zmienia i nie wchodzi do modułów. W dzienniku ma nową kartę
+  „Operacje na plikach (S3)”: kto, kiedy, skąd, jaka operacja, bucket i wynik.
+  Zamiast nazwy pliku widzi stały skrót z kluczem serwera; pełną nazwę widzi
+  tylko administrator.
+- Strona osoby i grupy ma zakładkę „Co może ta osoba” („Co może ta grupa”):
+  jedna lista modułów, modeli, aliasów, przepływów, topików i bucketów S3
+  z odpowiedzią i źródłem prawa (rola, grupa, wyjątek). Po kliknięciu
+  administrator zmienia prawo, także od razu do wszystkich modeli, przepływów
+  albo topików, albo do całego modułu jednym przełącznikiem. Lista pokazuje
+  wiersz „Wszystkie modele” i wyjątki od niego. Ostatnie odmowy i zmiany
+  uprawnień są w zakładce obok, „Odmowy i zmiany”.
+- Listy, które wcześniej czytał każdy zalogowany, pokazują teraz tylko to, do
+  czego osoba ma prawo: przepływy i ich uruchomienia, agenci, aliasy, modele
+  i prompty. Ustawienia węzła, usługi, węzły, parowania, kontenery i rejestry
+  obrazów czyta administrator i audytor.
+- Gdy praw nie da się odczytać z bazy, TentaFlow odmawia zamiast wpuszczać.
+  Prawa do modułów działają jeszcze 60 sekund od ostatniego udanego odczytu,
+  potem też jest odmowa. Model wywołany przez przepływ podlega tym samym prawom
+  co w czacie. Autor nowego przepływu dostaje do niego prawo od razu.
+- Dziennik audytu zapisuje udane i nieudane logowania (konsola, logowanie
+  firmowe, klucz API, klucz S3), wylogowanie, każdą zmianę konta, grupy, roli
+  i klucza, każdą zmianę prawa ze starą i nową wartością oraz odmowy, z adresem,
+  z którego przyszły. Powtórzone próby są jednym wpisem z liczbą. Ekran
+  „Dziennik audytu” mówi to zdaniami i filtruje po osobie, rodzaju, wadze
+  i dacie. Na początku nie pokazuje tego, co moduły robią same dla siebie, na
+  przykład zapytań do ich baz; filtr „Wszystkie, także techniczne” to włącza.
+  Zapis tego samego prawa drugi raz nie tworzy wpisu.
+- Komputer, przy którym nikogo nie ma, wylogowuje się sam. Czas ustawia
+  administrator w „Użytkownikach” na karcie „Logowanie”. Nowa instalacja zaczyna
+  od 30 minut, istniejąca ma to wyłączone. Minutę wcześniej pojawia się pytanie
+  „Czy nadal tu jesteś?”. Praca w innej karcie, rozmowa głosowa, spotkanie
+  i czekanie na odpowiedź modelu liczą się jako obecność, a odświeżanie strony
+  w tle nie. Po wylogowaniu ze strony znika wszystko, co na niej było.
+- Sesję kończy serwer, nie tylko strona. Wylogowanie, nowe hasło, wyłączenie
+  i usunięcie konta działają od razu, także na otwartych połączeniach i na
+  sparowanych węzłach. Wcześniej token działał do końca swojej ważności.
+- Karta „Żądania do API” w dzienniku audytu pokazuje każde żądanie HTTP: kto albo
+  jaki klucz, kiedy, skąd, metodę, ścieżkę, wynik i czas trwania. Można je
+  przeszukać, filtrować i pobrać jako CSV. Treść pytań i odpowiedzi nie jest
+  zapisywana, a tokeny w adresie i wszystko po znaku `?` są pomijane. Zapis
+  odbywa się w tle, do pliku na każdym węźle albo do wspólnej bazy PostgreSQL.
+  Gdy serwer nie nadąży z zapisem, żądanie i tak zostaje obsłużone, a ekran mówi,
+  ilu wpisów brakuje.
+- Strona internetowa może użyć API prosto z przeglądarki, jeśli administrator
+  wpisał ją na listę: „Dostęp i klucze API”, karta „Strony internetowe”. Lista jest
+  na początku pusta. Programów i serwerów nie dotyczy.
+- Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
+  administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor
   nie czyta. Wcześniej najpierw znikał znak `@`, więc adres e-mail nie był
   rozpoznawany: trafiał do modelu mowy, a zadanie w „Zadaniach AI” pokazywało

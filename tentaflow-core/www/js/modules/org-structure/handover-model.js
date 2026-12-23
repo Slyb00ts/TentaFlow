@@ -1,8 +1,7 @@
 // =============================================================================
 // File: modules/org-structure/handover-model.js
 // Description: The pure part of the handover screen "Do przekazania" (mockup
-//   F07): what the reasons are and who may use which, how the server's answer
-//   becomes rows with a chosen taker, "hand everything to ...", the checks
+//   F07): how the server's answer becomes rows with a chosen taker, "hand everything to ...", the checks
 //   before "Przekaż zaznaczone", the request that goes to the server and the
 //   summary of its answer. No DOM and no transport - handover-tab.js draws it.
 //
@@ -13,38 +12,16 @@
 //   server checks all of it again.
 // =============================================================================
 
-export const REASONS = ['departure', 'absence', 'project_removal'];
-
 // The order of the groups on the screen.
-export const CATEGORY_ORDER = ['task', 'test_item', 'membership', 'position', 'deputy'];
+const CATEGORY_ORDER = ['task', 'test_item', 'membership'];
 
 const CATEGORY_ICON = {
   task: 'check-circle',
   test_item: 'flask',
   membership: 'users',
-  position: 'sitemap',
-  deputy: 'user',
 };
 
 export const categoryIcon = (category) => CATEGORY_ICON[category] ?? 'list';
-
-/**
- * The reasons this caller may use. A departure is the administrator's; an absence is the person's (their
- * manager's and the administrator's, which the server decides); a project removal exists only where the
- * screen was opened for a project.
- */
-export function allowedReasons({ isAdmin, projectId }) {
-  return REASONS.filter((reason) => {
-    if (reason === 'departure') return Boolean(isAdmin) && !projectId;
-    if (reason === 'project_removal') return Boolean(projectId);
-    return !projectId;
-  });
-}
-
-/** The reason to start with: what the caller asked for when it is allowed, else the first allowed one. */
-export function initialReason(requested, allowed) {
-  return allowed.includes(requested) ? requested : allowed[0] ?? 'absence';
-}
 
 const SORT = (a, b) => String(a).localeCompare(String(b), undefined, { sensitivity: 'base' });
 
@@ -62,8 +39,6 @@ export function rowsOf(groups) {
         state: item.state ?? '',
         projectId: item.projectId ?? null,
         projectName: item.projectName ?? null,
-        unitName: item.unitName ?? null,
-        validTo: item.validTo ?? null,
         action: item.action,
         suggestion,
         eligible: Array.isArray(item.eligibleUserIds) ? new Set(item.eligibleUserIds) : null,
@@ -86,10 +61,10 @@ export function grouped(rows) {
 }
 
 /** True when the row takes a person (as opposed to ending on its own). */
-export const takesPerson = (row) => row.action !== 'end';
+const takesPerson = (row) => row.action !== 'end';
 
 /** May `userId` take the row? Rows that only end take nobody. */
-export function canTake(row, userId) {
+function canTake(row, userId) {
   if (!takesPerson(row) || !userId) return false;
   return row.eligible ? row.eligible.has(userId) : true;
 }
@@ -157,12 +132,12 @@ export function problems({ rows, note, reason, returnDate, today }) {
 }
 
 /** The apply request for the chosen rows. */
-export function applyPayload({ userId, reason, projectId, date, returnDate, note, rows }) {
+export function applyPayload({ userId, reason, projectId, returnDate, note, rows }) {
   return {
     userId,
     reason,
-    projectId: reason === 'project_removal' ? projectId : null,
-    date: reason === 'departure' ? date : null,
+    projectId,
+    date: null,
     returnDate: reason === 'absence' ? returnDate : null,
     note: String(note ?? '').trim(),
     items: selectedRows(rows).map((row) => ({
@@ -180,7 +155,6 @@ export function summarize(answer) {
   const count = (...statuses) => items.filter((item) => statuses.includes(item.status)).length;
   return {
     done: count('done'),
-    scheduled: count('scheduled'),
     failed: count('failed', 'not_started'),
     skipped: count('skipped'),
     failedKeys: items.filter((item) => FAILED.has(item.status)).map((item) => item.key),

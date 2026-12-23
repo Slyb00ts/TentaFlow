@@ -1,0 +1,87 @@
+/* =============================================================================
+   File: config-import.css
+   Description: The preview before an import of settings and its result.
+   ============================================================================= */
+
+.config-import { display: flex; flex-direction: column; gap: 14px; max-width: 1000px; }
+.config-import-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.config-import-head h1 { margin: 0; font-size: 24px; }
+.config-import-head p { margin: 0 0 8px; color: var(--text-2); }
+.config-import-note { margin: 0; color: var(--text-2); font-size: 13.5px; }
+.config-import-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+
+/* ----- the list ----- */
+
+.config-import-card { padding: 0; overflow: hidden; }
+.config-import-list, .config-import-needs, .config-import-reasons ul { list-style: none; margin: 0; padding: 0; }
+.config-import-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1.4fr) 112px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 6px 16px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--border);
+}
+.config-import-row.is-head { border-top: 0; color: var(--text-2); font-size: 12.5px; }
+.config-import-row.can-open { cursor: pointer; }
+.config-import-row.can-open:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.03)); }
+.config-import-row tf-checkbox { display: flex; }
+.config-import-name { min-width: 0; overflow-wrap: anywhere; }
+.config-import-name small { display: block; margin-top: 3px; color: var(--text-2); font-size: 12.5px; }
+.config-import-needs { min-width: 0; overflow-wrap: anywhere; font-size: 13.5px; }
+.config-import-needs li + li { margin-top: 4px; }
+.config-import-needs .is-more { color: var(--text-2); }
+.config-import-open {
+  display: inline-flex;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.config-import-open .icon { width: 16px; height: 16px; transition: transform 0.15s; }
+.config-import-row.is-open .config-import-open .icon { transform: rotate(90deg); }
+
+/* ----- what changes in one thing ----- */
+
+.config-import-changes { display: none; grid-column: 2 / -1; cursor: default; }
+.config-import-row.is-open .config-import-changes { display: block; }
+.config-import-changes table { width: 100%; border-collapse: collapse; table-layout: fixed; border-radius: var(--radius-sm); background: var(--bg-2); font-size: 13.5px; }
+.config-import-changes th, .config-import-changes td {
+  padding: 9px 14px;
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.config-import-changes tbody th::first-letter { text-transform: uppercase; }
+.config-import-changes thead th { color: var(--text-2); font-size: 12.5px; }
+.config-import-changes tbody th, .config-import-changes tbody td { border-top: 1px solid var(--border); }
+.config-import-changes p { margin: 10px 0 0; color: var(--text-2); font-size: 13px; }
+
+/* ----- what was refused and what is left to do ----- */
+
+.config-import-reasons li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 6px 16px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--border);
+}
+.config-import-reasons .config-import-needs li { display: block; padding: 0; border: 0; }
+.config-import-reasons p { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 720px) {
+  .config-import-row { grid-template-columns: 20px minmax(0, 1fr) 24px; align-items: start; padding: 14px; }
+  .config-import-row.is-head > span + span { display: none; }
+  .config-import-row tf-chip, .config-import-row .config-import-needs, .config-import-changes { grid-column: 2 / -1; justify-self: start; }
+  .config-import-row .config-import-needs:empty { display: none; }
+  .config-import-open { grid-row: 1; grid-column: 3; }
+  .config-import-changes { width: 100%; }
+  .config-import-changes table, .config-import-changes tbody, .config-import-changes tr, .config-import-changes tbody th, .config-import-changes td { display: block; }
+  .config-import-changes thead { display: none; }
+  .config-import-changes tbody td { padding-top: 0; border-top: 0; }
+  .config-import-changes tbody td::before { content: attr(data-label) ": "; color: var(--text-2); }
+  .config-import-reasons li { grid-template-columns: minmax(0, 1fr); }
+}

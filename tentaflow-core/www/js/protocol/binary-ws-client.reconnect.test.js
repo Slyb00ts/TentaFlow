@@ -99,6 +99,21 @@ test('a valid token is sent as the bearer subprotocol', { skip }, async () => {
   c.close();
 });
 
+test('a sign-in the server ended takes its token along', { skip }, async () => {
+  install();
+  let rejected = null;
+  const c = client({ jwtToken: jwt(Math.floor(Date.now() / 1000) + 3600), onAuthRejected: (info) => { rejected = info; } });
+  await c.connect();
+  opened[0].onclose({ code: 1006, reason: '' });
+  assert.equal(rejected, null, 'a lost connection ends nothing');
+  await c.connect();
+  opened[1].onclose({ code: 4011, reason: 'session_idle' });
+  assert.equal(rejected?.reason, 'ended');
+  assert.equal(c.jwtToken, null);
+  assert.ok(c._reconnectTimer, 'the login screen needs a connection');
+  c.close();
+});
+
 test('a silent socket is replaced instead of trusted', { skip }, async () => {
   install();
   const c = client({ heartbeatIntervalMs: 1000 });

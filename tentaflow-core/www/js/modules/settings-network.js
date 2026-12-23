@@ -684,8 +684,8 @@ function renderRelayWaits() {
 function renderSaveFooter() {
   return `
     <div class="tf-section-card" style="display:flex; justify-content:flex-end; gap:10px;">
-      <tf-button variant="ghost" id="mesh-defaults">${escapeHtml(I18n.t('settings.mesh.save_reset_defaults'))}</tf-button>
-      <tf-button variant="primary" icon="check" id="mesh-save">${escapeHtml(I18n.t('settings.mesh.save'))}</tf-button>
+      <tf-button data-write variant="ghost" id="mesh-defaults">${escapeHtml(I18n.t('settings.mesh.save_reset_defaults'))}</tf-button>
+      <tf-button data-write variant="primary" icon="check" id="mesh-save">${escapeHtml(I18n.t('settings.mesh.save'))}</tf-button>
     </div>
   `;
 }

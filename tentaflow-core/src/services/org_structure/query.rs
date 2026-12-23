@@ -13,6 +13,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::error::{OrgStructureError as E, Result};
+use super::hierarchy::Hierarchy;
 use super::replication as repl;
 use super::repo::{
     fmt, map_assignment, map_deputy, map_line, map_position, map_unit, select_where, timezone_of,
@@ -36,8 +37,8 @@ pub struct Snapshot {
     pub deputy_heads: Vec<DeputyHead>,
     position_ix: HashMap<String, usize>,
     unit_ix: HashMap<String, usize>,
-    /// Primary line: position -> the position it reports to.
-    primary_parent: HashMap<String, String>,
+    /// Who reports to whom, the default of the units included.
+    hierarchy: Hierarchy,
     /// Functional lines of a position, in priority order.
     functional_parents: HashMap<String, Vec<String>>,
     /// Primary line, reversed: position -> positions reporting to it.
@@ -65,14 +66,14 @@ impl Snapshot {
         let units = select_where(
             conn,
             &repl::UNITS,
-            &format!("{VALID_AT} ORDER BY name, unit_id"),
+            &format!("{VALID_AT} ORDER BY sort_order IS NULL, sort_order, name, unit_id"),
             params,
             map_unit,
         )?;
         let positions = select_where(
             conn,
             &repl::POSITIONS,
-            &format!("{VALID_AT} ORDER BY name, position_id"),
+            &format!("{VALID_AT} ORDER BY sort_order IS NULL, sort_order, name, position_id"),
             params,
             map_position,
         )?;
@@ -127,29 +128,43 @@ impl Snapshot {
             .map(|(i, u)| (u.unit_id.clone(), i))
             .collect();
 
-        let mut primary_parent = HashMap::new();
+        let mut hierarchy = Hierarchy::default();
+        for unit in &units {
+            hierarchy.add_unit(
+                &unit.unit_id,
+                unit.parent_unit_id.as_deref(),
+                unit.head_position_id.as_deref(),
+            );
+        }
+        for position in &positions {
+            hierarchy.add_position(&position.position_id, &position.unit_id, position.is_staff);
+        }
         let mut functional_parents: HashMap<String, Vec<String>> = HashMap::new();
-        let mut children: HashMap<String, Vec<String>> = HashMap::new();
         for line in &lines {
-            // A line to a position that is not valid on the day leads nowhere.
-            if !position_ix.contains_key(&line.position_id)
-                || !position_ix.contains_key(&line.parent_position_id)
-            {
-                continue;
-            }
             match line.kind {
                 LineKind::Primary => {
-                    primary_parent
-                        .insert(line.position_id.clone(), line.parent_position_id.clone());
-                    children
-                        .entry(line.parent_position_id.clone())
-                        .or_default()
-                        .push(line.position_id.clone());
+                    hierarchy.add_line(&line.position_id, &line.parent_position_id)
                 }
-                LineKind::Functional => functional_parents
-                    .entry(line.position_id.clone())
+                // A line to a position that is not valid on the day leads nowhere.
+                LineKind::Functional
+                    if position_ix.contains_key(&line.position_id)
+                        && position_ix.contains_key(&line.parent_position_id) =>
+                {
+                    functional_parents
+                        .entry(line.position_id.clone())
+                        .or_default()
+                        .push(line.parent_position_id.clone())
+                }
+                LineKind::Functional => {}
+            }
+        }
+        let mut children: HashMap<String, Vec<String>> = HashMap::new();
+        for position in &positions {
+            if let Some(parent) = hierarchy.parent(&position.position_id) {
+                children
+                    .entry(parent.to_string())
                     .or_default()
-                    .push(line.parent_position_id.clone()),
+                    .push(position.position_id.clone());
             }
         }
 
@@ -177,7 +192,7 @@ impl Snapshot {
             deputy_heads,
             position_ix,
             unit_ix,
-            primary_parent,
+            hierarchy,
             functional_parents,
             children,
             holders,
@@ -224,13 +239,58 @@ impl Snapshot {
         self.by_user.keys().map(String::as_str)
     }
 
+    /// The position above on the primary line: the one entered for this
+    /// position, otherwise the head its unit gives it.
     pub fn primary_parent_of(&self, position_id: &str) -> Option<&str> {
-        self.primary_parent.get(position_id).map(String::as_str)
+        self.hierarchy.parent(position_id)
+    }
+
+    /// Only the line somebody entered; `None` = the position follows its unit.
+    pub fn explicit_parent_of(&self, position_id: &str) -> Option<&str> {
+        self.hierarchy.explicit_parent(position_id)
+    }
+
+    /// The head who answers for the unit: its own or the nearest one above.
+    pub fn head_of_unit(&self, unit_id: &str) -> Option<&str> {
+        self.hierarchy.head_of(unit_id)
     }
 
     pub fn is_head(&self, position: &Position) -> bool {
         self.unit(&position.unit_id)
             .is_some_and(|u| u.head_position_id.as_deref() == Some(&position.position_id))
+    }
+
+    /// The unit and every unit below it, nearest first. A repeated unit (a
+    /// replicated cycle) is visited once.
+    pub fn units_under<'a>(&'a self, unit_id: &str) -> Vec<&'a Unit> {
+        let mut out: Vec<&Unit> = self.unit(unit_id).into_iter().collect();
+        let mut seen: HashSet<&str> = out.iter().map(|u| u.unit_id.as_str()).collect();
+        let mut next = 0;
+        while let Some(current) = out.get(next).map(|u| u.unit_id.as_str()) {
+            for unit in &self.units {
+                if unit.parent_unit_id.as_deref() == Some(current)
+                    && seen.insert(unit.unit_id.as_str())
+                {
+                    out.push(unit);
+                }
+            }
+            next += 1;
+        }
+        out
+    }
+
+    /// The unit itself when it is of the type, otherwise the nearest unit above
+    /// it that is.
+    pub fn unit_of_type_from(&self, unit_id: &str, type_id: &str) -> Option<&Unit> {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let mut current = self.unit(unit_id)?;
+        while current.type_id.as_deref() != Some(type_id) {
+            if !seen.insert(current.unit_id.as_str()) {
+                return None;
+            }
+            current = self.unit(current.parent_unit_id.as_deref()?)?;
+        }
+        Some(current)
     }
 
     /// Positions above `position_id` on the primary line, nearest first.
@@ -240,11 +300,11 @@ impl Snapshot {
         let mut chain = Vec::new();
         let mut seen: HashSet<&str> = HashSet::from([position_id]);
         let mut current = position_id;
-        while let Some(parent) = self.primary_parent.get(current) {
-            if !seen.insert(parent.as_str()) {
+        while let Some(parent) = self.primary_parent_of(current) {
+            if !seen.insert(parent) {
                 break;
             }
-            chain.push(parent.as_str());
+            chain.push(parent);
             current = parent;
         }
         chain
@@ -291,7 +351,9 @@ impl Snapshot {
     /// The person `user_id` reports to on the day, by the STRUCTURE alone: the
     /// holder of the position above on the primary line. When that position is
     /// vacant and is the head of its unit, the unit's deputy heads stand in, in
-    /// their order (docs §1.1: a vacant head is an absent head).
+    /// their order (docs §1.1: a vacant head is an absent head); when nobody
+    /// does, the level above answers, so a vacancy never leaves a unit without
+    /// a manager.
     ///
     /// Absences do not enter here: this is the manager the permission
     /// projection writes, and a week of leave must not move anybody's rights.
@@ -301,7 +363,7 @@ impl Snapshot {
         let mut position = own.position_id.as_str();
         let mut seen: HashSet<&str> = HashSet::from([position]);
         loop {
-            let parent = self.primary_parent.get(position)?.as_str();
+            let parent = self.primary_parent_of(position)?;
             if !seen.insert(parent) {
                 return None;
             }
@@ -322,7 +384,13 @@ impl Snapshot {
                 }
             }
             if !any_holder {
-                return self.deputy_head_of_vacancy(parent, user_id);
+                match self.deputy_head_of_vacancy(parent, user_id) {
+                    Some(manager) => return Some(manager),
+                    None => {
+                        position = parent;
+                        continue;
+                    }
+                }
             }
             // Holders without an account end the search. A person is not their
             // own manager, though: when they hold the parent themselves (two
@@ -622,6 +690,8 @@ pub struct PositionView {
     #[serde(flatten)]
     pub position: Position,
     pub primary_parent_position_id: Option<String>,
+    /// The manager follows from the unit; nobody entered a line of its own.
+    pub parent_is_default: bool,
     pub functional_parent_position_ids: Vec<String>,
     pub is_head: bool,
     pub is_vacant: bool,
@@ -705,6 +775,7 @@ pub(super) fn structure_in(
                 primary_parent_position_id: snap
                     .primary_parent_of(&position.position_id)
                     .map(str::to_string),
+                parent_is_default: snap.explicit_parent_of(&position.position_id).is_none(),
                 functional_parent_position_ids: snap
                     .functional_parents
                     .get(&position.position_id)

@@ -1,36 +1,27 @@
 // =============================================================================
 // Plik: modules/mesh-config-pull.js
-// Opis: Kreator ręcznego pull konfiguracji między środowiskami (ROADMAP Z12),
-//       wzorowany 1:1 na `mesh-baseline-adopt.js` (donor-select -> start ->
-//       diff -> apply). W odróżnieniu od baseline adopt, pull configu jest
-//       synchroniczny (mała paczka: flows/aliasy/settings, nie cały baseline)
-//       - nie ma tu wieloetapowego pollingu fazy, tylko trzy kroki: wybór
-//       węzła źródłowego, przegląd różnic, zastosowanie. Promocja "w górę"
-//       (w tym na PROD) pokazuje WIDOCZNY modal ostrzegawczy z liczbowym
-//       opisem skutków PRZED polem potwierdzenia nazwy środowiska (D-Z12.8).
+// Opis: Wybór węzła, z którego pobierana jest paczka konfiguracji (ROADMAP Z12).
+//       Pobranie niczego nie zmienia: podgląd, potwierdzenie środowiska i import
+//       są na stronie `config-import`, tej samej co dla paczki z pliku.
 // =============================================================================
 
-import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
+import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { Router } from '/js/router.js';
 import { I18n } from '/js/i18n.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-modal.js';
 import '/js/components/tf-spinner.js';
-import '/js/components/tf-input.js';
 import '/js/components/tf-radio.js';
-import '/js/components/tf-checkbox.js';
 
 const ENV_ORDER = ['dev', 'test', 'prod'];
 
 let modalEl = null;
 let bodyEl = null;
 let footerEl = null;
-let onClosed = null;
 let donors = [];
 let selectedDonorId = null;
-let pullId = null;
-let diff = null;
 
 function t(key, vars = null) {
   return I18n.t(`mesh.pull_wizard.${key}`, vars);
@@ -48,24 +39,18 @@ function setFooter(actions) {
 
 function handleFooterAction(action) {
   if (action === 'close') { closeModal(); return; }
-  if (action === 'back-to-donors') { renderDonorSelection(); return; }
-  if (action === 'start-pull') { startPull(); return; }
-  if (action === 'apply') { applyDiff(); return; }
+  if (action === 'start-pull') startPull();
 }
 
 function closeModal() {
   if (modalEl?.isConnected) modalEl.removeAttribute('open');
   modalEl?.remove();
   modalEl = null; bodyEl = null; footerEl = null;
-  const cb = onClosed; onClosed = null;
-  cb?.();
 }
 
-/// Otwiera kreator pull konfiguracji. `onDone` wołane po zamknięciu.
-export async function openConfigPullModal({ onDone } = {}) {
+export async function openConfigPullModal() {
   closeModal();
-  onClosed = typeof onDone === 'function' ? onDone : null;
-  donors = []; selectedDonorId = null; pullId = null; diff = null;
+  donors = []; selectedDonorId = null;
 
   modalEl = document.createElement('tf-modal');
   modalEl.setAttribute('variant', 'modal');
@@ -105,7 +90,6 @@ async function loadAndRenderDonors() {
 }
 
 function renderDonorSelection() {
-  pullId = null; diff = null;
   if (!bodyEl) return;
 
   if (donors.length === 0) {
@@ -162,7 +146,7 @@ function syncStartButtonState() {
   else btn.setAttribute('disabled', '');
 }
 
-// ---- Krok 2: pobranie paczki + podgląd różnic ------------------------------
+// ---- Krok 2: pobranie paczki ------------------------------------------------
 
 async function startPull() {
   if (!selectedDonorId || !bodyEl) return;
@@ -175,86 +159,8 @@ async function startPull() {
       renderError(new Error(startResp.error || t('fetch_failed')));
       return;
     }
-    pullId = startResp.pullId;
-    diff = await ApiBinary.one('environmentImportPreviewDiffRequest', { pullId });
-    renderDiff();
-  } catch (err) {
-    renderError(err);
-  }
-}
-
-function renderDiff() {
-  if (!bodyEl || !diff) return;
-  const promoting = ENV_ORDER.indexOf(diff.toEnvironment) > ENV_ORDER.indexOf(diff.fromEnvironment);
-  const rows = [
-    ...diff.added.map((d) => ({ ...d, status: 'added' })),
-    ...diff.changed.map((d) => ({ ...d, status: 'changed' })),
-  ];
-
-  bodyEl.innerHTML = `
-    <div class="env-diff-summary">
-      <span class="env-diff-chip">${escapeHtml(diff.fromEnvironment)} → ${escapeHtml(diff.toEnvironment)}</span>
-      <span>${escapeHtml(t('diff_summary', {
-        flows: diff.flowsCount, aliases: diff.aliasesCount, settings: diff.settingsCount,
-      }))}</span>
-    </div>
-    <ul class="env-diff-list">
-      ${rows.map((r) => `
-        <li>
-          <tf-checkbox class="pull-diff-row" data-value="${escapeAttr(`${r.table}:${r.resourceId}`)}"></tf-checkbox>
-          <span class="env-diff-status env-diff-${escapeAttr(r.status)}">${escapeHtml(r.status)}</span>
-          <span>${escapeHtml(r.table)}</span> - <span>${escapeHtml(r.label)}</span>
-        </li>
-      `).join('') || `<li class="hint">${escapeHtml(t('diff_empty'))}</li>`}
-    </ul>
-    ${promoting ? `
-      <div class="callout danger pull-promote-warning">
-        <h4>${escapeHtml(t('promote_title'))}</h4>
-        <p>${escapeHtml(t('promote_body', { from: diff.fromEnvironment, to: diff.toEnvironment }))}</p>
-        <p>${escapeHtml(t('promote_counts', {
-          flows: diff.flowsCount, aliases: diff.aliasesCount, settings: diff.settingsCount,
-        }))}</p>
-        <tf-input id="pull-confirm-name" placeholder="${escapeAttr(diff.toEnvironment.toUpperCase())}"></tf-input>
-      </div>
-    ` : ''}
-  `;
-
-  setFooter([
-    { action: 'back-to-donors', variant: 'secondary', label: I18n.t('common.back') },
-    { action: 'apply', variant: promoting ? 'danger' : 'primary', label: t('apply'), disabled: promoting },
-  ]);
-
-  if (promoting) {
-    const input = bodyEl.querySelector('#pull-confirm-name');
-    const applyBtn = footerEl?.querySelector('[data-action="apply"]');
-    const sync = () => {
-      const ok = (input?.value ?? '') === diff.toEnvironment.toUpperCase();
-      if (ok) applyBtn?.removeAttribute('disabled');
-      else applyBtn?.setAttribute('disabled', '');
-    };
-    input?.addEventListener('input', sync);
-  }
-}
-
-// ---- Krok 3: zastosowanie --------------------------------------------------
-
-async function applyDiff() {
-  if (!bodyEl || !pullId || !diff) return;
-  const selected = [...bodyEl.querySelectorAll('tf-checkbox.pull-diff-row[checked]')]
-    .map((el) => el.dataset.value);
-  const promoting = ENV_ORDER.indexOf(diff.toEnvironment) > ENV_ORDER.indexOf(diff.fromEnvironment);
-  const confirmEnvironmentName = promoting ? (bodyEl.querySelector('#pull-confirm-name')?.value ?? '') : null;
-
-  setFooter([{ action: 'close', variant: 'secondary', label: I18n.t('common.cancel'), disabled: true }]);
-  bodyEl.innerHTML = `<div class="baseline-loading"><tf-spinner size="md"></tf-spinner></div>`;
-
-  try {
-    const result = await ApiBinary.action('environmentImportApplyRequest', {
-      pullId, confirmEnvironmentName, selectedResourceKeys: selected,
-    });
-    bodyEl.innerHTML = `<div class="baseline-empty">${escapeHtml(t('applied', { n: result.importedCount }))}</div>`;
-    setFooter([{ action: 'close', variant: 'primary', label: I18n.t('common.close') }]);
-    toast(t('toast_applied', { n: result.importedCount }), 'success');
+    closeModal();
+    void Router.navigate('config-import', { pull: startResp.pullId });
   } catch (err) {
     renderError(err);
   }

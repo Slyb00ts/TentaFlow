@@ -23,6 +23,7 @@
 // not worth persisting across a restart) keyed by a random `pull_id`.
 // =============================================================================
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -30,10 +31,11 @@ use dashmap::DashMap;
 use serde_json::json;
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::environment::{
-    EnvironmentDiffEntry, EnvironmentExportBundleResponse, EnvironmentGetKindResponse,
-    EnvironmentImportApplyResponse, EnvironmentImportPreviewDiffResponse,
-    EnvironmentPromotionPayload, EnvironmentPullDonorInfo, EnvironmentPullDonorListResponse,
-    EnvironmentPullStartResponse, EnvironmentPullStatusResponse, EnvironmentSetKindResponse,
+    EnvironmentChange, EnvironmentDiffEntry, EnvironmentExportBundleResponse,
+    EnvironmentGetKindResponse, EnvironmentImportApplyResponse,
+    EnvironmentImportPreviewDiffResponse, EnvironmentNeed, EnvironmentPromotionPayload,
+    EnvironmentPullDonorInfo, EnvironmentPullDonorListResponse, EnvironmentPullStartResponse,
+    EnvironmentPullStatusResponse, EnvironmentSetKindResponse,
     EnvironmentSetStrictIsolationResponse, NodeEnvironment,
 };
 use tentaflow_protocol::mesh::MeshCommandType;
@@ -42,7 +44,8 @@ use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode, SessionA
 use super::HandlerContext;
 use crate::db::repository;
 use crate::mesh::peer_registry::TrustStateTag;
-use crate::services::config_bundle::{self, ConfigBundle};
+use crate::services::config_bundle::preview::Entry;
+use crate::services::config_bundle::{self, items::Need, ConfigBundle};
 use crate::services::environment as env_settings;
 
 fn db_err(e: impl std::fmt::Display) -> ProtocolError {
@@ -58,9 +61,21 @@ fn user_uuid(ctx: &HandlerContext) -> Option<String> {
     }
 }
 
+#[path = "environment_import.rs"]
+mod import;
+
+/// The organization whose topics, services and schedules a bundle carries.
+fn org_id(ctx: &HandlerContext) -> Result<&str, ProtocolError> {
+    let org = ctx.org_context.as_ref().map(|org| org.org_id.as_str());
+    org.ok_or_else(|| ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required"))
+}
+
+#[derive(Clone)]
 struct PendingPull {
     donor_node_id: String,
     bundle: ConfigBundle,
+    /// What the last preview was compared with, by selection key.
+    seen: HashMap<String, String>,
     // File-transport import carries a `source_environment` the CLIENT wrote
     // into the archive it uploaded - nothing here vouches for it the way a
     // trust-paired QUIC donor's own `ConfigBundleExport` response does
@@ -400,8 +415,13 @@ pub fn environment_export_bundle(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
-    let exported = config_bundle::export_bundle(&ctx.state.db, &ctx.state.local_node_id)
-        .map_err(|e| ProtocolError::internal(format!("export failed: {e}")))?;
+    let exported = config_bundle::export_bundle(
+        &ctx.state.db,
+        &ctx.state.local_node_id,
+        org_id(ctx)?,
+        &import::may_read(ctx),
+    )
+    .map_err(|e| ProtocolError::internal(format!("export failed: {e}")))?;
     let table_counts =
         exported
             .table_counts
@@ -451,6 +471,7 @@ pub fn environment_import_from_file(
         PendingPull {
             donor_node_id,
             bundle,
+            seen: HashMap::new(),
             from_file: true,
             created_at_ms: now_ms(),
         },
@@ -609,6 +630,7 @@ pub async fn environment_pull_start(
         PendingPull {
             donor_node_id: payload.donor_node_id.clone(),
             bundle,
+            seen: HashMap::new(),
             from_file: false,
             created_at_ms: now_ms(),
         },
@@ -671,11 +693,18 @@ pub fn environment_import_preview_diff(
             ))
         }
     };
-    let pending = pending_pulls()
-        .get(&payload.pull_id)
+    let mut pending = pending_pulls()
+        .get_mut(&payload.pull_id)
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "unknown pull_id"))?;
-    let diff = config_bundle::diff_bundle(&ctx.state.db, &pending.bundle)
-        .map_err(|e| ProtocolError::internal(format!("diff failed: {e}")))?;
+    let here = import::here(ctx, org_id(ctx)?, &import::may_read(ctx)).map_err(db_err)?;
+    let bundle = here.place(&pending.bundle);
+    let diff = here.preview(&bundle).map_err(db_err)?;
+    pending.seen = diff
+        .added
+        .iter()
+        .chain(&diff.changed)
+        .map(|entry| (entry.selection_key(), entry.mark.clone()))
+        .collect();
 
     let _ = repository::log_audit(
         &ctx.state.db,
@@ -706,26 +735,73 @@ pub fn environment_import_preview_diff(
                 added: diff.added.into_iter().map(to_wire_entry).collect(),
                 changed: diff.changed.into_iter().map(to_wire_entry).collect(),
                 skipped: diff.skipped.into_iter().map(to_wire_entry).collect(),
-                flows_count: diff.flows_count,
-                settings_count: diff.settings_count,
-                aliases_count: diff.aliases_count,
+                flows_count: bundle.flows.len() as u32,
+                settings_count: bundle.settings.len() as u32,
+                aliases_count: bundle.model_aliases.len() as u32,
+                unchanged_count: diff.unchanged,
+                needs_confirmation: needs_confirmation(
+                    diff.from_environment,
+                    diff.to_environment,
+                    pending.from_file,
+                ),
+                from_file: pending.from_file,
+                exported_at: bundle.exported_at,
+                source_name: bundle.source_name,
             },
         ),
     ))
 }
 
-fn to_wire_entry(e: config_bundle::DiffEntry) -> EnvironmentDiffEntry {
+fn to_wire_need(need: Need) -> EnvironmentNeed {
+    EnvironmentNeed {
+        kind: need.kind,
+        name: need.name,
+        block: need.block,
+        block_kind: need.block_kind,
+    }
+}
+
+fn to_wire_entry(e: Entry) -> EnvironmentDiffEntry {
     EnvironmentDiffEntry {
         table: e.table,
         resource_id: e.resource_id,
         label: e.label,
+        changes: e
+            .changes
+            .into_iter()
+            .map(|change| EnvironmentChange {
+                part: change.part,
+                part_kind: change.kind,
+                field: change.field,
+                before: change.before,
+                after: change.after,
+            })
+            .collect(),
+        keeps_history: e.keeps_history,
+        needs: e.needs.into_iter().map(to_wire_need).collect(),
+        reason: e.reason,
     }
+}
+
+/// Fail-closed server-side gate (D-Z12.8 / pitfall #6) - a promotion upward (in
+/// particular anything landing on Prod) requires the target environment's name
+/// typed EXACTLY, independently of whether the client ever showed the warning.
+/// Own field, own gate - NOT the same one `SetKind` uses (pitfall #6).
+///
+/// File-transport import is additionally gated whenever the LOCAL (target)
+/// environment is Prod, regardless of rank (P2-4): the environment a file
+/// bundle comes from is whatever the uploaded archive itself claims - nobody
+/// vouches for it the way a trust-paired QUIC donor's own `ConfigBundleExport`
+/// response does, so a bundle that lies about being "prod" must not bypass the
+/// confirmation.
+fn needs_confirmation(from: NodeEnvironment, to: NodeEnvironment, from_file: bool) -> bool {
+    to > from || (from_file && to == NodeEnvironment::Prod)
 }
 
 #[handler(variant = "EnvironmentImportApplyRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
-pub fn environment_import_apply(
+pub async fn environment_import_apply(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
@@ -739,61 +815,43 @@ pub fn environment_import_apply(
             ))
         }
     };
+    // A copy: the lock of the map must not be held while the parts are written.
     let pending = pending_pulls()
         .get(&payload.pull_id)
+        .map(|pending| pending.value().clone())
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "unknown pull_id"))?;
 
     let from_environment = pending.bundle.source_environment;
     let to_environment = env_settings::get_node_environment(&ctx.state.db);
-
-    // Fail-closed server-side gate (D-Z12.8 / pitfall #6) - a promotion
-    // upward (in particular anything landing on Prod) requires the target
-    // environment's name typed EXACTLY, independently of whether the client
-    // ever showed the warning modal. Own field, own gate - NOT the same one
-    // `SetKind` uses (pitfall #6).
-    //
-    // File-transport import is additionally gated whenever the LOCAL
-    // (target) environment is Prod, regardless of rank (P2-4): `from_
-    // environment` for a file bundle is whatever the uploaded archive
-    // itself claims - nobody vouches for it the way a trust-paired QUIC
-    // donor's own signed `ConfigBundleExport` response does, so a bundle
-    // that lies about being "prod" (same rank as the local node, so the
-    // rank check above would not fire) must not bypass confirmation.
-    let requires_confirmation = to_environment > from_environment
-        || (pending.from_file && to_environment == NodeEnvironment::Prod);
-    if requires_confirmation {
-        let expected = to_environment.as_str().to_uppercase();
-        if payload.confirm_environment_name.as_deref() != Some(expected.as_str()) {
-            return Err(ProtocolError::bad_request(format!(
-                "promoting from {} to {} requires confirm_environment_name == \"{}\"",
-                from_environment, to_environment, expected
-            )));
-        }
+    let expected = to_environment.as_str().to_uppercase();
+    if needs_confirmation(from_environment, to_environment, pending.from_file)
+        && payload.confirm_environment_name.as_deref() != Some(expected.as_str())
+    {
+        return Err(ProtocolError::bad_request(format!(
+            "promoting from {from_environment} to {to_environment} requires \
+             confirm_environment_name == \"{expected}\""
+        )));
     }
 
-    let registry = ctx
-        .state
-        .router
-        .flow_dispatcher()
-        .map(|d| d.registry().as_ref());
-    // A flow that reads the bus as a service account is checked the way a
-    // save checks it; one that fails is imported as a draft.
-    let mut bundle = pending.bundle.clone();
-    let imported_bindings =
-        super::handlers::screen_imported_flows(ctx, &mut bundle, &payload.selected_resource_keys);
-    let result = config_bundle::apply_bundle(
-        &ctx.state.db,
-        &bundle,
-        &payload.selected_resource_keys,
-        registry,
-    )
-    .map_err(|e| ProtocolError::bad_request(format!("apply failed: {e}")))?;
-    super::handlers::audit_imported_bindings(ctx, &imported_bindings);
-
-    let donor_node_id = pending.donor_node_id.clone();
-    let from_file = pending.from_file;
-    drop(pending);
-    pending_pulls().remove(&payload.pull_id);
+    let keys = &payload.selected_resource_keys;
+    let result = import::apply(ctx, &pending.bundle, keys, &pending.seen)
+        .await
+        .map_err(db_err)?;
+    // With something refused the person goes back to the preview and tries again.
+    if result.failed.is_empty() {
+        pending_pulls().remove(&payload.pull_id);
+    }
+    let PendingPull {
+        donor_node_id,
+        from_file,
+        ..
+    } = pending;
+    let imported_count = result.imported.len() as u32;
+    let keys_of = |entries: &[EnvironmentDiffEntry]| -> Vec<String> {
+        let keys = entries.iter();
+        keys.map(|entry| config_bundle::preview::selection_key(&entry.table, &entry.resource_id))
+            .collect()
+    };
 
     let _ = repository::log_audit(
         &ctx.state.db,
@@ -810,7 +868,9 @@ pub fn environment_import_apply(
                 // value.
                 "from_environment_unverified": from_file,
                 "to_environment": to_environment.as_str(),
-                "imported_count": result.imported_count,
+                "imported_count": imported_count,
+                "imported": keys_of(&result.imported),
+                "failed": keys_of(&result.failed),
                 "confirm_environment_name": payload.confirm_environment_name,
             })
             .to_string(),
@@ -822,8 +882,10 @@ pub fn environment_import_apply(
     Ok(MessageBody::EnvironmentPromotionBody(
         EnvironmentPromotionPayload::ImportApplyResponse(EnvironmentImportApplyResponse {
             applied: true,
-            imported_count: result.imported_count,
-            demoted_flows: imported_bindings.demoted_names(),
+            imported_count,
+            demoted_flows: result.demoted,
+            imported: result.imported,
+            failed: result.failed,
         }),
     ))
 }

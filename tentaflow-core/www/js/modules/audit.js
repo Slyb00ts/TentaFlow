@@ -1,7 +1,8 @@
 // =============================================================================
 // Plik: modules/audit.js
-// Opis: Ekran dziennika audytu (admin). Lista wpisow z filtrami (severity/
-//       akcja/user/data/search), paginacja, eksport CSV, cleanup starych.
+// Opis: Ekran dziennika audytu (admin). Lista wpisow z filtrami (rodzaj,
+//       osoba, waznosc, data, search - wszystkie liczy serwer), paginacja,
+//       eksport CSV, cleanup starych. Slowa wpisu: audit/words.js.
 //       Komunikacja wylacznie przez binary protocol (AuditLog*Request).
 //       Live update laczy server-push AuditEvent (prepend nowych zdarzen)
 //       z polling co 10s (fallback dla sync z baza po odlaczeniu WS).
@@ -14,9 +15,13 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast, formatDate } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { TfWindow } from '/js/components/tf-window.js';
-import { Router } from '/js/router.js';
+import { downloadText } from '/js/lib/download.js';
 import { createRefresher } from '/js/lib/refresh.js';
+import { mountFiles } from '/js/modules/audit/files.js';
+import { mountRequests } from '/js/modules/audit/requests.js';
+import { entryRowHtml, showEntry } from '/js/modules/audit/entry.js';
 import '/js/components/tf-button.js';
+import '/js/components/tf-tabs.js';
 
 // Stale modulu
 const PAGE_SIZE = 100;
@@ -26,16 +31,12 @@ const REFRESH_MS = 10_000;
 let entries = [];
 let totalCount = 0;
 let offset = 0;
-let filters = {
-  severity: '',
-  action: '',
-  userId: '',
-  search: '',
-  fromDate: '',
-  toDate: '',
-};
+const NO_FILTERS = { kind: 'main', severity: '', person: '', search: '', fromDate: '', toDate: '' };
+let filters = { ...NO_FILTERS };
 let refresher = null;
 let unsubscribePush = null;
+let shown = 'events'; // the tab in view: events, files or api
+let opened = {}; // the tabs besides the first, once they were opened: { files, api }
 
 function sprite(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;
@@ -44,35 +45,56 @@ function sprite(id) {
 const AuditScreen = {
   get title() { return I18n.t('audit.title'); },
 
-  render() {
+  /** `#/audit?person=anna&kind=refusals` opens the log narrowed to them. */
+  render(params = {}) {
+    filters = { ...NO_FILTERS, person: params.person ?? '', kind: params.kind ?? NO_FILTERS.kind };
     return `
+      <div class="audit-screen">
       <div class="page-header">
         <div>
           <h1>${sprite('audit')} ${escapeHtml(I18n.t('audit.title'))}</h1>
-          <div class="sub" id="audit-sub">${escapeHtml(I18n.t('common.loading'))}</div>
+          <div class="sub" id="audit-sub" data-on-tab="events">${escapeHtml(I18n.t('common.loading'))}</div>
+          <div class="sub" id="audit-api-sub" data-on-tab="api" hidden></div>
         </div>
-        <div class="actions">
+        <div class="actions" data-on-tab="events">
           <tf-button variant="ghost" icon="download" id="audit-export">
             ${escapeHtml(I18n.t('audit.export_csv'))}
           </tf-button>
-          <tf-button variant="ghost" icon="trash" id="audit-cleanup">
+          <tf-button data-write variant="ghost" icon="trash" id="audit-cleanup">
             ${escapeHtml(I18n.t('audit.cleanup'))}
           </tf-button>
         </div>
+        <div class="actions" data-on-tab="api" hidden>
+          <tf-button variant="ghost" icon="download" id="audit-api-export">${escapeHtml(I18n.t('audit.export_csv'))}</tf-button>
+          <tf-button data-write variant="ghost" icon="settings" id="audit-api-keeping">${escapeHtml(I18n.t('audit.requests.keeping'))}</tf-button>
+        </div>
       </div>
 
+      <tf-tabs variant="underline" value="events" id="audit-tabs">
+        <tf-tab id="events" icon="audit">${escapeHtml(I18n.t('audit.tab_events'))}</tf-tab>
+        <tf-tab id="files" icon="file">${escapeHtml(I18n.t('audit.tab_files'))}</tf-tab>
+        <tf-tab id="api" icon="key">${escapeHtml(I18n.t('audit.tab_requests'))}</tf-tab>
+      </tf-tabs>
+      <div id="audit-files" data-on-tab="files" hidden></div>
+      <div id="audit-api" data-on-tab="api" hidden></div>
+      <div data-on-tab="events">
       <div class="card" style="padding: 14px; margin-bottom: 14px;">
         <div class="audit-filters">
           <tf-searchbox id="audit-f-search" placeholder="${escapeAttr(I18n.t('audit.filter_search'))}" debounce="300"></tf-searchbox>
-          <tf-select id="audit-f-severity" value="">
-            <option value="">${escapeHtml(I18n.t('audit.severity'))}</option>
-            <option value="info">info</option>
-            <option value="ok">ok</option>
-            <option value="warn">warn</option>
-            <option value="err">err</option>
+          <tf-select id="audit-f-kind" value="${escapeAttr(filters.kind)}">
+            <option value="main">${escapeHtml(I18n.t('audit.kind_main'))}</option>
+            <option value="logins">${escapeHtml(I18n.t('audit.kind_logins'))}</option>
+            <option value="refusals">${escapeHtml(I18n.t('audit.kind_refusals'))}</option>
+            <option value="changes">${escapeHtml(I18n.t('audit.kind_changes'))}</option>
+            <option value="">${escapeHtml(I18n.t('audit.kind_all'))}</option>
           </tf-select>
-          <tf-input id="audit-f-action" placeholder="${escapeAttr(I18n.t('audit.filter_action'))}"></tf-input>
-          <tf-input id="audit-f-user" type="number" placeholder="${escapeAttr(I18n.t('audit.filter_user'))}"></tf-input>
+          <tf-input id="audit-f-person" value="${escapeAttr(filters.person)}" placeholder="${escapeAttr(I18n.t('audit.filter_person'))}"></tf-input>
+          <tf-select id="audit-f-severity" value="">
+            <option value="">${escapeHtml(I18n.t('audit.severity_all'))}</option>
+            <option value="info">${escapeHtml(I18n.t('audit.sev_info'))}</option>
+            <option value="warn">${escapeHtml(I18n.t('audit.sev_warn'))}</option>
+            <option value="err">${escapeHtml(I18n.t('audit.sev_err'))}</option>
+          </tf-select>
           <tf-input id="audit-f-from" type="datetime-local" placeholder="${escapeAttr(I18n.t('audit.filter_from'))}"></tf-input>
           <tf-input id="audit-f-to" type="datetime-local" placeholder="${escapeAttr(I18n.t('audit.filter_to'))}"></tf-input>
           <tf-button variant="ghost" id="audit-f-clear">${escapeHtml(I18n.t('audit.clear_filters'))}</tf-button>
@@ -80,17 +102,19 @@ const AuditScreen = {
       </div>
 
       <div class="card" style="padding: 0; overflow: hidden;">
-        <div class="audit-row audit-head" style="background: var(--bg-2); color: var(--text-3); font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px;">
+        <div class="audit-row audit-head">
           <span>${escapeHtml(I18n.t('audit.timestamp'))}</span>
           <span>${escapeHtml(I18n.t('audit.severity'))}</span>
           <span>${escapeHtml(I18n.t('audit.event'))}</span>
           <span>${escapeHtml(I18n.t('audit.actor'))}</span>
-          <span>${escapeHtml(I18n.t('audit.details'))}</span>
+          <span>${escapeHtml(I18n.t('audit.ip'))}</span>
         </div>
         <div id="audit-body"></div>
       </div>
 
       <div id="audit-pagination" style="display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 14px;"></div>
+      </div>
+      </div>
     `;
   },
 
@@ -98,13 +122,16 @@ const AuditScreen = {
     attachFilterHandlers();
     byId('audit-export')?.addEventListener('click', onExport);
     byId('audit-cleanup')?.addEventListener('click', onCleanup);
+    byId('audit-tabs')?.addEventListener('change', (e) => showTab(e.detail?.value));
+    byId('audit-api-export')?.addEventListener('click', () => opened.api.exportCsv());
+    byId('audit-api-keeping')?.addEventListener('click', () => opened.api.keeping());
 
     renderBody();
     renderPagination();
     await loadEntries();
 
     refresher = createRefresher({
-      run: loadEntries,
+      run: () => (shown === 'events' ? loadEntries() : opened[shown].refresh()),
       intervalMs: REFRESH_MS,
       hiddenIntervalMs: REFRESH_MS * 4,
     });
@@ -128,9 +155,18 @@ const AuditScreen = {
     entries = [];
     totalCount = 0;
     offset = 0;
-    filters = { severity: '', action: '', userId: '', search: '', fromDate: '', toDate: '' };
+    filters = { ...NO_FILTERS };
+    opened = {};
+    shown = 'events';
   },
 };
+
+function showTab(tab) {
+  shown = tab;
+  for (const el of document.querySelectorAll('.audit-screen [data-on-tab]')) el.hidden = el.dataset.onTab !== tab;
+  if (tab === 'files') opened.files ??= mountFiles(byId('audit-files'));
+  if (tab === 'api') opened.api ??= mountRequests(byId('audit-api'), { says: (text) => { byId('audit-api-sub').textContent = text; } });
+}
 
 function attachFilterHandlers() {
   const apply = () => { offset = 0; loadEntries(); };
@@ -143,12 +179,12 @@ function attachFilterHandlers() {
     filters.severity = e.detail?.value ?? '';
     apply();
   });
-  byId('audit-f-action')?.addEventListener('change', (e) => {
-    filters.action = e.detail?.value ?? '';
+  byId('audit-f-kind')?.addEventListener('change', (e) => {
+    filters.kind = e.detail?.value ?? '';
     apply();
   });
-  byId('audit-f-user')?.addEventListener('change', (e) => {
-    filters.userId = e.detail?.value ?? '';
+  byId('audit-f-person')?.addEventListener('change', (e) => {
+    filters.person = String(e.detail?.value ?? '').trim();
     apply();
   });
   byId('audit-f-from')?.addEventListener('change', (e) => {
@@ -160,42 +196,37 @@ function attachFilterHandlers() {
     apply();
   });
   byId('audit-f-clear')?.addEventListener('click', () => {
-    filters = { severity: '', action: '', userId: '', search: '', fromDate: '', toDate: '' };
-    for (const id of ['audit-f-search', 'audit-f-severity', 'audit-f-action', 'audit-f-user', 'audit-f-from', 'audit-f-to']) {
+    filters = { ...NO_FILTERS };
+    for (const id of ['audit-f-search', 'audit-f-severity', 'audit-f-kind', 'audit-f-person', 'audit-f-from', 'audit-f-to']) {
       const el = byId(id);
-      if (el) el.setAttribute('value', '');
+      if (el) el.setAttribute('value', id === 'audit-f-kind' ? NO_FILTERS.kind : '');
     }
     apply();
   });
 }
 
 function filtersAreEmpty() {
-  return !filters.severity && !filters.action && !filters.userId && !filters.search && !filters.fromDate && !filters.toDate;
+  return Object.keys(filters).every((name) => filters[name] === NO_FILTERS[name]);
 }
 
 // Buduje payload dla binary requesta. Wartosci puste = null po stronie protokolu.
 function buildFilterPayload() {
-  const f = {
-    userId: filters.userId !== '' ? String(filters.userId) || null : null,
-    addonId: null,
-    action: filters.action || null,
+  return {
+    kind: filters.kind || null,
+    severity: filters.severity || null,
+    person: filters.person || null,
     fromDate: filters.fromDate ? new Date(filters.fromDate).toISOString() : null,
     toDate: filters.toDate ? new Date(filters.toDate).toISOString() : null,
     search: filters.search || null,
   };
-  return f;
 }
 
 async function loadEntries() {
   try {
     const payload = { ...buildFilterPayload(), offset, limit: PAGE_SIZE };
     const resp = await ApiBinary.one('auditLogListRequest', payload);
-    let rows = resp.entries || [];
-    if (filters.severity) {
-      rows = rows.filter(e => severityOf(e) === filters.severity);
-    }
-    entries = rows;
-    totalCount = Number(resp.totalCount ?? rows.length);
+    entries = resp.entries || [];
+    totalCount = Number(resp.totalCount ?? entries.length);
     renderBody();
     renderPagination();
     updateSubtitle();
@@ -223,27 +254,6 @@ function prependLiveEvent(ev) {
   updateSubtitle();
 }
 
-// Mapowanie nazwy akcji na severity chip. Wzorzec z wireframe + istniejacy
-// stary kod (modules/audit/AuditBinary.js chipStatusForKind).
-export function severityForAction(action) {
-  const a = String(action || '').toLowerCase();
-  if (a.includes('error') || a.includes('fail') || a.includes('deny') || a.includes('reject')) return 'err';
-  if (a.includes('warn') || a.includes('rate') || a.includes('offline')) return 'warn';
-  if (a.includes('success') || a.includes('ok') || a.includes('create') || a.includes('pair') || a.includes('rotation') || a.includes('accept')) return 'ok';
-  return 'info';
-}
-
-const STORED_SEVERITY = { info: 'info', ok: 'ok', warning: 'warn', warn: 'warn', error: 'err', err: 'err', critical: 'err', fatal: 'err' };
-
-/**
- * The chip of a row: the severity the row was stored with when it has one ("warning" is `warn`,
- * "error" and "critical" are `err`), otherwise the guess from the action's name.
- */
-export function severityOf(entry) {
-  const stored = STORED_SEVERITY[String(entry?.severity ?? '').trim().toLowerCase()];
-  return stored ?? severityForAction(entry?.action);
-}
-
 function renderBody() {
   const host = byId('audit-body');
   if (!host) return;
@@ -253,59 +263,13 @@ function renderBody() {
     </div>`;
     return;
   }
-  host.innerHTML = entries.map((e, idx) => {
-    const sev = severityOf(e);
-    const event = buildEventText(e);
-    const actor = buildActorText(e);
-    const details = buildDetailsText(e);
-    return `
-      <div class="audit-row" data-idx="${idx}" style="cursor: pointer;">
-        <span class="ts">${escapeHtml(formatTimestamp(e.timestamp))}</span>
-        <span class="audit-sev ${sev}">${escapeHtml(I18n.t('audit.sev_' + sev))}</span>
-        <span>${escapeHtml(event)}</span>
-        <span>${escapeHtml(actor)}</span>
-        <span style="color: var(--text-3);">${escapeHtml(details)}</span>
-      </div>`;
-  }).join('');
+  host.innerHTML = entries.map(entryRowHtml).join('');
 
   host.querySelectorAll('.audit-row').forEach((el) => {
     el.addEventListener('click', () => {
       const idx = Number(el.dataset.idx);
-      if (!Number.isNaN(idx) && entries[idx]) openEntryDetail(entries[idx]);
+      if (!Number.isNaN(idx) && entries[idx]) showEntry(entries[idx]);
     });
-  });
-}
-
-function buildEventText(e) {
-  const parts = [e.action];
-  if (e.resource) parts.push(e.resource);
-  return parts.filter(Boolean).join(' · ');
-}
-
-function buildActorText(e) {
-  if (e.userId != null) return `user #${e.userId}`;
-  if (e.addonId) return `addon ${e.addonId}`;
-  if (e.nodeId) return `node ${String(e.nodeId).slice(0, 12)}`;
-  return 'system';
-}
-
-function buildDetailsText(e) {
-  const bits = [];
-  if (e.ipAddress) bits.push(`IP: ${e.ipAddress}`);
-  if (e.details) {
-    const compact = String(e.details).replace(/\s+/g, ' ').trim();
-    bits.push(compact.length > 80 ? compact.slice(0, 77) + '…' : compact);
-  }
-  return bits.join(' · ') || '-';
-}
-
-function formatTimestamp(ts) {
-  if (!ts) return '-';
-  const d = new Date(ts.includes('T') ? ts : ts.replace(' ', 'T') + 'Z');
-  if (Number.isNaN(d.getTime())) return ts;
-  return d.toLocaleString('pl-PL', {
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
   });
 }
 
@@ -339,81 +303,13 @@ function renderPagination() {
 
 function updateSubtitle() {
   const sub = byId('audit-sub');
-  if (sub) sub.textContent = I18n.t('audit.subtitle', { total: totalCount });
-}
-
-function openEntryDetail(entry) {
-  const prettyDetails = entry.details ? tryPrettyJson(entry.details) : '-';
-  // Written by events/audit_outbox.rs for flow-run rows only; an entry from
-  // another writer has none and the row says so rather than inventing a link.
-  const correlationId = entry.correlationId ?? null;
-  const rows = [
-    ['id', entry.id],
-    [I18n.t('audit.timestamp'), formatTimestamp(entry.timestamp)],
-    [I18n.t('audit.action'), entry.action],
-    [I18n.t('audit.user'), entry.userId ?? '-'],
-    [I18n.t('audit.addon'), entry.addonId ?? '-'],
-    [I18n.t('audit.resource'), entry.resource ?? '-'],
-    [I18n.t('audit.ip'), entry.ipAddress ?? '-'],
-    [I18n.t('audit.node'), entry.nodeId ?? '-'],
-    [I18n.t('audit.correlation'), correlationId ?? '-'],
-  ];
-  const html = `
-    <div style="display: grid; grid-template-columns: 140px 1fr; gap: 8px 16px; font-size: 13px;">
-      ${rows.map(([k, v]) => `
-        <div style="color: var(--text-3);">${escapeHtml(String(k))}</div>
-        <div style="font-family: 'SF Mono', monospace; word-break: break-all;">${escapeHtml(String(v))}</div>
-      `).join('')}
-    </div>
-    ${correlationId ? `<div style="margin-top: 12px;" id="audit-detail-actions">
-      <tf-button variant="secondary" size="sm" icon="clock-glance" id="audit-open-events">
-        ${escapeHtml(I18n.t('audit.open_events'))}
-      </tf-button>
-    </div>` : ''}
-    <div style="margin-top: 14px;">
-      <div style="color: var(--text-3); font-size: 12px; margin-bottom: 6px;">${escapeHtml(I18n.t('audit.details'))}</div>
-      <pre style="background: var(--bg-2); padding: 10px; border-radius: 6px; overflow: auto; max-height: 320px; font-size: 12px; white-space: pre-wrap; word-break: break-all;">${escapeHtml(prettyDetails)}</pre>
-    </div>
-  `;
-  // TfWindow.open takes `body` and accepts a Node; building the node here is
-  // what lets the deep link be a real tf-button. The value column escapes every
-  // string, so an interactive control can never come out of a stored value.
-  const bodyEl = document.createElement('div');
-  bodyEl.innerHTML = html;
-  bodyEl.querySelector('#audit-open-events')?.addEventListener('click', () => {
-    Router.navigate('events', { correlation: correlationId });
-  });
-
-  TfWindow.open({
-    title: I18n.t('audit.detail_title', { id: entry.id }),
-    body: bodyEl,
-    width: 640,
-  });
-}
-
-function tryPrettyJson(s) {
-  try {
-    const parsed = JSON.parse(s);
-    return JSON.stringify(parsed, null, 2);
-  } catch {
-    return String(s);
-  }
+  if (sub) sub.textContent = I18n.t('audit.subtitle', { count: totalCount });
 }
 
 async function onExport() {
   try {
     const resp = await ApiBinary.one('auditLogExportRequest', buildFilterPayload());
-    const csv = resp.csv || '';
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    a.href = url;
-    a.download = `audit-${stamp}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadText(`audit-${new Date().toISOString().slice(0, 10)}.csv`, resp.csv || '', 'text/csv');
     toast(I18n.t('audit.export_done', { rows: resp.rowCount ?? 0 }), 'success');
   } catch (err) {
     toast(`${I18n.t('common.error')}: ${err.message}`, 'error');

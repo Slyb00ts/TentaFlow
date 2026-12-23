@@ -16,6 +16,7 @@ import { byId, escapeHtml } from '/js/utils.js';
 // `requiresPowerUser` tiles are rendered only for Power User / Admin - the tile
 // is filtered out before it ever reaches the DOM, mirroring the backend policy.
 const TILES = [
+  { id: 'my-work',      route: 'my-work',      icon: 'inbox' },
   { id: 'chat',         route: 'chat',         icon: 'chat' },
   { id: 'translate',    route: 'translate',    icon: 'globe' },
 ];
@@ -57,7 +58,7 @@ const ICON_WHITELIST = new Set([
   'record-dot', 'refresh', 'registry', 'rotate', 'rules', 'save', 'search',
   'send',
   'services', 'settings', 'share', 'shield', 'sparkle', 'speaker',
-  'speaker-alt', 'star', 'stop', 'terminal', 'transform', 'trash', 'trend',
+  'speaker-alt', 'star', 'stop', 'terminal', 'transform', 'trash', 'trend', 'trending-up',
   'unlock',
   'user', 'users', 'volume', 'workflow-app', 'x', 'zap',
 ]);

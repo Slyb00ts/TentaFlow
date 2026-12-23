@@ -500,6 +500,8 @@ pub struct SherpaTtsEngine {
     /// `<voice>.onnx`, ktorego stem jest zawarty w tej podpowiedzi; bez niej
     /// (lub gdy brak dopasowania) bierze pierwszy `.onnx` w katalogu.
     voice_hint: Mutex<Option<String>>,
+    /// Processor cores the service is held to; without a limit speech uses two threads.
+    cpu_cores: Option<u32>,
 }
 
 impl Default for SherpaTtsEngine {
@@ -514,7 +516,13 @@ impl SherpaTtsEngine {
             inner: Mutex::new(None),
             model_info: Mutex::new(None),
             voice_hint: Mutex::new(None),
+            cpu_cores: None,
         }
+    }
+
+    /// Read by `load_model`: the engine gets its threads once, with the model.
+    pub fn set_cpu_cores(&mut self, cores: Option<u32>) {
+        self.cpu_cores = cores;
     }
 
     /// Ustawia podpowiedz voice (preset/model_name) przed `load_model`.
@@ -605,7 +613,7 @@ impl TtsEngine for SherpaTtsEngine {
             length_scale,
             noise_scale,
             noise_scale_w: 0.8,
-            num_threads: 2,
+            num_threads: self.cpu_cores.unwrap_or(2) as i32,
         })?;
         // Sample rate poznajemy po pierwszej syntezie - ustawiamy domyslny
         // VITS 22050 Hz; faktyczna wartosc dopowiada SynthesizeResult.

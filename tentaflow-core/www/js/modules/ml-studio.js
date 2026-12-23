@@ -17,6 +17,7 @@ import { personName } from '/js/lib/user-names.js';
 import { byId, escapeHtml, escapeAttr, toast, uuidFromBytes } from '/js/utils.js';
 import { Router } from '/js/router.js';
 import { I18n } from '/js/i18n.js';
+import { groupName } from '/js/lib/ready-roles.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 import '/js/components/tf-badge.js';
@@ -9550,7 +9551,7 @@ function bindResourceForm(nodes) {
     user: async () => (await ApiBinary.action('iamListUsersRequest')).users
       .map((u) => ({ value: u.id, label: u.displayName || u.username, detail: u.email || u.username })),
     group: async () => (await ApiBinary.action('iamListGroupsRequest')).groups
-      .map((g) => ({ value: g.id, label: g.name })),
+      .map((g) => ({ value: g.id, label: groupName(g) })),
   };
   const renderSubjectField = async () => {
     const field = byId('ml-studio-res-subject-field');

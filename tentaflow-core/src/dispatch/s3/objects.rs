@@ -1205,7 +1205,7 @@ pub(super) fn presign(
 }
 
 /// An entry of the main audit log about a file, named as the engine names it.
-fn audit(
+pub(super) fn audit(
     ctx: &HandlerContext,
     instance_id: &str,
     bucket: &str,

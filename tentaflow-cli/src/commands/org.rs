@@ -362,7 +362,7 @@ fn run_remove(org_id: &str, user_id: &str, db_path: &Path) -> ExitCode {
         Ok(p) => p,
         Err(c) => return c,
     };
-    match repo::remove_membership(&pool, org_id, user_id) {
+    match repo::remove_membership(&pool, org_id, user_id, None) {
         Ok(true) => {
             println!("OK: user '{user_id}' removed from org '{org_id}'");
             ExitCode::SUCCESS

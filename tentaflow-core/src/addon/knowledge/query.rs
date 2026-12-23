@@ -20,11 +20,10 @@ use super::{
     STORAGE,
 };
 use crate::addon::AddonManager;
-use crate::api::openai::{
-    server::{authorize_model, AuthDecision},
-    types::{ChatCompletionRequest, EmbeddingInput, EmbeddingRequest, Message, MessageContent},
+use crate::api::openai::types::{
+    ChatCompletionRequest, EmbeddingInput, EmbeddingRequest, Message, MessageContent,
 };
-use crate::auth::acl::{Principal, UserContext};
+use crate::auth::acl::UserContext;
 use crate::compliance::governance::{
     jobs::Lineage,
     passages::{Passage, Passages},
@@ -46,36 +45,20 @@ use crate::services::{
 const MAX_RESULTS: usize = 50;
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Resolve the authorized alias once. The request names the exact service
-/// model so a flow or a different embedding space can never be selected.
-pub(super) fn model(
-    router: &Router,
-    db: &crate::db::DbPool,
-    user: &str,
-    role: &str,
-    alias: &str,
-) -> Option<String> {
-    let principal = Principal::User {
-        user_id: user.into(),
-        role: role.into(),
-    };
+/// Resolve the alias once. The request names the exact service model so a flow
+/// or a different embedding space can never be selected. An administrator set
+/// the alias for everybody who may use the knowledge, so nobody needs a right
+/// of their own to the model behind it.
+pub(super) fn model(router: &Router, alias: &str) -> Option<String> {
     let snapshot = router.catalog_snapshot();
     let entry = snapshot.advertised_entries().find(|e| e.id == alias)?;
     let CatalogEntryKind::Alias { target, .. } = &entry.kind else {
         return None;
     };
-    if snapshot
+    let is_service = snapshot
         .advertised_entries()
-        .any(|e| &e.id == target && matches!(e.kind, CatalogEntryKind::ServiceModel { .. }))
-        && matches!(
-            authorize_model(&snapshot, db, &principal, alias),
-            AuthDecision::Allow
-        )
-    {
-        Some(target.clone())
-    } else {
-        None
-    }
+        .any(|e| &e.id == target && matches!(e.kind, CatalogEntryKind::ServiceModel { .. }));
+    is_service.then(|| target.clone())
 }
 
 struct Models<'a> {
@@ -88,8 +71,9 @@ struct Models<'a> {
 
 impl Models<'_> {
     fn context(&self) -> ExecutionContext {
-        let user =
-            UserContext::new(&self.viewer.user, &self.grants.role).with_org(&self.viewer.org);
+        let user = UserContext::new(&self.viewer.user, &self.grants.role)
+            .with_org(&self.viewer.org)
+            .with_model_from_settings();
         let mut ctx = ExecutionContext::new(
             Some(user),
             FlowOrigin::Addon,

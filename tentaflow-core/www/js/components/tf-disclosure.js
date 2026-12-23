@@ -5,11 +5,12 @@
 //       appended after the first render. `open` is reflected on the host and a
 //       `toggle` event carries the new state in `detail.open`, whether the user
 //       or code changed it. Opening by the user scrolls the content into view.
+//       `note` is a short remark at the end of the label (what is folded there).
 // =============================================================================
 
 class TfDisclosure extends HTMLElement {
   static get observedAttributes() {
-    return ['label', 'open'];
+    return ['label', 'note', 'open'];
   }
 
   constructor() {
@@ -78,6 +79,13 @@ class TfDisclosure extends HTMLElement {
 
   _update() {
     this._summary.textContent = this.getAttribute('label') || '';
+    const note = this.getAttribute('note');
+    if (note) {
+      const small = document.createElement('small');
+      small.className = 'tf-disclosure__note';
+      small.textContent = note;
+      this._summary.append(small);
+    }
     // Announced first: the details' own toggle event (synchronous in some
     // DOMs, later in a browser) then finds the state already told and stays quiet.
     this._announce();

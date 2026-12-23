@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 use tracing::{debug, error, warn};
 
+use crate::auth::sessions;
 use crate::dispatch::{
     self, addon_perm_broadcast, audit_broadcast, meeting_live_broadcast, resume_token,
     subscription::{self, SubscriptionEvent},
@@ -69,6 +70,11 @@ const READ_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30
 /// Changes of rights come in bursts (a synchronization, an edited role); the
 /// page is told of one burst once.
 const RIGHTS_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The sign-in of the connection is over; the reason says whether nobody was at
+/// the computer. The page then goes to the login screen and does not come back
+/// with its token (`protocol/binary-ws-client.js`).
+const SESSION_OVER_CLOSE: u16 = 4011;
 
 /// How soon rights that could not be read are read again.
 const RIGHTS_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
@@ -304,6 +310,25 @@ pub async fn handle_ws_connection<S>(
     ));
 
     debug!("binary-WS: nowe polaczenie");
+
+    // The sign-in may end while its pages are open: the person signs out in
+    // another tab, nobody is at the computer, the account loses it.
+    let _signed_in = login.map(|login| sessions::connected(connection_id, login));
+    if let Some(login) = login {
+        let (db, tx_end) = (app_state.db.clone(), control_tx.clone());
+        tokio::spawn(crate::audit::client::with_ip(client_ip.clone(), async move {
+            let end = tokio::select! {
+                () = tx_end.closed() => return,
+                end = sessions::over(db, login) => end,
+            };
+            let reason = match end {
+                sessions::End::Idle => "session_idle",
+                sessions::End::Ended => "session_over",
+            };
+            let close = Message::Close(Some(close_frame(SESSION_OVER_CLOSE, reason)));
+            let _ = tx_end.send(ControlFrame::Raw(close)).await;
+        }));
+    }
 
     // Unsolicited pumps are scoped to the connection's identity: the session
     // is fixed at upgrade time, so an anonymous (pre-login) socket never
@@ -627,6 +652,12 @@ pub async fn handle_ws_connection<S>(
             }
         };
 
+        // Closed from this side: what still comes in is answered to nobody, and
+        // may come with a sign-in that is over.
+        if control_tx.is_closed() {
+            break;
+        }
+
         match msg {
             Message::Binary(bytes) => {
                 if bytes.len() > MAX_FRAME_SIZE {
@@ -760,7 +791,7 @@ pub async fn handle_ws_connection<S>(
                 }
 
                 let org_context = current_org(&session_org).await;
-                let ctx = HandlerContext {
+                let mut ctx = HandlerContext {
                     session: session.clone(),
                     correlation_id: envelope.correlation_id,
                     connection_id,
@@ -775,7 +806,7 @@ pub async fn handle_ws_connection<S>(
                     origin: dispatch::RequestOrigin::Local,
                 };
 
-                if let Err(error) = dispatch::check_password_rotation(&body, &ctx) {
+                if let Err(error) = dispatch::admit(&body, &mut ctx) {
                     let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                     continue;
                 }
@@ -789,6 +820,15 @@ pub async fn handle_ws_connection<S>(
                     && !crate::auth::rate_limit::LOGIN_RATE_LIMITER
                         .check_and_record(&format!("ip:{client_ip}"), MAX_LOGINS_PER_CLIENT)
                 {
+                    crate::audit::client::with_ip(client_ip.clone(), async {
+                        crate::audit::access::login_failed(
+                            &app_state.db,
+                            "",
+                            None,
+                            "too_many_from_address",
+                        )
+                    })
+                    .await;
                     let _ = send_protocol_error(
                         &control_tx,
                         envelope.correlation_id,
@@ -826,6 +866,10 @@ pub async fn handle_ws_connection<S>(
                         )),
                     };
                     if let Err(error) = result {
+                        crate::audit::client::with_ip(client_ip.clone(), async {
+                            dispatch::record_refusal(&ctx, "UiChannel", &error)
+                        })
+                        .await;
                         let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                     }
                     continue;
@@ -917,14 +961,16 @@ pub async fn handle_ws_connection<S>(
                 // kolejka (drop-oldest), wiec powolny klient nie zatrzymuje
                 // odpowiedzi sync ani innych streamow.
                 if let Some(stream_meta) = subscription::find_stream_handler(variant_name) {
-                    if !stream_meta.required_auth.session_satisfies(&session) {
-                        let _ = send_protocol_error(
-                            &control_tx,
-                            envelope.correlation_id,
+                    if !stream_meta.required_auth.session_satisfies(&ctx.session) {
+                        let error = ProtocolError::new(
                             ProtocolErrorCode::PolicyDenied,
                             "stream handler requires elevated session",
-                        )
+                        );
+                        crate::audit::client::with_ip(client_ip.clone(), async {
+                            dispatch::record_refusal(&ctx, variant_name, &error)
+                        })
                         .await;
+                        let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                         continue;
                     }
                     let registry = subscription::global();
@@ -942,7 +988,7 @@ pub async fn handle_ws_connection<S>(
                     let media_stream = Arc::clone(&media_queue);
                     let seq_clone = Arc::clone(&next_server_sequence);
                     let resume_secret_clone = Arc::clone(&resume_secret);
-                    let originating_user_id = match &session {
+                    let originating_user_id = match &ctx.session {
                         SessionAuth::UserSession { user_id, .. } => *user_id,
                         _ => [0u8; 16],
                     };
@@ -1134,12 +1180,17 @@ pub async fn handle_ws_connection<S>(
                 let control_tx_dispatch = control_tx.clone();
                 let correlation_id = envelope.correlation_id;
                 let message_kind = envelope.message_kind;
+                let client_ip = client_ip.clone();
                 let Ok(slot) = dispatch_slots.clone().acquire_owned().await else {
                     break;
                 };
                 tokio::spawn(async move {
                     let _slot = slot;
-                    let (resp_body, is_error) = dispatch::dispatch(&body, &ctx).await;
+                    let (resp_body, is_error) = crate::audit::client::with_ip(
+                        client_ip,
+                        dispatch::dispatch(&body, &ctx),
+                    )
+                    .await;
                     let flags = if is_error {
                         EnvelopeFlags::IS_ERROR
                     } else {
@@ -1409,11 +1460,8 @@ async fn push_rights(
             let org = session_org.cached()?;
             let id = uuid::Uuid::from_bytes(user_id).to_string();
             let account = crate::db::repository::get_user_account_by_id(&db, &id).ok()?;
-            Some(dispatch::handlers::describe_session(
-                user_id,
-                account.as_ref(),
-                org.as_deref(),
-            ))
+            dispatch::handlers::describe_session(&db, user_id, account.as_ref(), org.as_deref())
+                .ok()
         });
         let Some(me) = read.await.ok().flatten() else {
             tokio::time::sleep(RIGHTS_RETRY).await;
@@ -1755,7 +1803,7 @@ mod tests {
             .expect("organization")
             .org_id;
         join(&other);
-        org_repo::remove_membership(&db, ORG, &user).expect("remove");
+        org_repo::remove_membership(&db, ORG, &user, None).expect("remove");
         publish(3);
         let ended = loop {
             match receive(&mut client, 6).await {
@@ -1776,8 +1824,8 @@ mod tests {
         join(ORG);
         assert_eq!(ask(&mut client, 7).await, None);
         assert!(!connection(ORG) && connection(&other));
-        org_repo::remove_membership(&db, &other, &user).expect("remove");
-        org_repo::remove_membership(&db, ORG, &user).expect("remove");
+        org_repo::remove_membership(&db, &other, &user, None).expect("remove");
+        org_repo::remove_membership(&db, ORG, &user, None).expect("remove");
         assert_eq!(ask(&mut client, 8).await, no_org);
         assert!(!connection(ORG));
         crate::services::lidar_hub::LidarStreamHub::global().remove(ROBOT);

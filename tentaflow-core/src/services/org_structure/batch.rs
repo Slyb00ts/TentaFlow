@@ -19,9 +19,10 @@ use super::repo::{self, Audited, BatchMode, BatchOutcome, Session};
 use super::types::*;
 use crate::db::DbPool;
 
-/// The most operations one batch takes: a draft this large is a re-organization
-/// that belongs in an import file, and the request is one frame of the socket.
-pub const MAX_OPS: usize = 500;
+/// The most operations one batch takes. The first import of a company of a
+/// thousand people is about this many, and they still fit one frame of the
+/// socket.
+pub const MAX_OPS: usize = 3_000;
 
 /// One edit. The dates and ids are already parsed and resolved.
 #[derive(Debug, Clone)]
@@ -78,7 +79,22 @@ pub enum Op {
         position_id: String,
         from: NaiveDate,
     },
+    /// Into another unit; the reporting line follows from the unit.
+    PositionTransfer {
+        position_id: String,
+        unit_id: String,
+        from: NaiveDate,
+    },
     ReportingLineSet(NewLine),
+    FunctionalLineEnd {
+        position_id: String,
+        parent_position_id: String,
+        from: NaiveDate,
+    },
+    OrderSet {
+        kind: OrderKind,
+        ids: Vec<String>,
+    },
     ExternalPersonCreate(NewExternalPerson),
     Assign(NewAssignment),
     AssignmentUpdate {
@@ -147,7 +163,10 @@ impl Op {
             Self::PositionUpdate { .. } => "org.position.update",
             Self::PositionMove { .. } => "org.position.move",
             Self::PositionEnd { .. } => "org.position.end",
+            Self::PositionTransfer { .. } => "org.position.transfer",
             Self::ReportingLineSet(_) => "org.reporting_line.set",
+            Self::FunctionalLineEnd { .. } => "org.reporting_line.end",
+            Self::OrderSet { .. } => "org.order.set",
             Self::ExternalPersonCreate(_) => "org.external_person.create",
             Self::Assign(_) => "org.assignment.create",
             Self::AssignmentUpdate { .. } => "org.assignment.update",
@@ -155,13 +174,15 @@ impl Op {
         }
     }
 
-    /// The day the edit takes effect; unit types and external persons have none.
+    /// The day the edit takes effect; unit types, external persons and the order
+    /// things are shown in have none.
     pub fn effective_from(&self) -> Option<NaiveDate> {
         match self {
             Self::UnitTypeCreate { .. }
             | Self::UnitTypeUpdate { .. }
             | Self::UnitTypeDelete { .. }
-            | Self::ExternalPersonCreate(_) => None,
+            | Self::ExternalPersonCreate(_)
+            | Self::OrderSet { .. } => None,
             Self::UnitCreate(n) => Some(n.valid_from),
             Self::PositionCreate(n) => Some(n.valid_from),
             Self::ReportingLineSet(n) => Some(n.valid_from),
@@ -174,6 +195,8 @@ impl Op {
             | Self::PositionUpdate { from, .. }
             | Self::PositionMove { from, .. }
             | Self::PositionEnd { from, .. }
+            | Self::PositionTransfer { from, .. }
+            | Self::FunctionalLineEnd { from, .. }
             | Self::AssignmentUpdate { from, .. }
             | Self::AssignmentEnd { from, .. } => Some(*from),
         }
@@ -248,6 +271,25 @@ impl Op {
                 repo::end_position_in(s, position_id, *from)?,
                 OpValue::Ended,
             ),
+            Self::PositionTransfer {
+                position_id,
+                unit_id,
+                from,
+            } => wrap(
+                repo::transfer_position_in(s, position_id, unit_id, *from)?,
+                OpValue::Position,
+            ),
+            Self::FunctionalLineEnd {
+                position_id,
+                parent_position_id,
+                from,
+            } => wrap(
+                repo::end_functional_line_in(s, position_id, parent_position_id, *from)?,
+                |()| OpValue::Done,
+            ),
+            Self::OrderSet { kind, ids } => {
+                wrap(repo::set_order_in(s, *kind, ids)?, |()| OpValue::Done)
+            }
             Self::ReportingLineSet(new) => wrap(repo::set_reporting_line_in(s, new)?, |l| {
                 OpValue::ReportingLine(Some(l))
             }),
@@ -291,6 +333,16 @@ impl Batch<'_, '_> {
     pub fn apply(&mut self, op: &Op, confirm_backdated: bool) -> Result<OpValue> {
         self.session.set_confirm_backdated(confirm_backdated);
         self.session.attempt(op.action(), |s| op.run_in(s))
+    }
+
+    /// Which operation of the batch the next `apply` is.
+    pub fn begin_op(&mut self, index: usize) {
+        self.session.begin_op(index);
+    }
+
+    /// The operation that makes people report in a circle once all of them ran.
+    pub fn reporting_loop(&self) -> Result<Option<(usize, NaiveDate)>> {
+        self.session.reporting_loop()
     }
 
     /// Makes the ids the following operations mint a function of `scope`
@@ -349,7 +401,6 @@ pub fn run<T>(
         commit,
         BatchMode {
             backdating_checked: false,
-            allow_withdraw: false,
         },
         |session| {
             let decision = body(&mut Batch {

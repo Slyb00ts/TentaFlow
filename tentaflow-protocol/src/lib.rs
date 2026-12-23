@@ -24,6 +24,7 @@ pub mod compliance;
 pub mod envelope;
 pub mod environment;
 pub mod events;
+pub mod external_services;
 pub mod features;
 pub mod legal;
 pub mod mesh;
@@ -38,6 +39,7 @@ pub mod profiling;
 pub mod processes;
 pub mod project_studio;
 pub mod provider_account;
+pub mod request_log;
 pub mod map;
 pub mod robot_cloud;
 pub mod sla;
@@ -108,6 +110,11 @@ pub use environment::{
 pub use events::{
     EventExecution, EventGroup, EventRowWire, EventsBrowseRequest, EventsBrowseResponse, EventsCursor, EventsPayload,
     EventsRunRequest, EventsRunResponse, EventsStepIoRequest, EventsStepIoResponse,
+};
+pub use external_services::{
+    ExternalServiceCheck, ExternalServiceDetail, ExternalServiceField, ExternalServiceForm,
+    ExternalServiceLogin, ExternalServiceOperation, ExternalServicePayload, ExternalServiceSecret,
+    ExternalServiceSubject, ExternalServiceSummary,
 };
 pub use legal::{
     LegalAdminPayload, LegalDocumentGenerateRequest, LegalDocumentGenerateResponse,
@@ -296,6 +303,7 @@ pub use message_body::{
     ApiKeyBridgeRef,
     ApiKeySummary,
     ApiKeyTopicRight,
+    ApiSite,
     AppEntryWire,
     BusConsumerStatus,
     ServiceAccountFlowUsage,
@@ -407,6 +415,9 @@ pub use message_body::{
     FlowNodeTemplate,
     FlowNodeTemplatesListResponse,
     FlowSummary,
+    FlowTrialCommand,
+    FlowTrialData,
+    FlowTrialPayload,
     FlowUpdateRequest,
     FlowUpdateResponse,
     FlowVersionFull,
@@ -711,6 +722,10 @@ pub use message_body::{
     OrganizationOnNode,
     OrganizationOverview,
     PermissionEntry,
+    RightHolder,
+    SubjectRight,
+    SubjectRights,
+    SubjectThing,
     PromptDetail,
     PromptSummary,
     ProtocolError,
@@ -748,6 +763,8 @@ pub use message_body::{
     SchedulerJobsListRequest,
     SchedulerJobsListResponse,
     SchedulerPayload,
+    SchedulerPreviewRequest,
+    SchedulerPreviewResponse,
     SchedulerRunsListRequest,
     SchedulerRunsListResponse,
     ServiceChange,

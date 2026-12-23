@@ -3351,10 +3351,11 @@ impl ModelRuntimeExecutor {
         ctx: &mut ExecutionContext,
     ) -> Result<TtsExecutionResult, ExecutorError> {
         let _slot = Self::embedded_slot(target).await?;
-        if let ResolvedExecutionTarget::Local{model_name,handle:BackendHandle::Embedded{engine_id,..},..}=target {
+        if let ResolvedExecutionTarget::Local{model_name,service_id,handle:BackendHandle::Embedded{engine_id,..}}=target {
             self.ensure_resident(target).await?;
             let repo=resolve_embedded_tts_repo(engine_id,model_name);
-            crate::tts::ensure_embedded_engine_loaded(engine_id,&repo,Some(model_name.as_str())).await
+            let cores=||crate::services::cpu_limit::of_service(self.db.as_ref()?,*service_id);
+            crate::tts::ensure_embedded_engine_loaded(engine_id,&repo,Some(model_name.as_str()),cores).await
                 .map_err(|_|ExecutorError::Protection("speech_model_unavailable"))?;
             // Speech-specific rules can insert words, so they run before the last content check.
             let db=self.db.clone().ok_or(ExecutorError::Protection("evidence_unavailable"))?;
@@ -3864,10 +3865,8 @@ pub(crate) fn embeddings_request_to_initial_envelope(
         origin,
         actor,
     );
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     (env, meta)
 }
@@ -3919,10 +3918,8 @@ pub(crate) fn tts_request_to_initial_envelope(
         origin,
         actor,
     );
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     (env, meta)
 }
@@ -4298,10 +4295,8 @@ pub(crate) fn rerank_request_to_initial_envelope(
         origin,
         actor,
     );
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     (env, meta)
 }
@@ -4419,10 +4414,8 @@ fn ingest_run_meta(
     if let Some(token) = cancel_token {
         meta.cancel_token = token;
     }
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     meta
 }
@@ -4568,10 +4561,8 @@ pub(crate) async fn stt_request_to_initial_envelope(
         origin,
         actor,
     );
-    if let Some(u) = user {
-        meta.org_id = u.org_id;
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
+    if let Some(user) = user {
+        meta.act_for(user);
     }
     Ok((env, meta))
 }

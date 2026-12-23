@@ -91,8 +91,7 @@ export function buildAgentToolSection(current) {
   });
 
   const enabled = () => toggle.hasAttribute('checked');
-  const controls = [name, target, description].map((field) => field.el.querySelector('tf-input, tf-select, tf-textarea'));
-  const refresh = () => controls.forEach((control) => control.toggleAttribute('disabled', !enabled()));
+  const refresh = () => [name, target, description].forEach((field) => { field.el.hidden = !enabled(); });
   refresh();
   toggle.addEventListener('change', () => {
     name.markError('');

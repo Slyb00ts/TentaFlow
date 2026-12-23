@@ -138,7 +138,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
     const created = await page.evaluate(async (u) => {
       const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
       return ApiBinary.action('iamCreateUserRequest', {
-        username: u.username, password: u.password, displayName: `Budzet ${u.username}`, email: '', role: 'admin', groupIds: [],
+        username: u.username, password: u.password, displayName: `Budzet ${u.username}`, email: '', role: 'administrator', groupIds: [],
       });
     }, user);
     expect(created?.userId, `user not created: ${JSON.stringify(created)}`).toBeTruthy();

@@ -7,9 +7,11 @@ use super::super::value::Value;
 use super::component::{Component, FieldMap};
 
 pub mod graph;
+pub mod records;
 pub mod share;
 
 pub use graph::{KnowledgeView, RelationGraph};
+pub use records::ProcessRecords;
 pub use share::ShareDialog;
 
 #[inline]

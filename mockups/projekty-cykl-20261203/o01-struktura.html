@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Struktura organizacyjna (O01)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/o01.css?v=1">
+</head>
+<body class="pj-page o01-page" data-scene-default="schemat">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">O01</span><h2>Zarządzanie → Struktura organizacyjna</h2>
+    <div class="desc">Ekran platformy: układanie i podgląd struktury firmy. Kto co zatwierdza, ustawia się w procesach BPMN. Tutaj jest tylko, kto gdzie pracuje, komu podlega i kto kogo zastępuje.</div>
+    <!-- mockup only: scenes are URLs (?scene=); the state is kept in this browser, "Przywróć układ" brings the example back -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=schemat" data-scene-set="schemat">schemat</a>
+      <a href="?scene=edycja" data-scene-set="edycja">edycja</a>
+      <a href="?scene=pusta" data-scene-set="pusta">pusta firma</a>
+      <a href="?scene=osoby" data-scene-set="osoby">osoby</a>
+      <a href="?scene=lista" data-scene-set="lista">lista</a>
+      <a href="?scene=zastepstwa" data-scene-set="zastepstwa">zastępstwa</a>
+      <a href="?scene=historia" data-scene-set="historia">plany</a>
+      <a href="?scene=pracownik" data-scene-set="pracownik">widok pracownika</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="expanded">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="struktura"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="struktura" data-project="nextapp">
+          <aside class="pj-side o1-side" aria-label="Struktura: widoki i jednostki"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Struktura organizacyjna" data-home-icon="sitemap" data-new="off" data-side-tip="Pokaż widoki i jednostki"></div>
+            <div class="pj-toolbar"></div>
+            <div class="pj-body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Szczegóły"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<!-- before pj.js: the people of the structure must exist when ?jako= signs somebody in -->
+<script src="shared/org-model.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/o01-canvas.js?v=1"></script>
+<script src="shared/o01-windows.js?v=1"></script>
+<script src="shared/o01-views.js?v=1"></script>
+<script src="shared/o01.js?v=1"></script>
+</body>
+</html>

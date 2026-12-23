@@ -14,7 +14,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">P36</span><h2>Sprzedaż</h2>
-    <div class="desc">Aplikacja Sprzedaż: na dziś (następne kroki, akceptacje, zamknięcia), lejek etapów z konwersją i zejściem w szczegóły, akceptacje budżetu ofert i prognoza zamknięć. Każdy widzi swoje szanse i wszystko w dół struktury organizacyjnej. Szanse i oferty są jej rekordami; projekt powstaje po wygranej albo niezależnie.</div>
+    <div class="desc">Aplikacja Sprzedaż: na dziś (zadania ze spraw, następne kroki, zgody, zamknięcia), lejek etapów z konwersją i zejściem w szczegóły, zgody na wysłanie ofert i prognoza zamknięć. Każdy widzi swoje szanse i wszystko w dół struktury organizacyjnej. Szanse i oferty są jej rekordami; projekt powstaje po wygranej albo niezależnie.</div>
     <!-- mockup only: scenes are URLs (?scene=) -->
     <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
       <span class="pj-scenes-label">Scena</span>
@@ -23,7 +23,7 @@
       <a href="?scene=lejek-zarzad" data-scene-set="lejek-zarzad">lejek: zarząd</a>
       <a href="?scene=lejek-kierownik" data-scene-set="lejek-kierownik">lejek: kierownik zespołu</a>
       <a href="?scene=lejek-handlowiec" data-scene-set="lejek-handlowiec">lejek: handlowiec</a>
-      <a href="?scene=akceptacje" data-scene-set="akceptacje">akceptacje</a>
+      <a href="?scene=akceptacje" data-scene-set="akceptacje">zgody na oferty</a>
       <a href="?scene=prognoza" data-scene-set="prognoza">prognoza</a>
     </nav>
     <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
@@ -50,8 +50,14 @@
   </div>
 </section>
 <script src="shared/data.js?v=1"></script>
+<script src="shared/org-model.js?v=1"></script>
 <script src="shared/pj.js?v=1"></script>
+<script src="shared/people.js?v=1"></script>
 <script src="shared/sales.js?v=1"></script>
+<script src="shared/bpm-model.js?v=1"></script>
+<script src="shared/links-model.js?v=1"></script>
+<script src="shared/case-model.js?v=1"></script>
+<script src="shared/newdeal.js?v=1"></script>
 <script src="shared/p36.js?v=1"></script>
 </body>
 </html>

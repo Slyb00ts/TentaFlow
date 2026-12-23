@@ -34,7 +34,7 @@
 
 import { linkInvocations } from './event-lineage.js';
 import { I18n } from '/js/i18n.js';
-import { protectionStop } from '/js/lib/protection-stop.js';
+import { failureReason } from '/js/lib/failure-reason.js';
 import { describeTool } from '/js/lib/tool-names.js';
 
 function t(key, vars) { return I18n.t(`events.${key}`, vars ?? null); }
@@ -128,10 +128,10 @@ function stepType(row) {
   return row.kind === 'error' ? p.stage : p.step;
 }
 
-/** Why a step failed: a stop by data protection in the reader's words, any other error as recorded. */
+/** Why a step failed: in the reader's words when the reason has a code, any other error as recorded. */
 export function failureMessage(row) {
   const message = String(row.payload?.message ?? '');
-  return protectionStop(message) || message;
+  return failureReason(message) || message;
 }
 
 /**

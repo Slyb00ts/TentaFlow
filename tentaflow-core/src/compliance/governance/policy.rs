@@ -111,6 +111,7 @@ pub(super) fn get(conn: &Connection, actor: &Actor) -> Result<DataResult> {
         vec![]
     };
     Ok(DataResult::Policy {
+        services: services(conn, actor.org)?,
         datasets,
         activities: super::activities(conn, actor, activities)?,
         revision,
@@ -120,6 +121,24 @@ pub(super) fn get(conn: &Connection, actor: &Actor) -> Result<DataResult> {
         releases,
         purposes,
     })
+}
+
+/// `(service_id, name, address)` of the external services a consent can name.
+fn services(conn: &Connection, org: &str) -> Result<Vec<(String, String, String)>> {
+    let mut statement = conn.prepare(
+        "SELECT service_id,json_extract(config_json,'$.name'),json_extract(config_json,'$.base_url')
+         FROM external_services WHERE org_id=?1 ORDER BY 2 COLLATE NOCASE",
+    )?;
+    let services = statement
+        .query_map(params![org], |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(services)
 }
 
 pub(crate) fn release(
@@ -206,13 +225,20 @@ fn validate_change(c: &Change) -> Result<()> {
         let supported = match rule.destination.as_str() {
             "training" => matches!(rule.format.as_str(), "csv" | "jsonl"),
             "bus" => matches!(rule.format.as_str(), "text" | "json" | "xml" | "hl7v2"),
+            "external_service" => matches!(rule.format.as_str(), "text" | "json"),
             _ => false,
         };
         if !supported || !destinations.insert((&rule.destination, &rule.scope, &rule.target)) {
             return Err(Error::Invalid("release target"));
         }
         required(&rule.scope, 256, "scope")?;
-        required(&rule.target, 512, "target")?;
+        // The target of a service is its whole address.
+        let longest = if rule.destination == "external_service" {
+            2000
+        } else {
+            512
+        };
+        required(&rule.target, longest, "target")?;
         required(&rule.recipient, 512, "recipient")?;
         required(&rule.purpose, 1024, "purpose")?;
         required(&rule.risk_assessment, 4096, "risk assessment")?;
@@ -305,6 +331,20 @@ pub(super) fn set(
             }
         }
     }
+    // A consent is given for a service as it is now. One that was given before
+    // stays as it is, also when its service has moved since: it only stops working.
+    let known = services(tx, actor.org)?;
+    for rule in releases
+        .iter()
+        .filter(|r| r.destination == "external_service")
+    {
+        let listed = known
+            .iter()
+            .any(|(id, _, address)| (id, address) == (&rule.scope, &rule.target));
+        if !listed && !held(tx, actor.org, rule)? {
+            return Err(Error::Invalid("external service address"));
+        }
+    }
     let change = Change {
         enforcement: enforcement.to_owned(),
         models,
@@ -324,6 +364,16 @@ pub(super) fn set(
         id: actor.org.into(),
         revision: revision + 1,
     })
+}
+
+/// Whether the policy already holds a rule for this destination.
+fn held(tx: &Transaction, org: &str, rule: &ReleaseProfile) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM compliance_releases
+         WHERE org_id=?1 AND destination=?2 AND scope=?3 AND target=?4)",
+        params![org, rule.destination, rule.scope, rule.target],
+        |r| r.get(0),
+    )?)
 }
 
 pub(super) fn apply(tx: &Transaction, org: &str, c: &Change) -> Result<()> {

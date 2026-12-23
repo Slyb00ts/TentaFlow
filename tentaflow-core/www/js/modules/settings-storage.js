@@ -145,7 +145,7 @@ function renderCategoryRow(c) {
         ${pendingRow}
       </div>
       <div class="tf-cat-actions">
-        <tf-button variant="secondary" size="sm" icon="folder" data-change="${escapeAttr(key)}">${escapeHtml(I18n.t('settings.storage.change_dir'))}</tf-button>
+        <tf-button data-write variant="secondary" size="sm" icon="folder" data-change="${escapeAttr(key)}">${escapeHtml(I18n.t('settings.storage.change_dir'))}</tf-button>
       </div>
     </div>
   `;

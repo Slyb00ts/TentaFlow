@@ -796,6 +796,67 @@ fn record_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRecord> {
     })
 }
 
+/// Where a page of the log starts: after this record, going back in time.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Before {
+    pub time_ms: i64,
+    pub request_id: String,
+}
+
+/// What [`page_of_file`] is asked for.
+#[derive(Debug, Clone, Default)]
+pub struct PageQuery {
+    pub from_ms: Option<i64>,
+    pub to_ms: Option<i64>,
+    /// Owners and access keys, one of which made the request.
+    pub made_by: Option<Vec<String>>,
+    /// Part of the bucket's name.
+    pub bucket: Option<String>,
+    pub refused: bool,
+    pub before: Option<Before>,
+    pub limit: usize,
+}
+
+/// The records of an instance's log file, newest first.
+pub fn page_of_file(path: &Path, q: &PageQuery) -> Result<Vec<StoredRecord>> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    let made_by = q.made_by.as_ref().map(serde_json::to_string).transpose()?;
+    let mut st = conn.prepare(
+        "SELECT time_ms, node_id, request_id, access_key, principal, operation, bucket, \
+         object_key, status, error_code, bytes_in, bytes_out, duration_us, remote_ip, user_agent, \
+         session_parent, session_name, session_issued, forwarded_by \
+         FROM records \
+         WHERE time_ms >= ?1 AND time_ms <= ?2 \
+         AND (time_ms < ?3 OR (time_ms = ?3 AND request_id < ?4)) \
+         AND (?5 IS NULL OR principal IN (SELECT value FROM json_each(?5)) \
+              OR access_key IN (SELECT value FROM json_each(?5))) \
+         AND (?6 IS NULL OR instr(bucket, ?6)) \
+         AND (?7 = 0 OR status >= 400) \
+         ORDER BY time_ms DESC, request_id DESC LIMIT ?8",
+    )?;
+    let start = q.before.clone().unwrap_or(Before {
+        time_ms: i64::MAX,
+        request_id: String::new(),
+    });
+    let rows = st
+        .query_map(
+            params![
+                q.from_ms.unwrap_or(i64::MIN),
+                q.to_ms.unwrap_or(i64::MAX),
+                start.time_ms,
+                start.request_id,
+                made_by,
+                q.bucket,
+                q.refused,
+                q.limit as i64,
+            ],
+            record_from_row,
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
 /// Read-only check of an instance's log file (for the handler).
 pub fn verify_file(path: &Path) -> Result<(u64, Option<ChainBreak>)> {
     if !path.exists() {

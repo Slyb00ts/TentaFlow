@@ -38,6 +38,7 @@ use serde_json::{json, Value as Json};
 use sha2::{Digest, Sha256};
 
 use super::availability;
+use super::change_set::{self, ChangeSetError};
 use super::error::{OrgStructureError as E, Result};
 use super::query::Snapshot;
 use super::repo::{self, BatchMode, BatchOutcome, Session};
@@ -180,6 +181,8 @@ pub struct Held {
     pub project_name: Option<String>,
     pub unit_name: Option<String>,
     pub valid_to: Option<String>,
+    /// The part of full time of a position.
+    pub share: Option<f64>,
     pub action: Action,
     pub suggestion: Option<Suggestion>,
     /// The only people who may take it; `None` = any active member.
@@ -214,9 +217,11 @@ pub(super) struct Planned {
     pub title: String,
     pub project_id: Option<String>,
     pub taker: Option<String>,
+    /// The part of full time the taker gives to a position; `None` = as much as the person did.
+    pub share: Option<f64>,
 }
 
-/// What an item needs to be put back or finished later.
+/// What an item needs to be put back.
 #[derive(Debug, Clone)]
 pub(super) struct Recorded {
     pub key: String,
@@ -240,8 +245,6 @@ pub(super) struct ApplyCx<'a> {
 /// What became of a step that did not fail.
 pub(super) enum Step {
     Done(Json),
-    /// Waits for its day (a membership that ends on the departure date).
-    Scheduled(Json),
     Skipped(&'static str),
     Refused(&'static str),
 }
@@ -262,10 +265,6 @@ pub(super) trait WorkProvider: HandoverProvider {
     fn apply(&self, cx: &ApplyCx<'_>, item: &Planned) -> Result<Step>;
     /// Puts a temporarily handed item back, unless the taker closed or changed it.
     fn reverse(&self, cx: &ApplyCx<'_>, item: &Recorded) -> Result<Returned>;
-    /// Finishes an item that was `scheduled` for a day that has come.
-    fn complete(&self, _cx: &ApplyCx<'_>, _item: &Recorded) -> Result<Step> {
-        Ok(Step::Skipped("nothing_scheduled"))
-    }
 }
 
 /// The structure: applied inside the one organization transaction.
@@ -312,6 +311,7 @@ pub struct Listing {
 pub struct Choice {
     pub key: String,
     pub taker_user_id: Option<String>,
+    pub share: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -323,6 +323,7 @@ pub struct ItemResult {
     pub status: String,
     pub reason: Option<String>,
     pub taker_user_id: Option<String>,
+    pub share: Option<f64>,
     pub project_name: Option<String>,
 }
 
@@ -627,6 +628,13 @@ pub fn list(
 // Apply
 // =============================================================================
 
+/// The key of an item's `detail` that holds the part of full time asked for.
+const SHARE: &str = "share";
+
+fn share_of(detail: &Json) -> Option<f64> {
+    detail.get(SHARE).and_then(Json::as_f64)
+}
+
 fn digest(note: &str) -> String {
     hex::encode(Sha256::digest(note.as_bytes()))[..16].to_string()
 }
@@ -639,6 +647,7 @@ fn result_of(item: &record::Item, project_names: &HashMap<String, String>) -> It
         status: item.status.clone(),
         reason: item.reason.clone(),
         taker_user_id: item.taker_user_id.clone(),
+        share: share_of(&item.detail),
         project_name: item
             .project_id
             .as_ref()
@@ -654,6 +663,7 @@ fn refusal(key: &str, held: Option<&Held>, reason: &str) -> ItemResult {
         status: "failed".into(),
         reason: Some(reason.to_string()),
         taker_user_id: None,
+        share: None,
         project_name: held.and_then(|h| h.project_name.clone()),
     }
 }
@@ -690,6 +700,9 @@ fn plan_of(
         category: held.category,
         title: held.title.clone(),
         project_id: held.project_id.clone(),
+        share: choice
+            .share
+            .filter(|_| held.category == Category::Position && taker.is_some()),
         taker: taker.map(str::to_string),
     })
 }
@@ -745,6 +758,18 @@ pub fn apply(
         }
         _ => None,
     };
+    if subject.reason == Reason::Departure {
+        let conn = pool.read().map_err(|e| E::Db(e.to_string()))?;
+        if record::departures_after(&conn, org_id, today)?
+            .iter()
+            .any(|h| h.user_id == subject.user_id)
+        {
+            return Err(E::InvalidValue {
+                field: "user_id",
+                reason: "a departure of this person is planned already".into(),
+            });
+        }
+    }
     let gathered = gather(pool, org_id, actor.user_id, subject, today)?;
     let held: HashMap<&str, &Held> = gathered.held.iter().map(|h| (h.key.as_str(), h)).collect();
 
@@ -768,6 +793,7 @@ pub fn apply(
                 status: "skipped".into(),
                 reason: Some("no_longer_held".into()),
                 taker_user_id: None,
+                share: None,
                 project_name: None,
             }),
             Some(h) => match plan_of(h, choice, subject.user_id, &gathered.members) {
@@ -823,7 +849,9 @@ pub fn apply(
             taker_user_id: p.taker.clone(),
             status: "pending".into(),
             reason: None,
-            detail: json!({}),
+            detail: p
+                .share
+                .map_or_else(|| json!({}), |share| json!({ SHARE: share })),
         })
         .collect();
     {
@@ -953,6 +981,7 @@ pub fn retry(
             title: i.title.clone(),
             project_id: i.project_id.clone(),
             taker: i.taker_user_id.clone(),
+            share: share_of(&i.detail),
         })
         .collect();
     if planned.is_empty() {
@@ -988,6 +1017,52 @@ pub fn retry(
         items: results,
         refused: None,
     })
+}
+
+/// Takes a departure back before its day: the structure gets back exactly what the departure
+/// changed, and nothing that waits for the day happens. Refused once the day has come or when
+/// something written since leans on what the departure made.
+pub fn cancel(
+    pool: &DbPool,
+    org_id: &str,
+    actor: &Actor<'_>,
+    handover_id: &str,
+) -> std::result::Result<(), ChangeSetError> {
+    let mut conn = pool.write().map_err(|e| E::Db(e.to_string()))?;
+    let tx = conn.transaction()?;
+    let header = record::header(&tx, org_id, handover_id)?;
+    if header.reason != Reason::Departure || !actor.is_admin {
+        return Err(E::NotPermitted("only an administrator takes a departure back").into());
+    }
+    if header.effective_on <= today_of(&tx, org_id)? {
+        return Err(ChangeSetError::Started {
+            date: format_date(header.effective_on),
+        });
+    }
+    if let Some(undo) = record::undo_of(&tx, handover_id)? {
+        change_set::take_back_in(&tx, org_id, actor.user_id, &undo)?;
+    }
+    if !record::set_cancelled(&tx, handover_id)? {
+        return Err(ChangeSetError::NotFound(handover_id.to_string()));
+    }
+    let details = json!({
+        "org_id": org_id,
+        "user_id": header.user_id,
+        "reason": header.reason.as_str(),
+        "from": format_date(header.effective_on),
+    });
+    crate::db::repository::log_audit_tx(
+        &tx,
+        Some(actor.user_id),
+        None,
+        "org.handover.cancel",
+        Some(&format!("org_handover:{handover_id}")),
+        Some(&details.to_string()),
+        None,
+        None,
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// The items of `header` the asker may read. A departure stays whole for the administrator who
@@ -1066,6 +1141,7 @@ fn execute(
         status: status.to_string(),
         reason: reason.map(str::to_string),
         taker_user_id: item.taker.clone(),
+        share: item.share,
         project_name: item
             .project_id
             .as_deref()
@@ -1109,6 +1185,12 @@ fn execute(
             );
             continue;
         }
+        if header.reason == Reason::Departure && date > today {
+            // The person works until that day: `due::run_due` moves the item then.
+            record::mark(pool, &header.id, &item.key, "scheduled", None, None)?;
+            done.insert(item.key.clone(), outcome(item, "scheduled", None));
+            continue;
+        }
         let Some(provider) = project_work::provider_for(item.category, &projects) else {
             continue;
         };
@@ -1125,7 +1207,6 @@ fn execute(
         };
         let (status, reason, detail) = match step {
             Step::Done(detail) => ("done", None, Some(detail)),
-            Step::Scheduled(detail) => ("scheduled", None, Some(detail)),
             Step::Skipped(reason) => ("skipped", Some(reason), None),
             Step::Refused(reason) => ("failed", Some(reason), None),
         };
@@ -1172,10 +1253,14 @@ fn run_org(
         true,
         BatchMode {
             backdating_checked: false,
-            allow_withdraw: false,
         },
         |session| {
             let mut failures: Vec<(String, &'static str)> = Vec::new();
+            // Until its day a departure can be taken back, so what it changes is recorded.
+            let before = (cx.reason == Reason::Departure && cx.date > cx.today)
+                .then(|| change_set::snapshot_in(session.tx, org_id))
+                .transpose()
+                .map_err(|e| E::Db(e.to_string()))?;
             for item in items {
                 let applied = match item.category {
                     Category::Position => PositionProvider.apply_in(session, cx, item),
@@ -1191,6 +1276,12 @@ fn run_org(
             if keep {
                 for item in items {
                     record::set_status(session.tx, cx.handover_id, &item.key, "done", None, None)?;
+                }
+                if let Some(before) = &before {
+                    let after = change_set::snapshot_in(session.tx, org_id)
+                        .map_err(|e| E::Db(e.to_string()))?;
+                    let undo = change_set::undo_between(before, &after);
+                    record::set_undo(session.tx, cx.handover_id, &undo)?;
                 }
                 session.record_summary(
                     "org.handover.org_items",
@@ -1346,6 +1437,38 @@ pub fn pending_people(pool: &DbPool, org_id: &str, admin_id: &str) -> Result<Vec
     Ok(out)
 }
 
+/// The departures whose day has not come, the nearest first. For the administrator only.
+pub fn departures(pool: &DbPool, org_id: &str) -> Result<Vec<HandoverRecord>> {
+    let conn = pool.read().map_err(|e| E::Db(e.to_string()))?;
+    let today = today_of(&conn, org_id)?;
+    let mut out = Vec::new();
+    for header in record::departures_after(&conn, org_id, today)? {
+        let items = record::items(&conn, &header.id)?;
+        out.push(record_of(org_id, header, &items));
+    }
+    Ok(out)
+}
+
+fn record_of(org_id: &str, header: record::Header, items: &[record::Item]) -> HandoverRecord {
+    let project_names = project_names_of(org_id, items);
+    HandoverRecord {
+        project_name: header
+            .project_id
+            .as_ref()
+            .and_then(|p| project_names.get(p).cloned()),
+        items: items.iter().map(|i| result_of(i, &project_names)).collect(),
+        id: header.id,
+        user_id: header.user_id,
+        reason: header.reason,
+        project_id: header.project_id,
+        date: header.effective_on,
+        return_date: header.return_on,
+        note: header.note,
+        created_by: header.created_by,
+        created_at_ms: header.created_at_ms,
+    }
+}
+
 /// The handovers made for `user_id`, newest first. Who may see them: the same
 /// people who may hand over an absence for the person.
 pub fn records(
@@ -1380,23 +1503,7 @@ pub fn records(
                 continue;
             }
         }
-        let project_names = project_names_of(org_id, &items);
-        out.push(HandoverRecord {
-            project_name: header
-                .project_id
-                .as_ref()
-                .and_then(|p| project_names.get(p).cloned()),
-            items: items.iter().map(|i| result_of(i, &project_names)).collect(),
-            id: header.id,
-            user_id: header.user_id,
-            reason: header.reason,
-            project_id: header.project_id,
-            date: header.effective_on,
-            return_date: header.return_on,
-            note: header.note,
-            created_by: header.created_by,
-            created_at_ms: header.created_at_ms,
-        });
+        out.push(record_of(org_id, header, &items));
     }
     Ok(out)
 }
@@ -1420,6 +1527,7 @@ mod tests {
             suggestion: None,
             eligible: eligible.map(|ids| ids.iter().map(|s| s.to_string()).collect()),
             blocked,
+            share: None,
         }
     }
 
@@ -1427,6 +1535,7 @@ mod tests {
         Choice {
             key: "task:p-1:t-1".into(),
             taker_user_id: taker.map(str::to_string),
+            share: None,
         }
     }
 

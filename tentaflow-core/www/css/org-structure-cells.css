@@ -1,31 +1,32 @@
 /* =============================================================================
-   org-structure-cells.css - markup written into the cells of the Lista tab's
-   table. tf-table renders inside a shadow root, where org-structure.css cannot
-   reach, so this sheet is adopted into it (data-shadow-scope on its <link>).
+   org-structure-cells.css - the list of people and positions inside the shadow
+   root of its tf-table, which the sheets of the screen cannot reach: the rows of
+   44 px and what is written into the cells.
    ============================================================================= */
 
-.org-cell-person { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
-.org-cell-text { display: flex; flex-direction: column; min-width: 0; }
-.org-cell-name { font-weight: 700; color: var(--tf-text); overflow-wrap: anywhere; }
-.org-cell-role { font-size: 12px; color: var(--tf-text-3); overflow-wrap: anywhere; }
-.org-cell-person.is-vacant .org-cell-name { font-style: italic; color: var(--tf-text-3); }
+:host { display: block; container: oslist / inline-size; }
+@container oslist (max-width: 1050px) { .tf-table__col--hide-below-1280 { display: none; } }
+@container oslist (max-width: 980px) { .tf-table__col--hide-below-1180 { display: none; } }
+@container oslist (max-width: 760px) { .tf-table__col--hide-below-900 { display: none; } }
+@container oslist (max-width: 580px) { .tf-table__col--hide-below-720 { display: none; } }
+.tf-table { table-layout: fixed; font-size: 12px; }
+.tf-table thead th { position: sticky; top: 0; z-index: 2; height: 32px; padding: 0 10px; border-bottom: 1px solid var(--tf-border); background: var(--tf-bg-2); font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--tf-text-3); }
+.tf-table td { height: 44px; padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; color: var(--tf-text-2); }
+.tf-table tbody tr:hover { background: var(--tf-hover-wash); }
+.tf-table tbody tr.is-open { background: var(--tf-accent-tint); box-shadow: inset 2px 0 0 var(--tf-accent-1); }
+.tf-table tbody tr.selected { background: color-mix(in srgb, var(--tf-accent-1) 8%, transparent); }
+td:has(> .tf-table__row-select) { display: table-cell; }
+.os-cell-person { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; vertical-align: middle; color: var(--tf-text); }
+.tf-table__row-select, .tf-table__select-all { display: inline-flex; margin-right: 18px; vertical-align: middle; } .tf-table__row-select + .tf-table__cell-value { display: inline-block; max-width: calc(100% - 36px); vertical-align: middle; }
+.tf-checkbox-label { gap: 0; min-height: 0; } .tf-checkbox-input { box-sizing: border-box; width: 16px; height: 16px; border-width: 1px; border-radius: 4px; }
+.tf-table .tf-table__actions-col { width: 34px; padding: 0 5px; } .tf-table .tf-table__actions-cell { padding: 0; text-align: center; text-overflow: clip; }
+@media (hover: hover) { tbody tr:not(:hover, :focus-within, .is-open) .tf-table__actions-cell tf-button { opacity: 0; } }
+.os-cell-name { min-width: 0; display: flex; flex-direction: column; } .os-cell-name > * { overflow: hidden; text-overflow: ellipsis; } .os-cell-name small { display: none; font-size: 12px; color: var(--tf-text-3); }
+.tf-table__cell-value { max-width: 100%; }
+.is-warn { color: var(--warning); } .is-dim { color: var(--tf-text-3); }
 
-.org-cell-vac {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
-  border: 1.5px dashed var(--tf-border-hover);
-  border-radius: 50%;
-  color: var(--tf-text-3);
+@media (max-width: 480px) {
+  .tf-table, .os-cell-name small { font-size: 13px; } .os-cell-name small { display: block; } .os-cell-person { gap: 9px; line-height: 1.4; }
+  .tf-table td { height: 58px; } .tf-table thead th:first-child { width: auto !important; } .tf-table thead th.tf-table__actions-col { width: 52px !important; }
+  .tf-checkbox-input { width: 20px; height: 20px; } .tf-table__row-select + .tf-table__cell-value { max-width: calc(100% - 40px); }
 }
-
-.org-cell-vac .icon { width: 14px; height: 14px; }
-.org-cell-unit { display: inline-flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
-.org-cell-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; }
-
-/* The sticky header stays above the row buttons that scroll under it. */
-.tf-table thead th { z-index: 2; }
-.tf-table__actions-cell tf-button { position: relative; z-index: 0; }

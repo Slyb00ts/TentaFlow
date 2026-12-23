@@ -351,7 +351,8 @@ function storeNodeName(name) {
  * does instead of quoting the address bar back at the user.
  */
 async function learnNodeName() {
-  if (learnedNode || learningNode || nameAttemptsLeft <= 0) return;
+  // The node tells its name only to somebody signed in.
+  if (learnedNode || learningNode || nameAttemptsLeft <= 0 || !ApiBinary.hasJwt()) return;
   learningNode = true;
   nameAttemptsLeft -= 1;
   try {

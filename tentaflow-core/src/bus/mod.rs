@@ -94,7 +94,7 @@ mod leader_balance_plan;
 pub mod leader_return;
 pub mod native;
 pub mod payload_format;
-mod privacy;
+pub(crate) mod privacy;
 pub mod producer;
 pub mod quota;
 pub mod reactor;

@@ -5,6 +5,7 @@ use chrono::NaiveDate;
 use thiserror::Error;
 
 use super::columns::Column;
+use super::plan::Op;
 use super::{FileFormat, Mode};
 use crate::services::org_structure::query::StructureView;
 
@@ -88,6 +89,8 @@ pub enum IssueKind {
     AmbiguousCode,
     CodeReserved,
     UnknownUnitType,
+    /// Not a fault: the type is new and is added to the dictionary.
+    UnitTypeCreated,
     UnknownPerson,
     AmbiguousPerson,
     // Shape of the structure.
@@ -102,11 +105,8 @@ pub enum IssueKind {
     TwoPrimaryPositions,
     PositionUnitMismatch,
     // The run itself.
-    BackdatedConfirmationRequired,
     ResolutionNotApplicable,
     ReplaceMatchesNothing,
-    /// A replace would end something and the request did not say it may.
-    EndedConfirmationRequired,
     /// The repository refused an operation; `Issue::code` names the rule.
     Rejected,
     // Warnings.
@@ -137,6 +137,7 @@ impl IssueKind {
             Self::AmbiguousCode => "ambiguous_code",
             Self::CodeReserved => "code_reserved",
             Self::UnknownUnitType => "unknown_unit_type",
+            Self::UnitTypeCreated => "unit_type_created",
             Self::UnknownPerson => "unknown_person",
             Self::AmbiguousPerson => "ambiguous_person",
             Self::MissingParentUnit => "missing_parent_unit",
@@ -149,10 +150,8 @@ impl IssueKind {
             Self::DuplicateDeputyOrder => "duplicate_deputy_order",
             Self::TwoPrimaryPositions => "two_primary_positions",
             Self::PositionUnitMismatch => "position_unit_mismatch",
-            Self::BackdatedConfirmationRequired => "backdated_confirmation_required",
             Self::ResolutionNotApplicable => "resolution_not_applicable",
             Self::ReplaceMatchesNothing => "replace_matches_nothing",
-            Self::EndedConfirmationRequired => "ended_confirmation_required",
             Self::Rejected => "rejected",
             Self::ShareOverbooked => "share_overbooked",
             Self::UnitWithoutHead => "unit_without_head",
@@ -295,7 +294,7 @@ pub struct Counts {
 }
 
 /// Something a replace ends, listed so the administrator sees it before
-/// confirming: a unit, a position with the people who hold it, or one
+/// loading the file: a unit, a position with the people who hold it, or one
 /// person leaving a position that stays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndedItem {
@@ -314,8 +313,6 @@ pub struct Report {
     pub as_of: NaiveDate,
     /// The day `preview` shows: the latest a row takes effect.
     pub preview_at: NaiveDate,
-    /// The changes are committed.
-    pub applied: bool,
     pub file_error: Option<FileError>,
     /// The worksheet the rows were read from (XLSX).
     pub sheet: Option<String>,
@@ -331,6 +328,8 @@ pub struct Report {
     /// Rows with errors are left out of `preview` (or only the part of the
     /// row that is wrong is).
     pub preview_partial: bool,
+    /// What the file asks for, in the order it ran; empty when it has an error.
+    pub ops: Vec<Op>,
 }
 
 impl Report {
@@ -340,7 +339,6 @@ impl Report {
             mode,
             as_of,
             preview_at: as_of,
-            applied: false,
             file_error: Some(error),
             sheet: None,
             counts: Counts::default(),
@@ -350,6 +348,7 @@ impl Report {
             warnings: Vec::new(),
             preview: None,
             preview_partial: false,
+            ops: Vec::new(),
         }
     }
 }

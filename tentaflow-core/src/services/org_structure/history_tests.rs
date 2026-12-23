@@ -161,3 +161,42 @@ fn another_organizations_changes_are_not_listed() {
     );
     assert!(matches!(elsewhere, Ok(p) if p.total == 0));
 }
+
+/// An entry with no day of its own belongs to the day it was written on in the
+/// organization's zone, also when the trail is read for that day only.
+#[test]
+fn an_entry_written_after_local_midnight_is_not_listed_under_yesterday() {
+    let w = world();
+    let write = |stamp: &str, action: &str| {
+        w.f.pool
+            .write()
+            .unwrap()
+            .execute(
+                "INSERT INTO audit_log (timestamp, user_id, action, resource, details) \
+                 VALUES (?1, ?2, ?3, 'org_unit_type:t1', json_object('org_id', ?4))",
+                rusqlite::params![stamp, w.f.actor, action, ORG],
+            )
+            .unwrap();
+    };
+    write("2026-01-14 22:30:00", "org.unit_type.create");
+    write("2026-01-14 23:30:00", "org.unit_type.update");
+
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 1, 15);
+    let page = history::list_changes(
+        &w.f.pool,
+        ORG,
+        &admin(&w),
+        &HistoryQuery {
+            from: day,
+            to: day,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let listed: Vec<_> = page
+        .entries
+        .iter()
+        .map(|e| (e.action.as_str(), e.effective_date.as_deref()))
+        .collect();
+    assert_eq!(listed, [("org.unit_type.update", Some("2026-01-15"))]);
+}

@@ -85,6 +85,7 @@ fn publish_draft(
         draft.draft_revision,
         &[],
         None,
+        "",
     )
 }
 
@@ -188,7 +189,8 @@ fn archived_or_revoked_target_denies_current_call_admission_without_writing_a_ve
     assert!(crate::services::org::repo::remove_membership(
         &fixture.db,
         &fixture.owner.org_id,
-        &fixture.owner.user_id
+        &fixture.owner.user_id,
+        None,
     )
     .unwrap());
     assert!(
@@ -322,8 +324,11 @@ fn migration_preserves_populated_legacy_call_free_rows_and_foreign_keys() {
         row.len() == before[3][0].len() + 2
             && row[7] == Value::Null && row[8] == Value::Null
     }), "historical queued Start messages must retain unknown selectors");
+    let mut migrated_versions = table_rows(&conn, "bpmn_versions", "definition_id,version");
+    assert!(migrated_versions.iter_mut().all(|row| row.pop() == Some(Value::Text(String::new()))),
+        "a version published before notes existed has an empty note");
     let after = [
-        table_rows(&conn, "bpmn_versions", "definition_id,version"),
+        migrated_versions,
         table_rows(&conn, "bpmn_events", "instance_id,seq"),
         table_rows(&conn, "bpmn_commands", "command_id"),
         migrated_messages.into_iter().map(|row| row.into_iter().enumerate()

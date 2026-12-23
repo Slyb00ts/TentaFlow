@@ -19,7 +19,6 @@ use crate::api::openai::types::{EmbeddingInput, EmbeddingRequest, EmbeddingRespo
 use crate::flow_engine::dispatchers::{
     EmbeddingsDispatcher, EmbeddingsRequest, EmbeddingsResponse,
 };
-use crate::auth::acl::UserContext;
 use crate::compliance::ai_gateway::{AiEventHandle, AiGateway, AiGatewayContext};
 use crate::db::DbPool;
 use crate::flow_engine::dispatcher::FlowOrigin;
@@ -67,11 +66,7 @@ impl EmbeddingsDispatcherImpl {
         if is_process {
             gateway = gateway.with_strict_quota_reads();
         }
-        let user = req.user_id.as_ref().map(|uid| UserContext {
-            user_id: uid.clone(),
-            role: req.user_role.clone().unwrap_or_else(|| "user".to_string()),
-            org_id: None,
-        });
+        let user = build_user_context(req.user_id.clone(), req.user_role.as_deref());
         let context = AiGatewayContext {
             org_id: req.provenance.org_id.clone(),
             ..Default::default()

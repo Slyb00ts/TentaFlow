@@ -213,3 +213,16 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Processes of the addon's forms: what it is, which process, whether it runs. */
+.addon-process-lead { margin: 0 0 6px; font-size: 12.5px; line-height: 1.5; color: var(--text-3); }
+.addon-process-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 150px; align-items: center; gap: 16px; padding: 12px 0; }
+.addon-process-row + .addon-process-row { border-top: 1px solid var(--border); }
+.addon-process-text b, .addon-process-text small { display: block; }
+.addon-process-text b { font-size: 13.5px; }
+.addon-process-text small, .addon-process-pick small { font-size: 12px; line-height: 1.45; color: var(--text-3); }
+.addon-process-pick tf-select { display: block; width: 100%; }
+.addon-process-state { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+@media (max-width: 767px) {
+  .addon-process-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}

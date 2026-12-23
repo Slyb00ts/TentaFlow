@@ -20,7 +20,7 @@ use anyhow::{bail, Result};
 use tentaflow_sdk_spec::protocol::collab::{COLLAB_ACCESS_EXPORT, COLLAB_MATERIALIZE_EXPORT};
 use tentaflow_sdk_spec::{
     CollabAccessInput, CollabAccessOutput, CollabMaterializeInput, EventDelivery, FileAccessInput,
-    FileAccessOutput, FILE_ACCESS_EXPORT,
+    FileAccessOutput, ProcessRecord, FILE_ACCESS_EXPORT, PROCESS_RECORD_EXPORT,
 };
 
 use tentaflow_sdk_spec::protocol::knowledge::{
@@ -35,6 +35,7 @@ use super::{
     MAX_ON_REQUEST_OUTPUT_BYTES,
 };
 use crate::collab::hooks::AddonExports;
+use crate::processes::tool_host::RecordDelivery;
 use crate::collab::CollabStoreDecl;
 
 /// A guest export of a collab or file store runs at most this long (desktop).
@@ -400,7 +401,30 @@ enum StoreExport<'a> {
 #[error("knowledge documents exceed the export payload limit")]
 struct KnowledgeBatchTooLarge;
 
+/// The module has no such export.
+#[derive(Debug, thiserror::Error)]
+#[error("no {0} export")]
+struct ExportMissing(String);
+
 impl AddonManager {
+    /// Hands the newest state of a record to the addon that declared its form.
+    /// The export is optional: a form may live in Core alone.
+    pub(crate) fn call_process_record(
+        &self,
+        addon: &str,
+        org: &str,
+        record: &ProcessRecord,
+    ) -> Result<RecordDelivery> {
+        let bytes = minicbor::to_vec(record).map_err(|e| anyhow::anyhow!("encode record: {e}"))?;
+        let export = StoreExport::Named(PROCESS_RECORD_EXPORT, None);
+        match self.call_store_export(addon, org, export, &bytes, false) {
+            Ok((0, _)) => Ok(RecordDelivery::Taken),
+            Ok((code, _)) => bail!("{PROCESS_RECORD_EXPORT} returned {code}"),
+            Err(error) if error.is::<ExportMissing>() => Ok(RecordDelivery::NotWanted),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn fetch_knowledge(
         &self,
         addon: &str,
@@ -636,7 +660,7 @@ impl AddonManager {
                 let f = instance
                     .instance
                     .get_typed_func::<(i32, i32), i32>(&mut *store, export)
-                    .map_err(|e| anyhow::anyhow!("no {export} export: {e}"))?;
+                    .map_err(|_| ExportMissing(export.to_owned()))?;
                 let code = f
                     .call(&mut *store, (in_ptr, input.len() as i32))
                     .map_err(|e| anyhow::anyhow!("{export}: {e:#}"))?;

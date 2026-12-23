@@ -23,6 +23,7 @@ import { ToolsTab } from '/js/modules/addons/tools.js';
 import { ResourcesTab } from '/js/modules/addons/resources.js';
 import { NetworkTab } from '/js/modules/addons/network.js';
 import { BindingsTab } from '/js/modules/addons/bindings.js';
+import { ProcessesTab, formsOfAddon } from '/js/modules/addons/processes.js';
 import { openInstallSteps } from '/js/modules/addons/install-steps.js';
 import { openUninstallDialog } from '/js/modules/addons/uninstall-dialog.js';
 import { confirmDisable } from '/js/modules/addons/disable-dialog.js';
@@ -47,6 +48,7 @@ let myLogin = '';
 // --- Stan detail -----------------------------------------------------------
 let currentAddonId = null;
 let currentAddonDetail = null;  // AddonDetailResponse
+let addonForms = [];
 let activeTab = 'settings';
 let activeTabController = null;  // {unmount}
 
@@ -971,9 +973,11 @@ function renderDetailSkeleton() {
 
 async function loadDetail() {
   try {
-    currentAddonDetail = await ApiBinary.one('addonDetailRequest', { addonId: currentAddonId });
+    // Forms that cannot be read only cost their tab, not the screen.
+    [currentAddonDetail, addonForms] = await Promise.all([ApiBinary.one('addonDetailRequest', { addonId: currentAddonId }), formsOfAddon(currentAddonId).catch(() => [])]);
   } catch (err) {
     currentAddonDetail = null;
+    addonForms = [];
     const body = byId('addon-detail-body');
     if (body) body.innerHTML = `<div class="addons-empty" style="color:var(--danger);">${escapeHtml(err.message)}</div>`;
   }
@@ -1030,6 +1034,7 @@ function renderDetail() {
       count: linkedCount > 0 ? String(linkedCount) : null,
     },
     { id: 'access', icon: 'shield', label: I18n.t('addons.tab_access'), adminOnly: true },
+    { id: 'processes', icon: 'workflow', label: I18n.t('addons.tab_processes'), adminOnly: true, show: addonForms.length > 0, count: String(addonForms.length) },
     { id: 'bindings', icon: 'external-link', label: I18n.t('addons.tab_bindings'), adminOnly: true },
     { id: 'resources', icon: 'chip', label: I18n.t('addons.tab_resources'), adminOnly: true },
     { id: 'network', icon: 'globe', label: I18n.t('addons.tab_network'), adminOnly: true },
@@ -1214,6 +1219,11 @@ async function switchTab(tabId) {
     }
     await LinkedAccountsTab.mount(body, currentAddonId);
     activeTabController = LinkedAccountsTab;
+    return;
+  }
+  if (tabId === 'processes') {
+    await ProcessesTab.mount(body, currentAddonId);
+    activeTabController = ProcessesTab;
     return;
   }
   if (tabId === 'bindings') {

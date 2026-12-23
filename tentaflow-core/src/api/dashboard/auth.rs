@@ -17,7 +17,7 @@ use sha2::Sha256;
 /// VULN-004: is_admin USUNIETY z JWT - zawsze sprawdzaj w DB (Zero Trust).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
-    /// Distinguishes logins even if issued in the same second.
+    /// The sign-in the token stands for (`auth::sessions`).
     pub jti: uuid::Uuid,
     /// Nazwa uzytkownika
     pub sub: String,
@@ -114,13 +114,43 @@ pub fn verify_api_key_any_pepper(
     token: &str,
     current_pepper: &[u8],
 ) -> anyhow::Result<Option<crate::db::models::DbApiKey>> {
+    key_of_token(
+        pool,
+        cipher,
+        token,
+        current_pepper,
+        crate::db::repository::verify_api_key,
+    )
+}
+
+/// The switched-off key a refused token belongs to, for the audit log.
+pub fn disabled_api_key(
+    pool: &crate::db::DbPool,
+    cipher: &crate::crypto::SettingsCipher,
+    token: &str,
+    current_pepper: &[u8],
+) -> Option<crate::db::models::DbApiKey> {
+    key_of_token(pool, cipher, token, current_pepper, |pool, verifier| {
+        crate::db::repository::find_api_key(pool, verifier, false)
+    })
+    .ok()
+    .flatten()
+}
+
+fn key_of_token(
+    pool: &crate::db::DbPool,
+    cipher: &crate::crypto::SettingsCipher,
+    token: &str,
+    current_pepper: &[u8],
+    find: impl Fn(
+        &crate::db::DbPool,
+        &str,
+    ) -> anyhow::Result<Option<crate::db::models::DbApiKey>>,
+) -> anyhow::Result<Option<crate::db::models::DbApiKey>> {
     let named = named_pepper_id(token);
     // A token that names the current pepper needs no list of retired ones.
     if named.is_some_and(|id| id == pepper_id(current_pepper)) {
-        return crate::db::repository::verify_api_key(
-            pool,
-            &api_key_verifier(token, current_pepper),
-        );
+        return find(pool, &api_key_verifier(token, current_pepper));
     }
     let retired = crate::db::repository::retired_api_key_peppers(pool, cipher)?;
     let peppers: Vec<&[u8]> = std::iter::once(current_pepper)
@@ -128,16 +158,12 @@ pub fn verify_api_key_any_pepper(
         .collect();
     if let Some(id) = named {
         return match peppers.iter().find(|pepper| pepper_id(pepper) == id) {
-            Some(pepper) => {
-                crate::db::repository::verify_api_key(pool, &api_key_verifier(token, pepper))
-            }
+            Some(pepper) => find(pool, &api_key_verifier(token, pepper)),
             None => Ok(None),
         };
     }
     for pepper in &peppers {
-        if let Some(row) =
-            crate::db::repository::verify_api_key(pool, &api_key_verifier(token, pepper))?
-        {
+        if let Some(row) = find(pool, &api_key_verifier(token, pepper))? {
             return Ok(Some(row));
         }
     }
@@ -146,7 +172,10 @@ pub fn verify_api_key_any_pepper(
 
 /// Generuje token JWT dla uzytkownika.
 /// VULN-004: Token NIE zawiera flagi is_admin - sprawdzane w DB przy kazdym requeście.
+/// A token opens nothing without its sign-in on record, so `auth::sessions::open`
+/// issues them.
 pub fn generate_jwt(
+    login: uuid::Uuid,
     user_id: &str,
     username: &str,
     secret: &str,
@@ -159,7 +188,7 @@ pub fn generate_jwt(
         .timestamp() as usize;
 
     let claims = Claims {
-        jti: uuid::Uuid::new_v4(),
+        jti: login,
         sub: username.to_string(),
         user_id: user_id.to_string(),
         password_change_only,

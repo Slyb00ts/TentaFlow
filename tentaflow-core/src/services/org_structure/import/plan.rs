@@ -25,7 +25,6 @@ use super::Mode;
 use crate::services::org_structure::error::Result;
 use crate::services::org_structure::query::Snapshot;
 use crate::services::org_structure::types::{Assignment, Position, Subject, Unit, UnitType};
-use crate::services::org_structure::validate;
 
 // ---------------------------------------------------------------------------
 // The structure to compare with
@@ -132,6 +131,8 @@ impl<'c> Snapshots<'c> {
 pub struct EverCodes {
     units: HashSet<String>,
     positions: HashSet<String>,
+    /// Whether the organization has had a unit at all, one without a code included.
+    any_unit: bool,
 }
 
 impl EverCodes {
@@ -148,6 +149,11 @@ impl EverCodes {
         Ok(Self {
             units: read("org_units")?,
             positions: read("org_positions")?,
+            any_unit: conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM org_units WHERE org_id = ?1)",
+                [org_id],
+                |r| r.get(0),
+            )?,
         })
     }
 }
@@ -169,20 +175,34 @@ pub enum PositionRef {
     New(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum UnitTypeRef {
+    Existing(String),
+    /// A type this file adds to the dictionary, by the key of its name.
+    New(String),
+}
+
 #[derive(Debug, Clone)]
 pub enum OpKind {
+    CreateUnitType {
+        key: String,
+        name: String,
+        from: NaiveDate,
+    },
     CreateUnit {
         key: String,
         name: String,
         code: String,
-        type_id: Option<String>,
+        short_name: Option<String>,
+        type_ref: Option<UnitTypeRef>,
         parent: Option<UnitRef>,
         from: NaiveDate,
     },
     UpdateUnit {
         unit_id: String,
         name: Option<String>,
-        type_id: Option<Option<String>>,
+        short_name: Option<String>,
+        type_ref: Option<Option<UnitTypeRef>>,
         from: NaiveDate,
     },
     MoveUnit {
@@ -254,7 +274,8 @@ pub enum OpKind {
 impl OpKind {
     pub fn date(&self) -> NaiveDate {
         match self {
-            Self::CreateUnit { from, .. }
+            Self::CreateUnitType { from, .. }
+            | Self::CreateUnit { from, .. }
             | Self::UpdateUnit { from, .. }
             | Self::MoveUnit { from, .. }
             | Self::CreatePosition { from, .. }
@@ -303,7 +324,7 @@ pub struct Plan {
     /// Units and people the file names, with a row to attach a warning to.
     pub units: Vec<(u32, UnitRef)>,
     pub subjects: Vec<(u32, Subject)>,
-    /// What a replace ends, for the administrator to confirm.
+    /// What a replace ends, for the administrator to see before loading it.
     pub ended: Vec<EndedItem>,
     /// Holders each ended position takes with it (counted as ended assignments).
     pub cascaded_holders: HashMap<String, usize>,
@@ -313,8 +334,6 @@ pub struct Settings {
     pub mode: Mode,
     /// The default day of a row, and the day the file is compared against.
     pub as_of: NaiveDate,
-    pub today: NaiveDate,
-    pub confirm_backdated: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -346,7 +365,8 @@ struct UnitDef {
     name: Option<Attr<String>>,
     parent: Option<Attr<String>>,
     type_name: Option<Attr<String>>,
-    type_id: Link<String>,
+    short_name: Option<Attr<String>>,
+    type_ref: Link<UnitTypeRef>,
     parent_ref: Link<UnitRef>,
     existing: Option<String>,
     usable: bool,
@@ -383,10 +403,6 @@ struct PositionDef {
 
 /// A holder row with its subject resolved: row, cell, share, primary flag, day, subject.
 type ResolvedHolder = (u32, String, Option<f64>, Option<bool>, NaiveDate, Subject);
-
-fn compared_on(row_day: NaiveDate, as_of: NaiveDate) -> NaiveDate {
-    row_day.max(as_of)
-}
 
 fn merge_attr<T: Clone>(
     slot: &mut Option<Attr<T>>,
@@ -467,6 +483,8 @@ struct Planner<'a, 'c> {
     /// not usable, so references to them are not errors of their own.
     declared_units: HashSet<String>,
     declared_positions: HashSet<String>,
+    /// Types the file names and the dictionary lacks: key, name, first row.
+    new_types: Vec<(String, String, u32)>,
     row_info: Vec<RowInfo>,
     ended: Vec<EndedItem>,
     cascaded_holders: HashMap<String, usize>,
@@ -485,6 +503,7 @@ impl<'a, 'c> Planner<'a, 'c> {
             position_ix: HashMap::new(),
             declared_units: HashSet::new(),
             declared_positions: HashSet::new(),
+            new_types: Vec::new(),
             row_info: Vec::new(),
             ended: Vec::new(),
             cascaded_holders: HashMap::new(),
@@ -508,7 +527,6 @@ impl<'a, 'c> Planner<'a, 'c> {
             let ends = self.replace_ends(&ops)?;
             ops.extend(ends);
         }
-        self.check_backdated(&ops);
         let preview_at = ops
             .iter()
             .map(|op| op.kind.date())
@@ -583,6 +601,9 @@ impl<'a, 'c> Planner<'a, 'c> {
 
     fn collect_rows(&mut self) {
         let as_of = self.as_of();
+        // The first load of a structure brings its history along. Later on a day in the past is most
+        // often the one the export wrote for somebody else in that row, so nothing starts before `as_of`.
+        let first_load = !self.inputs.ever.any_unit;
         for row in self.inputs.rows {
             self.row_info.push(RowInfo {
                 number: row.number,
@@ -613,7 +634,11 @@ impl<'a, 'c> Planner<'a, 'c> {
                 }
                 continue;
             }
-            let day = row.from.unwrap_or(as_of);
+            let day = match row.from {
+                Some(from) if first_load => from,
+                Some(from) => from.max(as_of),
+                None => as_of,
+            };
             let ui = match self.unit_ix.get(&unit_key) {
                 Some(i) => *i,
                 None => {
@@ -625,7 +650,8 @@ impl<'a, 'c> Planner<'a, 'c> {
                         name: None,
                         parent: None,
                         type_name: None,
-                        type_id: Link::Unstated,
+                        short_name: None,
+                        type_ref: Link::Unstated,
                         parent_ref: Link::Unstated,
                         existing: None,
                         usable: true,
@@ -662,6 +688,16 @@ impl<'a, 'c> Planner<'a, 'c> {
                 row.number,
                 Column::UnitType,
                 |a: &String, b: &String| key(a) == key(b),
+                show_string,
+                &mut self.issues,
+            );
+
+            merge_attr(
+                &mut unit.short_name,
+                row.short_name.clone(),
+                row.number,
+                Column::ShortName,
+                same_text,
                 show_string,
                 &mut self.issues,
             );
@@ -880,41 +916,58 @@ impl<'a, 'c> Planner<'a, 'c> {
 
     // -- 3. unit types ------------------------------------------------------
 
+    /// A type the dictionary lacks is added to it, unless its name is so close to
+    /// an existing one that it is more likely a typing mistake.
     fn resolve_types(&mut self) {
         let types = self.inputs.types;
         for unit in &mut self.units {
             let Some(name) = &unit.type_name else {
                 continue;
             };
-            match types.iter().find(|t| key(&t.name) == key(&name.value)) {
-                Some(found) => unit.type_id = Link::Set(found.id.clone()),
-                None => {
-                    unit.type_id = Link::Dropped;
-                    let mut issue = Issue::new(
+            let type_key = key(&name.value);
+            if let Some(found) = types.iter().find(|t| key(&t.name) == type_key) {
+                unit.type_ref = Link::Set(UnitTypeRef::Existing(found.id.clone()));
+            } else if self
+                .new_types
+                .iter()
+                .any(|(known, _, _)| *known == type_key)
+            {
+                unit.type_ref = Link::Set(UnitTypeRef::New(type_key));
+            } else if let Some(closest) =
+                closest_name(&name.value, types.iter().map(|t| t.name.as_str()))
+            {
+                unit.type_ref = Link::Dropped;
+                self.issues.push(
+                    Issue::new(
                         name.row,
                         IssueKind::UnknownUnitType,
                         format!("no unit type '{}'", name.value),
                     )
                     .column(Column::UnitType)
-                    .value(name.value.clone());
-                    if let Some(closest) =
-                        closest_name(&name.value, types.iter().map(|t| t.name.as_str()))
-                    {
-                        issue = issue.suggest(closest, None);
-                    }
-                    self.issues.push(issue);
-                }
+                    .value(name.value.clone())
+                    .suggest(closest, None),
+                );
+            } else {
+                self.warnings.push(
+                    Issue::new(
+                        name.row,
+                        IssueKind::UnitTypeCreated,
+                        format!("the unit type '{}' will be added", name.value),
+                    )
+                    .column(Column::UnitType)
+                    .value(name.value.clone()),
+                );
+                self.new_types
+                    .push((type_key.clone(), name.value.clone(), name.row));
+                unit.type_ref = Link::Set(UnitTypeRef::New(type_key));
             }
         }
     }
 
     // -- 4. what already exists ---------------------------------------------
 
-    fn days_of(&self, days: &[NaiveDate]) -> Vec<NaiveDate> {
-        let mut compared: Vec<NaiveDate> = days
-            .iter()
-            .map(|day| compared_on(*day, self.as_of()))
-            .collect();
+    fn days_of(days: &[NaiveDate]) -> Vec<NaiveDate> {
+        let mut compared = days.to_vec();
         compared.sort_unstable();
         compared.dedup();
         compared
@@ -922,7 +975,7 @@ impl<'a, 'c> Planner<'a, 'c> {
 
     fn match_existing(&mut self) -> Result<()> {
         for index in 0..self.units.len() {
-            let days = self.days_of(&self.units[index].days);
+            let days = Self::days_of(&self.units[index].days);
             let code_key = self.units[index].key.clone();
             let mut found: Vec<String> = Vec::new();
             for day in days {
@@ -984,7 +1037,7 @@ impl<'a, 'c> Planner<'a, 'c> {
         }
 
         for index in 0..self.positions.len() {
-            let days = self.days_of(&self.positions[index].days);
+            let days = Self::days_of(&self.positions[index].days);
             let code_key = self.positions[index].key.clone();
             let mut found: Vec<(String, String)> = Vec::new();
             for day in days {
@@ -1105,7 +1158,7 @@ impl<'a, 'c> Planner<'a, 'c> {
             } else if self.declared_units.contains(&parent_key) {
                 Link::Dropped
             } else {
-                let days = self.days_of(&self.units[index].days);
+                let days = Self::days_of(&self.units[index].days);
                 let mut found: Vec<String> = Vec::new();
                 for day in days {
                     found = self
@@ -1181,7 +1234,7 @@ impl<'a, 'c> Planner<'a, 'c> {
             } else if self.declared_positions.contains(&manager_key) {
                 Link::Dropped
             } else {
-                let days = self.days_of(&self.positions[index].days);
+                let days = Self::days_of(&self.positions[index].days);
                 let mut found: Vec<(String, bool)> = Vec::new();
                 for day in days {
                     found = self
@@ -1363,7 +1416,7 @@ impl<'a, 'c> Planner<'a, 'c> {
                 match def.map(|d| &d.manager_ref) {
                     Some(Link::Set(PositionRef::Existing(id))) => Some(id.clone()),
                     Some(Link::Set(PositionRef::New(key))) => Some(format!("new:{key}")),
-                    _ => base.snap.primary_parent_of(node).map(str::to_string),
+                    _ => base.snap.explicit_parent_of(node).map(str::to_string),
                 }
             };
             let identity = |p: &PositionDef| {
@@ -1541,6 +1594,18 @@ impl<'a, 'c> Planner<'a, 'c> {
 
     fn operations(&mut self) -> Result<Vec<Op>> {
         let mut ops: Vec<Op> = Vec::new();
+        for (key, name, row) in &self.new_types {
+            ops.push(Op {
+                row: *row,
+                created: false,
+                changes: Vec::new(),
+                kind: OpKind::CreateUnitType {
+                    key: key.clone(),
+                    name: name.clone(),
+                    from: self.as_of(),
+                },
+            });
+        }
         let unit_order = self.unit_order()?;
         let position_order = self.position_order()?;
 
@@ -1636,10 +1701,7 @@ impl<'a, 'c> Planner<'a, 'c> {
     }
 
     fn compare_day(&self, days: &[NaiveDate]) -> NaiveDate {
-        days.iter()
-            .map(|d| compared_on(*d, self.as_of()))
-            .min()
-            .unwrap_or(self.as_of())
+        days.iter().copied().min().unwrap_or(self.as_of())
     }
 
     fn unit_label(&mut self, unit_id: &str, day: NaiveDate) -> Result<Option<String>> {
@@ -1663,7 +1725,8 @@ impl<'a, 'c> Planner<'a, 'c> {
     fn unit_ops(&mut self, ui: usize, ops: &mut Vec<Op>) -> Result<()> {
         let (code, first_row) = (self.units[ui].code.clone(), self.units[ui].rows[0]);
         let name = self.units[ui].name.clone();
-        let type_id = self.units[ui].type_id.clone();
+        let type_ref = self.units[ui].type_ref.clone();
+        let short_name = self.units[ui].short_name.clone();
         let parent_ref = self.units[ui].parent_ref.clone();
         let parent_attr = self.units[ui].parent.clone();
         let replace = self.inputs.settings.mode == Mode::Replace;
@@ -1683,8 +1746,9 @@ impl<'a, 'c> Planner<'a, 'c> {
                     key: self.units[ui].key.clone(),
                     name: name.value,
                     code,
-                    type_id: match type_id {
-                        Link::Set(id) => Some(id),
+                    short_name: short_name.map(|s| s.value),
+                    type_ref: match type_ref {
+                        Link::Set(found) => Some(found),
                         _ => None,
                     },
                     parent: match parent_ref {
@@ -1718,15 +1782,16 @@ impl<'a, 'c> Planner<'a, 'c> {
             }
         }
         let mut new_type = None;
-        match (&type_id, &self.units[ui].type_name) {
-            (Link::Set(id), _) if current.type_id.as_deref() != Some(id.as_str()) => {
+        let is_current = |found: &UnitTypeRef| matches!(found, UnitTypeRef::Existing(id) if current.type_id.as_ref() == Some(id));
+        match (&type_ref, &self.units[ui].type_name) {
+            (Link::Set(found), _) if !is_current(found) => {
                 changes.push(FieldChange {
                     entity: "unit",
                     field: "type",
                     before: current.type_id.clone(),
                     after: self.units[ui].type_name.as_ref().map(|t| t.value.clone()),
                 });
-                new_type = Some(Some(id.clone()));
+                new_type = Some(Some(found.clone()));
             }
             (Link::Unstated, None) if replace && current.type_id.is_some() => {
                 changes.push(FieldChange {
@@ -1739,6 +1804,18 @@ impl<'a, 'c> Planner<'a, 'c> {
             }
             _ => {}
         }
+        let mut new_short_name = None;
+        if let Some(short) = &short_name {
+            if current.short_name.as_deref() != Some(short.value.as_str()) {
+                changes.push(FieldChange {
+                    entity: "unit",
+                    field: "short_name",
+                    before: current.short_name.clone(),
+                    after: Some(short.value.clone()),
+                });
+                new_short_name = Some(short.value.clone());
+            }
+        }
         if !changes.is_empty() {
             ops.push(Op {
                 row: blame,
@@ -1747,7 +1824,8 @@ impl<'a, 'c> Planner<'a, 'c> {
                 kind: OpKind::UpdateUnit {
                     unit_id: unit_id.clone(),
                     name: new_name,
-                    type_id: new_type,
+                    short_name: new_short_name,
+                    type_ref: new_type,
                     from: day,
                 },
             });
@@ -1904,7 +1982,7 @@ impl<'a, 'c> Planner<'a, 'c> {
         let indexed = self.snapshots.at(day)?;
         let current = indexed
             .snap
-            .primary_parent_of(&position_id)
+            .explicit_parent_of(&position_id)
             .map(str::to_string);
         let replace = self.inputs.settings.mode == Mode::Replace;
         let position = &self.positions[pi];
@@ -2128,7 +2206,7 @@ impl<'a, 'c> Planner<'a, 'c> {
                 .collect();
             let mut matched: HashSet<String> = HashSet::new();
             for (row, cell, share, primary, row_day, subject) in &holders {
-                let day = compared_on(*row_day, as_of);
+                let day = *row_day;
                 let found = match &existing {
                     Some(id) => self
                         .snapshots
@@ -2448,36 +2526,6 @@ impl<'a, 'c> Planner<'a, 'c> {
     }
 
     // -- 10. dates ------------------------------------------------------------
-
-    /// A change dated before today rewrites history; the run refuses it
-    /// until the administrator confirms. Row 0 stands for the operations no
-    /// row asked for (what a replace ends).
-    fn check_backdated(&mut self, ops: &[Op]) {
-        if self.inputs.settings.confirm_backdated {
-            return;
-        }
-        let today = self.inputs.settings.today;
-        let mut reported: HashSet<u32> = HashSet::new();
-        for op in ops {
-            let date = op.kind.date();
-            if date < today && reported.insert(op.row) {
-                let mut issue = Issue::new(
-                    op.row,
-                    IssueKind::BackdatedConfirmationRequired,
-                    format!(
-                        "takes effect on {}, before today ({}); confirm to rewrite history",
-                        validate::format_date(date),
-                        validate::format_date(today)
-                    ),
-                )
-                .value(validate::format_date(date));
-                if op.row != 0 {
-                    issue = issue.column(Column::From);
-                }
-                self.issues.push(issue);
-            }
-        }
-    }
 }
 
 fn end_op(

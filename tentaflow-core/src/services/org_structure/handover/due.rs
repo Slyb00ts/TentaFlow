@@ -1,6 +1,6 @@
 //! The handover work that is due on a day and nobody asks for: putting the work
-//! of an absence back on the return day, and finishing what was scheduled for
-//! the departure day (a membership that ends then). A loop on every node, like
+//! of an absence back on the return day, and moving on the departure day what the
+//! person held until then. A loop on every node, like
 //! the profile recompute of `nightly`: it runs once a day shortly after midnight
 //! of the organization's own timezone and catches up after a stop.
 //!
@@ -15,7 +15,7 @@ use chrono::{DateTime, Days, NaiveDate, Utc};
 use serde_json::{json, Value as Json};
 
 use super::project_work::{provider_for, ProjectDirectory};
-use super::{record, ApplyCx, Recorded, Returned, Step};
+use super::{record, ApplyCx, Planned, Reason, Recorded, Returned, Step};
 use crate::db::DbPool;
 use crate::services::org_structure::error::{OrgStructureError as E, Result};
 use crate::services::org_structure::nightly;
@@ -33,8 +33,8 @@ pub struct DueReport {
     pub returned: u32,
     /// Items left with the taker: closed, changed or the person is not a member any more.
     pub kept: u32,
-    /// Memberships that ended on their day.
-    pub ended: u32,
+    /// Items of a departure that moved or ended on its day.
+    pub moved: u32,
     /// Items that could not be finished; they stay recorded and are tried again
     /// after a growing pause, up to `MAX_ATTEMPTS` times.
     pub failed: u32,
@@ -235,7 +235,8 @@ pub fn run_due(pool: &DbPool, org_id: &str, today: NaiveDate) -> Result<DueRepor
         let cx = ApplyCx {
             org_id,
             actor: &header.created_by,
-            actor_is_admin: false,
+            // Only an administrator plans a departure; what they decided happens on its day.
+            actor_is_admin: header.reason == Reason::Departure,
             handover_id: &header.id,
             from_user: &header.user_id,
             reason: header.reason,
@@ -244,15 +245,18 @@ pub fn run_due(pool: &DbPool, org_id: &str, today: NaiveDate) -> Result<DueRepor
             note: &header.note,
             note_digest: &digest,
         };
-        let recorded = Recorded {
+        let planned = Planned {
             key: item.key.clone(),
-            from_user: item.from_user_id.clone(),
+            category: item.category,
+            title: item.title.clone(),
+            project_id: item.project_id.clone(),
             taker: item.taker_user_id.clone(),
+            share: None,
         };
-        match provider.complete(&cx, &recorded) {
+        match provider.apply(&cx, &planned) {
             Ok(Step::Done(detail)) => {
                 record::mark(pool, &header.id, &item.key, "done", None, Some(&detail))?;
-                report.ended += 1;
+                report.moved += 1;
             }
             Ok(Step::Skipped(reason)) => {
                 record::mark(pool, &header.id, &item.key, "skipped", Some(reason), None)?;
@@ -261,7 +265,6 @@ pub fn run_due(pool: &DbPool, org_id: &str, today: NaiveDate) -> Result<DueRepor
                 record::mark(pool, &header.id, &item.key, "failed", Some(reason), None)?;
                 report.failed += 1;
             }
-            Ok(Step::Scheduled(_)) => {}
             Err(e) => match after_failure(&item.detail, today) {
                 Failure::Later(detail) => {
                     tracing::warn!(key = %item.key, "scheduled handover step failed, tried again later: {e}");

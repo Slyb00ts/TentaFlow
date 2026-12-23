@@ -143,6 +143,9 @@ fn is_public_openai_path(path: &str) -> bool {
         || path == "/openapi.json"
         || path == "/docs"
         || path.starts_with("/docs/")
+        // The random address of a callback is its own proof; the system that
+        // calls it has no API key.
+        || path.starts_with(crate::external_services::waits::CALLBACK_PATH)
 }
 
 /// Uruchamia zunifikowany serwer HTTPS obslugujacy OpenAI API + Dashboard
@@ -343,7 +346,13 @@ pub fn start_unified_server_with_permissions(
 
     // OAuth pending-state TTL purge: run once at startup, then hourly.
     crate::addon::oauth_cleanup::start_oauth_cleanup_task(db.clone());
-    crate::scheduler::start(db.clone(), addon_manager.clone());
+    crate::scheduler::Scheduler::new(
+        db.clone(),
+        local_node_id.clone(),
+        addon_manager.clone(),
+        router.flow_dispatcher().cloned(),
+    )
+    .start();
     // Project Studio run schedules. Separate loop from the admin scheduler: it
     // fires per-project runs out of `projects.db` hints, not addon actions.
     crate::project_studio::schedules::start(
@@ -532,7 +541,11 @@ pub fn start_unified_server_with_permissions(
                         let msr = msr.clone();
                         let lic = license.clone();
                         let ra = remote_addr_str.clone();
-                        async move {
+                        let client_ip = crate::audit::client::host_of(&ra);
+                        let page = crate::api::sites::FromPage::of(&req);
+                        let entry = crate::api::request_log::begin(&req, &client_ip);
+                        let sites_db = db.clone();
+                        let served = async move {
                             let path = req.uri().path().to_string();
 
                             // Zabbix metrics/template routes. Handled BEFORE
@@ -666,6 +679,7 @@ pub fn start_unified_server_with_permissions(
                                                 &db, &sc, key, &pepper,
                                             ) {
                                                 Ok(Some(api_key_row)) => {
+                                                    crate::api::request_log::sent_with_key(&api_key_row);
                                                     // Capture the per-key budget regardless of type;
                                                     // it is only enforced once the key resolves to a
                                                     // valid principal below.
@@ -686,21 +700,45 @@ pub fn start_unified_server_with_permissions(
                                                             owner_user_ctx = identity.user_ctx;
                                                             flow_actor = Some(identity.actor);
                                                             principal = Some(identity.principal);
+                                                            crate::audit::access::key_used(&db, &api_key_row);
                                                             None
                                                         }
-                                                        Err(body) => Some(body),
+                                                        Err(body) => {
+                                                            crate::audit::access::key_refused(
+                                                                &db,
+                                                                Some(&api_key_row),
+                                                                "owner_off",
+                                                            );
+                                                            Some(body)
+                                                        }
                                                     }
                                                 }
-                                                _ => Some(
-                                                    r#"{"error":{"type":"authentication_error","message":"Niepoprawny API key","code":"invalid_api_key"}}"#,
-                                                ),
+                                                Err(_) => {
+                                                    crate::audit::access::key_refused(&db, None, "check_failed");
+                                                    Some(INVALID_API_KEY_BODY)
+                                                }
+                                                Ok(None) => {
+                                                    let off = crate::api::dashboard::auth::disabled_api_key(
+                                                        &db, &sc, key, &pepper,
+                                                    );
+                                                    off.iter().for_each(crate::api::request_log::sent_with_key);
+                                                    crate::audit::access::key_refused(
+                                                        &db,
+                                                        off.as_ref(),
+                                                        if off.is_some() { "key_off" } else { "unknown_key" },
+                                                    );
+                                                    Some(INVALID_API_KEY_BODY)
+                                                }
                                             }
                                                 }
                                             }
                                         }
-                                        None => Some(
+                                        None => {
+                                            crate::audit::access::key_refused(&db, None, "no_key");
+                                            Some(
                                             r#"{"error":{"type":"authentication_error","message":"Brak API key. Użyj nagłówka Authorization: Bearer <key> lub x-api-key","code":"missing_api_key"}}"#,
-                                        ),
+                                        )
+                                        }
                                     };
 
                                     if let Some(err_body) = auth_error_msg {
@@ -816,7 +854,10 @@ pub fn start_unified_server_with_permissions(
                                 );
                                 Ok::<_, hyper::Error>(resp)
                             }
-                        }
+                        };
+                        let answered = crate::api::sites::answer_page(page, sites_db, served);
+                        let recorded = crate::api::request_log::recorded(entry, answered);
+                        crate::audit::client::with_ip(client_ip, recorded)
                     });
 
                     let conn = http1::Builder::new()

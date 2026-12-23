@@ -11,11 +11,17 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { showDataAccess } from './users-data-access.js';
+import { mountLatest } from './users/latest.js';
+import { mountRights } from './users/rights.js';
+import { mountSignIn } from './users/signin.js';
+import { lockForReaders, readsOnly } from '/js/lib/read-only.js';
+import { holds } from '/js/lib/session-rights.js';
+import { PREVIOUS_ACCESS, ROLES, groupName, groupSays, isBuiltIn, isRoleGroup, previousAccessNote, roleName, roleSays } from '/js/lib/ready-roles.js';
 
 let me = null;
 let users = [];
 let groups = [];
-let activeTab = 'users'; // 'users' | 'groups'
+let activeTab = 'users'; // 'users' | 'groups' | 'signin'
 let filter = 'all';
 let searchQuery = '';
 // View state: 'list' | 'user-detail' | 'group-detail'.
@@ -24,28 +30,30 @@ let detailEntityId = null;
 let detailTab = 'profile';
 
 // What the chosen role or account status means, shown under its field.
-const HINTS = {
-  'u-role': { user: 'users.role_user_desc', power_user: 'users.role_power_desc', admin: 'users.role_admin_desc' },
-  'u-status': { active: 'users.status_active_desc', disabled: 'users.status_disabled_desc' },
-};
+const says = (id, value) => (id === 'u-role'
+  ? roleSays(value)
+  : I18n.t(value === 'active' ? 'users.status_active_desc' : 'users.status_disabled_desc'));
 
 const UsersScreen = {
   get title() { return I18n.t('users.title'); },
   render() {
     return `<div id="users-root"></div>`;
   },
-  async mount() {
+  /** `#/users?group=<id>` and `#/users?user=<id>` open that page. */
+  async mount(params = {}) {
     try {
       me = await ApiBinary.one('authMeRequest');
     } catch { me = null; }
     const root = byId('users-root');
     if (!root) return;
-    if (!me || (me.role !== 'admin')) {
+    if (!me || (me.role !== 'admin' && !holds(me, 'iam.read'))) {
       root.innerHTML = `<div class="card"><p>${escapeHtml(I18n.t('users.admin_only'))}</p></div>`;
       return;
     }
     await loadData();
-    renderActive();
+    if (params.group) openGroupDetail(params.group);
+    else if (params.user) openUserDetail(params.user);
+    else renderActive();
   },
   unmount() {
     me = null; users = []; groups = [];
@@ -86,10 +94,11 @@ function renderActive() {
 // ---- LIST SCREEN ----
 
 function renderListScreen(root) {
-  const isUsers = activeTab === 'users';
+  const isUsers = activeTab !== 'groups';
+  const isSignIn = activeTab === 'signin';
   const active = users.filter((u) => u.isActive).length;
   const inactive = users.length - active;
-  const admin = users.filter((u) => effectiveRole(u) === 'admin').length;
+  const admin = users.filter((u) => u.readyRole === 'administrator').length;
   const subtitle = isUsers
     ? `${I18n.t('users.count_users', { n: users.length })} · ${I18n.t('users.sub_active', { n: active })} · ${I18n.t('users.sub_inactive', { n: inactive })} · ${I18n.t('users.sub_admin', { n: admin })}`
     : I18n.t('users.count_groups', { n: groups.length });
@@ -98,13 +107,14 @@ function renderListScreen(root) {
   const addLabel = isUsers ? I18n.t('users.new_user') : I18n.t('users.new_group');
   const addId = isUsers ? 'btn-add-user' : 'btn-add-group';
 
-  const searchToolbar = isUsers ? `
+  const searchToolbar = isUsers && !isSignIn ? `
     <div class="users-toolbar">
       <tf-searchbox id="users-search" placeholder="${escapeAttr(I18n.t('users.search_ph'))}" debounce="120" value="${escapeAttr(searchQuery)}"></tf-searchbox>
       <div class="tf-filter-group" id="users-filter-group">
         <tf-chip class="filter-chip" clickable ${filter === 'all' ? 'active' : ''} data-filter="all">${escapeHtml(I18n.t('users.filter_all'))}</tf-chip>
         <tf-chip class="filter-chip" clickable ${filter === 'active' ? 'active' : ''} data-filter="active">${escapeHtml(I18n.t('users.filter_active'))}</tf-chip>
         <tf-chip class="filter-chip" clickable ${filter === 'admin' ? 'active' : ''} data-filter="admin">${escapeHtml(I18n.t('users.filter_admin'))}</tf-chip>
+        <tf-chip class="filter-chip" clickable ${filter === 'no_role' ? 'active' : ''} data-filter="no_role">${escapeHtml(roleName(null))}</tf-chip>
         <tf-chip class="filter-chip" clickable ${filter === 'inactive' ? 'active' : ''} data-filter="inactive">${escapeHtml(I18n.t('users.filter_inactive'))}</tf-chip>
         <tf-chip class="filter-chip" clickable ${filter === 'sso' ? 'active' : ''} data-filter="sso">${escapeHtml(I18n.t('users.filter_sso'))}</tf-chip>
       </div>
@@ -125,17 +135,21 @@ function renderListScreen(root) {
           <div class="d-sub">${escapeHtml(subtitle)}</div>
         </div>
         <div class="d-actions">
-          <tf-button variant="primary" icon="plus" id="${addId}">${escapeHtml(addLabel)}</tf-button>
+          <tf-button data-write variant="primary" icon="plus" id="${addId}">${escapeHtml(addLabel)}</tf-button>
         </div>
       </div>
       <tf-tabs slot="tabs" variant="underline" value="${activeTab}" id="users-tabs-nav">
         <tf-tab id="users" icon="user" count="${users.length}">${escapeHtml(I18n.t('users.tab_users'))}</tf-tab>
         <tf-tab id="groups" icon="users" count="${groups.length}">${escapeHtml(I18n.t('users.tab_groups'))}</tf-tab>
+        <tf-tab id="signin" icon="lock">${escapeHtml(I18n.t('users.tab_signin'))}</tf-tab>
       </tf-tabs>
-      ${searchToolbar}
-      <div class="tf-section-card" style="padding:0;" id="users-list-body">${isUsers ? renderUsersTable() : renderGroupsTable()}</div>
+      ${isSignIn ? '<div id="users-signin"></div>' : `
+        ${previousAccessNote(groups)}
+        ${searchToolbar}
+        <div class="tf-section-card" style="padding:0;" id="users-list-body">${isUsers ? renderUsersTable() : renderGroupsTable()}</div>`}
     </tf-screen>
   `;
+  if (isSignIn) mountSignIn(byId('users-signin'));
 
   const screen = root.querySelector('tf-screen');
   byId('users-tabs-nav')?.addEventListener('change', (e) => {
@@ -158,7 +172,8 @@ function filteredUsers() {
   return users.filter((u) => {
     if (filter === 'active' && !u.isActive) return false;
     if (filter === 'inactive' && u.isActive) return false;
-    if (filter === 'admin' && effectiveRole(u) !== 'admin') return false;
+    if (filter === 'admin' && u.readyRole !== 'administrator') return false;
+    if (filter === 'no_role' && u.readyRole) return false;
     if (filter === 'sso' && !u.ssoProvider) return false;
     if (!q) return true;
     const hay = `${u.username} ${u.displayName || ''} ${u.email || ''}`.toLowerCase();
@@ -209,18 +224,11 @@ function initials(u) {
     .split(/\s+/).map((p) => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
 }
 
-// Effective role for display: is_admin is authoritative (a seeded admin can
-// have role='user' in the row while is_admin=1 - same rule as auth_me).
-function effectiveRole(u) {
-  return u && u.isAdmin ? 'admin' : (u && u.role) || 'user';
-}
-
+// An account without a ready role has only what its groups and exceptions give it,
+// so the list says it.
 function rolePill(u) {
-  const [label, tone] = {
-    admin: ['users.role_admin', 'role-admin'],
-    power_user: ['users.role_power', 'role-power'],
-  }[effectiveRole(u)] || ['users.role_user', 'role-user'];
-  return `<span class="role-pill ${tone}">${escapeHtml(I18n.t(label))}</span>`;
+  const tone = { administrator: 'role-admin' }[u.readyRole] || (u.readyRole ? 'role-power' : 'role-none');
+  return `<span class="role-pill ${tone}">${escapeHtml(roleName(u.readyRole))}</span>`;
 }
 
 function sourceLabel(u) {
@@ -257,8 +265,8 @@ function renderUserRow(u) {
     : `<span class="status-pill off">${escapeHtml(I18n.t('users.status_inactive'))}</span>`;
   const groupTagsHtml = (u.groupIds || [])
     .map((gid) => groups.find((g) => g.id === gid))
-    .filter(Boolean)
-    .map((g) => `<span class="group-tag">${escapeHtml(g.name)}</span>`)
+    .filter((g) => g && !isRoleGroup(g))
+    .map((g) => `<span class="group-tag">${escapeHtml(groupName(g))}</span>`)
     .join('');
   return `
     <tr data-user-id="${escapeAttr(u.id)}">
@@ -277,8 +285,8 @@ function renderUserRow(u) {
       <td style="color:var(--text-3); font-size:11px;">${escapeHtml(formatRelative(u.lastLoginAt))}</td>
       <td class="actions-col">
         <div class="row-actions">
-          <tf-button variant="ghost" size="sm" icon="edit" data-action="edit-user" title="${escapeAttr(I18n.t('users.edit'))}"></tf-button>
-          <tf-button variant="ghost" size="sm" icon="trash" data-action="delete-user" title="${escapeAttr(I18n.t('users.delete'))}"></tf-button>
+          <tf-button data-write variant="ghost" size="sm" icon="edit" data-action="edit-user" title="${escapeAttr(I18n.t('users.edit'))}"></tf-button>
+          <tf-button data-write variant="ghost" size="sm" icon="trash" data-action="delete-user" title="${escapeAttr(I18n.t('users.delete'))}"></tf-button>
         </div>
       </td>
     </tr>
@@ -313,16 +321,17 @@ function renderGroupRow(g) {
         <div class="tf-account-cell">
           <div class="tf-account-avatar">${gIcon}</div>
           <div>
-            <div class="tf-account-name">${escapeHtml(g.name)}</div>
+            <div class="tf-account-name">${escapeHtml(groupName(g))}</div>
+            ${isBuiltIn(g) ? `<div class="tf-account-sub">${escapeHtml(I18n.t(isRoleGroup(g) ? 'ready_roles.of_a_role' : 'ready_roles.from_update'))}</div>` : ''}
           </div>
         </div>
       </td>
       <td><span class="group-tag">${escapeHtml(I18n.t('users.members_count', { n: g.memberCount || 0 }))}</span></td>
-      <td style="color:var(--text-2); font-size:12px;">${escapeHtml(g.description || '-')}</td>
+      <td style="color:var(--text-2); font-size:12px;">${escapeHtml(groupSays(g) || '-')}</td>
       <td class="actions-col">
         <div class="row-actions">
-          <tf-button variant="ghost" size="sm" icon="edit" data-action="edit-group" title="${escapeAttr(I18n.t('users.edit'))}"></tf-button>
-          <tf-button variant="ghost" size="sm" icon="trash" data-action="delete-group" title="${escapeAttr(I18n.t('users.delete'))}"></tf-button>
+          <tf-button data-write variant="ghost" size="sm" icon="edit" data-action="edit-group" title="${escapeAttr(I18n.t('users.edit'))}"></tf-button>
+          ${isRoleGroup(g) ? '' : `<tf-button data-write variant="ghost" size="sm" icon="trash" data-action="delete-group" title="${escapeAttr(I18n.t('users.delete'))}"></tf-button>`}
         </div>
       </td>
     </tr>
@@ -387,13 +396,14 @@ function backToList() {
 function renderUserDetailScreen(root, u) {
   const userGroups = (u.groupIds || [])
     .map((gid) => groups.find((g) => g.id === gid))
-    .filter(Boolean);
+    .filter((g) => g && !isRoleGroup(g));
   const displayName = u.displayName || u.username;
   const subLine = u.email || u.username;
   const chev = '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
 
   const chip = (status, label) => `<tf-chip status="${status}" label="${escapeAttr(label)}"></tf-chip>`;
-  const badges = chip(u.isActive ? 'ok' : 'neutral', I18n.t(u.isActive ? 'users.status_active' : 'users.status_inactive'))
+  const badges = chip(u.readyRole ? 'info' : 'neutral', roleName(u.readyRole))
+    + chip(u.isActive ? 'ok' : 'neutral', I18n.t(u.isActive ? 'users.status_active' : 'users.status_inactive'))
     + chip(u.ssoProvider ? 'info' : 'neutral', sourceLabel(u))
     + chip('neutral', userGroups.length ? I18n.t('users.count_groups', { n: userGroups.length }) : I18n.t('users.no_groups'));
 
@@ -413,16 +423,17 @@ function renderUserDetailScreen(root, u) {
             <div class="d-badges">${badges}</div>
           </div>
           <div class="d-actions">
-            <tf-button variant="outline" icon="key" data-action="reset-pw">${escapeHtml(I18n.t('users.reset_password'))}</tf-button>
-            <tf-button variant="danger" data-action="delete-user">${escapeHtml(I18n.t('users.delete_account'))}</tf-button>
+            <tf-button data-write variant="outline" icon="key" data-action="reset-pw">${escapeHtml(I18n.t('users.reset_password'))}</tf-button>
+            <tf-button data-write variant="danger" data-action="delete-user">${escapeHtml(I18n.t('users.delete_account'))}</tf-button>
           </div>
         </div>
       </div>
       <tf-tabs slot="tabs" variant="underline" value="${detailTab}" id="ud-tabs">
         <tf-tab id="profile" icon="user">${escapeHtml(I18n.t('users.tab_profile'))}</tf-tab>
         <tf-tab id="groups" icon="users" count="${userGroups.length}">${escapeHtml(I18n.t('users.tab_groups'))}</tf-tab>
-        <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.tab_perms'))}</tf-tab>
-        <tf-tab id="access" icon="database">${escapeHtml(I18n.t('member_access.tab'))}</tf-tab>
+        <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.rights.of_person'))}</tf-tab>
+        <tf-tab id="latest" icon="clock">${escapeHtml(I18n.t('users.rights.latest_all'))}</tf-tab>
+        ${readsOnly() ? '' : `<tf-tab id="access" icon="database">${escapeHtml(I18n.t('member_access.tab'))}</tf-tab>`}
       </tf-tabs>
       <div id="ud-main">${renderUserDetailPanel(u)}</div>
     </tf-screen>
@@ -430,13 +441,22 @@ function renderUserDetailScreen(root, u) {
   // On the screen drawn for this user, not on the root that outlives it: the
   // listener of an account opened earlier would save the visible form to it too.
   wireUserDetail(root.querySelector('tf-screen'), u);
+  lockForReaders(root.querySelector('#ud-main'));
 }
 
 function describedSelect(id, label, value, options) {
-  const items = options.map(([key, name]) => `<option value="${key}">${escapeHtml(I18n.t(name))}</option>`).join('');
+  const items = options.map(([key, name]) => `<option value="${key}">${escapeHtml(name)}</option>`).join('');
   return `<tf-select id="${id}" label="${escapeAttr(I18n.t(label))}" aria-label="${escapeAttr(I18n.t(label))}"
-    hint="${escapeAttr(I18n.t(HINTS[id][value]))}" value="${escapeAttr(value)}">${items}</tf-select>`;
+    hint="${escapeAttr(says(id, value))}" value="${escapeAttr(value)}">${items}</tf-select>`;
 }
+
+/** The choice of a ready role. No role is chosen for anybody: `none` says what the empty value means. */
+function roleSelect(value, none) {
+  const options = ROLES.map((key) => [key, roleName(key)]);
+  return describedSelect('u-role', 'users.field_role', value, value ? options : [['', none], ...options]);
+}
+
+const latestPanel = () => `<div class="tf-section-card" id="latest-body"><div class="users-empty">${escapeHtml(I18n.t('common.loading'))}</div></div>`;
 
 function renderUserDetailPanel(u) {
   const selectedGroupIds = new Set(u.groupIds || []);
@@ -455,16 +475,15 @@ function renderUserDetailPanel(u) {
       <div class="tf-section-card">
         <h3>${escapeHtml(I18n.t('users.field_role'))} &middot; ${escapeHtml(I18n.t('users.field_status'))}</h3>
         <div class="users-form-row">
-          <div class="field">${describedSelect('u-role', 'users.field_role', u.role || 'user', [
-    ['user', 'users.role_user'], ['power_user', 'users.role_power'], ['admin', 'users.role_admin'],
-  ])}</div>
+          <div class="field">${roleSelect(u.readyRole || '', roleName(null))}</div>
           <div class="field">${describedSelect('u-status', 'users.field_status', u.isActive ? 'active' : 'disabled', [
-    ['active', 'users.status_active'], ['disabled', 'users.status_inactive'],
+    ['active', I18n.t('users.status_active')], ['disabled', I18n.t('users.status_inactive')],
   ])}</div>
         </div>
+        <p class="form-hint" id="u-role-ends" hidden>${escapeHtml(I18n.t('ready_roles.ends_previous_access'))}</p>
         <div class="section-footer">
           <tf-button variant="ghost" data-action="back">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
-          <tf-button variant="primary" data-action="save-profile">${escapeHtml(I18n.t('users.save_changes'))}</tf-button>
+          <tf-button data-write variant="primary" data-action="save-profile">${escapeHtml(I18n.t('users.save_changes'))}</tf-button>
         </div>
         <div class="form-error" hidden></div>
       </div>
@@ -477,7 +496,7 @@ function renderUserDetailPanel(u) {
         <p class="section-sub">${escapeHtml(I18n.t('users.groups_note'))}</p>
         <div id="u-groups-picker">${renderGroupPicker(selectedGroupIds)}</div>
         <div class="section-footer">
-          <tf-button variant="primary" data-action="save-groups">${escapeHtml(I18n.t('users.save_changes'))}</tf-button>
+          <tf-button data-write variant="primary" data-action="save-groups">${escapeHtml(I18n.t('users.save_changes'))}</tf-button>
         </div>
       </div>
     `;
@@ -490,10 +509,11 @@ function renderUserDetailPanel(u) {
       </div>
     `;
   }
+  if (detailTab === 'latest') return latestPanel();
   return `
     <div class="tf-section-card">
-      <h3>${escapeHtml(I18n.t('users.tab_perms'))}</h3>
-      <div class="perm-header-hint">${escapeHtml(I18n.t('users.perms_user_effective'))}</div>
+      <h3>${escapeHtml(I18n.t('users.rights.of_person'))}</h3>
+      <p class="section-sub">${escapeHtml(roleSays(u.readyRole))}</p>
       <div id="ud-perms-body"><div class="users-empty">${escapeHtml(I18n.t('common.loading'))}</div></div>
     </div>
   `;
@@ -502,7 +522,8 @@ function renderUserDetailPanel(u) {
 function wireUserDetail(host, u) {
   const selectedGroupIds = new Set(u.groupIds || []);
   const loadTab = () => {
-    if (detailTab === 'perms') loadSubjectPermissions('user', u.id, host.querySelector('#ud-perms-body'));
+    if (detailTab === 'perms') mountRights(host.querySelector('#ud-perms-body'), { subjectType: 'user', subjectId: u.id });
+    if (detailTab === 'latest') mountLatest(host.querySelector('#latest-body'), { subjectType: 'user', subjectId: u.id, name: u.username });
     if (detailTab === 'access') showDataAccess(host.querySelector('#ud-access'), u, me.orgId);
   };
 
@@ -517,9 +538,15 @@ function wireUserDetail(host, u) {
   });
   // The tab chosen before a refresh is drawn again.
   loadTab();
+  const held = (u.groupIds || []).map((id) => groups.find((g) => g.id === id));
   host.addEventListener('change', (e) => {
-    const hint = HINTS[e.target.id]?.[e.detail?.value];
-    if (hint) e.target.setAttribute('hint', I18n.t(hint));
+    if (!['u-role', 'u-status'].includes(e.target.id)) return;
+    const value = e.detail?.value ?? '';
+    e.target.setAttribute('hint', says(e.target.id, value));
+    if (e.target.id !== 'u-role') return;
+    // A role takes the place of the access from before the roles.
+    const ends = value !== (u.readyRole || '') && held.some((g) => g?.id === PREVIOUS_ACCESS);
+    host.querySelector('#u-role-ends').hidden = !ends;
   });
 
   host.addEventListener('click', async (e) => {
@@ -553,7 +580,7 @@ function wireUserDetail(host, u) {
           displayName: host.querySelector('#u-display').value.trim(),
           email: host.querySelector('#u-email').value.trim(),
           isActive: host.querySelector('#u-status').value === 'active',
-          role: host.querySelector('#u-role').value,
+          role: host.querySelector('#u-role').value || '',
         });
         toast(I18n.t('users.saved'), 'success');
         await loadData();
@@ -582,7 +609,7 @@ function wireUserDetail(host, u) {
 
 function renderGroupDetailScreen(root, g) {
   const membersCount = g.memberCount || 0;
-  const subLine = g.description || '';
+  const subLine = groupSays(g);
   const chev = '<svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
   const groupIco = '<svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg>';
   const membersChip = `<tf-chip variant="accent">${escapeHtml(I18n.t('users.members_count', { n: membersCount }))}</tf-chip>`;
@@ -592,31 +619,42 @@ function renderGroupDetailScreen(root, g) {
       <div slot="breadcrumb" class="tf-breadcrumb">
         <span class="crumb" data-action="back">${escapeHtml(I18n.t('users.tab_groups'))}</span>
         <span class="sep">${chev}</span>
-        <span class="crumb current">${escapeHtml(g.name)}</span>
+        <span class="crumb current">${escapeHtml(groupName(g))}</span>
       </div>
       <div slot="header" class="tf-detail-header">
         <div class="big-ico" style="background:linear-gradient(135deg,#a78bfa,#6366f1);">${groupIco}</div>
         <div class="d-meta">
-          <div class="d-name">${escapeHtml(g.name)}</div>
+          <div class="d-name">${escapeHtml(groupName(g))}</div>
           <div class="d-sub">${escapeHtml(subLine)}</div>
           <div class="d-badges">${membersChip}</div>
         </div>
         <div class="d-actions">
-          <tf-button variant="danger" data-action="delete-group">${escapeHtml(I18n.t('users.delete_group'))}</tf-button>
+          ${isRoleGroup(g) ? '' : `<tf-button data-write variant="danger" data-action="delete-group">${escapeHtml(I18n.t('users.delete_group'))}</tf-button>`}
         </div>
       </div>
       <tf-tabs slot="tabs" variant="underline" value="${detailTab}" id="gd-tabs">
         <tf-tab id="info" icon="info">${escapeHtml(I18n.t('users.tab_info'))}</tf-tab>
         <tf-tab id="members" icon="users" count="${membersCount}">${escapeHtml(I18n.t('users.tab_members'))}</tf-tab>
-        <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.tab_perms'))}</tf-tab>
+        <tf-tab id="perms" icon="shield">${escapeHtml(I18n.t('users.rights.of_group'))}</tf-tab>
+        <tf-tab id="latest" icon="clock">${escapeHtml(I18n.t('users.rights.latest_all'))}</tf-tab>
       </tf-tabs>
       <div id="gd-main">${renderGroupDetailPanel(g)}</div>
     </tf-screen>
   `;
   wireGroupDetail(root.querySelector('tf-screen'), g);
+  lockForReaders(root.querySelector('#gd-main'));
 }
 
 function renderGroupDetailPanel(g) {
+  if (detailTab === 'info' && isBuiltIn(g)) {
+    return `
+      <div class="tf-section-card">
+        <h3>${escapeHtml(I18n.t('users.tab_info'))}</h3>
+        <p>${escapeHtml(groupSays(g))}</p>
+        <p class="form-hint">${escapeHtml(I18n.t(isRoleGroup(g) ? 'ready_roles.role_group_note' : 'ready_roles.previous_access_note'))}</p>
+      </div>
+    `;
+  }
   if (detailTab === 'info') {
     return `
       <div class="tf-section-card">
@@ -629,7 +667,7 @@ function renderGroupDetailPanel(g) {
         </div>
         <div class="section-footer">
           <tf-button variant="ghost" data-action="back">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
-          <tf-button variant="primary" data-action="save-info">${escapeHtml(I18n.t('users.save_changes'))}</tf-button>
+          <tf-button data-write variant="primary" data-action="save-info">${escapeHtml(I18n.t('users.save_changes'))}</tf-button>
         </div>
         <div class="form-error" hidden></div>
       </div>
@@ -643,9 +681,10 @@ function renderGroupDetailPanel(g) {
       </div>
     `;
   }
+  if (detailTab === 'latest') return latestPanel();
   return `
     <div class="tf-section-card">
-      <h3>${escapeHtml(I18n.t('users.tab_perms'))}</h3>
+      <h3>${escapeHtml(I18n.t('users.rights.of_group'))}</h3>
       <div id="gd-perms-body"><div class="mesh-loading">${escapeHtml(I18n.t('common.loading'))}</div></div>
     </div>
   `;
@@ -660,7 +699,9 @@ function wireGroupDetail(host, g) {
     if (detailTab === 'members') {
       await loadGroupMembers(g.id, main.querySelector('#gd-members-list'));
     } else if (detailTab === 'perms') {
-      await loadSubjectPermissions('group', g.id, main.querySelector('#gd-perms-body'));
+      await mountRights(main.querySelector('#gd-perms-body'), { subjectType: 'group', subjectId: g.id });
+    } else if (detailTab === 'latest') {
+      await mountLatest(main.querySelector('#latest-body'), { subjectType: 'group', subjectId: g.id });
     }
   };
   tabsEl?.addEventListener('change', async (e) => {
@@ -674,7 +715,7 @@ function wireGroupDetail(host, g) {
     const action = btn.dataset.action;
     if (action === 'back') return backToList();
     if (action === 'delete-group') {
-      if (!confirm(I18n.t('users.confirm_delete_group', { name: g.name }))) return;
+      if (!confirm(I18n.t('users.confirm_delete_group', { name: groupName(g) }))) return;
       try {
         await ApiBinary.action('iamDeleteGroupRequest', { groupId: g.id });
         toast(I18n.t('users.group_deleted'), 'success');
@@ -700,8 +741,8 @@ function wireGroupDetail(host, g) {
     }
   });
 
-  // Pre-fetch jesli wchodzimy od razu na taby members/perms.
-  if (detailTab === 'members' || detailTab === 'perms') mount();
+  // The tab chosen before a refresh is drawn again.
+  if (detailTab !== 'info') mount();
 }
 
 // ---- Modals (create user / create group) ----
@@ -726,14 +767,7 @@ function openCreateUserModal() {
     </div>
     <div class="users-form-row">
       <div class="field"><tf-input id="u-password" type="password" label="${escapeAttr(I18n.t('users.field_password_initial'))}" required></tf-input></div>
-      <div class="field">
-        <label class="field-label">${escapeHtml(I18n.t('users.field_role'))}</label>
-        <tf-select id="u-role" value="user">
-          <option value="user">${escapeHtml(I18n.t('users.role_user'))}</option>
-          <option value="power_user">${escapeHtml(I18n.t('users.role_power'))}</option>
-          <option value="admin">${escapeHtml(I18n.t('users.role_admin'))}</option>
-        </tf-select>
-      </div>
+      <div class="field">${roleSelect('', I18n.t('ready_roles.choose'))}</div>
     </div>
     <div class="users-form-row full">
       <div class="field">
@@ -756,6 +790,12 @@ function openCreateUserModal() {
   // Escape takes the window away without an `action`.
   win.addEventListener('closed', cleanup);
   wireGroupPicker(body.querySelector('#u-groups-picker'), selectedGroupIds);
+  const roleField = body.querySelector('#u-role');
+  roleField.setAttribute('hint', I18n.t('ready_roles.choose_hint'));
+  roleField.addEventListener('change', (e) => {
+    const value = e.detail?.value;
+    roleField.setAttribute('hint', value ? roleSays(value) : I18n.t('ready_roles.choose_hint'));
+  });
   win.addEventListener('action', async (e) => {
     const a = e.detail?.action;
     if (a === 'cancel') return cleanup();
@@ -766,12 +806,14 @@ function openCreateUserModal() {
         displayName: body.querySelector('#u-display').value.trim(),
         email: body.querySelector('#u-email').value.trim(),
         password: body.querySelector('#u-password').value,
-        role: body.querySelector('#u-role').value,
+        role: roleField.value || '',
         groupIds: Array.from(selectedGroupIds),
       };
-      if (!payload.username || !payload.password) {
+      const missing = !payload.username || !payload.password ? 'users.err_required'
+        : !payload.role ? 'ready_roles.required' : null;
+      if (missing) {
         body.querySelector('.form-error').hidden = false;
-        body.querySelector('.form-error').textContent = I18n.t('users.err_required');
+        body.querySelector('.form-error').textContent = I18n.t(missing);
         return;
       }
       try {
@@ -834,12 +876,15 @@ function openCreateGroupModal() {
 }
 
 // ---- Group picker (reusable w create modal + detail tab) ----
+//
+// The group of a ready role is not in it: it stays in `selected` as it was and
+// changes with the role.
 
 function renderGroupPicker(selected) {
   const tags = Array.from(selected)
     .map((gid) => groups.find((g) => g.id === gid))
-    .filter(Boolean)
-    .map((g) => `<span class="group-tag removable" data-group-id="${escapeAttr(g.id)}">${escapeHtml(g.name)} <button type="button" class="remove-x" data-remove="${escapeAttr(g.id)}">×</button></span>`)
+    .filter((g) => g && !isRoleGroup(g))
+    .map((g) => `<span class="group-tag removable" data-group-id="${escapeAttr(g.id)}">${escapeHtml(groupName(g))} <button type="button" class="remove-x" data-remove="${escapeAttr(g.id)}">×</button></span>`)
     .join('');
   return `
     <div class="group-picker" data-picker>
@@ -863,12 +908,12 @@ function wireGroupPicker(host, selectedSet) {
 
   const showMenu = () => {
     const q = (input.value || '').trim().toLowerCase();
-    const avail = groups.filter((g) => !selectedSet.has(g.id) && (!q || g.name.toLowerCase().includes(q)));
+    const avail = groups.filter((g) => !isRoleGroup(g) && !selectedSet.has(g.id) && (!q || groupName(g).toLowerCase().includes(q)));
     if (avail.length === 0) { menu.hidden = true; return; }
     menu.innerHTML = avail.map((g) => `
       <div class="group-option" data-add="${escapeAttr(g.id)}">
-        <div>${escapeHtml(g.name)}</div>
-        ${g.description ? `<div class="descr">${escapeHtml(g.description)}</div>` : ''}
+        <div>${escapeHtml(groupName(g))}</div>
+        ${groupSays(g) ? `<div class="descr">${escapeHtml(groupSays(g))}</div>` : ''}
       </div>
     `).join('');
     menu.hidden = false;
@@ -906,7 +951,7 @@ function confirmDeleteUser(u) {
 }
 
 function confirmDeleteGroup(g) {
-  if (!confirm(I18n.t('users.confirm_delete_group', { name: g.name }))) return;
+  if (!confirm(I18n.t('users.confirm_delete_group', { name: groupName(g) }))) return;
   ApiBinary.action('iamDeleteGroupRequest', { groupId: g.id })
     .then(() => { toast(I18n.t('users.group_deleted'), 'success'); return loadData().then(renderActive); })
     .catch((err) => toast(err.message, 'error'));
@@ -963,116 +1008,4 @@ function renderMemberRow(u) {
 // 'group' or 'user'; the effective ACL resolution (admin > user > group >
 // default) lives server-side. Adding/removing rows here writes
 // `resource_permissions` and is what the user/group-bound API keys inherit.
-async function loadSubjectPermissions(subjectType, subjectId, host) {
-  try {
-    const [permsResp, modelsResp, flowsResp, aliasesResp, addonsResp] = await Promise.all([
-      ApiBinary.action('iamListPermsForSubjectRequest', { subjectType, subjectId }),
-      ApiBinary.list('modelListRequest', { arrayKey: 'models' }).catch(() => []),
-      ApiBinary.list('flowListRequest', { arrayKey: 'flows' }).catch(() => []),
-      ApiBinary.list('modelAliasListRequest', { arrayKey: 'aliases' }).catch(() => []),
-      ApiBinary.list('addonsListRequest', { arrayKey: 'addons' }).catch(() => []),
-    ]);
-    const entries = permsResp?.entries || [];
-    const byResource = {};
-    for (const e of entries) {
-      byResource[e.resourceType] = byResource[e.resourceType] || {};
-      byResource[e.resourceType][e.resourceId] = e.accessLevel;
-    }
-
-    const modelItems = (modelsResp || []).map((m) => ({
-      id: String(m.id || ''),
-      name: String(m.id || ''),
-      descr: '',
-    }));
-    const flowItems = (flowsResp || []).map((f) => ({
-      id: String(f.id || f.name || ''),
-      name: String(f.name || f.id || ''),
-      descr: String(f.description || ''),
-    }));
-    const aliasItems = (aliasesResp || []).map((a) => ({
-      id: String(a.alias || a.id || ''),
-      name: String(a.alias || a.id || ''),
-      descr: String(a.targetModel || ''),
-    }));
-    const addonItems = (addonsResp || []).map((a) => ({
-      id: String(a.addonId || ''),
-      name: String(a.name || a.displayName || a.addonId || ''),
-      descr: String(a.description || ''),
-    }));
-
-    const renderSection = (label, type, items) => {
-      if (items.length === 0) return '';
-      const rows = items.map((item) => {
-        const current = byResource[type]?.[item.id] || 'auto';
-        return renderPermRow(type, item, current, subjectId);
-      }).join('');
-      return `
-        <div class="perm-section">
-          <div class="perm-section-head"><span>${escapeHtml(label)}</span><span class="counter">${items.length}</span></div>
-          ${rows}
-        </div>`;
-    };
-
-    host.innerHTML = `
-      <div class="perm-header-hint">${escapeHtml(I18n.t('users.perm_hint'))}</div>
-      ${renderSection(I18n.t('users.perm_models'), 'model', modelItems)}
-      ${renderSection(I18n.t('users.perm_flows'), 'flow', flowItems)}
-      ${renderSection(I18n.t('users.perm_aliases'), 'alias', aliasItems)}
-      ${renderSection(I18n.t('users.perm_addons'), 'addon', addonItems)}
-    `;
-
-    host.addEventListener('change', async (e) => {
-      const seg = e.target.closest('tf-segmented[data-resource-type]');
-      if (!seg) return;
-      const resourceType = seg.dataset.resourceType;
-      const resourceId = seg.dataset.resourceId;
-      const level = e.detail?.value;
-      const prev = seg.dataset.committed ?? 'auto';
-      try {
-        if (level === 'auto') {
-          await ApiBinary.action('iamClearPermissionRequest', {
-            resourceType, resourceId, subjectType, subjectId,
-          });
-        } else {
-          await ApiBinary.action('iamSetPermissionRequest', {
-            resourceType, resourceId, subjectType, subjectId,
-            accessLevel: level,
-          });
-        }
-        seg.dataset.committed = level;
-        const row = seg.closest('.perm-row');
-        if (row) row.classList.toggle('denied', level === 'deny');
-        toast(I18n.t('users.perm_saved'), 'success');
-      } catch (err) {
-        // Roll the control back to the last committed value so the UI never
-        // shows an unsaved permission as if it persisted.
-        seg.value = prev;
-        seg.setAttribute('value', prev);
-        const row = seg.closest('.perm-row');
-        if (row) row.classList.toggle('denied', prev === 'deny');
-        toast(err.message || I18n.t('users.perm_save_failed'), 'error');
-      }
-    });
-  } catch (err) {
-    host.innerHTML = `<div style="color:var(--tf-danger); padding:20px;">${escapeHtml(err.message)}</div>`;
-  }
-}
-
-function renderPermRow(resourceType, item, current, _groupId) {
-  const isDeny = current === 'deny';
-  return `
-    <div class="perm-row${isDeny ? ' denied' : ''}">
-      <div class="meta">
-        <div class="name">${escapeHtml(item.name)}</div>
-        ${item.descr ? `<div class="descr">${escapeHtml(item.descr)}</div>` : ''}
-      </div>
-      <tf-segmented size="sm" value="${escapeAttr(current)}" data-committed="${escapeAttr(current)}" data-resource-type="${escapeAttr(resourceType)}" data-resource-id="${escapeAttr(item.id)}">
-        <option value="auto" variant="neutral">${escapeHtml(I18n.t('users.perm_auto'))}</option>
-        <option value="allow" variant="ok">${escapeHtml(I18n.t('users.perm_allow'))}</option>
-        <option value="deny" variant="err">${escapeHtml(I18n.t('users.perm_deny'))}</option>
-      </tf-segmented>
-    </div>
-  `;
-}
-
 export default UsersScreen;

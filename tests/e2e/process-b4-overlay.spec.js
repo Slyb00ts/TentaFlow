@@ -70,7 +70,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
       const saved = await ApiBinary.one('processDefinitionSaveRequest', {
         commandId: crypto.randomUUID(), definitionId: null, expectedRevision: 0, name, description: '', model });
       await ApiBinary.one('processDefinitionPublishRequest', {
-        commandId: crypto.randomUUID(), definitionId: saved.definition.definitionId, expectedRevision: saved.definition.draftRevision });
+        commandId: crypto.randomUUID(), definitionId: saved.definition.definitionId, expectedRevision: saved.definition.draftRevision, note: 'First version' });
       return { id: saved.definition.definitionId, processId: model.processId };
     };
     const user = (id, name, assignee = null, outputMapping = {}) => ({ id, name, kind: { UserTask: { assigneeUserId: assignee, outputMapping } } });
@@ -78,9 +78,9 @@ test.beforeAll(async ({ browser }, testInfo) => {
       const created = await ApiBinary.action('iamCreateUserRequest', { username, password, displayName: username, email: '', role, groupIds: [] });
       return created.userId;
     };
-    const monitorId = await account('b4monitor', 'Monitor-pass-w0rd-1', 'admin');
-    const workerId = await account('b4worker', 'Worker-pass-w0rd-1', 'user');
-    await account('b4stranger', 'Stranger-pass-w0rd-1', 'user');
+    const monitorId = await account('b4monitor', 'Monitor-pass-w0rd-1', 'administrator');
+    const workerId = await account('b4worker', 'Worker-pass-w0rd-1', '');
+    await account('b4stranger', 'Stranger-pass-w0rd-1', '');
 
     const single = await create('B4 overlay user task', finish(build([user('Review', 'Review order')])));
 
@@ -139,7 +139,7 @@ async function openDiagram(page, instanceId) {
   }, instanceId);
   const win = instanceWindow(page);
   await expect(win.locator('[data-view]')).toBeVisible({ timeout: 15000 });
-  await win.locator('[data-view] button[data-value="diagram"]').click();
+  await win.getByRole('tab', { name: 'Diagram' }).click();
   await expect(win.locator('.fb-process-diagram')).toBeVisible();
   await expect(win.locator('.fb-canvas.fb-runtime')).toHaveCount(1, { timeout: 15000 });
   return win;

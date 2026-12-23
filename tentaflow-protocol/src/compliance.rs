@@ -663,6 +663,10 @@ pub enum DataResult {
         /// `(dataset_id, name)` of the training sets in `releases`; empty
         /// without the right to read the catalogue.
         datasets: Vec<(String, String)>,
+        /// `(service_id, name, address)` of the external services of the
+        /// organization, a possible destination of anonymized content.
+        #[serde(default)]
+        services: Vec<(String, String, String)>,
     },
     MemberAccess {
         user_id: String,

@@ -50,6 +50,27 @@ const csvList = (text) => text.split(',').map((item) => item.trim()).filter((ite
 /** Pairs travel as `[key, value]` arrays; a missing list is empty. */
 const pairs = (list) => (list == null ? [] : list);
 
+const requestLogFilters = (f) => ({
+  search: f.search ?? null,
+  routes: pairs(f.routes),
+  result: f.result ?? null,
+  from_ms: f.fromMs ?? null,
+  to_ms: f.toMs ?? null,
+});
+
+const auditFilters = (f) => ({
+  user_id: f.userId ?? null,
+  addon_id: f.addonId ?? null,
+  action: f.action ?? null,
+  from_date: f.fromDate ?? null,
+  to_date: f.toDate ?? null,
+  search: f.search ?? null,
+  severity: f.severity ?? null,
+  person: f.person ?? null,
+  kind: f.kind ?? null,
+  subject: f.subject ?? null,
+});
+
 const SYNC_RESOLUTIONS = { keep_local: 'KeepLocal', ignore: 'Ignore', accept_remote: 'AcceptRemote' };
 
 /** The scope object of a profiling session in the wire's own enum form. */
@@ -125,11 +146,12 @@ export const requests = {
   encodeMePreferencesUpdateRequest: (language, assistant) => encode('', 'MePreferencesUpdateRequestBody', { language, assistant }),
   encodeChatStreamRequestSimple: (modelId, userMessage, flowId, sessionId, attachments, turnId, repeatOf) => encodeBlobs('', 'ChatStreamRequestBody', { messages: [{ role: "user", content: userMessage }], model_id: modelId, flow_id: flowId, session_id: sessionId, turn_id: turnId, repeat_of: repeatOf, attachments: attachments.map((file, i) => ({ name: file.name, content: { $bytes: i } })) }, attachments.map((file) => file.bytes)),
   encodeChatTurnsRequest: (sessionId, turnIds, stop, texts) => encode('', 'ChatTurnsRequestBody', { session_id: sessionId, turn_ids: turnIds, stop, texts }),
-  encodeFlowInvoke: (flowId, model, serviceType, mime, sampleRate, audio, language, sessionId, outputAudio, sttModel, ttsModel, text, graphSha256, turnId) => {
-    const body = { flow_id: flowId, model, service_type: serviceType, language, session_id: sessionId, output_audio: outputAudio, stt_model: sttModel, tts_model: ttsModel, graph_sha256: graphSha256, turn_id: turnId };
+  encodeFlowInvoke: (flowId, model, serviceType, mime, sampleRate, audio, language, sessionId, outputAudio, sttModel, ttsModel, text, graphSha256, turnId, stepwise) => {
+    const body = { flow_id: flowId, model, service_type: serviceType, language, session_id: sessionId, output_audio: outputAudio, stt_model: sttModel, tts_model: ttsModel, graph_sha256: graphSha256, turn_id: turnId, stepwise };
     if (text != null) return encode('', 'FlowInvokeRequestBody', { ...body, inputs: [{ Text: text }] });
     return encodeBlobs('', 'FlowInvokeRequestBody', { ...body, inputs: [{ Audio: { mime, sample_rate: sampleRate, bytes: { $bytes: 0 } } }] }, [audio]);
   },
+  encodeFlowTrialRequest: (runId, command) => encode('FlowTrialBody', 'Request', { run_id: runId, command }),
   encodeTranslateRequest: (sourceText, sourceLang, targetLang, tone) => encode('TranslateBody', 'Req', { source_text: sourceText, source_lang: sourceLang, target_lang: targetLang, tone }),
   encodeClusterUpdateRequest: (clusterId, name, description, strategy, failoverEnabled, failoverTarget, healthCheckIntervalMs, timeoutMs) => encode('', 'ClusterUpdateRequestBody', { cluster_id: clusterId, name, description, strategy, failover_enabled: failoverEnabled, failover_target: failoverTarget, health_check_interval_ms: healthCheckIntervalMs, timeout_ms: timeoutMs }),
   encodeClusterListRequest: () => encode('', 'ClusterListRequest', {}),
@@ -219,6 +241,7 @@ export const requests = {
   encodeSchedulerJobUpsertRequest: (jobJson) => encode('SchedulerBody', 'JobUpsertRequest', { job_json: jobJson }),
   encodeSchedulerJobDeleteRequest: (jobId) => encode('SchedulerBody', 'JobDeleteRequest', { job_id: jobId }),
   encodeSchedulerJobRunNowRequest: (jobId) => encode('SchedulerBody', 'JobRunNowRequest', { job_id: jobId }),
+  encodeSchedulerPreviewRequest: (rule) => encode('SchedulerBody', 'PreviewRequest', rule),
   encodeTokenUsageSummaryRequest: (period, periodKey, groupBy) => encode('TokenUsageBody', 'UsageSummaryRequest', { period, period_key: periodKey, group_by: groupBy }),
   encodeTokenListQuotasRequest: () => encode('TokenUsageBody', 'ListQuotasRequest', {}),
   encodeTokenUpsertQuotaRequest: (id, scopeType, subjectId, modelId, period, maxTotalTokens, isActive) => encode('TokenUsageBody', 'UpsertQuotaRequest', { quota: { id, scope_type: scopeType, subject_id: subjectId, model_id: modelId, period, max_total_tokens: maxTotalTokens, is_active: isActive } }),
@@ -395,7 +418,7 @@ export const requests = {
   encodeAgentRunStartRequest: (agentId, prompt) => encode('AgentsBody', 'RunStartRequest', { agent_id: agentId, prompt }),
   encodeAgentBuilderAssistRequest: (messagesJson) => encode('AgentsBody', 'BuilderAssistRequest', { messages_json: messagesJson }),
   encodeSyncStorageReportRequest: () => encode('SyncStorageBody', 'ReportRequest', {}),
-  encodeAuditLogExportRequest: (userId, addonId, action, fromDate, toDate, search) => encode('', 'AuditLogExportRequestBody', { filters: { user_id: userId, addon_id: addonId, action, from_date: fromDate, to_date: toDate, search } }),
+  encodeAuditLogExportRequest: (filters) => encode('', 'AuditLogExportRequestBody', { filters: auditFilters(filters) }),
   encodeAuditLogCleanupRequest: (keepDays) => encode('', 'AuditLogCleanupRequestBody', { keep_days: keepDays }),
   encodeSubscribeResumeRequest: (resumeToken) => encodeBlobs('', 'SubscribeResumeRequest', { resume_token: { $bytes: 0 } }, [resumeToken]),
   encodeModelDetailRequest: (modelId) => encode('', 'ModelDetailRequest', { model_id: modelId }),
@@ -511,8 +534,18 @@ export const requests = {
   encodeIamDeleteGroupRequest: (groupId) => encode('IamBody', 'ReqDeleteGroup', { group_id: groupId }),
   encodeIamGroupMembersRequest: (groupId) => encode('IamBody', 'ReqGroupMembers', { group_id: groupId }),
   encodeIamSetPermissionRequest: (resourceType, resourceId, subjectType, subjectId, accessLevel) => encode('IamBody', 'ReqSetPermission', { resource_type: resourceType, resource_id: resourceId, subject_type: subjectType, subject_id: subjectId, access_level: accessLevel }),
+  encodeIamLogoutRequest: () => encode('IamBody', 'ReqLogout', {}),
   encodeIamClearPermissionRequest: (resourceType, resourceId, subjectType, subjectId) => encode('IamBody', 'ReqClearPermission', { resource_type: resourceType, resource_id: resourceId, subject_type: subjectType, subject_id: subjectId }),
   encodeIamListPermsForResourceRequest: (resourceType, resourceId) => encode('IamBody', 'ReqListPermsForResource', { resource_type: resourceType, resource_id: resourceId }),
+  encodeIamSubjectRightsRequest: (subjectType, subjectId) => encode('IamBody', 'ReqSubjectRights', { subject_type: subjectType, subject_id: subjectId }),
+  encodeIamApiSitesRequest: () => encode('IamBody', 'ReqApiSites', {}),
+  encodeIamApiSiteAddRequest: (address) => encode('IamBody', 'ReqApiSiteAdd', { address }),
+  encodeIamApiSiteRemoveRequest: (address) => encode('IamBody', 'ReqApiSiteRemove', { address }),
+  encodeIamSessionActivityRequest: (idleMs) => encode('IamBody', 'ReqSessionActivity', { idle_ms: idleMs }),
+  encodeRequestLogListRequest: (p) => encode('RequestLogBody', 'ListRequest', { filters: requestLogFilters(p.filters ?? {}), before: p.before ?? null, limit: Number(p.limit ?? 100) }),
+  encodeRequestLogExportRequest: (p) => encode('RequestLogBody', 'ExportRequest', { filters: requestLogFilters(p.filters ?? {}) }),
+  encodeRequestLogStoreRequest: () => encode('RequestLogBody', 'StoreRequest', {}),
+  encodeRequestLogStoreSetRequest: (p) => encode('RequestLogBody', 'StoreSetRequest', { keep_days: Number(p.keepDays), storage: String(p.storage), pg_bridge_id: p.pgBridgeId ?? null }),
   encodeIamListPermsForSubjectRequest: (subjectType, subjectId) => encode('IamBody', 'ReqListPermsForSubject', { subject_type: subjectType, subject_id: subjectId }),
   encodeAppsListRequest: () => encode('AddonUiBody', 'ReqAppsList', {}),
   encodeNetworkInterfacesListRequest: () => encode('NetworkBody', 'ReqInterfacesList', {}),
@@ -534,6 +567,7 @@ export const requests = {
   encodeLegalDocumentsListRequest: (includeRevoked) => encode('LegalAdminBody', 'ListRequest', { include_revoked: includeRevoked }),
   encodeLegalDocumentGenerateRequest: (variant) => encode('LegalAdminBody', 'GenerateRequest', { variant }),
   encodeLegalDocumentRevokeRequest: (docId) => encode('LegalAdminBody', 'RevokeRequest', { doc_id: docId }),
+  encodeExternalServiceRequest: (action, fields) => encode('ExternalServiceBody', `${action}Request`, fields),
   encodeGovernanceRequest: (orgId, action) => encode('ComplianceAdminBody', 'GovernanceRequest', { org_id: orgId, action }),
   encodeComplianceDataCategoriesListRequest: () => encode('ComplianceAdminBody', 'ListDataCategoriesRequest', {}),
   encodeComplianceRetentionPoliciesListRequest: () => encode('ComplianceAdminBody', 'ListRetentionPoliciesRequest', {}),
@@ -808,7 +842,11 @@ export const requests = {
   encodeOrgStructureRecomputeRequest: (requestJson) => encodeJson('OrgStructureBody', 'RecomputeRequest', requestJson),
   encodeOrgStructureBatchRequest: (requestJson) => encodeJson('OrgStructureBody', 'BatchRequest', requestJson),
   encodeOrgStructureMemberListRequest: (requestJson) => encodeJson('OrgStructureBody', 'MemberListRequest', requestJson),
+  encodeOrgStructureDraftGetRequest: (requestJson) => encodeJson('OrgStructureBody', 'DraftGetRequest', requestJson),
+  encodeOrgStructureDraftSaveRequest: (requestJson) => encodeJson('OrgStructureBody', 'DraftSaveRequest', requestJson),
+  encodeOrgStructurePhotoListRequest: (requestJson) => encodeJson('OrgStructureBody', 'PhotoListRequest', requestJson),
   encodeOrgStructureCoverRequest: (requestJson) => encodeJson('OrgStructureBody', 'CoverRequest', requestJson),
+  encodeOrgStructureCoverRangeRequest: (requestJson) => encodeJson('OrgStructureBody', 'CoverRangeRequest', requestJson),
   encodeOrgStructureAvailabilityRequest: (requestJson) => encodeJson('OrgStructureBody', 'AvailabilityRequest', requestJson),
   encodeOrgStructureEscalationChainRequest: (requestJson) => encodeJson('OrgStructureBody', 'EscalationChainRequest', requestJson),
   encodeOrgStructureIsAvailableRequest: (requestJson) => encodeJson('OrgStructureBody', 'IsAvailableRequest', requestJson),
@@ -830,10 +868,12 @@ export const requests = {
   encodeOrgStructureChangeSetSubmitRequest: (requestJson) => encodeJson('OrgStructureBody', 'ChangeSetSubmitRequest', requestJson),
   encodeOrgStructureChangeSetApproveRequest: (requestJson) => encodeJson('OrgStructureBody', 'ChangeSetApproveRequest', requestJson),
   encodeOrgStructureChangeSetWithdrawRequest: (requestJson) => encodeJson('OrgStructureBody', 'ChangeSetWithdrawRequest', requestJson),
+  encodeOrgStructureChangeSetRejectRequest: (requestJson) => encodeJson('OrgStructureBody', 'ChangeSetRejectRequest', requestJson),
   encodeOrgStructureChangeSetPreviewRequest: (requestJson) => encodeJson('OrgStructureBody', 'ChangeSetPreviewRequest', requestJson),
   encodeOrgStructureHandoverListRequest: (requestJson) => encodeJson('OrgStructureBody', 'HandoverListRequest', requestJson),
   encodeOrgStructureHandoverApplyRequest: (requestJson) => encodeJson('OrgStructureBody', 'HandoverApplyRequest', requestJson),
   encodeOrgStructureHandoverRetryRequest: (requestJson) => encodeJson('OrgStructureBody', 'HandoverRetryRequest', requestJson),
+  encodeOrgStructureHandoverCancelRequest: (requestJson) => encodeJson('OrgStructureBody', 'HandoverCancelRequest', requestJson),
   encodeOrgStructureHandoverPendingRequest: (requestJson) => encodeJson('OrgStructureBody', 'HandoverPendingRequest', requestJson),
   encodeOrgStructureHandoverRecordsRequest: (requestJson) => encodeJson('OrgStructureBody', 'HandoverRecordsRequest', requestJson),
   encodeRobotCloudDevicesRequest: (requestJson) => encodeJson('RobotCloudBody', 'DevicesRequest', requestJson),
@@ -911,6 +951,7 @@ export const requests = {
   encodeS3BucketSumsRequest: (requestJson) => encodeJson('S3Body', 'BucketSumsRequest', requestJson),
   encodeS3BucketAccessGetRequest: (requestJson) => encodeJson('S3Body', 'BucketAccessGetRequest', requestJson),
   encodeS3BucketAccessSetRequest: (requestJson) => encodeJson('S3Body', 'BucketAccessSetRequest', requestJson),
+  encodeS3AccessLogRequest: (requestJson) => encodeJson('S3Body', 'AccessLogRequest', requestJson),
   encodeS3SubjectFindRequest: (requestJson) => encodeJson('S3Body', 'SubjectFindRequest', requestJson),
 
   encodeTentaNasElasticCapabilitiesRequest: (requestJson) => encodeJson('TentaNasBody', 'ElasticCapabilitiesRequest', requestJson),
@@ -1166,8 +1207,8 @@ export const requests = {
   encodeAddonInstanceInstallStepRequest: (addonId, stepId, values) => encode('AddonInstanceBody', 'ReqInstallStep', {
     addon_id: addonId, step_id: stepId, values: pairs(values),
   }),
-  encodeAuditLogListRequest: (userId, addonId, action, fromDate, toDate, search, offset, limit) => encode('', 'AuditLogListRequestBody', {
-    filters: { user_id: userId, addon_id: addonId, action, from_date: fromDate, to_date: toDate, search },
+  encodeAuditLogListRequest: (filters, offset, limit) => encode('', 'AuditLogListRequestBody', {
+    filters: auditFilters(filters),
     offset: Math.trunc(Math.max(0, offset)),
     limit: Math.min(limit, 1000),
   }),
@@ -1353,8 +1394,9 @@ export const requests = {
     members: membersJson.trim() === '' ? [] : parseJson(membersJson, 'members_json'),
   }),
   encodeOrgStructureImportDryRunRequest: (requestJson, file) => encodeBlobs('OrgStructureBody', 'ImportDryRunRequest', { ...parseJson(requestJson, 'ImportDryRunRequest'), bytes: { $bytes: 0 } }, [file]),
-  encodeOrgStructureImportApplyRequest: (requestJson, file) => encodeBlobs('OrgStructureBody', 'ImportApplyRequest', { ...parseJson(requestJson, 'ImportApplyRequest'), bytes: { $bytes: 0 } }, [file]),
-  encodeOrgStructureExportErrorsRequest: (requestJson, file) => encodeBlobs('OrgStructureBody', 'ExportErrorsRequest', { ...parseJson(requestJson, 'ExportErrorsRequest'), bytes: { $bytes: 0 } }, [file]),
+  encodeOrgStructurePhotoSetRequest: (requestJson, image) => (image
+    ? encodeBlobs('OrgStructureBody', 'PhotoSetRequest', { ...parseJson(requestJson, 'PhotoSetRequest'), image: { $bytes: 0 } }, [image])
+    : encodeJson('OrgStructureBody', 'PhotoSetRequest', requestJson)),
   encodeSlaPolicyListRequest: (orgId) => encode('SlaBody', 'PolicyListRequest', { org_id: orgId ?? null }),
   encodeSlaPolicyGetRequest: (policyId, orgId) => encode('SlaBody', 'PolicyGetRequest', { policy_id: policyId, org_id: orgId ?? null }),
   encodeSlaPolicyUpsertRequest: (policyId, spec) => encode('SlaBody', 'PolicyUpsertRequest', { policy_id: policyId ?? null, spec: slaSpec(spec) }),

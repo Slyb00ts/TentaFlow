@@ -139,7 +139,7 @@ fn strip_mapping_keys(mut config: Value) -> Value {
 /// node reads back the same way in a later expression: `Null` → `Empty`,
 /// string → `Text`, everything else → `Json`. Blob variants are never produced
 /// by CEL (it only sees blob descriptors), so there is no reverse for them.
-fn json_to_flow_value(value: Value) -> FlowValue {
+pub(crate) fn json_to_flow_value(value: Value) -> FlowValue {
     match value {
         Value::Null => FlowValue::Empty,
         Value::String(s) => FlowValue::Text(s),

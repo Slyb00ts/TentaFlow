@@ -9,7 +9,9 @@
 //
 //       A description belongs to a version of a file. Changing one is a write
 //       of the file for the rights, although the contents and the lock stay;
-//       who changed what stays in the bucket's history.
+//       who changed what stays in the bucket's history. No S3 request does it,
+//       so the audit log gets an entry (`s3.object.describe`) with the names of
+//       the fields; the values may tell who a patient is.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -24,7 +26,9 @@ use tentaflow_s3::store::fields::{Field, Holds, MAX_META};
 use tentaflow_s3::store::kind::{Class, Doubt, Packing};
 use tentaflow_s3::store::meta::Expects;
 
-use super::objects::{ask, expected_etag, person, reason, refuse, require_files, subject_name};
+use super::objects::{
+    ask, audit, expected_etag, person, reason, refuse, require_files, subject_name,
+};
 use super::rights::{everywhere, org_buckets};
 use super::*;
 use crate::s3::console::Person;
@@ -246,6 +250,7 @@ pub(super) fn describe(
         etag: Some(etag),
     });
     let who = caller_principal(ctx)?.owner_id;
+    let named: Vec<&str> = set.iter().map(|s| s.name.as_str()).collect();
     let version_id = block_on(async {
         let may = person.may("PutObject", bucket, Some(key), version_id);
         if !may.await.map_err(engine_err)? {
@@ -276,6 +281,15 @@ pub(super) fn describe(
                 e => engine_err(e),
             })
     })??;
+    let details = serde_json::json!({ "version_id": version_id, "fields": named });
+    audit(
+        ctx,
+        instance_id,
+        bucket,
+        Some(key),
+        "s3.object.describe",
+        details,
+    )?;
     Ok(S3Payload::ObjectDescribeResponse {
         instance_id: instance_id.to_string(),
         bucket: bucket.to_string(),

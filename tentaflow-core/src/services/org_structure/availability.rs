@@ -220,6 +220,13 @@ impl Availability {
         self
     }
 
+    /// The same day as if `users` were away too ("what if this person is not
+    /// there").
+    pub fn with_away<'a>(mut self, users: impl IntoIterator<Item = &'a str>) -> Self {
+        self.absent.extend(users.into_iter().map(str::to_string));
+        self
+    }
+
     /// An active member with no absence on the day.
     pub fn is_available(&self, user_id: &str) -> bool {
         self.is_active(user_id) && !self.absent.contains(user_id)
@@ -415,6 +422,13 @@ pub fn get_deputy(pool: &DbPool, org_id: &str, id: &str) -> Result<Deputy> {
 /// Display names of the organization's members, by user id.
 pub fn display_names(pool: &DbPool, org_id: &str) -> Result<HashMap<String, String>> {
     let conn = pool.read().map_err(|e| E::Db(e.to_string()))?;
+    display_names_in(&conn, org_id)
+}
+
+pub(crate) fn display_names_in(
+    conn: &Connection,
+    org_id: &str,
+) -> Result<HashMap<String, String>> {
     let mut stmt = conn.prepare(
         "SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username) \
          FROM user_accounts u JOIN org_memberships m ON m.user_id = u.id \
@@ -428,17 +442,31 @@ pub fn display_names(pool: &DbPool, org_id: &str) -> Result<HashMap<String, Stri
     Ok(names)
 }
 
+pub struct Member {
+    pub user_id: String,
+    pub display_name: String,
+    pub email: Option<String>,
+}
+
 /// Active accounts that are members of the organization, by name.
-pub fn active_members(pool: &DbPool, org_id: &str) -> Result<Vec<(String, String)>> {
+pub fn active_members(pool: &DbPool, org_id: &str) -> Result<Vec<Member>> {
     let conn = pool.read().map_err(|e| E::Db(e.to_string()))?;
+    active_members_in(&conn, org_id)
+}
+
+pub(crate) fn active_members_in(conn: &Connection, org_id: &str) -> Result<Vec<Member>> {
     let mut stmt = conn.prepare(
-        "SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username) \
+        "SELECT u.id, COALESCE(NULLIF(u.display_name, ''), u.username), NULLIF(u.email, '') \
          FROM user_accounts u JOIN org_memberships m ON m.user_id = u.id \
          WHERE m.org_id = ?1 AND u.is_active = 1 ORDER BY 2, 1",
     )?;
     let rows = stmt
         .query_map([org_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            Ok(Member {
+                user_id: r.get(0)?,
+                display_name: r.get(1)?,
+                email: r.get(2)?,
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)

@@ -6,10 +6,11 @@
 //! `PolicyDenied` what the service refuses as not permitted, and turns rule
 //! failures of an apply into a normal answer the screen can show.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use serde_json::json;
-use tentaflow_protocol::org_structure::OrgStructurePayload as P;
+use tentaflow_protocol::org_structure::{OrgOpError, OrgStructurePayload as P};
 use tentaflow_protocol::org_structure_cover::OrgPersonRef;
 use tentaflow_protocol::org_structure_handover as h;
 use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode};
@@ -21,6 +22,7 @@ use super::{
 use crate::auth::rate_limit::LoginRateLimiter;
 use crate::dispatch::HandlerContext;
 use crate::services::org_structure::availability;
+use crate::services::org_structure::change_set::ChangeSetError as CE;
 use crate::services::org_structure::handover as service;
 use crate::services::org_structure::OrgStructureError as E;
 use crate::services::rbac::OrgContext;
@@ -69,6 +71,7 @@ pub(super) async fn dispatch(
             .await?
         }
         P::HandoverRetryRequest { handover_id, keys } => retry(ctx, handover_id, keys).await?,
+        P::HandoverCancelRequest { handover_id } => cancel(ctx, handover_id).await?,
         P::HandoverPendingRequest {} => pending(ctx).await?,
         P::HandoverRecordsRequest { user_id } => records(ctx, user_id.as_deref()).await?,
         _ => return Err(ProtocolError::bad_request("not a handover request")),
@@ -121,6 +124,7 @@ fn item_to_wire(item: service::Held) -> h::OrgHandoverItem {
         project_name: item.project_name,
         unit_name: item.unit_name,
         valid_to: item.valid_to,
+        share: item.share,
         action: action_to_wire(item.action),
         suggestion: item.suggestion.map(|s| h::OrgHandoverSuggestion {
             user_id: s.user_id,
@@ -139,7 +143,27 @@ fn result_to_wire(result: service::ItemResult) -> h::OrgHandoverItemResult {
         status: result.status,
         reason: result.reason,
         taker_user_id: result.taker_user_id,
+        share: result.share,
         project_name: result.project_name,
+    }
+}
+
+fn record_to_wire(
+    record: service::HandoverRecord,
+    names: &HashMap<String, String>,
+) -> h::OrgHandoverRecord {
+    h::OrgHandoverRecord {
+        created_by_name: names.get(&record.created_by).cloned().unwrap_or_default(),
+        id: record.id,
+        user_id: record.user_id,
+        reason: reason_to_wire(record.reason),
+        project_id: record.project_id,
+        project_name: record.project_name,
+        date: fmt(record.date),
+        return_date: record.return_date.map(fmt),
+        note: record.note,
+        created_at_ms: record.created_at_ms,
+        items: record.items.into_iter().map(result_to_wire).collect(),
     }
 }
 
@@ -167,7 +191,7 @@ fn throttle(org: &OrgContext) -> Result<(), ProtocolError> {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> Result<T, E> {
-    tokio::task::spawn_blocking(work)
+    tokio::task::spawn_blocking(crate::audit::client::carry(work))
         .await
         .map_err(|e| E::Db(format!("handover task: {e}")))?
 }
@@ -321,6 +345,7 @@ async fn apply(
         .map(|c| service::Choice {
             key: c.key.clone(),
             taker_user_id: c.taker_user_id.clone(),
+            share: c.share,
         })
         .collect();
     let outcome = blocking(move || {
@@ -353,10 +378,14 @@ async fn apply(
 
 /// A request the rules refuse before anything moved.
 fn rejected(e: &E) -> P {
+    refused(op_error(e))
+}
+
+fn refused(error: OrgOpError) -> P {
     P::HandoverApplyResponse {
         ok: false,
         handover_id: None,
-        error: Some(op_error(e)),
+        error: Some(error),
         items: Vec::new(),
         applied: 0,
         scheduled: 0,
@@ -435,15 +464,52 @@ async fn retry(
     }
 }
 
+async fn cancel(ctx: &HandlerContext, handover_id: &str) -> Result<P, ProtocolError> {
+    let org = require_admin(ctx)?;
+    throttle(org)?;
+    let caller = Caller::of(ctx, org);
+    let id = handover_id.to_string();
+    let done = tokio::task::spawn_blocking(move || {
+        service::cancel(&caller.pool, &caller.org_id, &caller.actor(), &id)
+    })
+    .await
+    .map_err(|e| db_error(format!("handover task: {e}")))?;
+    match done {
+        Ok(()) => {
+            publish(
+                ctx,
+                org,
+                "org.handover_cancelled",
+                json!({ "handover_id": handover_id }),
+            );
+            Ok(P::HandoverApplyResponse {
+                ok: true,
+                handover_id: Some(handover_id.to_string()),
+                error: None,
+                items: Vec::new(),
+                applied: 0,
+                scheduled: 0,
+                failed: 0,
+            })
+        }
+        Err(CE::Org(E::Db(detail))) => Err(db_error(detail)),
+        Err(e) => Ok(refused(super::change_set::error_of(&e))),
+    }
+}
+
 async fn pending(ctx: &HandlerContext) -> Result<P, ProtocolError> {
     let org = require_admin(ctx)?;
     throttle(org)?;
     let caller = Caller::of(ctx, org);
     let (pool, org_id) = (caller.pool.clone(), caller.org_id.clone());
-    let people =
-        blocking(move || service::pending_people(&caller.pool, &caller.org_id, &caller.user_id))
-            .await
-            .map_err(refuse)?;
+    let (people, departures) = blocking(move || {
+        Ok((
+            service::pending_people(&caller.pool, &caller.org_id, &caller.user_id)?,
+            service::departures(&caller.pool, &caller.org_id)?,
+        ))
+    })
+    .await
+    .map_err(refuse)?;
     let names = availability::display_names(&pool, &org_id).map_err(read_error)?;
     Ok(P::HandoverPendingResponse {
         people: people
@@ -454,6 +520,10 @@ async fn pending(ctx: &HandlerContext) -> Result<P, ProtocolError> {
                 count: p.count,
                 ended_on: p.ended_on.map(fmt),
             })
+            .collect(),
+        departures: departures
+            .into_iter()
+            .map(|r| record_to_wire(r, &names))
             .collect(),
     })
 }
@@ -475,19 +545,7 @@ async fn records(ctx: &HandlerContext, user_id: Option<&str>) -> Result<P, Proto
     Ok(P::HandoverRecordsResponse {
         records: records
             .into_iter()
-            .map(|r| h::OrgHandoverRecord {
-                created_by_name: names.get(&r.created_by).cloned().unwrap_or_default(),
-                id: r.id,
-                user_id: r.user_id,
-                reason: reason_to_wire(r.reason),
-                project_id: r.project_id,
-                project_name: r.project_name,
-                date: fmt(r.date),
-                return_date: r.return_date.map(fmt),
-                note: r.note,
-                created_at_ms: r.created_at_ms,
-                items: r.items.into_iter().map(result_to_wire).collect(),
-            })
+            .map(|r| record_to_wire(r, &names))
             .collect(),
     })
 }

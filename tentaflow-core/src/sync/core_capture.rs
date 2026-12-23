@@ -84,7 +84,7 @@ impl CoreWriteCapture {
 }
 
 pub fn record_core_write_capture(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     capture: &CoreWriteCapture,
 ) -> Result<()> {
     let changed_fields_blob = encode_changed_fields(&capture.changed_fields)?;

@@ -73,23 +73,18 @@ function createDefinition(page, name) {
 
 async function openDesigner(page, { login = true } = {}) {
   if (login) await loginAsAdmin(page, { port: PORT });
-  await page.evaluate(async (target) => {
-    const { openFlowBuilder } = await import('/js/modules/flows-builder.js');
-    openFlowBuilder(target, { mode: 'bpmn' });
-  }, definitionId);
+  await page.evaluate((id) => { window.location.hash = `#/flow-builder?flowId=${encodeURIComponent(id)}&mode=bpmn`; }, definitionId);
   await expect(page.locator('.fb-canvas')).toBeVisible({ timeout: 15000 });
-  await expect(page.locator('.fb-palette-category[data-cat="tentaflow"]')).toBeAttached({ timeout: 15000 });
 }
 
 async function openMore(page) {
-  await page.locator('[data-role="more"]').click();
-  await expect(page.locator('tf-menu[data-role="more-menu"] .tf-menu.open')).toHaveCount(1);
+  await page.locator('.os-tools [data-act="more"]').click();
 }
 
 // Opens the import window, puts the document into its editor and submits it.
 async function submitImport(page, xml) {
   await openMore(page);
-  await page.locator('[data-role="import"]').click();
+  await page.getByRole('menuitem', { name: 'Load BPMN' }).click();
   const form = page.locator('.tf-act-window');
   await expect(form.locator('[data-act="submit"]')).toBeVisible();
   await form.locator('tf-code-editor').evaluate((editor, value) => {

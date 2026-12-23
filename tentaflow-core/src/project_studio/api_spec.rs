@@ -53,20 +53,22 @@ pub struct ParsedSpec {
 /// Parses a JSON or YAML API description. The format is detected by content
 /// (JSON first, YAML as the fallback) - file extensions lie often enough.
 pub fn parse_spec(bytes: &[u8]) -> Result<ParsedSpec> {
+    from_document(&read_document(bytes)?)
+}
+
+pub(super) fn read_document(bytes: &[u8]) -> Result<Value> {
     if bytes.len() > MAX_SPEC_BYTES {
         return Err(anyhow!("spec exceeds {MAX_SPEC_BYTES} bytes"));
     }
     let text = std::str::from_utf8(bytes).map_err(|_| anyhow!("spec is not valid UTF-8 text"))?;
-    let document: Value = match serde_json::from_str::<Value>(text) {
-        Ok(value) => value,
-        Err(json_err) => serde_yaml_ng::from_str::<Value>(text).map_err(|yaml_err| {
-            anyhow!("spec is neither JSON ({json_err}) nor YAML ({yaml_err})")
-        })?,
-    };
-    from_document(&document)
+    match serde_json::from_str::<Value>(text) {
+        Ok(value) => Ok(value),
+        Err(json_err) => serde_yaml_ng::from_str::<Value>(text)
+            .map_err(|yaml_err| anyhow!("spec is neither JSON ({json_err}) nor YAML ({yaml_err})")),
+    }
 }
 
-fn str_field(value: &Value, key: &str) -> String {
+pub(super) fn str_field(value: &Value, key: &str) -> String {
     value
         .get(key)
         .and_then(|v| v.as_str())
@@ -81,72 +83,45 @@ pub fn from_document(document: &Value) -> Result<ParsedSpec> {
     let title = str_field(&info, "title");
     let version = str_field(&info, "version");
 
-    let paths = document
-        .get("paths")
-        .and_then(|v| v.as_object())
-        .ok_or_else(|| anyhow!("document has no 'paths' object - not an OpenAPI/Swagger spec"))?;
-
     let mut endpoints: Vec<Endpoint> = Vec::new();
-    for (path, path_item) in paths {
-        let Some(item) = path_item.as_object() else {
-            continue;
-        };
-        // Parameters declared on the path item apply to every operation under it.
-        let shared = item
-            .get("parameters")
-            .map(parameter_list)
-            .unwrap_or_default();
-        for (method, operation) in item {
-            let method_lower = method.to_ascii_lowercase();
-            if !HTTP_METHODS.contains(&method_lower.as_str()) {
-                continue;
-            }
-            if endpoints.len() >= MAX_ENDPOINTS {
-                return Ok(ParsedSpec {
-                    title,
-                    version,
-                    endpoints,
-                });
-            }
-            let mut parameters = shared.clone();
-            if let Some(own) = operation.get("parameters") {
-                for p in parameter_list(own) {
-                    if !parameters.contains(&p) {
-                        parameters.push(p);
-                    }
+    for Declared {
+        method,
+        path,
+        shared,
+        operation,
+    } in declared(document)?
+    {
+        let mut parameters = shared.map(parameter_list).unwrap_or_default();
+        if let Some(own) = operation.get("parameters") {
+            for p in parameter_list(own) {
+                if !parameters.contains(&p) {
+                    parameters.push(p);
                 }
             }
-            endpoints.push(Endpoint {
-                method: method_lower.to_ascii_uppercase(),
-                path: path.clone(),
-                summary: {
-                    let summary = str_field(operation, "summary");
-                    if summary.is_empty() {
-                        truncate(&str_field(operation, "description"), 300)
-                    } else {
-                        truncate(&summary, 300)
-                    }
-                },
-                operation_id: str_field(operation, "operationId"),
-                parameters,
-                request_body: request_body_types(operation),
-                responses: operation
-                    .get("responses")
-                    .and_then(|r| r.as_object())
-                    .map(|r| r.keys().cloned().collect())
-                    .unwrap_or_default(),
-                tags: operation
-                    .get("tags")
-                    .and_then(|t| t.as_array())
-                    .map(|t| {
-                        t.iter()
-                            .filter_map(|v| v.as_str())
-                            .map(|s| s.to_string())
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-            });
         }
+        endpoints.push(Endpoint {
+            method,
+            path: path.to_string(),
+            summary: summary(operation),
+            operation_id: str_field(operation, "operationId"),
+            parameters,
+            request_body: request_body_types(operation),
+            responses: operation
+                .get("responses")
+                .and_then(|r| r.as_object())
+                .map(|r| r.keys().cloned().collect())
+                .unwrap_or_default(),
+            tags: operation
+                .get("tags")
+                .and_then(|t| t.as_array())
+                .map(|t| {
+                    t.iter()
+                        .filter_map(|v| v.as_str())
+                        .map(|s| s.to_string())
+                        .collect()
+                })
+                .unwrap_or_default(),
+        });
     }
     endpoints.sort_by(|a, b| (&a.path, &a.method).cmp(&(&b.path, &b.method)));
     Ok(ParsedSpec {
@@ -156,7 +131,49 @@ pub fn from_document(document: &Value) -> Result<ParsedSpec> {
     })
 }
 
-fn truncate(input: &str, max: usize) -> String {
+/// One operation where the document declares it.
+pub(super) struct Declared<'a> {
+    /// Upper-case HTTP method.
+    pub method: String,
+    pub path: &'a str,
+    /// Parameters declared on the path apply to every operation under it.
+    pub shared: Option<&'a Value>,
+    pub operation: &'a Value,
+}
+
+/// The operations of a document, at most [`MAX_ENDPOINTS`].
+pub(super) fn declared(document: &Value) -> Result<Vec<Declared<'_>>> {
+    let paths = document
+        .get("paths")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| anyhow!("document has no 'paths' object - not an OpenAPI/Swagger spec"))?;
+    Ok(paths
+        .iter()
+        .filter_map(|(path, item)| Some((path, item.as_object()?)))
+        .flat_map(|(path, item)| {
+            item.iter()
+                .filter(|(method, _)| HTTP_METHODS.contains(&method.to_ascii_lowercase().as_str()))
+                .map(move |(method, operation)| Declared {
+                    method: method.to_ascii_uppercase(),
+                    path,
+                    shared: item.get("parameters"),
+                    operation,
+                })
+        })
+        .take(MAX_ENDPOINTS)
+        .collect())
+}
+
+pub(super) fn summary(operation: &Value) -> String {
+    let summary = str_field(operation, "summary");
+    if summary.is_empty() {
+        truncate(&str_field(operation, "description"), 300)
+    } else {
+        truncate(&summary, 300)
+    }
+}
+
+pub(super) fn truncate(input: &str, max: usize) -> String {
     if input.chars().count() <= max {
         return input.to_string();
     }

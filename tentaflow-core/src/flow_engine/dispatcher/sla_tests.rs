@@ -364,6 +364,7 @@ fn rig() -> Rig {
         process_tool_gate: Arc::new(crate::processes::tool_host::ToolCallGate::default()),
         process_agent_runs: parking_lot::RwLock::new(None),
         agent_service: Arc::new(parking_lot::RwLock::new(None)),
+        external_services: ExternalServicesSlot::default(),
         subflow_runner: Arc::new(parking_lot::RwLock::new(None)),
         frame_blobs: Arc::new(crate::flow_engine::blob_store::InMemoryBlobStore::new()),
         process_runtime: parking_lot::Mutex::new(None),

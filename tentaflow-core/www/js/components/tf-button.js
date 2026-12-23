@@ -59,6 +59,7 @@ const VARIANT_CLASS = {
   'danger-solid': 'tf-btn-danger-solid',
   'danger-outline': 'tf-btn-danger-outline',
   success:        'tf-btn-success',
+  link:           'tf-btn-link',
 };
 
 // SDK tone (neutral/primary/success/warning/critical/info/muted) maps onto the

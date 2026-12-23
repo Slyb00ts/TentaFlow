@@ -16,7 +16,7 @@ const GROUPS = {
   schema_mismatch: 'review', missing_private_field: 'review', residual_data: 'review', expected_object: 'review',
   missing_records: 'review', unsafe_field: 'review', numeric_identifier: 'review', secret: 'review', marker_conflict: 'review',
   unexpected_marker: 'review', unhandled_refusal: 'review',
-  personal_data_in_public_field: 'public_field',
+  personal_data_in_public_field: 'public_field', personal_data_in_address: 'address',
   malformed_marker: 'marker',
   invalid_or_expired_marker: 'recipient', release_target_mismatch: 'destination', release_not_approved: 'not_approved',
   unbound_service: 'model', ambiguous_model: 'model', model_changed: 'model', model_version_conflict: 'model',

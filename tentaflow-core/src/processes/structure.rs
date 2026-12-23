@@ -71,6 +71,8 @@ pub fn structural_projection(model: &ProcessModel) -> ProcessModel {
         modeling: None,
         collaboration: None,
         data_stores: Vec::new(),
+        fields: Vec::new(),
+        application: None,
     }
 }
 
@@ -165,6 +167,7 @@ fn project_kind(kind: &ProcessNodeKind) -> ProcessNodeKind {
         K::UserTask { .. } => K::UserTask {
             assignee_user_id: None,
             output_mapping: BTreeMap::new(),
+            work: None,
         },
         K::ServiceTask { .. } => K::ServiceTask {
             retry: None,
@@ -384,7 +387,7 @@ mod tests {
         let mut nodes = vec![
             node("Start", K::Start),
             node("End", K::End),
-            node("User", K::UserTask { assignee_user_id: Some(secret()), output_mapping: secret_map() }),
+            node("User", K::UserTask { assignee_user_id: Some(secret()), output_mapping: secret_map(), work: None }),
             node("Service", K::ServiceTask {
                 retry: None,
                 flow_id: secret(), input_mapping: secret_map(), output_mapping: secret_map(),
@@ -571,6 +574,8 @@ mod tests {
                 message_flows: Vec::new(),
                 diagram: ProcessDiagram::default(),
             }),
+            fields: Vec::new(),
+            application: None,
             data_stores: vec![tentaflow_protocol::processes::ProcessDataStore {
                 id: secret(), name: Some(secret()), capacity: None, is_unlimited: None,
             }],

@@ -5,11 +5,13 @@
 //       parsuje je, przekazuje do routera, i zwraca odpowiedzi.
 // =============================================================================
 
+use crate::api::callbacks::{handle_callback, masked_path, CallbackLimits};
 use crate::api::openai::types::*;
 use crate::auth::acl::Principal;
 use crate::config::ProtocolConfig;
 use crate::db::DbPool;
 use crate::error::{CoreError, Result};
+use crate::external_services::waits::CALLBACK_PATH;
 use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
 use crate::compliance::governance::material::Part;
 use crate::services::runtime::{context::ExecutionContext, executor::ModelRuntimeExecutor, protection::ImageInput};
@@ -24,6 +26,8 @@ use hyper::{body::Incoming, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tracing::{debug, error, info, warn};
+
+use crate::api::flow_service::flow_route;
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -43,7 +47,7 @@ pub type OpenAIBody = StreamBody<
 /// an authenticated external caller (a public path, or an internal call that
 /// never went through the HTTP gate), so it degrades to the system actor rather
 /// than inventing a user.
-pub(crate) fn v1_actor(req: &Request<Incoming>) -> FlowActor {
+pub(crate) fn v1_actor<B>(req: &Request<B>) -> FlowActor {
     req.extensions()
         .get::<FlowActor>()
         .cloned()
@@ -126,13 +130,14 @@ pub(crate) fn stream_error_message(e: &anyhow::Error) -> String {
 fn error_type_of(err: &CoreError) -> &'static str {
     match err {
         CoreError::DataProtection { .. } => "data_protection_error",
-        CoreError::ModelNotFound { .. } => "model_not_found",
+        CoreError::ModelNotFound { .. } | CoreError::NoRight { .. } => "model_not_found",
         CoreError::InvalidRequest { .. } | CoreError::ToolsUnsupported => {
             "invalid_request_error"
         }
         CoreError::AllBackendsUnavailable { .. }
         | CoreError::BackendUnavailable { .. }
         | CoreError::SttServiceUnavailable
+        | CoreError::RightsUnreadable
         | CoreError::BackendBusy { .. } => "service_unavailable",
         CoreError::Timeout { .. } => "timeout_error",
         CoreError::Overloaded { .. } => "rate_limit_exceeded",
@@ -162,7 +167,7 @@ fn stream_error_line(e: &anyhow::Error) -> String {
 
 /// Mapuje dowolny anyhow::Error (potencjalnie CoreError) na error response z odpowiednim HTTP status.
 /// The full error goes to the log here; the client receives `client_message`.
-fn core_error_to_response(e: &anyhow::Error) -> Response<OpenAIBody> {
+pub(crate) fn core_error_to_response(e: &anyhow::Error) -> Response<OpenAIBody> {
     tracing::warn!(error = %format!("{e:#}"), "OpenAI API request failed");
     let core_error = e.downcast_ref::<CoreError>();
     if let Some(err) = core_error {
@@ -314,11 +319,19 @@ fn v1_authorize(
     let snapshot = router.catalog_snapshot();
     match authorize_model(&snapshot, db, principal, requested_model) {
         AuthDecision::Allow => Ok(()),
-        AuthDecision::ModelNotInCatalog | AuthDecision::Denied => Err(error_response(
-            StatusCode::NOT_FOUND,
-            "model_not_found",
-            format!("model '{}' not found", requested_model),
-        )),
+        refused => {
+            // The answer is the same for both; only the log knows that the
+            // model is there.
+            if refused == AuthDecision::Denied {
+                let what = format!("model:{requested_model}");
+                crate::audit::access::refused_to(db, principal, what, "no_right");
+            }
+            Err(error_response(
+                StatusCode::NOT_FOUND,
+                "model_not_found",
+                format!("model '{}' not found", requested_model),
+            ))
+        }
     }
 }
 
@@ -436,7 +449,18 @@ pub async fn handle_request(
     let method = req.method();
     let path = req.uri().path();
 
-    debug!("{} {}", method, path);
+    let logged_path = masked_path(path);
+
+    debug!("{} {}", method, logged_path);
+
+    if method == hyper::Method::POST && path.starts_with(CALLBACK_PATH) {
+        let services = router.flow_dispatcher().and_then(|flows| flows.external_services());
+        let limits = CallbackLimits {
+            every_call: crate::api::rate_limit::callback_limiter(),
+            misses: crate::api::rate_limit::unknown_callback_limiter(),
+        };
+        return Ok(handle_callback(req, services, limits).await);
+    }
 
     if let Some(rejection) = reject_oversized_body(method, path, req.headers()) {
         return Ok(rejection);
@@ -561,6 +585,12 @@ pub async fn handle_request(
             crate::api::openai::openapi::scalar_js().as_bytes().to_vec(),
         )),
 
+        // A published flow as a service: the name is a part of the path.
+        (m, p) if flow_route(m, p).is_some() => {
+            let route = flow_route(m, p).expect("checked by the guard");
+            Ok(crate::api::flow_service::handle(req, &router, route).await)
+        }
+
         // TentaBus REST (records, record schemas, schema registry): the
         // routes have dynamic path segments, so they cannot be exact-match
         // arms. `bus_route` is the one place that decides which handler a
@@ -595,11 +625,11 @@ pub async fn handle_request(
 
         // 404 Not Found
         _ => {
-            warn!("Nieznany endpoint: {} {}", method, path);
+            warn!("Nieznany endpoint: {} {}", method, logged_path);
             Ok(error_response(
                 StatusCode::NOT_FOUND,
                 "endpoint_not_found",
-                format!("Nieznany endpoint: {} {}", method, path),
+                format!("Nieznany endpoint: {} {}", method, logged_path),
             ))
         }
     };
@@ -1391,7 +1421,7 @@ async fn handle_audio_tts_stream(
         };
 
     // Autorytatywna brama /v1 - egzekwuje default-DENY dla user/group/general
-    // (zastepuje dawny check_access_safe widoczny tylko dla UserContext).
+    // (`auth::acl::admit_model` zna tylko UserContext).
     if let Err(resp) = v1_authorize(&router, principal.as_ref(), &api_request.model) {
         return Ok(resp);
     }
@@ -1609,8 +1639,12 @@ async fn handle_audio_speech_flow_stream(
             let msg = e.to_string();
             let core_err = crate::routing::dispatch_error_to_core(e, &api_request.model);
             let (status, code) = match &core_err {
-                crate::error::CoreError::ModelNotFound { .. } => {
+                crate::error::CoreError::ModelNotFound { .. }
+                | crate::error::CoreError::NoRight { .. } => {
                     (StatusCode::NOT_FOUND, "model_not_found")
+                }
+                crate::error::CoreError::RightsUnreadable => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "service_unavailable")
                 }
                 crate::error::CoreError::Overloaded { .. } => {
                     (StatusCode::TOO_MANY_REQUESTS, "rate_limit_exceeded")

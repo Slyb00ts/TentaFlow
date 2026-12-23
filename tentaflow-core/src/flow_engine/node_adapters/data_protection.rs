@@ -153,7 +153,7 @@ impl Settings {
             }
             Action::Anonymize => {
                 ensure!(
-                    matches!(s.profile.as_str(), "bus" | "training"),
+                    matches!(s.profile.as_str(), "bus" | "training" | "external_service"),
                     "select an approved release profile"
                 );
                 ensure!(

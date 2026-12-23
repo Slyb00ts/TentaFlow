@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Sprzedaż · Przekazanie (S02)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/o01.css?v=1">
+<link rel="stylesheet" href="shared/b01.css?v=1">
+<link rel="stylesheet" href="shared/s01.css?v=1">
+<link rel="stylesheet" href="shared/s02.css?v=1">
+</head>
+<body class="pj-page s01-page s2-page" data-scene-default="lista">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">S02</span><h2>Sprzedaż → Przekazanie do projektu</h2>
+    <div class="desc">Handlowiec wybiera, co przechodzi z wygranej szansy, a kierownik projektu przyjmuje ją albo zwraca z listą braków.</div>
+    <!-- mockup only: a scene puts the example at that step and signs in the person who has it; ?sprawa=&jako= opens a case as it is -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=lista" data-scene-set="lista">lista</a>
+      <a href="?scene=przygotowanie" data-scene-set="przygotowanie">przygotowanie</a>
+      <a href="?scene=przyjecie" data-scene-set="przyjecie">przyjęcie (PM)</a>
+      <a href="?scene=zwrot" data-scene-set="zwrot">zwrócone z brakami</a>
+      <a href="?scene=projekt" data-scene-set="projekt">projekt</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="collapsed">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="sprzedaz"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="sprzedaz:przekazanie">
+          <aside class="pj-side" aria-label="Sprzedaż"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Przekazanie" data-home-icon="rocket"></div>
+            <div class="pj-toolbar"></div>
+            <div class="pj-body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Podgląd i historia"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/org-model.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/people.js?v=1"></script>
+<script src="shared/sales.js?v=1"></script>
+<script src="shared/bpm-model.js?v=1"></script>
+<script src="shared/links-model.js?v=1"></script>
+<script src="shared/case-model.js?v=1"></script>
+<script src="shared/billing-model.js?v=1"></script>
+<script src="shared/newdeal.js?v=1"></script>
+<script src="shared/handover.js?v=1"></script>
+<!-- avatars, the form kit of O01 and the task form of B01 -->
+<script src="shared/o01-canvas.js?v=1"></script>
+<script src="shared/o01-windows.js?v=1"></script>
+<script src="shared/b01-panel.js?v=1"></script>
+<script src="shared/case-ui.js?v=1"></script>
+<script src="shared/s02.js?v=1"></script>
+</body>
+</html>

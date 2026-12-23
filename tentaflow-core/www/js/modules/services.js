@@ -23,6 +23,7 @@ import * as ManifestStore from '/js/modules/catalog/manifest-store.js';
 import { engineName, serviceName, stageName } from '/js/modules/catalog/deploy-labels.js';
 import { openDeployProgressModal } from '/js/modules/catalog/deploy-progress-modal.js';
 import * as Access from '/js/modules/services/access.js';
+import { lockForReaders } from '/js/lib/read-only.js';
 import * as AgentAccountsTab from '/js/modules/services/agent-accounts-tab.js';
 
 // Kolumna SILNIK tymczasowo ukryta na zyczenie - flip na true zeby przywrocic.
@@ -97,7 +98,7 @@ const ServicesScreen = {
           <div class="sub" id="services-sub">${escapeHtml(I18n.t('common.loading'))}</div>
         </div>
         <div class="actions">
-          <tf-button variant="primary" icon="plus" id="svc-new">${escapeHtml(I18n.t('services.add_service'))}</tf-button>
+          <tf-button data-write variant="primary" icon="plus" id="svc-new">${escapeHtml(I18n.t('services.add_service'))}</tf-button>
         </div>
       </div>
 
@@ -114,6 +115,7 @@ const ServicesScreen = {
   async mount() {
     byId('svc-new')?.addEventListener('click', () => Router.navigate('catalog'));
     byId('svc-tabs')?.addEventListener('change', handleTabChange);
+    lockForReaders(byId('svc-tab-body'), '[data-alias-toggle], tf-segmented');
 
     await loadAll();
     // Managing agent accounts is administration: the tab is not narrowed for a
@@ -748,7 +750,7 @@ function renderListTab(rows = services) {
         ${sprite('services')}
         <h3>${escapeHtml(I18n.t('services.empty'))}</h3>
         <p>${escapeHtml(I18n.t('services.empty_hint'))}</p>
-        <tf-button variant="primary" icon="plus" data-empty-cta>${escapeHtml(I18n.t('services.empty_cta'))}</tf-button>
+        <tf-button data-write variant="primary" icon="plus" data-empty-cta>${escapeHtml(I18n.t('services.empty_cta'))}</tf-button>
       </div>
     `;
   }
@@ -1137,27 +1139,27 @@ function renderRow(s) {
         ${deleting ? `<tf-spinner size="sm" tone="warning"
           aria-label="${escapeAttr(I18n.t('services.status.deleting'))}"
           title="${escapeAttr(I18n.t('services.status.deleting'))}"></tf-spinner>` : `
-        ${hidePausePlay ? '' : `<tf-button variant="ghost" size="sm" icon="${ppIcon}"
+        ${hidePausePlay ? '' : `<tf-button data-write variant="ghost" size="sm" icon="${ppIcon}"
           data-svc-pause-play="${svcId}"
           data-svc-action="${ppAction}"
           data-svc-node="${svcNodeId}"
           data-svc-key="${svcActionKey}"
           ${isStarting ? 'disabled' : ''}
           title="${escapeAttr(ppTooltip)}"></tf-button>`}
-        <tf-button variant="ghost" size="sm" icon="pin"
+        <tf-button data-write variant="ghost" size="sm" icon="pin"
           class="svc-pin-toggle${pinned ? ' pinned' : ''}"
           data-svc-pin-toggle="${svcId}"
           data-svc-pinned="${pinned ? 'true' : 'false'}"
           data-svc-node="${svcNodeId}"
           data-svc-key="${svcActionKey}"
           title="${escapeAttr(pinTooltip)}"></tf-button>
-        <tf-button variant="ghost" size="sm" icon="edit"
+        <tf-button data-write variant="ghost" size="sm" icon="edit"
           data-svc-edit="${svcId}"
           data-svc-engine="${escapeAttr(s.engineId || '')}"
           data-svc-node="${svcNodeId}"
           title="${escapeAttr(I18n.t('services.btn_edit'))}"></tf-button>
         ${deployAction}
-        <tf-button variant="danger" size="sm" icon="trash"
+        <tf-button data-write variant="danger" size="sm" icon="trash"
           data-svc-delete="${svcId}"
           data-svc-name="${escapeAttr(displayName)}"
           data-svc-node="${svcNodeId}"
@@ -1188,7 +1190,7 @@ function renderAliasesTab() {
         ${sprite('share')}
         <h3>${escapeHtml(I18n.t('services.aliases_empty'))}</h3>
         <p>${escapeHtml(I18n.t('services.aliases_empty_hint'))}</p>
-        <tf-button variant="primary" icon="plus" data-new-alias>${escapeHtml(I18n.t('services.new_alias'))}</tf-button>
+        <tf-button data-write variant="primary" icon="plus" data-new-alias>${escapeHtml(I18n.t('services.new_alias'))}</tf-button>
       </div>
     `;
   }
@@ -1231,7 +1233,7 @@ function renderAliasesTab() {
       <tf-searchbox id="svc-alias-search"
         placeholder="${escapeAttr(I18n.t('services.alias_search_placeholder'))}"
         value="${escapeAttr(aliasSearch)}"></tf-searchbox>
-      <tf-button variant="primary" size="sm" icon="plus" data-new-alias>${escapeHtml(I18n.t('services.new_alias'))}</tf-button>
+      <tf-button data-write variant="primary" size="sm" icon="plus" data-new-alias>${escapeHtml(I18n.t('services.new_alias'))}</tf-button>
     </div>
 
     <div class="svc-alias-filters" id="svc-alias-filters">${filterChips}</div>
@@ -1424,10 +1426,10 @@ function renderAliasRow(a) {
                    class="${isAccess ? 'svc-alias-access-open' : ''}"
                    data-alias-access="${escapeAttr(a.id)}"
                    title="${escapeAttr(I18n.t('services.access_panel_title'))}"></tf-button>
-        <tf-button variant="ghost" size="sm" icon="${isEditing ? 'chevron-down' : 'edit'}"
+        <tf-button data-write variant="ghost" size="sm" icon="${isEditing ? 'chevron-down' : 'edit'}"
                    data-alias-edit="${escapeAttr(a.id)}"
                    title="${escapeAttr(I18n.t('common.edit'))}"></tf-button>
-        <tf-button variant="danger" size="sm" icon="trash"
+        <tf-button data-write variant="danger" size="sm" icon="trash"
                    data-alias-delete="${escapeAttr(a.id)}"
                    data-alias-name="${escapeAttr(a.alias)}"
                    title="${escapeAttr(I18n.t('common.delete'))}"></tf-button>
@@ -1683,7 +1685,7 @@ function renderModelsTab() {
         ${sprite('model')}
         <h3>${escapeHtml(I18n.t('services.models_empty'))}</h3>
         <p>${escapeHtml(I18n.t('services.models_empty_hint'))}</p>
-        <tf-button variant="primary" icon="plus" data-empty-cta>${escapeHtml(I18n.t('services.add_service'))}</tf-button>
+        <tf-button data-write variant="primary" icon="plus" data-empty-cta>${escapeHtml(I18n.t('services.add_service'))}</tf-button>
       </div>
     `;
   }

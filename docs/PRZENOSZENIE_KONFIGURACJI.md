@@ -1,0 +1,49 @@
+# Przenoszenie konfiguracji między serwerami
+
+Administrator przenosi konfigurację na inny serwer na dwa sposoby:
+
+- plikiem: „Ustawienia”, zakładka „Środowisko”, „Eksportuj” na jednym serwerze
+  i „Importuj z pliku” na drugim;
+- bezpośrednio z połączonego serwera: ekran „Mesh”.
+
+W obu przypadkach otwiera się ten sam podgląd i do kliknięcia „Importuj” nic się nie zmienia.
+To jednorazowe przeniesienie, a nie synchronizacja: późniejsze zmiany nie wędrują za nim.
+
+## Co jest w paczce
+
+| Rodzaj | Po czym import poznaje, że to ta sama rzecz | Poprzednia wersja |
+|---|---|---|
+| przepływ | identyfikator | zostaje w historii przepływu |
+| alias modelu, przypisanie przepływu do modelu | nazwa aliasu, identyfikator przypisania | przepada |
+| wzór wiadomości | nazwa w tej samej szynie | zostaje jako wcześniejsza wersja wzoru |
+| topik | nazwa w tej samej szynie | przepada |
+| mostek | nazwa w tej samej szynie | przepada |
+| usługa zewnętrzna | identyfikator | przepada |
+| harmonogram | identyfikator | przepada |
+
+Gdy poprzedniej wersji nie da się przywrócić, podgląd mówi o tym przy wierszu. Topiki, wzory
+i mostki trafiają do paczki tylko z tych szyn danych, do których eksportujący ma prawo
+administratora.
+
+W paczce nie ma haseł, tokenów i kluczy, wiadomości z topików, historii uruchomień, praw osób
+ani niczego, co dotyczy tylko jednego serwera, np. jego środowiska. Nie ma w niej też agentów,
+modeli, rodzajów dokumentów, źródeł wiedzy, kont usługowych szyny, promptów z biblioteki
+i procesów. Jeśli blok przepływu wskazuje taką rzecz, a na drugim serwerze jej nie ma, jest ona
+na liście „Do uzupełnienia” z nazwą bloku.
+
+Pobranie z ekranu „Mesh” obejmuje organizację domyślną. Inną organizację przenosi się plikiem.
+
+## Co robi import
+
+- Zapisuje tylko zaznaczone wiersze, tą samą drogą co ekran danej rzeczy, więc z tymi samymi
+  prawami, sprawdzeniami i wpisami w dzienniku audytu.
+- Rzecz, którą ktoś zmienił na tym serwerze po otwarciu podglądu, zostaje bez zmian i jest na
+  liście odmów. Trzeba otworzyć podgląd jeszcze raz.
+- Nowy mostek jest wstrzymany, a nowy harmonogram wyłączony. Włącza je administrator, gdy
+  uzupełni resztę.
+- Przepływ nie dostaje nazwy, pod którą był udostępniony w API, i nie staje się domyślny.
+- Przepływ, który czyta szynę danych jako konto usługowe bez prawa do topiku na tym serwerze,
+  zapisuje się jako szkic.
+- Każda rzecz zapisuje się osobno. Odmowa jednej nie cofa pozostałych, a wynik podaje powód.
+
+Na serwer produkcyjny import trzeba potwierdzić, wpisując nazwę środowiska.

@@ -5,7 +5,8 @@
 //       2) SSO / OIDC   - CRUD providerow SSO
 //       3) OAuth        - oauth_redirect_base_url
 //       4) TLS          - https certificate of the server (settings-tls.js)
-//       5) Dostępy zewnętrzne - hf_token, ngc_api_key, rejestry kontenerów
+//       5) External services - the systems flows may call (settings-services.js)
+//       6) Dostępy zewnętrzne - hf_token, ngc_api_key, rejestry kontenerów
 //      Wszystkie klucze bazy danych sa snake_case (tabela settings). Sekcja
 //      "Ogólne" filtruje klucze obslugiwane w dedykowanych zakladkach oraz
 //      klucze flow_*/speaker_*/voice_*/enrollment_* aby uniknac duplikacji.
@@ -18,9 +19,12 @@ import { byId, escapeHtml, escapeAttr, toast, formatDate, formatRelative, format
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { TfWindow } from '/js/components/tf-window.js';
+import { lockForReaders } from '/js/lib/read-only.js';
+import { groupName, isRoleGroup } from '/js/lib/ready-roles.js';
 import { speechSettings } from '/js/modules/ml-speech.js';
 import { renderMeshTab, bindMeshTab } from '/js/modules/settings-network.js';
 import { renderAlertCollectorsCard, bindAlertCollectorsCard, ALLOWLIST_SETTING } from '/js/modules/settings-alert-collectors.js';
+import { loadServicesTab, renderServicesTab, bindServicesTab } from '/js/modules/settings-services.js';
 import { loadTlsTab, renderTlsTab, bindTlsTab } from '/js/modules/settings-tls.js';
 import {
   loadEnvironmentTab,
@@ -67,6 +71,7 @@ function isDeadKey(key) {
 let currentTab = 'general';
 let settings = {};            // { key: { value, isSecret } }
 let ssoProviders = [];
+let roleGroups = []; // the groups of the ready roles, for the accounts a provider creates
 let registries = [];
 let syncConflicts = [];
 let syncConflictsStatus = 'open';
@@ -88,7 +93,8 @@ function sprite(id) {
 const SettingsScreen = {
   get title() { return I18n.t('settings.title'); },
 
-  render() {
+  render({ tab } = {}) {
+    if (tab) currentTab = tab;
     return `
       <div class="page-header">
         <div>
@@ -101,6 +107,7 @@ const SettingsScreen = {
         <tf-tab id="sso" icon="users">${escapeHtml(I18n.t('settings.tab_sso'))}</tf-tab>
         <tf-tab id="oauth" icon="share">${escapeHtml(I18n.t('settings.tab_oauth'))}</tf-tab>
         <tf-tab id="tls" icon="lock">${escapeHtml(I18n.t('settings.tab_tls'))}</tf-tab>
+        <tf-tab id="services" icon="globe">${escapeHtml(I18n.t('settings.tab_services'))}</tf-tab>
         <tf-tab id="mesh" icon="network">${escapeHtml(I18n.t('settings.tab_mesh'))}</tf-tab>
         <tf-tab id="sync" icon="refresh">${escapeHtml(I18n.t('settings.sync_conflicts.tab'))}</tf-tab>
         <tf-tab id="speech-capture" icon="mic">ML Studio · Audio</tf-tab>
@@ -115,6 +122,7 @@ const SettingsScreen = {
 
   async mount() {
     byId('settings-tabs')?.addEventListener('change', handleTabChange);
+    lockForReaders(byId('settings-tab-body'));
     await loadAll();
     renderTab();
   },
@@ -122,6 +130,7 @@ const SettingsScreen = {
   unmount() {
     settings = {};
     ssoProviders = [];
+    roleGroups = [];
     registries = [];
     syncConflicts = [];
   },
@@ -131,11 +140,13 @@ const SettingsScreen = {
 
 async function loadAll() {
   try {
-    const [settingsResp, ssoResp, registriesResp] = await Promise.all([
+    const [settingsResp, ssoResp, registriesResp, groupsResp] = await Promise.all([
       ApiBinary.one('settingsListRequest').catch(() => ({ entries: [] })),
       ApiBinary.one('ssoProvidersListRequest').catch(() => ({ providers: [] })),
       ApiBinary.list('registryListRequest', { arrayKey: 'registries' }).catch(() => []),
+      ApiBinary.action('iamListGroupsRequest').catch(() => ({ groups: [] })),
     ]);
+    roleGroups = (groupsResp.groups || []).filter(isRoleGroup);
     settings = {};
     for (const row of settingsResp.entries || []) {
       settings[row.key] = { value: row.value, isSecret: !!row.isSecret };
@@ -202,6 +213,7 @@ function renderTab() {
     case 'sso': host.innerHTML = renderSsoTab(); bindSsoTab(); break;
     case 'oauth': host.innerHTML = renderOauthTab(); bindOauthTab(); break;
     case 'tls': void showTlsTab(host); break;
+    case 'services': void showServicesTab(host); break;
     case 'mesh':
       host.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
       renderMeshTab().then((html) => {
@@ -233,6 +245,14 @@ async function showTlsTab(host) {
   if (currentTab !== 'tls') return;
   host.innerHTML = renderTlsTab();
   bindTlsTab(host);
+}
+
+async function showServicesTab(host) {
+  host.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
+  await loadServicesTab();
+  if (currentTab !== 'services') return;
+  host.innerHTML = renderServicesTab();
+  bindServicesTab(host);
 }
 
 // ==========================================================================
@@ -369,9 +389,9 @@ function renderSyncConflictActions(operationId, status) {
   const op = escapeAttr(operationId);
   return `
     <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;">
-      <tf-button variant="ghost" size="sm" icon="check" data-sync-operation="${op}" data-sync-resolution="keep_local">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_keep_local'))}</tf-button>
-      <tf-button variant="ghost" size="sm" icon="x" data-sync-operation="${op}" data-sync-resolution="ignore">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_ignore'))}</tf-button>
-      <tf-button variant="primary" size="sm" icon="download" data-sync-operation="${op}" data-sync-resolution="accept_remote">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_accept_remote'))}</tf-button>
+      <tf-button data-write variant="ghost" size="sm" icon="check" data-sync-operation="${op}" data-sync-resolution="keep_local">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_keep_local'))}</tf-button>
+      <tf-button data-write variant="ghost" size="sm" icon="x" data-sync-operation="${op}" data-sync-resolution="ignore">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_ignore'))}</tf-button>
+      <tf-button data-write variant="primary" size="sm" icon="download" data-sync-operation="${op}" data-sync-resolution="accept_remote">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_accept_remote'))}</tf-button>
     </div>
   `;
 }
@@ -441,7 +461,7 @@ function renderGeneralTab() {
           </td>
           <td data-label="${escapeAttr(I18n.t('settings.last_change'))}" style="font-size:11px;color:var(--text-3);white-space:nowrap;">${s.updatedAt ? escapeHtml(formatDate(s.updatedAt)) : '-'}</td>
           <td style="text-align:right;">
-            <tf-button variant="primary" size="sm" icon="check" data-general-save="${escapeAttr(key)}">${escapeHtml(I18n.t('common.save'))}</tf-button>
+            <tf-button data-write variant="primary" size="sm" icon="check" data-general-save="${escapeAttr(key)}">${escapeHtml(I18n.t('common.save'))}</tf-button>
           </td>
         </tr>
       `;
@@ -507,7 +527,7 @@ function renderSsoTab() {
         <td data-label="${escapeAttr(I18n.t('settings.sso_auto_create'))}">${p.autoCreateUsers ? '<tf-chip status="ok">' + escapeHtml(I18n.t('common.yes')) + '</tf-chip>' : '<tf-chip status="info">' + escapeHtml(I18n.t('common.no')) + '</tf-chip>'}</td>
         <td data-label="${escapeAttr(I18n.t('common.status'))}">${p.enabled ? '<tf-chip status="ok">' + escapeHtml(I18n.t('settings.sso_active')) + '</tf-chip>' : '<tf-chip status="warn">' + escapeHtml(I18n.t('settings.sso_disabled')) + '</tf-chip>'}</td>
         <td style="text-align:right;">
-          <tf-button variant="danger" size="sm" icon="trash" data-sso-delete="${p.id}" title="${escapeAttr(I18n.t('common.delete'))}"></tf-button>
+          <tf-button data-write variant="danger" size="sm" icon="trash" data-sso-delete="${p.id}" title="${escapeAttr(I18n.t('common.delete'))}"></tf-button>
         </td>
       </tr>
     `).join('');
@@ -567,10 +587,13 @@ function renderSsoTab() {
           </div>
         </div>
         <div class="form-row">
-          <tf-input id="sso-default-group" type="number" label="${escapeAttr(I18n.t('settings.sso_default_group'))}" hint="${escapeAttr(I18n.t('settings.sso_default_group_hint'))}"></tf-input>
+          <tf-select id="sso-role" value="" label="${escapeAttr(I18n.t('settings.sso_role'))}" hint="${escapeAttr(I18n.t('settings.sso_role_hint'))}">
+            <option value="">${escapeHtml(I18n.t('ready_roles.choose'))}</option>
+            ${roleGroups.map((g) => `<option value="${escapeAttr(g.id)}">${escapeHtml(groupName(g))}</option>`).join('')}
+          </tf-select>
         </div>
         <div style="margin-top:16px;">
-          <tf-button variant="primary" icon="plus" id="sso-add">${escapeHtml(I18n.t('common.add'))}</tf-button>
+          <tf-button data-write variant="primary" icon="plus" id="sso-add">${escapeHtml(I18n.t('common.add'))}</tf-button>
         </div>
       </div>
     </div>
@@ -595,11 +618,14 @@ function bindSsoTab() {
     const clientSecret = byId('sso-client-secret')?.value?.trim() || '';
     const discoveryUrl = byId('sso-discovery-url')?.value?.trim() || '';
     const autoCreateUsers = byId('sso-auto-create')?.hasAttribute('checked') ?? false;
-    const defaultGroupStr = byId('sso-default-group')?.value?.trim() || '';
-    const defaultGroupId = defaultGroupStr || null;
+    const defaultGroupId = byId('sso-role')?.value || null;
 
     if (!name || !clientId || !clientSecret || !discoveryUrl) {
       toast(I18n.t('settings.sso_add_required'), 'error');
+      return;
+    }
+    if (autoCreateUsers && !defaultGroupId) {
+      toast(I18n.t('ready_roles.refused.sso_role_missing'), 'error');
       return;
     }
 
@@ -655,7 +681,7 @@ function renderOauthTab() {
           <tf-input id="oauth-url" label="${escapeAttr(I18n.t('settings.oauth_url_label'))}" value="${escapeAttr(url)}" placeholder="${escapeAttr(I18n.t('settings.oauth_url_placeholder'))}"></tf-input>
         </div>
         <div style="margin-top:16px;">
-          <tf-button variant="primary" icon="check" id="oauth-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
+          <tf-button data-write variant="primary" icon="check" id="oauth-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
         </div>
       </div>
     </div>
@@ -717,7 +743,7 @@ function renderExternalAccessTab() {
           <tf-input id="hf-token" type="password" label="${escapeAttr(I18n.t('settings.external_hf_token'))}" placeholder="hf_..." value="${escapeAttr(configuredSecretValue(hfConfigured))}"></tf-input>
         </div>
         <div style="display:flex;gap:8px;margin-top:16px;">
-          <tf-button variant="primary" icon="check" id="hf-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
+          <tf-button data-write variant="primary" icon="check" id="hf-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
         </div>
       </div>
     </div>
@@ -732,8 +758,8 @@ function renderExternalAccessTab() {
           <tf-input id="ngc-key" type="password" label="${escapeAttr(I18n.t('settings.ngc_key_label'))}" placeholder="nvapi-..." value="${escapeAttr(configuredSecretValue(ngcConfigured))}"></tf-input>
         </div>
         <div style="display:flex;gap:8px;margin-top:16px;">
-          <tf-button variant="primary" icon="check" id="ngc-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
-          <tf-button variant="ghost" icon="refresh" id="ngc-test">${escapeHtml(I18n.t('settings.ngc_test'))}</tf-button>
+          <tf-button data-write variant="primary" icon="check" id="ngc-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
+          <tf-button data-write variant="ghost" icon="refresh" id="ngc-test">${escapeHtml(I18n.t('settings.ngc_test'))}</tf-button>
         </div>
       </div>
     </div>

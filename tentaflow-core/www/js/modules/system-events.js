@@ -37,7 +37,7 @@ function handleSystemEvent({ body }) {
   else if (body._variant === 'SystemEventBody.MeshPeerStatusChanged') handleMeshPeerStatus(body);
   else if (body._variant === 'SystemEventBody.UserNotification') {
     if (body.kind === DAMAGED_FILE_KIND) showDamagedFileNotice(body);
-    else showProcessIncidentNotice(body);
+    else showProcessNotice(body);
   }
 }
 
@@ -76,55 +76,44 @@ function handleMeshPeerStatus(ev) {
   window.dispatchEvent(new CustomEvent('tf:mesh-peer-status', { detail: ev }));
 }
 
-// `UserNotification.kind` of the server's process incident notice. Project Studio
-// listens to the same variant and skips this kind.
-export const PROCESS_INCIDENT_KIND = 'process_incident';
+// `UserNotification.kind` of the notices about processes: a case that stopped and a person's task. Project Studio
+// listens to the same variant and skips these kinds.
+export const PROCESS_NOTICE_KINDS = ['process_incident', 'process_task'];
 // The object store refused a file that changed on its way (`s3/notices.rs`).
 export const DAMAGED_FILE_KIND = 's3_damaged_file';
 
 const NOTICE_MEMORY = 200;
 const NOTICE_TOAST_MS = 15_000;
 const seenNotices = new Set();
+const TASK_CODES = { new: 'info', choose: 'info', assigned: 'info', reminder: 'warning', escalated: 'warning', unassigned: 'warning', escalation_nobody: 'warning' };
 
-function incidentLink(ev) {
+function noticeLink(ev) {
   try {
     const link = JSON.parse(ev.linkJson);
     if (link?.summary === true && Number.isInteger(link.count) && link.count > 0) return link;
-    return typeof link?.instanceId === 'string' && typeof link.code === 'string' ? link : null;
+    if (typeof link?.instanceId !== 'string' || typeof link.code !== 'string') return null;
+    return ev.kind === 'process_task' && (typeof link.userTaskId !== 'string' || !Object.hasOwn(TASK_CODES, link.code)) ? null : link;
   } catch {
     return null;
   }
 }
 
-// A mass failure arrives as a few summaries and a trickle of failures as many
-// single notices; both fold into one toast whose count and title are updated in
-// place (no flicker, no repeated announcement) and which counts every incident
-// since it was last dismissed.
+// Many at once arrive as a few summaries and a trickle as many single notices;
+// both fold into one toast per kind whose count and title are updated in place
+// (no flicker, no repeated announcement) and which counts everything since it
+// was last dismissed.
 const SINGLE_TOASTS_ON_SCREEN = 3;
-let summaryToast = null;
-let summaryCount = 0;
-let singleToasts = [];
+const folded = { process_incident: { toast: null, count: 0, singles: [] }, process_task: { toast: null, count: 0, singles: [] } };
 
-function showSummary(count, monitor) {
-  if (summaryToast?.isConnected) {
-    summaryCount += count;
-    summaryToast.setAttribute('title', I18n.t('bpmn.incident_notice_batch', { count: summaryCount }));
-    summaryToast.refresh();
+function showSummary(fold, count, { tone, title, action }) {
+  if (fold.toast?.isConnected) {
+    fold.count += count;
+    fold.toast.setAttribute('title', title(fold.count));
+    fold.toast.refresh();
     return;
   }
-  summaryCount = count;
-  summaryToast = TfToast.show({
-    tone: 'warning',
-    title: I18n.t('bpmn.incident_notice_batch', { count }),
-    duration: NOTICE_TOAST_MS,
-    action: {
-      label: I18n.t('bpmn.incident_notice_show_runs'),
-      onClick: (shown) => {
-        shown.dismiss();
-        monitor.openProcessInstances(null, { attention: true });
-      },
-    },
-  });
+  fold.count = count;
+  fold.toast = TfToast.show({ tone, title: title(count), duration: NOTICE_TOAST_MS, action });
 }
 
 // The server sends names and the place alone; the sentence is built here in the
@@ -149,40 +138,60 @@ export function showDamagedFileNotice(ev) {
   });
 }
 
-// The server sends the incident code and ids, never text: the sentence is built
-// here in the reader's language, from the code alone. The server may repeat a
-// notice after a restart with the same id; a repeat is shown once.
-export async function showProcessIncidentNotice(ev) {
-  if (ev.kind !== PROCESS_INCIDENT_KIND) return false;
-  const link = incidentLink(ev);
+const toastAction = (label, run) => ({ label, onClick: (shown) => { shown.dismiss(); run(); } });
+
+// What a kind says: `many` for the folded toast, `one(link)` for a single notice.
+async function incidentWords() {
+  const monitor = await import('/js/modules/flows-builder/process-monitor.js');
+  return {
+    many: { tone: 'warning', title: (count) => I18n.t('bpmn.incident_notice_batch', { count }),
+      action: toastAction(I18n.t('bpmn.incident_notice_show_runs'), () => monitor.openProcessInstances(null, { attention: true })) },
+    one: (link) => ({ tone: 'warning', title: I18n.t('bpmn.incident_notice_title', { name: link.processName || '' }),
+      message: link.code === 'TIMER_ERROR' ? I18n.t('bpmn.incident_generic') : monitor.processIncidentText({ code: link.code, message: '' }),
+      action: toastAction(I18n.t('bpmn.open_instance'), () => monitor.openProcessInstance(link.instanceId)) }),
+  };
+}
+
+async function taskWords() {
+  const { dueText, openTask } = await import('/js/modules/flows-builder/case-work.js');
+  const changed = () => window.dispatchEvent(new CustomEvent('tf:process-task'));
+  return {
+    many: { tone: 'info', title: (count) => I18n.t('human_task.notice_batch', { count }),
+      action: toastAction(I18n.t('bpmn.my_work'), () => { window.location.hash = '#/my-work'; }) },
+    one: (link) => ({ tone: TASK_CODES[link.code], title: I18n.t(`human_task.notice_${link.code}`, { task: link.taskName || '' }),
+      message: [link.processName, dueText(link.dueAtMs)].filter(Boolean).join(', '),
+      action: toastAction(I18n.t('human_task.notice_open'), () => openTask({ instanceId: link.instanceId, userTaskId: link.userTaskId, onChanged: changed })) }),
+  };
+}
+
+// Whoever has opened the task no longer needs to be told that it came, also when the notice arrives after that.
+const openedTasks = new Set();
+const ARRIVAL_CODES = ['new', 'choose', 'assigned'];
+window.addEventListener('tf:process-task-opened', ({ detail }) => {
+  openedTasks.add(detail.userTaskId);
+  for (const shown of folded.process_task.singles) if (shown.dataset.task === detail.userTaskId) shown.dismiss();
+});
+
+// The server sends codes, names and ids, never sentences: those are built here
+// in the reader's language. The server may repeat a notice after a restart with
+// the same id; a repeat is shown once.
+export async function showProcessNotice(ev) {
+  if (!PROCESS_NOTICE_KINDS.includes(ev.kind)) return false;
+  const link = noticeLink(ev);
   if (!link || seenNotices.has(ev.notificationId)) return true;
   seenNotices.add(ev.notificationId);
   if (seenNotices.size > NOTICE_MEMORY) seenNotices.delete(seenNotices.values().next().value);
-  const monitor = await import('/js/modules/flows-builder/process-monitor.js');
-  if (link.summary) {
-    showSummary(link.count, monitor);
-    return true;
+  if (ev.kind === 'process_task') window.dispatchEvent(new CustomEvent('tf:process-task'));
+  if (openedTasks.has(link.userTaskId) && ARRIVAL_CODES.includes(link.code)) return true;
+  const { many, one } = await (ev.kind === 'process_task' ? taskWords() : incidentWords());
+  const fold = folded[ev.kind];
+  fold.singles = fold.singles.filter((shown) => shown.isConnected);
+  if (link.summary) showSummary(fold, link.count, many);
+  else if (fold.singles.length >= SINGLE_TOASTS_ON_SCREEN) showSummary(fold, 1, many);
+  else {
+    const shown = TfToast.show({ ...one(link), duration: NOTICE_TOAST_MS });
+    shown.dataset.task = link.userTaskId || '';
+    fold.singles.push(shown);
   }
-  const sentence = link.code === 'TIMER_ERROR'
-    ? I18n.t('bpmn.incident_generic')
-    : monitor.processIncidentText({ code: link.code, message: '' });
-  singleToasts = singleToasts.filter((shown) => shown.isConnected);
-  if (singleToasts.length >= SINGLE_TOASTS_ON_SCREEN) {
-    showSummary(1, monitor);
-    return true;
-  }
-  singleToasts.push(TfToast.show({
-    tone: 'warning',
-    title: I18n.t('bpmn.incident_notice_title', { name: link.processName || '' }),
-    message: sentence,
-    duration: NOTICE_TOAST_MS,
-    action: {
-      label: I18n.t('bpmn.open_instance'),
-      onClick: (shown) => {
-        shown.dismiss();
-        monitor.openProcessInstance(link.instanceId);
-      },
-    },
-  }));
   return true;
 }

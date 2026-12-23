@@ -10,12 +10,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use arc_swap::ArcSwap;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use serde::{Deserialize, Serialize};
 use tentaflow_sdk_spec::protocol::ui::handler::LocalAction;
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 
 use crate::db::DbPool;
 
@@ -265,6 +265,14 @@ struct CacheKey {
 /// Interwal odswiezania cache w tle (5 minut)
 const BACKGROUND_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 
+/// How long the rights read last still answer after the database could not be
+/// read. A right taken away in that time is not seen, so once it has passed
+/// every question is refused until the rights are read again.
+pub const LAST_KNOWN_RIGHTS: Duration = Duration::from_secs(60);
+
+/// How often the rights are read again while the database cannot be read.
+const RETRY_INTERVAL: Duration = Duration::from_secs(5);
+
 // =============================================================================
 // PermissionChecker - proaktywny cache
 // =============================================================================
@@ -309,6 +317,13 @@ pub struct PermissionChecker {
     /// the guard is never held across an `.await`. Lock order: this guard
     /// before the DB connection.
     refresh_lock: parking_lot::Mutex<()>,
+    /// Since when the rights could not be read, `None` while they can. The
+    /// cache is never replaced by a part of the rights: a row that is missing
+    /// may be the one that forbids.
+    unread_since: ArcSwapOption<Instant>,
+    /// Wakes the background refresh when a read failed, so it tries again soon
+    /// and not after the whole interval.
+    unread: tokio::sync::Notify,
     /// The UI sessions a refresh ends hidden panels on. Every write that can
     /// hide an addon from a user (visibility, `admin_only`, membership, role)
     /// refreshes this checker, so this is the one place such a write reaches
@@ -321,6 +336,13 @@ pub struct PermissionChecker {
 struct DefaultKey {
     addon_id: String,
     permission_id: String,
+}
+
+/// What one read of the database gives the checker.
+struct Rights {
+    entries: HashMap<CacheKey, PermissionResult>,
+    defaults: HashMap<DefaultKey, PermissionResult>,
+    local_declarations: HashMap<String, Option<Vec<LocalActionKind>>>,
 }
 
 /// Process-global handle to the ONE `PermissionChecker` `AddonManager::new`
@@ -424,6 +446,8 @@ impl PermissionChecker {
             cache_lookups: AtomicU64::new(0),
             generation: AtomicU64::new(0),
             refresh_lock: parking_lot::Mutex::new(()),
+            unread_since: ArcSwapOption::empty(),
+            unread: tokio::sync::Notify::new(),
             ui_sessions: OnceLock::new(),
         }
     }
@@ -450,6 +474,31 @@ impl PermissionChecker {
         self.generation.load(Ordering::Acquire)
     }
 
+    /// Whether the cached rights may still answer: they are what the database
+    /// says, or the database stopped answering less than `LAST_KNOWN_RIGHTS`
+    /// ago.
+    fn rights_known(&self) -> bool {
+        self.unread_since
+            .load()
+            .as_ref()
+            .is_none_or(|since| since.elapsed() < LAST_KNOWN_RIGHTS)
+    }
+
+    fn rights_unread(&self, error: &dyn std::fmt::Display) {
+        if self.unread_since.load().is_none() {
+            self.unread_since.store(Some(Arc::new(Instant::now())));
+            self.unread.notify_one();
+            error!(
+                "module rights cannot be read, the last known ones answer for {} s: {error}",
+                LAST_KNOWN_RIGHTS.as_secs()
+            );
+        }
+        // An open consumer asks again only when the generation moves.
+        if !self.rights_known() {
+            self.generation.fetch_add(1, Ordering::Release);
+        }
+    }
+
     /// Sprawdza uprawnienie addonu dla uzytkownika.
     /// ZAWSZE z cache - nigdy nie trafia do DB.
     pub fn check(
@@ -460,6 +509,9 @@ impl PermissionChecker {
         resource: Option<&str>,
     ) -> PermissionResult {
         self.cache_lookups.fetch_add(1, Ordering::Relaxed);
+        if !self.rights_known() {
+            return PermissionResult::Denied;
+        }
 
         // 1. Admin bypass - cache adminow (rola admin/is_admin lub grupa admins)
         {
@@ -508,7 +560,7 @@ impl PermissionChecker {
     /// operacje admin-only (np. edycje wspoldzielonych zasobow org), zamiast
     /// polegac wylacznie na per-user grantach uprawnienia.
     pub fn is_admin(&self, user_id: &str) -> bool {
-        self.admin_cache.load().iter().any(|a| a == user_id)
+        self.rights_known() && self.admin_cache.load().iter().any(|a| a == user_id)
     }
 
     /// Local capabilities `addon_id` may use in its panels: its manifest
@@ -521,12 +573,14 @@ impl PermissionChecker {
         let Some(declared) = declarations.get(addon_id) else {
             return approved_local_kinds(None, |_| false);
         };
+        let known = self.rights_known();
         let defaults = self.defaults_cache.load();
         approved_local_kinds(declared.as_deref(), |kind| {
-            defaults.get(&DefaultKey {
-                addon_id: addon_id.to_string(),
-                permission_id: kind.permission_id(),
-            }) == Some(&PermissionResult::Granted)
+            known
+                && defaults.get(&DefaultKey {
+                    addon_id: addon_id.to_string(),
+                    permission_id: kind.permission_id(),
+                }) == Some(&PermissionResult::Granted)
         })
     }
 
@@ -540,29 +594,22 @@ impl PermissionChecker {
 
     fn reload_all(&self) -> bool {
         let _serialized = self.refresh_lock.lock();
-        let conn = match self.db.read() {
-            Ok(c) => c,
+        let read = self.read_rights(None);
+        let (admins, rights) = match read {
+            Ok(read) => read,
             Err(e) => {
-                warn!("refresh_all: nie mozna zablokowac DB: {}", e);
+                self.rights_unread(&e);
                 return false;
             }
         };
-
-        // Zaladuj liste adminow
-        let admins = Self::load_admins(&conn);
-
-        // Zaladuj wszystkie uprawnienia i zbuduj nowa mape
-        let new_cache = Self::load_all_permissions(&conn);
-
-        // Zaladuj defaults
-        let new_defaults = Self::load_all_defaults(&conn);
-        let new_declarations = Self::load_local_declarations(&conn, None);
+        self.unread_since.store(None);
 
         // Zamien cache atomowo (swap)
         self.admin_cache.store(Arc::new(admins));
-        self.cache.store(Arc::new(new_cache));
-        self.defaults_cache.store(Arc::new(new_defaults));
-        self.local_declarations.store(Arc::new(new_declarations));
+        self.cache.store(Arc::new(rights.entries));
+        self.defaults_cache.store(Arc::new(rights.defaults));
+        self.local_declarations
+            .store(Arc::new(rights.local_declarations));
 
         // `admin_cache` is only ever reloaded here, never in `refresh_addon`
         // - an admin demotion/promotion changes every effective permission
@@ -576,6 +623,11 @@ impl PermissionChecker {
     /// Reloads one addon's entries after an edit of its matrix, visibility or
     /// instance row, then ends the open panels of it that the edit hid.
     pub fn refresh_addon(&self, addon_id: &str) {
+        // One addon read again does not make up for a change of another one
+        // that could not be read.
+        if self.unread_since.load().is_some() {
+            return self.refresh_all();
+        }
         if self.reload_addon(addon_id) {
             self.unload_hidden_panels(Some(addon_id));
         }
@@ -583,33 +635,29 @@ impl PermissionChecker {
 
     fn reload_addon(&self, addon_id: &str) -> bool {
         let _serialized = self.refresh_lock.lock();
-        let conn = match self.db.read() {
-            Ok(c) => c,
+        let rights = match self.read_rights(Some(addon_id)) {
+            Ok((_, rights)) => rights,
             Err(e) => {
-                warn!("refresh_addon: nie mozna zablokowac DB: {}", e);
+                self.rights_unread(&e);
                 return false;
             }
         };
 
-        let addon_entries = Self::load_addon_permissions(&conn, addon_id);
-        let addon_defaults = Self::load_addon_defaults(&conn, addon_id);
-        let addon_declarations = Self::load_local_declarations(&conn, Some(addon_id));
-
         // Zaktualizuj wpisy w cache dla tego addonu - COW: kopiuj, zmien, zamien
         let mut new_cache = (**self.cache.load()).clone();
         new_cache.retain(|key, _| key.addon_id != addon_id);
-        new_cache.extend(addon_entries);
+        new_cache.extend(rights.entries);
         self.cache.store(Arc::new(new_cache));
 
         let mut new_defaults = (**self.defaults_cache.load()).clone();
         new_defaults.retain(|key, _| key.addon_id != addon_id);
-        new_defaults.extend(addon_defaults);
+        new_defaults.extend(rights.defaults);
         self.defaults_cache.store(Arc::new(new_defaults));
 
         // An uninstalled addon has no row, so it leaves the map here too.
         let mut new_declarations = (**self.local_declarations.load()).clone();
         new_declarations.remove(addon_id);
-        new_declarations.extend(addon_declarations);
+        new_declarations.extend(rights.local_declarations);
         self.local_declarations.store(Arc::new(new_declarations));
 
         self.generation.fetch_add(1, Ordering::Release);
@@ -617,14 +665,22 @@ impl PermissionChecker {
         true
     }
 
-    /// Uruchom background task odswiezajacy cache co 5 minut.
+    /// Uruchom background task odswiezajacy cache co 5 minut, a gdy bazy nie da
+    /// sie odczytac - co kilka sekund.
     /// Nie blokuje - dziala w tle jako tokio task.
     pub fn start_background_refresh(self: &Arc<Self>) {
         let checker = Arc::clone(self);
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(BACKGROUND_REFRESH_INTERVAL).await;
-                checker.refresh_all();
+                let wait = if checker.unread_since.load().is_none() {
+                    BACKGROUND_REFRESH_INTERVAL
+                } else {
+                    RETRY_INTERVAL
+                };
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => checker.refresh_all(),
+                    _ = checker.unread.notified() => {}
+                }
             }
         });
     }
@@ -651,6 +707,20 @@ impl PermissionChecker {
     // Metody prywatne - ladowanie z DB
     // =========================================================================
 
+    /// The administrators and the rights of every addon, or of `only`. All of
+    /// it or an error: an entry left out could be the one that forbids.
+    fn read_rights(&self, only: Option<&str>) -> anyhow::Result<(Vec<String>, Rights)> {
+        let conn = self.db.read()?;
+        Ok((
+            Self::load_admins(&conn)?,
+            Rights {
+                entries: Self::resolve_permissions(Self::load_entries(&conn, only)?),
+                defaults: Self::load_defaults(&conn, only)?,
+                local_declarations: Self::load_local_declarations(&conn, only)?,
+            },
+        ))
+    }
+
     /// Laduje liste user_id adminow z admin-bypass do uprawnien addonow.
     /// Admin = kanoniczna definicja reszty core (`user_accounts.role='admin'`
     /// lub flaga `is_admin`, patrz `dispatch::SessionAuthKind::Admin` i
@@ -658,49 +728,17 @@ impl PermissionChecker {
     /// UNION nie zaweza dotychczasowego dostepu grupowego - dodaje adminow po
     /// roli, ktorzy wczesniej nie dostawali bypassu, mimo ze reszta systemu
     /// traktowala ich jako adminow.
-    fn load_admins(conn: &rusqlite::Connection) -> Vec<String> {
-        let result = conn.prepare(
+    fn load_admins(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<String>> {
+        conn.prepare(
             "SELECT gm.user_id FROM group_members gm \
              JOIN user_groups g ON g.id = gm.group_id \
              WHERE g.name = 'admins' \
              UNION \
              SELECT id FROM user_accounts \
              WHERE is_admin = 1 OR role = 'admin'",
-        );
-        let mut stmt = match result {
-            Ok(s) => s,
-            Err(e) => {
-                warn!("load_admins: blad przygotowania zapytania: {}", e);
-                return Vec::new();
-            }
-        };
-
-        let admins: Vec<String> = match stmt.query_map([], |row| row.get(0)) {
-            Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
-            Err(e) => {
-                warn!("load_admins: blad zapytania: {}", e);
-                Vec::new()
-            }
-        };
-
-        debug!("Zaladowano {} adminow", admins.len());
-        admins
-    }
-
-    /// Laduje WSZYSTKIE uprawnienia z DB i buduje mape cache.
-    /// Rozwiazuje hierarchie allow/deny/inherit dla kazdego (addon, user, permission).
-    fn load_all_permissions(conn: &rusqlite::Connection) -> HashMap<CacheKey, PermissionResult> {
-        let raw = Self::query_all_raw_entries(conn);
-        Self::resolve_permissions(raw)
-    }
-
-    /// Laduje uprawnienia jednego addonu z DB
-    fn load_addon_permissions(
-        conn: &rusqlite::Connection,
-        addon_id: &str,
-    ) -> HashMap<CacheKey, PermissionResult> {
-        let raw = Self::query_addon_raw_entries(conn, addon_id);
-        Self::resolve_permissions(raw)
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect()
     }
 
     /// `[local_capabilities]` declarations of every installed addon, or of
@@ -709,28 +747,16 @@ impl PermissionChecker {
     fn load_local_declarations(
         conn: &rusqlite::Connection,
         only: Option<&str>,
-    ) -> HashMap<String, Option<Vec<LocalActionKind>>> {
-        let mut map = HashMap::new();
-        let rows: Vec<(String, String)> = match conn
-            .prepare("SELECT addon_id, manifest_json FROM addons WHERE ?1 IS NULL OR addon_id = ?1")
-        {
-            Ok(mut stmt) => match stmt.query_map(rusqlite::params![only], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            }) {
-                Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
-                Err(e) => {
-                    warn!("load_local_declarations: blad zapytania: {}", e);
-                    return map;
-                }
-            },
-            Err(e) => {
-                warn!(
-                    "load_local_declarations: blad przygotowania zapytania: {}",
-                    e
-                );
-                return map;
-            }
-        };
+    ) -> rusqlite::Result<HashMap<String, Option<Vec<LocalActionKind>>>> {
+        let rows: Vec<(String, String)> = conn
+            .prepare(
+                "SELECT addon_id, manifest_json FROM addons WHERE ?1 IS NULL OR addon_id = ?1",
+            )?
+            .query_map(rusqlite::params![only], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut map = HashMap::with_capacity(rows.len());
         for (addon_id, manifest) in rows {
             let declared = match crate::addon::lifecycle::local_capabilities_of_manifest(&manifest)
             {
@@ -742,165 +768,79 @@ impl PermissionChecker {
             };
             map.insert(addon_id, declared);
         }
-        map
+        Ok(map)
     }
 
-    /// Laduje defaults dla WSZYSTKICH addonow z tabeli addon_permission_defaults.
-    fn load_all_defaults(conn: &rusqlite::Connection) -> HashMap<DefaultKey, PermissionResult> {
-        let mut map = HashMap::new();
-        if let Ok(mut stmt) = conn
-            .prepare("SELECT addon_id, permission_id, grant_mode FROM addon_permission_defaults")
-        {
-            if let Ok(rows) = stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            }) {
-                for (addon_id, permission_id, grant_mode) in rows.filter_map(|r| r.ok()) {
-                    let result = match grant_mode.as_str() {
-                        "allow" => PermissionResult::Granted,
-                        "deny" => PermissionResult::Denied,
-                        _ => continue,
-                    };
-                    map.insert(
-                        DefaultKey {
-                            addon_id,
-                            permission_id,
-                        },
-                        result,
-                    );
-                }
-            }
-        }
-        map
-    }
-
-    /// Laduje defaults dla jednego addonu.
-    fn load_addon_defaults(
+    /// Laduje defaults (`addon_permission_defaults`) wszystkich addonow albo
+    /// tylko `only`.
+    fn load_defaults(
         conn: &rusqlite::Connection,
-        addon_id: &str,
-    ) -> HashMap<DefaultKey, PermissionResult> {
-        let mut map = HashMap::new();
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT addon_id, permission_id, grant_mode FROM addon_permission_defaults \
-             WHERE addon_id = ?1",
-        ) {
-            if let Ok(rows) = stmt.query_map(rusqlite::params![addon_id], |row| {
+        only: Option<&str>,
+    ) -> rusqlite::Result<HashMap<DefaultKey, PermissionResult>> {
+        let rows: Vec<(DefaultKey, String)> = conn
+            .prepare(
+                "SELECT addon_id, permission_id, grant_mode FROM addon_permission_defaults \
+                 WHERE ?1 IS NULL OR addon_id = ?1",
+            )?
+            .query_map(rusqlite::params![only], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
+                    DefaultKey {
+                        addon_id: row.get(0)?,
+                        permission_id: row.get(1)?,
+                    },
+                    row.get(2)?,
                 ))
-            }) {
-                for (addon_id, permission_id, grant_mode) in rows.filter_map(|r| r.ok()) {
-                    let result = match grant_mode.as_str() {
-                        "allow" => PermissionResult::Granted,
-                        "deny" => PermissionResult::Denied,
-                        _ => continue,
-                    };
-                    map.insert(
-                        DefaultKey {
-                            addon_id,
-                            permission_id,
-                        },
-                        result,
-                    );
-                }
-            }
-        }
-        map
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(key, grant_mode)| match grant_mode.as_str() {
+                "allow" => Some((key, PermissionResult::Granted)),
+                "deny" => Some((key, PermissionResult::Denied)),
+                _ => None,
+            })
+            .collect())
     }
 
-    /// Pobiera surowe wpisy uprawnien dla WSZYSTKICH addonow (z kolumny grant_mode)
-    fn query_all_raw_entries(conn: &rusqlite::Connection) -> Vec<RawEntry> {
+    /// Pobiera surowe wpisy uprawnien (z kolumny grant_mode) wszystkich addonow
+    /// albo tylko `only`: per user, a grupowe rozwiniete na user_id przez
+    /// group_members.
+    fn load_entries(
+        conn: &rusqlite::Connection,
+        only: Option<&str>,
+    ) -> rusqlite::Result<Vec<RawEntry>> {
         let mut entries = Vec::new();
-
-        // Uprawnienia per user (subject_type = 'user')
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT addon_id, subject_id, permission_id, grant_mode \
-             FROM addon_permissions \
-             WHERE subject_type = 'user'",
-        ) {
-            if let Ok(rows) = stmt.query_map([], |row| {
-                Ok(RawEntry {
-                    addon_id: row.get(0)?,
-                    user_id: row.get(1)?,
-                    permission_id: row.get(2)?,
-                    source: EntrySource::User,
-                    grant_mode: row.get::<_, String>(3)?,
-                })
-            }) {
-                entries.extend(rows.filter_map(|r| r.ok()));
+        for (source, query) in [
+            (
+                EntrySource::User,
+                "SELECT addon_id, subject_id, permission_id, grant_mode \
+                 FROM addon_permissions \
+                 WHERE subject_type = 'user' AND (?1 IS NULL OR addon_id = ?1)",
+            ),
+            (
+                EntrySource::Group,
+                "SELECT ap.addon_id, gm.user_id, ap.permission_id, ap.grant_mode \
+                 FROM addon_permissions ap \
+                 JOIN group_members gm ON gm.group_id = ap.subject_id \
+                 WHERE ap.subject_type = 'group' AND (?1 IS NULL OR ap.addon_id = ?1)",
+            ),
+        ] {
+            for entry in conn
+                .prepare(query)?
+                .query_map(rusqlite::params![only], |row| {
+                    Ok(RawEntry {
+                        addon_id: row.get(0)?,
+                        user_id: row.get(1)?,
+                        permission_id: row.get(2)?,
+                        source,
+                        grant_mode: row.get(3)?,
+                    })
+                })?
+            {
+                entries.push(entry?);
             }
         }
-
-        // Uprawnienia per group - rozwin na user_id przez group_members
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT ap.addon_id, gm.user_id, ap.permission_id, ap.grant_mode \
-             FROM addon_permissions ap \
-             JOIN group_members gm ON gm.group_id = ap.subject_id \
-             WHERE ap.subject_type = 'group'",
-        ) {
-            if let Ok(rows) = stmt.query_map([], |row| {
-                Ok(RawEntry {
-                    addon_id: row.get(0)?,
-                    user_id: row.get(1)?,
-                    permission_id: row.get(2)?,
-                    source: EntrySource::Group,
-                    grant_mode: row.get::<_, String>(3)?,
-                })
-            }) {
-                entries.extend(rows.filter_map(|r| r.ok()));
-            }
-        }
-
-        entries
-    }
-
-    /// Pobiera surowe wpisy uprawnien dla jednego addonu (z kolumny grant_mode)
-    fn query_addon_raw_entries(conn: &rusqlite::Connection, addon_id: &str) -> Vec<RawEntry> {
-        let mut entries = Vec::new();
-
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT addon_id, subject_id, permission_id, grant_mode \
-             FROM addon_permissions \
-             WHERE subject_type = 'user' AND addon_id = ?1",
-        ) {
-            if let Ok(rows) = stmt.query_map(rusqlite::params![addon_id], |row| {
-                Ok(RawEntry {
-                    addon_id: row.get(0)?,
-                    user_id: row.get(1)?,
-                    permission_id: row.get(2)?,
-                    source: EntrySource::User,
-                    grant_mode: row.get::<_, String>(3)?,
-                })
-            }) {
-                entries.extend(rows.filter_map(|r| r.ok()));
-            }
-        }
-
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT ap.addon_id, gm.user_id, ap.permission_id, ap.grant_mode \
-             FROM addon_permissions ap \
-             JOIN group_members gm ON gm.group_id = ap.subject_id \
-             WHERE ap.subject_type = 'group' AND ap.addon_id = ?1",
-        ) {
-            if let Ok(rows) = stmt.query_map(rusqlite::params![addon_id], |row| {
-                Ok(RawEntry {
-                    addon_id: row.get(0)?,
-                    user_id: row.get(1)?,
-                    permission_id: row.get(2)?,
-                    source: EntrySource::Group,
-                    grant_mode: row.get::<_, String>(3)?,
-                })
-            }) {
-                entries.extend(rows.filter_map(|r| r.ok()));
-            }
-        }
-
-        entries
+        Ok(entries)
     }
 
     /// Rozwiazuje hierarchie uprawnien z surowych wpisow.
@@ -1058,6 +998,52 @@ mod tests {
             checker.approved_local_capabilities("clip"),
             HashSet::from([LocalActionKind::Confirm, LocalActionKind::Copy])
         );
+    }
+
+    /// A read that fails never leaves out an entry that forbids: the rights
+    /// read last answer for a minute, then nobody is let in until the rights
+    /// are read again.
+    #[test]
+    fn unreadable_rights_let_nobody_in() {
+        let db = create_test_db();
+        let barred = insert_test_user(&db, "barred");
+        let allowed = insert_test_user(&db, "allowed");
+        let admin = insert_test_user(&db, "head");
+        let run = |sql: &str| db.write().unwrap().execute_batch(sql).unwrap();
+        run(&format!(
+            "UPDATE user_accounts SET role = 'admin' WHERE id = '{admin}';
+             INSERT INTO addons (addon_id, name, version) VALUES ('clip', 'Clip', '1');
+             INSERT INTO addon_permission_defaults (addon_id, permission_id, grant_mode)
+                 VALUES ('clip', 'clip.read', 'allow');
+             INSERT INTO addon_permissions
+                 (addon_id, subject_type, subject_id, permission_id, grant_mode)
+                 VALUES ('clip', 'user', '{barred}', 'clip.read', 'deny');"
+        ));
+        let checker = PermissionChecker::new(db.clone());
+        checker.refresh_all();
+        let may = |user: &str| checker.check("clip", user, "clip.read", None).is_granted();
+        assert!(may(&allowed) && may(&admin) && !may(&barred));
+
+        run("ALTER TABLE addon_permissions RENAME TO lost;");
+        checker.refresh_addon("clip");
+        assert!(!may(&barred), "the prohibition cannot be read");
+        checker.refresh_all();
+        assert!(!may(&barred), "the prohibition cannot be read");
+        assert!(
+            may(&allowed),
+            "a moment without the database locks nobody out"
+        );
+
+        let long_ago = Instant::now().checked_sub(LAST_KNOWN_RIGHTS).unwrap();
+        checker.unread_since.store(Some(Arc::new(long_ago)));
+        let seen = checker.generation();
+        checker.refresh_all();
+        assert!(!may(&allowed) && !may(&admin) && !checker.is_admin(&admin));
+        assert_ne!(seen, checker.generation(), "open readers ask again");
+
+        run("ALTER TABLE lost RENAME TO addon_permissions;");
+        checker.refresh_addon("clip");
+        assert!(may(&allowed) && checker.is_admin(&admin) && !may(&barred));
     }
 
     #[test]

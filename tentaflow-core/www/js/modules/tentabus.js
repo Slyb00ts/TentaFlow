@@ -409,7 +409,7 @@ function freshUnprocessed() {
 // general keys with their scopes (asked only for the server administrator,
 // `null` until they answer), each with its failed load.
 function freshAccess(topic = null) {
-  return { topic, acl: null, aclError: null, keys: null, keysError: null };
+  return { topic, acl: null, everyTopic: [], aclError: null, keys: null, keysError: null };
 }
 
 // The open topic's rules (`FieldPolicyList`, `null` until they answer) with
@@ -2066,13 +2066,16 @@ async function loadTopicAccess(name) {
   ]);
   if (!current()) return;
   const next = freshAccess(name);
-  if (acl.status === 'fulfilled') next.acl = acl.value?.entries || [];
-  else next.aclError = describeBusError(acl.reason);
+  if (acl.status === 'fulfilled') {
+    next.acl = acl.value?.entries || [];
+    next.everyTopic = acl.value?.everyTopic || [];
+  } else next.aclError = describeBusError(acl.reason);
   if (keys.status === 'fulfilled') next.keys = keys.value;
   else next.keysError = describeBusError(keys.reason);
   // A failed reload keeps what the section showed.
   if (!next.acl && state.access.topic === name && state.access.acl) {
     next.acl = state.access.acl;
+    next.everyTopic = state.access.everyTopic;
     next.aclError = null;
   }
   state.access = next;

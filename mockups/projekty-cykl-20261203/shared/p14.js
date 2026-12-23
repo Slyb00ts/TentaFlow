@@ -212,7 +212,7 @@
       ['Szansa w Sprzedaży', deal ? '<button class="pj-link" type="button" data-p14-deal="' + deal.id + '" data-peek="deal:' + deal.id + '">' + esc(deal.title) + '</button><span class="pj-muted">' + esc(deal.stage) + '</span>' : '<span class="pj-muted">brak</span>'],
       ['Handlowiec', PJ.who(k.owner || 'kw', { size: 'sm' })]
     ];
-    if (deal && deal.stage === 'wygrana' && !deal.project) rows.splice(rows.length - 1, 0, ['Projekt', '<a class="pj-link" href="p35-nowy-projekt.html?szansa=' + deal.id + '">Utwórz projekt z tej szansy</a><span class="pj-muted">szansa wygrana, projektu jeszcze nie ma</span>']);
+    if (deal && deal.stage === 'wygrana' && !deal.project) rows.splice(rows.length - 1, 0, ['Projekt', '<a class="pj-link" href="s02-przekazanie.html?szansa=' + deal.id + '">Przekaż do projektu</a><span class="pj-muted">szansa wygrana, projektu jeszcze nie ma</span>']);
     var billing = k.billing ? '<details class="p14-billing"><summary>' + icon('chevron-r') + 'Warunki rozliczenia godzin (' + k.billing.lines.length + ')</summary><ul>' + k.billing.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul></details>' : '';
     return '<section class="p14-part" data-part-id="handlowa">' +
       partHead('Część handlowa', 'briefcase', icon('lock') + 'tylko odczyt · edytuje Sprzedaż', '<button class="btn btn-sm" type="button" data-p14="edit-sales" data-ref="' + esc(c.id) + '">' + icon('external') + 'Edytuj w Sprzedaży</button>') +

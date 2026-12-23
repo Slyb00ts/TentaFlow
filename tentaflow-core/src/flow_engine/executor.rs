@@ -9,7 +9,7 @@
 
 use anyhow::{anyhow, Result};
 use futures::stream::{BoxStream, StreamExt};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
@@ -28,8 +28,11 @@ use crate::flow_engine::envelope::{
     GenPerf, LlmStreamChunk, NodeInput, TokenUsage, TraceStatus, TraceStep,
 };
 use crate::flow_engine::io_mapping;
-use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
+use crate::flow_engine::node_adapter::{
+    AdapterRegistry, ExecutionContext, NodeAdapter, PortFailure, UsageSink,
+};
 use crate::flow_engine::node_adapters::data_protection;
+use crate::flow_engine::step_trial::{Effect, Ended, Preview, StepReport, StepState, FORGOTTEN};
 use crate::flow_engine::types::{FlowEdge, FlowNode};
 use crate::flow_engine::dispatchers::progress::{StepInvocation, ProgressTurn};
 
@@ -279,6 +282,68 @@ fn snapshot_text(value: &serde_json::Value) -> String {
     }
 }
 
+/// What a block was given, or `None` when no block stands before it.
+fn input_snapshot(inputs: &[NodeInput]) -> Option<String> {
+    match inputs {
+        [] => None,
+        [only] => Some(snapshot_text(&envelope_snapshot(&only.envelope, None))),
+        several => Some(snapshot_text(&serde_json::Value::Array(
+            several
+                .iter()
+                .map(|i| envelope_snapshot(&i.envelope, None))
+                .collect(),
+        ))),
+    }
+}
+
+/// What a block handed on.
+fn output_snapshot(node_type: &str, envelope: &FlowEnvelope, inputs: &[NodeInput]) -> String {
+    if node_type == "llm" {
+        return llm_turn_snapshot(envelope);
+    }
+    snapshot_text(&envelope_snapshot(
+        envelope,
+        inputs.first().map(|i| i.envelope.as_ref()),
+    ))
+}
+
+/// The step of a trial at `pos`: one block, or a repeated part, which runs as one.
+fn trial_step(
+    compiled: &CompiledFlow,
+    ctx: &ExecutionContext,
+    pos: usize,
+    inputs: &[NodeInput],
+    state: StepState,
+) -> StepReport {
+    let node_at = |pos: usize| &compiled.definition.nodes[compiled.execution_order[pos]];
+    let region = compiled.region_at_entry(pos);
+    let input = input_snapshot(inputs)
+        .unwrap_or_else(|| snapshot_text(&envelope_snapshot(&ctx.initial_envelope, None)));
+    StepReport {
+        node_id: node_at(pos).id.clone(),
+        together: region.map_or_else(Vec::new, |region| {
+            let others = region.member_pos.iter().filter(|member| **member != pos);
+            others.map(|member| node_at(*member).id.clone()).collect()
+        }),
+        state,
+        effect: match region {
+            Some(_) => Some(Effect::Runs),
+            None => Effect::of(node_at(pos)),
+        },
+        input: Some(trial_preview(ctx, input)),
+        output: None,
+    }
+}
+
+/// The content of a trial follows the rule of every other live view of a run:
+/// once the run has read private documents, it shows none.
+fn trial_preview(ctx: &ExecutionContext, text: String) -> Preview {
+    if ctx.has_private_documents() {
+        return Preview::Hidden;
+    }
+    Preview::of(text)
+}
+
 /// Reports a node's content to the progress sink, when the sink keeps it.
 fn emit_node_io(
     ctx: &ExecutionContext,
@@ -448,6 +513,8 @@ async fn execute_blocking_inner(
     let started = Instant::now();
     let initial_arc = Arc::new(initial);
     ctx.initial_envelope = initial_arc.clone();
+    // Taken out of the context, so what a block of this run starts is one step.
+    let trial = ctx.trial.take();
 
     // SubflowRunner (§3.5) sets `parent_execution_id` so this child links back
     // to the run that spawned it; top-level runs leave it `None`. Light-mode
@@ -489,13 +556,33 @@ async fn execute_blocking_inner(
     let mut refusal: Option<anyhow::Error> = None;
 
     let mut join_set: JoinSet<NodeRun> = JoinSet::new();
-    // Seed: wszystkie nody bez poprzedników (trigger) gotowe od razu.
-    // Region-internal members are never seeded - the region runner drives them.
-    for pos in 0..n {
-        if region_internal[pos] {
-            continue;
-        }
-        if pending_deps[pos] == 0 {
+    // Units whose predecessors are all resolved, in the order they became ready.
+    // Region-internal members never get here - the region runner drives them.
+    let mut ready: VecDeque<usize> = (0..n)
+        .filter(|&pos| !region_internal[pos] && pending_deps[pos] == 0)
+        .collect();
+
+    'run: loop {
+        while let Some(pos) = ready.pop_front() {
+            if let Some(trial) = &trial {
+                let inputs = build_inputs(&compiled, pos, &outputs, &active_by_pos);
+                let step = trial_step(&compiled, &ctx, pos, &inputs, StepState::Waiting);
+                // The start of a flow only takes in what its author has just typed.
+                if !inputs.is_empty() || step.effect.is_some() {
+                    match trial.before(step, &ctx.cancel_token).await {
+                        Ok(waited) => ctx.extend_deadline(waited),
+                        Err(ended) => {
+                            error = Some(match ended {
+                                Ended::Cancelled => "cancelled".into(),
+                                Ended::Forgotten => FORGOTTEN.into(),
+                            });
+                            last_finish_reason = Some(FinishReason::Cancelled);
+                            abort_join_set(&mut join_set).await;
+                            break 'run;
+                        }
+                    }
+                }
+            }
             spawn_unit(
                 &mut join_set,
                 &compiled,
@@ -505,11 +592,26 @@ async fn execute_blocking_inner(
                 &active_by_pos,
                 pos,
             )?;
+            if trial.as_ref().is_some_and(|trial| trial.one_by_one()) {
+                break;
+            }
         }
-    }
-
-    while let Some(joined) = join_set.join_next().await {
+        let Some(joined) = join_set.join_next().await else {
+            break;
+        };
         let run = joined.map_err(|e| anyhow!("flow node task failed to join: {e}"))?;
+        if let Some(trial) = &trial {
+            let inputs = build_inputs(&compiled, run.pos, &outputs, &active_by_pos);
+            let state = match &run.result {
+                Ok(_) => StepState::Done,
+                Err(_) => StepState::Failed,
+            };
+            let mut step = trial_step(&compiled, &ctx, run.pos, &inputs, state);
+            step.output = run.result.as_ref().ok().map(|envelope| {
+                trial_preview(&ctx, output_snapshot(&run.node_type, envelope, &inputs))
+            });
+            trial.tell(step).await;
+        }
         // Aktywne porty wyjściowe rozwiązanego node'a (None = wszystkie aktywne).
         // Liczone po Ok/continue_on_error; przy fatalnym błędzie pętla i tak
         // abortuje resztę, więc gałęzie nie startują.
@@ -603,15 +705,7 @@ async fn execute_blocking_inner(
                 pending_deps[succ] -= 1;
                 if pending_deps[succ] == 0 {
                     if live_inputs[succ] > 0 {
-                        spawn_unit(
-                            &mut join_set,
-                            &compiled,
-                            &adapters,
-                            &ctx,
-                            &outputs,
-                            &active_by_pos,
-                            succ,
-                        )?;
+                        ready.push_back(succ);
                     } else {
                         // Wszystkie krawędzie wejściowe nieaktywne → Skipped.
                         // Brak wykonania, brak usage; skip propaguje dalej
@@ -623,6 +717,11 @@ async fn execute_blocking_inner(
                         // started then finished with status `skipped`.
                         let invocation = emit_node_started(&ctx, &node.id, &node.node_type);
                         emit_node_finished(&ctx, &node.id, &invocation.id, &TraceStatus::Skipped);
+                        if let Some(trial) = &trial {
+                            let mut step = trial_step(&compiled, &ctx, succ, &[], StepState::Skipped);
+                            step.input = None;
+                            trial.tell(step).await;
+                        }
                         trace.push(TraceStep {
                             node_id: node.id.clone(),
                             node_type: node.node_type.clone(),
@@ -1967,10 +2066,11 @@ pub(crate) fn node_timeout(node: &FlowNode) -> std::time::Duration {
 ///   tool, whose own blocks are bounded one by one, and the tools that wait
 ///   with a limit of their own. A search flow under a busy model outran 600 s
 ///   for the whole node and the agent lost an answer that was on its way.
+/// - `external_service` bounds each call and the wait for a later result.
 fn bounds_its_own_work(node_type: &str) -> bool {
     matches!(
         node_type,
-        "tentagraf_openie" | "tentagraf_build" | "tool_exec"
+        "tentagraf_openie" | "tentagraf_build" | "tool_exec" | "external_service"
     )
 }
 
@@ -2022,23 +2122,11 @@ async fn run_node_with_io_mapping(
     if let (true, Some(call_id)) = (ctx.progress.wants_io(), StepInvocation::current()) {
         // The llm adapter reports the exact prompt it sent; the envelope it was
         // built from would replace it as the step's recorded input.
-        let input = match inputs {
-            _ if node.node_type == "llm" => None,
-            [] => None,
-            [only] => Some(snapshot_text(&envelope_snapshot(&only.envelope, None))),
-            several => Some(snapshot_text(&serde_json::Value::Array(
-                several
-                    .iter()
-                    .map(|i| envelope_snapshot(&i.envelope, None))
-                    .collect(),
-            ))),
-        };
+        let input = (node.node_type != "llm")
+            .then(|| input_snapshot(inputs))
+            .flatten();
         let output = match &result {
-            Ok(envelope) if node.node_type == "llm" => llm_turn_snapshot(envelope),
-            Ok(envelope) => snapshot_text(&envelope_snapshot(
-                envelope,
-                inputs.first().map(|i| i.envelope.as_ref()),
-            )),
+            Ok(envelope) => output_snapshot(&node.node_type, envelope, inputs),
             Err(error) if protection_reason(error).is_some() => failure_text(error),
             Err(error) => format!("error: {error:#}"),
         };
@@ -2061,22 +2149,28 @@ fn uninspected(node: &FlowNode, error: anyhow::Error) -> anyhow::Error {
     .context(format!("{error:#}"))
 }
 
-/// What a refusal of data protection becomes. A branch wired to the port it names
-/// goes on with a case number and a reason code; without one the refusal stays an
-/// error, because nobody would answer for the content.
-fn refusal_or_case(
+/// What a failure the author can handle becomes. A branch wired to the port it
+/// names goes on: after a refusal of data protection with a case number and a
+/// reason code, after a [`PortFailure`] with the envelope the block prepared.
+/// Without such a branch it stays an error, because nobody would answer for it.
+fn handled_failure(
     compiled: &CompiledFlow,
     node: &FlowNode,
     error: anyhow::Error,
 ) -> Result<FlowEnvelope> {
+    let wired = |port: &str| {
+        compiled.definition.edges.iter().any(|edge| {
+            edge.from == node.id && edge.from_port == port && !edge.is_loop_back()
+        })
+    };
+    let error = match error.downcast::<PortFailure>() {
+        Ok(failure) if wired(failure.port) => return Ok(*failure.envelope),
+        Ok(failure) => return Err(failure.failure.into()),
+        Err(error) => error,
+    };
     let case = error
         .downcast_ref::<data_protection::Refusal>()
-        .filter(|_| node.node_type == data_protection::NODE_TYPE)
-        .filter(|refusal| {
-            compiled.definition.edges.iter().any(|edge| {
-                edge.from == node.id && edge.from_port == refusal.port && !edge.is_loop_back()
-            })
-        })
+        .filter(|refusal| node.node_type == data_protection::NODE_TYPE && wired(refusal.port))
         .map(data_protection::Refusal::case);
     case.ok_or(error)
 }
@@ -2104,7 +2198,7 @@ async fn run_node_io_inner(
     if !io_mapping::has_io_mapping(node) {
         let mut result = match adapter.execute(node, inputs, &ctx).await {
             Ok(result) => result,
-            Err(error) => refusal_or_case(compiled, node, error)?,
+            Err(error) => handled_failure(compiled, node, error)?,
         };
         mark_branch(node, &mut result, &ctx);
         return Ok(result);
@@ -2116,7 +2210,10 @@ async fn run_node_io_inner(
     let mut mapped_node = node.clone();
     mapped_node.config = overlaid_config;
 
-    let mut result = adapter.execute(&mapped_node, inputs, &ctx).await?;
+    let mut result = match adapter.execute(&mapped_node, inputs, &ctx).await {
+        Ok(result) => result,
+        Err(error) => handled_failure(compiled, node, error)?,
+    };
     mark_branch(node, &mut result, &ctx);
     io_mapping::apply_output_mapping(node, &mut result).map_err(|e| anyhow!(e))?;
     Ok(result)

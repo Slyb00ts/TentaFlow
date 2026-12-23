@@ -12,11 +12,22 @@ use tentaflow_protocol::{MessageBody, ProtocolError, ProtocolErrorCode, SessionA
 use super::HandlerContext;
 use crate::flow_engine::dispatcher::{DispatchError, FlowDispatcher};
 use crate::processes::agent_pin::AgentPinError;
+use crate::processes::human_tasks::{commands as tasks, TaskRefusal};
 use crate::processes::{bpmn, repository, runtime, simulation};
 use repository::{CommandStamp, PinnedServiceSnapshot, ProcessActor};
 
-fn error(error: anyhow::Error) -> ProtocolError {
+pub(super) fn error(error: anyhow::Error) -> ProtocolError {
     let message = error.to_string();
+    // A coded refusal is worded by the client, so its code comes first: its log
+    // form may hold any name, also one the rules below would read as something else.
+    if let Some(refusal) = error.downcast_ref::<TaskRefusal>() {
+        let answer = if refusal.denied {
+            ProtocolError::new(ProtocolErrorCode::PolicyDenied, refusal.to_string())
+        } else {
+            ProtocolError::bad_request(refusal.to_string())
+        };
+        return answer.because(refusal.code, refusal.params.clone());
+    }
     // A refusal of the simulation carries its stable code at the start of the message;
     // routing it by the words of its detail would lose the code.
     if error.downcast_ref::<simulation::SimulationServiceError>().is_some()
@@ -100,7 +111,7 @@ fn dispatcher(ctx: &HandlerContext) -> Result<&std::sync::Arc<FlowDispatcher>, P
         .ok_or_else(|| ProtocolError::internal("the flow executor is unavailable"))
 }
 
-fn stamp(payload: &P, command_id: &str) -> Result<CommandStamp, ProtocolError> {
+pub(super) fn stamp(payload: &P, command_id: &str) -> Result<CommandStamp, ProtocolError> {
     uuid::Uuid::parse_str(command_id)
         .map_err(|_| ProtocolError::bad_request("command_id must be a UUID"))?;
     Ok(CommandStamp {
@@ -327,6 +338,11 @@ fn service_block_options() -> Vec<ProcessOptionBlock> {
                     "Personal data filter",
                     "Masks personal data in the activity input text.",
                     "filter",
+                ),
+                "external_service" => (
+                    "Call a service",
+                    "Calls an external system an administrator allowed and returns its answer.",
+                    "service",
                 ),
                 _ => return None,
             };
@@ -662,6 +678,7 @@ pub fn process_dispatch(
             definition_id,
             expected_revision,
             repin_calendar,
+            note,
         } => {
             let stamp = stamp(payload, command_id)?;
             if let Some((definition, version)) =
@@ -685,6 +702,7 @@ pub fn process_dispatch(
                 *expected_revision,
                 &snapshots,
                 *repin_calendar,
+                note,
             )
             .map_err(error)?;
             if let Some(executor) = ctx.state.router.flow_dispatcher() {
@@ -838,13 +856,13 @@ pub fn process_dispatch(
             instance_id,
             scope_id,
         } => {
-            let (scope, variables, active_node_ids, access) =
+            let (scope, variables, active_node_ids, variables_redacted) =
                 repository::get_scope(pool, &actor, instance_id, scope_id).map_err(error)?;
             P::ScopeGetResponse {
                 scope,
                 variables,
                 active_node_ids,
-                variables_redacted: access == tentaflow_protocol::processes::ProcessInstanceAccess::Monitor,
+                variables_redacted,
             }
         }
         P::InstanceTokensGetRequest {
@@ -879,6 +897,51 @@ pub fn process_dispatch(
             task: repository::get_user_task(pool, &actor, instance_id, user_task_id)
                 .map_err(error)?,
         },
+        P::PeopleOptionsRequest {} => tasks::people_options(pool, &actor).map_err(error)?,
+        P::TaskPeoplePreviewRequest { .. } => {
+            tasks::preview_people(pool, &actor, payload, chrono::Utc::now().timestamp_millis())
+                .map_err(error)?
+        }
+        P::TaskListRequest { scope, offset, limit } => {
+            let now = chrono::Utc::now().timestamp_millis();
+            let (tasks, total, has_more) =
+                tasks::list_tasks(pool, &actor, *scope, *offset, *limit, now).map_err(error)?;
+            P::TaskListResponse { tasks, total, has_more }
+        }
+        P::TaskTakeRequest { command_id, instance_id, user_task_id }
+        | P::TaskReleaseRequest { command_id, instance_id, user_task_id }
+        | P::TaskAssignRequest { command_id, instance_id, user_task_id, .. } => {
+            let stamp = stamp(payload, command_id)?;
+            let at_ms = chrono::Utc::now().timestamp_millis();
+            let task = match payload {
+                P::TaskAssignRequest { user_id, .. } => tasks::assign(
+                    pool, &actor, &stamp, instance_id, user_task_id, user_id, at_ms),
+                P::TaskReleaseRequest { .. } =>
+                    tasks::release(pool, &actor, &stamp, instance_id, user_task_id, at_ms),
+                _ => tasks::take(pool, &actor, &stamp, instance_id, user_task_id, at_ms),
+            }
+            .map_err(error)?;
+            // The worker pushes the notices the change has queued.
+            if let Some(executor) = ctx.state.router.flow_dispatcher() {
+                runtime::wake(executor);
+            }
+            P::TaskPeopleResponse { task }
+        }
+        P::FormListRequest { .. }
+        | P::FormBindingSetRequest { .. }
+        | P::RecordListRequest { .. }
+        | P::RecordGetRequest { .. }
+        | P::RecordCreateRequest { .. }
+        | P::RecordStartRequest { .. }
+        | P::RecordEditRequest { .. }
+        | P::RecordCommentAddRequest { .. }
+        | P::RecordCommentRemoveRequest { .. }
+        | P::RecordActionRequest { .. }
+        | P::RecordRemindRequest { .. }
+        | P::RecordTaskCompleteRequest { .. }
+        | P::RecordFileAddRequest { .. }
+        | P::RecordFileReadRequest { .. }
+        | P::RecordLookupRequest { .. } => super::process_records::answer(payload, ctx, &actor)?,
         P::ManualTaskAcknowledgeRequest {
             command_id, instance_id, user_task_id, expected_revision,
         } => {
@@ -985,14 +1048,14 @@ pub fn process_dispatch(
             after_seq,
             limit,
         } => {
-            let (events, next_seq, has_more, access) =
+            let (events, next_seq, has_more, data_redacted) =
                 repository::list_events(pool, &actor, instance_id, *after_seq, *limit)
                     .map_err(error)?;
             P::HistoryResponse {
                 events,
                 next_seq,
                 has_more,
-                data_redacted: access == tentaflow_protocol::processes::ProcessInstanceAccess::Monitor,
+                data_redacted,
             }
         }
         P::MessageSendRequest {
@@ -1293,7 +1356,18 @@ pub fn process_dispatch(
         | P::SimulationManualTaskAcknowledgeResponse { .. }
         | P::SimulationServiceResolveResponse { .. }
         | P::SimulationMessageSendResponse { .. }
-        | P::SimulationReleaseResponse { .. } => {
+        | P::SimulationReleaseResponse { .. }
+        | P::PeopleOptionsResponse { .. }
+        | P::TaskPeoplePreviewResponse { .. }
+        | P::TaskListResponse { .. }
+        | P::TaskPeopleResponse { .. }
+        | P::FormListResponse { .. }
+        | P::FormBindingSetResponse { .. }
+        | P::RecordListResponse { .. }
+        | P::RecordResponse { .. }
+        | P::RecordFileAddResponse { .. }
+        | P::RecordFileReadResponse { .. }
+        | P::RecordLookupResponse { .. } => {
             return Err(ProtocolError::bad_request(
                 "process responses are not accepted as requests",
             ))
@@ -1353,6 +1427,27 @@ register_request!("ProcessSimulationManualTaskAcknowledgeRequest");
 register_request!("ProcessSimulationServiceResolveRequest");
 register_request!("ProcessSimulationMessageSendRequest");
 register_request!("ProcessSimulationReleaseRequest");
+register_request!("ProcessPeopleOptionsRequest");
+register_request!("ProcessTaskPeoplePreviewRequest");
+register_request!("ProcessTaskListRequest");
+register_request!("ProcessTaskTakeRequest");
+register_request!("ProcessTaskReleaseRequest");
+register_request!("ProcessTaskAssignRequest");
+register_request!("ProcessFormListRequest");
+register_request!("ProcessFormBindingSetRequest");
+register_request!("ProcessRecordListRequest");
+register_request!("ProcessRecordGetRequest");
+register_request!("ProcessRecordCreateRequest");
+register_request!("ProcessRecordStartRequest");
+register_request!("ProcessRecordEditRequest");
+register_request!("ProcessRecordCommentAddRequest");
+register_request!("ProcessRecordCommentRemoveRequest");
+register_request!("ProcessRecordActionRequest");
+register_request!("ProcessRecordRemindRequest");
+register_request!("ProcessRecordTaskCompleteRequest");
+register_request!("ProcessRecordFileAddRequest");
+register_request!("ProcessRecordFileReadRequest");
+register_request!("ProcessRecordLookupRequest");
 
 #[cfg(test)]
 mod tests {
@@ -1432,6 +1527,7 @@ mod tests {
                 definition_id: definition.definition_id.clone(),
                 expected_revision: definition.draft_revision,
                 repin_calendar: None,
+                note: String::new(),
             },
         )
         .await
@@ -1444,7 +1540,7 @@ mod tests {
     fn simulation_start(definition_id: &str) -> P {
         P::SimulationStartRequest {
             definition_id: definition_id.to_owned(),
-            version: 1,
+            version: Some(1),
             selected_process_id: "Process_1".into(),
             start_node_id: "Start_1".into(),
             variables: json!({}),
@@ -1529,6 +1625,33 @@ mod tests {
             before,
             "a private run must not write a production process or audit row"
         );
+    }
+
+    #[tokio::test]
+    async fn a_draft_can_be_tried_before_and_after_a_publication_without_leaving_a_version() {
+        let state = AppState::for_test();
+        let actor = test_support::actor(&state.db, "simulation-draft-owner");
+        let ctx = context(&state, &actor);
+        let model = test_support::user_model(Some(&actor.user_id));
+        for published in [false, true] {
+            let definition_id = if published {
+                save_and_publish(&ctx, model.clone()).await.definition_id
+            } else {
+                save(&ctx, model.clone()).await.definition_id
+            };
+            let before = production_row_counts(&state);
+            let mut start = simulation_start(&definition_id);
+            if let P::SimulationStartRequest { version, .. } = &mut start {
+                *version = None;
+            }
+            let P::SimulationStartResponse { view } = request(&ctx, start).await else {
+                panic!("a trial of the draft expected")
+            };
+            assert_eq!(view.source.version, if published { 2 } else { 1 });
+            advance_simulation(&ctx, &view.simulation_id).await;
+            request(&ctx, P::SimulationReleaseRequest { simulation_id: view.simulation_id }).await;
+            assert_eq!(production_row_counts(&state), before);
+        }
     }
 
     async fn advance_simulation(
