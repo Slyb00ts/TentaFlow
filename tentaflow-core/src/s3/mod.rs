@@ -293,6 +293,7 @@ pub fn check_volume_location(
     }
     let vol_real = resolve(vol).map_err(|e| match std::fs::metadata(vol) {
         Err(io) if io.kind() == std::io::ErrorKind::PermissionDenied => setup::no_access(vol, &io),
+        Err(io) if io.kind() == std::io::ErrorKind::NotADirectory => setup::not_a_folder(vol),
         _ => refusal(
             "folder_unreadable",
             [("folder", volume_path.to_string())],

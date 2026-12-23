@@ -112,11 +112,7 @@ fn check_folder(root: &Path, instance_id: &str, keeps_buckets: bool) -> Result<(
     let there = existing(root);
     let at = |p: &Path| p.display().to_string();
     if !there.is_dir() {
-        return Err(refusal(
-            "folder_is_file",
-            [("folder", at(there))],
-            format!("{} is not a directory", there.display()),
-        ));
+        return Err(not_a_folder(root));
     }
     if let Err(e) = may_write(there) {
         return Err(no_access(there, &e));
@@ -172,6 +168,13 @@ fn check_folder(root: &Path, instance_id: &str, keeps_buckets: bool) -> Result<(
         )),
         _ => Ok(()),
     }
+}
+
+/// For a path that is a file or leads through one: names the file.
+pub(super) fn not_a_folder(path: &Path) -> anyhow::Error {
+    let file = existing(path).display().to_string();
+    let text = format!("{file} is not a directory");
+    refusal("folder_is_file", [("folder", file)], text)
 }
 
 pub(super) fn no_access(folder: &Path, e: &std::io::Error) -> anyhow::Error {
