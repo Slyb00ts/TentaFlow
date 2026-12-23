@@ -35,6 +35,7 @@ import { createAudioView } from '/js/modules/chat-audio-view.js';
 import '/js/components/tf-agent-activity.js';
 import '/js/components/tf-disclosure.js';
 import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
+import { markWithoutTools, withoutToolsNote } from '/js/lib/tools-note.js';
 import { protectionStop } from '/js/lib/protection-stop.js';
 import { downloadGenerated, openGeneratedPdf, formatTag, formatSize } from '/js/lib/generated-documents.js';
 import { downloadBytes } from '/js/lib/download.js';
@@ -69,6 +70,9 @@ const THINK_COLLAPSED_PX = 40;
 const TOOL_TEXT_COLLAPSED_PX = 46;
 // One generated-file card under an answer (name, size line, buttons, gap).
 const DOCUMENT_CARD_PX = 72;
+// The "answers without tools" explanation, and the short label that follows it.
+const TOOLS_NOTE_PX = 76;
+const TOOLS_LABEL_PX = 34;
 
 let conversations = [];
 let activeConvId = null;
@@ -634,6 +638,7 @@ function renderMessage(msg) {
         ${written.calls ? toolText(msg, written, notationOnly && !streaming) : ''}
         <div class="chat-msg__txt">${bodyWithCaret}</div>
         ${waiting}
+        ${withoutToolsNote(msg)}
         ${streaming ? '' : documentCards(msg)}
         ${quiet ? '' : `${answerNotices(msg, state, action)}
         <div class="chat-msg__meta">${chips}${runButton(msg.runId)}${answerButtons(conv, msg, state, action)}</div>`}
@@ -677,6 +682,7 @@ function itemHeight(msg) {
     lineHeight: getDefaultLineHeight(),
   });
   if (!isUser) extra += (msg.documents?.length || 0) * DOCUMENT_CARD_PX;
+  if (msg.withoutTools) extra += msg.withoutTools === 'first' ? TOOLS_NOTE_PX : TOOLS_LABEL_PX;
   const chrome = isUser ? 22 + 24 : 22 + 44;
   // + the 20px gap that is real padding-bottom on .vlist-item.
   return Math.max(64, txt + extra + chrome + 20);
@@ -2088,7 +2094,14 @@ function rebindAgentActivity() {
       onStreamTick();
     },
     onEvent: (event) => {
-      if (followed === activeConvId) followBackgroundRun(event);
+      if (followed !== activeConvId) return;
+      if (event.kind === 'tools_unavailable') {
+        if (!markWithoutTools(activeConv().messages)) return;
+        saveConversations();
+        onStreamTick();
+        return;
+      }
+      followBackgroundRun(event);
     },
   });
 }

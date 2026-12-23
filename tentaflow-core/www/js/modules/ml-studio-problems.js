@@ -5,6 +5,9 @@ import { protectionStop, withoutIds } from '/js/lib/protection-stop.js';
 
 const t = (key, vars) => I18n.t(`ml_studio.${key}`, vars);
 
+// Refusals the server names by a code. Their wording is English and meant for the logs.
+const REFUSALS = ['viewer_only_looks', 'owner_only', 'admin_only', 'no_work_permission', 'invite_power_user'];
+
 // Wording of Core, its trainers and the transport. The first match wins, so a wording
 // that may stand inside another one comes after it. Named groups fill the sentence.
 const KNOWN = [
@@ -37,8 +40,6 @@ const KNOWN = [
   [/required evidence is unavailable/, 'unavailable'],
   [/not authorized/, 'not_allowed'],
   [/mlstudio\.\w+ permission required/, 'no_permission'],
-  [/tylko właściciel lub edytor/, 'editor_only'],
-  [/only the project owner/, 'owner_only'],
   [/revision main of (?<name>\S+) is not available/, 'weights_unavailable'],
   [/revision \w+ of (?<name>\S+) is not available/, 'base_unavailable'],
   [/cached file of (?<name>\S+) is damaged/, 'base_damaged'],
@@ -65,6 +66,8 @@ const values = (groups = {}) => Object.fromEntries(
 /// nobody foresaw is still shown, without its technical wrapping. `none` is what to say
 /// when there is no text at all.
 export function mlProblem(error, none = t('unknown_error')) {
+  const code = error?.reason?.code;
+  if (REFUSALS.includes(code)) return t(`problem.${code}`);
   const text = String(error?.message ?? error ?? '').replace(/^protocol error \w+: */, '').trim();
   if (!text) return none;
   const stopped = protectionStop(text);

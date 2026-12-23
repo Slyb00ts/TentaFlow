@@ -383,6 +383,7 @@ pub(crate) fn outcome_as_stream(
             finish_reason: Some(finish),
             model: None,
             error,
+            tools_unavailable: false,
         }))
     })
     .boxed();
@@ -1767,6 +1768,7 @@ async fn stream_llm_member_turn(
                 finish_reason: None,
                 model: None,
                 error: None,
+                tools_unavailable: chunk.tools_unavailable,
             });
             if outbound.send(Ok(forwarded)).await.is_err() {
                 // What was read so far is a piece of an answer. Handed on as the
@@ -2824,6 +2826,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
             .as_ref()
             .filter(|failure| protection_reason(failure).is_none())
             .map(failure_text),
+        tools_unavailable: false,
     });
     let _ = outbound_tx.send(Ok(trailer)).await;
     // The text of a chunk would lose the type of a refusal, which decides above
@@ -3261,6 +3264,7 @@ async fn finalize_streaming_flow(
                 finish_reason: Some(FinishReason::Error),
                 model: None,
                 error: Some(failure.to_string()),
+                tools_unavailable: false,
             })),
         };
         let _ = outbound_tx.send(last).await;

@@ -1901,7 +1901,15 @@ pub fn parse_hf_config_with_override(
         }
     }
 
-    let has_vision = cfg.contains_key("vision_config")
+    // Older vision models keep the image part under a name of their own.
+    let has_vision = [
+        "vision_config",
+        "visual",
+        "img_processor",
+        "mm_vision_tower",
+    ]
+    .iter()
+    .any(|key| cfg.contains_key(*key))
         || architectures
             .iter()
             .any(|a| a.contains("ConditionalGeneration") || a.contains("Vision"));
@@ -2294,6 +2302,46 @@ pub async fn fetch_hf_config(
     }
     let json: serde_json::Value = resp.json().await.context("HF config JSON parse")?;
     Ok(json)
+}
+
+/// The template a model's prompts are written with, wherever the repo keeps it.
+/// `None` when it has none or cannot be reached.
+pub async fn fetch_chat_template(
+    client: &reqwest::Client,
+    model_name: &str,
+    hf_token: Option<&str>,
+) -> Option<String> {
+    for file in [
+        "chat_template.jinja",
+        "tokenizer_config.json",
+        "chat_template.json",
+    ] {
+        let mut req = client.get(format!(
+            "https://huggingface.co/{model_name}/resolve/main/{file}"
+        ));
+        if let Some(token) = hf_token.filter(|token| !token.is_empty()) {
+            req = req.bearer_auth(token);
+        }
+        let Ok(resp) = req.send().await.and_then(|resp| resp.error_for_status()) else {
+            continue;
+        };
+        let Ok(text) = resp.text().await else {
+            continue;
+        };
+        if file.ends_with(".jinja") {
+            return Some(text);
+        }
+        // One template, or a list of named ones ("default", "tool_use").
+        match serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .and_then(|mut json| json.get_mut("chat_template").map(|t| t.take()))
+        {
+            None | Some(serde_json::Value::Null) => continue,
+            Some(serde_json::Value::String(template)) => return Some(template),
+            Some(named) => return Some(named.to_string()),
+        }
+    }
+    None
 }
 
 /// Wyciaga `metadata.total_size` z `model.safetensors.index.json`. To suma

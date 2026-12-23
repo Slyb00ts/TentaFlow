@@ -115,6 +115,11 @@ impl ServiceSurface {
     }
 }
 
+/// Model capability (`model_registry.capabilities`) of a model that reads
+/// images, noted at deploy from the model's own configuration. It travels with
+/// the service across the mesh, so every node routes images the same way.
+pub const IMAGE_INPUT_CAPABILITY: &str = "image_input";
+
 impl InputModality {
     /// Wire identifier matching the on-disk JSON / TOML manifest convention.
     pub fn as_wire_str(&self) -> &'static str {

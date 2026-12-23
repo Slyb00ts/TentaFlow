@@ -776,6 +776,7 @@ function activityLabels() {
     step_iteration: t('activity.iteration'),
     step_node: t('activity.step_node'),
     step_compaction: t('activity.step_compaction'),
+    step_without_tools: I18n.t('agent_activity.step_without_tools'),
     step_router: t('activity.step_router'),
     // The widget holds no vocabulary of its own, so the run-status words travel
     // in the same dict. Built from `RUN_STATUSES` rather than listed again: a

@@ -520,6 +520,9 @@ pub struct LlmStreamChunk {
     /// Engine-level error embedded w streamie (np. backend rate limit). Adapter
     /// może zdecydować - przerwać flow albo skonsumować i kontynuować.
     pub error: Option<String>,
+    /// Set on the first chunk of an answer given without the offered tools,
+    /// because the engine refused them.
+    pub tools_unavailable: bool,
 }
 
 /// Completed tool invocation requested by the model. `arguments` is a

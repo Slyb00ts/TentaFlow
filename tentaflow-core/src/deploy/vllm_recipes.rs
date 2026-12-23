@@ -11,7 +11,9 @@
 // Resolution is a cascade (`resolve_embedded`): exact repo id → repo id with
 // quantization/packaging suffixes stripped (same org, then any org) → per
 // architecture family defaults (`resolve_for_architecture`), so a community
-// NVFP4/FP8/AWQ repack still gets the tool-call and reasoning parsers.
+// NVFP4/FP8/AWQ repack still gets the tool-call and reasoning parsers. A recipe
+// that names no tool-call parser gets one from the model's own chat template
+// (`complete_tool_flags`), whichever level of the cascade it came from.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -339,6 +341,11 @@ pub fn resolve_for_architecture(
         let mut v = vec![s("--trust-remote-code")];
         v.extend(parsers("glm47", Some("glm45")));
         v
+    } else if mt == "kimi_k2" {
+        // Shares DeepSeek V3's architecture, not its tool format.
+        let mut v = vec![s("--trust-remote-code")];
+        v.extend(parsers("kimi_k2", None));
+        v
     } else if arch_lc.starts_with("deepseekv4") || mt == "deepseek_v4" {
         let mut v = vec![
             s("--trust-remote-code"),
@@ -471,24 +478,77 @@ fn normalise_tool_flags(argv: &mut Vec<String>) {
     }
 }
 
-/// Why the assembled argv will not serve tool calls, or `None` when it will.
+/// The value that follows `flag` in an argv.
+pub fn flag_value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
+    let at = argv.iter().position(|a| a == flag)?;
+    argv.get(at + 1).map(String::as_str)
+}
+
+/// Whether a recipe says itself how the model calls tools, or runs a model that
+/// answers with numbers (`--runner pooling`) and calls none.
+pub fn settles_tool_calls(recipe: &RecipeEntry) -> bool {
+    recipe
+        .base_argv
+        .iter()
+        .any(|a| a == "--tool-call-parser" || a == "--runner")
+}
+
+/// The recipe a model starts with: its own, else its family's defaults, with
+/// the tool-call flags completed. vLLM refuses every request that carries tools
+/// when it was started without a parser, and many recipes, exact ones too, name
+/// none, so a chat with such a model broke on its first message.
 ///
-/// A deploy that silently cannot call tools is the worst failure mode we have:
-/// every agent on that model degrades to a chatbot and the logs stay clean.
-/// This is what the deploy path warns on (`handlers.rs`), and it is deliberately
-/// a diagnosis rather than a repair - the right parser depends on the model
-/// family (`hermes`, `qwen3_coder`, `qwen3_xml`, `deepseek_v3`…) and guessing it
-/// wrong is worse than saying nothing works.
-pub fn tool_calling_gap(argv: &[String]) -> Option<&'static str> {
-    if !argv.iter().any(|a| a == "--tool-call-parser") {
-        return Some(
-            "no --tool-call-parser: vLLM will accept the `tools` field and never return a tool call",
-        );
+/// `template` is the model's chat template. It is what turns tools into a
+/// prompt, so a model whose template never mentions them cannot be told about
+/// any: it gets no parser, and the refusal tells the chat to do without.
+pub fn complete_tool_flags(
+    recipe: Option<RecipeEntry>,
+    family: Option<RecipeEntry>,
+    template: Option<&str>,
+) -> Option<RecipeEntry> {
+    if recipe.as_ref().is_some_and(settles_tool_calls) {
+        return recipe;
     }
-    if !argv.iter().any(|a| a == "--enable-auto-tool-choice") {
-        return Some("--tool-call-parser without --enable-auto-tool-choice: the parser is inert");
+    let parser = tool_call_parser(template, family.as_ref());
+    let mut entry = recipe.or(family).unwrap_or_default();
+    if let Some(at) = entry
+        .base_argv
+        .iter()
+        .position(|a| a == "--tool-call-parser")
+    {
+        entry
+            .base_argv
+            .drain(at..(at + 2).min(entry.base_argv.len()));
     }
-    None
+    entry.base_argv.retain(|a| a != "--enable-auto-tool-choice");
+    if let Some(parser) = parser {
+        entry.base_argv.extend([
+            "--enable-auto-tool-choice".to_string(),
+            "--tool-call-parser".to_string(),
+            parser,
+        ]);
+    }
+    (!entry.base_argv.is_empty() || !entry.base_env.is_empty()).then_some(entry)
+}
+
+/// The format the model writes its tool calls in, by vLLM's name. Fine-tunes
+/// and siblings of one family differ in it (Qwen3 and Qwen3-Coder, Llama and
+/// Hermes), so the template goes first; without one the family has to do.
+fn tool_call_parser(template: Option<&str>, family: Option<&RecipeEntry>) -> Option<String> {
+    let of_family = family.and_then(|f| flag_value(&f.base_argv, "--tool-call-parser"));
+    let parser = match template {
+        None => of_family?,
+        Some(template) if !template.contains("tools") => return None,
+        Some(template) if template.contains("<function=") => "qwen3_coder",
+        Some(template) if template.contains("[TOOL_CALLS]") => "mistral",
+        Some(template) if template.contains("<|tool_call>call:") => "gemma4",
+        // GLM opens a call with the same tag and lists arguments its own way.
+        Some(template) if template.contains("<tool_call>") && !template.contains("<arg_key>") => {
+            "hermes"
+        }
+        Some(_) => of_family?,
+    };
+    Some(parser.to_string())
 }
 
 pub fn build_args(
@@ -550,4 +610,89 @@ pub fn build_args(
     // After the merge, so a hardware override that adds the parser is seen too.
     normalise_tool_flags(&mut argv);
     (argv, env)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const QWEN3_VL: &str = "{% if tools %}...<tool_call>\\n{\"name\": <function-name>, ...";
+    const QWEN3_CODER: &str = "{% if tools %}...<tool_call>\n<function=example>";
+    const LLAMA: &str = "{% if tools is not none %}{\"name\": name, \"parameters\": ...}";
+    const NO_TOOLS: &str = "{% for message in messages %}{{ message['content'] }}{% endfor %}";
+
+    fn launch_flags(model: &str, arch: &str, model_type: &str, template: Option<&str>) -> String {
+        let family = resolve_for_architecture(&[arch.to_string()], model_type, false);
+        let recipe = resolve_embedded(model).map(|(entry, _)| entry);
+        complete_tool_flags(recipe, family, template)
+            .map(|entry| build_args(&entry, None, 1, 1).0.join(" "))
+            .unwrap_or_default()
+    }
+
+    // Regression: the exact recipe of Qwen3-VL names no parser and hid the
+    // family defaults, so every chat with that model was refused.
+    #[test]
+    fn a_model_that_calls_tools_starts_ready_for_them() {
+        let (vl, coder) = ("Qwen3VLForConditionalGeneration", "Qwen3MoeForCausalLM");
+        for (model, arch, model_type, template, parser) in [
+            (
+                "Qwen/Qwen3-VL-4B-Instruct",
+                vl,
+                "qwen3_vl",
+                Some(QWEN3_VL),
+                "hermes",
+            ),
+            (
+                "Qwen/Qwen3-VL-30B-A3B-Instruct",
+                vl,
+                "qwen3_vl_moe",
+                None,
+                "hermes",
+            ),
+            (
+                "someone/Qwen3-Coder-tuned",
+                coder,
+                "qwen3_moe",
+                Some(QWEN3_CODER),
+                "qwen3_coder",
+            ),
+            (
+                "Qwen/Qwen2.5-0.5B-Instruct",
+                "Qwen2ForCausalLM",
+                "qwen2",
+                Some(QWEN3_VL),
+                "hermes",
+            ),
+            (
+                "someone/llama-tuned",
+                "LlamaForCausalLM",
+                "llama",
+                Some(LLAMA),
+                "llama3_json",
+            ),
+        ] {
+            let flags = launch_flags(model, arch, model_type, template);
+            assert!(
+                flags.contains(&format!("--tool-call-parser {parser}"))
+                    && flags.contains("--enable-auto-tool-choice"),
+                "{model}: {flags}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_model_that_cannot_call_tools_gets_no_parser() {
+        let flags = launch_flags("a/plain", "LlamaForCausalLM", "llama", Some(NO_TOOLS));
+        assert!(!flags.contains("tool"), "{flags}");
+        let pooling = launch_flags(
+            "Qwen/Qwen3-Embedding-0.6B",
+            "Qwen3ForCausalLM",
+            "qwen3",
+            None,
+        );
+        assert!(
+            pooling.contains("pooling") && !pooling.contains("tool"),
+            "{pooling}"
+        );
+    }
 }

@@ -144,6 +144,12 @@ const TYPE_TABS = {
   distillation: ['Model bazowy', 'Dane', 'Trening', 'Modele'],
 };
 
+// Tabs that hold nothing but work. Recognition keeps "Trening" for a viewer: it
+// shows a running training live.
+function isWorkTab(slug, tab) {
+  return ['Model bazowy', 'Trenuj', 'Nagrania'].includes(tab) || (tab === 'Trening' && slug !== 'recognition');
+}
+
 // Tab ids are internal identifiers compared in code; the visible label comes from i18n.
 const TAB_LABEL_KEY = {
   'Przegląd': 'tab.overview',
@@ -423,6 +429,18 @@ function isOwnerProject(p) {
 
 function projectRole(p) {
   return String(p.role ?? '').toLowerCase();
+}
+
+// A viewer only looks: the server refuses them every change, computation and
+// export, so nothing that starts one may stand on the screen.
+function canEditProject(p) {
+  return isOwnerProject(p) || projectRole(p) === 'editor';
+}
+
+// Takes the parts marked `data-editor-only` out of `root` for a viewer.
+function keepOnlyLooking(root, p) {
+  if (canEditProject(p)) return;
+  root?.querySelectorAll('[data-editor-only]').forEach((el) => el.remove());
 }
 
 async function ensureCurrentUser() {
@@ -942,7 +960,9 @@ function renderDetail(host, p, focus = {}) {
   // "Przegląd" jest zawsze pierwszą zakładką (stan projektu na jednym ekranie),
   // a "Zasoby" zawsze ostatnią (§11.3 - zasoby mesh przydzielone projektowi).
   // Żaden wpis TYPE_TABS nie zawiera "Przegląd", więc bez duplikatów.
-  const tabs = ['Przegląd', ...(TYPE_TABS[slug] || ['Dane', 'Treningi', 'Modele']), 'Zasoby'];
+  const editor = canEditProject(p);
+  const tabs = ['Przegląd', ...(TYPE_TABS[slug] || ['Dane', 'Treningi', 'Modele']), 'Zasoby']
+    .filter((tab) => editor || !isWorkTab(slug, tab));
   const recognition = slug === 'recognition';
 
   // Per-tab indices used for tab counts (set once recog metrics resolve) and
@@ -963,7 +983,7 @@ function renderDetail(host, p, focus = {}) {
   // Recognition gets data-centric header actions (add photos → Dane, annotate →
   // Anotacje); other types keep the owner-only access action.
   const headerActions = recognition
-    ? `<span slot="actions">
+    ? !editor ? '' : `<span slot="actions">
          <tf-button variant="outline" icon="plus" id="ml-studio-hdr-data">${trh('detail.add_photos')}</tf-button>
          <tf-button variant="primary" icon="edit" id="ml-studio-hdr-annot">${trh('detail.annotate')}</tf-button>
        </span>`
@@ -1089,7 +1109,7 @@ function renderDetail(host, p, focus = {}) {
       return;
     }
     if (label === 'Dane') {
-      renderDataTab(panel, projectId(p));
+      renderDataTab(panel, p);
       return;
     }
     if (label === 'Trening' && (slug === 'ft_llm' || slug === 'distillation')) {
@@ -1307,7 +1327,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
     <div class="ml-studio-section-card" id="ml-studio-ov-resources-card">
       <div class="ml-studio-section-card-head">
         <div class="title">${sprite('host')} ${trh('ov.resources_title')} <span class="ml-studio-section-sub">${trh('ov.resources_sub')}</span></div>
-        <tf-button variant="ghost" icon="host" id="ml-studio-ov-resources-admin">${trh('ov.resources_manage')}</tf-button>
+        ${isCurrentUserAdmin() ? `<tf-button variant="ghost" icon="host" id="ml-studio-ov-resources-admin">${trh('ov.resources_manage')}</tf-button>` : ''}
       </div>
       <div id="ml-studio-ov-resources"></div>
     </div>
@@ -1323,7 +1343,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
       </div>
       <div id="ml-studio-ov-models"></div>
     </div>
-    <div class="ml-studio-section-card">
+    ${owner ? `<div class="ml-studio-section-card">
       <div class="ml-studio-section-card-head">
         <div class="title">${sprite('transform')} ${trh('ov.move_title')} <span class="ml-studio-section-sub">${trh('ov.move_sub')}</span></div>
         <tf-button variant="outline" icon="download" id="ml-studio-ov-export">${trh('ov.export_project')}</tf-button>
@@ -1336,7 +1356,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         <tf-button variant="outline" icon="share" id="ml-studio-ov-share-project">${trh('list.share_project')}</tf-button>
       </div>
       <p class="ml-studio-section-sub">${trh('ov.share_text')}</p>
-    </div>
+    </div>` : ''}
     <div class="ml-studio-section-card">
       <div class="ml-studio-section-card-head">
         <div class="title">${sprite('play')} ${trh('ov.shortcuts_title')}</div>
@@ -1393,12 +1413,14 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         empty.setAttribute('icon', 'host');
         empty.setAttribute('title', tr('ov.resources_empty'));
         empty.setAttribute('message', tr('ov.resources_empty_message'));
-        const btn = document.createElement('tf-button');
-        btn.setAttribute('variant', 'primary');
-        btn.setAttribute('icon', 'host');
-        btn.textContent = tr('ov.go_to_resources');
-        btn.addEventListener('click', adminNav);
-        empty.appendChild(btn);
+        if (isCurrentUserAdmin()) {
+          const btn = document.createElement('tf-button');
+          btn.setAttribute('variant', 'primary');
+          btn.setAttribute('icon', 'host');
+          btn.textContent = tr('ov.go_to_resources');
+          btn.addEventListener('click', adminNav);
+          empty.appendChild(btn);
+        }
         host.appendChild(empty);
       } else {
         const table = document.createElement('tf-table');
@@ -1441,7 +1463,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'brain');
         empty.setAttribute('title', tr('ov.runs_empty'));
-        empty.setAttribute('message', tr('ov.runs_empty_message'));
+        empty.setAttribute('message', tr(canEditProject(p) ? 'ov.runs_empty_message' : 'runs.empty_view'));
         host.appendChild(empty);
       } else {
         const table = document.createElement('tf-table');
@@ -1473,7 +1495,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'brain');
       empty.setAttribute('title', tr('ov.runs_empty'));
-      empty.setAttribute('message', tr('ov.runs_empty_message'));
+      empty.setAttribute('message', tr(canEditProject(p) ? 'ov.runs_empty_message' : 'runs.empty_view'));
       host.appendChild(empty);
     }
   }
@@ -1545,12 +1567,13 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
     };
     const shortcutDesc = (label) => {
       if (label === 'Dane') {
+        if (!canEditProject(p)) return tr('ov.sc_data_view');
         return tr(slug === 'distillation' ? 'ov.sc_data_distill' : 'ov.sc_data');
       }
       if (label === 'Schemat') return tr('ov.sc_schema');
       if (label === 'Anotacje') return tr('ov.sc_annotations');
       if (label === 'Zasoby') return tr('ov.sc_resources');
-      if (label === 'Treningi' || label === 'Trening') return tr('ov.sc_runs');
+      if (label === 'Treningi' || label === 'Trening') return tr(canEditProject(p) ? 'ov.sc_runs' : 'ov.sc_runs_view');
       if (label === 'Trenuj') return tr('ov.sc_train');
       if (label === 'Modele') return tr('ov.sc_models');
       if (label === 'Ewaluacja') return tr('ov.sc_evaluation');
@@ -1622,10 +1645,11 @@ function nameFromFilename(filename) {
   return base || String(filename || tr('data.default_name'));
 }
 
-function renderDataTab(panel, pid) {
+function renderDataTab(panel, p) {
+  const pid = projectId(p);
   panel.innerHTML = `
     <div class="ml-studio-data">
-      <section class="ml-studio-data-card">
+      <section class="ml-studio-data-card" data-editor-only>
         <div class="ml-studio-data-head">${sprite('cloud')} ${trh('data.source_title')}
           <span class="ml-studio-data-hint">${trh('data.source_hint')}</span>
         </div>
@@ -1654,6 +1678,7 @@ function renderDataTab(panel, pid) {
     </div>
   `;
 
+  keepOnlyLooking(panel, p);
   const fileInput = byId('ml-studio-data-file');
   // tf-file-input emits `change` with detail.files (FileList) - tf-file-input.js:70.
   fileInput?.addEventListener('change', async (e) => {
@@ -1662,7 +1687,7 @@ function renderDataTab(panel, pid) {
     if (file) await uploadDataset(pid, file);
   });
 
-  loadDatasets(pid);
+  loadDatasets(pid, canEditProject(p));
 }
 
 // Pojedyncza ramka WS ma limit ~1 MiB. Pliki ≤ CHUNK_SIZE idą jednym żądaniem,
@@ -1841,7 +1866,7 @@ async function onDatasetUploaded(pid, filename, resp) {
 }
 
 /// Fills the list and returns it, or nothing when it could not be read.
-async function loadDatasets(pid) {
+async function loadDatasets(pid, editor = true) {
   const host = byId('ml-studio-datasets');
   if (!host) return;
   host.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
@@ -1854,11 +1879,11 @@ async function loadDatasets(pid) {
     // Apart from the copy below, which may be under review when the list is drawn again.
     const list = document.createElement('div');
     host.replaceChildren(list);
-    const draw = (reader) => renderDatasetsTable(list, datasets, reader, pid);
+    const draw = (reader) => renderDatasetsTable(list, datasets, reader, pid, editor);
     draw(me);
     followAssessments(list, me, draw);
-    trainingCopy(host, datasets, async (id) => {
-      const listed = await loadDatasets(pid);
+    if (editor) trainingCopy(host, datasets, async (id) => {
+      const listed = await loadDatasets(pid, editor);
       await loadProfile(id, listed?.find((d) => d.datasetId === id)?.name);
       byId('ml-studio-profile-card')?.scrollIntoView({ block: 'start' });
     });
@@ -1873,13 +1898,13 @@ async function loadDatasets(pid) {
   }
 }
 
-function renderDatasetsTable(host, datasets, me, pid) {
+function renderDatasetsTable(host, datasets, me, pid, editor) {
   host.innerHTML = '';
   if (!datasets.length) {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'database');
     empty.setAttribute('title', I18n.t('common.no_data'));
-    empty.setAttribute('message', tr('data.empty_message'));
+    empty.setAttribute('message', tr(editor ? 'data.empty_message' : 'data.empty_view'));
     host.appendChild(empty);
     return;
   }
@@ -2176,6 +2201,7 @@ function objectiveLabel(id) {
 // =============================================================================
 async function renderDistillDataTab(panel, p) {
   const pid = projectId(p);
+  const editor = canEditProject(p);
   panel.innerHTML = `<div class="ml-studio-loading">${escapeHtml(I18n.t('common.loading'))}</div>`;
 
   let models = [];
@@ -2203,6 +2229,7 @@ async function renderDistillDataTab(panel, p) {
 
   panel.innerHTML = `
     <div class="ml-studio-distill-data">
+      <div data-editor-only>
       <h3>${trh('distill.title')}</h3>
       <p class="ml-studio-hint">${trh('distill.intro')}</p>
 
@@ -2266,22 +2293,24 @@ async function renderDistillDataTab(panel, p) {
       <div id="ml-distill-progress" style="margin-top:14px;" hidden></div>
 
       <hr style="margin:20px 0;border:none;border-top:1px solid var(--border);">
-      <label class="ml-studio-field-label">${trh('distill.edit_title')}</label>
-      <p class="ml-studio-hint" style="margin:0 0 8px;">${trh('distill.edit_hint')}</p>
+      </div>
+      <label class="ml-studio-field-label">${trh(editor ? 'distill.edit_title' : 'distill.view_title')}</label>
+      <p class="ml-studio-hint" style="margin:0 0 8px;">${trh(editor ? 'distill.edit_hint' : 'distill.view_hint')}</p>
       <div style="display:flex;gap:8px;align-items:center;margin:2px 0 8px;">
         <tf-select id="ml-distill-edit-ds" style="flex:1;"></tf-select>
         <tf-button id="ml-distill-edit-load" variant="outline">${trh('distill.load')}</tf-button>
       </div>
       <div id="ml-distill-edit-meta" class="ml-studio-hint" style="margin:0 0 8px;display:none;padding:8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);"></div>
       <div id="ml-distill-edit-rows"></div>
-      <div id="ml-distill-edit-actions" style="display:none;gap:8px;margin-top:10px;">
+      <div id="ml-distill-edit-actions" style="display:none;gap:8px;margin-top:10px;" data-editor-only>
         <tf-button id="ml-distill-edit-add" variant="ghost">${trh('distill.add_row')}</tf-button>
         <tf-button id="ml-distill-edit-save" variant="primary">${trh('save_changes')}</tf-button>
       </div>
       <div id="ml-distill-edit-status" class="ml-studio-hint" style="margin-top:6px;"></div>
     </div>`;
+  keepOnlyLooking(panel, p);
 
-  trainingCopy(panel, datasets, async (id) => {
+  if (editor) trainingCopy(panel, datasets, async (id) => {
     await renderDistillDataTab(panel, p);
     const edited = byId('ml-distill-edit-ds');
     if (!edited) return;
@@ -2324,7 +2353,7 @@ async function renderDistillDataTab(panel, p) {
   };
   ['sft', 'kd', 'dpo'].forEach((k) =>
     byId('ml-distill-obj-' + k)?.addEventListener('click', () => setObjective(k)));
-  setObjective(objective); // odzwierciedl stan początkowy (z Model bazowy) w UI
+  if (editor) setObjective(objective); // odzwierciedl stan początkowy (z Model bazowy) w UI
 
   byId('ml-distill-go')?.addEventListener('click', async () => {
     const teacher = String(byId('ml-distill-teacher')?.value || '').trim();
@@ -2418,20 +2447,22 @@ async function renderDistillDataTab(panel, p) {
 
   const rowFieldHtml = (col, val) =>
     `<div style="flex:1;min-width:0;"><div class="ml-studio-hint" style="margin-bottom:2px;">${escapeHtml(col)}</div>` +
-    `<textarea data-col="${escapeAttr(col)}" rows="2" style="width:100%;box-sizing:border-box;padding:6px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);">${escapeHtml(val)}</textarea></div>`;
+    `<textarea data-col="${escapeAttr(col)}" rows="2"${editor ? '' : ' readonly'} style="width:100%;box-sizing:border-box;padding:6px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);">${escapeHtml(val)}</textarea></div>`;
 
   const addRowEl = (obj) => {
     const row = document.createElement('div');
     row.className = 'ml-distill-edit-row';
     row.style = 'display:flex;gap:8px;align-items:flex-start;margin:6px 0;padding:8px;border:1px solid var(--border);border-radius:6px;';
     row.innerHTML = editCols.map((c) => rowFieldHtml(c, obj && obj[c] != null ? String(obj[c]) : '')).join('');
-    const del = document.createElement('tf-button');
-    del.setAttribute('variant', 'ghost');
-    del.setAttribute('icon', 'trash');
-    del.setAttribute('title', tr('distill.delete_row'));
-    del.style.alignSelf = 'center';
-    del.addEventListener('click', () => row.remove());
-    row.appendChild(del);
+    if (editor) {
+      const del = document.createElement('tf-button');
+      del.setAttribute('variant', 'ghost');
+      del.setAttribute('icon', 'trash');
+      del.setAttribute('title', tr('distill.delete_row'));
+      del.style.alignSelf = 'center';
+      del.addEventListener('click', () => row.remove());
+      row.appendChild(del);
+    }
     editRowsBox.appendChild(row);
   };
 
@@ -2487,8 +2518,10 @@ async function renderDistillDataTab(panel, p) {
       editDatasetId = dsid;
       editRowsBox.innerHTML = '';
       parsed.forEach((o) => addRowEl(o));
-      if (!parsed.length) addRowEl(null); // pusty dataset → jeden pusty wiersz do wypełnienia
-      editActions.style.display = 'flex';
+      if (editor) {
+        if (!parsed.length) addRowEl(null); // pusty dataset → jeden pusty wiersz do wypełnienia
+        editActions.style.display = 'flex';
+      }
       renderMeta(resp.meta);
       const total = resp.total ?? parsed.length;
       // Blokujemy zapis w dwóch przypadkach: (a) załadowano tylko część dużego
@@ -2500,9 +2533,9 @@ async function renderDistillDataTab(panel, p) {
       if (editTruncated || editPending) saveBtn?.setAttribute('disabled', 'true');
       else saveBtn?.removeAttribute('disabled');
       editStatus.textContent = editPending
-        ? tr('distill.edit_pending')
+        ? tr(editor ? 'distill.edit_pending' : 'distill.view_pending')
         : editTruncated
-          ? tr('distill.edit_truncated', { loaded: parsed.length, total })
+          ? tr(editor ? 'distill.edit_truncated' : 'distill.view_truncated', { loaded: parsed.length, total })
           : tr('distill.edit_loaded', { count: parsed.length, columns: editCols.join(' · ') });
     } catch (e) {
       editStatus.textContent = tr('distill.load_error', { error: mlProblem(e) });
@@ -3230,7 +3263,7 @@ function renderRecogDataTab(panel, p) {
   panel.innerHTML = `
     <div class="ml-studio-data">
 
-      <section class="ml-studio-data-card">
+      <section class="ml-studio-data-card" data-editor-only>
         <div class="ml-studio-data-head">${sprite('cloud')} ${trh('data.source_title')}
           <span class="ml-studio-data-hint">${trh('rdata.source_hint')}</span>
         </div>
@@ -3338,6 +3371,8 @@ function renderRecogDataTab(panel, p) {
     </div>
   `;
 
+  keepOnlyLooking(panel, p);
+
   // ----- Wybór źródła (segmentowane kafelki) -----
   const sourceBodies = {
     upload: byId('ml-studio-source-upload'),
@@ -3442,8 +3477,8 @@ function renderRecogDataTab(panel, p) {
       btn?.removeAttribute('disabled');
     }
   });
-  loadDatasets(pid);
-  loadDataPreview(pid);
+  loadDatasets(pid, canEditProject(p));
+  loadDataPreview(pid, canEditProject(p));
 }
 
 // Liczba obrazów per split, identyczna z trenerem `prepare_dataset_with_valid`
@@ -3470,7 +3505,7 @@ function recogSplitCounts(total) {
 // datasetu COCO (mlStudioRecogImagesListRequest + mlStudioRecogImageRequest)
 // oraz podział train/val/test policzony z liczby obrazów. Galeria jest ograniczona
 // do pierwszych 23 miniatur + kafelek „+N" (jak w mockupie).
-async function loadDataPreview(pid) {
+async function loadDataPreview(pid, editor = true) {
   const gallery = byId('ml-studio-gallery');
   const galleryMeta = byId('ml-studio-gallery-meta');
   const splitStats = byId('ml-studio-split-stats');
@@ -3509,7 +3544,7 @@ async function loadDataPreview(pid) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'image');
         empty.setAttribute('title', tr('rdata.no_images'));
-        empty.setAttribute('message', tr('rdata.no_images_message'));
+        empty.setAttribute('message', tr(editor ? 'rdata.no_images_message' : 'data.empty_view'));
         gallery.innerHTML = '';
         gallery.appendChild(empty);
       }
@@ -4116,6 +4151,7 @@ function openRecogImportRecordingsModal(pid) {
 // gdy schemat jest pusty, klasy spadają do kategorii COCO datasetu.
 function renderRecogAnnotateTab(panel, p) {
   const pid = projectId(p);
+  const editor = canEditProject(p);
   // Stan edytora. `boxes[i]` niesie też `score`/`predicted` (ramki z pre-labelu)
   // oraz `attributes` (wartości atrybutów ze schematu) - round-trip przez COCO.
   const S = {
@@ -4154,10 +4190,10 @@ function renderRecogAnnotateTab(panel, p) {
         </section>
 
         <aside class="ml-studio-annotate-side" id="ml-studio-annotate-side">
-          <tf-button class="ml-studio-prelabel-btn" id="ml-studio-annotate-prelabel" variant="primary" icon="zap">${trh('annotate.prelabel')}</tf-button>
+          <tf-button class="ml-studio-prelabel-btn" id="ml-studio-annotate-prelabel" variant="primary" icon="zap" data-editor-only>${trh('annotate.prelabel')}</tf-button>
           <span class="ml-studio-data-hint" id="ml-studio-annotate-prelabel-prog"></span>
 
-          <div class="ml-studio-annotate-card">
+          <div class="ml-studio-annotate-card" data-editor-only>
             <div class="ml-studio-annotate-card-title">${trh('annotate.prelabel_model')}</div>
             <div class="ml-studio-annotate-models" id="ml-studio-annotate-models"></div>
             <tf-input id="ml-studio-annotate-threshold" type="number" label="${trh('annotate.threshold')}" value="0.5" min="0.5" max="1" step="0.05"></tf-input>
@@ -4179,6 +4215,7 @@ function renderRecogAnnotateTab(panel, p) {
     </div>
   `;
 
+  keepOnlyLooking(panel, p);
   renderModelPicker();
   byId('ml-studio-annotate-threshold')?.addEventListener('change', (e) => {
     const v = Number(e.detail?.value ?? 0.5);
@@ -4308,7 +4345,7 @@ function renderRecogAnnotateTab(panel, p) {
   }
 
   function imageStatus(im, i) {
-    if (i === S.curIdx) {
+    if (i === S.curIdx && editor) {
       const n = S.boxes.length ? S.boxes.length : (im.ann_count || 0);
       return `${tr('annotate.editing_now')}${n ? ` · ${boxCount(n)}` : ''}`;
     }
@@ -4351,9 +4388,10 @@ function renderRecogAnnotateTab(panel, p) {
       <div class="ml-studio-class-row" data-class="${escapeAttr(c.name)}">
         <span class="c-swatch" style="background:${escapeAttr(c.color)}"></span>
         <span class="c-name">${escapeHtml(c.name)}</span>
-        ${i < 9 ? `<span class="c-key">${i + 1}</span>` : ''}
+        ${i < 9 && editor ? `<span class="c-key">${i + 1}</span>` : ''}
       </div>`).join('')
-      + `<a class="ml-studio-class-add" href="#/ml-studio/${escapeAttr(pid)}?tab=schemat">${sprite('plus')} ${trh('annotate.add_class')}</a>`;
+      + (editor ? `<a class="ml-studio-class-add" href="#/ml-studio/${escapeAttr(pid)}?tab=schemat">${sprite('plus')} ${trh('annotate.add_class')}</a>` : '');
+    if (!editor) return;
     host.querySelectorAll('.ml-studio-class-row').forEach((el) => {
       el.addEventListener('click', () => assignClass(el.getAttribute('data-class')));
     });
@@ -4413,14 +4451,15 @@ function renderRecogAnnotateTab(panel, p) {
       <span class="ml-studio-annotate-pos">${S.curIdx + 1}/${S.images.length}</span>
       <tf-button id="ml-studio-annotate-next" variant="ghost" icon="chevron-right"></tf-button>
       <span class="ml-studio-annotate-filemeta">${escapeHtml(im?.file_name || '')} · ${S.origW}×${S.origH}</span>
-      <div class="ml-studio-annotate-save-group">
+      <div class="ml-studio-annotate-save-group" data-editor-only>
         <tf-button id="ml-studio-annotate-save" variant="secondary" icon="download">${trh('annotate.save')}</tf-button>
         <tf-button id="ml-studio-annotate-save-approve" variant="primary" icon="check">${trh('annotate.save_and_approve')}</tf-button>
       </div>`;
     byId('ml-studio-annotate-prev').addEventListener('click', () => maybeLeave(() => selectImage(S.curIdx - 1)));
     byId('ml-studio-annotate-next').addEventListener('click', () => maybeLeave(() => selectImage(S.curIdx + 1)));
-    byId('ml-studio-annotate-save').addEventListener('click', () => saveAnns(false));
-    byId('ml-studio-annotate-save-approve').addEventListener('click', () => saveAnns(true));
+    keepOnlyLooking(tb, p);
+    byId('ml-studio-annotate-save')?.addEventListener('click', () => saveAnns(false));
+    byId('ml-studio-annotate-save-approve')?.addEventListener('click', () => saveAnns(true));
   }
 
   function renderStage(src) {
@@ -4460,15 +4499,16 @@ function renderRecogAnnotateTab(panel, p) {
       const col = catColor(b.category_id); const seld = i === S.sel;
       // Stroke widths are in SCREEN pixels (vector-effect: non-scaling-stroke) so a thin
       // 2px outline stays 2px on any image resolution. Predicted (autolabeled) boxes are
-      // dashed with a confidence label until accepted; confirmed boxes are solid.
+      // dashed with a confidence label until accepted; confirmed boxes are solid. A viewer
+      // gets no corner handles, so the box they clicked is drawn thicker instead.
       const dash = b.predicted ? ' stroke-dasharray="6 4"' : '';
       html += `<rect data-box="${i}" x="${b.x}" y="${b.y}" width="${Math.max(0, b.w)}" height="${Math.max(0, b.h)}"
-        fill="transparent" stroke="${col}" stroke-width="2"${dash} vector-effect="non-scaling-stroke" style="pointer-events:all;cursor:move"/>`;
+        fill="transparent" stroke="${col}" stroke-width="${seld && !editor ? 4 : 2}"${dash} vector-effect="non-scaling-stroke" style="pointer-events:all;cursor:${editor ? 'move' : 'pointer'}"/>`;
       const label = b.predicted && typeof b.score === 'number'
         ? `${catName(b.category_id)} ${b.score.toFixed(2)}`
         : catName(b.category_id);
       html += `<text x="${b.x}" y="${Math.max(hs, b.y - 4)}" fill="${col}" font-size="${Math.max(11, S.origW / 55)}" font-weight="700" style="pointer-events:none">${escapeHtml(label)}</text>`;
-      if (seld) {
+      if (seld && editor) {
         const corners = [[b.x, b.y, 'nw'], [b.x + b.w, b.y, 'ne'], [b.x, b.y + b.h, 'sw'], [b.x + b.w, b.y + b.h, 'se']];
         for (const [cx, cy, h] of corners) {
           html += `<rect class="annot-handle" data-box="${i}" data-handle="${h}" x="${cx - hs / 2}" y="${cy - hs / 2}" width="${hs}" height="${hs}" fill="#fff" stroke="${col}" stroke-width="2" vector-effect="non-scaling-stroke" style="cursor:nwse-resize"/>`;
@@ -4480,7 +4520,14 @@ function renderRecogAnnotateTab(panel, p) {
 
   function onDown(ev) {
     ev.preventDefault();
-    const t = ev.target; const p0 = toOrig(ev);
+    const t = ev.target;
+    if (!editor) {
+      // A viewer clicks a box to read its class and attributes.
+      S.sel = t.hasAttribute?.('data-box') ? Number(t.getAttribute('data-box')) : -1;
+      drawBoxes(); renderAttrPanel();
+      return;
+    }
+    const p0 = toOrig(ev);
     if (t.classList && t.classList.contains('annot-handle')) {
       S.sel = Number(t.getAttribute('data-box'));
       S.drag = { mode: 'resize', handle: t.getAttribute('data-handle'), orig: { ...S.boxes[S.sel] } };
@@ -4537,7 +4584,7 @@ function renderRecogAnnotateTab(panel, p) {
     const host = byId('ml-studio-annotate-attrs-body');
     if (!host) return;
     if (S.sel < 0 || !S.boxes[S.sel]) {
-      host.innerHTML = `<p class="ml-studio-annotate-card-note">${trh('annotate.select_box_hint')}</p>`;
+      host.innerHTML = `<p class="ml-studio-annotate-card-note">${trh(editor ? 'annotate.select_box_hint' : 'annotate.select_box_view')}</p>`;
       return;
     }
     const box = S.boxes[S.sel];
@@ -4551,11 +4598,12 @@ function renderRecogAnnotateTab(panel, p) {
       <div class="ml-studio-annotate-attr-head">
         <span class="c-swatch" style="background:${escapeAttr(swatch)}"></span>
         <span>${trh('annotate.box_prefix')} <strong>${escapeHtml(catName(box.category_id))}</strong>${box.predicted ? ` <tf-chip status="warning" label="${trh('annotate.prediction')}"></tf-chip>` : ''}</span>
-        <tf-button id="ml-studio-annotate-del" variant="ghost" icon="trash" class="ml-studio-annotate-attr-del"></tf-button>
+        <tf-button id="ml-studio-annotate-del" variant="ghost" icon="trash" class="ml-studio-annotate-attr-del" data-editor-only></tf-button>
       </div>
-      <tf-select id="ml-studio-annot-cat" label="${trh('annotate.box_class')}">${catOpts}</tf-select>
+      <tf-select id="ml-studio-annot-cat" label="${trh('annotate.box_class')}" data-editor-only>${catOpts}</tf-select>
       <div class="ml-studio-annotate-attr-fields">${fieldsHtml}</div>
-      <tf-button id="ml-studio-annotate-confirm" variant="primary" icon="check" class="ml-studio-annotate-confirm">${trh('annotate.confirm_box')}</tf-button>`;
+      <tf-button id="ml-studio-annotate-confirm" variant="primary" icon="check" class="ml-studio-annotate-confirm" data-editor-only>${trh('annotate.confirm_box')}</tf-button>`;
+    keepOnlyLooking(host, p);
     byId('ml-studio-annot-cat')?.addEventListener('change', (e) => {
       const v = Number(e.detail?.value ?? box.category_id);
       box.category_id = v; box.attributes = {}; S.dirty = true; drawBoxes(); renderAttrPanel();
@@ -4575,21 +4623,22 @@ function renderRecogAnnotateTab(panel, p) {
   function recogAttrFieldHtml(a, ai, box) {
     const v = box.attributes?.[a.name] ?? '';
     const typeBadge = `<span class="ml-studio-annotate-attr-type ${escapeAttr(a.type)}">${escapeHtml(recogAttrTypeLabel(a.type))}</span>`;
+    const locked = editor ? '' : ' disabled';
     let field = '';
     if (a.type === 'list') {
       const opts = (a.list?.values || []).map((o) => `<option value="${escapeAttr(o)}"${o === v ? ' selected' : ''}>${escapeHtml(o)}</option>`).join('');
-      field = `<tf-select data-attr="${escapeAttr(a.name)}"><option value="">-</option>${opts}</tf-select>`;
+      field = `<tf-select data-attr="${escapeAttr(a.name)}"${locked}><option value="">-</option>${opts}</tf-select>`;
     } else if (a.type === 'classifier') {
       const opts = (a.classifier?.values || []).map((o) => `<option value="${escapeAttr(o)}"${o === v ? ' selected' : ''}>${escapeHtml(o)}</option>`).join('');
-      field = `<tf-select data-attr="${escapeAttr(a.name)}"><option value="">-</option>${opts}</tf-select>`;
+      field = `<tf-select data-attr="${escapeAttr(a.name)}"${locked}><option value="">-</option>${opts}</tf-select>`;
     } else if (a.type === 'number') {
       const n = a.number || {};
       const minA = n.min != null && n.min !== '' ? ` min="${escapeAttr(n.min)}"` : '';
       const maxA = n.max != null && n.max !== '' ? ` max="${escapeAttr(n.max)}"` : '';
       const unit = n.unit ? ` <span class="ml-studio-annotate-attr-unit">${escapeHtml(n.unit)}</span>` : '';
-      field = `<tf-input type="number" data-attr="${escapeAttr(a.name)}" value="${escapeAttr(v)}"${minA}${maxA}></tf-input>${unit}`;
+      field = `<tf-input type="number" data-attr="${escapeAttr(a.name)}" value="${escapeAttr(v)}"${minA}${maxA}${locked}></tf-input>${unit}`;
     } else { // text + ocr
-      field = `<tf-input data-attr="${escapeAttr(a.name)}" value="${escapeAttr(v)}"></tf-input>`;
+      field = `<tf-input data-attr="${escapeAttr(a.name)}" value="${escapeAttr(v)}"${locked}></tf-input>`;
     }
     const lookup = a.type === 'ocr' ? `<div class="ml-studio-annotate-attr-lookup" data-lookup="${escapeAttr(a.name)}"></div>` : '';
     return `
@@ -4668,7 +4717,7 @@ function renderRecogAnnotateTab(panel, p) {
   // Skróty klawiszowe: Delete usuwa zaznaczoną ramkę, 1-9 przypisuje klasę.
   // Ignorowane gdy fokus jest w polu formularza (wpisywanie wartości atrybutu).
   const keyHandler = (e) => {
-    if (!byId('annot-svg')) return;
+    if (!editor || !byId('annot-svg')) return;
     const tag = (e.target?.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel >= 0) {
@@ -4787,6 +4836,7 @@ function recogAttrSummary(attr) {
 
 function renderRecogSchemaTab(panel, p, { selectTab }) {
   const pid = projectId(p);
+  const editor = canEditProject(p);
   // Stan edytora schematu - żyje w domknięciu zakładki. `classes` jest in-memory
   // do zapisu; `selected` to indeks wybranej klasy; `dicts`/`models` to cache
   // zasobów backendu; `adding` przechowuje roboczy stan formularza atrybutu.
@@ -4798,7 +4848,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
 
   panel.innerHTML = `
     <div class="ml-studio-schema">
-      <div class="ml-studio-schema-toolbar">
+      <div class="ml-studio-schema-toolbar" data-editor-only>
         <span class="ml-studio-schema-toolbar-hint" id="ml-studio-schema-dirty"></span>
         <tf-button variant="primary" icon="download" id="ml-studio-schema-save">${trh('schema.save')}</tf-button>
       </div>
@@ -4806,15 +4856,17 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
         <aside class="ml-studio-schema-classes">
           <div class="ml-studio-schema-classes-head" id="ml-studio-schema-classes-head">${trh('schema.classes_count', { count: 0 })}</div>
           <div id="ml-studio-schema-class-list"></div>
-          <button type="button" class="ml-studio-schema-add-class" id="ml-studio-schema-add-class">
+          <button type="button" class="ml-studio-schema-add-class" id="ml-studio-schema-add-class" data-editor-only>
             ${sprite('plus')} ${trh('schema.add_class')}
           </button>
-          <p class="ml-studio-schema-classes-note">${trh('schema.add_class_note')}</p>
+          <p class="ml-studio-schema-classes-note" data-editor-only>${trh('schema.add_class_note')}</p>
         </aside>
         <div class="ml-studio-schema-editor" id="ml-studio-schema-editor"></div>
       </div>
     </div>
   `;
+
+  keepOnlyLooking(panel, p);
 
   const markDirty = () => {
     S.dirty = true;
@@ -4853,7 +4905,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'grid-2x2');
       empty.setAttribute('title', tr('schema.empty'));
-      empty.setAttribute('message', tr('schema.empty_message'));
+      empty.setAttribute('message', tr(editor ? 'schema.empty_message' : 'schema.empty_view'));
       host.appendChild(empty);
       return;
     }
@@ -4872,9 +4924,9 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
             <span class="ml-studio-schema-class-swatch" style="background:${escapeAttr(c.color)}"></span>
             ${trh('schema.class_prefix')} <span class="mono" style="color:var(--accent-2)">${escapeHtml(c.name)}</span>
           </div>
-          <tf-button variant="danger" icon="trash" id="ml-studio-schema-del-class">${trh('schema.delete_class')}</tf-button>
+          <tf-button variant="danger" icon="trash" id="ml-studio-schema-del-class" data-editor-only>${trh('schema.delete_class')}</tf-button>
         </div>
-        <div class="ml-studio-schema-class-props">
+        <div class="ml-studio-schema-class-props" data-editor-only>
           <tf-input id="ml-studio-schema-class-name" class="mono" label="${trh('schema.class_name')}" value="${escapeAttr(c.name)}"
                     hint="${trh('schema.class_name_hint')}"></tf-input>
           <div class="ml-studio-schema-field">
@@ -4895,13 +4947,14 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
           <div class="ml-studio-schema-editor-title">${sprite('list')} ${trh('schema.attrs_title')}
             <span class="text-3" style="font-weight:400">${trh('schema.attrs_sub')}</span>
           </div>
-          <tf-button variant="outline" icon="plus" id="ml-studio-schema-add-attr">${trh('schema.add_attr')}</tf-button>
+          <tf-button variant="outline" icon="plus" id="ml-studio-schema-add-attr" data-editor-only>${trh('schema.add_attr')}</tf-button>
         </div>
         <div id="ml-studio-schema-attr-list">${attrRows}</div>
         <div id="ml-studio-schema-attr-form"></div>
       </section>
     `;
 
+    keepOnlyLooking(host, p);
     byId('ml-studio-schema-del-class')?.addEventListener('click', () => {
       if (!confirm(tr('schema.delete_class_confirm', { name: c.name }))) return;
       S.classes.splice(S.selected, 1);
@@ -4968,7 +5021,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
         <div class="ml-studio-attr-head">
           <span class="ml-studio-attr-name">${escapeHtml(a.name)}</span>
           <span class="ml-studio-attr-type-badge ${escapeAttr(a.type)}">${sprite(typeMeta.icon)}${trh(typeMeta.labelKey)}</span>
-          <span class="ml-studio-attr-actions">
+          <span class="ml-studio-attr-actions" data-editor-only>
             <tf-button variant="ghost" icon="trash" data-attr-del="${ai}" aria-label="${trh('schema.delete_attr')}"></tf-button>
           </span>
         </div>
@@ -5354,7 +5407,8 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
   });
 
   (async () => {
-    await Promise.all([loadDicts(), loadModels()]);
+    // The model lists feed the form of a new attribute.
+    await Promise.all([loadDicts(), editor ? loadModels() : null]);
     let schema = {};
     try {
       const resp = await ApiBinary.one('mlStudioSchemaGetRequest', { projectId: pid });
@@ -5439,11 +5493,47 @@ function liveOptsForKind(kind, selectTab) {
   return { selectTab, liveTitle: tr('train.live_detection') };
 }
 
+// The training that is running right now, or null.
+async function activeRun(pid) {
+  try {
+    const resp = await ApiBinary.one('mlStudioTrainingRunsListRequest', { projectId: pid });
+    const runs = Array.isArray(resp.runs) ? resp.runs : [];
+    return runs.find((r) => ACTIVE_RUN_STATUSES.includes(String(r.status || ''))) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+// What a viewer gets in the "Trening" tab: a running training live, without the
+// form that starts one and without the button that stops it.
+async function watchRecogTraining(panel, p, { selectTab, focusRunId, focusKind }) {
+  panel.innerHTML = '<div class="ml-studio-ft"><div id="ml-studio-recog-live"></div></div>';
+  const live = byId('ml-studio-recog-live');
+  const active = focusRunId ? null : await activeRun(projectId(p));
+  // The user may have left the tab in the meantime.
+  if (!live?.isConnected) return;
+  const runId = focusRunId || active?.runId;
+  if (runId) {
+    const kind = focusRunId ? focusKind : runKind(active);
+    startRecogLive(live, runId, { ...liveOptsForKind(kind, selectTab), cancellable: false });
+    return;
+  }
+  const empty = document.createElement('tf-empty-state');
+  empty.setAttribute('icon', 'brain');
+  empty.setAttribute('title', tr('train.idle_title'));
+  empty.setAttribute('message', tr('train.idle_message'));
+  live.appendChild(empty);
+}
+
 // Zakładka "Trening" dla recognition: wybór CELU (detekcja / klasyfikator / OCR)
 // wyprowadzonego ze schematu projektu, potem wybór datasetu + wariantu +
 // hiperparametry + start treningu. Po starcie przechodzi w widok LIVE.
 function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind = '' } = {}) {
   const pid = projectId(p);
+  if (!canEditProject(p)) {
+    void watchRecogTraining(panel, p, { selectTab, focusRunId, focusKind });
+    return;
+  }
   const cfg = getRecogCfg(pid);
   // Cele wyprowadzone ze schematu; wypełniane asynchronicznie. Do czasu wczytania
   // dostępna jest tylko detekcja (zawsze obecna).
@@ -5492,12 +5582,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
   // Wyjście z zakładki nie zabija joba, więc bez tego powrót pokazywałby formularz
   // startu i podglądu trwającego treningu nie dałoby się już otworzyć.
   (async () => {
-    let active = null;
-    try {
-      const resp = await ApiBinary.one('mlStudioTrainingRunsListRequest', { projectId: pid });
-      const runs = Array.isArray(resp.runs) ? resp.runs : [];
-      active = runs.find((r) => ACTIVE_RUN_STATUSES.includes(String(r.status || '')));
-    } catch (_) { active = null; }
+    const active = await activeRun(pid);
     if (!active) return;
     const setup = byId('ml-studio-recog-setup');
     // Użytkownik mógł w tym czasie wystartować własny trening - wtedy widok live
@@ -6032,7 +6117,7 @@ function stageLabel(stage) {
   return STAGE_LABEL_KEY[s] ? tr(STAGE_LABEL_KEY[s]) : stage;
 }
 
-function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', statusRequest = 'mlStudioRecogTrainStatusRequest', liveTitle = '', metricKey = '', extraMetrics = [] } = {}) {
+function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', statusRequest = 'mlStudioRecogTrainStatusRequest', liveTitle = '', metricKey = '', extraMetrics = [], cancellable = true } = {}) {
   if (!host) return;
   stopFtPolling();
   // Klasyfikator raportuje przez generyczny status (curve:[{epoch,metricName,value}])
@@ -6044,7 +6129,7 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       <div class="ml-studio-data-head">${sprite('cpu')} ${escapeHtml(headTitle)}
         <span class="ml-studio-ft-status" id="ml-studio-recog-badge"><tf-badge tone="warning" value="${trh('train.badge_running')}"></tf-badge></span>
         <span class="tf-toolbar-spacer"></span>
-        <tf-button variant="danger" icon="close" id="ml-studio-recog-cancel">${trh('train.cancel')}</tf-button>
+        ${cancellable ? `<tf-button variant="danger" icon="close" id="ml-studio-recog-cancel">${trh('train.cancel')}</tf-button>` : ''}
       </div>
       <div class="ml-studio-ft-progress">
         <div class="ml-studio-ft-progress-meta" id="ml-studio-recog-meta">${trh('train.epoch_n', { epoch: 0 })}</div>
@@ -6554,6 +6639,7 @@ function frameworkLabel(fw) {
 
 function renderModelsTab(panel, p) {
   const pid = projectId(p);
+  const editor = canEditProject(p);
   panel.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
   ApiBinary.one('mlStudioModelsListRequest', { projectId: pid })
     .then((resp) => {
@@ -6636,7 +6722,7 @@ function renderModelsTab(panel, p) {
       });
       // Per-wierszowy builder akcji tf-table: zwraca realny Element z własnym
       // handlerem klika - działa w shadow DOM (delegacja z light DOM by nie złapała).
-      table.rowActions = (row, idx, currentRow) => {
+      if (editor) table.rowActions = (row, idx, currentRow) => {
         if (!row) return null;
         // Handlers must read the row that occupies this slot at event time: an
         // identical-markup actions cell is kept across re-renders, so `row` can
@@ -6754,16 +6840,18 @@ function renderModelsTab(panel, p) {
 // przez silnik onnx-cv w pipeline'ach kamer). Rejestr jest wspólny dla całej
 // organizacji; publikacja z tabeli modeli powyżej dodaje tu wiersz.
 function renderVisionRegistrySection(panel, p) {
+  const editor = canEditProject(p);
   const card = document.createElement('div');
   card.className = 'ml-studio-section-card';
   card.innerHTML = `
     <div class="ml-studio-section-card-head">
       <div class="title">${sprite('eye')} ${trh('vision.title')} <span class="ml-studio-section-sub">${trh('vision.sub')}</span></div>
-      <tf-button size="sm" variant="ghost" icon="share" data-vision-share>${trh('vision.share')}</tf-button>
+      <tf-button size="sm" variant="ghost" icon="share" data-vision-share data-editor-only>${trh('vision.share')}</tf-button>
     </div>
     <div data-vision-registry-body></div>
   `;
   panel.appendChild(card);
+  keepOnlyLooking(card, p);
   card.querySelector('[data-vision-share]')?.addEventListener('click', openVisionShareModal);
   const body = card.querySelector('[data-vision-registry-body]');
 
@@ -6774,7 +6862,7 @@ function renderVisionRegistrySection(panel, p) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'eye');
         empty.setAttribute('title', tr('vision.empty'));
-        empty.setAttribute('message', tr('vision.empty_message'));
+        empty.setAttribute('message', tr(editor ? 'vision.empty_message' : 'vision.empty_view'));
         body.appendChild(empty);
         return;
       }
@@ -6795,7 +6883,7 @@ function renderVisionRegistrySection(panel, p) {
         createdAt: formatRelative(m.createdAt),
         _modelName: String(m.modelName ?? ''),
       }));
-      table.rowActions = (row, idx, currentRow) => {
+      if (editor) table.rowActions = (row, idx, currentRow) => {
         if (!row) return null;
         // Read the row occupying this slot at event time - an identical-markup
         // actions cell survives re-renders, so `row` may point at a stale model.
@@ -8371,7 +8459,7 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'brain');
         empty.setAttribute('title', tr('runs.empty'));
-        empty.setAttribute('message', tr('runs.empty_message'));
+        empty.setAttribute('message', tr(canEditProject(p) ? 'runs.empty_message' : 'runs.empty_view'));
         panel.appendChild(empty);
         return;
       }
@@ -8413,7 +8501,7 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
         const actions = activeRun
           ? `<div class="tf-toolbar" style="gap:6px;margin:0">
                <tf-button variant="outline" size="sm" icon="cpu" data-live="${escapeAttr(runId)}">${escapeHtml(I18n.t('common.preview'))}</tf-button>
-               <tf-button variant="danger" size="sm" icon="close" data-cancel="${escapeAttr(runId)}">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+               ${canEditProject(p) ? `<tf-button variant="danger" size="sm" icon="close" data-cancel="${escapeAttr(runId)}">${escapeHtml(I18n.t('common.cancel'))}</tf-button>` : ''}
              </div>`
           : '';
         return {

@@ -713,6 +713,7 @@ pub(crate) fn executor_error_to_core(
             backend,
             retry_after_ms,
         },
+        ExecutorError::ToolsUnsupported => CoreError::ToolsUnsupported,
         ExecutorError::FlowFailed { model, error } => flow_error_to_core(&error, &model),
         ExecutorError::AllCandidatesFailed { .. } => CoreError::AllBackendsUnavailable {
             model_name: model.to_owned(),

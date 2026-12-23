@@ -4,7 +4,9 @@
 # Opis: vLLM w trybie generacyjnym chat z obsluga obrazow (Qwen3-VL),
 #       direct-http (bez sidecara). vLLM laduje multimodalny model i serwuje
 #       /v1/chat/completions dla tekstu i obrazow. Flagi --trust-remote-code
-#       oraz --limit-mm-per-prompt wlaczaja sciezke obrazow w vLLM. vLLM bind
+#       oraz --limit-mm-per-prompt wlaczaja sciezke obrazow w vLLM. Without the
+#       two tool-call flags vLLM refuses every request that offers tools, and
+#       Chat always does; Qwen3-VL writes its calls in the hermes format. vLLM bind
 #       0.0.0.0:$PORT i biegnie jako PID1.
 # =============================================================================
 
@@ -61,5 +63,7 @@ exec vllm serve "$MODEL" \
   --port "$VLLM_PORT" \
   --trust-remote-code \
   --limit-mm-per-prompt "{\"image\": ${MM_IMAGE_LIMIT}}" \
+  --enable-auto-tool-choice \
+  --tool-call-parser hermes \
   --served-model-name "${SERVED_MODEL_NAME:-$MODEL}" \
   "${ENGINE_ARGS[@]}"

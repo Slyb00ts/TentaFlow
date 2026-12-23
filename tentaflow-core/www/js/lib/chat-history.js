@@ -33,10 +33,10 @@ function read(key) {
 // say how its stream ended, `late` that the answer was stored before the stop. The rest is what
 // the server knows: `unsaved` - the model will not see the exchange, `unsent` - the question
 // never got there, `withheld` - a document of the answer may no longer be read, `past` - the
-// question cannot be executed again.
+// question cannot be executed again. `withoutTools` says the model answered without tools.
 const ANSWER = [
   'text', 'documents', 'perf', 'runId', 'turnId', 'ts', 'via', 'failed', 'stopped', 'late',
-  'unsaved', 'unsent', 'withheld', 'past',
+  'unsaved', 'unsent', 'withheld', 'past', 'withoutTools',
 ];
 
 /** Empties an answer to be written again; what it was stays beside it until the new one is confirmed. */
@@ -118,7 +118,7 @@ export function applyTurn(msg, { state, answer }) {
     // Another window asked the same question again.
     if (previous) msg.repeat = { ...outcomeOf(msg), other: true };
     else delete msg.repeat;
-    Object.assign(msg, { turnId: standing, runId: undefined, perf: undefined, late: undefined });
+    Object.assign(msg, { turnId: standing, runId: undefined, perf: undefined, late: undefined, withoutTools: undefined });
   } else if (stopped) {
     msg.late = true;
   }

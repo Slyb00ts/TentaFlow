@@ -6621,10 +6621,10 @@ pub async fn deploy_vllm_recommend(
 ) -> Result<MessageBody, ProtocolError> {
     use crate::deploy::vram_calculator::{
         analyze_gpu_compatibility, analyze_gpu_compatibility_llamacpp, auto_fit_config,
-        build_llamacpp_args_string, build_vllm_args_string, estimate_vram, fetch_gguf_spec,
-        fetch_hf_config, fetch_safetensors_total_size, max_concurrent_seqs_for_budget,
-        max_context_for_budget, parse_hf_config_with_override, AutoFitOutcome, AutoFitRequest,
-        DeployEngine,
+        build_llamacpp_args_string, build_vllm_args_string, estimate_vram, fetch_chat_template,
+        fetch_gguf_spec, fetch_hf_config, fetch_safetensors_total_size,
+        max_concurrent_seqs_for_budget, max_context_for_budget, parse_hf_config_with_override,
+        AutoFitOutcome, AutoFitRequest, DeployEngine,
     };
 
     let payload = match req {
@@ -6810,8 +6810,31 @@ pub async fn deploy_vllm_recommend(
     // odrzuca `--max-model-len` i pada na starcie).
     use crate::deploy::launch_dialect::{self, DeployMethod, Dialect};
     let dialect = launch_dialect::dialect_for(eng_norm.as_deref().unwrap_or("vllm"));
+    use crate::deploy::vllm_recipes::{self, RecipeMatch};
+    let family_defaults = || {
+        vllm_recipes::resolve_for_architecture(
+            &spec.architectures,
+            &spec.model_type,
+            spec.has_vision,
+        )
+    };
     let recommended_vllm_args = if dialect == Dialect::Sglang {
-        launch_dialect::build_args(Dialect::Sglang, &spec, &applied_input).join(" ")
+        let mut args = launch_dialect::build_args(Dialect::Sglang, &spec, &applied_input);
+        let recipe = vllm_recipes::resolve_embedded(&payload.model).map(|(entry, _)| entry);
+        let template = match &recipe {
+            Some(recipe) if vllm_recipes::settles_tool_calls(recipe) => None,
+            _ => fetch_chat_template(&client, &payload.model, hf_token.as_deref()).await,
+        };
+        let entry =
+            vllm_recipes::complete_tool_flags(recipe, family_defaults(), template.as_deref());
+        if let Some(parser) = entry
+            .as_ref()
+            .and_then(|entry| vllm_recipes::flag_value(&entry.base_argv, "--tool-call-parser"))
+            .and_then(launch_dialect::sglang_tool_parser)
+        {
+            args.extend(["--tool-call-parser".to_string(), parser.to_string()]);
+        }
+        args.join(" ")
     } else {
         match engine {
             DeployEngine::LlamaCpp => build_llamacpp_args_string(&spec, &applied_input),
@@ -6825,7 +6848,6 @@ pub async fn deploy_vllm_recommend(
                 // Cascade: exact embedded → live exact → embedded with packaging
                 // suffixes stripped → architecture-family defaults, so quantized
                 // community repacks (NVFP4/FP8/AWQ) still get parser flags.
-                use crate::deploy::vllm_recipes::{self, RecipeMatch};
                 let embedded = vllm_recipes::resolve_embedded(&payload.model);
                 let entry = match embedded {
                     Some((e, RecipeMatch::Exact)) => {
@@ -6847,24 +6869,19 @@ pub async fn deploy_vllm_recommend(
                                 );
                                 Some(e)
                             }
-                            None => {
-                                let arch = vllm_recipes::resolve_for_architecture(
-                                    &spec.architectures,
-                                    &spec.model_type,
-                                    spec.has_vision,
-                                );
-                                if let Some(e) = &arch {
-                                    tracing::debug!(
-                                        model = %payload.model,
-                                        recipe = %e.hf_id,
-                                        "vllm recipe: architecture-family defaults"
-                                    );
-                                }
-                                arch
-                            }
+                            None => None,
                         },
                     },
                 };
+                let template = match &entry {
+                    Some(recipe) if vllm_recipes::settles_tool_calls(recipe) => None,
+                    _ => fetch_chat_template(&client, &payload.model, hf_token.as_deref()).await,
+                };
+                let entry = vllm_recipes::complete_tool_flags(
+                    entry,
+                    family_defaults(),
+                    template.as_deref(),
+                );
                 if let Some(entry) = entry {
                     let family = payload
                         .gpus
@@ -6886,7 +6903,7 @@ pub async fn deploy_vllm_recommend(
                         toks = crate::deploy::python_venv::dedup_cli_args_last_wins(toks);
                         base = toks.join(" ");
                         recommended_env = renv;
-                        recipe_applied = Some(entry.hf_id.clone());
+                        recipe_applied = Some(entry.hf_id.clone()).filter(|id| !id.is_empty());
                     }
                 }
                 // Rodzina gemma-4 w NVFP4: vLLM potrzebuje jawnych flag tool-callingu
@@ -6982,26 +6999,16 @@ pub async fn deploy_vllm_recommend(
         warnings.push(w.clone());
     }
 
-    // A vLLM deploy that cannot call tools is the quietest failure this product
-    // has: the server accepts the `tools` field, answers with prose, logs
-    // nothing, and every agent on that model looks like a model too weak to use
-    // its tools. The recipe carries the parser for 181 of 283 models; anything
-    // outside the snapshot (a private fine-tune, a repo newer than the refresh)
-    // gets none. Say so where the operator is already looking, at deploy time,
-    // rather than leaving it to be discovered from an agent that never acts.
-    if matches!(engine, DeployEngine::Vllm) {
-        let argv: Vec<String> = recommended_vllm_args
-            .split_whitespace()
-            .map(String::from)
-            .collect();
-        if let Some(reason) = crate::deploy::vllm_recipes::tool_calling_gap(&argv) {
-            warnings.push(format!(
-                "Ten model nie będzie wywoływał narzędzi: {reason}. \
-                 Agenci dostaną odpowiedzi tekstowe zamiast wywołań. \
-                 Dodaj `--tool-call-parser <parser> --enable-auto-tool-choice` w argumentach \
-                 (dla rodziny Qwen zwykle `hermes`, dla wariantów coder `qwen3_coder`)."
-            ));
-        }
+    // Said at deploy time, where the operator is already looking: a chat with
+    // such a model answers without its tools, and an agent cannot act at all.
+    if matches!(dialect, Dialect::Vllm | Dialect::Sglang)
+        && !recommended_vllm_args.contains("--tool-call-parser")
+    {
+        warnings.push(
+            "Ten model będzie odpowiadał bez narzędzi: nie obsługuje ich albo nie wiadomo, \
+             w jakiej postaci je wywołuje. Agenci na tym modelu nie wykonają żadnej czynności."
+                .to_string(),
+        );
     }
 
     let model_spec = tentaflow_protocol::DeployVllmModelSpecSummary {

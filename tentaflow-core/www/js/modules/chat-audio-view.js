@@ -9,6 +9,7 @@ import { escapeHtml } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { extractPlainText } from '/js/lib/md-lite.js';
 import { splitWords, wordOffsets, chunkRange } from '/js/lib/chat-transcript.js';
+import { withoutToolsNote } from '/js/lib/tools-note.js';
 
 const WAVE_BARS = 34;
 // Older turns are not worth re-rendering on every delta.
@@ -133,7 +134,7 @@ export function createAudioView(host, handlers) {
     } else {
       body = escapeHtml(plain);
     }
-    return `<div class="tr-item bot${now ? ' now' : ''}" data-msg="${msg.id}">${whoMarkup('assistant', msg.ts)}<div class="text">${body}</div></div>`;
+    return `<div class="tr-item bot${now ? ' now' : ''}" data-msg="${msg.id}">${whoMarkup('assistant', msg.ts)}<div class="text">${body}</div>${withoutToolsNote(msg)}</div>`;
   }
 
   function userItem(msg) {

@@ -267,6 +267,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
                                     finish_reason: chunk.finish_reason,
                                     model: chunk.model,
                                     error: chunk.error,
+                                    tools_unavailable: chunk.tools_unavailable,
                                 };
                                 return Some((
                                     Ok(EnvelopeDelta::Llm(out_chunk)),
@@ -294,6 +295,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
                                     finish_reason: chunk.finish_reason,
                                     model: chunk.model,
                                     error: chunk.error,
+                                    tools_unavailable: chunk.tools_unavailable,
                                 };
                                 return Some((
                                     Ok(EnvelopeDelta::Llm(tail)),

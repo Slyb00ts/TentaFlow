@@ -1026,6 +1026,7 @@ pub mod test_support {
                 tool_calls: Vec::new(),
                 audio: None,
                 model: None,
+                tools_unavailable: false,
             })
         }
         async fn stream_chat(

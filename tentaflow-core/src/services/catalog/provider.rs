@@ -307,6 +307,15 @@ fn build_service_model_entries(
                 }
             }
 
+            // A model from outside the manifest's list says so itself.
+            if model
+                .capabilities
+                .iter()
+                .any(|c| c == super::IMAGE_INPUT_CAPABILITY)
+            {
+                svc_inputs.insert(InputModality::Image);
+            }
+
             // Entry-level union - keeps `/v1/models` and the catalog
             // overview showing the full set across instances.
             surfaces_by_name
@@ -942,5 +951,52 @@ mod tests {
              MODALITY_PASSTHROUGH_NODE_TYPES",
             unhandled
         );
+    }
+    /// What the catalog says a model takes, after a deploy with `config`.
+    fn inputs_of_deployed(engine_id: &str, config: serde_json::Value) -> Vec<InputModality> {
+        use crate::services_repo::services::{DeployMethod, NewService, ServiceStatus};
+        let pool = fresh_db();
+        let manifest = crate::services::manifest::registry()
+            .by_id(engine_id)
+            .unwrap();
+        let mut service = NewService::minimal(
+            engine_id,
+            DeployMethod::NativePythonBundle,
+            crate::services::transport::Transport::HttpDirect,
+        );
+        service.category = "llm".into();
+        service.status = ServiceStatus::Running;
+        {
+            let conn = pool.write().unwrap();
+            let service_id = crate::services_repo::services::insert(&conn, &service).unwrap();
+            for mut model in crate::services::deploy::models_from_manifest(manifest, &config) {
+                model.service_id = service_id;
+                crate::services_repo::models::insert(&conn, &model).unwrap();
+            }
+        }
+        let registry = MeshServicesRegistry::new();
+        registry.replace_local(
+            "node".to_string(),
+            crate::services::snapshot_builder::build_local_snapshot(&pool, "node").unwrap(),
+        );
+        let provider = CatalogProvider::new();
+        provider.rebuild(&registry, &pool).unwrap();
+        provider.snapshot().entries[0].input_modalities.clone()
+    }
+
+    // Regression: only models of the engine's own list were known to read
+    // images, one taken straight from Hugging Face was "not found" for them.
+    #[test]
+    fn a_model_from_outside_the_list_reads_images_when_its_own_data_says_so() {
+        for engine in ["vllm", "sglang"] {
+            let repo = "HuggingFaceTB/SmolVLM-256M-Instruct";
+            let images = serde_json::json!({ "model_repo": repo, "model_takes_images": true });
+            assert_eq!(
+                inputs_of_deployed(engine, images),
+                [InputModality::Text, InputModality::Image]
+            );
+            let text = serde_json::json!({ "model_repo": repo, "model_takes_images": false });
+            assert_eq!(inputs_of_deployed(engine, text), [InputModality::Text]);
+        }
     }
 }

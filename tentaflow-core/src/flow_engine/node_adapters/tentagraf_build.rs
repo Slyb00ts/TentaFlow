@@ -434,6 +434,7 @@ mod tests {
                     usage: TokenUsage::default(),
                     finish_reason: FinishReason::Stop,
                     tool_calls: Vec::new(),
+                    tools_unavailable: false,
                 });
             }
             let fragment = user.split("<<<FRAGMENT>>>").nth(1).unwrap_or_default();
@@ -462,6 +463,7 @@ mod tests {
                 usage: TokenUsage::default(),
                 finish_reason: FinishReason::Stop,
                 tool_calls: Vec::new(),
+                tools_unavailable: false,
             })
         }
 

@@ -266,6 +266,40 @@ pub(crate) fn strip_hf_token(user_config: &serde_json::Value) -> serde_json::Val
     sanitized
 }
 
+/// Config key noted by `deploy` for a model taken straight from Hugging Face:
+/// whether it reads images. Never trusted from the request, always overwritten.
+const TAKES_IMAGES_CONFIG_KEY: &str = "model_takes_images";
+
+/// The repo of a chat model the manifest does not list, for an engine that
+/// serves whatever input the model has. A listed model declares its input in the
+/// manifest; the other engines serve such a model as text, whatever it is.
+fn unlisted_model_repo(
+    manifest: &ServiceManifest,
+    user_config: &serde_json::Value,
+) -> Option<String> {
+    use crate::deploy::launch_dialect::{dialect_for, Dialect};
+    let serves_images = matches!(
+        dialect_for(&manifest.engine.id),
+        Dialect::Vllm | Dialect::Sglang
+    );
+    if !serves_images || manifest.engine.category != crate::services::manifest::Category::Llm {
+        return None;
+    }
+    let repo = user_config.get("model_repo")?.as_str()?.trim();
+    let listed = manifest.model_presets.iter().any(|p| p.repo == repo);
+    (!repo.is_empty() && !listed).then(|| repo.to_string())
+}
+
+/// Reads the answer from the model's own `config.json`.
+async fn model_takes_images(repo: &str, hf_token: Option<&str>) -> anyhow::Result<bool> {
+    use crate::deploy::vram_calculator::{fetch_hf_config, parse_hf_config_with_override};
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()?;
+    let config = fetch_hf_config(&client, repo, hf_token).await?;
+    Ok(parse_hf_config_with_override(&config, repo, None)?.has_vision)
+}
+
 /// Config key the deploy wizard fills with a client-side suggested container
 /// name (`tentaflow-<engine>-<random>`). No deploy path honours it: the runtime
 /// name is derived as `tentaflow-<engine>-<host_port>` when the container is
@@ -574,8 +608,10 @@ pub async fn deploy(
             .flatten()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
-    let sanitized_config = strip_hf_token(user_config);
-    let user_config = &sanitized_config;
+    let mut sanitized_config = strip_hf_token(user_config);
+    if let Some(map) = sanitized_config.as_object_mut() {
+        map.remove(TAKES_IMAGES_CONFIG_KEY);
+    }
     let sink = log_sink.map(|sender| LogSink {
         slug: slug.clone(),
         sender,
@@ -585,9 +621,20 @@ pub async fn deploy(
 
     preset_gpu_gate(
         manifest,
-        user_config,
+        &sanitized_config,
         crate::mesh::gpu_class::local_machine_has,
     )?;
+
+    if let Some(repo) = unlisted_model_repo(manifest, &sanitized_config) {
+        let takes_images = model_takes_images(&repo, hf_token.as_deref()).await;
+        if let (Err(error), Some(s)) = (&takes_images, &sink) {
+            s.info(&format!(
+                "[prepare] could not read the configuration of {repo}, it will take text only: {error}"
+            ));
+        }
+        sanitized_config[TAKES_IMAGES_CONFIG_KEY] = takes_images.unwrap_or(false).into();
+    }
+    let user_config = &sanitized_config;
 
     if let Some(s) = &sink {
         s.info(&format!(
@@ -1603,7 +1650,7 @@ pub(crate) fn models_from_manifest(
     manifest: &ServiceManifest,
     user_config: &serde_json::Value,
 ) -> Vec<NewModel> {
-    let capabilities = format!("[\"{}\"]", manifest.engine.capability_tag());
+    let mut capabilities = format!("[\"{}\"]", manifest.engine.capability_tag());
 
     // Cloud external providers (requires_api_key) are addressed by the real API
     // model id - the preset's `repo` (e.g. "gpt-5.5") - not the catalog preset id
@@ -1630,6 +1677,13 @@ pub(crate) fn models_from_manifest(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        if user_config[TAKES_IMAGES_CONFIG_KEY] == true {
+            capabilities = serde_json::json!([
+                manifest.engine.capability_tag(),
+                crate::services::catalog::IMAGE_INPUT_CAPABILITY,
+            ])
+            .to_string();
+        }
         return vec![NewModel {
             service_id: 0,
             model_name: repo.to_string(),

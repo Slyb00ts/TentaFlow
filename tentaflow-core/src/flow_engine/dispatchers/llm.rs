@@ -126,6 +126,8 @@ pub struct LlmResponse {
     pub audio: Option<LlmAudioOut>,
     /// Model the backend reports it served (the requested name may be an alias).
     pub model: Option<String>,
+    /// The engine refused the offered tools and the model answered without them.
+    pub tools_unavailable: bool,
 }
 
 /// Zadanie audio wyjsciowego.

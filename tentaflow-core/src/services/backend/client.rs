@@ -224,6 +224,16 @@ fn parse_nim_infer_regions(body: &serde_json::Value) -> Vec<tentaflow_protocol::
     regions
 }
 
+/// Whether an engine's error says it takes no tools: vLLM started without a tool
+/// parser, llama.cpp without `--jinja`, Ollama and hosted providers for a model
+/// that cannot call them. None of them has an error code for it.
+fn refuses_tools(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    ["--tool-call-parser", "tools param requires", "support tool"]
+        .iter()
+        .any(|said| error.contains(said))
+}
+
 /// Konwersja liczby JSON na f32 z domyślnym 0.0 (brakujące/nie-liczbowe pole).
 fn json_f32(v: Option<&serde_json::Value>) -> f32 {
     v.and_then(|v| v.as_f64()).unwrap_or(0.0) as f32
@@ -601,11 +611,7 @@ impl BackendClient {
 
         // Sprawdz status code
         if !status.is_success() {
-            // 4xx (client errors) NIE powinny triggerowac circuit breakera
-            if status.is_server_error() {
-                self.circuit_breaker.record_failure();
-            }
-            return Err(self.status_error(status).into());
+            return Err(self.chat_error(response, &body).await.into());
         }
 
         let body = response
@@ -696,10 +702,7 @@ impl BackendClient {
 
         // Sprawdz status code
         if !status.is_success() {
-            if status.is_server_error() {
-                self.circuit_breaker.record_failure();
-            }
-            return Err(self.status_error(status).into());
+            return Err(self.chat_error(response, &body).await.into());
         }
 
         // Konwertuj response na byte stream
@@ -786,6 +789,24 @@ impl BackendClient {
                 source: Some(err.into()),
             }
         }
+    }
+
+    /// The error behind a non-success answer to a chat request `sent`. A refusal
+    /// of tools has its own type, because the caller can ask again without them;
+    /// it says nothing about the engine's health, whatever status it comes with.
+    /// The answer is read only to recognise that refusal and is quoted nowhere: an
+    /// engine may repeat what the request said.
+    async fn chat_error(&self, response: reqwest::Response, sent: &serde_json::Value) -> CoreError {
+        let status = response.status();
+        if sent.get("tools").is_some() && refuses_tools(&response.text().await.unwrap_or_default())
+        {
+            return CoreError::ToolsUnsupported;
+        }
+        // A 4xx is the request being wrong, so the breaker does not count it.
+        if status.is_server_error() {
+            self.circuit_breaker.record_failure();
+        }
+        self.status_error(status)
     }
 
     /// The error for a non-success HTTP status. A 5xx is the backend failing,

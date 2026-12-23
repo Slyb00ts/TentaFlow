@@ -6723,6 +6723,9 @@
     "unavailable": "Le chat est temporairement indisponible. Contactez votre administrateur.",
     "perf_tokens": "tok",
     "perf_decode": "tok/s",
+    "tools_off_title": "Ce modèle répond sans outils",
+    "tools_off_text": "Il ne peut rien chercher ni vérifier par lui-même. Si vous en avez besoin, demandez un autre modèle à l’administrateur.",
+    "tools_off_short": "sans outils",
     "perf_ttft": "TTFT",
     "audio_state_idle": "Appuyez sur le micro pour commencer",
     "audio_state_listen": "J’écoute…",
@@ -7644,6 +7647,7 @@
     "step_iteration": "itération",
     "step_tool": "outil",
     "step_compaction": "compactage du contexte",
+    "step_without_tools": "répond sans outils",
     "step_router": "routeur",
     "step_child": "sous-agent",
     "step_question": "question",
@@ -7690,6 +7694,7 @@
   },
   "ml_studio": {
     "annotate": {
+      "select_box_view": "Cliquez sur une boîte pour voir sa classe et ses attributs.",
       "save": "Enregistrer",
       "save_and_approve": "Enregistrer et valider",
       "approved": "Validé",
@@ -7850,6 +7855,8 @@
       "tab_pending": "Cet onglet est en préparation - la prochaine tranche du module ML Studio y branchera les données et actions pour ce type de projet."
     },
     "ov": {
+      "sc_runs_view": "déroulement et résultats des entraînements",
+      "sc_data_view": "jeux et profil de données",
       "kpi_images": "Photos",
       "kpi_classes": "Classes",
       "kpi_annotated": "Annotées",
@@ -7910,6 +7917,7 @@
     "col_date": "Date",
     "unknown_error": "La cause n'est pas connue.",
     "data": {
+      "empty_view": "Les données du projet sont téléversées par son propriétaire ou un éditeur.",
       "type_categorical": "catégorie",
       "type_integer": "entier",
       "type_float": "décimal",
@@ -7955,6 +7963,8 @@
       "progress": "Étiquetage automatique {done} / {total} (détections : {detections})…"
     },
     "train": {
+      "idle_message": "Lorsque le propriétaire ou un éditeur du projet lance un entraînement, vous voyez ici sa progression en direct. Les entraînements terminés se trouvent dans l’onglet « Entraînements ».",
+      "idle_title": "Aucun entraînement en cours",
       "task_regression": "régression",
       "task_classification": "classification",
       "config_title": "Configuration de l’entraînement",
@@ -8109,6 +8119,10 @@
       "real_repeat": "répétitions des échantillons réels"
     },
     "distill": {
+      "view_truncated": "Vous voyez {loaded} lignes sur {total} - seul le début d’un grand jeu de données est affiché.",
+      "view_pending": "Le jeu de données est en cours de création - vous voyez ce qui est déjà prêt.",
+      "view_hint": "Choisissez un jeu de données et chargez-le pour voir les paires qu’il contient.",
+      "view_title": "Aperçu du jeu de données",
       "title": "Génération du jeu de données de distillation",
       "intro": "Rassemblez des QUESTIONS (générées par un modèle à partir d’un objectif ou importées d’un jeu de données) et le TEACHER choisi générera les RÉPONSES. Résultat : des paires (question, réponse) pour entraîner l’élève.",
       "question_source": "Source des questions",
@@ -8315,6 +8329,7 @@
     "col_size": "Taille",
     "soon": "bientôt",
     "schema": {
+      "empty_view": "Les classes que le modèle doit détecter sont ajoutées par le propriétaire ou un éditeur du projet.",
       "type_list": "Liste de choix",
       "type_list_desc": "une des valeurs",
       "type_text": "Texte",
@@ -8456,6 +8471,7 @@
       "load_failed": "Impossible de charger les modèles"
     },
     "vision": {
+      "empty_view": "Lorsque le propriétaire ou un éditeur du projet publie un modèle pour les caméras, il apparaît ici.",
       "set_adr_reader": "Définir comme lecteur ADR",
       "publish_to_cameras": "Publier pour les caméras",
       "title": "Modèles de vision",
@@ -8636,6 +8652,7 @@
       "api_key_required": "Saisissez la clé API."
     },
     "runs": {
+      "empty_view": "Les entraînements lancés par le propriétaire ou un éditeur du projet apparaîtront ici.",
       "empty": "Aucun entraînement",
       "empty_message": "Lancez un entraînement dans l’onglet Entraîner/Entraînement.",
       "sub": "- cliquez sur une ligne pour voir la courbe de loss",
@@ -8696,8 +8713,8 @@
       "col_added_by": "Ajouté par",
       "roles_title": "Ce que permet chaque rôle",
       "role_owner_desc": "Tous les droits + gestion des accès : invite, retire des membres, change les rôles, supprime le projet. Un seul par projet (le créateur).",
-      "role_editor_desc": "Travaille sur le projet : données, schéma, annotation, lancement d’entraînements et export. Ne gère pas les accès.",
-      "role_viewer_desc": "Consultation seule : données, schéma, résultats et modèles. Ne modifie pas les annotations et ne lance pas d’entraînement.",
+      "role_editor_desc": "Travaille sur le projet : données, schéma, annotations et entraînements ; essaie, exporte, déploie et publie pour les caméras les modèles terminés. Ne gère pas les accès.",
+      "role_viewer_desc": "Regarde seulement : données, schéma, annotations, entraînements et modèles. Ne modifie rien, ne lance pas d’entraînement et n’essaie, n’exporte, ne déploie ni ne publie de modèle.",
       "owner_only": "La gestion des accès (invitations, rôles, retrait) est réservée au propriétaire du projet.",
       "invite_title": "Inviter au projet",
       "person": "Personne",
@@ -8784,8 +8801,11 @@
       "unavailable": "Les règles de protection des données n'ont pas pu être vérifiées, l'opération n'a donc pas démarré. Réessayez dans un instant.",
       "not_allowed": "Les règles de protection des données n'autorisent pas cette opération. Vérifiez que vous avez le rôle de propriétaire ou d'éditeur dans le projet et que la copie choisie a été faite pour ce moteur d'entraînement. Si c'est le cas, demandez à la personne qui gère la protection des données d'activer le profil de ce jeu de données.",
       "no_permission": "Votre compte n'a pas l'autorisation ML Studio nécessaire. L'administration peut l'accorder.",
-      "editor_only": "Seuls les rôles de propriétaire ou d'éditeur du projet permettent de le faire. Demandez le rôle d'éditeur dans le projet.",
+      "viewer_only_looks": "Dans ce projet, vous pouvez seulement regarder. Pour y travailler, demandez le rôle d’éditeur à son propriétaire.",
       "owner_only": "Seul le rôle de propriétaire du projet permet de le faire.",
+      "admin_only": "Seul un administrateur peut faire cela.",
+      "no_work_permission": "Votre compte permet seulement de regarder dans ML Studio. Le droit d’y travailler est accordé par un administrateur.",
+      "invite_power_user": "Cette personne ne peut pas être invitée, car son compte permet seulement de regarder dans ML Studio. Demandez à un administrateur de lui donner le droit d’y travailler.",
       "service_off": "Le service « {name} » n'est pas en marche. Démarrez-le dans Services et réessayez.",
       "service_failed": "Le service d'entraînement ne répond pas correctement. Vérifiez dans Services qu'il est en marche et réessayez.",
       "base_unavailable": "La version attribuée du modèle « {name} » n’a pas pu être téléchargée. Vérifiez la connexion à Hugging Face, votre accès à ce modèle et la version attribuée dans la protection des données, puis réessayez.",

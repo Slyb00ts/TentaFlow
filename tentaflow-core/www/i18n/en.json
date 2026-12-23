@@ -6511,6 +6511,9 @@
     "unavailable": "Chat is temporarily unavailable. Contact your administrator.",
     "perf_tokens": "tok",
     "perf_decode": "tok/s",
+    "tools_off_title": "This model answers without tools",
+    "tools_off_text": "It cannot search or check anything by itself. If you need that, ask the administrator for another model.",
+    "tools_off_short": "without tools",
     "perf_ttft": "TTFT",
     "audio_state_idle": "Press the microphone to start",
     "audio_state_listen": "Listening…",
@@ -7677,6 +7680,7 @@
     "step_iteration": "iteration",
     "step_tool": "tool",
     "step_compaction": "context compaction",
+    "step_without_tools": "answers without tools",
     "step_router": "router",
     "step_child": "sub-agent",
     "step_question": "question",
@@ -7723,6 +7727,7 @@
   },
   "ml_studio": {
     "annotate": {
+      "select_box_view": "Click a box to see its class and attributes.",
       "save": "Save",
       "save_and_approve": "Save and approve",
       "approved": "Approved",
@@ -7883,6 +7888,8 @@
       "tab_pending": "This tab is in preparation - the next slice of the ML Studio module will wire up data and actions for this project type here."
     },
     "ov": {
+      "sc_runs_view": "progress and results of trainings",
+      "sc_data_view": "datasets and data profile",
       "kpi_images": "Photos",
       "kpi_classes": "Classes",
       "kpi_annotated": "Annotated",
@@ -7943,6 +7950,7 @@
     "col_date": "Date",
     "unknown_error": "The cause is not known.",
     "data": {
+      "empty_view": "The owner or an editor of the project uploads its data.",
       "type_categorical": "categorical",
       "type_integer": "integer",
       "type_float": "float",
@@ -7988,6 +7996,8 @@
       "progress": "Auto-labelling {done} / {total} (detections: {detections})…"
     },
     "train": {
+      "idle_message": "When the owner or an editor of the project starts a training, you will see its live progress here. Finished trainings are in the “Training runs” tab.",
+      "idle_title": "Nothing is training now",
       "task_regression": "regression",
       "task_classification": "classification",
       "config_title": "Training configuration",
@@ -8142,6 +8152,10 @@
       "real_repeat": "real-sample repeats"
     },
     "distill": {
+      "view_truncated": "You see {loaded} of {total} rows - only the beginning of a large dataset is shown.",
+      "view_pending": "The dataset is still being created - you see what is ready so far.",
+      "view_hint": "Select a dataset and load it to see the pairs it holds.",
+      "view_title": "Dataset preview",
       "title": "Distillation dataset generation",
       "intro": "Collect QUESTIONS (generate them with a model from a goal, or import them from a dataset) and the chosen TEACHER will generate the ANSWERS. Result: (question, answer) pairs for training the student.",
       "question_source": "Question source",
@@ -8348,6 +8362,7 @@
     "col_size": "Size",
     "soon": "coming soon",
     "schema": {
+      "empty_view": "The owner or an editor of the project adds the classes the model should detect.",
       "type_list": "Choice list",
       "type_list_desc": "one of the values",
       "type_text": "Text",
@@ -8489,6 +8504,7 @@
       "load_failed": "Failed to load the models"
     },
     "vision": {
+      "empty_view": "When the owner or an editor of the project publishes a model to the cameras, it appears here.",
       "set_adr_reader": "Set as the ADR reader",
       "publish_to_cameras": "Publish to cameras",
       "title": "Vision models",
@@ -8669,6 +8685,7 @@
       "api_key_required": "Enter the API key."
     },
     "runs": {
+      "empty_view": "Trainings started by the owner or an editor of the project will appear here.",
       "empty": "No trainings",
       "empty_message": "Start a training in the Train/Training tab.",
       "sub": "- click a row to see the loss curve",
@@ -8729,8 +8746,8 @@
       "col_added_by": "Added by",
       "roles_title": "What each role can do",
       "role_owner_desc": "Full permissions + access management: invites, removes members, changes roles, deletes the project. One per project (the creator).",
-      "role_editor_desc": "Works on the project: data, schema, annotation, starting trainings and export. Does not manage access.",
-      "role_viewer_desc": "View only: data, schema, results and models. Does not change annotations or start trainings.",
+      "role_editor_desc": "Works on the project: data, schema, annotations and trainings, and tries, exports, deploys and publishes finished models. Does not manage access.",
+      "role_viewer_desc": "Only looks: data, schema, annotations, trainings and models. Changes nothing, starts no trainings, and does not try, export, deploy or publish models.",
       "owner_only": "Access management (invitations, roles, removal) is available only to the project owner.",
       "invite_title": "Invite to the project",
       "person": "Person",
@@ -8817,8 +8834,11 @@
       "unavailable": "The data protection rules could not be checked right now, so the operation did not start. Try again in a moment.",
       "not_allowed": "The data protection rules do not allow this operation. Check that you are an owner or editor of the project and that the chosen copy was made for this training engine. If so, ask the person who manages data protection to enable the profile for this dataset.",
       "no_permission": "Your account lacks the ML Studio permission this needs. An administrator grants it.",
-      "editor_only": "Only an owner or editor of the project can do this. Ask the project owner for the editor role.",
+      "viewer_only_looks": "You can only look at this project. To work in it, ask its owner for the editor role.",
       "owner_only": "Only the project owner can do this.",
+      "admin_only": "Only an administrator can do this.",
+      "no_work_permission": "Your account can only look around ML Studio. An administrator grants the right to work in it.",
+      "invite_power_user": "This person cannot be invited, because their account can only look around ML Studio. Ask an administrator to give them the right to work in it.",
       "service_off": "The “{name}” service is not running. Start it in Services and try again.",
       "service_failed": "The training service is not responding correctly. Check in Services that it is running and try again.",
       "base_unavailable": "The assigned version of the model “{name}” could not be downloaded. Check the connection to Hugging Face, your access to this model and the version assigned in Data protection, then try again.",

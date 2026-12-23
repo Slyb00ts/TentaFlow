@@ -104,6 +104,12 @@ pub enum CoreError {
         retry_after_ms: u64,
     },
 
+    /// The engine answers this model's requests only without tools: the model has
+    /// no way to call them, or the engine was started without one. A caller that
+    /// can do without tools sends the same request again with none.
+    #[error("model.tools_unsupported")]
+    ToolsUnsupported,
+
     /// Timeout podczas oczekiwania na odpowiedz z backendu. Opens with
     /// [`MODEL_CALL_TIMEOUT_CODE`]: this one request ran out of time.
     #[error("model.timeout: backend '{backend_url}' did not answer within {timeout_ms} ms")]
@@ -184,7 +190,7 @@ impl CoreError {
                 | "release_not_approved" | "release_target_mismatch" => 403,
                 _ => 422,
             },
-            CoreError::InvalidRequest { .. } => 400,
+            CoreError::InvalidRequest { .. } | CoreError::ToolsUnsupported => 400,
 
             // 404 Not Found - model nie istnieje
             CoreError::ModelNotFound { .. } => 404,
@@ -214,6 +220,9 @@ impl CoreError {
             | CoreError::BackendUnavailable { .. }
             | CoreError::AllBackendsUnavailable { .. } => {
                 "Backend unavailable. Please try again later.".to_string()
+            }
+            CoreError::ToolsUnsupported => {
+                "This model cannot use tools. Send the request without them.".to_string()
             }
             CoreError::Timeout { .. } => "Request timed out. Please try again later.".to_string(),
             CoreError::InferenceError { .. } => {

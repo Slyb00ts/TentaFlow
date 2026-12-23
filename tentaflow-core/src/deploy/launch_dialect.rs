@@ -131,6 +131,37 @@ fn build_sglang_args(spec: &ModelSpec, input: &VramEstimateInput) -> Vec<String>
     parts
 }
 
+/// SGLang's name of a tool-call format vLLM calls `vllm_parser`; `None` for one
+/// it does not read. Without the flag SGLang returns tool calls as plain text.
+/// Both lists are those of the engine versions in `tentaflow-containers`.
+pub fn sglang_tool_parser(vllm_parser: &str) -> Option<&'static str> {
+    Some(match vllm_parser {
+        "hermes" => "hermes",
+        "qwen3_coder" => "qwen3_coder",
+        "llama3_json" => "llama3",
+        "llama4_pythonic" => "pythonic",
+        "mistral" => "mistral",
+        "gemma4" => "gemma4",
+        "openai" => "gpt-oss",
+        "glm45" => "glm45",
+        "glm47" => "glm47",
+        "deepseek_v3" => "deepseekv3",
+        "deepseek_v31" => "deepseekv31",
+        "deepseek_v32" => "deepseekv32",
+        "deepseek_v4" => "deepseekv4",
+        "deepseek_v41" => "deepseekv41",
+        "kimi_k2" => "kimi_k2",
+        "kimi_k3" => "kimi_k3",
+        "minimax_m2" => "minimax-m2",
+        "minimax_m3" => "minimax-m3",
+        "mimo" => "mimo",
+        "lfm2" => "lfm2",
+        "ling3" => "ling3",
+        "step3p5" => "step3p5",
+        _ => return None,
+    })
+}
+
 /// Baza komendy (bez argumentow strojonych) z placeholderami env, ktore powloka
 /// w entrypoincie/`sh -c` rozwija przy starcie. Dzieki temu edytowalna komenda z
 /// wizarda == realna komenda kontenera (te same `$MODEL`/`$PORT`).

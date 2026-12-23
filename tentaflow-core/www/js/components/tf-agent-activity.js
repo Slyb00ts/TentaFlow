@@ -149,6 +149,7 @@ const DEFAULT_LABELS = {
   // Tool key → { name, key }; `key` is empty when the name is the key itself.
   tool: describeTool,
   step_compaction: 'context compaction',
+  step_without_tools: 'answers without tools',
   step_router: 'router',
   step_child: 'sub-agent',
   step_child_many: '{count} sub-agents',
@@ -186,6 +187,8 @@ function eventToStep(ev, labels) {
       return { tone: ev.status === 'ok' ? 'ok' : 'accent', kind: 'map', detail: `${ev.index + 1}/${ev.total} · ${ev.status}` };
     case 'compaction':
       return { tone: 'info', kind: l.step_compaction, detail: nodeText(ev.nodeId) };
+    case 'tools_unavailable':
+      return { tone: 'warn', kind: l.step_without_tools, detail: nodeText(ev.nodeId) };
     case 'router_decision':
       return { tone: 'info', kind: l.step_router, detail: `${ev.selected} - ${ev.reason}` };
     case 'child_spawned':
