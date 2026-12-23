@@ -1031,6 +1031,7 @@
 .fb-service-call [data-call*="."] .tf-label { text-transform: none; }
 .fb-service-answer { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--tf-text-2, #c1c5e0); overflow-wrap: anywhere; }
 .fb-field-hint { font-size: 12px; line-height: 1.5; color: var(--tf-text-2, #c1c5e0); }
+.fb-schedules { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 /* The release profile a protection block follows: read here, changed in the settings. */
 .fb-release {
   display: flex;

@@ -146,7 +146,7 @@ fn parse_daily_cron(expr: &str) -> Result<NaiveTime> {
 /// Ambiguous (clocks go back) resolves to the EARLIER instant so the job still
 /// runs on the day it was scheduled for; nonexistent (clocks go forward) is
 /// retried an hour later, which is the first wall-clock time that exists.
-fn local_to_utc(tz: Tz, date: chrono::NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
+pub(crate) fn local_to_utc(tz: Tz, date: chrono::NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
     let naive = date.and_time(time);
     match tz.from_local_datetime(&naive) {
         chrono::LocalResult::Single(dt) => Some(dt.with_timezone(&Utc)),

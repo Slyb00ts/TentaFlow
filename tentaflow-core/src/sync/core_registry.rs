@@ -120,6 +120,9 @@ pub enum CoreSyncResourceKind {
     /// A foreign HTTP system the flows may call, whole row as JSON without its
     /// secret (the secret travels sealed over `SharedSecretsSync`).
     ExternalService,
+    /// A schedule of the Scheduler screen, whole row as JSON. Every server shows
+    /// it and the one it names starts it; its next start and its runs stay local.
+    ScheduledJob,
     /// M2 (PLAN-M2 §1c, K-M2-4): `PartitionAssignment` (leader/replicas/
     /// ISR/epoch) as a mesh-wide sync resource, materialized into
     /// `bus_partition_assignments` - a MATERIALIZATION of the ledger
@@ -1213,6 +1216,15 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,
         partition_suffix: "external_services",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::ScheduledJob,
+        table_name: "scheduled_jobs",
+        resource_type: "core.scheduled_job",
+        primary_key_column: "id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "scheduled_jobs",
     },
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::Cluster,

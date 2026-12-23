@@ -1873,6 +1873,19 @@ impl FlowDispatcher {
         user_id: &str,
         org_id: &str,
     ) -> std::result::Result<FlowRequestMeta, DispatchError> {
+        self.authorize_flow_run(flow_id, user_id, org_id, FlowOrigin::Dashboard)
+    }
+
+    /// A run nobody watches, with the rights `user_id` has at this moment. The
+    /// user is also its actor: the blocks ask for the rights of the actor, and
+    /// one of the system would have none, or too many.
+    pub fn authorize_flow_run(
+        &self,
+        flow_id: &str,
+        user_id: &str,
+        org_id: &str,
+        origin: FlowOrigin,
+    ) -> std::result::Result<FlowRequestMeta, DispatchError> {
         let denied = || DispatchError::Denied {
             flow_id: flow_id.to_owned(),
         };
@@ -1899,14 +1912,14 @@ impl FlowDispatcher {
         }
         let mut meta = FlowRequestMeta::new(
             uuid::Uuid::new_v4().to_string(),
-            FlowOrigin::Dashboard,
+            origin,
             FlowActor::user(user_id),
         );
         meta.user_id = Some(account.id);
         meta.user_role = Some(account.role);
         meta.org_id = Some(org_id.to_owned());
-        // A process step is an AI run like any other: it goes on the Events log
-        // under its own run id and the process's organisation.
+        // Such a run is an AI run like any other: it goes on the Events log
+        // under its own run id and the organisation it works in.
         crate::routing::start_recording(&mut meta, Some(&self.db), Some(org_id));
         Ok(meta)
     }

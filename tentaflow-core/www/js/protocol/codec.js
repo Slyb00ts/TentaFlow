@@ -3931,6 +3931,19 @@ export const encode = {
     );
   },
 
+  schedulerPreviewRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeSchedulerPreviewRequest({
+      schedule_kind: payload.scheduleKind, schedule_expr: payload.scheduleExpr, timezone: payload.timezone,
+    });
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
   /** MessageBody::TokenUsageBody(UsageSummaryRequest) - agregat zuzycia tokenow. */
   tokenUsageSummaryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();

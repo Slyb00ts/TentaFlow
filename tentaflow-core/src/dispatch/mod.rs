@@ -729,6 +729,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::SchedulerPayload::JobRunNowResponse(_) => {
                 "SchedulerJobRunNowResponse"
             }
+            tentaflow_protocol::SchedulerPayload::PreviewRequest(_) => "SchedulerPreviewRequest",
+            tentaflow_protocol::SchedulerPayload::PreviewResponse(_) => "SchedulerPreviewResponse",
         },
         MessageBody::AddonDocumentBody(p) => match p {
             tentaflow_protocol::AddonDocumentPayload::UploadChunkRequest(_) => {

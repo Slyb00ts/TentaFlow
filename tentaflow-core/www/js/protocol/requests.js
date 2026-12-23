@@ -219,6 +219,7 @@ export const requests = {
   encodeSchedulerJobUpsertRequest: (jobJson) => encode('SchedulerBody', 'JobUpsertRequest', { job_json: jobJson }),
   encodeSchedulerJobDeleteRequest: (jobId) => encode('SchedulerBody', 'JobDeleteRequest', { job_id: jobId }),
   encodeSchedulerJobRunNowRequest: (jobId) => encode('SchedulerBody', 'JobRunNowRequest', { job_id: jobId }),
+  encodeSchedulerPreviewRequest: (rule) => encode('SchedulerBody', 'PreviewRequest', rule),
   encodeTokenUsageSummaryRequest: (period, periodKey, groupBy) => encode('TokenUsageBody', 'UsageSummaryRequest', { period, period_key: periodKey, group_by: groupBy }),
   encodeTokenListQuotasRequest: () => encode('TokenUsageBody', 'ListQuotasRequest', {}),
   encodeTokenUpsertQuotaRequest: (id, scopeType, subjectId, modelId, period, maxTotalTokens, isActive) => encode('TokenUsageBody', 'UpsertQuotaRequest', { quota: { id, scope_type: scopeType, subject_id: subjectId, model_id: modelId, period, max_total_tokens: maxTotalTokens, is_active: isActive } }),

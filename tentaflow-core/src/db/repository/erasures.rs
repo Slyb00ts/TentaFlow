@@ -569,6 +569,7 @@ pub(crate) fn org_erasure_begin_tx(
     }
     // Every node runs this for itself, so nothing is captured here.
     super::external_services::remove_org_tx(tx, org_id)?;
+    crate::scheduler::store::remove_org_tx(tx, org_id)?;
     for database in databases_of_org_tx(tx, org_id)? {
         tx.execute(
             "INSERT OR IGNORE INTO org_erasure_databases \

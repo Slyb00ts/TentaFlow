@@ -1495,6 +1495,20 @@ pub struct SchedulerJobRunNowResponse {
     pub run_json: String,
 }
 
+/// The next starts of a rule that is still being typed.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SchedulerPreviewRequest {
+    pub schedule_kind: String,
+    pub schedule_expr: String,
+    pub timezone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SchedulerPreviewResponse {
+    /// RFC 3339 instants, the nearest first.
+    pub starts: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum SchedulerPayload {
     JobsListRequest(SchedulerJobsListRequest),
@@ -1509,6 +1523,8 @@ pub enum SchedulerPayload {
     JobDeleteResponse(SchedulerJobDeleteResponse),
     JobRunNowRequest(SchedulerJobRunNowRequest),
     JobRunNowResponse(SchedulerJobRunNowResponse),
+    PreviewRequest(SchedulerPreviewRequest),
+    PreviewResponse(SchedulerPreviewResponse),
 }
 
 // ----- ML Studio screen (UserSession) -----

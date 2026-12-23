@@ -3,7 +3,8 @@
 // A flow with a publish name is a model of the /v1 API: callers name it in the `model` field. The server
 // trims the name, refuses one that another flow or an active alias already holds, and unpublishes on "".
 // The same window gives the published flow an address of its own (`rest-service.js`) and declares it as an
-// agent tool (`agent-tool.js`): all three say who may call the flow.
+// agent tool (`agent-tool.js`): all three say who may call the flow. `schedules.js` leads to the times at
+// which the server starts it by itself.
 // The rules here are pure; `openPublicationWindow` is the window of the mockups (2c, 2d).
 
 import { I18n } from '/js/i18n.js';
@@ -19,6 +20,7 @@ import {
 import {
   buildRestServiceSection, restServiceOf, sameRestService, schemaRefusal, serviceAddress, withRestService,
 } from '/js/modules/flows-builder/rest-service.js';
+import { buildSchedulesSection } from '/js/modules/flows-builder/schedules.js';
 
 export const MODEL_NAME_MAX = 64;
 
@@ -152,7 +154,7 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
     title: T('title'),
     icon: 'settings',
     subject: T('subject', { name: flow.name }),
-    sections: [section, restService.el, agentTool.el],
+    sections: [section, restService.el, buildSchedulesSection(flow.id), agentTool.el],
     fields: [],
     validate: () => {
       if (!agentTool.validate() || !restService.validate()) return false;

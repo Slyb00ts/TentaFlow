@@ -124,6 +124,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   listę usług zewnętrznych, zapis czekania na ich wyniki i zgody na wysyłanie do
   nich treści po anonimizacji. Jeśli przed TentaFlow stoi serwer pośredniczący,
   przepuść przez niego `POST /v1/callbacks/`, gdy usługi mają same odsyłać wyniki.
+- Migracja `scheduled_jobs_node` przypisuje harmonogramy z ekranu „Scheduler” do
+  serwera, który je uruchamia. Harmonogram z godziną uruchomi się teraz o tej godzinie
+  w strefie, którą ma zapisaną, a nie w UTC. Sprawdź najbliższe terminy, jeśli ktoś
+  przesunął godzinę, żeby to nadrobić.
 
 ### Sieć i certyfikat
 
@@ -333,6 +337,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
   którego nie ma. Usługa podaje własny opis OpenAPI.
   Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- „Scheduler” uruchamia także przepływy, nie tylko akcje dodatków: codziennie,
+  w wybrane dni tygodnia, w dniu miesiąca, co ile minut albo raz. Przed zapisem
+  pokazuje najbliższe terminy. Dzień 29., 30. albo 31. w krótszym miesiącu oznacza
+  jego ostatni dzień. Harmonogram widać na wszystkich połączonych serwerach, a
+  uruchamia go jeden; na innym można go przejąć. Po wyłączeniu serwera jest jeden
+  zaległy start. Harmonogram przepływu zakłada się też z jego „Ustawień”.
+  Opis: `docs/HARMONOGRAMY.md`.
+- Harmonogram z godziną uruchamia się o tej godzinie w swojej strefie czasowej, także
+  po zmianie czasu. Wcześniej strefa była zapisana, ale godzina liczyła się w UTC.
+- Uruchomienie z harmonogramu przerwane wyłączeniem serwera nie blokuje już
+  następnych i ma stan „przerwane”. Długie uruchomienie nie zostawia już na liście
+  fałszywych wpisów „pominięto” dla własnego terminu.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,

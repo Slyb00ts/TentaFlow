@@ -16,6 +16,40 @@ use crate::routing::router::Router;
 
 use tracing::{debug, error, warn};
 
+/// A document as a question, the form in which an `llm` block reads it.
+fn document_request(model: &str, document: &serde_json::Value) -> ChatCompletionRequest {
+    let question = match document {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(text) => text.clone(),
+        document => document.to_string(),
+    };
+    ChatCompletionRequest {
+        model: model.to_string(),
+        messages: vec![Message {
+            role: "user".into(),
+            content: Some(MessageContent::Text(question)),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+/// The start of a flow that runs by itself on a document: the blocks see the
+/// same as in a call of the flow as a REST service.
+pub(crate) async fn document_envelope(
+    document: serde_json::Value,
+    origin: crate::flow_engine::dispatcher::FlowOrigin,
+    actor: crate::flow_engine::dispatcher::FlowActor,
+    blobs: &std::sync::Arc<dyn crate::flow_engine::blob_store::BlobStore>,
+) -> Result<crate::flow_engine::envelope::FlowEnvelope> {
+    let request = document_request("", &document);
+    let (mut envelope, _) =
+        crate::routing::build_initial_envelope_for_user(&request, None, origin, actor, blobs)
+            .await?;
+    envelope.payload = crate::flow_engine::io_mapping::json_to_flow_value(document);
+    Ok(envelope)
+}
+
 impl Router {
     /// Single entry point for non-streaming chat completion.
     ///
@@ -52,20 +86,7 @@ impl Router {
         user: Option<crate::auth::acl::UserContext>,
         actor: crate::flow_engine::dispatcher::FlowActor,
     ) -> Result<FlowValue> {
-        let question = match &input {
-            serde_json::Value::Null => String::new(),
-            serde_json::Value::String(text) => text.clone(),
-            document => document.to_string(),
-        };
-        let request = ChatCompletionRequest {
-            model: model.to_string(),
-            messages: vec![Message {
-                role: "user".into(),
-                content: Some(MessageContent::Text(question)),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
+        let request = document_request(model, &input);
         let input = crate::flow_engine::io_mapping::json_to_flow_value(input);
         let origin = crate::flow_engine::dispatcher::FlowOrigin::Api;
         let (_, result) = self

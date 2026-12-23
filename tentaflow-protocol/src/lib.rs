@@ -754,6 +754,8 @@ pub use message_body::{
     SchedulerJobsListRequest,
     SchedulerJobsListResponse,
     SchedulerPayload,
+    SchedulerPreviewRequest,
+    SchedulerPreviewResponse,
     SchedulerRunsListRequest,
     SchedulerRunsListResponse,
     ServiceChange,

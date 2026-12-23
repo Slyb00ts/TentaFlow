@@ -8390,6 +8390,26 @@ fn escape_csv(s: &str) -> String {
     }
 }
 
+fn scheduler(ctx: &HandlerContext) -> crate::scheduler::Scheduler {
+    crate::scheduler::Scheduler::new(
+        ctx.state.db.clone(),
+        ctx.state.local_node_id.clone(),
+        ctx.state.addon_manager.clone(),
+        ctx.state.router.flow_dispatcher().cloned(),
+    )
+}
+
+/// The console says the code of a refusal in the user's language.
+fn schedule_refusal(error: crate::scheduler::ScheduleError) -> ProtocolError {
+    match &error {
+        crate::scheduler::ScheduleError::Refused(_) => ProtocolError::bad_request(error.to_string()),
+        crate::scheduler::ScheduleError::Internal(cause) => {
+            tracing::warn!("scheduler: {cause:#}");
+            ProtocolError::internal("scheduler.internal")
+        }
+    }
+}
+
 #[handler(variant = "SchedulerJobsListRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -8405,7 +8425,8 @@ pub fn scheduler_jobs_list(
             ));
         }
     }
-    let jobs = crate::scheduler::list_jobs(&ctx.state.db).map_err(db_err)?;
+    let node_name = |node_id: &str| super::app_route::node_display_name(ctx, node_id);
+    let jobs = scheduler(ctx).list(node_name).map_err(db_err)?;
     let jobs_json = serde_json::to_string(&jobs)
         .map_err(|e| ProtocolError::internal(format!("scheduler jobs encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8431,7 +8452,7 @@ pub fn scheduler_actions_list(
             ));
         }
     }
-    let actions = crate::scheduler::list_addon_actions(&ctx.state.db).map_err(db_err)?;
+    let actions = scheduler(ctx).choices().map_err(db_err)?;
     let actions_json = serde_json::to_string(&actions)
         .map_err(|e| ProtocolError::internal(format!("scheduler actions encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8456,7 +8477,8 @@ pub fn scheduler_runs_list(
             ));
         }
     };
-    let runs = crate::scheduler::list_runs(&ctx.state.db, &payload.job_id, payload.limit as i64)
+    let runs = scheduler(ctx)
+        .runs(&payload.job_id, payload.limit as i64)
         .map_err(db_err)?;
     let runs_json = serde_json::to_string(&runs)
         .map_err(|e| ProtocolError::internal(format!("scheduler runs encode failed: {}", e)))?;
@@ -8485,12 +8507,8 @@ pub fn scheduler_job_upsert(
     let user_id = user_id_to_uuid(&require_user_id(ctx)?);
     let mut input: crate::scheduler::UpsertJobRequest = serde_json::from_str(&payload.job_json)
         .map_err(|e| ProtocolError::bad_request(format!("invalid scheduler job json: {}", e)))?;
-    // Stempel org_id z kontekstu uwierzytelnionego admina (blocker 1, R4): KAZDY job
-    // tworzony przez dashboard dostaje org tworcy, a nie None. Dashboard nie wysyla org_id
-    // (admin UI go nie zna), wiec bez tego stempla conflict_scan RAG biegnie z org_id=None
-    // i omija asercje izolacji w execute_job - call_tool wykonalby sie na dzialajacej
-    // (mozliwie cudzej/boot/default) instancji. org_context jest snapshotem org sesji,
-    // wymagany dla tej sciezki (handler #[policy(Admin)] => zawsze ma sesje uzytkownika).
+    // The organization comes from the session and never from the screen: the runs
+    // read and write its data.
     let org_id = ctx
         .org_context
         .as_ref()
@@ -8502,7 +8520,9 @@ pub fn scheduler_job_upsert(
             )
         })?;
     input.org_id = Some(org_id);
-    let job = crate::scheduler::upsert_job(&ctx.state.db, input, &user_id).map_err(db_err)?;
+    let job = scheduler(ctx)
+        .save(input, &user_id)
+        .map_err(schedule_refusal)?;
     let job_json = serde_json::to_string(&job)
         .map_err(|e| ProtocolError::internal(format!("scheduler job encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8527,7 +8547,10 @@ pub fn scheduler_job_delete(
             ));
         }
     };
-    crate::scheduler::delete_job(&ctx.state.db, &payload.job_id).map_err(db_err)?;
+    let user_id = user_id_to_uuid(&require_user_id(ctx)?);
+    scheduler(ctx)
+        .delete(&payload.job_id, &user_id)
+        .map_err(db_err)?;
     Ok(MessageBody::SchedulerBody(
         tentaflow_protocol::SchedulerPayload::JobDeleteResponse(
             tentaflow_protocol::SchedulerJobDeleteResponse { ok: true },
@@ -8538,7 +8561,7 @@ pub fn scheduler_job_delete(
 #[handler(variant = "SchedulerJobRunNowRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
-pub async fn scheduler_job_run_now(
+pub fn scheduler_job_run_now(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
@@ -8550,20 +8573,39 @@ pub async fn scheduler_job_run_now(
             ));
         }
     };
-    let addon_manager = ctx
-        .state
-        .addon_manager
-        .clone()
-        .ok_or_else(|| ProtocolError::internal("AddonManager unavailable"))?;
     let user_id = user_id_to_uuid(&require_user_id(ctx)?);
-    let run = crate::scheduler::run_now(&ctx.state.db, addon_manager, &payload.job_id, &user_id)
-        .await
-        .map_err(db_err)?;
+    let run = scheduler(ctx)
+        .run_now(&payload.job_id, &user_id)
+        .map_err(schedule_refusal)?;
     let run_json = serde_json::to_string(&run)
         .map_err(|e| ProtocolError::internal(format!("scheduler run encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
         tentaflow_protocol::SchedulerPayload::JobRunNowResponse(
             tentaflow_protocol::SchedulerJobRunNowResponse { run_json },
+        ),
+    ))
+}
+
+#[handler(variant = "SchedulerPreviewRequest", since = (1, 0))]
+#[policy(Admin)]
+#[observed]
+pub fn scheduler_preview(
+    req: &MessageBody,
+    _ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    let MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::PreviewRequest(rule)) =
+        req
+    else {
+        return Err(ProtocolError::bad_request(
+            "expected SchedulerPreviewRequest",
+        ));
+    };
+    let starts =
+        crate::scheduler::preview(&rule.schedule_kind, &rule.schedule_expr, &rule.timezone)
+            .map_err(schedule_refusal)?;
+    Ok(MessageBody::SchedulerBody(
+        tentaflow_protocol::SchedulerPayload::PreviewResponse(
+            tentaflow_protocol::SchedulerPreviewResponse { starts },
         ),
     ))
 }

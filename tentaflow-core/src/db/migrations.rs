@@ -1551,6 +1551,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
         ),
         (260, "external_services", MigrationStep::Sql(EXTERNAL_SERVICES)),
         (261, "external_service_releases", MigrationStep::Sql(EXTERNAL_SERVICE_RELEASES)),
+        (262, "scheduled_jobs_node", MigrationStep::Sql(SCHEDULED_JOBS_NODE)),
     ]
 }
 
@@ -1604,6 +1605,18 @@ CREATE TABLE external_waits (
 );
 CREATE INDEX idx_external_waits_job ON external_waits(job_id);
 CREATE INDEX idx_external_waits_due ON external_waits(next_check_at_ms) WHERE state IN ('waiting', 'answered');
+"#;
+
+// scheduled_jobs_node - every server shows a schedule, the one in `node_id` starts it.
+//
+// A daily schedule used to be planned in UTC, whatever its zone said, so a start that is still
+// ahead is planned again. A one-time schedule that has started is now switched off by its start;
+// one left on would look like a schedule that still waits for it.
+const SCHEDULED_JOBS_NODE: &str = r#"
+ALTER TABLE scheduled_jobs ADD COLUMN node_id TEXT;
+UPDATE scheduled_jobs SET next_run_at = NULL
+    WHERE schedule_kind = 'cron' AND next_run_at > strftime('%Y-%m-%dT%H:%M:%S', 'now');
+UPDATE scheduled_jobs SET enabled = 0 WHERE schedule_kind = 'once' AND next_run_at IS NULL;
 "#;
 
 // external_service_releases - the policy may name an external service as a destination of
@@ -14912,13 +14925,6 @@ CREATE INDEX IF NOT EXISTS idx_scheduled_runs_status
     ON scheduled_runs(status);
 "#;
 
-/// Bazowy schemat scheduled_jobs (sprzed v89, bez kolumny org_id) - udostepniony testom
-/// schedulera, by mogly zbudowac tabele bez calego init-chaina migracji.
-#[cfg(test)]
-pub fn scheduled_jobs_schema_for_test() -> &'static str {
-    SCHEDULED_JOBS
-}
-
 const COMPLIANCE_CORE_FOUNDATION: &str = r#"
 CREATE TABLE IF NOT EXISTS compliance_data_categories (
     category_id TEXT PRIMARY KEY,
@@ -17149,6 +17155,7 @@ mod tests {
                 (252, "drop_unused_tls_settings".into()),
                 (260, "external_services".into()),
                 (261, "external_service_releases".into()),
+                (262, "scheduled_jobs_node".into()),
             ]
         );
         conn.execute(
@@ -17315,7 +17322,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 261);
+        assert_eq!(head, 262);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17336,7 +17343,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 75);
+        assert_eq!(applied_after_179.len(), 76);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17403,6 +17410,7 @@ mod tests {
         assert_eq!(applied_after_179[72], "drop_unused_tls_settings");
         assert_eq!(applied_after_179[73], "external_services");
         assert_eq!(applied_after_179[74], "external_service_releases");
+        assert_eq!(applied_after_179[75], "scheduled_jobs_node");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

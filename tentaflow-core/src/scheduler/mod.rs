@@ -1,65 +1,53 @@
 // =============================================================================
-// Plik: scheduler/mod.rs
-// Opis: Trwaly scheduler administracyjny. Przechowuje harmonogramy w SQLite,
-//       uruchamia akcje addonow i zapisuje historie wykonan dla dashboardu.
+// File: scheduler/mod.rs - schedules of the administrator
+// Purpose: starts addon tools and flows at set times and keeps the history of
+//          their runs. `calendar` knows when, `action` knows what, `store` holds
+//          the rows; this file runs the loop and serves the screen.
 // =============================================================================
+
+pub mod action;
+pub mod calendar;
+pub mod store;
+#[cfg(test)]
+mod tests;
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use anyhow::{bail, Result};
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-use rusqlite::{params, OptionalExtension};
+use anyhow::Result;
+use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::addon::AddonManager;
-use crate::compliance::governance::jobs::Behalf;
 use crate::db::{repository, DbPool};
+use crate::flow_engine::dispatcher::FlowDispatcher;
+
+use action::{AddonAction, ScheduledAction, Start};
+use calendar::Rule;
+pub use store::{ScheduledJob, ScheduledRun};
+use store::{Taken, SYSTEM};
 
 const DEFAULT_POLL_SECONDS: u64 = 30;
 const DEFAULT_MAX_RUNTIME_SECONDS: i64 = 1800;
 static SCHEDULER_STARTED: OnceLock<()> = OnceLock::new();
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScheduledJob {
-    pub id: String,
-    pub name: String,
-    pub enabled: bool,
-    pub target_type: String,
-    pub target_addon_id: String,
-    pub target_action_id: String,
-    pub payload_json: String,
-    pub schedule_kind: String,
-    pub schedule_expr: String,
-    pub timezone: String,
-    pub next_run_at: Option<String>,
-    pub max_runtime_seconds: i64,
-    pub retry_policy_json: String,
-    pub concurrency_policy: String,
-    pub created_by_user_id: Option<String>,
-    // org_id instancji addona, ktorej dotyczy job. None => default org (joby sprzed R4).
-    // Niesie tozsamosc najemcy do start_addon, by host-fns dzialaly na danych wlasciwej org.
-    pub org_id: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
+/// Why a schedule was not saved or a run did not start. The screen says a code
+/// in the user's language.
+#[derive(Debug, thiserror::Error)]
+pub enum ScheduleError {
+    #[error("scheduler.{0}")]
+    Refused(&'static str),
+    #[error("{0:#}")]
+    Internal(#[from] anyhow::Error),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ScheduledRun {
-    pub id: String,
-    pub job_id: String,
-    pub status: String,
-    pub scheduled_for: String,
-    pub started_at: Option<String>,
-    pub finished_at: Option<String>,
-    pub result_json: Option<String>,
-    pub error: Option<String>,
-}
-
+/// One thing a schedule can start.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchedulerAction {
+    pub target_type: String,
     pub addon_id: String,
     pub action_id: String,
     pub display_name: String,
@@ -72,6 +60,8 @@ pub struct UpsertJobRequest {
     pub id: Option<String>,
     pub name: String,
     pub enabled: bool,
+    pub target_type: String,
+    #[serde(default)]
     pub target_addon_id: String,
     pub target_action_id: String,
     pub payload_json: String,
@@ -79,105 +69,25 @@ pub struct UpsertJobRequest {
     pub schedule_expr: String,
     pub timezone: String,
     pub max_runtime_seconds: Option<i64>,
-    pub retry_policy_json: Option<String>,
-    pub concurrency_policy: Option<String>,
-    // org_id instancji addona dla tego joba. None => default org (zgodnie z dotychczasowym
-    // zachowaniem). Wymagane dla jobow multi-tenant (np. conflict_scan addonu RAG).
-    // serde(default): dashboard wysyla job_json bez tego pola (admin UI nie ustawia org),
-    // wiec brak pola = None, a nie blad deserializacji.
+    /// From now on the server asked starts it, instead of the present one.
+    #[serde(default)]
+    pub take_over: bool,
+    /// Set by the server from the session, never by the screen.
     #[serde(default)]
     pub org_id: Option<String>,
 }
 
-pub fn start(db: DbPool, addon_manager: Option<Arc<AddonManager>>) {
-    let Some(addon_manager) = addon_manager else {
-        warn!("scheduler: AddonManager unavailable, scheduled addon actions disabled");
-        return;
-    };
-    if SCHEDULER_STARTED.set(()).is_err() {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            if let Err(e) = run_due_once(&db, &addon_manager).await {
-                warn!("scheduler poll failed: {}", e);
-            }
-            tokio::time::sleep(Duration::from_secs(DEFAULT_POLL_SECONDS)).await;
-        }
-    });
+/// A schedule as the screen shows it.
+#[derive(Debug, Serialize)]
+pub struct JobView {
+    #[serde(flatten)]
+    pub job: ScheduledJob,
+    pub author_name: Option<String>,
+    pub runs_here: bool,
+    pub node_name: String,
+    pub last_run: Option<ScheduledRun>,
 }
 
-pub fn list_jobs(db: &DbPool) -> Result<Vec<ScheduledJob>> {
-    let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    let mut stmt = conn.prepare(
-        "SELECT id, name, enabled, target_type, target_addon_id, target_action_id, \
-                payload_json, schedule_kind, schedule_expr, timezone, next_run_at, \
-                max_runtime_seconds, retry_policy_json, concurrency_policy, created_by_user_id, \
-                org_id, created_at, updated_at \
-         FROM scheduled_jobs ORDER BY enabled DESC, next_run_at IS NULL, next_run_at, name",
-    )?;
-    let rows = stmt.query_map([], read_job)?;
-    rows.collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(Into::into)
-}
-
-pub fn list_runs(db: &DbPool, job_id: &str, limit: i64) -> Result<Vec<ScheduledRun>> {
-    let limit = limit.clamp(1, 200);
-    let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    let mut stmt = conn.prepare(
-        "SELECT id, job_id, status, scheduled_for, started_at, finished_at, result_json, error \
-         FROM scheduled_runs WHERE job_id = ?1 ORDER BY scheduled_for DESC LIMIT ?2",
-    )?;
-    let rows = stmt.query_map(params![job_id, limit], read_run)?;
-    rows.collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(Into::into)
-}
-
-pub fn list_addon_actions(db: &DbPool) -> Result<Vec<SchedulerAction>> {
-    let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    let mut stmt = conn.prepare(
-        "SELECT addon_id, manifest_json FROM addons WHERE is_enabled = 1 ORDER BY name, addon_id",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
-
-    let mut out = Vec::new();
-    for row in rows {
-        let (addon_id, manifest_raw) = row?;
-        let manifest = match crate::addon::lifecycle::parse_manifest_toml(&manifest_raw) {
-            Ok(m) => m,
-            Err(e) => {
-                warn!(
-                    "scheduler: addon '{}' manifest parse failed: {}",
-                    addon_id, e
-                );
-                continue;
-            }
-        };
-        for tool in manifest.tools {
-            let parameters_schema =
-                serde_json::to_string(&tool.parameters_schema).unwrap_or_else(|_| "{}".to_string());
-            let action_id = tool.name;
-            out.push(SchedulerAction {
-                addon_id: addon_id.clone(),
-                display_name: action_id.clone(),
-                action_id,
-                description: tool.description,
-                parameters_schema,
-            });
-        }
-    }
-    Ok(out)
-}
-
-/// Auto-rejestruje interwalowy job `ingest_drain` dla KAZDEGO wlaczonego addonu, ktory
-/// deklaruje tool `ingest_drain` (kontrakt async-ingestu: upload enqueue'uje, a drain
-/// mieli w tle). Bez tego kolejka ingestu stoi az admin recznie zalozy job, a po
-/// resecie TentaFlow nic nie wznawia przetwarzania. Idempotentne: staly `id` per addon
-/// => upsert nadpisuje ten sam wiersz (bez duplikatow), a wywolanie przy starcie odtwarza
-/// harmonogram po kazdym restarcie. Interwal 30s + `concurrency=skip`: jedno firing mieli
-/// caly backlog (batch-drain), a nastepne sa pomijane dopoki poprzednie trwa.
 /// Wall-clock budget of the auto-registered ingest-drain job. Large PDFs
 /// (hundreds of pages -> thousands of chunks to embed) must not be cut in half,
 /// and the drain is single-flight (`concurrency = skip`), so this is the longest
@@ -206,646 +116,319 @@ const _: () = assert!(
      legitimately running drain is reclaimed and its artifacts cleaned mid-flight"
 );
 
+/// Keeps an interval job `ingest_drain` for every enabled addon that declares
+/// the tool: an upload only queues the document and this job works the queue
+/// off, so without it nothing would go on after a restart until someone made
+/// the job by hand. The id is fixed, so there is one per addon; one run works
+/// off the whole queue and the starts that fall into it are skipped.
 pub fn ensure_addon_ingest_drain_schedules(db: &DbPool) -> Result<usize> {
-    let addons: Vec<(String, String)> = {
-        let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-        let mut stmt = conn.prepare(
-            "SELECT addon_id, manifest_json FROM addons WHERE is_enabled = 1 ORDER BY addon_id",
-        )?;
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        rows.collect::<std::result::Result<_, _>>()?
-    };
-
-    let mut ensured = 0usize;
-    for (addon_id, manifest_raw) in addons {
-        let manifest = match crate::addon::lifecycle::parse_manifest_toml(&manifest_raw) {
-            Ok(m) => m,
-            Err(_) => continue,
-        };
-        if !manifest.tools.iter().any(|t| t.name == "ingest_drain") {
+    let mut ensured = 0;
+    for (addon_id, manifest) in action::enabled_addons(db)? {
+        if !manifest
+            .tools
+            .iter()
+            .any(|tool| tool.name == "ingest_drain")
+        {
             continue;
         }
-        let req = UpsertJobRequest {
-            id: Some(format!("{addon_id}-ingest-drain-auto")),
+        let id = format!("{addon_id}-ingest-drain-auto");
+        let job = ScheduledJob {
+            id: id.clone(),
             name: format!("{addon_id}: ingest drain (auto)"),
             enabled: true,
-            target_addon_id: addon_id.clone(),
-            target_action_id: "ingest_drain".to_string(),
-            payload_json: "{}".to_string(),
-            schedule_kind: "interval".to_string(),
-            schedule_expr: "30s".to_string(),
-            timezone: "UTC".to_string(),
-            max_runtime_seconds: Some(INGEST_DRAIN_MAX_RUNTIME_SECS),
-            retry_policy_json: None,
-            concurrency_policy: Some("skip".to_string()),
-            org_id: None,
+            target_type: AddonAction::KIND.into(),
+            target_action_id: "ingest_drain".into(),
+            payload_json: "{}".into(),
+            schedule_kind: "interval".into(),
+            schedule_expr: "30s".into(),
+            timezone: "UTC".into(),
+            max_runtime_seconds: INGEST_DRAIN_MAX_RUNTIME_SECS,
+            created_by_user_id: Some(SYSTEM.into()),
+            target_addon_id: addon_id,
+            ..blank()
         };
-        match upsert_job(db, req, "system") {
+        // Without a server: the loop takes a new one over (`store::plan`).
+        let node_id = store::get(db, &id)?.and_then(|stored| stored.node_id);
+        match store::save(db, ScheduledJob { node_id, ..job }, "", SYSTEM) {
             Ok(_) => ensured += 1,
-            Err(e) => warn!("scheduler: auto ingest-drain job dla '{addon_id}' nieudany: {e}"),
+            Err(error) => warn!("scheduler: the ingest job of '{id}' was not saved: {error:#}"),
         }
     }
     Ok(ensured)
 }
 
-pub fn upsert_job(db: &DbPool, req: UpsertJobRequest, user_id: &str) -> Result<ScheduledJob> {
-    validate_job_request(&req)?;
-    ensure_target_action_exists(db, &req.target_addon_id, &req.target_action_id)?;
-    let id = req.id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let next_run_at = if req.enabled {
-        Some(compute_next_run(
-            &req.schedule_kind,
-            &req.schedule_expr,
-            Utc::now(),
-        )?)
-    } else {
-        None
-    };
-    let max_runtime = req
-        .max_runtime_seconds
-        .unwrap_or(DEFAULT_MAX_RUNTIME_SECONDS)
-        .clamp(1, 86_400);
-    let retry_policy = req
-        .retry_policy_json
-        .unwrap_or_else(|| json!({"max_attempts":1,"backoff_seconds":60}).to_string());
-    let concurrency_policy = req.concurrency_policy.unwrap_or_else(|| "skip".to_string());
-
-    let conn = db.write().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.execute(
-        "INSERT INTO scheduled_jobs \
-             (id, name, enabled, target_type, target_addon_id, target_action_id, payload_json, \
-              schedule_kind, schedule_expr, timezone, next_run_at, max_runtime_seconds, \
-              retry_policy_json, concurrency_policy, created_by_user_id, org_id, updated_at) \
-         VALUES (?1, ?2, ?3, 'addon_action', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, datetime('now')) \
-         ON CONFLICT(id) DO UPDATE SET \
-              name = excluded.name, enabled = excluded.enabled, target_type = excluded.target_type, \
-              target_addon_id = excluded.target_addon_id, target_action_id = excluded.target_action_id, \
-              payload_json = excluded.payload_json, schedule_kind = excluded.schedule_kind, \
-              schedule_expr = excluded.schedule_expr, timezone = excluded.timezone, \
-              next_run_at = excluded.next_run_at, max_runtime_seconds = excluded.max_runtime_seconds, \
-              retry_policy_json = excluded.retry_policy_json, concurrency_policy = excluded.concurrency_policy, \
-              org_id = excluded.org_id, updated_at = datetime('now')",
-        params![
-            id,
-            req.name,
-            req.enabled as i64,
-            req.target_addon_id,
-            req.target_action_id,
-            req.payload_json,
-            req.schedule_kind,
-            req.schedule_expr,
-            req.timezone,
-            next_run_at,
-            max_runtime,
-            retry_policy,
-            concurrency_policy,
-            user_id,
-            req.org_id,
-        ],
-    )?;
-    drop(conn);
-    get_job(db, &id)?.ok_or_else(|| anyhow::anyhow!("scheduled job not found after upsert"))
-}
-
-pub fn delete_job(db: &DbPool, job_id: &str) -> Result<()> {
-    let conn = db.write().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.execute("DELETE FROM scheduled_jobs WHERE id = ?1", params![job_id])?;
-    Ok(())
-}
-
-pub async fn run_now(
-    db: &DbPool,
-    addon_manager: Arc<AddonManager>,
-    job_id: &str,
-    user_id: &str,
-) -> Result<ScheduledRun> {
-    let job = get_job(db, job_id)?.ok_or_else(|| anyhow::anyhow!("scheduled job not found"))?;
-    execute_job(db, addon_manager, job, Utc::now(), user_id).await
-}
-
-async fn run_due_once(db: &DbPool, addon_manager: &Arc<AddonManager>) -> Result<()> {
-    let due = due_jobs(db)?;
-    for job in due {
-        let db = db.clone();
-        let addon_manager = addon_manager.clone();
-        tokio::spawn(async move {
-            if let Err(e) = execute_job(&db, addon_manager, job, Utc::now(), "").await {
-                warn!("scheduler job execution failed: {}", e);
-            }
-        });
+/// A schedule with nothing chosen yet.
+fn blank() -> ScheduledJob {
+    let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    ScheduledJob {
+        id: String::new(),
+        name: String::new(),
+        enabled: false,
+        target_type: String::new(),
+        target_addon_id: String::new(),
+        target_action_id: String::new(),
+        payload_json: String::new(),
+        schedule_kind: String::new(),
+        schedule_expr: String::new(),
+        timezone: String::new(),
+        next_run_at: None,
+        max_runtime_seconds: DEFAULT_MAX_RUNTIME_SECONDS,
+        retry_policy_json: json!({"max_attempts": 1, "backoff_seconds": 60}).to_string(),
+        concurrency_policy: "skip".into(),
+        created_by_user_id: None,
+        org_id: None,
+        node_id: None,
+        created_at: now.clone(),
+        updated_at: now,
     }
-    Ok(())
 }
 
-async fn execute_job(
-    db: &DbPool,
-    addon_manager: Arc<AddonManager>,
-    job: ScheduledJob,
-    scheduled_for: DateTime<Utc>,
-    user_id: &str,
-) -> Result<ScheduledRun> {
-    if job.concurrency_policy == "skip" && has_running_run(db, &job.id)? {
-        let run_id = insert_run(db, &job.id, "skipped", scheduled_for)?;
-        finish_run(
+/// The next starts of a rule that is being typed.
+pub fn preview(kind: &str, expression: &str, timezone: &str) -> Result<Vec<String>, ScheduleError> {
+    let rule = read_rule(kind, expression, timezone)?;
+    let starts = rule.preview(Utc::now(), 3);
+    Ok(starts.iter().map(|at| at.to_rfc3339()).collect())
+}
+
+fn read_rule(kind: &str, expression: &str, timezone: &str) -> Result<Rule, ScheduleError> {
+    Rule::parse(kind, expression, timezone).map_err(|_| ScheduleError::Refused("rule"))
+}
+
+#[derive(Clone)]
+pub struct Scheduler {
+    db: DbPool,
+    node_id: Arc<str>,
+    actions: Vec<Arc<dyn ScheduledAction>>,
+}
+
+impl Scheduler {
+    pub fn new(
+        db: DbPool,
+        node_id: Arc<str>,
+        addons: Option<Arc<AddonManager>>,
+        flows: Option<Arc<FlowDispatcher>>,
+    ) -> Self {
+        let actions = action::actions(&db, addons, flows);
+        Self {
             db,
-            &run_id,
-            "skipped",
-            None,
-            Some("previous run still active"),
-        )?;
-        bump_next_run(db, &job)?;
-        return get_run(db, &run_id)?.ok_or_else(|| anyhow::anyhow!("scheduled run missing"));
+            node_id,
+            actions,
+        }
     }
 
-    let run_id = insert_run(db, &job.id, "running", scheduled_for)?;
-    mark_run_started(db, &run_id)?;
-    let params: Value = serde_json::from_str(&job.payload_json)
-        .map_err(|e| anyhow::anyhow!("invalid payload_json: {e}"))?;
-    let addon_id = job.target_addon_id.clone();
-    let action_id = job.target_action_id.clone();
-    // The job's organization owns the data it acts on (R4); a job written
-    // before R4 names none and acts in the default organization, where
-    // org-less data lives.
-    let job_org_id = job
-        .org_id
-        .clone()
-        .unwrap_or_else(|| crate::services::org::DEFAULT_ORG_ID.to_string());
-    let timeout_seconds = job.max_runtime_seconds.max(1) as u64;
-    let started_by_hand = !user_id.is_empty();
-    let actor_user_id = if started_by_hand {
-        user_id.to_string()
-    } else {
-        job.created_by_user_id.clone().unwrap_or_default()
-    };
+    fn action(&self, kind: &str) -> Result<&Arc<dyn ScheduledAction>, ScheduleError> {
+        let mut actions = self.actions.iter();
+        actions
+            .find(|action| action.kind() == kind)
+            .ok_or(ScheduleError::Refused("action"))
+    }
 
-    let task = {
-        let actor_user_id = actor_user_id.clone();
-        // §2.5 - the job id is the ACTOR of everything this tick starts, and it
-        // is a server value (`scheduled_jobs.id`), never anything the addon or a
-        // model can influence.
-        let job_id = job.id.clone();
-        tokio::task::spawn_blocking(move || {
-            if actor_user_id.is_empty() {
-                bail!("scheduler run requires an actor user id");
-            }
-            // No start before the call: the pool builds a worker of the job's
-            // organization when it has none idle, whatever other organizations
-            // or the service run.
-            // System jobs (core auto-schedules such as ingest_drain) have no
-            // real principal and run as System (no per-user ACL, like other
-            // core-internal tool calls); user jobs (created_by an admin) keep
-            // the normal ACL path.
-            //
-            // §2.5 - both branches go through `call_tool_scheduled`, so whatever
-            // the tool starts inside core (llm / stt / ingest / document parse)
-            // is reported as `scheduler` with THIS job as the actor. Calling
-            // `call_tool` / `call_tool_system` here would stamp `addon`, which
-            // says an addon decided to act - nobody did; a schedule fired.
-            let behalf = (actor_user_id != "system").then(|| {
-                if started_by_hand {
-                    Behalf::Request(actor_user_id)
-                } else {
-                    Behalf::Schedule(actor_user_id)
+    /// Starts the loop, once in a process.
+    pub fn start(self) {
+        if SCHEDULER_STARTED.set(()).is_err() {
+            return;
+        }
+        match store::close_interrupted(&self.db) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!("scheduler: {count} run(s) interrupted by a restart"),
+            Err(error) => warn!("scheduler: interrupted runs were not closed: {error:#}"),
+        }
+        tokio::spawn(async move {
+            loop {
+                if let Err(error) = self.tick() {
+                    warn!("scheduler poll failed: {error:#}");
                 }
-            });
-            addon_manager.call_tool_scheduled(
-                &addon_id,
-                &action_id,
-                params,
-                behalf,
-                &job_id,
-                &job_org_id,
-            )
-        })
-    };
-    let result = tokio::time::timeout(Duration::from_secs(timeout_seconds), task).await;
-    match result {
-        Ok(Ok(Ok(value))) => {
-            let result_json = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
-            finish_run(db, &run_id, "success", Some(&result_json), None)?;
-            bump_next_run(db, &job)?;
-        }
-        Ok(Ok(Err(e))) => {
-            let err = e.to_string();
-            finish_run(db, &run_id, "failed", None, Some(&err))?;
-            bump_next_run(db, &job)?;
-        }
-        Ok(Err(e)) => {
-            let err = e.to_string();
-            finish_run(db, &run_id, "failed", None, Some(&err))?;
-            bump_next_run(db, &job)?;
-        }
-        Err(_) => {
-            finish_run(db, &run_id, "timeout", None, Some("runtime timeout"))?;
-            bump_next_run(db, &job)?;
-        }
+                tokio::time::sleep(Duration::from_secs(DEFAULT_POLL_SECONDS)).await;
+            }
+        });
     }
 
-    let _ = repository::log_audit(
-        db,
-        if actor_user_id.is_empty() {
-            None
-        } else {
-            Some(actor_user_id.as_str())
-        },
-        Some(&job.target_addon_id),
-        "scheduler.run",
-        Some(&job.id),
-        Some(&format!(
-            "job='{}' action='{}'",
-            job.name, job.target_action_id
-        )),
-        None,
-        None,
-    );
-
-    get_run(db, &run_id)?.ok_or_else(|| anyhow::anyhow!("scheduled run missing"))
-}
-
-fn validate_job_request(req: &UpsertJobRequest) -> Result<()> {
-    if req.name.trim().is_empty() {
-        bail!("name is required");
-    }
-    if req.name.chars().count() > 128 {
-        bail!("name must be at most 128 characters");
-    }
-    if req.target_addon_id.trim().is_empty() || req.target_action_id.trim().is_empty() {
-        bail!("target addon and action are required");
-    }
-    if !is_safe_identifier(&req.target_addon_id) || !is_safe_identifier(&req.target_action_id) {
-        bail!("target addon and action must use letters, digits, dot, dash or underscore");
-    }
-    if !matches!(req.schedule_kind.as_str(), "once" | "interval" | "cron") {
-        bail!("schedule_kind must be once, interval or cron");
-    }
-    let payload = serde_json::from_str::<Value>(&req.payload_json)
-        .map_err(|e| anyhow::anyhow!("payload_json is invalid: {e}"))?;
-    if !payload.is_object() {
-        bail!("payload_json must be a JSON object");
-    }
-    if let Some(policy) = &req.concurrency_policy {
-        if policy != "skip" {
-            bail!("concurrency_policy must be 'skip'");
+    fn tick(&self) -> Result<()> {
+        let now = Utc::now();
+        store::plan(&self.db, &self.node_id, now)?;
+        for taken in store::take_due(&self.db, &self.node_id, now)? {
+            let scheduler = self.clone();
+            let author = taken.job.created_by_user_id.clone().unwrap_or_default();
+            tokio::spawn(async move { scheduler.run(taken, author, false).await });
         }
-    }
-    let _ = compute_next_run(&req.schedule_kind, &req.schedule_expr, Utc::now())?;
-    Ok(())
-}
-
-fn ensure_target_action_exists(db: &DbPool, addon_id: &str, action_id: &str) -> Result<()> {
-    let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    let manifest_raw: Option<String> = conn
-        .query_row(
-            "SELECT manifest_json FROM addons WHERE addon_id = ?1 AND is_enabled = 1",
-            params![addon_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(manifest_raw) = manifest_raw else {
-        bail!("target addon '{}' is not installed or disabled", addon_id);
-    };
-    let manifest = crate::addon::lifecycle::parse_manifest_toml(&manifest_raw)
-        .map_err(|e| anyhow::anyhow!("target addon manifest parse failed: {e}"))?;
-    if manifest.tools.iter().any(|tool| tool.name == action_id) {
         Ok(())
-    } else {
-        bail!("target action '{}.{}' does not exist", addon_id, action_id);
     }
-}
 
-fn is_safe_identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
-}
-
-fn compute_next_run(kind: &str, expr: &str, now: DateTime<Utc>) -> Result<String> {
-    let next = match kind {
-        "once" => DateTime::parse_from_rfc3339(expr)
-            .map_err(|e| anyhow::anyhow!("once schedule must be RFC3339: {e}"))?
-            .with_timezone(&Utc),
-        "interval" => now + chrono::Duration::seconds(parse_interval_seconds(expr)?),
-        "cron" => next_daily_cron(expr, now)?,
-        _ => bail!("unsupported schedule kind"),
-    };
-    Ok(next.to_rfc3339())
-}
-
-fn parse_interval_seconds(expr: &str) -> Result<i64> {
-    let trimmed = expr.trim();
-    if trimmed.is_empty() {
-        bail!("interval is required");
-    }
-    let (num, mult) = match trimmed.chars().last().unwrap_or('s') {
-        's' => (&trimmed[..trimmed.len() - 1], 1),
-        'm' => (&trimmed[..trimmed.len() - 1], 60),
-        'h' => (&trimmed[..trimmed.len() - 1], 3600),
-        'd' => (&trimmed[..trimmed.len() - 1], 86_400),
-        c if c.is_ascii_digit() => (trimmed, 1),
-        _ => bail!("interval must use s, m, h or d suffix"),
-    };
-    let value = num
-        .parse::<i64>()
-        .map_err(|e| anyhow::anyhow!("invalid interval: {e}"))?;
-    Ok((value * mult).clamp(1, 31_536_000))
-}
-
-fn next_daily_cron(expr: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
-    let parts: Vec<&str> = expr.split_whitespace().collect();
-    if parts.len() != 5 || parts[2] != "*" || parts[3] != "*" || parts[4] != "*" {
-        bail!("cron MVP supports only 'minute hour * * *'");
-    }
-    let minute = parts[0]
-        .parse::<u32>()
-        .map_err(|e| anyhow::anyhow!("invalid cron minute: {e}"))?;
-    let hour = parts[1]
-        .parse::<u32>()
-        .map_err(|e| anyhow::anyhow!("invalid cron hour: {e}"))?;
-    let time = NaiveTime::from_hms_opt(hour, minute, 0)
-        .ok_or_else(|| anyhow::anyhow!("invalid cron time"))?;
-    let today: NaiveDate = now.date_naive();
-    let mut next = today.and_time(time).and_utc();
-    if next <= now {
-        next += chrono::Duration::days(1);
-    }
-    Ok(next)
-}
-
-fn due_jobs(db: &DbPool) -> Result<Vec<ScheduledJob>> {
-    let now = Utc::now().to_rfc3339();
-    let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    let mut stmt = conn.prepare(
-        "SELECT id, name, enabled, target_type, target_addon_id, target_action_id, \
-                payload_json, schedule_kind, schedule_expr, timezone, next_run_at, \
-                max_runtime_seconds, retry_policy_json, concurrency_policy, created_by_user_id, \
-                org_id, created_at, updated_at \
-         FROM scheduled_jobs \
-         WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1 \
-         ORDER BY next_run_at LIMIT 20",
-    )?;
-    let rows = stmt.query_map(params![now], read_job)?;
-    rows.collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(Into::into)
-}
-
-fn get_job(db: &DbPool, job_id: &str) -> Result<Option<ScheduledJob>> {
-    let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.query_row(
-        "SELECT id, name, enabled, target_type, target_addon_id, target_action_id, \
-                payload_json, schedule_kind, schedule_expr, timezone, next_run_at, \
-                max_runtime_seconds, retry_policy_json, concurrency_policy, created_by_user_id, \
-                org_id, created_at, updated_at \
-         FROM scheduled_jobs WHERE id = ?1",
-        params![job_id],
-        read_job,
-    )
-    .optional()
-    .map_err(Into::into)
-}
-
-fn get_run(db: &DbPool, run_id: &str) -> Result<Option<ScheduledRun>> {
-    let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.query_row(
-        "SELECT id, job_id, status, scheduled_for, started_at, finished_at, result_json, error \
-         FROM scheduled_runs WHERE id = ?1",
-        params![run_id],
-        read_run,
-    )
-    .optional()
-    .map_err(Into::into)
-}
-
-fn has_running_run(db: &DbPool, job_id: &str) -> Result<bool> {
-    let conn = db.read().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM scheduled_runs WHERE job_id = ?1 AND status = 'running')",
-        params![job_id],
-        |row| row.get::<_, bool>(0),
-    )
-    .map_err(Into::into)
-}
-
-fn insert_run(
-    db: &DbPool,
-    job_id: &str,
-    status: &str,
-    scheduled_for: DateTime<Utc>,
-) -> Result<String> {
-    let id = uuid::Uuid::new_v4().to_string();
-    let conn = db.write().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.execute(
-        "INSERT INTO scheduled_runs (id, job_id, status, scheduled_for) VALUES (?1, ?2, ?3, ?4)",
-        params![id, job_id, status, scheduled_for.to_rfc3339()],
-    )?;
-    Ok(id)
-}
-
-fn mark_run_started(db: &DbPool, run_id: &str) -> Result<()> {
-    let conn = db.write().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.execute(
-        "UPDATE scheduled_runs SET status = 'running', started_at = ?1 WHERE id = ?2",
-        params![Utc::now().to_rfc3339(), run_id],
-    )?;
-    Ok(())
-}
-
-fn finish_run(
-    db: &DbPool,
-    run_id: &str,
-    status: &str,
-    result_json: Option<&str>,
-    error: Option<&str>,
-) -> Result<()> {
-    let conn = db.write().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.execute(
-        "UPDATE scheduled_runs \
-         SET status = ?1, finished_at = ?2, result_json = ?3, error = ?4 \
-         WHERE id = ?5",
-        params![status, Utc::now().to_rfc3339(), result_json, error, run_id],
-    )?;
-    Ok(())
-}
-
-fn bump_next_run(db: &DbPool, job: &ScheduledJob) -> Result<()> {
-    let next = if job.schedule_kind == "once" {
-        None
-    } else {
-        Some(compute_next_run(
-            &job.schedule_kind,
-            &job.schedule_expr,
-            Utc::now(),
-        )?)
-    };
-    let conn = db.write().map_err(|e| anyhow::anyhow!("db lock: {e}"))?;
-    conn.execute(
-        "UPDATE scheduled_jobs SET next_run_at = ?1, updated_at = datetime('now') WHERE id = ?2",
-        params![next, job.id],
-    )?;
-    Ok(())
-}
-
-fn read_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledJob> {
-    Ok(ScheduledJob {
-        id: row.get(0)?,
-        name: row.get(1)?,
-        enabled: row.get::<_, i64>(2)? != 0,
-        target_type: row.get(3)?,
-        target_addon_id: row.get(4)?,
-        target_action_id: row.get(5)?,
-        payload_json: row.get(6)?,
-        schedule_kind: row.get(7)?,
-        schedule_expr: row.get(8)?,
-        timezone: row.get(9)?,
-        next_run_at: row.get(10)?,
-        max_runtime_seconds: row.get(11)?,
-        retry_policy_json: row.get(12)?,
-        concurrency_policy: row.get(13)?,
-        created_by_user_id: row.get(14)?,
-        org_id: row.get(15)?,
-        created_at: row.get(16)?,
-        updated_at: row.get(17)?,
-    })
-}
-
-fn read_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledRun> {
-    Ok(ScheduledRun {
-        id: row.get(0)?,
-        job_id: row.get(1)?,
-        status: row.get(2)?,
-        scheduled_for: row.get(3)?,
-        started_at: row.get(4)?,
-        finished_at: row.get(5)?,
-        result_json: row.get(6)?,
-        error: row.get(7)?,
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn eureka_job(action_id: &str) -> UpsertJobRequest {
-        UpsertJobRequest {
-            id: None,
-            name: "Eureka daily".to_string(),
-            enabled: true,
-            target_addon_id: "eureka".to_string(),
-            target_action_id: action_id.to_string(),
-            payload_json: json!({"batch_size": 10}).to_string(),
-            schedule_kind: "cron".to_string(),
-            schedule_expr: "15 3 * * *".to_string(),
-            timezone: "UTC".to_string(),
-            max_runtime_seconds: Some(300),
-            retry_policy_json: None,
-            concurrency_policy: Some("skip".to_string()),
-            org_id: None,
+    /// Does the work of a run on record and closes the record, whatever
+    /// happens to the work.
+    async fn run(&self, taken: Taken, user_id: String, by_hand: bool) {
+        let Taken { job, run_id } = taken;
+        let limit = Duration::from_secs(job.max_runtime_seconds.max(1) as u64);
+        let cancel = CancellationToken::new();
+        let start = Start {
+            job: job.clone(),
+            run_id: run_id.clone(),
+            input: serde_json::from_str(&job.payload_json).unwrap_or(Value::Null),
+            user_id: user_id.clone(),
+            by_hand,
+            cancel: cancel.clone(),
+        };
+        let action = self.action(&job.target_type).cloned();
+        // A task of its own, so that a panic in the work ends as a failed run
+        // and not as one that blocks its schedule for good.
+        let mut work = tokio::spawn(async move {
+            if start.user_id.is_empty() {
+                return Err(ScheduleError::Refused("no_right"));
+            }
+            action?.run(start).await
+        });
+        let (status, result, error) = match tokio::time::timeout(limit, &mut work).await {
+            Ok(Ok(Ok(value))) => ("success", Some(value), None),
+            Ok(Ok(Err(error))) => ("failed", None, Some(error.to_string())),
+            Ok(Err(error)) => ("failed", None, Some(error.to_string())),
+            Err(_) => {
+                cancel.cancel();
+                work.abort();
+                ("timeout", None, None)
+            }
+        };
+        let result = result
+            .filter(|value| !value.is_null())
+            .map(|value| value.to_string());
+        let closed = store::finish_run(
+            &self.db,
+            &run_id,
+            status,
+            result.as_deref(),
+            error.as_deref(),
+        );
+        if let Err(error) = closed {
+            warn!(run = %run_id, "scheduler: the end of a run was not recorded: {error:#}");
         }
+        let _ = repository::log_audit(
+            &self.db,
+            Some(user_id.as_str()).filter(|id| !id.is_empty()),
+            Some(job.target_addon_id.as_str()).filter(|id| !id.is_empty()),
+            "scheduler.run",
+            Some(&job.id),
+            Some(&format!(
+                "job='{}' action='{}' status='{status}'",
+                job.name, job.target_action_id
+            )),
+            None,
+            None,
+        );
     }
 
-    /// A job of `org_id` (none: the default org) calling the slow fixture's
-    /// quick tool as the system.
-    fn insert_job(db: &DbPool, addon_id: &str, org_id: Option<&str>) -> String {
-        let id = uuid::Uuid::new_v4().to_string();
-        db.write()
-            .unwrap()
-            .execute(
-                "INSERT INTO scheduled_jobs (id, name, enabled, target_type, target_addon_id, \
-                 target_action_id, payload_json, schedule_kind, schedule_expr, timezone, \
-                 max_runtime_seconds, retry_policy_json, concurrency_policy, created_by_user_id, \
-                 org_id) VALUES (?1, 'job', 0, 'addon_action', ?2, 'ui.main.quick', '{}', 'once', \
-                 '2026-01-01T00:00:00Z', 'UTC', 30, '{}', 'skip', 'system', ?3)",
-                params![id, addon_id, org_id],
-            )
-            .unwrap();
-        id
+    /// Starts a schedule now, with the rights of `user_id`, and does not wait
+    /// for the end.
+    pub fn run_now(&self, job_id: &str, user_id: &str) -> Result<ScheduledRun, ScheduleError> {
+        let job = store::get(&self.db, job_id)?.ok_or(ScheduleError::Refused("missing"))?;
+        if job
+            .node_id
+            .as_deref()
+            .is_some_and(|id| id != &*self.node_id)
+        {
+            return Err(ScheduleError::Refused("other_server"));
+        }
+        let run = store::take_by_hand(&self.db, job_id)?.ok_or(ScheduleError::Refused("busy"))?;
+        let taken = Taken {
+            job,
+            run_id: run.id.clone(),
+        };
+        let (scheduler, user_id) = (self.clone(), user_id.to_string());
+        tokio::spawn(async move { scheduler.run(taken, user_id, true).await });
+        Ok(run)
     }
 
-    fn manager(addon_id: &str) -> (DbPool, Arc<AddonManager>) {
-        let (db, manager) = crate::addon::deadline_fixture::manager(addon_id);
-        (db, Arc::new(manager))
+    pub fn choices(&self) -> Result<Vec<SchedulerAction>> {
+        let mut found = Vec::new();
+        for action in &self.actions {
+            found.extend(action.choices()?);
+        }
+        Ok(found)
     }
 
-    fn orgs(manager: &AddonManager, addon_id: &str) -> Vec<(String, String)> {
-        let mut orgs = crate::addon::deadline_fixture::pooled_orgs(manager, addon_id);
-        orgs.sort_by(|a, b| a.1.cmp(&b.1));
-        orgs
+    pub fn list(&self, node_name: impl Fn(&str) -> String) -> Result<Vec<JobView>> {
+        let view = |job: ScheduledJob| {
+            let author = job.created_by_user_id.as_deref();
+            let author = author.filter(|id| *id != SYSTEM);
+            Ok(JobView {
+                author_name: match author {
+                    Some(id) => {
+                        let user = repository::get_user_account_by_id(&self.db, id)?;
+                        user.map(|user| match user.display_name.trim() {
+                            "" => user.username,
+                            name => name.to_string(),
+                        })
+                    }
+                    None => None,
+                },
+                runs_here: job.node_id.as_deref().is_none_or(|id| id == &*self.node_id),
+                node_name: node_name(job.node_id.as_deref().unwrap_or(&self.node_id)),
+                last_run: store::runs(&self.db, &job.id, 1)?.pop(),
+                job,
+            })
+        };
+        store::list(&self.db)?.into_iter().map(view).collect()
     }
 
-    /// Regression (round 5): a job of org B beside org A's running addon
-    /// was refused, or pre-started into org A's pool. It runs on a worker of
-    /// org B (whose org keys every store it touches); org A's worker is the
-    /// same one, untouched.
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    #[test]
-    fn a_job_of_another_org_runs_in_its_own_org() {
-        crate::addon::fs_sandbox::with_tmp_home(|| {
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()
-                .unwrap();
-            let _runtime = rt.enter();
-            let (db, manager) = manager("sched-org");
-            let started = manager
-                .start_addon("sched-org", None, Some("org-a".into()))
-                .expect("org A runs");
-            let job = insert_job(&db, "sched-org", Some("org-b"));
-            let run = rt
-                .block_on(run_now(&db, Arc::clone(&manager), &job, "system"))
-                .expect("run");
-            assert_eq!(run.status, "success", "{:?}", run.error);
-            let orgs = orgs(&manager, "sched-org");
-            assert_eq!(orgs.len(), 2, "{orgs:?}");
-            assert_eq!(orgs[0], (started, "org-a".to_owned()));
-            assert_eq!(orgs[1].1, "org-b");
-        });
+    pub fn save(
+        &self,
+        request: UpsertJobRequest,
+        user_id: &str,
+    ) -> Result<ScheduledJob, ScheduleError> {
+        let name = request.name.trim();
+        if name.is_empty() || name.chars().count() > 128 {
+            return Err(ScheduleError::Refused("name"));
+        }
+        let input: Value = serde_json::from_str(&request.payload_json)
+            .map_err(|_| ScheduleError::Refused("input"))?;
+        let rule = read_rule(
+            &request.schedule_kind,
+            &request.schedule_expr,
+            &request.timezone,
+        )?;
+        if request.enabled && matches!(rule, Rule::Once(at) if at <= Utc::now()) {
+            return Err(ScheduleError::Refused("past"));
+        }
+        let action = self.action(&request.target_type)?;
+        let (id, before) = match request.id {
+            Some(id) => {
+                let stored = store::get(&self.db, &id)?;
+                (id, stored.ok_or(ScheduleError::Refused("missing"))?)
+            }
+            None => (uuid::Uuid::new_v4().to_string(), blank()),
+        };
+        if before.is_system() {
+            return Err(ScheduleError::Refused("system"));
+        }
+        let owner = before.node_id.clone().filter(|_| !request.take_over);
+        let limit = request.max_runtime_seconds;
+        let job = ScheduledJob {
+            id,
+            name: name.to_string(),
+            enabled: request.enabled,
+            target_type: request.target_type,
+            target_addon_id: request.target_addon_id,
+            target_action_id: request.target_action_id,
+            payload_json: request.payload_json,
+            schedule_kind: request.schedule_kind,
+            schedule_expr: request.schedule_expr,
+            timezone: request.timezone,
+            max_runtime_seconds: limit
+                .unwrap_or(DEFAULT_MAX_RUNTIME_SECONDS)
+                .clamp(1, 86_400),
+            created_by_user_id: Some(user_id.to_string()),
+            org_id: before.org_id.clone().or(request.org_id),
+            node_id: Some(owner.unwrap_or_else(|| self.node_id.to_string())),
+            updated_at: blank().updated_at,
+            ..before
+        };
+        action.check(&job, &input)?;
+        Ok(store::save(&self.db, job, &self.node_id, user_id)?)
     }
 
-    /// Regression (round 5): a worker built on demand made the addon look
-    /// running, so a later job was not started and then refused. With a cap
-    /// of 1 and that worker idle, a job of another org runs, on a worker of
-    /// its own that took the idle one's place.
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    #[test]
-    fn a_job_runs_after_an_on_demand_worker_went_idle() {
-        crate::addon::fs_sandbox::with_tmp_home(|| {
-            let rt = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()
-                .unwrap();
-            let _runtime = rt.enter();
-            let (db, manager) = manager("sched-idle");
-            crate::addon::deadline_fixture::set_cap(&db, "sched-idle", 1);
-            manager
-                .call_tool_system(
-                    "sched-idle",
-                    "ui.main.quick",
-                    json!({}),
-                    crate::services::org::DEFAULT_ORG_ID,
-                )
-                .expect("an on-demand worker");
-            let job = insert_job(&db, "sched-idle", Some("org-b"));
-            let run = rt
-                .block_on(run_now(&db, Arc::clone(&manager), &job, "system"))
-                .expect("run");
-            assert_eq!(run.status, "success", "{:?}", run.error);
-            let orgs: Vec<String> = orgs(&manager, "sched-idle").into_iter().map(|(_, o)| o).collect();
-            assert_eq!(orgs, ["org-b"], "the job's worker is pooled within the cap");
-        });
+    pub fn delete(&self, job_id: &str, user_id: &str) -> Result<()> {
+        store::delete(&self.db, job_id, user_id)
     }
 
-    #[test]
-    fn scheduler_rejects_non_object_payload_and_unsafe_ids() {
-        let mut req = eureka_job("sync_new");
-        req.payload_json = "[]".to_string();
-        assert!(validate_job_request(&req).is_err());
-
-        let mut req = eureka_job("sync_new");
-        req.target_addon_id = "eureka;drop".to_string();
-        assert!(validate_job_request(&req).is_err());
+    pub fn runs(&self, job_id: &str, limit: i64) -> Result<Vec<ScheduledRun>> {
+        store::runs(&self.db, job_id, limit)
     }
 }

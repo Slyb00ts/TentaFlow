@@ -7643,6 +7643,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
                 emitted += s3::s3_reseed_tx(&tx, descriptor.kind, &crate::s3::local_node_id())?;
             }
             K::ExternalService => emitted += external_services::reseed_tx(&tx)?,
+            K::ScheduledJob => emitted += crate::scheduler::store::reseed_tx(&tx)?,
             K::BusSchemaVersion => {
                 let mut stmt = tx.prepare(&format!(
                     "SELECT {BUS_SCHEMA_VERSION_COLUMNS} FROM bus_schema_versions \
