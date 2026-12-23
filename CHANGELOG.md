@@ -138,7 +138,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   przesunął godzinę, żeby to nadrobić.
 - Paczka konfiguracji ma nowy format. Plik ze starszej wersji TentaFlow da się tu
   wczytać, ale starsza wersja nie przyjmie pliku zapisanego przez tę.
-
 - Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
   prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v256 (`previous_access`)
   zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
@@ -499,7 +498,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
   i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na
   liście osób. Ostatniemu czynnemu administratorowi nie da się odebrać roli.
-- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi.
+- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi, także
+  usługi zewnętrzne (bez haseł) i harmonogramy (bez danych dla uruchomień).
   Niczego nie zmienia i nie wchodzi do modułów. W dzienniku ma nową kartę
   „Operacje na plikach (S3)”: kto, kiedy, skąd, jaka operacja, bucket i wynik.
   Zamiast nazwy pliku widzi stały skrót z kluczem serwera; pełną nazwę widzi

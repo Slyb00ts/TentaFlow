@@ -23,11 +23,15 @@ use crate::db::repository;
 /// an optional field is left out, and an enum is the variant `chosen` says, the
 /// first one past its end. `sizes` remembers how many variants there were, and
 /// `words` holds the texts that may not be an id, by the order of the texts.
+/// `named` holds the values that have to say first which variant they are, by
+/// the order of the values of no given type.
 struct Sample {
     chosen: Vec<usize>,
     sizes: Vec<usize>,
     words: BTreeMap<usize, String>,
     texts: usize,
+    named: BTreeSet<usize>,
+    untyped: usize,
 }
 
 impl Sample {
@@ -155,6 +159,10 @@ impl<'de> de::Deserializer<'de> for &mut Sample {
     }
 
     fn deserialize_any<V: Visitor<'de>>(self, v: V) -> Result<V::Value, NoSample> {
+        self.untyped += 1;
+        if self.named.contains(&self.untyped) {
+            return v.visit_seq(Fields(self, 1));
+        }
         v.visit_unit()
     }
 
@@ -236,24 +244,29 @@ impl<'de> de::Deserializer<'de> for &mut Sample {
 /// payload inside it. The names of those that could not be made come second.
 fn requests() -> (Vec<(String, MessageBody)>, Vec<String>) {
     let make = |chosen: Vec<usize>| {
-        let mut words = BTreeMap::new();
+        let (mut words, mut named) = (BTreeMap::new(), BTreeSet::new());
         loop {
             let mut sample = Sample {
                 chosen: chosen.clone(),
                 sizes: Vec::new(),
                 words: words.clone(),
                 texts: 0,
+                named: named.clone(),
+                untyped: 0,
             };
             let made = MessageBody::deserialize(&mut sample);
-            // A text that is one of a few words says which: "expected `a` or `b`".
-            let word = match &made {
-                Err(NoSample(said)) => said
-                    .split_once("expected `")
-                    .and_then(|(_, rest)| rest.split_once('`'))
-                    .map(|(word, _)| word.to_string()),
-                Ok(_) => None,
+            let said = made.as_ref().err().map_or("", |NoSample(said)| said);
+            // A text that is one of a few words says which: "expected `a` or `b`",
+            // "expected one of `a`, `b`, `c`".
+            let word = said
+                .split_once("expected `")
+                .or_else(|| said.split_once("expected one of `"))
+                .and_then(|(_, rest)| rest.split_once('`'))
+                .map(|(word, _)| word.to_string());
+            let another = match word {
+                Some(word) => words.insert(sample.texts, word).is_none(),
+                None => said.contains("internally tagged enum") && named.insert(sample.untyped),
             };
-            let another = word.is_some_and(|word| words.insert(sample.texts, word).is_none());
             if !another {
                 return (made, sample.sizes);
             }

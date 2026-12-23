@@ -24027,6 +24027,7 @@
     "run_step_failed": "Blok „{step}” zakończył się błędem.",
     "run_flow_failed": "Przepływ zakończył się błędem.",
     "run_addon_failed": "Dodatek zgłosił błąd: {error}",
+    "run_addon_failed_only": "Akcja dodatku zakończyła się błędem.",
     "run_late": "rozpoczęte {time}, bo serwer był wyłączony albo zajęty",
     "run_took": "trwało {time}",
     "run_skipped": "poprzednie uruchomienie jeszcze trwało",

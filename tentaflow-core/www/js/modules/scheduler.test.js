@@ -161,6 +161,12 @@ test('a failed run names the block by its own name and says why in plain words',
   Scheduler.unmount();
   const tool = { ...job, target_type: 'addon_action', target_addon_id: 'rag', target_action_id: 'sync' };
   assert.deepEqual(await notes([failed('brak miejsca', null)], [tool]), ['Dodatek zgłosił błąd: brak miejsca']);
+  Scheduler.unmount();
+  // An auditor gets the code without the sentence after it, and no text of an addon.
+  assert.deepEqual(await notes([failed('external_service.denied:', { label: 'Pobierz listę', kind: 'external_service' })]),
+    ['Blok „Pobierz listę”: Brak prawa do usługi zewnętrznej. Administrator nadaje je w ustawieniach tej usługi.']);
+  Scheduler.unmount();
+  assert.deepEqual(await notes([failed(null, null)], [tool]), ['Akcja dodatku zakończyła się błędem.']);
 });
 
 test('a schedule of another server is started there, and one the server keeps cannot be changed', async () => {
@@ -210,4 +216,17 @@ test('the settings of a flow name its schedules to an administrator only', async
   assert.equal(part.hidden, false);
   assert.deepEqual([...part.querySelectorAll('tf-button')].map((button) => norm(button.textContent)),
     ['Raport o siódmej: 31. dnia miesiąca (w krótszym ostatniego) o 07:00', 'Ustaw harmonogram']);
+});
+
+test('who only reads sees the schedule and nothing that would change it', async () => {
+  document.body.setAttribute('data-read-only', '');
+  try {
+    const page = await show({ job: 'j-1' }, { jobs: [{ ...job, payload_json: '' }] });
+    assert.ok(page.field('name').hasAttribute('disabled') && page.field('kind').hasAttribute('disabled'));
+    assert.equal(page.field('data'), null);
+    const buttons = [...document.querySelectorAll('tf-button')].filter((button) => !button.hasAttribute('data-write'));
+    assert.deepEqual(buttons.map((button) => button.dataset.act), ['back']);
+  } finally {
+    document.body.removeAttribute('data-read-only');
+  }
 });

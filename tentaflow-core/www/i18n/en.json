@@ -24027,6 +24027,7 @@
     "run_step_failed": "Block “{step}” ended with an error.",
     "run_flow_failed": "The flow ended with an error.",
     "run_addon_failed": "The add-on reported an error: {error}",
+    "run_addon_failed_only": "The add-on action ended with an error.",
     "run_late": "started {time}, because the server was off or busy",
     "run_took": "took {time}",
     "run_skipped": "the previous run was still going",

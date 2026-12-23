@@ -104,7 +104,7 @@ function renderList() {
     return `<tf-alert tone="danger" title="${escapeAttr(t('load_failed'))}" message="${escapeAttr(t('load_failed_hint'))}">
       <div slot="actions"><tf-button size="sm" icon="refresh" data-act="reload">${escapeHtml(t('try_again'))}</tf-button></div></tf-alert>`;
   }
-  const add = `<tf-button variant="primary" icon="plus" data-act="add">${escapeHtml(t('add'))}</tf-button>`;
+  const add = `<tf-button data-write variant="primary" icon="plus" data-act="add">${escapeHtml(t('add'))}</tf-button>`;
   if (!services.length) {
     return `<div class="card"><div class="card-body">
       <tf-empty-state icon="globe" title="${escapeAttr(t('empty'))}" message="${escapeAttr(t('empty_hint'))}">${add}</tf-empty-state></div></div>`;
@@ -210,14 +210,14 @@ function renderService() {
       </tf-disclosure>
       <div data-role="check" aria-live="polite"></div>
       <div class="svc-actions">
-        <tf-button variant="primary" icon="check" data-act="save">${escapeHtml(I18n.t('common.save'))}</tf-button>
-        <tf-button variant="secondary" icon="network" data-act="check">${escapeHtml(t('check_connection'))}</tf-button>
-        ${id ? `<tf-button variant="ghost" icon="trash" data-act="delete">${escapeHtml(I18n.t('common.delete'))}</tf-button>` : ''}
+        <tf-button data-write variant="primary" icon="check" data-act="save">${escapeHtml(I18n.t('common.save'))}</tf-button>
+        <tf-button data-write variant="secondary" icon="network" data-act="check">${escapeHtml(t('check_connection'))}</tf-button>
+        ${id ? `<tf-button data-write variant="ghost" icon="trash" data-act="delete">${escapeHtml(I18n.t('common.delete'))}</tf-button>` : ''}
       </div>`)}
     ${id ? card(t('access'), `
       <p class="form-hint">${escapeHtml(t('access_hint'))}</p>
       <div data-role="allowed">${renderAllowed()}</div>
-      <tf-combobox data-role="subjects" clear-on-select label="${escapeAttr(t('access_add'))}" placeholder="${escapeAttr(t('access_find'))}"></tf-combobox>`) : ''}
+      <tf-combobox data-write data-role="subjects" clear-on-select label="${escapeAttr(t('access_add'))}" placeholder="${escapeAttr(t('access_find'))}"></tf-combobox>`) : ''}
     ${id ? card(t('used_by'), open.usedBy.length
     ? `<ul class="svc-list">${open.usedBy.map((name) => `<li>${escapeHtml(name)}</li>`).join('')}</ul>`
     : `<p class="form-hint">${escapeHtml(t('used_by_none'))}</p>`) : ''}`;
@@ -240,16 +240,16 @@ function renderLogin(login) {
 }
 
 function renderAuthority(pem) {
-  if (!pem) return `<tf-file-input data-role="ca-file" accept=".pem,.crt,.cer" label="${escapeAttr(t('ca_pick'))}"></tf-file-input>`;
+  if (!pem) return `<tf-file-input data-write data-role="ca-file" accept=".pem,.crt,.cer" label="${escapeAttr(t('ca_pick'))}"></tf-file-input>`;
   return `<div class="svc-actions"><tf-chip status="ok" icon="check">${escapeHtml(t('ca_set'))}</tf-chip>
-    <tf-button variant="ghost" size="sm" icon="trash" data-act="ca-remove">${escapeHtml(t('ca_remove'))}</tf-button></div>`;
+    <tf-button data-write variant="ghost" size="sm" icon="trash" data-act="ca-remove">${escapeHtml(t('ca_remove'))}</tf-button></div>`;
 }
 
 function renderAllowed() {
   if (!open.allowed.length) return `<tf-alert tone="info" message="${escapeAttr(t('access_none'))}"></tf-alert>`;
   return `<ul class="svc-list">${open.allowed.map((subject, index) => `
     <li><span>${escapeHtml(subject.name)}</span><tf-chip status="neutral">${escapeHtml(t(`subject_${subject.kind}`))}</tf-chip>
-      <tf-button variant="ghost" size="sm" icon="trash" data-remove="${index}" aria-label="${escapeAttr(t('access_remove', { name: subject.name }))}"></tf-button></li>`).join('')}</ul>`;
+      <tf-button data-write variant="ghost" size="sm" icon="trash" data-remove="${index}" aria-label="${escapeAttr(t('access_remove', { name: subject.name }))}"></tf-button></li>`).join('')}</ul>`;
 }
 
 function bindService(host) {

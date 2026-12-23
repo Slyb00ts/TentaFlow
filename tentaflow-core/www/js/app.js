@@ -144,7 +144,7 @@ const ADMIN_NAV = [
     items: [
       { id: 'flows', labelKey: 'nav.flows', icon: 'workflow', userVisible: true },
       { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt', userVisible: true, requiresPowerUser: true, reads: 'system.read' },
-      { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock' },
+      { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock', reads: 'system.read' },
       { id: 'rules', labelKey: 'nav.rules', icon: 'rules' },
       { id: 'documents', labelKey: 'nav.documents', icon: 'file-text' },
     ],

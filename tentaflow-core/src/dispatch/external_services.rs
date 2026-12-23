@@ -1,7 +1,9 @@
 // ===== File: dispatch/external_services.rs - console requests of the external service list =====
 //
-// Only an administrator sees how a service is set up and changes it. A flow
-// author gets the names and addresses of the services they may use.
+// Only an administrator changes a service. How it is set up is also shown to
+// whoever may read the settings of the node, without its secrets, which no
+// answer holds. A flow author gets the names and addresses of the services they
+// may use.
 //
 // An error carries a stable `external_service.<code>`; the console says it in
 // the user's language.
@@ -15,8 +17,9 @@ use tentaflow_protocol::{
 };
 
 use super::handlers::user_id_to_uuid;
-use super::{HandlerContext, SessionAuthKind};
+use super::{read_rights, HandlerContext, SessionAuthKind};
 use crate::auth::acl::Principal;
+use crate::auth::ready_roles::right;
 use crate::external_services::{ExternalServices, SaveError};
 
 fn services(ctx: &HandlerContext) -> Result<Arc<ExternalServices>, ProtocolError> {
@@ -118,7 +121,13 @@ pub async fn external_services_dispatch(
         .clone();
     let services = services(ctx)?;
     let admin = SessionAuthKind::Admin.session_satisfies(&ctx.session);
-    if !admin && !matches!(payload, P::ListRequest {} | P::OperationsRequest { .. }) {
+    let reader = read_rights::may_read(ctx, right::SYSTEM_READ);
+    let open = match payload {
+        P::ListRequest {} | P::OperationsRequest { .. } => true,
+        P::GetRequest { .. } => reader,
+        _ => admin,
+    };
+    if !open {
         return Err(super::no_right("external_service.admin_only"));
     }
     let mut secrets_changed = false;
@@ -126,7 +135,7 @@ pub async fn external_services_dispatch(
         P::ListRequest {} => {
             blocking(move || {
                 Ok(P::ListResponse {
-                    services: services.list(&org, (!admin).then_some(&principal))?,
+                    services: services.list(&org, (!reader).then_some(&principal))?,
                 })
             })
             .await?
@@ -248,7 +257,7 @@ register!(
 );
 register!(
     "ExternalServiceGetRequest",
-    Admin,
+    UserSession,
     "tentaflow_ws_handler_external_service_get"
 );
 register!(

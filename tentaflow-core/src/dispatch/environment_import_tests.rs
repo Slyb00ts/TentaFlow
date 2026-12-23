@@ -77,7 +77,7 @@ impl Server {
         let tag = uuid::Uuid::new_v4().simple().to_string();
         let mut server = Self {
             topic: format!("wyniki.{tag}"),
-            bridge: format!("Laboratorium {tag}"),
+            bridge: format!("laboratorium-{tag}"),
             service: String::new(),
             flow: String::new(),
             schedule: String::new(),
