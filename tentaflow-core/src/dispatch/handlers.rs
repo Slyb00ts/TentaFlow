@@ -11617,9 +11617,15 @@ pub fn addon_ui_dispatch(
                         .collect(),
                     None => Vec::new(),
                 };
-                // Every screen of a native app asks for one of its rights: a
-                // tile that opens onto a refusal helps nobody.
-                if manifest.is_native() && permissions.is_empty() {
+                // Every screen of a native app asks for one of its rights, and
+                // every panel of an add-on for `ui`: a tile that opens onto a
+                // refusal helps nobody.
+                let opens = if manifest.is_native() {
+                    !permissions.is_empty()
+                } else {
+                    permissions.iter().any(|right| right == "ui")
+                };
+                if !opens {
                     continue;
                 }
                 apps.push(tentaflow_protocol::AppEntryWire {

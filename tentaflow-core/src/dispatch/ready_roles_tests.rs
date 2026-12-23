@@ -6,11 +6,13 @@
 use std::sync::Arc;
 
 use tentaflow_protocol::{
-    AuditLogFilters, AuditLogListRequest, IamPayload as P, MessageBody, ProtocolErrorCode,
-    SessionAuth, SubjectRights, UserInfo,
+    AddonUiPayload, AuditLogFilters, AuditLogListRequest, IamPayload as P, MessageBody,
+    ProtocolErrorCode, SessionAuth, SubjectRights, UserInfo,
 };
 
-use super::app_gate::test_support::{install_app, set_permission};
+use super::app_gate::test_support::{
+    install_app, install_app_instance_with_manifest, set_permission,
+};
 use super::{admit, dispatch, test_handler_context, AppState, HandlerContext};
 use crate::auth::ready_roles::{ANALYST_GROUP, AUDITOR_GROUP, PREVIOUS_ACCESS_GROUP};
 use crate::db::models::FlowParams;
@@ -388,6 +390,28 @@ async fn a_module_brings_its_rights_once() {
     seed();
     assert!(!node.module_opens(&module, &anna, "mlstudio.write"));
     assert!(node.module_opens(&module, &anna, "mlstudio.read"));
+}
+
+/// Every panel of an add-on needs its `ui` right, so its tile is shown only to
+/// those who have it.
+#[tokio::test]
+async fn an_add_on_is_listed_for_those_who_may_open_it() {
+    let node = Node::new();
+    let manifest = include_str!("../../addons/notes/manifest.toml");
+    let notes =
+        install_app_instance_with_manifest(&node.state, "notes", "notes-1", manifest, &["collab"]);
+    let anna = node.person("anna", "").await;
+    let ewa = node.person("ewa", "").await;
+    set_permission(&node.state, &notes, "user", &anna, "ui", "allow");
+
+    for (who, sees) in [(&anna, true), (&ewa, false), (&node.admin, true)] {
+        let request = MessageBody::AddonUiBody(AddonUiPayload::ReqAppsList);
+        let answer = node.ask(who, request).await;
+        let MessageBody::AddonUiBody(AddonUiPayload::ResAppsList { apps }) = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(apps.iter().any(|app| app.addon_id == notes), sees);
+    }
 }
 
 /// Of flows and aliases a person sees those they may use, and one they may not
