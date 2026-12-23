@@ -618,6 +618,16 @@ mod tests {
         assert!(!text.contains("Kowalski"), "{text}");
     }
 
+    #[test]
+    fn a_message_without_the_field_of_the_key_is_an_error() {
+        let mut rec = record(vec![]);
+        let mapping = parse(json!({ "key": { "cel": "payload.patient == '' ? 'none' : 'known'" } }));
+        for payload in ["MSH|^~", "[1]", "null"] {
+            rec.payload = Bytes::from_static(payload.as_bytes());
+            assert!(map_out(&rec, &identity(), &mapping).is_err(), "{payload}");
+        }
+    }
+
     fn external(headers: Vec<(&str, &str)>) -> InMessage {
         InMessage {
             source: "mqtt://broker/lab/results".to_string(),

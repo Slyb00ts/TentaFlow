@@ -175,23 +175,26 @@ pub struct ExprScope<'a> {
 /// (`panic = "abort"`) they would abort the process, which is why the
 /// hostile-input tests pin that JSON-representable scopes cannot reach the
 /// crate's known panic sites.
+///
+/// A field of something that has no fields (a text, a missing payload) is an
+/// error. The crate itself answers `false`, and a flow would then ask another
+/// system about "false" or write it down as somebody's number.
 pub fn evaluate(
     expr: &str,
     scope: &ExprScope,
     timeout: Option<Duration>,
 ) -> Result<serde_json::Value, ExprError> {
-    to_json(expr, evaluate_cel(expr, scope, timeout, Fields::Lenient)?)
+    to_json(expr, evaluate_cel(expr, scope, timeout, Fields::Checked)?)
 }
 
-/// [`evaluate`] for a value that leaves this server. The crate answers `false`
-/// for a field of something that has no fields (a text, a missing payload), and
-/// a call would then ask another system about "false"; here it is an error.
-pub fn evaluate_checked(
+/// [`evaluate`] with the `false` of the crate, for processes only: cases that
+/// run now may count on it.
+pub fn evaluate_lenient(
     expr: &str,
     scope: &ExprScope,
     timeout: Option<Duration>,
 ) -> Result<serde_json::Value, ExprError> {
-    to_json(expr, evaluate_cel(expr, scope, timeout, Fields::Checked)?)
+    to_json(expr, evaluate_cel(expr, scope, timeout, Fields::Lenient)?)
 }
 
 fn to_json(expr: &str, value: CelValue) -> Result<serde_json::Value, ExprError> {
@@ -207,7 +210,7 @@ pub fn evaluate_bool(
     scope: &ExprScope,
     timeout: Option<Duration>,
 ) -> Result<bool, ExprError> {
-    match evaluate_cel(expr, scope, timeout, Fields::Lenient)? {
+    match evaluate_cel(expr, scope, timeout, Fields::Checked)? {
         CelValue::Bool(b) => Ok(b),
         other => Err(ExprError::new(
             expr,
@@ -827,7 +830,7 @@ mod tests {
     // --- payload ---
 
     #[test]
-    fn a_checked_field_of_something_without_fields_is_an_error() {
+    fn a_field_of_something_without_fields_is_an_error() {
         let mut fx = Fixture::new();
         fx.payload = FlowValue::Text("7".into());
         let list = json!({ "id": "8", "rows": [{ "n": 1 }, { "n": 2 }] });
@@ -835,13 +838,14 @@ mod tests {
         let scope = fx.scope(&[]);
         for expr in [
             "payload.id",
-            "'/a/' + string(payload.id)",
+            "payload.id == '' ? 'none' : 'known'",
             "vars.t.id.x",
             "vars.t.rows.map(row, row.n.x)",
             "{'id': payload.id}",
             "[payload.id]",
         ] {
-            assert!(evaluate_checked(expr, &scope, None).is_err(), "{expr}");
+            assert!(evaluate(expr, &scope, None).is_err(), "{expr}");
+            assert!(evaluate_lenient(expr, &scope, None).is_ok(), "{expr}");
         }
         for expr in [
             "payload",
@@ -852,9 +856,11 @@ mod tests {
             "has(payload.id) ? payload.id : payload",
             "has(vars.t.id) && vars.t.id == '8'",
         ] {
-            let checked = evaluate_checked(expr, &scope, None);
-            assert_eq!(checked.unwrap(), evaluate(expr, &scope, None).unwrap(), "{expr}");
+            let lenient = evaluate_lenient(expr, &scope, None);
+            assert_eq!(evaluate(expr, &scope, None).unwrap(), lenient.unwrap(), "{expr}");
         }
+        assert!(evaluate_bool("payload.urgent", &scope, None).is_err());
+        assert!(!evaluate_bool("has(payload.urgent)", &scope, None).unwrap());
     }
 
     // --- artifacts / meta ---

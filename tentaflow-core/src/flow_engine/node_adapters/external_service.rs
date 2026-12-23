@@ -39,7 +39,7 @@ use crate::external_services::waits::{
 use crate::external_services::{self, ExternalServices, ExternalServicesSlot, Service};
 use crate::flow_engine::dispatchers::SafeFailure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
-use crate::flow_engine::expr::{evaluate_checked, flow_value_to_json, ExprScope};
+use crate::flow_engine::expr::{evaluate, flow_value_to_json, ExprScope};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortFailure, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::org::DEFAULT_ORG_ID;
@@ -332,7 +332,7 @@ struct Filled {
 
 fn fill(settings: &Settings, scope: &ExprScope) -> Result<Filled> {
     let read = |group: &str, name: &str, expression: &str| -> Result<Value> {
-        evaluate_checked(expression, scope, None).map_err(|error| {
+        evaluate(expression, scope, None).map_err(|error| {
             anyhow!(external_services::reason(
                 "value",
                 &format!("{group} '{name}': {error}")
