@@ -319,20 +319,28 @@ pub extern "C" fn on_request(
     let tool_name = request.tool.as_str();
     let params = request.params;
 
-    // Dispatchuj po nazwie narzedzia
-    let result = match tool_name {
-        "teams.send_message" => tool_send_message(&params),
-        "teams.list_messages" => tool_list_messages(&params),
-        "teams.list_chats" => tool_list_chats(),
-        "teams.list_channels" => tool_list_channels(&params),
-        "teams.get_calendar" => tool_get_calendar(&params),
-        "teams.list_files" => tool_list_files(&params),
-        "teams.join_meeting" => tool_join_meeting(&params),
-        "teams.get_meeting_notes" => tool_get_meeting_notes(&params),
-        _ => json!({"error": format!("Nieznane narzędzie: {}", tool_name)}),
+    // Blok przeplywu nosi nazwe narzedzia, ktore uruchamia.
+    let result = match tool_name.strip_prefix("block.") {
+        Some(tool) => answer_flow_block(params, |message| dispatch_tool(tool, message)),
+        None => dispatch_tool(tool_name, &params),
     };
 
     write_json_response(out_ptr, out_cap, out_len_ptr, &result)
+}
+
+/// Dispatchuje po nazwie narzedzia.
+fn dispatch_tool(tool_name: &str, params: &Value) -> Value {
+    match tool_name {
+        "teams.send_message" => tool_send_message(params),
+        "teams.list_messages" => tool_list_messages(params),
+        "teams.list_chats" => tool_list_chats(),
+        "teams.list_channels" => tool_list_channels(params),
+        "teams.get_calendar" => tool_get_calendar(params),
+        "teams.list_files" => tool_list_files(params),
+        "teams.join_meeting" => tool_join_meeting(params),
+        "teams.get_meeting_notes" => tool_get_meeting_notes(params),
+        _ => json!({"error": format!("Nieznane narzędzie: {}", tool_name)}),
+    }
 }
 
 // =============================================================================

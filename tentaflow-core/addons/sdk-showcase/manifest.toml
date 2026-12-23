@@ -1,7 +1,7 @@
 [addon]
 id = "sdk-showcase"
 name = "SDK Showcase"
-version = "1.0.5"
+version = "1.0.6"
 description = "Consolidated test/showcase addon - exercises host functions, permissions and limits, and renders the full SDK component catalog (CBOR UI)."
 category = "test"
 keywords = ["test", "showcase", "catalog", "sdk"]

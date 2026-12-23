@@ -6,12 +6,12 @@
             "label": "Wyślij wiadomość Teams",
             "description": "Wysyła wiadomość do użytkownika lub kanału",
             "inputs": [
-                {"name": "to", "type": "string", "required": true},
-                {"name": "message", "type": "string", "required": true}
+                {"name": "to", "type": "json", "required": true},
+                {"name": "message", "type": "json", "required": true}
             ],
             "outputs": [
-                {"name": "message_id", "type": "string"},
-                {"name": "success", "type": "boolean"}
+                {"name": "message_id", "type": "json"},
+                {"name": "success", "type": "json"}
             ],
             "config": {}
         },
@@ -21,11 +21,11 @@
             "label": "Pobierz wiadomości Teams",
             "description": "Pobiera ostatnie wiadomości z czatu lub kanału",
             "inputs": [
-                {"name": "chat_id", "type": "string", "required": true},
-                {"name": "limit", "type": "number", "required": false}
+                {"name": "chat_id", "type": "json", "required": true},
+                {"name": "limit", "type": "json", "required": false}
             ],
             "outputs": [
-                {"name": "messages", "type": "any"}
+                {"name": "messages", "type": "json"}
             ],
             "config": {}
         },
@@ -35,10 +35,10 @@
             "label": "Pobierz kalendarz",
             "description": "Pobiera wydarzenia z kalendarza Microsoft",
             "inputs": [
-                {"name": "days", "type": "number", "required": false}
+                {"name": "days", "type": "json", "required": false}
             ],
             "outputs": [
-                {"name": "events", "type": "any"}
+                {"name": "events", "type": "json"}
             ],
             "config": {}
         },
@@ -48,11 +48,11 @@
             "label": "Dołącz do spotkania",
             "description": "Bot AI dołącza do spotkania Teams",
             "inputs": [
-                {"name": "meeting_id", "type": "string", "required": true}
+                {"name": "meeting_id", "type": "json", "required": true}
             ],
             "outputs": [
-                {"name": "success", "type": "boolean"},
-                {"name": "transcript", "type": "string"}
+                {"name": "success", "type": "json"},
+                {"name": "transcript", "type": "json"}
             ],
             "config": {}
         }

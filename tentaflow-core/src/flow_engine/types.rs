@@ -32,6 +32,32 @@ pub enum FlowDataType {
 }
 
 impl FlowDataType {
+    /// Every type a port can have: the one list the server, the console, the
+    /// SDK and `blocks.json` share.
+    pub const ALL: [FlowDataType; 8] = [
+        FlowDataType::Any,
+        FlowDataType::Text,
+        FlowDataType::Audio,
+        FlowDataType::Image,
+        FlowDataType::Video,
+        FlowDataType::Embedding,
+        FlowDataType::Json,
+        FlowDataType::Other,
+    ];
+
+    /// The type of a port as an addon's `blocks.json` names it, `None` for a
+    /// name that means nothing here. Older packages used the names of JSON
+    /// Schema: they describe a value and not the kind of data on an edge, so
+    /// such a port takes anything.
+    pub fn of_addon_port(name: &str) -> Option<Self> {
+        match name {
+            "object" | "array" | "string" | "number" | "integer" | "boolean" => {
+                Some(FlowDataType::Any)
+            }
+            _ => Self::ALL.into_iter().find(|t| t.as_wire_str() == name),
+        }
+    }
+
     /// Stable lowercase tag uzywany w wire (CBOR) i GUI rendering. Spojny z
     /// `serde(rename_all = "snake_case")` zeby JSON i string surface daly ten
     /// sam tag.

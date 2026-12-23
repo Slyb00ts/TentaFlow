@@ -5,12 +5,12 @@
     "category": "Research",
     "description": "Wyszukuje publiczne strony i zwraca listę wyników.",
     "inputs": [
-      { "name": "query", "type": "string", "required": true },
-      { "name": "limit", "type": "number", "required": false },
-      { "name": "provider", "type": "object", "required": false }
+      { "name": "query", "type": "json", "required": true },
+      { "name": "limit", "type": "json", "required": false },
+      { "name": "provider", "type": "json", "required": false }
     ],
     "outputs": [
-      { "name": "results", "type": "array" }
+      { "name": "results", "type": "json" }
     ]
   },
   {
@@ -19,11 +19,11 @@
     "category": "Research",
     "description": "Pobiera URL i ekstrahuje czytelny tekst.",
     "inputs": [
-      { "name": "url", "type": "string", "required": true },
-      { "name": "max_chars", "type": "number", "required": false }
+      { "name": "url", "type": "json", "required": true },
+      { "name": "max_chars", "type": "json", "required": false }
     ],
     "outputs": [
-      { "name": "page", "type": "object" }
+      { "name": "page", "type": "json" }
     ]
   },
   {
@@ -32,15 +32,15 @@
     "category": "Research",
     "description": "Wyszukuje, czyta strony i zwraca tekst źródeł do dalszej analizy.",
     "inputs": [
-      { "name": "query", "type": "string", "required": true },
-      { "name": "read_limit", "type": "number", "required": false },
-      { "name": "max_chars_per_page", "type": "number", "required": false },
-      { "name": "provider", "type": "object", "required": false }
+      { "name": "query", "type": "json", "required": true },
+      { "name": "read_limit", "type": "json", "required": false },
+      { "name": "max_chars_per_page", "type": "json", "required": false },
+      { "name": "provider", "type": "json", "required": false }
     ],
     "outputs": [
-      { "name": "pages", "type": "array" },
-      { "name": "search", "type": "object" },
-      { "name": "skipped", "type": "array" }
+      { "name": "pages", "type": "json" },
+      { "name": "search", "type": "json" },
+      { "name": "skipped", "type": "json" }
     ]
   }
 ]

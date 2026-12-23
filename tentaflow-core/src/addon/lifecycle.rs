@@ -965,6 +965,8 @@ fn install_core(
         )
     })?;
 
+    super::flow_blocks::check_package_blocks(&manifest.addon_id, addon_dir)?;
+
     let bundle = if materialize {
         None
     } else {

@@ -117,6 +117,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Certyfikat zapisany wcześniej w „Ustawieniach” na karcie „TLS” nigdy nie był
   używany, a jego klucz leżał w bazie jawnym tekstem. Aktualizacja usuwa oba.
   Certyfikat trzeba wgrać ponownie, a klucz najlepiej wymienić na nowy.
+- Dodatek zainstalowany w wersji 0.6.0-beta nie uruchomi się po aktualizacji,
+  dopóki nie klikniesz „Aktualizuj” na jego karcie w „Addons”. Własny dodatek
+  z pliku ZIP zbuduj najpierw jeszcze raz z SDK tej wersji.
 
 ### Sieć i certyfikat
 
@@ -303,6 +306,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Środowisko noda zmienia tylko zakładka „Środowisko”. Zakładka „Ogólne”
   pozwalała nadpisać samą zapisaną wartość, bez potwierdzenia i bez przełączenia
   synchronizacji oraz TentaBus; ogólny zapis ustawień odrzuca teraz ten klucz.
+
+### Dodatki i przepływy
+
+- Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
+  typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
+  Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,
+  z nazwą bloku, portu i listą dozwolonych typów.
+- Bloki dodatków „Company Lookup PL”, „Contacts”, „Deep Research”, „Microsoft
+  Teams” i „SDK Showcase” działają w przepływie. Wcześniej każdy kończył się
+  błędem. Pierwsze cztery oddają dane JSON. „Contacts”, „Deep Research”
+  i „Microsoft Teams” także na wejściu potrzebują danych JSON z nazwanymi
+  polami, np. z bloku „Przekształcenie magistrali”.
 
 ### Bezpieczeństwo
 

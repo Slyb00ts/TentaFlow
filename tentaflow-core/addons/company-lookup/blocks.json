@@ -7,10 +7,10 @@
       "description": "Pobiera online dane firmy z oficjalnego Wykazu VAT MF po NIP. Bez cache.",
       "icon": "building",
       "inputs": [
-        { "name": "in", "type": "object" }
+        { "name": "in", "type": "any" }
       ],
       "outputs": [
-        { "name": "full", "type": "object" }
+        { "name": "full", "type": "json" }
       ],
       "config_schema": {}
     },
@@ -21,10 +21,10 @@
       "description": "Pobiera online dane firmy z oficjalnego Wykazu VAT MF po REGON. Bez cache.",
       "icon": "building",
       "inputs": [
-        { "name": "in", "type": "object" }
+        { "name": "in", "type": "any" }
       ],
       "outputs": [
-        { "name": "full", "type": "object" }
+        { "name": "full", "type": "json" }
       ],
       "config_schema": {}
     }

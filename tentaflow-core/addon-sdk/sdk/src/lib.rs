@@ -1077,6 +1077,30 @@ pub fn write_json_response(
     }
 }
 
+/// Runs a flow block that works on JSON and returns the reply for the server.
+/// A block is called with the whole envelope of the message and answers with
+/// one: `work` gets the message (a text arrives as `{"text": ...}`) and what it
+/// returns becomes the message for the next block. A result with an `error`
+/// text stops the flow with that text.
+#[cfg(not(feature = "client"))]
+pub fn answer_flow_block(
+    mut envelope: serde_json::Value,
+    work: impl FnOnce(&serde_json::Value) -> serde_json::Value,
+) -> serde_json::Value {
+    let data = envelope.pointer("/payload/data").cloned();
+    let message = match envelope.pointer("/payload/kind").and_then(|k| k.as_str()) {
+        Some("json") => data.unwrap_or_default(),
+        Some("text") => serde_json::json!({ "text": data }),
+        _ => serde_json::json!({}),
+    };
+    let result = work(&message);
+    if result.get("error").is_some_and(|e| e.is_string()) {
+        return result;
+    }
+    envelope["payload"] = serde_json::json!({ "kind": "json", "data": result });
+    envelope
+}
+
 /// Core of [`write_response`] on raw pointers: a 64-bit host pointer does not
 /// survive the round trip through the `i32` ABI, so tests call this one.
 /// The buffers come from `alloc` and may be uninitialized, so no reference
@@ -3444,8 +3468,9 @@ pub mod prelude {
         WebSearchResults, WebTimeRange, ABI_OUTPUT_BUFFER_TOO_SMALL,
     };
     pub use crate::{
-        cbor_to_json, read_event_delivery, read_json_tool_request, read_tool_request,
-        write_json_response, write_response, CborMap, EventDelivery, JsonToolRequest, ToolRequest,
+        answer_flow_block, cbor_to_json, read_event_delivery, read_json_tool_request,
+        read_tool_request, write_json_response, write_response, CborMap, EventDelivery,
+        JsonToolRequest, ToolRequest,
     };
     pub use serde::{Deserialize, Serialize};
     pub use serde_json::{self, json, Value};
@@ -5585,6 +5610,39 @@ mod host_completion_tests {
         ] {
             assert!(!is_host_completion(&not_host), "{not_host}");
         }
+    }
+}
+
+#[cfg(test)]
+mod flow_block_tests {
+    use super::answer_flow_block;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn a_flow_block_answers_with_the_envelope_it_was_given() {
+        let envelope =
+            |payload: Value| json!({ "schema_version": 1, "payload": payload, "meta": {} });
+        for (payload, message) in [
+            (
+                json!({ "kind": "json", "data": { "nip": "1" } }),
+                json!({ "nip": "1" }),
+            ),
+            (
+                json!({ "kind": "text", "data": "1" }),
+                json!({ "text": "1" }),
+            ),
+            (json!({ "kind": "empty" }), json!({})),
+        ] {
+            assert_eq!(
+                answer_flow_block(envelope(payload), |message| json!({ "got": message })),
+                envelope(json!({ "kind": "json", "data": { "got": message } }))
+            );
+        }
+        let refusal = json!({ "ok": false, "error": "no NIP" });
+        assert_eq!(
+            answer_flow_block(envelope(json!({ "kind": "empty" })), |_| refusal.clone()),
+            refusal
+        );
     }
 }
 

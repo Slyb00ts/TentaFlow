@@ -19,7 +19,7 @@ use crate::addon::flow_blocks::AddonFlowBlock;
 use crate::addon::AddonManager;
 use crate::flow_engine::envelope::{FlowEnvelope, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
-use crate::flow_engine::types::{FlowDataType, FlowNode};
+use crate::flow_engine::types::FlowNode;
 
 /// Default fuel per block invocation (50M); `node.config["fuel_budget"]`
 /// overrides it.
@@ -38,8 +38,7 @@ pub struct AddonNodeAdapter {
     node_type: String,
     addon_id: String,
     block_type: String,
-    /// Porty input deklarowane przez addon w blocks.json - port name + typ
-    /// FlowDataType (mapowanie z `BlockPort.port_type` przez `parse_data_type`).
+    /// Porty input deklarowane przez addon w blocks.json - port name + typ.
     input_ports: Vec<PortSpec>,
     output_ports: Vec<PortSpec>,
     /// Manager addona - wykonuje invoke_block. Trzymany jako Arc bo
@@ -56,12 +55,12 @@ impl AddonNodeAdapter {
         let input_ports = block
             .inputs
             .iter()
-            .map(|p| PortSpec::new(p.name.clone(), parse_data_type(&p.port_type)))
+            .map(|p| PortSpec::new(p.name.clone(), p.port_type))
             .collect();
         let output_ports = block
             .outputs
             .iter()
-            .map(|p| PortSpec::new(p.name.clone(), parse_data_type(&p.port_type)))
+            .map(|p| PortSpec::new(p.name.clone(), p.port_type))
             .collect();
         Self {
             node_type: block.block_type.clone(),
@@ -188,21 +187,6 @@ fn envelope_of(node_type: &str, response: Value) -> Result<FlowEnvelope> {
         warn!("AddonNodeAdapter '{node_type}': response nie jest FlowEnvelope: {e}");
         anyhow!("AddonNodeAdapter '{node_type}': response nie jest FlowEnvelope: {e}")
     })
-}
-
-/// Mapuje stringowy `BlockPort.port_type` (np. "text", "audio") na
-/// `FlowDataType`. Format zgodny z `FlowDataType::as_wire_str`.
-fn parse_data_type(s: &str) -> FlowDataType {
-    match s {
-        "text" => FlowDataType::Text,
-        "audio" => FlowDataType::Audio,
-        "image" => FlowDataType::Image,
-        "video" => FlowDataType::Video,
-        "embedding" => FlowDataType::Embedding,
-        "json" => FlowDataType::Json,
-        "other" => FlowDataType::Other,
-        _ => FlowDataType::Any,
-    }
 }
 
 #[cfg(test)]
