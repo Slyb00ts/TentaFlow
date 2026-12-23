@@ -28,3 +28,21 @@ test('another account, another organization and the old shared list never mix', 
   assert.equal(hasSharedHistory(), true);
   assert.throws(() => historyKey(null));
 });
+
+test('a full browser gives up the small copies of older pictures before any conversation', () => {
+  const { setItem } = localStorage;
+  const withPicture = (id, updatedAt) => ({ id, updatedAt, messages: [{ id: 1, role: 'user', text: id, picture: { id, name: `${id}.png`, preview: 'x'.repeat(1000) } }] });
+  localStorage.setItem = (key, value) => {
+    if (value.length > 1500) throw new Error('QuotaExceededError');
+    setItem(key, value);
+  };
+  try {
+    const conversations = [withPicture('old', 1), withPicture('new', 2)];
+    assert.equal(saveHistory('full', conversations), conversations);
+    const [old, newest] = JSON.parse(stored.get('full'));
+    assert.deepEqual(old.messages[0].picture, { id: 'old', name: 'old.png' });
+    assert.equal(newest.messages[0].picture.preview.length, 1000);
+  } finally {
+    localStorage.setItem = setItem;
+  }
+});

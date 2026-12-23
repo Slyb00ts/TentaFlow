@@ -118,7 +118,7 @@ fn build_sglang_args(spec: &ModelSpec, input: &VramEstimateInput) -> Vec<String>
         let q_norm = q.to_lowercase().replace('-', "_");
         match q_norm.as_str() {
             "awq" => parts.extend(["--quantization".into(), "awq".into()]),
-            "gptq" => parts.extend(["--quantization".into(), "gptq".into()]),
+            "gptq" | "gptq_8bit" => parts.extend(["--quantization".into(), "gptq".into()]),
             "fp8" | "modelopt_fp8" => parts.extend(["--quantization".into(), "fp8".into()]),
             "w8a8" | "w8a16" | "w4a16" | "compressed_tensors_4bit" => {
                 parts.extend(["--quantization".into(), "compressed-tensors".into()])

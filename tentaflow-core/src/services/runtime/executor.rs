@@ -26,7 +26,10 @@ use crate::api::openai::types::{
 };
 use crate::error::Result as CoreResult;
 use crate::flow_engine::dispatcher::FlowDispatcher;
-use crate::services::catalog::{CatalogProvider, InputModality, OutputModality, ServiceSurface};
+use crate::services::catalog::{
+    CatalogEntryKind, CatalogProvider, CatalogSnapshot, InputModality, OutputModality,
+    ServiceSurface, Strategy,
+};
 use crate::services::handles_cache::BackendHandle;
 use crate::services::runtime::context::ExecutionContext;
 use crate::services::runtime::local_cv::{
@@ -2061,6 +2064,54 @@ impl ModelRuntimeExecutor {
             return Err(ExecutorError::Protection("unbound_service"));
         }
         super::protection::prepare(self.db.as_ref(), self.resolver.local_node_id(), target, ctx, payload).await
+    }
+
+    /// Whether `model` would answer a question that comes with a picture, to say so before a person
+    /// asks it. The call resolves the model and checks it again.
+    pub(crate) async fn reads_pictures(
+        &self,
+        model: &str,
+        user: &str,
+        org: Option<&str>,
+    ) -> Result<(), super::protection::PictureStop> {
+        use super::protection::{admits_picture, PictureStop};
+        let db = self.db.as_ref().ok_or(PictureStop::Unread)?;
+        let node = self.resolver.local_node_id();
+        let outcome = {
+            let snapshot = self.catalog.snapshot();
+            let here = |model: &str| picture_model_here(&snapshot, model, &node, 0);
+            if !here(model) {
+                return Err(PictureStop::Unread);
+            }
+            let request = ResolveRequest {
+                requested_model: model,
+                required_surface: ServiceSurface::Chat,
+                required_input_modalities: &[InputModality::Image, InputModality::Text],
+                required_output_modalities: &[OutputModality::Text],
+            };
+            let mut ctx = ExecutionContext::new(
+                None,
+                crate::flow_engine::dispatcher::FlowOrigin::Chat,
+                crate::flow_engine::dispatcher::FlowActor::system(),
+            );
+            self.resolver
+                .resolve(&request, &snapshot, &mut ctx)
+                .map_err(|_| PictureStop::Unread)?
+        };
+        let live = outcome.candidates.iter().filter(|target| target.is_alive());
+        // Targets that take turns all have to read it; otherwise the first one answers.
+        let asked = match outcome.strategy {
+            Strategy::FirstAvailable => 1,
+            Strategy::RoundRobin => usize::MAX,
+        };
+        let mut found = Err(PictureStop::Unread);
+        for target in live.take(asked) {
+            found = admits_picture(db, &node, org, user, target).await;
+            if found.is_err() {
+                break;
+            }
+        }
+        found
     }
 
     pub fn resolve_proxy_target(
@@ -5130,6 +5181,36 @@ impl StreamMetricsRecorder {
                 usage_missing: false,
             },
         );
+    }
+}
+
+/// Whether a model of this name, or one an alias of this name points at, runs on `node` and reads
+/// pictures.
+fn picture_model_here(
+    snapshot: &CatalogSnapshot,
+    name: &str,
+    node: &str,
+    depth: usize,
+) -> bool {
+    const MAX_DEPTH: usize = 8;
+    let Some(entry) = snapshot.entries.iter().find(|entry| entry.id == name) else {
+        return false;
+    };
+    match &entry.kind {
+        CatalogEntryKind::ServiceModel { instances } => instances.iter().any(|instance| {
+            instance.node_id == node && instance.input_modalities.contains(&InputModality::Image)
+        }),
+        CatalogEntryKind::Alias {
+            target,
+            fallback_targets,
+            ..
+        } => {
+            depth < MAX_DEPTH
+                && std::iter::once(target)
+                    .chain(fallback_targets)
+                    .any(|next| picture_model_here(snapshot, next, node, depth + 1))
+        }
+        CatalogEntryKind::Flow { .. } => false,
     }
 }
 

@@ -845,6 +845,11 @@ pub struct ChatStreamRequest {
     /// the server knows each of them as data of its own.
     #[serde(default)]
     pub attachments: Vec<ChatAttachment>,
+    /// A picture the question is about: the id under which the sender staged it
+    /// with `DocumentsPayload::UploadChunkRequest`. The server takes it over, so
+    /// the id works once, and only for whoever staged it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// The name (a UUID) the sender gives this execution of its question. Unique
     /// in the conversation, and known to the sender before any reply, so it can
     /// ask with `ChatTurnsRequest` what became of an answer that never reached
@@ -1617,6 +1622,11 @@ pub struct MlStudioProjectSummary {
     pub role: String,
     /// Convenience flag for the UI: the requesting user owns this project.
     pub is_owner: bool,
+    #[serde(default)]
+    pub owner_user_id: String,
+    /// Missing when the account is no longer in the user directory.
+    #[serde(default)]
+    pub owner_name: Option<String>,
     pub created_at: String,
     pub updated_at: String,
     // Live training KPIs (progress/loss/ETA) come from training_runs in later slices
@@ -8994,6 +9004,9 @@ pub enum MessageBody {
     // ---- Prompt library: versions, places of use ----
     PromptsBody(crate::prompts::PromptsPayload),
 
+    // ---- Applications that answer about a picture, and the models that read one ----
+    ImageAppsBody(crate::image_apps::ImageAppsPayload),
+
     // ---- Register of models: what happened to each, from its data to its end ----
     ModelRegisterBody(crate::model_register::Payload),
 
@@ -9785,6 +9798,7 @@ mod tests {
                 name: "a.txt".into(),
                 content: vec![0xff; 1000],
             }],
+            picture: None,
             turn_id: None,
             repeat_of: None,
         };

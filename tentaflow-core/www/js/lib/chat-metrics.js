@@ -29,6 +29,11 @@ export class DecodeMeter {
     this.sampled = false;
   }
 
+  /** Starts the time again: what had to be sent before the request says nothing about the answer. */
+  restart() {
+    this.startedAt = this.now();
+  }
+
   /** Time from the request to the first delivered token, null before it arrives. */
   get ttftMs() {
     return this.firstAt === null ? null : Math.max(0, Math.round(this.firstAt - this.startedAt));

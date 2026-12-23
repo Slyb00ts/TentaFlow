@@ -21,6 +21,8 @@ pub enum Origin {
 #[serde(rename_all = "snake_case")]
 pub enum State {
     InUse,
+    /// It is being taught now, and there is nothing to use yet.
+    Training,
     Unused,
     Withdrawn,
 }

@@ -144,7 +144,7 @@ export const requests = {
   encodeAuthMeRequest: () => encode('', 'AuthMeRequest', {}),
   encodeMePreferencesGetRequest: () => encode('', 'MePreferencesGetRequestBody', {}),
   encodeMePreferencesUpdateRequest: (language, assistant) => encode('', 'MePreferencesUpdateRequestBody', { language, assistant }),
-  encodeChatStreamRequestSimple: (modelId, userMessage, flowId, sessionId, attachments, turnId, repeatOf, systemPrompt) => encodeBlobs('', 'ChatStreamRequestBody', { messages: [...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []), { role: "user", content: userMessage }], model_id: modelId, flow_id: flowId, session_id: sessionId, turn_id: turnId, repeat_of: repeatOf, attachments: attachments.map((file, i) => ({ name: file.name, content: { $bytes: i } })) }, attachments.map((file) => file.bytes)),
+  encodeChatStreamRequestSimple: (modelId, userMessage, flowId, sessionId, attachments, turnId, repeatOf, systemPrompt, picture) => encodeBlobs('', 'ChatStreamRequestBody', { messages: [...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []), { role: "user", content: userMessage }], model_id: modelId, flow_id: flowId, session_id: sessionId, turn_id: turnId, repeat_of: repeatOf, picture, attachments: attachments.map((file, i) => ({ name: file.name, content: { $bytes: i } })) }, attachments.map((file) => file.bytes)),
   encodeChatTurnsRequest: (sessionId, turnIds, stop, texts) => encode('', 'ChatTurnsRequestBody', { session_id: sessionId, turn_ids: turnIds, stop, texts }),
   encodeFlowInvoke: (flowId, model, serviceType, mime, sampleRate, audio, language, sessionId, outputAudio, sttModel, ttsModel, text, graphSha256, turnId, stepwise) => {
     const body = { flow_id: flowId, model, service_type: serviceType, language, session_id: sessionId, output_audio: outputAudio, stt_model: sttModel, tts_model: ttsModel, graph_sha256: graphSha256, turn_id: turnId, stepwise };
@@ -456,6 +456,10 @@ export const requests = {
   encodePromptsSaveRequest: (id, baseVersionId, name, description, content, note) => encode('PromptsBody', 'SaveRequest', { id, base_version_id: baseVersionId, name, description, content, note }),
   encodePromptsRestoreRequest: (id, versionId, baseVersionId) => encode('PromptsBody', 'RestoreRequest', { id, version_id: versionId, base_version_id: baseVersionId }),
   encodePromptsDeleteRequest: (id) => encode('PromptsBody', 'DeleteRequest', { id }),
+  encodeImageAppsModelsRequest: (flowId, modelId) => encode('ImageAppsBody', 'ModelsRequest', { flow_id: flowId, model_id: modelId }),
+  encodeImageAppsGetRequest: (id) => encode('ImageAppsBody', 'GetRequest', { id }),
+  encodeImageAppsGroupsRequest: () => encode('ImageAppsBody', 'GroupsRequest', {}),
+  encodeImageAppsSaveRequest: (id, version, name, description, instruction, model, groups) => encode('ImageAppsBody', 'SaveRequest', { id, version, name, description, instruction, model, groups }),
   encodeMeetingSessionStartRequest: (meetingUrl, title, platform, botName, sttAlias, ttsAlias, llmAlias) => encode('MeetingBody', 'ReqSessionStart', { meeting_url: meetingUrl, title, platform, bot_name: botName, stt_alias: sttAlias, tts_alias: ttsAlias, llm_alias: llmAlias }),
   encodeMeetingSessionLeaveRequest: (sessionId) => encode('MeetingBody', 'ReqSessionLeave', { session_id: sessionId }),
   encodeMeetingSessionListRequest: (onlyMine) => encode('MeetingBody', 'ReqSessionList', { only_mine: onlyMine }),
@@ -479,6 +483,7 @@ export const requests = {
   encodeDocumentsPurposeDeleteRequest: (id) => encode('DocumentsBody', 'PurposeDeleteRequest', { id }),
   encodeDocumentsTemplatesListRequest: (purposeId) => encode('DocumentsBody', 'TemplatesListRequest', { purpose_id: purposeId }),
   encodeDocumentsUploadChunkRequest: (uploadId, seq, totalChunks, bytes) => encodeBlobs('DocumentsBody', 'UploadChunkRequest', { upload_id: uploadId, seq, total_chunks: totalChunks, bytes: { $bytes: 0 } }, [bytes]),
+  encodeDocumentsUploadDiscardRequest: (uploadId) => encode('DocumentsBody', 'UploadDiscardRequest', { upload_id: uploadId }),
   encodeDocumentsTemplateCommitRequest: (uploadId, purposeId, format, fileName) => encode('DocumentsBody', 'TemplateCommitRequest', { upload_id: uploadId, purpose_id: purposeId, format, file_name: fileName }),
   encodeDocumentsTemplateInspectRequest: (templateId) => encode('DocumentsBody', 'TemplateInspectRequest', { template_id: templateId }),
   encodeDocumentsTemplateLayoutSaveRequest: (templateId, layoutMap) => encode('DocumentsBody', 'TemplateLayoutSaveRequest', { template_id: templateId, layout_map: layoutMap }),

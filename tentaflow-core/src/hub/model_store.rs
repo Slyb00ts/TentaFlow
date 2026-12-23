@@ -261,6 +261,37 @@ impl ModelStore {
         }
     }
 
+    /// The GGUF file a download of this quantization would bring, and the size of the whole model:
+    /// of a split one the file is the first part.
+    pub async fn gguf_of(
+        &self,
+        model_id: &str,
+        quantization: &str,
+        hf_token: Option<&str>,
+    ) -> Result<(String, u64), String> {
+        if !valid_hf_relative_path(model_id) {
+            return Err(format!("invalid model repository '{model_id}'"));
+        }
+        let revision = match self.revision(model_id, MAIN, hf_token).await {
+            Ok(revision) => revision,
+            Err(Unanswered::Silent(why) | Unanswered::Refused(why)) => return Err(why),
+        };
+        let listed: Vec<&str> = revision
+            .siblings
+            .iter()
+            .map(|sibling| sibling.rfilename.as_str())
+            .collect();
+        let selection = ModelDownloadSelection::GgufQuantization(quantization.to_string());
+        let chosen = chosen_paths(&listed, &selection)?;
+        let size = revision
+            .siblings
+            .iter()
+            .filter(|sibling| chosen.contains(&sibling.rfilename.as_str()))
+            .filter_map(|sibling| sibling.size)
+            .sum();
+        Ok((chosen[0].to_string(), size))
+    }
+
     /// **An engine's own directory of a repository's files.** The `required`
     /// paths and those of `optional` the repository holds come into the hub
     /// cache, and `dir` names each under its own path: the weights
@@ -1088,6 +1119,32 @@ mod tests {
             .unwrap_err();
         assert!(refused.contains("404"), "{refused}");
         assert!(!dir.path().join("models--org--name/refs").exists());
+    }
+
+    /// The file and the size that a deploy of a preset is planned with are those it downloads.
+    #[tokio::test]
+    async fn a_quantization_names_its_file_with_the_size_of_all_its_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/models/org/name/revision/main"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "sha": COMMIT,
+                "siblings": [
+                    {"rfilename": "README.md", "size": 1},
+                    {"rfilename": "name-Q8_0.gguf", "size": 90},
+                    {"rfilename": "name-Q4_K_M-00002-of-00002.gguf", "size": 20},
+                    {"rfilename": "name-Q4_K_M-00001-of-00002.gguf", "size": 30},
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let store = store_at(dir.path(), &server);
+        let found = store.gguf_of("org/name", "Q4_K_M", None).await.unwrap();
+        assert_eq!(found, ("name-Q4_K_M-00001-of-00002.gguf".to_string(), 50));
+        let found = store.gguf_of("org/name", "Q8_0", None).await.unwrap();
+        assert_eq!(found, ("name-Q8_0.gguf".to_string(), 90));
+        assert!(store.gguf_of("org/name", "Q2_K", None).await.is_err());
     }
 
     #[test]

@@ -37,6 +37,7 @@ const PLACES = [
   [/^Events/, 'nav.events'],
   [/^Chat/, 'nav.chat'],
   [/^Translate/, 'nav.translate'],
+  [/^ImageApps/, 'image_app.new'],
   [/^(Addon|Apps)/, 'nav.addons'],
   [/^(ProviderAccount|MyOAuth)/, 'nav.my_accounts'],
   [/^Meeting/, 'apps.meeting.name'],

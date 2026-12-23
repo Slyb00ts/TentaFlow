@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use rusqlite::Transaction;
 
 use super::{
-    auto_gpu_memory_utilization, build_endpoint_url, build_new_service, category_tag,
+    auto_gpu_memory_utilization, build_endpoint_url, build_new_service, category_tag, engine_stop,
     host_os_supported, models_from_manifest, parse_gpu_memory_utilization_arg,
     query_cuda0_vram_mib, resolve_display_name, smart_health_probe, strip_gpu_memory_utilization,
     DeployError, DeployResult, DeployStrategy, LogSink, PreparedDeploy, RuntimeHandle,
@@ -518,10 +518,7 @@ impl DeployStrategy for PythonBundleDeploy {
                 }
                 self.kill_running().await;
                 let _ = self.ports.release(port);
-                return Err(DeployError::Spawn(format!(
-                    "engine process exited before becoming ready (see {}/engine.log)",
-                    venv_dir.display()
-                )));
+                return Err(engine_stop::stopped(self.log_sink.as_ref(), code).await);
             }
         }
 

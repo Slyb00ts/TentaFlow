@@ -72,6 +72,7 @@ edytory tekstu/kodu i komunikację realtime.
 | Pin input | - | `tf-pin-input` | - | planowany | |
 | Searchbox | - | `tf-searchbox` | `0x0307` | planowany | |
 | File input | - | `tf-file-input` | `0x0318` | planowany | |
+| Picture for a model | - | `tf-picture` | - | planowany | zdjęcie do jednego pytania: „Nowa aplikacja” i, jako `compact`, „Chat”; zasady w `js/lib/picture.js` |
 | Tag input | [chip.md](chip.md) | `tf-tag-input` | - | planowany | najbliższy krewny w protokole: `MentionInput` `0x0309` |
 | Mention input | - | `tf-mention-input` | `0x0309` | planowany | |
 | Filter chips | [chip.md](chip.md) | `tf-filter-chips` | `0x040A` | planowany | |

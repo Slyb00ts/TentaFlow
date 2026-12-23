@@ -11,6 +11,7 @@ pub mod cluster_stop;
 pub mod distributed;
 pub mod docker;
 pub mod embedded;
+mod engine_stop;
 pub mod external;
 pub mod gpu_topology;
 mod managed_cli;
@@ -51,6 +52,9 @@ pub enum DeployError {
     Docker(String),
     #[error("process spawn failed: {0}")]
     Spawn(String),
+    /// The engine ended before it was ready; the cause as `engine_stop` tells it.
+    #[error("engine stopped while starting {0}")]
+    EngineStopped(String),
     #[error("manifest validation: {0}")]
     Manifest(String),
     #[error("db error: {0}")]
@@ -1684,10 +1688,14 @@ where
 ///   2. `user_config.model_preset_id` - single preset matched by id.
 ///   3. Recommended preset (or first) - fallback when wizard sent neither.
 ///   4. Empty Vec - engines without presets at all (e.g. teams-bot).
+/// An engine that answers for no model has none whatever the wizard sent.
 pub(crate) fn models_from_manifest(
     manifest: &ServiceManifest,
     user_config: &serde_json::Value,
 ) -> Vec<NewModel> {
+    if manifest.engine.is_model_less() {
+        return Vec::new();
+    }
     let mut capabilities = format!("[\"{}\"]", manifest.engine.capability_tag());
 
     // Cloud external providers (requires_api_key) are addressed by the real API
@@ -1797,7 +1805,7 @@ pub(crate) fn engine_uses_hf_model(
     // spreparowanym `model_repo` w config_json przeszedlby bramke i dostal
     // HF_TOKEN do env. Sam `model_repo` w configu NIE wystarcza.
 
-    // Silniki bez rejestru modeli (Infra, Agents) NIGDY nie dostaja tokenu -
+    // Silniki bez rejestru modeli NIGDY nie dostaja tokenu -
     // ten sam predykat co przy budowie wierszy modeli (single source).
     if manifest.engine.is_model_less() {
         return false;
@@ -1807,10 +1815,6 @@ pub(crate) fn engine_uses_hf_model(
     // do nich nie leci - nawet jesli ich `model_presets`/`model_repo` wygladaja
     // jak repo HF. Niepusta lista presetow nie dowodzi pobierania z HF.
     if manifest.engine.uses_own_model_registry() {
-        return false;
-    }
-    // Silnik jawnie deklarujacy brak modelu - to samo: brak tokenu.
-    if matches!(manifest.engine.requires_model, Some(false)) {
         return false;
     }
     // Wymagana POZYTYWNA deklaracja modelu HF z manifestu: albo jawne
@@ -2956,6 +2960,25 @@ mod tests {
 
     fn test_cipher() -> crate::crypto::SettingsCipher {
         crate::crypto::SettingsCipher::new(&[0u8; 32])
+    }
+
+    #[test]
+    fn a_training_server_answers_for_none_of_the_models_it_suggests() {
+        let training = crate::services::manifest::registry().by_category(Category::Training);
+        assert!(training.iter().any(|m| !m.model_presets.is_empty()));
+        for manifest in training {
+            for config in [
+                serde_json::json!({}),
+                serde_json::json!({"model_preset_id": "qwen3-5-0-8b"}),
+                serde_json::json!({"model_repo": "Qwen/Qwen3.5-0.8B"}),
+            ] {
+                assert!(
+                    models_from_manifest(manifest, &config).is_empty(),
+                    "{} with {config}",
+                    manifest.engine.id
+                );
+            }
+        }
     }
 
     /// Catalog id space is shared across services / flows / aliases. A

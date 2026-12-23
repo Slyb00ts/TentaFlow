@@ -89,6 +89,10 @@ impl NodeAdapter for PersistTurnNodeAdapter {
                 if let ChatMessageContent::Parts(parts) = &msg.content {
                     for part in parts {
                         if let MessagePart::Image { blob_ref, .. } = part {
+                            // Never durable: the store writes a note instead.
+                            if blob_ref.is_temporary() {
+                                continue;
+                            }
                             ctx.blobs.get(blob_ref).await.map_err(|e| {
                                 anyhow!("persist_turn: image blob {} unreadable: {e}", blob_ref.id)
                             })?;

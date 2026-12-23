@@ -10,6 +10,8 @@
 //       lossless round-trip.
 // =============================================================================
 
+use std::borrow::Cow;
+
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
@@ -113,6 +115,57 @@ pub struct EncodedMessage {
     node_id: Option<String>,
 }
 
+/// Stands in a stored message, on a line of its own, for a picture that was there for one answer
+/// only. It is no sentence, because what is stored may be shown to a person as well.
+const PICTURE_MARK: &str = "\u{FFFC}";
+
+/// What a model reads in the place of the mark, so that it does not take itself for one that still
+/// sees the picture.
+const PICTURE_GONE: &str = "[A picture was attached to this message. It was not kept, so you cannot see it any more. When asked about it, say so and ask for the picture to be attached again.]";
+
+/// A stored text as a model reads it again.
+fn recalled(text: String) -> String {
+    if !text.contains(PICTURE_MARK) {
+        return text;
+    }
+    let line = |line| match line {
+        PICTURE_MARK => PICTURE_GONE,
+        line => line,
+    };
+    text.split('\n').map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// `content` without the pictures whose bytes end with the run.
+fn lasting(content: &ChatMessageContent) -> Cow<'_, ChatMessageContent> {
+    let temporary = |part: &MessagePart| matches!(part, MessagePart::Image { blob_ref, .. } if blob_ref.is_temporary());
+    let ChatMessageContent::Parts(parts) = content else {
+        return Cow::Borrowed(content);
+    };
+    if !parts.iter().any(temporary) {
+        return Cow::Borrowed(content);
+    }
+    let kept: Vec<MessagePart> = parts
+        .iter()
+        .map(|part| match part {
+            part if temporary(part) => MessagePart::Text {
+                text: PICTURE_MARK.into(),
+            },
+            part => part.clone(),
+        })
+        .collect();
+    let texts: Option<Vec<&str>> = kept
+        .iter()
+        .map(|part| match part {
+            MessagePart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    Cow::Owned(match texts {
+        Some(texts) => ChatMessageContent::Text(texts.join("\n\n")),
+        None => ChatMessageContent::Parts(kept),
+    })
+}
+
 impl EncodedMessage {
     /// Encode a `ChatMessage` for storage. Text content goes to `content`;
     /// multimodal Parts content is serialized to `content` (lossless round-trip)
@@ -125,7 +178,8 @@ impl EncodedMessage {
         files: &Attachments,
         excerpts: &Excerpts,
     ) -> Result<Self> {
-        let (content, payload_ref, payload_kind) = match &msg.content {
+        let lasting = lasting(&msg.content);
+        let (content, payload_ref, payload_kind) = match lasting.as_ref() {
             ChatMessageContent::Text(t) => {
                 let (places, kind) = match msg.role {
                     ChatRole::User => (files.places(t), WITH_FILES),
@@ -138,7 +192,7 @@ impl EncodedMessage {
                 (Some(t.clone()), places, kind)
             }
             ChatMessageContent::Parts(parts) => {
-                let raw = serde_json::to_string(&msg.content)
+                let raw = serde_json::to_string(lasting.as_ref())
                     .map_err(|e| anyhow!("serialize multimodal content: {e}"))?;
                 let blob_id = parts.iter().find_map(|p| match p {
                     MessagePart::Image { blob_ref, .. } => Some(blob_ref.id.clone()),
@@ -237,7 +291,7 @@ pub(crate) async fn recall_sources(rows: &mut [DbConversationMessage], ctx: &Exe
 /// `tool_calls` JSON is parsed back to the typed vec. A malformed JSON column is
 /// an error so a corrupt row surfaces rather than silently dropping tool calls.
 pub fn row_to_message(row: &DbConversationMessage) -> Result<ChatMessage> {
-    let content = match (row.payload_kind.as_deref(), &row.content) {
+    let mut content = match (row.payload_kind.as_deref(), &row.content) {
         // "parts" (text-only multimodal) and "image" (parts with a blob) both
         // store the serialized ChatMessageContent::Parts in `content`.
         (Some("parts"), Some(raw)) | (Some("image"), Some(raw)) => serde_json::from_str(raw)
@@ -245,6 +299,16 @@ pub fn row_to_message(row: &DbConversationMessage) -> Result<ChatMessage> {
         (_, Some(text)) => ChatMessageContent::Text(text.clone()),
         (_, None) => ChatMessageContent::Text(String::new()),
     };
+    match &mut content {
+        ChatMessageContent::Text(text) => *text = recalled(std::mem::take(text)),
+        ChatMessageContent::Parts(parts) => {
+            for part in parts {
+                if let MessagePart::Text { text } = part {
+                    *text = recalled(std::mem::take(text));
+                }
+            }
+        }
+    }
     let tool_calls = match &row.tool_calls {
         Some(raw) => Some(
             serde_json::from_str(raw)

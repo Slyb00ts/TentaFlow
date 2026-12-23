@@ -449,6 +449,15 @@ async fn build_initial_envelope_inner(
         .iter()
         .filter_map(message_to_chat_message)
         .collect();
+    // A picture sent without a word is in the payload; what is left of its
+    // message is an empty one, which chat templates refuse.
+    if matches!(env.payload, FlowValue::Image { .. })
+        && env.context.messages.last().is_some_and(|message| {
+            message.role == ChatRole::User && message.text_or_default().trim().is_empty()
+        })
+    {
+        env.context.messages.pop();
+    }
 
     if request.audio_input.is_some() {
         // R4.B: audio chat path. Stage 1d zapisuje sygnał w meta - pełny

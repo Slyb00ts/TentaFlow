@@ -15,6 +15,7 @@ import { I18n } from '/js/i18n.js';
 import { withoutIds } from '/js/lib/protection-stop.js';
 import * as Manifest from '/js/modules/catalog/manifest-store.js';
 import { deployIcon, render as renderIcon } from '/js/modules/catalog/catalog-icons.js';
+import { weightsFormat } from '/js/modules/catalog/deploy-labels.js';
 import { isCameraCvEngineId } from '/js/modules/catalog/camera-cv-bundles.js';
 import { computeGpuGroups, gpuPairChipHtml, gpuTopologyLegendHtml, pcieLinkHtml, selectionLinkHintHtml, shortPciBusId } from '/js/modules/gpu-topology-view.js';
 import '/js/components/tf-progress-bar.js';
@@ -1132,12 +1133,11 @@ async function fetchVllmRecommendation(overrides = {}) {
   // Metoda deployu rozstrzyga baze komendy w podgladzie (`launch_command`):
   // docker = `vllm serve`, native = `python -m vllm.entrypoints...`.
   if (selection.deployMethod) body.deploy_method = selection.deployMethod;
-  // llama.cpp/GGUF: repo nie ma config.json, wiec backend liczy VRAM z metadanych
-  // wybranego pliku .gguf. Bez sciezki pliku backend nie ma czego odczytac.
-  // Wysylamy pole tylko gdy plik jest wybrany - pusty string oznaczalby dla
-  // backendu "podano sciezke", a to nieprawda.
-  if (isLlamaCppEngine() && selection.modelFile) {
-    body.gguf_file = selection.modelFile;
+  // A GGUF repository has no config.json: Core reads the metadata of one file. A preset names only
+  // its quantization, and Core finds the file the way the deploy will.
+  if (isLlamaCppEngine()) {
+    if (selection.modelFile) body.gguf_file = selection.modelFile;
+    else body.quantization_override = Manifest.modelPresets(engineEntry).find((p) => p?.id === selection.modelPresetId)?.quantization;
   }
   try {
     const resp = await ApiBinary.action('deployVllmRecommendRequest', body);
@@ -1155,26 +1155,6 @@ async function fetchVllmRecommendation(overrides = {}) {
   } catch (err) {
     return { error: err.message || String(err) };
   }
-}
-
-// Human label of the weight storage format for the summary readouts. A
-// quantized checkpoint (AWQ / compressed-tensors / fp8 / nvfp4) still reports
-// the config `dtype` (bf16) - the calculator's detected `quantization` label is
-// what the weights are actually stored in, so it wins when present.
-const QUANT_LABELS = {
-  awq: 'int4 (awq)',
-  gptq: 'int4 (gptq)',
-  compressed_tensors_4bit: 'int4 (compressed-tensors)',
-  w8a16: 'int8 (compressed-tensors)',
-  bnb_4bit: 'int4 (bitsandbytes)',
-  bnb_8bit: 'int8 (bitsandbytes)',
-  modelopt_fp8: 'fp8 (modelopt)',
-};
-function weightDtypeLabel(ms) {
-  if (!ms) return '?';
-  const q = String(ms.quantization || '').toLowerCase();
-  if (!q) return ms.dtype || '?';
-  return QUANT_LABELS[q] || q.replace(/_/g, '-');
 }
 
 // Mapuje wybor kv-bits ('none'|'8'|'4') na etykiete wire `kv_cache_dtype`
@@ -1357,7 +1337,7 @@ function renderStepAdvanced() {
         <div class="adv-summary-cell">
           <div class="adv-cell-label">${escapeHtml(tk('summary_model'))}</div>
           <div class="adv-cell-value"><code>${escapeHtml(model)}</code></div>
-          ${rec && rec.modelSpec ? `<div class="adv-cell-sub">${(rec.modelSpec.estimatedParamsBillions || 0).toFixed(1)}B params · ${escapeHtml(weightDtypeLabel(rec.modelSpec))} · max ctx ${(rec.modelSpec.maxPositionEmbeddings || 0).toLocaleString()}</div>` : ''}
+          ${rec && rec.modelSpec ? `<div class="adv-cell-sub">${(rec.modelSpec.estimatedParamsBillions || 0).toFixed(1)}B params · ${escapeHtml(weightsFormat(rec.modelSpec))} · max ctx ${(rec.modelSpec.maxPositionEmbeddings || 0).toLocaleString()}</div>` : ''}
         </div>
         <div class="adv-summary-cell">
           <div class="adv-cell-label">${escapeHtml(tk('summary_gpu'))}</div>
@@ -1584,7 +1564,7 @@ function renderVramCard(rec, totalVramGb, gpuCount) {
       </div>
       ${noFitBanner}
       <div class="adv-kpi-grid" id="edw-adv-kpi">
-        <div class="adv-kpi"><div class="k-label">${escapeHtml(tAdv('kpi_weights'))}</div><div class="k-value">${weightsGb.toFixed(1)} GB</div><div class="k-sub">${escapeHtml(weightDtypeLabel(rec.modelSpec))}</div></div>
+        <div class="adv-kpi"><div class="k-label">${escapeHtml(tAdv('kpi_weights'))}</div><div class="k-value">${weightsGb.toFixed(1)} GB</div><div class="k-sub">${escapeHtml(weightsFormat(rec.modelSpec))}</div></div>
         <div class="adv-kpi ${kvCls}"><div class="k-label">${escapeHtml(isLcpp ? tAdv('kpi_kv_total') : tAdv('kpi_kv_pool'))}</div><div class="k-value">${kvGb.toFixed(1)} GB</div><div class="k-sub">${escapeHtml(tAdv(isLcpp ? 'kpi_kv_total_sub' : 'kpi_kv_pool_sub', {
           tokens: poolTokens.toLocaleString(),
           // llama.cpp: whole slots only (-c = ctx × slots); vLLM: fractional pool capacity.

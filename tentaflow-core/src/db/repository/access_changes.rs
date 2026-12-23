@@ -488,7 +488,7 @@ pub fn change_rule(
     Ok(())
 }
 
-pub(super) fn change_rule_tx(
+pub(crate) fn change_rule_tx(
     tx: &Transaction<'_>,
     by: By<'_>,
     entries: Entries<'_>,

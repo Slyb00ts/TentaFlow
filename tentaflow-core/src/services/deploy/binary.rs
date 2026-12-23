@@ -17,8 +17,8 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 use super::{
-    build_endpoint_url, build_new_service, category_tag, host_os_supported, models_from_manifest,
-    resolve_display_name, smart_health_probe, DeployError, DeployResult,
+    build_endpoint_url, build_new_service, category_tag, engine_stop, host_os_supported,
+    models_from_manifest, resolve_display_name, smart_health_probe, DeployError, DeployResult,
     DeployStrategy, LogSink, PreparedDeploy, RuntimeHandle, SmartProbeConfig, SmartProbeOutcome,
 };
 use crate::services::manifest::{NativeRuntime, ServiceManifest};
@@ -410,10 +410,7 @@ impl DeployStrategy for BinaryDeploy {
             SmartProbeOutcome::ProcessExited(code) => {
                 self.kill_child().await;
                 let _ = self.ports.release(port);
-                return Err(DeployError::Spawn(format!(
-                    "engine process exited before becoming ready{}",
-                    code.map(|c| format!(" (code {})", c)).unwrap_or_default()
-                )));
+                return Err(engine_stop::stopped(self.log_sink.as_ref(), code).await);
             }
         }
 
@@ -430,12 +427,7 @@ impl DeployStrategy for BinaryDeploy {
             instance_dir: None,
         };
 
-        let models = if self.manifest.engine.is_model_less() {
-            // Infra & agents have no model registry rows.
-            Vec::new()
-        } else {
-            models_from_manifest(&self.manifest, &self.user_config)
-        };
+        let models = models_from_manifest(&self.manifest, &self.user_config);
 
         // `request_time` params (computed before spawn) → config_json.
         let config_json = super::merge_config_json(&self.user_config, &request_time)

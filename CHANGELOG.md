@@ -234,6 +234,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Czat i Zdarzenia
 
+- Do pytania w „Chat” można dołączyć zdjęcie (PNG, JPG, WebP, do 20 MB). Model
+  dostaje dokładnie wybrany plik. Gdy model rozmowy nie czyta zdjęć, czat mówi
+  to przed wysłaniem i proponuje inny, do którego osoba ma prawo. Zdjęcie trafia
+  tylko do modelu na tym samym serwerze, według tych samych zasad ochrony danych
+  co obraz wysłany przez API, i serwer nie przechowuje go po odpowiedzi. Czat
+  mówi, że model już go nie widzi, i pozwala dołączyć je jeszcze raz.
 - „Wygeneruj ponownie” i „Wznów generowanie” w czacie wykonują to samo pytanie
   jeszcze raz, zamiast zadawać nowe. Model nie widzi poprzedniej odpowiedzi ani
   powtórzonego pytania, a nieudane ponowienie zostawia poprzednią odpowiedź.
@@ -263,6 +269,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   sam przy tych czynnościach. Dane zmienione albo usunięte po treningu zostają
   w historii z taką uwagą. Usunięcie usługi albo projektu nie kasuje historii,
   a historia przechodzi na sparowane węzły.
+- Strona modelu ma też zakładki „Wersje” i „Jakość”: na jakich danych powstała
+  każda wersja, wyniki wersji obok siebie i zdanie, która jest najlepsza i czy
+  to ona jest w użyciu. Model, którego trening trwa, jest na liście ze stanem
+  „W treningu”, na serwerze, na którym się uczy.
 - Ekran wymaga prawa `models.registry.read`. Modele wytrenowane i uruchomione
   przed aktualizacją dostają historię odtworzoną z tego, co było zapisane; gdy
   nie wiadomo, kto coś zrobił, historia mówi to wprost.
@@ -290,6 +300,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Trening w kontenerze znów się uruchamia, a wytrenowany w nim model zostaje po
   ponownym uruchomieniu TentaFlow.
 - Podgląd zbioru JSONL i zbioru zdjęć nie kończy się już błędem.
+- Tabele w ML Studio mają swój wygląd: przykładowe wartości kolumn są osobno, a nie
+  sklejone.
+- Lista projektów ML Studio podaje właściciela udostępnionego projektu z nazwy.
+- Pytanie w „Chat” nie trafia już najpierw do usługi treningowej. Usługi, które nie
+  odpowiadają za żaden model, nie są z modelem wiązane, a stare wpisy znikają przy
+  starcie.
+- Nieudane wdrożenie modelu mówi, co się stało i co z tym zrobić (na przykład brak
+  pamięci karty, brak zgody Hugging Face, zajęty port), zamiast odsyłać do pliku
+  na serwerze. Gdy przyczyna jest inna, okno cytuje ostatni błąd silnika.
+- Gotowy zestaw llama.cpp („Qwen 3.5 0.8B Q4_K_M”) nie kończy się już w kreatorze
+  błędem o brakującym pliku `.gguf`: program sam znajduje plik wybranej
+  kwantyzacji i liczy pamięć z rozmiaru wszystkich jego części.
+- Model GPTQ zapisany w 8 bitach jest w kreatorze wdrożenia opisany jako „int8”,
+  a potrzebna pamięć liczona z prawdziwej liczby bitów.
 
 ### S3
 
@@ -520,6 +544,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   tego, co ktoś zmienił po otwarciu podglądu. Zaimportowany przepływ i alias modelu
   działają od razu. Wcześniej stara wersja przepadała, a nowa zaczynała działać
   dopiero po ponownym uruchomieniu serwera.
+- „Nowa aplikacja” we „Wszystkich aplikacjach” robi z polecenia dla modelu gotową
+  aplikację bez programowania: wgrywasz zdjęcie, piszesz, co model ma z nim
+  zrobić, sprawdzasz odpowiedź i publikujesz dla wybranych grup. Osoby z tych
+  grup wgrywają własne zdjęcie i dostają odpowiedź, a polecenia nie widzą.
+  Aplikacja jest zwykłym przepływem, więc można ją rozbudować we „Flow Builder”,
+  a jej polecenie ma historię na ekranie „Prompty”.
 - Ekran „Prompty” pozwala tworzyć, zmieniać, kopiować i usuwać polecenia dla
   modeli. Każdy zapis to nowa wersja: kto, kiedy i co zmienił. Dwie wersje widać
   obok siebie, a starszą można przywrócić. „Wypróbuj” zadaje to samo pytanie

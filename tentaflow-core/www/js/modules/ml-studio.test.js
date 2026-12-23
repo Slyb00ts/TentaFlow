@@ -226,6 +226,20 @@ test('the list offers new projects only to an account that may work', async () =
   }
 });
 
+test('a shared project names its owner', async () => {
+  const project = { projectId: 'p-1', name: 'Parking', projectType: 'recognition', role: 'viewer', ownerUserId: 'u-2' };
+  for (const [ownerName, said] of [['Ewa Nowak', 'Właściciel: Ewa Nowak'], [undefined, 'Właściciel: Użytkownik niedostępny']]) {
+    const table = answers('recognition', 'viewer', { mlStudioProjectsListRequest: { projects: [{ ...project, ownerName }] } });
+    ApiBinary.one = async (kind) => table[kind] ?? {};
+    ApiBinary.list = async () => [];
+    document.body.innerHTML = `<main id="main">${Screen.render()}</main>`;
+    await Screen.mount();
+    await settle();
+    assert.equal(document.querySelector('.ml-studio-card-owner').textContent.trim().split('\n')[0], said);
+    Screen.unmount();
+  }
+});
+
 test('a finished training and its model are named in the language of the reader', async () => {
   const cell = (root, host, key) => root.querySelector(`${host} tf-table`).rows[0][key];
   for (const [type, config, kind] of [

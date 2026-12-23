@@ -591,7 +591,7 @@ function projectCard(p, owned) {
     shareBtn = `<tf-button variant="ghost" size="sm" icon="share" class="ml-studio-card-share" data-share-id="${escapeAttr(id)}" title="${trh('list.share_project')}" aria-label="${trh('list.share_project')}"></tf-button>`;
   } else {
     const role = projectRole(p);
-    ownerStrip = `<div class="ml-studio-card-owner">${sprite('crown')} ${trh('list.owner_other')}
+    ownerStrip = `<div class="ml-studio-card-owner">${sprite('crown')} ${trh('list.owner_named', { name: personName(p.ownerName, p.ownerUserId) })}
       <tf-chip status="info" icon="${escapeAttr(ROLE_ICON[role] || 'eye')}" label="${escapeAttr(roleLabel(role))}"></tf-chip></div>`;
   }
 

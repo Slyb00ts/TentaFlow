@@ -43,6 +43,7 @@ import FlowBuilderScreen from '/js/modules/flows-builder.js';
 import ChatScreen from '/js/modules/chat.js';
 import PromptsScreen from '/js/modules/prompts.js';
 import ModelsScreen from '/js/modules/models.js';
+import ImageAppScreen from '/js/modules/image-app.js';
 import RulesScreen from '/js/modules/rules.js';
 import DocumentsScreen from '/js/modules/documents.js';
 import UsersScreen from '/js/modules/users.js';
@@ -768,6 +769,7 @@ async function renderApp() {
   Router.register('prompts', PromptsScreen);
   Router.register('my-work', MyWorkScreen);
   Router.register('models', ModelsScreen);
+  Router.register('image-app', ImageAppScreen);
   Router.register('flows', FlowsScreen);
   Router.register('flow-builder', FlowBuilderScreen);
   Router.register('scheduler', SchedulerScreen);

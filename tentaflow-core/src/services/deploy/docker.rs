@@ -18,7 +18,7 @@ use std::path::PathBuf;
 
 #[cfg(feature = "docker")]
 use super::{
-    build_endpoint_url, category_tag, models_from_manifest, resolve_display_name,
+    build_endpoint_url, category_tag, engine_stop, models_from_manifest, resolve_display_name,
     smart_health_probe, RuntimeHandle, SmartProbeConfig, SmartProbeOutcome,
 };
 use super::{
@@ -2288,14 +2288,12 @@ impl DeployStrategy for DockerDeploy {
                         code.map(|c| format!(" (code {})", c)).unwrap_or_default()
                     ));
                 }
+                let stopped = engine_stop::stopped(self.log_sink.as_ref(), code).await;
                 let _ = backend::stop_and_remove(&docker, &id).await;
                 for p in &allocated {
                     let _ = self.ports.release(*p);
                 }
-                return Err(DeployError::Spawn(format!(
-                    "container '{}' exited before readiness",
-                    container_name
-                )));
+                return Err(stopped);
             }
         }
 

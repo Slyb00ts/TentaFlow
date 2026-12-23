@@ -184,9 +184,12 @@ impl Source {
             .collect()
     }
 
-    /// Weights somebody else made were taught further.
-    fn starts_from_a_model(&self) -> bool {
-        matches!(self.framework.as_str(), "huggingface" | "whisper-lora")
+    /// Weights somebody else made are taught further, and that is tuning.
+    fn stage(&self) -> Stage {
+        match self.framework.as_str() {
+            "huggingface" | "whisper-lora" => Stage::Tuning,
+            _ => Stage::Training,
+        }
     }
 }
 
@@ -300,6 +303,82 @@ fn evidence(conn: &Connection, org_id: &str, task_id: &str) -> Result<Option<Evi
     Ok(Some(task))
 }
 
+/// What a training says of itself, finished or not.
+fn taught(source: &Source, known: &Evidence) -> Details {
+    Details {
+        algorithm: source.algorithm(),
+        algorithm_version: known.version.clone(),
+        parameters: source.parameters(),
+        data: known.data.clone(),
+        data_total: known.data_total,
+        ..Details::default()
+    }
+}
+
+/// The trainings of this server that go on now, each as the step it is about to become. They are no
+/// part of the history, which tells only what has happened. A run counts as long as its evidence is
+/// open: the row alone may have come with an archive.
+pub fn running(conn: &Connection, org_id: &str) -> Result<Vec<Event>> {
+    // Without ML Studio nothing is taught here.
+    let Ok(pool) = ml_studio::db::pool() else {
+        return Ok(Vec::new());
+    };
+    let sources: Vec<Source> = {
+        let studio = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
+        let mut statement = studio.prepare_cached(
+            "SELECT r.run_id, p.project_id, p.name, r.config_json, r.started_at \
+             FROM training_runs r JOIN projects p ON p.project_id = r.project_id \
+             WHERE p.org_id = ?1 AND r.status IN ('running', 'syncing') ORDER BY r.started_at",
+        )?;
+        let rows = statement.query_map([org_id], |r| {
+            let run: String = r.get(0)?;
+            let config: Value = serde_json::from_str(&r.get::<_, String>(3)?).unwrap_or_default();
+            // The framework comes with the model. Fine-tuning is the one that does not name itself.
+            let framework = match config["kind"].as_str() {
+                None => "huggingface",
+                Some("speech") => "whisper-lora",
+                Some(_) => "",
+            };
+            let named = |key: &str| config[key].as_str().unwrap_or_default().to_string();
+            Ok(Source {
+                id: run.clone(),
+                project_id: r.get(1)?,
+                project: r.get(2)?,
+                org_id: org_id.to_string(),
+                name: named("variant"),
+                framework: framework.to_string(),
+                base_model: named("base_model"),
+                metrics: Value::Null,
+                created_at: r.get(4)?,
+                run_id: Some(run),
+                config,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut events = Vec::new();
+    for source in sources {
+        let known = evidence(conn, org_id, &source.id)?;
+        let Some(known) = known.filter(|known| known.finished_at.is_none()) else {
+            continue;
+        };
+        events.push(Event {
+            id: source.id.clone(),
+            node_id: known.node_id.clone().unwrap_or_default(),
+            model: source.model(),
+            stage: source.stage(),
+            place: String::new(),
+            at: moment(&source.created_at),
+            actor_id: known.actor_id.clone(),
+            details: Details {
+                task_id: source.run_id.clone(),
+                ..taught(&source, &known)
+            },
+        });
+    }
+    Ok(events)
+}
+
 /// The events a finished training is made of.
 fn training_events(conn: &Connection, node_id: &str, source: &Source) -> Result<Vec<Event>> {
     let known = match &source.run_id {
@@ -312,6 +391,7 @@ fn training_events(conn: &Connection, node_id: &str, source: &Source) -> Result<
     let model = source.model();
     let at = known
         .finished_at
+        .clone()
         .unwrap_or_else(|| moment(&source.created_at));
     let event = |stage: Stage, details: Details| Event {
         id: id_of(&[stage.as_str(), &source.id]),
@@ -328,27 +408,17 @@ fn training_events(conn: &Connection, node_id: &str, source: &Source) -> Result<
         },
     };
     let taught = Details {
-        algorithm: source.algorithm(),
-        algorithm_version: known.version.clone(),
-        parameters: source.parameters(),
-        data: known.data.clone(),
-        data_total: known.data_total,
         seconds: known.seconds,
-        ..Details::default()
+        ..taught(source, &known)
     };
-    let mut events = Vec::new();
-    if source.starts_from_a_model() {
-        events.push(event(Stage::Tuning, taught));
-    } else {
-        events.push(event(Stage::Training, taught));
-        if known.compared.len() > 1 {
-            let chosen = Details {
-                algorithm: source.algorithm(),
-                compared: known.compared.clone(),
-                ..Details::default()
-            };
-            events.push(event(Stage::Tuning, chosen));
-        }
+    let mut events = vec![event(source.stage(), taught)];
+    if source.stage() == Stage::Training && known.compared.len() > 1 {
+        let chosen = Details {
+            algorithm: source.algorithm(),
+            compared: known.compared.clone(),
+            ..Details::default()
+        };
+        events.push(event(Stage::Tuning, chosen));
     }
     let metrics = source.quality();
     if !metrics.is_empty() {

@@ -272,6 +272,15 @@
 @media (pointer: coarse) {
   .chat-tool-text .tf-disclosure__summary { padding: 13px 0; }
 }
+/* A picture sent with a question, above it, and the line below that says the model has it no more. */
+.chat-msg__picture {
+  display: block; height: auto; max-width: 100%; margin: 0 0 6px auto;
+  border: 1px solid var(--border); border-radius: var(--radius);
+}
+.chat-msg__used {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 4px; min-height: 28px; margin-top: 4px;
+  font-size: 12px; line-height: 1.5; color: var(--text-2); text-align: left;
+}
 .chat-msg__files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
 .chat-msg__files > .chat-file { min-width: 0; max-width: 320px; }
 .chat-msg__files .tf-chip { min-height: 28px; }
@@ -380,6 +389,16 @@
 .chat-attachments:empty { display: none; }
 /* Two in a row even when their names are long, so five files take three rows. */
 .chat-attachments > .chat-file { min-width: 0; max-width: calc(50% - 3px); }
+/* The picture of the message being written, and beside it who answers about it. */
+.chat-picture {
+  flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+  font-size: 13px; line-height: 1.5; color: var(--text-2);
+}
+.chat-picture > tf-picture { flex: none; }
+.chat-picture > span { min-width: 0; }
+.chat-picture > tf-picture + span { flex: 0 1 auto; max-width: calc(100% - 90px); }
+.chat-picture > tf-select { flex: 0 1 210px; }
+.chat-picture__refused { color: var(--tf-danger); }
 .chat-composer {
   max-width: 780px; margin: 0 auto;
   display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px;

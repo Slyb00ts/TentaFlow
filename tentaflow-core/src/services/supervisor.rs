@@ -1243,7 +1243,7 @@ impl Supervisor {
     fn service_requires_registered_model(svc: &ServiceRow) -> bool {
         crate::services::manifest::registry()
             .by_id(&svc.engine_id)
-            .map(|m| !m.engine.is_model_less() && m.engine.requires_model != Some(false))
+            .map(|m| !m.engine.is_model_less())
             .unwrap_or_else(|| {
                 matches!(
                     svc.category.as_str(),

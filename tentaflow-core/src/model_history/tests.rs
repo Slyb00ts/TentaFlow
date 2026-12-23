@@ -346,8 +346,7 @@ impl Studio {
 
     /// The history of the models of this project; the others belong to other tests.
     fn events(&self) -> Vec<Event> {
-        let model = self.model();
-        store::of_model(&self.db().read().unwrap(), DEFAULT_ORG_ID, &model.id).unwrap()
+        studio_events(self, &self.model().id)
     }
 
     fn model(&self) -> Model {
@@ -474,6 +473,93 @@ fn a_service_with_a_trained_model_continues_the_history_of_that_model() {
     assert!(events
         .iter()
         .all(|event| event.model.origin == Origin::Trained));
+}
+
+/// A model is in the register from the first minute of its training, and the version it becomes
+/// takes the place of the training.
+#[tokio::test]
+async fn a_model_being_taught_is_in_the_register_until_it_is_ready() {
+    let studio = Studio::open();
+    let config = r#"{"kind": "recognition", "variant": "nano", "hyperparams": {"epochs": 3}}"#;
+    let start = || async {
+        let (project, dataset) = (&studio.project_id, &studio.dataset_id);
+        crate::compliance::governance::training::Training::launch(
+            &studio.ctx,
+            project,
+            dataset,
+            config,
+            "recognition",
+            "nano",
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+    };
+    let listed = || async {
+        let Payload::ListResponse { models } = studio.ask(Payload::ListRequest).await.unwrap()
+        else {
+            panic!()
+        };
+        // Trainings of other tests go on in the same ML Studio.
+        let project = format!("Reklamacje {}", studio.user());
+        models.into_iter().find(|model| model.name == project)
+    };
+    assert_eq!(listed().await, None);
+
+    let training = start().await;
+    let run = training.id.clone();
+    let model = listed().await.unwrap();
+    assert_eq!(model.state, wire::State::Training);
+    assert_eq!(model.last.actor.unwrap().id, studio.user());
+    let id = model.id;
+    let Payload::GetResponse { model, events } = studio
+        .ask(Payload::GetRequest { id: id.clone() })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!((model.versions[0].id.as_str(), events.len()), (&*run, 1));
+    assert_eq!(events[0].data[0].name, "Zgłoszenia");
+    assert!(events[0]
+        .parameters
+        .contains(&("epochs".into(), "3".into())));
+    assert!(
+        studio_events(&studio, &id).is_empty(),
+        "nothing is written before it happened"
+    );
+
+    training.scheduled();
+    ml_studio::repository::complete_training_run(
+        studio.db(),
+        &run,
+        &studio.project_id,
+        "nano",
+        "rfdetr",
+        "",
+        r#"{"map50": 0.8}"#,
+    )
+    .unwrap();
+    let model = listed().await.unwrap();
+    assert_eq!((&model.id, model.state), (&id, wire::State::Unused));
+    assert_eq!(model.versions.len(), 1);
+
+    // The next version is taught while the first one waits. One that fails was never a version.
+    let next = start().await;
+    let model = listed().await.unwrap();
+    let states: Vec<_> = model.versions.iter().map(|v| (v.number, v.state)).collect();
+    let expected = [(2, wire::State::Training), (1, wire::State::Unused)];
+    assert_eq!(
+        (model.state, &states[..]),
+        (wire::State::Training, &expected[..])
+    );
+    drop(next);
+    assert_eq!(listed().await.unwrap().versions.len(), 1);
+}
+
+fn studio_events(studio: &Studio, model_id: &str) -> Vec<Event> {
+    store::of_model(&studio.db().read().unwrap(), DEFAULT_ORG_ID, model_id).unwrap()
 }
 
 /// What a crash between the two databases left out comes back, without a second copy of the rest.

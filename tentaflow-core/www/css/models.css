@@ -7,7 +7,9 @@
 .mod-busy { display: flex; justify-content: center; padding: 24px; }
 .mod-toolbar { margin-bottom: 14px; }
 .mod-toolbar tf-searchbox { flex: 1 1 200px; max-width: 320px; }
+.mod-tabs { display: block; margin-bottom: 16px; }
 .mod-card { margin: 0; }
+.mod-says { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-2); }
 .mod-version { display: block; max-width: 320px; margin-bottom: 12px; }
 .mod-more { display: block; margin-top: 6px; }
 .mod-link { color: var(--accent-2); }

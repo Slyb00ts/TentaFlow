@@ -408,6 +408,17 @@ fn now(conn: &Connection) -> rusqlite::Result<String> {
 pub fn create(pool: &DbPool, draft: Draft<'_>, author: Author<'_>) -> Result<Prompt> {
     let mut conn = pool.write().map_err(|e| anyhow!("db lock: {e}"))?;
     let tx = conn.transaction()?;
+    let prompt = create_tx(&tx, draft, author)?;
+    tx.commit()?;
+    Ok(prompt)
+}
+
+/// `create` within a write of the caller.
+pub(crate) fn create_tx(
+    tx: &Transaction<'_>,
+    draft: Draft<'_>,
+    author: Author<'_>,
+) -> Result<Prompt> {
     let id = uuid::Uuid::new_v4().to_string();
     let prompt = Prompt {
         key: id.clone(),
@@ -419,19 +430,10 @@ pub fn create(pool: &DbPool, draft: Draft<'_>, author: Author<'_>) -> Result<Pro
         version: 1,
         version_id: uuid::Uuid::new_v4().to_string(),
         is_system: false,
-        updated_at: now(&tx)?,
+        updated_at: now(tx)?,
         updated_by: author.user_id.map(str::to_string),
     };
-    let prompt = add_version(
-        &tx,
-        prompt,
-        draft.note,
-        None,
-        author,
-        SqlWriteAction::Insert,
-    )?;
-    tx.commit()?;
-    Ok(prompt)
+    add_version(tx, prompt, draft.note, None, author, SqlWriteAction::Insert)
 }
 
 /// Saves an edited text as the next version.
@@ -442,7 +444,22 @@ pub fn update(
     draft: Draft<'_>,
     author: Author<'_>,
 ) -> Result<Prompt, WriteError> {
-    next_version(pool, id, base_version_id, author, |_, current| {
+    let mut conn = pool.write().map_err(|e| anyhow!("db lock: {e}"))?;
+    let tx = conn.transaction()?;
+    let prompt = update_tx(&tx, id, base_version_id, draft, author)?;
+    tx.commit()?;
+    Ok(prompt)
+}
+
+/// `update` within a write of the caller.
+pub(crate) fn update_tx(
+    tx: &Transaction<'_>,
+    id: &str,
+    base_version_id: &str,
+    draft: Draft<'_>,
+    author: Author<'_>,
+) -> Result<Prompt, WriteError> {
+    next_version(tx, id, base_version_id, author, |_, current| {
         if (
             current.name.as_str(),
             current.description.as_str(),
@@ -467,7 +484,9 @@ pub fn restore(
     base_version_id: &str,
     author: Author<'_>,
 ) -> Result<Prompt, WriteError> {
-    next_version(pool, id, base_version_id, author, |tx, current| {
+    let mut conn = pool.write().map_err(|e| anyhow!("db lock: {e}"))?;
+    let tx = conn.transaction()?;
+    let prompt = next_version(&tx, id, base_version_id, author, |tx, current| {
         let Version { info, content } = version_row(tx, version_id)?
             .filter(|version| version.info.prompt_id == id)
             .ok_or(WriteError::NotFound)?;
@@ -479,7 +498,9 @@ pub fn restore(
             String::new(),
             Some(info.id),
         ))
-    })
+    })?;
+    tx.commit()?;
+    Ok(prompt)
 }
 
 /// Takes over a prompt of another server under the ids it has there, so a block
@@ -602,44 +623,40 @@ fn next_number(tx: &Transaction<'_>, current: &Prompt) -> rusqlite::Result<i64> 
 type NextText = ([String; 3], String, Option<String>);
 
 fn next_version(
-    pool: &DbPool,
+    tx: &Transaction<'_>,
     id: &str,
     base_version_id: &str,
     author: Author<'_>,
     next: impl FnOnce(&Transaction<'_>, &Prompt) -> Result<NextText, WriteError>,
 ) -> Result<Prompt, WriteError> {
-    let mut conn = pool.write().map_err(|e| anyhow!("db lock: {e}"))?;
-    let tx = conn.transaction()?;
-    let current = prompt_row(&tx, id)?.ok_or(WriteError::NotFound)?;
+    let current = prompt_row(tx, id)?.ok_or(WriteError::NotFound)?;
     if current.version_id != base_version_id {
-        let latest = version_row(&tx, &current.version_id)?.ok_or_else(|| {
+        let latest = version_row(tx, &current.version_id)?.ok_or_else(|| {
             anyhow!("the newest version of the prompt has not reached this server yet")
         })?;
         return Err(WriteError::Outdated(Box::new(latest)));
     }
-    let ([name, description, content], note, restored_from) = next(&tx, &current)?;
-    take_shipped_along(&tx, &current, author)?;
+    let ([name, description, content], note, restored_from) = next(tx, &current)?;
+    take_shipped_along(tx, &current, author)?;
     let prompt = Prompt {
         name,
         description,
         content,
-        version: next_number(&tx, &current)?,
+        version: next_number(tx, &current)?,
         version_id: uuid::Uuid::new_v4().to_string(),
         is_system: false,
-        updated_at: now(&tx)?,
+        updated_at: now(tx)?,
         updated_by: author.user_id.map(str::to_string),
         ..current
     };
-    let prompt = add_version(
-        &tx,
+    Ok(add_version(
+        tx,
         prompt,
         &note,
         restored_from.as_deref(),
         author,
         SqlWriteAction::Update,
-    )?;
-    tx.commit()?;
-    Ok(prompt)
+    )?)
 }
 
 /// Deletes a prompt nobody uses, with its history. The places are read in the

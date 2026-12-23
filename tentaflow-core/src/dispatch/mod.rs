@@ -85,6 +85,8 @@ pub mod tentanas;
 pub mod tentaquant;
 pub mod tentavm;
 pub mod documents;
+pub mod image_apps;
+mod picture;
 pub mod prompts;
 pub mod text_rules;
 pub mod token_usage;
@@ -1358,6 +1360,16 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::PromptsPayload::DeleteRequest { .. } => "PromptsDeleteRequest",
             tentaflow_protocol::PromptsPayload::DeleteResponse { .. } => "PromptsDeleteResponse",
         },
+        MessageBody::ImageAppsBody(p) => match p {
+            tentaflow_protocol::image_apps::ImageAppsPayload::ModelsRequest { .. } => "ImageAppsModelsRequest",
+            tentaflow_protocol::image_apps::ImageAppsPayload::ModelsResponse { .. } => "ImageAppsModelsResponse",
+            tentaflow_protocol::image_apps::ImageAppsPayload::GetRequest { .. } => "ImageAppsGetRequest",
+            tentaflow_protocol::image_apps::ImageAppsPayload::GetResponse { .. } => "ImageAppsGetResponse",
+            tentaflow_protocol::image_apps::ImageAppsPayload::GroupsRequest => "ImageAppsGroupsRequest",
+            tentaflow_protocol::image_apps::ImageAppsPayload::GroupsResponse { .. } => "ImageAppsGroupsResponse",
+            tentaflow_protocol::image_apps::ImageAppsPayload::SaveRequest { .. } => "ImageAppsSaveRequest",
+            tentaflow_protocol::image_apps::ImageAppsPayload::SavedResponse { .. } => "ImageAppsSavedResponse",
+        },
         MessageBody::ModelRegisterBody(p) => match p {
             tentaflow_protocol::model_register::Payload::ListRequest => "ModelRegisterListRequest",
             tentaflow_protocol::model_register::Payload::ListResponse { .. } => {
@@ -1541,6 +1553,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::DocumentsPayload::TemplatesListResponse { .. } => "DocumentsTemplatesListResponse",
             tentaflow_protocol::DocumentsPayload::UploadChunkRequest { .. } => "DocumentsUploadChunkRequest",
             tentaflow_protocol::DocumentsPayload::UploadChunkResponse { .. } => "DocumentsUploadChunkResponse",
+            tentaflow_protocol::DocumentsPayload::UploadDiscardRequest { .. } => "DocumentsUploadDiscardRequest",
+            tentaflow_protocol::DocumentsPayload::UploadDiscardResponse => "DocumentsUploadDiscardResponse",
             tentaflow_protocol::DocumentsPayload::TemplateCommitRequest { .. } => "DocumentsTemplateCommitRequest",
             tentaflow_protocol::DocumentsPayload::TemplateCommitResponse { .. } => "DocumentsTemplateCommitResponse",
             tentaflow_protocol::DocumentsPayload::TemplateInspectRequest { .. } => "DocumentsTemplateInspectRequest",

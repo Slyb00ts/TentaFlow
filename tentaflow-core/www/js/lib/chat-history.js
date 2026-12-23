@@ -147,22 +147,26 @@ export function loadHistory(key) {
   return list.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-/** Stores the list and returns the one to go on with: the older half goes when the browser is full. */
-export function saveHistory(key, conversations) {
+function store(key, conversations) {
   try {
     localStorage.setItem(key, JSON.stringify(conversations));
-    return conversations;
+    return true;
   } catch {
-    const recent = [...conversations]
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, Math.ceil(conversations.length / 2));
-    try {
-      localStorage.setItem(key, JSON.stringify(recent));
-      return recent;
-    } catch {
-      return conversations;
-    }
+    return false;
   }
+}
+
+/**
+ * Stores the list and returns the one to go on with. When the browser is full, the small copies of
+ * pictures go first, all but those of the newest conversation, and only then the older half.
+ */
+export function saveHistory(key, conversations) {
+  if (store(key, conversations)) return conversations;
+  const [newest, ...older] = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const conv of older) for (const msg of conv.messages) if (msg.picture) delete msg.picture.preview;
+  if (store(key, conversations)) return conversations;
+  const recent = [newest, ...older].slice(0, Math.ceil(conversations.length / 2));
+  return store(key, recent) ? recent : conversations;
 }
 
 /** Whether this browser still holds conversations saved before accounts were kept apart. */

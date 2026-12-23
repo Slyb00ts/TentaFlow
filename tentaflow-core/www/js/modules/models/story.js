@@ -1,26 +1,11 @@
 // ===== File: modules/models/story.js - the events of a model as sentences a person reads =====
 //
-// Nothing here touches the page: events go in, steps come out (`models.js` draws them).
+// Nothing here touches the page: events go in, steps come out (`page.js` draws them).
 
-import { I18n } from '/js/i18n.js';
 import { uiLocale } from '/js/lib/date-format.js';
-
-export const T = (key, params) => I18n.t(`model_register.${key}`, params);
-
-const number = (value, options) => new Intl.NumberFormat(uiLocale(), options).format(value);
-
-// What tells most about a model, the first one that was measured. `share` is a part of
-// one, shown in percent; with `lower` the smaller value is the better one.
-const RESULTS = [
-  { name: 'accuracy', says: 'accuracy', share: true },
-  { name: 'val_acc', says: 'accuracy', share: true },
-  { name: 'val_exact_real', says: 'accuracy', share: true },
-  { name: 'val_exact_synth', says: 'accuracy', share: true },
-  { name: 'map50', says: 'found', share: true },
-  { name: 'rmse', says: 'error', lower: true },
-  { name: 'r2', says: 'fit', share: true },
-  { name: 'eval_loss', says: 'loss', lower: true },
-];
+import { dateTimeFormat } from '/js/lib/intl-cache.js';
+import { who } from '/js/lib/who-when.js';
+import { T, better, mainResult, number, shown } from './results.js';
 
 const ICONS = {
   data: 'database', import: 'download', training: 'cpu', tuning: 'settings', evaluation: 'check-circle',
@@ -34,34 +19,26 @@ export function origin({ origin: from, source }) {
   return T('origin_trained');
 }
 
+/** What was written down later from old records does not always say who did it. */
+export const person = ({ actor, reconstructed }) => (!actor && reconstructed ? T('nobody_known') : who(actor));
+
 /** The version a reader is most likely after: the one in use, or else the newest. */
 export const shownVersion = ({ versions }) => versions.find(({ state }) => state === 'in_use') ?? versions[0];
 
-const resultOf = (metrics) => {
-  const measured = new Map(metrics);
-  const best = RESULTS.find(({ name }) => measured.has(name));
-  return best && { ...best, value: measured.get(best.name) };
-};
-
-const shown = ({ share, value }) => (share
-  ? number(value, { style: 'percent', maximumFractionDigits: 1 })
-  : number(value, { maximumSignificantDigits: 3 }));
-
 /** "Trafność 94,2%, o 3,1 punktu lepsza niż w wersji 1." */
 function evaluation(event, { model, events }) {
-  const result = resultOf(event.metrics);
+  const result = mainResult(event.metrics);
   if (!result) return [T('says_evaluated')];
   const place = model.versions.findIndex(({ id }) => id === event.versionId);
   // The versions come newest first.
   const earlier = model.versions.slice(place + 1).find(({ id }) => events.some((other) => other.versionId === id && other.moment.stage === 'evaluation'));
-  const before = earlier && resultOf(events.find((other) => other.versionId === earlier.id && other.moment.stage === 'evaluation').metrics);
+  const before = earlier && mainResult(events.find((other) => other.versionId === earlier.id && other.moment.stage === 'evaluation').metrics);
   const says = [T(`result_${result.says}`, { value: shown(result) })];
   const base = new Map(event.metrics).get('base_eval_loss');
   if (result.name === 'eval_loss' && base != null) says.push(T('result_base', { before: shown({ value: base }) }));
   if (before?.name !== result.name) return says;
-  const change = (result.value - before.value) * (result.lower ? -1 : 1);
   if (shown(result) === shown(before)) says.push(T('result_same', { version: earlier.number }));
-  else says.push(T(change > 0 ? 'result_better' : 'result_worse', { version: earlier.number, before: shown(before) }));
+  else says.push(T(better(result, before) ? 'result_better' : 'result_worse', { version: earlier.number, before: shown(before) }));
   return says;
 }
 
@@ -95,6 +72,11 @@ function length(seconds) {
   return total < 60 ? T('took_seconds', { count: Math.max(total, 1) }) : T('took_minutes', { count: Math.round(total / 60) });
 }
 
+function taken({ versionId, seconds }, { model }) {
+  if (model.versions.find(({ id }) => id === versionId)?.state === 'training') return T('says_still_training');
+  return seconds == null ? '' : length(seconds);
+}
+
 function sentences(event, answer) {
   const { stage } = event.moment;
   switch (stage) {
@@ -102,11 +84,11 @@ function sentences(event, answer) {
       if (event.source === 'archive') return [T('says_from_archive')];
       return event.source ? [T(answer.model.origin === 'provider' ? 'says_from_provider' : 'says_from', { source: event.source })] : [];
     case 'training':
-      return [T('says_method', { method: event.algorithm }), event.seconds != null && length(event.seconds)].filter(Boolean);
+      return [event.algorithm && T('says_method', { method: event.algorithm }), taken(event, answer)].filter(Boolean);
     case 'tuning':
       return event.compared.length
         ? [T('says_compared', { count: event.compared.length, method: event.algorithm })]
-        : [T('says_taught', { model: event.algorithm }), event.seconds != null && length(event.seconds)].filter(Boolean);
+        : [event.algorithm && T('says_taught', { model: event.algorithm }), taken(event, answer)].filter(Boolean);
     case 'evaluation':
       return evaluation(event, answer);
     case 'export':
@@ -155,4 +137,19 @@ export function story(answer, versionId) {
       },
     ];
   });
+}
+
+// The day and the size tell one edition of the same data from another.
+function learnedFrom({ name, rows, createdAtEpoch }) {
+  const date = dateTimeFormat(uiLocale(), { dateStyle: 'medium' }).format(new Date(Number(createdAtEpoch) * 1000));
+  return rows == null
+    ? T('learned_from', { name, date })
+    : T('learned_from_rows', { name, date, rows: number(Number(rows)), count: Number(rows) });
+}
+
+/** The step a version began with, and in a few words what it is. */
+export function madeBy({ model, events }, versionId) {
+  const made = events.find((event) => event.versionId === versionId);
+  if (model.origin !== 'trained') return { made, says: versionId };
+  return { made, says: [made.algorithm, made.data.length && learnedFrom(made.data[0])].filter(Boolean).join(', ') };
 }

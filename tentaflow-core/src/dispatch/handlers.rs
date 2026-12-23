@@ -94,7 +94,7 @@ fn db_err(e: impl std::fmt::Display) -> ProtocolError {
 /// `published_model_name` index means two requests raced through the
 /// publish guard. Surface that as BadRequest so the client sees a useful
 /// message instead of the generic "database error" wrapper.
-fn flow_write_err(e: anyhow::Error) -> ProtocolError {
+pub(super) fn flow_write_err(e: anyhow::Error) -> ProtocolError {
     let text = e.to_string();
     if text.contains("UNIQUE constraint failed: flows.published_model_name")
         || text.contains("idx_flows_published_model_name")
@@ -162,7 +162,10 @@ pub(super) fn audit(
 /// (create/update i dwa pozostale) przechodzi przez `validate_flow_json_str`,
 /// wiec sprawdzenie instancji TentaBus dziala identycznie na wszystkich
 /// czterech, bez duplikowania zapytania do DB w kazdym z nich.
-fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), ProtocolError> {
+pub(super) fn validate_flow_json_str(
+    ctx: &HandlerContext,
+    flow_json: &str,
+) -> Result<(), ProtocolError> {
     let Some(dispatcher) = ctx.state.router.flow_dispatcher() else {
         return Ok(());
     };
@@ -7046,12 +7049,28 @@ pub async fn deploy_vllm_recommend(
     let use_gguf_path = raw_gguf && engine == DeployEngine::LlamaCpp;
 
     let (spec, weights_override) = if use_gguf_path {
-        let gguf_file = payload.gguf_file.clone().ok_or_else(|| {
-            ProtocolError::bad_request(format!(
-                "Model {} wygląda na GGUF ale nie podano ścieżki pliku .gguf (gguf_file).",
-                payload.model
-            ))
-        })?;
+        // A preset names only a quantization. The file is then the one its deploy will download.
+        let (gguf_file, all_parts) = match (&payload.gguf_file, &payload.quantization_override) {
+            (Some(file), _) => (file.clone(), None),
+            (None, Some(quantization)) => {
+                let (file, size) = crate::hub::model_store::ModelStore::shared()
+                    .gguf_of(&payload.model, quantization, hf_token.as_deref())
+                    .await
+                    .map_err(|e| {
+                        ProtocolError::not_found(format!(
+                            "Nie udało się znaleźć pliku {quantization} modelu {}: {e}",
+                            payload.model
+                        ))
+                    })?;
+                (file, Some(size))
+            }
+            (None, None) => {
+                return Err(ProtocolError::bad_request(format!(
+                    "Model {} wygląda na GGUF ale nie podano ścieżki pliku .gguf (gguf_file).",
+                    payload.model
+                )))
+            }
+        };
         let (spec, file_size) =
             fetch_gguf_spec(&client, &payload.model, &gguf_file, hf_token.as_deref())
                 .await
@@ -7061,7 +7080,7 @@ pub async fn deploy_vllm_recommend(
                         payload.model, gguf_file
                     ))
                 })?;
-        (spec, Some(file_size))
+        (spec, Some(all_parts.unwrap_or(file_size)))
     } else {
         let config_json = fetch_hf_config(&client, &payload.model, hf_token.as_deref())
             .await
@@ -11851,6 +11870,7 @@ pub fn addon_ui_dispatch(
                     layout: app.layout.as_str().to_string(),
                 });
             }
+            apps.extend(super::image_apps::tiles(ctx, &user_id)?);
             apps.sort_by(|a, b| {
                 a.sort_order
                     .cmp(&b.sort_order)
