@@ -14,13 +14,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::items::{self, Item, Need};
+use super::prompt;
 use crate::db::{repository, DbPool};
 use crate::processes::transfer::{self, Present};
+use crate::prompts::store::{self, Version};
+use crate::prompts::usage;
 
 pub const AGENTS: &str = "agents";
 pub const FLOWS: &str = "flows";
 pub const MODELS: &str = "models";
 pub const PROMPTS: &str = "prompts";
+pub const PROMPT_VERSIONS: &str = "prompt_versions";
 pub const SERVICES: &str = "external_services";
 pub const BUSES: &str = "bus_instances";
 pub const TOPICS: &str = "bus_topics";
@@ -37,20 +41,17 @@ const PURPOSES: &str = "document_purposes";
 const KNOWLEDGE: &str = "knowledge_sources";
 
 /// What a setting can name. The other lists the editor offers (levels of
-/// reasoning) are plain values.
-const SOURCES: [&str; 9] = [
-    AGENTS, FLOWS, MODELS, PROMPTS, SERVICES, BUSES, ACCOUNTS, PURPOSES, KNOWLEDGE,
+/// reasoning) are plain values, and prompts are found by `prompts::usage`.
+const SOURCES: [&str; 8] = [
+    AGENTS, FLOWS, MODELS, SERVICES, BUSES, ACCOUNTS, PURPOSES, KNOWLEDGE,
 ];
 
 /// A setting its block does not describe still says by its name what it holds.
-const NAMES: [(&str, &str); 4] = [
+const NAMES: [(&str, &str); 3] = [
     ("agent_id", AGENTS),
     ("agent_ids", AGENTS),
     ("flow_id", FLOWS),
-    ("prompt_id", PROMPTS),
 ];
-
-const SPEAKER_BLOCK: &str = "speaker_context";
 
 /// One setting of a block that names something kept elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,10 +96,11 @@ impl Settings {
     }
 
     pub fn source(&self, block_kind: &str, key: &str) -> Option<&'static str> {
-        // The speaker block names its prompts without describing them; the same
-        // ending elsewhere is a text the author typed.
-        if block_kind == SPEAKER_BLOCK && key.ends_with("_prompt") {
+        if usage::version_key(key).is_some() {
             return Some(PROMPTS);
+        }
+        if usage::is_version_key(key) {
+            return Some(PROMPT_VERSIONS);
         }
         let declared = self.0.get(&(block_kind.to_string(), key.to_string()));
         declared.copied().or_else(|| {
@@ -117,7 +119,9 @@ impl Settings {
     pub fn of_block(&self, block_kind: &str, config: &Value) -> Vec<(&'static str, String)> {
         let mut found = Vec::new();
         for (key, value) in config.as_object().into_iter().flatten() {
-            let Some(source) = self.source(block_kind, key) else {
+            let source = self.source(block_kind, key);
+            let named = source.filter(|source| ![PROMPTS, PROMPT_VERSIONS].contains(source));
+            let Some(source) = named else {
                 continue;
             };
             let values = match value {
@@ -125,12 +129,14 @@ impl Settings {
                 value => vec![value],
             };
             let values = values.into_iter().filter_map(Value::as_str).map(str::trim);
-            found.extend(
-                values
-                    .filter(|value| names_something(value))
-                    .map(|value| (source, value.to_string())),
-            );
+            found.extend(values.map(|value| (source, value.to_string())));
         }
+        for reference in usage::references(config) {
+            let version = reference.version_id.map(|id| (PROMPT_VERSIONS, id));
+            found.push((PROMPTS, reference.prompt));
+            found.extend(version);
+        }
+        found.retain(|(_, value)| names_something(value));
         found
     }
 
@@ -219,7 +225,16 @@ impl Known {
         for flow in repository::list_flows(pool, 0, i64::MAX)? {
             known.add(FLOWS, flow.id, flow.name);
         }
-        for prompt in crate::prompts::store::list(pool)? {
+        for prompt in store::list(pool)? {
+            for version in store::versions(pool, &prompt.id)? {
+                if let Some(version) = store::version(pool, &prompt.id, &version.id)? {
+                    known.add_version(version);
+                }
+            }
+            if prompt.language == "pl" {
+                // A flow made before prompts had ids of their own names its key.
+                known.add(PROMPTS, prompt.key, prompt.name.clone());
+            }
             known.add(PROMPTS, prompt.id, prompt.name);
         }
         for key in repository::list_api_keys(pool)? {
@@ -263,12 +278,28 @@ impl Known {
         self.0.insert((source, id), Thing { name, content });
     }
 
+    /// The one here stays: an import never writes over a version, and those made
+    /// by the upgrade that brought the library have the same ids on every server.
+    fn add_version(&mut self, Version { info, content }: Version) {
+        let thing = Thing {
+            name: format!("{} ({})", info.name, info.version),
+            content: super::sha256_hex(content.as_bytes()),
+        };
+        self.0.entry((PROMPT_VERSIONS, info.id)).or_insert(thing);
+    }
+
     pub fn add_items(&mut self, items: &[Item]) {
         for item in items {
             match item.kind.as_str() {
                 items::TOPIC => self.add(TOPICS, item.resource_id(), item.name.clone()),
                 items::SERVICE => self.add(SERVICES, item.key.clone(), item.name.clone()),
                 items::PROCESS => self.add(PROCESSES, item.key.clone(), item.name.clone()),
+                items::PROMPT => {
+                    self.add(PROMPTS, item.key.clone(), item.name.clone());
+                    for version in prompt::versions(item) {
+                        self.add_version(version);
+                    }
+                }
                 _ => {}
             }
         }
@@ -314,7 +345,7 @@ pub fn missing(references: Vec<Reference>, known: &Known, names: &[Named]) -> Ve
         .into_iter()
         .map(|reference| (named(&reference), reference))
         .filter(|(named, reference)| !known.has(reference, *named));
-    absent
+    let mut needs: Vec<Need> = absent
         .map(|(named, reference)| {
             // A model and a topic are known by the very text the block holds.
             let own = match reference.source {
@@ -333,7 +364,18 @@ pub fn missing(references: Vec<Reference>, known: &Known, names: &[Named]) -> Ve
                 block_kind: reference.block_kind,
             }
         })
-        .collect()
+        .collect();
+    // Without the prompt its version is no second thing to do.
+    let without_prompt: Vec<(String, String)> = needs
+        .iter()
+        .filter(|need| need.kind == PROMPTS)
+        .map(|need| (need.block.clone(), need.block_kind.clone()))
+        .collect();
+    needs.retain(|need| {
+        let block = (need.block.clone(), need.block_kind.clone());
+        need.kind != PROMPT_VERSIONS || !without_prompt.contains(&block)
+    });
+    needs
 }
 
 #[cfg(test)]
@@ -387,6 +429,41 @@ mod tests {
     }
 
     #[test]
+    fn a_block_keeps_the_text_of_the_version_it_holds_on_to() {
+        let block = |version: &str| {
+            json!({ "id": "a", "type": "llm", "label": "Opis",
+                    "config": { "library_prompt_id": "p", "library_prompt_version": version } })
+        };
+        let version = |id: &str, content: &str| Version {
+            info: serde_json::from_value(json!({
+                "id": id, "prompt_id": "p", "version": 3, "name": "Styl", "description": "",
+                "note": "", "restored_from": null, "created_at": ""
+            }))
+            .unwrap(),
+            content: content.into(),
+        };
+        let needs = |here: &Known, id: &str| {
+            let mut source = Known::default();
+            source.add(PROMPTS, "p".into(), "Styl".into());
+            source.add_version(version("v", "Pisz krótko."));
+            let held = settings().of_flow(&flow(json!([block(id)])));
+            let names = source.names_of(held.iter().cloned());
+            let needs = missing(held, here, &names).into_iter();
+            needs.map(|need| (need.kind, need.name)).collect::<Vec<_>>()
+        };
+        let need = |kind: &str, name: &str| vec![(kind.to_string(), name.to_string())];
+        assert_eq!(needs(&Known::default(), "v"), need(PROMPTS, "Styl"));
+        let mut here = Known::default();
+        here.add(PROMPTS, "p".into(), "Styl".into());
+        assert_eq!(needs(&here, "latest"), []);
+        assert_eq!(needs(&here, "v"), need(PROMPT_VERSIONS, "Styl (3)"));
+        here.add_version(version("v", "Inny tekst z tego serwera."));
+        // The bundle brings its own text, which does not replace the one here.
+        here.add_version(version("v", "Pisz krótko."));
+        assert_eq!(needs(&here, "v"), need(PROMPT_VERSIONS, "Styl (3)"));
+    }
+
+    #[test]
     fn a_flow_moves_to_the_bus_of_this_server() {
         let flow = flow(json!([
             { "id": "d", "type": "bus_publish", "config": { "instance_id": "old", "topic": "old" } },
@@ -395,33 +472,5 @@ mod tests {
         let moved = settings().moved(&flow, &buses).unwrap();
         assert_eq!(settings().of_flow(&moved)[1].value, "new/old");
         assert_eq!(settings().moved(&moved, &buses), None);
-    }
-
-    /// The library of prompts comes with another branch. From then on a bundle
-    /// has to carry the prompts its flows use, with the version a block holds on
-    /// to, and every setting that names one has to be found here.
-    #[test]
-    fn the_prompt_library_is_carried_once_it_is_here() {
-        let library = concat!(env!("CARGO_MANIFEST_DIR"), "/src/prompts/usage.rs");
-        let Ok(library) = std::fs::read_to_string(library) else {
-            return;
-        };
-        let (_, keys) = library
-            .split_once("KEYS: &[&str] = &[")
-            .expect("the list of settings");
-        let (keys, _) = keys.split_once(']').unwrap();
-        let settings = settings();
-        for key in keys.split('"').skip(1).step_by(2) {
-            let known = settings.0.keys().any(|(_, held)| held == key)
-                || settings.source(SPEAKER_BLOCK, key) == Some(PROMPTS);
-            assert!(
-                known,
-                "references.rs does not know that `{key}` names a prompt"
-            );
-        }
-        assert!(
-            items::KINDS.contains(&"prompt"),
-            "items.rs does not carry the prompts of the library and their versions"
-        );
     }
 }

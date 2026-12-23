@@ -9,7 +9,8 @@ use serde_json::{Map, Value};
 const LONGEST: usize = 200;
 
 /// One difference. No `before`: it is not there now; no `after`: the import
-/// takes it away. An empty `field` means the whole part.
+/// takes it away. Both empty: it differs, but not in a way to be shown side by
+/// side. An empty `field` means the whole part.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Change {
     /// Name of the block, route or field the setting belongs to; empty = the
@@ -136,12 +137,17 @@ fn walk(part: &Part, field: &str, before: &Value, after: &Value, out: &mut Vec<C
         }
         return;
     }
+    let (mut old, mut new) = (text(before), text(after));
+    if old == new {
+        // They differ after the cut; two equal texts would look like a mistake.
+        (old, new) = (Some(String::new()), Some(String::new()));
+    }
     out.push(Change {
         part: part.name.clone(),
         kind: part.kind.clone(),
         field: field.to_string(),
-        before: text(before),
-        after: text(after),
+        before: old,
+        after: new,
     });
 }
 

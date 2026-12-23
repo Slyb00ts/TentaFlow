@@ -20,6 +20,8 @@ use crate::auth::ready_roles::right;
 use crate::prompts::fields;
 use crate::prompts::store::{self, Author, Draft, Prompt, VersionInfo, WriteError};
 use crate::prompts::usage::{Place, Pointers, Use};
+use crate::services::config_bundle::items::Item;
+use crate::services::config_bundle::prompt::Carried;
 
 const NAME_MAX_CHARS: usize = 120;
 const DESCRIPTION_MAX_CHARS: usize = 500;
@@ -332,6 +334,61 @@ pub fn prompts_restore(
     finish(ctx, &user, "prompt.restore", saved)
 }
 
+/// Saves a prompt from a config bundle, by the rules of a save on this screen.
+pub(super) fn bring(
+    ctx: &HandlerContext,
+    item: &Item,
+    here: Option<&Item>,
+    user: &str,
+) -> Result<(), ProtocolError> {
+    let unreadable = |error: serde_json::Error| {
+        ProtocolError::bad_request(format!("import.unreadable: {error}"))
+    };
+    let Carried {
+        key,
+        language,
+        newest,
+        versions,
+    } = serde_json::from_value(item.data.clone()).map_err(unreadable)?;
+    for version in std::iter::once(&newest).chain(&versions) {
+        required(&version.info.name, NAME_MAX_CHARS, "name")?;
+        limited(
+            &version.info.description,
+            DESCRIPTION_MAX_CHARS,
+            "description",
+        )?;
+        required(&version.content, CONTENT_MAX_CHARS, "text of the prompt")?;
+        limited(&version.info.note, NOTE_MAX_CHARS, "note about the change")?;
+    }
+    let seen = here.map(|here| serde_json::from_value::<Carried>(here.data.clone()));
+    let seen = seen.transpose().map_err(unreadable)?;
+    let seen = seen.map(|seen| seen.newest.info.id);
+    let author = Author {
+        user_id: Some(user),
+        node_id: &ctx.state.local_node_id,
+    };
+    let (db, seen) = (&ctx.state.db, seen.as_deref());
+    let prompt =
+        store::bring(db, newest, &key, &language, versions, seen, author).map_err(|error| {
+            match error {
+                WriteError::Moved => ProtocolError::bad_request("import.changed_here"),
+                error => db_err(error),
+            }
+        })?;
+    written(ctx, user, "prompt.import", &prompt);
+    Ok(())
+}
+
+fn written(ctx: &HandlerContext, user: &str, action: &str, prompt: &Prompt) {
+    audit(
+        ctx,
+        Some(user),
+        action,
+        Some(&format!("prompt:{}", prompt.id)),
+        Some(&format!("{} (version {})", prompt.name, prompt.version)),
+    );
+}
+
 /// Records a write and answers with the places the new text works in already.
 fn finish(
     ctx: &HandlerContext,
@@ -354,13 +411,7 @@ fn finish(
         }
         Err(error) => return Err(db_err(error)),
     };
-    audit(
-        ctx,
-        Some(user),
-        action,
-        Some(&format!("prompt:{}", prompt.id)),
-        Some(&format!("{} (version {})", prompt.name, prompt.version)),
-    );
+    written(ctx, user, action, &prompt);
     let mut changed_now = pointers(ctx)?.of(&prompt);
     changed_now.retain(|found| {
         found.version_id.is_none() && !matches!(found.place, Place::Flow { active: false, .. })

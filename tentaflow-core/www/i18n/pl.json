@@ -8428,6 +8428,7 @@
     "kind": {
       "flows": "Przepływ",
       "process": "Proces",
+      "prompt": "Prompt",
       "bus_topic": "Topik szyny danych",
       "bus_schema": "Wzór wiadomości",
       "bus_bridge": "Mostek do innego systemu",
@@ -8467,6 +8468,7 @@
       "flows": "Dodaj brakujący przepływ {name}",
       "models": "Dodaj model {name} albo wybierz inny",
       "prompts": "Dodaj brakujący prompt {name}",
+      "prompt_versions": "Wybierz wersję promptu zamiast {name}",
       "external_services": "Dodaj brakującą usługę zewnętrzną {name}",
       "bus_instances": "Zainstaluj brakującą szynę danych {name}",
       "bus_topics": "Dodaj brakujący topik {name}",
@@ -8527,6 +8529,9 @@
         "calendar": "kalendarz pracy",
         "messages": "wiadomości, sygnały i błędy",
         "layout": "rysunek"
+      },
+      "prompt": {
+        "content": "instrukcja dla modelu"
       },
       "bus_topic": {
         "partitions": "partycje",

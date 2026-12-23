@@ -486,8 +486,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   „Wywołaj usługę” był po angielsku.
 - Przebieg przepływu przerwany wyłączeniem serwera kończy się w historii błędem.
   Wcześniej zostawał na liście jako trwający.
-- Plik z „Ustawień”, zakładki „Środowisko”, przenosi na inny serwer także topiki,
-  wzory wiadomości, mostki, usługi zewnętrzne i harmonogramy. Haseł w nim nie ma.
+- Plik z „Ustawień”, zakładki „Środowisko”, przenosi na inny serwer także procesy,
+  prompty z biblioteki, topiki, wzory wiadomości, mostki, usługi zewnętrzne
+  i harmonogramy. Haseł w nim nie ma. Proces zapisuje się jako szkic do sprawdzenia
+  i publikacji. Blok, w którym wybrano stałą wersję promptu, ma na drugim serwerze
+  tę samą treść.
   Przed importem widać, co jest nowe, a co się zmieni i jak, a po nim listę rzeczy do
   uzupełnienia z nazwą bloku, którego dotyczą. To samo okno pokazuje ustawienia
   pobrane z drugiego serwera w „Mesh”. Zaimportowane mostki i harmonogramy są

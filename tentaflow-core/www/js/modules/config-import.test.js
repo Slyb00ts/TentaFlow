@@ -167,3 +167,14 @@ test('a process reads by its steps and what is set in them', () => {
   assert.deepEqual(step('form', '', ''), { what: 'Krok „Sprawdź fakturę”, co osoba widzi i wypełnia', now: '', after: 'zostanie zmienione' });
   assert.equal(reasonText('process_closed').startsWith('Ten proces jest na tym serwerze w archiwum'), true);
 });
+
+test('a prompt reads by its text and by the versions blocks hold on to', () => {
+  const changed = (...values) => changeRow('prompt', change(...values), new Map());
+  assert.deepEqual(changed('content', 'Odpowiadaj krótko.', 'Odpowiadaj jednym zdaniem.'),
+    { what: 'instrukcja dla modelu', now: 'Odpowiadaj krótko.', after: 'Odpowiadaj jednym zdaniem.' });
+  assert.deepEqual(changed('', null, '', '3'), { what: 'Wersja 3', now: 'nie ma', after: 'zostanie dodane' });
+  assert.equal(needText(need('prompt_versions', 'Styl odpowiedzi (3)', 'Opisz')), 'Wybierz wersję promptu zamiast „Styl odpowiedzi (3)” (blok „Opisz”)');
+  const pinned = change('library_prompt_version', 'Styl odpowiedzi (3)', 'latest', 'Opisz', 'llm');
+  assert.deepEqual(changeRow('flows', pinned, new Map()),
+    { what: 'Blok „Opisz”, Wersja promptu', now: 'Styl odpowiedzi (3)', after: 'najnowsza wersja' });
+});

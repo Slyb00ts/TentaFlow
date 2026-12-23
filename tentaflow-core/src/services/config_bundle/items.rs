@@ -1,7 +1,7 @@
 // ===== File: services/config_bundle/items.rs - the parts of a bundle that are not rows of the flow tables =====
 //
-// Message patterns, topics and bridges of the bus, external services, processes
-// and schedules. Each is written the same way on every server, without what
+// Message patterns, topics and bridges of the bus, external services, prompts,
+// processes and schedules. Each is written the same way on every server, without what
 // belongs to one server only (its environment, ids, switches, copies), so the
 // same thing on two servers compares equal.
 //
@@ -29,12 +29,13 @@ pub const SCHEMA: &str = "bus_schema";
 pub const TOPIC: &str = "bus_topic";
 pub const BRIDGE: &str = "bus_bridge";
 pub const SERVICE: &str = "external_service";
+pub const PROMPT: &str = "prompt";
 pub const PROCESS: &str = "process";
 pub const SCHEDULE: &str = "schedule";
 
 /// In the order they are imported: a topic names its pattern, a bridge its
-/// topics, a process and a schedule the flow they start.
-pub const KINDS: [&str; 6] = [SCHEMA, TOPIC, BRIDGE, SERVICE, PROCESS, SCHEDULE];
+/// topics, a flow its prompts, a process and a schedule the flow they start.
+pub const KINDS: [&str; 7] = [SCHEMA, TOPIC, BRIDGE, SERVICE, PROMPT, PROCESS, SCHEDULE];
 
 /// What a server is read for. A process has a draft and a version that runs: the
 /// version is what others get, the draft is what an import replaces.

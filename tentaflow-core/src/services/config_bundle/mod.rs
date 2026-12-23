@@ -29,6 +29,7 @@
 //
 //   items.rs       the parts that are not rows of the flow tables
 //   process.rs     a process: what its steps point at and what changes in it
+//   prompt.rs      a prompt with the versions blocks hold on to
 //   references.rs  what the blocks of a flow and the steps of a process point at
 //   compare.rs     differences between two settings documents
 //   preview.rs     what an import would change here, and what is left to do
@@ -38,6 +39,7 @@ pub mod compare;
 pub mod items;
 pub mod preview;
 pub mod process;
+pub mod prompt;
 pub mod references;
 
 use std::collections::HashSet;
@@ -112,6 +114,17 @@ fn read_bundle(
         .into_iter()
         .filter(|b| flow_ids.contains(b.flow_id.as_str()))
         .collect();
+    let mut items = items::collect(pool, org_id, may_read, side)?;
+    let graphs = flows
+        .iter()
+        .map(|flow| serde_json::from_str(&flow.flow_json));
+    let graphs = graphs.filter_map(Result::ok);
+    let mut named = HashSet::new();
+    for held in graphs.chain(items.iter().map(|item| item.data.clone())) {
+        let references = crate::prompts::usage::references(&held).into_iter();
+        named.extend(references.filter_map(|reference| reference.version_id));
+    }
+    items.extend(prompt::collect(pool, &named, side)?);
     let hostname = crate::mesh::node_info_collector::local_hostname();
     Ok(ConfigBundle {
         format_version: FORMAT_VERSION,
@@ -125,7 +138,7 @@ fn read_bundle(
         source_name: Some(hostname)
             .filter(|name| name != "unknown")
             .unwrap_or_default(),
-        items: items::collect(pool, org_id, may_read, side)?,
+        items,
         names: Vec::new(),
     })
 }
@@ -145,7 +158,11 @@ pub fn export_bundle(
     for flow in &bundle.flows {
         references.extend(settings.of_flow(&flow.flow_json));
     }
-    for item in bundle.items.iter().filter(|item| item.kind == items::PROCESS) {
+    for item in bundle
+        .items
+        .iter()
+        .filter(|item| item.kind == items::PROCESS)
+    {
         references.extend(process::references(&process::model(item)?, &settings));
     }
     bundle.names = known.names_of(references.into_iter());

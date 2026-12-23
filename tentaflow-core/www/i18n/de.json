@@ -8333,6 +8333,7 @@
     "kind": {
       "flows": "Flow",
       "process": "Prozess",
+      "prompt": "Prompt",
       "bus_topic": "Topic des Datenbusses",
       "bus_schema": "Nachrichtenmuster",
       "bus_bridge": "Brücke zu einem anderen System",
@@ -8372,6 +8373,7 @@
       "flows": "Fehlenden Flow {name} hinzufügen",
       "models": "Modell {name} hinzufügen oder ein anderes wählen",
       "prompts": "Fehlenden Prompt {name} hinzufügen",
+      "prompt_versions": "Eine Version des Prompts statt {name} wählen",
       "external_services": "Fehlenden externen Dienst {name} hinzufügen",
       "bus_instances": "Fehlenden Datenbus {name} installieren",
       "bus_topics": "Fehlendes Topic {name} hinzufügen",
@@ -8432,6 +8434,9 @@
         "calendar": "Arbeitskalender",
         "messages": "Nachrichten, Signale und Fehler",
         "layout": "Zeichnung"
+      },
+      "prompt": {
+        "content": "Anweisung für das Modell"
       },
       "bus_topic": {
         "partitions": "Partitionen",

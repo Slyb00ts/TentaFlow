@@ -19,6 +19,7 @@ To jednorazowe przeniesienie, a nie synchronizacja: późniejsze zmiany nie węd
 | topik | nazwa w tej samej szynie | przepada |
 | mostek | nazwa w tej samej szynie | przepada |
 | usługa zewnętrzna | identyfikator | przepada |
+| prompt z biblioteki | identyfikator | zostaje w historii promptu |
 | proces | identyfikator | zostaje, jeśli była opublikowana; nieopublikowany szkic przepada |
 | harmonogram | identyfikator | przepada |
 
@@ -28,9 +29,20 @@ administratora.
 
 W paczce nie ma haseł, tokenów i kluczy, wiadomości z topików, historii uruchomień, praw osób
 ani niczego, co dotyczy tylko jednego serwera, np. jego środowiska. Nie ma w niej też agentów,
-modeli, rodzajów dokumentów, źródeł wiedzy, kont usługowych szyny i promptów z biblioteki.
-Jeśli blok przepływu wskazuje taką rzecz, a na drugim serwerze jej nie ma, jest ona na liście
-„Do uzupełnienia” z nazwą bloku.
+modeli, rodzajów dokumentów, źródeł wiedzy i kont usługowych szyny. Jeśli blok przepływu
+wskazuje taką rzecz, a na drugim serwerze jej nie ma, jest ona na liście „Do uzupełnienia”
+z nazwą bloku.
+
+## Prompty z biblioteki
+
+- Jedzie najnowsza wersja każdego promptu oraz te starsze, na które wskazują bloki przepływów.
+  Pozostała historia zostaje na serwerze źródłowym.
+- Na drugim serwerze najnowsza wersja z paczki staje się najnowszą, a dotychczasowe zostają
+  w historii. Blok, w którym wybrano stałą wersję, pracuje dalej na tej samej treści. Numery
+  wersji mogą być na obu serwerach różne.
+- Prompty wbudowane w TentaFlow jadą tylko wtedy, gdy ktoś je zmienił. Niezmienione każdy
+  serwer ma swoje. Jeśli blok trzyma wersję wbudowanego promptu, której drugi serwer nie ma,
+  jest to na liście „Do uzupełnienia”.
 
 ## Procesy
 

@@ -8366,6 +8366,7 @@
     "kind": {
       "flows": "Flow",
       "process": "Process",
+      "prompt": "Prompt",
       "bus_topic": "Data bus topic",
       "bus_schema": "Message pattern",
       "bus_bridge": "Bridge to another system",
@@ -8405,6 +8406,7 @@
       "flows": "Add the missing flow {name}",
       "models": "Add the model {name} or choose another one",
       "prompts": "Add the missing prompt {name}",
+      "prompt_versions": "Choose a version of the prompt instead of {name}",
       "external_services": "Add the missing external service {name}",
       "bus_instances": "Install the missing data bus {name}",
       "bus_topics": "Add the missing topic {name}",
@@ -8465,6 +8467,9 @@
         "calendar": "working calendar",
         "messages": "messages, signals and errors",
         "layout": "drawing"
+      },
+      "prompt": {
+        "content": "instructions for the model"
       },
       "bus_topic": {
         "partitions": "partitions",

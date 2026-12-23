@@ -24,6 +24,7 @@ use crate::dispatch::bus::tests::{bridge_session, bridge_wire, bus_fixture, fixt
 use crate::dispatch::{dispatch, seed_session_account, HandlerContext};
 use crate::external_services::ExternalServices;
 use crate::processes::repository as processes;
+use crate::prompts::store as prompts;
 use crate::scheduler::store as schedules;
 use crate::scheduler::{Scheduler, UpsertJobRequest};
 
@@ -31,7 +32,7 @@ const BRIDGE_PASSWORD: &str = "haslo-mostu-7731";
 const SERVICE_KEY: &str = "klucz-uslugi-4412";
 
 /// An organization with one thing of every kind a bundle carries. The flow uses
-/// a model nobody has.
+/// a model nobody has and holds on to the first of two versions of a prompt.
 struct Server {
     ctx: HandlerContext,
     db: DbPool,
@@ -40,6 +41,8 @@ struct Server {
     topic: String,
     bridge: String,
     service: String,
+    prompt: String,
+    first_version: String,
     flow: String,
     process: String,
     schedule: String,
@@ -81,6 +84,8 @@ impl Server {
             topic: format!("wyniki.{tag}"),
             bridge: format!("laboratorium-{tag}"),
             service: String::new(),
+            prompt: String::new(),
+            first_version: String::new(),
             flow: String::new(),
             process: String::new(),
             schedule: String::new(),
@@ -139,6 +144,11 @@ impl Server {
         server.service = services
             .save(&server.org, None, 0, form, Some(SERVICE_KEY), &server.user)
             .unwrap();
+        let author = server.author();
+        let first = prompts::create(&server.db, wording("Pisz krótko."), author).unwrap();
+        server.prompt = first.id;
+        server.first_version = first.version_id;
+        server.write_prompt("Pisz jednym zdaniem.");
         server.flow = repository::create_flow(
             &server.db,
             &server.flow_params("Wynik do rejestru", &server.graph("opis")),
@@ -196,6 +206,22 @@ impl Server {
         server
     }
 
+    fn author(&self) -> prompts::Author<'_> {
+        prompts::Author {
+            user_id: Some(&self.user),
+            node_id: "test-node",
+        }
+    }
+
+    /// Saves the next version of the prompt and returns its id.
+    fn write_prompt(&self, content: &str) -> String {
+        let here = prompts::get(&self.db, &self.prompt).unwrap().unwrap();
+        let (db, base) = (&self.db, &here.version_id);
+        prompts::update(db, &here.id, base, wording(content), self.author())
+            .unwrap()
+            .version_id
+    }
+
     fn actor(&self) -> processes::ProcessActor {
         processes::ProcessActor {
             org_id: self.org.clone(),
@@ -214,7 +240,9 @@ impl Server {
             "nodes": [
                 { "id": "t", "type": "trigger", "config": {} },
                 { "id": "m", "type": "llm", "label": "Opisz wynik",
-                  "config": { "model": "model-ktorego-nie-ma", "system_prompt": prompt } },
+                  "config": { "model": "model-ktorego-nie-ma", "system_prompt": prompt,
+                              "library_prompt_id": self.prompt,
+                              "library_prompt_version": self.first_version } },
                 { "id": "s", "type": "external_service", "label": "Zapisz w rejestrze",
                   "config": { "service_id": self.service, "path": "/wyniki", "method": "POST" } },
                 { "id": "b", "type": "bus_publish",
@@ -310,6 +338,7 @@ impl Server {
             bus_of(&self.topic),
             bus_of(&self.bridge),
             self.service.clone(),
+            self.prompt.clone(),
             self.flow.clone(),
             self.process.clone(),
             self.schedule.clone(),
@@ -323,6 +352,7 @@ impl Server {
     async fn remove_everything_but_the_pattern(&self) {
         self.scheduler().delete(&self.schedule, &self.user).unwrap();
         repository::delete_flow(&self.db, &self.flow).unwrap();
+        prompts::delete(&self.db, &self.prompt, None).unwrap();
         let sql = "DELETE FROM bpmn_definitions WHERE definition_id = ?1";
         let deleted = self.db.write().unwrap().execute(sql, [&self.process]);
         assert_eq!(deleted.unwrap(), 1);
@@ -352,6 +382,15 @@ impl Server {
             generation: None,
         })
         .await;
+    }
+}
+
+fn wording(content: &str) -> prompts::Draft<'_> {
+    prompts::Draft {
+        name: "Styl odpowiedzi",
+        description: "",
+        content,
+        note: "",
     }
 }
 
@@ -401,12 +440,13 @@ async fn a_bundle_brings_everything_back_without_secrets_and_switched_off() {
             "external_service",
             "flows",
             "process",
+            "prompt",
             "schedule"
         ]
     );
     let done = server.import(&pull, &chosen).await;
     assert_eq!(done.failed, [], "nothing is refused");
-    assert_eq!(done.imported.len(), 6);
+    assert_eq!(done.imported.len(), 7);
 
     // What the person still has to do, with the block that waits for it.
     assert_eq!(
@@ -437,6 +477,12 @@ async fn a_bundle_brings_everything_back_without_secrets_and_switched_off() {
         needs(&done.imported, "process"),
         [own_need("publish_process", "", "")]
     );
+
+    // The block finds the version it holds on to, not the newest one.
+    let text = |version| prompts::text(&db, &server.prompt, version).unwrap();
+    let held = text(Some(&*server.first_version));
+    assert_eq!(held.as_deref(), Some("Pisz krótko."));
+    assert_eq!(text(None).as_deref(), Some("Pisz jednym zdaniem."));
 
     // Nothing starts and nothing is called before someone has looked at it.
     let (process, _) = processes::get_definition(&db, &server.actor(), &server.process).unwrap();
@@ -499,6 +545,7 @@ async fn a_changed_flow_goes_to_history_and_a_later_change_is_not_written_over()
         .unwrap();
     };
     here("Wynik do rejestru", "opis na tym serwerze");
+    let newer = server.write_prompt("Pisz całym akapitem.");
     let topic = BusPayload::TopicUpdateRequest {
         name: server.topic.clone(),
         options: BusTopicOptionsWire {
@@ -511,9 +558,16 @@ async fn a_changed_flow_goes_to_history_and_a_later_change_is_not_written_over()
     let pull = server.upload(archive).await;
     let preview = server.preview(&pull).await;
     let changed = server.own(&preview.changed);
-    assert_eq!(kinds(&changed), ["bus_topic", "flows"]);
-    let flow = changed.iter().find(|entry| entry.table == "flows").unwrap();
-    assert!(flow.keeps_history);
+    assert_eq!(kinds(&changed), ["bus_topic", "flows", "prompt"]);
+    let of = |kind: &str| changed.iter().find(|entry| entry.table == kind).unwrap();
+    let (flow, prompt) = (of("flows"), of("prompt"));
+    assert!(flow.keeps_history && prompt.keeps_history);
+    let [change] = &prompt.changes[..] else {
+        panic!("{:?}", prompt.changes)
+    };
+    assert_eq!(change.field, "content");
+    assert_eq!(change.before.as_deref(), Some("Pisz całym akapitem."));
+    assert_eq!(change.after.as_deref(), Some("Pisz jednym zdaniem."));
     let change = &flow.changes[0];
     assert_eq!(
         (change.part.as_str(), change.field.as_str()),
@@ -524,7 +578,10 @@ async fn a_changed_flow_goes_to_history_and_a_later_change_is_not_written_over()
 
     here("Zmieniony po podglądzie", "opis na tym serwerze");
     let done = server.import(&pull, &changed).await;
-    assert_eq!(done.imported.len(), 1, "the topic");
+    assert_eq!(done.imported.len(), 2, "the topic and the prompt");
+    let text = |version| prompts::text(&db, &server.prompt, version).unwrap();
+    assert_eq!(text(None).as_deref(), Some("Pisz jednym zdaniem."));
+    assert_eq!(text(Some(&*newer)).as_deref(), Some("Pisz całym akapitem."));
     assert_eq!(done.failed.len(), 1);
     assert_eq!(done.failed[0].reason, "import.changed_here");
     let name = |db: &DbPool| {

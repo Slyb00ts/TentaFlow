@@ -14,7 +14,7 @@ use tentaflow_protocol::{
     BusBridgeConfigWire, BusBridgeRouteWire, BusEnvelope, BusPayload, MessageBody, ProtocolError,
 };
 
-use super::super::{app_gate, bus, external_services, handlers, HandlerContext};
+use super::super::{app_gate, bus, external_services, handlers, prompts, HandlerContext};
 use super::to_wire_entry;
 use crate::bus::instance::BusInstanceId;
 use crate::processes::{repository::ProcessActor, transfer};
@@ -80,7 +80,7 @@ pub(super) async fn apply(
         out: Outcome::default(),
     };
 
-    for kind in [items::SCHEMA, items::TOPIC, items::SERVICE] {
+    for kind in [items::SCHEMA, items::TOPIC, items::SERVICE, items::PROMPT] {
         writes.items(ctx, &before, &bundle, kind, user_id).await;
     }
     // A flow that reads the bus as a service account is checked the way a save
@@ -221,6 +221,7 @@ async fn write_item(
         items::TOPIC => topic(ctx, item, here).await,
         items::BRIDGE => bridge(ctx, item, here).await,
         items::SERVICE => external_services::bring(ctx, item, user_id).await,
+        items::PROMPT => prompts::bring(ctx, item, here, user_id),
         items::PROCESS => bring_process(ctx, item, here, user_id),
         _ => handlers::bring_schedule(ctx, item, user_id),
     }

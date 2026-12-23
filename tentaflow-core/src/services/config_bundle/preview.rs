@@ -12,7 +12,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 use super::compare::{self, Change};
 use super::items::{self, Item, MayRead, Need, Side};
 use super::references::{self, Known, Reference, Settings, MODELS};
-use super::{process, ConfigBundle, SETTINGS_ALLOWLIST};
+use super::{process, prompt, ConfigBundle, SETTINGS_ALLOWLIST};
 use crate::db::models::{DbFlow, DbFlowModelBinding, DbModelAlias};
 use crate::db::{repository, DbPool};
 use crate::processes::transfer;
@@ -259,7 +259,11 @@ impl<'a> Here<'a> {
             )
         });
         let mut missing: HashMap<_, _> = flows.chain(aliases).collect();
-        for item in donor.items.iter().filter(|item| item.kind == items::PROCESS) {
+        for item in donor
+            .items
+            .iter()
+            .filter(|item| item.kind == items::PROCESS)
+        {
             if let Ok(mut absent) = self.process_needs(item, &known, donor) {
                 absent.extend(items::needs(self.pool, item, before.item(item))?);
                 missing.insert(selection_key(&item.kind, &item.resource_id()), absent);
@@ -333,8 +337,7 @@ impl<'a> Here<'a> {
                 out.skip(entry, "bus_missing");
             } else if item.kind == items::PROCESS && self.closed_processes.contains(&item.key) {
                 out.skip(entry, "process_closed");
-            } else if item.kind == items::PROCESS && process::model(item).is_err() {
-                // Made by a version that knows steps this one does not.
+            } else if is_from_newer(item) {
                 out.skip(entry, "unsupported");
             } else {
                 let here = self.item(item);
@@ -347,6 +350,7 @@ impl<'a> Here<'a> {
                             .transpose()?
                     }
                     (_, None) => None,
+                    (items::PROMPT, Some(here)) => Some(prompt::changes(here, item)?),
                     (kind, Some(here)) => {
                         let mut changes = compare::values(&here.data, &item.data);
                         if kind == items::SCHEDULE {
@@ -407,6 +411,15 @@ impl Preview {
                 ..entry
             }),
         }
+    }
+}
+
+/// Whether another version of TentaFlow wrote it, with parts this one does not know.
+fn is_from_newer(item: &Item) -> bool {
+    match item.kind.as_str() {
+        items::PROCESS => process::model(item).is_err(),
+        items::PROMPT => prompt::read(item).is_err(),
+        _ => false,
     }
 }
 

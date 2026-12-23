@@ -69,6 +69,12 @@ pub fn version_key(key: &str) -> Option<String> {
         .then(|| format!("{}_version", key.strip_suffix("_id").unwrap_or(key)))
 }
 
+/// Whether `key` holds the version of a prompt another setting names.
+pub fn is_version_key(key: &str) -> bool {
+    KEYS.iter()
+        .any(|named| version_key(named).is_some_and(|version| version == key))
+}
+
 /// Every prompt that `value`, a flow or the settings of one block, points at.
 pub fn references(value: &Value) -> Vec<Reference> {
     let mut found = Vec::new();

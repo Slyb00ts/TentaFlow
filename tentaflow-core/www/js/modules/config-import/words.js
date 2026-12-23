@@ -21,7 +21,7 @@ const quoted = (text) => T('quoted', { text });
 
 /** In the order a person reads them: first what they work with, then what it stands on. */
 const KINDS = [
-  'flows', 'process', 'bus_topic', 'bus_schema', 'bus_bridge', 'external_service', 'schedule', 'model_aliases', 'flow_model_bindings', 'settings',
+  'flows', 'process', 'prompt', 'bus_topic', 'bus_schema', 'bus_bridge', 'external_service', 'schedule', 'model_aliases', 'flow_model_bindings', 'settings',
 ];
 
 const place = ({ table }) => (KINDS.includes(table) ? KINDS.indexOf(table) : KINDS.length);
@@ -73,6 +73,9 @@ export function reasonText(reason) {
 
 const MILLISECONDS = new Set(['retention_ms', 'dedup_window_ms', 'retry_backoff_ms']);
 const BYTES = new Set(['retention_bytes_per_partition', 'max_inline_bytes']);
+// No block describes how it points at the library of prompts; its form has the words.
+const PROMPT_VERSION = /_prompt(_id)?_version$/;
+const PROMPT_SETTINGS = [[PROMPT_VERSION, 'version'], [/_prompt(_id)?$/, 'pick'], [/^prompt_values\b/, 'values']];
 // Values other screens already have words for.
 const VALUES = {
   acks: 'tentabus.settings.write.acks_', ack_guarantee: 'tentabus.settings.write.guarantee_',
@@ -82,6 +85,7 @@ const VALUES = {
 
 function valueText(field, value) {
   if (value == null || value === '') return T('empty');
+  if (value === 'latest' && PROMPT_VERSION.test(field)) return I18n.t('prompts.newest');
   if (value === 'true' || value === 'false') return I18n.t(value === 'true' ? 'common.yes' : 'common.no').toLowerCase();
   if (MILLISECONDS.has(field)) return durationText(Number(value));
   if (BYTES.has(field)) return formatBytes(Number(value));
@@ -108,6 +112,7 @@ function fieldName(table, field) {
 
 function partName(table, { part, partKind }) {
   if (partKind) return T(isStep(partKind) ? 'step' : 'block', { name: quoted(part || getNodeName(partKind)) });
+  if (table === 'prompt' && part) return I18n.t('prompts.version_n', { version: part });
   return part ? quoted(part) : '';
 }
 
@@ -116,9 +121,10 @@ function settingName(table, change, templates) {
   if (!partKind || isStep(partKind)) return fieldName(table, field);
   if (field === 'label') return I18n.t('common.name');
   const properties = templates.get(partKind) ?? {};
-  // A setting its block does not describe has only the key it is stored under,
-  // which says nothing to a reader.
-  return properties[field]?.title_key ? settingCaption(field, properties[field]) : T('field.other');
+  if (properties[field]?.title_key) return settingCaption(field, properties[field]);
+  // Any other setting has only the key it is stored under, which says nothing to a reader.
+  const [, word] = PROMPT_SETTINGS.find(([key]) => key.test(field)) ?? [];
+  return word ? I18n.t(`flows_config.prompt.${word}`) : T('field.other');
 }
 
 /** One change as a row: what, how it is now and how it will be. */

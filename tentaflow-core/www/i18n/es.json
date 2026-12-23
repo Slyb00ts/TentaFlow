@@ -8333,6 +8333,7 @@
     "kind": {
       "flows": "Flujo",
       "process": "Proceso",
+      "prompt": "Prompt",
       "bus_topic": "Tópico del bus de datos",
       "bus_schema": "Patrón de mensaje",
       "bus_bridge": "Puente a otro sistema",
@@ -8372,6 +8373,7 @@
       "flows": "Añadir el flujo que falta {name}",
       "models": "Añadir el modelo {name} o elegir otro",
       "prompts": "Añadir el prompt que falta {name}",
+      "prompt_versions": "Elegir una versión del prompt en lugar de {name}",
       "external_services": "Añadir el servicio externo que falta {name}",
       "bus_instances": "Instalar el bus de datos que falta {name}",
       "bus_topics": "Añadir el tópico que falta {name}",
@@ -8432,6 +8434,9 @@
         "calendar": "calendario laboral",
         "messages": "mensajes, señales y errores",
         "layout": "dibujo"
+      },
+      "prompt": {
+        "content": "instrucciones para el modelo"
       },
       "bus_topic": {
         "partitions": "particiones",

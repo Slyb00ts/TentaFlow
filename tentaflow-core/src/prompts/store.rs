@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
 
 use super::usage::{Place, Pointers, Use};
 use crate::db::DbPool;
@@ -35,14 +36,15 @@ pub struct Prompt {
     pub updated_by: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Version {
+    #[serde(flatten)]
     pub info: VersionInfo,
     pub content: String,
 }
 
 /// What the history says about a version, without its text.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VersionInfo {
     pub id: String,
     pub prompt_id: String,
@@ -52,7 +54,10 @@ pub struct VersionInfo {
     pub note: String,
     pub restored_from: Option<String>,
     pub created_at: String,
+    /// An account and a server of this mesh, so neither goes to another one.
+    #[serde(skip)]
     pub created_by: Option<String>,
+    #[serde(skip)]
     pub node_id: Option<String>,
 }
 
@@ -78,6 +83,9 @@ pub enum WriteError {
     /// Somebody saved another version since this one was read.
     #[error("a newer version of the prompt was saved in the meantime")]
     Outdated(Box<Version>),
+    /// The prompt here is no longer the one a carried text was compared with.
+    #[error("the prompt changed in the meantime")]
+    Moved,
     #[error("nothing was changed in the prompt")]
     Unchanged,
     #[error("the prompt is used in {} places, {} more could not be read", .uses.len(), .unread.len())]
@@ -474,6 +482,123 @@ pub fn restore(
     })
 }
 
+/// Takes over a prompt of another server under the ids it has there, so a block
+/// that holds on to one of `versions` finds it here. Its newest text becomes the
+/// newest one here; what is here stays in the history. `seen` is the newest
+/// version here the caller compared it with.
+pub fn bring(
+    pool: &DbPool,
+    incoming: Version,
+    key: &str,
+    language: &str,
+    versions: Vec<Version>,
+    seen: Option<&str>,
+    author: Author<'_>,
+) -> Result<Prompt, WriteError> {
+    let mut conn = pool.write().map_err(|e| anyhow!("db lock: {e}"))?;
+    let tx = conn.transaction()?;
+    let current = prompt_row(&tx, &incoming.info.prompt_id)?;
+    let held = current.as_ref().map(|prompt| prompt.version_id.as_str());
+    if held != seen {
+        return Err(WriteError::Moved);
+    }
+    let Version { info, content } = incoming;
+    let mut prompt = Prompt {
+        id: info.prompt_id,
+        key: key.to_string(),
+        language: language.to_string(),
+        name: info.name,
+        description: info.description,
+        content,
+        version: info.version,
+        version_id: info.id,
+        is_system: false,
+        updated_at: now(&tx)?,
+        updated_by: author.user_id.map(str::to_string),
+    };
+    let saved = match current {
+        None => add_version(
+            &tx,
+            prompt,
+            &info.note,
+            None,
+            author,
+            SqlWriteAction::Insert,
+        )?,
+        Some(current)
+            if [&current.name, &current.description, &current.content]
+                == [&prompt.name, &prompt.description, &prompt.content] =>
+        {
+            current
+        }
+        Some(current) => {
+            take_shipped_along(&tx, &current, author)?;
+            let mut restored_from = None;
+            if let Some(held) = version_row(&tx, &prompt.version_id)? {
+                // Two servers can have different texts under the id an upgrade gave them.
+                restored_from = (held.content == prompt.content).then_some(held.info.id);
+                prompt.version_id = uuid::Uuid::new_v4().to_string();
+            }
+            prompt.version = next_number(&tx, &current)?;
+            let from = restored_from.as_deref();
+            add_version(
+                &tx,
+                prompt,
+                &info.note,
+                from,
+                author,
+                SqlWriteAction::Update,
+            )?
+        }
+    };
+    for mut version in versions {
+        // Accounts of the other server mean nobody here.
+        version.info.created_by = author.user_id.map(str::to_string);
+        version.info.node_id = Some(author.node_id.to_string());
+        version.info.prompt_id = saved.id.clone();
+        if put_version(&tx, &version)? == 1 {
+            capture(
+                &tx,
+                Kind::PromptVersion,
+                &version.info.id,
+                SqlWriteAction::Insert,
+                version_fields(&version),
+                author.user_id,
+            )?;
+        }
+    }
+    tx.commit()?;
+    Ok(saved)
+}
+
+/// The first edit of a text TentaFlow ships takes that text along: a server with
+/// another release does not have it to go back to.
+fn take_shipped_along(tx: &Transaction<'_>, current: &Prompt, author: Author<'_>) -> Result<()> {
+    if current.is_system {
+        if let Some(shipped) = version_row(tx, &current.version_id)? {
+            capture(
+                tx,
+                Kind::PromptVersion,
+                &shipped.info.id,
+                SqlWriteAction::Insert,
+                version_fields(&shipped),
+                author.user_id,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A version from a paired server may carry a number above the current one.
+fn next_number(tx: &Transaction<'_>, current: &Prompt) -> rusqlite::Result<i64> {
+    let highest: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM prompt_versions WHERE prompt_id = ?1",
+        [&current.id],
+        |r| r.get(0),
+    )?;
+    Ok(highest.max(current.version) + 1)
+}
+
 type NextText = ([String; 3], String, Option<String>);
 
 fn next_version(
@@ -493,31 +618,12 @@ fn next_version(
         return Err(WriteError::Outdated(Box::new(latest)));
     }
     let ([name, description, content], note, restored_from) = next(&tx, &current)?;
-    if current.is_system {
-        // The first edit of a text TentaFlow ships takes that text along: a server
-        // with another release does not have it to go back to.
-        if let Some(shipped) = version_row(&tx, &current.version_id)? {
-            capture(
-                &tx,
-                Kind::PromptVersion,
-                &shipped.info.id,
-                SqlWriteAction::Insert,
-                version_fields(&shipped),
-                author.user_id,
-            )?;
-        }
-    }
-    // A version from a paired server may carry a number above the current one.
-    let highest: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(version), 0) FROM prompt_versions WHERE prompt_id = ?1",
-        [id],
-        |r| r.get(0),
-    )?;
+    take_shipped_along(&tx, &current, author)?;
     let prompt = Prompt {
         name,
         description,
         content,
-        version: highest.max(current.version) + 1,
+        version: next_number(&tx, &current)?,
         version_id: uuid::Uuid::new_v4().to_string(),
         is_system: false,
         updated_at: now(&tx)?,
