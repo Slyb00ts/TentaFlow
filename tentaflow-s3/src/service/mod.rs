@@ -48,14 +48,14 @@ impl S3Engine {
 /// The s3s service of one engine: its configuration, SigV4 secrets and
 /// access checks come from the engine's platform.
 pub fn s3_service(engine: Arc<Engine>) -> s3s::service::S3Service {
-    let platform = engine.platform().clone();
+    let access = crate::access::PlatformAccess::new(engine.clone());
     let mut b = s3s::service::S3ServiceBuilder::new(S3Engine::new(engine.clone()));
     b.set_config(Arc::new(s3s::config::StaticConfigProvider::new(Arc::new(
         s3_config(),
     ))));
-    b.set_auth(crate::auth::PlatformAuth::new(platform.clone()));
-    b.set_access(crate::access::PlatformAccess::new(engine));
-    b.set_route(crate::auth::AssumeRoleRoute::new(platform));
+    b.set_auth(crate::auth::PlatformAuth::new(engine.platform().clone()));
+    b.set_access(access.clone());
+    b.set_route(crate::search::Routes::new(engine, access));
     b.build()
 }
 
@@ -70,7 +70,7 @@ fn s3_config() -> s3s::config::S3Config {
     c.put_object_max_size = Some(5 << 30);
     c.aws_chunked_stream_max_chunk_size = 8 << 20;
     c.xml_max_body_size = 4 << 20;
-    // STS AssumeRole is the only custom route.
+    // Of the custom routes only STS AssumeRole has a body.
     c.custom_route_max_body_size = Some(crate::auth::ASSUME_ROLE_MAX_BODY);
     c
 }

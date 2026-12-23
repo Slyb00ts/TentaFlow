@@ -6,15 +6,16 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use tokio::sync::oneshot;
 
 use super::{
-    cbor_de, cbor_ser, load_config, load_policy, object_id, part_from_row, upload_from_row,
-    DataRef, DeleteResult, Deletion, Expects, ObjectRecord, PartRecord, PutResult, RetentionChange,
-    UploadRecord, VersionSet, WriteCond, UPLOAD_COLS,
+    cbor_de, cbor_ser, class_columns, load_config, load_policy, object_id, part_from_row,
+    upload_from_row, Classified, DataRef, DeleteResult, Deletion, Expects, ObjectRecord,
+    PartRecord, PutResult, RetentionChange, UploadRecord, VersionSet, WriteCond, UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
 use crate::platform::AuditEvent;
 use crate::policy::StoredPolicy;
 use crate::store::cors::CorsConfig;
 use crate::store::events::{EventsConfig, Origin, Via};
+use crate::store::fields::{self, Field};
 use crate::store::lifecycle::{started_by, LifecycleConfig, LifecycleRule};
 use crate::store::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags,
@@ -26,6 +27,13 @@ use crate::store::sse::SseRecord;
 use crate::store::volume::{now_ms, random_hex};
 
 const MAX_BATCH: usize = 256;
+
+/// So many changes nobody takes over end the following: the list must not
+/// outgrow the bucket while the index is away. It is made anew afterwards.
+const MAX_UNTAKEN: i64 = 500_000;
+
+/// Changes kept of one file's description, the newest ones.
+const MAX_DESCRIBED: i64 = 1000;
 
 /// A change of the bucket settings in `bucket_config`.
 #[derive(Debug, Clone)]
@@ -53,6 +61,8 @@ pub enum ConfigChange {
     Policy(Option<StoredPolicy>),
     /// PutPublicAccessBlock / DeletePublicAccessBlock.
     PublicAccessBlock(Option<PublicAccessBlock>),
+    /// What the files are described with (validated by the caller).
+    Fields(Option<Vec<Field>>),
 }
 
 /// What a settings change is for. The writer checks it in the transaction
@@ -170,6 +180,26 @@ pub(super) enum Op {
         version_id: Option<String>,
         tags: Tags,
         expects: Option<Expects>,
+    },
+    /// Sets fields of a version's description, or takes them away (`None`).
+    Describe {
+        key: String,
+        version_id: Option<String>,
+        set: Vec<(String, Option<String>)>,
+        actor: Option<String>,
+        expects: Option<Expects>,
+    },
+    Classify(Vec<Classified>),
+    /// Begins to write down what changes, for the one who holds the token.
+    /// Changes written down before are dropped.
+    Follow(String),
+    /// Drops the changes up to and including the number and hands the
+    /// following on from the token `was` to `now`; `PreconditionFailed` when
+    /// somebody else follows.
+    TakeChanges {
+        upto: i64,
+        was: String,
+        now: String,
     },
     CreateUpload(UploadRecord),
     PutPart {
@@ -599,9 +629,67 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 "UPDATE versions SET tags = ?3 WHERE key = ?1 AND seq = ?2",
                 params![key, s, blob],
             )?;
+            touch(tx, &key, s)?;
+            Ok(OpResult::Version(vid))
+        }
+        Op::Describe {
+            key,
+            version_id,
+            set,
+            actor,
+            expects,
+        } => {
+            let (s, vid) = target_version(tx, &key, version_id.as_deref())?;
+            if let Some(e) = &expects {
+                check_version(tx, &key, Some(s), e)?;
+            }
+            let fields = load_config(tx)?.fields();
+            let old = user_meta(tx, &key, s)?;
+            let new = fields::describe(&fields, &old, &set)?;
+            tx.execute(
+                "UPDATE versions SET user_meta = ?3 WHERE key = ?1 AND seq = ?2",
+                params![key, s, (!new.is_empty()).then(|| cbor_ser(&new))],
+            )?;
+            let changed = fields::changed(&fields, &old, &new);
+            write_described(tx, &key, &vid, actor.as_deref(), changed, now)?;
+            touch(tx, &key, s)?;
             Ok(OpResult::Version(vid))
         }
         Op::CloseIfEmpty | Op::Reopen => unreachable!("handled by apply_batch"),
+        Op::Classify(found) => {
+            for f in found {
+                let (kind, packing, doubt) = class_columns(Some(&f.class));
+                let said = tx
+                    .prepare_cached(
+                        "UPDATE versions SET kind = ?3, packing = ?4, doubt = ?5 \
+                         WHERE key = ?1 AND seq = ?2 AND kind IS NULL",
+                    )?
+                    .execute(params![f.key, f.seq, kind, packing, doubt])?;
+                if said > 0 {
+                    touch(tx, &f.key, f.seq)?;
+                }
+            }
+            Ok(OpResult::Done)
+        }
+        Op::Follow(token) => {
+            tx.execute("DELETE FROM changed", [])?;
+            tx.execute(
+                "UPDATE follower SET token = ?1, taken = mark WHERE id = 1",
+                [token],
+            )?;
+            Ok(OpResult::Done)
+        }
+        Op::TakeChanges { upto, was, now } => {
+            let same = tx.execute(
+                "UPDATE follower SET token = ?3, taken = MAX(taken, ?1) WHERE id = 1 AND token = ?2",
+                params![upto, was, now],
+            )?;
+            if same == 0 {
+                return Err(Error::PreconditionFailed);
+            }
+            tx.execute("DELETE FROM changed WHERE mark <= ?1", [upto])?;
+            Ok(OpResult::Done)
+        }
         Op::CreateUpload(up) => {
             let lock = (!up.lock.is_empty()).then(|| cbor_ser(&up.lock));
             let tags = (!up.tags.is_empty()).then(|| cbor_ser(&up.tags));
@@ -851,6 +939,7 @@ fn check_config(tx: &Transaction<'_>, change: &ConfigChange, cond: &ConfigCond) 
                     ConfigChange::Tags(_) => super::revision(&cfg.tags),
                     ConfigChange::Lifecycle(_) => super::revision(&cfg.lifecycle),
                     ConfigChange::Cors(_) => super::revision(&cfg.cors),
+                    ConfigChange::Fields(_) => super::revision(&cfg.fields),
                     _ => return Err(Error::Internal("a revision of a part that has none".into())),
                 }
         }
@@ -1046,6 +1135,82 @@ fn set_retention(
     })
 }
 
+// ------------------------------------------------------------- changes
+
+/// Writes down that a version changed, came or went, in the transaction that
+/// did it, when somebody follows the changes (`feed.rs`).
+fn touch(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<()> {
+    let followed: Option<(i64, i64)> = tx
+        .prepare_cached(
+            "UPDATE follower SET mark = mark + 1 WHERE id = 1 AND token IS NOT NULL \
+             RETURNING mark, taken",
+        )?
+        .query_row([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let Some((mark, taken)) = followed else {
+        return Ok(());
+    };
+    if mark - taken > MAX_UNTAKEN {
+        tracing::warn!("s3: the index fell too far behind a bucket; it will be made anew");
+        tx.execute("UPDATE follower SET token = NULL WHERE id = 1", [])?;
+        tx.execute("DELETE FROM changed", [])?;
+        return Ok(());
+    }
+    tx.prepare_cached(
+        "INSERT INTO changed (key, seq, mark) VALUES (?1, ?2, ?3) \
+         ON CONFLICT(key, seq) DO UPDATE SET mark = excluded.mark",
+    )?
+    .execute(params![key, seq, mark])?;
+    Ok(())
+}
+
+// --------------------------------------------------------- descriptions
+
+type UserMeta = Vec<(String, String)>;
+
+fn user_meta(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<UserMeta> {
+    let stored: Option<Vec<u8>> = tx
+        .prepare_cached("SELECT user_meta FROM versions WHERE key = ?1 AND seq = ?2")?
+        .query_row(params![key, seq], |r| r.get(0))?;
+    Ok(stored.and_then(|b| cbor_de(&b)).unwrap_or_default())
+}
+
+/// The description of the current version, when there is one.
+fn current_meta(tx: &Transaction<'_>, key: &str) -> Result<Option<UserMeta>> {
+    let seq: Option<i64> = tx
+        .prepare_cached("SELECT seq FROM current WHERE key = ?1")?
+        .query_row([key], |r| r.get(0))
+        .optional()?;
+    seq.map(|s| user_meta(tx, key, s)).transpose()
+}
+
+/// Notes how a description changed, in the transaction of the change.
+fn write_described(
+    tx: &Transaction<'_>,
+    key: &str,
+    version_id: &str,
+    actor: Option<&str>,
+    changed: Vec<(String, Option<String>, Option<String>)>,
+    now: i64,
+) -> Result<()> {
+    if changed.is_empty() {
+        return Ok(());
+    }
+    for (name, old, new) in changed {
+        tx.prepare_cached(
+            "INSERT INTO described (key, version_id, time_ms, actor, name, old, new) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?
+        .execute(params![key, version_id, now, actor, name, old, new])?;
+    }
+    tx.prepare_cached(
+        "DELETE FROM described WHERE key = ?1 AND id <= \
+         (SELECT id FROM described WHERE key = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+    )?
+    .execute(params![key, MAX_DESCRIBED])?;
+    Ok(())
+}
+
 // ------------------------------------------------------------- versions
 
 /// Version ids carry their sequence number first (16 hex digits), so a
@@ -1100,6 +1265,8 @@ fn target_version(
     }
 }
 
+/// `refresh_latest` follows and makes the version the latest one, which also
+/// writes the change down.
 fn insert_version(
     tx: &Transaction<'_>,
     rec: &ObjectRecord,
@@ -1118,14 +1285,15 @@ fn insert_version(
         None => (None, None, None),
     };
     let sse = rec.sse.as_ref();
+    let (kind, packing, doubt) = class_columns(rec.class.as_ref());
     tx.prepare_cached(
         "INSERT INTO versions (key, seq, version_id, is_latest, is_delete_marker, size, etag, last_modified_ms, \
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
          expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
          lock_mode, lock_until_ms, legal_hold, tags, sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, \
-         sse_parts, written_by, object_id) \
+         sse_parts, written_by, object_id, kind, packing, doubt, sha256) \
          VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)",
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)",
     )?
     .execute(params![
         rec.key,
@@ -1160,6 +1328,10 @@ fn insert_version(
         sse.and_then(|e| e.parts.as_ref()).map(cbor_ser),
         written_by,
         object_id,
+        kind,
+        packing,
+        doubt,
+        rec.sha256,
     ])?;
     tx.prepare_cached(
         "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
@@ -1180,6 +1352,7 @@ fn remove_version(tx: &Transaction<'_>, key: &str, seq: i64) -> Result<(Option<D
         "DELETE FROM versions WHERE key = ?1 AND seq = ?2",
         params![key, seq],
     )?;
+    touch(tx, key, seq)?;
     tx.prepare_cached(
         "UPDATE stats SET versions = versions - 1, version_bytes = version_bytes - ?1 WHERE id = 1",
     )?
@@ -1293,16 +1466,32 @@ fn refresh_latest(tx: &Transaction<'_>, key: &str, now: i64) -> Result<()> {
         })
         .optional()?;
     let top_seq = top.as_ref().map(|t| t.0).unwrap_or(-1);
-    tx.prepare_cached(
-        "UPDATE versions SET is_latest = 0, noncurrent_since_ms = COALESCE(noncurrent_since_ms, ?2) \
-         WHERE key = ?1 AND is_latest = 1 AND seq <> ?3",
-    )?
-    .execute(params![key, now, top_seq])?;
-    if top.is_some() {
-        tx.prepare_cached(
-            "UPDATE versions SET is_latest = 1, noncurrent_since_ms = NULL WHERE key = ?1 AND seq = ?2",
+    let outdated = tx
+        .prepare_cached(
+            "UPDATE versions SET is_latest = 0, \
+             noncurrent_since_ms = COALESCE(noncurrent_since_ms, ?2) \
+             WHERE key = ?1 AND is_latest = 1 AND seq <> ?3 RETURNING seq",
         )?
-        .execute(params![key, top_seq])?;
+        .query_map(params![key, now, top_seq], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    for seq in outdated {
+        touch(tx, key, seq)?;
+    }
+    if top.is_some() {
+        let new = tx
+            .prepare_cached(
+                "UPDATE versions SET is_latest = 1, noncurrent_since_ms = NULL \
+                 WHERE key = ?1 AND seq = ?2 AND is_latest = 0",
+            )?
+            .execute(params![key, top_seq])?;
+        if new > 0 {
+            touch(tx, key, top_seq)?;
+        }
+    }
+    if top.is_none() {
+        // The file is gone: what is written there next is another one.
+        tx.prepare_cached("DELETE FROM described WHERE key = ?1")?
+            .execute([key])?;
     }
     let old: Option<i64> = tx
         .prepare_cached("SELECT size FROM current WHERE key = ?1")?
@@ -1350,6 +1539,8 @@ fn put(
     check_cond(tx, &rec.key, cond)?;
     let (retention, hold) = resolve_lock(&cfg, lock, now)?;
     let object = object_id(tx, &rec.key)?.or_else(|| rec.data_id.clone());
+    let described = current_meta(tx, &rec.key)?
+        .map(|old| fields::changed(&cfg.fields(), &old, &rec.meta.user_meta));
     let replaced = match cfg.versioning {
         Versioning::Enabled => None,
         Versioning::Off | Versioning::Suspended => remove_null(tx, &rec.key, false, now)?.data,
@@ -1370,6 +1561,14 @@ fn put(
         object.as_deref(),
     )?;
     refresh_latest(tx, &rec.key, now)?;
+    write_described(
+        tx,
+        &rec.key,
+        &rec.version_id,
+        origin.actor.as_deref(),
+        described.unwrap_or_default(),
+        now,
+    )?;
     emit(
         tx,
         origin.created_kind(),
@@ -1494,6 +1693,8 @@ fn delete(
         legal_hold: false,
         tags: Vec::new(),
         sse: None,
+        class: None,
+        sha256: None,
     };
     insert_version(tx, &marker, None, false, origin.actor.as_deref(), None)?;
     refresh_latest(tx, key, now)?;
@@ -1661,6 +1862,12 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(ser)?;
+    let fields = cfg
+        .fields
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
     let principals = cfg
         .policy
         .as_ref()
@@ -1670,7 +1877,7 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
     tx.execute(
         "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
          lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10, \
-         policy_principals = ?11 WHERE id = 1",
+         policy_principals = ?11, fields = ?12 WHERE id = 1",
         params![
             cfg.versioning.as_str(),
             cfg.object_lock as i64,
@@ -1682,7 +1889,8 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
             cfg.encryption.map(|e| e.as_str()),
             cfg.policy.as_ref().map(|p| p.text.as_str()),
             pab,
-            principals
+            principals,
+            fields
         ],
     )?;
     Ok(())
@@ -1745,6 +1953,7 @@ fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig
         ConfigChange::Encryption(e) => cfg.encryption = e,
         ConfigChange::Policy(_) => unreachable!("handled above"),
         ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
+        ConfigChange::Fields(f) => cfg.fields = f,
     }
     store_config(tx, &cfg)?;
     Ok(cfg)

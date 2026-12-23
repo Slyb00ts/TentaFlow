@@ -4,8 +4,10 @@
 
 use rusqlite::{params, OptionalExtension};
 
+use super::kind::Class;
 use super::lifecycle::{due_after, LifecycleConfig};
 use super::lock::{lock_from_columns, Retention, Tags};
+use super::meta::class_from_columns;
 use super::Engine;
 use crate::error::Result;
 
@@ -34,6 +36,13 @@ pub struct VersionState {
     pub object_id: Option<String>,
     /// The write that made it, likewise.
     pub write_id: Option<String>,
+    /// What the file is; `None` = nobody has looked at it yet.
+    pub class: Option<Class>,
+    /// Of the whole contents, in hex.
+    pub sha256: Option<String>,
+    /// `x-amz-meta-*` without the prefix. In the header of an answer a value
+    /// beyond ASCII is encoded (RFC 2047); here it is as it was given.
+    pub meta: Vec<(String, String)>,
     /// On a delete marker: the newest version it hides.
     pub hidden: Option<Box<VersionState>>,
 }
@@ -41,7 +50,8 @@ pub struct VersionState {
 const COLS: &str =
     "version_id, seq, size, last_modified_ms, lock_mode, lock_until_ms, legal_hold, \
                     written_by, noncurrent_since_ms, tags, is_delete_marker, is_latest, \
-                    COALESCE(object_id, data_id), data_id";
+                    COALESCE(object_id, data_id), data_id, \
+                    kind, packing, doubt, sha256, user_meta";
 
 impl LifecycleConfig {
     /// When the rules remove a version that stopped being the current one at
@@ -82,6 +92,12 @@ fn state(
         written_by: r.get(7)?,
         object_id: r.get(12)?,
         write_id: r.get(13)?,
+        class: class_from_columns(r.get(14)?, r.get(15)?, r.get(16)?),
+        sha256: r.get(17)?,
+        meta: r
+            .get::<_, Option<Vec<u8>>>(18)?
+            .and_then(|b| ciborium::de::from_reader(b.as_slice()).ok())
+            .unwrap_or_default(),
         ..Default::default()
     };
     (s.retention, s.legal_hold) = lock.unwrap_or_default();

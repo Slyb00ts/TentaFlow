@@ -3,7 +3,7 @@
 //! No s3s types here; `service/` maps requests and errors.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -11,7 +11,9 @@ use parking_lot::Mutex;
 use super::checksum::{self, ChecksumAlgorithm, ChecksumType};
 use super::cors::CorsConfig;
 use super::events::{EventsConfig, ObjectEvent, Origin, Via};
+use super::fields::Described;
 use super::io::{write_body, BodyStream, ReadStream, Segment, WriteOutcome};
+use super::kind::{Class, Ends};
 use super::lifecycle::{started_by, LifecycleConfig, LifecycleReport, LifecycleRule};
 use super::list::{
     list_current, list_versions, successor, ListPage, ListParams, VersionPage, VersionParams,
@@ -20,7 +22,7 @@ use super::lock::{
     BucketConfig, DefaultRetention, LockMode, LockRequest, Retention, Tags, Versioning,
 };
 use super::meta::{
-    BucketStats, ConfigChange, ConfigCond, DataRef, DeleteResult, Deletion, Expects,
+    BucketStats, Classified, ConfigChange, ConfigCond, DataRef, DeleteResult, Deletion, Expects,
     LifecycleTarget, MetaDb, ObjectMeta, ObjectRecord, PartRecord, PutResult, StoredChecksum,
     UploadRecord, VersionSet, WriteCond, WriteGate,
 };
@@ -2042,10 +2044,98 @@ impl Engine {
         }
     }
 
+    /// Looks at the files of a bucket nobody has looked at (stored by a build
+    /// that did not) and says what they are. Reads the two ends of each, one
+    /// file after another. Returns how many it recognised or could not.
+    pub async fn recognise_bucket(&self, bucket: &str) -> Result<u64> {
+        const PAGE: usize = 200;
+        let h = self.bucket(bucket).await?;
+        let bucket_id = h.record.bucket_id.clone();
+        let mut after = (String::new(), 0i64);
+        let mut looked = 0;
+        loop {
+            let from = after.clone();
+            let page =
+                h.db.read(move |c| super::meta::unseen(c, &from, PAGE))
+                    .await?;
+            let Some(last) = page.last() else {
+                return Ok(looked);
+            };
+            after = (last.key.clone(), last.seq);
+            let mut found = Vec::with_capacity(page.len());
+            for rec in page {
+                // A stopped engine gives the volume away.
+                let _work = self.work()?;
+                match self.class_of(&bucket_id, &rec).await {
+                    Ok(class) => found.push(Classified {
+                        key: rec.key,
+                        seq: rec.seq,
+                        class,
+                    }),
+                    Err(e) => tracing::warn!(%bucket, key = %rec.key, "s3: not recognised: {e}"),
+                }
+            }
+            looked += found.len() as u64;
+            h.db.classify(found).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Whether the bucket has files nobody has looked at yet.
+    pub async fn has_unlooked(&self, bucket: &str) -> Result<bool> {
+        match self.bucket(bucket).await {
+            Ok(h) => h.db.read(super::meta::has_unseen).await,
+            Err(Error::NoSuchBucket) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn class_of(&self, bucket_id: &str, rec: &ObjectRecord) -> Result<Class> {
+        if rec
+            .sse
+            .as_ref()
+            .is_some_and(|s| s.mode == SseMode::Customer)
+        {
+            return Ok(Class::unreadable(&rec.key));
+        }
+        let key = self.read_key(bucket_id, rec, None).await?;
+        let ends = read_ends(rec.size, |from, to| {
+            self.read_stream(bucket_id, rec, from, to, key.clone())
+        })
+        .await?;
+        classify(ends, rec.key.clone()).await
+    }
+
+    /// Goes through the files nobody has looked at, once an hour, until the
+    /// engine closes. The host spawns it and aborts it on shutdown.
+    pub async fn run_recognition(self: Arc<Self>) {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            tick.tick().await;
+            if self.works.closed() {
+                return;
+            }
+            let buckets = match self.platform.list_buckets().await {
+                Ok(b) => b,
+                Err(e) => {
+                    tracing::warn!(error = %e, "s3: recognition: bucket list failed");
+                    continue;
+                }
+            };
+            for b in buckets {
+                match self.recognise_bucket(&b.name).await {
+                    Ok(_) | Err(Error::NoSuchBucket | Error::Stopped) => {}
+                    Err(e) => tracing::warn!(bucket = %b.name, "s3: recognition stopped: {e}"),
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- objects
 
     /// Streams `body` to a new file and verifies length and checksums.
     /// The file is removed on any error, so a rejected body leaves nothing.
+    /// `name`: the key of an object written whole, to say what it is.
     #[allow(clippy::too_many_arguments)]
     async fn receive(
         &self,
@@ -2058,6 +2148,7 @@ impl Engine {
         default_alg: Option<ChecksumAlgorithm>,
         extra: Option<ChecksumAlgorithm>,
         seal: Option<SegmentSealer>,
+        name: Option<&str>,
     ) -> Result<WriteOutcome> {
         let res = async {
             let want_md5 = match &content_md5 {
@@ -2085,6 +2176,7 @@ impl Engine {
                 content_length,
                 self.vol.strict(),
                 seal,
+                name.map(str::to_string),
             )
             .await?;
             if let Some(m) = want_md5 {
@@ -2146,8 +2238,9 @@ impl Engine {
                 p.content_md5,
                 p.checksum,
                 Some(ChecksumAlgorithm::Crc64Nvme),
-                None,
+                own_sha256(enc.as_ref()),
                 seal,
+                Some(key),
             )
             .await?;
         // A body without a declared length is checked once its size is known.
@@ -2188,6 +2281,8 @@ impl Engine {
             retention: None,
             legal_hold: false,
             tags: p.tags,
+            class: out.class,
+            sha256: stored_sha256(enc.as_ref(), &out),
             sse: enc.map(|(_, r)| r),
         };
         let origin = Origin::new(Via::Put, p.actor.as_deref());
@@ -2556,17 +2651,7 @@ impl Engine {
                 path: self.vol.data_path(bucket_id, data_id, false)?,
                 len: rec.size,
             }],
-            Some(sizes) => {
-                let dir = self.vol.data_path(bucket_id, data_id, true)?;
-                sizes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, len)| Segment {
-                        path: dir.join(segment_name(i)),
-                        len: *len,
-                    })
-                    .collect()
-            }
+            Some(sizes) => segments_in(&self.vol.data_path(bucket_id, data_id, true)?, sizes),
         })
     }
 
@@ -2875,6 +2960,7 @@ impl Engine {
         match &change {
             ConfigChange::Lifecycle(Some(c)) => c.validate()?,
             ConfigChange::Cors(Some(c)) => c.validate()?,
+            ConfigChange::Fields(Some(f)) => super::fields::validate(f)?,
             _ => {}
         }
         let h = self.bucket(bucket).await?;
@@ -3074,6 +3160,32 @@ impl Engine {
         let h = self.bucket(bucket).await?;
         h.db.set_tags(key.to_string(), version_id, tags, expects)
             .await
+    }
+
+    /// Sets fields of a version's description or takes them away (`None`).
+    pub async fn describe_object(
+        &self,
+        bucket: &str,
+        key: &str,
+        version_id: Option<String>,
+        set: Vec<(String, Option<String>)>,
+        actor: Option<String>,
+        expects: Option<Expects>,
+    ) -> Result<String> {
+        let h = self.bucket(bucket).await?;
+        h.db.describe(key.to_string(), version_id, set, actor, expects)
+            .await
+    }
+
+    /// How the description of the file changed, the newest first.
+    pub async fn object_described(
+        &self,
+        bucket: &str,
+        key: &str,
+        limit: usize,
+    ) -> Result<Vec<Described>> {
+        let h = self.bucket(bucket).await?;
+        h.db.described(key.to_string(), limit).await
     }
 
     pub async fn list_objects(
@@ -3306,6 +3418,7 @@ impl Engine {
                 None,
                 extra,
                 seal,
+                None,
             )
             .await?;
         let _more = match self
@@ -3410,6 +3523,7 @@ impl Engine {
             Some(_) => self.reserve(bucket, 0, 1).await?,
             None => QuotaHold::none(),
         };
+        let mut dek = None;
         // P4 again at Complete: the archive mark may be gone since Create.
         if let Some((up, _)) = &upload {
             if up.lock.wants_compliance() {
@@ -3417,9 +3531,13 @@ impl Engine {
             }
             // SSE-C: only the holder of the upload's key may complete it.
             let customer = up.sse.as_ref().is_some_and(|s| s.mode == SseMode::Customer);
-            if customer || checks.sse_c.is_some() {
-                self.upload_data_key(&h, up, checks.sse_c.as_ref()).await?;
-            }
+            let key = self.upload_data_key(&h, up, checks.sse_c.as_ref()).await;
+            dek = match key {
+                Err(e) if customer || checks.sse_c.is_some() => return Err(e),
+                // Only looking at the content needs the instance's key here.
+                Err(_) => None,
+                Ok(k) => k.map(|(dek, _)| dek),
+            };
         }
         // A Complete retried while the first one still runs (the SDK timed
         // out, or the first response was lost) waits for it and then sees
@@ -3459,6 +3577,7 @@ impl Engine {
             whole_checksum,
             cond,
             checks,
+            dek,
         );
         tokio::spawn(async move {
             let out = job.await;
@@ -3679,8 +3798,9 @@ impl Engine {
                 None,
                 ck,
                 None,
-                None,
+                own_sha256(enc.as_ref()),
                 seal,
+                Some(dst_key),
             )
             .await?;
         let data_id = random_hex(16);
@@ -3711,6 +3831,8 @@ impl Engine {
             retention: None,
             legal_hold: false,
             tags: p.replace_tags.unwrap_or(src.tags),
+            class: out.class,
+            sha256: stored_sha256(enc.as_ref(), &out),
             sse: enc.map(|(_, r)| r),
         };
         let origin = Origin::new(Via::Copy, p.actor.as_deref());
@@ -3777,6 +3899,7 @@ impl Engine {
                 None,
                 None,
                 seal,
+                None,
             )
             .await?;
         self.record_part(&h, upload_id, part_number, path, out, up_alg, enc.as_ref())
@@ -3791,6 +3914,47 @@ fn version_etag(enc: Option<&(Dek, SseRecord)>, md5: &[u8; 16]) -> String {
         Some((dek, r)) if r.mode == SseMode::Customer => hex::encode(dek.customer_etag(md5)),
         _ => checksum::md5_hex(md5),
     }
+}
+
+/// The SHA-256 of a whole object is computed while it is written. Not under
+/// SSE-C: it would tell which file lies there without the client's key.
+fn own_sha256(enc: Option<&(Dek, SseRecord)>) -> Option<ChecksumAlgorithm> {
+    let hidden = enc.is_some_and(|(_, r)| r.mode == SseMode::Customer);
+    (!hidden).then_some(ChecksumAlgorithm::Sha256)
+}
+
+fn stored_sha256(enc: Option<&(Dek, SseRecord)>, out: &WriteOutcome) -> Option<String> {
+    let want = own_sha256(enc)?;
+    [&out.checksum, &out.extra]
+        .into_iter()
+        .flatten()
+        .find(|(a, _)| *a == want)
+        .map(|(_, raw)| hex::encode(raw))
+}
+
+/// The two ends of a stored version; `read` gives a stream of a range of it.
+async fn read_ends(size: u64, read: impl Fn(u64, u64) -> Result<ReadStream>) -> Result<Ends> {
+    let end = super::kind::END as u64;
+    let mut parts = [Vec::new(), Vec::new()];
+    for (out, (from, to)) in parts
+        .iter_mut()
+        .zip([(0, size.min(end)), (size.saturating_sub(end), size)])
+    {
+        let mut stream = read(from, to)?;
+        while let Some(block) = futures::StreamExt::next(&mut stream).await {
+            out.extend_from_slice(&block?);
+        }
+    }
+    let [head, tail] = parts;
+    Ok(Ends::new(head, tail, size))
+}
+
+/// What the file of these ends is, without holding up the other requests: a
+/// packed one is unpacked first.
+async fn classify(ends: Ends, name: String) -> Result<Class> {
+    tokio::task::spawn_blocking(move || ends.classify(&name))
+        .await
+        .map_err(|e| Error::Internal(format!("recognising a file: {e}")))
 }
 
 fn needs_customer_key() -> Error {
@@ -4405,6 +4569,8 @@ pub(crate) fn assemble(
             s.parts = Some(chosen.iter().map(|p| p.part_number).collect());
             s
         }),
+        class: None,
+        sha256: None,
     };
     Ok((chosen, rec))
 }
@@ -4488,6 +4654,39 @@ fn list_uploads_sql(
     Ok(page)
 }
 
+/// What an upload made of parts is, from the ends of its placed segments.
+async fn class_of_parts(dir: &Path, rec: &ObjectRecord, dek: Option<Dek>) -> Result<Class> {
+    let key = match (&rec.sse, dek) {
+        (None, _) => None,
+        (Some(s), Some(dek)) => Some(Arc::new(ReadKey {
+            dek,
+            parts: s.parts.clone().unwrap_or_default(),
+        })),
+        (Some(_), None) => return Err(Error::Internal("its key could not be read".into())),
+    };
+    let segments = segments_in(dir, rec.segments.as_deref().unwrap_or_default());
+    let ends = read_ends(rec.size, |from, to| {
+        let stream = ReadStream::new(segments.clone(), from, to);
+        Ok(match &key {
+            Some(k) => stream.with_key(k.clone()),
+            None => stream,
+        })
+    })
+    .await?;
+    classify(ends, rec.key.clone()).await
+}
+
+fn segments_in(dir: &Path, sizes: &[u64]) -> Vec<Segment> {
+    sizes
+        .iter()
+        .enumerate()
+        .map(|(i, len)| Segment {
+            path: dir.join(segment_name(i)),
+            len: *len,
+        })
+        .collect()
+}
+
 /// The part of CompleteMultipartUpload that runs under the upload's turn, in
 /// its own task (see `Engine::complete_multipart`).
 #[allow(clippy::too_many_arguments)]
@@ -4501,6 +4700,7 @@ async fn complete_locked(
     whole_checksum: Option<(ChecksumAlgorithm, String)>,
     cond: WriteCond,
     checks: CompleteChecks,
+    dek: Option<Dek>,
 ) -> Result<PutOutcome> {
     let (up, stored) = match h.db.begin_complete(upload_id.clone(), key.clone()).await {
         Ok(v) => v,
@@ -4581,6 +4781,14 @@ async fn complete_locked(
     }
     rec.data_id = Some(data_id);
     rec.key = key;
+    rec.class = match class_of_parts(&dest, &rec, dek).await {
+        Ok(c) => Some(c),
+        // The file is whole either way; it is looked at again later.
+        Err(e) => {
+            tracing::warn!(key = %rec.key, "s3: a finished upload was not recognised: {e}");
+            None
+        }
+    };
     let mut outcome = PutOutcome {
         etag: rec.etag.clone(),
         size: rec.size,

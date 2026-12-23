@@ -21,6 +21,8 @@ use tokio::sync::oneshot;
 
 use super::cors::CorsConfig;
 use super::events::{EventsConfig, ObjectEvent, Origin};
+use super::fields::{Described, Field};
+use super::kind::{Class, Doubt, Kind, Packing, UNRECOGNISED};
 use super::lifecycle::LifecycleConfig;
 use super::lock::{
     lock_from_columns, BucketConfig, DefaultRetention, LockRequest, Retention, Tags, Versioning,
@@ -91,12 +93,24 @@ pub struct ObjectRecord {
     pub tags: Tags,
     /// Encryption of the data (plan §7.6); `None` = stored in plain.
     pub sse: Option<SseRecord>,
+    /// What the file is; `None` = nobody has looked yet.
+    pub class: Option<Class>,
+    /// SHA-256 of the content (hex), when it was computed.
+    pub sha256: Option<String>,
 }
 
 impl ObjectRecord {
     pub fn is_multipart(&self) -> bool {
         self.segments.is_some()
     }
+}
+
+/// What a file already stored turned out to be.
+#[derive(Debug, Clone)]
+pub struct Classified {
+    pub key: String,
+    pub seq: i64,
+    pub class: Class,
 }
 
 /// Data file(s) no longer referenced after a commit.
@@ -856,6 +870,70 @@ impl MetaDb {
         }
     }
 
+    /// Changes the description of a version, one its lock keeps as well: the
+    /// content stays, and the history keeps what was there. Returns the
+    /// version id.
+    pub async fn describe(
+        &self,
+        key: String,
+        version_id: Option<String>,
+        set: Vec<(String, Option<String>)>,
+        actor: Option<String>,
+        expects: Option<Expects>,
+    ) -> Result<String> {
+        match self
+            .submit(Op::Describe {
+                key,
+                version_id,
+                set,
+                actor,
+                expects,
+            })
+            .await?
+        {
+            OpResult::Version(v) => Ok(v),
+            _ => unreachable!(),
+        }
+    }
+
+    /// How the description of a file changed, the newest first.
+    pub async fn described(self: &Arc<Self>, key: String, limit: usize) -> Result<Vec<Described>> {
+        self.read(move |c| {
+            let mut st = c.prepare_cached(
+                "SELECT time_ms, actor, version_id, name, old, new FROM described \
+                 WHERE key = ?1 ORDER BY id DESC LIMIT ?2",
+            )?;
+            let rows = st.query_map(rusqlite::params![key, limit as i64], |r| {
+                Ok(Described {
+                    time_ms: r.get(0)?,
+                    actor: r.get(1)?,
+                    version_id: r.get(2)?,
+                    name: r.get(3)?,
+                    old: r.get(4)?,
+                    new: r.get(5)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+    }
+
+    /// Says what stored files are, each while it still is the same file and
+    /// nobody has said so before.
+    pub async fn classify(&self, found: Vec<Classified>) -> Result<()> {
+        self.submit(Op::Classify(found)).await.map(|_| ())
+    }
+
+    pub async fn follow(&self, token: String) -> Result<()> {
+        self.submit(Op::Follow(token)).await.map(|_| ())
+    }
+
+    pub async fn take_changes(&self, upto: i64, was: String, now: String) -> Result<()> {
+        self.submit(Op::TakeChanges { upto, was, now })
+            .await
+            .map(|_| ())
+    }
+
     pub async fn create_upload(&self, up: UploadRecord) -> Result<()> {
         self.submit(Op::CreateUpload(up)).await.map(|_| ())
     }
@@ -1083,7 +1161,8 @@ pub(crate) const VERSION_COLS: &str =
     content_type, content_encoding, content_disposition, content_language, cache_control, expires, \
     user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
     is_latest, is_delete_marker, lock_mode, lock_until_ms, legal_hold, tags, \
-    sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, sse_parts";
+    sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, sse_parts, \
+    kind, packing, doubt, sha256";
 
 pub(crate) const UPLOAD_COLS: &str =
     "upload_id, key, initiated_ms, meta, checksum_alg, checksum_type, lock, tags, sse";
@@ -1095,6 +1174,29 @@ pub(crate) fn get_current(c: &Connection, key: &str) -> Result<Option<ObjectReco
     c.query_row(&sql, [key], record_from_row)
         .optional()
         .map_err(Error::from)
+}
+
+/// Up to `limit` versions after `after` nobody has looked at.
+pub(crate) fn unseen(
+    c: &Connection,
+    after: &(String, i64),
+    limit: usize,
+) -> Result<Vec<ObjectRecord>> {
+    let mut st = c.prepare_cached(&format!(
+        "SELECT {VERSION_COLS} FROM versions WHERE kind IS NULL AND is_delete_marker = 0 \
+         AND (key, seq) > (?1, ?2) ORDER BY key, seq LIMIT ?3"
+    ))?;
+    let rows = st.query_map(
+        rusqlite::params![after.0, after.1, limit as i64],
+        record_from_row,
+    )?;
+    // A version that does not read keeps no other one from being looked at.
+    Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+pub(crate) fn has_unseen(c: &Connection) -> Result<bool> {
+    let sql = "SELECT EXISTS(SELECT 1 FROM versions WHERE kind IS NULL AND is_delete_marker = 0)";
+    Ok(c.query_row(sql, [], |r| r.get(0))?)
 }
 
 pub(crate) fn get_latest(c: &Connection, key: &str) -> Result<Option<ObjectRecord>> {
@@ -1205,18 +1307,20 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         Option<String>,
         Option<String>,
     );
-    type Security = (
+    type Rest = (
+        Option<String>,
         Option<String>,
         Option<String>,
         Option<String>,
         Option<String>,
     );
-    let ((v, lock, default, tags, lifecycle, cors, events), (encryption, policy, pab, principals)): (
-        Row,
-        Security,
-    ) = c.query_row(
+    let (
+        (v, lock, default, tags, lifecycle, cors, events),
+        (encryption, policy, pab, principals, fields),
+    ): (Row, Rest) = c.query_row(
         "SELECT versioning, object_lock, default_retention, tags, lifecycle, cors, events, \
-         encryption, policy, public_access_block, policy_principals FROM bucket_config WHERE id = 1",
+         encryption, policy, public_access_block, policy_principals, fields \
+         FROM bucket_config WHERE id = 1",
         [],
         |r| {
             Ok((
@@ -1229,7 +1333,7 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
                     r.get(5)?,
                     r.get(6)?,
                 ),
-                (r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?),
+                (r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?),
             ))
         },
     )?;
@@ -1270,6 +1374,9 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
                 .map_err(|_| unreadable("public_access_block"))
         })
         .transpose()?;
+    let fields = fields
+        .map(|j| serde_json::from_str::<Vec<Field>>(&j).map_err(|_| unreadable("fields")))
+        .transpose()?;
     Ok(BucketConfig {
         versioning,
         object_lock,
@@ -1281,6 +1388,7 @@ pub(crate) fn load_config(c: &Connection) -> Result<BucketConfig> {
         encryption,
         policy,
         public_access_block,
+        fields,
     })
 }
 
@@ -1372,7 +1480,38 @@ pub(crate) fn record_from_row(r: &Row<'_>) -> rusqlite::Result<ObjectRecord> {
         legal_hold,
         tags,
         sse,
+        class: class_from_columns(r.get(31)?, r.get(32)?, r.get(33)?),
+        sha256: r.get(34)?,
     })
+}
+
+/// What a file is, as `kind`, `packing` and `doubt` keep it. Columns that
+/// say nothing readable count as a file nobody has looked at.
+pub(crate) fn class_from_columns(
+    kind: Option<String>,
+    packing: Option<String>,
+    doubt: Option<String>,
+) -> Option<Class> {
+    let kind = match kind?.as_str() {
+        UNRECOGNISED => Err(serde_json::from_str::<Doubt>(&doubt?).ok()?),
+        k => Ok(Kind::parse(k)?),
+    };
+    Some(Class {
+        kind,
+        packing: packing.as_deref().and_then(Packing::parse),
+    })
+}
+
+/// `kind`, `packing` and `doubt` of a version.
+pub(crate) type ClassColumns = (Option<&'static str>, Option<&'static str>, Option<String>);
+
+pub(crate) fn class_columns(class: Option<&Class>) -> ClassColumns {
+    let Some(c) = class else {
+        return (None, None, None);
+    };
+    let doubt = c.kind.as_ref().err();
+    let doubt = doubt.map(|d| serde_json::to_string(d).expect("a doubt is plain data"));
+    (Some(c.kind_str()), c.packing.map(Packing::as_str), doubt)
 }
 
 /// The encryption columns of a version. Anything but "no columns at all" or
