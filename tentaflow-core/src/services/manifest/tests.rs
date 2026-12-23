@@ -118,3 +118,51 @@ fn vllm_vision_presets_declare_image_input() {
     }
     assert!(!takes_images("vllm", "nemotron-3-super-120b-a12b"));
 }
+
+/// Regression: the images of both trainers and of ds4 copied files by paths of
+/// their own directory, while core builds from the root of the bundle, so none
+/// of them could be built.
+#[test]
+fn every_image_copies_only_files_that_its_build_is_given() {
+    let bundle_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut missing = Vec::new();
+    let mut read = 0;
+    for engine in super::registry::registry().engines() {
+        let Some(context) = engine
+            .deploy
+            .docker
+            .as_ref()
+            .and_then(|d| d.context_path.as_ref())
+        else {
+            continue;
+        };
+        let dockerfile = format!("tentaflow-containers/{context}/Dockerfile");
+        let text = std::fs::read_to_string(bundle_root.join(&dockerfile))
+            .unwrap_or_else(|e| panic!("{dockerfile}: {e}"))
+            .replace("\\\n", " ");
+        read += 1;
+        for line in text
+            .lines()
+            .filter(|line| line.trim_start().starts_with("COPY "))
+        {
+            // A copy from another stage names a path of that stage.
+            if line.contains("--from=") {
+                continue;
+            }
+            let paths: Vec<_> = line
+                .split_whitespace()
+                .skip(1)
+                .filter(|word| !word.starts_with("--"))
+                .collect();
+            let sources = &paths[..paths.len() - 1];
+            missing.extend(
+                sources
+                    .iter()
+                    .filter(|path| !bundle_root.join(path).exists())
+                    .map(|path| format!("{dockerfile}: {path}")),
+            );
+        }
+    }
+    assert!(read > 0, "no engine has an image");
+    assert!(missing.is_empty(), "{missing:#?}");
+}

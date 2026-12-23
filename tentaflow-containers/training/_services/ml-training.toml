@@ -22,6 +22,9 @@ requires_model = false
 context_path = "training/docker/ml-training"
 platforms = ["linux"]
 transport = "direct-http"
+# The trained models: a restart of TentaFlow makes a new container, and without
+# a volume of their own they went away with the old one.
+volumes = ["ml-training-out:/root/.tentaflow/ml-training-out"]
 
 [deploy.native]
 # Cross-platform: Linux/Windows (CUDA GPU) + macOS (MPS/Metal). torch wybiera

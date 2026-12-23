@@ -13,16 +13,13 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# requirements.lock to to samo źródło prawdy co native bundle
-# (training/python/autogluon-training/requirements.lock) - trzymane jako kopia,
-# bo build context Dockera nie sięga poza swój katalog.
-COPY requirements.lock /app/requirements.lock
+# Core builds every image from the root of the bundle, the parent of
+# tentaflow-containers/, so the paths start there. The native service has copies
+# of its own (training/python/autogluon-training/).
+COPY tentaflow-containers/training/docker/autogluon-training/requirements.lock /app/requirements.lock
 RUN pip install --no-cache-dir -r /app/requirements.lock
 
-# server.py to ta sama logika co native bundle
-# (training/python/autogluon-training/server.py) - identyczna kopia w obu
-# lokalizacjach z tego samego powodu (ograniczony build context).
-COPY server.py /app/server.py
+COPY tentaflow-containers/training/docker/autogluon-training/server.py /app/server.py
 
 EXPOSE 8201
 

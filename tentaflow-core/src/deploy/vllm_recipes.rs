@@ -13,7 +13,7 @@
 // architecture family defaults (`resolve_for_architecture`), so a community
 // NVFP4/FP8/AWQ repack still gets the tool-call and reasoning parsers. A recipe
 // that names no tool-call parser gets one from the model's own chat template
-// (`complete_tool_flags`), whichever level of the cascade it came from.
+// (`complete_flags`), whichever level of the cascade it came from.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -484,6 +484,13 @@ pub fn flag_value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
     argv.get(at + 1).map(String::as_str)
 }
 
+/// Takes `flag` and the value that follows it out of an argv.
+fn drop_flag(argv: &mut Vec<String>, flag: &str) {
+    if let Some(at) = argv.iter().position(|a| a == flag) {
+        argv.drain(at..(at + 2).min(argv.len()));
+    }
+}
+
 /// Whether a recipe says itself how the model calls tools, or runs a model that
 /// answers with numbers (`--runner pooling`) and calls none.
 pub fn settles_tool_calls(recipe: &RecipeEntry) -> bool {
@@ -501,7 +508,12 @@ pub fn settles_tool_calls(recipe: &RecipeEntry) -> bool {
 /// `template` is the model's chat template. It is what turns tools into a
 /// prompt, so a model whose template never mentions them cannot be told about
 /// any: it gets no parser, and the refusal tells the chat to do without.
-pub fn complete_tool_flags(
+///
+/// The template also settles whether the family's reasoning parser fits: a
+/// family has thinking models and plain ones under one architecture, and that
+/// parser files everything a plain one writes under reasoning, so its answer
+/// comes out empty.
+pub fn complete_flags(
     recipe: Option<RecipeEntry>,
     family: Option<RecipeEntry>,
     template: Option<&str>,
@@ -510,16 +522,12 @@ pub fn complete_tool_flags(
         return recipe;
     }
     let parser = tool_call_parser(template, family.as_ref());
+    let guessed = recipe.is_none();
     let mut entry = recipe.or(family).unwrap_or_default();
-    if let Some(at) = entry
-        .base_argv
-        .iter()
-        .position(|a| a == "--tool-call-parser")
-    {
-        entry
-            .base_argv
-            .drain(at..(at + 2).min(entry.base_argv.len()));
+    if guessed && template.is_some_and(|template| !template.contains("think")) {
+        drop_flag(&mut entry.base_argv, "--reasoning-parser");
     }
+    drop_flag(&mut entry.base_argv, "--tool-call-parser");
     entry.base_argv.retain(|a| a != "--enable-auto-tool-choice");
     if let Some(parser) = parser {
         entry.base_argv.extend([
@@ -624,7 +632,7 @@ mod tests {
     fn launch_flags(model: &str, arch: &str, model_type: &str, template: Option<&str>) -> String {
         let family = resolve_for_architecture(&[arch.to_string()], model_type, false);
         let recipe = resolve_embedded(model).map(|(entry, _)| entry);
-        complete_tool_flags(recipe, family, template)
+        complete_flags(recipe, family, template)
             .map(|entry| build_args(&entry, None, 1, 1).0.join(" "))
             .unwrap_or_default()
     }
@@ -677,6 +685,23 @@ mod tests {
                     && flags.contains("--enable-auto-tool-choice"),
                 "{model}: {flags}"
             );
+        }
+    }
+
+    // Regression: Qwen3-VL-2B-Instruct, a repo without a recipe, got the parser
+    // of its thinking relatives and the chat showed its answers as reasoning.
+    #[test]
+    fn only_a_model_that_thinks_gets_the_reasoning_parser_of_its_family() {
+        let vl = "Qwen3VLForConditionalGeneration";
+        let thinking = format!("{QWEN3_VL}<think>");
+        for (model, template, thinks) in [
+            ("someone/vl-instruct", Some(QWEN3_VL), false),
+            ("someone/vl-thinking", Some(thinking.as_str()), true),
+            ("someone/vl-unknown", None, true),
+        ] {
+            let flags = launch_flags(model, vl, "qwen3_vl", template);
+            assert_eq!(flags.contains("--reasoning-parser qwen3"), thinks, "{model}: {flags}");
+            assert!(flags.contains("--tool-call-parser hermes"), "{model}: {flags}");
         }
     }
 

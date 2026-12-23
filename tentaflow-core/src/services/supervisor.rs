@@ -1386,7 +1386,7 @@ impl Supervisor {
                 // Shutdown in progress: do not resurrect an engine that
                 // `stop_all_supervised` just killed (race with the still-live
                 // health tick). Closes the window the loop-top check can't.
-                if self.shutdown.load(Ordering::Relaxed) {
+                if self.shutdown.load(Ordering::Relaxed) || deploy::is_stopping(svc.id) {
                     return;
                 }
                 let mut states = self.restart_state.lock().await;
@@ -2072,6 +2072,16 @@ mod tests {
             )
             .unwrap()
         };
+
+        // An engine somebody is stopping is silent for a reason: not a try.
+        {
+            let _stopping = deploy::Stopping::begin(id);
+            let svc = services_repo::get(&db.read().unwrap(), id).unwrap().unwrap();
+            for _ in 0..HEALTH_FAILURE_THRESHOLD {
+                sup.apply_health(&svc, HealthStatus::Failed("test".into()), true)
+                    .await;
+            }
+        }
 
         // Drive the supervisor manually. With HEALTH_FAILURE_THRESHOLD=3 and
         // max_restart_attempts=2, the sequence is: calls 1-2 only bump

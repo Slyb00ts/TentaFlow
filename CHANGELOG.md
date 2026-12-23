@@ -148,6 +148,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   w następnym pytaniu i po „Wygeneruj ponownie”, dopóki plik mieści się w historii
   przekazanej modelowi. Instrukcje i narzędzia agenta zostają bez zmian.
 
+### ML Studio i modele
+
+- Przeglądający w projekcie ML Studio tylko ogląda. Eksport, wdrożenie, rozmowa
+  próbna, publikacja i usunięcie modelu, zapis oznaczeń i próbne rozpoznawanie
+  wymagają roli właściciela albo edytora. Konto z samym prawem do oglądania
+  widzi cały projekt i nie dostaje przycisków nowego projektu ani importu.
+- Model, który nie obsługuje narzędzi, odpowiada w „Chat” bez nich, a pod
+  odpowiedzią jest o tym napis. Qwen3-VL startuje z obsługą narzędzi.
+- Model obrazowy wdrożony prosto z Hugging Face przyjmuje obrazy. Model, który
+  nie myśli na głos, odpowiada zwykłym tekstem zamiast w okienku „THINKING”.
+  Modele wdrożone wcześniej trzeba wdrożyć ponownie.
+- Wstrzymany model nie wraca już sam na kartę graficzną.
+- Detektor w wariancie „nano” da się opublikować do kamer.
+- Trening w kontenerze znów się uruchamia, a wytrenowany w nim model zostaje po
+  ponownym uruchomieniu TentaFlow.
+- Podgląd zbioru JSONL i zbioru zdjęć nie kończy się już błędem.
+
 ### S3
 
 - Serwer S3 w TentaFlow (`tentaflow-s3`): podpisy SigV4, wysyłka wieloczęściowa,

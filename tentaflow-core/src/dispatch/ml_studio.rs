@@ -560,6 +560,24 @@ fn to_protocol_profile(p: TableProfile) -> tentaflow_protocol::TableProfile {
     }
 }
 
+/// The columns of a dataset, as they were read when it was added. Only a CSV or
+/// an Excel file is described by column; JSONL, pictures and generated data keep
+/// a note of another shape, and all there is to say here is how much they hold.
+fn column_profile(dataset: &Dataset) -> serde_json::Result<TableProfile> {
+    let stored: serde_json::Value = serde_json::from_str(&dataset.profile_json)?;
+    if stored.get("columns").is_some() {
+        return serde_json::from_value(stored);
+    }
+    Ok(TableProfile {
+        format: dataset.kind.clone(),
+        row_count: dataset.row_count,
+        scanned_rows: 0,
+        column_count: dataset.column_count,
+        columns: Vec::new(),
+        truncated: false,
+    })
+}
+
 /// Profiluje dataset COCO (zip): klasy z `categories` (po id rosnąco, pomijając
 /// tło id==0), łączna liczba obrazów i wykryte splity (train/valid/test).
 /// Waliduje obecność przynajmniej jednego `_annotations.coco.json`.
@@ -1578,7 +1596,7 @@ pub fn ml_studio_dataset_profile(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "dataset not found"))?;
     require_project_member(&org.user_id, &dataset.project_id)?;
 
-    let table: TableProfile = serde_json::from_str(&dataset.profile_json)
+    let table = column_profile(&dataset)
         .map_err(|e| ProtocolError::internal(format!("stored profile is corrupt: {}", e)))?;
 
     Ok(MessageBody::MlStudioBody(
@@ -5269,11 +5287,11 @@ async fn locate_or_export_onnx(
                     .and_then(|v| v.as_str())
                     .unwrap_or("base")
                     .to_string();
-                let resolution = metrics
-                    .get("resolution")
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as u32)
-                    .unwrap_or(560);
+                let resolution = crate::ml_studio::train_recognition::trained_resolution(
+                    &model.model_id,
+                    metrics,
+                    &variant,
+                );
                 crate::ml_studio::train_recognition::run_export(
                     checkpoint,
                     class_names,

@@ -88,8 +88,10 @@ fn project() -> Project {
     let owner = account(&state, &addon_id, "owner", &work);
     let editor = account(&state, &addon_id, "editor", &work);
     let viewer = account(&state, &addon_id, "viewer", &work);
+    // The database is one for the whole process and takes a project name once.
+    let name = format!("Parking {}", uuid::Uuid::new_v4().simple());
     let project_id =
-        repository::create_project(&owner, org::DEFAULT_ORG_ID, "Parking", "", "recognition")
+        repository::create_project(&owner, org::DEFAULT_ORG_ID, &name, "", "recognition")
             .unwrap()
             .project
             .project_id;
@@ -320,14 +322,12 @@ async fn an_ordinary_account_that_is_a_viewer_sees_the_whole_project() {
     let project = project();
     let guest = account(&project.state, &project.addon_id, "guest", &[PERM_READ]);
     repository::invite_member(&project.project_id, &project.owner, &guest, "viewer").unwrap();
-    let rows_id = repository::create_dataset(
+    // Added the way an upload does it: a profile of anything but a table used to be refused as corrupt.
+    let rows_id = finalize_dataset_upload(
         &project.owner,
         &project.project_id,
         "Questions",
-        "jsonl",
-        1,
-        1,
-        r#"{"row_count":1,"column_count":0,"columns":[]}"#,
+        "questions.jsonl",
         br#"{"question":"a"}"#,
     )
     .unwrap()
