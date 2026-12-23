@@ -646,8 +646,8 @@ mdns_enabled = false
 static_peers = ["10.20.0.11:8090", "10.20.0.12:8090"]
 ```
 
-`static_peers` says where to look, never whom to trust: a node found there is connected only
-if it was paired. The relay can be changed or turned off later in **Settings → Mesh**; what is
+`static_peers` says where to look, never whom to trust: a node found there gets no data until
+it is paired. The relay can be changed or turned off later in **Settings → Mesh**; what is
 chosen there wins over the file.
 
 ---

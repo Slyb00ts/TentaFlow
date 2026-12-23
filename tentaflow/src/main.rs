@@ -346,10 +346,6 @@ async fn run_server(args: Args) -> Result<()> {
         return Err(anyhow::anyhow!("ensure_app_dirs: {}", e));
     }
 
-    // Model Silero VAD pobierany w tle. Aplikacja startuje natychmiast; bot
-    // spotkań słucha dopiero, gdy plik jest na dysku.
-    tokio::spawn(tentaflow_core::audio_models::bootstrap());
-
     let db_path: PathBuf = args.db_path.clone().unwrap_or_else(paths::database_path);
 
     // Wczytaj konfiguracje lub utworz domyslna

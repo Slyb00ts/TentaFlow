@@ -131,8 +131,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - `[mesh] static_peers` działa: sparowane serwery odnajdują się pod stałymi
   adresami bez mDNS, DHT i przekaźnika, także po ponownym uruchomieniu. Stały
   adres nie zastępuje parowania.
+- Trzeci serwer, sparowany z jednym z dwóch, które już ze sobą działają, od razu
+  poznaje drugi razem z adresem. Wcześniej musiał poczekać na ponowne
+  uruchomienie, a bez mDNS i przekaźnika mógł go nie znaleźć.
 - Karta „Mesh i Sieć” pokazuje, czy przekaźnik jest używany i jaki, i pozwala go
   wyłączyć. Bez przekaźnika serwer nie używa też DHT ani mapowania portów.
+- Serwer nie pobiera już przy starcie pliku z github.com, z którego nic nie
+  korzystało. Bot spotkań dostaje swój model wykrywania mowy przy wdrożeniu.
 
 ### Czat i Zdarzenia
 

@@ -734,6 +734,30 @@ pub(crate) async fn receive_sync_push(
     spawn_epoch_reconcile_adopts(manager);
 }
 
+/// How long the other side of a pairing gets to store the trust before it is told
+/// something only a trusted server may say.
+const PAIRING_SETTLE: Duration = Duration::from_millis(500);
+
+/// Tells a paired server where the others connected to this one are, so that it
+/// finds them without mDNS, the DHT and a relay.
+pub(super) async fn send_known_peers(
+    qm: &IrohMeshManager,
+    peer_store: &MeshPeerStore,
+    local_node_id: &str,
+    node_id: &str,
+) {
+    let peers = peer_store.known_peers_snapshot(node_id, local_node_id);
+    if peers.is_empty() {
+        return;
+    }
+    let payload = tentaflow_protocol::mesh::KnownPeersPayload { peers };
+    if let Ok(bytes) = crate::mesh::cbor::encode(&payload) {
+        if let Err(e) = qm.send_known_peers(node_id, &bytes).await {
+            debug!("Blad wysylania KnownPeers do {}: {}", node_id, e);
+        }
+    }
+}
+
 /// [SCALE] Handler PeerConnected wywolywany w tokio::spawn z per-peer lockiem
 /// w event loopie mesh. Debounce 150ms + send Hello/KnownPeers/NodeInfo +
 /// TrustedKeysSync. 100 peerow na raz daje ~150ms total zamiast 100*150ms
@@ -769,6 +793,20 @@ async fn handle_peer_connected(
     peer_store.set_status(&node_id, "connected");
     info!(peer_id = %node_id, "QUIC peer polaczony");
 
+    // A server that called this one was never looked up, so there is no address of
+    // it to tell the others. On a private network it listens where it called from.
+    if peer_store
+        .contact_snapshot(&node_id)
+        .is_some_and(|(_, addresses, _)| addresses.is_empty())
+    {
+        let link = qm_events
+            .connection_snapshot(&node_id)
+            .filter(|link| link.transport == "p2p" && link.scope.as_deref() == Some("lan"));
+        if let Some(address) = link.and_then(|link| link.address?.parse().ok()) {
+            peer_store.set_static_address(&node_id, address);
+        }
+    }
+
     // Cache is_trusted raz - unikamy 3x DashMap lookup w dalszej czesci handlera.
     let is_trusted = match &mesh_security {
         Some(sec) => sec.is_trusted(&node_id),
@@ -803,18 +841,7 @@ async fn handle_peer_connected(
             }
         }
 
-        // KnownPeers - pozwala peerowi polaczyc sie z sasiadami bez mDNS.
-        // known_peers_snapshot omija klonowanie Vec<MeshPeerInfo> - single-pass po DashMap,
-        // wyciagamy 4 pola zamiast ~20. Przy 1000 peerow ~95% mniej alokacji.
-        let known = peer_store.known_peers_snapshot(&node_id, &local_node_id);
-        if !known.is_empty() {
-            let payload = tentaflow_protocol::mesh::KnownPeersPayload { peers: known };
-            if let Ok(kp_bytes) = crate::mesh::cbor::encode(&payload) {
-                if let Err(e) = qm_events.send_known_peers(&node_id, &kp_bytes).await {
-                    debug!("Blad wysylania KnownPeers do {}: {}", node_id, e);
-                }
-            }
-        }
+        send_known_peers(&qm_events, &peer_store, &local_node_id, &node_id).await;
 
         if let Ok(info_bytes) = crate::mesh::cbor::encode(&local_node_info) {
             if let Err(e) = qm_events.send_node_info(&node_id, &info_bytes).await {
@@ -1333,7 +1360,8 @@ fn spawn_quic_event_handler(
                                 "",
                                 "",
                                 addrs,
-                                0,
+                                // Without it the address is no use for a dial.
+                                entry.port,
                             );
                         }
                         peer_store.set_status(&entry.node_id, "discovered");
@@ -2028,9 +2056,26 @@ fn spawn_quic_event_handler(
                                         e
                                     );
                                 }
+                                // The servers paired before learn of the new one now;
+                                // nothing else tells them until they connect again.
+                                qm_events
+                                    .broadcast_ufp2_to_trusted(
+                                        tentaflow_protocol::mesh::MESH_MSG_TRUSTED_KEYS_SYNC,
+                                        &sync_data,
+                                        Some(&hints.node_id),
+                                    )
+                                    .await;
                             }
                         }
                     }
+                    // A link from before the pairing stays, so nothing else tells the
+                    // new server where the others are.
+                    let (qm, peer_store) = (qm_events.clone(), peer_store.clone());
+                    let local_node_id = local_node_id.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(PAIRING_SETTLE).await;
+                        send_known_peers(&qm, &peer_store, &local_node_id, &hints.node_id).await;
+                    });
                 }
                 Ok(IrohMeshEvent::PairingConfirmReceived { peer_id, data }) => {
                     // Parsuj CBOR i zatwierdz parowanie - dodaj do zaufanych
@@ -2184,6 +2229,14 @@ fn spawn_quic_event_handler(
                                             info!(peer_id = %target_node_id, count = all_keys.len(), "Wyslano TrustedKeysSync");
                                         }
                                     }
+
+                                    send_known_peers(
+                                        &qm_events,
+                                        &peer_store,
+                                        &local_node_id,
+                                        &target_node_id,
+                                    )
+                                    .await;
 
                                     // Rozglosz zaktualizowana liste kluczy do WSZYSTKICH zaufanych peerow
                                     let updated_keys = sec.get_all_trusted_keys();
@@ -4550,8 +4603,157 @@ pub(crate) async fn run_sync_repair_scheduler_tick_with<BuildPush, BuildRepairs>
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::code_studio::assertion;
     use crate::code_studio::mesh_stream::{self, StreamOpen, KIND_DATA, REASON_TRUST_LOST};
+    use std::net::SocketAddr;
+
+    /// A server with the event handler of the mesh. Nothing looks for other
+    /// servers here: a test says who knows whose address.
+    struct Server {
+        id: String,
+        address: SocketAddr,
+        db: crate::db::DbPool,
+        security: Arc<MeshSecurity>,
+        store: MeshPeerStore,
+        mesh: Arc<IrohMeshManager>,
+    }
+
+    impl Server {
+        async fn start() -> Self {
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db: crate::db::DbPool = Arc::new(crate::db::Db::from_connection(conn));
+            let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[0u8; 32]));
+            let security = Arc::new(MeshSecurity::new(db.clone(), cipher).unwrap());
+            let address = std::net::UdpSocket::bind("127.0.0.1:0")
+                .and_then(|socket| socket.local_addr())
+                .unwrap();
+            let config = IrohMeshConfig {
+                bind_addr: address,
+                enable_lan_discovery: false,
+                enable_dht_discovery: false,
+                disable_portmapper: true,
+                ..Default::default()
+            };
+            let mesh = IrohMeshManager::new(config, security.clone())
+                .await
+                .unwrap();
+            mesh.start();
+            let id = security.ed25519_public_key_hex();
+            let mut store = MeshPeerStore::new();
+            store.set_registry(crate::mesh::peer_registry::PeerRegistry::new(64));
+            store.set_static_address(&id, address);
+            spawn_quic_event_handler(
+                mesh.clone(),
+                store.clone(),
+                node_info_collector::collect_node_info(&id),
+                Some(security.clone()),
+                id.clone(),
+                None,
+                Arc::new(crate::services::mesh_registry::MeshServicesRegistry::new()),
+            );
+            Self {
+                id,
+                address,
+                db,
+                security,
+                store,
+                mesh,
+            }
+        }
+
+        fn knows_address_of(&self, other: &Server) {
+            self.store.set_static_address(&other.id, other.address);
+        }
+
+        /// The addresses a later dial of `other` has to go by.
+        fn addresses_of(&self, other: &Server) -> Vec<SocketAddr> {
+            let id = hex::decode(&other.id).unwrap().try_into().unwrap();
+            let registry = self.store.registry().unwrap();
+            registry
+                .snapshot_detail(&id)
+                .map_or_else(Vec::new, |peer| peer.hints.addresses.to_vec())
+        }
+    }
+
+    async fn soon(what: &str, check: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if check() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{what}");
+    }
+
+    /// C17: a third server is paired with one of two that work together already.
+    /// Its administrator picks the server found at a static address and types the
+    /// PIN; from then on all three know one another, addresses included, and need
+    /// no restart for that.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_third_server_and_the_second_learn_of_each_other_at_once() {
+        let (first, second, third) = (
+            Server::start().await,
+            Server::start().await,
+            Server::start().await,
+        );
+        for (one, other) in [(&first, &second), (&second, &first)] {
+            one.security
+                .trust_in_memory_for_test(&other.id, &other.security.public_key_hex());
+            one.knows_address_of(other);
+        }
+        first
+            .mesh
+            .connect_to_peer(&second.id, second.address)
+            .await
+            .unwrap();
+        soon("the first two do not work together", || {
+            first.store.is_quic_connected(&second.id) && second.store.is_quic_connected(&first.id)
+        })
+        .await;
+
+        // Found at a static address and not paired, it is linked already.
+        third.knows_address_of(&first);
+        third
+            .mesh
+            .connect_to_peer(&first.id, first.address)
+            .await
+            .unwrap();
+        soon("the first server does not see the third", || {
+            first.store.is_quic_connected(&third.id)
+        })
+        .await;
+        let (pin, _) = first.security.generate_invite_pin();
+        // An invitation that carries the name of the server and no address of it.
+        let outcome = crate::mesh::admin_ops::initiate_pairing(
+            &third.db,
+            &third.security,
+            &first.id,
+            &first.security.public_key_hex(),
+            &[],
+            "",
+            "srv-first",
+            &Some(third.mesh.clone()),
+            &third.id,
+            &third.store,
+            &pin,
+        )
+        .await
+        .expect("the address found for the server is used");
+        assert!(outcome.completed);
+
+        soon("the second server does not trust the third", || {
+            second.security.is_trusted(&third.id)
+        })
+        .await;
+        soon("the third server has no address of the second", || {
+            third.addresses_of(&second) == [second.address]
+        })
+        .await;
+        // The third one called, nobody looked it up.
+        assert_eq!(first.addresses_of(&third), [third.address]);
+    }
 
     #[tokio::test]
     async fn revoking_trust_closes_the_peers_streams_and_forgets_its_assertion_keys() {

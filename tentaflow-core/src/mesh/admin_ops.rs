@@ -230,31 +230,28 @@ pub(super) async fn pull_baseline_with_hint_retry(
     }
 }
 
+/// What a server just paired needs to work with this one and the others. The
+/// pairing is done by now, so a message that does not arrive is no failure of
+/// it: both servers dial after it, and the link that replaces the first one
+/// brings the same (`handle_peer_connected`).
 async fn send_pairing_bootstrap(
     qm: &Arc<IrohMeshManager>,
     security: &Arc<MeshSecurity>,
+    peer_store: &MeshPeerStore,
     target_node_id: &str,
     local_node_id: &str,
-) -> Result<(), AdminError> {
+) {
     let mut local_info = node_info_collector::collect_node_info(local_node_id);
     local_info.environment = crate::services::environment::get_node_environment(&security.db);
-    let info_bytes = crate::mesh::cbor::encode(&local_info).map_err(|e| {
-        error!(target_node = %target_node_id, "CBOR encode NodeInfo failed: {}", e);
-        AdminError::new(AdminErrorKind::Internal, "internal mesh error")
-    })?;
-    qm.send_node_info(target_node_id, &info_bytes)
-        .await
-        .map_err(|e| {
+    if let Ok(info_bytes) = crate::mesh::cbor::encode(&local_info) {
+        if let Err(e) = qm.send_node_info(target_node_id, &info_bytes).await {
             warn!(
                 target_node = %target_node_id,
                 "NodeInfo send after pairing failed: {}",
                 e
             );
-            AdminError::new(
-                AdminErrorKind::DeliveryFailed,
-                "pairing completed, but node info exchange failed",
-            )
-        })?;
+        }
+    }
 
     let all_keys = security.get_all_trusted_keys();
     if !all_keys.is_empty() {
@@ -285,8 +282,7 @@ async fn send_pairing_bootstrap(
             .await;
         }
     }
-
-    Ok(())
+    super::pipeline::send_known_peers(qm, peer_store, local_node_id, target_node_id).await;
 }
 
 /// SSRF / hostile-network guard for raw IPs given by the client. Rejects
@@ -548,6 +544,9 @@ fn local_contact_hints(
     }
 }
 
+/// Where the server to pair with is: what the administrator gave, and what the
+/// mesh found out by itself for the parts that are missing. An invitation may
+/// carry a name and no address.
 fn remote_contact_hints(
     remote_node_id: &str,
     remote_public_key: &str,
@@ -557,46 +556,27 @@ fn remote_contact_hints(
     peer_store: &MeshPeerStore,
     local_relay_url: &str,
 ) -> PairingContactHints {
-    if !remote_addresses.is_empty() || !remote_relay_url.is_empty() || !remote_hostname.is_empty() {
-        return PairingContactHints {
-            node_id: remote_node_id.to_string(),
-            public_key_hex: remote_public_key.to_string(),
-            hostname: remote_hostname.to_string(),
-            addresses: remote_addresses.to_vec(),
-            relay_url: if remote_relay_url.is_empty() {
-                local_relay_url.to_string()
-            } else {
-                remote_relay_url.to_string()
-            },
-        };
-    }
-
-    if let Some(peer) = peer_store.get(remote_node_id) {
-        return PairingContactHints {
-            node_id: remote_node_id.to_string(),
-            public_key_hex: remote_public_key.to_string(),
-            hostname: peer.hostname,
-            addresses: if peer.port > 0 {
-                peer.addresses
-                    .iter()
-                    .map(|ip| format!("{}:{}", ip, peer.port))
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            relay_url: if remote_relay_url.is_empty() {
-                local_relay_url.to_string()
-            } else {
-                remote_relay_url.to_string()
-            },
-        };
-    }
-
+    let (found_hostname, found_addresses) = match peer_store.contact_snapshot(remote_node_id) {
+        Some((hostname, ips, port)) if port > 0 => {
+            let addresses = ips.iter().map(|ip| SocketAddr::new(*ip, port).to_string());
+            (hostname, addresses.collect())
+        }
+        Some((hostname, ..)) => (hostname, Vec::new()),
+        None => (String::new(), Vec::new()),
+    };
     PairingContactHints {
         node_id: remote_node_id.to_string(),
         public_key_hex: remote_public_key.to_string(),
-        hostname: remote_hostname.to_string(),
-        addresses: remote_addresses.to_vec(),
+        hostname: if remote_hostname.is_empty() {
+            found_hostname
+        } else {
+            remote_hostname.to_string()
+        },
+        addresses: if remote_addresses.is_empty() {
+            found_addresses
+        } else {
+            remote_addresses.to_vec()
+        },
         relay_url: if remote_relay_url.is_empty() {
             local_relay_url.to_string()
         } else {
@@ -745,7 +725,14 @@ pub async fn initiate_pairing(
                             "pairing completed, but mesh connection is not ready",
                         )
                     })?;
-                send_pairing_bootstrap(qm, security, &remote_hints.node_id, local_node_id).await?;
+                send_pairing_bootstrap(
+                    qm,
+                    security,
+                    peer_store,
+                    &remote_hints.node_id,
+                    local_node_id,
+                )
+                .await;
                 if let Some(epoch) = arm_baseline_after_confirm(&security.db, remote_node_id) {
                     let donor = remote_node_id.to_owned();
                     let qm = Arc::clone(qm);
@@ -952,7 +939,7 @@ pub async fn confirm_pairing(
             });
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        send_pairing_bootstrap(qm, security, remote_node_id, local_node_id).await?;
+        send_pairing_bootstrap(qm, security, peer_store, remote_node_id, local_node_id).await;
     }
 
     let _ =

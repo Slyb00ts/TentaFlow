@@ -12,7 +12,6 @@
 // i w kodzie samego tentaflow-core (handlerom).
 extern crate self as tentaflow_core;
 
-pub mod audio_models;
 pub mod benchmark;
 pub mod bus;
 pub mod code_studio;

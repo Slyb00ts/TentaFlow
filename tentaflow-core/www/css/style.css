@@ -5291,6 +5291,7 @@ tf-screen {
 .lc-dot.ok  { background: var(--success); box-shadow: 0 0 6px var(--success); }
 .lc-dot.warn { background: var(--warning); box-shadow: 0 0 6px var(--warning); }
 .lc-dot.err { background: var(--danger);  box-shadow: 0 0 6px var(--danger); }
+.lc-dot.off { background: var(--text-3); }
 .lc-status-text {
   color: var(--success);
   font-size: 11px;
@@ -5300,6 +5301,7 @@ tf-screen {
 }
 .lc-status-text.warn { color: var(--warning); }
 .lc-status-text.err  { color: var(--danger); }
+.lc-status-text.off  { color: var(--text-3); }
 
 /* Pojedynczy row "Transport: <pill> <addr> <RTT>" pod gauges peera. */
 .net-conn-row {

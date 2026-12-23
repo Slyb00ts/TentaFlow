@@ -436,7 +436,8 @@ function renderPendingSection(list) {
   `;
 }
 
-/// Karta dla peera odkrytego przez mDNS/DHT, jeszcze nie sparowanego.
+/// Card of a server found in the network, at a static address or through the
+/// DHT, and not paired yet.
 /// Dashed orange border, brak gauges, info o sposobie odkrycia + fingerprint.
 function renderDiscoveredCard(node) {
   const nodeId = node.nodeId || '';
@@ -446,7 +447,7 @@ function renderDiscoveredCard(node) {
   const ip = node.ip || (node.ip_addresses && node.ip_addresses[0]) || '-';
   const details = [
     escapeHtml(String(ip)),
-    escapeHtml(I18n.t('mesh.discovered_via_mdns')),
+    escapeHtml(I18n.t('mesh.discovered_unpaired')),
     `fingerprint ${escapeHtml(shortFp)}...`,
   ].join(' · ');
   return `
@@ -480,7 +481,7 @@ function renderPendingCard(pairing) {
           <div class="details">${escapeHtml(I18n.t('mesh.pending_hint'))}</div>
         </div>
         <div class="mesh-card-actions">
-          <tf-button variant="primary" size="sm" icon="plus" title="${escapeAttr(I18n.t('mesh.pair'))}" data-pairing-confirm="${escapeAttr(nodeId)}"></tf-button>
+          <tf-button variant="primary" size="sm" icon="check" label="${escapeAttr(I18n.t('mesh.confirm_pairing'))}" data-pairing-confirm="${escapeAttr(nodeId)}"></tf-button>
           <tf-button variant="ghost" size="sm" icon="x" title="${escapeAttr(I18n.t('mesh.reject_pairing'))}" data-pairing-reject="${escapeAttr(nodeId)}"></tf-button>
         </div>
       </div>
@@ -650,7 +651,8 @@ function renderLocalConnectivity(node) {
   } else if (relayStatus === 'unreachable') {
     relayDotCls = 'err'; relayLabel = I18n.t('mesh.relay_unreachable'); relayLabelCls = 'err';
   } else if (relayStatus === 'disabled') {
-    relayDotCls = 'err'; relayLabel = I18n.t('mesh.relay_disabled'); relayLabelCls = 'err';
+    // Switched off by the administrator, so not a failure.
+    relayDotCls = 'off'; relayLabel = I18n.t('mesh.relay_disabled'); relayLabelCls = 'off';
   } else if (relayStatus === 'unknown') {
     return ''; // bez danych nie ma sensu rysowac panelu
   }
@@ -661,7 +663,7 @@ function renderLocalConnectivity(node) {
   }
   if (lastSuccess > 0) {
     relayMetaParts.push(`${escapeHtml(I18n.t('mesh.last_reachable'))} ${escapeHtml(formatRelativeSecs(lastSuccess))}`);
-  } else if (relayStatus === 'unreachable' || relayStatus === 'disabled') {
+  } else if (relayStatus === 'unreachable') {
     relayMetaParts.push(escapeHtml(I18n.t('mesh.never_reachable')));
   }
 
@@ -1394,7 +1396,8 @@ function openPinModal(nodeId) {
         toast(I18n.t('mesh.pair_failed'), 'error');
       }
     } catch (e) {
-      toast(`${I18n.t('mesh.pair_failed')}: ${e.message || ''}`, 'error');
+      const reason = e?.code === 'Conflict' ? I18n.t('mesh.pair_err_already') : e.message || '';
+      toast(`${I18n.t('mesh.pair_failed')}: ${reason}`, 'error');
     }
   })();
 }

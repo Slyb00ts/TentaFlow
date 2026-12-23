@@ -652,7 +652,7 @@ function renderRelaySection() {
       <div class="net-filter-row">
         <div>
           <div class="t">${escapeHtml(I18n.t('settings.mesh.relay_on'))}</div>
-          <div class="d"><tf-chip id="relay-state" status="${state.tone}">${escapeHtml(state.text)}</tf-chip></div>
+          <div class="d"><tf-chip id="relay-state" variant="outline" status="${state.tone}">${escapeHtml(state.text)}</tf-chip></div>
         </div>
         <tf-toggle ${relayOn ? 'checked' : ''} id="relay-on" aria-label="${escapeAttr(I18n.t('settings.mesh.relay_on'))}"></tf-toggle>
       </div>

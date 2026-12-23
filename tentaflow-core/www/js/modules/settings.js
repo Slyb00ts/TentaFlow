@@ -100,7 +100,7 @@ const SettingsScreen = {
         <tf-tab id="general" icon="settings">${escapeHtml(I18n.t('settings.tab_general'))}</tf-tab>
         <tf-tab id="sso" icon="users">${escapeHtml(I18n.t('settings.tab_sso'))}</tf-tab>
         <tf-tab id="oauth" icon="share">${escapeHtml(I18n.t('settings.tab_oauth'))}</tf-tab>
-        <tf-tab id="tls" icon="mesh-admin">${escapeHtml(I18n.t('settings.tab_tls'))}</tf-tab>
+        <tf-tab id="tls" icon="lock">${escapeHtml(I18n.t('settings.tab_tls'))}</tf-tab>
         <tf-tab id="mesh" icon="network">${escapeHtml(I18n.t('settings.tab_mesh'))}</tf-tab>
         <tf-tab id="sync" icon="refresh">${escapeHtml(I18n.t('settings.sync_conflicts.tab'))}</tf-tab>
         <tf-tab id="speech-capture" icon="mic">ML Studio · Audio</tf-tab>
