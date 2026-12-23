@@ -1,0 +1,91 @@
+TODOS LOS DATOS DE TENTAFLOW
+
+Servidor: {server}
+Inicio: {started}
+Fin: {finished}
+
+
+ATENCIÓN: ESTOS ARCHIVOS NO ESTÁN CIFRADOS
+
+Quien tenga este disco puede abrirlos y leerlos. Pueden contener datos
+personales, también datos de pacientes. Cuide este disco igual que los datos
+originales y borre los archivos cuando ya no hagan falta.
+
+
+QUÉ HAY EN LAS CARPETAS
+
+people      cuentas, roles, grupos, estructura de la organización
+setup       ajustes y diccionarios
+flows       flujos, procesos, casos y tareas; en «processes», los procesos
+            como archivos BPMN 2.0, que abren otros programas
+log         registro de eventos y de uso
+messages    mensajes de los temas
+projects    proyectos, tareas, pruebas, avisos, código, fuentes de
+            conocimiento
+documents   plantillas y documentos terminados
+media       grabaciones, imágenes y mapas
+files       archivos del almacén S3; las versiones anteriores están en la
+            carpeta marcada «(older versions)»
+addons      datos de los complementos
+models      modelos entrenados en este servidor y sus datos
+
+Falta una carpeta cuando no había nada que guardar en ella.
+
+
+CÓMO ABRIRLOS
+
+.jsonl      Cada línea es una entrada en JSON, el texto es UTF-8. Es la
+            forma exacta de los datos. Lo que no es texto aparece así:
+            {"base64": "..."}.
+.csv        Las mismas entradas como tabla para una hoja de cálculo. Un
+            texto que empieza por =, +, - o @ lleva delante un apóstrofo,
+            para que la hoja no lo tome por una fórmula.
+list.jsonl  Lista de los archivos de su carpeta, con sus nombres reales. Un
+            nombre con «~» se cambió porque no todos los sistemas lo
+            aceptarían.
+
+Lo demás son archivos tal como alguien los añadió.
+
+manifest.json describe cada archivo con entradas: qué contiene, cuántas
+entradas y qué columnas tiene, y de qué momento es.
+
+
+CÓMO COMPROBAR QUE LOS ARCHIVOS ESTÁN COMPLETOS
+
+En esta carpeta, ejecute:
+
+Linux       sha256sum -c SHA256SUMS
+macOS       shasum -a 256 -c SHA256SUMS
+
+
+QUÉ NO ESTÁ AQUÍ Y POR QUÉ
+
+- Contraseñas, claves y tokens. Con ellos cualquiera podría entrar en sus
+  sistemas. En el sistema nuevo hay que volver a crearlos.
+- Conversaciones, notas y archivos privados, que solo ve su dueño.
+- Parte de los registros de protección de datos. En «people/data-protection»
+  están el registro de actividades, las brechas y las tareas de IA. El
+  programa todavía no exporta las demás listas.
+- Lo que se vuelve a crear a partir de estos datos, como los índices.
+- Ajustes del propio servidor y de sus conexiones con otros servidores.
+- Colas y notas de trabajo del programa.
+- Lo que vino con el programa, como los modelos descargados.
+- Discos de máquinas virtuales y carpetas compartidas. Ya son archivos
+  normales y se pueden copiar sin el programa.
+
+Tablas y carpetas que el programa no reconoció: {unknown}.
+Archivos que no se pudieron copiar: {missing}.
+
+Las listas exactas con los motivos están en manifest.json, en «not_taken» y
+«missing».
+
+
+CONVIENE SABER
+
+- Las entradas de una base de datos son de un mismo momento. Las bases se
+  leyeron una tras otra; las horas están en manifest.json («read_at»).
+- Los mensajes tienen todos sus campos, también los que el programa oculta a
+  algunas personas.
+- Si tiene varios servidores conectados, saque los datos de cada uno. Algunos
+  datos están en todos. En manifest.json esas entradas tienen
+  "repeats": true: basta una copia.

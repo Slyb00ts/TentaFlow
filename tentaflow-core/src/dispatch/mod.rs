@@ -81,6 +81,7 @@ pub mod stream_handlers;
 mod subject_rights;
 pub mod subscription;
 pub mod system_event_broadcast;
+pub mod takeout;
 pub mod tentanas;
 pub mod tentaquant;
 pub mod tentavm;
@@ -3561,6 +3562,22 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::FlowTrialPayload::Request { .. } => "FlowTrialRequest",
             tentaflow_protocol::FlowTrialPayload::Response {} => "FlowTrialResponse",
         },
+        MessageBody::TakeoutBody(p) => {
+            use tentaflow_protocol::takeout::TakeoutPayload as T;
+            match p {
+                T::StatusRequest {} => "TakeoutStatusRequest",
+                T::StatusResponse { .. } => "TakeoutStatusResponse",
+                T::SurveyRequest { .. } => "TakeoutSurveyRequest",
+                T::SurveyResponse { .. } => "TakeoutSurveyResponse",
+                T::PlaceRequest { .. } => "TakeoutPlaceRequest",
+                T::PlaceResponse { .. } => "TakeoutPlaceResponse",
+                T::StartRequest { .. } => "TakeoutStartRequest",
+                T::PauseRequest {} => "TakeoutPauseRequest",
+                T::ResumeRequest {} => "TakeoutResumeRequest",
+                T::MissedRequest {} => "TakeoutMissedRequest",
+                T::MissedResponse { .. } => "TakeoutMissedResponse",
+            }
+        }
         MessageBody::RequestLogBody(p) => {
             use tentaflow_protocol::request_log::RequestLogPayload as R;
             match p {

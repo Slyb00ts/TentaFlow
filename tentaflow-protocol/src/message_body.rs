@@ -9683,6 +9683,8 @@ pub enum MessageBody {
     FlowTrialBody(FlowTrialPayload),
     /// The requests sent to the HTTP addresses of the server.
     RequestLogBody(crate::request_log::RequestLogPayload),
+    /// All data of the server taken out into one folder.
+    TakeoutBody(crate::takeout::TakeoutPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

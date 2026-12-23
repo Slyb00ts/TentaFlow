@@ -1,0 +1,95 @@
+TOUTES LES DONNÉES DE TENTAFLOW
+
+Serveur : {server}
+Début : {started}
+Fin : {finished}
+
+
+ATTENTION : CES FICHIERS NE SONT PAS CHIFFRÉS
+
+Toute personne qui a ce disque peut les ouvrir et les lire. Ils peuvent
+contenir des données personnelles, y compris des données de patients.
+Protégez ce disque comme les données d'origine et supprimez les fichiers
+quand ils ne servent plus.
+
+
+CE QU'IL Y A DANS LES DOSSIERS
+
+people      comptes, rôles, groupes, structure de l'organisation
+setup       réglages et dictionnaires
+flows       flux, processus, dossiers et tâches ; dans « processes », les
+            processus en fichiers BPMN 2.0, que d'autres programmes ouvrent
+log         journal des événements et de l'utilisation
+messages    messages des sujets
+projects    projets, tâches, tests, signalements, code, sources de
+            connaissances
+documents   modèles de documents et documents terminés
+media       enregistrements, images et cartes
+files       fichiers du stockage S3 ; les versions précédentes sont dans le
+            dossier marqué « (older versions) »
+addons      données des modules
+models      modèles entraînés sur ce serveur et leurs données
+
+Un dossier manque quand il n'y avait rien à y mettre.
+
+
+COMMENT LES OUVRIR
+
+.jsonl      Chaque ligne est une entrée en JSON, le texte est en UTF-8.
+            C'est la forme exacte des données. Ce qui n'est pas du texte se
+            présente ainsi : {"base64": "..."}.
+.csv        Les mêmes entrées sous forme de tableau. Un texte qui commence
+            par =, +, - ou @ est précédé d'une apostrophe, pour que le
+            tableur ne le prenne pas pour une formule.
+list.jsonl  Liste des fichiers de son dossier, avec leurs vrais noms. Un nom
+            avec « ~ » a été changé, car tous les systèmes ne
+            l'accepteraient pas.
+
+Le reste, ce sont les fichiers tels que quelqu'un les a ajoutés.
+
+manifest.json décrit chaque fichier d'entrées : ce qu'il contient, combien
+d'entrées et quelles colonnes il a, et de quel moment il date.
+
+
+COMMENT VÉRIFIER QUE LES FICHIERS SONT COMPLETS
+
+Dans ce dossier, lancez :
+
+Linux       sha256sum -c SHA256SUMS
+macOS       shasum -a 256 -c SHA256SUMS
+
+
+CE QUI N'EST PAS ICI, ET POURQUOI
+
+- Les mots de passe, les clés et les jetons. Avec eux, n'importe qui
+  pourrait entrer dans vos systèmes. Dans le nouveau système, il faut les
+  créer de nouveau.
+- Les conversations, notes et fichiers privés, que seul leur propriétaire
+  voit.
+- Une partie des registres de protection des données. Dans
+  « people/data-protection » se trouvent le registre des activités, les
+  violations et les tâches d'IA. Le programme n'exporte pas encore les
+  autres listes.
+- Ce qui est recréé à partir de ces données, comme les index.
+- Les réglages du serveur lui-même et de ses connexions aux autres serveurs.
+- Les files d'attente et les notes de travail du programme.
+- Ce qui est venu avec le programme, comme les modèles téléchargés.
+- Les disques des machines virtuelles et les dossiers partagés. Ce sont déjà
+  des fichiers ordinaires, on peut les copier sans le programme.
+
+Tables et dossiers que le programme n'a pas reconnus : {unknown}.
+Fichiers qui n'ont pas pu être copiés : {missing}.
+
+Les listes exactes avec les raisons sont dans manifest.json, sous
+« not_taken » et « missing ».
+
+
+BON À SAVOIR
+
+- Les entrées d'une base datent d'un même moment. Les bases ont été lues
+  l'une après l'autre ; les heures sont dans manifest.json (« read_at »).
+- Les messages ont tous leurs champs, même ceux que le programme cache à
+  certaines personnes.
+- Si vous avez plusieurs serveurs reliés, prenez les données de chacun.
+  Certaines données sont sur tous. Dans manifest.json, ces entrées ont
+  "repeats": true : une seule copie suffit.

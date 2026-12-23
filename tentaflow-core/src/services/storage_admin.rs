@@ -49,6 +49,11 @@ const MODEL_BOUND_CATEGORIES: [&str; 12] = [
 /// zagnieżdżonych katalogów.
 static MIGRATION_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
+/// Whether files are being moved to another folder now.
+pub fn migrating() -> bool {
+    MIGRATION_IN_PROGRESS.load(Ordering::SeqCst)
+}
+
 #[derive(thiserror::Error, Debug)]
 pub enum StorageAdminError {
     #[error("{0}")]
@@ -293,6 +298,12 @@ pub fn start_migration(
             mode: "boot".to_string(),
             job_id: None,
         });
+    }
+
+    if super::takeout::service::busy() {
+        return Err(bad(
+            "all data is being taken out of this server, pause that first",
+        ));
     }
 
     if !move_data {

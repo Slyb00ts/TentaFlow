@@ -1,0 +1,90 @@
+WSZYSTKIE DANE Z TENTAFLOW
+
+Serwer: {server}
+Początek: {started}
+Koniec: {finished}
+
+
+UWAGA: TE PLIKI NIE SĄ ZASZYFROWANE
+
+Kto ma ten dysk, może je otworzyć i przeczytać. Mogą w nich być dane
+osobowe, także dane pacjentów. Pilnuj tego dysku tak samo jak oryginalnych
+danych, a gdy pliki przestaną być potrzebne, usuń je.
+
+
+CO JEST W FOLDERACH
+
+people      konta, role, grupy, struktura organizacji
+setup       ustawienia i słowniki
+flows       przepływy, procesy, sprawy i zadania; w „processes” procesy
+            jako pliki BPMN 2.0, które otwierają inne programy
+log         dziennik zdarzeń i użycia
+messages    wiadomości z tematów
+projects    projekty, zadania, testy, zgłoszenia, kod, źródła wiedzy
+documents   szablony i gotowe dokumenty
+media       nagrania, obrazy i mapy
+files       pliki z magazynu S3; wcześniejsze wersje plików leżą w folderze
+            z dopiskiem „(older versions)”
+addons      dane dodatków
+models      modele nauczone na tym serwerze i dane do ich nauki
+
+Folderu nie ma, gdy nie było czego do niego zapisać.
+
+
+JAK TO OTWORZYĆ
+
+.jsonl      Każdy wiersz to jeden wpis w formacie JSON, tekst w UTF-8. To
+            dokładna postać danych. Co nie jest tekstem, ma postać
+            {"base64": "..."}.
+.csv        Te same wpisy jako tabela do arkusza. Tekst, który zaczyna się
+            od =, +, - albo @, ma z przodu apostrof, żeby arkusz nie wziął
+            go za wzór.
+list.jsonl  Lista plików z folderu, w którym leży, z ich prawdziwymi
+            nazwami. Nazwa ze znakiem „~” została zmieniona, bo nie każdy
+            system by ją przyjął.
+
+Reszta to pliki takie, jakie ktoś dodał.
+
+manifest.json opisuje każdy plik z wpisami: co w nim jest, ile ma wpisów,
+jakie ma kolumny i z której chwili pochodzi.
+
+
+JAK SPRAWDZIĆ, CZY PLIKI SĄ CAŁE
+
+W tym folderze uruchom:
+
+Linux       sha256sum -c SHA256SUMS
+macOS       shasum -a 256 -c SHA256SUMS
+
+
+CZEGO TU NIE MA I DLACZEGO
+
+- Haseł, kluczy i tokenów. Z nimi każdy mógłby wejść do Twoich systemów.
+  W nowym systemie trzeba je nadać od nowa.
+- Prywatnych rozmów, notatek i plików, które widzi tylko ich właściciel.
+- Części spraw ochrony danych. W „people/data-protection” są rejestr
+  czynności, naruszenia i zadania AI. Innych list program jeszcze nie
+  eksportuje.
+- Tego, co powstaje na nowo z zabranych danych, na przykład indeksów.
+- Ustawień samego serwera i jego połączeń z innymi serwerami.
+- Kolejek i zapisków roboczych programu.
+- Tego, co przyszło z programem, na przykład pobranych modeli.
+- Dysków maszyn wirtualnych i folderów udostępnionych. To już są zwykłe
+  pliki, można je skopiować bez programu.
+
+Tabele i foldery, których program nie rozpoznał: {unknown}.
+Pliki, których nie udało się zabrać: {missing}.
+
+Dokładne listy z powodami są w manifest.json, w częściach „not_taken”
+i „missing”.
+
+
+WARTO WIEDZIEĆ
+
+- Wpisy z jednej bazy pochodzą z jednej chwili. Różne bazy były czytane po
+  kolei, godziny są w manifest.json („read_at”).
+- Wiadomości mają wszystkie pola, także te, które w programie część osób ma
+  ukryte.
+- Jeżeli masz kilka połączonych serwerów, zabierz dane z każdego. Część
+  danych jest na wszystkich. W manifest.json takie wpisy mają
+  "repeats": true: wystarczy jedna ich kopia.
