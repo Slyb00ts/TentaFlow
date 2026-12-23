@@ -12,10 +12,18 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { ICON_NAMES } from '../sdk-runtime/icon-renderer.js';
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'index.html'), 'utf8');
+const www = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const html = readFileSync(join(www, 'index.html'), 'utf8');
+const ids = new Set([...html.matchAll(/<symbol id="i-([a-z0-9-]+)"/g)].map((m) => m[1]));
 
 test('every SDK icon name has a symbol in the page sprite', () => {
-  const ids = new Set([...html.matchAll(/<symbol id="i-([a-z0-9-]+)"/g)].map((m) => m[1]));
   const missing = [...ICON_NAMES].filter((name) => !ids.has(name.replace(/_/g, '-')));
   assert.deepEqual(missing, []);
+});
+
+test('every tab of the settings has a symbol in the page sprite', () => {
+  const settings = readFileSync(join(www, 'js', 'modules', 'settings.js'), 'utf8');
+  const icons = [...settings.matchAll(/<tf-tab [^>]*icon="([a-z0-9-]+)"/g)].map((m) => m[1]);
+  assert.ok(icons.length > 0);
+  assert.deepEqual(icons.filter((name) => !ids.has(name)), []);
 });
