@@ -78,6 +78,12 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3p.is-dropping [data-f="body"] { outline: 2px dashed var(--tf-accent-2); outline-offset: 8px; border-radius: var(--tf-radius-sm); }
 .s3p-pager { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 13px; color: var(--tf-text-2); }
 
+/* "Zajętość": what is to come in one sentence, and whose room it is beside it. */
+.s3p-held { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; margin-bottom: 14px; }
+.s3p-held h2 { margin: 0 0 6px; font-size: 20px; font-weight: 700; line-height: 1.3; }
+.s3p-held > div { flex: 1 1 320px; min-width: 0; }
+.s3p-held > tf-select { flex: 0 1 260px; }
+
 /* Label - value - one button. */
 .s3p .tb-vrow { padding: 13px 0; }
 .s3p .section-card > .tb-vrows:first-child { margin-top: -10px; }

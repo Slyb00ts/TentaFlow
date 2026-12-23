@@ -1179,6 +1179,42 @@ pub struct S3NamePart {
     pub values: Vec<String>,
 }
 
+/// What was held at the end of a day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3HeldDay {
+    /// Noon UTC, so that it is the same day wherever it is read.
+    pub at_ms: i64,
+    pub bytes: u64,
+}
+
+/// What is to come if it goes on like lately. The days are noon UTC.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S3Outlook {
+    /// `early` (too few days are known), `unsteady` (it shrinks or leaps, so
+    /// no day is named), `open` (nothing limits it), `full`, `far` (the room
+    /// is enough for longer than anybody can tell) or `ends`.
+    pub state: String,
+    /// `early`: the first day it can be told.
+    pub from_ms: Option<i64>,
+    /// `ends`: around `likely_ms`, between the other two.
+    pub first_ms: Option<i64>,
+    pub likely_ms: Option<i64>,
+    pub last_ms: Option<i64>,
+    /// So many bytes come in a week; `None` = they do not come steadily.
+    pub weekly: Option<u64>,
+}
+
+/// Something of a bucket that could go when room is short.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Spare {
+    pub bucket: String,
+    /// `versions` (earlier versions and deleted files), `old` (files nobody
+    /// has written for a year) or `uploads` (unfinished for a day).
+    pub what: String,
+    pub bytes: u64,
+}
+
 /// What a bucket asks of those who send files to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -2588,6 +2624,36 @@ pub enum S3Payload {
         instance_id: String,
         bucket: String,
         config: S3BucketConfig,
+    },
+    /// What was held day by day and what is to come: with `disk` on the disk
+    /// of the node that is asked, otherwise in the bucket, or in all of the
+    /// organization without one.
+    OccupancyRequest {
+        instance_id: String,
+        disk: bool,
+        bucket: Option<String>,
+    },
+    OccupancyResponse {
+        instance_id: String,
+        /// The oldest first.
+        days: Vec<S3HeldDay>,
+        /// So much can be held; `None` = nothing limits it.
+        room: Option<u64>,
+        outlook: S3Outlook,
+        /// Nodes that did not say what their buckets held.
+        away: Vec<S3NodeRef>,
+    },
+    /// What could go there when room is short.
+    SpareListRequest {
+        instance_id: String,
+        disk: bool,
+        bucket: Option<String>,
+    },
+    SpareListResponse {
+        instance_id: String,
+        /// The largest first.
+        spare: Vec<S3Spare>,
+        away: Vec<S3NodeRef>,
     },
 }
 

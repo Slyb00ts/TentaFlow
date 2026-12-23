@@ -12135,6 +12135,14 @@ export const encode = {
   s3BucketSumsRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketSumsRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::OccupancyRequest
+  s3OccupancyRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3OccupancyRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::SpareListRequest
+  s3SpareListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3SpareListRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::BucketAccessGetRequest
   s3BucketAccessGetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketAccessGetRequest, payload, correlationId, sequence);

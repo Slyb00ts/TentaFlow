@@ -234,6 +234,13 @@ export function createStore({ admin = true, directory = true, users = [], groups
       const next = found.length > limit ? found[limit - 1].id : lines.length > read.length ? read.at(-1).id : null;
       return { transfers: found.slice(0, limit), next, checking: before == null && !refused && !text ? checking : [] };
     },
+    s3OccupancyRequest({ disk, bucket }, { targetNodeId } = {}) {
+      const of = disk ? targetNodeId || NODE : bucket ? bucketOf(bucket).name : 'all';
+      return { days: [], room: null, outlook: { state: 'early', fromMs: Date.now() + 14 * 86_400_000 }, away: [], ...store.held.get(of) };
+    },
+    s3SpareListRequest({ disk, bucket }, { targetNodeId } = {}) {
+      return { spare: store.spare.get(disk ? targetNodeId || NODE : bucket || 'all') || [], away: [] };
+    },
     s3BucketSumsRequest({ bucket, run }) {
       const { sums } = bucketOf(bucket);
       if (run != null) sums.running = run;
@@ -402,6 +409,8 @@ export function createStore({ admin = true, directory = true, users = [], groups
     slowStart: 0,
     /** So many lines of the files sent are read for one question. */
     linesAtOnce: 200_000,
+    /** What a node, a bucket or `all` held, and what of it could go. */
+    held: new Map(), spare: new Map(),
     /** When the first file may go, of a time set now. */
     startsMs: () => Math.ceil((Date.now() + 86_400_000) / 3_600_000) * 3_600_000,
     /** What a node finds wrong with settings, `{ code, params }`; nothing unless a test says so. */
@@ -427,7 +436,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
         /** The journal of files sent here, those being put together, and older files without a checksum. */
         sent: [], checking: [], sums: { files: 0, bytes: 0, running: false },
         config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields), transfer: { checksumRequired: false, refuseSameContent: false }, naming: { enabled: false, parts: [] }, keeping: null },
-        /** What `carry` said of the last files that went to the archive. */
+        /** How the files went whose time was over. */
         progress: null,
         access: { owner: 'user:u0', ownerName: 'Anna', names, grants, policy: null },
         rights: { ...Object.fromEntries(RIGHTS.map((r) => [r, right(true)])), ...rights },

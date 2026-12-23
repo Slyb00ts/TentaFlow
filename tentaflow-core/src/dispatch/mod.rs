@@ -3726,6 +3726,10 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::BucketKeepingGetResponse { .. } => "S3BucketKeepingGetResponse",
                 S::BucketKeepingSetRequest { .. } => "S3BucketKeepingSetRequest",
                 S::BucketKeepingSetResponse { .. } => "S3BucketKeepingSetResponse",
+                S::OccupancyRequest { .. } => "S3OccupancyRequest",
+                S::OccupancyResponse { .. } => "S3OccupancyResponse",
+                S::SpareListRequest { .. } => "S3SpareListRequest",
+                S::SpareListResponse { .. } => "S3SpareListResponse",
             }
         }
     }

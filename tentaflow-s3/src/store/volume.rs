@@ -4,6 +4,7 @@
 //! <root>/.tfs3/format.json              identity: format version, instance and node id
 //! <root>/.tfs3/meta/<bucket_id>.db      bucket metadata database
 //! <root>/.tfs3/clock.json               what the server's clock showed last
+//! <root>/.tfs3/occupancy.db             what was held day by day
 //! <root>/.tfs3/tmp/<rand>               writes in progress
 //! <root>/.tfs3/tmp/mpu/<bucket_id>/<upload_id>/<part>-<rand>   uploaded parts
 //! <root>/.tfs3/trash/<rand>             removed trees waiting for unlink
@@ -301,6 +302,11 @@ impl Volume {
     /// What the clock of the server showed ([`super::clock`]).
     pub(super) fn clock_path(&self) -> PathBuf {
         self.sys.join("clock.json")
+    }
+
+    /// The database of what was held day by day ([`super::occupancy`]).
+    pub(super) fn occupancy_path(&self) -> PathBuf {
+        self.sys.join("occupancy.db")
     }
 
     /// Gives up the volume lock (the engine closed); a claim or another
@@ -928,6 +934,7 @@ pub fn check_layout(root: &Path) -> Result<()> {
         sys.join("format.json"),
         sys.join("lock"),
         sys.join("clock.json"),
+        sys.join("occupancy.db"),
     ];
     let wanted = dirs
         .iter()

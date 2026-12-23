@@ -65,7 +65,7 @@ export function settingsSection(ctx, view, first, page) {
     const open = ctx.body.querySelector('[data-role="advanced"]')?.hasAttribute('open');
     const free = nodeOf(info.homeNode, bucket.store).free;
     const rows = [
-      vrow(T('limit.room'), `${esc(room)}${share != null ? bar(Math.min(100, share * 100), share >= 0.9 ? 'warning' : 'accent') : ''}`, { hint: overFree(limit, used, free) ? T('limit.free_left', { size: fmtSize(free) }) : '', action: bucket.admin ? change('limit', T('limit.room')) : '' }),
+      vrow(T('limit.room'), `${esc(room)}${share != null ? bar(Math.min(100, share * 100), share >= 0.9 ? 'warning' : 'accent') : ''}`, { hint: overFree(limit, used, free) ? T('limit.free_left', { size: fmtSize(free) }) : '', action: `${btn(T('held.see'), { size: 'sm', variant: 'ghost', act: 'occupancy' })}${bucket.admin ? change('limit', T('limit.room')) : ''}` }),
       vrow(T('keep.title'), esc(keepText(config)), { hint: kindsText(config) || T('keep.hint'), action: change('keep', T('keep.title')) }),
       goneRow(),
       vrow(T('cleanup.title'), esc(cleanupText(config)), { hint: config.keeping ? T('cleanup.files_keep') : cleanupOf(config.cleanup).expireDays == null ? T('cleanup.files_stay') : '', action: change('cleanup', T('cleanup.title')) }),
@@ -429,6 +429,7 @@ export function settingsSection(ctx, view, first, page) {
 
   const acts = {
     limit: openLimit,
+    occupancy: () => ctx.go({ tab: 'occupancy', of: `bucket:${name}` }),
     cleanup: openCleanup,
     tags() {
       let seen = snapshot(config);
