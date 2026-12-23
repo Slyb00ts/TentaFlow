@@ -25179,6 +25179,7 @@
       "folder_unreadable": "Impossible de vérifier le dossier {folder}. Choisissez-en un autre ou demandez à l’administrateur de ce nœud de vérifier le disque.",
       "folder_reserved": "Le programme lui-même utilise ce dossier ({folder}). Choisissez un dossier en dehors.",
       "folder_in_use": "Un autre stockage de ce nœud utilise déjà le dossier {folder}. Choisissez-en un autre.",
+      "folder_held": "Un autre stockage en marche utilise déjà le dossier {folder}, par exemple sur un autre nœud avec le même disque réseau. Désactivez ce stockage ou choisissez un autre dossier.",
       "folder_other_store": "Le dossier {folder} contient les fichiers d’un autre stockage. Choisissez-en un autre.",
       "folder_without_store": "Le dossier {folder} ne contient pas les fichiers de ce stockage, alors qu’ils devraient y être. Vérifiez que le disque est connecté et déverrouillé.",
       "folder_full": "Il n’y a que {size} de libre à cet endroit et il faut au moins {need}. Choisissez un autre disque.",

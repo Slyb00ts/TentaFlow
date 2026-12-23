@@ -117,4 +117,8 @@ pub enum Error {
     /// cannot be read. Nothing was written to the path.
     #[error("volume identity: {0}")]
     VolumeIdentity(String),
+    /// An engine that runs already, here or on another machine with the same
+    /// network disk, or a claim holds the volume. Nothing was written to it.
+    #[error("the volume at {0} is in use by a running S3 engine")]
+    VolumeInUse(String),
 }

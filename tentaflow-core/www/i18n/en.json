@@ -25179,6 +25179,7 @@
       "folder_unreadable": "The folder {folder} cannot be checked. Choose another one or ask the administrator of this node to check the disk.",
       "folder_reserved": "The program itself uses this folder ({folder}). Choose a folder outside it.",
       "folder_in_use": "Another storage on this node already uses the folder {folder}. Choose another one.",
+      "folder_held": "Another running storage already uses the folder {folder}, for example on another node with the same network disk. Turn that storage off or choose another folder.",
       "folder_other_store": "The folder {folder} holds the files of another storage. Choose another one.",
       "folder_without_store": "The folder {folder} does not hold the files of this storage, although it should. Check that the disk is connected and unlocked.",
       "folder_full": "Only {size} is free there, and at least {need} is needed. Choose another disk.",

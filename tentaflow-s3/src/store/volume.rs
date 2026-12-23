@@ -1107,18 +1107,73 @@ fn lock_volume(sys: &Path) -> Result<File> {
     let f = o.open(&path)?;
     #[cfg(unix)]
     {
-        use std::os::fd::AsRawFd;
-        // SAFETY: plain syscall on a descriptor owned by `f`.
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            let e = io::Error::last_os_error();
-            if e.kind() == io::ErrorKind::WouldBlock {
-                return Err(Error::VolumeIdentity(format!(
-                    "the volume at {} is in use by a running S3 engine",
-                    sys.parent().unwrap_or(sys).display()
-                )));
+        let mut looks = 0;
+        while let Err(e) = flock(&f, libc::LOCK_EX) {
+            if e.kind() != io::ErrorKind::WouldBlock {
+                return Err(e.into());
             }
-            return Err(e.into());
+            // A look at the lock (`in_use`) is over in a moment.
+            if looks == LOOKS_WAITED_FOR {
+                let root = sys.parent().unwrap_or(sys);
+                return Err(Error::VolumeInUse(root.display().to_string()));
+            }
+            looks += 1;
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
     Ok(f)
+}
+
+#[cfg(unix)]
+const LOOKS_WAITED_FOR: u32 = 3;
+
+/// Takes a lock on `f` or says at once why not.
+#[cfg(unix)]
+fn flock(f: &File, how: libc::c_int) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: plain syscall on a descriptor owned by `f`.
+    if unsafe { libc::flock(f.as_raw_fd(), how | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // The machine that shares the folder over NFS sees the locks of the others
+    // as record locks, which `flock` on its own disk does not meet. A file
+    // system without them keeps what `flock` alone gives.
+    #[cfg(target_os = "linux")]
+    {
+        let kind = if how == libc::LOCK_EX {
+            libc::F_WRLCK
+        } else {
+            libc::F_RDLCK
+        };
+        // SAFETY: all zeros is a valid `flock`: the whole file, no owner.
+        let mut whole: libc::flock = unsafe { std::mem::zeroed() };
+        whole.l_type = kind as libc::c_short;
+        // SAFETY: a descriptor owned by `f` and a struct that outlives the call.
+        if unsafe { libc::fcntl(f.as_raw_fd(), libc::F_OFD_SETLK, &whole) } != 0 {
+            let e = io::Error::last_os_error();
+            if matches!(e.raw_os_error(), Some(libc::EAGAIN | libc::EACCES)) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether an engine that runs, here or on another machine with the same
+/// network disk, holds the volume at `root`. Nothing is written for the
+/// question. A lock that cannot be looked at says no: the start of the
+/// engine names what is wrong with it.
+pub fn in_use(root: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(f) = open_data_file(&root.join(".tfs3").join("lock")) else {
+            return false;
+        };
+        matches!(flock(&f, libc::LOCK_SH), Err(e) if e.kind() == io::ErrorKind::WouldBlock)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = root;
+        false
+    }
 }

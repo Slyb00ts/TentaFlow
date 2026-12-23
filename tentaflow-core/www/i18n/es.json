@@ -25179,6 +25179,7 @@
       "folder_unreadable": "No se puede comprobar la carpeta {folder}. Elige otra o pide al administrador de este nodo que revise el disco.",
       "folder_reserved": "Esta carpeta la usa el propio programa ({folder}). Elige una carpeta fuera de ella.",
       "folder_in_use": "Otro almacén de este nodo ya usa la carpeta {folder}. Elige otra.",
+      "folder_held": "Otro almacén en funcionamiento ya usa la carpeta {folder}, por ejemplo en otro nodo con el mismo disco de red. Desactiva ese almacén o elige otra carpeta.",
       "folder_other_store": "La carpeta {folder} contiene archivos de otro almacén. Elige otra.",
       "folder_without_store": "En la carpeta {folder} no están los archivos de este almacén, aunque deberían estar. Comprueba que el disco está conectado y desbloqueado.",
       "folder_full": "Ahí solo hay {size} libres y se necesitan al menos {need}. Elige otro disco.",

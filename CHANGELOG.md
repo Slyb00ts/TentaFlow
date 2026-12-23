@@ -207,6 +207,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   program sam proponuje miejsce i sprawdza folder, port i certyfikat, zanim
   cokolwiek zapisze. Tak samo dodaje się kolejne sparowane węzły, z konsoli
   dowolnego z nich.
+  Gdy w folderze pracuje już inny działający magazyn, na przykład drugi węzeł
+  na tym samym dysku sieciowym, okno mówi to wprost. Dotyczy to też folderu,
+  który jeden z tych węzłów sam udostępnia przez NFS: wcześniej oba magazyny
+  ruszały wtedy na tych samych plikach.
 - Zakładka „Węzły”: które węzły trzymają pliki, czy działają, ile mają miejsca
   i ile jest go razem. Węzeł można wyłączyć i włączyć; przed wyłączeniem okno
   wymienia buckety, które przestaną być dostępne. Tak samo pyta przełącznik
@@ -276,6 +280,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Zmiana ustawień celu iSCSI albo NVMe-oF nie odpina już dysku klientom,
   którzy z niego korzystają. Cel ma stan „aktywny” dopiero wtedy, gdy da się
   do niego zalogować. Okno nowego celu proponuje pulę, która jest na węźle.
+- Lista celów mówi prawdę zaraz po założeniu, zmianie i wznowieniu celu.
+  Wcześniej nowy cel, który już działał, miał jeszcze do 20 sekund „czeka na
+  zastosowanie”.
 
 ### TentaBus
 

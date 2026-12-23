@@ -25179,6 +25179,7 @@
       "folder_unreadable": "Nie da się sprawdzić folderu {folder}. Wybierz inny albo poproś administratora tego węzła o sprawdzenie dysku.",
       "folder_reserved": "Tego folderu używa sam program ({folder}). Wybierz folder poza nim.",
       "folder_in_use": "Folder {folder} zajmuje już inny magazyn na tym węźle. Wybierz inny.",
+      "folder_held": "Folder {folder} zajmuje już inny działający magazyn, na przykład na innym węźle z tym samym dyskiem sieciowym. Wyłącz tamten magazyn albo wybierz inny folder.",
       "folder_other_store": "W folderze {folder} są pliki innego magazynu. Wybierz inny.",
       "folder_without_store": "W folderze {folder} nie ma plików tego magazynu, a powinny tam być. Sprawdź, czy dysk jest podłączony i odblokowany.",
       "folder_full": "W tym miejscu jest tylko {size} wolnego, a potrzeba co najmniej {need}. Wybierz inny dysk.",

@@ -1025,11 +1025,14 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
       case 'delete': openTargetDeleteDialog(screen, t, () => { onChange?.(); if (isCurrent()) screen.openTarget(null); }, isCurrent); return;
       case 'open-all': openTargetOpenDialog(screen, t, () => { onChange?.(); if (win.isConnected) load({ withList: true }); }, isCurrent); return;
       case 'pause':
-        setTargetEnabled(screen, t, !t.enabled, onChange, isCurrent).then(() => { if (win.isConnected) load(); });
+        setTargetEnabled(screen, t, !t.enabled, changed, isCurrent);
         return;
       default:
     }
   });
+
+  // What a change made of the target is known when its job ends, not when it starts.
+  const changed = () => { onChange?.(); if (win.isConnected) load(); };
 
   const saveAllowlist = async () => {
     const t = state.target;
@@ -1076,7 +1079,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
       sudoPassword,
     }, { timeoutMs: ADMIN_TIMEOUT_MS }), T('targets.save'), isCurrent);
     if (!res) return;
-    followResponse(screen, res, onChange, T('targets.saved_done', { name: t.name }));
+    followResponse(screen, res, changed, T('targets.saved_done', { name: t.name }));
     state.target.initiators = initiators;
     state.target.initiatorDescriptions = initiatorDescriptions;
     state.descriptionsDirty = false;
