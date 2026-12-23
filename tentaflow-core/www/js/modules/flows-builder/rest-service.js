@@ -6,6 +6,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { buildField } from '/js/lib/actions/fields.js';
+import '/js/components/tf-disclosure.js';
 import '/js/components/tf-input.js';
 import '/js/components/tf-toggle.js';
 
@@ -83,12 +84,21 @@ export function buildRestServiceSection(current) {
     value: current?.input_schema ? JSON.stringify(current.input_schema, null, 2) : '',
   });
 
+  // Only a developer needs these two.
+  const more = document.createElement('tf-disclosure');
+  more.setAttribute('label', T('more'));
+  more.className = 'tf-act__field--wide';
+  const inside = document.createElement('div');
+  inside.className = 'tf-act__content';
+  inside.append(description.el, schema.el);
+  more.append(inside);
+
   let name = '';
   const enabled = () => !!name && toggle.hasAttribute('checked');
   const refresh = () => {
     toggle.toggleAttribute('disabled', !name);
     note.textContent = T(name ? 'access' : 'needs_name');
-    for (const el of [call.el, description.el, schema.el]) el.hidden = !enabled();
+    for (const el of [call.el, more]) el.hidden = !enabled();
     call.input.setAttribute('value', name ? `POST ${serviceAddress(name)}` : '');
     description.input.setAttribute('value', name ? `GET ${serviceAddress(name)}/openapi.json` : '');
   };
@@ -98,7 +108,13 @@ export function buildRestServiceSection(current) {
   const el = document.createElement('div');
   el.className = 'tf-act__content';
   el.dataset.section = 'rest-service';
-  el.append(toggleField, call.el, description.el, schema.el);
+  el.append(toggleField, call.el, more);
+
+  const markSchema = (message) => {
+    more.setAttribute('open', '');
+    schema.markError(message);
+    schema.focus();
+  };
 
   return {
     el,
@@ -113,13 +129,9 @@ export function buildRestServiceSection(current) {
     },
     validate() {
       if (!enabled() || !readSchema(schema.read()).problem) return true;
-      schema.markError(T('err_json'));
-      schema.focus();
+      markSchema(T('err_json'));
       return false;
     },
-    markSchema(reason) {
-      schema.markError(T('err_schema', { reason }));
-      schema.focus();
-    },
+    markSchema: (reason) => markSchema(T('err_schema', { reason })),
   };
 }

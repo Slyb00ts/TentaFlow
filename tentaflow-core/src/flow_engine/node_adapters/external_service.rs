@@ -317,8 +317,12 @@ struct Filled {
 
 fn fill(settings: &Settings, scope: &ExprScope) -> Result<Filled> {
     let read = |group: &str, name: &str, expression: &str| -> Result<Value> {
-        evaluate(expression, scope, None)
-            .map_err(|error| anyhow!("external_service: {group} '{name}': {error}"))
+        evaluate(expression, scope, None).map_err(|error| {
+            anyhow!(external_services::reason(
+                "value",
+                &format!("{group} '{name}': {error}")
+            ))
+        })
     };
     let texts =
         |group: &str, entries: &BTreeMap<String, String>| -> Result<Vec<(String, String)>> {
@@ -357,7 +361,8 @@ fn put(body: &mut Value, name: &str, value: Value) -> Result<()> {
         place = place
             .as_object_mut()
             .ok_or_else(|| {
-                anyhow!("external_service: body field '{name}' lies inside a plain value")
+                let sentence = format!("body field '{name}' lies inside a plain value");
+                anyhow!(external_services::reason("value", &sentence))
             })?
             .entry(part.to_string())
             .or_insert_with(|| json!({}));
@@ -382,9 +387,10 @@ fn encode(body: Value, format: BodyFormat) -> Result<(&'static str, Vec<u8>)> {
                 form.finish().into_bytes(),
             ))
         }
-        (_, BodyFormat::Form) => Err(anyhow!(
-            "external_service: a form needs a message with named fields"
-        )),
+        (_, BodyFormat::Form) => Err(anyhow!(external_services::reason(
+            "form",
+            "a form needs a message with named fields"
+        ))),
     }
 }
 
@@ -644,7 +650,7 @@ fn poll_plan(settings: &Settings, answer: &Value) -> std::result::Result<PollPla
     let path = client::join("https://service.invalid", &settings.poll_path, &values)
         .map(|url| url.path().to_string())
         .map_err(|_| Outcome::Failed {
-            code: "path".into(),
+            code: "result_path".into(),
             message: "the service started the job, but its answer has no field the path of the result needs".into(),
             status: None,
             body: answer.clone(),
@@ -696,10 +702,7 @@ async fn wait_here(
 
 /// A failure whose text holds nothing of the message.
 fn plain_failure(reason: String) -> anyhow::Error {
-    anyhow::Error::new(SafeFailure::new(
-        format!("external_service: {reason}"),
-        reason,
-    ))
+    anyhow::Error::new(SafeFailure::new(reason.clone(), reason))
 }
 
 fn result_envelope(
@@ -728,7 +731,7 @@ fn result_envelope(
         Some(reason) => Err(anyhow::Error::new(PortFailure {
             port: FAILED,
             envelope: Box::new(out),
-            failure: SafeFailure::new(format!("external_service: {reason}"), reason),
+            failure: SafeFailure::new(reason.clone(), reason),
         })),
     }
 }
@@ -772,11 +775,13 @@ impl NodeAdapter for ExternalServiceNodeAdapter {
         let input = inputs
             .first()
             .ok_or_else(|| anyhow!("external_service node requires exactly 1 input edge"))?;
-        let settings =
-            Settings::parse(&node.config).map_err(|error| plain_failure(error.to_string()))?;
-        let services = self.services.read().clone().ok_or_else(|| {
-            plain_failure("external services are not available on this server".to_string())
+        let settings = Settings::parse(&node.config).map_err(|error| {
+            plain_failure(external_services::reason("settings", &error.to_string()))
         })?;
+        let services =
+            self.services.read().clone().ok_or_else(|| {
+                plain_failure(external_services::OpenError::Unavailable.to_string())
+            })?;
         let service = self.open(&services, &settings, ctx).await?;
         let consent = Consent {
             ctx,

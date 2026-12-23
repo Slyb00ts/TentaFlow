@@ -30,8 +30,8 @@ use crate::db::{repository, DbPool};
 pub const CALLBACK_PATH: &str = "/v1/callbacks/";
 pub const MAX_CALLBACK_BODY: usize = 1024 * 1024;
 const TOKEN_BYTES: usize = 32;
-pub const NO_CALLBACK_ADDRESS: &str = "this installation has no address the service could answer \
-     to; an administrator enters it in the settings of the external service";
+pub const NO_CALLBACK_ADDRESS: &str = "external_service.no_callback_address: this installation has \
+     no address the service could answer to; an administrator enters it in the settings of the external service";
 
 pub struct CallbackToken {
     pub token: String,
@@ -193,7 +193,8 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// What the next step reads, and the reason when the call failed.
+    /// What the next step reads, and the reason ([`super::reason`]) when the
+    /// call failed.
     pub fn into_payload(self, status: Option<u16>) -> (Value, Option<String>) {
         match self {
             Outcome::Done { body } => (body, None),
@@ -206,7 +207,11 @@ impl Outcome {
                 let status = failed_with.or(status);
                 let payload =
                     json!({ "error": code, "message": message, "status": status, "body": body });
-                (payload, Some(message))
+                let code = match status {
+                    Some(status) if code == "status" => format!("status_{status}"),
+                    _ => code,
+                };
+                (payload, Some(super::reason(&code, &message)))
             }
         }
     }
@@ -477,7 +482,7 @@ pub async fn check_due(services: &ExternalServices, wait: DueWait, now_ms: i64) 
         Ok(service) => poll(services, &service, plan).await,
         Err(super::OpenError::NotFound) => Some(Outcome::Failed {
             code: "service_removed".into(),
-            message: super::OpenError::NotFound.to_string(),
+            message: "the external service was removed while its result was awaited".into(),
             status: None,
             body: Value::Null,
         }),

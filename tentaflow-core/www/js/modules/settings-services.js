@@ -114,7 +114,7 @@ function renderList() {
       <div class="card-body">
         <p class="form-hint">${escapeHtml(t('hint'))}</p>
         <tf-table variant="flush" data-role="services">
-          <tf-column key="name" label="${escapeAttr(I18n.t('common.name'))}" fill></tf-column>
+          <tf-column key="name" label="${escapeAttr(I18n.t('common.name'))}" renderer="html" fill></tf-column>
           <tf-column key="address" label="${escapeAttr(t('address'))}" hide-below="720"></tf-column>
           <tf-column key="state" label="${escapeAttr(I18n.t('common.status'))}" renderer="chip"></tf-column>
         </tf-table>
@@ -139,7 +139,10 @@ function bindList(host) {
   const table = host.querySelector('[data-role="services"]');
   if (!table) return;
   table.rows = services.map((service) => ({
-    id: service.serviceId, name: service.name, address: service.baseUrl, state: stateChip(service),
+    id: service.serviceId,
+    name: `<div class="tf-table__cell-title" title="${escapeAttr(service.name)}">${escapeHtml(service.name)}</div>`,
+    address: service.baseUrl,
+    state: stateChip(service),
   }));
   table.addEventListener('row-click', async (event) => {
     const id = event.detail?.row?.id;

@@ -13,6 +13,8 @@ import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
+import { failureReason } from '/js/lib/failure-reason.js';
+import { blockTypeName } from '/js/lib/run-events.js';
 import {
   inWeekOrder, LAST_SAFE_DAY, moment, NEW_TIMES, ownZone, ruleOf, timesInWords, timesOf, UNITS, weekdayName, WHENS,
 } from '/js/modules/scheduler/times.js';
@@ -505,15 +507,26 @@ function renderRun(run) {
   if (run.started_at && started - planned > LATE_MS) notes.push(T('run_late', { time: moment(run.started_at) }));
   if (run.started_at && run.finished_at && run.status !== 'interrupted') notes.push(T('run_took', { time: duration(new Date(run.finished_at) - started) }));
   if (run.status === 'skipped' || run.status === 'interrupted') notes.push(T(`run_${run.status}`));
-  if (run.error) notes.push(scheduleErrorText(run.error));
+  if (run.error) notes.push(failureInWords(run));
   // The Events screen has the steps and the answer, for those who may read them.
   const seen = open.target_type === FLOW && run.started_at && !codeOf(run.error);
   return `<li>
     <tf-chip status="${status}">${escapeHtml(label)}</tf-chip>
     <span class="scheduler-run-time">${escapeHtml(moment(run.scheduled_for))}</span>
-    <span class="scheduler-run-notes">${escapeHtml(notes.join(' · '))}</span>
+    <span class="scheduler-run-notes"${run.error && !codeOf(run.error) ? ` title="${escapeAttr(run.error)}"` : ''}>${escapeHtml(notes.join(' · '))}</span>
     ${seen ? `<a href="#/events?correlation=${encodeURIComponent(run.id)}">${escapeHtml(T('run_details'))}</a>` : ''}
   </li>`;
+}
+
+/** Why a run failed. What an addon says is its own text; the text of the engine is only a tooltip. */
+function failureInWords(run) {
+  if (codeOf(run.error)) return scheduleErrorText(run.error);
+  if (open.target_type === ADDON) return T('run_addon_failed', { error: run.error });
+  const step = JSON.parse(run.result_json ?? 'null')?.failed_step;
+  const reason = failureReason(run.error);
+  if (!step) return reason || T('run_flow_failed');
+  const name = step.label || blockTypeName(step.kind);
+  return reason ? T('run_step', { step: name, reason }) : T('run_step_failed', { step: name });
 }
 
 function duration(ms) {

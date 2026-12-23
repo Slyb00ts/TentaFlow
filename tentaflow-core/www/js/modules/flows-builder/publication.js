@@ -134,7 +134,7 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
 
   const enabled = () => toggle.hasAttribute('checked');
   const refresh = () => {
-    nameControl.toggleAttribute('disabled', !enabled());
+    for (const el of [nameField.el, addressField]) el.hidden = !enabled();
     const name = enabled() ? nameField.read() : '';
     address.setAttribute('value', name ? callAddress(name) : '');
     restService.setName(name);

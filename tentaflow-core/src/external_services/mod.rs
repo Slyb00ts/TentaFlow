@@ -66,22 +66,28 @@ pub struct Service {
     environment: NodeEnvironment,
 }
 
-/// Why a service cannot be called at all.
+/// Why a call did not succeed, as the records of a run keep it: the code, by
+/// which the console says it in the reader's language, and a sentence for a log.
+pub fn reason(code: &str, sentence: &str) -> String {
+    format!("external_service.{code}: {sentence}")
+}
+
+/// Why a service cannot be called at all. The text has the form of [`reason`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum OpenError {
-    #[error("the external service does not exist any more; choose another one in the block")]
+    #[error("external_service.not_found: the external service does not exist any more; choose another one in the block")]
     NotFound,
     /// Also what a service the caller may not use answers with: its name and
     /// address are not theirs to know.
-    #[error("no permission to use the external service; an administrator grants it in the service settings")]
+    #[error("external_service.denied: no permission to use the external service; an administrator grants it in the service settings")]
     Denied,
-    #[error("the external service is switched off in its settings")]
+    #[error("external_service.disabled: the external service is switched off in its settings")]
     Disabled,
-    #[error("the login data of the external service is missing on this server; enter it in the service settings")]
+    #[error("external_service.secret_missing: the login data of the external service is missing on this server; enter it in the service settings")]
     SecretMissing,
-    #[error("this version of TentaFlow does not support this external service")]
+    #[error("external_service.unsupported: this version of TentaFlow does not support this external service")]
     Unsupported,
-    #[error("the external service settings could not be read")]
+    #[error("external_service.unavailable: the external service settings could not be read")]
     Unavailable,
 }
 

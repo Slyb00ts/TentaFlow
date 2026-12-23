@@ -8,7 +8,7 @@ i w odpowiedzi dostaje wynik przepływu.
 1. W edytorze przepływu otwórz „Ustawienia”, włącz udostępnienie w API i podaj nazwę.
    Nazwa jest częścią adresu.
 2. Włącz „Udostępnij jako usługę REST”. Okno pokazuje adres usługi i adres jej opisu.
-3. Niekonieczne: wpisz, jakich danych wymaga usługa (JSON Schema).
+3. Niekonieczne: w „Więcej ustawień” wpisz, jakich danych wymaga usługa (JSON Schema).
 4. Na ekranie „Dostęp i klucze API” nadaj kluczowi prawo do tego przepływu.
 
 Wycofanie nazwy z API wyłącza też usługę.

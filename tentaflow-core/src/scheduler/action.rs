@@ -15,12 +15,14 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::store::{ScheduledJob, SYSTEM};
-use super::{ScheduleError, SchedulerAction};
+use super::{FailedStep, ScheduleError, SchedulerAction};
 use crate::addon::AddonManager;
 use crate::compliance::governance::jobs::Behalf;
 use crate::db::models::DbFlow;
 use crate::db::{repository, DbPool};
+use crate::flow_engine::block_names::flow_block_names;
 use crate::flow_engine::dispatcher::{DispatchError, FlowActor, FlowDispatcher, FlowOrigin};
+use crate::flow_engine::envelope::{TraceStatus, TraceStep};
 
 /// The list on the screen is one select, so it has an end.
 const MOST_FLOWS: i64 = 1000;
@@ -193,6 +195,25 @@ impl FlowAction {
             Err(error) => ScheduleError::Internal(anyhow!(error)),
         }
     }
+
+    /// Names the block a run stopped at. The last failed step with this very
+    /// text is the one: a failure the author led on to a branch is not the end.
+    fn stopped(&self, flow_id: &str, trace: &[TraceStep], reason: String) -> ScheduleError {
+        let failed = trace.iter().rev().find(
+            |step| matches!(&step.status, TraceStatus::Error { message } if *message == reason),
+        );
+        let Some(failed) = failed else {
+            return ScheduleError::Internal(anyhow!(reason));
+        };
+        let label = flow_block_names(&self.db, flow_id)
+            .remove(&failed.node_id)
+            .and_then(|block| block.label);
+        let step = FailedStep {
+            label,
+            kind: failed.node_type.clone(),
+        };
+        ScheduleError::Step { step, reason }
+    }
 }
 
 #[async_trait]
@@ -257,7 +278,7 @@ impl ScheduledAction for FlowAction {
             .await
             .map_err(|error| self.refusal(flows, error))?;
         match outcome.error {
-            Some(error) => Err(ScheduleError::Internal(anyhow!(error))),
+            Some(reason) => Err(self.stopped(&start.job.target_action_id, &outcome.trace, reason)),
             // The answer is on the Events screen, under its own rules of who
             // may read it and how long it is kept.
             None => Ok(Value::Null),

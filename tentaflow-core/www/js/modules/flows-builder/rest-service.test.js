@@ -39,13 +39,16 @@ async function open({ current = 'próbka nowa', flowJson = STORED, refusal = nul
     await settle();
   };
   const addresses = () => [...part.querySelectorAll('tf-input')].map((input) => input.getAttribute('value'));
-  return { win, part, schema, type, flip, save, addresses, sent, saved, toggle: part.querySelector('tf-toggle') };
+  /** Whether a person sees the element without opening anything. */
+  const seen = (el) => !el.closest('[hidden]') && !el.closest('tf-disclosure:not([open])');
+  return { win, part, schema, type, flip, save, addresses, seen, sent, saved, toggle: part.querySelector('tf-toggle') };
 }
 
 test('a published flow gets an address and a description of its data', async () => {
-  const { part, flip, type, save, addresses, sent, saved, toggle, schema } = await open();
-  assert.equal(schema.parentElement.hidden, true, 'nothing to fill in before it is switched on');
+  const { part, flip, type, save, addresses, seen, sent, saved, toggle, schema } = await open();
   flip(toggle);
+  const [address, description] = part.querySelectorAll('tf-input');
+  assert.deepEqual([address, description, schema].map(seen), [true, false, false], 'what only a developer needs is in the fold');
   assert.deepEqual(addresses(), [
     `POST ${location.origin}/v1/flows/pr%C3%B3bka%20nowa`,
     `GET ${location.origin}/v1/flows/pr%C3%B3bka%20nowa/openapi.json`,
@@ -55,11 +58,20 @@ test('a published flow gets an address and a description of its data', async () 
   await save();
   assert.equal(sent.length, 0);
   assert.match(schema.getAttribute('error'), /JSON Schema/);
+  assert.ok(seen(schema), 'the field at fault is in sight');
   type('{"type": "object"}');
   await save();
   const service = { input_schema: { type: 'object' } };
   assert.deepEqual(sent, [{ flowId: 'flow-1', flowJson: JSON.stringify({ ...JSON.parse(STORED), rest_service: service }) }]);
   assert.deepEqual(saved[0].restService, service);
+});
+
+test('a part that is switched off shows only its switch', async () => {
+  const { win, seen } = await open({ current: null });
+  const fields = [...win.querySelectorAll('tf-input, tf-textarea, tf-select')];
+  assert.equal(fields.length, 8);
+  assert.deepEqual(fields.filter(seen), []);
+  assert.equal([...win.querySelectorAll('tf-toggle')].filter(seen).length, 3);
 });
 
 test('without a name in the API there is no service', async () => {

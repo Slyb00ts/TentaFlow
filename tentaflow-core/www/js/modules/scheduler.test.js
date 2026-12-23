@@ -140,6 +140,29 @@ test('the history says why a run was late, cut off or refused', async () => {
   assert.ok(page.at('[data-act="run"]'));
 });
 
+test('a failed run names the block by its own name and says why in plain words', async () => {
+  const failed = (error, step) => run({ status: 'failed', error, result_json: step ? JSON.stringify({ failed_step: step }) : null });
+  const denied = 'external_service.denied: no permission to use the external service; an administrator grants it in the service settings';
+  const notes = async (runs, jobs) => {
+    await show({ job: 'j-1' }, { runs, ...(jobs ? { jobs } : {}) });
+    return [...document.querySelectorAll('.scheduler-run-notes')].map((note) => norm(note.textContent).replace(/^trwało \d+ s · /, ''));
+  };
+  assert.deepEqual(await notes([
+    failed(denied, { label: 'Pobierz listę', kind: 'external_service' }),
+    failed(denied, { label: null, kind: 'external_service' }),
+    failed('model unavailable', { label: 'Podsumuj', kind: 'llm' }),
+    failed('flow id nie istnieje w DB', null),
+  ]), [
+    'Blok „Pobierz listę”: Brak prawa do usługi zewnętrznej. Administrator nadaje je w ustawieniach tej usługi.',
+    'Blok „Wywołaj usługę”: Brak prawa do usługi zewnętrznej. Administrator nadaje je w ustawieniach tej usługi.',
+    'Blok „Podsumuj” zakończył się błędem.',
+    'Przepływ zakończył się błędem.',
+  ]);
+  Scheduler.unmount();
+  const tool = { ...job, target_type: 'addon_action', target_addon_id: 'rag', target_action_id: 'sync' };
+  assert.deepEqual(await notes([failed('brak miejsca', null)], [tool]), ['Dodatek zgłosił błąd: brak miejsca']);
+});
+
 test('a schedule of another server is started there, and one the server keeps cannot be changed', async () => {
   const other = await show({ job: 'j-1' }, { jobs: [{ ...job, runs_here: false, node_name: 'serwer-b' }] });
   assert.match(other.at('tf-alert').getAttribute('title'), /uruchamia serwer serwer-b/);

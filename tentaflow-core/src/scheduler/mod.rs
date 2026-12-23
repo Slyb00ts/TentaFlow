@@ -40,8 +40,18 @@ static SCHEDULER_STARTED: OnceLock<()> = OnceLock::new();
 pub enum ScheduleError {
     #[error("scheduler.{0}")]
     Refused(&'static str),
+    /// What was started stopped at one of its steps.
+    #[error("{reason}")]
+    Step { step: FailedStep, reason: String },
     #[error("{0:#}")]
     Internal(#[from] anyhow::Error),
+}
+
+/// The step a run stopped at: the name its author gave it, if any, and its kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FailedStep {
+    pub label: Option<String>,
+    pub kind: String,
 }
 
 /// One thing a schedule can start.
@@ -279,7 +289,13 @@ impl Scheduler {
         });
         let (status, result, error) = match tokio::time::timeout(limit, &mut work).await {
             Ok(Ok(Ok(value))) => ("success", Some(value), None),
-            Ok(Ok(Err(error))) => ("failed", None, Some(error.to_string())),
+            Ok(Ok(Err(error))) => {
+                let step = match &error {
+                    ScheduleError::Step { step, .. } => Some(json!({ "failed_step": step })),
+                    _ => None,
+                };
+                ("failed", step, Some(error.to_string()))
+            }
             Ok(Err(error)) => ("failed", None, Some(error.to_string())),
             Err(_) => {
                 cancel.cancel();

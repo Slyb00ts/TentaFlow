@@ -49,12 +49,14 @@ fn make_due(db: &DbPool, job: &str) {
 // ----- flows -----
 
 fn flow(fixture: &Fixture, id: &str) {
+    let result = json!({"id": "r", "type": "flow_result", "config": {}});
+    flow_ending_with(fixture, id, result);
+}
+
+fn flow_ending_with(fixture: &Fixture, id: &str, last: Value) {
     let graph = json!({
-        "nodes": [
-            {"id": "t", "type": "trigger", "config": {}},
-            {"id": "r", "type": "flow_result", "config": {}}
-        ],
-        "edges": [{"from": "t", "to": "r", "from_port": "text", "to_port": "in"}]
+        "nodes": [{"id": "t", "type": "trigger", "config": {}}, &last],
+        "edges": [{"from": "t", "to": last["id"], "from_port": "text", "to_port": "in"}]
     });
     let made = repository::create_flow(
         &fixture.db,
@@ -148,6 +150,32 @@ async fn a_flow_runs_only_while_its_author_has_the_right() {
     let after = [ok, refused("no_right"), refused("flow_off")];
     assert_eq!(settled(&fixture.db, &job), after);
     assert_eq!(executions(&fixture), 1);
+}
+
+/// Regression: the list of runs showed the text of the engine, in English and
+/// with the type of the block for its name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_run_names_its_block_and_a_reason_the_console_knows() {
+    let fixture = Fixture::new();
+    let scheduler = on(&fixture, HERE);
+    let call = json!({
+        "id": "s", "type": "external_service", "label": "Pobierz listę",
+        "config": {"service_id": "nieznana", "method": "GET", "path": "/lista"}
+    });
+    flow_ending_with(&fixture, "raport", call);
+    right(&fixture, "raport", "allow");
+    let author = &fixture.owner.user_id;
+    let job = scheduler.save(daily("raport"), author).unwrap().id;
+    scheduler.run_now(&job, author).unwrap();
+    settled(&fixture.db, &job);
+
+    let run = scheduler.runs(&job, 1).unwrap().remove(0);
+    let error = run.error.unwrap();
+    // The block of this fixture has no database to read its service from.
+    assert!(error.starts_with("external_service.unavailable: "), "{error}");
+    let result: Value = serde_json::from_str(&run.result_json.unwrap()).unwrap();
+    let step = json!({"label": "Pobierz listę", "kind": "external_service"});
+    assert_eq!(result, json!({ "failed_step": step }));
 }
 
 /// What the newest change of a schedule on `from` brings to `to`.

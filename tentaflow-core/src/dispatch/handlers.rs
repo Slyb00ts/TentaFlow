@@ -8403,8 +8403,10 @@ fn scheduler(ctx: &HandlerContext) -> crate::scheduler::Scheduler {
 fn schedule_refusal(error: crate::scheduler::ScheduleError) -> ProtocolError {
     match &error {
         crate::scheduler::ScheduleError::Refused(_) => ProtocolError::bad_request(error.to_string()),
-        crate::scheduler::ScheduleError::Internal(cause) => {
-            tracing::warn!("scheduler: {cause:#}");
+        // A step stops a run, which is recorded; no request waits for it.
+        crate::scheduler::ScheduleError::Step { .. }
+        | crate::scheduler::ScheduleError::Internal(_) => {
+            tracing::warn!("scheduler: {error:#}");
             ProtocolError::internal("scheduler.internal")
         }
     }
