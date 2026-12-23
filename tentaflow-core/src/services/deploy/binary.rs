@@ -427,12 +427,7 @@ impl DeployStrategy for BinaryDeploy {
             instance_dir: None,
         };
 
-        let models = if self.manifest.engine.is_model_less() {
-            // Infra & agents have no model registry rows.
-            Vec::new()
-        } else {
-            models_from_manifest(&self.manifest, &self.user_config)
-        };
+        let models = models_from_manifest(&self.manifest, &self.user_config);
 
         // `request_time` params (computed before spawn) → config_json.
         let config_json = super::merge_config_json(&self.user_config, &request_time)

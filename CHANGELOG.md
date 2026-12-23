@@ -279,6 +279,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Trening w kontenerze znów się uruchamia, a wytrenowany w nim model zostaje po
   ponownym uruchomieniu TentaFlow.
 - Podgląd zbioru JSONL i zbioru zdjęć nie kończy się już błędem.
+- Pytanie w „Chat” nie trafia już najpierw do usługi treningowej. Usługi, które nie
+  odpowiadają za żaden model, nie są z modelem wiązane, a stare wpisy znikają przy
+  starcie.
 - Nieudane wdrożenie modelu mówi, co się stało i co z tym zrobić (na przykład brak
   pamięci karty, brak zgody Hugging Face, zajęty port), zamiast odsyłać do pliku
   na serwerze. Gdy przyczyna jest inna, okno cytuje ostatni błąd silnika.

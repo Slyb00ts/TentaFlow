@@ -358,6 +358,7 @@ pub fn seed_defaults(conn: &Connection) -> Result<()> {
     seed_platform_rag_aliases(&tx)?;
     seed_platform_rag_flows(&tx)?;
     seed_camera_cv_pipeline(&tx)?;
+    drop_models_of_training_services(&tx)?;
     seed_harness_flows(&tx)?;
     seed_code_harness_flows(&tx)?;
     retire_legacy_system_flows(&tx)?;
@@ -1887,6 +1888,18 @@ fn seed_camera_cv_aliases(conn: &Connection) -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+/// A training server used to be written down as answering for the model it
+/// suggests to train, so questions for that model went to it first and came back
+/// refused. A deploy writes no such row any more; this drops the ones written before.
+fn drop_models_of_training_services(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "DELETE FROM model_registry \
+         WHERE service_id IN (SELECT id FROM services WHERE category = 'training')",
+        [],
+    )?;
     Ok(())
 }
 
@@ -4979,6 +4992,35 @@ mod tests {
             "answer prompt must tell the model to say so when the fragments lack \
              the answer: {prompt}"
         );
+    }
+
+    #[test]
+    fn a_start_forgets_the_models_written_down_for_training_services() {
+        let pool = crate::db::init(Path::new(":memory:")).expect("init db");
+        let conn = pool.write().unwrap();
+        for (id, category) in [(1, "training"), (2, "llm")] {
+            conn.execute(
+                "INSERT INTO services (id, engine_id, category, display_name, deploy_method, transport, status) \
+                 VALUES (?1, 'engine-' || ?1, ?2, 'service', 'native_python_bundle', 'http_direct', 'running')",
+                rusqlite::params![id, category],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO model_registry (service_id, model_name, capabilities, is_default) \
+                 VALUES (?1, 'qwen3-5-0-8b', '[]', 1)",
+                [id],
+            )
+            .unwrap();
+        }
+        super::seed_defaults(&conn).unwrap();
+        let left: Vec<i64> = conn
+            .prepare("SELECT service_id FROM model_registry")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(left, [2]);
     }
 
     /// A fresh db has exactly one DEFAULT flow ("Default Chat", default=1) plus

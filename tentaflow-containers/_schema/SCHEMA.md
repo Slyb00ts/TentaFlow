@@ -112,7 +112,7 @@ recommended = true                         # OPTIONAL, default false
 | `icon` | string | nie | Klucz ikony w `www/js/modules/catalog/icons.js`. Brak = ikona kategorii. |
 | `provider` | enum | nie | Vendor grupujący serwis w zakładce katalogu: `tentaflow` albo `ibm`. Brak lub `tentaflow` = domyślna zakładka TentaFlow; `ibm` = dedykowana zakładka IBM. |
 | `resource_kind` | enum | nie | Wysoki poziom klasy zasobu: `ai` albo `infra`. Brak = `ai`. |
-| `requires_model` | bool | nie | Wymusza pokazanie lub ukrycie kroku wyboru modelu w wizardzie. |
+| `requires_model` | bool | nie | Wymusza pokazanie lub ukrycie kroku wyboru modelu w wizardzie. `false` znaczy też, że usługa nie odpowiada za żaden model: nie dostaje pytań do modeli ze swoich `model_preset`. |
 | `gpu_supported` | bool | nie | Pozwala ukryć krok wyboru GPU dla silników, które nigdy nie używają GPU. |
 | `dgx_spark` | bool | nie | Tri-state gate dla NVIDIA DGX Spark (GB10, sm_121a). `true` = silnik pokazuje się TYLKO na Sparku (np. `vllm-spark`); `false` = silnik jest UKRYTY na Sparku (np. zwykły `vllm`, którego PyPI wheels sm_120 max crashują na sm_121); brak = bez ograniczenia. Detekcja: aarch64 + GPU name zawierający `GB10`. |
 | `local_bearer` | bool | nie | The engine answers no route without a bearer. A deploy mints one per start, hands it to the process as the file named by `TENTAFLOW_CREDENTIAL_FILE` and sends it with every probe and request. |

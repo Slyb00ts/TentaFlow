@@ -438,14 +438,14 @@ impl Category {
 }
 
 impl Engine {
-    /// Czy ten silnik nie ma rejestru modeli - infrastruktura (searxng,
-    /// browser-renderer, narzedzia) oraz agenci (np. teams-bot) nie wpisuja
-    /// wierszy modeli i nie sciagaja wag z HF. Single source: uzywane zarowno
-    /// przy budowie `models_from_manifest` (binary deploy), jak i przy bramce
-    /// `HF_TOKEN`, zeby kategorie bez modelu nie przeciekly sekretu.
+    /// Whether this engine answers for no model: infrastructure, agents and
+    /// every engine that says `requires_model = false`, like a training server,
+    /// whose presets only suggest models to train. Such a service gets no model
+    /// row, so no question is sent to it, and no `HF_TOKEN`.
     pub fn is_model_less(&self) -> bool {
         matches!(self.resource_kind, Some(ResourceKind::Infra))
             || matches!(self.category, Category::Agents)
+            || self.requires_model == Some(false)
     }
 
     /// Czy ten silnik pobiera wagi z WLASNEGO rejestru, nie z Hugging Face.
