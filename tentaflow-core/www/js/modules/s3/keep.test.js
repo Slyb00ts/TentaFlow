@@ -133,6 +133,10 @@ test('a bucket says how many files went, why the others wait, and which ones sta
   b.progress = { ...b.progress, problem: null, restsUntilMs: Date.now() + 2 * DAY };
   await openScreen({ bucket: 'tomografia', section: 'settings' });
   assert.match(page(), /zostaje tutaj Serwer był długo wyłączony albo zmieniła się na nim data\. .* następne ruszą \d/);
+  b.config.keeping = { days: 30, kinds: [], archive: null, startsMs: 1 };
+  b.progress = { ranMs: Date.now(), problem: { code: 'keeping_failed', params: {} }, gone: 0, waiting: 5, staying: 0, stay: [] };
+  await openScreen({ bucket: 'tomografia', section: 'settings' });
+  assert.match(page(), /Usuwanie plików 5 plików czeka Na serwerze z tym bucketem wystąpił błąd/);
   b.config.keeping = { days: 0, kinds: [], archive: null, startsMs: 1 };
   b.progress = { ranMs: Date.now(), problem: null, gone: 3, waiting: 0, staying: 0, stay: [] };
   await openScreen({ bucket: 'tomografia', section: 'settings' });

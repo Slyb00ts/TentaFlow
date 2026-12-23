@@ -26678,7 +26678,8 @@
       "copy_differs": "Die Kopie im Archiv ist nicht gleich, deshalb bleibt die Datei. Der Speicher versucht es noch einmal.",
       "copy_name_too_long": "Der Dateiname ist zu lang für das Archiv.",
       "file_came_back": "Diese Datei kam aus diesem Archiv und geht deshalb nicht dorthin zurück.",
-      "copy_refused": "Das Archiv hat diese Datei nicht angenommen. Prüfen Sie, welche Namen und Prüfsummen es verlangt."
+      "copy_refused": "Das Archiv hat diese Datei nicht angenommen. Prüfen Sie, welche Namen und Prüfsummen es verlangt.",
+      "keeping_failed": "Auf dem Server mit diesem Bucket ist ein Fehler aufgetreten, deshalb bleiben die Dateien hier. Der Server versucht es zur vollen Stunde noch einmal. Wenn das wieder passiert, melden Sie es dem Administrator des Speichers."
     },
     "field": {
       "name": "Name",

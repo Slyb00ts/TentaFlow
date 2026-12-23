@@ -97,6 +97,7 @@ przeniesiono, ile czeka i na co, a „Zobacz które” wymienia pliki, które zo
 | Powód | Co dalej |
 | --- | --- |
 | Serwer z archiwum nie odpowiada, archiwum jest pełne albo osoba, która je ustawiła, straciła do niego prawo | Czekają wszystkie. Magazyn próbuje co godzinę. |
+| Błąd na serwerze z bucketem | Czekają wszystkie, także pliki do usunięcia bez archiwum. Magazyn próbuje co godzinę, a co się stało, mówi dziennik serwera. |
 | Plik ma zakaz usuwania | Zostaje do końca zakazu. |
 | Plik zaszyfrował program swoim kluczem (SSE-C) | Zostaje. Magazyn nie może go przeczytać. |
 | Plik na dysku zmienił się od zapisania | Zostaje i nie trafia do archiwum. Trzeba go wysłać jeszcze raz. |

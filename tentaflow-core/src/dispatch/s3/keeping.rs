@@ -58,6 +58,7 @@ fn why_to_wire(p: &Problem) -> ErrorReason {
         Why::ArchiveFull => "archive_full",
         Why::ArchiveUnversioned => "archive_unversioned",
         Why::Nobody => "archive_nobody",
+        Why::OwnFault => "keeping_failed",
         Why::Locked => "file_locked",
         Why::CustomerKey => "file_sealed",
         Why::Damaged => "file_damaged",

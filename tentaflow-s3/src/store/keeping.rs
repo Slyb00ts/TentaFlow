@@ -293,6 +293,8 @@ pub enum Why {
     ArchiveUnversioned,
     /// Whoever set the archive cannot sign requests any more.
     Nobody,
+    /// This node failed at it; its log says how.
+    OwnFault,
     /// This one does.
     Locked,
     CustomerKey,
@@ -312,7 +314,13 @@ impl Why {
         use Why::*;
         matches!(
             self,
-            ArchiveSilent | ArchiveGone | ArchiveDenied | ArchiveFull | ArchiveUnversioned | Nobody
+            ArchiveSilent
+                | ArchiveGone
+                | ArchiveDenied
+                | ArchiveFull
+                | ArchiveUnversioned
+                | Nobody
+                | OwnFault
         )
     }
 }

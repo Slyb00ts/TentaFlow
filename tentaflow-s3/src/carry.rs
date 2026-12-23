@@ -149,10 +149,13 @@ pub async fn pass(
         ready: Vec::new(),
         first_ready: Instant::now(),
     };
-    pass.count().await?;
-    pass.tell().await?;
-    if rests_until_ms.is_none() {
-        pass.work(engine, service).await?;
+    let done = pass.run(engine, service).await;
+    if let Err(e) = &done {
+        if matches!(e, Error::Stopped) {
+            return done.map(|()| None);
+        }
+        // Whoever set it learns of it at the console, not in the log alone.
+        pass.report.problem = Some(Why::OwnFault.into());
     }
     pass.tell().await?;
     let why = |p: &Progress| p.problem.as_ref().map(|p| p.why);
@@ -184,7 +187,7 @@ pub async fn pass(
             })
             .await?;
     }
-    Ok(Some(report))
+    done.map(|()| Some(report))
 }
 
 /// What would keep every file of `bucket` from going to this archive with the
@@ -234,6 +237,15 @@ enum Taken {
 }
 
 impl Pass {
+    async fn run(&mut self, engine: &Arc<Engine>, service: &S3Service) -> Result<()> {
+        self.count().await?;
+        self.tell().await?;
+        if self.report.rests_until_ms.is_some() {
+            return Ok(());
+        }
+        self.work(engine, service).await
+    }
+
     /// Why this file does not go, whatever the archive says.
     fn stays(&self, f: &Due) -> Option<Why> {
         if f.locked {

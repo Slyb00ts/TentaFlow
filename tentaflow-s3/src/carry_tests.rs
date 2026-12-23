@@ -602,11 +602,13 @@ async fn no_file_goes_without_an_entry_and_no_entry_is_without_its_files() {
         "the first portion"
     );
     let said = n.e.keeping_progress("scans").await.unwrap().unwrap();
-    assert_eq!(said.gone, 100);
+    assert_eq!((said.gone, said.waiting), (100, 105));
+    assert_eq!(said.problem, Some(Why::OwnFault.into()), "for the console");
 
     db.execute_batch("DROP TRIGGER broken").unwrap();
     let report = n.pass("scans", 0).await.unwrap();
     assert_eq!((report.gone, report.waiting), (205, 0));
+    assert_eq!(report.problem, None);
     assert_eq!((count(files), count(entries)), (0, 3));
     assert!(went(&log).is_empty());
     drop(db);

@@ -26678,7 +26678,8 @@
       "copy_differs": "La copia del archivo histórico no es igual, así que el archivo se queda. El almacén lo intentará otra vez.",
       "copy_name_too_long": "El nombre del archivo es demasiado largo para el archivo histórico.",
       "file_came_back": "Este archivo vino de ese archivo histórico, así que no vuelve allí.",
-      "copy_refused": "El archivo histórico no aceptó este archivo. Comprueba qué nombres y sumas de verificación exige."
+      "copy_refused": "El archivo histórico no aceptó este archivo. Comprueba qué nombres y sumas de verificación exige.",
+      "keeping_failed": "Se ha producido un error en el servidor de este bucket, así que los archivos se quedan aquí. El servidor lo intenta otra vez a la hora en punto. Si se repite, avisa al administrador del almacén."
     },
     "field": {
       "name": "nombre",

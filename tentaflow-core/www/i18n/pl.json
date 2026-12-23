@@ -26678,7 +26678,8 @@
       "copy_differs": "Kopia w archiwum nie jest taka sama, więc plik zostaje. Magazyn spróbuje jeszcze raz.",
       "copy_name_too_long": "Nazwa pliku jest za długa dla archiwum.",
       "file_came_back": "Ten plik przyszedł z tego archiwum, więc tam nie wraca.",
-      "copy_refused": "Archiwum nie przyjęło tego pliku. Sprawdź, jakich nazw i sum kontrolnych wymaga."
+      "copy_refused": "Archiwum nie przyjęło tego pliku. Sprawdź, jakich nazw i sum kontrolnych wymaga.",
+      "keeping_failed": "Na serwerze z tym bucketem wystąpił błąd, więc pliki zostają tutaj. Serwer spróbuje znowu o pełnej godzinie. Jeśli to się powtarza, zgłoś to administratorowi magazynu."
     },
     "field": {
       "name": "nazwa",
