@@ -241,6 +241,40 @@ mod tests {
         assert_eq!(shortened("a\u{0}bcdefg"), "a?…");
     }
 
+    /// Whoever tries passwords under a name makes the node ask this each time:
+    /// it reads the logins from that address, not the log of the account.
+    #[test]
+    fn an_earlier_login_is_found_by_its_address() {
+        let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let conn = db.write().unwrap();
+        conn.execute_batch(
+            "INSERT INTO audit_log (user_id, action, ip_address, timestamp) VALUES
+                 ('ada', 'user.login', '10.0.0.7', datetime('now', '-3 days')),
+                 ('ada', 'user.login', '10.0.0.8', datetime('now', '-40 days')),
+                 ('ada', 'user.logout', '10.0.0.9', datetime('now'))",
+        )
+        .unwrap();
+        let plan: Vec<String> = conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                repository::SIGNED_IN_FROM
+            ))
+            .unwrap()
+            .query_map(["ada", "10.0.0.7"], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        drop(conn);
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("idx_audit_log_logins")),
+            "{plan:?}"
+        );
+        for (ip, known) in [("10.0.0.7", true), ("10.0.0.8", false), ("10.0.0.9", false)] {
+            assert_eq!(repository::signed_in_from(&db, "ada", ip).unwrap(), known);
+        }
+    }
+
     /// A key is no person, so its refusal names the key.
     #[test]
     fn a_refused_key_is_named() {

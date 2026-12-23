@@ -1554,6 +1554,16 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "previous_access",
             MigrationStep::Rust(super::repository::previous_access::keep),
         ),
+        (
+            254,
+            "audit_log_logins",
+            // `signed_in_from` is asked at every login while somebody tries
+            // passwords, so it may not read the whole log of an account.
+            MigrationStep::Sql(
+                "CREATE INDEX idx_audit_log_logins ON audit_log(user_id, ip_address, timestamp) \
+                 WHERE action IN ('user.login', 'sso.login');",
+            ),
+        ),
     ]
 }
 
@@ -17066,6 +17076,7 @@ mod tests {
                 (251, "relay_from_config_file".into()),
                 (252, "drop_unused_tls_settings".into()),
                 (253, "previous_access".into()),
+                (254, "audit_log_logins".into()),
             ]
         );
         conn.execute(
@@ -17197,7 +17208,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 253);
+        assert_eq!(head, 254);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17218,7 +17229,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 74);
+        assert_eq!(applied_after_179.len(), 75);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17284,6 +17295,7 @@ mod tests {
         assert_eq!(applied_after_179[71], "relay_from_config_file");
         assert_eq!(applied_after_179[72], "drop_unused_tls_settings");
         assert_eq!(applied_after_179[73], "previous_access");
+        assert_eq!(applied_after_179[74], "audit_log_logins");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

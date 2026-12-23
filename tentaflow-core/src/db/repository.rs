@@ -14305,14 +14305,17 @@ pub fn count_audit_logs(pool: &DbPool, filters: &AuditLogFilters) -> Result<u64>
     Ok(count.max(0) as u64)
 }
 
+/// Asked while somebody tries passwords, so it has an index of its own
+/// (migration 254).
+pub(crate) const SIGNED_IN_FROM: &str =
+    "SELECT EXISTS(SELECT 1 FROM audit_log WHERE user_id = ?1 AND ip_address = ?2 \
+     AND action IN ('user.login', 'sso.login') AND timestamp >= datetime('now', '-30 days'))";
+
 /// Whether the account signed in to the console from `ip` in the last month.
 pub fn signed_in_from(pool: &DbPool, user_id: &str, ip: &str) -> Result<bool> {
-    Ok(acquire_read(pool)?.query_row(
-        "SELECT EXISTS(SELECT 1 FROM audit_log WHERE user_id = ?1 AND ip_address = ?2 \
-         AND action IN ('user.login', 'sso.login') AND timestamp >= datetime('now', '-30 days'))",
-        [user_id, ip],
-        |row| row.get(0),
-    )?)
+    let conn = acquire_read(pool)?;
+    let mut query = conn.prepare_cached(SIGNED_IN_FROM)?;
+    Ok(query.query_row([user_id, ip], |row| row.get(0))?)
 }
 
 /// Usuwa wpisy logu audytowego starsze niz podana liczba dni.
