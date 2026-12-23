@@ -474,10 +474,16 @@ fn make_static_response_with_origin(
     asset: static_files::StaticAsset,
     origin: Option<&str>,
     if_none_match: Option<&str>,
+    certificate_trusted: bool,
 ) -> Response<DashboardBody> {
     let static_files::StaticAsset { status, content_type, body, etag, gzipped } = asset;
     // A compressed representation is a different entity, so it gets its own validator.
     let etag = if gzipped { format!("{etag}-gzip") } else { etag };
+    // Chrome keeps no copy of what comes with a certificate it does not trust, not
+    // even when 304 tells it to use the one it has: the page gets the empty 304
+    // and stays white. What was cached while the certificate was good must not
+    // match once it ran out.
+    let etag = if certificate_trusted { etag } else { format!("{etag}-untrusted") };
     let etag = etag.as_str();
     // Tylko sw.js + jego importScripts (sw-version.js) sa no-store - to one
     // napedzaja wykrywanie update'u SW i musza byc zawsze swieze. Reszta (w tym
@@ -2822,6 +2828,7 @@ pub async fn handle_request(
             asset,
             cors_origin.as_deref(),
             if_none_match,
+            !crate::api::tls_store::node().trusted_for().is_zero(),
         ));
     }
 
@@ -3357,6 +3364,28 @@ mod tests {
             format!("bearer.{token}").parse().expect("header value"),
         );
         headers
+    }
+
+    #[test]
+    fn a_copy_from_the_time_of_a_good_certificate_is_not_confirmed_later() {
+        let ask = |known: Option<&str>, trusted: bool| {
+            let asset = static_files::StaticAsset {
+                status: 200,
+                content_type: "text/css",
+                body: Bytes::from_static(b"body {}"),
+                etag: "1a2b".into(),
+                gzipped: false,
+            };
+            let answer = make_static_response_with_origin("/x.css", asset, None, known, trusted);
+            let etag = answer.headers()["etag"].to_str().unwrap().to_string();
+            (answer.status().as_u16(), etag)
+        };
+        let (_, cached) = ask(None, true);
+        assert_eq!(ask(Some(&cached), true).0, 304);
+        let (status, fresh) = ask(Some(&cached), false);
+        assert_eq!(status, 200, "the browser would show an empty page");
+        assert_eq!(ask(Some(&fresh), false).0, 304);
+        assert_eq!(ask(Some(&fresh), true).0, 200);
     }
 
     #[test]

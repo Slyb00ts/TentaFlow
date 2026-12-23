@@ -131,6 +131,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Serwer nie nadpisuje certyfikatu, którego sam nie utworzył, także
   podłożonego w plikach. S3 nie podaje już starego certyfikatu po zmianie
   adresu serwera.
+- Przeglądarka pamięta, że serwer ma zaufany certyfikat, najwyżej do końca jego
+  ważności (nagłówek `Strict-Transport-Security`, wcześniej zawsze dwa lata).
+  Po wygaśnięciu certyfikatu ostrzega, ale daje wejść po nazwie. Przed powrotem
+  do automatycznego okno mówi, do kiedy nazwa nie zadziała i pod jakim adresem
+  IP wchodzić. „Przeładuj” na pasku utraconego połączenia pobiera stronę
+  z serwera, więc widać ostrzeżenie o certyfikacie zamiast pustej strony.
 - `[mesh] static_peers` działa: sparowane serwery odnajdują się pod stałymi
   adresami bez mDNS, DHT i przekaźnika, także po ponownym uruchomieniu. Stały
   adres nie zastępuje parowania.
@@ -139,6 +145,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   uruchomienie, a bez mDNS i przekaźnika mógł go nie znaleźć.
 - Karta „Mesh i Sieć” pokazuje, czy przekaźnik jest używany i jaki, i pozwala go
   wyłączyć. Bez przekaźnika serwer nie używa też DHT ani mapowania portów.
+- Dziennik audytu mówi, co zmieniono w ustawieniach sieci: przekaźnik i każde
+  inne ustawienie ze starą i nową wartością. Wcześniej wpis nie mówił, co się
+  zmieniło.
 - Serwer nie pobiera już przy starcie pliku z github.com, z którego nic nie
   korzystało. Bot spotkań dostaje swój model wykrywania mowy przy wdrożeniu.
 

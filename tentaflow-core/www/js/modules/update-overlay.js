@@ -11,6 +11,7 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { hardReload } from '/js/lib/hard-reload.js';
 import '/js/components/tf-modal.js';
 import '/js/components/tf-button.js';
 
@@ -111,32 +112,6 @@ function show(info) {
 
 function hide() {
   el?.removeAttribute('open');
-}
-
-/** Pelny hard-reload: usun NASZ service worker + cache, potem przeladuj z sieci.
- *  Filtrujemy po scriptURL (/sw.js) i prefiksie 'tentaflow-', zeby nie ruszac
- *  ewentualnych innych SW/cache na tym samym originie. */
-async function hardReload() {
-  try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(
-        regs
-          .filter((r) => {
-            const url = r.active?.scriptURL || r.installing?.scriptURL || r.waiting?.scriptURL || '';
-            return url.endsWith('/sw.js');
-          })
-          .map((r) => r.unregister()),
-      );
-    }
-    if (window.caches) {
-      const keys = await caches.keys();
-      await Promise.all(
-        keys.filter((k) => k.startsWith('tentaflow-')).map((k) => caches.delete(k)),
-      );
-    }
-  } catch { /* ignore - reload i tak pobierze swiezy front */ }
-  window.location.reload();
 }
 
 /** Wspolny handler - zrodlo sygnalu (handshake WS albo DOM event) nie ma znaczenia. */

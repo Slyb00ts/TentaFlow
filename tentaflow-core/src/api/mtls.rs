@@ -208,21 +208,34 @@ pub fn pickup_mtls_config() -> Arc<PickupMtlsConfig> {
 // Universal HTTP security headers (HSTS + hardening trio).
 // =============================================================================
 
-/// Production HSTS policy: 2 years, includeSubDomains. Applied to every
-/// response served from the dashboard / OpenAI surface - F1b runs HTTPS only,
-/// so HSTS is safe to ship unconditionally.
-pub const HSTS_HEADER_VALUE: &str = "max-age=63072000; includeSubDomains";
+/// The longest a browser is told to insist on a trusted certificate (HSTS).
+const HSTS_LONGEST: std::time::Duration = std::time::Duration::from_secs(365 * 24 * 3600);
 
 /// Mutates the response header map to add the always-on transport security
 /// headers. Called from every accept path so 200, 401, 403, 404, 429 alike
 /// carry HSTS - there is no "skip on error" exception.
-pub fn apply_universal_security_headers(headers: &mut hyper::HeaderMap) {
+///
+/// HSTS lasts no longer than the certificate in use can be trusted: a browser
+/// that remembers it shows no way past a certificate it does not trust, so
+/// nobody could enter the console by its name to replace an expired one. Zero
+/// makes a browser forget it.
+pub fn apply_universal_security_headers(
+    headers: &mut hyper::HeaderMap,
+    certificate: &super::tls_store::TlsStore,
+) {
     fn set_if_absent(headers: &mut hyper::HeaderMap, name: &'static str, value: &'static str) {
         if !headers.contains_key(name) {
             headers.insert(name, hyper::header::HeaderValue::from_static(value));
         }
     }
-    set_if_absent(headers, "Strict-Transport-Security", HSTS_HEADER_VALUE);
+    let insist = certificate.trusted_for().min(HSTS_LONGEST).as_secs();
+    // Also in place of the header of an application whose answer is forwarded:
+    // it knows nothing about the certificate of this server.
+    headers.insert(
+        "Strict-Transport-Security",
+        hyper::header::HeaderValue::try_from(format!("max-age={insist}; includeSubDomains"))
+            .expect("digits and letters"),
+    );
     set_if_absent(headers, "X-Content-Type-Options", "nosniff");
     set_if_absent(headers, "Referrer-Policy", "no-referrer");
 }
