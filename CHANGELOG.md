@@ -226,6 +226,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Nagłówek, „Przegląd” i „Pule” biorą stan dysków z jednego miejsca. Dysk,
   który zniknął z puli albo macierzy, jest pokazany jako awaria także po
   zniknięciu z systemu, a po powrocie ostrzeżenie samo znika.
+- Zmiana ustawień celu iSCSI albo NVMe-oF nie odpina już dysku klientom,
+  którzy z niego korzystają. Cel ma stan „aktywny” dopiero wtedy, gdy da się
+  do niego zalogować. Okno nowego celu proponuje pulę, która jest na węźle.
 
 ### TentaBus
 
