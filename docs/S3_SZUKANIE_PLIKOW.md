@@ -36,9 +36,11 @@ Zapis nigdy nie jest odrzucany z powodu rodzaju. Powody w `doubt.why`:
 | `customer_key` | Plik zapisano wcześniej z kluczem klienta (SSE-C), więc magazyn nie może go przeczytać. |
 
 Magazyn ogląda pierwsze i ostatnie 64 KiB w czasie zapisu, także przy wysyłce
-częściami. Nie wczytuje pliku do pamięci i nie czyta go drugi raz. Uszkodzenia
-w środku dużego pliku tak nie widać. Wykrywa je suma kontrolna, którą program
-wysyła razem z plikiem.
+częściami. Nie wczytuje pliku do pamięci i nie czyta go drugi raz. Dwóch rzeczy
+tak nie widać: uszkodzenia w środku dużego pliku i ucięcia dużego pliku
+spakowanego zwykłym `gzip`, bo ten format nie ma znacznika końca (`bgzip`, BAM
+i CRAM go mają). Oba wykrywa suma kontrolna, którą program wysyła razem
+z plikiem.
 
 Pliki sprzed aktualizacji dostają rodzaj w tle. Do tego czasu `kind` ma wartość
 `null`.
@@ -93,7 +95,7 @@ curl "${PODPIS[@]}" \
     {
       "bucket": "badania",
       "key": "2026/probka-17.vcf.gz",
-      "versionId": null,
+      "versionId": "000000000000001c8aa2c7122f8e7d5c",
       "isLatest": true,
       "size": 18734112,
       "lastModified": "2026-12-23T09:14:02.511Z",
@@ -146,9 +148,10 @@ poszerzyła wyniku. W adresie znaki spoza ASCII i `*` koduje się procentowo.
   najwyżej 1,5 sekundy na jedno żądanie, więc strona może być krótsza niż
   `limit`, a nawet pusta. Koniec oznacza dopiero `next` równe `null`.
 - `indexing`: `true`, gdy magazyn przegląda jeszcze pliki, na przykład po
-  aktualizacji, albo gdy pytasz o rodzaj, a rodzaju części starszych plików
-  jeszcze nie ustalił. Części plików może w wyniku brakować. Nowy albo
-  zmieniony plik da się znaleźć zwykle po sekundzie lub dwóch.
+  aktualizacji albo po przerwie w pracy bazy ze spisem, albo gdy pytasz
+  o rodzaj, a rodzaju części starszych plików jeszcze nie ustalił. Części
+  plików może w wyniku brakować. Nowy albo zmieniony plik da się znaleźć
+  zwykle po sekundzie lub dwóch.
 - `unavailable`: węzły magazynu, które nie odpowiedziały. Ich plików
   w wyniku nie ma.
 
@@ -181,8 +184,12 @@ kopii zapasowej nie potrzebuje.
 - Spis jest osobnym plikiem SQLite na węźle albo bazą PostgreSQL, do wyboru
   w **Magazyn danych**, **Węzły**, ustawienia węzła, „Spis plików do
   wyszukiwania”. Główna baza TentaFlow go nie zawiera. Połączenie z PostgreSQL
-  dodaje się w TentaBus jako dziennik wiadomości. Gdy konto bazy nie może
-  zakładać tabel, okno pokazuje skrypt dla jej administratora.
+  dodaje się w TentaBus, w zakładce „Mostki”, jako „Dziennik komunikatów”,
+  i włącza ten mostek. Gdy konto bazy nie może zakładać tabel, okno pokazuje
+  skrypt dla jej administratora.
+- Po przejściu na PostgreSQL plik spisu znika z węzła. Po powrocie do pliku
+  i po odinstalowaniu magazynu tabele `s3_file*` zostają w tamtej bazie, razem
+  z opisami plików. Usuwa je jej administrator.
 - W PostgreSQL rozszerzenie `pg_trgm` przyspiesza szukanie po fragmencie nazwy.
   Bez niego szukanie też działa.
 - Po zmianie miejsca, utracie spisu albo odtworzeniu wolumenu ze starej kopii
