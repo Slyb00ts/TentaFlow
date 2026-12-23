@@ -20,11 +20,11 @@ export const REASONS = [
   'folder_without_store', 'folder_full', 'port_taken', 'port_forbidden', 'address_wrong', 'public_address', 'certificate_pair',
   'certificate_unreadable', 'keys_pending', 'start_failed',
   'search_stale', 'index_unavailable', 'index_file_failed', 'index_db_failed', 'index_db_missing', 'index_db_unusable',
-  'field_unknown', 'field_value', 'description_too_long', 'fields_changed',
+  'field_unknown', 'field_value', 'description_too_long', 'fields_changed', 'transfer_changed',
 ];
 
 /** What the browser itself meets on the way: no answer, or the storage's own refusal of a transfer. */
-export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused', 'file_gone', 'unreachable_name', 'port_wrong'];
+export const LOCAL_REASONS = ['offline', 'storage_unreachable', 'storage_refused', 'already_stored', 'file_damaged', 'checksum_missing', 'file_gone', 'unreachable_name', 'port_wrong'];
 
 const PERMISSIONS = ['read', 'write', 'admin', 'keys'];
 /** The fields a form names; the server's other spellings of them are in `FIELD_OF`. */
@@ -79,6 +79,7 @@ function wordsOf(code, p) {
     case 'link_too_long': return T('error.link_too_long', { days: Math.floor(Number(p.max_secs || 604800) / 86400) });
     case 'too_many': return T('error.too_many', { limit: p.limit || '' });
     case 'node_unreachable': return admin ? `${T('error.node_unreachable', { name: p.name || p.node || '' })} ${nodeAdvice()}` : T('error.part_silent');
+    case 'already_stored': return p.name ? T('error.already_stored_as', { name: p.name }) : T('error.already_stored');
     case 'invalid': {
       const field = FIELD_OF[p.field] || p.field;
       if (!FIELDS.includes(field)) return T('error.invalid');

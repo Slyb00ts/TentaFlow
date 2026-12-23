@@ -189,6 +189,10 @@ pub struct S3BucketInfo {
     /// Versions can be kept from deletion (retention, legal hold).
     #[serde(default)]
     pub object_lock: bool,
+    /// Files refused within the last week because they were not what their
+    /// sender said.
+    #[serde(default)]
+    pub damaged: u64,
 }
 
 /// Quota limits; `None` = no limit on that axis. Bytes count every version
@@ -1017,6 +1021,57 @@ pub struct S3BucketConfig {
     pub fields: Vec<S3Field>,
     #[serde(default)]
     pub fields_revision: String,
+    #[serde(default)]
+    pub transfer: S3TransferRules,
+    #[serde(default)]
+    pub transfer_revision: String,
+}
+
+/// What a bucket asks of those who send files to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S3TransferRules {
+    /// A file without a checksum of its sender is refused, every comparison
+    /// is written down, and a source file is kept once.
+    pub checksum_required: bool,
+    /// A file is refused when the bucket has one of the same content.
+    pub refuse_same_content: bool,
+}
+
+/// A file somebody sent to a bucket, and what came of it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Transfer {
+    pub id: i64,
+    pub at_ms: i64,
+    /// Under what name it was sent.
+    pub key: String,
+    pub size: Option<u64>,
+    /// `match`: stored; refused: `mismatch`, `missing` (no checksum came
+    /// with it) or `repeated` (the bucket has it already).
+    pub outcome: String,
+    /// What was compared, in the sender's words and, for a mismatch, as the
+    /// data had it.
+    pub algorithm: Option<String>,
+    pub claimed: Option<String>,
+    pub computed: Option<String>,
+    /// What the file is called where it comes from.
+    pub source_id: Option<String>,
+    /// `user:<id>` or `key:<api key uid>`, and their name.
+    pub by: Option<String>,
+    pub by_name: Option<String>,
+    /// The part of a file sent in parts that was refused.
+    pub part: Option<u32>,
+    /// The version stored, or the one that is there already.
+    pub version_id: Option<String>,
+    /// Under what name the file is there already.
+    pub stored_as: Option<String>,
+}
+
+/// A file that is put together of its parts and compared right now.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3TransferChecking {
+    pub key: String,
+    pub size: u64,
 }
 
 /// Somebody who has, or may be given, access to a bucket.
@@ -2255,6 +2310,54 @@ pub enum S3Payload {
         bucket: String,
         key: String,
         changes: Vec<S3FieldChange>,
+    },
+    /// What the bucket asks of those who send files to it.
+    BucketTransferSetRequest {
+        instance_id: String,
+        bucket: String,
+        transfer: S3TransferRules,
+        /// `transfer_revision`, as in the cleanup: `transfer_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketTransferSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// The files sent to the bucket and what came of them, the newest first.
+    TransferListRequest {
+        instance_id: String,
+        bucket: String,
+        /// Part of the name or of the source's id, in any case.
+        text: Option<String>,
+        /// Only those refused for their checksum.
+        refused: bool,
+        /// `next` of the answer before.
+        before: Option<i64>,
+        limit: u32,
+    },
+    TransferListResponse {
+        instance_id: String,
+        bucket: String,
+        transfers: Vec<S3Transfer>,
+        /// With the first answer for the whole list only.
+        checking: Vec<S3TransferChecking>,
+        next: Option<i64>,
+    },
+    /// The files of the bucket whose SHA-256 is not known. `run`: begin to
+    /// read them, or stop; `None` = only ask.
+    BucketSumsRequest {
+        instance_id: String,
+        bucket: String,
+        run: Option<bool>,
+    },
+    BucketSumsResponse {
+        instance_id: String,
+        bucket: String,
+        files: u64,
+        bytes: u64,
+        running: bool,
     },
 }
 

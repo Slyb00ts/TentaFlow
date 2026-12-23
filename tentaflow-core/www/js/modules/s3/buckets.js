@@ -11,7 +11,7 @@ import { notSetUp } from '/js/modules/s3/nodes.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
 import { GO, bar, btn, chip, emptyState, esc, fillTable, finds, goCell, nameCell, table, warning } from '/js/modules/s3/ui.js';
 
-const STATES = { ok: 'ok', full: 'warn', silent: 'warn', stopped: 'warn', off: 'err' };
+const STATES = { ok: 'ok', damaged: 'warn', full: 'warn', silent: 'warn', stopped: 'warn', off: 'err' };
 /** The state of a bucket; a silent node is named a node only to the one who runs the store. */
 export const stateChip = (state, admin = true) => chip(STATES[state], T(state === 'silent' && !admin ? 'state.away' : `state.${state}`), { dot: true });
 

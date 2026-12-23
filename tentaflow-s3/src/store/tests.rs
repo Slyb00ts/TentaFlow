@@ -21,7 +21,7 @@ use super::volume::now_ms;
 use crate::error::Error;
 use crate::platform::{Principal, StaticPlatform};
 
-fn open(dir: &Path, min_part_size: u64) -> Arc<Engine> {
+pub(crate) fn open(dir: &Path, min_part_size: u64) -> Arc<Engine> {
     open_with(dir, min_part_size, true)
 }
 
@@ -37,7 +37,7 @@ fn open_with(dir: &Path, min_part_size: u64, compliance_archives: bool) -> Arc<E
     Engine::open(cfg, Arc::new(platform)).unwrap()
 }
 
-fn owner() -> Principal {
+pub(crate) fn owner() -> Principal {
     Principal {
         access_key: "ak".into(),
         owner_id: "owner".into(),
@@ -94,7 +94,7 @@ async fn read_all(e: &Engine, bucket: &str, key: &str) -> Vec<u8> {
     out
 }
 
-fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+pub(crate) fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
     let Ok(rd) = std::fs::read_dir(dir) else {
         return out;
@@ -592,11 +592,20 @@ async fn checksum_mismatch_stores_nothing() {
             p
         };
         let r = e.put_object("b", "k", body(&data), wrong_md5).await;
-        assert!(matches!(r, Err(Error::BadDigest)), "{r:?}");
+        assert!(
+            matches!(&r, Err(Error::ChecksumMismatch(c)) if c.algorithm == "MD5"),
+            "{r:?}"
+        );
         let r = e.put_object("b", "k", body(&data), wrong_header).await;
-        assert!(matches!(r, Err(Error::ChecksumMismatch("CRC32C"))), "{r:?}");
+        assert!(
+            matches!(&r, Err(Error::ChecksumMismatch(c)) if c.algorithm == "CRC32C"),
+            "{r:?}"
+        );
         let r = e.put_object("b", "k", body(&data), wrong_trailer).await;
-        assert!(matches!(r, Err(Error::ChecksumMismatch("SHA256"))), "{r:?}");
+        assert!(
+            matches!(&r, Err(Error::ChecksumMismatch(c)) if c.algorithm == "SHA256"),
+            "{r:?}"
+        );
         assert!(matches!(
             e.head_object("b", "k", GetParams::default()).await,
             Err(Error::NoSuchKey)
@@ -1366,6 +1375,7 @@ async fn sse_c_needs_the_customer_key() {
             Default::default(),
             Vec::new(),
             SseRequest::Customer(key.clone()),
+            None,
         )
         .await
         .unwrap();
@@ -1381,6 +1391,7 @@ async fn sse_c_needs_the_customer_key() {
             None,
             Default::default(),
             Some(key.clone()),
+            None,
         )
         .await
         .unwrap();
@@ -1494,6 +1505,7 @@ async fn encrypted_multipart_binds_segments_to_their_parts() {
             Default::default(),
             Vec::new(),
             SseRequest::S3,
+            None,
         )
         .await
         .unwrap();
@@ -1589,6 +1601,7 @@ async fn kek_rotation_rewraps_data_keys_without_touching_data() {
             Default::default(),
             Vec::new(),
             SseRequest::Default,
+            None,
         )
         .await
         .unwrap();
@@ -2088,6 +2101,13 @@ async fn etag_of(e: &Engine, key: &str) -> String {
 
 /// Takes back what the schema got after v9.
 const BACK_TO_V9: &str = "
+    DROP TABLE summing;
+    DROP TABLE transfers;
+    DROP INDEX versions_unsummed;
+    DROP INDEX versions_source;
+    ALTER TABLE versions DROP COLUMN source_id;
+    ALTER TABLE parts DROP COLUMN claimed;
+    ALTER TABLE bucket_config DROP COLUMN transfer;
     DROP INDEX versions_unseen;
     ALTER TABLE versions DROP COLUMN kind;
     ALTER TABLE versions DROP COLUMN packing;
@@ -3624,6 +3644,7 @@ async fn an_adoption_registers_only_what_the_database_kept() {
             "public_access_block TEXT",
             "policy_principals TEXT",
             "fields TEXT",
+            "transfer TEXT",
         ]
         .map(|d| match ignored {
             Some(c) if d.split(' ').next() == Some(c) => format!("{d} NOT NULL ON CONFLICT IGNORE"),
@@ -4803,6 +4824,7 @@ async fn every_way_of_writing_says_what_the_file_is() {
             Default::default(),
             Vec::new(),
             SseRequest::S3,
+            None,
         )
         .await
         .unwrap();

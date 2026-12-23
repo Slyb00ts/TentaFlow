@@ -19,9 +19,12 @@ pub mod sse;
 pub mod states;
 pub mod sweep;
 pub mod token;
+pub mod transfer;
 pub mod volume;
 
 pub use engine::{Engine, EngineConfig, OrphanBucket, VolumeScan};
 
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod transfer_tests;

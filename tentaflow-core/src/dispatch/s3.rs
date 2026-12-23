@@ -110,6 +110,9 @@ mod settings;
 mod settings_tests;
 #[cfg(test)]
 mod together_tests;
+mod transfers;
+#[cfg(test)]
+mod transfers_tests;
 
 /// A reason that needs no parameters.
 const NO_PARAMS: [(&str, &str); 0] = [];
@@ -260,7 +263,11 @@ struct Kept {
     used: Option<S3Usage>,
     template: Option<String>,
     unreadable: Option<String>,
+    damaged: u64,
 }
+
+/// Files that came damaged are shown with their bucket for so long.
+const DAMAGED_FOR_MS: i64 = 7 * 86_400_000;
 
 /// Nothing is known of a bucket that goes away meanwhile, or of one of
 /// another node.
@@ -285,6 +292,9 @@ fn kept_here(instance_id: &str, b: &repo::DbS3Bucket) -> Result<Kept, ProtocolEr
             Ok(settings) => {
                 let tags = settings.as_ref().and_then(|(_, c)| c.tags.as_deref());
                 kept.template = tags.and_then(app::templates::of_tags);
+                let since = chrono::Utc::now().timestamp_millis() - DAMAGED_FOR_MS;
+                let damaged = run.engine.damaged_since(&b.bucket, since).await;
+                kept.damaged = damaged.unwrap_or_default();
             }
             Err(E::NoSuchBucket | E::Stopped) => {}
             Err(e) => {
@@ -333,6 +343,7 @@ fn bucket_info(b: &repo::DbS3Bucket, kept: Kept) -> S3BucketInfo {
         home_node: b.home_node.clone(),
         versioning: b.versioning.clone(),
         object_lock: b.object_lock_enabled,
+        damaged: kept.damaged,
     }
 }
 
@@ -2823,6 +2834,21 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::BucketTransferSetRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::TransferListRequest {
+            instance_id,
+            bucket,
+            ..
+        }
+        | P::BucketSumsRequest {
+            instance_id,
+            bucket,
+            ..
+        }
         | P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -2897,6 +2923,9 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::BucketCorsSetRequest { .. }
         | P::BucketTagsSetRequest { .. }
         | P::BucketFieldsSetRequest { .. }
+        | P::BucketTransferSetRequest { .. }
+        | P::TransferListRequest { .. }
+        | P::BucketSumsRequest { .. }
         | P::BucketAccessGetRequest { .. }
         | P::BucketAccessSetRequest { .. } => {
             require_bucket_admin(ctx, instance_id, bucket).map(|_| ())
@@ -3210,6 +3239,9 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectDescribeRequest { instance_id, .. }
         | P::ObjectDescribedRequest { instance_id, .. }
         | P::BucketFieldsSetRequest { instance_id, .. }
+        | P::BucketTransferSetRequest { instance_id, .. }
+        | P::TransferListRequest { instance_id, .. }
+        | P::BucketSumsRequest { instance_id, .. }
         | P::BucketRightsRequest { instance_id, .. }
         | P::SharedBucketListRequest { instance_id, .. }
         | P::KeyRightsRequest { instance_id, .. }
@@ -3294,6 +3326,9 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::ObjectDescribeResponse { .. }
         | P::ObjectDescribedResponse { .. }
         | P::BucketFieldsSetResponse { .. }
+        | P::BucketTransferSetResponse { .. }
+        | P::TransferListResponse { .. }
+        | P::BucketSumsResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -3786,6 +3821,33 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             fields,
             revision,
         } => settings::fields_set(ctx, instance_id, bucket, fields, revision.as_deref())?,
+        P::BucketTransferSetRequest {
+            instance_id,
+            bucket,
+            transfer,
+            revision,
+        } => transfers::rules_set(ctx, instance_id, bucket, *transfer, revision.as_deref())?,
+        P::TransferListRequest {
+            instance_id,
+            bucket,
+            text,
+            refused,
+            before,
+            limit,
+        } => {
+            let lines = tentaflow_s3::store::transfer::Lines {
+                text: text.clone(),
+                refused: *refused,
+                before: *before,
+                limit: *limit as usize,
+            };
+            transfers::list(ctx, instance_id, bucket, lines)?
+        }
+        P::BucketSumsRequest {
+            instance_id,
+            bucket,
+            run,
+        } => transfers::sums(ctx, instance_id, bucket, *run)?,
         P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -3930,6 +3992,9 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::ObjectDescribeResponse { .. }
         | P::ObjectDescribedResponse { .. }
         | P::BucketFieldsSetResponse { .. }
+        | P::BucketTransferSetResponse { .. }
+        | P::TransferListResponse { .. }
+        | P::BucketSumsResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -4168,6 +4233,15 @@ s3_handler_entry!(
     "S3BucketFieldsSetRequest",
     "tentaflow_ws_handler_s3_bucket_fields_set"
 );
+s3_handler_entry!(
+    "S3BucketTransferSetRequest",
+    "tentaflow_ws_handler_s3_bucket_transfer_set"
+);
+s3_handler_entry!(
+    "S3TransferListRequest",
+    "tentaflow_ws_handler_s3_transfer_list"
+);
+s3_handler_entry!("S3BucketSumsRequest", "tentaflow_ws_handler_s3_bucket_sums");
 s3_handler_entry!(
     "S3BucketRightsRequest",
     "tentaflow_ws_handler_s3_bucket_rights"

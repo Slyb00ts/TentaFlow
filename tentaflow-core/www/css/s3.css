@@ -28,6 +28,7 @@
 .s3p-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .s3p-bar tf-searchbox { flex: 1 1 240px; max-width: 340px; }
 .s3p-bar .s3p-space { flex: 1; }
+.s3p-bar .s3p-pick { width: 190px; }
 .s3-switch { display: inline-flex; align-items: center; gap: 9px; font-size: 13px; color: var(--tf-text-2); }
 .s3p-loading { display: flex; align-items: center; gap: 12px; padding: 28px 4px; font-size: 13px; color: var(--tf-text-2); }
 .s3p-warning { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--tf-warning) 50%, transparent); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; }

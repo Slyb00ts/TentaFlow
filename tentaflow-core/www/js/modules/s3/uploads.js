@@ -10,6 +10,9 @@
 // request gets a slice of it, which the browser streams from the disk. The
 // links live in the request that uses them and nowhere else.
 //
+// Every request with bytes carries their SHA-256, so the storage refuses what
+// changed on the way, and that much is sent again.
+//
 // Nobody's file is replaced unasked: every request that puts a file in place
 // carries a condition (`guard`), "only a new name" or "only instead of the
 // file the person agreed to replace". The storage checks it at the moment of
@@ -42,7 +45,7 @@ export function sendBytes({ url, method, headers, body, onProgress, signal }) {
     xhr.open(method, url);
     for (const h of headers || []) xhr.setRequestHeader(h.name, h.value);
     if (onProgress) xhr.upload.onprogress = (e) => onProgress(e.loaded);
-    xhr.onload = () => { done(); resolve({ status: xhr.status, text: xhr.responseText, etag: xhr.getResponseHeader('ETag') }); };
+    xhr.onload = () => { done(); resolve({ status: xhr.status, text: xhr.responseText, etag: xhr.getResponseHeader('ETag'), stored: xhr.getResponseHeader('x-tentaflow-stored-key') }); };
     xhr.onerror = () => { done(); reject(localError('storage_unreachable')); };
     xhr.onabort = () => { done(); reject(cancelled()); };
     signal?.addEventListener('abort', stop);
@@ -51,8 +54,26 @@ export function sendBytes({ url, method, headers, body, onProgress, signal }) {
   });
 }
 
+/** The name of the file that is there already, as the storage writes it in a header. */
+function storedName(value) {
+  try { return decodeURIComponent(value || ''); } catch { return ''; }
+}
+
+/** A browser computes checksums only on a page that came through https or from this very computer. */
+const canSum = () => Boolean(globalThis.crypto?.subtle);
+let summing = Promise.resolve();
+/** The SHA-256 of a slice, base64. One slice at a time is read into memory: parts of a large file are large too. */
+function sumOf(body) {
+  const sum = summing.then(async () => {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await body.arrayBuffer()));
+    return btoa(String.fromCharCode(...digest));
+  });
+  summing = sum.catch(() => {});
+  return sum;
+}
+
 /** What the storage's own refusal means in the words of the console's. */
-function refusalOf(status, text) {
+function refusalOf({ status, text, stored }) {
   const e = storageError(text);
   const code = e?.code || '';
   const message = `${status} ${code} ${e?.message || ''}`.trim();
@@ -60,12 +81,15 @@ function refusalOf(status, text) {
   if (code === 'QuotaExceeded') return localError('quota_exceeded', {}, message);
   if (code === 'SlowDown' || code === 'ServiceUnavailable' || status === 503) return localError('busy', {}, message);
   if (code === 'NoSuchBucket') return localError('no_such_bucket', {}, message);
+  if (code === 'BadDigest') return localError('file_damaged', {}, message);
+  if (code === 'ObjectAlreadyStored') return localError('already_stored', { name: storedName(stored) }, message);
+  if (code === 'InvalidRequest' && !canSum()) return localError('checksum_missing', {}, message);
   return Object.assign(localError('storage_refused', {}, message), { status, storageCode: code });
 }
 
 const PASSING = new Set(['ExpiredToken', 'RequestExpired', 'ExpiredRequest', 'RequestTimeTooSkewed', 'ConditionalRequestConflict']);
 /** Whether the same bytes may pass a moment later. */
-const passing = (err) => ['busy', 'storage_unreachable', 'offline', 'node_unreachable', 'bucket_unreachable'].includes(reasonCode(err))
+const passing = (err) => ['busy', 'storage_unreachable', 'offline', 'node_unreachable', 'bucket_unreachable', 'file_damaged'].includes(reasonCode(err))
   || (reasonCode(err) === 'storage_refused' && (err.status >= 500 || PASSING.has(err.storageCode)));
 /** The name holds another file than the guard says, or none. */
 const unmet = (err) => err.status === 412 || err.storageCode === 'PreconditionFailed' || err.storageCode === 'NoSuchKey';
@@ -111,8 +135,11 @@ export function createUploads({ presign, head, send = sendBytes, wait = (ms) => 
   const links = (item, operation, fields = {}) => presign(item, { operation, ttlSecs: LINK_SECS, origin: origin(), ...fields });
 
   async function request(item, link, body, onProgress) {
-    const answer = await send({ url: link.url, method: link.method, headers: link.headers, body, onProgress, signal: item.abort.signal });
-    if (answer.status < 200 || answer.status > 299 || storageError(answer.text)) throw refusalOf(answer.status, answer.text);
+    const headers = [...(link.headers || [])];
+    if (body?.arrayBuffer && canSum()) headers.push({ name: 'x-amz-checksum-sha256', value: await sumOf(body) });
+    if (item.abort.signal.aborted) throw cancelled();
+    const answer = await send({ url: link.url, method: link.method, headers, body, onProgress, signal: item.abort.signal });
+    if (answer.status < 200 || answer.status > 299 || storageError(answer.text)) throw refusalOf(answer);
     return answer;
   }
 

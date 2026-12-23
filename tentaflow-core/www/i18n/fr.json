@@ -24369,7 +24369,8 @@
       "files": "Fichiers",
       "access": "Accès",
       "protection": "Protection",
-      "settings": "Paramètres"
+      "settings": "Paramètres",
+      "transfers": "Transferts"
     },
     "kind": {
       "dicom": "Images médicales (DICOM)",
@@ -24390,7 +24391,8 @@
       "off": "accès interrompu",
       "silent": "le nœud ne répond pas",
       "away": "momentanément indisponible",
-      "stopped": "le stockage ne fonctionne pas"
+      "stopped": "le stockage ne fonctionne pas",
+      "damaged": "fichiers refusés"
     },
     "size": {
       "used_of": "{used} sur {limit}",
@@ -25202,7 +25204,12 @@
       "field_unknown": "Ce bucket n’a plus de champ « {name} ». Rouvrez le fichier.",
       "field_value": "La valeur du champ « {name} » ne lui correspond pas. Corrigez-la et enregistrez de nouveau.",
       "description_too_long": "La description est trop longue. Raccourcissez-la et enregistrez de nouveau.",
-      "fields_changed": "Quelqu’un a changé les champs entre-temps. Vérifiez les changements et enregistrez de nouveau."
+      "fields_changed": "Quelqu’un a changé les champs entre-temps. Vérifiez les changements et enregistrez de nouveau.",
+      "transfer_changed": "Quelqu’un a modifié entre-temps la vérification des fichiers. Vérifiez les changements et enregistrez à nouveau.",
+      "already_stored": "Le même fichier est déjà là.",
+      "already_stored_as": "Le même fichier est déjà là sous le nom {name}.",
+      "file_damaged": "Le fichier a été modifié en route et n’a pas été enregistré. Renvoyez-le.",
+      "checksum_missing": "Ce bucket n’accepte que les fichiers avec une somme de contrôle, et le navigateur ne la calcule que sur une page ouverte en https. Ouvrez la console en https."
     },
     "field": {
       "name": "nom",
@@ -25392,6 +25399,75 @@
       "met_gone": "Champ supprimé : {name}",
       "everywhere_done": "Tous les buckets ont maintenant les mêmes champs.",
       "not_everywhere": "Les champs n’ont pas pu être changés dans {n|le bucket|les buckets} {list}. Réessayez dans {n|ses|leurs} paramètres."
+    },
+    "sent": {
+      "what": "Le serveur vérifie que le fichier arrive tel qu’il a été envoyé. Un fichier modifié en route n’est pas enregistré.",
+      "refused_so_far": "Pour l’instant, la liste ne montre que les fichiers refusés. Dès que chaque fichier devra avoir une somme de contrôle, vous les verrez tous ici.",
+      "require": "Exiger une somme",
+      "search": "Rechercher un fichier",
+      "which": "Quels fichiers",
+      "all": "tous",
+      "only_refused": "seulement refusés",
+      "report": "Télécharger le rapport",
+      "report_name": "transferts",
+      "reporting": "Rapport : {n} {n|fichier|fichiers}…",
+      "col_file": "Fichier",
+      "col_result": "Résultat",
+      "col_time": "Quand",
+      "match": "conforme",
+      "refused": "refusé",
+      "repeated": "déjà présent",
+      "checking": "en vérification",
+      "now": "maintenant",
+      "why_mismatch": "modifié en route, il faut le renvoyer",
+      "why_missing": "arrivé sans somme de contrôle",
+      "why_repeated": "le même fichier existe sous le nom {name}",
+      "by": "expéditeur : {name}",
+      "none": "Personne n’a encore envoyé de fichier ici",
+      "none_text": "Chaque fichier envoyé apparaîtra ici avec le résultat de sa vérification.",
+      "none_refused": "Aucun fichier n’a été refusé",
+      "r_file": "Fichier",
+      "r_result": "Résultat",
+      "r_why": "Explication",
+      "r_time": "Heure (UTC)",
+      "r_size": "Taille en octets",
+      "r_sender": "Expéditeur",
+      "r_source": "Identifiant dans la source",
+      "r_algorithm": "Type de somme",
+      "r_claimed": "Somme de l’expéditeur",
+      "r_computed": "Somme calculée sur le serveur",
+      "r_part": "Partie du fichier",
+      "damaged_title": "Fichier refusé dans le bucket {bucket}",
+      "damaged_text": "{name} a été modifié en route et n’a pas été enregistré. Il faut le renvoyer.",
+      "damaged_open": "Voir"
+    },
+    "checks": {
+      "title": "Vérification des fichiers",
+      "hint": "Si le fichier est arrivé tel qu’il a été envoyé.",
+      "optional": "quand le programme donne une somme de contrôle",
+      "required": "chaque fichier doit avoir une somme de contrôle",
+      "once": "le même fichier une seule fois",
+      "require": "N’accepter que les fichiers avec une somme de contrôle",
+      "require_text": "Un fichier sans somme ou modifié en route n’est pas enregistré. Chaque fichier envoyé figure dans l’onglet Transferts.",
+      "require_note": "Les programmes qui ne donnent pas de somme ne pourront plus enregistrer ici. L’envoi depuis cette page fonctionne toujours.",
+      "same": "Ne pas accepter un fichier déjà présent",
+      "same_text": "C’est le contenu qui compte, pas le nom. L’expéditeur apprend sous quel nom le fichier est déjà là.",
+      "headers": "Un programme donne la somme dans l’un de ces en-têtes :",
+      "source_id": "Quand chaque fichier doit avoir une somme, le même fichier source n’est enregistré qu’une fois si le programme donne son identifiant :",
+      "parts": "Pour un envoi en parties, la somme peut accompagner chaque partie ou être unique pour tout le fichier.",
+      "met": "Quelqu’un a modifié entre-temps la vérification des fichiers.",
+      "met_line": "{what} : {value}"
+    },
+    "sums": {
+      "title": "Sommes des fichiers plus anciens",
+      "left": "manquent pour {n} {n|fichier|fichiers}, {size} à lire",
+      "running": "le serveur les calcule, il reste {size}",
+      "hint": "Fichiers enregistrés avant que le stockage ne les conserve.",
+      "start": "Calculer",
+      "stop": "Arrêter",
+      "ask": "Calculer les sommes des fichiers plus anciens ?",
+      "text": "Le serveur lira {n} {n|fichier|fichiers} sur le disque, {size} au total.",
+      "where": "Cela se fait en arrière-plan et cède le pas au travail normal. Vous pouvez l’arrêter et le reprendre."
     }
   },
   "data_assessment": {

@@ -67,9 +67,9 @@ export function createStore({ admin = true, directory = true, users = [], groups
       deleted: v.marker ? { byName: v.by, lastVersionId: last?.versionId || null, restorableUntilMs: null } : null,
     };
   };
-  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields) });
+  const revised = (b) => ({ ...structuredClone(b.config), cleanupRevision: sum(b.config.cleanup), tagsRevision: sum(b.config.tags), corsRevision: sum(b.config.cors), fieldsRevision: sum(b.config.fields), transferRevision: sum(b.config.transfer) });
   const accessOf = (b) => ({ ...structuredClone(b.access), revision: sum([b.access.grants, b.access.policy]) });
-  const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken });
+  const infoOf = (b) => ({ name: b.name, homeNode: b.node, bytes: 10, quota: { bytes: 1000, objects: null }, projectId: '', ownerName: 'Anna', template: 'other', versioning: b.config.versioning, objectLock: b.config.objectLock, used: { bytes: 10 * [...b.files.values()].flat().length, objects: [...b.files.values()].flat().length }, objects: [...b.files.values()].filter(([top]) => !top.marker).length, unreadable: b.broken, damaged: b.sent.filter((t) => t.outcome === 'mismatch').length });
   const mustBe = (asked, is, code) => { if (asked != null && asked !== is) throw refuse(code); };
 
   function purge(b, { key, versionIds, bypassGovernance, dryRun, confirm, plan }) {
@@ -169,6 +169,22 @@ export function createStore({ admin = true, directory = true, users = [], groups
       mustBe(revision, revised(b).fieldsRevision, 'fields_changed');
       b.config.fields = structuredClone(fields);
       return { bucket, config: revised(b) };
+    },
+    s3BucketTransferSetRequest({ bucket, transfer, revision }) {
+      const b = bucketOf(bucket);
+      mustBe(revision, revised(b).transferRevision, 'transfer_changed');
+      b.config.transfer = structuredClone(transfer);
+      return { bucket, config: revised(b) };
+    },
+    s3TransferListRequest({ bucket, text, refused, before, limit }) {
+      const { sent, checking } = bucketOf(bucket);
+      const found = sent.filter((t) => (!refused || ['mismatch', 'missing'].includes(t.outcome)) && (!text || `${t.key} ${t.sourceId || ''}`.toLowerCase().includes(text.toLowerCase())) && (before == null || t.id < before)).sort((a, b) => b.id - a.id);
+      return { transfers: found.slice(0, limit), next: found.length > limit ? found[limit - 1].id : null, checking: before == null && !refused && !text ? checking : [] };
+    },
+    s3BucketSumsRequest({ bucket, run }) {
+      const { sums } = bucketOf(bucket);
+      if (run != null) sums.running = run;
+      return { bucket, ...sums };
     },
     s3SubjectFindRequest: ({ text }) => {
       if (text.length < 2) throw refuse('invalid', { field: 'name' });
@@ -346,7 +362,9 @@ export function createStore({ admin = true, directory = true, users = [], groups
     bucket(name, { versioning = 'off', cleanup = [], rights = {}, grants = [], names = [], broken = false, node = NODE, fields = USUAL } = {}) {
       const b = {
         name, broken, node, files: new Map(),
-        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields) },
+        /** The journal of files sent here, those being put together, and older files without a checksum. */
+        sent: [], checking: [], sums: { files: 0, bytes: 0, running: false },
+        config: { versioning, objectLock: false, defaultRetention: null, cleanup, tags: [], systemTags: [], cors: [], complianceArchive: false, fields: structuredClone(fields), transfer: { checksumRequired: false, refuseSameContent: false } },
         access: { owner: 'user:u0', ownerName: 'Anna', names, grants, policy: null },
         rights: { ...Object.fromEntries(RIGHTS.map((r) => [r, right(true)])), ...rights },
       };

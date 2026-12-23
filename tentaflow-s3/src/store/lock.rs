@@ -157,11 +157,17 @@ pub struct BucketConfig {
     pub public_access_block: Option<super::security::PublicAccessBlock>,
     /// What the files are described with; `None` = [`super::fields::standard`].
     pub fields: Option<Vec<super::fields::Field>>,
+    /// What it asks of those who send files; `None` = nothing.
+    pub transfer: Option<super::transfer::TransferRules>,
 }
 
 impl BucketConfig {
     pub fn fields(&self) -> Vec<super::fields::Field> {
         self.fields.clone().unwrap_or_else(super::fields::standard)
+    }
+
+    pub fn transfer(&self) -> super::transfer::TransferRules {
+        self.transfer.unwrap_or_default()
     }
 }
 

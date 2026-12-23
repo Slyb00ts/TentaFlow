@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use tentaflow_protocol::s3::{
     S3BucketAccess, S3BucketConfig, S3CleanupRule, S3CorsRule, S3DefaultRetention, S3Field, S3Pair,
-    S3SubjectName,
+    S3SubjectName, S3TransferRules,
 };
 use tentaflow_s3::store::cors::{CorsConfig, CorsRule};
 use tentaflow_s3::store::fields;
@@ -101,6 +101,11 @@ fn to_wire(cfg: &BucketConfig, compliance_archive: bool) -> S3BucketConfig {
         tags_revision: meta::revision(&cfg.tags),
         fields: cfg.fields().iter().map(field_to_wire).collect(),
         fields_revision: meta::revision(&cfg.fields),
+        transfer: S3TransferRules {
+            checksum_required: cfg.transfer().checksum_required,
+            refuse_same_content: cfg.transfer().refuse_same_content,
+        },
+        transfer_revision: meta::revision(&cfg.transfer),
     }
 }
 
@@ -218,7 +223,7 @@ where
 
 /// [`save`] for a part that has a revision. `seen` is the one the person
 /// changes; by now it may be another, saved by somebody else meanwhile.
-fn save_seen(
+pub(super) fn save_seen(
     ctx: &HandlerContext,
     instance_id: &str,
     row: &repo::DbS3Bucket,

@@ -10,7 +10,7 @@
 
 /** `nodes` is for administrators of the store only. */
 export const TABS = ['buckets', 'search', 'keys', 'nodes'];
-export const SECTIONS = ['files', 'access', 'protection', 'settings'];
+export const SECTIONS = ['files', 'transfers', 'access', 'protection', 'settings'];
 
 const text = (v) => (v == null || v === '' ? null : String(v));
 

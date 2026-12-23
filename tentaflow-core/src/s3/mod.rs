@@ -32,6 +32,7 @@ pub mod index;
 pub mod key_bundle;
 pub mod keys;
 pub mod native;
+pub mod notices;
 pub mod platform;
 pub mod quota;
 pub mod security;
@@ -1053,6 +1054,7 @@ fn start_locked(
         tasks.push(engine.spawn_sweeper(SWEEP_INTERVAL, SWEEP_MIN_AGE));
         tasks.push(tokio::spawn(engine.clone().run_lifecycle()));
         tasks.push(tokio::spawn(engine.clone().run_recognition()));
+        tasks.push(tokio::spawn(engine.clone().run_sums()));
         tasks.push(index.spawn(engine.clone(), instance_id.to_string()));
         tasks.push(events::spawn(
             engine.clone(),

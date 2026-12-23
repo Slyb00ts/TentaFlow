@@ -72,7 +72,8 @@ export function placeOf(nodes, kind, chosen) {
 const isSilent = (info, store, away) => nodeOf(info.homeNode, store).down || away.some((n) => n.nodeId === info.homeNode);
 
 /**
- * `ok`, `full` (running out of room), `silent` (its node does not answer),
+ * `ok`, `damaged` (files came damaged this week and were refused), `full`
+ * (running out of room), `silent` (its node does not answer),
  * `stopped` (the store does not work on its node) or `off` (its settings do
  * not read, so the store lets nobody in). `away` are the nodes that did not
  * answer when the list was read.
@@ -81,6 +82,8 @@ export function stateOf(info, store, away = []) {
   if (nodeOf(info.homeNode, store).stopped) return 'stopped';
   if (isSilent(info, store, away)) return 'silent';
   if (info.unreadable) return 'off';
+  // Who sent such a file has to send it again; room runs out slower than that.
+  if (Number(info.damaged || 0)) return 'damaged';
   const { share } = roomOf(info);
   return share != null && share >= FULL_FROM ? 'full' : 'ok';
 }

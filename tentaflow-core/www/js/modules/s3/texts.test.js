@@ -37,13 +37,15 @@ test('every text the screens ask for is there, and none is left that they do not
   const asked = new Set([...src.matchAll(/'([a-z_]+(?:\.[a-z_]+)?)'/g)].map((m) => m[1]).filter((k) => texts.pl.has(k)));
   // Names put together from a value: each with every value it can have.
   const built = {
-    kind: KINDS, tab: TABS, section: SECTIONS, state: ['ok', 'full', 'silent', 'stopped', 'off'], node: ['state_ok', 'state_off', 'state_broken', 'state_silent'], purge: ['kept', 'kept_until', 'kept_hold', 'kept_other', 'left', 'left_until', 'left_hold', 'left_other'],
+    kind: KINDS, tab: TABS, section: SECTIONS, state: ['ok', 'damaged', 'full', 'silent', 'stopped', 'off'], node: ['state_ok', 'state_off', 'state_broken', 'state_silent'], purge: ['kept', 'kept_until', 'kept_hold', 'kept_other', 'left', 'left_until', 'left_hold', 'left_other'],
     who: ['user', 'group', 'key', 'other', ...['user', 'group', 'key'].flatMap((t) => [`tab_${t}`, `pick_${t}`]), 'type_user', 'type_group'],
     level: ['read', 'write', 'full', 'deny', 'listing', 'rule'], action: ['read', 'write', 'admin'],
     key: ['folder_rw', 'folder_r'], rotate: ['after_day', 'after_week', 'after_now'], unsaved: ['rotated_day', 'rotated_week', 'rotated_now'],
     ground: [...GROUNDS, 'acl_group', 'acl_deny_group'], error: [...REASONS, ...LOCAL_REASONS, 'role_read', 'role_write', 'role_admin', 'role_keys'],
     field: ['name', 'buckets', 'prefixes', 'source_ips', 'tags', 'origins', 'methods', 'rules', 'days', 'subject', 'grant', 'date', 'project', 'owner', 'fields'],
-    what: DOUBTS, usual: STANDARD.map((n) => n.replace('-', '_')), describe: ['not_list', 'not_number', 'not_date'], fields: ['text', 'list', 'number', 'date'],
+    what: DOUBTS, usual: STANDARD.map((n) => n.replace('-', '_')), describe: ['not_list', 'not_number', 'not_date'],
+    sent: [...['file', 'result', 'why', 'time', 'size', 'sender', 'source', 'algorithm', 'claimed', 'computed', 'part'].map((c) => `r_${c}`), 'damaged_title', 'damaged_text', 'damaged_open'],
+    fields: ['text', 'list', 'number', 'date'],
   };
   for (const [ns, names] of Object.entries(built)) {
     for (const n of names) {

@@ -58,6 +58,11 @@ pub enum Via {
 pub struct Origin {
     pub via: Via,
     pub actor: Option<String>,
+    /// What the sender said of a new version, compared already.
+    pub checked: Option<super::transfer::Checked>,
+    /// The new version is a copy of one the file has: it is no repeat, and
+    /// nobody sent it.
+    pub in_place: bool,
 }
 
 impl Origin {
@@ -65,6 +70,7 @@ impl Origin {
         Self {
             via,
             actor: actor.map(str::to_string),
+            ..Self::default()
         }
     }
 

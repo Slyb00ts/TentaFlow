@@ -9,6 +9,7 @@ use crate::error::Error;
 use crate::store::checksum::{ChecksumAlgorithm, ChecksumType};
 use crate::store::engine::{ByteRange, ChecksumRequest, ReadConditions};
 use crate::store::meta::{ObjectMeta, StoredChecksum, WriteCond};
+use crate::store::transfer::Stored;
 
 pub(crate) fn s3err(e: Error) -> S3Error {
     use S3ErrorCode as C;
@@ -26,16 +27,26 @@ pub(crate) fn s3err(e: Error) -> S3Error {
             last_modified_ms,
         } => return not_modified(&etag, last_modified_ms),
         Error::InvalidRange { .. } => (C::InvalidRange, None),
-        Error::BadDigest => (
+        Error::ChecksumMismatch(c) => (
             C::BadDigest,
-            Some("The Content-MD5 you specified did not match what we received.".into()),
+            Some(match &c.computed {
+                Some(is) => format!(
+                    "The {} of the data received is {is}, not {}. The file was not stored.",
+                    c.algorithm, c.claimed
+                ),
+                None => format!("{} is not a value of {}.", c.claimed, c.algorithm),
+            }),
         ),
-        Error::ChecksumMismatch(alg) => (
-            C::BadDigest,
-            Some(format!(
-                "The {alg} you specified did not match the calculated checksum."
-            )),
+        Error::ChecksumMissing => (
+            C::InvalidRequest,
+            Some(
+                "This bucket takes only files sent with a checksum: an x-amz-checksum-* or \
+                 Content-MD5 header (of every part, for a file sent in parts), or \
+                 x-amz-meta-source-sha256 with the SHA-256 of the whole file."
+                    .into(),
+            ),
         ),
+        Error::AlreadyStored(_) => return already_stored(None),
         Error::InvalidDigest(m) => (C::InvalidDigest, Some(m)),
         Error::InvalidArgument(m) => (C::InvalidArgument, Some(m)),
         Error::InvalidRequest(m) => (C::InvalidRequest, Some(m)),
@@ -124,6 +135,35 @@ fn delete_marker(version_id: &str, by_version: bool) -> S3Error {
         h.insert("x-amz-version-id", v);
     }
     e.set_headers(h);
+    e
+}
+
+/// Custom code: S3 has none for a file that is refused because it is there.
+pub(crate) const ALREADY_STORED: &str = "ObjectAlreadyStored";
+
+/// 409 for a file the bucket has already. `there`: which one it is, for who
+/// may read it; a program that sent it twice sees that it arrived.
+pub(crate) fn already_stored(there: Option<&Stored>) -> S3Error {
+    let text = match there {
+        Some(s) => format!("The bucket has this file already, as {:?}.", s.key),
+        None => "The bucket has this file already.".to_string(),
+    };
+    let mut e = S3Error::with_message(S3ErrorCode::Custom(ALREADY_STORED.into()), text);
+    e.set_status_code(http::StatusCode::CONFLICT);
+    if let Some(s) = there {
+        let key: Vec<_> = s.key.split('/').map(urlencoding::encode).collect();
+        let mut h = http::HeaderMap::new();
+        for (name, value) in [
+            ("x-tentaflow-stored-key", key.join("/")),
+            ("x-tentaflow-stored-version-id", s.version_id.clone()),
+            ("x-tentaflow-stored-etag", format!("\"{}\"", s.etag)),
+        ] {
+            if let Ok(v) = http::HeaderValue::from_str(&value) {
+                h.insert(name, v);
+            }
+        }
+        e.set_headers(h);
+    }
     e
 }
 

@@ -10,6 +10,7 @@ import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
 import { fieldLabel } from '/js/modules/s3/describe-model.js';
 import { openFields } from '/js/modules/s3/fields-window.js';
+import { checksText, openChecks, openSums } from '/js/modules/s3/checks-window.js';
 import { bar, btn, cancelBtn, choicesIn, common, copyText, dangerZone, disclosure, dzRow, esc, field, input, mark, meetingBox, mono, openWindow, resultHtml, retype, retyped, select, tag, text, vrow, vrows, warning } from '/js/modules/s3/ui.js';
 import '/js/components/tf-tag-input.js';
 
@@ -64,6 +65,7 @@ export function settingsSection(ctx, view, first, page) {
       vrow(T('cleanup.title'), esc(cleanupText(config.cleanup)), { hint: cleanupOf(config.cleanup).expireDays == null ? T('cleanup.files_stay') : '', action: change('cleanup', T('cleanup.title')) }),
       vrow(T('tags.title'), config.tags.length ? config.tags.map((t) => tag(`${t.name}: ${t.value}`)).join('') : none, { action: change('tags', T('tags.title')) }),
       vrow(T('fields.title'), config.fields.length ? config.fields.map((f) => tag(fieldLabel(f))).join('') : none, { hint: T('fields.what'), action: change('fields', T('fields.title')) }),
+      vrow(T('checks.title'), esc(checksText(config.transfer)), { hint: T('checks.hint'), action: change('checks', T('checks.title')) }),
       // Which machine holds it matters to the one who runs the store, and says nothing to anybody else.
       bucket.store.admin ? vrow(T('bucket.node'), esc(nodeOf(info.homeNode, bucket.store).name || T('common.unknown'))) : '',
     ];
@@ -75,12 +77,23 @@ export function settingsSection(ctx, view, first, page) {
       vrow(T('cors.title'), config.cors.length ? esc(fmtList([...new Set(config.cors.flatMap((r) => r.origins))])) : none, { action: change('cors', T('cors.title')) }),
       extra.events ? vrow(T('settings.events'), esc(extra.events.events ? T('settings.events_to', { topic: extra.events.events.topic }) : T('common.off_plural')), { hint: T('settings.ro_admin') }) : '',
       extra.security ? vrow(T('settings.keyless'), esc(pub()), { hint: T('settings.keyless_hint') }) : '',
+      sumsRow(),
       vrow(T('settings.archive'), esc(T(config.complianceArchive ? 'common.yes' : 'common.no')), { hint: T('settings.ro_admin') }),
       address() ? vrow(T('settings.address'), mono(address()), { action: btn(common('copy'), { size: 'sm', variant: 'ghost', icon: 'copy', act: 'copy-address', aria: T('common.copy_what', { what: T('settings.address') }) }) }) : '',
       info.bucketId ? vrow(T('settings.id'), mono(info.bucketId)) : '',
     ];
     const danger = bucket.admin ? dangerZone(T('remove.title'), removeRow()) : '';
     ctx.draw(`settings:${rows.join('')}${advanced.join('')}${danger}`, () => `<div class="section-card">${vrows(...rows)}${disclosure(T('settings.advanced'), vrows(...advanced), { role: 'advanced', open })}</div>${danger}`);
+  }
+
+  /** Nothing is said of older files once each of them has its checksum. */
+  function sumsRow() {
+    const { sums } = extra;
+    if (!Number(sums?.files)) return '';
+    const size = fmtSize(sums.bytes);
+    return vrow(T('sums.title'), esc(sums.running ? T('sums.running', { size }) : T('sums.left', { n: Number(sums.files), size })), {
+      hint: T('sums.hint'), action: btn(T(sums.running ? 'sums.stop' : 'sums.start'), { size: 'sm', act: sums.running ? 'sums-stop' : 'sums' }),
+    });
   }
 
   /** What stands in the way is known only when the bucket's node has said it; otherwise the server says when asked. */
@@ -96,12 +109,12 @@ export function settingsSection(ctx, view, first, page) {
   }
 
   async function load() {
-    const read = () => Promise.allSettled([ctx.api.config(name), ctx.api.access(name), ctx.api.ask('BucketSecurityGet', { bucket: name }), ctx.api.ask('BucketEventsGet', { bucket: name })]);
-    await readings.read(read, ([c, access, security, events]) => {
+    const read = () => Promise.allSettled([ctx.api.config(name), ctx.api.access(name), ctx.api.ask('BucketSecurityGet', { bucket: name }), ctx.api.ask('BucketEventsGet', { bucket: name }), ctx.api.unsummed(name)]);
+    await readings.read(read, ([c, access, security, events, sums]) => {
       if (c.status === 'rejected') throw c.reason;
       config = c.value;
       // A row whose setting could not be read is left out, never shown as "none".
-      extra = { access: access.value, security: security.value?.security, events: events.value };
+      extra = { access: access.value, security: security.value?.security, events: events.value, sums: sums.value };
       draw();
     });
   }
@@ -379,6 +392,9 @@ export function settingsSection(ctx, view, first, page) {
       });
     },
     fields: openFieldList,
+    checks: () => openChecks(ctx, name, snapshot(config), { saved: () => page.changed() }),
+    sums: () => openSums(ctx, name, extra.sums, fmtSize, () => ctx.reread(load)),
+    'sums-stop': () => ctx.reread(async () => { await ctx.api.slow('BucketSums', { bucket: name, run: false }); await load(); }),
     project: openProject,
     policy: () => openPolicy(ctx, bucket, { onSaved: () => page.changed() }),
     cors: openCors,

@@ -49,7 +49,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
   można wskazać tylko aktywną i uzupełnioną czynność; dotychczasowe odwołania
   zostają.
-- Baza każdego bucketu S3 przechodzi do schematu v12, gdy uruchomiona instancja
+- Baza każdego bucketu S3 przechodzi do schematu v14, gdy uruchomiona instancja
   pierwszy raz otworzy wolumen. Starsza wersja TentaFlow już jej nie otworzy,
   więc przed aktualizacją zrób migawkę wolumenu. Rodzaj plików, które już są
   w bucketach, ustala się potem w tle. Do końca tej pracy szukanie może je
@@ -229,6 +229,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   adresem magazynu, swoim kluczem S3 (`docs/S3_SZUKANIE_PLIKOW.md`). Każdy widzi
   tylko pliki, które może otworzyć. Spis do wyszukiwania jest osobnym plikiem na
   węźle albo bazą PostgreSQL, do wyboru w zakładce „Węzły”.
+- Bucket może wymagać sumy kontrolnej od nadawcy. Plik bez niej albo zmieniony po
+  drodze nie zostaje zapisany, wynik każdego sprawdzenia widać w zakładce „Przesył”
+  i w raporcie CSV, a o uszkodzonym pliku dowiadują się nadawca, administrator
+  magazynu i właściciel bucketu. Ten sam plik ze źródła zapisuje się tylko raz:
+  odpowiedź mówi, gdzie już jest (`docs/S3_ZGODNOSC_PRZESYLU.md`).
+- SHA-256 mają teraz także pliki S3 wysłane częściami, a pliki sprzed aktualizacji
+  dostają ją po naciśnięciu „Policz” w ustawieniach bucketu.
+- Pliki wysyłane z konsoli mają sumę SHA-256 przy każdej części, więc magazyn
+  odrzuca to, co zmieniło się po drodze, a konsola wysyła ten kawałek jeszcze raz.
 - Wartości `x-amz-meta-*` z polskimi literami konsola pokazuje normalnie. Wcześniej
   pokazywała je w postaci zakodowanej (`=?UTF-8?...`).
 - Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,

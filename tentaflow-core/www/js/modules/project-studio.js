@@ -27,7 +27,7 @@ import { byId, escapeHtml, escapeAttr, toast, formatBytes } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { followClient } from '/js/protocol/follow-client.js';
-import { PROCESS_INCIDENT_KIND } from '/js/modules/system-events.js';
+import { DAMAGED_FILE_KIND, PROCESS_INCIDENT_KIND } from '/js/modules/system-events.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { TfAgentActivity } from '/js/components/tf-agent-activity.js';
 import { renderMarkdown } from '/js/lib/md-lite.js';
@@ -13164,7 +13164,7 @@ export function installNotifListener() {
   followClient((client) => {
     client.addUnsolicitedListener(({ body }) => {
       if (!body || body._variant !== 'SystemEventBody.UserNotification') return;
-      if (body.kind === PROCESS_INCIDENT_KIND) return;
+      if (body.kind === PROCESS_INCIDENT_KIND || body.kind === DAMAGED_FILE_KIND) return;
       const text = taskNotificationText(body, t) ?? orgNotificationText(body, t);
       const title = text ? text.title : body.title || t('notif_title');
       const message = text ? text.body : body.body;

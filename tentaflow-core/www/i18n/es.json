@@ -24369,7 +24369,8 @@
       "files": "Archivos",
       "access": "Acceso",
       "protection": "Protección",
-      "settings": "Ajustes"
+      "settings": "Ajustes",
+      "transfers": "Transferencias"
     },
     "kind": {
       "dicom": "Imágenes médicas (DICOM)",
@@ -24390,7 +24391,8 @@
       "off": "acceso interrumpido",
       "silent": "el nodo no responde",
       "away": "no disponible por ahora",
-      "stopped": "el almacén no funciona"
+      "stopped": "el almacén no funciona",
+      "damaged": "archivos rechazados"
     },
     "size": {
       "used_of": "{used} de {limit}",
@@ -25202,7 +25204,12 @@
       "field_unknown": "En este bucket ya no existe el campo «{name}». Abre el archivo otra vez.",
       "field_value": "El valor del campo «{name}» no encaja en él. Corrígelo y guarda otra vez.",
       "description_too_long": "La descripción es demasiado larga. Acórtala y guarda otra vez.",
-      "fields_changed": "Alguien ha cambiado los campos entretanto. Revisa los cambios y guarda otra vez."
+      "fields_changed": "Alguien ha cambiado los campos entretanto. Revisa los cambios y guarda otra vez.",
+      "transfer_changed": "Alguien ha cambiado entretanto la comprobación de archivos. Revisa los cambios y guarda otra vez.",
+      "already_stored": "El mismo archivo ya está aquí.",
+      "already_stored_as": "El mismo archivo ya está aquí con el nombre {name}.",
+      "file_damaged": "El archivo se alteró por el camino y no se guardó. Envíalo otra vez.",
+      "checksum_missing": "Este bucket solo acepta archivos con suma de comprobación, y el navegador solo la calcula en una página abierta por https. Abre la consola por https."
     },
     "field": {
       "name": "nombre",
@@ -25392,6 +25399,75 @@
       "met_gone": "Campo quitado: {name}",
       "everywhere_done": "Todos los buckets tienen ahora los mismos campos.",
       "not_everywhere": "No se pudieron cambiar los campos en {n|el bucket|los buckets} {list}. Inténtalo de nuevo en {n|su|sus} configuración."
+    },
+    "sent": {
+      "what": "El servidor comprueba que el archivo llegue tal como se envió. Un archivo alterado por el camino no se guarda.",
+      "refused_so_far": "Por ahora la lista muestra solo los archivos rechazados. Cuando cada archivo tenga que llevar una suma de comprobación, los verás todos aquí.",
+      "require": "Exigir la suma",
+      "search": "Buscar un archivo",
+      "which": "Qué archivos",
+      "all": "todos",
+      "only_refused": "solo rechazados",
+      "report": "Descargar el informe",
+      "report_name": "transferencias",
+      "reporting": "Informe: {n} {n|archivo|archivos}…",
+      "col_file": "Archivo",
+      "col_result": "Resultado",
+      "col_time": "Cuándo",
+      "match": "correcto",
+      "refused": "rechazado",
+      "repeated": "ya estaba",
+      "checking": "en comprobación",
+      "now": "ahora",
+      "why_mismatch": "se alteró por el camino, hay que enviarlo otra vez",
+      "why_missing": "llegó sin suma de comprobación",
+      "why_repeated": "el mismo archivo está como {name}",
+      "by": "remitente: {name}",
+      "none": "Todavía nadie ha enviado un archivo aquí",
+      "none_text": "Cada archivo enviado aparecerá aquí con el resultado de su comprobación.",
+      "none_refused": "No se ha rechazado ningún archivo",
+      "r_file": "Archivo",
+      "r_result": "Resultado",
+      "r_why": "Explicación",
+      "r_time": "Hora (UTC)",
+      "r_size": "Tamaño en bytes",
+      "r_sender": "Remitente",
+      "r_source": "Identificador en el origen",
+      "r_algorithm": "Tipo de suma",
+      "r_claimed": "Suma del remitente",
+      "r_computed": "Suma calculada en el servidor",
+      "r_part": "Parte del archivo",
+      "damaged_title": "Archivo rechazado en el bucket {bucket}",
+      "damaged_text": "{name} se alteró por el camino y no se guardó. Hay que enviarlo otra vez.",
+      "damaged_open": "Ver"
+    },
+    "checks": {
+      "title": "Comprobación de archivos",
+      "hint": "Si el archivo llegó tal como se envió.",
+      "optional": "cuando el programa da una suma de comprobación",
+      "required": "cada archivo debe llevar una suma de comprobación",
+      "once": "el mismo archivo solo una vez",
+      "require": "Aceptar solo archivos con suma de comprobación",
+      "require_text": "Un archivo sin suma o alterado por el camino no se guarda. Cada archivo enviado se ve en la pestaña Transferencias.",
+      "require_note": "Los programas que no den la suma dejarán de guardar aquí. El envío desde esta página sigue funcionando.",
+      "same": "No aceptar un archivo que ya está aquí",
+      "same_text": "Cuenta el contenido, no el nombre. El remitente sabe con qué nombre está ya el archivo.",
+      "headers": "El programa da la suma en una de estas cabeceras:",
+      "source_id": "Cuando cada archivo debe llevar una suma, el mismo archivo de origen se guarda solo una vez si el programa da su identificador:",
+      "parts": "En un envío por partes la suma puede ir en cada parte o una sola para todo el archivo.",
+      "met": "Alguien ha cambiado entretanto la comprobación de archivos.",
+      "met_line": "{what}: {value}"
+    },
+    "sums": {
+      "title": "Sumas de los archivos antiguos",
+      "left": "faltan en {n} {n|archivo|archivos}, {size} por leer",
+      "running": "el servidor las calcula, quedan {size}",
+      "hint": "Archivos guardados antes de que el almacén empezara a anotarlas.",
+      "start": "Calcular",
+      "stop": "Parar",
+      "ask": "¿Calcular las sumas de los archivos antiguos?",
+      "text": "El servidor leerá {n} {n|archivo|archivos} del disco, en total {size}.",
+      "where": "Lo hace en segundo plano y cede el paso al trabajo normal. Puedes pararlo y reanudarlo."
     }
   },
   "data_assessment": {

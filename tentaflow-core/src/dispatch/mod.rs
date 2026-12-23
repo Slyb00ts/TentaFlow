@@ -3517,6 +3517,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::ObjectDescribedResponse { .. } => "S3ObjectDescribedResponse",
                 S::BucketFieldsSetRequest { .. } => "S3BucketFieldsSetRequest",
                 S::BucketFieldsSetResponse { .. } => "S3BucketFieldsSetResponse",
+                S::BucketTransferSetRequest { .. } => "S3BucketTransferSetRequest",
+                S::BucketTransferSetResponse { .. } => "S3BucketTransferSetResponse",
+                S::TransferListRequest { .. } => "S3TransferListRequest",
+                S::TransferListResponse { .. } => "S3TransferListResponse",
+                S::BucketSumsRequest { .. } => "S3BucketSumsRequest",
+                S::BucketSumsResponse { .. } => "S3BucketSumsResponse",
             }
         }
     }

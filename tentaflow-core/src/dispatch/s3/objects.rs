@@ -290,15 +290,15 @@ fn lock_reason(s: &VersionState) -> Option<ErrorReason> {
     s.lock_unreadable.then(|| reason("lock_unreadable", []))
 }
 
-/// Names of the people and programs that deleted files.
-struct Names<'a> {
+/// Names of people and programs, each looked up once.
+pub(super) struct Names<'a> {
     ctx: &'a HandlerContext,
     instance_id: &'a str,
     known: HashMap<String, Option<String>>,
 }
 
 impl<'a> Names<'a> {
-    fn new(ctx: &'a HandlerContext, instance_id: &'a str) -> Self {
+    pub(super) fn new(ctx: &'a HandlerContext, instance_id: &'a str) -> Self {
         Self {
             ctx,
             instance_id,
@@ -306,7 +306,7 @@ impl<'a> Names<'a> {
         }
     }
 
-    fn of(&mut self, subject: &str) -> Result<Option<String>, ProtocolError> {
+    pub(super) fn of(&mut self, subject: &str) -> Result<Option<String>, ProtocolError> {
         if let Some(name) = self.known.get(subject) {
             return Ok(name.clone());
         }

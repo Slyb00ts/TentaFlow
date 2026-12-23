@@ -24369,7 +24369,8 @@
       "files": "Dateien",
       "access": "Zugriff",
       "protection": "Schutz",
-      "settings": "Einstellungen"
+      "settings": "Einstellungen",
+      "transfers": "Übertragung"
     },
     "kind": {
       "dicom": "Medizinische Bilder (DICOM)",
@@ -24390,7 +24391,8 @@
       "off": "Zugriff unterbrochen",
       "silent": "Knoten antwortet nicht",
       "away": "vorübergehend nicht verfügbar",
-      "stopped": "Speicher läuft nicht"
+      "stopped": "Speicher läuft nicht",
+      "damaged": "Dateien abgelehnt"
     },
     "size": {
       "used_of": "{used} von {limit}",
@@ -25202,7 +25204,12 @@
       "field_unknown": "In diesem Bucket gibt es das Feld „{name}“ nicht mehr. Öffnen Sie die Datei noch einmal.",
       "field_value": "Der Wert im Feld „{name}“ passt nicht dazu. Korrigieren Sie ihn und speichern Sie noch einmal.",
       "description_too_long": "Die Beschreibung ist zu lang. Kürzen Sie sie und speichern Sie noch einmal.",
-      "fields_changed": "Jemand hat die Felder inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal."
+      "fields_changed": "Jemand hat die Felder inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
+      "transfer_changed": "Jemand hat die Prüfung der Dateien inzwischen geändert. Prüfen Sie die Änderungen und speichern Sie noch einmal.",
+      "already_stored": "Dieselbe Datei ist schon hier.",
+      "already_stored_as": "Dieselbe Datei ist schon hier, sie heißt {name}.",
+      "file_damaged": "Die Datei wurde unterwegs verändert und nicht gespeichert. Senden Sie sie noch einmal.",
+      "checksum_missing": "Dieser Bucket nimmt nur Dateien mit Prüfsumme an, und der Browser berechnet sie nur auf einer über https geöffneten Seite. Öffnen Sie die Konsole über https."
     },
     "field": {
       "name": "Name",
@@ -25392,6 +25399,75 @@
       "met_gone": "Entferntes Feld: {name}",
       "everywhere_done": "Alle Buckets haben jetzt dieselben Felder.",
       "not_everywhere": "In {n|diesem Bucket|diesen Buckets} konnten die Felder nicht geändert werden: {list}. Versuchen Sie es in {n|seinen|ihren} Einstellungen erneut."
+    },
+    "sent": {
+      "what": "Der Server prüft, ob eine Datei so ankommt, wie sie gesendet wurde. Eine unterwegs veränderte Datei wird nicht gespeichert.",
+      "refused_so_far": "Bisher zeigt die Liste nur abgelehnte Dateien. Sobald jede Datei eine Prüfsumme haben muss, sehen Sie hier alle.",
+      "require": "Prüfsumme verlangen",
+      "search": "Datei suchen",
+      "which": "Welche Dateien",
+      "all": "alle",
+      "only_refused": "nur abgelehnte",
+      "report": "Bericht herunterladen",
+      "report_name": "uebertragung",
+      "reporting": "Bericht: {n} {n|Datei|Dateien}…",
+      "col_file": "Datei",
+      "col_result": "Ergebnis",
+      "col_time": "Wann",
+      "match": "korrekt",
+      "refused": "abgelehnt",
+      "repeated": "schon vorhanden",
+      "checking": "wird geprüft",
+      "now": "jetzt",
+      "why_mismatch": "unterwegs verändert, muss noch einmal gesendet werden",
+      "why_missing": "kam ohne Prüfsumme",
+      "why_repeated": "dieselbe Datei gibt es als {name}",
+      "by": "Absender: {name}",
+      "none": "Hierher wurde noch keine Datei gesendet",
+      "none_text": "Jede gesendete Datei erscheint hier mit dem Ergebnis der Prüfung.",
+      "none_refused": "Keine Datei wurde abgelehnt",
+      "r_file": "Datei",
+      "r_result": "Ergebnis",
+      "r_why": "Erklärung",
+      "r_time": "Zeit (UTC)",
+      "r_size": "Größe in Byte",
+      "r_sender": "Absender",
+      "r_source": "Kennung in der Quelle",
+      "r_algorithm": "Art der Prüfsumme",
+      "r_claimed": "Prüfsumme des Absenders",
+      "r_computed": "Auf dem Server berechnete Prüfsumme",
+      "r_part": "Teil der Datei",
+      "damaged_title": "Abgelehnte Datei im Bucket {bucket}",
+      "damaged_text": "{name} wurde unterwegs verändert und nicht gespeichert. Die Datei muss noch einmal gesendet werden.",
+      "damaged_open": "Ansehen"
+    },
+    "checks": {
+      "title": "Prüfung der Dateien",
+      "hint": "Ob eine Datei so ankommt, wie sie gesendet wurde.",
+      "optional": "wenn das Programm eine Prüfsumme angibt",
+      "required": "jede Datei braucht eine Prüfsumme",
+      "once": "dieselbe Datei nur einmal",
+      "require": "Nur Dateien mit Prüfsumme annehmen",
+      "require_text": "Eine Datei ohne Prüfsumme oder eine unterwegs veränderte wird nicht gespeichert. Jede gesendete Datei steht im Reiter Übertragung.",
+      "require_note": "Programme ohne Prüfsumme können hier nicht mehr speichern. Das Senden von dieser Seite funktioniert weiter.",
+      "same": "Keine Datei annehmen, die schon hier ist",
+      "same_text": "Es zählt der Inhalt, nicht der Name. Der Absender erfährt, unter welchem Namen die Datei schon hier ist.",
+      "headers": "Ein Programm gibt die Prüfsumme in einem dieser Header an:",
+      "source_id": "Wenn jede Datei eine Prüfsumme braucht, wird dieselbe Quelldatei nur einmal gespeichert, sofern das Programm ihre Kennung angibt:",
+      "parts": "Bei Dateien in Teilen kann die Prüfsumme bei jedem Teil stehen oder eine für die ganze Datei.",
+      "met": "Jemand hat inzwischen die Prüfung der Dateien geändert.",
+      "met_line": "{what}: {value}"
+    },
+    "sums": {
+      "title": "Prüfsummen älterer Dateien",
+      "left": "fehlen bei {n} {n|Datei|Dateien}, {size} zu lesen",
+      "running": "der Server berechnet sie, noch {size}",
+      "hint": "Dateien, die gespeichert wurden, bevor der Speicher sie festhielt.",
+      "start": "Berechnen",
+      "stop": "Anhalten",
+      "ask": "Prüfsummen älterer Dateien berechnen?",
+      "text": "Der Server liest {n} {n|Datei|Dateien} von der Platte, zusammen {size}.",
+      "where": "Das geschieht im Hintergrund und lässt der normalen Arbeit den Vortritt. Sie können es anhalten und fortsetzen."
     }
   },
   "data_assessment": {

@@ -24369,7 +24369,8 @@
       "files": "Files",
       "access": "Access",
       "protection": "Protection",
-      "settings": "Settings"
+      "settings": "Settings",
+      "transfers": "Transfers"
     },
     "kind": {
       "dicom": "Medical images (DICOM)",
@@ -24390,7 +24391,8 @@
       "off": "access is blocked",
       "silent": "node does not answer",
       "away": "unavailable for now",
-      "stopped": "storage not working"
+      "stopped": "storage not working",
+      "damaged": "files refused"
     },
     "size": {
       "used_of": "{used} of {limit}",
@@ -25202,7 +25204,12 @@
       "field_unknown": "This bucket has no field “{name}” any more. Open the file again.",
       "field_value": "The value in the field “{name}” does not fit it. Correct it and save again.",
       "description_too_long": "The description is too long. Make it shorter and save again.",
-      "fields_changed": "Somebody changed the fields in the meantime. Check the changes and save again."
+      "fields_changed": "Somebody changed the fields in the meantime. Check the changes and save again.",
+      "transfer_changed": "Somebody changed the checking of files in the meantime. Check the changes and save again.",
+      "already_stored": "The same file is already here.",
+      "already_stored_as": "The same file is already here as {name}.",
+      "file_damaged": "The file changed on the way and was not saved. Send it again.",
+      "checksum_missing": "This bucket takes only files with a checksum, and a browser computes it only on a page opened through https. Open the console at its https address."
     },
     "field": {
       "name": "name",
@@ -25392,6 +25399,75 @@
       "met_gone": "Removed field: {name}",
       "everywhere_done": "All buckets have the same fields now.",
       "not_everywhere": "The fields could not be changed in {n|the bucket|the buckets} {list}. Try again in {n|its|their} settings."
+    },
+    "sent": {
+      "what": "The server checks that a file arrived just as it was sent. A file changed on the way is not saved.",
+      "refused_so_far": "For now the list shows only refused files. Once every file must have a checksum, you will see all of them here.",
+      "require": "Require a checksum",
+      "search": "Search for a file",
+      "which": "Which files",
+      "all": "all",
+      "only_refused": "only refused",
+      "report": "Download the report",
+      "report_name": "transfers",
+      "reporting": "Report: {n} {n|file|files}…",
+      "col_file": "File",
+      "col_result": "Result",
+      "col_time": "When",
+      "match": "correct",
+      "refused": "refused",
+      "repeated": "already here",
+      "checking": "being checked",
+      "now": "now",
+      "why_mismatch": "changed on the way, it must be sent again",
+      "why_missing": "came without a checksum",
+      "why_repeated": "the same file is here as {name}",
+      "by": "sender: {name}",
+      "none": "Nobody has sent a file here yet",
+      "none_text": "Every file sent will appear here with the result of its check.",
+      "none_refused": "No file has been refused",
+      "r_file": "File",
+      "r_result": "Result",
+      "r_why": "Explanation",
+      "r_time": "Time (UTC)",
+      "r_size": "Size in bytes",
+      "r_sender": "Sender",
+      "r_source": "Identifier in the source",
+      "r_algorithm": "Kind of checksum",
+      "r_claimed": "Checksum of the sender",
+      "r_computed": "Checksum computed on the server",
+      "r_part": "Part of the file",
+      "damaged_title": "A file was refused in the bucket {bucket}",
+      "damaged_text": "{name} changed on the way and was not saved. It must be sent again.",
+      "damaged_open": "See"
+    },
+    "checks": {
+      "title": "Checking of files",
+      "hint": "Whether a file arrived just as it was sent.",
+      "optional": "when the program gives a checksum",
+      "required": "every file must have a checksum",
+      "once": "the same file only once",
+      "require": "Take only files with a checksum",
+      "require_text": "A file without a checksum or changed on the way is not saved. Every file sent is shown in the tab Transfers.",
+      "require_note": "Programs that give no checksum will no longer be able to save here. Sending from this page keeps working.",
+      "same": "Do not take a file that is already here",
+      "same_text": "The content counts, not the name. The sender learns under what name the file is already here.",
+      "headers": "A program gives the checksum in one of these headers:",
+      "source_id": "When every file must have a checksum, the same source file is saved only once if the program gives its identifier:",
+      "parts": "A file sent in parts may have a checksum with every part or one for the whole file.",
+      "met": "Somebody changed the checking of files in the meantime.",
+      "met_line": "{what}: {value}"
+    },
+    "sums": {
+      "title": "Checksums of older files",
+      "left": "missing for {n} {n|file|files}, {size} to read",
+      "running": "the server is computing them, {size} left",
+      "hint": "Files saved before the store began to keep them.",
+      "start": "Compute",
+      "stop": "Stop",
+      "ask": "Compute the checksums of older files?",
+      "text": "The server will read {n} {n|file|files} from the disk, {size} together.",
+      "where": "It does so in the background and gives way to ordinary work. You can stop it and go on later."
     }
   },
   "data_assessment": {

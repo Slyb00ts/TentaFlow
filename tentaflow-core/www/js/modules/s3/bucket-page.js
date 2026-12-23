@@ -7,13 +7,14 @@ import { SECTIONS } from '/js/modules/s3/routes.js';
 import { roomText, stateOf } from '/js/modules/s3/bucket-model.js';
 import { bucketNote, stateChip } from '/js/modules/s3/buckets.js';
 import { filesSection } from '/js/modules/s3/files.js';
+import { sentSection } from '/js/modules/s3/sent.js';
 import { accessSection, openRepair } from '/js/modules/s3/access.js';
 import { protectionSection } from '/js/modules/s3/protection.js';
 import { settingsSection } from '/js/modules/s3/settings.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
 import { btn, errorBox, esc } from '/js/modules/s3/ui.js';
 
-const DRAW = { files: filesSection, access: accessSection, protection: protectionSection, settings: settingsSection };
+const DRAW = { files: filesSection, transfers: sentSection, access: accessSection, protection: protectionSection, settings: settingsSection };
 
 /** `{ rights, manage }`: what this person may do in a bucket now. */
 export async function readRights(ctx, name) {

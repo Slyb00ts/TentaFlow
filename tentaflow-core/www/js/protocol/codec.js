@@ -11836,6 +11836,18 @@ export const encode = {
   s3BucketFieldsSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketFieldsSetRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::BucketTransferSetRequest
+  s3BucketTransferSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketTransferSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::TransferListRequest
+  s3TransferListRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3TransferListRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketSumsRequest
+  s3BucketSumsRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketSumsRequest, payload, correlationId, sequence);
+  },
   // wire: S3Body::BucketAccessGetRequest
   s3BucketAccessGetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketAccessGetRequest, payload, correlationId, sequence);

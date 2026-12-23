@@ -129,6 +129,10 @@ export function createApi(instanceId) {
     find: (query, limit, after = null) => ask('ObjectSearch', { query, limit, after }, SLOW),
     /** How the description of a file changed, the newest first. */
     described: async (bucket, key) => (await ask('ObjectDescribed', { bucket, key })).changes,
+    /** The files sent to a bucket and what came of them, the newest first, `{ transfers, checking, next }`. */
+    sent: (bucket, fields) => ask('TransferList', { bucket, ...fields }, SLOW),
+    /** The files of a bucket whose SHA-256 is not known, `{ files, bytes, running }`. */
+    unsummed: (bucket) => ask('BucketSums', { bucket, run: null }),
     keys: async () => (await ask('KeyList')).keys,
     presign: async (bucket, key, fields) => ask('ObjectPresign', {
       bucket, key, operation: 'download', versionId: null, uploadId: null, partNumbers: [], contentType: null, downloadName: null, ttlSecs: 60, origin: null, ...fields,

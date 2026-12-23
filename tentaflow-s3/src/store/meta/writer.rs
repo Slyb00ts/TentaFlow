@@ -8,7 +8,8 @@ use tokio::sync::oneshot;
 use super::{
     cbor_de, cbor_ser, class_columns, load_config, load_policy, object_id, part_from_row,
     upload_from_row, Classified, DataRef, DeleteResult, Deletion, Expects, ObjectRecord,
-    PartRecord, PutResult, RetentionChange, UploadRecord, VersionSet, WriteCond, UPLOAD_COLS,
+    PartRecord, PutResult, RetentionChange, UploadRecord, VersionSet, WriteCond, PART_COLS,
+    UPLOAD_COLS,
 };
 use crate::error::{Error, Result};
 use crate::platform::AuditEvent;
@@ -24,6 +25,7 @@ use crate::store::lock::{
 use crate::store::quota::Usage;
 use crate::store::security::{BucketEncryption, PublicAccessBlock};
 use crate::store::sse::SseRecord;
+use crate::store::transfer::{self, Outcome, Transfer, TransferRules};
 use crate::store::volume::{now_ms, random_hex};
 
 const MAX_BATCH: usize = 256;
@@ -63,6 +65,8 @@ pub enum ConfigChange {
     PublicAccessBlock(Option<PublicAccessBlock>),
     /// What the files are described with (validated by the caller).
     Fields(Option<Vec<Field>>),
+    /// What the bucket asks of those who send files.
+    Transfer(Option<TransferRules>),
 }
 
 /// What a settings change is for. The writer checks it in the transaction
@@ -190,6 +194,15 @@ pub(super) enum Op {
         expects: Option<Expects>,
     },
     Classify(Vec<Classified>),
+    NoteTransfer(Transfer, Option<AuditEvent>),
+    ForgetTransfers(i64),
+    SumEverything(bool),
+    SumsDone(i64),
+    Summed {
+        key: String,
+        seq: i64,
+        sha256: String,
+    },
     /// Begins to write down what changes, for the one who holds the token.
     /// Changes written down before are dropped.
     Follow(String),
@@ -679,6 +692,48 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
             }
             Ok(OpResult::Done)
         }
+        Op::NoteTransfer(line, audit) => {
+            transfer::write(tx, &line)?;
+            if let Some(ev) = audit {
+                write_audit(tx, &ev, now)?;
+            }
+            Ok(OpResult::Done)
+        }
+        Op::ForgetTransfers(before) => {
+            // Lines are written in the order of time.
+            let first: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM transfers WHERE time_ms >= ?1 ORDER BY id LIMIT 1",
+                    [before],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            tx.execute(
+                "DELETE FROM transfers WHERE id < ?1",
+                [first.unwrap_or(i64::MAX)],
+            )?;
+            Ok(OpResult::Done)
+        }
+        Op::SumEverything(on) => {
+            tx.execute("UPDATE summing SET everything = ?1 WHERE id = 1", [on])?;
+            Ok(OpResult::Done)
+        }
+        Op::SumsDone(seq) => {
+            if transfer::next_unsummed(tx, seq)?.is_none() {
+                tx.execute("UPDATE summing SET everything = 0 WHERE id = 1", [])?;
+            }
+            Ok(OpResult::Done)
+        }
+        Op::Summed { key, seq, sha256 } => {
+            let said = tx.execute(
+                "UPDATE versions SET sha256 = ?3 WHERE key = ?1 AND seq = ?2 AND sha256 IS NULL",
+                params![key, seq, sha256],
+            )?;
+            if said > 0 {
+                touch(&key, seq);
+            }
+            Ok(OpResult::Done)
+        }
         Op::Follow(token) => {
             tx.execute("DELETE FROM changed", [])?;
             tx.execute(
@@ -763,8 +818,8 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                 )
                 .optional()?;
             tx.execute(
-                "INSERT OR REPLACE INTO parts (upload_id, part_number, size, etag, checksum_value, tmp_path, uploaded_ms) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                "INSERT OR REPLACE INTO parts (upload_id, part_number, size, etag, checksum_value, tmp_path, uploaded_ms, claimed) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     upload_id,
                     part.part_number,
@@ -772,7 +827,8 @@ fn apply(tx: &Transaction<'_>, op: Op, seq: &mut i64) -> Result<OpResult> {
                     part.etag,
                     part.checksum_value,
                     part.file_name,
-                    part.uploaded_ms
+                    part.uploaded_ms,
+                    part.claimed
                 ],
             )?;
             let delta = part.size as i64 - old.as_ref().map(|o| o.1).unwrap_or(0);
@@ -852,10 +908,9 @@ fn upload_state(tx: &Transaction<'_>, upload_id: &str, want: i64) -> Result<()> 
 }
 
 fn list_parts(tx: &Transaction<'_>, upload_id: &str) -> Result<Vec<PartRecord>> {
-    let mut st = tx.prepare_cached(
-        "SELECT part_number, size, etag, checksum_value, tmp_path, uploaded_ms FROM parts \
-         WHERE upload_id = ?1 ORDER BY part_number",
-    )?;
+    let mut st = tx.prepare_cached(&format!(
+        "SELECT {PART_COLS} FROM parts WHERE upload_id = ?1 ORDER BY part_number"
+    ))?;
     let rows = st.query_map([upload_id], part_from_row)?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -948,6 +1003,7 @@ fn check_config(tx: &Transaction<'_>, change: &ConfigChange, cond: &ConfigCond) 
                     ConfigChange::Lifecycle(_) => super::revision(&cfg.lifecycle),
                     ConfigChange::Cors(_) => super::revision(&cfg.cors),
                     ConfigChange::Fields(_) => super::revision(&cfg.fields),
+                    ConfigChange::Transfer(_) => super::revision(&cfg.transfer),
                     _ => return Err(Error::Internal("a revision of a part that has none".into())),
                 }
         }
@@ -1327,9 +1383,9 @@ fn insert_version(
          data_id, segments, content_type, content_encoding, content_disposition, content_language, cache_control, \
          expires, user_meta, storage_class, checksum_alg, checksum_type, checksum_value, part_checksums, \
          lock_mode, lock_until_ms, legal_hold, tags, sse_mode, sse_wrapped_dek, sse_kek_id, sse_c_key_hmac, \
-         sse_parts, written_by, object_id, kind, packing, doubt, sha256) \
+         sse_parts, written_by, object_id, kind, packing, doubt, sha256, source_id) \
          VALUES (?1, ?2, ?3, 0, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)",
+         ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37)",
     )?
     .execute(params![
         rec.key,
@@ -1368,6 +1424,7 @@ fn insert_version(
         packing,
         doubt,
         rec.sha256,
+        transfer::source_id(&rec.meta),
     ])?;
     tx.prepare_cached(
         "UPDATE stats SET versions = versions + 1, version_bytes = version_bytes + ?1 WHERE id = 1",
@@ -1573,6 +1630,19 @@ fn put(
 ) -> Result<PutResult> {
     let cfg = load_config(tx)?;
     check_cond(tx, &rec.key, cond)?;
+    let rules = cfg.transfer();
+    if !origin.in_place {
+        // Asked before the data came as well; the rules or the files may have
+        // changed since.
+        if rules.checksum_required && origin.checked.is_none() {
+            return Err(Error::ChecksumMissing);
+        }
+        let source_id = transfer::source_id(&rec.meta);
+        let there = transfer::repeated(tx, &rules, source_id, rec.sha256.as_deref())?;
+        if let Some(there) = there {
+            return Err(Error::AlreadyStored(Box::new(there)));
+        }
+    }
     let (retention, hold) = resolve_lock(&cfg, lock, now)?;
     let object = object_id(tx, &rec.key)?.or_else(|| rec.data_id.clone());
     let before = current_meta(tx, &rec.key)?;
@@ -1611,6 +1681,24 @@ fn put(
         described.unwrap_or_default(),
         now,
     )?;
+    if let Some(checked) = origin.checked.as_ref().filter(|_| rules.checksum_required) {
+        let line = Transfer {
+            id: 0,
+            time_ms: now,
+            key: rec.key.clone(),
+            size: Some(rec.size),
+            outcome: Outcome::Match,
+            algorithm: Some(checked.algorithm.to_string()),
+            claimed: Some(checked.claimed.clone()),
+            computed: None,
+            source_id: transfer::source_id(&rec.meta).map(str::to_string),
+            actor: origin.actor.clone(),
+            part: None,
+            version_id: Some(rec.version_id.clone()),
+            stored_as: None,
+        };
+        transfer::write(tx, &line)?;
+    }
     emit(
         tx,
         origin.created_kind(),
@@ -1910,6 +1998,12 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
         .map(serde_json::to_string)
         .transpose()
         .map_err(ser)?;
+    let transfer = cfg
+        .transfer
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(ser)?;
     let principals = cfg
         .policy
         .as_ref()
@@ -1919,7 +2013,7 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
     tx.execute(
         "UPDATE bucket_config SET versioning = ?1, object_lock = ?2, default_retention = ?3, tags = ?4, \
          lifecycle = ?5, cors = ?6, events = ?7, encryption = ?8, policy = ?9, public_access_block = ?10, \
-         policy_principals = ?11, fields = ?12 WHERE id = 1",
+         policy_principals = ?11, fields = ?12, transfer = ?13 WHERE id = 1",
         params![
             cfg.versioning.as_str(),
             cfg.object_lock as i64,
@@ -1932,7 +2026,8 @@ fn store_config(tx: &Transaction<'_>, cfg: &BucketConfig) -> Result<()> {
             cfg.policy.as_ref().map(|p| p.text.as_str()),
             pab,
             principals,
-            fields
+            fields,
+            transfer
         ],
     )?;
     Ok(())
@@ -1996,6 +2091,16 @@ fn set_config(tx: &Transaction<'_>, change: ConfigChange) -> Result<BucketConfig
         ConfigChange::Policy(_) => unreachable!("handled above"),
         ConfigChange::PublicAccessBlock(p) => cfg.public_access_block = p,
         ConfigChange::Fields(f) => cfg.fields = f,
+        ConfigChange::Transfer(t) => {
+            cfg.transfer = t;
+            // Only this rule looks a file up by its content.
+            tx.execute_batch(if cfg.transfer().refuse_same_content {
+                "CREATE INDEX IF NOT EXISTS versions_content ON versions(sha256) \
+                 WHERE sha256 IS NOT NULL"
+            } else {
+                "DROP INDEX IF EXISTS versions_content"
+            })?;
+        }
     }
     store_config(tx, &cfg)?;
     Ok(cfg)
