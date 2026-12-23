@@ -340,6 +340,9 @@ impl MeshCommandExecutor {
                     match crate::services::config_bundle::export_bundle(
                         &ctx.db,
                         &self.local_node_id,
+                        crate::services::org::DEFAULT_ORG_ID,
+                        // The administrator of a paired server.
+                        &|_, _| true,
                     ) {
                         Ok(exported) => {
                             let table_counts = exported
@@ -651,6 +654,7 @@ impl MeshCommandExecutor {
                 max_concurrent,
                 timeout_ms,
                 restart_after_save,
+                cpu_cores,
             } => {
                 self.handle_service_update_remote(
                     service_id,
@@ -668,6 +672,7 @@ impl MeshCommandExecutor {
                     max_concurrent,
                     timeout_ms,
                     restart_after_save,
+                    cpu_cores,
                 )
                 .await
             }
@@ -1866,6 +1871,7 @@ impl MeshCommandExecutor {
         max_concurrent: Option<u32>,
         timeout_ms: Option<u32>,
         restart_after_save: bool,
+        cpu_cores: Option<u32>,
     ) -> CommandResponse {
         let actions = match self.service_action_ctx().await {
             Some(c) => c,
@@ -1887,6 +1893,7 @@ impl MeshCommandExecutor {
             paused,
             max_concurrent,
             timeout_ms,
+            cpu_cores,
         };
         // The same merge, validation and restart rule as the local handler.
         let applied = match crate::services::edit::apply_edit(

@@ -7,6 +7,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { openFormWindow } from '/js/lib/actions/form-window.js';
+import { serviceStop } from '/js/lib/failure-reason.js';
 import { checkProcessValue, processBody, processBodyLabels, processCommand, processDistinctLabels, processEditorLabels, processElementNames, processJson, processPlainError, processVerdictReason, processVerificationOrigin, processVerificationSentence, processStartEntryLabels, processStatusLabel, processUnusedDeclarations } from './bpmn.js';
 import '/js/components/tf-code-editor.js';
 import '/js/components/tf-select.js';
@@ -462,6 +463,8 @@ function isMappingFailure(incident) {
 
 export function processIncidentText(incident) {
   if (isMappingFailure(incident)) return text('incident_mapping_failed');
+  const service = serviceStop(incident.message);
+  if (service) return service;
   if (INCIDENT_TEXT_KEYS[incident.code]) return text(INCIDENT_TEXT_KEYS[incident.code]);
   if (incident.code === 'TIMER_ERROR') return text('incident_timer_error', { reason: incident.message });
   if (incident.code === 'INCLUSIVE_GATEWAY_ERROR') return `${text('incident_inclusive_gateway_error')} ${text('incident_inclusive_guidance')}`;

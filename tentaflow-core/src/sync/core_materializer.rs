@@ -145,6 +145,9 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             // order (`key_merged` in `apply_core_operation`).
             | CoreSyncResourceKind::S3Bucket
             | CoreSyncResourceKind::S3AccessKey
+            // An administrator changes a service or a schedule from any node.
+            | CoreSyncResourceKind::ExternalService
+            | CoreSyncResourceKind::ScheduledJob
             // A cluster is edited from any node in it, and removing a member is
             // a revocation - LWW makes the Delete tombstone win over an older
             // add that arrived the long way round.
@@ -484,6 +487,8 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
             applied.unwrap_or(0)
         }
         CoreSyncResourceKind::S3AccessKey => apply_s3_access_key(&tx, operation, newest)?,
+        CoreSyncResourceKind::ExternalService => apply_external_service(&tx, operation)?,
+        CoreSyncResourceKind::ScheduledJob => apply_scheduled_job(&tx, operation)?,
         CoreSyncResourceKind::Cluster => apply_cluster(&tx, operation)?,
         CoreSyncResourceKind::ClusterMember => apply_cluster_member(&tx, operation)?,
         CoreSyncResourceKind::ProviderAccount => apply_provider_account(&tx, operation)?,
@@ -5780,6 +5785,56 @@ fn apply_bus_bridge(
             .map_err(sql_error)
         }
     }
+}
+
+/// Materializes a replicated `core.external_service` op. A row of a kind this
+/// version does not know is kept as it came and cannot be called.
+fn apply_external_service(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    use crate::db::repository::external_services::{remove_tx, upsert_tx, DbExternalService};
+    let row: DbExternalService = serde_json::from_str(&field_string(operation, "row_json")?)
+        .map_err(|e| SyncLedgerError::Runtime(format!("invalid external_service payload: {e}")))?;
+    if row.service_id != operation.body.resource_id {
+        return Err(SyncLedgerError::Runtime("external_service id mismatch".to_string()));
+    }
+    if operation.body.action != ActionType::Delete
+        && crate::db::repository::erasures::org_is_deleted_tx(tx, &row.org_id).map_err(sql_error)?
+    {
+        return Ok(0);
+    }
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => upsert_tx(tx, &row),
+        ActionType::Delete => remove_tx(tx, &row.service_id),
+    }
+    .map(|()| 1)
+    .map_err(|e| store_error("external_service apply", e))
+}
+
+/// Materializes a replicated `core.scheduled_job` op. A kind of action this
+/// version does not know is kept as it came; its runs fail here.
+fn apply_scheduled_job(
+    tx: &rusqlite::Transaction<'_>,
+    operation: &SyncOperation,
+) -> LedgerResult<usize> {
+    use crate::scheduler::store::{apply_tx, remove_tx, ScheduledJob};
+    let job: ScheduledJob = serde_json::from_str(&field_string(operation, "row_json")?)
+        .map_err(|e| SyncLedgerError::Runtime(format!("invalid scheduled_job payload: {e}")))?;
+    if job.id != operation.body.resource_id {
+        return Err(SyncLedgerError::Runtime("scheduled_job id mismatch".to_string()));
+    }
+    if operation.body.action != ActionType::Delete
+        && crate::db::repository::erasures::org_is_deleted_tx(tx, job.org_id()).map_err(sql_error)?
+    {
+        return Ok(0);
+    }
+    match operation.body.action {
+        ActionType::Insert | ActionType::Update => apply_tx(tx, &job),
+        ActionType::Delete => remove_tx(tx, &job.id),
+    }
+    .map(|()| 1)
+    .map_err(|e| store_error("scheduled_job apply", e))
 }
 
 /// Whether this node keeps the rows of S3 instance `instance_id`: the

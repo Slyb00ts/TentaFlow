@@ -26,21 +26,35 @@
 //
 // Not to be confused with Project Studio's `environments.rs` (test-runner
 // target environments) - a different, unrelated concept.
+//
+//   items.rs       the parts that are not rows of the flow tables
+//   references.rs  what the blocks of a flow point at
+//   compare.rs     differences between two settings documents
+//   preview.rs     what an import would change here, and what is left to do
 // =============================================================================
 
-use std::collections::{BTreeMap, HashSet};
+pub mod compare;
+pub mod items;
+pub mod preview;
+pub mod references;
+
+use std::collections::HashSet;
 
 use anyhow::Result;
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use tentaflow_protocol::environment::NodeEnvironment;
 
-use crate::db::models::{DbFlow, DbFlowModelBinding, DbModelAlias};
+use self::items::{Item, MayRead};
+use self::references::{Known, Named, Settings};
+use crate::db::models::{DbFlow, DbFlowModelBinding, DbModelAlias, FlowParams};
 use crate::db::{repository, DbPool};
 
-pub const FORMAT_VERSION: u32 = 1;
+/// 2 added `items`. A build that knows only 1 refuses such a bundle, instead of
+/// importing the flows and leaving out their topics and services in silence.
+pub const FORMAT_VERSION: u32 = 2;
+const OLDEST_FORMAT_VERSION: u32 = 1;
 
 /// `settings` keys eligible for the bundle. Empty today - the product's
 /// current cross-environment-portable configuration lives entirely in
@@ -59,6 +73,14 @@ pub struct ConfigBundle {
     pub flow_model_bindings: Vec<DbFlowModelBinding>,
     pub model_aliases: Vec<DbModelAlias>,
     pub settings: Vec<(String, String)>,
+    /// What people call the source server.
+    #[serde(default)]
+    pub source_name: String,
+    #[serde(default)]
+    pub items: Vec<Item>,
+    /// Names of the things the flows point at.
+    #[serde(default)]
+    pub names: Vec<Named>,
 }
 
 pub struct ExportedBundle {
@@ -69,10 +91,15 @@ pub struct ExportedBundle {
     pub table_counts: Vec<(String, u64)>,
 }
 
-/// Builds the local node's current config bundle. `is_system` flows
+/// The configuration of this node as a bundle carries it. `is_system` flows
 /// (platform-seeded, non-editable) are excluded - they are reseeded from the
 /// binary itself on every node, not something a pull should ever overwrite.
-pub fn export_bundle(pool: &DbPool, local_node_id: &str) -> Result<ExportedBundle> {
+fn read_bundle(
+    pool: &DbPool,
+    local_node_id: &str,
+    org_id: &str,
+    may_read: MayRead<'_>,
+) -> Result<ConfigBundle> {
     let flows: Vec<DbFlow> = repository::list_flows(pool, 0, i64::MAX)?
         .into_iter()
         .filter(|f| !f.is_system)
@@ -82,21 +109,43 @@ pub fn export_bundle(pool: &DbPool, local_node_id: &str) -> Result<ExportedBundl
         .into_iter()
         .filter(|b| flow_ids.contains(b.flow_id.as_str()))
         .collect();
-    let model_aliases = repository::list_model_aliases(pool)?;
-    let settings = export_allowlisted_settings(pool)?;
-
-    let bundle = ConfigBundle {
+    let hostname = crate::mesh::node_info_collector::local_hostname();
+    Ok(ConfigBundle {
         format_version: FORMAT_VERSION,
         source_node_id: local_node_id.to_string(),
         source_environment: crate::services::environment::get_node_environment(pool),
         exported_at: chrono::Utc::now().to_rfc3339(),
         flows,
         flow_model_bindings,
-        model_aliases,
-        settings,
-    };
+        model_aliases: repository::list_model_aliases(pool)?,
+        settings: export_allowlisted_settings(pool)?,
+        source_name: Some(hostname)
+            .filter(|name| name != "unknown")
+            .unwrap_or_default(),
+        items: items::collect(pool, org_id, may_read)?,
+        names: Vec::new(),
+    })
+}
 
-    let table_counts = vec![
+/// Builds the local node's current config bundle, with the parts of the
+/// organization `org_id` that `may_read` allows.
+pub fn export_bundle(
+    pool: &DbPool,
+    local_node_id: &str,
+    org_id: &str,
+    may_read: MayRead<'_>,
+) -> Result<ExportedBundle> {
+    let mut bundle = read_bundle(pool, local_node_id, org_id, may_read)?;
+    let settings = Settings::read(pool)?;
+    let known = Known::read(pool, org_id, &[], &bundle.items, &HashSet::new())?;
+    bundle.names = known.names_of(
+        bundle
+            .flows
+            .iter()
+            .flat_map(|flow| settings.of_flow(&flow.flow_json)),
+    );
+
+    let mut table_counts = vec![
         ("flows".to_string(), bundle.flows.len() as u64),
         (
             "flow_model_bindings".to_string(),
@@ -108,6 +157,10 @@ pub fn export_bundle(pool: &DbPool, local_node_id: &str) -> Result<ExportedBundl
         ),
         ("settings".to_string(), bundle.settings.len() as u64),
     ];
+    for kind in items::KINDS {
+        let count = bundle.items.iter().filter(|item| item.kind == kind).count();
+        table_counts.push((kind.to_string(), count as u64));
+    }
 
     let archive_bytes = serde_json::to_vec(&bundle)?;
     let manifest_sha256 = sha256_hex(&archive_bytes);
@@ -165,10 +218,11 @@ fn sha256_hex(bytes: &[u8]) -> String {
 pub fn parse_bundle(archive_bytes: &[u8]) -> Result<ConfigBundle> {
     let bundle: ConfigBundle = serde_json::from_slice(archive_bytes)
         .map_err(|e| anyhow::anyhow!("invalid config bundle: {e}"))?;
-    if bundle.format_version != FORMAT_VERSION {
+    if !(OLDEST_FORMAT_VERSION..=FORMAT_VERSION).contains(&bundle.format_version) {
         anyhow::bail!(
-            "unsupported config bundle format_version: {} (this build supports {})",
+            "unsupported config bundle format_version: {} (this build supports {} to {})",
             bundle.format_version,
+            OLDEST_FORMAT_VERSION,
             FORMAT_VERSION
         );
     }
@@ -176,324 +230,98 @@ pub fn parse_bundle(archive_bytes: &[u8]) -> Result<ConfigBundle> {
 }
 
 // =============================================================================
-// Diff - what `ImportApply` would change, computed BEFORE anything is written.
+// Import - each row on its own: the parts of a bundle live in different stores,
+// so there is no transaction around all of them. `dispatch/environment_import.rs`
+// writes the rest.
 // =============================================================================
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiffEntry {
-    pub table: String,
-    pub resource_id: String,
-    pub label: String,
-}
-
-impl DiffEntry {
-    /// The `"table:resource_id"` key `ImportApply.selected_resource_keys`
-    /// selects entries by.
-    pub fn selection_key(&self) -> String {
-        format!("{}:{}", self.table, self.resource_id)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ImportPreviewDiff {
-    pub from_environment: NodeEnvironment,
-    pub to_environment: NodeEnvironment,
-    pub added: Vec<DiffEntry>,
-    pub changed: Vec<DiffEntry>,
-    pub skipped: Vec<DiffEntry>,
-    pub flows_count: u32,
-    pub settings_count: u32,
-    pub aliases_count: u32,
-}
-
-/// Computes the diff between a donor bundle and the local DB. Pure read-only -
-/// callers must gate the "apply" step on `confirm_environment_name` when
-/// `to_environment` outranks `from_environment` (D-Z12.8), independently of
-/// what this function returns.
-pub fn diff_bundle(pool: &DbPool, donor: &ConfigBundle) -> Result<ImportPreviewDiff> {
-    let local_environment = crate::services::environment::get_node_environment(pool);
-    let mut added = Vec::new();
-    let mut changed = Vec::new();
-    let mut skipped = Vec::new();
-
-    let existing_flows = repository::list_flows(pool, 0, i64::MAX)?;
-    for f in &donor.flows {
-        match existing_flows.iter().find(|e| e.id == f.id) {
-            None => added.push(DiffEntry {
-                table: "flows".to_string(),
-                resource_id: f.id.clone(),
-                label: f.name.clone(),
-            }),
-            Some(existing) if existing.flow_json != f.flow_json || existing.name != f.name => {
-                changed.push(DiffEntry {
-                    table: "flows".to_string(),
-                    resource_id: f.id.clone(),
-                    label: f.name.clone(),
-                })
-            }
-            Some(_) => {}
-        }
-    }
-
-    let existing_bindings = repository::list_flow_model_bindings(pool)?;
-    for b in &donor.flow_model_bindings {
-        match existing_bindings.iter().find(|e| e.id == b.id) {
-            None => added.push(DiffEntry {
-                table: "flow_model_bindings".to_string(),
-                resource_id: b.id.clone(),
-                label: b.model_pattern.clone(),
-            }),
-            Some(existing)
-                if existing.model_pattern != b.model_pattern || existing.priority != b.priority =>
-            {
-                changed.push(DiffEntry {
-                    table: "flow_model_bindings".to_string(),
-                    resource_id: b.id.clone(),
-                    label: b.model_pattern.clone(),
-                })
-            }
-            Some(_) => {}
-        }
-    }
-
-    let existing_aliases = repository::list_model_aliases(pool)?;
-    for a in &donor.model_aliases {
-        match existing_aliases.iter().find(|e| e.alias == a.alias) {
-            None => added.push(DiffEntry {
-                table: "model_aliases".to_string(),
-                resource_id: a.alias.clone(),
-                label: a.alias.clone(),
-            }),
-            Some(existing)
-                if existing.target_model != a.target_model
-                    || existing.fallback_targets != a.fallback_targets
-                    || existing.strategy != a.strategy =>
-            {
-                changed.push(DiffEntry {
-                    table: "model_aliases".to_string(),
-                    resource_id: a.alias.clone(),
-                    label: a.alias.clone(),
-                })
-            }
-            Some(_) => {}
-        }
-    }
-
-    for (key, _) in &donor.settings {
-        // A setting arriving in the bundle is, by construction, already
-        // allowlisted at the SOURCE. Re-checked locally so a build running an
-        // older/newer allowlist fails CLOSED (skipped), never silently
-        // applies a key the local build no longer considers portable.
-        if SETTINGS_ALLOWLIST.contains(&key.as_str()) {
-            added.push(DiffEntry {
-                table: "settings".to_string(),
-                resource_id: key.clone(),
-                label: key.clone(),
-            });
-        } else {
-            skipped.push(DiffEntry {
-                table: "settings".to_string(),
-                resource_id: key.clone(),
-                label: key.clone(),
-            });
-        }
-    }
-
-    Ok(ImportPreviewDiff {
-        from_environment: donor.source_environment,
-        to_environment: local_environment,
-        flows_count: donor.flows.len() as u32,
-        settings_count: donor.settings.len() as u32,
-        aliases_count: donor.model_aliases.len() as u32,
-        added,
-        changed,
-        skipped,
-    })
-}
-
-// =============================================================================
-// Apply - the only function that writes to the local DB.
-// =============================================================================
-
-pub struct ApplyResult {
-    pub imported_count: u32,
-}
-
-/// Applies the SELECTED entries of a donor bundle. `selected_resource_keys`
-/// are `DiffEntry::selection_key()` values - anything not selected is
-/// skipped, there is no "select all by default" semantics (matches the wire
-/// contract, `EnvironmentImportApplyRequest::selected_resource_keys`).
+/// Writes one flow under its own id. The flow it replaces goes to its history.
 ///
-/// Flow import goes through the SAME structural validation (R1-R8) a manual
-/// flow save does (`flow_engine::validation::validate`) before it ever
-/// reaches SQLite. `registry` being unavailable is a hard error, never a
-/// silent skip: a blind `INSERT` of donor flow JSON with no R1-R8 check would
+/// It goes through the SAME structural validation (R1-R8) a manual flow save
+/// does (`flow_engine::validation::validate`). `registry` being unavailable is
+/// a hard error, never a silent skip: a blind `INSERT` of donor flow JSON would
 /// let a malformed or malicious DAG land in `flows` unvalidated.
-pub fn apply_bundle(
+pub fn import_flow(
     pool: &DbPool,
-    donor: &ConfigBundle,
-    selected_resource_keys: &[String],
+    flow: &DbFlow,
     registry: Option<&crate::flow_engine::node_adapter::AdapterRegistry>,
-) -> Result<ApplyResult> {
-    let selected: HashSet<&str> = selected_resource_keys.iter().map(|s| s.as_str()).collect();
-    let mut imported = 0u32;
+    user_id: Option<&str>,
+) -> Result<()> {
+    let registry = registry.ok_or_else(|| anyhow::anyhow!("the flow cannot be checked"))?;
+    let parsed = serde_json::from_str(&flow.flow_json)?;
+    crate::flow_engine::validation::validate(&parsed, registry)
+        .map_err(|error| anyhow::anyhow!("import.flow_invalid: {error}"))?;
+    let here = repository::get_flow(pool, &flow.id)?;
+    let params = FlowParams {
+        name: &flow.name,
+        description: flow.description.as_deref(),
+        is_default: here.as_ref().is_some_and(|here| here.is_default),
+        service_type: flow.service_type.as_deref(),
+        flow_json: &flow.flow_json,
+        status: &flow.status,
+        // The name a flow is offered under is this server's own: another flow
+        // or model here may carry the one of the source.
+        published_model_name: here
+            .as_ref()
+            .and_then(|here| here.published_model_name.as_deref()),
+        actor_user_id: user_id,
+    };
+    match &here {
+        Some(here) if here.is_system => anyhow::bail!("import.system"),
+        Some(here) if here.is_default && flow.status != "active" => {
+            anyhow::bail!("import.default_flow")
+        }
+        Some(here) => {
+            repository::update_flow_with_snapshot(pool, &flow.id, here.version, &params, user_id)
+        }
+        None => repository::create_flow_as(pool, &flow.id, &params),
+    }
+}
 
+pub fn import_binding(pool: &DbPool, b: &DbFlowModelBinding) -> Result<()> {
+    let flow = repository::get_flow(pool, &b.flow_id)?;
+    anyhow::ensure!(flow.is_some(), "import.flow_first");
     let mut conn = pool
         .write()
         .map_err(|e| anyhow::anyhow!("db write lock: {e}"))?;
     let tx = conn.transaction()?;
-
-    for f in &donor.flows {
-        let key = format!("flows:{}", f.id);
-        if !selected.contains(key.as_str()) {
-            continue;
-        }
-        let reg = registry.ok_or_else(|| {
-            anyhow::anyhow!(
-                "flow '{}' cannot be imported: adapter registry unavailable, refusing an \
-                 unvalidated INSERT",
-                f.id
-            )
-        })?;
-        let parsed: crate::flow_engine::types::FlowDefinition = serde_json::from_str(&f.flow_json)
-            .map_err(|e| anyhow::anyhow!("flow '{}' has invalid flow_json: {e}", f.id))?;
-        crate::flow_engine::validation::validate(&parsed, reg)
-            .map_err(|e| anyhow::anyhow!("flow '{}' failed structural validation: {e}", f.id))?;
-        let existed = tx
-            .query_row(
-                "SELECT 1 FROM flows WHERE id = ?1",
-                rusqlite::params![f.id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        tx.execute(
-            "INSERT INTO flows (id, name, description, version, is_default, service_type, flow_json, status, published_model_name) \
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, NULL) \
-             ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, \
-                 version = excluded.version, service_type = excluded.service_type, \
-                 flow_json = excluded.flow_json, status = excluded.status, updated_at = datetime('now')",
-            rusqlite::params![
-                f.id,
-                f.name,
-                f.description,
-                f.version,
-                f.service_type,
-                f.flow_json,
-                f.status,
-            ],
-        )?;
-        // Every column the INSERT above wrote travels with the capture. The
-        // status matters most: a flow the importing node demoted to a draft
-        // must not become active again on the nodes that replicate it.
-        use crate::sync::ledger::FieldValue;
-        let optional = |v: &Option<String>| v.clone().map_or(FieldValue::Null, FieldValue::String);
-        let mut changed_fields = BTreeMap::new();
-        changed_fields.insert("name".to_string(), FieldValue::String(f.name.clone()));
-        changed_fields.insert("description".to_string(), optional(&f.description));
-        changed_fields.insert("service_type".to_string(), optional(&f.service_type));
-        changed_fields.insert(
-            "flow_json".to_string(),
-            FieldValue::String(f.flow_json.clone()),
-        );
-        changed_fields.insert("status".to_string(), FieldValue::String(f.status.clone()));
-        repository::record_core_capture_for_org_tx(
-            &tx,
-            crate::sync::core_registry::CoreSyncResourceKind::Flow,
-            crate::services::org::DEFAULT_ORG_ID,
-            f.id.clone(),
-            if existed {
-                crate::sync::runtime::SqlWriteAction::Update
-            } else {
-                crate::sync::runtime::SqlWriteAction::Insert
-            },
-            changed_fields,
-            None,
-        )?;
-        imported += 1;
-    }
-
-    for b in &donor.flow_model_bindings {
-        let key = format!("flow_model_bindings:{}", b.id);
-        if !selected.contains(key.as_str()) {
-            continue;
-        }
-        tx.execute(
-            "INSERT INTO flow_model_bindings (id, flow_id, model_pattern, priority) \
-             VALUES (?1, ?2, ?3, ?4) \
-             ON CONFLICT(id) DO UPDATE SET flow_id = excluded.flow_id, \
-                 model_pattern = excluded.model_pattern, priority = excluded.priority",
-            rusqlite::params![b.id, b.flow_id, b.model_pattern, b.priority],
-        )?;
-        // The whole row travels either way, and an insert is applied as an upsert.
-        repository::record_core_capture_for_org_tx(
-            &tx,
-            crate::sync::core_registry::CoreSyncResourceKind::FlowModelBinding,
-            crate::services::org::DEFAULT_ORG_ID,
-            b.id.clone(),
-            crate::sync::runtime::SqlWriteAction::Insert,
-            repository::flow_binding_changed_fields(&b.flow_id, &b.model_pattern, b.priority),
-            None,
-        )?;
-        imported += 1;
-    }
-
-    for a in &donor.model_aliases {
-        let key = format!("model_aliases:{}", a.alias);
-        if !selected.contains(key.as_str()) {
-            continue;
-        }
-        let existing_id: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM model_aliases WHERE alias = ?1",
-                rusqlite::params![a.alias],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match existing_id {
-            Some(id) => {
-                repository::update_model_alias_with_chain_check_tx(
-                    &tx,
-                    id,
-                    &a.alias,
-                    &a.target_model,
-                    a.is_active,
-                    a.fallback_targets.as_deref(),
-                    a.strategy.as_deref(),
-                )?;
-            }
-            None => {
-                repository::create_model_alias_with_chain_check_tx(
-                    &tx,
-                    &a.alias,
-                    &a.target_model,
-                    a.fallback_targets.as_deref(),
-                    a.strategy.as_deref(),
-                )?;
-            }
-        }
-        imported += 1;
-    }
-
-    for (setting_key, value) in &donor.settings {
-        let key = format!("settings:{}", setting_key);
-        if !selected.contains(key.as_str()) || !SETTINGS_ALLOWLIST.contains(&setting_key.as_str()) {
-            continue;
-        }
-        // Goes through the same chokepoint as every other settings write
-        // (`repository::set_setting`) rather than a raw `tx.execute` - a raw
-        // write here is a no-op difference TODAY (`SETTINGS_ALLOWLIST` is
-        // empty) but silently skips shared-setting fleet replication
-        // (`is_shared_setting_key`/`record_core_capture_tx`) the moment a key
-        // is added to the allowlist.
-        repository::set_setting_tx(&tx, setting_key, value)?;
-        imported += 1;
-    }
-
+    tx.execute(
+        "INSERT INTO flow_model_bindings (id, flow_id, model_pattern, priority) \
+         VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT(id) DO UPDATE SET flow_id = excluded.flow_id, \
+             model_pattern = excluded.model_pattern, priority = excluded.priority",
+        rusqlite::params![b.id, b.flow_id, b.model_pattern, b.priority],
+    )?;
+    // The whole row travels either way, and an insert is applied as an upsert.
+    repository::record_core_capture_for_org_tx(
+        &tx,
+        crate::sync::core_registry::CoreSyncResourceKind::FlowModelBinding,
+        crate::services::org::DEFAULT_ORG_ID,
+        b.id.clone(),
+        crate::sync::runtime::SqlWriteAction::Insert,
+        repository::flow_binding_changed_fields(&b.flow_id, &b.model_pattern, b.priority),
+        None,
+    )?;
     tx.commit()?;
-    Ok(ApplyResult {
-        imported_count: imported,
-    })
+    Ok(())
+}
+
+pub fn import_alias(pool: &DbPool, a: &DbModelAlias) -> Result<()> {
+    use crate::services::models::{create_alias, update_alias};
+    let (name, target) = (a.alias.as_str(), a.target_model.as_str());
+    let (strategy, fallbacks) = (a.strategy.as_deref(), a.fallback_targets.as_deref());
+    let here = repository::list_model_aliases(pool)?;
+    let id = match here.iter().find(|here| here.alias == name) {
+        Some(here) => here.id,
+        None => create_alias(pool, name, target, strategy, fallbacks)?,
+    };
+    update_alias(pool, id, name, target, a.is_active, strategy, fallbacks)?;
+    Ok(())
+}
+
+pub fn import_setting(pool: &DbPool, key: &str, value: &str) -> Result<()> {
+    anyhow::ensure!(SETTINGS_ALLOWLIST.contains(&key), "import.setting");
+    repository::set_setting(pool, key, value)
 }
 
 #[cfg(test)]
@@ -516,10 +344,13 @@ mod tests {
         .unwrap();
     }
 
-    /// Minimal structurally-valid flow (R5: exactly one entry node) - `apply_
-    /// bundle` runs every imported flow through R1-R8 validation, so a
-    /// bare-`{}` flow (valid only for pre-Z12 diff-only tests) can no longer
-    /// stand in for an APPLIED flow.
+    fn exported(pool: &DbPool) -> ConfigBundle {
+        let org = crate::services::org::DEFAULT_ORG_ID;
+        export_bundle(pool, "donor-node", org, &|_, _| true)
+            .unwrap()
+            .bundle
+    }
+
     const VALID_FLOW_JSON: &str =
         r#"{"nodes":[{"id":"t1","type":"trigger","config":{}}],"edges":[]}"#;
 
@@ -546,7 +377,7 @@ mod tests {
     fn parse_bundle_rejects_unknown_format_version() {
         let donor_pool = test_pool();
         seed_flow(&donor_pool, "f1", "flow one", VALID_FLOW_JSON);
-        let mut bundle = export_bundle(&donor_pool, "donor-node").unwrap().bundle;
+        let mut bundle = exported(&donor_pool);
         bundle.format_version = FORMAT_VERSION + 1;
         let bytes = serde_json::to_vec(&bundle).unwrap();
         assert!(parse_bundle(&bytes).is_err());
@@ -561,10 +392,9 @@ mod tests {
             seed_flow(pool, "f1", "flow one", VALID_FLOW_JSON);
         }
         repository::create_flow_model_binding(&donor, "f1", "gemma*", 1).unwrap();
-        let bundle = export_bundle(&donor, "donor-node").unwrap().bundle;
+        let bundle = exported(&donor);
         let id = &bundle.flow_model_bindings[0].id;
-        let selected = [format!("flow_model_bindings:{id}")];
-        apply_bundle(&local, &bundle, &selected, None).unwrap();
+        import_binding(&local, &bundle.flow_model_bindings[0]).unwrap();
         let versioned: i64 = local
             .read()
             .unwrap()

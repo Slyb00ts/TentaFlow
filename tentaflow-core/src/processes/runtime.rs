@@ -8768,6 +8768,7 @@ impl ProcessRuntime {
         let mut last_deferred_recovery = tokio::time::Instant::now();
         let mut deferred_pass: Option<tokio::task::JoinHandle<()>> = None;
         let mut record_pass: Option<tokio::task::JoinHandle<()>> = None;
+        let mut external_waits = super::external_step::WaitChecks::default();
         let job_slots = JobSlots::default();
         let mut notice_throttle = super::notices::NoticeThrottle::default();
         let mut task_notice_throttle = super::notices::NoticeThrottle::default();
@@ -8819,6 +8820,7 @@ impl ProcessRuntime {
                     }));
                 }
             }
+            external_waits.tick(&self.db, &self.dispatcher);
             let drained = super::timers::drain_due(&self.db, chrono::Utc::now().timestamp_millis());
             self.handle_timer_drain(drained);
             if let Err(error) = super::repository::drain_automatic_retries(
@@ -8869,13 +8871,15 @@ impl ProcessRuntime {
                     self.stop.cancel();
                     break;
                 };
-                let claimed = match super::repository::claim_job_where(
+                let answered = super::external_step::claim_answered(&self.db, slots,
+                    &|job_id| self.running.contains_key(job_id));
+                let claimed = match answered.map_or_else(|| super::repository::claim_job_where(
                     &self.db,
                     &self.worker_id,
                     chrono::Utc::now().timestamp_millis(),
                     slots,
                     &claim_admission(&dispatcher),
-                ) {
+                ), |claimed| Ok(Some(claimed))) {
                     Ok(Some(claimed)) => claimed,
                     Ok(None) => break,
                     Err(error) => {
@@ -8884,13 +8888,15 @@ impl ProcessRuntime {
                     }
                 };
                 let job_id = claimed.job.job_id.clone();
+                // A step that waited for a service stays with the worker that dispatched it.
+                let worker_id = claimed.job.worker_id.clone().unwrap_or_else(|| self.worker_id.clone());
                 let cancel = self.stop.child_token();
                 self.running.insert(
                     job_id.clone(),
                     RunningJob {
                         attempt: claimed.job.attempt,
                         fence: claimed.job.fence,
-                        worker_id: self.worker_id.clone(),
+                        worker_id: worker_id.clone(),
                         cancel: cancel.clone(),
                     },
                 );
@@ -8905,7 +8911,7 @@ impl ProcessRuntime {
                     let result = std::panic::AssertUnwindSafe(super::jobs::execute_claimed(
                         &worker.db,
                         &dispatcher,
-                        &worker.worker_id,
+                        &worker_id,
                         claimed,
                         cancel,
                     )).catch_unwind().await;
@@ -8916,14 +8922,14 @@ impl ProcessRuntime {
                     };
                     if let Some(error) = failure {
                         log_job_failure(&job_id, &error);
-                        if let Err(error) = super::repository::fail_job(&worker.db, &job_id, attempt, fence, &worker.worker_id, "WORKER_ERROR", &error, chrono::Utc::now().timestamp_millis(), None) {
+                        if let Err(error) = super::repository::fail_job(&worker.db, &job_id, attempt, fence, &worker_id, "WORKER_ERROR", &error, chrono::Utc::now().timestamp_millis(), None) {
                             tracing::error!(job_id, error = %error, "process worker could not persist its incident");
                         }
                     }
                     // Only now does the claim stop being "live": the deferred
                     // recovery pass must not see the job between its failure
                     // and the record of that failure.
-                    worker.remove_running_claim(&job_id, attempt, fence, &worker.worker_id);
+                    worker.remove_running_claim(&job_id, attempt, fence, &worker_id);
                 });
             }
             tokio::select! {
@@ -8940,6 +8946,7 @@ impl ProcessRuntime {
         for pass in [deferred_pass.take(), record_pass.take()].into_iter().flatten() {
             let _ = pass.await;
         }
+        external_waits.stop().await;
         self.stop.cancel();
         for job in self.running.iter() {
             job.cancel.cancel();

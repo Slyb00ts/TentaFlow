@@ -35,6 +35,7 @@ import { WORK_TABS } from '/js/modules/flows-builder/task-panel.js';
 import { defaults, openFormPreview, taskErrorText } from '/js/modules/flows-builder/task-form.js';
 import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
+import { restServiceOf } from '/js/modules/flows-builder/rest-service.js';
 import { openFlowRun, runBlocker } from '/js/modules/flows-builder/run-text.js';
 import { resetReferences } from '/js/modules/flows-builder/references.js';
 import { explainServiceAccountError } from '/js/modules/flows-builder/bus-consumer.js';
@@ -119,7 +120,7 @@ const FlowBuilderScreen = {
       previewVersion: null, published: null, processOptions: null, place: null, problems: [],
       saveCommand: processCommand(), publishCommand: processCommand(),
       templatesMap: new Map(),
-      flowVariables: [], flowAgentTool: null,
+      flowVariables: [], flowAgentTool: null, flowRestService: null,
       attention: emptyAttention(), attentionLive: false,
       // The language the screen was drawn in: a different one at unmount means the shell is repainting, not the author leaving.
       language: I18n.getLanguage(),
@@ -204,6 +205,7 @@ const FlowBuilderScreen = {
     const graph = JSON.parse(graphJson);
     state.flowVariables = Array.isArray(graph.variables) ? graph.variables : [];
     state.flowAgentTool = graph.agent_tool && typeof graph.agent_tool === 'object' ? graph.agent_tool : null;
+    state.flowRestService = restServiceOf(graphJson);
     return graph;
   },
 
@@ -1248,7 +1250,7 @@ const FlowBuilderScreen = {
   // An empty section stays out, so a flow without it round-trips byte for byte.
   _graphJson(s) {
     const { nodes, edges } = s.canvas.getData();
-    return JSON.stringify({ nodes, edges, ...(s.flowVariables.length ? { variables: s.flowVariables } : {}), ...(s.flowAgentTool ? { agent_tool: s.flowAgentTool } : {}) });
+    return JSON.stringify({ nodes, edges, ...(s.flowVariables.length ? { variables: s.flowVariables } : {}), ...(s.flowAgentTool ? { agent_tool: s.flowAgentTool } : {}), ...(s.flowRestService ? { rest_service: s.flowRestService } : {}) });
   },
 
   _errorsText: (errors) => (errors.length > 1 ? t('save_blocked_more', { first: errors[0], count: errors.length - 1 }) : errors[0]),
@@ -1369,11 +1371,12 @@ const FlowBuilderScreen = {
     try { current = await currentPublication(String(s.flowId)); } catch { toast(I18n.t('flow_publication.load_error'), 'error'); return; }
     if (!this._current(s)) return;
     openPublicationWindow({ flow: { id: String(s.flowId), name: s.name, flowJson: s.flow.graphJson }, current, anchor,
-      // The declaration is also kept for the next save of the canvas, which
+      // The declarations are also kept for the next save of the canvas, which
       // writes the whole flow JSON again.
-      onSaved: ({ agentTool, flowJson }) => {
+      onSaved: ({ agentTool, restService, flowJson }) => {
         s.flow = { ...s.flow, graphJson: flowJson };
         s.flowAgentTool = agentTool;
+        s.flowRestService = restService;
         s.flowRow = null;
         s.overview.refresh();
       } });

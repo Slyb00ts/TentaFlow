@@ -128,6 +128,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Dodatek zainstalowany w wersji 0.6.0-beta nie uruchomi się po aktualizacji,
   dopóki nie klikniesz „Aktualizuj” na jego karcie w „Addons”. Własny dodatek
   z pliku ZIP zbuduj najpierw jeszcze raz z SDK tej wersji.
+- Migracje `external_services` i `external_service_releases` dodają
+  listę usług zewnętrznych, zapis czekania na ich wyniki i zgody na wysyłanie do
+  nich treści po anonimizacji. Jeśli przed TentaFlow stoi serwer pośredniczący,
+  przepuść przez niego `POST /v1/callbacks/`, gdy usługi mają same odsyłać wyniki.
+- Migracja `scheduled_jobs_node` przypisuje harmonogramy z ekranu „Scheduler” do
+  serwera, który je uruchamia. Harmonogram z godziną uruchomi się teraz o tej godzinie
+  w strefie, którą ma zapisaną, a nie w UTC. Sprawdź najbliższe terminy, jeśli ktoś
+  przesunął godzinę, żeby to nadrobić.
+- Paczka konfiguracji ma nowy format. Plik ze starszej wersji TentaFlow da się tu
+  wczytać, ale starsza wersja nie przyjmie pliku zapisanego przez tę.
 
 - Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
   prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v256 (`previous_access`)
@@ -231,6 +241,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   nie myśli na głos, odpowiada zwykłym tekstem zamiast w okienku „THINKING”.
   Modele wdrożone wcześniej trzeba wdrożyć ponownie.
 - Wstrzymany model nie wraca już sam na kartę graficzną.
+- W edycji serwisu można ograniczyć, ile rdzeni procesora zajmuje kontener albo
+  wbudowany silnik liczący na procesorze. Pole jest tylko tam, gdzie limit naprawdę
+  działa. Dawna „Maks. liczba wątków” nazywa się teraz „Zapytania naraz”, bo tym
+  była. Opis: `docs/SLA_POLITYKI_ADMIN.md`.
+- Zapis w oknie edycji serwisu nie zmienia już modelu, którego nikt nie wybierał.
+  Wcześniej okno zaznaczało model zalecany przez silnik i każdy zapis, nawet samego
+  limitu, przestawiał na niego serwis.
 - Detektor w wariancie „nano” da się opublikować do kamer.
 - Trening w kontenerze znów się uruchamia, a wytrenowany w nim model zostaje po
   ponownym uruchomieniu TentaFlow.
@@ -384,6 +401,53 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Dodatki i przepływy
 
+- Nowy blok „Wywołaj usługę” łączy przepływy i procesy z cudzymi systemami REST.
+  Systemy dodaje administrator w „Ustawieniach” na zakładce „Usługi zewnętrzne”:
+  adres, logowanie (także OAuth2 client credentials), własny urząd certyfikatów
+  i osoby z prawem użycia. Na początku lista jest pusta. Blok ma osobne wyjście
+  na błąd, a na wynik zleconego zadania może poczekać: pyta o stan albo dostaje
+  wynik na jednorazowy adres `/v1/callbacks/…`. Krok procesu czeka także po
+  restarcie serwera. Opis: `docs/USLUGI_ZEWNETRZNE.md`.
+- Osoba zarządzająca ochroną danych może pozwolić na wysyłanie treści po
+  anonimizacji do wybranej usługi zewnętrznej („Ochrona danych”, „Dodaj usługę
+  zewnętrzną”). Zgoda dotyczy jednej usługi pod jednym adresem, po zmianie adresu
+  przestaje działać, a jej wycofanie zatrzymuje także wywołania w toku.
+- „Wybierz z OpenAPI” w bloku „Wywołaj usługę” pokazuje listę wywołań z opisu
+  usługi (OpenAPI 3.x albo Swagger 2.0, z adresu albo z pliku) i wypełnia blok:
+  metodę, ścieżkę, pola z objaśnieniami i pola odpowiedzi dla kolejnych bloków.
+- Opublikowany przepływ może mieć własny adres REST, `/v1/flows/<nazwa>`: włącza
+  się go w „Ustawieniach” przepływu. System zewnętrzny wysyła dane w JSON i dostaje
+  wynik przepływu, a dane niezgodne z opisem są odrzucane przed uruchomieniem.
+  Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
+  którego nie ma. Usługa podaje własny opis OpenAPI.
+  Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
+- „Scheduler” uruchamia także przepływy, nie tylko akcje dodatków: codziennie,
+  w wybrane dni tygodnia, w dniu miesiąca, co ile minut albo raz. Przed zapisem
+  pokazuje najbliższe terminy. Dzień 29., 30. albo 31. w krótszym miesiącu oznacza
+  jego ostatni dzień. Harmonogram widać na wszystkich połączonych serwerach, a
+  uruchamia go jeden; na innym można go przejąć. Po wyłączeniu serwera jest jeden
+  zaległy start. Harmonogram przepływu zakłada się też z jego „Ustawień”.
+  Opis: `docs/HARMONOGRAMY.md`.
+- Harmonogram z godziną uruchamia się o tej godzinie w swojej strefie czasowej, także
+  po zmianie czasu. Wcześniej strefa była zapisana, ale godzina liczyła się w UTC.
+- Uruchomienie z harmonogramu przerwane wyłączeniem serwera nie blokuje już
+  następnych i ma stan „przerwane”. Długie uruchomienie nie zostawia już na liście
+  fałszywych wpisów „pominięto” dla własnego terminu.
+- Gdy przepływ się nie uda, „Scheduler”, „Zdarzenia” i okno próby mówią, na którym
+  bloku stanął i dlaczego, zwykłym zdaniem w języku konsoli. Wcześniej powód bloku
+  „Wywołaj usługę” był po angielsku.
+- Przebieg przepływu przerwany wyłączeniem serwera kończy się w historii błędem.
+  Wcześniej zostawał na liście jako trwający.
+- Plik z „Ustawień”, zakładki „Środowisko”, przenosi na inny serwer także topiki,
+  wzory wiadomości, mostki, usługi zewnętrzne i harmonogramy. Haseł w nim nie ma.
+  Przed importem widać, co jest nowe, a co się zmieni i jak, a po nim listę rzeczy do
+  uzupełnienia z nazwą bloku, którego dotyczą. To samo okno pokazuje ustawienia
+  pobrane z drugiego serwera w „Mesh”. Zaimportowane mostki i harmonogramy są
+  wyłączone. Opis: `docs/PRZENOSZENIE_KONFIGURACJI.md`.
+- Import zapisuje dotychczasową wersję przepływu w jego historii i nie nadpisuje
+  tego, co ktoś zmienił po otwarciu podglądu. Zaimportowany przepływ i alias modelu
+  działają od razu. Wcześniej stara wersja przepadała, a nowa zaczynała działać
+  dopiero po ponownym uruchomieniu serwera.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,

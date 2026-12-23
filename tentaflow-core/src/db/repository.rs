@@ -7672,6 +7672,8 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             K::S3Bucket | K::S3AccessKey => {
                 emitted += s3::s3_reseed_tx(&tx, descriptor.kind, &crate::s3::local_node_id())?;
             }
+            K::ExternalService => emitted += external_services::reseed_tx(&tx)?,
+            K::ScheduledJob => emitted += crate::scheduler::store::reseed_tx(&tx)?,
             K::BusSchemaVersion => {
                 let mut stmt = tx.prepare(&format!(
                     "SELECT {BUS_SCHEMA_VERSION_COLUMNS} FROM bus_schema_versions \
@@ -8343,9 +8345,16 @@ fn group_member_changed_fields(
 }
 
 pub fn create_flow(pool: &DbPool, params: &FlowParams<'_>) -> Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    create_flow_as(pool, &id, params)?;
+    Ok(id)
+}
+
+/// `create_flow` under an id the flow already has on another server: schedules,
+/// bindings and other flows refer to it by that id.
+pub fn create_flow_as(pool: &DbPool, id: &str, params: &FlowParams<'_>) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
-    let id = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO flows (id, name, description, is_default, service_type, flow_json, status, published_model_name) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -8363,7 +8372,7 @@ pub fn create_flow(pool: &DbPool, params: &FlowParams<'_>) -> Result<String> {
     record_core_capture_tx(
         &tx,
         crate::sync::core_registry::CoreSyncResourceKind::Flow,
-        id.clone(),
+        id.to_string(),
         crate::sync::runtime::SqlWriteAction::Insert,
         flow_changed_fields(params),
         params.actor_user_id.map(|id| id.to_string()),
@@ -8389,7 +8398,7 @@ pub fn create_flow(pool: &DbPool, params: &FlowParams<'_>) -> Result<String> {
         )?;
     }
     tx.commit()?;
-    Ok(id)
+    Ok(())
 }
 
 pub fn update_flow(
@@ -12667,6 +12676,20 @@ pub fn close_timed_out_flow_execution(pool: &DbPool, id: i64) -> Result<usize> {
         rusqlite::params![id],
     )?;
     Ok(changed)
+}
+
+/// Settles the audit rows of the runs the previous process left without an end,
+/// and returns the ids of those runs. Called before this process can start a run.
+/// When such a run stopped is not known, so the rows get no end time.
+pub(crate) fn close_interrupted_flow_executions(pool: &DbPool) -> Result<Vec<String>> {
+    let conn = acquire(pool)?;
+    let mut stmt = conn.prepare(
+        "UPDATE flow_executions SET status = 'error' WHERE status = 'running' RETURNING request_id",
+    )?;
+    let runs = stmt
+        .query_map([], |row| row.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(runs.into_iter().flatten().collect())
 }
 
 pub fn delete_flow_execution(pool: &DbPool, id: i64) -> Result<()> {
@@ -28080,6 +28103,7 @@ pub struct DbBusFieldPolicy {
 pub mod access_changes;
 pub mod bus_bridges;
 pub mod erasures;
+pub mod external_services;
 pub mod previous_access;
 pub mod ready_roles;
 pub mod s3;

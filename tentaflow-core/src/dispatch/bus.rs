@@ -4076,7 +4076,7 @@ fn require_key_maker(
 
 /// Sends the node's shared secrets, which include the organizations' hash
 /// keys, to the trusted peers now instead of at their next connect.
-fn push_shared_secrets(ctx: &HandlerContext) {
+pub(super) fn push_shared_secrets(ctx: &HandlerContext) {
     if let Some(mesh) = ctx.state.quic_mesh.clone() {
         tokio::spawn(async move { mesh.push_shared_secrets_to_trusted(None).await });
     }
@@ -6543,7 +6543,7 @@ fn quota_set_v1(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use tentaflow_protocol::{
         BusBridgeConfigWire, BusBridgeDetailWire, BusBridgeRouteWire, BusBridgeSecretValue,
@@ -6559,7 +6559,7 @@ mod tests {
     /// away, so there is no longer a way to reach "whichever engine happens to
     /// be the only one running". See `bus_fixture`'s doc for why one shared
     /// engine is used process-wide.
-    fn fixture_instance_id() -> bus::instance::BusInstanceId {
+    pub(in crate::dispatch) fn fixture_instance_id() -> bus::instance::BusInstanceId {
         bus::instance::BusInstanceId::parse("tentabus-00000001").expect("valid instance id")
     }
 
@@ -6608,7 +6608,7 @@ mod tests {
     /// truth). Serialized with a `Mutex` because several tests here mutate
     /// shared state (topic creation, ACL rows, audit log) that must not
     /// interleave.
-    fn bus_fixture() -> (std::sync::MutexGuard<'static, ()>, DbPool) {
+    pub(in crate::dispatch) fn bus_fixture() -> (std::sync::MutexGuard<'static, ()>, DbPool) {
         static LOCK: Mutex<()> = Mutex::new(());
         static DB: OnceLock<DbPool> = OnceLock::new();
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -8052,7 +8052,7 @@ mod tests {
 
     /// A caller who holds `bus.bridge` and the organisation Admin role, with
     /// the rest of the bus tiers a bridge screen works beside.
-    fn bridge_session(db: &DbPool) -> (HandlerContext, String, String) {
+    pub(in crate::dispatch) fn bridge_session(db: &DbPool) -> (HandlerContext, String, String) {
         let user_id = format!("u-bridge-{}", uuid::Uuid::new_v4());
         let org_id = seed_bus_permissions(
             db,
@@ -8072,7 +8072,7 @@ mod tests {
         (ctx, org_id, user_id)
     }
 
-    fn bridge_wire(name: &str, topic: &str) -> BusBridgeConfigWire {
+    pub(in crate::dispatch) fn bridge_wire(name: &str, topic: &str) -> BusBridgeConfigWire {
         BusBridgeConfigWire {
             name: name.to_string(),
             kind: "mqtt".to_string(),

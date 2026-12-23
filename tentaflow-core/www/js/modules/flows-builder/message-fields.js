@@ -41,7 +41,8 @@ const isBatch = (consume) => Number(consume.config?.batch_size ?? 1) > 1;
  * The fields to suggest: `[{ path, note }]`, `note` being a
  * `flows_config.message_fields.note_*` suffix. `known` holds what the topic's
  * messages are known to carry (`knownFields`); `variables` the names of the
- * flow's declared variables.
+ * flow's declared variables. A service call that was picked from the description
+ * of the service knows the fields of its answer.
  */
 export function messageFields({ shaper, entry }, known = null, variables = []) {
   if (!shaper) return [];
@@ -51,7 +52,8 @@ export function messageFields({ shaper, entry }, known = null, variables = []) {
   } else {
     fields.push({ path: ['payload'], note: 'whole' });
     const inside = shaper.type === 'bus_consume' ? known?.paths ?? []
-      : shaper.type === 'bus_transform' ? literalKeys(shaper.config?.expression).map((key) => [key]) : [];
+      : shaper.type === 'bus_transform' ? literalKeys(shaper.config?.expression).map((key) => [key])
+        : (shaper.config?.operation?.answer ?? []).map(({ name }) => name.split('.'));
     fields.push(...inside.map((path) => ({ path: ['payload', ...path], note: '' })));
   }
   if (entry?.type === 'bus_consume') {

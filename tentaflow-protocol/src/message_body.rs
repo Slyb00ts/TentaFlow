@@ -160,6 +160,14 @@ pub struct ServiceInfo {
     /// then waits its default).
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// Processor cores the service is held to; `None` = the engine decides.
+    #[serde(default)]
+    pub cpu_cores: Option<u32>,
+    /// The most cores it can be given on its node. `None` = the node cannot
+    /// hold this service to a number of cores (or is too old to say), so the
+    /// limit is not offered.
+    #[serde(default)]
+    pub cpu_cores_max: Option<u32>,
     /// Gdy niepuste: ten wiersz jest czlonkiem distributed-deploymentu klastra
     /// (head/worker kontenera TP) i niesie `deployment_cluster_id` calego
     /// klastra. GUI uzywa go do skierowania akcji stop/usun na CALY klaster
@@ -322,6 +330,11 @@ pub struct ServiceUpdateRequest {
     /// `None` leaves it unchanged. Applied at once, without a restart.
     #[serde(default)]
     pub timeout_ms: Option<u32>,
+    /// Processor cores the service may use (1..=`cpu_cores_max` of its row).
+    /// `None` leaves it unchanged, `Some(0)` leaves it to the engine again.
+    /// Works from the next start of the service.
+    #[serde(default)]
+    pub cpu_cores: Option<u32>,
     /// `true` = stop running service + respawn z nowym configiem.
     /// `false` = tylko zapisz do DB (zmiany aktywne po następnym restarcie).
     /// A request that carries only limits never restarts the service.
@@ -1031,6 +1044,11 @@ pub struct FlowInvokeRequest {
     /// `ChatStreamRequest::turn_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// A trial that stops before every block, reports each of them with
+    /// `FlowInvokeChunk::TrialStep` and goes on with `FlowTrialPayload`. Only for a
+    /// run started by hand, so together with `graph_sha256`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stepwise: bool,
 }
 
 /// Pojedynczy chunk odpowiedzi flow - odwzorowanie `EnvelopeDelta`. Klient
@@ -1077,6 +1095,51 @@ pub enum FlowInvokeChunk {
     Run {
         run_id: String,
     },
+    /// Where a trial stands at one block.
+    TrialStep {
+        /// What `FlowTrialPayload` names the trial by.
+        run_id: String,
+        node_id: String,
+        /// The other blocks of a repeated part, which runs as one step.
+        together: Vec<String>,
+        /// `waiting` before the block; `ok`, `error` or `skipped` once it is behind.
+        state: String,
+        /// What the block does outside the run: `sends`, `writes`, `calls` (a service),
+        /// `runs` (other steps) or `unknown`. `None` is a block that does nothing there.
+        effect: Option<String>,
+        input: Option<FlowTrialData>,
+        output: Option<FlowTrialData>,
+    },
+}
+
+/// What a block of a trial was given or handed on, for the window of its author only.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct FlowTrialData {
+    pub text: String,
+    /// The text is longer; only its beginning is here.
+    pub cut: bool,
+    /// The run read private documents, so the content is not shown and `text` is empty.
+    pub hidden: bool,
+}
+
+/// What the author of a trial asks for - see `FlowInvokeRequest::stepwise`.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum FlowTrialPayload {
+    Request {
+        run_id: String,
+        command: FlowTrialCommand,
+    },
+    Response {},
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum FlowTrialCommand {
+    /// Let this block go and stop before the one after it. A block the trial does not
+    /// wait before is refused, so a second click never lets go of an unseen one.
+    Next { node_id: String },
+    /// Run to the end without stopping.
+    Finish,
+    Stop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1515,6 +1578,20 @@ pub struct SchedulerJobRunNowResponse {
     pub run_json: String,
 }
 
+/// The next starts of a rule that is still being typed.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SchedulerPreviewRequest {
+    pub schedule_kind: String,
+    pub schedule_expr: String,
+    pub timezone: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct SchedulerPreviewResponse {
+    /// RFC 3339 instants, the nearest first.
+    pub starts: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum SchedulerPayload {
     JobsListRequest(SchedulerJobsListRequest),
@@ -1529,6 +1606,8 @@ pub enum SchedulerPayload {
     JobDeleteResponse(SchedulerJobDeleteResponse),
     JobRunNowRequest(SchedulerJobRunNowRequest),
     JobRunNowResponse(SchedulerJobRunNowResponse),
+    PreviewRequest(SchedulerPreviewRequest),
+    PreviewResponse(SchedulerPreviewResponse),
 }
 
 // ----- ML Studio screen (UserSession) -----
@@ -9577,6 +9656,13 @@ pub enum MessageBody {
     // request its pages. Project content never traverses an addon instance.
     KnowledgeCbor(#[serde(with = "serde_bytes")] Vec<u8>),
     KnowledgeEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+    // ----- External services (Settings, "Usługi zewnętrzne") -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). ONE
+    // variant for the family (request+response) in `ExternalServicePayload`.
+    ExternalServiceBody(crate::external_services::ExternalServicePayload),
+    // ----- Trial run of a flow, block by block -----
+    // Appended at the END of the enum (ciborium tags by variant NAME).
+    FlowTrialBody(FlowTrialPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

@@ -339,6 +339,11 @@ fn service_block_options() -> Vec<ProcessOptionBlock> {
                     "Masks personal data in the activity input text.",
                     "filter",
                 ),
+                "external_service" => (
+                    "Call a service",
+                    "Calls an external system an administrator allowed and returns its answer.",
+                    "service",
+                ),
                 _ => return None,
             };
             Some(ProcessOptionBlock {

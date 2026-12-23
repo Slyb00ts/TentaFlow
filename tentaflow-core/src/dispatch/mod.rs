@@ -42,6 +42,8 @@ pub mod collab;
 pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
+pub mod external_services;
+pub mod flow_trial;
 pub mod handlers;
 pub mod legal_admin;
 pub mod maps;
@@ -517,6 +519,16 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
     ) {
         return true;
     }
+    // The password or key of an external service, on its way in.
+    if matches!(
+        body,
+        MessageBody::ExternalServiceBody(
+            tentaflow_protocol::ExternalServicePayload::SaveRequest { .. }
+                | tentaflow_protocol::ExternalServicePayload::CheckRequest { .. }
+        )
+    ) {
+        return true;
+    }
     // CameraAdminBody:AddOnvifRequest carries plaintext ONVIF user+password.
     if matches!(
         body,
@@ -764,6 +776,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::SchedulerPayload::JobRunNowResponse(_) => {
                 "SchedulerJobRunNowResponse"
             }
+            tentaflow_protocol::SchedulerPayload::PreviewRequest(_) => "SchedulerPreviewRequest",
+            tentaflow_protocol::SchedulerPayload::PreviewResponse(_) => "SchedulerPreviewResponse",
         },
         MessageBody::AddonDocumentBody(p) => match p {
             tentaflow_protocol::AddonDocumentPayload::UploadChunkRequest(_) => {
@@ -3433,6 +3447,31 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::BreachListResponse { .. } => "SlaBreachListResponse",
             }
         }
+        MessageBody::ExternalServiceBody(p) => {
+            use tentaflow_protocol::ExternalServicePayload as P;
+            match p {
+                P::ListRequest {} => "ExternalServiceListRequest",
+                P::ListResponse { .. } => "ExternalServiceListResponse",
+                P::GetRequest { .. } => "ExternalServiceGetRequest",
+                P::GetResponse { .. } => "ExternalServiceGetResponse",
+                P::SaveRequest { .. } => "ExternalServiceSaveRequest",
+                P::SaveResponse { .. } => "ExternalServiceSaveResponse",
+                P::DeleteRequest { .. } => "ExternalServiceDeleteRequest",
+                P::DeleteResponse {} => "ExternalServiceDeleteResponse",
+                P::CheckRequest { .. } => "ExternalServiceCheckRequest",
+                P::CheckResponse { .. } => "ExternalServiceCheckResponse",
+                P::AccessSetRequest { .. } => "ExternalServiceAccessSetRequest",
+                P::AccessSetResponse { .. } => "ExternalServiceAccessSetResponse",
+                P::SubjectSearchRequest { .. } => "ExternalServiceSubjectSearchRequest",
+                P::SubjectSearchResponse { .. } => "ExternalServiceSubjectSearchResponse",
+                P::OperationsRequest { .. } => "ExternalServiceOperationsRequest",
+                P::OperationsResponse { .. } => "ExternalServiceOperationsResponse",
+            }
+        }
+        MessageBody::FlowTrialBody(p) => match p {
+            tentaflow_protocol::FlowTrialPayload::Request { .. } => "FlowTrialRequest",
+            tentaflow_protocol::FlowTrialPayload::Response {} => "FlowTrialResponse",
+        },
         MessageBody::S3Body(p) => {
             use tentaflow_protocol::s3::S3Payload as S;
             // A request for one bucket only goes by its own name.

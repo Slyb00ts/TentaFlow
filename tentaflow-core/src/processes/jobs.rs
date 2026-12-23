@@ -18,11 +18,13 @@ use super::repository::{
 };
 use super::runtime::{plan_job_result, validate_output};
 use super::blocks::BlockAccessError;
+use super::external_step;
 use super::tool_host::{check_tool_arguments, tool_arguments, ToolAccessError};
 use crate::db::DbPool;
 use crate::flow_engine::dispatcher::{DispatchError, FlowDispatcher, PinnedFlowSnapshot};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowExecutionOutcome, FlowValue};
 use crate::flow_engine::expr::{flow_value_to_json, InfrastructureExprError};
+use crate::flow_engine::node_adapters::external_service;
 
 pub const LEASE_RENEWAL: Duration = Duration::from_secs(10);
 
@@ -35,7 +37,7 @@ pub(super) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn failure(code: &str, message: impl Into<String>) -> ActivityResult {
+pub(super) fn failure(code: &str, message: impl Into<String>) -> ActivityResult {
     let message = message.into();
     let summary = repository::bounded_failure_message(&message);
     if summary != message {
@@ -350,6 +352,12 @@ pub(super) enum ExecutionEnd {
     Failed { code: &'static str, message: String },
     /// The source refused the initiator.
     Revoked(String),
+    /// An external service gives the result later; the job stays as it is.
+    Waits,
+}
+
+pub(super) fn observed_result_end(result: ObservedActivityResult) -> ExecutionEnd {
+    ExecutionEnd::Observed { result: Box::new(result), recheck: false }
 }
 
 pub async fn execute_claimed(
@@ -438,7 +446,9 @@ pub async fn execute_claimed(
         effective: &effective,
         repeat_extra: &repeat_extra,
     };
-    if !super::verification::verifier_ready(&job)? {
+    // The work of a step whose service has answered is done; what its verifier
+    // can do is asked after it, and must not put the step off.
+    if !external_step::is_answered(&job)? && !super::verification::verifier_ready(&job)? {
         return Ok(());
     }
     match implementation {
@@ -688,6 +698,10 @@ async fn execute_block(
         Ok(_) | Err(BlockAccessError::Unavailable) => AccessCheck::Allowed,
         Err(error) => AccessCheck::Revoked(error.to_string()),
     };
+    let calls_service = node_type == external_service::NODE_TYPE;
+    if calls_service && external_step::finish_answered(job, &authorize, config).await? {
+        return Ok(());
+    }
     let mut meta = match dispatcher.authorize_process_block(node_type, config, user_id, org_id) {
         Ok(meta) => meta,
         // Nothing ran and nothing is wrong with the process: wait (bounded).
@@ -711,7 +725,7 @@ async fn execute_block(
             return Ok(());
         }
     }
-    let payload = match super::blocks::block_payload(&claimed.job.input) {
+    let payload = match super::blocks::block_payload(node_type, &claimed.job.input) {
         Ok(payload) => payload,
         Err(error) => {
             return fail_claim(pool, worker_id, claimed, "BLOCK_INPUT_INVALID", error, None)
@@ -733,16 +747,24 @@ async fn execute_block(
         .map(|(key, value)| (key.clone(), FlowValue::Json(value.clone())))
         .collect();
 
+    let external = if calls_service {
+        let Some(step) = external_step::prepare(job, config)? else { return Ok(()) };
+        Some(step)
+    } else {
+        None
+    };
     if !begin_dispatch(job, None)? {
         return Ok(());
     }
     let execution = async {
-        pinned_flow_end(
-            job,
-            dispatcher.dispatch_pinned_synthetic(&pinned, envelope, meta).await,
-        )
+        let dispatched = dispatcher.dispatch_pinned_synthetic(&pinned, envelope, meta).await;
+        match &external {
+            Some(step) => step.end(job, dispatched),
+            None => pinned_flow_end(job, dispatched),
+        }
     };
-    let Some(result) = drive_dispatch(job, &authorize, None, execution).await? else {
+    let salvage = || external.as_ref()?.answered(job);
+    let Some(result) = drive_dispatch(job, &authorize, Some(&salvage), execution).await? else {
         return Ok(());
     };
     super::verification::finish_verified(job, &authorize, result).await
@@ -993,7 +1015,8 @@ fn renew_lease(job: &ServiceJob<'_>) -> Result<bool> {
 }
 
 /// Waits for the execution while renewing the lease, re-checking access and
-/// honouring cancellation and the timeout. `None` means the claim was failed.
+/// honouring cancellation and the timeout. `None` means the claim was failed, or
+/// that the result comes later.
 pub(super) async fn drive_dispatch(
     job: &ServiceJob<'_>,
     authorize: Authorize<'_>,
@@ -1062,6 +1085,7 @@ pub(super) async fn drive_dispatch(
                         fail_claim(pool, worker_id, claimed, "SOURCE_ACCESS_REVOKED", message, None)?;
                         return Ok(None);
                     }
+                    ExecutionEnd::Waits => return Ok(None),
                 }
             }
         }

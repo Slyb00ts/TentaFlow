@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::flow_engine::envelope::FlowValue;
+use crate::flow_engine::node_adapters::external_service;
 use crate::flow_engine::types::{FlowDataType, FlowDefinition, FlowEdge, FlowNode};
 
 /// Largest serialized block configuration; it is part of the model and of the pin.
@@ -18,10 +19,27 @@ const OUTPUT_NODE_ID: &str = "o1";
 
 #[derive(Clone, Copy)]
 enum ConfigValue {
-    Text { max_len: usize },
-    Number { min: f64, max: f64 },
-    Count { min: u64, max: u64 },
-    TextList { max_items: usize, max_len: usize },
+    Text {
+        max_len: usize,
+    },
+    Number {
+        min: f64,
+        max: f64,
+    },
+    Count {
+        min: u64,
+        max: u64,
+    },
+    TextList {
+        max_items: usize,
+        max_len: usize,
+    },
+    Flag,
+    /// Names with a text each.
+    TextMap {
+        max_items: usize,
+        max_len: usize,
+    },
     Choice(&'static [&'static str]),
 }
 
@@ -37,7 +55,9 @@ pub struct AllowedBlock {
     pub node_type: &'static str,
     /// Trigger output port feeding the block's `in` port.
     entry_port: &'static str,
-    /// Output input port that takes the block's `full` port.
+    /// The node that gives the block's `full` port as the answer: `output`, or
+    /// `flow_result` for JSON, which `output` has no port for.
+    exit_node: &'static str,
     exit_port: &'static str,
     keys: &'static [ConfigKey],
 }
@@ -48,9 +68,29 @@ const MODEL: ConfigKey = ConfigKey {
     required: true,
 };
 
+const EXTERNAL_TEXT: ConfigValue = ConfigValue::Text { max_len: 2048 };
+const EXTERNAL_FIELDS: ConfigValue = ConfigValue::TextMap {
+    max_items: 64,
+    max_len: 4096,
+};
+/// The ranges are those of `external_service::Settings::parse`, which
+/// `validate_block` asks as well.
+const EXTERNAL_COUNT: ConfigValue = ConfigValue::Count {
+    min: 0,
+    max: u32::MAX as u64,
+};
+
+const fn optional(name: &'static str, value: ConfigValue) -> ConfigKey {
+    ConfigKey {
+        name,
+        value,
+        required: false,
+    }
+}
+
 /// The server-side allow-list. A block is here only when its whole contract
-/// fits a process: it takes text from the activity input and gives back JSON
-/// the activity result can carry.
+/// fits a process: it takes the activity input and gives back JSON the activity
+/// result can carry. Only `external_service` takes more than text.
 ///
 /// Left out on purpose: `stt` and `tts` (audio comes from, and goes to, the
 /// blob store, which a process cannot read), `reranker` (JSON ports that the
@@ -63,6 +103,7 @@ const ALLOWED: &[AllowedBlock] = &[
     AllowedBlock {
         node_type: "llm",
         entry_port: "text",
+        exit_node: "output",
         exit_port: "text",
         keys: &[
             MODEL,
@@ -123,14 +164,47 @@ const ALLOWED: &[AllowedBlock] = &[
     AllowedBlock {
         node_type: "embeddings",
         entry_port: "text",
+        exit_node: "output",
         exit_port: "embedding",
         keys: &[MODEL],
     },
     AllowedBlock {
         node_type: "pii_filter",
         entry_port: "text",
+        exit_node: "output",
         exit_port: "text",
         keys: &[],
+    },
+    AllowedBlock {
+        node_type: external_service::NODE_TYPE,
+        entry_port: "text",
+        exit_node: "flow_result",
+        exit_port: "in",
+        keys: &[
+            ConfigKey {
+                name: "service_id",
+                value: EXTERNAL_TEXT,
+                required: true,
+            },
+            optional("method", EXTERNAL_TEXT),
+            optional("path", EXTERNAL_TEXT),
+            optional("path_params", EXTERNAL_FIELDS),
+            optional("query", EXTERNAL_FIELDS),
+            optional("headers", EXTERNAL_FIELDS),
+            optional("body_mode", EXTERNAL_TEXT),
+            optional("body_format", EXTERNAL_TEXT),
+            optional("body_fields", EXTERNAL_FIELDS),
+            optional("timeout_secs", EXTERNAL_COUNT),
+            optional("retries", EXTERNAL_COUNT),
+            optional("wait", EXTERNAL_TEXT),
+            optional("wait_limit_secs", EXTERNAL_COUNT),
+            optional("poll_path", EXTERNAL_TEXT),
+            optional("poll_every_secs", EXTERNAL_COUNT),
+            optional("poll_field", EXTERNAL_TEXT),
+            optional("poll_done", EXTERNAL_TEXT),
+            optional("poll_failed", EXTERNAL_TEXT),
+            optional("error_as_result", ConfigValue::Flag),
+        ],
     },
 ];
 
@@ -168,6 +242,8 @@ pub enum BlockAccessError {
     // whether the model exists, as the chat endpoint does not.
     #[error("process block is not available")]
     ModelDenied,
+    #[error("the process initiator may not use the external service of this block")]
+    ServiceDenied,
     #[error("process initiator is inactive or outside the organization")]
     Initiator,
     #[error("process block access could not be determined")]
@@ -199,6 +275,10 @@ pub fn validate_block(node_type: &str, config: &Value) -> Result<&'static Allowe
             Some(value) => validate_value(node_type, key, value)?,
         }
     }
+    if node_type == external_service::NODE_TYPE {
+        external_service::Settings::parse(config)
+            .with_context(|| format!("block {node_type} has a setting that cannot work"))?;
+    }
     Ok(block)
 }
 
@@ -218,6 +298,13 @@ fn validate_value(node_type: &str, key: &ConfigKey, value: &Value) -> Result<()>
             items.len() <= max_items
                 && items
                     .iter()
+                    .all(|item| item.as_str().is_some_and(|text| text.len() <= max_len))
+        }),
+        ConfigValue::Flag => value.is_boolean(),
+        ConfigValue::TextMap { max_items, max_len } => value.as_object().is_some_and(|items| {
+            items.len() <= max_items
+                && items
+                    .values()
                     .all(|item| item.as_str().is_some_and(|text| text.len() <= max_len))
         }),
         ConfigValue::Choice(choices) => value.as_str().is_some_and(|text| choices.contains(&text)),
@@ -256,7 +343,7 @@ fn block_graph(node_type: &str, config: Value, block: &AllowedBlock) -> FlowDefi
         nodes: vec![
             graph_node(TRIGGER_NODE_ID, "trigger", Value::Null),
             graph_node(BLOCK_NODE_ID, node_type, config),
-            graph_node(OUTPUT_NODE_ID, "output", Value::Null),
+            graph_node(OUTPUT_NODE_ID, block.exit_node, Value::Null),
         ],
         edges: vec![
             graph_edge(TRIGGER_NODE_ID, BLOCK_NODE_ID, block.entry_port, "in"),
@@ -264,10 +351,11 @@ fn block_graph(node_type: &str, config: Value, block: &AllowedBlock) -> FlowDefi
         ],
         variables: Vec::new(),
         agent_tool: None,
+        rest_service: None,
     }
 }
 
-/// Canonical JSON of the one-block graph (`trigger -> block -> output`) and its
+/// Canonical JSON of the one-block graph (`trigger -> block -> answer`) and its
 /// SHA-256. Keys are sorted, so the same type and configuration always give the
 /// same bytes; this is what publication pins.
 pub fn block_pin(node_type: &str, config: &Value) -> Result<(String, String)> {
@@ -323,7 +411,7 @@ pub fn needs_model(node_type: &str) -> bool {
 }
 
 /// A pinned graph read back by its structure: three nodes (`trigger`, one block,
-/// `output`) joined by two plain edges, nothing else. It is deliberately NOT
+/// the answer) joined by two plain edges, nothing else. It is deliberately NOT
 /// compared with what today's code would build, so a later change to the graph
 /// builder or the allow-list cannot make a published process unrunnable: what
 /// is run is the pinned bytes (their SHA-256 is checked by the caller), and
@@ -356,17 +444,17 @@ pub fn parse_pinned_block(graph_json: &str) -> Result<PinnedBlock> {
         Ok(node)
     };
     let trigger = node(TRIGGER_NODE_ID, Some("trigger"))?;
-    let output = node(OUTPUT_NODE_ID, Some("output"))?;
     let block = node(BLOCK_NODE_ID, None)?;
+    // The ports are those of the canonical graph. A block that has since left
+    // the allow-list has no table entry; it is refused by authorization, not here.
+    let ports = allowed_block(&block.node_type);
+    let output = node(OUTPUT_NODE_ID, ports.map(|block| block.exit_node))?;
     ensure!(
         [trigger, output]
             .iter()
             .all(|node| node.config.is_null() || node.config == Value::Object(Map::new())),
         "pinned block graph configures its trigger or output"
     );
-    // The ports are those of the canonical graph. A block that has since left
-    // the allow-list has no table entry; it is refused by authorization, not here.
-    let ports = allowed_block(&block.node_type);
     let joins = |from: &str, to: &str, from_port: Option<&str>, to_port: Option<&str>| {
         definition
             .edges
@@ -395,7 +483,7 @@ pub fn parse_pinned_block(graph_json: &str) -> Result<PinnedBlock> {
             Some("full"),
             ports.map(|block| block.exit_port)
         ),
-        "pinned block graph is not trigger, block, output"
+        "pinned block graph is not trigger, block, answer"
     );
     let config = match &block.config {
         Value::Null => Value::Object(Map::new()),
@@ -439,11 +527,15 @@ impl PinnedBlock {
     }
 }
 
-/// The payload a text block takes: the string the `payload` mapping produced.
-/// Anything else cannot be a prompt and is refused before the block runs.
-pub fn block_payload(input: &Value) -> Result<FlowValue> {
+/// The payload a block takes: what the `payload` mapping produced. A text block
+/// takes only a string; anything else cannot be a prompt and is refused before
+/// the block runs.
+pub fn block_payload(node_type: &str, input: &Value) -> Result<FlowValue> {
     match input.get("payload") {
         Some(Value::String(text)) => Ok(FlowValue::Text(text.clone())),
+        Some(value) if node_type == external_service::NODE_TYPE => {
+            Ok(FlowValue::Json(value.clone()))
+        }
         _ => bail!("a block service task needs its payload mapping to produce a string"),
     }
 }
@@ -508,12 +600,27 @@ mod tests {
             assert!(validate_block("llm", &config).is_err(), "{why}");
         }
         assert!(validate_block("pii_filter", &json!({"model": "m"})).is_err());
+
+        let call = json!({"service_id": "s", "method": "POST", "body_mode": "fields",
+            "body_fields": {"pesel": "payload.pesel"}});
+        assert!(validate_block("external_service", &call).is_ok());
+        for refused in [
+            json!({}),
+            json!({"service_id": "s", "address": "https://example.com"}),
+            json!({"service_id": "s", "headers": {"X-A": 1}}),
+            json!({"service_id": "s", "path": "/{name}"}),
+        ] {
+            assert!(
+                validate_block("external_service", &refused).is_err(),
+                "{refused}"
+            );
+        }
     }
 
     /// The literal bytes of what publication has pinned for each allowed block.
     /// They must stay readable (and the builder must keep producing them for the
     /// same settings) whatever the graph builder or a node type looks like later.
-    const GOLDEN: [(&str, &str, &str, &str); 3] = [
+    const GOLDEN: [(&str, &str, &str, &str); 4] = [
         (
             "llm",
             r#"{"model":"m"}"#,
@@ -531,6 +638,12 @@ mod tests {
             "{}",
             r#"{"edges":[{"condition":null,"from_node":"t1","from_port":"text","id":null,"label":null,"to_node":"b1"},{"condition":null,"from_node":"b1","id":null,"label":null,"to_node":"o1","to_port":"text"}],"nodes":[{"config":null,"id":"t1","label":null,"position":null,"type":"trigger"},{"config":{},"id":"b1","label":null,"position":null,"type":"pii_filter"},{"config":null,"id":"o1","label":null,"position":null,"type":"output"}]}"#,
             "4fa2be9dfb5dc62f7c79369f9c90b06e2fa75847aeccee4bef30a0549927d07c",
+        ),
+        (
+            "external_service",
+            r#"{"service_id":"s"}"#,
+            r#"{"edges":[{"condition":null,"from_node":"t1","from_port":"text","id":null,"label":null,"to_node":"b1"},{"condition":null,"from_node":"b1","id":null,"label":null,"to_node":"o1"}],"nodes":[{"config":null,"id":"t1","label":null,"position":null,"type":"trigger"},{"config":{"service_id":"s"},"id":"b1","label":null,"position":null,"type":"external_service"},{"config":null,"id":"o1","label":null,"position":null,"type":"flow_result"}]}"#,
+            "3726e79247783d9cd6ad9ce4e9dcc4271574ac5fb15f4c0aacd1e999d9e933dc",
         ),
     ];
 

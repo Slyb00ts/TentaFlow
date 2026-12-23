@@ -27,6 +27,9 @@ class TfSelect extends HTMLElement {
 
   connectedCallback() {
     if (!this._wrap) this._build();
+    // Options that came while the element was out of the document, e.g. moved
+    // into a fold, were seen by no observer.
+    else this._onLightMutation();
     this._update();
     // Callers that fill a select AFTER the upgrade (async data, a partial
     // re-render) assign light-DOM <option>s. Without adoption those options sit

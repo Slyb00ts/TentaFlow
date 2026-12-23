@@ -61,7 +61,7 @@ pub fn init(main_db: &crate::db::DbPool) -> Result<()> {
     retention::start_retention_task(main_db.clone(), pool.clone());
     match progress_log::close_interrupted(main_db, &pool) {
         Ok(0) => {}
-        Ok(closed) => tracing::info!("event log: ended {closed} chat run(s) cut off by the last stop"),
+        Ok(closed) => tracing::info!("event log: ended {closed} run(s) cut off by the last stop"),
         Err(e) => tracing::warn!("event log: runs cut off by the last stop stay open: {e:#}"),
     }
     progress_log::start(pool);

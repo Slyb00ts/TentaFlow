@@ -64,7 +64,7 @@ pub struct MemoryOptions {
 ///
 /// Obsluguje zarowno zwykly tekst jak i multimodal (vision).
 /// Streaming jest kontrolowane przez pole `stream`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChatCompletionRequest {
     /// Nazwa modelu (np. "gpt-4-turbo", "claude-3-5-sonnet")
     pub model: String,

@@ -1602,13 +1602,14 @@ export const encode = {
    * MessageBody::FlowInvokeRequest - uniwersalny most do flow engine
    * (audio-only wariant dla chat audio). `audio` to Uint8Array WAV.
    * `graphSha256` names the saved graph a person agreed to run by hand, `turnId` an execution of
-   * a question of the chat (see `chatStreamRequest`).
+   * a question of the chat (see `chatStreamRequest`). `stepwise` stops the run before every
+   * block: it reports them as `TrialStep` and goes on with `flowTrialRequest`.
    */
   flowInvokeRequest(
     correlationId,
     {
       flowId, model, serviceType, mime, sampleRate, audio, language, sessionId,
-      outputAudio, sttModel, ttsModel, text, graphSha256, turnId,
+      outputAudio, sttModel, ttsModel, text, graphSha256, turnId, stepwise,
     },
     sequence = 1,
   ) {
@@ -1628,12 +1629,26 @@ export const encode = {
       text ?? undefined,
       graphSha256 ?? undefined,
       turnId ?? undefined,
+      stepwise === true || undefined,
     );
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
       _messageKind.META_HEARTBEAT,
       body,
+    );
+  },
+
+  /**
+   * MessageBody::FlowTrialBody(Request) - `command` of the author of a trial: `Next` lets the block
+   * `nodeId` go, `Finish` runs to the end without stopping, `Stop` ends the trial.
+   */
+  flowTrialRequest(correlationId, { runId, command, nodeId }, sequence = 1) {
+    assertReady();
+    const order = command === 'Next' ? { Next: { node_id: nodeId } } : command;
+    const body = requests.encodeFlowTrialRequest(runId, order);
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body,
     );
   },
 
@@ -3321,6 +3336,15 @@ export const encode = {
     );
   },
 
+  /** MessageBody::ExternalServiceBody(<action>Request { fields }) - the services flows may call. */
+  externalServiceRequest(correlationId, { action, fields = {} }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeExternalServiceRequest(action, camelToSnakePayload(fields));
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body,
+    );
+  },
+
   eventsTreeRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeEventsTreeRequest(eventsFilter(payload), payload.parentRunId ?? null, payload.conversationRunId ?? null);
@@ -4032,6 +4056,19 @@ export const encode = {
   schedulerJobRunNowRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeSchedulerJobRunNowRequest(String(payload.jobId ?? payload.job_id ?? ''));
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId),
+      BigInt(sequence),
+      _messageKind.META_HEARTBEAT,
+      body,
+    );
+  },
+
+  schedulerPreviewRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeSchedulerPreviewRequest({
+      schedule_kind: payload.scheduleKind, schedule_expr: payload.scheduleExpr, timezone: payload.timezone,
+    });
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),

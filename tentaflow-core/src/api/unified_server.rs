@@ -143,6 +143,9 @@ fn is_public_openai_path(path: &str) -> bool {
         || path == "/openapi.json"
         || path == "/docs"
         || path.starts_with("/docs/")
+        // The random address of a callback is its own proof; the system that
+        // calls it has no API key.
+        || path.starts_with(crate::external_services::waits::CALLBACK_PATH)
 }
 
 /// Uruchamia zunifikowany serwer HTTPS obslugujacy OpenAI API + Dashboard
@@ -343,7 +346,13 @@ pub fn start_unified_server_with_permissions(
 
     // OAuth pending-state TTL purge: run once at startup, then hourly.
     crate::addon::oauth_cleanup::start_oauth_cleanup_task(db.clone());
-    crate::scheduler::start(db.clone(), addon_manager.clone());
+    crate::scheduler::Scheduler::new(
+        db.clone(),
+        local_node_id.clone(),
+        addon_manager.clone(),
+        router.flow_dispatcher().cloned(),
+    )
+    .start();
     // Project Studio run schedules. Separate loop from the admin scheduler: it
     // fires per-project runs out of `projects.db` hints, not addon actions.
     crate::project_studio::schedules::start(

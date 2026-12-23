@@ -24,6 +24,7 @@ pub mod compliance;
 pub mod envelope;
 pub mod environment;
 pub mod events;
+pub mod external_services;
 pub mod features;
 pub mod legal;
 pub mod mesh;
@@ -108,6 +109,11 @@ pub use environment::{
 pub use events::{
     EventExecution, EventGroup, EventRowWire, EventsBrowseRequest, EventsBrowseResponse, EventsCursor, EventsPayload,
     EventsRunRequest, EventsRunResponse, EventsStepIoRequest, EventsStepIoResponse,
+};
+pub use external_services::{
+    ExternalServiceCheck, ExternalServiceDetail, ExternalServiceField, ExternalServiceForm,
+    ExternalServiceLogin, ExternalServiceOperation, ExternalServicePayload, ExternalServiceSecret,
+    ExternalServiceSubject, ExternalServiceSummary,
 };
 pub use legal::{
     LegalAdminPayload, LegalDocumentGenerateRequest, LegalDocumentGenerateResponse,
@@ -407,6 +413,9 @@ pub use message_body::{
     FlowNodeTemplate,
     FlowNodeTemplatesListResponse,
     FlowSummary,
+    FlowTrialCommand,
+    FlowTrialData,
+    FlowTrialPayload,
     FlowUpdateRequest,
     FlowUpdateResponse,
     FlowVersionFull,
@@ -752,6 +761,8 @@ pub use message_body::{
     SchedulerJobsListRequest,
     SchedulerJobsListResponse,
     SchedulerPayload,
+    SchedulerPreviewRequest,
+    SchedulerPreviewResponse,
     SchedulerRunsListRequest,
     SchedulerRunsListResponse,
     ServiceChange,

@@ -1572,8 +1572,96 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             "ready_roles",
             MigrationStep::Rust(super::repository::ready_roles::create),
         ),
+        (259, "external_services", MigrationStep::Sql(EXTERNAL_SERVICES)),
+        (260, "external_service_releases", MigrationStep::Sql(EXTERNAL_SERVICE_RELEASES)),
+        (261, "scheduled_jobs_node", MigrationStep::Sql(SCHEDULED_JOBS_NODE)),
     ]
 }
+
+// external_services - foreign HTTP systems an administrator let the flows call. The configuration
+// is one JSON document (`tentaflow_protocol::ExternalServiceForm`), so another kind of service, login
+// or a client certificate needs no new column. The secrets stand apart, by name: they never travel
+// with the row, so each says the place it is sent to and is used for no other.
+//
+// `external_waits` holds the calls that started a job in such a system and wait for its result,
+// so the wait of a process step outlives a restart. The callback token is stored only as a hash.
+const EXTERNAL_SERVICES: &str = r#"
+CREATE TABLE external_services (
+    service_id    TEXT PRIMARY KEY,
+    org_id        TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    config_json   TEXT NOT NULL,
+    created_by    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_external_services_org ON external_services(org_id);
+
+CREATE TABLE external_service_secrets (
+    service_id      TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    place           TEXT NOT NULL,
+    encrypted_value TEXT,
+    hlc_wall_ms     INTEGER NOT NULL,
+    hlc_logical     INTEGER NOT NULL,
+    hlc_node        TEXT NOT NULL,
+    updated_by      TEXT,
+    PRIMARY KEY (service_id, name)
+);
+
+CREATE TABLE external_waits (
+    invocation_id       TEXT PRIMARY KEY,
+    job_id              TEXT NOT NULL,
+    attempt             INTEGER NOT NULL,
+    org_id              TEXT NOT NULL,
+    service_id          TEXT NOT NULL,
+    kind                TEXT NOT NULL CHECK (kind IN ('poll', 'callback')),
+    state               TEXT NOT NULL CHECK (state IN ('starting', 'waiting', 'answered', 'done')),
+    plan_json           TEXT NOT NULL,
+    answer_json         TEXT,
+    callback_token_hash TEXT UNIQUE,
+    checks              INTEGER NOT NULL DEFAULT 0,
+    next_check_at_ms    INTEGER NOT NULL,
+    deadline_at_ms      INTEGER NOT NULL,
+    created_at_ms       INTEGER NOT NULL,
+    updated_at_ms       INTEGER NOT NULL
+);
+CREATE INDEX idx_external_waits_job ON external_waits(job_id);
+CREATE INDEX idx_external_waits_due ON external_waits(next_check_at_ms) WHERE state IN ('waiting', 'answered');
+"#;
+
+// scheduled_jobs_node - every server shows a schedule, the one in `node_id` starts it.
+//
+// A daily schedule used to be planned in UTC, whatever its zone said, so a start that is still
+// ahead is planned again. A one-time schedule that has started is now switched off by its start;
+// one left on would look like a schedule that still waits for it.
+const SCHEDULED_JOBS_NODE: &str = r#"
+ALTER TABLE scheduled_jobs ADD COLUMN node_id TEXT;
+UPDATE scheduled_jobs SET next_run_at = NULL
+    WHERE schedule_kind = 'cron' AND next_run_at > strftime('%Y-%m-%dT%H:%M:%S', 'now');
+UPDATE scheduled_jobs SET enabled = 0 WHERE schedule_kind = 'once' AND next_run_at IS NULL;
+"#;
+
+// external_service_releases - the policy may name an external service as a destination of
+// anonymized content. SQLite cannot widen a CHECK in place, so the table is written anew with
+// the same columns and rows; nothing refers to it.
+const EXTERNAL_SERVICE_RELEASES: &str = r#"
+CREATE TABLE compliance_releases_wider (
+    org_id TEXT NOT NULL REFERENCES organizations(org_id) ON DELETE CASCADE,
+    destination TEXT NOT NULL CHECK(destination IN ('bus','training','external_service')),
+    scope TEXT NOT NULL,
+    target TEXT NOT NULL,
+    profile TEXT NOT NULL CHECK(json_valid(profile)),
+    revision INTEGER NOT NULL,
+    actor_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(org_id,destination,scope,target)
+);
+INSERT INTO compliance_releases_wider (org_id,destination,scope,target,profile,revision,actor_id,updated_at)
+    SELECT org_id,destination,scope,target,profile,revision,actor_id,updated_at FROM compliance_releases;
+DROP TABLE compliance_releases;
+ALTER TABLE compliance_releases_wider RENAME TO compliance_releases;
+"#;
 
 // relay_from_config_file - the base schema used to write the public relay into every new database,
 // where it won over config.toml. A value the schema wrote cannot be told from the
@@ -10627,6 +10715,18 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
              the start, never an integer id",
         ),
         t(
+            "external_services",
+            "created_by",
+            "created long after the v56 identity flip: free-text audit attribution \
+             of the creating user, no FK, never an integer id",
+        ),
+        t(
+            "external_service_secrets",
+            "updated_by",
+            "created long after the v56 identity flip: free-text audit attribution \
+             of the editing user, no FK, never an integer id",
+        ),
+        t(
             "service_sla_policies",
             "updated_by",
             "created by v211, long after the v56 identity flip: free-text audit attribution \
@@ -15091,13 +15191,6 @@ CREATE INDEX IF NOT EXISTS idx_scheduled_runs_status
     ON scheduled_runs(status);
 "#;
 
-/// Bazowy schemat scheduled_jobs (sprzed v89, bez kolumny org_id) - udostepniony testom
-/// schedulera, by mogly zbudowac tabele bez calego init-chaina migracji.
-#[cfg(test)]
-pub fn scheduled_jobs_schema_for_test() -> &'static str {
-    SCHEDULED_JOBS
-}
-
 const COMPLIANCE_CORE_FOUNDATION: &str = r#"
 CREATE TABLE IF NOT EXISTS compliance_data_categories (
     category_id TEXT PRIMARY KEY,
@@ -17333,6 +17426,9 @@ mod tests {
                 (256, "previous_access".into()),
                 (257, "audit_log_logins".into()),
                 (258, "ready_roles".into()),
+                (259, "external_services".into()),
+                (260, "external_service_releases".into()),
+                (261, "scheduled_jobs_node".into()),
             ]
         );
         conn.execute(
@@ -17455,6 +17551,41 @@ mod tests {
         assert_eq!(audited(), first);
     }
 
+    #[test]
+    fn a_service_becomes_a_destination_and_the_former_rules_stay() {
+        let conn = Connection::open_in_memory().unwrap();
+        let widening = get_migrations()
+            .into_iter()
+            .find(|(_, name, _)| *name == "external_service_releases")
+            .unwrap()
+            .0;
+        run_ladder_up_to(&conn, widening - 1);
+        let add = |destination: &str| {
+            conn.execute(
+                "INSERT INTO compliance_releases(org_id,destination,scope,target,profile,revision,actor_id,updated_at)
+                 VALUES ('org-default',?1,'s','t','{\"enabled\":true}',4,'u','2026-01-01')",
+                [destination],
+            )
+        };
+        add("bus").unwrap();
+        add("external_service").unwrap_err();
+        run(&conn).unwrap();
+        add("external_service").unwrap();
+        add("elsewhere").unwrap_err();
+        let rules: Vec<(String, String, i64)> = conn
+            .prepare("SELECT destination,profile,revision FROM compliance_releases ORDER BY destination")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let profile = "{\"enabled\":true}".to_string();
+        assert_eq!(
+            rules,
+            [("bus".to_string(), profile.clone(), 4), ("external_service".to_string(), profile, 4)]
+        );
+    }
+
     /// The ladder has no gaps and a database at main's v179 upgrades to the head,
     /// applying exactly the org-structure and BPMN rungs after it.
     #[test]
@@ -17464,7 +17595,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 258);
+        assert_eq!(head, 261);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17485,7 +17616,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 79);
+        assert_eq!(applied_after_179.len(), 82);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17556,6 +17687,9 @@ mod tests {
         assert_eq!(applied_after_179[76], "previous_access");
         assert_eq!(applied_after_179[77], "audit_log_logins");
         assert_eq!(applied_after_179[78], "ready_roles");
+        assert_eq!(applied_after_179[79], "external_services");
+        assert_eq!(applied_after_179[80], "external_service_releases");
+        assert_eq!(applied_after_179[81], "scheduled_jobs_node");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

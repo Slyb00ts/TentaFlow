@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 
 const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
 const { loadOptions, referenceName, resetReferences } = await import('./references.js');
-const { protectionMismatches } = await import('./data-protection.js');
+const { protectionMismatches, protectionPatch } = await import('./data-protection.js');
 const { topicNote, topicSuggestions } = await import('./bus-topic.js');
 const { FlowConfig } = await import('./config.js');
 
@@ -88,6 +88,25 @@ test('a fixed topic outside the approved destination is reported, a computed one
   assert.deepEqual(seen({ instance_id: 'bus-1', topic: 'alarmy', input_mapping: { topic: 'vars.t' } }), []);
 });
 
+test('a service other than the approved one is reported, and the approved address follows the chosen service', async () => {
+  await load();
+  const services = [['lab', 'Laboratorium', 'https://lab.example.test'], ['reg', 'Rejestr', 'https://rejestr.example.test']];
+  ApiBinary.action = async () => ({ services: services.map(([serviceId, name, baseUrl]) => ({ serviceId, name, baseUrl, enabled: true })) });
+  await loadOptions('external_services');
+  const guard = { mode: 'anonymize', profile: 'external_service', scope: 'lab', target: 'https://lab.example.test', purpose: 'p' };
+  const seen = (config, from = guard) => link(from, { type: 'external_service', config })().found;
+
+  const [warning] = seen({ service_id: 'reg' });
+  assert.match(warning.text, /Rejestr.*Laboratorium · https:\/\/lab\.example\.test/);
+  assert.deepEqual(warning.fix.patch, { service_id: 'lab' });
+  assert.deepEqual([seen({ service_id: 'lab' }), seen({})], [[], []]);
+  // Content anonymized for a topic has no approval for a service, and no service can be proposed.
+  assert.equal(seen({ service_id: 'lab' }, { ...guard, profile: 'bus', scope: 'bus-1', target: 'wyniki' })[0].fix, null);
+
+  assert.deepEqual(protectionPatch(guard, { scope: 'reg' }), { scope: 'reg', target: 'https://rejestr.example.test' });
+  assert.deepEqual(protectionPatch({ ...guard, profile: 'bus', scope: 'bus-1' }, { scope: 'bus-2' }), { scope: 'bus-2' });
+});
+
 test('the approved topic leads the list, and a typed name is only commented on', async () => {
   await load(['bus_topics', 'bus-1']);
   const node = { id: 'r', type: 'bus_publish', config: { instance_id: 'bus-1' } };
@@ -154,7 +173,7 @@ test('a profile this node cannot serve is explained, never offered nor replaced,
   ApiBinary.action = async (request, fields) => {
     asked.push(fields.instanceId ?? 'policy');
     return request === 'busTopicListRequest' ? topics(request, fields)
-      : { orgId: 'o', result: { Policy: { releases: [release('bus-1', 'wyniki'), release('bus-1', 'alarmy'), release('bus-off', 'x')], datasets: [] } } };
+      : { orgId: 'o', result: { Policy: { releases: [release('bus-1', 'wyniki'), release('bus-1', 'alarmy'), release('bus-off', 'x')], datasets: [], services: [] } } };
   };
   const apps = LISTS.appsListRequest;
   LISTS.appsListRequest = [...apps, { packageId: 'tentabus', addonId: 'bus-off', title: 'Stara', enabled: false }];

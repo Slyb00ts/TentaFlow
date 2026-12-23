@@ -13,14 +13,14 @@ import {
 } from './widgets.js';
 
 const kindIcons = {
-  project_file: 'file-text', project_attachment: 'paperclip', project_url: 'globe', bus_input: 'bus', bus_records: 'bus', ml_dataset: 'database', speech_sample: 'mic',
+  project_file: 'file-text', project_attachment: 'paperclip', project_url: 'globe', bus_input: 'bus', bus_records: 'bus', external_service_input: 'globe', ml_dataset: 'database', speech_sample: 'mic',
   knowledge: 'book', camera: 'camera', s3_object: 'file', direct_text: 'list', direct_answer: 'terminal', direct_image: 'image', direct_audio: 'mic', direct_page: 'file', chat_file: 'paperclip',
 };
 const categories = (items) => items.map((key) => chip(label('pii_', key))).join('');
 
 /// Data that no storage keeps is checked by the very task that used it. Anything else is read by
 /// a task of its own, whatever engine that one starts with.
-const checkedInUse = (kind) => kind.startsWith('direct_') || ['chat_file', 'bus_input'].includes(kind);
+const checkedInUse = (kind) => kind.startsWith('direct_') || ['chat_file', 'bus_input', 'external_service_input'].includes(kind);
 
 /// One assessment of a version. The one that counts is marked where there are more, because it is
 /// not always the newest.

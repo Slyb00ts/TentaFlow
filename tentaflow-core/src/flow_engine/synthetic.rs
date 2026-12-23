@@ -34,6 +34,7 @@ pub fn synthetic_chat(model: &str) -> FlowDefinition {
         ],
         variables: Vec::new(),
         agent_tool: None,
+        rest_service: None,
     }
 }
 
@@ -59,6 +60,7 @@ pub fn synthetic_vision(model: &str) -> FlowDefinition {
         ],
         variables: Vec::new(),
         agent_tool: None,
+        rest_service: None,
     }
 }
 
@@ -83,6 +85,7 @@ pub fn synthetic_chat_stream(model: &str) -> FlowDefinition {
         ],
         variables: Vec::new(),
         agent_tool: None,
+        rest_service: None,
     }
 }
 
@@ -101,6 +104,7 @@ pub fn synthetic_tts(model: &str) -> FlowDefinition {
         ],
         variables: Vec::new(),
         agent_tool: None,
+        rest_service: None,
     }
 }
 
@@ -120,6 +124,7 @@ pub fn synthetic_stt(model: &str) -> FlowDefinition {
         ],
         variables: Vec::new(),
         agent_tool: None,
+        rest_service: None,
     }
 }
 
@@ -138,6 +143,7 @@ pub fn synthetic_embeddings(model: &str) -> FlowDefinition {
         ],
         variables: Vec::new(),
         agent_tool: None,
+        rest_service: None,
     }
 }
 

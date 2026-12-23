@@ -241,7 +241,13 @@ impl DashboardServer {
         };
 
 
-        crate::scheduler::start(db.clone(), addon_manager.clone());
+        crate::scheduler::Scheduler::new(
+            db.clone(),
+            local_node_id.clone(),
+            addon_manager.clone(),
+            router.flow_dispatcher().cloned(),
+        )
+        .start();
 
         // Wire up cross-node service action handlers (krok N3b). The mesh
         // command executor is created by `start_mesh_pipeline` long before

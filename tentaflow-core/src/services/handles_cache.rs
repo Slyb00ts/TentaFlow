@@ -478,6 +478,8 @@ mod tests {
             limits_editable: false,
             max_concurrent: None,
             timeout_ms: None,
+            cpu_cores: None,
+            cpu_cores_max: None,
             cluster_deployment_id: String::new(),
             cluster_coordinator_node_id: String::new(),
         }

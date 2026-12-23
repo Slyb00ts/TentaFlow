@@ -20,7 +20,11 @@ fn weight(kind: &str) -> u8 {
     match kind {
         // Checks that Core puts around another call.
         "privacy.input" | "privacy.output" => 0,
-        "detect" | "pseudonymize" | "anonymize" | "bus.anonymize" => 1,
+        "detect"
+        | "pseudonymize"
+        | "anonymize"
+        | "bus.anonymize"
+        | "external_service.anonymize" => 1,
         // Finding and preparing what another call reads.
         "embeddings" | "rerank" | "ocr" | "knowledge.graph" | "document.summary"
         | "speech.activity" | "speech.speaker" => 2,

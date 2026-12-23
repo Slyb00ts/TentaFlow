@@ -627,17 +627,23 @@ impl ScopeState {
     }
 }
 
-/// Ends the runs behind the questions of the chat that the previous process left
-/// without an end: nothing is left that could announce it, and a repeat of
-/// the question would wait beside an execution that never finishes. Called before
-/// this process can start a run, so every open one is of the process before.
+/// Ends the runs the previous process left without an end: nothing is left that
+/// could announce it, and a repeat of a question of the chat would wait beside an
+/// execution that never finishes. Called before this process can start a run, so
+/// every open one is of the process before.
 ///
-/// The end is stamped with the last thing the run is known to have done, not with
-/// the restart, and it states no duration. A run whose answer is in the
-/// conversation has answered; any other was cut off.
+/// A question whose answer is in the conversation was answered; any other run was
+/// cut off.
 pub(super) fn close_interrupted(main_db: &DbPool, pool: &DbPool) -> anyhow::Result<usize> {
+    use crate::db::repository;
+    let mut runs = repository::conversation_turn_runs(main_db)?;
+    // After the questions, which may be flows as well and know more of their end.
+    let flows = repository::close_interrupted_flow_executions(main_db)?;
+    runs.extend(flows.into_iter().map(|run_id| (run_id, false)));
     let mut closed = 0;
-    for (run_id, answered) in crate::db::repository::conversation_turn_runs(main_db)? {
+    for (run_id, answered) in runs {
+        // The end is stamped with the last thing the run is known to have done, not
+        // with the restart, and it states no duration.
         let (last, ended): (Option<i64>, Option<bool>) = pool
             .read()
             .map_err(|e| anyhow::anyhow!("events db read: {e}"))?
@@ -898,6 +904,41 @@ mod tests {
             });
             assert_eq!(found, end, "{run}");
         }
+    }
+
+    /// Regression: only the runs of the chat were ended, so a flow cut off by a stop
+    /// went on for ever.
+    #[test]
+    fn a_flow_the_previous_process_left_running_ends_once() {
+        use crate::db::repository;
+
+        let (_dir, pool) = crate::events::test_support::events_db();
+        let main = crate::events::test_support::main_db();
+        let mut rows = Vec::new();
+        ScopeState::default().open_request(&foreign_provenance("cut"), 5, &mut rows);
+        for event in rows {
+            store::append(&pool, event).unwrap();
+        }
+        main.write()
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO flows (id, name, flow_json) VALUES ('f', 'f', '{}');
+                 INSERT INTO flow_executions (flow_id, request_id, status)
+                 VALUES ('f', 'cut', 'running'), ('f', 'done', 'completed');",
+            )
+            .unwrap();
+
+        assert_eq!(close_interrupted(&main, &pool).unwrap(), 1);
+        assert_eq!(close_interrupted(&main, &pool).unwrap(), 0);
+        let ended = read_run(&pool, "cut", 0, 10).unwrap().pop().unwrap();
+        assert!(matches!(
+            ended.payload,
+            EventPayload::RequestFinished { ref status, .. } if status == "failed"
+        ));
+        let mut runs = repository::list_flow_executions_for_flow(&main, "f", 10).unwrap();
+        runs.sort_by_key(|run| run.id);
+        let statuses: Vec<_> = runs.iter().map(|run| run.status.as_deref()).collect();
+        assert_eq!(statuses, [Some("error"), Some("completed")]);
     }
 
     #[test]

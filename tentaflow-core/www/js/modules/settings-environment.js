@@ -9,12 +9,14 @@
 //       wymaga wpisania słowa „PROD”, walidowanego też SERWEROWO. Karta
 //       „Paczki konfiguracji” obsługuje transport plikowy (eksport/import)
 //       tej samej paczki, którą kreator Mesh (`mesh-config-pull.js`) pobiera
-//       przez QUIC.
+//       przez QUIC; podgląd i import obu jest na stronie `config-import`.
 // =============================================================================
 
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { Router } from '/js/router.js';
+import { inReadingOrder, kindName } from '/js/modules/config-import/words.js';
 import '/js/components/tf-segmented.js';
 import '/js/components/tf-toggle.js';
 import '/js/components/tf-button.js';
@@ -22,7 +24,6 @@ import '/js/components/tf-input.js';
 import '/js/components/tf-file-input.js';
 import '/js/components/tf-window.js';
 import '/js/components/tf-chip.js';
-import '/js/components/tf-checkbox.js';
 
 const ENV_ORDER = ['dev', 'test', 'prod'];
 
@@ -40,6 +41,14 @@ export async function loadEnvironmentTab() {
   if (resp) {
     state = { kind: resp.kind ?? 'prod', isolationStrict: !!resp.isolationStrict };
   }
+}
+
+/** "Przepływ: 4, Topik szyny danych: 2": what an exported file holds. */
+function contentsText(counts) {
+  const held = counts.filter(({ rowCount }) => rowCount > 0).map((count) => ({ ...count, label: '' }));
+  return held.length
+    ? `${inReadingOrder(held).map(({ table, rowCount }) => `${kindName(table)}: ${rowCount}`).join(', ')}.`
+    : t('export_empty');
 }
 
 function envLabel(kind) {
@@ -82,7 +91,6 @@ export function renderEnvironmentTab() {
           <tf-button data-write id="env-bundle-export" icon="download" variant="secondary" label="${escapeAttr(t('bundle_export'))}"></tf-button>
           <tf-file-input id="env-bundle-import-file" accept=".json" label="${escapeAttr(t('bundle_import'))}"></tf-file-input>
         </div>
-        <div id="env-bundle-diff-host"></div>
       </div>
     </div>
   `;
@@ -241,7 +249,7 @@ export function bindEnvironmentTab(host, onChanged) {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      toast(t('toast_exported'), 'success');
+      toast(`${t('toast_exported')} ${contentsText(resp.tableCounts)}`, 'success');
     } catch (err) {
       toast(`${I18n.t('common.error')}: ${err.message}`, 'error');
     }
@@ -253,82 +261,10 @@ export function bindEnvironmentTab(host, onChanged) {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const startResp = await ApiBinary.action('environmentImportFromFileRequest', { archiveBytes: bytes });
-      await renderBundleDiff(host, startResp.pullId);
+      void Router.navigate('config-import', { pull: startResp.pullId });
     } catch (err) {
-      toast(`${I18n.t('common.error')}: ${err.message}`, 'error');
-    }
-  });
-}
-
-async function renderBundleDiff(host, pullId) {
-  const diffHost = host.querySelector('#env-bundle-diff-host');
-  if (!diffHost) return;
-  diffHost.innerHTML = `<p class="hint">${escapeHtml(I18n.t('common.loading'))}</p>`;
-  let diff;
-  try {
-    diff = await ApiBinary.one('environmentImportPreviewDiffRequest', { pullId });
-  } catch (err) {
-    diffHost.innerHTML = `<p class="hint" style="color:var(--danger);">${escapeHtml(err.message)}</p>`;
-    return;
-  }
-
-  const promoting = ENV_ORDER.indexOf(diff.toEnvironment) > ENV_ORDER.indexOf(diff.fromEnvironment);
-  // File-transport import always requires confirmation when landing on Prod,
-  // even at same rank (N3, delta-review) - the server enforces this
-  // unconditionally for `from_file` bundles (`dispatch/environment.rs`
-  // `requires_confirmation`, P2-4), because the archive's declared
-  // `fromEnvironment` is a self-reported claim in an uploaded file, not a
-  // donor-attested value. `renderBundleDiff` is only ever reached from the
-  // file-import flow, so this mirrors the server gate exactly.
-  const requiresConfirmation = promoting || diff.toEnvironment === 'prod';
-  const rows = [...diff.added.map((d) => ({ ...d, status: 'added' })), ...diff.changed.map((d) => ({ ...d, status: 'changed' }))];
-
-  diffHost.innerHTML = `
-    <div class="env-diff-summary">
-      <span class="env-diff-chip">${escapeHtml(diff.fromEnvironment)} → ${escapeHtml(diff.toEnvironment)}</span>
-      <span>${escapeHtml(t('diff_summary', {
-        flows: diff.flowsCount,
-        aliases: diff.aliasesCount,
-        settings: diff.settingsCount,
-      }))}</span>
-    </div>
-    ${promoting
-      ? `<div class="callout danger"><p>${escapeHtml(t('promote_warning', { from: diff.fromEnvironment, to: diff.toEnvironment }))}</p></div>`
-      : requiresConfirmation
-        ? `<div class="callout danger"><p>${escapeHtml(t('import_prod_warning', { to: diff.toEnvironment }))}</p></div>`
-        : ''}
-    <ul class="env-diff-list">
-      ${rows.map((r) => `
-        <li>
-          <tf-checkbox class="env-diff-row" data-value="${escapeAttr(`${r.table}:${r.resourceId}`)}"></tf-checkbox>
-          <span class="env-diff-status env-diff-${escapeAttr(r.status)}">${escapeHtml(r.status)}</span>
-          <span>${escapeHtml(r.table)}</span> - <span>${escapeHtml(r.label)}</span>
-        </li>
-      `).join('') || `<li class="hint">${escapeHtml(t('diff_empty'))}</li>`}
-    </ul>
-    ${diff.skipped.length ? `<p class="hint">${escapeHtml(t('diff_skipped_note', { n: diff.skipped.length }))}</p>` : ''}
-    ${requiresConfirmation ? `<tf-input id="env-diff-confirm-name" placeholder="${escapeAttr(diff.toEnvironment.toUpperCase())}"></tf-input>` : ''}
-    <tf-button id="env-diff-apply" variant="${requiresConfirmation ? 'danger' : 'primary'}" label="${escapeAttr(t('diff_apply'))}"></tf-button>
-  `;
-
-  diffHost.querySelector('#env-diff-apply')?.addEventListener('click', async () => {
-    const selected = [...diffHost.querySelectorAll('tf-checkbox.env-diff-row[checked]')]
-      .map((el) => el.dataset.value);
-    const confirmEnvironmentName = requiresConfirmation ? (diffHost.querySelector('#env-diff-confirm-name')?.value ?? '') : null;
-    try {
-      const result = await ApiBinary.action('environmentImportApplyRequest', {
-        pullId,
-        confirmEnvironmentName,
-        selectedResourceKeys: selected,
-      });
-      toast(t('toast_imported', { n: result.importedCount }), 'success');
-      const demoted = Array.isArray(result.demotedFlows) ? result.demotedFlows : [];
-      if (demoted.length > 0) {
-        toast(t('toast_imported_demoted', { names: demoted.join(', ') }), 'warning');
-      }
-      diffHost.innerHTML = '';
-    } catch (err) {
-      toast(`${I18n.t('common.error')}: ${err.message}`, 'error');
+      console.error('[settings-environment]', err);
+      toast(t('import_unreadable'), 'error');
     }
   });
 }

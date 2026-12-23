@@ -19,7 +19,7 @@ use super::dispatcher::{CallProvenance, FlowActor, FlowOrigin};
 use super::dispatchers::{
     AuditSink, Clock, ConversationHistoryStore, DocumentsDispatcher, EmbeddingsDispatcher,
     LlmDispatcher, MemoryStore, MetricsSink, PiiRulesStore, ProgressSink, PromptStore,
-    RerankDispatcher, SttDispatcher, TtsCleaningStore, TtsDispatcher, VisionDispatcher,
+    RerankDispatcher, SafeFailure, SttDispatcher, TtsCleaningStore, TtsDispatcher, VisionDispatcher,
 };
 use super::envelope::{FlowEnvelope, NodeInput, TokenUsage};
 use super::types::{FlowDataType, FlowNode};
@@ -274,6 +274,9 @@ pub struct ExecutionContext {
     /// executor adds it to `deadline` between nodes.
     pub deadline_extension_ms: Arc<std::sync::atomic::AtomicU64>,
     pub cancel_token: CancellationToken,
+    /// The person who lets the blocks of this run go one by one. The executor
+    /// takes it out before the first block, so nothing a block starts has it.
+    pub trial: Option<Arc<crate::flow_engine::step_trial::StepTrial>>,
 
     /// §3.5 / §3.10 - guard rekurencji sub-flow, trzymany TU (nie w
     /// `envelope.meta`), bo meta jest zapisywalne przez każdy node, w tym blok
@@ -652,6 +655,23 @@ impl PortSpec {
     }
 }
 
+/// A failure the author of the flow may handle: with a branch wired to `port`
+/// the run goes on there with `envelope`, without one it ends with `failure`.
+#[derive(Debug)]
+pub struct PortFailure {
+    pub port: &'static str,
+    pub envelope: Box<FlowEnvelope>,
+    pub failure: SafeFailure,
+}
+
+impl std::fmt::Display for PortFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.failure.fmt(f)
+    }
+}
+
+impl std::error::Error for PortFailure {}
+
 #[async_trait]
 pub trait NodeAdapter: Send + Sync {
     fn node_type(&self) -> &str;
@@ -862,6 +882,11 @@ impl AdapterRegistry {
     pub fn register(&mut self, adapter: Arc<dyn NodeAdapter>) {
         let key = adapter.node_type().to_string();
         self.adapters.insert(key, adapter);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn node_types(&self) -> Vec<&str> {
+        self.adapters.keys().map(String::as_str).collect()
     }
 
     /// Rejestracja LLM adaptera - equivalent `register` plus zapamiętanie
@@ -1275,6 +1300,7 @@ pub mod test_support {
             deadline: None,
             deadline_extension_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             cancel_token: CancellationToken::new(),
+            trial: None,
             subflow_depth: 0,
             subflow_visited: Arc::new(Vec::new()),
             nested_agent: false,

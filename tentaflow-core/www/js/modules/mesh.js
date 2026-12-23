@@ -96,14 +96,7 @@ const MeshScreen = {
     const configPullWrap = byId('mesh-config-pull-wrap');
     if (configPullWrap) {
       if (isAdmin) configPullWrap.removeAttribute('hidden');
-      byId('btn-config-pull')?.addEventListener('click', () => {
-        openConfigPullModal({
-          onDone: async () => {
-            await loadData();
-            renderActiveTab();
-          },
-        });
-      });
+      byId('btn-config-pull')?.addEventListener('click', () => openConfigPullModal());
     }
 
     const tabsEl = byId('mesh-tabs-nav');

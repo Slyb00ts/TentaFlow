@@ -1,137 +1,33 @@
 /* =============================================================================
-   Plik: scheduler.css
-   Opis: Style ekranu administracyjnego schedulera addonow.
+   File: scheduler.css
+   Description: The Scheduler screen: the page of one schedule and its runs.
    ============================================================================= */
 
-.scheduler-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(360px, 0.7fr);
-  gap: 16px;
-}
+.scheduler { display: flex; flex-direction: column; gap: 16px; }
+.scheduler.is-page { max-width: 860px; }
+.scheduler .form-hint { margin: 0; padding: 0; }
+.scheduler .card-header + .card-body { padding-top: 12px; }
+.scheduler-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.scheduler-head h1 { margin: 0; font-size: 22px; overflow-wrap: anywhere; }
+.scheduler-head .sub { color: var(--text-2); }
+.scheduler-body { display: flex; flex-direction: column; gap: 16px; }
+.scheduler-body:empty { display: none; }
+.scheduler-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.scheduler-preview { font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.scheduler-preview:empty { display: none; }
+.scheduler-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.scheduler-days { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.scheduler-toggle { display: flex; align-items: flex-start; gap: 12px; }
 
-.scheduler-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
-.scheduler-list {
-  display: grid;
-  gap: 10px;
-  padding: 14px;
-}
-
-.scheduler-job {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-1);
-}
-
-.scheduler-job.active {
-  border-color: var(--accent);
-}
-
-.scheduler-job-title {
-  font-weight: 700;
-  color: var(--text-1);
-}
-
-.scheduler-job-meta,
-.scheduler-run-meta {
+.scheduler-runs { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.scheduler-runs li {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 6px;
-  color: var(--text-3);
-  font-size: 12px;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
 }
-
-.scheduler-job-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.scheduler-form {
-  display: grid;
-  gap: 12px;
-  padding: 14px;
-}
-
-.scheduler-selected-action {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  align-items: center;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-1);
-  color: var(--text-2);
-}
-
-.scheduler-selected-action strong {
-  color: var(--text-1);
-}
-
-/* Description sits on its own full-width line - in the narrow config column a
-   shared grid row squeezed it to one word per line. */
-.scheduler-selected-action > span:last-child {
-  flex: 1 1 100%;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.scheduler-form-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.scheduler-form-full {
-  grid-column: 1 / -1;
-}
-
-.scheduler-code {
-  width: 100%;
-  min-height: 160px;
-  resize: vertical;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px;
-  background: var(--bg-0);
-  color: var(--text-1);
-  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-
-.scheduler-runs {
-  display: grid;
-  gap: 8px;
-  padding: 0 14px 14px;
-}
-
-.scheduler-run {
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-1);
-}
-
-@media (max-width: 980px) {
-  .scheduler-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .scheduler-form-grid {
-    grid-template-columns: 1fr;
-  }
-
-}
+.scheduler-runs li:first-child { border-top: 0; padding-top: 0; }
+.scheduler-run-time { font-variant-numeric: tabular-nums; }
+.scheduler-run-notes { flex: 1 1 240px; min-width: 0; color: var(--text-2); overflow-wrap: anywhere; }

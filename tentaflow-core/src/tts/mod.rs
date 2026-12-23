@@ -220,6 +220,10 @@ pub async fn ensure_embedded_engine_loaded(
     // Nazwa modelu uslugi (id presetu). Wybiera tez voice z wielogłosowego
     // repo: sherpa (`<voice>.onnx`) oraz supertonic (preset `M1`/`F2`).
     voice_hint: Option<&str>,
+    // The processor cores the service is held to. Asked only when the engine is
+    // loaded here, because the caller may have to read the service row for it.
+    #[cfg_attr(not(feature = "inference-sherpa"), allow(unused_variables))]
+    cpu_cores: impl FnOnce() -> Option<u32>,
 ) -> anyhow::Result<()> {
     // A deploy without a preset names its model by the repo.
     let model = voice_hint.unwrap_or(model_repo);
@@ -239,6 +243,7 @@ pub async fn ensure_embedded_engine_loaded(
             // Wielogłosowe repo (np. WitoldG/polish_piper_models) - wybierz voice
             // pasujacy do presetu, inaczej `load_model` bierze pierwszy z dysku.
             e.set_voice_hint(voice_hint);
+            e.set_cpu_cores(cpu_cores());
             <sherpa::SherpaTtsEngine as TtsEngine>::load_model(&mut e, &dir)
                 .context("load sherpa-onnx VITS model")?;
             (Box::new(e),version)

@@ -385,6 +385,7 @@ impl EmbeddedDeploy {
                 deploy_params.gpu_device = first as i32;
             }
         }
+        deploy_params.n_threads = self.cpu_cores().map(|cores| cores as i32);
         let shared = crate::stt::shared_stt_manager();
         let info = {
             let mut mgr = shared.write().await;
@@ -440,7 +441,8 @@ impl EmbeddedDeploy {
             .acquire()
             .await
             .expect("EMBEDDED_LOAD_GATE never closed");
-        crate::tts::ensure_embedded_engine_loaded(&engine_id, &model_repo, voice_hint)
+        let cores = || self.cpu_cores();
+        crate::tts::ensure_embedded_engine_loaded(&engine_id, &model_repo, voice_hint, cores)
             .await
             // {e:#} - pelny lancuch przyczyn anyhow (np. "dlopen ... nieudane:
             // Library not loaded @rpath/MLX.framework"), nie tylko zewnetrzny
@@ -450,6 +452,15 @@ impl EmbeddedDeploy {
             s.info(&format!("[tts] {engine_id} engine registered"));
         }
         Ok(())
+    }
+
+    /// The processor cores the engine is held to; each of its threads uses one at most.
+    fn cpu_cores(&self) -> Option<u32> {
+        crate::services::cpu_limit::configured(
+            &self.manifest.engine.id,
+            DeployMethod::NativeEmbedded,
+            &self.user_config,
+        )
     }
 
     /// HF repo (lub voice id dla apple-tts) dla embedded STT/TTS: jawny
@@ -912,6 +923,9 @@ impl EmbeddedDeploy {
             // CUDA_VISIBLE_DEVICES ustawiane po starcie nie dziala - zawezenie do
             // wybranych kart idzie tylko tymi parametrami ladowania do FFI.
             apply_gpu_selection_llamacpp(&self.user_config, &mut app.llamacpp);
+            if let Some(cores) = self.cpu_cores() {
+                app.llamacpp.insert("threads".into(), cores.into());
+            }
             // The author's sampling becomes the default a request falls back to
             // (request > deploy parameter > preset > generation_config.json >
             // engine default). Without it every Gemma turn sampled at the

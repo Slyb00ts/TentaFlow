@@ -102,7 +102,7 @@ fn flow_write_err(e: anyhow::Error) -> ProtocolError {
 /// model-resolution cache and the per-id cache the camera analysis path uses.
 /// Best-effort: `None` before the dispatcher is constructed (early startup)
 /// simply means nothing is cached yet.
-fn invalidate_flow_cache() {
+pub(super) fn invalidate_flow_cache() {
     if let Some(d) = crate::flow_engine::dispatcher::global_flow_dispatcher() {
         d.invalidate_cache();
     }
@@ -163,6 +163,10 @@ fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), P
         crate::agents::flow_tools::validate(tool)
             .map_err(|e| ProtocolError::bad_request(format!("flow validation failed: {e}")))?;
     }
+    if let Some(service) = &parsed.rest_service {
+        crate::api::flow_service::check(service)
+            .map_err(|e| ProtocolError::bad_request(format!("flow rest service: {e}")))?;
+    }
     dispatcher.validate_flow(&parsed).map_err(|e| {
         use crate::flow_engine::dispatcher::FlowSaveValidationError;
         if let FlowSaveValidationError::BusConsumeConfig { node_id, detail } = &e {
@@ -197,9 +201,88 @@ fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), P
                 );
             }
         }
+        if let FlowSaveValidationError::ExternalServiceConfig { node_id, error } = &e {
+            if let Some(node) = parsed.nodes.iter().find(|n| &n.id == node_id) {
+                return external_service_refusal(
+                    ProtocolErrorCode::BadRequest,
+                    node,
+                    error.code,
+                    &error.name,
+                    &error.to_string(),
+                );
+            }
+        }
         rule_refusal(&parsed, &e)
             .unwrap_or_else(|| ProtocolError::bad_request(format!("flow validation failed: {e}")))
-    })
+    })?;
+    require_external_services(ctx, &parsed)
+}
+
+/// Every external service a flow calls must be one its author may use: a saved
+/// flow runs for other people too, and each run checks the right again.
+fn require_external_services(
+    ctx: &HandlerContext,
+    flow: &crate::flow_engine::types::FlowDefinition,
+) -> Result<(), ProtocolError> {
+    use crate::external_services::OpenError;
+    use crate::flow_engine::node_adapters::external_service::{Settings, NODE_TYPE};
+    let mut calls = flow.nodes.iter().filter(|node| node.node_type == NODE_TYPE).peekable();
+    if calls.peek().is_none() {
+        return Ok(());
+    }
+    let services = ctx
+        .state
+        .router
+        .flow_dispatcher()
+        .and_then(|dispatcher| dispatcher.external_services())
+        .ok_or_else(|| ProtocolError::internal("external_service.unavailable"))?;
+    let author = super::external_services::session_principal(ctx)?;
+    let org = ctx.org_context.as_ref().ok_or_else(|| {
+        ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
+    })?;
+    for node in calls {
+        let refused = |code: &str, name: &str, detail: &str| {
+            external_service_refusal(ProtocolErrorCode::BadRequest, node, code, name, detail)
+        };
+        let settings = Settings::parse(&node.config)
+            .map_err(|error| refused(error.code, &error.name, &error.to_string()))?;
+        let service = match services.open(&org.org_id, settings.service_id.trim(), Some(&author)) {
+            Ok(service) => service,
+            Err(OpenError::Denied | OpenError::NotFound) => {
+                let denied = OpenError::Denied.to_string();
+                return Err(external_service_refusal(
+                    ProtocolErrorCode::PolicyDenied, node, "denied", "", &denied,
+                ));
+            }
+            // A service that is switched off or lacks its login today can be put
+            // right without touching the flow.
+            Err(OpenError::Disabled | OpenError::SecretMissing) => continue,
+            Err(error) => return Err(refused("unavailable", "", &error.to_string())),
+        };
+        for name in settings.header_names() {
+            crate::external_services::client::message_header(&service.form.login, name, "x")
+                .map_err(|reason| refused("header", name, &format!("header {name}: {reason}")))?;
+        }
+    }
+    Ok(())
+}
+
+/// A "call a service" block refused at save. `code` says why in the words of the
+/// editor (`service_call.error.<code>`).
+fn external_service_refusal(
+    kind: ProtocolErrorCode,
+    node: &crate::flow_engine::types::FlowNode,
+    code: &str,
+    name: &str,
+    detail: &str,
+) -> ProtocolError {
+    let label = node_label(node);
+    sa_error(
+        kind,
+        "external_service",
+        serde_json::json!({"node": label, "code": code, "name": name}),
+        format!("flow validation failed: node '{label}': {detail}"),
+    )
 }
 
 /// A condition rule or an expression refused at save, with the block named by
@@ -865,14 +948,29 @@ fn validate_bus_service_accounts_with(
 #[derive(Default)]
 pub(crate) struct ImportedBindings {
     changes: Vec<(String, BindingChanges)>,
-    demoted: Vec<(String, String)>,
-    demoted_names: Vec<String>,
+    demoted: Vec<DemotedFlow>,
+}
+
+struct DemotedFlow {
+    id: String,
+    name: String,
+    reason: String,
 }
 
 impl ImportedBindings {
     /// Names of the flows that were imported as drafts.
     pub(crate) fn demoted_names(&self) -> Vec<String> {
-        self.demoted_names.clone()
+        self.demoted.iter().map(|flow| flow.name.clone()).collect()
+    }
+
+    pub(crate) fn is_demoted(&self, flow_id: &str) -> bool {
+        self.demoted.iter().any(|flow| flow.id == flow_id)
+    }
+
+    /// Forgets the flows that were not written after all.
+    pub(crate) fn keep(&mut self, written: impl Fn(&str) -> bool) {
+        self.changes.retain(|(id, _)| written(id));
+        self.demoted.retain(|flow| written(&flow.id));
     }
 }
 
@@ -904,8 +1002,11 @@ pub(crate) fn screen_imported_flows(
                 Ok(changes) => changes,
                 Err(e) => {
                     flow.status = "draft".to_string();
-                    out.demoted.push((flow.id.clone(), e.message.clone()));
-                    out.demoted_names.push(flow.name.clone());
+                    out.demoted.push(DemotedFlow {
+                        id: flow.id.clone(),
+                        name: flow.name.clone(),
+                        reason: e.message,
+                    });
                     diff_service_account_bindings(previous, None)
                 }
             }
@@ -926,12 +1027,12 @@ pub(crate) fn audit_imported_bindings(ctx: &HandlerContext, imported: &ImportedB
         audit_service_account_bindings(ctx, flow_id, changes);
     }
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    for (flow_id, reason) in &imported.demoted {
+    for DemotedFlow { id, reason, .. } in &imported.demoted {
         audit(
             ctx,
             user_id.as_deref(),
             "flow.service_account.import_demoted",
-            Some(&format!("flow:{flow_id}")),
+            Some(&format!("flow:{id}")),
             Some(&format!("imported as draft: {reason}")),
         );
     }
@@ -8463,6 +8564,56 @@ fn escape_csv(s: &str) -> String {
     }
 }
 
+fn scheduler(ctx: &HandlerContext) -> crate::scheduler::Scheduler {
+    crate::scheduler::Scheduler::new(
+        ctx.state.db.clone(),
+        ctx.state.local_node_id.clone(),
+        ctx.state.addon_manager.clone(),
+        ctx.state.router.flow_dispatcher().cloned(),
+    )
+}
+
+/// Writes a schedule that came from another server in a config bundle.
+pub(super) fn bring_schedule(
+    ctx: &HandlerContext,
+    item: &crate::services::config_bundle::items::Item,
+    user_id: &str,
+) -> Result<(), ProtocolError> {
+    let text = |key: &str| item.data[key].as_str().unwrap_or_default().to_string();
+    let request = crate::scheduler::UpsertJobRequest {
+        id: None,
+        name: item.name.clone(),
+        enabled: false,
+        target_type: text("target_type"),
+        target_addon_id: text("target_addon_id"),
+        target_action_id: text("target_action_id"),
+        payload_json: item.data["input"].to_string(),
+        schedule_kind: text("schedule_kind"),
+        schedule_expr: text("schedule_expr"),
+        timezone: text("timezone"),
+        max_runtime_seconds: item.data["max_runtime_seconds"].as_i64(),
+        take_over: false,
+        org_id: ctx.org_context.as_ref().map(|org| org.org_id.clone()),
+    };
+    scheduler(ctx)
+        .bring(&item.key, request, user_id)
+        .map_err(schedule_refusal)
+        .map(drop)
+}
+
+/// The console says the code of a refusal in the user's language.
+fn schedule_refusal(error: crate::scheduler::ScheduleError) -> ProtocolError {
+    match &error {
+        crate::scheduler::ScheduleError::Refused(_) => ProtocolError::bad_request(error.to_string()),
+        // A step stops a run, which is recorded; no request waits for it.
+        crate::scheduler::ScheduleError::Step { .. }
+        | crate::scheduler::ScheduleError::Internal(_) => {
+            tracing::warn!("scheduler: {error:#}");
+            ProtocolError::internal("scheduler.internal")
+        }
+    }
+}
+
 #[handler(variant = "SchedulerJobsListRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -8478,7 +8629,8 @@ pub fn scheduler_jobs_list(
             ));
         }
     }
-    let jobs = crate::scheduler::list_jobs(&ctx.state.db).map_err(db_err)?;
+    let node_name = |node_id: &str| super::app_route::node_display_name(ctx, node_id);
+    let jobs = scheduler(ctx).list(node_name).map_err(db_err)?;
     let jobs_json = serde_json::to_string(&jobs)
         .map_err(|e| ProtocolError::internal(format!("scheduler jobs encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8504,7 +8656,7 @@ pub fn scheduler_actions_list(
             ));
         }
     }
-    let actions = crate::scheduler::list_addon_actions(&ctx.state.db).map_err(db_err)?;
+    let actions = scheduler(ctx).choices().map_err(db_err)?;
     let actions_json = serde_json::to_string(&actions)
         .map_err(|e| ProtocolError::internal(format!("scheduler actions encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8529,7 +8681,8 @@ pub fn scheduler_runs_list(
             ));
         }
     };
-    let runs = crate::scheduler::list_runs(&ctx.state.db, &payload.job_id, payload.limit as i64)
+    let runs = scheduler(ctx)
+        .runs(&payload.job_id, payload.limit as i64)
         .map_err(db_err)?;
     let runs_json = serde_json::to_string(&runs)
         .map_err(|e| ProtocolError::internal(format!("scheduler runs encode failed: {}", e)))?;
@@ -8558,12 +8711,8 @@ pub fn scheduler_job_upsert(
     let user_id = user_id_to_uuid(&require_user_id(ctx)?);
     let mut input: crate::scheduler::UpsertJobRequest = serde_json::from_str(&payload.job_json)
         .map_err(|e| ProtocolError::bad_request(format!("invalid scheduler job json: {}", e)))?;
-    // Stempel org_id z kontekstu uwierzytelnionego admina (blocker 1, R4): KAZDY job
-    // tworzony przez dashboard dostaje org tworcy, a nie None. Dashboard nie wysyla org_id
-    // (admin UI go nie zna), wiec bez tego stempla conflict_scan RAG biegnie z org_id=None
-    // i omija asercje izolacji w execute_job - call_tool wykonalby sie na dzialajacej
-    // (mozliwie cudzej/boot/default) instancji. org_context jest snapshotem org sesji,
-    // wymagany dla tej sciezki (handler #[policy(Admin)] => zawsze ma sesje uzytkownika).
+    // The organization comes from the session and never from the screen: the runs
+    // read and write its data.
     let org_id = ctx
         .org_context
         .as_ref()
@@ -8575,7 +8724,9 @@ pub fn scheduler_job_upsert(
             )
         })?;
     input.org_id = Some(org_id);
-    let job = crate::scheduler::upsert_job(&ctx.state.db, input, &user_id).map_err(db_err)?;
+    let job = scheduler(ctx)
+        .save(input, &user_id)
+        .map_err(schedule_refusal)?;
     let job_json = serde_json::to_string(&job)
         .map_err(|e| ProtocolError::internal(format!("scheduler job encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
@@ -8600,7 +8751,10 @@ pub fn scheduler_job_delete(
             ));
         }
     };
-    crate::scheduler::delete_job(&ctx.state.db, &payload.job_id).map_err(db_err)?;
+    let user_id = user_id_to_uuid(&require_user_id(ctx)?);
+    scheduler(ctx)
+        .delete(&payload.job_id, &user_id)
+        .map_err(db_err)?;
     Ok(MessageBody::SchedulerBody(
         tentaflow_protocol::SchedulerPayload::JobDeleteResponse(
             tentaflow_protocol::SchedulerJobDeleteResponse { ok: true },
@@ -8611,7 +8765,7 @@ pub fn scheduler_job_delete(
 #[handler(variant = "SchedulerJobRunNowRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
-pub async fn scheduler_job_run_now(
+pub fn scheduler_job_run_now(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
@@ -8623,20 +8777,39 @@ pub async fn scheduler_job_run_now(
             ));
         }
     };
-    let addon_manager = ctx
-        .state
-        .addon_manager
-        .clone()
-        .ok_or_else(|| ProtocolError::internal("AddonManager unavailable"))?;
     let user_id = user_id_to_uuid(&require_user_id(ctx)?);
-    let run = crate::scheduler::run_now(&ctx.state.db, addon_manager, &payload.job_id, &user_id)
-        .await
-        .map_err(db_err)?;
+    let run = scheduler(ctx)
+        .run_now(&payload.job_id, &user_id)
+        .map_err(schedule_refusal)?;
     let run_json = serde_json::to_string(&run)
         .map_err(|e| ProtocolError::internal(format!("scheduler run encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(
         tentaflow_protocol::SchedulerPayload::JobRunNowResponse(
             tentaflow_protocol::SchedulerJobRunNowResponse { run_json },
+        ),
+    ))
+}
+
+#[handler(variant = "SchedulerPreviewRequest", since = (1, 0))]
+#[policy(Admin)]
+#[observed]
+pub fn scheduler_preview(
+    req: &MessageBody,
+    _ctx: &HandlerContext,
+) -> Result<MessageBody, ProtocolError> {
+    let MessageBody::SchedulerBody(tentaflow_protocol::SchedulerPayload::PreviewRequest(rule)) =
+        req
+    else {
+        return Err(ProtocolError::bad_request(
+            "expected SchedulerPreviewRequest",
+        ));
+    };
+    let starts =
+        crate::scheduler::preview(&rule.schedule_kind, &rule.schedule_expr, &rule.timezone)
+            .map_err(schedule_refusal)?;
+    Ok(MessageBody::SchedulerBody(
+        tentaflow_protocol::SchedulerPayload::PreviewResponse(
+            tentaflow_protocol::SchedulerPreviewResponse { starts },
         ),
     ))
 }
@@ -13081,6 +13254,7 @@ fn service_update_remote_command(
         max_concurrent: payload.max_concurrent,
         timeout_ms: payload.timeout_ms,
         restart_after_save: payload.restart_after_save,
+        cpu_cores: payload.cpu_cores,
     }
 }
 
@@ -13104,6 +13278,7 @@ fn service_edit_of(
         paused: p.paused,
         max_concurrent: p.max_concurrent,
         timeout_ms: p.timeout_ms,
+        cpu_cores: p.cpu_cores,
     }
 }
 
@@ -13112,13 +13287,20 @@ fn service_edit_of(
 fn ensure_peer_applies_limits(
     ctx: &HandlerContext,
     node_id: &str,
-    service_id: i64,
+    edit: &tentaflow_protocol::ServiceUpdateRequest,
 ) -> Result<(), ProtocolError> {
+    let queue = edit.max_concurrent.is_some() || edit.timeout_ms.is_some();
+    let cores = edit.cpu_cores.is_some();
+    if !queue && !cores {
+        return Ok(());
+    }
     let supported = ctx
         .state
         .mesh_services_registry
-        .find_service(node_id, service_id)
-        .is_some_and(|svc| svc.limits_editable);
+        .find_service(node_id, edit.service_id)
+        .is_some_and(|svc| {
+            (!queue || svc.limits_editable) && (!cores || svc.cpu_cores_max.is_some())
+        });
     if supported {
         Ok(())
     } else {
@@ -13151,9 +13333,7 @@ pub async fn service_update(
     .map_err(ProtocolError::bad_request)?;
 
     if let Some(target) = forward_target_node(ctx, &payload.node_id) {
-        if payload.max_concurrent.is_some() || payload.timeout_ms.is_some() {
-            ensure_peer_applies_limits(ctx, target, payload.service_id)?;
-        }
+        ensure_peer_applies_limits(ctx, target, &payload)?;
         let cmd = service_update_remote_command(&payload);
         let (success, error, restarted) = forward_service_command(ctx, target, cmd).await;
         // The receiver says whether it restarted. A peer that predates the
@@ -13289,7 +13469,7 @@ pub async fn service_update(
         "service.update",
         Some(&svc.engine_id),
         Some(&format!(
-            "service_id={} restarted={}{}{}",
+            "service_id={} restarted={}{}{}{}",
             payload.service_id,
             restarted,
             payload
@@ -13299,6 +13479,10 @@ pub async fn service_update(
             payload
                 .timeout_ms
                 .map(|v| format!(" timeout_ms={v}"))
+                .unwrap_or_default(),
+            payload
+                .cpu_cores
+                .map(|v| format!(" cpu_cores={v}"))
                 .unwrap_or_default(),
         )),
     );

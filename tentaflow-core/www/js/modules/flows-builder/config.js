@@ -19,6 +19,7 @@ import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-
 import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic.js';
 import { bindCondition, conditionForm } from '/js/modules/flows-builder/condition.js';
 import { celPath, knownFields, loadPatternFields, messageFields, messageOrigin, readMessageFields } from '/js/modules/flows-builder/message-fields.js';
+import { NODE_TYPE as SERVICE_CALL, mountServiceCall } from '/js/modules/flows-builder/service-call.js';
 import { bindProtection, fixedSetting, protectionForm, protectionMismatches, protectionPatch, protectionPort } from '/js/modules/flows-builder/data-protection.js';
 import { consumerLabel } from '/js/modules/tentabus/format.js';
 import '/js/components/tf-input.js';
@@ -730,8 +731,9 @@ export class FlowConfig {
         <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.agent_hint'))}</p>`
         : blockTask
         ? `<tf-select data-process="blockType" label="${escapeAttr(I18n.t('bpmn.block_type'))}" value="${escapeAttr(blockTask.nodeType)}" ${disabled}>${blocks.map((block) => `<option value="${escapeAttr(block.nodeType)}">${escapeHtml(processBlockLabel(block))}</option>`).join('')}${blocks.some((block) => block.nodeType === blockTask.nodeType) ? '' : `<option value="${escapeAttr(blockTask.nodeType)}" disabled>${escapeHtml(blockTask.nodeType)}</option>`}</tf-select>
-        ${textarea('blockConfig', 'block_config', JSON.stringify(blockTask.config, null, 2), 5)}
-        <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.block_hint'))}</p>`
+        ${blockTask.nodeType === SERVICE_CALL ? '<div data-role="service-call"></div>'
+    : `${textarea('blockConfig', 'block_config', JSON.stringify(blockTask.config, null, 2), 5)}
+        <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.block_hint'))}</p>`}`
         : tool
         ? `${input('addonId', 'tool_addon_id', tool.addonId)}${input('toolName', 'tool_name', tool.toolName)}
         <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.tool_hint'))}</p>`
@@ -993,6 +995,7 @@ export class FlowConfig {
       if (!this.readOnly) this.opts.onAttentionDismiss?.(node.id);
     });
     this._bindActivityIo(node);
+    this._mountServiceStep(node);
     if (serviceRouting) this._renderRouting(node);
     this.root.querySelector('[data-process-enter]')?.addEventListener('click', () => this.opts.onEnterProcess?.(node.id));
     const choice = this.root.querySelector('[data-process="targetDefinitionChoice"]');
@@ -1520,16 +1523,7 @@ export class FlowConfig {
         const valid = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
         if (valid) control.removeAttribute('error');
         else control.setAttribute('error', I18n.t('bpmn.block_config_invalid'));
-        if (valid) {
-          this.opts.onConfigChange(node.id, { implementation: { Block: {
-            ...node.config.implementation.Block, config: parsed } } });
-          const warning = this.root.querySelector('[data-service-warning="empty_setting"]');
-          const blocks = this.opts.processOptions.serviceBlocks;
-          if (warning) {
-            warning.hidden = !processNodeWarnings(node, blocks).includes('empty_setting');
-            warning.setAttribute('message', processWarningText(node, 'empty_setting', blocks));
-          }
-        }
+        if (valid) this._changeBlockConfig(node, parsed);
       } else if (key === 'addonId' || key === 'toolName') {
         this.opts.onConfigChange(node.id, { implementation: { AddonTool: {
           ...node.config.implementation.AddonTool, [key]: control.value } } });
@@ -1613,6 +1607,26 @@ export class FlowConfig {
     const tabs = this.root.querySelector('.os-panel-tabs');
     if (tabs.getAttribute('value') !== this.processTab) tabs.setAttribute('value', this.processTab);
     this.root.querySelectorAll('[data-service-panel]').forEach((panel) => { panel.hidden = panel.dataset.servicePanel !== this.processTab; });
+  }
+
+  _changeBlockConfig(node, config) {
+    this.opts.onConfigChange(node.id, { implementation: { Block: { ...node.config.implementation.Block, config } } });
+    const warning = this.root.querySelector('[data-service-warning="empty_setting"]');
+    const blocks = this.opts.processOptions.serviceBlocks;
+    warning.hidden = !processNodeWarnings(node, blocks).includes('empty_setting');
+    warning.setAttribute('message', processWarningText(node, 'empty_setting', blocks));
+  }
+
+  _mountServiceStep(node) {
+    const host = this.root.querySelector('[data-role="service-call"]');
+    if (!host) return;
+    const current = () => node.config.implementation.Block.config ?? {};
+    mountServiceCall(host, {
+      config: current,
+      change: (patch) => this._changeBlockConfig(node, { ...current(), ...patch }),
+      process: true,
+      readOnly: this.readOnly,
+    });
   }
 
   // The criteria limit is in bytes, which no length attribute counts: the
@@ -1852,6 +1866,7 @@ export class FlowConfig {
     if (n.type === 'data_protection') {
       return html + protectionForm(n.config, (key, def, needed) => this._renderField(key, { ...props[key], ...def }, n.config[key], needed));
     }
+    if (n.type === SERVICE_CALL) return `${html}<div data-role="service-call"></div>${MESSAGE_FIELDS}`;
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
     const isCondition = n.type === 'condition' && !!props.operator;
@@ -2131,6 +2146,14 @@ export class FlowConfig {
         },
       });
     }
+    const call = body.querySelector('[data-role="service-call"]');
+    if (call) {
+      mountServiceCall(call, {
+        config: () => node.config ?? {},
+        change: (patch) => this.opts.onConfigChange?.(node.id, patch),
+        messagePaths: () => this._messageFieldsAt(this.opts.getCanvas()).fields.map(({ path }) => path),
+      });
+    }
     body.querySelectorAll('[data-bind]').forEach((el) => {
       const key = el.dataset.bind;
       if (key === 'label') {
@@ -2230,15 +2253,19 @@ export class FlowConfig {
       </div>`;
   }
 
+  _messageFieldsAt(graph) {
+    const { shaper, entry } = messageOrigin(this.node.id, graph.nodes, graph.edges);
+    const known = entry && knownFields(entry);
+    return { shaper, entry, known, fields: messageFields({ shaper, entry }, known, this._declaredVariables()) };
+  }
+
   // The fields open to this block, and for a topic the way to learn more of them.
   // `status` tells how reading the messages went; without one the last word stays.
   _refreshMessageFields(graph, status) {
     const host = this.root.querySelector('[data-role="message-fields"]');
     if (!host) return;
     if (status !== undefined) host.dataset.status = status;
-    const { shaper, entry } = messageOrigin(this.node.id, graph.nodes, graph.edges);
-    const known = entry && knownFields(entry);
-    const fields = messageFields({ shaper, entry }, known, this._declaredVariables());
+    const { shaper, entry, known, fields } = this._messageFieldsAt(graph);
     if (entry?.type === 'bus_consume' && !known) this._askPattern(host, entry);
     const readable = shaper?.type === 'bus_consume' && shaper.config?.topic && !this.readOnly;
     const shown = JSON.stringify([fields, readable, host.dataset.status]);

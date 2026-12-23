@@ -221,11 +221,62 @@ pub struct EnvironmentPullStatusResponse {
 // Diff + apply - the only two operations that actually touch the local DB.
 // -----------------------------------------------------------------------------
 
+/// One difference between what is on this node and what the bundle brings. No
+/// `before`: it is not there now; no `after`: the import takes it away. An
+/// empty `field` means the whole part.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct EnvironmentChange {
+    /// Name of the block, route or field the setting belongs to; empty = the
+    /// thing itself.
+    #[serde(default)]
+    pub part: String,
+    /// Kind of the part when it has one (the type of a block).
+    #[serde(default)]
+    pub part_kind: String,
+    #[serde(default)]
+    pub field: String,
+    #[serde(default)]
+    pub before: Option<String>,
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
+/// Something the importing person has to do themselves.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct EnvironmentNeed {
+    /// `secret`, `access`, `hidden_fields`, `callback_address`, `enable`,
+    /// `publish`; or what is missing on this node: `agents`, `flows`, `models`,
+    /// `prompts`, `external_services`, `bus_instances`, `bus_topics`,
+    /// `bus_service_accounts`, `document_purposes`, `knowledge_sources`.
+    pub kind: String,
+    #[serde(default)]
+    pub name: String,
+    /// The block of a flow that needs it, and its type.
+    #[serde(default)]
+    pub block: String,
+    #[serde(default)]
+    pub block_kind: String,
+}
+
+/// One thing of a bundle. `table` is a table of the flows (`flows`,
+/// `flow_model_bindings`, `model_aliases`, `settings`) or another kind of thing
+/// (`bus_schema`, `bus_topic`, `bus_bridge`, `external_service`, `schedule`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvironmentDiffEntry {
     pub table: String,
     pub resource_id: String,
     pub label: String,
+    /// What the import replaces; empty for a new thing.
+    #[serde(default)]
+    pub changes: Vec<EnvironmentChange>,
+    /// The replaced version stays in the history of the thing.
+    #[serde(default)]
+    pub keeps_history: bool,
+    #[serde(default)]
+    pub needs: Vec<EnvironmentNeed>,
+    /// Why it cannot be or was not imported.
+    #[serde(default)]
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -247,6 +298,20 @@ pub struct EnvironmentImportPreviewDiffResponse {
     pub flows_count: u32,
     pub settings_count: u32,
     pub aliases_count: u32,
+    /// Things of the bundle that are the same on this node already.
+    #[serde(default)]
+    pub unchanged_count: u32,
+    /// RFC 3339.
+    #[serde(default)]
+    pub exported_at: String,
+    /// What people call the server the bundle comes from; may be empty.
+    #[serde(default)]
+    pub source_name: String,
+    #[serde(default)]
+    pub from_file: bool,
+    /// `ImportApply` will ask for the name of `to_environment`.
+    #[serde(default)]
+    pub needs_confirmation: bool,
 }
 
 /// Applies a previously-fetched pull. `confirm_environment_name` is REQUIRED
@@ -276,6 +341,12 @@ pub struct EnvironmentImportApplyResponse {
     /// the end; an older peer's response decodes with none.
     #[serde(default)]
     pub demoted_flows: Vec<String>,
+    /// What was imported, with what is left to do about it.
+    #[serde(default)]
+    pub imported: Vec<EnvironmentDiffEntry>,
+    /// What was not, with the reason; it stayed as it was.
+    #[serde(default)]
+    pub failed: Vec<EnvironmentDiffEntry>,
 }
 
 /// The whole Z12 environment/config-bundle surface behind one
