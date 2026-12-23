@@ -10,6 +10,7 @@ import { followCopy, trainingCopy } from './governance/training.js';
 import { assess, assessmentChip, assessmentLink, entryOf, followAssessments, seesAssessments } from './data-assessment.js';
 import { reviewSpeech, trainSpeech } from '/js/modules/ml-speech.js';
 import { CLF_VARIANTS, FT_BASE_MODELS, RECOG_VARIANTS } from '/js/modules/ml-studio-engines.js';
+import { renderEvaluationTab } from '/js/modules/ml-studio-evaluation.js';
 import { datasetName, mlProblem } from '/js/modules/ml-studio-problems.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { confirmDialog } from '/js/lib/confirm-dialog.js';
@@ -1126,6 +1127,10 @@ function renderDetail(host, p, focus = {}) {
     }
     if (label === 'Trening' && (slug === 'ft_llm' || slug === 'distillation')) {
       renderFtTrainTab(panel, p, { selectTab });
+      return;
+    }
+    if (label === 'Ewaluacja') {
+      void renderEvaluationTab(panel, projectId(p));
       return;
     }
     if (label === 'Trenuj') {

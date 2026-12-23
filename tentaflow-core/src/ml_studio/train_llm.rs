@@ -175,6 +175,9 @@ struct Status {
     train_loss: Option<f64>,
     #[serde(default)]
     eval_loss: Option<f64>,
+    /// The same measure of the base model, before the first step.
+    #[serde(default)]
+    base_eval_loss: Option<f64>,
     #[serde(default)]
     error: Option<String>,
     #[serde(default)]
@@ -600,6 +603,7 @@ fn accept(
     for (key, value) in [
         ("train_loss", json!(status.train_loss)),
         ("eval_loss", json!(status.eval_loss)),
+        ("base_eval_loss", json!(status.base_eval_loss)),
         ("step", json!(status.step)),
         ("total_steps", json!(status.total_steps)),
         ("artifact_path", json!(status.artifact_path)),
@@ -607,8 +611,6 @@ fn accept(
     ] {
         metrics[key] = value;
     }
-    // LLM fine-tune is not one of the ML 66 lineage-instrumented tracks (Z9 scope:
-    // recognition/classifier/OCR/tabular/autogluon) - dataset/run linkage stays unset here.
     repository::complete_training_run(
         db,
         run_id,

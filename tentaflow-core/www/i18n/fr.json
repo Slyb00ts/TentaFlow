@@ -9030,6 +9030,20 @@
       "hours_ago": "il y a {count} h",
       "days_ago": "il y a {count} {count|jour|jours}"
     },
+    "evaluation": {
+      "lead": "Une partie des données est mise de côté avant l’entraînement. Le modèle y répond avant et après l’apprentissage. Plus l’erreur est petite, mieux c’est.",
+      "empty": "Rien à évaluer pour l’instant",
+      "empty_hint": "Le résultat apparaît ici tout seul après le premier entraînement.",
+      "col_model": "Modèle",
+      "col_before": "Erreur avant l’entraînement",
+      "col_after": "Erreur après l’entraînement",
+      "col_verdict": "Résultat",
+      "better": "Meilleur de {percent}",
+      "worse": "Moins bon de {percent}",
+      "same": "Aucun changement",
+      "no_base": "Pas de comparaison",
+      "not_measured": "Trop peu de données pour vérifier"
+    },
     "problem": {
       "few_rows": "Pas assez de données pour l'entraînement. Il faut au moins {min} {min|ligne|lignes} avec la colonne cible remplie, et le jeu de données en a {count}. Complétez le fichier et téléversez-le de nouveau.",
       "target_missing": "Le jeu de données ne contient pas de colonne « {name} ». Choisissez une autre colonne cible.",

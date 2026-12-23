@@ -9030,6 +9030,20 @@
       "hours_ago": "vor {count} Std.",
       "days_ago": "vor {count} {count|Tag|Tagen}"
     },
+    "evaluation": {
+      "lead": "Ein Teil der Daten wird vor dem Training zurückgelegt. Das Modell beantwortet ihn vor und nach dem Lernen. Je kleiner der Fehler, desto besser.",
+      "empty": "Noch gibt es nichts zu bewerten",
+      "empty_hint": "Das Ergebnis erscheint hier von selbst nach dem ersten Training.",
+      "col_model": "Modell",
+      "col_before": "Fehler vor dem Training",
+      "col_after": "Fehler nach dem Training",
+      "col_verdict": "Ergebnis",
+      "better": "Um {percent} besser",
+      "worse": "Um {percent} schlechter",
+      "same": "Keine Änderung",
+      "no_base": "Kein Vergleich",
+      "not_measured": "Zu wenig Daten zum Prüfen"
+    },
     "problem": {
       "few_rows": "Zu wenige Daten für das Training. Nötig sind mindestens {min} {min|Zeile|Zeilen} mit ausgefüllter Zielspalte, der Datensatz hat {count}. Ergänzen Sie die Datei und laden Sie sie erneut hoch.",
       "target_missing": "Der Datensatz hat keine Spalte „{name}“. Wählen Sie eine andere Zielspalte.",

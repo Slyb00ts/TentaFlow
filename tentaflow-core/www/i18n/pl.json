@@ -9125,6 +9125,20 @@
       "hours_ago": "{count} godz. temu",
       "days_ago": "{count} {count|dzień|dni|dni} temu"
     },
+    "evaluation": {
+      "lead": "Część danych jest odkładana przed treningiem. Model odpowiada na nią przed nauką i po niej. Im mniejszy błąd, tym lepiej.",
+      "empty": "Nie ma jeszcze czego ocenić",
+      "empty_hint": "Wynik pojawi się tu sam po pierwszym treningu.",
+      "col_model": "Model",
+      "col_before": "Błąd przed treningiem",
+      "col_after": "Błąd po treningu",
+      "col_verdict": "Wynik",
+      "better": "Lepszy o {percent}",
+      "worse": "Gorszy o {percent}",
+      "same": "Bez zmiany",
+      "no_base": "Brak porównania",
+      "not_measured": "Za mało danych do sprawdzenia"
+    },
     "problem": {
       "few_rows": "Za mało danych do treningu. Potrzeba co najmniej {min} {min|wiersza|wierszy|wierszy} z wypełnioną kolumną-celem, a zbiór ma {count}. Uzupełnij plik i wgraj go ponownie.",
       "target_missing": "W zbiorze nie ma kolumny „{name}”. Wybierz inną kolumnę-cel.",

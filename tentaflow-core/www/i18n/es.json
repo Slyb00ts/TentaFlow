@@ -9030,6 +9030,20 @@
       "hours_ago": "hace {count} h",
       "days_ago": "hace {count} {count|día|días}"
     },
+    "evaluation": {
+      "lead": "Parte de los datos se aparta antes del entrenamiento. El modelo la responde antes y después de aprender. Cuanto menor sea el error, mejor.",
+      "empty": "Todavía no hay nada que evaluar",
+      "empty_hint": "El resultado aparece aquí solo después del primer entrenamiento.",
+      "col_model": "Modelo",
+      "col_before": "Error antes del entrenamiento",
+      "col_after": "Error después del entrenamiento",
+      "col_verdict": "Resultado",
+      "better": "Mejor en un {percent}",
+      "worse": "Peor en un {percent}",
+      "same": "Sin cambios",
+      "no_base": "Sin comparación",
+      "not_measured": "Pocos datos para comprobar"
+    },
     "problem": {
       "few_rows": "No hay suficientes datos para entrenar. Se necesitan al menos {min} {min|fila|filas} con la columna objetivo rellenada y el conjunto tiene {count}. Complete el archivo y súbalo de nuevo.",
       "target_missing": "El conjunto de datos no tiene la columna «{name}». Elija otra columna objetivo.",

@@ -9063,6 +9063,20 @@
       "hours_ago": "{count} h ago",
       "days_ago": "{count} {count|day|days} ago"
     },
+    "evaluation": {
+      "lead": "Part of the data is put aside before the training. The model answers it before and after it is taught. The smaller the error, the better.",
+      "empty": "There is nothing to evaluate yet",
+      "empty_hint": "The result shows up here by itself after the first training.",
+      "col_model": "Model",
+      "col_before": "Error before the training",
+      "col_after": "Error after the training",
+      "col_verdict": "Result",
+      "better": "Better by {percent}",
+      "worse": "Worse by {percent}",
+      "same": "No change",
+      "no_base": "No comparison",
+      "not_measured": "Too little data to check"
+    },
     "problem": {
       "few_rows": "Not enough data to train on. At least {min} {min|row|rows} with a filled target column are needed, and the dataset has {count}. Add the missing rows to the file and upload it again.",
       "target_missing": "The dataset has no column “{name}”. Choose another target column.",
