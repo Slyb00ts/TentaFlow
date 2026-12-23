@@ -101,15 +101,19 @@ pub(crate) struct Passage {
 
 pub(crate) type Passages = IndexSet<Passage>;
 
-pub(crate) fn summary_input(
+/// The version of a project file whose content is `sha256`, as the input of a call that is given
+/// `chunks` read back from the index. Every one of them must be recorded as a fragment of that
+/// very version. `kind` is how the catalogue lists the file: `project_file` or `project_url`.
+pub(crate) fn indexed_input(
     db: &DbPool,
     org: &str,
+    kind: &str,
     project: &str,
     file: &str,
     sha256: &str,
     chunks: &[(i64, String)],
 ) -> Result<TaskInput> {
-    let asset = catalog::asset_id(org, "project_file", project, file)?;
+    let asset = catalog::asset_id(org, kind, project, file)?;
     let conn = db.read().map_err(|_| Error::Unavailable)?;
     let version: String = conn
         .query_row(

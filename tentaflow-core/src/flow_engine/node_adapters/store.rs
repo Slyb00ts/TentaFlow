@@ -17,13 +17,7 @@ use crate::services::vector::backend::{Field, FieldSpec, Metric, UpsertItem};
 use crate::services::vector::NamespaceLocation;
 use tentaflow_sdk_spec::{FieldType, FieldValue};
 
-const NODE_TYPE: &str = "store";
-
-/// Envelope key listing the indexes a run is asked to (re)build. Without
-/// `"dense"` in it (a TentaGraf build of files indexed earlier) the block does
-/// not write: it checks that the index already holds exactly these fragments
-/// and passes them on, and only a mismatch makes it write the document again.
-pub const META_INDEX_TARGETS: &str = "rag_index_targets";
+pub const NODE_TYPE: &str = "store";
 
 /// Pojedynczy chunk przygotowany do zapisu: deterministyczny ref_id (z doc_id +
 /// chunk_index) + wektor + tekst.
@@ -265,37 +259,12 @@ impl NodeAdapter for StoreNodeAdapter {
             }
             Ok(())
         };
+        // Only the bound document of the ingest is followed: `source` proves that `doc_id` is it.
+        let writes = source
+            .as_ref()
+            .and(target.knowledge)
+            .and_then(|scope| scope.index_writes());
         let dim = prepared[0].vector.len() as u32;
-
-        let verify_only = envelope
-            .meta
-            .get(META_INDEX_TARGETS)
-            .and_then(|v| v.as_array())
-            .is_some_and(|targets| !targets.iter().any(|t| t.as_str() == Some("dense")));
-        if verify_only {
-            let stored = match ctx.vectors.get(&org, addon, &namespace) {
-                Ok(backend) => {
-                    let expected: Vec<_> = prepared
-                        .iter()
-                        .map(|c| crate::services::vector::doc_vectors::ExpectedFragment {
-                            index: c.chunk_index,
-                            text: &c.text,
-                            vector: &c.vector,
-                        })
-                        .collect();
-                    crate::services::vector::doc_vectors::document_matches(
-                        &*backend, &doc_id, &expected,
-                    )
-                    .map_err(|e| anyhow!("store: verifying the stored document: {e}"))?
-                }
-                Err(crate::services::vector::error::VectorError::NamespaceNotFound { .. }) => false,
-                Err(e) => return Err(anyhow!("store: verifying the stored document: {e}")),
-            };
-            if stored {
-                bind()?;
-                return Ok(Self::answer(envelope, &namespace, &doc_id, &prepared, 0, false));
-            }
-        }
 
         // Schema pól metadanych: doc_id, chunk_index, text zawsze; collection_id,
         // source_id, path i location gdy caller je poda. Te same nazwy czyta
@@ -365,17 +334,21 @@ impl NodeAdapter for StoreNodeAdapter {
         // indeksie. Szukamy istniejących wektorów po filtrze doc_id i kasujemy je.
         // Namespace może jeszcze nie istnieć (pierwszy ingest) - NamespaceNotFound
         // traktujemy jako „nic do sprzątania", nie błąd.
-        match ctx.vectors.get(&org, addon, &namespace) {
-            Ok(backend) => crate::services::vector::doc_vectors::delete_doc_vectors(
+        let previous = match ctx.vectors.get(&org, addon, &namespace) {
+            Ok(backend) => Some(backend),
+            Err(crate::services::vector::error::VectorError::NamespaceNotFound { .. }) => None,
+            Err(e) => return Err(anyhow!("store: cleanup-then-reingest: {e}")),
+        };
+        if let Some(writes) = writes {
+            writes.begin()?;
+        }
+        if let Some(backend) = previous {
+            crate::services::vector::doc_vectors::delete_doc_vectors(
                 &*backend,
                 &doc_id,
                 Some(&prepared[0].vector),
             )
-            .map_err(|e| anyhow!("store: cleanup-then-reingest: {e}"))?,
-            Err(crate::services::vector::error::VectorError::NamespaceNotFound { .. }) => {
-                // Pierwszy ingest do tej przestrzeni - nic do sprzątania.
-            }
-            Err(e) => return Err(anyhow!("store: cleanup-then-reingest: {e}")),
+            .map_err(|e| anyhow!("store: cleanup-then-reingest: {e}"))?;
         }
 
         // Word search rides on sparse vectors, and a collection either has the
@@ -506,30 +479,51 @@ impl NodeAdapter for StoreNodeAdapter {
             };
         }
 
+        if let Some(writes) = writes {
+            writes.finish(prepared.len() as u32);
+        }
+
         Ok(Self::answer(
             envelope,
             &namespace,
             &doc_id,
             &prepared,
             prepared.len(),
-            verify_only,
         ))
     }
+}
+
+/// What this block answered when it stored `fragments` of `doc_id` (index, text, vector), for a
+/// run that starts behind it. Nothing is written now, and the answer says so.
+pub(crate) fn stored_answer(
+    envelope: &FlowEnvelope,
+    doc_id: &str,
+    fragments: impl IntoIterator<Item = (u64, String, Vec<f32>)>,
+) -> FlowEnvelope {
+    let prepared: Vec<_> = fragments
+        .into_iter()
+        .map(|(chunk_index, text, vector)| PreparedChunk {
+            ref_id: crate::services::vector::doc_vectors::ref_id_for(doc_id, chunk_index),
+            chunk_index,
+            vector,
+            text,
+            location: None,
+        })
+        .collect();
+    let namespace = crate::project_studio::ingest::VECTOR_NAMESPACE;
+    StoreNodeAdapter::answer(envelope, namespace, doc_id, &prepared, 0)
 }
 
 impl StoreNodeAdapter {
     /// The block's output: the report `flow_outcome_to_ingest_response` reads,
     /// plus every stored fragment with its `ref_id` and vector for the
     /// TentaGraf branch, which must key its passages exactly as this index.
-    /// `dense_rewritten` = a verification found the stored document out of
-    /// date and it was written again.
     fn answer(
         envelope: &FlowEnvelope,
         namespace: &str,
         doc_id: &str,
         prepared: &[PreparedChunk],
         written: usize,
-        dense_rewritten: bool,
     ) -> FlowEnvelope {
         // Markdown rekonstrukcji do raportu. Tekstów chunków NIE przepychamy przez
         // ABI (cap 8 MiB → PayloadTooLarge na dużym dokumencie): addon czyta je z
@@ -570,7 +564,6 @@ impl StoreNodeAdapter {
             "written": written,
             "markdown": markdown,
             "chunks": prepared.len(),
-            "dense_rewritten": dense_rewritten,
             "fragments": fragments,
         });
         if let Some(pc) = page_count {
@@ -754,4 +747,106 @@ mod tests {
         assert!(!home.path().join("vectors").exists());
     }
 
+    /// The job of an ingest has to know what became of the stored fragments even if the run fails
+    /// behind this block: it would otherwise report a searchable file as broken, or a broken one
+    /// as searchable. A build of the graph alone must not get as far as touching them.
+    #[tokio::test]
+    async fn an_ingest_knows_whether_the_stored_fragments_were_replaced() {
+        use crate::compliance::governance::{catalog, digest};
+        use crate::project_studio::{db, project_db, repository, summary::Reading};
+        use crate::services::knowledge::{FileIndex, FileIndexWrites, KnowledgeScope};
+        const ORG: &str = "org-default";
+
+        let root = tempfile::tempdir().unwrap();
+        let _ = db::init(&root.path().join("projects.db"));
+        let id = uuid::Uuid::new_v4().to_string();
+        let home = root.path().join(&id);
+        std::fs::create_dir_all(&home).unwrap();
+        repository::create_project(
+            &id,
+            ORG,
+            &id,
+            "",
+            "knowledge",
+            "[\"knowledge\"]",
+            "tester",
+            &home.to_string_lossy(),
+            "",
+            None,
+            false,
+            false,
+            false,
+            &[],
+        )
+        .unwrap();
+        let pool = project_db::open(&id).unwrap();
+        repository::create_source(&pool, "src-1", "document", "Skany", "{}", "tester").unwrap();
+        let sha = digest(b"scan");
+        let file =
+            repository::upsert_source_file(&pool, "src-1", "a.pdf", &sha, 4, "application/pdf")
+                .unwrap();
+        let core = crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let version = catalog::register(
+            &core,
+            ORG,
+            catalog::Source {
+                kind: "project_file",
+                namespace: &id,
+                native_id: &file,
+                name: "a.pdf",
+                owner: None,
+                source_version: &sha,
+                digest: &sha,
+                manifest: &json!({}),
+            },
+        )
+        .unwrap();
+
+        repository::create_ingest_job(&pool, "job", "src-1", 1, "tester").unwrap();
+
+        let vectors = stub_vectors();
+        let store = |text: &'static str, scope: KnowledgeScope| {
+            let mut ctx = stub_ctx();
+            ctx.vectors = vectors.clone();
+            ctx.evidence = Some((core.clone(), "node".into()));
+            ctx.settle.lineage.lock().inputs.push(version.clone());
+            ctx.knowledge = Some(Arc::new(scope));
+            let node = node(json!({"namespace": "passages", "doc_id": file}));
+            let chunks = chunks_payload(&[(0, text, vec![1.0, 0.0, 0.0])]);
+            async move {
+                StoreNodeAdapter::new()
+                    .execute(&node, &[input(chunks, json!({}))], &ctx)
+                    .await
+            }
+        };
+        let row = || repository::get_source_file(&pool, &file).unwrap().unwrap();
+        repository::record_file_progress(&pool, "", &file, "ready", "", 1, false).unwrap();
+        let writes = FileIndexWrites::new(pool.clone(), &file);
+        let ingest = KnowledgeScope::for_project_ingest(ORG, &id, writes.clone()).unwrap();
+        store("Umowa", ingest).await.unwrap();
+        assert_eq!(writes.state(), FileIndex::Written(1));
+        assert_eq!(row().status, "indexing", "the job says when the file is ready");
+
+        repository::record_file_progress(&pool, "", &file, "ready", "", 1, false).unwrap();
+        let reading = Arc::new(Reading {
+            pool: pool.clone(),
+            org: ORG.into(),
+            project: id.clone(),
+            file: row(),
+            job: repository::get_ingest_job(&pool, "job").unwrap().unwrap(),
+        });
+        let graph = KnowledgeScope::for_graph_build(reading).unwrap();
+        let refused = store("Umowa najmu", graph).await.unwrap_err();
+        assert!(refused.to_string().contains("does not write the index"), "{refused}");
+        assert_eq!(row().status, "ready");
+        let scope = crate::services::knowledge::project_vector_scope(&id);
+        let first = crate::services::vector::doc_vectors::ref_id_for(&file, 0);
+        let kept = vectors
+            .get(ORG, &scope, "passages")
+            .unwrap()
+            .fetch(&[first], &["text".to_string()])
+            .unwrap();
+        let text = &kept[0].fields[0].value;
+        assert!(matches!(text, FieldValue::Str(text) if text == "Umowa"), "{text:?}");
+    }
 }

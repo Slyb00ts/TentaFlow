@@ -52,6 +52,15 @@ pub struct SearchHit {
     pub fields: Vec<Field>,
 }
 
+/// One stored document read back by its `ref_id`. A cosine index may keep its
+/// vectors normalized, so `vector` gives the direction, not the length.
+#[derive(Debug, Clone)]
+pub struct StoredVector {
+    pub ref_id: u64,
+    pub vector: Vec<f32>,
+    pub fields: Vec<Field>,
+}
+
 /// One document for a batched [`VectorBackend::upsert_batch`]: the same inputs
 /// as a single `upsert`, borrowed so a chunk batch can be assembled without
 /// cloning vector/field data.
@@ -144,6 +153,16 @@ pub trait VectorBackend: Send + Sync {
     /// to decide whether an `upsert` is a replace (no quota delta) or a true
     /// insert (must be counted against the per-addon vector cap).
     fn has_ref(&self, ref_id: u64) -> bool;
+
+    /// Reads the documents stored under `ref_ids` back with their vectors and the
+    /// metadata named in `output_fields`; one that is not there is left out, and
+    /// the order is the index's own. A backend that cannot hand its vectors back
+    /// says so: a search returns none, so nothing can stand in for this.
+    fn fetch(&self, _ref_ids: &[u64], _output_fields: &[String]) -> Result<Vec<StoredVector>> {
+        Err(super::error::VectorError::Backend(
+            "vector backend cannot read stored vectors back".into(),
+        ))
+    }
 
     /// Current vector count (authoritative, queried from the native index).
     fn count(&self) -> u64;

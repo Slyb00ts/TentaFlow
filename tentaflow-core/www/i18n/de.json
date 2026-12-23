@@ -25372,8 +25372,7 @@
     "log_indexing": "{count} {count|Datei wird|Dateien werden} indexiert",
     "log_graph_on": "Der Wissensgraph ist eingeschaltet, jedes neue Fragment braucht bis zu zwei Modellaufrufe",
     "log_vectors": "Der Wissensgraph wird neu berechnet",
-    "log_vectors_done": "Der Wissensgraph wurde neu berechnet",
-    "log_rewritten": "Indexeinträge für {count} {count|Datei|Dateien} erneuert"
+    "log_vectors_done": "Der Wissensgraph wurde neu berechnet"
   },
   "protection_stop": {
     "text": "Der Datenschutz hat den Vorgang gestoppt, weil der Inhalt nicht gelesen und geprüft werden konnte.",

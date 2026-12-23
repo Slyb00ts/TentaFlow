@@ -307,9 +307,18 @@ pub struct IngestResponse {
     /// The document is stored and searchable, but its TentaGraf could not be
     /// built: the error of the failing TentaGraf block.
     pub tentagraf_error: Option<String>,
-    /// A TentaGraf build of an indexed file found its stored fragments out of
-    /// date and wrote the document's dense and word index again.
-    pub dense_rewritten: bool,
+}
+
+/// Builds the TentaGraf of a document whose fragments are in the index already, with the graph
+/// blocks of the ingest flow behind `model`. There is no document here on purpose: nothing of
+/// this run may read it again.
+pub struct StoredGraphRequest {
+    pub model: String,
+    /// What the `store` block of the flow would have answered.
+    pub stored: crate::flow_engine::envelope::FlowEnvelope,
+    /// Bound to the one reading the fragments come from.
+    pub knowledge: std::sync::Arc<crate::services::knowledge::KnowledgeScope>,
+    pub cancel_token: tokio_util::sync::CancellationToken,
 }
 
 /// PARTIA 0 - żądanie detekcji struktury dokumentu przez typed surface
@@ -2715,17 +2724,7 @@ impl ModelRuntimeExecutor {
                 return Err(ExecutorError::Internal(e.to_string()));
             }
         };
-        // Depth counts the flows ABOVE this one: an ingest a caller started
-        // directly is a top-level run (0), one reached from inside another
-        // flow keeps growing the recursion guard.
-        meta.flow_depth = (ctx.flow_stack.len() as u8).saturating_sub(1);
-        ctx.bind_flow(&mut meta);
-        // A top-level ingest (a project job, an addon call) is a run of its
-        // own on the Events log: every block's timing, input and output. A
-        // nested one belongs to the run of the flow that reached it.
-        if meta.flow_depth == 0 && !ctx.nested_in_run {
-            meta.record_to_event_log();
-        }
+        bind_ingest_run(ctx, &mut meta);
 
         // Blob dokumentu MUSI być skasowany po flow - `put` ląduje w trwałym
         // `CompositeBlobStore`, więc bez `delete` każdy ingest zostawia osierocony
@@ -2751,6 +2750,55 @@ impl ModelRuntimeExecutor {
 
         let outcome = dispatch_result.map_err(ExecutorError::from_dispatch)?;
         flow_outcome_to_ingest_response(outcome)
+    }
+
+    /// Runs the TentaGraf branch of an ingest flow over fragments read back from the index.
+    /// Succeeds only when the graph of the document was really built.
+    pub async fn execute_stored_graph(
+        &self,
+        request: StoredGraphRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<(), ExecutorError> {
+        let dispatcher = self
+            .flow_dispatcher
+            .as_ref()
+            .ok_or(ExecutorError::FlowDispatcherUnavailable)?;
+        // The same gate as an ingest: both spend model calls on one document.
+        let _permit = crate::services::ingest_gate::acquire().await;
+        ctx.enter_flow(&format!("{}:ingest", request.model))
+            .map_err(|e| ExecutorError::Internal(format!("flow recursion limit: {e}")))?;
+        let mut meta = ingest_run_meta(
+            ctx.user.clone(),
+            ctx.origin,
+            ctx.actor.clone(),
+            Some(request.knowledge),
+            Some(request.cancel_token),
+        );
+        bind_ingest_run(ctx, &mut meta);
+        let dispatched = dispatcher
+            .dispatch_graph_branch(&request.model, request.stored, meta)
+            .await;
+        ctx.leave_flow();
+
+        let outcome = dispatched.map_err(ExecutorError::from_dispatch)?;
+        // A run without an error proves nothing: the blocks may have passed the document on.
+        let status = outcome.final_envelope.meta.get("tentagraf_status");
+        let built = status.and_then(|status| status.as_str()) == Some("ready");
+        if built && outcome.error.is_none() {
+            return Ok(());
+        }
+        let failed_block = outcome.trace.into_iter().find_map(|step| match step.status {
+            crate::flow_engine::envelope::TraceStatus::Error { message } => Some(message),
+            _ => None,
+        });
+        Err(ExecutorError::FlowFailed {
+            model: request.model,
+            error: failed_block.or(outcome.error).unwrap_or_else(|| {
+                "the ingest flow of the project built no TentaGraf: it is switched off in its \
+                 blocks or a condition left it out"
+                    .to_string()
+            }),
+        })
     }
 
     /// PARTIA 0 - typed-surface `Documents` detektor (`/v1/infer`). Lustro
@@ -3358,9 +3406,10 @@ impl ModelRuntimeExecutor {
                         }
                     }
                     // Codex R3b.3 H1: lookup by `engine_id` (manifest engine.id,
-                    // e.g. "apple-tts") - `model_name` like "zosia-pl" is the
-                    // voice preset and would miss the manager registration.
+                    // e.g. "apple-tts") plus the service model, which names
+                    // the voice of an Apple service ("zosia-pl").
                     let engine_id_owned = engine_id.clone();
+                    let model = request.model.clone();
                     let text = request.input.clone();
                     let speed = request.speed.unwrap_or(1.0);
                     // Multilingual silniki (Supertonic) potrzebuja jezyka z
@@ -3376,13 +3425,12 @@ impl ModelRuntimeExecutor {
                         tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<f32>, u32)> {
                             let mgr = crate::tts::shared_tts_manager();
                             let guard = mgr.blocking_read();
-                            // Some embedded engines (apple-tts) honour
-                            // per-voice presets through `speaker_id`; pre-R3b
-                            // legacy passes 0 and lets the engine decide. We
-                            // mirror that - voice/preset selection by name
-                            // happens inside the engine via `engine_id`.
+                            // The voice is chosen by name (`voice`, the service
+                            // model); `speaker_id` only numbers the speakers of
+                            // a multi-speaker VITS voice.
                             let out = guard.synthesize(
                                 &engine_id_owned,
+                                &model,
                                 crate::tts::SynthesizeParams {
                                     text,
                                     speaker_id: 0,
@@ -4344,21 +4392,57 @@ pub(crate) async fn ingest_request_to_initial_envelope(
     for (key, value) in &request.options {
         env.meta.insert(key.clone(), value.clone());
     }
+    let meta = ingest_run_meta(
+        user,
+        origin,
+        actor,
+        request.knowledge.clone(),
+        request.cancel_token.clone(),
+    );
+    Ok((env, meta))
+}
+
+/// The run of an ingest flow: who asked for it, the knowledge source it works on and its stop.
+fn ingest_run_meta(
+    user: Option<crate::auth::acl::UserContext>,
+    origin: crate::flow_engine::dispatcher::FlowOrigin,
+    actor: crate::flow_engine::dispatcher::FlowActor,
+    knowledge: Option<std::sync::Arc<crate::services::knowledge::KnowledgeScope>>,
+    cancel_token: Option<tokio_util::sync::CancellationToken>,
+) -> crate::flow_engine::dispatcher::FlowRequestMeta {
     let mut meta = crate::flow_engine::dispatcher::FlowRequestMeta::new(
         uuid::Uuid::new_v4().to_string(),
         origin,
         actor,
     );
-    meta.knowledge = request.knowledge.clone();
-    if let Some(token) = &request.cancel_token {
-        meta.cancel_token = token.clone();
+    meta.knowledge = knowledge;
+    if let Some(token) = cancel_token {
+        meta.cancel_token = token;
     }
     if let Some(u) = user {
         meta.org_id = u.org_id;
         meta.user_id = Some(u.user_id);
         meta.user_role = Some(u.role);
     }
-    Ok((env, meta))
+    meta
+}
+
+/// Ties the run of an ingest flow to the call `ctx` stands for, its evidence included.
+fn bind_ingest_run(
+    ctx: &ExecutionContext,
+    meta: &mut crate::flow_engine::dispatcher::FlowRequestMeta,
+) {
+    // Depth counts the flows ABOVE this one: an ingest a caller started
+    // directly is a top-level run (0), one reached from inside another
+    // flow keeps growing the recursion guard.
+    meta.flow_depth = (ctx.flow_stack.len() as u8).saturating_sub(1);
+    ctx.bind_flow(meta);
+    // A top-level ingest (a project job, an addon call) is a run of its
+    // own on the Events log: every block's timing, input and output. A
+    // nested one belongs to the run of the flow that reached it.
+    if meta.flow_depth == 0 && !ctx.nested_in_run {
+        meta.record_to_event_log();
+    }
 }
 
 /// RAG Partia 3 - konwertuje `FlowExecutionOutcome` (ingest-as-flow) na
@@ -4418,16 +4502,11 @@ pub(crate) fn flow_outcome_to_ingest_response(
     // wektorów (niespójność). Addon czyta teksty chunków z przestrzeni wektorowej
     // `passages` po `doc_id` (to samo źródło prawdy co cleanup/delete) - graf nie
     // potrzebuje ich z odpowiedzi.
-    let dense_rewritten = json
-        .get("dense_rewritten")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
     Ok(IngestResponse {
         markdown,
         chunks,
         page_count,
         tentagraf_error,
-        dense_rewritten,
     })
 }
 

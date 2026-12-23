@@ -15,6 +15,8 @@ use tentaflow_protocol::{
 };
 
 const WINDOW_MS: i64 = 120_000;
+/// As many fragments as a footnote can number.
+const MAX_FRAGMENTS: u32 = 999_999;
 
 /// The reasons a forwarded call can be refused for. Both ends look a code up here, so text
 /// that is not one of these neither leaves this node nor is taken from another one.
@@ -167,7 +169,7 @@ impl Permit {
         {
             return Err(Error::Review("model_version_conflict"));
         }
-        vault.accept_forwarded(&permit.markers)
+        vault.accept_forwarded(&permit.markers, permit.fragments)
     }
 }
 
@@ -212,6 +214,7 @@ impl Access {
             initiator: active.trace.actor_user_id.clone(),
             issued_at_ms: Utc::now().timestamp_millis(),
             markers: active.vault.issued_markers(),
+            fragments: active.vault.fragments().min(MAX_FRAGMENTS as usize) as u32,
         };
         let envelope = ForwardedInference { identity, request };
         valid_request(&envelope, envelope.request.stream).map_err(deny)?;
@@ -289,6 +292,9 @@ fn valid_request(envelope: &ForwardedInference, streaming: bool) -> Result<()> {
             .markers
             .iter()
             .any(|m| tentaflow_privacy::markers(m).next() != Some(m.as_str()))
+        // Core labels fragments only in the run of a person who may read them.
+        || identity.fragments > MAX_FRAGMENTS
+        || (identity.fragments > 0 && identity.initiator.is_none())
     {
         return Err(Error::Denied);
     }
@@ -452,6 +458,7 @@ mod tests {
                 initiator: None,
                 issued_at_ms: Utc::now().timestamp_millis(),
                 markers: vec![token.to_owned()],
+                fragments: 0,
             },
             request: ModelRequest {
                 request_id: id(),
@@ -484,6 +491,10 @@ mod tests {
         envelope.identity.markers.push("not-a-marker".into());
         assert!(send("node-a", &envelope).await.is_err());
         envelope.identity.markers.pop();
+        // Nobody asked for whom a source could have been read.
+        envelope.identity.fragments = 1;
+        assert!(send("node-a", &envelope).await.is_err());
+        envelope.identity.fragments = 0;
         envelope.request.payload = ModelPayload::Rerank(RerankPayload {
             model: "other".into(),
             query: token.into(),
@@ -541,6 +552,18 @@ mod tests {
             vault.restore(&token.replace("0123", "3210")).unwrap(),
             tentaflow_privacy::MASK
         );
+        // The person a call is for may be shown the footnotes of what was read for them.
+        envelope.identity.actor_kind = "user".into();
+        envelope.identity.actor_id = "reader".into();
+        envelope.identity.initiator = Some("reader".into());
+        envelope.identity.fragments = 2;
+        assert!(valid_request(&envelope, false).is_ok());
+        let asked = Permit(Arc::new(envelope.identity.clone()));
+        let mut labelled = Vault::new(&trace).unwrap();
+        asked
+            .bind(&dest, "org-default", "exact-weights", &mut labelled)
+            .unwrap();
+        assert_eq!((vault.fragments(), labelled.fragments()), (0, 2));
         dest.service = "18".into();
         assert!(permit
             .bind(&dest, "org-default", "exact-weights", &mut vault)

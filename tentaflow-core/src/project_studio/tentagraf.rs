@@ -1,11 +1,13 @@
 // ===== File: project_studio/tentagraf.rs - a project's TentaGraf outside the ingest flow =====
 //
-// The ingest flow builds TentaGraf with its own blocks. Three things a project
+// The ingest flow builds TentaGraf with its own blocks. Four things a project
 // does with its graph run without a flow and live here:
 //   - the native ingest path (source code, web pages) writes the passages of
 //     the fragments it stored, so every fragment of the dense index is a graph
 //     node: code as isolated passages without extraction, a page with full
 //     entity and triple extraction;
+//   - the graph of an indexed file is built from the fragments its index holds,
+//     for the native path and the ingest flow alike (`build_stored`);
 //   - a file whose graph could not be built is recorded as failed next to its
 //     ready status, and a deleted file takes its graph contribution with it,
 //     in one transaction of `project.db`;
@@ -21,6 +23,7 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
 use super::ingest::{embed_texts, EMBEDDINGS_ALIAS};
+use super::summary::Reading;
 use crate::api::openai::types::{ChatCompletionRequest, Message, MessageContent};
 use crate::db::DbPool;
 use crate::flow_engine::node_adapters::tentagraf_openie::{
@@ -62,16 +65,21 @@ impl TextEmbedder for RouterEmbedder {
 }
 
 /// The platform chat models of the two OpenIE steps.
-pub struct RouterChatModel {
+pub struct RouterChatModel<'a> {
     router: Arc<Router>,
     caller: CallProvenance,
+    /// The reading the fragments were read back from.
+    stored: Option<&'a Reading>,
     ner_model: String,
     triple_model: String,
 }
 
 #[async_trait]
-impl ChatModel for RouterChatModel {
+impl ChatModel for RouterChatModel<'_> {
     async fn chat(&self, request: ChatRequest<'_>) -> Result<ChatReply> {
+        if let Some(reading) = self.stored {
+            reading.check()?;
+        }
         let executor = self
             .router
             .executor()
@@ -187,9 +195,41 @@ pub enum NativeKind {
     Page,
 }
 
-/// Writes the graph contribution of a file the native path just stored.
+/// Writes the graph contribution of a file from the fragments of `reading` its index holds. The
+/// gate must be held by the caller.
+///
+/// The model calls behind `document` can take hours, so what they were given is checked against
+/// the present file only now, and once more behind the write: a job that replaces the fragments
+/// meanwhile withdraws the graph it finds, and this one was not there yet.
+pub(crate) async fn build_stored(
+    reading: &Reading,
+    gate: &WriteGate,
+    document: DocumentInput,
+    embedder: &dyn TextEmbedder,
+    settings: &BuildSettings,
+) -> Result<BuildReport> {
+    tentagraf::confirm_vectors(embedder, &document).await?;
+    reading.check()?;
+    reading.whole()?;
+    let report =
+        tentagraf::build_document(&reading.pool, gate, document, embedder, settings).await?;
+    if let Err(changed) = reading.whole() {
+        let mut conn = reading
+            .pool
+            .write()
+            .map_err(|e| anyhow!("project db write: {e}"))?;
+        let tx = conn.transaction()?;
+        tentagraf::withdraw_document(&tx, gate, &reading.file.file_id)?;
+        tx.commit()?;
+        return Err(changed);
+    }
+    Ok(report)
+}
+
+/// Writes the graph contribution of a file the native path indexes. `stored` is the reading the
+/// fragments were read back from; without one they were stored just now.
 #[allow(clippy::too_many_arguments)]
-pub async fn build_native(
+pub(super) async fn build_native(
     core_db: &DbPool,
     router: &Arc<Router>,
     project_pool: &DbPool,
@@ -199,6 +239,7 @@ pub async fn build_native(
     file_id: &str,
     kind: NativeKind,
     fragments: &[NativeFragment<'_>],
+    stored: Option<&Reading>,
 ) -> Result<BuildReport> {
     let openie = match kind {
         NativeKind::Code => fragments
@@ -214,6 +255,7 @@ pub async fn build_native(
             let model = RouterChatModel {
                 router: router.clone(),
                 caller: caller.clone(),
+                stored,
                 ner_model,
                 triple_model,
             };
@@ -256,30 +298,40 @@ pub async fn build_native(
         caller,
         router: router.clone(),
     };
+    let settings = BuildSettings::default();
     let gate = tentagraf::write_gate(project_id).await;
-    Ok(tentagraf::build_document(
-        project_pool,
-        &gate,
-        document,
-        &embedder,
-        &BuildSettings::default(),
-    )
-    .await?)
+    match stored {
+        Some(reading) => build_stored(reading, &gate, document, &embedder, &settings).await,
+        None => Ok(
+            tentagraf::build_document(project_pool, &gate, document, &embedder, &settings).await?,
+        ),
+    }
 }
 
 /// Records that the graph of `file_id` could not be built. The file stays
 /// ready and searchable by its dense and word index; only its graph is gone.
+/// With `index_untouched` a ready graph stays: it was built from the fragments
+/// the file still has, and a rebuild that failed wrote nothing over it.
 pub async fn mark_file_failed(
     project_pool: &DbPool,
     project_id: &str,
     file_id: &str,
     error: &str,
+    index_untouched: bool,
 ) -> Result<()> {
     let gate = tentagraf::write_gate(project_id).await;
     let mut conn = project_pool
         .write()
         .map_err(|e| anyhow!("project db write: {e}"))?;
     let tx = conn.transaction()?;
+    let ready: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tg_documents WHERE doc_id = ?1 AND status = 'ready')",
+        [file_id],
+        |row| row.get(0),
+    )?;
+    if ready && index_untouched {
+        return Ok(());
+    }
     tentagraf::mark_failed(&tx, &gate, file_id, error)?;
     tx.commit()?;
     Ok(())
@@ -357,7 +409,7 @@ impl BuildScope {
     }
 }
 
-/// A ready file a build covers, with what its source needs to fetch it again.
+/// A ready file a build covers. `source_config` tells the web page of a `url` source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildFile {
     pub source_id: String,

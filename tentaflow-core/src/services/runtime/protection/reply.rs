@@ -46,6 +46,7 @@ impl Invocation {
                     &self.inputs,
                     |batch| {
                         batch.issued = self.vault.issued_markers();
+                        batch.fragments = self.vault.fragments();
                         let vault = (!self.forced_form).then_some(&self.vault);
                         check(&mut value, batch, vault)
                     },
@@ -812,13 +813,29 @@ mod tests {
             Some(said.replace("{B}", tentaflow_privacy::MASK))
         );
 
-        let call = json!({"id": "c1", "type": "function", "function": {
-            "name": "send", "arguments": json!({"to": "{B}"}).to_string()
-        }});
+        // Bielik 4.5B wrote one pair of brackets in place of two.
+        let paired = "Dzień dobry [{B}].";
+        let answer = replied(json!({"role": "assistant", "content": paired}));
+        assert!(matches!(
+            &answer.await.unwrap().choices[0].message.content,
+            Some(MessageContent::Text(text)) if *text == said.replace("{B}", NAME)
+        ));
+
+        let call = |tool: &str, arguments: Value| {
+            let function = json!({"name": tool, "arguments": arguments.to_string()});
+            let call = json!({"id": "c1", "type": "function", "function": function});
+            json!({"role": "assistant", "content": null, "tool_calls": [call]})
+        };
         for (message, code) in [
+            (call("send", json!({"to": "{B}"})), "unexpected_marker"),
+            (call("send", json!({"to": "[{B}]"})), "unexpected_marker"),
             (
-                json!({"role": "assistant", "content": null, "tool_calls": [call]}),
-                "unexpected_marker",
+                call("core.knowledge_search", json!({"query": paired})),
+                "malformed_marker",
+            ),
+            (
+                json!({"role": "assistant", "content": said, "reasoning_content": paired}),
+                "malformed_marker",
             ),
             (
                 json!({"role": "assistant", "content": "Dzień dobry {B}0."}),

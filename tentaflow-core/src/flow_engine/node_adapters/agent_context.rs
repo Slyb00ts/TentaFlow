@@ -18,6 +18,7 @@ use crate::db::repository;
 use crate::flow_engine::envelope::{ChatRole, FlowEnvelope, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
+use crate::project_studio::citations::DocumentAccess;
 
 const NODE_TYPE: &str = "agent_context";
 
@@ -416,25 +417,18 @@ impl AgentContextNodeAdapter {
             note.push('\n');
             runs.push(run.to_owned());
         };
-        // Whoever reads a result needs the sources it was made from.
         let manager = crate::agents::agent_run_manager_global();
-        let open = |run: String| {
-            let manager = manager.clone();
-            async move {
-                match manager {
-                    Some(manager) => manager.receive_sources(&run, ctx).await,
-                    None => true,
-                }
+        let receive_data = |run: &str| {
+            if let Some(manager) = &manager {
+                manager.receive_data(run, ctx);
             }
         };
         if let Some(run) = continuation {
-            let unavailable = || anyhow!("agent_context: delegated result unavailable");
-            let text = crate::project_studio::citations::DocumentAccess::for_receiver(db, run, ctx)
+            let text = DocumentAccess::for_receiver(db, run, ctx)
                 .await
-                .ok_or_else(unavailable)?;
-            if !open(run.to_owned()).await {
-                return Err(unavailable());
-            }
+                .ok_or_else(|| anyhow!("agent_context: delegated result unavailable"))?
+                .map_err(|withheld| anyhow!("agent_context: {}", withheld.message()))?;
+            receive_data(run);
             report(run, &text);
             repository::mark_mailbox_delivered_for_run(db, run)?;
         }
@@ -453,24 +447,25 @@ impl AgentContextNodeAdapter {
             }
             let result;
             let payload = if entry.document_protected {
-                let Some(text) = crate::project_studio::citations::DocumentAccess::for_receiver(
-                    db,
-                    &entry.run_id,
-                    ctx,
-                )
-                .await
-                else {
-                    // The documents behind the result are not readable now.
-                    continue;
+                result = match DocumentAccess::for_receiver(db, &entry.run_id, ctx).await {
+                    Some(Ok(text)) => {
+                        receive_data(&entry.run_id);
+                        text
+                    }
+                    // A conversation is told why the result is missing, once: left unread, it
+                    // would wake the chat each time it is opened. Asking the same question again
+                    // reads it again. The next run of an agent has nobody to tell, so there it
+                    // waits.
+                    Some(Err(withheld)) if entry.target_session_id.is_some() => {
+                        withheld.message().to_owned()
+                    }
+                    _ => continue,
                 };
-                result = text;
                 &result
             } else {
+                receive_data(&entry.run_id);
                 &entry.payload
             };
-            if !open(entry.run_id.clone()).await {
-                continue;
-            }
             report(&entry.run_id, payload);
             let reader_run = turn.as_ref().map_or(ctx.request_id.as_str(), |t| t.run_id());
             repository::mark_mailbox_delivered(db, &entry.id, reader_run)?;
@@ -869,10 +864,15 @@ impl NodeAdapter for AgentContextNodeAdapter {
             Some(id) => id.to_string(),
             None => {
                 let id = uuid::Uuid::new_v4().to_string();
-                let prompt = if ctx.has_private_documents() {
+                let text = envelope.payload.as_text().unwrap_or("");
+                // A question is its person's own. Any other text was put together by the flow,
+                // and may retell the sources that were read before this block.
+                let retold =
+                    !ctx.settle.asked(text) && !matches!(DocumentAccess::for_turn(ctx), Ok(None));
+                let prompt = if ctx.has_private_documents() || retold {
                     ""
                 } else {
-                    envelope.payload.as_text().unwrap_or("")
+                    text
                 };
                 // §2.5 - this block IS the run's entry point, so the row is
                 // stamped from the flow's own server-minted provenance. Not from
@@ -1056,6 +1056,57 @@ mod tests {
         assert_eq!(tool_names(&narrowed), ["core.skill_view", "core.task_complete"]);
     }
 
+    /// The run list shows what a run was asked. A text that a flow put together after a source
+    /// was read may quote it, and nobody could say later who may see it.
+    #[tokio::test]
+    async fn once_a_source_was_read_only_the_question_of_the_person_is_kept() {
+        let pool = db();
+        let agent_id = "44444444-0000-0000-0000-000000000003";
+        seed_agent(&pool, agent_id, "plain", "sp", "[]", "{}");
+        let question = "when does it end";
+        let text = |text: &str| {
+            let mut env = FlowEnvelope::empty();
+            env.payload = FlowValue::Text(text.into());
+            env
+        };
+        let kept = |ctx: &ExecutionContext, asked: &str| {
+            let (ctx, env) = (ctx.clone(), text(asked));
+            let adapter = AgentContextNodeAdapter::new(service(pool.clone()));
+            let pool = pool.clone();
+            async move {
+                let out = adapter
+                    .execute(&node(json!({"agent_id": agent_id})), &[input(env)], &ctx)
+                    .await
+                    .expect("execute");
+                let id = out.meta["agent_run_id"].as_str().unwrap();
+                let run = repository::get_agent_run(&pool, id).unwrap();
+                run.unwrap().prompt
+            }
+        };
+        let run_asked_by = |run: Option<&str>| {
+            let mut ctx = stub_ctx();
+            ctx.user_id = Some("u1".into());
+            ctx.settle.lineage.lock().run_id = run.map(str::to_owned);
+            ctx.begin(&text(question));
+            ctx
+        };
+        let read = |ctx: &ExecutionContext| {
+            let handles = ["project:contracts".to_owned()].into();
+            ctx.excerpts()
+                .quote_parts(ctx, &handles, "a passage", Vec::new());
+        };
+
+        let own = run_asked_by(None);
+        assert_eq!(kept(&own, "in short: when").await, "in short: when");
+        read(&own);
+        assert_eq!(kept(&own, question).await, question);
+        assert_eq!(kept(&own, "when does it end? a passage").await, "");
+
+        let nested = run_asked_by(Some("another run"));
+        read(&nested);
+        assert_eq!(kept(&nested, question).await, "");
+    }
+
     /// Asked about an attached file, an agent told to delegate every question about a
     /// document sent it to the project search, which cannot see the file.
     #[tokio::test]
@@ -1167,6 +1218,68 @@ mod tests {
             assert_eq!(pending.len(), 1);
             assert!(pending[0].document_protected && pending[0].payload.is_empty());
         }
+    }
+
+    /// A chat is told once that a result cannot be shown, and never what it says.
+    #[tokio::test]
+    async fn a_conversation_hears_once_that_a_delegated_result_is_closed_to_it() {
+        use crate::compliance::governance::excerpts::{tests, CLOSED};
+
+        let root = tempfile::tempdir().unwrap();
+        let user = format!("reader-{}", uuid::Uuid::new_v4());
+        let source = tests::project(root.path(), "org", &user);
+        let run_of = |user: &str| {
+            let mut ctx = stub_ctx();
+            ctx.user_id = Some(user.into());
+            ctx.org_id = Some("org".into());
+            ctx
+        };
+        let child = run_of(&user);
+        let handles = [format!("project:{source}")].into();
+        child
+            .excerpts()
+            .quote_parts(&child, &handles, "private passage", Vec::new());
+        let grant = DocumentAccess::for_run(&child.settle, Some("org"), Some(&user))
+            .unwrap()
+            .unwrap();
+        let pool = db();
+        pool.write().unwrap().execute(
+            "INSERT INTO agent_runs (id,agent_id,user_id,org_id,status,prompt,result,document_access)
+             VALUES ('child','helper',?1,'org','completed','','private summary',?2)",
+            [&user, &grant],
+        ).unwrap();
+        let drain = |id: &'static str| {
+            let (pool, ctx) = (pool.clone(), run_of(&user));
+            async move {
+                repository::enqueue_mailbox(
+                    &pool,
+                    &crate::db::models::NewAgentMailboxEntry {
+                        id,
+                        run_id: "child",
+                        target_session_id: Some("chat"),
+                        target_agent_id: None,
+                        payload: "",
+                    },
+                )
+                .unwrap();
+                let header = DELEGATED_RESULTS_TEMPLATE;
+                AgentContextNodeAdapter::drain_mailbox(&pool, &ctx, Some("chat"), "common", header)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .0
+            }
+        };
+        assert!(drain("open").await.contains("private summary"));
+        tests::withdraw(&source, &user);
+        let note = drain("closed").await;
+        assert!(note.contains(CLOSED) && !note.contains("private summary"));
+        assert!(
+            repository::list_undelivered_mailbox_for_session(&pool, "chat", None)
+                .unwrap()
+                .is_empty()
+        );
+        std::mem::forget(root);
     }
 
     /// A mailbox payload cannot break out of the delegated-results block - its

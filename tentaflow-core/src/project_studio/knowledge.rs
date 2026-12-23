@@ -8,6 +8,7 @@
 // so a project's existence never leaks through a flow or an agent tool.
 
 use anyhow::{anyhow, Result};
+use tentaflow_protocol::compliance::TaskInput;
 
 use super::models::{ProjectRecord, SourceFileRecord};
 use super::{ingest, project_db, repository};
@@ -16,7 +17,7 @@ use crate::db::DbPool;
 use crate::services::knowledge::{
     project_vector_scope, KnowledgeHandle, PROJECT_ID_KEY, PROJECT_NAME_KEY,
 };
-use crate::services::vector::backend::SearchHit;
+use crate::services::vector::backend::Field;
 use crate::services::vector::doc_vectors::{fetch_fragments, ref_id_for, FragmentRef};
 use crate::services::vector::error::VectorError;
 use crate::services::vector::NamespaceManager;
@@ -337,17 +338,131 @@ pub fn indexed_text(
     }
     fragments.truncate(fits);
 
-    governance::passages::summary_input(db, org_id, project_id, file_id, &file.sha256, &fragments)
-        .map_err(|error| match error {
-            governance::Error::Review(_) => IndexedTextError::Unproven,
-            other => IndexedTextError::Failed(other.into()),
-        })?;
+    proven_input(
+        db,
+        org_id,
+        "project_file",
+        project_id,
+        file_id,
+        &file.sha256,
+        &fragments,
+    )?;
     Ok(IndexedText {
         fragments,
         total: file.chunk_count,
         revision: current,
         mime: file.mime,
     })
+}
+
+/// The version of the file the `fragments` read back from the index belong to, every one of them
+/// recorded as its fragment.
+fn proven_input(
+    db: &DbPool,
+    org_id: &str,
+    kind: &str,
+    project_id: &str,
+    file_id: &str,
+    digest: &str,
+    fragments: &[(i64, String)],
+) -> Result<TaskInput, IndexedTextError> {
+    governance::passages::indexed_input(db, org_id, kind, project_id, file_id, digest, fragments)
+        .map_err(|error| match error {
+            governance::Error::Review(_) => IndexedTextError::Unproven,
+            other => IndexedTextError::Failed(other.into()),
+        })
+}
+
+/// All stored fragments of one file with their vectors, and the version they were cut from.
+#[derive(Debug)]
+pub(super) struct IndexedFragments {
+    pub version: TaskInput,
+    pub fragments: Vec<(i64, String)>,
+    /// One for each fragment, in the same order.
+    pub vectors: Vec<Vec<f32>>,
+}
+
+/// Most fragments read back with their vectors in one go.
+const FETCH_FRAGMENTS: usize = 512;
+
+/// Reads every fragment of `file` back from the index, under the same proof as [`indexed_text`].
+/// `page`: the file is a web page, whose version is the text it was indexed with, because its
+/// address says nothing about the content. The caller checks that the file stays the same.
+pub(super) fn indexed_fragments(
+    db: &DbPool,
+    vectors: &NamespaceManager,
+    org_id: &str,
+    project_id: &str,
+    file: &SourceFileRecord,
+    page: bool,
+) -> Result<IndexedFragments, IndexedTextError> {
+    if file.status != "ready" || file.chunk_count == 0 {
+        return Err(IndexedTextError::NotIndexed);
+    }
+    let scope = project_vector_scope(project_id);
+    let backend = match vectors.get(org_id, &scope, ingest::VECTOR_NAMESPACE) {
+        Ok(backend) => backend,
+        Err(VectorError::NamespaceNotFound { .. }) => return Err(IndexedTextError::Unproven),
+        Err(error) => return Err(anyhow!("vector namespace open: {error}").into()),
+    };
+    let count = u64::from(file.chunk_count);
+    let refs: Vec<u64> = (0..count)
+        .map(|number| ref_id_for(&file.file_id, number))
+        .collect();
+    let fields = ["doc_id", "chunk_index", "text"].map(str::to_owned);
+    let mut stored = std::collections::HashMap::with_capacity(refs.len());
+    for part in refs.chunks(FETCH_FRAGMENTS) {
+        let found = backend
+            .fetch(part, &fields)
+            .map_err(|error| anyhow!("vector read: {error}"))?;
+        stored.extend(found.into_iter().map(|one| (one.ref_id, one)));
+    }
+    // A fragment behind the last one means the row does not describe the whole text.
+    let mut whole = !backend.has_ref(ref_id_for(&file.file_id, count));
+    let mut fragments = Vec::with_capacity(refs.len());
+    let mut embeddings = Vec::with_capacity(refs.len());
+    for (number, reference) in (0_i64..).zip(&refs) {
+        let Some(one) = stored.remove(reference) else {
+            return Err(IndexedTextError::Unproven);
+        };
+        let own = one.fields.iter().any(|field| {
+            field.name == "doc_id"
+                && matches!(&field.value, FieldValue::Str(id) if *id == file.file_id)
+        });
+        let fragment = numbered_text(one.fields);
+        whole &= own && fragment.0 == number && !one.vector.is_empty();
+        fragments.push(fragment);
+        embeddings.push(one.vector);
+    }
+    if !whole {
+        return Err(IndexedTextError::Unproven);
+    }
+
+    let (kind, digest) = if page {
+        let text = page_text(fragments.iter().map(|(_, text)| text.as_str()));
+        ("project_url", governance::digest(text.as_bytes()))
+    } else {
+        ("project_file", file.sha256.clone())
+    };
+    let version = proven_input(
+        db,
+        org_id,
+        kind,
+        project_id,
+        &file.file_id,
+        &digest,
+        &fragments,
+    )?;
+    Ok(IndexedFragments {
+        version,
+        fragments,
+        vectors: embeddings,
+    })
+}
+
+/// The content of a web page as the catalogue knows it: the text of its fragments, in order.
+pub(super) fn page_text<'a>(fragments: impl Iterator<Item = &'a str>) -> String {
+    fragments.collect::<Vec<_>>().join("\n")
 }
 
 /// The fragments of a file with the given numbers, all of them or none.
@@ -391,7 +506,11 @@ fn stored_fragments(
         Err(VectorError::NamespaceNotFound { .. }) => return Err(IndexedTextError::Unproven),
         Err(error) => return Err(anyhow!("vector read: {error}").into()),
     };
-    let fragments: Vec<_> = found.hits.into_iter().map(numbered_text).collect();
+    let fragments: Vec<_> = found
+        .hits
+        .into_iter()
+        .map(|hit| numbered_text(hit.fields))
+        .collect();
     if !fragments
         .iter()
         .map(|(number, _)| *number)
@@ -403,9 +522,9 @@ fn stored_fragments(
 }
 
 /// The number and the text of a fragment read back from the index.
-pub(super) fn numbered_text(hit: SearchHit) -> (i64, String) {
+pub(super) fn numbered_text(fields: Vec<Field>) -> (i64, String) {
     let mut fragment = (0, String::new());
-    for field in hit.fields {
+    for field in fields {
         match (field.name.as_str(), field.value) {
             ("chunk_index", FieldValue::Int(number)) => fragment.0 = number,
             ("text", FieldValue::Str(text)) => fragment.1 = text,

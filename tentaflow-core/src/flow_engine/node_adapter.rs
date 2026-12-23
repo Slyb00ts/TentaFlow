@@ -137,6 +137,9 @@ pub struct RunSettle {
     /// Set by the entry point before the run starts. `envelope.meta` could not
     /// carry it: any block may write there.
     pub(crate) heard: std::sync::OnceLock<Heard>,
+    /// The digest of the question a person started the run with, set by its first flow. `None`
+    /// in it when another run wrote the text it started with.
+    question: std::sync::OnceLock<Option<[u8; 32]>>,
     execution_id: std::sync::atomic::AtomicI64,
     private_documents: std::sync::atomic::AtomicBool,
     pub(crate) protected_prompt: bool,
@@ -182,6 +185,20 @@ impl RunSettle {
                 shared: self.shared_input.load(std::sync::atomic::Ordering::Acquire),
             })
         })
+    }
+
+    /// The run starts with the `question` of a person, or with a text of another run. A flow
+    /// inside it starts with a text of its own, which changes nothing here.
+    pub(crate) fn begin(&self, question: Option<&str>) {
+        use sha2::{Digest, Sha256};
+        let digest = question.map(|text| Sha256::digest(text).into());
+        let _ = self.question.set(digest);
+    }
+
+    /// Whether `text` is what the person asked, word for word.
+    pub(crate) fn asked(&self, text: &str) -> bool {
+        use sha2::{Digest, Sha256};
+        self.question.get().copied().flatten() == Some(Sha256::digest(text).into())
     }
 
     /// Recorded once, by the first run that creates a row: a child run that
@@ -437,6 +454,14 @@ impl ExecutionContext {
         {
             self.settle.retain_documents(scope.documents());
         }
+    }
+
+    /// The flow of this run starts with `initial`. A question put by another run is no
+    /// person's.
+    pub(crate) fn begin(&self, initial: &FlowEnvelope) {
+        let asked_by_run = self.settle.lineage.lock().run_id.is_some();
+        let question = initial.payload.as_text().filter(|_| !asked_by_run);
+        self.settle.begin(question);
     }
 
     pub(crate) fn protect_bound_documents(&self) {

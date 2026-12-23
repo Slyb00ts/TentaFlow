@@ -225,7 +225,11 @@ impl NodeAdapter for KnowledgeSearchNodeAdapter {
         {
             "search" => Self::op_search(node, envelope, ctx, &scope, &mut out).await?,
             "list_sources" => {
-                out.payload = FlowValue::Json(scope.catalog()?.sources_json()?);
+                let listed = scope.catalog()?.sources_json()?;
+                let handles = [scope.handle().to_string()].into();
+                ctx.excerpts()
+                    .quote_parts(ctx, &handles, &listed.to_string(), Vec::new());
+                out.payload = FlowValue::Json(listed);
             }
             other => {
                 return Err(anyhow!(

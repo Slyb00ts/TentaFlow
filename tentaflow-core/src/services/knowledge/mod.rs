@@ -21,6 +21,7 @@ pub use scope::{
     project_vector_scope, KnowledgeAccess, KnowledgeHandle, KnowledgeKind, KnowledgeScope,
     KnowledgeSet, PROJECT_ID_KEY, PROJECT_NAME_KEY,
 };
+pub(crate) use scope::{FileIndex, FileIndexWrites};
 
 /// One list out of the ranked lists of several wordings of a question: the
 /// lists are read in turns, a fragment found by more than one wording counts

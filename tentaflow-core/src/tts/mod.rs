@@ -91,6 +91,10 @@ pub trait TtsEngine: Send + Sync {
     fn load_model(&mut self, model_dir: &Path) -> anyhow::Result<TtsModelInfo>;
     fn synthesize(&self, params: SynthesizeParams) -> anyhow::Result<SynthesizeResult>;
     fn model_info(&self) -> Option<&TtsModelInfo>;
+    /// False once the engine lost its model; the next request then loads it anew.
+    fn usable(&self) -> bool {
+        true
+    }
 }
 
 // =============================================================================
@@ -106,12 +110,21 @@ pub fn shared_tts_manager() -> Arc<RwLock<TtsManager>> {
         .clone()
 }
 
-/// Manager wszystkich embedded silnikow TTS. Klucz = backend_name (z manifestu
-/// `engine.id`). Rejestracja przez `register(name, engine)`; deploy handler
-/// w `deploy/runner.rs` woła `register` + `load_model` przy embedded native deploy.
+/// Every loaded embedded TTS engine with the version of what it runs, by
+/// `slot`. `ensure_embedded_engine_loaded` registers them.
 pub struct TtsManager {
-    pub(crate) artifacts: std::collections::HashMap<String,crate::inference::artifact::Version>,
+    artifacts: std::collections::HashMap<String, crate::inference::artifact::Version>,
     engines: std::collections::HashMap<String, Box<dyn TtsEngine>>,
+}
+
+/// The place of a service model. Apple speaks for several services of one node,
+/// each with the voice of its own model, so every model has its own place there.
+/// Another engine holds one model at a time.
+fn slot(engine_id: &str, model: &str) -> String {
+    match engine_id {
+        "apple-tts" => format!("{engine_id}/{model}"),
+        _ => engine_id.to_owned(),
+    }
 }
 
 impl TtsManager {
@@ -122,44 +135,53 @@ impl TtsManager {
         }
     }
 
-    pub fn register(&mut self, name: impl Into<String>, engine: Box<dyn TtsEngine>) {
-        let key=name.into();
-        self.artifacts.remove(&key);
-        self.engines.insert(key, engine);
+    fn register(
+        &mut self,
+        engine_id: &str,
+        model: &str,
+        engine: Box<dyn TtsEngine>,
+        version: crate::inference::artifact::Version,
+    ) {
+        let slot = slot(engine_id, model);
+        self.artifacts.insert(slot.clone(), version);
+        self.engines.insert(slot, engine);
     }
 
-    pub fn unregister(&mut self, name: &str) {
-        self.engines.remove(name);
-        self.artifacts.remove(name);
+    /// Releases everything the engine holds. A model of another service that is
+    /// still running loads again with its next request.
+    pub fn unregister(&mut self, engine_id: &str) {
+        let kept = |slot: &str| slot.split('/').next() != Some(engine_id);
+        self.engines.retain(|slot, _| kept(slot));
+        self.artifacts.retain(|slot, _| kept(slot));
     }
 
-    pub fn has(&self, name: &str) -> bool {
-        self.engines.contains_key(name)
+    fn has(&self, engine_id: &str, model: &str) -> bool {
+        self.engines
+            .get(&slot(engine_id, model))
+            .is_some_and(|engine| engine.usable())
     }
 
-    pub fn list(&self) -> Vec<String> {
-        self.engines.keys().cloned().collect()
+    /// The version of what speaks for `model`, as the evidence records it.
+    pub(crate) fn version(
+        &self,
+        engine_id: &str,
+        model: &str,
+    ) -> Option<crate::inference::artifact::Version> {
+        self.artifacts.get(&slot(engine_id, model)).cloned()
     }
 
-    /// Wybiera silnik po `engine_id` i wykonuje synteze. Jezeli silnik nie
-    /// jest zarejestrowany, zwraca blad - caller (router) moze wtedy
-    /// fallbackowac na zewnetrzny QUIC TTS sidecar.
+    /// Speaks with the engine loaded for `model`. Without one it is an error,
+    /// so the caller can turn to another TTS service.
     pub fn synthesize(
         &self,
         engine_id: &str,
+        model: &str,
         params: SynthesizeParams,
     ) -> anyhow::Result<SynthesizeResult> {
-        let engine = self
-            .engines
-            .get(engine_id)
-            .ok_or_else(|| anyhow::anyhow!("TTS engine '{}' nie zarejestrowany", engine_id))?;
-        engine.synthesize(params)
-    }
-
-    pub fn model_info(&self, engine_id: &str) -> Option<TtsModelInfo> {
         self.engines
-            .get(engine_id)
-            .and_then(|e| e.model_info().cloned())
+            .get(&slot(engine_id, model))
+            .ok_or_else(|| anyhow::anyhow!("TTS engine '{engine_id}' is not loaded for '{model}'"))?
+            .synthesize(params)
     }
 }
 
@@ -169,8 +191,8 @@ impl Default for TtsManager {
     }
 }
 
-/// Laduje embedded silnik TTS do `shared_tts_manager()` pod kluczem
-/// `engine_id` (== manifest `engine.id`) - tego samego klucza uzywa
+/// Laduje embedded silnik TTS do `shared_tts_manager()` dla `engine_id`
+/// (== manifest `engine.id`) i modelu uslugi - tej samej pary uzywa
 /// `ModelRuntimeExecutor::execute_tts` w `synthesize`. Idempotentne: gdy
 /// silnik juz zarejestrowany, no-op (tani read-check przed pobraniem modelu).
 ///
@@ -195,15 +217,13 @@ impl Default for TtsManager {
 pub async fn ensure_embedded_engine_loaded(
     engine_id: &str,
     model_repo: &str,
-    // Wybor voice z wielogłosowego repo: sherpa (`<voice>.onnx`) oraz
-    // supertonic (preset `M1`/`F2`).
-    #[cfg_attr(
-        not(any(feature = "inference-sherpa", feature = "inference-supertonic")),
-        allow(unused_variables)
-    )]
+    // Nazwa modelu uslugi (id presetu). Wybiera tez voice z wielogłosowego
+    // repo: sherpa (`<voice>.onnx`) oraz supertonic (preset `M1`/`F2`).
     voice_hint: Option<&str>,
 ) -> anyhow::Result<()> {
-    if shared_tts_manager().read().await.has(engine_id) {
+    // A deploy without a preset names its model by the repo.
+    let model = voice_hint.unwrap_or(model_repo);
+    if shared_tts_manager().read().await.has(engine_id, model) {
         return Ok(());
     }
 
@@ -252,14 +272,20 @@ pub async fn ensure_embedded_engine_loaded(
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         "apple-tts" => {
-            use anyhow::Context;
-            let mut e = apple_tts::AppleTtsEngine::new();
-            <apple_tts::AppleTtsEngine as TtsEngine>::load_model(
-                &mut e,
-                std::path::Path::new("apple-tts"),
+            let wanted = model.to_owned();
+            // The system answers from another process, so the wait has a limit.
+            let engine = tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                tokio::task::spawn_blocking(move || apple_tts::AppleTtsEngine::for_model(&wanted)),
             )
-            .context("init apple-tts (brak libMLXBridge.dylib?)")?;
-            (Box::new(e),crate::inference::artifact::Version::of_system()?)
+            .await
+            .map_err(|_| anyhow::anyhow!("the system did not list its voices in time"))
+            .and_then(|loaded| loaded?)
+            // A request only learns that the model is unavailable.
+            .inspect_err(|e| tracing::warn!("[apple-tts] {e:#}"))?;
+            let version =
+                crate::inference::artifact::Version::of_system_voice(engine.voice_id())?;
+            (Box::new(engine), version)
         }
         other => anyhow::bail!(
             "embedded TTS engine '{other}' nie jest dostępny w tym buildzie \
@@ -271,9 +297,67 @@ pub async fn ensure_embedded_engine_loaded(
     let mut guard = mgr.write().await;
     // Double-check pod write lockiem - inny task mogl zarejestrowac w trakcie
     // pobierania/ladowania modelu.
-    if !guard.has(engine_id) {
-        guard.register(engine_id.to_string(), engine);
-        guard.artifacts.insert(engine_id.to_owned(),artifact);
+    if !guard.has(engine_id, model) {
+        guard.register(engine_id, model, engine, artifact);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inference::artifact::Version;
+
+    struct Speaker(f32);
+
+    impl TtsEngine for Speaker {
+        fn backend_name(&self) -> &str {
+            "speaker"
+        }
+        fn load_model(&mut self, _model_dir: &Path) -> anyhow::Result<TtsModelInfo> {
+            unreachable!()
+        }
+        fn synthesize(&self, _params: SynthesizeParams) -> anyhow::Result<SynthesizeResult> {
+            Ok(SynthesizeResult {
+                samples: vec![self.0],
+                sample_rate: 1,
+            })
+        }
+        fn model_info(&self) -> Option<&TtsModelInfo> {
+            None
+        }
+    }
+
+    /// Two Apple services shared one voice and one recorded version.
+    #[test]
+    fn each_apple_service_keeps_its_own_voice_and_version() {
+        let mut manager = TtsManager::new();
+        for (engine, model, sample) in [
+            ("apple-tts", "zosia-pl", 1.0),
+            ("apple-tts", "samantha-en", 2.0),
+            ("kokoro", "kokoro-82m", 3.0),
+        ] {
+            let version = Version {
+                value: model.to_owned(),
+                source: "revision",
+            };
+            manager.register(engine, model, Box::new(Speaker(sample)), version);
+        }
+        let speaks = |manager: &TtsManager, engine: &str, model: &str| {
+            let said = manager.synthesize(engine, model, SynthesizeParams::default());
+            let version = manager.version(engine, model).map(|v| v.value);
+            said.ok().map(|said| said.samples[0]).zip(version)
+        };
+        for (model, sample) in [("zosia-pl", 1.0), ("samantha-en", 2.0)] {
+            assert_eq!(
+                speaks(&manager, "apple-tts", model),
+                Some((sample, model.to_owned()))
+            );
+        }
+        assert_eq!(speaks(&manager, "apple-tts", "karen-en-au"), None);
+
+        manager.unregister("apple-tts");
+        assert_eq!(speaks(&manager, "apple-tts", "zosia-pl"), None);
+        assert!(speaks(&manager, "kokoro", "kokoro-82m").is_some());
+    }
 }

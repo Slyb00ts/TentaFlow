@@ -25,7 +25,7 @@ use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::model_call;
 use crate::flow_engine::node_adapters::setting_usize;
 use crate::flow_engine::node_adapters::tentagraf_openie::{
-    document_id, fragments, target_model, tentagraf_enabled, writable_source,
+    document_id, fragments, graph_source, target_model, tentagraf_enabled,
     DEFAULT_CALL_TIMEOUT_SECS,
 };
 use crate::flow_engine::types::{FlowDataType, FlowNode};
@@ -217,8 +217,8 @@ impl TentaGrafBuildNodeAdapter {
     }
 }
 
-/// Whether `store` wrote fragments in this run (a verification that found the
-/// stored document current writes none).
+/// Whether `store` wrote fragments in this run. A build from fragments that
+/// were already in the index comes without one.
 fn dense_written(envelope: &FlowEnvelope) -> bool {
     match &envelope.payload {
         FlowValue::Json(payload) => payload
@@ -268,7 +268,7 @@ impl NodeAdapter for TentaGrafBuildNodeAdapter {
             .ok_or_else(|| anyhow!("{NODE_TYPE}: missing input edge"))?;
         let envelope = &input.envelope;
         let mut out = (**envelope).clone();
-        let Some(source) = writable_source(ctx) else {
+        let Some(source) = graph_source(ctx) else {
             return Ok(out);
         };
         if !tentagraf_enabled(node, envelope) {
@@ -279,7 +279,6 @@ impl NodeAdapter for TentaGrafBuildNodeAdapter {
             // gets no write.
             if dense_written(envelope) {
                 let doc_id = document_id(source, node, envelope, NODE_TYPE)?;
-                source.require_write(NODE_TYPE)?;
                 let withdrawn =
                     tentagraf::withdraw(&source.database()?, source.source_id(), &doc_id)
                         .await
@@ -291,7 +290,6 @@ impl NodeAdapter for TentaGrafBuildNodeAdapter {
             }
             return Ok(out);
         }
-        source.require_write(NODE_TYPE)?;
 
         let doc_id = document_id(source, node, envelope, NODE_TYPE)?;
         let alias = node
@@ -333,10 +331,19 @@ impl NodeAdapter for TentaGrafBuildNodeAdapter {
         // Taken before any transaction: every writer of this store waits here,
         // never inside SQLite's lock.
         let gate = tentagraf::write_gate(source.source_id()).await;
-        let report =
-            tentagraf::build_document(&db, &gate, document, &embedder, &Self::settings(node))
+        let settings = Self::settings(node);
+        let report = match source.graph_reading() {
+            Some(reading) => {
+                crate::project_studio::tentagraf::build_stored(
+                    reading, &gate, document, &embedder, &settings,
+                )
                 .await
-                .map_err(|e| anyhow!("TentaGraf: {e}"))?;
+            }
+            None => tentagraf::build_document(&db, &gate, document, &embedder, &settings)
+                .await
+                .map_err(anyhow::Error::from),
+        }
+        .map_err(|e| anyhow!("TentaGraf: {e}"))?;
         if let Some(doc) = source.addon_ingest() {
             doc.cache.remember_graph(
                 &*db.read()?,

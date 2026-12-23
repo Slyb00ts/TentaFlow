@@ -2579,7 +2579,7 @@ async function finishPlaygroundRun(pg, runId) {
     renderPlaygroundMessages();
     return;
   }
-  const content = run?.result
+  const content = givenText(run?.result, run?.result_withheld)
     || (run?.exit_reason ? `${runStatusLabel(run.status)} · ${run.exit_reason}` : t('pg_no_result'));
   pg.stats.endedMs = Date.now();
   pg.status = '';
@@ -2928,8 +2928,8 @@ function renderRunDetail(run) {
     [t('runs_col_status'), `<tf-chip status="${RUN_STATUS_CHIP[run.status] || 'info'}">${escapeHtml(runStatusLabel(run.status))}</tf-chip>`],
     [t('runs_col_agent'), escapeHtml(agent.title)],
     [t('runs_col_exit'), run.exit_reason ? `<span class="mono">${escapeHtml(run.exit_reason)}</span>` : '-'],
-    [t('run_prompt'), run.prompt ? escapeHtml(run.prompt) : '-'],
-    [t('run_result'), run.result ? escapeHtml(run.result) : '-'],
+    [t('run_prompt'), escapeHtml(givenText(run.prompt, run.prompt_withheld) || '-')],
+    [t('run_result'), escapeHtml(givenText(run.result, run.result_withheld) || '-')],
     [t('runs_col_initiator'), escapeHtml(runInitiator(run))],
     [t('run_span'), `<span class="mono">${escapeHtml(runSpan(run))}</span>`],
     [t('runs_col_iterations'), `<span class="mono">${escapeHtml(iterationsLabel(run))}</span>`],
@@ -2968,11 +2968,16 @@ function renderRunDetail(run) {
   `;
 }
 
+// A text of a run, or why the server does not give it out: who may read a task or
+// a result made from somebody's sources is checked each time it is shown.
+function givenText(text, withheld) {
+  return withheld ? t(`run_withheld_${withheld}`) : String(text ?? '').trim();
+}
+
 // What identifies a run to a human. A failed run often has no prompt worth
 // reading on its own, so its exit reason stands in rather than an empty cell.
 function runPromptText(run) {
-  const excerpt = String(run.prompt_excerpt ?? '').trim();
-  return excerpt || String(run.exit_reason ?? '') || '';
+  return givenText(run.prompt_excerpt, run.prompt_withheld) || String(run.exit_reason ?? '');
 }
 
 // Table form of the same text, clamped to one line: a failed run's reason is a

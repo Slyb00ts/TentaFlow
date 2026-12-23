@@ -493,14 +493,16 @@ fn db_err(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow!("project db: {e}")
 }
 
-/// One finished reading of a file, the one its summary is written from.
-struct Reading {
-    pool: DbPool,
-    org: String,
-    project: String,
-    file: SourceFileRecord,
-    /// The job that read the file. Its initiator is who the summary is written for.
-    job: IngestJobRecord,
+/// One finished reading of a file, the one its summary or its TentaGraf is made from.
+#[derive(Debug)]
+pub(crate) struct Reading {
+    pub(crate) pool: DbPool,
+    pub(crate) org: String,
+    pub(crate) project: String,
+    pub(crate) file: SourceFileRecord,
+    /// The job on whose behalf the reading is used: for a summary the one that read the file,
+    /// for a graph the one that builds it.
+    pub(crate) job: IngestJobRecord,
 }
 
 impl Reading {
@@ -531,14 +533,32 @@ impl Reading {
         Ok(Some(reading))
     }
 
-    /// Fails once the file was read again, replaced or removed, or whoever started the reading
-    /// may no longer write to its source. Returns the present row of the file.
-    fn check(&self) -> Result<SourceFileRecord> {
-        let file = repository::get_source_file(&self.pool, &self.file.file_id)?
+    /// The present row of the file. Fails once it was read again, replaced or removed.
+    fn row(&self) -> Result<SourceFileRecord> {
+        repository::get_source_file(&self.pool, &self.file.file_id)?
             .filter(|now| now.reading_id == self.file.reading_id && now.sha256 == self.file.sha256)
-            .ok_or_else(|| anyhow!("the file was read again, replaced or removed"))?;
+            .ok_or_else(|| {
+                anyhow!("source version changed: the file was read again, replaced or removed")
+            })
+    }
+
+    /// [`Self::row`] that also fails when whoever started the job may no longer write to the
+    /// source of the file.
+    pub(crate) fn check(&self) -> Result<SourceFileRecord> {
+        let file = self.row()?;
         ingest::require_ingest_access(&self.pool, &self.org, &self.project, &self.job.job_id)?;
         Ok(file)
+    }
+
+    /// Fails unless the index holds exactly the fragments of this reading. A job replaces them
+    /// one after another, so what is stored while one is at it may be a part of each reading.
+    pub(crate) fn whole(&self) -> Result<()> {
+        if self.row()?.status != "ready" {
+            return Err(anyhow!(
+                "source version changed: the file is being read again"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -727,7 +747,7 @@ fn file_chunks(
         .map_err(|e| anyhow!("vector read: {e}"))?;
     let mut chunks: Vec<(i64, String)> = hits
         .into_iter()
-        .map(super::knowledge::numbered_text)
+        .map(|hit| super::knowledge::numbered_text(hit.fields))
         .collect();
     chunks.sort_by_key(|(index, _)| *index);
     Ok(chunks)
@@ -863,15 +883,14 @@ async fn summarize_reading(
     let file = &reading.file;
     let chunks = file_chunks(vectors, &reading.org, &reading.project, &file.file_id)
         .map_err(|e| e.to_string())?;
-    // A job replaces the fragments one after another, so what was read while one is at it may be
-    // a part of each reading.
-    if !reading.check().is_ok_and(|now| now.status == "ready") {
+    if reading.check().and_then(|_| reading.whole()).is_err() {
         return Ok(None);
     }
     let found = chunks.len();
-    let source = passages::summary_input(
+    let source = passages::indexed_input(
         core_db,
         &reading.org,
+        "project_file",
         &reading.project,
         &file.file_id,
         &file.sha256,

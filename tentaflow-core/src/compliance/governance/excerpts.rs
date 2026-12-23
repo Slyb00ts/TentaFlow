@@ -40,7 +40,7 @@ impl Reader {
 }
 
 /// What has to be readable for whoever is shown a text made from it. Ids only: this is also
-/// stored beside a message.
+/// stored beside a message and with the result of a run.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Sources {
     projects: BTreeSet<String>,
@@ -49,25 +49,27 @@ pub(crate) struct Sources {
 }
 
 impl Sources {
-    /// The sources named by `handles`, with every document the run has read so far. `None` when
-    /// one of them could not be checked again later.
-    fn of(ctx: &ExecutionContext, handles: &BTreeSet<String>) -> Option<Self> {
+    /// The sources named by `handles`, with every document the run has read so far, and whether
+    /// each of them can be checked again later. A text from one that cannot is not quoted, but it
+    /// still depends on the others.
+    fn of(ctx: &ExecutionContext, handles: &BTreeSet<String>) -> (Self, bool) {
         let read = ctx.settle.document_refs();
         let mut sources = Self::default();
+        let mut whole = true;
         for handle in handles {
-            match KnowledgeHandle::parse(handle).ok()? {
-                KnowledgeHandle::Project(id) => {
+            match KnowledgeHandle::parse(handle) {
+                Ok(KnowledgeHandle::Project(id)) => {
                     sources.projects.insert(id);
                 }
-                KnowledgeHandle::AddonSource(_) => {
-                    if !read.iter().any(|(source, _)| source == handle) {
-                        return None;
-                    }
+                Ok(KnowledgeHandle::AddonSource(_)) => {
+                    whole &= read.iter().any(|(source, _)| source == handle);
+                }
+                // Nobody can be asked about it: a project without an id is open to no one.
+                Err(_) => {
+                    sources.projects.insert(String::new());
+                    whole = false;
                 }
             }
-        }
-        if handles.is_empty() {
-            return None;
         }
         let through = ctx
             .knowledge
@@ -78,24 +80,72 @@ impl Sources {
             read.into_iter()
                 .map(|(source, id)| (through.clone(), source, id)),
         );
-        Some(sources)
+        (sources, whole)
     }
 
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.projects.is_empty() && self.documents.is_empty()
     }
 
-    fn join(&mut self, other: &Self) {
+    /// The projects that Core bound to the run of `ctx`: whatever it writes may come from them.
+    pub(crate) fn bound(ctx: &ExecutionContext) -> Self {
+        let set = ctx.knowledge_set.as_deref().map(|set| set.sources());
+        let scopes = ctx
+            .knowledge
+            .as_deref()
+            .into_iter()
+            .chain(set.into_iter().flatten());
+        Self {
+            projects: scopes
+                .filter(|scope| scope.kind() == KnowledgeKind::Project)
+                .map(|scope| scope.source_id().to_owned())
+                .collect(),
+            documents: BTreeSet::new(),
+        }
+    }
+
+    /// `documents` as well, opened through `project`. One that is among them already stays with
+    /// the project it was opened in.
+    pub(crate) fn with_documents(
+        mut self,
+        project: Option<&str>,
+        documents: &BTreeSet<(String, String)>,
+    ) -> Self {
+        let known: BTreeSet<_> = self
+            .documents
+            .iter()
+            .map(|(_, source, id)| (source.clone(), id.clone()))
+            .collect();
+        self.documents.extend(
+            documents
+                .difference(&known)
+                .map(|(source, id)| (project.map(str::to_owned), source.clone(), id.clone())),
+        );
+        self
+    }
+
+    pub(crate) fn join(&mut self, other: &Self) {
         self.projects.extend(other.projects.iter().cloned());
         self.documents.extend(other.documents.iter().cloned());
     }
 
-    /// Asks for access now. A check that cannot be made is a refusal.
+    fn within(&self, open: &Self) -> bool {
+        self.projects.is_subset(&open.projects) && self.documents.is_subset(&open.documents)
+    }
+
+    /// Whether `user` may read all of them now.
+    pub(crate) async fn readable_by(&self, org: &str, user: &str) -> bool {
+        self.is_empty() || each_readable(org, user, vec![self.clone()]).await == [true]
+    }
+
     fn open_to(&self, reader: &Reader) -> bool {
-        let member = |id: &String| require_member(&reader.org, id, &reader.user).is_ok();
-        if !self.projects.iter().all(member) {
-            return false;
-        }
+        self.within(&self.open_part(reader))
+    }
+
+    /// The part of them that `reader` may read. Asks for access now, and a check that cannot be
+    /// made is a refusal.
+    fn open_part(&self, reader: &Reader) -> Self {
+        let member = |id: &&String| require_member(&reader.org, id, &reader.user).is_ok();
         let mut wanted = BTreeMap::<Option<&str>, BTreeSet<(String, String)>>::new();
         for (project, source, id) in &self.documents {
             wanted
@@ -103,10 +153,19 @@ impl Sources {
                 .or_default()
                 .insert((source.clone(), id.clone()));
         }
-        wanted.iter().all(|(project, documents)| {
-            check_documents(&reader.org, &reader.user, *project, documents)
-                .is_ok_and(|open| documents.is_subset(&open))
-        })
+        let mut open = Self {
+            projects: self.projects.iter().filter(member).cloned().collect(),
+            documents: BTreeSet::new(),
+        };
+        for (project, documents) in &wanted {
+            let allowed = check_documents(&reader.org, &reader.user, *project, documents);
+            open.documents.extend(
+                documents
+                    .intersection(&allowed.unwrap_or_default())
+                    .map(|(source, id)| (project.map(str::to_owned), source.clone(), id.clone())),
+            );
+        }
+        open
     }
 }
 
@@ -183,6 +242,8 @@ struct Known {
     /// The data behind the markers that models of this run put into questions for the sources of
     /// this person. It goes to no other run.
     lent: BTreeMap<String, Zeroizing<String>>,
+    /// How many fragments Core has labelled for the models of this run.
+    fragments: usize,
 }
 
 impl Known {
@@ -274,6 +335,23 @@ impl Excerpts {
             && known.returned.is_empty()
             && known.needed.is_empty()
             && known.lent.is_empty()
+            && known.fragments == 0
+    }
+
+    /// Core gives a model of this run fragments under the labels `F1` to `F<count>`, by which an
+    /// answer is to name them.
+    pub(crate) fn label(&self, ctx: &ExecutionContext, count: usize) {
+        let Some(reader) = Reader::of(ctx).filter(|_| count > 0) else {
+            return;
+        };
+        let mut known = self.known.lock();
+        if known.is_for(&reader) {
+            known.fragments = known.fragments.max(count);
+        }
+    }
+
+    pub(crate) fn fragments(&self) -> usize {
+        self.known.lock().fragments
     }
 
     /// Core has just read `handles` for the person of this run, and `json` holds their words
@@ -307,14 +385,15 @@ impl Excerpts {
         shown: Vec<Range<usize>>,
         json: bool,
     ) {
-        let (Some(reader), Some(sources)) = (Reader::of(ctx), Sources::of(ctx, handles)) else {
+        let Some(reader) = Reader::of(ctx).filter(|_| !handles.is_empty()) else {
             return;
         };
+        let (sources, whole) = Sources::of(ctx, handles);
         let mut known = self.known.lock();
-        if known.is_for(&reader) {
+        if known.is_for(&reader) && (whole || !sources.is_empty()) {
             known.remember(Excerpt {
                 text: text.into(),
-                shown,
+                shown: if whole { shown } else { Vec::new() },
                 json,
                 sources,
             });
@@ -335,20 +414,18 @@ impl Excerpts {
         let Some(reader) = Reader::of(ctx) else {
             return;
         };
-        let mut sources = Sources::default();
-        if !handles.is_empty() {
-            let Some(asked) = Sources::of(ctx, handles) else {
-                return;
-            };
-            sources = asked;
-        }
+        let (mut sources, whole) = if handles.is_empty() {
+            (Sources::default(), true)
+        } else {
+            Sources::of(ctx, handles)
+        };
         let mut known = self.known.lock();
         if !known.is_for(&reader) {
             return;
         }
         sources.join(&known.needed);
         let mut shown = Vec::new();
-        for value in &known.returned {
+        for value in known.returned.iter().filter(|_| whole) {
             let written = if json { escaped(value) } else { value.clone() };
             for part in within {
                 let found = text[part.clone()].match_indices(&written);
@@ -416,6 +493,22 @@ impl Excerpts {
         quotes
     }
 
+    /// All that this run was given to read so far.
+    pub(crate) fn sources(&self) -> Sources {
+        self.known.lock().needed.clone()
+    }
+
+    /// The run of `ctx` is given a stored text that was made from `sources`. False when the run
+    /// works for somebody else.
+    pub(crate) fn rely_on(&self, ctx: &ExecutionContext, sources: &Sources) -> bool {
+        let mut known = self.known.lock();
+        let own = Reader::of(ctx).is_some_and(|reader| known.is_for(&reader));
+        if own {
+            known.needed.join(sources);
+        }
+        own
+    }
+
     /// Whether the person of this run may still read all that the run was given.
     pub(crate) fn open(&self) -> bool {
         let (reader, needed) = {
@@ -423,14 +516,6 @@ impl Excerpts {
             (known.reader.clone(), known.needed.clone())
         };
         needed.is_empty() || reader.is_some_and(|reader| needed.open_to(&reader))
-    }
-
-    /// The same for a caller on an async thread.
-    pub(crate) async fn still_open(&self) -> bool {
-        let own = self.clone();
-        tokio::task::spawn_blocking(move || own.open())
-            .await
-            .unwrap_or(false)
     }
 
     /// These quotations, if they were made for this person.
@@ -640,6 +725,23 @@ pub(crate) async fn readable(org: &str, user: &str, answers: Vec<Vec<String>>) -
     .unwrap_or(refused)
 }
 
+/// Which of these `user` may read whole now. A source is asked about once, however many of them
+/// name it.
+pub(crate) async fn each_readable(org: &str, user: &str, asked: Vec<Sources>) -> Vec<bool> {
+    let refused = vec![false; asked.len()];
+    let Some(reader) = Reader::named(org, Some(user)) else {
+        return refused;
+    };
+    tokio::task::spawn_blocking(move || {
+        let mut all = Sources::default();
+        asked.iter().for_each(|sources| all.join(sources));
+        let open = all.open_part(&reader);
+        asked.iter().map(|sources| sources.within(&open)).collect()
+    })
+    .await
+    .unwrap_or(refused)
+}
+
 /// The data found at `span` of `text`, when all of it stands in quotations. Signs around a word
 /// may belong to what Core wrote; they are left out.
 pub(crate) fn quoted(quotes: &[Quote], text: &str, span: Range<usize>) -> Option<String> {
@@ -689,10 +791,11 @@ pub(crate) mod tests {
             expires_at: None,
         };
         let path = dir.to_string_lossy();
+        // All tests of the process share one database, where a name is unique in its organization.
         repository::create_project(
             &id,
             org,
-            "Umowy",
+            &id,
             "",
             "custom",
             "[\"knowledge\"]",
@@ -710,14 +813,21 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn withdraw(project: &str, user: &str) {
+        expire(project, user, Some("2000-01-01T00:00:00Z"));
+    }
+
+    pub(crate) fn restore(project: &str, user: &str) {
+        expire(project, user, None);
+    }
+
+    fn expire(project: &str, user: &str, at: Option<&str>) {
         crate::project_studio::db::pool()
             .unwrap()
             .write()
             .unwrap()
             .execute(
-                "UPDATE project_members SET expires_at='2000-01-01T00:00:00Z'
-                 WHERE project_id=?1 AND user_id=?2",
-                rusqlite::params![project, user],
+                "UPDATE project_members SET expires_at=?3 WHERE project_id=?1 AND user_id=?2",
+                rusqlite::params![project, user, at],
             )
             .unwrap();
     }
@@ -830,6 +940,28 @@ pub(crate) mod tests {
         let other = Excerpts::default();
         assert!(!other.receive(&reader("somebody else"), &handed));
         assert!(other.is_empty());
+        std::mem::forget(root);
+    }
+
+    /// One question to a project and to an addon that had nothing to read: the text cannot be
+    /// quoted, but it was still made from the project.
+    #[test]
+    fn a_text_made_from_several_sources_depends_on_each_of_them() {
+        let root = tempfile::tempdir().unwrap();
+        let user = format!("reader-{}", uuid::Uuid::new_v4());
+        let id = project(root.path(), ORG, &user);
+        let handles = BTreeSet::from([format!("project:{id}"), "addon:journal/entries".into()]);
+        let ctx = reader(&user);
+        let excerpts = Excerpts::default();
+        excerpts.quote_parts(&ctx, &handles, NAME, vec![0..NAME.len()]);
+        assert_eq!(found(&excerpts, NAME, NAME), [None]);
+        assert!(excerpts.open());
+        withdraw(&id, &user);
+        assert!(!excerpts.open());
+
+        let unknown = Excerpts::default();
+        unknown.quote_parts(&ctx, &BTreeSet::from(["elsewhere".into()]), NAME, vec![]);
+        assert!(!unknown.open());
         std::mem::forget(root);
     }
 

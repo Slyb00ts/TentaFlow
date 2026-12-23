@@ -2,7 +2,7 @@
 // Plik: AppleTtsCli.swift
 // Opis: Maly CLI do testowania `AppleTTSEngine` bez calego stacku Rusta.
 //       Uruchamiac jako:
-//         swift run -c release WhisperTest --apple-tts "Tekst do wymowy" pl-PL out.wav
+//         swift run -c release WhisperTest --apple-tts "Tekst do wymowy" <voice-id> out.wav
 //       Detekcja po pierwszym argumencie `--apple-tts`.
 // =============================================================================
 
@@ -53,19 +53,28 @@ enum AppleTtsCli {
 
     static func main(_ args: [String]) async {
         guard args.count >= 4 else {
-            print("Usage: WhisperTest --apple-tts <text> <language> <out.wav>")
-            print("Example: WhisperTest --apple-tts 'Witaj swiecie' pl-PL /tmp/zosia.wav")
+            print("Usage: WhisperTest --apple-tts <text> <voice-id> <out.wav>")
+            for voice in AppleTTSEngine.availableVoices() {
+                print("  \(voice["id"] ?? "") \(voice["language"] ?? "")")
+            }
             exit(2)
         }
         let text = args[1]
-        let language = args[2]
+        let voiceId = args[2]
         let outPath = args[3]
+        guard let language = AppleTTSEngine.availableVoices()
+            .first(where: { $0["id"] == voiceId })?["language"] else {
+            print("[apple-tts] ERROR: voice \(voiceId) is not installed")
+            exit(1)
+        }
+        // The engine blocks its caller and needs the main queue, so it runs beside it.
+        let outcome = await Task.detached {
+            AppleTTSEngine.synthesize(text: text, voiceId: voiceId, language: language)
+        }.value
         do {
-            let result = try await AppleTTSEngine.synthesize(
-                text: text, voiceId: nil, language: language
-            )
-            try writeWav(samples: result.pcm, sampleRate: result.sampleRate, to: URL(filePath: outPath))
-            print("[apple-tts] \(result.pcm.count) samples @ \(result.sampleRate) Hz -> \(outPath)")
+            let speech = try outcome.get()
+            try writeWav(samples: speech.pcm, sampleRate: speech.sampleRate, to: URL(filePath: outPath))
+            print("[apple-tts] \(speech.pcm.count) samples @ \(speech.sampleRate) Hz -> \(outPath)")
         } catch {
             print("[apple-tts] ERROR: \(error)")
             exit(1)

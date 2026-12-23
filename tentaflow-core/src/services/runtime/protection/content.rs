@@ -286,6 +286,7 @@ impl Payload for ChatCompletionRequest {
         let mode = Mode::Pseudonymize;
         self.user = None;
         self.memory_options = None;
+        let mut composed = Vec::new();
         for message in &mut self.messages {
             if !matches!(
                 message.role.as_str(),
@@ -312,13 +313,12 @@ impl Payload for ChatCompletionRequest {
             }
             let visible = matches!(message.role.as_str(), "user" | "assistant");
             let answer = is_answer(&message.role);
-            let mut screen = |text: &mut String| {
-                if answer {
-                    batch.element(Kind::Answer, |batch| batch.quoted(text, mode, vault))
-                } else if visible {
+            let mut screen = |text| {
+                if visible {
                     batch.text(text, mode, Some(&mut *vault))
                 } else {
-                    batch.quoted(text, mode, vault)
+                    composed.push((answer, text));
+                    Ok(())
                 }
             };
             match &mut message.content {
@@ -351,6 +351,15 @@ impl Payload for ChatCompletionRequest {
                     arguments(batch, &mut args, mode, Some(&mut *vault))?;
                     function.arguments = args;
                 }
+            }
+        }
+        // A tool may have answered before the person named somebody, so what Core put together is
+        // checked when all the data of the conversation is known.
+        for (answer, text) in composed {
+            if answer {
+                batch.element(Kind::Answer, |batch| batch.quoted(text, mode, vault))?;
+            } else {
+                batch.quoted(text, mode, vault)?;
             }
         }
         for tool in self.tools.iter_mut().flatten() {
@@ -768,6 +777,151 @@ mod tests {
         for (access, message) in waiting {
             assert_eq!(answered(access, message).await, Err("access_denied"));
         }
+        std::mem::forget(root);
+    }
+
+    /// The answer of a search went to the model of an agent with names in it, and as broken JSON.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires the pinned local classifier and ONNX Runtime"]
+    async fn the_model_of_an_agent_gets_a_whole_search_result_without_the_people_in_it() {
+        const LETTER: [&str; 4] = [
+            "Tereza Nováková",
+            "tereza@example.com",
+            "Léo Delacroix",
+            "leo@example.com",
+        ];
+        const NOTE: [&str; 2] = ["Rūta Kazlauskaitė", "ruta@example.com"];
+        let root = tempfile::tempdir().unwrap();
+        let (db, user, project, run) = reader(root.path());
+        let handle = format!("project:{project}");
+        let [applicant, reply_to, trustee, contact] = LETTER;
+        let [reader, address] = NOTE;
+        let hit = |file: &str, name: &str, label: &str, snippet: &str| {
+            json!({"handle": handle, "author": "", "source_kind": "document",
+                "source_id": "d7c60b97-915d-4a67-89ef-4a412077e322", "source_name": name,
+                "file_id": "df99e1c5-91aa-4686-91d8-306f58aae219", "file_path": file,
+                "chunk_index": 0, "score": 0.016129031777381897, "snippet": snippet,
+                "location": "", "ref": label})
+        };
+        let letter = format!(
+            "Dane fikcyjne\nWniosek o wydanie odpisu\n22 grudnia 2026 r.\nProszę o wydanie jednego \
+             odpisu zaświadczenia o ukończeniu kursu archiwizacji. Odpis jest potrzebny do \
+             uzupełnienia dokumentacji.\nProszę także o wiadomość e-mail, gdy odpis będzie gotowy \
+             do odbioru.\nDane do korespondencji\nImię i nazwisko\n{applicant}\nE-mail\n{reply_to}\n\
+             Osoba upoważniona do odbioru jest wskazana na drugiej stronie.\n1 z 2\n\nDane fikcyjne\n\
+             Upoważnienie do odbioru\nDotyczy wniosku z 22 grudnia 2026 r.\nUpoważniam wskazaną \
+             niżej osobę do jednorazowego odbioru przygotowanego odpisu.\nOsoba upoważniona\n\
+             Imię i nazwisko\n{trustee}\nE-mail\n{contact}\nUpoważnienie obejmuje wyłącznie \
+             odbiór odpisu. Nie uprawnia do zmiany wniosku ani do składania oświadczeń.\n2 z 2"
+        );
+        let hours = "Godziny obsługi wniosków Biuro jest otwarte w dni robocze od ósmej do \
+            szesnastej. Dokumenty wydajemy w punkcie obsługi na parterze.";
+        let note = format!(
+            "Wniosek o odbiór odpisu Proszę o przygotowanie drugiego egzemplarza dokumentu. \
+             Odbiorę go w punkcie obsługi. Imię i nazwisko: {reader}\nE-mail: {address}"
+        );
+        let output = json!({"hits": [
+            hit("odpis-dwie-strony.pdf", "Wniosek i upoważnienie do odbioru", "F6", &letter),
+            hit("biuro-godziny.txt", "Obsługa wniosków", "F7", hours),
+            hit("odbior-odpisu.txt", "Wydawanie odpisów", "F8", &note),
+        ]})
+        .to_string();
+        let excerpts = Excerpts::default();
+        excerpts.quote_fields(&run, &[handle.clone()].into(), &output, "snippet");
+        let messages = json!([
+            {"role": "user", "content": "Kto został upoważniony do odbioru odpisu?"},
+            calls(json!([call("c1", "core.knowledge_search", json!({"query": "odbiór"})),
+                         call("c2", "contacts.find", json!({}))])),
+            {"role": "tool", "tool_call_id": "c1", "content": output},
+            {"role": "tool", "tool_call_id": "c2",
+             "content": json!({"rows": [["x7", format!("a\n{NAME}")]]}).to_string()},
+            {"role": "user", "content": format!("Nazywam się {NAME}. Zacytuj upoważnienie.")},
+        ]);
+        let (sent, access) = sent(&db, &user, &excerpts, messages);
+        let given = |at: usize| match &sent.messages[at].content {
+            Some(MessageContent::Text(text)) => text.clone(),
+            _ => panic!("a text"),
+        };
+        let (search, foreign) = (given(2), given(3));
+        for data in LETTER.iter().chain(&NOTE).chain([&NAME]) {
+            for word in data.split([' ', '@']).filter(|word| *word != "example.com") {
+                assert!(
+                    !search.contains(word) && !foreign.contains(word),
+                    "{search}"
+                );
+            }
+        }
+
+        // Only the words of the people are gone: every field is where it was.
+        let read = |text: &str| serde_json::from_str::<Value>(text).expect("a whole record");
+        let mut left = read(&search);
+        let was = read(&output);
+        let snippet = left["hits"][0]["snippet"].as_str().unwrap().to_owned();
+        for (left, was) in std::iter::zip(
+            left["hits"].as_array_mut().unwrap(),
+            was["hits"].as_array().unwrap(),
+        ) {
+            left["snippet"] = was["snippet"].clone();
+        }
+        assert_eq!(left, was);
+        assert_eq!(read(&foreign)["rows"][0][0], "x7");
+
+        // The person reads what is in their project, and nothing of the other tool.
+        let markers = |text: &str| {
+            let markers: Vec<_> = tentaflow_privacy::markers(text).collect();
+            markers.join(", ")
+        };
+        let said = format!("{}. {}.", markers(&snippet), markers(&foreign));
+        let answer = answered(access, json!({"role": "assistant", "content": said})).await;
+        assert_eq!(
+            answer.unwrap()["content"],
+            format!("{}. {}.", LETTER.join(", "), tentaflow_privacy::MASK)
+        );
+        std::mem::forget(root);
+    }
+
+    /// A chat in a project refused every answer that quoted a letter to its last word, an address,
+    /// and named the fragment in a line of its own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires the pinned local classifier and ONNX Runtime"]
+    async fn an_answer_may_end_with_data_and_the_footnote_of_its_fragment() {
+        const EMAIL: &str = "soren@example.com";
+        let root = tempfile::tempdir().unwrap();
+        let (db, user, _, run) = reader(root.path());
+        let excerpts = Excerpts::default();
+        excerpts.label(&run, 1);
+        let answer = |reply: &str| {
+            let context = format!(
+                "Kontekst (zakumulowane pasaże):\n=== Fragment [F1] - plik: biuro-wniosek.txt ===\n\
+                 Nazywam się {NAME}, adres {EMAIL}.\n\nPytanie: Kto prosi o kopię wniosku?\n"
+            );
+            let question = json!([{"role": "user", "content": context}]);
+            let (sent, access) = sent(&db, &user, &excerpts, question);
+            let given = sent.texts().join("\n");
+            assert!(!given.contains(NAME) && !given.contains(EMAIL));
+            let markers: Vec<_> = tentaflow_privacy::markers(&given).collect();
+            let [person, address] = markers[..] else {
+                panic!("the name and the address: {given}");
+            };
+            let reply = reply.replace("{P}", person).replace("{E}", address);
+            answered(access, json!({"role": "assistant", "content": reply}))
+        };
+
+        let letter = "Prośba o wydanie dokumentu Proszę o przygotowanie kopii wniosku do odbioru \
+            osobistego w punkcie obsługi. Wnioskodawczyni: {P}. Adres e-mail do powiadomienia: \
+            {E}.\n\n[F1]";
+        assert_eq!(
+            answer(letter).await.unwrap()["content"],
+            letter.replace("{P}", NAME).replace("{E}", EMAIL)
+        );
+
+        // Data the model was not given stays hidden, also when a footnote stands inside it.
+        let foreign = "Nazywam się Gamze [F1] Yıldız, adres gamze@example.com [F1].";
+        let left = answer(foreign).await.unwrap()["content"].to_string();
+        for data in ["Gamze", "Yıldız", "gamze@"] {
+            assert!(!left.contains(data), "{left}");
+        }
+        assert_eq!(left.matches("[F1]").count(), 2, "{left}");
         std::mem::forget(root);
     }
 

@@ -1645,6 +1645,8 @@ mod unit_tests {
                     }
                     Err(error) => panic!("runner accept: {error}"),
                 };
+                // macOS hands the listener's non-blocking mode on to the stream.
+                stream.set_nonblocking(false).expect("blocking stream");
                 stream
                     .set_read_timeout(Some(std::time::Duration::from_millis(100)))
                     .expect("read timeout");

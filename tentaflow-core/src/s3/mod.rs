@@ -1331,13 +1331,15 @@ mod tests {
             tokio::task::spawn_blocking(move || start(&db, instance, &data).unwrap())
         };
         let moment = std::time::Duration::from_millis(400);
-        assert!(started("127.0.0.2:0").await.unwrap());
+        assert!(started("127.0.0.1:0").await.unwrap());
         let first = running(instance).unwrap();
 
         // Both are under way when the port changes.
         let visiting = guest(instance).unwrap();
         let work = first.engine.work().unwrap();
-        let moved = started("127.0.0.3:0");
+        // Another port and not another address: macOS answers on 127.0.0.1 alone.
+        let free = std::net::TcpListener::bind("127.0.0.1:0").and_then(|free| free.local_addr());
+        let moved = started(&free.unwrap().to_string());
         tokio::time::sleep(moment).await;
         assert!(guest(instance).is_none() && !moved.is_finished());
         assert!(first.engine.work().is_ok(), "stopped under a guest");

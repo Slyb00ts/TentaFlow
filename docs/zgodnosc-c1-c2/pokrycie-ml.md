@@ -127,7 +127,7 @@ Trening i ewidencja są w dwóch osobnych bazach. Gdy węzeł wyłączy się mi�
 
 **Aktualizacja usługi.** Usługa wdrożona wcześniej podaje inny numer kontraktu albo żadnego, więc trening zatrzymuje się z kodem `service_outdated`. W „Serwisach” trzeba ją zaktualizować. Jeśli jej wersję potwierdza skrót plików, zmienia się on razem ze źródłami, dlatego osoba zarządzająca ochroną danych przypisuje ją ponownie w „Wersjach modeli”. Przy wersji podanej przez dostawcę wystarczy, że numer się zgadza.
 
-**Próby do odbioru.** Silnik wbudowany uruchomiono [na węźle testowym](wyniki-prob.md#pozostałe-próby) z 4 modelami na kopii z 40 wierszami. Prób z działającą usługą AutoGluon jeszcze nie potwierdzono.
+**Próby do odbioru.** Silnik wbudowany uruchomiono [na węźle testowym](wyniki-prob.md#pozostałe-próby) z 4 modelami na kopii z 40 wierszami. Zapis modeli AutoGluon potwierdził [test z działającą usługą](wyniki-prob.md#trening-z-prawdziwymi-usługami). Trwał 19,02 s i objął 11 z 11 modeli, bez FastAI. Usługa Python działała lokalnie na macOS, a trening zlecił test Core z pominięciem panelu. Nie sprawdzono Dockera, Linuxa ani kilku węzłów. Poniższe próby pozostają do wykonania.
 
 1. Wytrenować ten sam zbiór oboma silnikami. Wbudowany ma cztery wywołania. AutoGluon ma ich tyle, ile wierszy „Fitting model” w dzienniku usługi, razem z nieudanymi. Modele, na które zabrakło czasu, dochodzą ze stanem „Anulowano”. Każdy model z rankingu jest wśród zakończonych.
 2. Odłączyć usługę od Core w trakcie uczenia. Najpóźniej po dwóch minutach otwarta próba i trening mają „Wynik nieznany”. Po ponownym połączeniu usługa przyjmuje następny trening najpóźniej po minucie od końca bieżącego modelu.
@@ -174,7 +174,7 @@ Kod: [train_llm.rs](../../tentaflow-core/src/ml_studio/train_llm.rs), [trainer.r
 - Trening na innym węźle nie ma limitu czasu, dopóki ten węzeł odpowiada.
 - Odpowiedzi nauczyciela przygotowane wcześniej jako zbiór to osobne zadania z wiersza „Tworzenie danych i ocena”.
 
-**Próby do odbioru.** Żadna z nich nie została jeszcze wykonana na działającej usłudze, na GPU ani między węzłami. Do tego czasu traktuj ten zakres jako niepotwierdzony.
+**Próby do odbioru.** Z próby 1 wykonano część dotyczącą usługi Python, jako [test na macOS](wyniki-prob.md#trening-z-prawdziwymi-usługami). SmolLM2-135M-Instruct wykonał 2 kroki uczenia i powstał adapter LoRA, 4 938 648 B. Pozostałych prób z listy nie potwierdzono. Dotyczy to także panelu, Dockera, Linuxa, docelowego GPU i pracy między węzłami.
 
 1. Wytrenować model z przypisanym commitem na usłudze Python i na usłudze Docker. Commit w zadaniu, w stanie usługi i przy modelu ma być ten sam.
 2. Usunąć przypisanie: „Zablokowano”, a w dzienniku usługi nie ma `POST /train`.
@@ -189,7 +189,7 @@ Kod: [train_llm.rs](../../tentaflow-core/src/ml_studio/train_llm.rs), [trainer.r
 11. W trakcie treningu na drugim węźle uruchomić ponownie węzeł zlecający i otworzyć podgląd w kilku oknach. Zadanie pozostaje w toku. Po zakończeniu ma ten sam pomyślny wynik na karcie i w CSV, a w projekcie jest jeden model.
 12. Odłączyć drugi węzeł, anulować trening i uruchomić ponownie węzeł zlecający. Po powrocie połączenia usługa dostaje `/cancel`, a w projekcie nie ma modelu.
 
-**Próba 1 na usłudze Python jako test.** Wyniku tego testu jeszcze nie zapisano. Uczy on mały model na ośmiu fikcyjnych pytaniach, tą samą drogą co przycisk w ML Studio. Sprawdza wysłane żądanie, stan w usłudze, krok i łączną liczbę kroków podawane ekranowi, zapisany adapter, zadanie w ewidencji, wiersz CSV i model w projekcie. Zwykłe uruchomienie testów go pomija.
+**Próba 1 na usłudze Python jako test.** Test przeszedł w 32,25 s z lokalną usługą na macOS. Uczy on mały model na ośmiu fikcyjnych pytaniach, tą samą drogą co przycisk w ML Studio. Sprawdza wysłane żądanie, stan w usłudze, krok i łączną liczbę kroków podawane ekranowi, zapisany adapter, zadanie w ewidencji, wiersz CSV i model w projekcie. Zwykłe uruchomienie testów go pomija.
 
 ```bash
 TENTAFLOW_ML_TRAINING_TEST_PORT=8200 ./scripts/build.sh test -p tentaflow-core --lib \
@@ -328,7 +328,7 @@ Ten sam warunek obowiązuje blok „Parsowanie strony (VLM)” i każdy inny odc
 | Źródło | Wersja oryginału i numer strony, jak przy innych modelach |
 | Koniec strony | Limit tokenów, błąd silnika albo brak potwierdzenia końca daje stan „Błąd” |
 
-Parser zawsze przepisuje całą stronę. Instrukcja z bloku lub agenta nie ma na niego wpływu i nie zmienia wyniku. Anulowanie zadania zatrzymuje strony czekające w kolejce, ale strona już czytana dochodzi do końca. Z załadowanym modelem wykonano [jedną lokalną próbę](wyniki-prob.md#odczyt-skanu-na-macu), która nie dowodzi niezawodności. Na iOS parser nie jest podłączony.
+Parser zawsze przepisuje całą stronę. Instrukcja z bloku lub agenta nie ma na niego wpływu i nie zmienia wyniku. Anulowanie zadania zatrzymuje strony czekające w kolejce, ale strona już czytana dochodzi do końca. Z załadowanym modelem wykonano [lokalne próby na kilku stronach](wyniki-prob.md#odczyt-skanu-na-macu), które nie dowodzą niezawodności. Na iOS parser nie jest podłączony.
 
 Strony wysłane przed zatrzymaniem mają w ewidencji własne wywołania i stany. Blok „Mapowanie” z polityką `collect` zbiera zwykłe błędy elementów, ale odmowa ochrony zawsze kończy przepływ.
 
@@ -362,7 +362,7 @@ Wersja należy tylko do tej jednej kontroli. Następne kroki przepływu jej nie 
 
 **Próby bloku „Ochrona danych”.** Uruchomić przepływ „tekst → Ochrona danych → publikacja w TentaBus” z rekordem JSON i profilem JSON: anonimizacja ma jedno wejście „Teksty przekazane do modelu”, a `bus.anonymize` jedno wejście tematu. Powtórzyć z polem spoza profilu: próba odrzucona, nadal z jednym wejściem. Ten sam rekord w trybach wykrycia i pseudonimizacji z formatem JSON: ta sama wersja. Zwykłe pytanie bez formatu strukturalnego: brak wejścia i brak nowej wersji.
 
-**Próby plików z czatu.** W przeglądarce sprawdzono [dwa dokumenty i kolejne pytanie o nie](wyniki-prob.md#potwierdzone-w-przeglądarce). Do odbioru pozostaje pełny zakres. Wysłać jedno pytanie z trzema plikami: bez danych, z numerem PESEL i z nazwiskiem w nazwie. Oczekiwane są trzy wpisy z osobnymi ocenami, trzy wejścia jednego zadania i brak nazwiska w treści odebranej przez model. Zadać kolejne pytanie bez plików: te same trzy wersje. Powtórzyć z modelem o małym oknie: tylko pliki, które się zmieściły, a skrócony jako „Początek pliku”. Wysłać ten sam plik z drugiego konta i z drugiej organizacji: ten sam wpis w pierwszym przypadku, osobny w drugim. Wpisać ręcznie tekst naśladujący załącznik: brak wpisu. Wyłączyć detektor: model nieużyty, a wersje pliku ze stanem „Błąd”.
+**Próby plików z czatu.** W przeglądarce sprawdzono [dwa dokumenty, kolejne pytanie o nie i jego powtórzenie](wyniki-prob.md#czat-z-dwoma-plikami). Wszystkie trzy wykonania wskazały te same wersje plików. Do odbioru pozostaje pełny zakres. Wysłać jedno pytanie z trzema plikami: bez danych, z numerem PESEL i z nazwiskiem w nazwie. Oczekiwane są trzy wpisy z osobnymi ocenami, trzy wejścia jednego zadania i brak nazwiska w treści odebranej przez model. Zadać kolejne pytanie bez plików: te same trzy wersje. Powtórzyć z modelem o małym oknie: tylko pliki, które się zmieściły, a skrócony jako „Początek pliku”. Wysłać ten sam plik z drugiego konta i z drugiej organizacji: ten sam wpis w pierwszym przypadku, osobny w drugim. Wpisać ręcznie tekst naśladujący załącznik: brak wpisu. Wyłączyć detektor: model nieużyty, a wersje pliku ze stanem „Błąd”.
 
 ## 5. Operacja i domyślny cel zadania
 

@@ -1,17 +1,48 @@
 # Wyniki prób
 
-**Stan na 22 grudnia 2026 r.** Na jednym odizolowanym węźle testowym pokazano działanie obu rejestrów, Katalogu, ewidencji zadań AI i ochrony tekstu. To demonstracja na fikcyjnych danych, a nie odbiór. Nie potwierdza progu 99,5% ani kompletności ewidencji C.2.1 w środowisku użytkownika.
+**Stan na 23 grudnia 2026 r.** Na jednym odizolowanym węźle testowym pokazano działanie obu rejestrów, Katalogu, ewidencji zadań AI i ochrony tekstu. To demonstracja na fikcyjnych danych, a nie odbiór. Nie potwierdza progu 99,5% ani kompletności ewidencji C.2.1 w środowisku użytkownika.
 
-| Warunek | Wartość |
+| Warunek | Wcześniejsze próby | Próby z 22 i 23 grudnia (CET) |
+| --- | --- | --- |
+| Główna baza | 248 | 249 |
+| Protokół | 36 | 36 |
+| Kompilacja | Profil `dev` | Profil `dev`, przed ostatecznym połączeniem zmian |
+| Komputer | macOS, Apple M1 | macOS, Apple M1 |
+| Dane | Fikcyjne osoby i dokumenty | Fikcyjne osoby i dokumenty |
+
+Na bazie 249 potwierdzono tylko [dwa scenariusze](#próby-na-bazie-249). Zmiany dodane po próbie wymagają własnego sprawdzenia, a po ostatecznym połączeniu próby trzeba powtórzyć.
+
+## Próby na bazie 249
+
+### Czat z dwoma plikami
+
+Rzeczywisty model Bielik 4.5B dostał dwa pliki TXT, 196 B i 189 B. Zadano dwa pytania, a drugie powtórzono.
+
+| Co sprawdzono | Wynik |
 | --- | --- |
-| Komputer | macOS, Apple M1 |
-| Kompilacja | Profil `dev` |
-| Wersje | Główna baza 248, protokół 36 |
-| Dane | Fikcyjne osoby i dokumenty |
+| Wersje plików | Te same we wszystkich trzech wykonaniach |
+| Treść wysłana do modelu | Trzy żądania zawierały pseudonimy w miejscu prawdziwego adresu |
+| Odpowiedź dla pytającego | Adres przywrócono w drugiej odpowiedzi i w jej powtórzeniu |
+| „Porównaj z plikiem” na karcie w Katalogu | Zgodne pismo, 196 B, dało wynik „Ta sama treść”. Po zmianie `.org` na `.net` rozmiar pozostał ten sam, a wynik brzmiał „Inna treść”. Porównanie odbyło się w przeglądarce, bez wysłania pliku. |
 
-Zmiany dodane po tych próbach wymagają własnego sprawdzenia.
+Model bez natywnej obsługi narzędzi może wypisać polecenie w treści odpowiedzi. Taki zapis nie potwierdza uruchomienia narzędzia. Rzeczywiste kroki pokazują Zdarzenia.
+
+Próba dotyczyła jednego modelu i dwóch krótkich plików. Nie dowodzi, że detektor znajdzie wszystkie dane w innych tekstach.
+
+### Skan PDF w projekcie
+
+Z pliku odczytano 749 znaków. Przetwarzanie powtórzono przy otwartym podglądzie.
+
+| Co sprawdzono | Wynik |
+| --- | --- |
+| Otwarty podgląd | Odświeżył się bez klikania |
+| Wyszukiwanie i oryginał | Osoba uprawniona zobaczyła prawdziwe dane |
+| Pobranie pliku | Plik identyczny z oryginałem |
+| Wygaśnięcie dostępu | Projekt zniknął razem z plikiem |
 
 ## Potwierdzone w przeglądarce
+
+Wcześniejsze próby na bazie 248.
 
 | Obszar | Co się udało |
 | --- | --- |
@@ -32,23 +63,72 @@ Zmiany dodane po tych próbach wymagają własnego sprawdzenia.
 | Przywracanie danych w odpowiedzi | Osobno na Bieliku. Krótka odpowiedź oraz znacznik urwany limitem 13 tokenów. | Innych modeli i długich odpowiedzi |
 | Spotkania | Kod skompilowano, bota osobno. Przeszły testy `meeting::hearing`, `flow_turn` i 12 testów pakietu `teams-bot`. | Bot nie dołączył do Teams i nie słuchał prawdziwych osób. Dawnych profili głosu nie usunięto. |
 | TentaBus | Niewłaściwy JSON odrzucono, a poprawna wiadomość dostała numer pozycji (offset). Sprawdzono też HL7 FHIR w XML. | Ruchu produkcyjnego |
-| Trening w ML Studio | Wbudowany silnik uruchomiono na kopii z 40 wierszami i 4 modelami | AutoGluon, modeli językowych i mowy |
+| Trening w ML Studio | W panelu uruchomiono wbudowany silnik na kopii z 40 wierszami i 4 modelami | Treningu mowy. AutoGluon i modele językowe sprawdzono [osobno](#trening-z-prawdziwymi-usługami), bez panelu. |
 
 W części prób RAG i API zamiast modelu działał kontrolowany odbiornik. Pokazał, jaki tekst i jakie wejścia przekazał TentaFlow. Detektor i Magazyn danych były prawdziwe. Taka próba nie mówi, jak zadziałają usługi produkcyjne.
 
-## Odczyt skanu na Macu
+## Trening z prawdziwymi usługami
 
-Jedna lokalna próba „PaddleOCR (MLX)” z załadowanym modelem, na Macu z M1 i 16 GB pamięci obciążonym innymi zadaniami. Użyto fikcyjnych stron.
+Dwa testy automatyczne połączyły TentaFlow z usługami treningowymi Python uruchomionymi lokalnie na macOS, bez Dockera. Dane były syntetyczne.
 
 | Co sprawdzono | Wynik |
 | --- | --- |
-| Skan A4 w PDF, dwie strony | Odczytany bez błędu |
-| Obraz PNG 544×704 | Pierwszy odczyt przerwany, bo GPU przekroczyło limit czasu. Drugi, uruchomiony ręcznie, udany po 31 s. |
-| Źródło | Obie strony skanu mają osobne powiązania z dokładnie tą samą wersją w Katalogu |
-| Ukrywanie danych | Wektoryzacja i streszczenie dostały ten sam tekst, 716 znaków, bez dwóch fikcyjnych imion i nazwisk oraz obu adresów e-mail |
-| Zgodność tekstu | Po wyrównaniu odstępów zostały trzy błędy: „wytacznie” zamiast „wyłącznie”, „odbior” zamiast „odbiór” i „sktadania” zamiast „składania” |
+| AutoGluon 1.4.0, 360 wierszy | Test zaliczony w 19,02 s. Potwierdzono 11 z 11 modeli, bez FastAI. |
+| Dostrajanie SmolLM2-135M-Instruct, 2 kroki | Test zaliczony w 32,25 s. Powstał rzeczywisty adapter LoRA, 4 938 648 B. |
 
-Porównano tekst po ukryciu danych, więc próba nie ocenia odczytu ukrytych fragmentów. Odczyt nie był zgodny co do litery, a jedna próba nie dowodzi niezawodności. Po próbie zmieniono podział obliczeń modelu i komunikaty błędów, więc trzeba ją powtórzyć.
+Sprawdzono też sytuacje, w których trening nie powinien przebiegać zwyczajnie.
+
+| Sytuacja | Zachowanie |
+| --- | --- |
+| Suma kontrolna zbioru inna niż zapowiedziana | Usługa odrzuca dane |
+| Brak zgody TentaFlow na model przez 60 sekund | Model nie zaczyna się uczyć, a trening się kończy |
+| Tylko jedna klasa w kolumnie docelowej | Trening kończy się błędem z podanym powodem |
+| Zbyt krótkie teksty w zbiorze ewaluacyjnym przy dostrajaniu | Błąd przed rozpoczęciem uczenia |
+| Brak opcjonalnej biblioteki FastAI | Usługa pomija ten model i zapisuje to w dzienniku |
+
+Tych dwóch treningów nie powtórzono w panelu. Próby nie obejmują docelowego Linuxa, Dockera, kilku węzłów ani jakości wytrenowanych modeli.
+
+## Odczyt skanu na Macu
+
+Lokalne próby „PaddleOCR (MLX)” na Macu z M1 i 16 GB pamięci. Użyto dwustronicowego skanu i jednego obrazu z fikcyjnymi danymi.
+
+| Co sprawdzono | Wynik |
+| --- | --- |
+| Skan A4 w PDF, dwie strony | Obie strony odczytane do końca, ale z trzema błędami. Model zapisał „wytacznie” zamiast „wyłącznie”, „odbior” zamiast „odbiór” i „sktadania” zamiast „składania”. |
+| Dane osobowe w tym PDF | Oba nazwiska i oba adresy e-mail odczytane poprawnie |
+| Obraz PNG 544×704 | Imię „Léo” straciło akcent. Pierwszy odczyt został przerwany, bo GPU przekroczyło limit czasu. Drugi, uruchomiony ręcznie, skończył się po 31 s. |
+| Powtórka po poprawce obsługi GPU | Obie strony A4 i PNG odczytane do końca. Strony A4 zajęły 42,9 s i 40,0 s, a PNG 6,2 s. To czas samego silnika, bez reszty indeksowania. |
+| Źródło | Obie strony skanu mają osobne powiązania z dokładnie tą samą wersją w Katalogu |
+| Tekst po ponownej indeksacji PDF | Osoba uprawniona otworzyła „Tekst z indeksu” i zobaczyła 749 znaków, dokładnie takich, jakie zwrócił model |
+| Ukrywanie danych po ponownej indeksacji | Odbiornik streszczenia dostał cztery pseudonimy, a wektoryzacja cztery napisy `[ukryto]`. Nigdzie tam nie było jawnych nazwisk ani adresów e-mail. |
+| Pobranie oryginału | PDF zgodny bajt w bajt, 158 639 B |
+
+Strona odczytana do końca może zawierać błędy. Nazwiska, numery i kwoty trzeba porównać z oryginałem. Kilka prób na tych samych stronach nie dowodzi dokładności ani tego, że GPU nie przekroczy ponownie limitu czasu.
+
+Plik zaindeksowany wcześniej sam się nie poprawi. Trzeba użyć „Indeksuj ponownie”.
+
+## Porównanie modeli OCR
+
+Pomiar z 22 i 23 grudnia objął 10 konfiguracji i 21 obrazów z 11 próbnych stron. **Wyniki nie uzasadniają obecnie wymiany modelu.**
+
+| Model | Błędne znaki w całym tekście | Poprawne nazwiska | Poprawne adresy e-mail |
+| --- | --- | --- | --- |
+| PaddleOCR-VL, obecna wersja | 3,35% | 36 z 73 | 37 z 37 |
+| Apple Vision | 10,22% | 53 z 73 | 36 z 37 |
+| Tesseract, 6 języków | 8,24% | 49 z 73 | 29 z 37 |
+| PaddleOCR-VL 1.6 | 13,68% | 41 z 73 | 35 z 37 |
+
+Obecny PaddleOCR-VL jako jedyny odczytał poprawnie także wszystkie telefony, numery i kwoty. Pozostaje modelem do odczytu stron, a Apple Vision do klasyfikacji plików. Wersja 1.6 nie odczytała jednej strony w żadnej rozdzielczości i wymaga osobnej próby.
+
+**Ograniczenia pomiaru**
+
+- Dane były fikcyjne, a dziesięć stron miało po dwa warianty, więc te same nazwiska liczono więcej niż raz.
+- Każdą konfigurację uruchomiono raz. Różnica kilku nazwisk nie wystarcza do wskazania lepszego modelu.
+- Zestaw nie zawierał pisma szeryfowego i odręcznego, pieczątek ani zdjęć. Słabą jakość skanu symulowano.
+- Obie wersje PaddleOCR-VL miały limit 768 tokenów na stronę. Domyślny limit w aplikacji to 8192.
+- Pomiar nie określa, ile danych osobowych TentaFlow znajdzie w rzeczywistych dokumentach.
+
+Następna próba powinna objąć rzeczywiste skany z tekstem wzorcowym sprawdzonym przez człowieka.
 
 ## Zajęte miejsce
 
@@ -69,11 +149,14 @@ Pomiar pomija oba rejestry z historią zmian, pliki, modele, dziennik WAL, Sync 
 
 ## Czego nie potwierdzono
 
-- Co najmniej 99,5% w pełni chronionych wiadomości przy niezmienionej reszcie tekstu. Służy do tego [pomiar na własnym zbiorze](wdrozenie.md#pomiar-na-własnym-zbiorze).
+- Co najmniej 99,5% w pełni chronionych wiadomości przy niezmienionej reszcie tekstu. Służy do tego [pomiar na własnym zbiorze](wdrozenie.md#pomiar-na-własnym-zbiorze). Tryb „Tylko lokalnie” określa miejsce przetwarzania i nie gwarantuje wykrycia wszystkich danych.
+- Zmian, które czekają na końcowe próby. Należą do nich komunikaty o bieżącym błędzie RAG, pojedynczy znacznik ukrytych danych zapisany w odpowiedzi w backtickach oraz graf wiedzy po osobnej przebudowie.
+- Działania po migracji 250 i po ostatecznym połączeniu zmian.
 - Pełnego C.2.1 w środowisku użytkownika, czyli wpisu dla każdego zadania ze wszystkich włączonych usług, także na GPU. Sposób podaje [mapa ścieżek ML](pokrycie-ml.md#3-jak-rozliczyć-wynik).
 - Pracy bota na spotkaniu i ustalania mówiącego.
-- Treningu AutoGluon, dostrajania modeli językowych i treningu mowy.
-- Niezawodności i dokładności odczytu przez „PaddleOCR (MLX)”. Jest tylko [jedna lokalna próba](#odczyt-skanu-na-macu).
+- Treningu AutoGluon i dostrajania modeli językowych na docelowym Linuxie, w Dockerze i z panelu. Są tylko [lokalne testy na macOS](#trening-z-prawdziwymi-usługami).
+- Treningu mowy.
+- Niezawodności i dokładności odczytu przez „PaddleOCR (MLX)”. Są tylko [lokalne próby na kilku stronach](#odczyt-skanu-na-macu).
 - Pracy kilku węzłów, usług produkcyjnych i migracji baz klienta.
 
 Odbiór wymaga powtórzenia [kontroli](wdrozenie.md#kontrole-odbiorowe) na docelowej instalacji, z jej modelami, usługami i wersją programu.

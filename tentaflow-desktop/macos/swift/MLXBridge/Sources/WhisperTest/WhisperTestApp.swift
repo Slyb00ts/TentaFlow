@@ -24,7 +24,7 @@ struct WhisperTest {
         }
         guard args.count >= 3 else {
             print("Usage: WhisperTest <model_dir> <wav_file> [language]")
-            print("       WhisperTest --apple-tts <text> <language> <out.wav>")
+            print("       WhisperTest --apple-tts <text> <voice-id> <out.wav>")
             exit(2)
         }
         let modelDir = args[1]

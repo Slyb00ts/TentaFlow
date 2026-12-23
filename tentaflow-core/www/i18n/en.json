@@ -25372,8 +25372,7 @@
     "log_indexing": "Indexing {count} {count|file|files}",
     "log_graph_on": "The knowledge graph is on, each new fragment needs up to two model calls",
     "log_vectors": "Recomputing the knowledge graph",
-    "log_vectors_done": "The knowledge graph was recomputed",
-    "log_rewritten": "Index entries refreshed for {count} {count|file|files}"
+    "log_vectors_done": "The knowledge graph was recomputed"
   },
   "protection_stop": {
     "text": "Data protection stopped the operation because the content could not be read and checked.",

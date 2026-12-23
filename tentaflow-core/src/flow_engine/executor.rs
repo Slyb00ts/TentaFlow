@@ -414,6 +414,7 @@ pub async fn execute_blocking(
     adapters: Arc<AdapterRegistry>,
 ) -> Result<FlowExecutionOutcome> {
     let span = flow_run_span(&compiled.flow_id, &ctx);
+    ctx.begin(&initial);
     ctx.protect_bound_documents();
     let run_end = RunEnd::of(&ctx);
     let result = execute_blocking_inner(db, compiled, initial, ctx, adapters)
@@ -2164,6 +2165,7 @@ pub async fn execute_streaming(
     adapters: Arc<AdapterRegistry>,
 ) -> Result<StreamingExecution> {
     let span = flow_run_span(&compiled.flow_id, &ctx);
+    ctx.begin(&initial);
     ctx.protect_bound_documents();
     let run_end = RunEnd::of(&ctx);
     let result = execute_streaming_inner(db, compiled, initial, ctx, adapters, run_end.clone())

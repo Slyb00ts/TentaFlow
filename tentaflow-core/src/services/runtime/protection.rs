@@ -159,9 +159,7 @@ async fn loaded_model(target: &ResolvedExecutionTarget, kind: &str) -> Option<Ve
         "speech.synthesis" => crate::tts::shared_tts_manager()
             .read()
             .await
-            .artifacts
-            .get(engine_id)
-            .cloned(),
+            .version(engine_id, model_name),
         "speech.transcription" => crate::stt::shared_stt_manager()
             .read()
             .await
