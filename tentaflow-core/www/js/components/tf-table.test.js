@@ -217,6 +217,27 @@ test('an html cell inside .nas-modal adopts the modal cell sheet', async () => {
   assert.equal(getComputedStyle(name).fontWeight, '700', '.fw-700 must be bold in a modal cell');
 });
 
+test('sample values of an ML Studio column stand apart inside the table', async () => {
+  // Without the screen's sheet the samples run together: "lowmediumhigh".
+  document.body.innerHTML = '';
+  const screen = document.createElement('div');
+  screen.id = 'ml-studio-detail';
+  screen.className = 'ml-studio-detail';
+  document.body.appendChild(screen);
+  const table = document.createElement('tf-table');
+  table.innerHTML = '<tf-column key="examples" label="Examples" renderer="html"></tf-column>';
+  screen.appendChild(table);
+  table.rows = [{
+    examples: '<div class="ml-studio-col-examples">'
+      + '<span class="ml-studio-col-example">low</span><span class="ml-studio-col-example">medium</span></div>',
+  }];
+  await settle(table.shadowRoot, 2);
+
+  const box = getComputedStyle(table.shadowRoot.querySelector('.ml-studio-col-examples'));
+  assert.equal(box.display, 'flex');
+  assert.equal(box.gap, '4px');
+});
+
 test('a tf-table outside .nas-root does not adopt the TentaNas cell sheet', async () => {
   reset();
   const plain = document.createElement('div');

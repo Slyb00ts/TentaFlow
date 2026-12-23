@@ -1079,7 +1079,7 @@ p.ml-studio-section-sub { margin-bottom: 12px; }
   background: linear-gradient(0deg, rgba(5, 8, 24, 0.85), transparent);
   padding: 8px 4px 2px;
   text-align: center;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1141,7 +1141,7 @@ p.ml-studio-section-sub { margin-bottom: 12px; }
 .ml-studio-split-stat .ss-foot { font-size: 11px; color: var(--text-2); margin-top: 3px; }
 
 .ml-studio-col-name {
-  font-family: var(--font-mono, monospace);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-weight: 700;
   color: var(--text-1);
 }
@@ -1172,7 +1172,7 @@ p.ml-studio-section-sub { margin-bottom: 12px; }
 }
 
 .ml-studio-col-example {
-  font-family: var(--font-mono, monospace);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 6px;
@@ -1354,7 +1354,7 @@ p.ml-studio-section-sub { margin-bottom: 12px; }
 }
 
 .ml-studio-train-class {
-  font-family: var(--font-mono, monospace);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 11.5px;
   font-weight: 700;
   color: var(--text-1);
@@ -1609,7 +1609,7 @@ p.ml-studio-section-sub { margin-bottom: 12px; }
 /* ---------- Zakładka „Przegląd" projektu ---------- */
 
 .ml-studio-mono {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 12.5px;
 }
 
@@ -2420,7 +2420,7 @@ p.ml-studio-section-sub { margin-bottom: 12px; }
 }
 
 .ml-studio-export-intro code {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 12px;
 }
 
