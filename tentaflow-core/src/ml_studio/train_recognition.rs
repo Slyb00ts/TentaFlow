@@ -24,6 +24,8 @@ use crate::services_repo;
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const JOB_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(120);
+/// What the console offers for a new training.
+const DEFAULT_RESOLUTION: u32 = 576;
 
 /// Snapuje rozdzielczość treningu do najbliższej wielokrotności wymaganej przez
 /// backbone danego wariantu RF-DETR - bo serwis rfdetr-training waliduje ten
@@ -45,6 +47,20 @@ fn snap_resolution(resolution: u32, variant: &str) -> u32 {
     // (najmniejsza sensowna rozdzielczość; jest wielokrotnością i 32, i 56).
     let r = (resolution as i64).max(224);
     (((r + step / 2) / step) * step) as u32
+}
+
+/// The picture size a detector was trained at, which its export has to repeat:
+/// each variant takes only its own multiples and refuses the rest. It is kept
+/// with the model; a model trained before that was so has it in the record of its
+/// training, and one without either gets the size nearest the console's default.
+pub fn trained_resolution(model_id: &str, metrics: &serde_json::Value, variant: &str) -> u32 {
+    let kept = |value: &serde_json::Value| value.as_u64().and_then(|n| u32::try_from(n).ok());
+    let asked = kept(&metrics["resolution"]).or_else(|| {
+        let config = repository::training_config_of_model(model_id).ok().flatten()?;
+        let config: serde_json::Value = serde_json::from_str(&config).ok()?;
+        kept(&config["hyperparams"]["resolution"])
+    });
+    snap_resolution(asked.unwrap_or(DEFAULT_RESOLUTION), variant)
 }
 
 /// Startuje trening detekcji w tle. Run o `run_id` musi już istnieć (`running`).
@@ -246,6 +262,7 @@ async fn run_training_against_dir(
                     "total_epochs": st.total_epochs,
                     "checkpoint_path": st.artifact_path,
                     "variant": variant,
+                    "resolution": resolution,
                     "class_names": class_names,
                 })
                 .to_string();
@@ -1513,6 +1530,29 @@ fn get_status(url: &str) -> anyhow::Result<StatusResponse> {
 #[cfg(test)]
 mod version_integrity {
     use super::*;
+
+    // Regression: a nano detector was exported at the size of a base one, which
+    // its network refuses, so it could never be published.
+    #[test]
+    fn a_detector_is_exported_at_the_size_it_was_trained_at() {
+        let home = tempfile::tempdir().unwrap();
+        // The pool is global: whichever test opens it first keeps its file for all the others.
+        crate::ml_studio::db::init(&home.path().join("ml_studio.db")).unwrap();
+        std::mem::forget(home);
+        let config = r#"{"hyperparams":{"resolution":640}}"#;
+        repository::create_training_run("rf-old", "rf-old", config, "d").unwrap();
+        repository::set_training_run_model("rf-old", "rf-old-model").unwrap();
+        let none = json!({});
+        for (model_id, metrics, variant, size) in [
+            ("rf-new-model", json!({"resolution": 384}), "nano", 384),
+            ("rf-old-model", none.clone(), "nano", 640),
+            ("rf-old-model", none.clone(), "base", 616),
+            ("rf-imported-model", none, "nano", 576),
+        ] {
+            assert_eq!(trained_resolution(model_id, &metrics, variant), size, "{model_id} {variant}");
+        }
+    }
+
     #[test]
     fn changing_only_image_bytes_invalidates_a_mesh_dataset() -> anyhow::Result<()> {
         let local=tempfile::tempdir()?;

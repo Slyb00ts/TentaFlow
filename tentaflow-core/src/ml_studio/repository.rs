@@ -918,6 +918,19 @@ pub fn get_training_run(run_id: &str) -> Result<Option<TrainingRunRow>> {
     Ok(row)
 }
 
+/// The settings of the training a model came from.
+pub fn training_config_of_model(model_id: &str) -> Result<Option<String>> {
+    let pool = super::db::pool()?;
+    let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
+    Ok(conn
+        .query_row(
+            "SELECT config_json FROM training_runs WHERE model_id = ?1",
+            params![model_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// How far a run is, as its trainer said.
 #[derive(Default)]
 pub struct RunProgress {

@@ -5269,11 +5269,11 @@ async fn locate_or_export_onnx(
                     .and_then(|v| v.as_str())
                     .unwrap_or("base")
                     .to_string();
-                let resolution = metrics
-                    .get("resolution")
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as u32)
-                    .unwrap_or(560);
+                let resolution = crate::ml_studio::train_recognition::trained_resolution(
+                    &model.model_id,
+                    metrics,
+                    &variant,
+                );
                 crate::ml_studio::train_recognition::run_export(
                     checkpoint,
                     class_names,
