@@ -405,9 +405,19 @@ pub fn overruns_on(conn: &Connection, report_id: &str) -> Result<Vec<Mark>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The marks nobody was told about yet.
+/// A warning that says nothing new: of a deadline somebody was already warned
+/// about, or of one that has passed before anybody could be told.
+const OLD_NEWS: &str = "UPDATE service_report_marks AS mark SET announced=1 \
+     WHERE announced=0 AND kind='warning' AND EXISTS (\
+         SELECT 1 FROM service_report_marks AS other \
+         WHERE other.report_id=mark.report_id AND other.target=mark.target AND (\
+             other.kind='warning' AND other.due_ms=mark.due_ms AND other.mark_id<mark.mark_id \
+             OR other.kind='overrun' AND other.mark_id>mark.mark_id))";
+
+/// The marks nobody was told about yet and should be.
 pub(super) fn unannounced(pool: &DbPool) -> Result<Vec<Mark>> {
-    let conn = pool.read()?;
+    let conn = pool.write()?;
+    conn.execute(OLD_NEWS, [])?;
     let mut stmt = conn.prepare(
         "SELECT * FROM service_report_marks WHERE announced=0 ORDER BY mark_id LIMIT 200",
     )?;

@@ -344,6 +344,38 @@ fn a_notice_that_was_sent_before_a_crash_is_not_sent_again() {
 }
 
 #[test]
+fn a_warning_that_says_nothing_new_is_not_sent() {
+    let site = Site::new();
+    let report = site.report(None, monday());
+    let tuesday = at("2026-12-22T14:00:00+01:00");
+    site.look(tuesday);
+    // The category starts the count again, with the same deadline.
+    site.judge(&report, ServiceCategory::Critical, tuesday);
+    site.look(tuesday);
+    assert_eq!(site.notices("jan", "service_warning"), 1);
+
+    // A call written down after its time had passed.
+    let new = NewReport {
+        description: "Eksport kończy się błędem.",
+        source: ServiceSource::Phone,
+        reporter: "Piotr",
+        arrived_ms: Some(monday()),
+        category: None,
+        attachments_json: "",
+    };
+    let late = at("2026-12-23T10:00:00+01:00");
+    let call = steps::create(
+        &site.id, &site.pool, TIMEZONE, &new, CONTRACTOR, "jan", late,
+    )
+    .unwrap();
+    site.judge(&call, ServiceCategory::Critical, late);
+    site.look(late);
+    let told = site.notices("jan", "service_overrun");
+    assert_eq!(told, 2, "one of each report");
+    assert_eq!(site.notices("jan", "service_warning"), 1);
+}
+
+#[test]
 fn without_a_category_there_is_a_warning_and_no_overrun() {
     let site = Site::new();
     let report = site.report(None, monday());
