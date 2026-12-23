@@ -162,8 +162,6 @@ a.s3p-item:focus-visible { outline: 2px solid var(--tf-accent-2); outline-offset
 .s3-window .s3p-limit + .s3p-limit { padding-top: 14px; border-top: 1px solid var(--tf-border); }
 .s3-window .s3p-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
 .s3-window .s3p-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
-.s3-window .s3p-field { display: flex; flex-direction: column; gap: 10px; }
-.s3-window .s3p-field + .s3p-field { padding-top: 14px; border-top: 1px solid var(--tf-border); }
 .s3-window [data-role="script"] .s3-tech { margin-top: 6px; }
 .s3-window [data-role="script"] code { max-height: 180px; overflow: auto; }
 .s3-window .s3p-wait { display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 1px solid var(--tf-border); border-radius: var(--tf-radius-sm); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
