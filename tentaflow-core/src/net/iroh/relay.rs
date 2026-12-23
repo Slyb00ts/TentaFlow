@@ -5,7 +5,7 @@
 //          relay":
 //          1. `settings.mesh.iroh_relay_url`, written by the console,
 //          2. `[mesh] iroh_relay_url` of config.toml,
-//          3. the relay the node used before v245 (see
+//          3. the relay the node used before migration 251 (see
 //             `INHERITED_RELAY_SETTING_KEY`).
 //          Without a relay the node contacts nothing outside its network, so a
 //          value that cannot be read means "no relay" as well: a closed network
@@ -19,7 +19,7 @@ use iroh::RelayUrl;
 /// The relay chosen in the console. No row: config.toml decides.
 pub const RELAY_URL_SETTING_KEY: &str = "mesh.iroh_relay_url";
 
-/// Until v245 every new database was given the public relay as if an
+/// Until migration 251 every new database was given the public relay as if an
 /// administrator had chosen it, and it won over config.toml. The migration moves
 /// that value under this key. It counts only while config.toml has an empty
 /// value: the installer used to write one into every file, so on such a server
@@ -108,7 +108,7 @@ mod tests {
         Arc::new(crate::db::Db::from_connection(conn))
     }
 
-    /// A database made by a version before v245, brought to the current one.
+    /// A database made by a version before migration 251, brought to the current one.
     fn upgraded_db(prepare: impl FnOnce(&rusqlite::Connection)) -> DbPool {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run_ladder_up_to(&conn, 244);
