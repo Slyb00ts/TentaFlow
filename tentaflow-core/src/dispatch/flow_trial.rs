@@ -96,7 +96,7 @@ mod tests {
     use super::*;
     use crate::db::repository::resource_permissions;
     use sha2::{Digest, Sha256};
-    use tentaflow_protocol::{FlowInputValue, FlowInvokeRequest};
+    use tentaflow_protocol::{FlowInputValue, FlowInvokeRequest, SessionAuth};
     use tokio::time::{sleep, timeout, Duration};
 
     const GRAPH: &str = r#"{"nodes":[{"id":"t","type":"trigger"},{"id":"o","type":"output"}],
@@ -159,6 +159,21 @@ mod tests {
         let mut events = start(&state, "power_user", 1);
         let (run_id, node_id) = waiting(&mut events).await;
         assert_eq!(node_id, "o");
+        // Not even an administrator steers the trial of somebody else.
+        let mut other = super::super::test_handler_context(state.clone(), Some("admin"), None);
+        other.session = SessionAuth::UserSession {
+            user_id: [8; 16],
+            role: Some("admin".into()),
+        };
+        let next = FlowTrialCommand::Next {
+            node_id: node_id.clone(),
+        };
+        for command in [next, FlowTrialCommand::Finish, FlowTrialCommand::Stop] {
+            let run_id = run_id.clone();
+            let body = MessageBody::FlowTrialBody(FlowTrialPayload::Request { run_id, command });
+            let refusal = flow_trial_command(&body, &other).unwrap_err();
+            assert_eq!(refusal.message, "flow_trial.not_found");
+        }
         let ctx = super::super::test_handler_context(state, Some("power_user"), None);
         let go = |node_id: &str| {
             let command = FlowTrialCommand::Next {
@@ -183,26 +198,29 @@ mod tests {
         assert_eq!(go("o").unwrap_err().message, "flow_trial.not_found");
     }
 
-    /// Nobody could go on with it, so it would hold the run for half an hour.
+    /// Nobody could go on with it, so it would hold the run for half an hour,
+    /// and the blocks nobody let go must not run.
     #[tokio::test]
     async fn a_trial_ends_when_its_window_goes_away() {
         let state = state_with_flow();
         let mut events = start(&state, "admin", 2);
         waiting(&mut events).await;
         drop(events);
-        let status = || {
-            let query = "SELECT status FROM flow_executions";
+        let kept = |column: &str| {
+            let query = format!("SELECT {column} FROM flow_executions");
             let conn = state.db.read().unwrap();
-            conn.query_row(query, [], |row| row.get::<_, String>(0))
+            conn.query_row(&query, [], |row| row.get::<_, String>(0))
                 .unwrap()
         };
         let ended = async {
-            while status() == "running" {
+            while kept("status") == "running" {
                 sleep(Duration::from_millis(20)).await;
             }
         };
         timeout(Duration::from_secs(10), ended).await.unwrap();
-        assert_eq!(status(), "cancelled");
+        assert_eq!(kept("status"), "cancelled");
+        let ran: Vec<serde_json::Value> = serde_json::from_str(&kept("execution_log")).unwrap();
+        assert_eq!(ran.len(), 1, "only the start ran: {ran:?}");
     }
 
     #[tokio::test]

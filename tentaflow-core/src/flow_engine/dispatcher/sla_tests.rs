@@ -15,6 +15,7 @@ use tokio::sync::{mpsc, watch};
 use super::*;
 use crate::flow_engine::envelope::{EnvelopeDelta, LlmStreamChunk, NodeInput};
 use crate::flow_engine::node_adapter::{NodeAdapter, PortSpec, StreamProducerAdapter};
+use crate::flow_engine::step_trial::{self, Command, StepState};
 use crate::flow_engine::types::FlowDataType;
 use crate::sla::{repository, GateStats, ServiceGate, SlaPolicySpec};
 
@@ -603,6 +604,37 @@ async fn a_nested_call_of_the_same_flow_does_not_take_a_second_slot() {
     assert_eq!(
         (stats.accepted, stats.ok, stats.rejected_concurrency),
         (1, 1, 0)
+    );
+}
+
+/// Its author may think for half an hour, and real requests must not wait for that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_trial_waiting_for_its_author_leaves_the_slot_to_a_real_request() {
+    let rig = rig();
+    rig.insert_flow("slow", &slow_flow(0, None));
+    let gate = rig.govern("slow", limit(1, 0, 1_000));
+    let mut meta = api_meta("trial");
+    let (open, mut steps) = step_trial::open("trial-slot", "author", meta.cancel_token.clone());
+    meta.trial = Some(open.trial.clone());
+    let dispatcher = rig.dispatcher.clone();
+    let trial = tokio::spawn(async move {
+        dispatcher
+            .dispatch_by_flow_id("slow".into(), input(), meta)
+            .await
+    });
+    while steps.recv().await.expect("the trial goes on").state != StepState::Waiting {}
+    assert_eq!(stats(&gate).in_flight, 0);
+
+    rig.dispatcher
+        .dispatch_by_flow_id("slow".into(), input(), api_meta("real"))
+        .await
+        .expect("the only slot is free");
+    step_trial::command("trial-slot", "author", Command::Stop).unwrap();
+    let _ = trial.await.unwrap();
+    assert_eq!(
+        rig.probe.total.load(Ordering::SeqCst),
+        1,
+        "the block ran for the real request only"
     );
 }
 

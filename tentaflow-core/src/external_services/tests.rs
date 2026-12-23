@@ -21,6 +21,7 @@ use crate::db::{self, models::FlowParams, repository};
 use crate::flow_engine::dispatcher::{FlowActor, FlowDispatcher, FlowOrigin, FlowRequestMeta};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowExecutionOutcome, FlowValue};
 use crate::flow_engine::node_adapters::data_protection::Release;
+use crate::flow_engine::step_trial::{self, Command};
 use crate::routing::Router;
 use crate::services::environment::set_node_environment;
 
@@ -549,6 +550,14 @@ impl Flows {
         flow_id: String,
         initial: FlowEnvelope,
     ) -> Result<FlowExecutionOutcome, String> {
+        self.dispatcher()
+            .dispatch_by_flow_id(flow_id, initial, self.meta())
+            .await
+            .map_err(|error| format!("{error:?}"))
+    }
+
+    /// A run of the author.
+    fn meta(&self) -> FlowRequestMeta {
         let mut meta = FlowRequestMeta::new(
             uuid::Uuid::new_v4().to_string(),
             FlowOrigin::Dashboard,
@@ -557,10 +566,7 @@ impl Flows {
         meta.user_id = Some(self.author.clone());
         meta.user_role = Some("admin".into());
         meta.org_id = Some(ORG.into());
-        self.dispatcher()
-            .dispatch_by_flow_id(flow_id, initial, meta)
-            .await
-            .map_err(|error| format!("{error:?}"))
+        meta
     }
 }
 
@@ -724,6 +730,46 @@ async fn only_a_harmless_call_is_repeated() {
             .await;
         assert!(outcome.error.unwrap().contains("503"), "{name}");
     }
+}
+
+/// The author of a trial reads what every block was given and handed on, so a
+/// login the service repeats must be blank there too.
+#[tokio::test]
+async fn a_trial_shows_the_answer_of_a_service_without_its_login() {
+    const SECRET: &str = "tajne-haslo-7";
+    let server = MockServer::start().await;
+    Mock::given(path("/api"))
+        .respond_with(|request: &Request| {
+            let sent = request.headers["authorization"].to_str().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({"sent": sent, "result": 84}))
+        })
+        .mount(&server)
+        .await;
+    let flows = Flows::new();
+    let mut login = form(&server.uri());
+    login.login = ExternalServiceLogin::Bearer;
+    let id = add(&flows.services, login, Some(SECRET), Some(&flows.author));
+    let graph = flow_of(json!({"service_id": id, "path": "/api"}), false);
+    let flow_id = flows.save("trial", graph);
+    let mut meta = flows.meta();
+    let run_id = meta.request_id.clone();
+    let (open, mut steps) = step_trial::open(&run_id, &flows.author, meta.cancel_token.clone());
+    meta.trial = Some(open.trial.clone());
+    step_trial::command(&run_id, &flows.author, Command::Finish).unwrap();
+    let initial = FlowEnvelope::with_payload(FlowValue::Json(json!({})));
+    let outcome = flows
+        .dispatcher()
+        .dispatch_by_flow_id(flow_id, initial, meta)
+        .await
+        .unwrap();
+    assert_eq!(outcome.error, None);
+    drop(open);
+    let mut shown = String::new();
+    while let Some(step) = steps.recv().await {
+        shown.push_str(&format!("{step:?}"));
+    }
+    assert!(shown.contains("84") && shown.contains("Bearer ***"));
+    assert!(!shown.contains(SECRET));
 }
 
 #[tokio::test]
