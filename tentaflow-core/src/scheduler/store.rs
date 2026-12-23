@@ -9,11 +9,14 @@
 // and run on each of them, so they are never replicated.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
+use regex::Regex;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use super::calendar::Rule;
 use crate::db::repository::{self, with_writer_tx};
@@ -91,6 +94,37 @@ pub struct ScheduledRun {
     pub finished_at: Option<String>,
     pub result_json: Option<String>,
     pub error: Option<String>,
+}
+
+impl ScheduledRun {
+    /// As somebody sees it who reads the settings and not the data: what an
+    /// addon answered and how it put a failure may be anybody's data.
+    pub fn without_data(mut self) -> Self {
+        let recorded = self.result_json.take();
+        let recorded = recorded.filter(|_| self.status == "failed");
+        let recorded = recorded.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        let step = recorded.as_ref().and_then(|value| value.get("failed_step"));
+        self.result_json = step.map(|step| json!({ "failed_step": step }).to_string());
+        self.error = self.error.as_deref().and_then(failure_code);
+        self
+    }
+}
+
+/// The code the console has words for (`www/js/lib/failure-reason.js`), without
+/// the sentence after it: that one may quote the answer of a service or a value
+/// of the flow.
+fn failure_code(error: &str) -> Option<String> {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?x)
+            ^scheduler\.[a-z_]+$
+            | \bexternal_service\.[a-z_]+(?:\d{3})?:
+            | \bdata_protection\.[a-z_]+
+            | (?:data\ protection\ blocked\ the\ operation|privacy\ review\ required)\ \([a-z_]+\)",
+        )
+        .expect("a fixed expression")
+    });
+    CODE.find(error).map(|found| found.as_str().to_string())
 }
 
 const JOB_COLUMNS: &str = "id, name, enabled, target_type, target_addon_id, target_action_id, \

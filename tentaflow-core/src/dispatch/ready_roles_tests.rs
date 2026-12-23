@@ -10,7 +10,8 @@ use tentaflow_protocol::{
     AddonUiPayload, AuditLogFilters, AuditLogListRequest, ExternalServiceForm,
     ExternalServiceLogin, ExternalServicePayload as S, ExternalServiceSecret, IamPayload as P,
     MessageBody, PromptsPayload, ProtocolErrorCode, SchedulerJobUpsertRequest,
-    SchedulerJobsListRequest, SchedulerPayload as C, SessionAuth, SubjectRights, UserInfo,
+    SchedulerJobsListRequest, SchedulerPayload as C, SchedulerRunsListRequest, SessionAuth,
+    SubjectRights, UserInfo,
 };
 
 use super::app_gate::test_support::{
@@ -20,6 +21,7 @@ use super::{admit, dispatch, test_handler_context, AppState, HandlerContext};
 use crate::auth::ready_roles::{ANALYST_GROUP, AUDITOR_GROUP, PREVIOUS_ACCESS_GROUP};
 use crate::db::models::FlowParams;
 use crate::db::repository::{self, resource_permissions as entries};
+use crate::scheduler::store as schedules;
 use crate::services::rbac::middleware::SessionOrgContext;
 
 struct Node {
@@ -442,6 +444,35 @@ async fn an_auditor_sees_services_and_schedules() {
         matches!(answer, MessageBody::SchedulerBody(_)),
         "{answer:?}"
     );
+    // Three ends as the scheduler records them: an addon answers or fails in its
+    // own words, and a flow stops at a block with a reason that quotes a service.
+    let db = &node.state.db;
+    let mut jobs = schedules::list(db).unwrap().into_iter();
+    let job_id = jobs.find(|job| job.name == "Co noc").unwrap().id;
+    let step = r#"{"failed_step":{"label":"Pobierz","kind":"external_service"}}"#;
+    for (status, result, error) in [
+        ("success", Some(r#"{"failed_step":"Jan Kowalski"}"#), None),
+        (
+            "failed",
+            Some(step),
+            Some("external_service.job_failed: Jan Kowalski"),
+        ),
+        ("failed", None, Some("Jan Kowalski nie ma zgody")),
+    ] {
+        let run = schedules::take_by_hand(db, &job_id).unwrap().unwrap();
+        schedules::finish_run(db, &run.id, status, result, error).unwrap();
+    }
+    let runs = || {
+        let job_id = job_id.clone();
+        let request = SchedulerRunsListRequest { job_id, limit: 10 };
+        schedule(C::RunsListRequest(request))
+    };
+    let answer = format!("{:?}", node.ask(&node.admin, runs()).await);
+    assert_eq!(answer.matches("Jan Kowalski").count(), 3, "{answer}");
+    let answer = format!("{:?}", node.ask(&auditor, runs()).await);
+    assert!(!answer.contains("Kowalski"), "{answer}");
+    assert!(answer.contains("Pobierz") && answer.contains("external_service.job_failed:"));
+
     let list = || schedule(C::JobsListRequest(SchedulerJobsListRequest));
     let answer = format!("{:?}", node.ask(&node.admin, list()).await);
     assert!(answer.contains("Co noc") && answer.contains("Jan Kowalski"));
@@ -457,6 +488,7 @@ async fn an_auditor_sees_services_and_schedules() {
         (&auditor, upsert()),
         (&anna, get()),
         (&anna, list()),
+        (&anna, runs()),
     ] {
         let answer = node.ask(who, request).await;
         assert!(

@@ -24027,6 +24027,7 @@
     "run_step_failed": "El bloque «{step}» terminó con un error.",
     "run_flow_failed": "El flujo terminó con un error.",
     "run_addon_failed": "El complemento comunicó un error: {error}",
+    "run_addon_failed_only": "La acción del complemento terminó con un error.",
     "run_late": "iniciada {time}, porque el servidor estaba apagado u ocupado",
     "run_took": "duró {time}",
     "run_skipped": "la ejecución anterior seguía en curso",

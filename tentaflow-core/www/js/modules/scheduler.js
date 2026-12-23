@@ -514,23 +514,29 @@ function renderRun(run) {
   if (run.started_at && started - planned > LATE_MS) notes.push(T('run_late', { time: moment(run.started_at) }));
   if (run.started_at && run.finished_at && run.status !== 'interrupted') notes.push(T('run_took', { time: duration(new Date(run.finished_at) - started) }));
   if (run.status === 'skipped' || run.status === 'interrupted') notes.push(T(`run_${run.status}`));
-  if (run.error) notes.push(failureInWords(run));
+  if (run.error || run.status === 'failed') notes.push(failureInWords(run));
   // The Events screen has the steps and the answer, for those who may read them.
   const seen = open.target_type === FLOW && run.started_at && !codeOf(run.error);
   return `<li>
     <tf-chip status="${status}">${escapeHtml(label)}</tf-chip>
     <span class="scheduler-run-time">${escapeHtml(moment(run.scheduled_for))}</span>
-    <span class="scheduler-run-notes"${run.error && !codeOf(run.error) ? ` title="${escapeAttr(run.error)}"` : ''}>${escapeHtml(notes.join(' · '))}</span>
+    <span class="scheduler-run-notes"${run.error?.includes(' ') ? ` title="${escapeAttr(run.error)}"` : ''}>${escapeHtml(notes.join(' · '))}</span>
     ${seen ? `<a href="#/events?correlation=${encodeURIComponent(run.id)}">${escapeHtml(T('run_details'))}</a>` : ''}
   </li>`;
 }
 
-/** Why a run failed. What an addon says is its own text; the text of the engine is only a tooltip. */
+/**
+ * Why a run failed. What an addon says is its own text; the text of the engine is only a tooltip.
+ * Who only reads the settings gets no text, because it may hold data, but a code at most.
+ */
 function failureInWords(run) {
   if (codeOf(run.error)) return scheduleErrorText(run.error);
-  if (open.target_type === ADDON) return T('run_addon_failed', { error: run.error });
+  const reason = failureReason(run.error ?? '');
+  if (open.target_type === ADDON) {
+    const error = reason || run.error;
+    return error ? T('run_addon_failed', { error }) : T('run_addon_failed_only');
+  }
   const step = JSON.parse(run.result_json ?? 'null')?.failed_step;
-  const reason = failureReason(run.error);
   if (!step) return reason || T('run_flow_failed');
   const name = step.label || blockTypeName(step.kind);
   return reason ? T('run_step', { step: name, reason }) : T('run_step_failed', { step: name });

@@ -23,6 +23,7 @@ use crate::auth::sessions;
 use crate::db::{self, repository};
 use crate::model_history::{places, By};
 use crate::project_studio::citations::{DocumentAccess, Withheld};
+use crate::scheduler::store::ScheduledRun;
 
 // =============================================================================
 // Helpery
@@ -8645,8 +8646,10 @@ pub fn scheduler_jobs_list(
     if !session_is_admin(ctx) {
         // What a run works on may be anybody's data. Who only reads the settings
         // sees when it starts and how it ended.
-        jobs.iter_mut()
-            .for_each(|view| view.job.payload_json.clear());
+        for view in &mut jobs {
+            view.job.payload_json.clear();
+            view.last_run = view.last_run.take().map(ScheduledRun::without_data);
+        }
     }
     let jobs_json = serde_json::to_string(&jobs)
         .map_err(|e| ProtocolError::internal(format!("scheduler jobs encode failed: {}", e)))?;
@@ -8700,9 +8703,12 @@ pub fn scheduler_runs_list(
             ));
         }
     };
-    let runs = scheduler(ctx)
+    let mut runs = scheduler(ctx)
         .runs(&payload.job_id, payload.limit as i64)
         .map_err(db_err)?;
+    if !session_is_admin(ctx) {
+        runs = runs.into_iter().map(ScheduledRun::without_data).collect();
+    }
     let runs_json = serde_json::to_string(&runs)
         .map_err(|e| ProtocolError::internal(format!("scheduler runs encode failed: {}", e)))?;
     Ok(MessageBody::SchedulerBody(

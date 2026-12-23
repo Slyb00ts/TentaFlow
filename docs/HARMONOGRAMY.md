@@ -2,8 +2,11 @@
 
 Ekran „Scheduler” uruchamia przepływy i akcje dodatków o ustalonym czasie. Harmonogram
 przepływu można też założyć z „Ustawień” w edytorze przepływu. Harmonogramy zakłada i zmienia
-administrator. Audytor je widzi razem z historią uruchomień, ale bez danych, które dostaje
-przepływ, i niczego nie zmienia.
+administrator. Audytor je widzi razem z historią uruchomień, ale niczego nie zmienia i nie
+dostaje żadnych danych: ani tych, na których pracuje przepływ, ani wyniku akcji dodatku, ani
+treści jej błędu, bo to też mogą być czyjeś dane. Widzi, kiedy uruchomienie było i jak się
+skończyło, a przy błędzie przepływu nazwę bloku i powód zwykłym zdaniem, bez cytatów
+z odpowiedzi usługi.
 
 ## Kiedy
 

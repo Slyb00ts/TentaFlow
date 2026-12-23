@@ -24027,6 +24027,7 @@
     "run_step_failed": "Le bloc « {step} » s’est terminé par une erreur.",
     "run_flow_failed": "Le flux s’est terminé par une erreur.",
     "run_addon_failed": "Le module a signalé une erreur : {error}",
+    "run_addon_failed_only": "L’action du module s’est terminée par une erreur.",
     "run_late": "démarrée {time}, car le serveur était arrêté ou occupé",
     "run_took": "a duré {time}",
     "run_skipped": "l’exécution précédente était encore en cours",

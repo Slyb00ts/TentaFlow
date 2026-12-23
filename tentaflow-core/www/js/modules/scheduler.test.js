@@ -161,6 +161,12 @@ test('a failed run names the block by its own name and says why in plain words',
   Scheduler.unmount();
   const tool = { ...job, target_type: 'addon_action', target_addon_id: 'rag', target_action_id: 'sync' };
   assert.deepEqual(await notes([failed('brak miejsca', null)], [tool]), ['Dodatek zgłosił błąd: brak miejsca']);
+  Scheduler.unmount();
+  // An auditor gets the code without the sentence after it, and no text of an addon.
+  assert.deepEqual(await notes([failed('external_service.denied:', { label: 'Pobierz listę', kind: 'external_service' })]),
+    ['Blok „Pobierz listę”: Brak prawa do usługi zewnętrznej. Administrator nadaje je w ustawieniach tej usługi.']);
+  Scheduler.unmount();
+  assert.deepEqual(await notes([failed(null, null)], [tool]), ['Akcja dodatku zakończyła się błędem.']);
 });
 
 test('a schedule of another server is started there, and one the server keeps cannot be changed', async () => {
