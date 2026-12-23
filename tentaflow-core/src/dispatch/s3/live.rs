@@ -187,6 +187,7 @@ impl Live {
             level,
         )
         .unwrap();
+        self.run().platform.refresh_matrix();
     }
 
     /// A key the person made for a program.

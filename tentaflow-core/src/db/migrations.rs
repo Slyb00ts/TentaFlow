@@ -10787,6 +10787,12 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
     };
     vec![
         t(
+            "login_sessions",
+            "user_id",
+            "created by v262, long after the v56 identity flip: TEXT user_accounts(id) FK from \
+             the start, never an integer id",
+        ),
+        t(
             "meeting_note_attendees",
             "user_id",
             "created by v244, long after the v56 identity flip: TEXT user_accounts(id) FK from \

@@ -258,15 +258,16 @@ fn questions() -> Vec<(Question, Option<Place>, &'static str)> {
 #[test]
 fn the_file_answers_the_questions_of_the_screen() {
     let dir = tempfile::tempdir().unwrap();
-    let log = a_log(dir.path());
-    found().into_iter().for_each(|row| log.file.put(row));
-    log.file.flush();
+    // Nothing is cleaned: the rows are from 1970.
+    let file = file::RequestFile::open(dir.path().join(file::FILE_NAME), || None).unwrap();
+    found().into_iter().for_each(|row| file.put(row));
+    file.flush();
     for (question, before, ids) in questions() {
-        let page = log.file.page(&question.page("", before.as_ref(), 10));
+        let page = file.page(&question.page("", before.as_ref(), 10));
         let page: String = page.unwrap().into_iter().map(|row| row.id).collect();
         assert_eq!(page, ids, "{question:?}");
         if before.is_none() {
-            let count = log.file.count(&question.count(3)).unwrap();
+            let count = file.count(&question.count(3)).unwrap();
             assert_eq!(count, ids.len().min(3) as u64, "{question:?}");
         }
     }

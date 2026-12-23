@@ -12,7 +12,7 @@ use crate::db::repository::{create_user_account_with_rights, NewUserAccount};
 use crate::db::DbPool;
 use crate::dispatch::app_gate::test_support::install_app;
 use crate::dispatch::state::AppState;
-use crate::dispatch::{dispatch, test_handler_context, HandlerContext};
+use crate::dispatch::{dispatch, seed_session_account, test_handler_context, HandlerContext};
 use crate::ml_studio;
 use crate::services::org::DEFAULT_ORG_ID;
 use crate::services::rbac::resolve_org_context;
@@ -297,8 +297,12 @@ impl Studio {
         )
         .unwrap()
         .project;
+        // The middle age is a group of its own: a tree finds it, a line cannot.
         let table: String = std::iter::once("wiek,grupa\n".to_string())
-            .chain((0..40).map(|i| format!("{},{}\n", 20 + i % 7, ["a", "b"][i % 2])))
+            .chain((0..40).map(|i| {
+                let age = 20 + 20 * (i % 3) + i % 7;
+                format!("{age},{}\n", ["a", "b", "a"][i % 3])
+            }))
             .collect();
         let dataset = ml_studio::repository::create_dataset(
             &user,
@@ -311,8 +315,11 @@ impl Studio {
             table.as_bytes(),
         )
         .unwrap();
+        let ctx = test_handler_context(state, None, Some(scope));
+        // Who asks is not who taught: the account of the second one goes away in a test.
+        seed_session_account(&ctx);
         Self {
-            ctx: test_handler_context(state, None, Some(scope)),
+            ctx,
             project_id: project.project_id,
             dataset_id: dataset.dataset_id,
         }
