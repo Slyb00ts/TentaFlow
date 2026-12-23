@@ -145,7 +145,9 @@ function createShell(root, instance, all) {
     async store(fresh = false) {
       if (fresh) shared.delete('store');
       return once('store', async () => {
-        const [mine, overview, me] = await Promise.all([api.hosts(), api.overview(), ctx.me().catch(() => null)]);
+        const [overview, me] = await Promise.all([api.overview(), ctx.me().catch(() => null)]);
+        // A list the server refuses is not asked for: a refusal is a line in the log.
+        const mine = overview.administers ? await api.hosts() : null;
         self.admin = mine !== null;
         viewerIsAdmin(self.admin);
         viewerRunsPlatform(Boolean(me?.platform));
@@ -159,7 +161,7 @@ function createShell(root, instance, all) {
       // An administrator of the platform also opens Mesh, where a silent node is looked at.
       return { id: uuidFromBytes(me.userId), login: me.username, platform: String(me.role || '').toLowerCase() === 'admin' };
     }),
-    directory: () => once('directory', readDirectory),
+    directory: () => once('directory', async () => readDirectory((await ctx.me().catch(() => null))?.platform)),
     projects: () => once('projects', readProjects),
     /** Buckets opened before, so that a move between their tabs draws at once. */
     buckets: new Map(),

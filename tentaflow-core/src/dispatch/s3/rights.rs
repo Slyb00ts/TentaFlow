@@ -954,6 +954,7 @@ pub(super) fn overview(
         instance_id: instance_id.to_string(),
         addresses,
         path_style: true,
+        administers: super::hosts::administers_hosts(ctx, instance_id),
     })
 }
 

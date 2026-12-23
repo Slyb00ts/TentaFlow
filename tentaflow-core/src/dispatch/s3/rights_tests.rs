@@ -657,11 +657,16 @@ async fn a_reader_is_told_how_to_connect() {
         instance_id: l.inst.clone(),
         node_id: node,
     };
-    let S3Payload::InstanceOverviewResponse { addresses, .. } = l.ask(&reader, overview()).unwrap()
+    let S3Payload::InstanceOverviewResponse {
+        addresses,
+        administers,
+        ..
+    } = l.ask(&reader, overview()).unwrap()
     else {
         panic!()
     };
     assert_eq!(addresses.len(), 1);
+    assert!(!administers, "a reader is not sent for the list of nodes");
     assert!(addresses[0].running && addresses[0].url.starts_with("https://"));
     let S3Payload::CertificateGetResponse {
         pem,

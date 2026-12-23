@@ -161,9 +161,10 @@ export function createApi(instanceId) {
  * The names of people and groups, `{ users: [{ id, name }], groups: [{ id,
  * name, members }] }`, for the answers that carry only their ids: keys, and
  * the access list of a bucket whose rules do not read. The directory answers
- * an administrator of the platform; for anybody else the lists are empty.
+ * an administrator of the `platform`; for anybody else the lists are empty.
  */
-export async function readDirectory() {
+export async function readDirectory(platform) {
+  if (!platform) return { known: false, users: [], groups: [] };
   const ask = (kind) => ApiBinary.action(kind).catch(() => null);
   const [users, groups] = await Promise.all([ask('iamListUsersRequest'), ask('iamListGroupsRequest')]);
   return {

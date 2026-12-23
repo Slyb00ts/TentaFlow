@@ -1850,6 +1850,9 @@ pub enum S3Payload {
         addresses: Vec<S3Address>,
         /// Buckets are addressed as `<url>/<bucket>`.
         path_style: bool,
+        /// The caller runs the store: only then is there a list of nodes to
+        /// ask for.
+        administers: bool,
     },
     /// The certificate of a host's S3 port; `node_id` `None` = this node.
     CertificateGetRequest {

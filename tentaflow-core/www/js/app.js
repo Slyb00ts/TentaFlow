@@ -853,8 +853,9 @@ async function refreshEnvironmentBadge() {
 }
 
 async function refreshNavCounts() {
+  const badge = (id) => document.querySelector(`.nav-count[data-count-for="${id}"]`);
   const setCount = (id, n) => {
-    const el = document.querySelector(`.nav-count[data-count-for="${id}"]`);
+    const el = badge(id);
     if (!el) return;
     if (typeof n === 'number' && n > 0) {
       el.textContent = String(n);
@@ -866,24 +867,22 @@ async function refreshNavCounts() {
   };
   const len = (v) => Array.isArray(v) ? v.length : (v?.length ?? 0);
   // Wszystkie zapytania przez binary WS - zero REST w refreshNavCounts.
-  // Handler UsersListRequest wymaga policy Admin: dla zwyklych userow
-  // serwer odpowie bledem i catch zwroci null (badge nie pokaze sie).
+  // Pytamy tylko o to, co jest w menu tej osoby: pytanie o liste serwisow albo
+  // ludzi od kogos bez prawa do niej to odmowa w dzienniku audytu.
   // TentaBus's own DLQ-depth badge moved into its per-instance screen
   // header (W9, PLAN-APP-PLATFORM.md §3.6) - a cross-instance rollup here
   // would need one `busStatsSnapshotRequest` per installed instance and is
   // deliberately not built (no single "the bus" left to badge).
-  const [svc, mesh, clusters, addons, users] = await Promise.all([
-    ApiBinary.list('serviceListRequest', { arrayKey: 'services' }).catch(() => null),
-    ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).catch(() => null),
-    ApiBinary.list('clusterListRequest', { arrayKey: 'clusters' }).catch(() => null),
-    ApiBinary.list('addonsListRequest', { arrayKey: 'addons' }).catch(() => null),
-    ApiBinary.list('usersListRequest', { arrayKey: 'users' }).catch(() => null),
-  ]);
-  if (svc !== null) setCount('services', len(svc));
-  if (mesh !== null) setCount('mesh', len(mesh));
-  if (clusters !== null) setCount('clusters', len(clusters));
-  if (addons !== null) setCount('addons', len(addons));
-  if (users !== null) setCount('users', len(users));
+  await Promise.all([
+    ['services', 'serviceListRequest', 'services'],
+    ['mesh', 'meshNodeListRequest', 'nodes'],
+    ['clusters', 'clusterListRequest', 'clusters'],
+    ['addons', 'addonsListRequest', 'addons'],
+    ['users', 'usersListRequest', 'users'],
+  ].filter(([id]) => badge(id)).map(async ([id, kind, arrayKey]) => {
+    const list = await ApiBinary.list(kind, { arrayKey }).catch(() => null);
+    if (list !== null) setCount(id, len(list));
+  }));
 }
 
 // Whitelista ikon w sprite (zob. www/index.html <symbol id="i-...">). Addon
