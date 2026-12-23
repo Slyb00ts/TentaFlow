@@ -3939,7 +3939,7 @@
     "create": "Enregistrer",
     "saved": "Version {version} enregistrée.",
     "used_title": "Où il est utilisé",
-    "used_nowhere": "Nulle part pour le moment. Choisissez-le dans le bloc « Modèle LLM » d'un flux.",
+    "used_nowhere": "Nulle part pour le moment. Choisissez-le dans le bloc « Appel LLM » d'un flux.",
     "outdated": "Pendant votre saisie, la version {version} a été enregistrée ({written}). Votre texte n'est pas enregistré et se trouve toujours ci-dessous.",
     "outdated_compare": "Comparer avec mon texte",
     "outdated_save": "Enregistrer mon texte comme version suivante",

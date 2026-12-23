@@ -3972,7 +3972,7 @@
     "create": "Save",
     "saved": "Version {version} saved.",
     "used_title": "Where it is used",
-    "used_nowhere": "Nowhere yet. Choose it in the \"LLM model\" block of a flow.",
+    "used_nowhere": "Nowhere yet. Choose it in the \"LLM Call\" block of a flow.",
     "outdated": "While you were editing, version {version} was saved ({written}). Your text has not been saved and is still below.",
     "outdated_compare": "Compare with my text",
     "outdated_save": "Save my text as the next version",

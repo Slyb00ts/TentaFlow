@@ -3939,7 +3939,7 @@
     "create": "Guardar",
     "saved": "Versión {version} guardada.",
     "used_title": "Dónde se usa",
-    "used_nowhere": "Todavía en ningún lugar. Elíjalo en el bloque «Modelo LLM» de un flujo.",
+    "used_nowhere": "Todavía en ningún lugar. Elíjalo en el bloque «Llamada LLM» de un flujo.",
     "outdated": "Mientras editaba se guardó la versión {version} ({written}). Su texto no se ha guardado y sigue abajo.",
     "outdated_compare": "Comparar con mi texto",
     "outdated_save": "Guardar mi texto como la siguiente versión",

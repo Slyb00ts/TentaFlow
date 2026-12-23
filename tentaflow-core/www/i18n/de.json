@@ -3939,7 +3939,7 @@
     "create": "Speichern",
     "saved": "Version {version} gespeichert.",
     "used_title": "Wo er verwendet wird",
-    "used_nowhere": "Noch nirgends. Wählen Sie ihn im Block „LLM-Modell“ eines Flows.",
+    "used_nowhere": "Noch nirgends. Wählen Sie ihn im Block „LLM-Aufruf“ eines Flows.",
     "outdated": "Während der Bearbeitung wurde Version {version} gespeichert ({written}). Ihr Text ist nicht gespeichert und steht weiter unten.",
     "outdated_compare": "Mit meinem Text vergleichen",
     "outdated_save": "Meinen Text als nächste Version speichern",

@@ -3972,7 +3972,7 @@
     "create": "Zapisz",
     "saved": "Zapisano wersję {version}.",
     "used_title": "Gdzie jest używany",
-    "used_nowhere": "Na razie nigdzie. Wybierz go w bloku „Model LLM” w przepływie.",
+    "used_nowhere": "Na razie nigdzie. Wybierz go w bloku „Wywołanie LLM” w przepływie.",
     "outdated": "Kiedy trwała edycja, powstała wersja {version} ({written}). Twój tekst nie został zapisany i nadal jest poniżej.",
     "outdated_compare": "Porównaj z moim tekstem",
     "outdated_save": "Zapisz mój tekst jako kolejną wersję",
