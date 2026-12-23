@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
+use serde_json::Value;
 use tracing::warn;
 
 use crate::addon::flow_blocks::AddonFlowBlock;
@@ -171,23 +172,22 @@ impl NodeAdapter for AddonNodeAdapter {
         .map_err(|e| anyhow!("AddonNodeAdapter '{}': spawn_blocking join: {e}", node_type))?
         .map_err(|e| anyhow!("AddonNodeAdapter '{}': invoke_block: {e}", self.node_type))?;
 
-        // The reply must be a FlowEnvelope. An addon that answers something
-        // else (e.g. `{"error": "..."}`) gets an error naming the block, so
-        // the GUI shows where it came from. The reply may quote user content,
-        // so the log carries only the decode error.
-        let envelope: FlowEnvelope = serde_json::from_value(response).map_err(|e| {
-            warn!(
-                "AddonNodeAdapter '{}': response nie jest FlowEnvelope: {}",
-                self.node_type, e
-            );
-            anyhow!(
-                "AddonNodeAdapter '{}': response nie jest FlowEnvelope: {e}",
-                self.node_type
-            )
-        })?;
-
-        Ok(envelope)
+        envelope_of(&self.node_type, response)
     }
+}
+
+/// The envelope a block answered, or why it stopped the flow: a reply with
+/// `error` is the block's own refusal and its text goes to the author of the
+/// flow. The reply may quote user content, so the log carries only the decode
+/// error of a reply that is neither.
+fn envelope_of(node_type: &str, response: Value) -> Result<FlowEnvelope> {
+    if let Some(refusal) = response.get("error").and_then(Value::as_str) {
+        return Err(anyhow!("block '{node_type}' stopped the flow: {refusal}"));
+    }
+    serde_json::from_value(response).map_err(|e| {
+        warn!("AddonNodeAdapter '{node_type}': response nie jest FlowEnvelope: {e}");
+        anyhow!("AddonNodeAdapter '{node_type}': response nie jest FlowEnvelope: {e}")
+    })
 }
 
 /// Mapuje stringowy `BlockPort.port_type` (np. "text", "audio") na
@@ -202,5 +202,23 @@ fn parse_data_type(s: &str) -> FlowDataType {
         "json" => FlowDataType::Json,
         "other" => FlowDataType::Other,
         _ => FlowDataType::Any,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_block_that_refuses_is_quoted() {
+        let refused = envelope_of("addon.a.b", json!({"error": "the message is empty"}));
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "block 'addon.a.b' stopped the flow: the message is empty"
+        );
+        assert!(envelope_of("addon.a.b", json!({"ok": true})).is_err());
+        let answered = serde_json::to_value(FlowEnvelope::empty()).unwrap();
+        assert!(envelope_of("addon.a.b", answered).is_ok());
     }
 }

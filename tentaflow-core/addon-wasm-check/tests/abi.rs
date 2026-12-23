@@ -13,7 +13,12 @@ fn revision_is_unique_static_and_idempotent() {
     assert_eq!(stamp(&bytes).unwrap(), bytes);
     let mut twice = bytes.clone();
     twice.extend_from_slice(&stamp(b"\0asm\x01\0\0\0").unwrap()[8..]);
-    assert!(wire_rev(&twice).is_err());
+    assert_eq!(wire_rev(&twice).unwrap_err().to_string(), DUPLICATE_REV);
+    let joined =
+        wat::parse_str(r#"(module (@custom "tentaflow.wire_rev" "\03\00\00\00\03\00\00\00"))"#)
+            .unwrap();
+    assert_eq!(wire_rev(&joined).unwrap_err().to_string(), DUPLICATE_REV);
+    assert_ne!(wire_rev(&bad).unwrap_err().to_string(), DUPLICATE_REV);
     assert_eq!(stamp(&twice).unwrap(), bytes);
 }
 

@@ -2,7 +2,7 @@
   "blocks": [
     {
       "type": "greeting",
-      "category": "Moje bloki",
+      "category": "transform",
       "label": "Powitanie",
       "description": "Dopisuje powitanie do wiadomości.",
       "icon": "message-square",

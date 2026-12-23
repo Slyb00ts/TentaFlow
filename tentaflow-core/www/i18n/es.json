@@ -5076,6 +5076,7 @@
   },
   "addon_wire_rev": {
     "missing": "Este complemento no indica la versión de su formato de datos y este servidor necesita la versión {expected}. Compílelo de nuevo con el SDK de la misma versión de TentaFlow o pida al autor un paquete más reciente.",
+    "duplicate": "Este complemento indica dos veces la versión de su formato de datos. El SDK ya la escribe: quite del código del complemento su propia entrada «tentaflow.wire_rev» y compile el paquete de nuevo.",
     "mismatch": "Este complemento se compiló para otra versión de TentaFlow: usa el formato de datos {found} y este servidor necesita {expected}. Compílelo de nuevo con el SDK de la versión de este servidor o pida al autor un paquete adecuado.",
     "client_code": "Este paquete contiene código que se ejecuta en el navegador. Desde un archivo ZIP solo se instalan complementos sin él. Quite la sección [client] y las funciones #[client] y #[server] y compile el paquete de nuevo."
   },

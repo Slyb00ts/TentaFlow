@@ -5181,6 +5181,12 @@ mod tests {
             older.starts_with(&format!("addon_wire_rev_refused:1:{expected}:")),
             "{older}"
         );
+        // An addon that wrote the revision itself, built with an SDK that does.
+        let twice = refusal(r#"(@custom "tentaflow.wire_rev" "\03\00\00\00\03\00\00\00")"#);
+        assert!(
+            twice.starts_with(&format!("addon_wire_rev_refused:duplicate:{expected}:")),
+            "{twice}"
+        );
     }
 
     #[test]

@@ -13,13 +13,15 @@ const t = (key, params) => I18n.t(`flows_config.condition_${key}`, params);
 const byExpression = (config) => typeof config?.expression === 'string' && config.expression.trim() !== '';
 
 function savedOperator(config, schema) {
-  const saved = config?.operator;
-  return typeof saved === 'string' ? saved : schema.properties.operator.default;
+  return String(config?.operator ?? schema.properties.operator.default);
 }
 
 /** The schema's entry of an operator, also under another spelling; undefined for one the server does not know. */
 const operatorEntry = (schema, name) => schema.properties.operator.enum
   .find((entry) => entry.value === name || entry.aliases?.includes(name));
+
+/** Whether the server knows the saved operator; it refuses to save or run a block with any other. */
+export const conditionOperatorKnown = (config, schema) => !!operatorEntry(schema, savedOperator(config, schema));
 
 /** What the operator compares with: `any` value, `text`, a `pattern`, an `order` of numbers or dates, or `none`. */
 const operandOf = (schema, name) => operatorEntry(schema, name)?.operand ?? 'any';

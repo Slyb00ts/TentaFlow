@@ -85,13 +85,13 @@ impl NodeAdapter for ConditionNodeAdapter {
                 .map_err(|e| anyhow!("condition node '{}': {e}", node.id))?;
             serde_json::json!({ "expression": expr, "result": result })
         } else {
-            let rule = Rule::parse(&node.config)
+            let (operator, rule) = operator_of(&node.config)
+                .and_then(|operator| Ok((operator, Rule::parse(operator, &node.config)?)))
                 .map_err(|e| anyhow!("condition node '{}': {e}", node.id))?;
             let field = config_text(&node.config, "field").trim();
             if field.is_empty() {
                 return Err(anyhow!("condition node '{}': no field selected", node.id));
             }
-            let operator = operator_of(&node.config);
             let result = rule.accepts(&resolve_field_value(field, &input.envelope));
             serde_json::json!({
                 "field": field,
@@ -148,11 +148,12 @@ fn resolve_field_value(field: &str, envelope: &FlowEnvelope) -> Value {
         return value_at(entry, path);
     }
     match (head, path) {
-        // Plain text has no fields; its text is the only thing to read.
-        ("payload", Some("text")) if envelope.payload.as_text().is_some() => {
-            flow_value_to_json(&envelope.payload)
-        }
-        ("payload", path) => value_at(&flow_value_to_json(&envelope.payload), path),
+        ("payload", path) => match flow_value_to_json(&envelope.payload) {
+            // Plain text has no fields; its text is the only thing to read. A
+            // text from TentaBus arrives as a JSON string.
+            text @ Value::String(_) if path == Some("text") => text,
+            payload => value_at(&payload, path),
+        },
         ("vars" | "artifacts" | "meta", Some(path)) => {
             let (name, rest) = split_head(path);
             let entry = match head {
@@ -263,7 +264,7 @@ fn find_path<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
 pub enum RuleError {
     #[error(
         "unknown operator '{0}'; use equals, not_equals, contains, not_contains, starts_with, \
-         matches, gt, gte, lt, lte, is_empty or is_not_empty"
+         matches, gt, gte, lt, lte, is_empty, is_not_empty, exists or not_exists"
     )]
     UnknownOperator(String),
     #[error("'{pattern}' is not a valid pattern: {detail}")]
@@ -290,8 +291,7 @@ enum Rule {
 }
 
 impl Rule {
-    fn parse(config: &Value) -> Result<Self, RuleError> {
-        let operator = operator_of(config);
+    fn parse(operator: &str, config: &Value) -> Result<Self, RuleError> {
         let value = || config.get("value").cloned().unwrap_or(Value::Null);
         let ordered = |accepts: fn(Ordering) -> bool| {
             let value = value();
@@ -370,7 +370,7 @@ pub(crate) fn check_rule(config: &Value) -> Result<(), RuleError> {
     if has_expression || computed("expression") || computed("operator") {
         return Ok(());
     }
-    match Rule::parse(config) {
+    match operator_of(config).and_then(|operator| Rule::parse(operator, config)) {
         Err(RuleError::MissingValue { .. }) => Ok(()),
         Err(RuleError::InvalidPattern { .. } | RuleError::NotComparable { .. })
             if computed("value") =>
@@ -385,11 +385,12 @@ fn config_text<'a>(config: &'a Value, key: &str) -> &'a str {
     config.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-fn operator_of(config: &Value) -> &str {
-    config
-        .get("operator")
-        .and_then(Value::as_str)
-        .unwrap_or("equals")
+fn operator_of(config: &Value) -> Result<&str, RuleError> {
+    match config.get("operator") {
+        None | Some(Value::Null) => Ok("equals"),
+        Some(Value::String(operator)) => Ok(operator),
+        Some(other) => Err(RuleError::UnknownOperator(other.to_string())),
+    }
 }
 
 /// The text of a scalar; lists and objects have none.
@@ -758,15 +759,21 @@ mod tests {
 
         // The form used to suggest `payload.text` for a plain text message.
         let text = json!({"field": "payload.text", "operator": "contains", "value": "150"});
-        assert!(decide(text, envelope(FlowValue::Text("alarm 150".into())))
-            .await
-            .unwrap());
+        for message in [
+            FlowValue::Text("alarm 150".into()),
+            FlowValue::Json(json!("alarm 150")),
+        ] {
+            assert!(decide(text.clone(), envelope(message)).await.unwrap());
+        }
+        let own_field = envelope(FlowValue::Json(json!({"text": "alarm 150"})));
+        assert!(decide(text, own_field).await.unwrap());
     }
 
     #[tokio::test]
     async fn a_rule_that_cannot_be_read_stops_the_run() {
         for config in [
             json!({"field": "payload", "operator": "sounds_like", "value": "alarm"}),
+            json!({"field": "payload", "operator": 5, "value": "alarm"}),
             json!({"field": "payload", "operator": "matches", "value": "alarm("}),
             json!({"field": "payload", "operator": "gt", "value": "dużo"}),
             json!({"field": "payload", "operator": "gt", "value": ""}),

@@ -7142,6 +7142,7 @@
   },
   "addon_wire_rev": {
     "missing": "Ten dodatek nie podaje wersji formatu danych, a ten serwer wymaga wersji {expected}. Zbuduj go jeszcze raz z SDK z tej samej wersji TentaFlow albo poproś autora o nowszą paczkę.",
+    "duplicate": "Ten dodatek podaje wersję formatu danych dwa razy. SDK zapisuje ją samo: usuń z kodu dodatku własny wpis „tentaflow.wire_rev” i zbuduj paczkę jeszcze raz.",
     "mismatch": "Ten dodatek zbudowano dla innej wersji TentaFlow: używa formatu danych {found}, a ten serwer wymaga {expected}. Zbuduj go jeszcze raz z SDK z wersji tego serwera albo poproś autora o pasującą paczkę.",
     "client_code": "Ta paczka zawiera kod działający w przeglądarce. Z pliku ZIP instalujemy tylko dodatki bez niego. Usuń z dodatku sekcję [client] oraz funkcje #[client] i #[server] i zbuduj paczkę jeszcze raz."
   },

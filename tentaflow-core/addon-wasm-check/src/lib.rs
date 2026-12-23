@@ -15,6 +15,9 @@ use wasmparser::{
 pub const INSTRUMENTER_VERSION: u32 = 1;
 pub const WIRE_REV: u32 = tentaflow_sdk_spec::ADDON_WIRE_REV as u32;
 const REV_SECTION: &str = "tentaflow.wire_rev";
+/// The refusal of a module that names its revision more than once: the SDK
+/// writes it, so the addon's own code must not.
+pub const DUPLICATE_REV: &str = "duplicate tentaflow.wire_rev";
 
 pub fn client_memory_mb(manifest: &str) -> Result<Option<u16>> {
     let table = toml::from_str::<toml::Table>(manifest)?;
@@ -73,7 +76,10 @@ pub fn wire_rev(bytes: &[u8]) -> Result<u32> {
                 ensure!(encoding == Encoding::Module, "expected core wasm")
             }
             Payload::CustomSection(c) if c.name() == REV_SECTION => {
-                ensure!(rev.is_none(), "duplicate {REV_SECTION}");
+                // The linker joins sections of one name, so two revisions
+                // written in one build stand in a single section.
+                let joined = c.data().len() > 4 && c.data().len() % 4 == 0;
+                ensure!(rev.is_none() && !joined, DUPLICATE_REV);
                 rev = Some(u32::from_le_bytes(c.data().try_into()?));
             }
             _ => {}

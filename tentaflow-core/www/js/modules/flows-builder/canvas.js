@@ -12,7 +12,7 @@ import { getCategoryTag, getNodeDisplayTitle, getNodeName, getPortName, isAutoNo
 import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
-import { conditionRequired, conditionUnused } from '/js/modules/flows-builder/condition.js';
+import { conditionOperatorKnown, conditionRequired, conditionUnused } from '/js/modules/flows-builder/condition.js';
 import { protectionMissing, protectionPort, protectionProblem, protectionSources, protectionSummary } from '/js/modules/flows-builder/data-protection.js';
 import { configValueText, loadOptions, referenceCaption, referenceName, referencePending, referenceSource } from '/js/modules/flows-builder/references.js';
 import { CRITIC_CRITERIA_MAX_BYTES, processCriteriaBytes, processToCanvas, canvasToProcess, processBody, cloneProcessBody, cloneProcessActivityIo, processNodeKind, processNodeConfig, processBoundaryKind, processServiceKind, processNodeWarnings, processWarningText, processHandlerName, processBoundaryHosts, processBoundaryRefusals, processEscalationPathProblem, processTimeoutProblem, processRetryRefusalText, processHasTimer, processTimezoneCanonical, processTimezoneGaps, processTimezoneProblem, processTimezoneText } from './bpmn.js';
@@ -2330,7 +2330,8 @@ export class FlowCanvas {
     for (const key of required) {
       if (Object.hasOwn(n.config?.input_mapping ?? {}, key)) continue;
       const v = n.config?.[key];
-      if (v === null || v === undefined || v === '') {
+      const unknown = n.type === 'condition' && key === 'operator' && !conditionOperatorKnown(n.config, schema);
+      if (v === null || v === undefined || v === '' || unknown) {
         const field = schema.properties?.[key];
         missing.push(field?.title_key ? I18n.t(field.title_key) : field?.title || key);
       }

@@ -118,6 +118,14 @@ test('a value is asked for only when the comparison needs one', async () => {
   assert.equal(card(node), '[Field: payload][Operator: is empty]');
 });
 
+test('an operator the server does not know leaves the block unfinished', () => {
+  const block = (config) => ({ id: 'gate', type: 'condition', config: { field: 'payload', value: 'x', ...config } });
+  assert.deepEqual(missing(block({ operator: 'sounds_like' })), ['Operator']);
+  assert.deepEqual(missing(block({ operator: 5 })), ['Operator']);
+  assert.deepEqual(missing(block({ operator: 'neq' })), []);
+  assert.deepEqual(missing(block({ operator: 'sounds_like', expression: 'payload == 1' })), []);
+});
+
 test('the fields of recent messages are read when the author asks', async (t) => {
   const asked = [];
   t.mock.method(ApiBinary, 'action', async (kind, request) => {
