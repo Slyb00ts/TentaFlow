@@ -1,5 +1,7 @@
 //! The files of a bucket in the console, against an instance that runs.
 
+use base64::Engine as _;
+use sha2::{Digest, Sha256};
 use tentaflow_protocol::s3::{S3ExpectedFile, S3Link, S3ObjectDetail, S3ObjectEntry, S3Pair};
 use tentaflow_s3::sign::Unsigned;
 use tentaflow_s3::store::lock::DAY_MS;
@@ -1558,6 +1560,13 @@ async fn the_console_uploads_in_parts_from_its_own_page() {
         })
     };
     let from = |page: &str| vec![("origin".to_string(), page.to_string())];
+    // The page says what it sends, which the link could not name.
+    let with_sum = |data: &[u8]| {
+        let sum = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(data));
+        let mut headers = from(page);
+        headers.push(("x-amz-checksum-sha256".into(), sum));
+        headers
+    };
     let start = links("upload_start", None, &[]).unwrap().remove(0);
     assert_eq!(start.headers[0].value, "video/mp4");
     let got = l.follow(&start, b"").await;
@@ -1569,7 +1578,9 @@ async fn the_console_uploads_in_parts_from_its_own_page() {
     let parts = links("upload_part", Some(&id), &[1, 2]).unwrap();
     let mut body = String::from("<CompleteMultipartUpload>");
     for (link, data) in parts.iter().zip(&data) {
-        let got = l.http("PUT", link.url.expose(), &from(page), data).await;
+        let got = l
+            .http("PUT", link.url.expose(), &with_sum(data), data)
+            .await;
         assert!(got.ok(), "{got:?}");
         assert_eq!(got.headers["access-control-allow-origin"], page);
         assert!(got.headers["access-control-expose-headers"].contains("ETag"));
@@ -1580,6 +1591,14 @@ async fn the_console_uploads_in_parts_from_its_own_page() {
         ));
     }
     body.push_str("</CompleteMultipartUpload>");
+    let damaged = l
+        .http("PUT", parts[0].url.expose(), &with_sum(b"other"), b"x")
+        .await;
+    assert_eq!(damaged.status, 400, "{damaged:?}");
+    let mut copies = from(page);
+    copies.push(("x-amz-copy-source".into(), format!("{B}/secret")));
+    let copied = l.http("PUT", parts[0].url.expose(), &copies, b"").await;
+    assert_eq!(copied.status, 403, "{copied:?}");
     let got = l
         .http(
             "PUT",
