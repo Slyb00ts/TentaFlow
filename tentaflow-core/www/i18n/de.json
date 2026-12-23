@@ -3351,7 +3351,11 @@
       "reset": "Zurück zum automatischen",
       "reset_title": "Zum automatischen Zertifikat zurückkehren?",
       "reset_lead": "Das Programm erstellt ein eigenes Zertifikat und verwendet es sofort. Browser warnen dann beim ersten Besuch. Eine Kopie der hochgeladenen Dateien bleibt auf dem Server im Ordner „tls“.",
+      "reset_by_name": "Wer die Konsole über den Namen des Servers geöffnet hat, kommt über diesen Namen bis {date} nicht mehr hinein. Der Browser lässt die Warnung nicht überspringen.",
+      "reset_by_address": "Verwenden Sie dann die IP-Adresse des Servers: {address}",
+      "reset_by_ip": "Verwenden Sie dann die IP-Adresse des Servers statt des Namens.",
       "reset_success": "Das automatische Zertifikat gilt jetzt. Schließen Sie den Browser und öffnen Sie ihn wieder.",
+      "reset_success_by_ip": "Das automatische Zertifikat gilt jetzt. Schließen Sie den Browser, öffnen Sie ihn wieder und verwenden Sie die IP-Adresse des Servers.",
       "load_failed_title": "Das Zertifikat konnte nicht geladen werden",
       "load_failed": "Der Server hat nicht geantwortet. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
       "problem": {

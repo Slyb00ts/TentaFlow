@@ -3351,7 +3351,11 @@
       "reset": "Volver al automático",
       "reset_title": "¿Volver al certificado automático?",
       "reset_lead": "El programa creará su propio certificado y lo usará al instante. Los navegadores avisarán en la primera visita. Una copia de los archivos subidos queda en el servidor, en la carpeta «tls».",
+      "reset_by_name": "Quien haya abierto la consola con el nombre del servidor no podrá entrar con ese nombre hasta el {date}. El navegador no permitirá omitir el aviso.",
+      "reset_by_address": "Entre entonces con la dirección IP del servidor: {address}",
+      "reset_by_ip": "Entre entonces con la dirección IP del servidor, no con su nombre.",
       "reset_success": "El certificado automático ya funciona. Cierre el navegador y vuelva a abrirlo.",
+      "reset_success_by_ip": "El certificado automático ya funciona. Cierre el navegador, vuelva a abrirlo y entre con la dirección IP del servidor.",
       "load_failed_title": "No se pudo cargar el certificado",
       "load_failed": "El servidor no respondió. Compruebe la conexión e inténtelo de nuevo.",
       "problem": {

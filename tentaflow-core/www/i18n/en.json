@@ -3384,7 +3384,11 @@
       "reset": "Go back to automatic",
       "reset_title": "Go back to the automatic certificate?",
       "reset_lead": "The program will make a certificate of its own and use it at once. Browsers will show a warning on the first visit. A copy of the uploaded files stays on the server in the \"tls\" folder.",
+      "reset_by_name": "Whoever opened the console by the name of the server cannot use that name until {date}. The browser will not let them skip the warning.",
+      "reset_by_address": "Use the IP address of the server instead: {address}",
+      "reset_by_ip": "Use the IP address of the server instead of its name.",
       "reset_success": "The automatic certificate works now. Close the browser and open it again.",
+      "reset_success_by_ip": "The automatic certificate works now. Close the browser, open it again and use the IP address of the server.",
       "load_failed_title": "The certificate could not be loaded",
       "load_failed": "The server did not answer. Check the connection and try again.",
       "problem": {

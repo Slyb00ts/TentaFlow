@@ -12,6 +12,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+globalThis.Document ??= window.Document;
 const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
 const Tls = await import('./settings-tls.js');
 
@@ -117,6 +118,40 @@ test('a taken certificate is on the screen at once', async () => {
   await upload(host);
   assert.match(norm(host.querySelector('#tls-summary').textContent), /Szpital CA/);
   assert.equal(host.querySelector('#tls-refused tf-alert'), null);
+});
+
+const card = (kind, ...ipv4Addrs) => ({ kind, ipv4Addrs, isUp: true });
+
+test('going back to automatic says until when the name of the server does not work and what to use instead', async () => {
+  const cards = [card('loopback', '127.0.0.1'), card('docker', '172.17.0.1'), card('ethernet', '10.20.0.5'), { ...card('ethernet', '10.20.0.6'), isUp: false }];
+  const ask = async (certificate, networkInterfacesListRequest) => {
+    const host = await open({ tlsStatusRequest: certificate, networkInterfacesListRequest, tlsCertificateResetRequest: { status: automatic } });
+    host.querySelector('#tls-reset').click();
+    await settle();
+    return norm(document.querySelector('tf-window [slot="body"]').textContent);
+  };
+  const inDays = (days) => Date.now() + days * 86_400_000;
+  const iso = (ms) => { const d = new Date(ms); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+
+  let said = await ask({ ...hospital, notAfterMs: inDays(90) }, { interfaces: cards });
+  assert.ok(said.includes(`po nazwie serwera, nie wejdzie po niej do ${iso(inDays(90))}`), said);
+  assert.match(said, /po adresie IP serwera: https:\/\/10\.20\.0\.5(:\d+)?$/);
+  document.querySelector('tf-window').dispatchEvent(new window.CustomEvent('action', { detail: { action: 'confirm' }, cancelable: true }));
+  await settle();
+  assert.equal(sent.at(-1)[0], 'tlsCertificateResetRequest');
+
+  // Browsers are told a year at most.
+  said = await ask({ ...hospital, notAfterMs: inDays(1500) }, new Error('no list'));
+  assert.ok(said.includes(`do ${iso(inDays(365))}`), said);
+  assert.match(said, /po adresie IP serwera, nie po nazwie\.$/);
+  // The one address the console listens on is the one to use.
+  const ports = [{ kind: 'console', name: '', address: '10.20.0.7:8090', ownCertificate: false }];
+  assert.match(await ask({ ...hospital, notAfterMs: inDays(9), ports }, { interfaces: cards }), /serwera: https:\/\/10\.20\.0\.7(:\d+)?$/);
+
+  // No browser remembers an expired certificate, or an address.
+  for (const certificate of [{ ...hospital, notAfterMs: inDays(-1) }, { ...hospital, notAfterMs: inDays(9), names: ['10.20.0.5', '::1'] }]) {
+    assert.doesNotMatch(await ask(certificate, { interfaces: cards }), /po nazwie|adresie IP/);
+  }
 });
 
 test('a file far too big for a certificate never leaves the browser', async () => {
