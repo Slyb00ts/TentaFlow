@@ -7028,5 +7028,29 @@ pub fn ml_studio_speech(
 }
 
 #[cfg(test)]
+mod orphan_tests {
+    use super::*;
+
+    /// The console asks for the state of a training right after it starts, before its task runs.
+    #[test]
+    fn only_a_training_from_before_the_restart_is_closed() {
+        let home = tempfile::tempdir().unwrap();
+        // The pool is global: whichever test opens it first keeps its file for all the others.
+        crate::ml_studio::db::init(&home.path().join("ml_studio.db")).unwrap();
+        std::mem::forget(home);
+        let run = "orphan-check";
+        repository::create_training_run(run, run, "{}", "d").unwrap();
+        let asked = || {
+            let mut row = repository::get_training_run(run).unwrap().unwrap();
+            reconcile_orphan_local_run(&mut row, Some("here"), "here");
+            row.status
+        };
+        assert_eq!(asked(), "running");
+        crate::ml_studio::live_view::forget_local_run(run);
+        assert_eq!(asked(), "failed");
+    }
+}
+
+#[cfg(test)]
 #[path = "ml_studio_role_tests.rs"]
 mod role_tests;

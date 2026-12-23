@@ -40,7 +40,6 @@ pub fn spawn_classifier_training(
     hyperparams: tentaflow_protocol::MlStudioClassifierHyperparams,
 ) {
     tokio::spawn(async move {
-        crate::ml_studio::live_view::register_local_run(&run_id);
         if let Err(err) = run_training(
             &run_id,
             &project_id,
