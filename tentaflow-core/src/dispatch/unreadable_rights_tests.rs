@@ -390,7 +390,12 @@ const ANSWERS: &[(&str, &[&str])] = &[
             "AgentsListRequest.ListRequest",
             "CatalogListRequest",
             "FlowExecutionsListRequest",
+            "ImageAppsModelsRequest.ModelsRequest",
         ],
+    ),
+    (
+        "it forgets only what the person has sent, and here nothing was",
+        &["DocumentsUploadDiscardRequest.UploadDiscardRequest"],
     ),
     (
         "every member of the organization may see it",
