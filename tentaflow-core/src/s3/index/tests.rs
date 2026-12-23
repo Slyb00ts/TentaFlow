@@ -404,6 +404,25 @@ async fn an_index_that_lost_its_place_begins_again() {
     }
 }
 
+/// Descriptions of files do not stay in a file the index was moved out of.
+#[tokio::test]
+async fn an_index_moved_to_a_database_leaves_no_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_in(dir.path());
+    let path = dir.path().join("file_index.db");
+    settle(&in_file(&path), &engine).await;
+    assert!(path.exists());
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+    let chosen = S3IndexDb {
+        instance_id: "tentabus-1".into(),
+        org_id: "org-default".into(),
+        bridge_id: "b1".into(),
+    };
+    Index::open(&db, dir.path(), "n1", Some(&chosen));
+    assert!(!path.exists());
+}
+
 /// The files are there without their index: one that cannot be opened, or is
 /// damaged while it is in use, comes back by itself as soon as it can.
 #[tokio::test]
@@ -455,6 +474,35 @@ async fn an_index_that_does_not_open_or_breaks_comes_back() {
     panic!("the index did not come back");
 }
 
+/// A search that may miss files says so: more of them changed than one round
+/// takes over, or the last round failed.
+#[tokio::test]
+async fn a_search_says_that_the_index_lags_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine_in(dir.path());
+    make(&engine, "genomes", false).await;
+    let index = in_file(&dir.path().join("file_index.db"));
+    settle(&index, &engine).await;
+    let all = Criteria::default();
+    let buckets = engine.list_buckets().await.unwrap();
+    let asked = Asked {
+        criteria: &all,
+        buckets: buckets.into_iter().map(|b| b.bucket_id).collect(),
+    };
+    let find = || async { index.find(&asked, None, 1000).await.unwrap() };
+    assert!(!find().await.behind);
+    for i in 0..BATCH {
+        put(&engine, "genomes", &format!("file-{i}"), b"1", &[]).await;
+    }
+    assert!(index.round(&engine).await.unwrap());
+    assert!(find().await.behind);
+    settle(&index, &engine).await;
+    let now = find().await;
+    assert_eq!((now.files.len(), now.behind), (BATCH, false));
+    *index.trouble.lock() = Some("the database is away".into());
+    assert!(find().await.behind);
+}
+
 /// A server without encryption, for a test on one machine.
 struct Server {
     addr: std::net::SocketAddr,
@@ -490,10 +538,11 @@ impl TargetSource for Server {
 #[ignore = "needs a PostgreSQL server: TENTAFLOW_S3_INDEX_TEST_PG=127.0.0.1:port, user and database tf, password tfpass"]
 async fn an_index_in_postgresql_follows_the_files() {
     let addr = std::env::var("TENTAFLOW_S3_INDEX_TEST_PG").expect("the address of the server");
-    let source = Arc::new(Server {
+    let server = || Server {
         addr: addr.parse().unwrap(),
         schema: format!("s3_index_{}", uuid::Uuid::new_v4().simple()),
-    });
+    };
+    let source = Arc::new(server());
     let chosen = S3IndexDb {
         instance_id: "bus".into(),
         org_id: "org".into(),
@@ -507,4 +556,8 @@ async fn an_index_in_postgresql_follows_the_files() {
         ))))
     })
     .await;
+    // The extension for names is in the schema of the first index.
+    let beside = pg::SharedStore::new(Arc::new(server()), chosen, "n1".into());
+    let dialect = beside.dialect().await.unwrap();
+    assert!(matches!(dialect, Dialect::Postgres { trigrams: true }));
 }

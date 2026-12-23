@@ -21,7 +21,7 @@
 // =============================================================================
 
 mod file;
-pub mod pg;
+mod pg;
 mod plan;
 #[cfg(test)]
 mod tests;
@@ -267,8 +267,8 @@ pub struct Index {
     /// Known states of the buckets, `None` = to be read from the store. Only
     /// the loop changes them.
     states: tokio::sync::Mutex<Option<HashMap<String, State>>>,
-    /// Buckets the index knows whole. Any other one may hold more files than
-    /// a search finds.
+    /// Buckets the index knows whole, but for what changed a moment ago. Any
+    /// other one may hold more files than a search finds.
     whole: Mutex<HashSet<String>>,
     /// How many others there were in the last round.
     building: AtomicU32,
@@ -343,18 +343,23 @@ impl Index {
         node_id: &str,
         chosen: Option<&S3IndexDb>,
     ) -> Arc<Self> {
+        let file = data_dir.join("file_index.db");
         let store = match chosen {
-            None => Store::File(Arc::new(file::FileStore::new(
-                data_dir.join("file_index.db"),
-            ))),
-            Some(db_ref) => Store::Shared(Box::new(pg::SharedStore::new(
-                Arc::new(BridgeSource {
-                    pool: db.clone(),
-                    cipher: crate::addon::native_apps::global_settings_cipher(),
-                }),
-                db_ref.clone(),
-                node_id.to_string(),
-            ))),
+            None => Store::File(Arc::new(file::FileStore::new(file))),
+            Some(db_ref) => {
+                // Nobody would look for copies of descriptions here any more.
+                if let Err(e) = file::take_away(&file) {
+                    tracing::warn!("s3 index: the file it was kept in stays: {e:#}");
+                }
+                Store::Shared(Box::new(pg::SharedStore::new(
+                    Arc::new(BridgeSource {
+                        pool: db.clone(),
+                        cipher: crate::addon::native_apps::global_settings_cipher(),
+                    }),
+                    db_ref.clone(),
+                    node_id.to_string(),
+                )))
+            }
         };
         Arc::new(Self::over(store))
     }
@@ -394,7 +399,7 @@ impl Index {
         after: Option<Place>,
         limit: usize,
     ) -> Result<Found> {
-        let behind = {
+        let behind = self.trouble.lock().is_some() || {
             let whole = self.whole.lock();
             asked.buckets.iter().any(|b| !whole.contains(b))
         };
@@ -496,7 +501,12 @@ impl Index {
         }
         let next = match &state.step {
             Step::Follow => {
-                self.whole.lock().insert(id.clone());
+                let mut whole = self.whole.lock();
+                if more {
+                    whole.remove(id);
+                } else {
+                    whole.insert(id.clone());
+                }
                 return Ok(more);
             }
             Step::Clear => {

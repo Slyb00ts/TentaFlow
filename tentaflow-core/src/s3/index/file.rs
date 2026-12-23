@@ -329,7 +329,8 @@ fn args(sql: &Sql) -> impl Iterator<Item = rusqlite::types::Value> + '_ {
     })
 }
 
-fn take_away(path: &Path) -> Result<()> {
+/// Removes an index file with its companions; none is no error.
+pub fn take_away(path: &Path) -> Result<()> {
     for end in ["", "-wal", "-shm"] {
         let mut name = path.as_os_str().to_os_string();
         name.push(end);

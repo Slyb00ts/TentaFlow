@@ -36,6 +36,8 @@ const APPLICATION_NAME: &str = "tentaflow-s3-index";
 const LIVES: Duration = Duration::from_secs(300);
 /// How long a database that did not answer is left alone.
 const RETRY: Duration = Duration::from_secs(10);
+/// How long somebody who searches waits for one answer of the database.
+const ANSWERS: Duration = Duration::from_secs(10);
 
 /// The tables, for the schema the session is in.
 const TABLES: &str = r#"
@@ -79,9 +81,14 @@ CREATE INDEX s3_file_said_file ON s3_file_said (bucket, seq, name);
 "#;
 
 /// The index of names. A server without `pg_trgm`, or a role that may not add
-/// it, does without: a search by a rare name then takes longer.
-const TRIGRAMS: &str = "CREATE EXTENSION IF NOT EXISTS pg_trgm; \
-    CREATE INDEX IF NOT EXISTS s3_files_name ON s3_files USING gin (name gin_trgm_ops);";
+/// it, does without: a search by a rare name then takes longer. The extension
+/// is there once for the whole database, in the schema it was first added to.
+const TRIGRAMS: &str = "CREATE EXTENSION IF NOT EXISTS pg_trgm;
+DO $$ BEGIN
+  EXECUTE format('CREATE INDEX IF NOT EXISTS s3_files_name ON s3_files USING gin (name %I.gin_trgm_ops)',
+    (SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+     WHERE e.extname = 'pg_trgm'));
+END $$;";
 
 fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
@@ -292,7 +299,10 @@ impl SharedStore {
 
     async fn asked(&self, sql: &Sql) -> Result<Vec<tokio_postgres::Row>> {
         let mut held = self.open(&self.reads).await?;
-        let rows = held.as_ref().expect("opened above").ask(sql).await;
+        let open = held.as_ref().expect("opened above");
+        let rows = tokio::time::timeout(ANSWERS, open.ask(sql))
+            .await
+            .unwrap_or_else(|_| Err(anyhow!("the database of the index did not answer in time")));
         // What a failed statement left the session in is not known.
         if rows.is_err() {
             held.take();
