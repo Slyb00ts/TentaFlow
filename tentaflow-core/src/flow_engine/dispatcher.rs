@@ -18,6 +18,7 @@ use tracing::warn;
 use crate::auth::acl;
 use crate::auth::actor::ActorKind;
 use crate::db::{repository, DbPool};
+use crate::external_services::{ExternalServices, ExternalServicesSlot};
 use crate::flow_engine::blob_store::BlobStore;
 use crate::flow_engine::cache::{CachedFlow, CompiledFlow, FlowCache};
 use crate::flow_engine::dispatchers::clock::SystemClock;
@@ -40,12 +41,13 @@ use crate::flow_engine::executor::{
 };
 use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
 use crate::flow_engine::node_adapters::{
-    AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
+    external_service, AgentContextNodeAdapter, AgentNodeAdapter, AgentRouterNodeAdapter, AskUserNodeAdapter,
     AwaitSubagentsNodeAdapter, CameraAlertNodeAdapter, CameraVerdictNodeAdapter, ChunkNodeAdapter,
     CombineNodeAdapter, CompactContextNodeAdapter, ConditionNodeAdapter,
     ConversationHistoryNodeAdapter, CriticGateNodeAdapter, DelegateCliNodeAdapter,
     DocumentMergeNodeAdapter, DocumentParseNodeAdapter, DocumentRouterNodeAdapter,
     EmbedChunksNodeAdapter, EmbeddingsNodeAdapter, ExcelExtractNodeAdapter, ExecCommandNodeAdapter,
+    ExternalServiceNodeAdapter,
     GraphicElementsNodeAdapter, IntervalNodeAdapter, LlmNodeAdapter,
     LoopNodeAdapter, MapNodeAdapter, MemoryNodeAdapter, OcrNodeAdapter, OcrPagesNodeAdapter,
     OnSubagentCompleteNodeAdapter, OutputNodeAdapter, PageDetectNodeAdapter,
@@ -219,6 +221,9 @@ pub enum FlowSaveValidationError {
     },
     #[error("node '{node_id}': {detail}")]
     ProtectionConfig { node_id:String,detail:String },
+    /// An `external_service` block whose settings cannot make a call.
+    #[error("node '{node_id}': {error}")]
+    ExternalServiceConfig { node_id: String, error: external_service::SettingsError },
 }
 
 /// Parses every `bus_consume` node's `config` with the same
@@ -257,6 +262,12 @@ fn node_expressions(node: &FlowNode) -> Vec<(String, &str, &'static [&'static st
     let own: &[(&str, &'static [&'static str])] = match node.node_type.as_str() {
         "condition" | "bus_transform" => &[("expression", &[])],
         "bus_publish" => &[("key", &[]), ("headers", &[])],
+        "external_service" => &[
+            ("path_params", &[external_service::CALLBACK_URL]),
+            ("query", &[external_service::CALLBACK_URL]),
+            ("headers", &[external_service::CALLBACK_URL]),
+            ("body_fields", &[external_service::CALLBACK_URL]),
+        ],
         "loop" => &[("until", &["iteration"])],
         "map" => &[("items", &[])],
         _ => &[],
@@ -726,6 +737,7 @@ fn process_block_denial(flow_id: &str, error: BlockAccessError) -> DispatchError
     match error {
         BlockAccessError::NotAllowed
         | BlockAccessError::ModelDenied
+        | BlockAccessError::ServiceDenied
         | BlockAccessError::Initiator => DispatchError::Denied {
             flow_id: flow_id.to_owned(),
         },
@@ -838,6 +850,8 @@ pub struct FlowDispatcher {
     /// `build_registry`); runner trzyma `Weak<AdapterRegistry>`, więc cykl
     /// registry→adapter→slot→runner→registry jest przerwany.
     subflow_runner: SubflowRunnerSlot,
+    /// The list of external services, shared with the `external_service` block.
+    external_services: ExternalServicesSlot,
     /// Ephemeral in-memory blob layer overlaid in front of the durable store for
     /// `ctx.blobs`. The camera cold path puts a raw frame here, dispatches the
     /// analysis flow (whose nodes read it via the composite), then deletes it -
@@ -1052,9 +1066,11 @@ impl FlowDispatcher {
         // registered below carry a clone of this still-empty slot; we fill it
         // once the registry Arc exists so the runner's Weak resolves.
         let subflow_runner: SubflowRunnerSlot = Arc::new(parking_lot::RwLock::new(None));
+        let external_services = ExternalServicesSlot::default();
         let registry = Arc::new(build_registry(
             agent_service.clone(),
             subflow_runner.clone(),
+            external_services.clone(),
         ));
         *subflow_runner.write() = Some(Arc::new(SubflowRunner::new(
             db.clone(),
@@ -1071,6 +1087,7 @@ impl FlowDispatcher {
             process_agent_runs: parking_lot::RwLock::new(None),
             agent_service,
             subflow_runner,
+            external_services,
             frame_blobs,
             process_runtime: parking_lot::Mutex::new(None),
             local_node_id,
@@ -1156,6 +1173,11 @@ impl FlowDispatcher {
             }
         }
         validate_bus_consume_configs(def)?;
+        for node in def.nodes.iter().filter(|node| node.node_type == external_service::NODE_TYPE) {
+            external_service::Settings::parse(&node.config).map_err(|error| {
+                FlowSaveValidationError::ExternalServiceConfig { node_id: node.id.clone(), error }
+            })?;
+        }
         validate_rules_and_expressions(def)
     }
 
@@ -1447,6 +1469,17 @@ impl FlowDispatcher {
                 Err(_) => return Err(BlockAccessError::Unavailable),
             }
         }
+        if node_type == external_service::NODE_TYPE {
+            let services = self.external_services().ok_or(BlockAccessError::Unavailable)?;
+            let service_id = config["service_id"].as_str().unwrap_or_default();
+            let initiator =
+                acl::Principal::User { user_id: account.id.clone(), role: account.role.clone() };
+            match services.granted(service_id, &initiator) {
+                Ok(true) => {}
+                Ok(false) => return Err(BlockAccessError::ServiceDenied),
+                Err(_) => return Err(BlockAccessError::Unavailable),
+            }
+        }
         let mut meta = FlowRequestMeta::new(
             uuid::Uuid::new_v4().to_string(),
             FlowOrigin::Process,
@@ -1569,7 +1602,8 @@ impl FlowDispatcher {
             Err(
                 error @ (BlockAccessError::NotAllowed
                 | BlockAccessError::Initiator
-                | BlockAccessError::ModelDenied),
+                | BlockAccessError::ModelDenied
+                | BlockAccessError::ServiceDenied),
             ) => Err(process_block_denial(&snapshot.flow_id, error)),
             Ok(_) | Err(BlockAccessError::Unavailable) => Ok(()),
         };
@@ -1603,6 +1637,16 @@ impl FlowDispatcher {
     /// `set_addon_resolver`). Phase-3 bloki czytają slot przez `agent_service`.
     pub fn set_agent_service(&self, service: Arc<crate::agents::AgentService>) {
         *self.agent_service.write() = Some(service);
+    }
+
+    /// The services flows may call. Set once at startup: their secrets need the
+    /// node's cipher, which the dispatcher does not have.
+    pub fn set_external_services(&self, services: Arc<ExternalServices>) {
+        *self.external_services.write() = Some(services);
+    }
+
+    pub fn external_services(&self) -> Option<Arc<ExternalServices>> {
+        self.external_services.read().clone()
     }
 
     /// Zwraca `AgentService` jeśli slot został wypełniony. Bloki `agent_context`
@@ -2789,6 +2833,7 @@ fn derive_modality(envelope: &FlowEnvelope) -> &'static str {
 fn build_registry(
     agent_service: crate::agents::AgentServiceSlot,
     subflow_runner: SubflowRunnerSlot,
+    external_services: ExternalServicesSlot,
 ) -> AdapterRegistry {
     use crate::flow_engine::node_adapters::SentenceBufferNodeAdapter;
 
@@ -2941,6 +2986,7 @@ fn build_registry(
     r.register_stream_producer(Arc::new(SubflowNodeAdapter::new(subflow_runner.clone())));
     r.register_stream_producer(Arc::new(LoopNodeAdapter::new(subflow_runner.clone())));
     r.register(Arc::new(MapNodeAdapter::new(subflow_runner.clone())));
+    r.register(Arc::new(ExternalServiceNodeAdapter::new(external_services)));
     r.register_stream_producer(Arc::new(AgentNodeAdapter::new(
         agent_service,
         subflow_runner,
@@ -2965,6 +3011,7 @@ pub fn build_registry_for_test() -> AdapterRegistry {
     build_registry(
         Arc::new(parking_lot::RwLock::new(None)),
         Arc::new(parking_lot::RwLock::new(None)),
+        ExternalServicesSlot::default(),
     )
 }
 
@@ -2975,7 +3022,11 @@ pub fn build_registry_for_test() -> AdapterRegistry {
 /// returned registry once it is `Arc`-wrapped.
 #[cfg(any(test, feature = "test-support"))]
 pub fn build_registry_with_runner(subflow_runner: SubflowRunnerSlot) -> AdapterRegistry {
-    build_registry(Arc::new(parking_lot::RwLock::new(None)), subflow_runner)
+    build_registry(
+        Arc::new(parking_lot::RwLock::new(None)),
+        subflow_runner,
+        ExternalServicesSlot::default(),
+    )
 }
 
 /// Minimal `ContextFactory` over the `test_support` stubs - for tests that need
@@ -3353,6 +3404,7 @@ mod tests {
             ("bus_publish", serde_json::json!({"headers": {"source": "laboratorium"}}), Some("laboratorium")),
             ("loop", serde_json::json!({"until": "meta.done =="}), None),
             ("map", serde_json::json!({"items": "item"}), Some("item")),
+            ("external_service", serde_json::json!({"body_fields": {"pesel": "pesel"}}), Some("pesel")),
             ("llm", serde_json::json!({"input_mapping": {"model": "vars.("}}), None),
         ] {
             match save_refusal(node_type, config) {
@@ -3368,6 +3420,7 @@ mod tests {
             ("condition", serde_json::json!({"operator": "gt", "value": "auto", "input_mapping": {"value": "vars.limit"}})),
             ("loop", serde_json::json!({"until": "iteration > 3"})),
             ("bus_publish", serde_json::json!({"key": "", "headers": {"source": "'laboratorium'"}})),
+            ("external_service", serde_json::json!({"body_fields": {"reply_to": "callback_url"}})),
         ] {
             assert!(save_refusal(node_type, config.clone()).is_none(), "{config}");
         }

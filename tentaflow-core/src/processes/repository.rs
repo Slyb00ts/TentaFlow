@@ -30696,7 +30696,7 @@ pub fn recover_jobs(
 ) -> Result<u32> {
     let conn = pool.read()?;
     let mut statement = conn.prepare(
-        "SELECT j.job_id,j.attempt,j.fence,COALESCE(v.dispatch_worker_id,j.worker_id),v.phase,j.instance_id,i.org_id,i.initiator_user_id,v.observed_result_json FROM bpmn_jobs j JOIN bpmn_service_invocations v ON v.job_id=j.job_id JOIN bpmn_instances i ON i.instance_id=j.instance_id WHERE ((j.status='running' AND v.phase IN ('prepared','may_have_executed')) OR v.phase='observed') AND (?1 IS NULL OR v.dispatch_worker_id=?1 OR v.phase='prepared' AND j.worker_id=?1) ORDER BY j.created_at_ms,j.job_id")?;
+        "SELECT j.job_id,j.attempt,j.fence,COALESCE(v.dispatch_worker_id,j.worker_id),v.phase,j.instance_id,i.org_id,i.initiator_user_id,v.observed_result_json FROM bpmn_jobs j JOIN bpmn_service_invocations v ON v.job_id=j.job_id JOIN bpmn_instances i ON i.instance_id=j.instance_id WHERE ((j.status='running' AND v.phase IN ('prepared','may_have_executed')) OR v.phase='observed') AND (?1 IS NULL OR v.dispatch_worker_id=?1 OR v.phase='prepared' AND j.worker_id=?1) AND NOT (v.phase='may_have_executed' AND EXISTS(SELECT 1 FROM external_waits w WHERE w.invocation_id=v.invocation_id AND w.state IN ('waiting','answered'))) ORDER BY j.created_at_ms,j.job_id")?;
     let jobs = statement.query_map([worker_id], |row| {
         Ok((row.get::<_, String>(0)?,row.get::<_, u32>(1)?,row_u64(row,2)?,
             row.get::<_, String>(3)?,row.get::<_, String>(4)?,row.get::<_, String>(5)?,

@@ -1,6 +1,7 @@
 // ===== File: block_task_tests.rs - Service tasks that run one Flow Builder block =====
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 use tentaflow_protocol::processes::{ActivityVerification, ProcessModel, ProcessNodeKind, ServiceImplementation, ServiceImplementationKind};
@@ -9,6 +10,9 @@ use super::blocks::block_pin;
 use super::repository::self;
 use super::runtime::test_support::*;
 use super::tool_task_tests::{invocation, run};
+use crate::external_services::{testing, ExternalServices};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 fn block(node_type: &str, config: Value) -> ServiceImplementation {
     ServiceImplementation::Block {
@@ -205,3 +209,162 @@ async fn a_spent_token_quota_stops_the_job_before_the_boundary() {
     assert_eq!(ai_event_rows(&fixture), 0);
 }
 
+
+// ----- calling an external service -----
+
+/// The services of a node that has just started, over the fixture's database.
+fn services_after_start(fixture: &Fixture) -> Arc<ExternalServices> {
+    let services = testing::over(fixture.db.clone());
+    fixture.dispatcher().set_external_services(services.clone());
+    services
+}
+
+fn service_task(fixture: &Fixture, address: &str, settings: Value) -> ProcessModel {
+    let mut form = testing::form(address);
+    form.callback_base_url = "https://flow.example.com".into();
+    let services = services_after_start(fixture);
+    let id = testing::add(&services, form, None, Some(&fixture.owner.user_id));
+    let mut config = json!({"service_id": id, "method": "POST"});
+    config.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
+    block_model(block("external_service", config), "\"x\"", None)
+}
+
+fn instance(fixture: &Fixture, id: &str) -> tentaflow_protocol::processes::ProcessInstance {
+    repository::get_instance(&fixture.db, &fixture.owner, id, None).unwrap()
+}
+
+/// Finishes the step whose result has arrived, as the process worker does.
+async fn finish_answered(fixture: &Fixture, job_id: &str) {
+    let claimed = super::external_step::reclaim_answered(&fixture.db, job_id, super::jobs::now_ms())
+        .unwrap()
+        .expect("the step has its result");
+    let worker = claimed.job.worker_id.clone().unwrap();
+    let stop = tokio_util::sync::CancellationToken::new();
+    super::jobs::execute_claimed(&fixture.db, fixture.dispatcher(), &worker, claimed, stop)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_step_keeps_waiting_for_its_service_across_a_restart() {
+    let server = MockServer::start().await;
+    let address = Arc::new(parking_lot::Mutex::new(String::new()));
+    let seen = address.clone();
+    Mock::given(method("POST"))
+        .respond_with(move |request: &Request| {
+            let body: Value = request.body_json().unwrap();
+            *seen.lock() = body["reply_to"].as_str().unwrap().to_string();
+            ResponseTemplate::new(202)
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let fixture = Fixture::new();
+    let started = start_model(&fixture, &service_task(&fixture, &server.uri(), json!({
+        "wait": "callback", "wait_limit_secs": 86400,
+        "body_mode": "fields", "body_fields": {"reply_to": "callback_url"}
+    })));
+    let claimed = run(&fixture, "first-worker").await;
+    let job_id = &claimed.job.job_id;
+    assert_eq!(invocation(&fixture, job_id).2, "may_have_executed");
+
+    let services = services_after_start(&fixture);
+    let now = super::jobs::now_ms();
+    let recovered = repository::recover_jobs(&fixture.db, None, now, &repository::no_tool_authority);
+    assert_eq!(recovered.unwrap(), 0, "a wait is no unclear outcome");
+    assert!(instance(&fixture, &started.instance_id).incidents.is_empty());
+    assert!(super::external_step::reclaim_answered(&fixture.db, job_id, now).unwrap().is_none());
+
+    let token = address.lock().rsplit('/').next().unwrap().to_string();
+    let stored: String = fixture.db.read().unwrap()
+        .query_row("SELECT callback_token_hash FROM external_waits", [], |row| row.get(0))
+        .unwrap();
+    assert_ne!(stored, token);
+    assert!(services.accept_callback(&token, br#"{"result": 8}"#, "application/json").unwrap());
+    assert!(!services.accept_callback(&token, br#"{"result": 9}"#, "application/json").unwrap());
+    finish_answered(&fixture, job_id).await;
+    let current = instance(&fixture, &started.instance_id);
+    assert_eq!(current.variables["answer"], json!({"result": 8}));
+    assert!(super::external_step::reclaim_answered(&fixture.db, job_id, now).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_step_asks_for_its_result_and_gives_up_at_its_limit() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(202).set_body_json(json!({"id": 7})))
+        .mount(&server)
+        .await;
+    Mock::given(path("/ready/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "done", "n": 8})))
+        .mount(&server)
+        .await;
+    Mock::given(path("/never/7"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"status": "running"})))
+        .mount(&server)
+        .await;
+    for (at, limit) in [("/ready/{id}", 60), ("/never/{id}", 1)] {
+        let fixture = Fixture::new();
+        let started = start_model(&fixture, &service_task(&fixture, &server.uri(), json!({
+            "wait": "poll", "poll_every_secs": 1, "poll_path": at, "wait_limit_secs": limit
+        })));
+        let claimed = run(&fixture, "worker").await;
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        let services = fixture.dispatcher().external_services().unwrap();
+        super::external_step::check_waits(&fixture.db, &services).await;
+        finish_answered(&fixture, &claimed.job.job_id).await;
+        let current = instance(&fixture, &started.instance_id);
+        if limit == 60 {
+            assert_eq!(current.variables["answer"]["n"], 8);
+        } else {
+            assert_eq!(current.incidents[0].code, "FLOW_ERROR");
+            assert!(current.incidents[0].message.contains("waiting limit"));
+        }
+    }
+}
+
+/// Nobody can tell whether the service did what it was asked, so a person decides
+/// and nothing is sent again; a clear answer never ends that way.
+#[tokio::test]
+async fn an_unclear_call_waits_for_a_person_and_a_clear_failure_may_be_a_result() {
+    let server = MockServer::start().await;
+    Mock::given(path("/slow"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(3)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(path("/no")).respond_with(ResponseTemplate::new(409)).mount(&server).await;
+
+    let fixture = Fixture::new();
+    let slow = json!({"path": "/slow", "timeout_secs": 1, "error_as_result": true});
+    let started = start_model(&fixture, &service_task(&fixture, &server.uri(), slow));
+    run(&fixture, "worker").await;
+    let current = instance(&fixture, &started.instance_id);
+    assert_eq!(current.incidents[0].code, "EXTERNAL_OUTCOME_UNCERTAIN");
+    assert!(current.variables.get("answer").is_none());
+
+    for as_result in [false, true] {
+        let fixture = Fixture::new();
+        let settings = json!({"path": "/no", "error_as_result": as_result});
+        let started = start_model(&fixture, &service_task(&fixture, &server.uri(), settings));
+        run(&fixture, "worker").await;
+        let current = instance(&fixture, &started.instance_id);
+        if as_result {
+            assert_eq!(current.variables["answer"]["status"], 409);
+        } else {
+            assert!(current.incidents[0].message.contains("409"));
+        }
+    }
+}
+
+#[test]
+fn a_service_the_author_may_not_use_cannot_be_published() {
+    let fixture = Fixture::new();
+    let model = service_task(&fixture, "https://lab.example.com", json!({}));
+    let pin = |actor| {
+        crate::dispatch::processes::pin_service_snapshots(fixture.dispatcher(), actor, &model)
+    };
+    assert!(pin(&fixture.owner).is_ok());
+    let refused = pin(&fixture.participant).unwrap_err();
+    assert_eq!(refused.code, tentaflow_protocol::ProtocolErrorCode::PolicyDenied);
+}

@@ -1,0 +1,89 @@
+# Usługi zewnętrzne i blok „Wywołaj usługę”
+
+Przepływ albo proces wywołuje cudzy system REST i dostaje jego odpowiedź.
+Administrator dodaje system jeden raz, a autor przepływu tylko wybiera go z listy.
+Adresu ani hasła nie ma w przepływie, w jego podglądzie ani w dzienniku.
+
+## Co robi administrator
+
+„Ustawienia”, zakładka „Usługi zewnętrzne”. Na początku lista jest pusta i przepływy
+nie łączą się z niczym.
+
+1. **Nazwa i adres.** Poza siecią wewnętrzną adres zaczyna się od `https://`.
+   Adres z sieci wewnętrznej wymaga włączenia „To system w sieci wewnętrznej”,
+   wtedy wolno też użyć `http://`.
+2. **Logowanie:** brak, klucz w nagłówku, użytkownik i hasło, stały token albo
+   OAuth2 client credentials. Token OAuth2 jest tylko w pamięci, serwer odświeża go
+   przed końcem ważności i raz ponawia wywołanie po odpowiedzi 401.
+3. **Własny urząd certyfikatów** („Więcej ustawień”): plik PEM tylko dla tej usługi,
+   dodawany do zwykłych urzędów. Certyfikat jest sprawdzany zawsze, wyłącznika nie ma.
+   Gdy TentaFlow działa na macOS, certyfikat usługi musi mieć przeznaczenie
+   `serverAuth`, bo inaczej system odrzuci go mimo dodanego urzędu.
+4. **„Sprawdź połączenie”** mówi, co nie działa: nazwa, sieć, certyfikat czy logowanie.
+   Sprawdza to, co jest wpisane na ekranie, także przed zapisem.
+5. **Kto może używać:** osoby, grupy i konta usługowe. Bez wpisu usługi używa tylko
+   administrator. Prawo jest sprawdzane przy zapisie przepływu, przy publikacji
+   procesu i przy każdym uruchomieniu.
+
+Hasło po zapisie nie wraca na ekran. Gdy zmieni się serwer w adresie albo sposób
+logowania, trzeba je wpisać ponownie. Hasła przechodzą na sparowane węzły tak jak
+hasła mostków TentaBus.
+
+## Co ustawia autor przepływu
+
+- **Co zrobić i ścieżka.** Zmienne części ścieżki w nawiasach klamrowych, np.
+  `/pacjenci/{id}`; każda ma swoje pole z wartością, np. `payload.id`.
+- **Co wysłać:** nic, całą wiadomość albo wybrane pola. Parametry i nagłówki są
+  w „Więcej ustawień”. Nagłówków `Host`, `Authorization`, nagłówków połączenia
+  i nagłówka z kluczem usługi wiadomość nie ustawi.
+- **Wyjścia:** „całość” z odpowiedzią jako JSON i „błąd” z polami `error`, `message`,
+  `status` i `body`. Jeżeli z wyjścia „błąd” nic nie wychodzi, nieudane wywołanie
+  kończy przepływ błędem.
+- **Limit czasu i ponowienia.** Ponawiane są tylko GET, HEAD i wywołania
+  z nagłówkiem `Idempotency-Key`, po braku połączenia i po odpowiedziach 429, 502,
+  503 i 504.
+
+Blok działa też w bloku równoległym: jedna wiadomość wywołuje usługę dla każdego
+elementu listy i zbiera odpowiedzi.
+
+### Wynik, który przychodzi później
+
+- **Blok pyta o wynik:** po pierwszym wywołaniu blok pyta co kilka sekund o ścieżkę
+  wyniku, np. `/zadania/{id}`, aż pole stanu będzie miało wartość „koniec” albo
+  „niepowodzenie”.
+- **Usługa sama odsyła wynik:** blok daje usłudze jednorazowy adres pod nazwą
+  `callback_url`. Wpisz ją jako wartość pola albo nagłówka, w którym usługa
+  oczekuje adresu zwrotnego.
+
+W przepływie czekanie trwa najdłużej tyle, ile sam przebieg, i kończy się
+z restartem serwera. W procesie BPMN krok czeka do ustawionego limitu, najwyżej
+30 dni, także po restarcie, i nie zajmuje w tym czasie miejsca innym krokom.
+
+## Adres zwrotny
+
+`POST /v1/callbacks/<token>`, treść JSON albo tekst, najwyżej 1 MB.
+
+- Token ma 256 losowych bitów, działa raz i tylko do końca czekania. W bazie jest
+  tylko jego skrót SHA-256. W dzienniku serwera adres ma postać `/v1/callbacks/***`.
+- Token zły, zużyty i przeterminowany dostają tę samą odpowiedź 404. Po serii złych
+  prób z jednego adresu serwer odpowiada 429.
+- Odpowiedzi: `200` przyjęto, `404` nieznany adres, `413` za duża treść, `429` za
+  dużo prób, `503` spróbuj później.
+- Adres serwera bierze się z pola „Adres TentaFlow dla tej usługi”, a gdy jest
+  puste, z adresu logowania OAuth w „Ustawieniach”. Musi prowadzić do węzła, na
+  którym działa przepływ.
+
+## Gdy coś się nie uda
+
+- **Nie wiadomo, czy usługa przyjęła wywołanie** (przerwane POST bez odpowiedzi):
+  krok procesu staje i czeka na decyzję człowieka, sam niczego nie powtarza.
+- **Usługa odmówiła albo zadanie się nie udało:** krok zgłasza problem. Z włączonym
+  „Błąd usługi to też wynik” proces idzie dalej i sam decyduje na bramce.
+- **Usługa wyłączona albo bez hasła w trakcie czekania:** krok czeka dalej do limitu,
+  więc można to naprawić bez utraty zadania.
+
+## Czego jeszcze nie ma
+
+- Certyfikat klienta (mTLS), SOAP i WSDL.
+- Wysłanie treści zanonimizowanej: polityka ochrony danych nie zna jeszcze takiego
+  celu, więc blok odmawia i mówi dlaczego.

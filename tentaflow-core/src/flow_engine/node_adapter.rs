@@ -19,7 +19,7 @@ use super::dispatcher::{CallProvenance, FlowActor, FlowOrigin};
 use super::dispatchers::{
     AuditSink, Clock, ConversationHistoryStore, DocumentsDispatcher, EmbeddingsDispatcher,
     LlmDispatcher, MemoryStore, MetricsSink, PiiRulesStore, ProgressSink, PromptStore,
-    RerankDispatcher, SttDispatcher, TtsCleaningStore, TtsDispatcher, VisionDispatcher,
+    RerankDispatcher, SafeFailure, SttDispatcher, TtsCleaningStore, TtsDispatcher, VisionDispatcher,
 };
 use super::envelope::{FlowEnvelope, NodeInput, TokenUsage};
 use super::types::{FlowDataType, FlowNode};
@@ -651,6 +651,23 @@ impl PortSpec {
         }
     }
 }
+
+/// A failure the author of the flow may handle: with a branch wired to `port`
+/// the run goes on there with `envelope`, without one it ends with `failure`.
+#[derive(Debug)]
+pub struct PortFailure {
+    pub port: &'static str,
+    pub envelope: Box<FlowEnvelope>,
+    pub failure: SafeFailure,
+}
+
+impl std::fmt::Display for PortFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.failure.fmt(f)
+    }
+}
+
+impl std::error::Error for PortFailure {}
 
 #[async_trait]
 pub trait NodeAdapter: Send + Sync {

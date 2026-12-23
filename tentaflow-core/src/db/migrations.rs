@@ -1549,8 +1549,60 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  DELETE FROM settings WHERE key IN ('tls_cert_pem', 'tls_key_pem');",
             ),
         ),
+        (260, "external_services", MigrationStep::Sql(EXTERNAL_SERVICES)),
     ]
 }
+
+// external_services - foreign HTTP systems an administrator let the flows call. The configuration
+// is one JSON document (`tentaflow_protocol::ExternalServiceForm`), so another kind of service, login
+// or a client certificate needs no new column. The secrets stand apart, by name: they never travel
+// with the row.
+//
+// `external_waits` holds the calls that started a job in such a system and wait for its result,
+// so the wait of a process step outlives a restart. The callback token is stored only as a hash.
+const EXTERNAL_SERVICES: &str = r#"
+CREATE TABLE external_services (
+    service_id    TEXT PRIMARY KEY,
+    org_id        TEXT NOT NULL,
+    kind          TEXT NOT NULL,
+    config_json   TEXT NOT NULL,
+    created_by    TEXT,
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_external_services_org ON external_services(org_id);
+
+CREATE TABLE external_service_secrets (
+    service_id      TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    encrypted_value TEXT,
+    hlc_wall_ms     INTEGER NOT NULL,
+    hlc_logical     INTEGER NOT NULL,
+    hlc_node        TEXT NOT NULL,
+    updated_by      TEXT,
+    PRIMARY KEY (service_id, name)
+);
+
+CREATE TABLE external_waits (
+    invocation_id       TEXT PRIMARY KEY,
+    job_id              TEXT NOT NULL,
+    attempt             INTEGER NOT NULL,
+    org_id              TEXT NOT NULL,
+    service_id          TEXT NOT NULL,
+    kind                TEXT NOT NULL CHECK (kind IN ('poll', 'callback')),
+    state               TEXT NOT NULL CHECK (state IN ('starting', 'waiting', 'answered', 'done')),
+    plan_json           TEXT NOT NULL,
+    answer_json         TEXT,
+    callback_token_hash TEXT UNIQUE,
+    checks              INTEGER NOT NULL DEFAULT 0,
+    next_check_at_ms    INTEGER NOT NULL,
+    deadline_at_ms      INTEGER NOT NULL,
+    created_at_ms       INTEGER NOT NULL,
+    updated_at_ms       INTEGER NOT NULL
+);
+CREATE INDEX idx_external_waits_job ON external_waits(job_id);
+CREATE INDEX idx_external_waits_due ON external_waits(next_check_at_ms) WHERE state IN ('waiting', 'answered');
+"#;
 
 // relay_from_config_file - the base schema used to write the public relay into every new database,
 // where it won over config.toml. A value the schema wrote cannot be told from the
@@ -10399,6 +10451,18 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
              the start, never an integer id",
         ),
         t(
+            "external_services",
+            "created_by",
+            "created long after the v56 identity flip: free-text audit attribution \
+             of the creating user, no FK, never an integer id",
+        ),
+        t(
+            "external_service_secrets",
+            "updated_by",
+            "created long after the v56 identity flip: free-text audit attribution \
+             of the editing user, no FK, never an integer id",
+        ),
+        t(
             "service_sla_policies",
             "updated_by",
             "created by v211, long after the v56 identity flip: free-text audit attribution \
@@ -17060,6 +17124,7 @@ mod tests {
                 (250, "agent_result_sources".into()),
                 (251, "relay_from_config_file".into()),
                 (252, "drop_unused_tls_settings".into()),
+                (260, "external_services".into()),
             ]
         );
         conn.execute(
@@ -17191,7 +17256,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 252);
+        assert_eq!(head, 260);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17212,7 +17277,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 73);
+        assert_eq!(applied_after_179.len(), 74);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17277,6 +17342,7 @@ mod tests {
         assert_eq!(applied_after_179[70], "agent_result_sources");
         assert_eq!(applied_after_179[71], "relay_from_config_file");
         assert_eq!(applied_after_179[72], "drop_unused_tls_settings");
+        assert_eq!(applied_after_179[73], "external_services");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

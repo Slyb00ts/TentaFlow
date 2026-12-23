@@ -28,7 +28,9 @@ use crate::flow_engine::envelope::{
     GenPerf, LlmStreamChunk, NodeInput, TokenUsage, TraceStatus, TraceStep,
 };
 use crate::flow_engine::io_mapping;
-use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
+use crate::flow_engine::node_adapter::{
+    AdapterRegistry, ExecutionContext, NodeAdapter, PortFailure, UsageSink,
+};
 use crate::flow_engine::node_adapters::data_protection;
 use crate::flow_engine::types::{FlowEdge, FlowNode};
 use crate::flow_engine::dispatchers::progress::{StepInvocation, ProgressTurn};
@@ -1967,10 +1969,11 @@ pub(crate) fn node_timeout(node: &FlowNode) -> std::time::Duration {
 ///   tool, whose own blocks are bounded one by one, and the tools that wait
 ///   with a limit of their own. A search flow under a busy model outran 600 s
 ///   for the whole node and the agent lost an answer that was on its way.
+/// - `external_service` bounds each call and the wait for a later result.
 fn bounds_its_own_work(node_type: &str) -> bool {
     matches!(
         node_type,
-        "tentagraf_openie" | "tentagraf_build" | "tool_exec"
+        "tentagraf_openie" | "tentagraf_build" | "tool_exec" | "external_service"
     )
 }
 
@@ -2061,22 +2064,28 @@ fn uninspected(node: &FlowNode, error: anyhow::Error) -> anyhow::Error {
     .context(format!("{error:#}"))
 }
 
-/// What a refusal of data protection becomes. A branch wired to the port it names
-/// goes on with a case number and a reason code; without one the refusal stays an
-/// error, because nobody would answer for the content.
-fn refusal_or_case(
+/// What a failure the author can handle becomes. A branch wired to the port it
+/// names goes on: after a refusal of data protection with a case number and a
+/// reason code, after a [`PortFailure`] with the envelope the block prepared.
+/// Without such a branch it stays an error, because nobody would answer for it.
+fn handled_failure(
     compiled: &CompiledFlow,
     node: &FlowNode,
     error: anyhow::Error,
 ) -> Result<FlowEnvelope> {
+    let wired = |port: &str| {
+        compiled.definition.edges.iter().any(|edge| {
+            edge.from == node.id && edge.from_port == port && !edge.is_loop_back()
+        })
+    };
+    let error = match error.downcast::<PortFailure>() {
+        Ok(failure) if wired(failure.port) => return Ok(*failure.envelope),
+        Ok(failure) => return Err(failure.failure.into()),
+        Err(error) => error,
+    };
     let case = error
         .downcast_ref::<data_protection::Refusal>()
-        .filter(|_| node.node_type == data_protection::NODE_TYPE)
-        .filter(|refusal| {
-            compiled.definition.edges.iter().any(|edge| {
-                edge.from == node.id && edge.from_port == refusal.port && !edge.is_loop_back()
-            })
-        })
+        .filter(|refusal| node.node_type == data_protection::NODE_TYPE && wired(refusal.port))
         .map(data_protection::Refusal::case);
     case.ok_or(error)
 }
@@ -2104,7 +2113,7 @@ async fn run_node_io_inner(
     if !io_mapping::has_io_mapping(node) {
         let mut result = match adapter.execute(node, inputs, &ctx).await {
             Ok(result) => result,
-            Err(error) => refusal_or_case(compiled, node, error)?,
+            Err(error) => handled_failure(compiled, node, error)?,
         };
         mark_branch(node, &mut result, &ctx);
         return Ok(result);
@@ -2116,7 +2125,10 @@ async fn run_node_io_inner(
     let mut mapped_node = node.clone();
     mapped_node.config = overlaid_config;
 
-    let mut result = adapter.execute(&mapped_node, inputs, &ctx).await?;
+    let mut result = match adapter.execute(&mapped_node, inputs, &ctx).await {
+        Ok(result) => result,
+        Err(error) => handled_failure(compiled, node, error)?,
+    };
     mark_branch(node, &mut result, &ctx);
     io_mapping::apply_output_mapping(node, &mut result).map_err(|e| anyhow!(e))?;
     Ok(result)

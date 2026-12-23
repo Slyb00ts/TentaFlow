@@ -170,7 +170,7 @@ function tentaflowTemplates(options) {
       entry('flows', 'flow', flowNames.get(flow.flowId), flow.description || I18n.t('bpmn.palette_flow_hint'),
         { flowId: flow.flowId })),
     ...(options.serviceBlocks || []).map((block) => entry('blocks', block.nodeType === 'llm' ? 'brain'
-      : block.nodeType === 'pii_filter' ? 'filter' : 'sparkle',
+      : block.nodeType === 'pii_filter' ? 'filter' : block.nodeType === 'external_service' ? 'globe' : 'sparkle',
     localized(`bpmn.block_${block.nodeType}`, block.label),
     localized(`bpmn.block_${block.nodeType}_hint`, block.description),
     { implementation: { Block: { nodeType: block.nodeType, config: processBlockTemplate(block) } } })),
@@ -405,7 +405,8 @@ export function processNodeWarnings(node, blocks = []) {
 }
 
 export function processWarningText(node, key, blocks = []) {
-  return I18n.t(`bpmn.warning_${key}`, { names: processMissingSettings(node, blocks).join(', '),
+  const caption = (setting) => (setting === 'service_id' ? I18n.t('service_call.service') : setting);
+  return I18n.t(`bpmn.warning_${key}`, { names: processMissingSettings(node, blocks).map(caption).join(', '),
     origin: node.config?.implementation?.Unbound?.origin ?? '' });
 }
 

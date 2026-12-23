@@ -1935,6 +1935,24 @@ pub struct SharedSecretsSyncPayload {
     /// Absent from a peer built before it.
     #[serde(default)]
     pub s3_purged_instances: Vec<String>,
+    /// Login data of the external services flows call. Absent from a peer
+    /// built before it.
+    #[serde(default)]
+    pub external_service_secrets: Vec<ExternalServiceSecretEntry>,
+}
+
+/// One secret of one external service inside `SharedSecretsSyncPayload`, with
+/// the same rules as `BusBridgeSecretEntry`.
+#[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
+pub struct ExternalServiceSecretEntry {
+    pub service_id: String,
+    pub name: String,
+    pub hlc_wall_ms: i64,
+    pub hlc_logical: u32,
+    pub hlc_node: String,
+    pub cleared: bool,
+    #[serde(with = "serde_bytes")]
+    pub sealed: Vec<u8>,
 }
 
 /// One key of an S3 instance inside `SharedSecretsSyncPayload`: a KEK

@@ -5062,6 +5062,19 @@ tf-screen {
 .settings-tls .tls-body .form-hint { margin: 0; }
 .settings-tls .tls-files { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 
+/* Settings -> External services (modules/settings-services.js). */
+.settings-services { display: flex; flex-direction: column; gap: 16px; max-width: 860px; }
+.settings-services .form-hint { margin: 0; padding: 0; }
+.settings-services .svc-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.settings-services .svc-head h2 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
+.settings-services .svc-body { display: flex; flex-direction: column; gap: 16px; }
+.settings-services .svc-body:empty { display: none; }
+.settings-services .card-header + .card-body { padding-top: 12px; }
+.settings-services .svc-toggle { display: flex; align-items: flex-start; gap: 12px; }
+.settings-services .svc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-services .svc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.settings-services .svc-list li { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+
 /* Ustawienia -> Środowisko (ROADMAP Z12). */
 .settings-env { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
 .settings-env .card h3 { font-size: 14px; font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }

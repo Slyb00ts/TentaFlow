@@ -47,7 +47,7 @@ export function busConsumerChipStatus(state) {
  * The text of a refused flow save. The server's English message ends with
  * `[sa:<kind> <json>]` when it is a service-account refusal; this swaps it for
  * the localised `flows_config.sa_error.<kind>` string (node by its label, key by
- * its name) and drops the transport prefix. Anything else comes back as it was,
+ * its name; a block that calls a service gives a code of its own) and drops the transport prefix. Anything else comes back as it was,
  * minus the prefix.
  */
 export function explainServiceAccountError(message) {
@@ -63,7 +63,7 @@ export function explainServiceAccountError(message) {
   }
   // A block nobody named is cited by its type.
   if (params.node) params.node = getNodeName(params.node, params.node);
-  const key = `flows_config.sa_error.${kind}`;
+  const key = kind === 'external_service' ? `service_call.error.${params.code}` : `flows_config.sa_error.${kind}`;
   const localised = I18n.t(key, params);
   return localised && localised !== key ? localised : english;
 }

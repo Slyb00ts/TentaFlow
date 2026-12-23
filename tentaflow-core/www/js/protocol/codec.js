@@ -3198,6 +3198,15 @@ export const encode = {
     );
   },
 
+  /** MessageBody::ExternalServiceBody(<action>Request { fields }) - the services flows may call. */
+  externalServiceRequest(correlationId, { action, fields = {} }, sequence = 1) {
+    assertReady();
+    const body = requests.encodeExternalServiceRequest(action, camelToSnakePayload(fields));
+    return _wasm.encodeEnvelopeDirect(
+      BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body,
+    );
+  },
+
   eventsTreeRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeEventsTreeRequest(eventsFilter(payload), payload.parentRunId ?? null, payload.conversationRunId ?? null);

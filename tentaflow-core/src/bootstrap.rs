@@ -619,6 +619,12 @@ impl CoreNode {
             dispatcher.set_agent_service(agent_service);
             info!("FlowDispatcher: AgentService wpiety do slotu");
 
+            dispatcher.set_external_services(Arc::new(crate::external_services::ExternalServices::new(
+                db.clone(),
+                self.settings_cipher.clone(),
+                self.local_node_id.clone(),
+            )));
+
             // Runs left running/waiting by a previous process are interrupted;
             // a background run is a flow execution on this same dispatcher.
             match crate::agents::AgentRunManager::reap_interrupted_on_startup(db) {

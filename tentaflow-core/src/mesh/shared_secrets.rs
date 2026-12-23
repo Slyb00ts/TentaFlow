@@ -12,8 +12,8 @@
 
 use anyhow::Result;
 use tentaflow_protocol::mesh::{
-    BusBridgeSecretEntry, BusHashKeyEntry, S3InstanceKeyEntry, S3KeySecretEntry, SharedSecretEntry,
-    SharedSecretsSyncPayload,
+    BusBridgeSecretEntry, BusHashKeyEntry, ExternalServiceSecretEntry, S3InstanceKeyEntry,
+    S3KeySecretEntry, SharedSecretEntry, SharedSecretsSyncPayload,
 };
 use tracing::warn;
 use zeroize::Zeroizing;
@@ -143,6 +143,116 @@ fn bridge_secret_entries(
         });
     }
     Ok(out)
+}
+
+/// Binds a sealed secret of an external service to the service, the name and
+/// the version.
+fn external_service_seal_context(
+    service_id: &str,
+    name: &str,
+    hlc: &HybridLogicalTimestamp,
+) -> Vec<u8> {
+    format!(
+        "external-service-secret-seal|{service_id}|{name}|{}|{}|{}",
+        hlc.wall_time_ms, hlc.logical, hlc.node_id
+    )
+    .into_bytes()
+}
+
+/// The login data of external services. Every peer gets them: a flow may run on
+/// any node of the mesh.
+fn external_service_secret_entries(
+    security: &MeshSecurity,
+    peer_node_id: &str,
+) -> Result<Vec<ExternalServiceSecretEntry>> {
+    use crate::external_services::secret_context;
+    let mut out = Vec::new();
+    for row in repository::external_services::secrets_all(&security.db)? {
+        let sealed = match &row.encrypted_value {
+            None => Vec::new(),
+            Some(encrypted) => {
+                let opened = match security
+                    .settings_cipher()
+                    .decrypt_bound(encrypted, &secret_context(&row.service_id, &row.name))
+                {
+                    Ok(opened) if opened.bound => Zeroizing::new(opened.value),
+                    _ => {
+                        warn!(service = %row.service_id, "shared secrets: secret of an external service cannot be opened, not sent");
+                        continue;
+                    }
+                };
+                security.seal_for_peer(
+                    peer_node_id,
+                    &external_service_seal_context(&row.service_id, &row.name, &row.hlc),
+                    opened.as_bytes(),
+                )?
+            }
+        };
+        out.push(ExternalServiceSecretEntry {
+            service_id: row.service_id,
+            name: row.name,
+            hlc_wall_ms: row.hlc.wall_time_ms,
+            hlc_logical: row.hlc.logical,
+            hlc_node: row.hlc.node_id,
+            cleared: row.encrypted_value.is_none(),
+            sealed,
+        });
+    }
+    Ok(out)
+}
+
+/// Adopts the secret of a service this node knows, when it is newer than the
+/// held one and its version is not far ahead of the clock.
+fn adopt_external_service_secret(
+    security: &MeshSecurity,
+    sender_node_id: &str,
+    entry: ExternalServiceSecretEntry,
+    now_ms: i64,
+) -> Result<bool> {
+    use crate::external_services::secret_context;
+    if [&entry.service_id, &entry.name]
+        .iter()
+        .any(|id| id.is_empty() || id.len() > MAX_ORG_ID_BYTES)
+        || entry.hlc_wall_ms > now_ms + MAX_VERSION_LEAD_MS
+    {
+        return Ok(false);
+    }
+    let hlc = HybridLogicalTimestamp {
+        wall_time_ms: entry.hlc_wall_ms,
+        logical: entry.hlc_logical,
+        node_id: entry.hlc_node,
+    };
+    let encrypted_value = if entry.cleared {
+        None
+    } else {
+        let opened = Zeroizing::new(security.open_from_peer(
+            sender_node_id,
+            &external_service_seal_context(&entry.service_id, &entry.name, &hlc),
+            &entry.sealed,
+        )?);
+        let value = std::str::from_utf8(&opened)
+            .map_err(|_| anyhow::anyhow!("secret of an external service is not UTF-8"))?;
+        Some(
+            security
+                .settings_cipher()
+                .encrypt_bound(value, &secret_context(&entry.service_id, &entry.name))?,
+        )
+    };
+    let adopted = repository::external_services::adopt_secret(
+        &security.db,
+        &repository::external_services::DbExternalServiceSecret {
+            service_id: entry.service_id,
+            name: entry.name,
+            encrypted_value,
+            hlc: hlc.clone(),
+            updated_by: None,
+        },
+    )?;
+    if adopted {
+        // A later local write is stamped above the adopted version.
+        crate::sync::runtime::observe_core_hlc(&hlc);
+    }
+    Ok(adopted)
 }
 
 /// Binds a sealed S3 key secret to its instance, organization and key.
@@ -582,7 +692,15 @@ pub fn build_for_peer(
             Vec::new()
         }
     };
+    let external_service_secrets = match external_service_secret_entries(security, peer_node_id) {
+        Ok(entries) => entries,
+        Err(e) => {
+            warn!(peer = %peer_node_id, "shared secrets: external service secrets not sent: {e}");
+            Vec::new()
+        }
+    };
     Ok((!entries.is_empty()
+        || !external_service_secrets.is_empty()
         || !bus_hash_keys.is_empty()
         || !bus_bridge_secrets.is_empty()
         || !s3_key_secrets.is_empty()
@@ -595,6 +713,7 @@ pub fn build_for_peer(
         s3_key_secrets,
         s3_instance_keys,
         s3_purged_instances,
+        external_service_secrets,
     }))
 }
 
@@ -633,8 +752,8 @@ fn s3_purged_instances(security: &MeshSecurity, peer_node_id: &str) -> Result<Ve
     Ok(ids)
 }
 
-/// Only the bridge secrets, S3 key secrets and S3 instance keys
-/// `peer_node_id` may hold, for the periodic anti-entropy push (the fleet
+/// Only the bridge secrets, S3 key secrets, S3 instance keys and external
+/// service secrets `peer_node_id` may hold, for the periodic anti-entropy push (the fleet
 /// secrets and hash keys travel on connect and on change). `None` when there
 /// is nothing to send.
 pub fn build_bridge_secrets_for_peer(
@@ -645,7 +764,9 @@ pub fn build_bridge_secrets_for_peer(
     let s3_key_secrets = s3_key_secret_entries(security, peer_node_id)?;
     let s3_instance_keys = s3_instance_key_entries(security, peer_node_id)?;
     let s3_purged_instances = s3_purged_instances(security, peer_node_id)?;
+    let external_service_secrets = external_service_secret_entries(security, peer_node_id)?;
     Ok((!bus_bridge_secrets.is_empty()
+        || !external_service_secrets.is_empty()
         || !s3_key_secrets.is_empty()
         || !s3_instance_keys.is_empty()
         || !s3_purged_instances.is_empty())
@@ -656,6 +777,7 @@ pub fn build_bridge_secrets_for_peer(
         s3_key_secrets,
         s3_instance_keys,
         s3_purged_instances,
+        external_service_secrets,
     }))
 }
 
@@ -763,6 +885,13 @@ pub fn ingest(
             Ok(true) => adopted += 1,
             Ok(false) => {}
             Err(e) => warn!(peer = %sender_node_id, "shared secrets: bridge secret: {e}"),
+        }
+    }
+    for entry in payload.external_service_secrets {
+        match adopt_external_service_secret(security, sender_node_id, entry, now_ms) {
+            Ok(true) => adopted += 1,
+            Ok(false) => {}
+            Err(e) => warn!(peer = %sender_node_id, "shared secrets: external service: {e}"),
         }
     }
     for entry in payload.s3_key_secrets {
@@ -922,6 +1051,44 @@ mod tests {
 
     fn now_ms() -> i64 {
         crate::mesh::proto_conv::now_unix_ms()
+    }
+
+    #[test]
+    fn the_login_of_an_external_service_reaches_a_peer_that_knows_the_service() {
+        use crate::external_services::ExternalServices;
+        use repository::external_services as services;
+        use tentaflow_protocol::{ExternalServiceForm, ExternalServiceLogin};
+
+        let (sender, receiver) = (node(), node());
+        trust(&sender, &receiver, true);
+        trust(&receiver, &sender, true);
+        let sender_id = sender.ed25519_public_key_hex();
+        let receiver_id = receiver.ed25519_public_key_hex();
+        let of = |node: &MeshSecurity, id: &str| {
+            let cipher = node.settings_cipher().clone();
+            ExternalServices::new(node.db.clone(), cipher, id.to_string())
+        };
+        let form = ExternalServiceForm {
+            name: "Laboratorium".into(),
+            base_url: "https://lab.example.com/api".into(),
+            login: ExternalServiceLogin::Bearer,
+            enabled: true,
+            ..Default::default()
+        };
+        let org = crate::services::org::DEFAULT_ORG_ID;
+        let id = of(&sender, &sender_id).save(org, None, 0, form, Some("s3cret-token"), "admin").unwrap();
+
+        let frame = || build_for_peer(&sender, &receiver_id).unwrap().expect("payload");
+        assert!(!format!("{:?}", frame()).contains("s3cret-token"));
+        ingest(&receiver, &sender_id, frame(), now_ms()).unwrap();
+        assert!(services::secret(&receiver.db, &id, "token").unwrap().is_none(), "unknown service");
+
+        let row = services::get(&sender.db, org, &id).unwrap().unwrap();
+        repository::with_writer_tx(&receiver.db, |tx| services::upsert_tx(tx, &row)).unwrap();
+        assert_eq!(ingest(&receiver, &sender_id, frame(), now_ms()).unwrap(), 1);
+        assert!(!of(&receiver, &receiver_id).detail(org, &id).unwrap().unwrap().secret_missing);
+        assert!(of(&receiver, &receiver_id).load(org, &id).is_ok(), "opens with the node's own key");
+        assert_eq!(ingest(&receiver, &sender_id, frame(), now_ms()).unwrap(), 0, "adopted once");
     }
 
     #[test]

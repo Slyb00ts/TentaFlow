@@ -120,6 +120,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Dodatek zainstalowany w wersji 0.6.0-beta nie uruchomi się po aktualizacji,
   dopóki nie klikniesz „Aktualizuj” na jego karcie w „Addons”. Własny dodatek
   z pliku ZIP zbuduj najpierw jeszcze raz z SDK tej wersji.
+- Migracja `external_services` dodaje listę usług zewnętrznych i zapis
+  czekania na ich wyniki. Jeśli przed TentaFlow stoi serwer pośredniczący,
+  przepuść przez niego `POST /v1/callbacks/`, gdy usługi mają same odsyłać wyniki.
 
 ### Sieć i certyfikat
 
@@ -309,6 +312,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Dodatki i przepływy
 
+- Nowy blok „Wywołaj usługę” łączy przepływy i procesy z cudzymi systemami REST.
+  Systemy dodaje administrator w „Ustawieniach” na zakładce „Usługi zewnętrzne”:
+  adres, logowanie (także OAuth2 client credentials), własny urząd certyfikatów
+  i osoby z prawem użycia. Na początku lista jest pusta. Blok ma osobne wyjście
+  na błąd, a na wynik zleconego zadania może poczekać: pyta o stan albo dostaje
+  wynik na jednorazowy adres `/v1/callbacks/…`. Krok procesu czeka także po
+  restarcie serwera. Opis: `docs/USLUGI_ZEWNETRZNE.md`.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,

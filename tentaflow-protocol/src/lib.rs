@@ -24,6 +24,7 @@ pub mod compliance;
 pub mod envelope;
 pub mod environment;
 pub mod events;
+pub mod external_services;
 pub mod features;
 pub mod legal;
 pub mod mesh;
@@ -108,6 +109,10 @@ pub use environment::{
 pub use events::{
     EventExecution, EventGroup, EventRowWire, EventsBrowseRequest, EventsBrowseResponse, EventsCursor, EventsPayload,
     EventsRunRequest, EventsRunResponse, EventsStepIoRequest, EventsStepIoResponse,
+};
+pub use external_services::{
+    ExternalServiceCheck, ExternalServiceDetail, ExternalServiceForm, ExternalServiceLogin,
+    ExternalServicePayload, ExternalServiceSecret, ExternalServiceSubject, ExternalServiceSummary,
 };
 pub use legal::{
     LegalAdminPayload, LegalDocumentGenerateRequest, LegalDocumentGenerateResponse,

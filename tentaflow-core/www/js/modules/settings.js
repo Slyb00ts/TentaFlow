@@ -5,7 +5,8 @@
 //       2) SSO / OIDC   - CRUD providerow SSO
 //       3) OAuth        - oauth_redirect_base_url
 //       4) TLS          - https certificate of the server (settings-tls.js)
-//       5) Dostępy zewnętrzne - hf_token, ngc_api_key, rejestry kontenerów
+//       5) External services - the systems flows may call (settings-services.js)
+//       6) Dostępy zewnętrzne - hf_token, ngc_api_key, rejestry kontenerów
 //      Wszystkie klucze bazy danych sa snake_case (tabela settings). Sekcja
 //      "Ogólne" filtruje klucze obslugiwane w dedykowanych zakladkach oraz
 //      klucze flow_*/speaker_*/voice_*/enrollment_* aby uniknac duplikacji.
@@ -21,6 +22,7 @@ import { TfWindow } from '/js/components/tf-window.js';
 import { speechSettings } from '/js/modules/ml-speech.js';
 import { renderMeshTab, bindMeshTab } from '/js/modules/settings-network.js';
 import { renderAlertCollectorsCard, bindAlertCollectorsCard, ALLOWLIST_SETTING } from '/js/modules/settings-alert-collectors.js';
+import { loadServicesTab, renderServicesTab, bindServicesTab } from '/js/modules/settings-services.js';
 import { loadTlsTab, renderTlsTab, bindTlsTab } from '/js/modules/settings-tls.js';
 import {
   loadEnvironmentTab,
@@ -101,6 +103,7 @@ const SettingsScreen = {
         <tf-tab id="sso" icon="users">${escapeHtml(I18n.t('settings.tab_sso'))}</tf-tab>
         <tf-tab id="oauth" icon="share">${escapeHtml(I18n.t('settings.tab_oauth'))}</tf-tab>
         <tf-tab id="tls" icon="lock">${escapeHtml(I18n.t('settings.tab_tls'))}</tf-tab>
+        <tf-tab id="services" icon="globe">${escapeHtml(I18n.t('settings.tab_services'))}</tf-tab>
         <tf-tab id="mesh" icon="network">${escapeHtml(I18n.t('settings.tab_mesh'))}</tf-tab>
         <tf-tab id="sync" icon="refresh">${escapeHtml(I18n.t('settings.sync_conflicts.tab'))}</tf-tab>
         <tf-tab id="speech-capture" icon="mic">ML Studio · Audio</tf-tab>
@@ -202,6 +205,7 @@ function renderTab() {
     case 'sso': host.innerHTML = renderSsoTab(); bindSsoTab(); break;
     case 'oauth': host.innerHTML = renderOauthTab(); bindOauthTab(); break;
     case 'tls': void showTlsTab(host); break;
+    case 'services': void showServicesTab(host); break;
     case 'mesh':
       host.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
       renderMeshTab().then((html) => {
@@ -233,6 +237,14 @@ async function showTlsTab(host) {
   if (currentTab !== 'tls') return;
   host.innerHTML = renderTlsTab();
   bindTlsTab(host);
+}
+
+async function showServicesTab(host) {
+  host.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
+  await loadServicesTab();
+  if (currentTab !== 'services') return;
+  host.innerHTML = renderServicesTab();
+  bindServicesTab(host);
 }
 
 // ==========================================================================

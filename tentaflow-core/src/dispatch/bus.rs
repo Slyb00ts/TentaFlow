@@ -4088,7 +4088,7 @@ fn require_key_maker(
 
 /// Sends the node's shared secrets, which include the organizations' hash
 /// keys, to the trusted peers now instead of at their next connect.
-fn push_shared_secrets(ctx: &HandlerContext) {
+pub(super) fn push_shared_secrets(ctx: &HandlerContext) {
     if let Some(mesh) = ctx.state.quic_mesh.clone() {
         tokio::spawn(async move { mesh.push_shared_secrets_to_trusted(None).await });
     }

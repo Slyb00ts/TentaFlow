@@ -15,6 +15,7 @@ import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-
 import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic.js';
 import { bindCondition, conditionForm } from '/js/modules/flows-builder/condition.js';
 import { celPath, knownFields, loadPatternFields, messageFields, messageOrigin, readMessageFields } from '/js/modules/flows-builder/message-fields.js';
+import { NODE_TYPE as SERVICE_CALL, mountServiceCall } from '/js/modules/flows-builder/service-call.js';
 import { bindProtection, fixedSetting, protectionForm, protectionMismatches, protectionPatch, protectionPort } from '/js/modules/flows-builder/data-protection.js';
 import { consumerLabel } from '/js/modules/tentabus/format.js';
 import '/js/components/tf-input.js';
@@ -690,8 +691,9 @@ export class FlowConfig {
         <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.agent_hint'))}</p>`
         : blockTask
         ? `<tf-select data-process="blockType" label="${escapeAttr(I18n.t('bpmn.block_type'))}" value="${escapeAttr(blockTask.nodeType)}" ${disabled}>${blocks.map((block) => `<option value="${escapeAttr(block.nodeType)}">${escapeHtml(processBlockLabel(block))}</option>`).join('')}${blocks.some((block) => block.nodeType === blockTask.nodeType) ? '' : `<option value="${escapeAttr(blockTask.nodeType)}" disabled>${escapeHtml(blockTask.nodeType)}</option>`}</tf-select>
-        ${textarea('blockConfig', 'block_config', JSON.stringify(blockTask.config, null, 2), 5)}
-        <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.block_hint'))}</p>`
+        ${blockTask.nodeType === SERVICE_CALL ? '<div data-role="service-call"></div>'
+    : `${textarea('blockConfig', 'block_config', JSON.stringify(blockTask.config, null, 2), 5)}
+        <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.block_hint'))}</p>`}`
         : tool
         ? `${input('addonId', 'tool_addon_id', tool.addonId)}${input('toolName', 'tool_name', tool.toolName)}
         <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.tool_hint'))}</p>`
@@ -1486,16 +1488,7 @@ export class FlowConfig {
         const valid = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
         if (valid) control.removeAttribute('error');
         else control.setAttribute('error', I18n.t('bpmn.block_config_invalid'));
-        if (valid) {
-          this.opts.onConfigChange(node.id, { implementation: { Block: {
-            ...node.config.implementation.Block, config: parsed } } });
-          const warning = this.root.querySelector('[data-service-warning="empty_setting"]');
-          const blocks = this.opts.processOptions.serviceBlocks;
-          if (warning) {
-            warning.hidden = !processNodeWarnings(node, blocks).includes('empty_setting');
-            warning.setAttribute('message', processWarningText(node, 'empty_setting', blocks));
-          }
-        }
+        if (valid) this._changeBlockConfig(node, parsed);
       } else if (key === 'addonId' || key === 'toolName') {
         this.opts.onConfigChange(node.id, { implementation: { AddonTool: {
           ...node.config.implementation.AddonTool, [key]: control.value } } });
@@ -1588,7 +1581,25 @@ export class FlowConfig {
     this.root.querySelector('[data-retry-growing]').hidden = !grown;
   }
 
+  _changeBlockConfig(node, config) {
+    this.opts.onConfigChange(node.id, { implementation: { Block: { ...node.config.implementation.Block, config } } });
+    const warning = this.root.querySelector('[data-service-warning="empty_setting"]');
+    const blocks = this.opts.processOptions.serviceBlocks;
+    warning.hidden = !processNodeWarnings(node, blocks).includes('empty_setting');
+    warning.setAttribute('message', processWarningText(node, 'empty_setting', blocks));
+  }
+
   _bindServiceTabs(node) {
+    const call = this.root.querySelector('[data-role="service-call"]');
+    if (call) {
+      const current = () => node.config.implementation.Block.config ?? {};
+      mountServiceCall(call, {
+        config: current,
+        change: (patch) => this._changeBlockConfig(node, { ...current(), ...patch }),
+        process: true,
+        readOnly: this.readOnly,
+      });
+    }
     const tabs = this.root.querySelector('[data-service-tabs]');
     tabs.addEventListener('change', (event) => {
       if (event.target !== tabs) return;
@@ -1881,6 +1892,7 @@ export class FlowConfig {
     if (n.type === 'data_protection') {
       return html + protectionForm(n.config, (key, def, needed) => this._renderField(key, { ...props[key], ...def }, n.config[key], needed));
     }
+    if (n.type === SERVICE_CALL) return `${html}<div data-role="service-call"></div>${MESSAGE_FIELDS}${this._technicalPreview()}`;
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
     const isCondition = n.type === 'condition' && !!props.operator;
@@ -1933,16 +1945,19 @@ export class FlowConfig {
         .map((text) => `<div class="fb-field-hint">${escapeHtml(text)}</div>`).join('');
     }
 
-    // Preview input/output
-    html += `
+    return html + this._technicalPreview();
+  }
+
+  _technicalPreview() {
+    const { label, type, config } = this.node;
+    return `
       <tf-disclosure label="${escapeAttr(I18n.t('bpmn.technical_details'))}">
         <div class="fb-field">
           <label class="fb-label">${escapeHtml(I18n.t('flows_config.preview_label'))}</label>
-          <div class="fb-config-preview">${this._jsonPreview({ label: n.label, type: n.type, config: n.config })}</div>
+          <div class="fb-config-preview">${this._jsonPreview({ label, type, config })}</div>
         </div>
       </tf-disclosure>
     `;
-    return html;
   }
 
   // `bus_consume` runs as a service account: its consumer group is that key's
@@ -2166,6 +2181,16 @@ export class FlowConfig {
           // The card on the canvas tells the state of the same profile.
           this.opts.getCanvas?.()._refreshReferenceRows();
           if (this.node === node && this.activeTab === 'config') this._renderBody();
+        },
+      });
+    }
+    const call = body.querySelector('[data-role="service-call"]');
+    if (call) {
+      mountServiceCall(call, {
+        config: () => node.config ?? {},
+        change: (patch) => {
+          this.opts.onConfigChange?.(node.id, patch);
+          this._refreshPreview();
         },
       });
     }

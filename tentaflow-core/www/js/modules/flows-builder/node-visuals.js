@@ -51,6 +51,7 @@ const TYPE_ICON = {
   workspace_context: 'terminal', patch_review: 'eye',
   exec_command: 'terminal', delegate_cli: 'bot',
   bus_consume: 'bus', bus_publish: 'bus', bus_transform: 'bus',
+  external_service: 'globe',
 };
 
 const CATEGORY_ICON = {

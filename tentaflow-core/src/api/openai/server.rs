@@ -5,11 +5,13 @@
 //       parsuje je, przekazuje do routera, i zwraca odpowiedzi.
 // =============================================================================
 
+use crate::api::callbacks::{handle_callback, masked_path, CallbackLimits};
 use crate::api::openai::types::*;
 use crate::auth::acl::Principal;
 use crate::config::ProtocolConfig;
 use crate::db::DbPool;
 use crate::error::{CoreError, Result};
+use crate::external_services::waits::CALLBACK_PATH;
 use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
 use crate::compliance::governance::material::Part;
 use crate::services::runtime::{context::ExecutionContext, executor::ModelRuntimeExecutor, protection::ImageInput};
@@ -436,7 +438,18 @@ pub async fn handle_request(
     let method = req.method();
     let path = req.uri().path();
 
-    debug!("{} {}", method, path);
+    let logged_path = masked_path(path);
+
+    debug!("{} {}", method, logged_path);
+
+    if method == hyper::Method::POST && path.starts_with(CALLBACK_PATH) {
+        let services = router.flow_dispatcher().and_then(|flows| flows.external_services());
+        let limits = CallbackLimits {
+            every_call: crate::api::rate_limit::callback_limiter(),
+            misses: crate::api::rate_limit::unknown_callback_limiter(),
+        };
+        return Ok(handle_callback(req, services, limits).await);
+    }
 
     if let Some(rejection) = reject_oversized_body(method, path, req.headers()) {
         return Ok(rejection);
@@ -595,11 +608,11 @@ pub async fn handle_request(
 
         // 404 Not Found
         _ => {
-            warn!("Nieznany endpoint: {} {}", method, path);
+            warn!("Nieznany endpoint: {} {}", method, logged_path);
             Ok(error_response(
                 StatusCode::NOT_FOUND,
                 "endpoint_not_found",
-                format!("Nieznany endpoint: {} {}", method, path),
+                format!("Nieznany endpoint: {} {}", method, logged_path),
             ))
         }
     };

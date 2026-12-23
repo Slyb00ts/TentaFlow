@@ -30,6 +30,9 @@ pub mod dashboard;
 pub mod bus_rest;
 pub mod bus_schema_rest;
 
+/// Results that other systems send to a one-time address.
+pub mod callbacks;
+
 pub mod unified_server;
 
 /// Per-installation HTTPS certificate generation and reuse.

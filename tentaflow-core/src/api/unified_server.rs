@@ -143,6 +143,9 @@ fn is_public_openai_path(path: &str) -> bool {
         || path == "/openapi.json"
         || path == "/docs"
         || path.starts_with("/docs/")
+        // The random address of a callback is its own proof; the system that
+        // calls it has no API key.
+        || path.starts_with(crate::external_services::waits::CALLBACK_PATH)
 }
 
 /// Uruchamia zunifikowany serwer HTTPS obslugujacy OpenAI API + Dashboard

@@ -9485,6 +9485,10 @@ pub enum MessageBody {
     // request its pages. Project content never traverses an addon instance.
     KnowledgeCbor(#[serde(with = "serde_bytes")] Vec<u8>),
     KnowledgeEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+    // ----- External services (Settings, "Usługi zewnętrzne") -----
+    // Appended at the END of the enum (ciborium tags by variant NAME). ONE
+    // variant for the family (request+response) in `ExternalServicePayload`.
+    ExternalServiceBody(crate::external_services::ExternalServicePayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

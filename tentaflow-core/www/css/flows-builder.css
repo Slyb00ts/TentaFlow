@@ -1044,8 +1044,11 @@
 .fb-policy-link { align-self: flex-start; font-size: 12px; color: var(--tf-accent-2, #818cf8); }
 /* A condition block: the comparison folds away while an expression decides. */
 .fb-condition-compare .tf-disclosure__body,
-.fb-condition-value { display: flex; flex-direction: column; gap: 14px; }
-.fb-condition-compare .tf-disclosure__body { margin-top: 10px; }
+.fb-condition-value,
+.fb-service-call,
+.fb-service-call .tf-disclosure__body { display: flex; flex-direction: column; gap: 14px; }
+.fb-condition-compare .tf-disclosure__body,
+.fb-service-call .tf-disclosure__body { margin-top: 10px; }
 .fb-condition-value:empty { display: none; }
 /* The banner lists one problem per line; a line break in its message is kept. */
 .fb-shell tf-alert[data-role="error"] .tf-alert-message { white-space: pre-line; }

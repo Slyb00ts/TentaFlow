@@ -534,6 +534,7 @@ export const requests = {
   encodeLegalDocumentsListRequest: (includeRevoked) => encode('LegalAdminBody', 'ListRequest', { include_revoked: includeRevoked }),
   encodeLegalDocumentGenerateRequest: (variant) => encode('LegalAdminBody', 'GenerateRequest', { variant }),
   encodeLegalDocumentRevokeRequest: (docId) => encode('LegalAdminBody', 'RevokeRequest', { doc_id: docId }),
+  encodeExternalServiceRequest: (action, fields) => encode('ExternalServiceBody', `${action}Request`, fields),
   encodeGovernanceRequest: (orgId, action) => encode('ComplianceAdminBody', 'GovernanceRequest', { org_id: orgId, action }),
   encodeComplianceDataCategoriesListRequest: () => encode('ComplianceAdminBody', 'ListDataCategoriesRequest', {}),
   encodeComplianceRetentionPoliciesListRequest: () => encode('ComplianceAdminBody', 'ListRetentionPoliciesRequest', {}),

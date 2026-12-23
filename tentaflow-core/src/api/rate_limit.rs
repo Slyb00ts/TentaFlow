@@ -251,6 +251,21 @@ pub fn invalid_signed_token_limiter() -> &'static Arc<RateLimiter> {
         .get_or_init(|| Arc::new(RateLimiter::new(invalid_signed_token_config())))
 }
 
+/// One-time callback addresses (`api/callbacks.rs`) use the same two stages, in
+/// buckets of their own: a burst of results must not slow down the images of
+/// the console.
+static CALLBACK_LIMITER: OnceLock<Arc<RateLimiter>> = OnceLock::new();
+static UNKNOWN_CALLBACK_LIMITER: OnceLock<Arc<RateLimiter>> = OnceLock::new();
+
+pub fn callback_limiter() -> &'static Arc<RateLimiter> {
+    CALLBACK_LIMITER.get_or_init(|| Arc::new(RateLimiter::new(RateLimitConfig::default())))
+}
+
+pub fn unknown_callback_limiter() -> &'static Arc<RateLimiter> {
+    UNKNOWN_CALLBACK_LIMITER
+        .get_or_init(|| Arc::new(RateLimiter::new(invalid_signed_token_config())))
+}
+
 // =============================================================================
 // Per-key rate limiter - keyed by API key uid (NOT IP)
 // =============================================================================

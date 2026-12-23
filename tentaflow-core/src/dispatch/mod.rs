@@ -42,6 +42,7 @@ pub mod collab;
 pub mod compliance_admin;
 pub mod environment;
 pub mod events_browser;
+pub mod external_services;
 pub mod handlers;
 pub mod legal_admin;
 pub mod maps;
@@ -467,6 +468,16 @@ fn is_sensitive_variant(body: &MessageBody) -> bool {
                 | tentaflow_protocol::s3::S3Payload::KeyBundleImportResponse { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportRequest { .. }
                 | tentaflow_protocol::s3::S3Payload::RemovedInstanceKeysExportResponse { .. }
+        )
+    ) {
+        return true;
+    }
+    // The password or key of an external service, on its way in.
+    if matches!(
+        body,
+        MessageBody::ExternalServiceBody(
+            tentaflow_protocol::ExternalServicePayload::SaveRequest { .. }
+                | tentaflow_protocol::ExternalServicePayload::CheckRequest { .. }
         )
     ) {
         return true;
@@ -3339,6 +3350,25 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::StatusResponse { .. } => "SlaStatusResponse",
                 S::BreachListRequest { .. } => "SlaBreachListRequest",
                 S::BreachListResponse { .. } => "SlaBreachListResponse",
+            }
+        }
+        MessageBody::ExternalServiceBody(p) => {
+            use tentaflow_protocol::ExternalServicePayload as P;
+            match p {
+                P::ListRequest {} => "ExternalServiceListRequest",
+                P::ListResponse { .. } => "ExternalServiceListResponse",
+                P::GetRequest { .. } => "ExternalServiceGetRequest",
+                P::GetResponse { .. } => "ExternalServiceGetResponse",
+                P::SaveRequest { .. } => "ExternalServiceSaveRequest",
+                P::SaveResponse { .. } => "ExternalServiceSaveResponse",
+                P::DeleteRequest { .. } => "ExternalServiceDeleteRequest",
+                P::DeleteResponse {} => "ExternalServiceDeleteResponse",
+                P::CheckRequest { .. } => "ExternalServiceCheckRequest",
+                P::CheckResponse { .. } => "ExternalServiceCheckResponse",
+                P::AccessSetRequest { .. } => "ExternalServiceAccessSetRequest",
+                P::AccessSetResponse { .. } => "ExternalServiceAccessSetResponse",
+                P::SubjectSearchRequest { .. } => "ExternalServiceSubjectSearchRequest",
+                P::SubjectSearchResponse { .. } => "ExternalServiceSubjectSearchResponse",
             }
         }
         MessageBody::S3Body(p) => {

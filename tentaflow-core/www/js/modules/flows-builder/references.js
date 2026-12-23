@@ -37,7 +37,7 @@ const CV_SEED_ALIASES = [
 // readable even when they are missing from the list.
 const ID_SOURCES = new Set([
   'agents', 'flows', 'prompts', 'document_purposes', 'knowledge_sources',
-  'bus_instances', 'bus_service_accounts',
+  'bus_instances', 'bus_service_accounts', 'external_services',
 ]);
 
 // Some adapters read a reference their params_schema does not declare
@@ -339,6 +339,11 @@ async function fetchOptions(source, category, load) {
     // key list is Admin-only and carries far more than a picker needs).
     const accounts = await ApiBinary.list('serviceAccountListRequest', { arrayKey: 'accounts' });
     return idOptions(accounts, (a) => ({ value: a.keyId, label: a.name }));
+  }
+  if (source === 'external_services') {
+    // Only the services the editing person may use; an administrator sees all.
+    const { services } = await ApiBinary.action('externalServiceRequest', { action: 'List', fields: {} });
+    return idOptions(services, (s) => ({ value: s.serviceId, label: s.name, inactive: !s.enabled, address: s.baseUrl }));
   }
   if (source === 'release_profiles') {
     // Where the protection policy lets anonymised data out. Only a person who

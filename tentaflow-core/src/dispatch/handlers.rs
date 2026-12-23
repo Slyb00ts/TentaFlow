@@ -194,9 +194,88 @@ fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), P
                 );
             }
         }
+        if let FlowSaveValidationError::ExternalServiceConfig { node_id, error } = &e {
+            if let Some(node) = parsed.nodes.iter().find(|n| &n.id == node_id) {
+                return external_service_refusal(
+                    ProtocolErrorCode::BadRequest,
+                    node,
+                    error.code,
+                    &error.name,
+                    &error.to_string(),
+                );
+            }
+        }
         rule_refusal(&parsed, &e)
             .unwrap_or_else(|| ProtocolError::bad_request(format!("flow validation failed: {e}")))
-    })
+    })?;
+    require_external_services(ctx, &parsed)
+}
+
+/// Every external service a flow calls must be one its author may use: a saved
+/// flow runs for other people too, and each run checks the right again.
+fn require_external_services(
+    ctx: &HandlerContext,
+    flow: &crate::flow_engine::types::FlowDefinition,
+) -> Result<(), ProtocolError> {
+    use crate::external_services::OpenError;
+    use crate::flow_engine::node_adapters::external_service::{Settings, NODE_TYPE};
+    let mut calls = flow.nodes.iter().filter(|node| node.node_type == NODE_TYPE).peekable();
+    if calls.peek().is_none() {
+        return Ok(());
+    }
+    let services = ctx
+        .state
+        .router
+        .flow_dispatcher()
+        .and_then(|dispatcher| dispatcher.external_services())
+        .ok_or_else(|| ProtocolError::internal("external_service.unavailable"))?;
+    let author = super::external_services::session_principal(ctx)?;
+    let org = ctx.org_context.as_ref().ok_or_else(|| {
+        ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
+    })?;
+    for node in calls {
+        let refused = |code: &str, name: &str, detail: &str| {
+            external_service_refusal(ProtocolErrorCode::BadRequest, node, code, name, detail)
+        };
+        let settings = Settings::parse(&node.config)
+            .map_err(|error| refused(error.code, &error.name, &error.to_string()))?;
+        let service = match services.open(&org.org_id, settings.service_id.trim(), Some(&author)) {
+            Ok(service) => service,
+            Err(OpenError::Denied | OpenError::NotFound) => {
+                let denied = OpenError::Denied.to_string();
+                return Err(external_service_refusal(
+                    ProtocolErrorCode::PolicyDenied, node, "denied", "", &denied,
+                ));
+            }
+            // A service that is switched off or lacks its login today can be put
+            // right without touching the flow.
+            Err(OpenError::Disabled | OpenError::SecretMissing) => continue,
+            Err(error) => return Err(refused("unavailable", "", &error.to_string())),
+        };
+        for name in settings.header_names() {
+            crate::external_services::client::message_header(&service.form.login, name, "x")
+                .map_err(|reason| refused("header", name, &format!("header {name}: {reason}")))?;
+        }
+    }
+    Ok(())
+}
+
+/// A "call a service" block refused at save. `code` says why in the words of the
+/// editor (`service_call.error.<code>`).
+fn external_service_refusal(
+    kind: ProtocolErrorCode,
+    node: &crate::flow_engine::types::FlowNode,
+    code: &str,
+    name: &str,
+    detail: &str,
+) -> ProtocolError {
+    let label = node_label(node);
+    sa_error(
+        kind,
+        "external_service",
+        serde_json::json!({"node": label, "code": code, "name": name}),
+        format!("flow validation failed: node '{label}': {detail}"),
+    )
 }
 
 /// A condition rule or an expression refused at save, with the block named by
