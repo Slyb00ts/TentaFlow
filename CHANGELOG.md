@@ -264,6 +264,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Zmiana ustawień celu iSCSI albo NVMe-oF nie odpina już dysku klientom,
   którzy z niego korzystają. Cel ma stan „aktywny” dopiero wtedy, gdy da się
   do niego zalogować. Okno nowego celu proponuje pulę, która jest na węźle.
+- Lista celów mówi prawdę zaraz po założeniu, zmianie i wznowieniu celu.
+  Wcześniej nowy cel, który już działał, miał jeszcze do 20 sekund „czeka na
+  zastosowanie”.
 
 ### TentaBus
 
