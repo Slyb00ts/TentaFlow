@@ -22,6 +22,7 @@ mod view;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub(crate) use deadlines::office_hours;
 pub use refusal::TaskRefusal;
 pub(crate) use resolve::OrgDay;
 pub(crate) use store::{answer_on, reader_sql, reads_instance_on, remind_on, StepBefore, TaskContext};
