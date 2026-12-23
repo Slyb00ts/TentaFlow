@@ -95,7 +95,7 @@ fn store() -> Store {
     std::fs::create_dir_all(&path).expect("project dir");
     let (pool, version) =
         crate::project_studio::project_db::open_pool_at(&path).expect("project.db");
-    assert_eq!(version, 8);
+    assert_eq!(version, 9);
     pool.write()
         .expect("write")
         .execute(

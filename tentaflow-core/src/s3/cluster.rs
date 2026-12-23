@@ -1366,7 +1366,7 @@ mod tests {
         let db = Arc::new(crate::db::Db::from_connection(conn));
         let dir = tempfile::tempdir().unwrap();
         crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
-        let settings = settings_in(dir.path(), "127.0.0.4:0");
+        let settings = settings_in(dir.path(), "127.0.0.1:0");
         repository::upsert_addon_config_value(
             &db,
             INSTANCE,

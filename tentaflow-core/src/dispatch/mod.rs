@@ -3615,9 +3615,14 @@ mod wire_name_guard {
     /// Names declared on the wire that no handler anywhere implements. Each one
     /// is a wire shape somebody added and nobody built - checked by grep, not
     /// assumed - and NOT a registration anybody forgot.
+    ///
+    /// `S3BoundRequest` is no shape of its own: a bound request goes by the name
+    /// of the one inside it, and this name is left for one bound twice, which
+    /// `dispatch::s3` refuses.
     const UNIMPLEMENTED_ON_THE_WIRE: &[&str] = &[
         "MeetingWakeWordRequest",
         "ContainerLogStreamRequest",
+        "S3BoundRequest",
     ];
 
     /// Every request name this node can utter must reach a handler.
