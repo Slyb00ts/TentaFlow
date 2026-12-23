@@ -3575,10 +3575,18 @@ fn mkdir(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Where a configfs link leads. The kernel answers `read_link` with a path
+/// RELATIVE to the link (`../../../../../../target/core/…`), whatever the link
+/// was made with, so that text names nothing from this process's own directory.
+#[cfg(unix)]
+fn link_target(link_path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(link_path).ok()
+}
+
 #[cfg(unix)]
 fn link(link_path: &Path, target: &Path) -> Result<(), String> {
-    if let Ok(existing) = std::fs::read_link(link_path) {
-        if existing == target {
+    if link_path.is_symlink() {
+        if link_target(link_path).is_some_and(|there| Some(there) == link_target(target)) {
             return Ok(());
         }
         std::fs::remove_file(link_path)
@@ -3590,7 +3598,12 @@ fn link(link_path: &Path, target: &Path) -> Result<(), String> {
             link_path.display(),
             target.display()
         )
-    })
+    })?;
+    // configfs answers `read_link` with a path relative to the link, whatever
+    // it was given; a plain directory tree has to be asked to do the same.
+    #[cfg(test)]
+    tests::emulate_link(link_path, target);
+    Ok(())
 }
 
 /// Runs a rendered plan. Returns the lines that have to reach the job log
@@ -3949,9 +3962,7 @@ fn tear_down_tpg(tpg: &Path, iqn: &str, log: &mut Vec<String>) -> TpgTeardown {
             if !entry.is_symlink() {
                 continue;
             }
-            if let Ok(dev) = std::fs::read_link(&entry) {
-                backstores.push(dev);
-            }
+            backstores.extend(link_target(&entry));
             let _ = std::fs::remove_file(&entry);
         }
         gone &= rmdir(&lun, log);
@@ -4281,9 +4292,7 @@ pub fn remove_nvmet(root: &Path, nqn: &str) -> Result<Vec<String>, String> {
 
     let mut hosts: Vec<PathBuf> = Vec::new();
     for allowed in entries(&sub.join("allowed_hosts")) {
-        if let Ok(host) = std::fs::read_link(&allowed) {
-            hosts.push(host);
-        }
+        hosts.extend(link_target(&allowed));
         let _ = std::fs::remove_file(&allowed);
     }
 
@@ -4906,7 +4915,7 @@ Address 127.0.0.1 TCP  StatSN: 0x3cded8e9\n";
         tree.attr(&format!("{tpg_rel}/enable"), "1\n");
         let mapped = tree.dir(&format!("{tpg_rel}/acls/{initiator}/lun_0"));
         let target_lun = tree.dir(&format!("{tpg_rel}/lun/lun_0"));
-        std::os::unix::fs::symlink(&target_lun, mapped.join("tentanas_vm_store_lun0")).expect("mapped link");
+        configfs_link(&target_lun, &mapped.join("tentanas_vm_store_lun0"));
         for group in ["attrib", "auth", "param", "fabric_statistics"] {
             tree.dir(&format!("{tpg_rel}/acls/{initiator}/{group}"));
         }
@@ -5017,6 +5026,24 @@ Address 127.0.0.1 TCP  StatSN: 0x3cded8e9\n";
         }
     }
 
+    /// A link the way the kernel shows it: the path from the link's own
+    /// directory up to the common root and down to the target.
+    fn configfs_link(target: &Path, link: &Path) {
+        let from = link.parent().expect("parent");
+        let shared = from.components().zip(target.components()).take_while(|(a, b)| a == b).count();
+        let mut shown: PathBuf = from.components().skip(shared).map(|_| "..").collect();
+        shown.extend(target.components().skip(shared));
+        std::os::unix::fs::symlink(shown, link).expect("link");
+    }
+
+    /// Rewrites a link just made the way configfs would show it.
+    pub(super) fn emulate_link(link: &Path, target: &Path) {
+        if CONFIGFS.with(|on| on.get()) {
+            std::fs::remove_file(link).expect("the plain link");
+            configfs_link(target, link);
+        }
+    }
+
     /// An OPEN target on the fake configfs, the way the product leaves one:
     /// `generate_node_acls = 1`, a LUN linked to a CONFIGURED backstore, a
     /// portal, and a marker standing for what configfs cannot show - the ACL
@@ -5053,7 +5080,7 @@ Address 127.0.0.1 TCP  StatSN: 0x3cded8e9\n";
         tree.attr(&format!("{tpg_rel}/enable"), "1\n");
         tree.attr(&format!("{tpg_rel}/dynamic_sessions"), "");
         let lun = tree.dir(&format!("{tpg_rel}/lun/lun_0"));
-        std::os::unix::fs::symlink(&dev, lun.join("tentanas_vm_store_lun0")).expect("lun link");
+        configfs_link(&dev, &lun.join("tentanas_vm_store_lun0"));
         tree.attr(&format!("{tpg_rel}/lun/lun_0/alua_tg_pt_gp"), "");
         tree.attr(&format!("{tpg_rel}/np/10.10.0.5:3260/iser"), "0\n");
         let cached = tree.0.join(format!("{tpg_rel}/cached_dynamic_acl_of_a_former_client"));
@@ -5079,9 +5106,39 @@ Address 127.0.0.1 TCP  StatSN: 0x3cded8e9\n";
         // LIO looks the group up by exactly what is written here: anything but
         // the bare name of a group the backstore has is ENODEV.
         assert_eq!(std::fs::read_to_string(tpg.join("lun/lun_0/alua_tg_pt_gp")).expect("group"), "tentanas_gp1");
+        // Applied again, it leaves the LUN alone: taking the link out and
+        // putting it back pulls the disk from under the client using it.
+        let made = || {
+            use std::os::unix::fs::MetadataExt;
+            let link = tpg.join("lun/lun_0/tentanas_vm_store_lun0").symlink_metadata().expect("LUN link");
+            (link.ino(), link.ctime(), link.ctime_nsec())
+        };
+        let before = made();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        execute_iscsi_apply(&node.0, &spec).expect("applied again");
+        assert_eq!(made(), before, "the link is the one the first apply made");
         remove_iscsi(&node.0, &spec.iqn).expect("removed");
         assert_eq!(child_dir_names(&node.0), ["core"], "the fabric directory goes with its last target");
         assert!(child_dir_names(&node.0.join("core")).is_empty(), "so does the backstore HBA");
+    }
+
+    /// The host object holds the client's key, so a removed target may not
+    /// leave it in the kernel - unless a second target allows the same host.
+    #[test]
+    fn a_removed_nvmet_target_takes_the_key_of_its_client_with_it() {
+        let node = TempTree::new("nvmet-remove");
+        let (own, shared) = ("nqn.2014-08.org.nvmexpress:uuid:own", "nqn.2014-08.org.nvmexpress:uuid:shared");
+        let subsystems = ["nqn.2026-09.local.tentaflow:helios.vm-a", "nqn.2026-09.local.tentaflow:helios.vm-b"];
+        for (subsystem, hosts) in [(subsystems[0], vec![own, shared]), (subsystems[1], vec![shared])] {
+            let allowed = node.dir(&format!("subsystems/{subsystem}/allowed_hosts"));
+            for host in hosts {
+                configfs_link(&node.dir(&format!("hosts/{host}")), &allowed.join(host));
+            }
+        }
+        remove_nvmet(&node.0, subsystems[0]).expect("removed");
+        assert_eq!(child_dir_names(&node.0.join("hosts")), [shared]);
+        remove_nvmet(&node.0, subsystems[1]).expect("removed");
+        assert!(child_dir_names(&node.0.join("hosts")).is_empty(), "nobody allows it any more");
     }
 
     /// Owner decision 2026-09-29 (critic wave 12, MINOR 1): an allowlisted
