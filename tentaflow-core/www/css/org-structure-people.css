@@ -1,0 +1,25 @@
+/* =============================================================================
+   org-structure-people.css - the circle of a person and the pill of a state.
+   Both stand in the page and in the cells of a tf-table, so this sheet is on
+   the page and is adopted into the shadow roots under #org-root as well.
+   ============================================================================= */
+
+.oc-av {
+  --tone: var(--tf-text-2);
+  display: inline-grid; place-items: center; flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: color-mix(in srgb, var(--tone) 22%, var(--tf-bg-3)) center / cover;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 30%, transparent); color: var(--tone); font-size: 10px; line-height: 1; font-weight: 800; letter-spacing: -.01em;
+}
+.oc-av.is-sm { width: 18px; height: 18px; font-size: 9px; }
+.oc-av.is-lg { width: 32px; height: 32px; font-size: 12px; }
+.oc-av.is-xl { width: 46px; height: 46px; font-size: 16px; }
+.oc-av.is-none { --tone: var(--tf-text-3); background: transparent; box-shadow: inset 0 0 0 1px var(--tf-border-hover); }
+.oc-av .icon { width: 55%; height: 55%; }
+.oc-av.is-t1 { --tone: #818cf8; } .oc-av.is-t2 { --tone: #60a5fa; } .oc-av.is-t3 { --tone: #34d399; } .oc-av.is-t4 { --tone: #fbbf24; }
+.oc-av.is-t5 { --tone: #a78bfa; } .oc-av.is-t6 { --tone: #f472b6; } .oc-av.is-t7 { --tone: #38bdf8; } .oc-av.is-t8 { --tone: #fb7185; }
+
+.os-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: var(--tf-bg-3); color: var(--tf-text-3); font-size: 11px; line-height: 1.45; font-weight: 700; white-space: nowrap; }
+.os-pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.os-pill.is-warn { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.os-pill.is-info { color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); }
+.os-pill.is-ok { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.os-pill.is-bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }

@@ -1,7 +1,7 @@
 [addon]
 id = "contacts"
 name = "Contacts"
-version = "0.1.4"
+version = "0.2.0"
 description = "Centralna baza firm, osób, zatrudnień i relacji dla CRM, Calendar, Billing, Activity i narzędzi AI."
 category = "crm"
 keywords = ["contacts", "crm", "firmy", "osoby", "relacje", "nip"]
@@ -33,8 +33,8 @@ risk = "high"
 
 [[permission]]
 id = "llm"
-display_name = "Analiza AI kontaktów"
-description = "Używa lokalnego LLM do ekstrakcji kontaktów i rekomendacji relacyjnych."
+display_name = "Narzędzia i analiza AI kontaktów"
+description = "Podpowiada firmy w polach innych aplikacji, udostępnia narzędzia agentom i używa lokalnego LLM do ekstrakcji kontaktów."
 risk = "medium"
 
 [[permission]]
@@ -62,6 +62,7 @@ title = "Contacts"
 icon = "users"
 description = "Firmy, osoby, relacje i mapy kont dla CRM."
 sort_order = 20
+layout = "workspace"
 
 [storage]
 sql = true
@@ -102,6 +103,24 @@ required = false
 name = "limit"
 param_type = "number"
 description = "Maksymalna liczba wyników."
+required = false
+
+[[tool]]
+id = "suggest_companies"
+display_name = "Podpowiedz firmę"
+description = "Podpowiada firmy do pola formularza innego dodatku: nazwa oraz NIP i miasto."
+keywords = ["contacts", "suggest", "firma"]
+
+[[tool.parameter]]
+name = "query"
+param_type = "string"
+description = "Początek nazwy albo NIP."
+required = false
+
+[[tool.parameter]]
+name = "limit"
+param_type = "number"
+description = "Maksymalna liczba podpowiedzi."
 required = false
 
 [[tool]]
@@ -301,3 +320,91 @@ name = "person_id"
 param_type = "string"
 description = "Identyfikator osoby."
 required = true
+
+# Checking a company before the first contract. Who checks what, and whose
+# approval a limit needs, comes from the bound process.
+[[process_form]]
+id = "company_check"
+name = "Company check"
+plural = "Company checks"
+create_label = "Check a new company"
+icon = "shield"
+title_field = "name"
+subtitle_field = "nip"
+amount_field = "requested_limit"
+visibility = "author"
+start = "create"
+columns = ["nip", "requested_limit"]
+create = ["name", "nip", "address_street", "address_city", "requested_limit"]
+
+[[process_form.section]]
+id = "live"
+name = "Work in progress"
+icon = "activity"
+comments = true
+field = [
+  { id = "next_step", name = "Next step", kind = "text" },
+]
+
+[[process_form.section]]
+id = "company"
+name = "Company"
+icon = "building"
+field = [
+  { id = "name", name = "Name", kind = "text", lookup = "contacts.suggest_companies" },
+  { id = "nip", name = "Tax ID", kind = "text" },
+  { id = "address_street", name = "Street", kind = "text" },
+  { id = "address_city", name = "City", kind = "text" },
+  { id = "requested_limit", name = "Requested limit", kind = "amount", unit = "zł" },
+]
+
+[[process_form.section]]
+id = "check"
+name = "Result of the check"
+icon = "search"
+field = [
+  { id = "vat_status", name = "VAT status", kind = "choice", options = ["active", "exempt", "unregistered"] },
+  { id = "findings", name = "Findings", kind = "long_text" },
+  { id = "check_files", name = "Documents", kind = "files" },
+]
+
+[[process_form.section]]
+id = "terms"
+name = "Terms of business"
+icon = "file-text"
+field = [
+  { id = "credit_limit", name = "Credit limit", kind = "amount", unit = "zł" },
+  { id = "payment_days", name = "Payment term", kind = "number", unit = "dni" },
+]
+
+[[process_form.stage]]
+id = "requested"
+name = "Requested"
+tone = "info"
+
+[[process_form.stage]]
+id = "checking"
+name = "Being checked"
+tone = "accent"
+
+[[process_form.stage]]
+id = "approval"
+name = "Approval"
+tone = "warn"
+
+[[process_form.stage]]
+id = "accepted"
+name = "Accepted"
+tone = "ok"
+closed = true
+
+[[process_form.stage]]
+id = "rejected"
+name = "Rejected"
+tone = "bad"
+closed = true
+
+[[process_form.action]]
+id = "withdraw"
+name = "Withdraw the check"
+icon = "close"

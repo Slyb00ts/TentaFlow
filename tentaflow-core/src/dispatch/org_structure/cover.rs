@@ -38,6 +38,7 @@ pub(super) fn dispatch(ctx: &HandlerContext, payload: &P) -> Result<MessageBody,
             at,
             include_past,
         } => person_cover(ctx, user_id.as_deref(), at.as_deref(), *include_past)?,
+        P::CoverRangeRequest { from, to } => cover_range(ctx, from, to)?,
         P::MemberListRequest {} => member_list(ctx)?,
         P::AvailabilityRequest { at } => availability_of(ctx, at.as_deref())?,
         P::EscalationChainRequest { user_id, scope, at } => {
@@ -169,15 +170,40 @@ fn person_cover(
     })
 }
 
+fn cover_range(ctx: &HandlerContext, from: &str, to: &str) -> Result<P, ProtocolError> {
+    let org = require_member(ctx)?;
+    let seen = privacy::cover_between(
+        &ctx.state.db,
+        &org.org_id,
+        &org.user_id,
+        org.has(PERM_ADMIN),
+        svc::validate::parse_date(from).map_err(read_error)?,
+        svc::validate::parse_date(to).map_err(read_error)?,
+    )
+    .map_err(read_error)?;
+    let names = names(ctx, org)?;
+    Ok(P::CoverRangeResponse {
+        today: fmt(seen.today),
+        absences: seen.absences.into_iter().map(absence_to_wire).collect(),
+        deputies: seen
+            .deputies
+            .into_iter()
+            .map(|d| deputy_to_wire(d, &names))
+            .collect(),
+    })
+}
+
 fn member_list(ctx: &HandlerContext) -> Result<P, ProtocolError> {
     let org = require_member(ctx)?;
+    let admin = org.has(PERM_ADMIN);
     let members = availability::active_members(&ctx.state.db, &org.org_id).map_err(read_error)?;
     Ok(P::MemberListResponse {
         members: members
             .into_iter()
-            .map(|(user_id, display_name)| cover::OrgPersonRef {
-                user_id,
-                display_name,
+            .map(|m| cover::OrgMemberRef {
+                email: m.email.filter(|_| admin || m.user_id == org.user_id),
+                user_id: m.user_id,
+                display_name: m.display_name,
             })
             .collect(),
     })

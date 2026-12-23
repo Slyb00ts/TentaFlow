@@ -18,6 +18,7 @@ pub mod host_functions;
 pub mod i18n;
 pub(crate) mod i18n_tables;
 pub mod install_steps;
+pub mod process_forms;
 pub(crate) mod knowledge;
 pub mod lifecycle;
 pub mod manifest;
@@ -249,6 +250,9 @@ pub struct AddonManifest {
     /// instance exists (native packages only; see `install_steps`).
     #[serde(default)]
     pub install_steps: Vec<install_steps::InstallStepSpec>,
+    /// `[[process_form]]` - forms a BPMN process may steer (`process_forms`).
+    #[serde(default)]
+    pub process_forms: Vec<process_forms::ProcessForm>,
     /// `[local_capabilities] declarations` - the `LocalAction` kinds the
     /// addon's panels may use ([B] §10.3.1). `None` = no table: every kind
     /// that needs no admin approval. See `permissions::approved_local_kinds`.

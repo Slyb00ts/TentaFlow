@@ -30,6 +30,8 @@
 //       variant="flush": bez ramki wrapa (karta hosta rysuje ramke), wiersze
 //       klikalne, na mobile tabela NIE zwija sie do kart - wrap przewija sie
 //       poziomo wewnatrz karty.
+//       variant="list": a list screen - roomy rows with a lead cell (icon, name,
+//       one line below), row actions on the right, cards on a phone.
 // Przyklad:
 //   const t = document.createElement('tf-table');
 //   t.innerHTML = '<tf-column key="name" label="Nazwa" sortable></tf-column>...';
@@ -1082,8 +1084,8 @@ class TfTable extends HTMLElement {
     if (density) classes.push(`tf-table--density-${density}`);
     if (this.hasAttribute('narrow')) classes.push('tf-table--narrow');
     this._table.className = classes.join(' ');
-    // `flush` also strips the wrap chrome (the host card draws the frame).
-    if (this._wrap) this._wrap.classList.toggle('tf-table-wrap--flush', variant === 'flush');
+    // `flush` also strips the wrap chrome (the host card draws the frame), `list` gives it up to the cards on a phone.
+    for (const name of ['flush', 'list']) this._wrap?.classList.toggle(`tf-table-wrap--${name}`, variant === name);
   }
 
   _sortedRows() {

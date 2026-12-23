@@ -67,6 +67,17 @@ pub struct OrgPersonRef {
     pub display_name: String,
 }
 
+/// A member of the organization. The e-mail is filled for an administrator and
+/// for the member's own row only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct OrgMemberRef {
+    pub user_id: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
 /// One person to ask. `via` is `holder`, `deputy_head` or `deputy`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct OrgEscalationStep {

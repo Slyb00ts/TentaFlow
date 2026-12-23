@@ -413,7 +413,7 @@ flow input/result) is `Value`/`CborMap`; Core converts it to JSON only at its ow
 the target cannot hold instead of coercing. Captured SQL write params still reach the Sync Ledger in the `{"$bytes"}` JSON form, so a
 non-finite REAL is refused on both the local and the storage-proxy path. `[[local_table]]` tables are
 never captured; one statement writing local and replicated tables is refused (`mixed_local_replicated`).
-Protocol `SCHEMA_VERSION` 35 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
+Protocol `SCHEMA_VERSION` 36 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
 each other on handshake; rebuild all mesh nodes together.
 
 ### Addon UI channel

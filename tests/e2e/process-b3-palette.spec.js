@@ -88,11 +88,9 @@ test.afterAll(async () => {
 
 async function openDesigner(page, { login = true } = {}) {
   if (login) await loginAsAdmin(page, { port: PORT });
-  await page.evaluate(async (id) => {
-    const { openFlowBuilder } = await import('/js/modules/flows-builder.js');
-    openFlowBuilder(id, { mode: 'bpmn' });
-  }, definitionId);
+  await page.evaluate((id) => { window.location.hash = `#/flow-builder?flowId=${encodeURIComponent(id)}&mode=bpmn`; }, definitionId);
   await expect(page.locator('.fb-canvas')).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: /^More elements/ }).click();
   await expect(page.locator('.fb-palette-category[data-cat="tentaflow"]')).toBeVisible({ timeout: 15000 });
 }
 
@@ -131,8 +129,6 @@ test('a flow, a block and an addon tool dropped from the palette survive save an
   await dragToCanvas(page, FLOW_NAME, 120, 150);
   await dragToCanvas(page, 'Language model', 360, 150);
   await dragToCanvas(page, 'search_notes', 600, 150);
-
-  await page.locator('[data-role="save"]').click();
 
   const stored = async () => page.evaluate(async (id) => {
     const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');

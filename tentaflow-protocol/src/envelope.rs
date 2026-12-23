@@ -328,7 +328,12 @@ mod serde_array64 {
 // in its inbox, so a mixed fleet is refused at connect. The browser messages
 // added with it (`AddonDocumentPayload::FileRead*`, the `file_store` field of
 // an upload chunk) are append-only and need no bump of their own.
-pub const SCHEMA_VERSION: u16 = 35;
+//
+// v36: the photos of people in the organization structure replicate as
+// `core.org_person_photo`, a resource kind a v35 node does not know and would
+// keep as a permanent conflict in its inbox; publishing a process requires a
+// `note`, which a v35 client does not send.
+pub const SCHEMA_VERSION: u16 = 36;
 
 // =============================================================================
 // Message kind discriminants

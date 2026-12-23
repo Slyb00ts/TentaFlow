@@ -69,6 +69,7 @@ impl HandoverProvider for PositionProvider {
                 project_name: None,
                 unit_name,
                 valid_to: assignment.valid_to.map(format_date),
+                share: Some(assignment.share),
                 action: Action::TransferOrEnd,
                 suggestion: cx
                     .advice
@@ -122,7 +123,7 @@ impl OrgProvider for PositionProvider {
                 position_id: assignment.position_id.clone(),
                 subject: Subject::User(taker.clone()),
                 kind: AssignmentType::Acting,
-                share: assignment.share,
+                share: item.share.unwrap_or(assignment.share),
                 is_primary: None,
                 valid_from: cx.date,
                 valid_to: assignment.valid_to,
@@ -213,6 +214,7 @@ impl HandoverProvider for DeputyProvider {
                 project_name: None,
                 unit_name: None,
                 valid_to: row.valid_to.map(format_date),
+                share: None,
                 action,
                 suggestion,
                 eligible,

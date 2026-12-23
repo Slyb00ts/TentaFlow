@@ -7,13 +7,13 @@ use quick_xml::events::Event;
 use quick_xml::name::{QName, ResolveResult};
 use quick_xml::{NsReader, XmlVersion};
 use tentaflow_protocol::processes::{
-    ActivityVerification, VerificationOnFailure, ProcessActivityIo, ProcessAssociation, ProcessBodyModeling,
+    ActivityVerification, VerificationOnFailure, ProcessActivityIo, ProcessApplication, ProcessAssociation, ProcessBodyModeling,
     ProcessCalendarPin, ProcessCallActivity, ProcessCallTarget, ProcessCallableReference,
     ProcessCollaboration, ProcessCoordinatorOutputIo, ProcessDataObject, ProcessDataObjectReference, ProcessDataStore,
     ProcessDataStoreReference, ProcessDiagnostic,
     ProcessDiagram, ProcessEdgeDiagram, ProcessErrorDeclaration, ProcessEscalationDeclaration,
-    ProcessExecutableProcess, ProcessInputAssociation, ProcessIoDataInput, ProcessIoDataOutput,
-    ProcessLane, ProcessLaneSet, ProcessLinkEventDefinition, ProcessMessageDeclaration,
+    ProcessExecutableProcess, ProcessFieldSpec, ProcessInputAssociation, ProcessIoDataInput,
+    ProcessIoDataOutput, ProcessLane, ProcessLaneSet, ProcessLinkEventDefinition, ProcessMessageDeclaration,
     ProcessMessageFlow,
     ProcessMessageTargetSpec, ProcessModel, ProcessModelingEdge, ProcessModelingShape,
     ProcessMultiInstanceInput, ProcessMultiInstanceMode, ProcessNode, ProcessNodeKind,
@@ -1401,6 +1401,49 @@ fn repeat_from_xml(element: &Element, target_namespace: &str) -> Result<Option<P
     }
 }
 
+/// A TentaFlow element that holds one value as JSON text. `owner_id` is the
+/// element an importer points at when the text is not that value.
+fn json_child<T: serde::de::DeserializeOwned>(
+    parent: &Element,
+    name: &str,
+    owner_id: &str,
+) -> Result<Option<T>> {
+    let Some(element) = parent.child(TF, name)? else {
+        return Ok(None);
+    };
+    element.attrs_only(&[])?;
+    ensure!(
+        element.children.is_empty(),
+        "{name} must contain JSON text at byte {}",
+        element.offset
+    );
+    serde_json::from_str(element.text.trim())
+        .map(Some)
+        .map_err(|error| {
+            XmlElementError {
+                message: format!("invalid {name} at byte {}: {error}", element.offset),
+                element_id: Some(owner_id.to_string()),
+                offset: element.offset,
+            }
+            .into()
+        })
+}
+
+/// The form fields and the application form belong to the whole model, so only
+/// the first process of a document may carry them.
+fn process_fields(
+    process: &Element,
+    process_id: &str,
+) -> Result<(Vec<ProcessFieldSpec>, Option<ProcessApplication>)> {
+    let Some(extension) = process.child(BPMN, "extensionElements")? else {
+        return Ok((Vec::new(), None));
+    };
+    Ok((
+        json_child(extension, "fields", process_id)?.unwrap_or_default(),
+        json_child(extension, "application", process_id)?,
+    ))
+}
+
 fn process_configuration(
     process: &Element,
     process_id: &str,
@@ -1419,6 +1462,8 @@ fn process_configuration(
         (TF, "timerTimezone"),
         (TF, "workCalendar"),
         (TF, "calendarPin"),
+        (TF, "fields"),
+        (TF, "application"),
     ])?;
     let timer_timezone = extension
         .child(TF, "timerTimezone")?
@@ -1461,44 +1506,8 @@ fn process_configuration(
         serde_json::from_str(variables.text.trim()).map_err(|error| invalid(error.to_string()))?;
     validate_variables(&value).map_err(|error| invalid(error.to_string()))?;
     let variables = serde_json::from_value(value).map_err(|error| invalid(error.to_string()))?;
-    let work_calendar = extension
-        .child(TF, "workCalendar")?
-        .map(|element| -> Result<ProcessWorkCalendar> {
-            element.attrs_only(&[])?;
-            ensure!(
-                element.children.is_empty(),
-                "workCalendar must contain JSON text at byte {}",
-                element.offset
-            );
-            serde_json::from_str::<ProcessWorkCalendar>(element.text.trim()).map_err(|error| {
-                XmlElementError {
-                    message: format!("invalid workCalendar at byte {}: {error}", element.offset),
-                    element_id: Some(process_id.to_string()),
-                    offset: element.offset,
-                }
-                .into()
-            })
-        })
-        .transpose()?;
-    let calendar_pin = extension
-        .child(TF, "calendarPin")?
-        .map(|element| -> Result<ProcessCalendarPin> {
-            element.attrs_only(&[])?;
-            ensure!(
-                element.children.is_empty(),
-                "calendarPin must contain JSON text at byte {}",
-                element.offset
-            );
-            serde_json::from_str::<ProcessCalendarPin>(element.text.trim()).map_err(|error| {
-                XmlElementError {
-                    message: format!("invalid calendarPin at byte {}: {error}", element.offset),
-                    element_id: Some(process_id.to_string()),
-                    offset: element.offset,
-                }
-                .into()
-            })
-        })
-        .transpose()?;
+    let work_calendar = json_child(extension, "workCalendar", process_id)?;
+    let calendar_pin = json_child(extension, "calendarPin", process_id)?;
     Ok((variables, timer_timezone, work_calendar, calendar_pin))
 }
 
@@ -2134,21 +2143,23 @@ fn node_from_xml(element: &Element, target_namespace: &str) -> Result<ProcessNod
             } else {
                 None
             };
-            let (assignee_user_id, output_mapping) = if let Some(user) = user {
+            let (assignee_user_id, output_mapping, work) = if let Some(user) = user {
                 user.attrs_only(&["assigneeUserId"])?;
-                user.children_only(&[(TF, "outputMapping")])?;
+                user.children_only(&[(TF, "outputMapping"), (TF, "work")])?;
                 (
                     user.attr("assigneeUserId")
                         .filter(|id| !id.is_empty())
                         .map(str::to_string),
                     mapping(user, "outputMapping")?,
+                    json_child(user, "work", &id)?,
                 )
             } else {
-                (None, BTreeMap::new())
+                (None, BTreeMap::new(), None)
             };
             ProcessNodeKind::UserTask {
                 assignee_user_id,
                 output_mapping,
+                work,
             }
         }
         "manualTask" => {
@@ -3575,6 +3586,10 @@ fn additional_process_from_xml(
     let process_id = process.required("id")?;
     let (variables, timer_timezone, work_calendar, calendar_pin) =
         process_configuration(process, &process_id)?;
+    ensure!(
+        process_fields(process, &process_id)? == (Vec::new(), None),
+        "form fields belong to the first process of the document, not to {process_id}"
+    );
     let (mut nodes, sequence_flows) = graph_from_xml(process, namespace)?;
     let owned_diagrams: Vec<_> = diagrams
         .iter()
@@ -3968,6 +3983,7 @@ fn model_from_tree(root: Element) -> Result<ProcessModel> {
             partition_body_diagram(body, &mut diagram);
         }
     }
+    let (fields, application) = process_fields(process, &process_id)?;
     let mut model = ProcessModel {
         schema_version: 1,
         process_id,
@@ -3988,6 +4004,8 @@ fn model_from_tree(root: Element) -> Result<ProcessModel> {
         modeling: body_modeling_from_xml(process, namespace)?,
         collaboration: None,
         data_stores,
+        fields,
+        application,
     };
     for process in processes.iter().skip(1) {
         model
@@ -4747,16 +4765,17 @@ fn write_graph(
             ProcessNodeKind::UserTask {
                 assignee_user_id,
                 output_mapping,
+                work,
             } => {
-                if assignee_user_id.is_none()
-                    && output_mapping.is_empty()
+                let has_user = assignee_user_id.is_some() || !output_mapping.is_empty() || work.is_some();
+                if !has_user
                     && node.repeat.is_none()
                     && node.activity_io.is_none()
                 {
                     xml.push_str("/>");
                 } else {
                     xml.push_str("><bpmn:extensionElements>");
-                    if assignee_user_id.is_some() || !output_mapping.is_empty() {
+                    if has_user {
                         xml.push_str("<tentaflow:user");
                         if let Some(id) = assignee_user_id {
                             xml.push_str(&format!(" assigneeUserId=\"{}\"", escaped(id)));
@@ -4766,6 +4785,12 @@ fn write_graph(
                             xml.push_str(&format!(
                                 "<tentaflow:outputMapping>{}</tentaflow:outputMapping>",
                                 escaped(&serde_json::to_string(output_mapping)?)
+                            ));
+                        }
+                        if let Some(work) = work {
+                            xml.push_str(&format!(
+                                "<tentaflow:work>{}</tentaflow:work>",
+                                escaped(&serde_json::to_string(work)?)
                             ));
                         }
                         xml.push_str("</tentaflow:user>");
@@ -5339,6 +5364,18 @@ pub fn export_xml(model: &ProcessModel) -> Result<String> {
             escaped(&serde_json::to_string(pin)?)
         ));
     }
+    if !model.fields.is_empty() {
+        xml.push_str(&format!(
+            "<tentaflow:fields>{}</tentaflow:fields>",
+            escaped(&serde_json::to_string(&model.fields)?)
+        ));
+    }
+    if let Some(application) = &model.application {
+        xml.push_str(&format!(
+            "<tentaflow:application>{}</tentaflow:application>",
+            escaped(&serde_json::to_string(application)?)
+        ));
+    }
     xml.push_str("</bpmn:extensionElements>");
     let mut used_ids = HashSet::from([model.process_id.clone()]);
     used_ids.extend(
@@ -5712,6 +5749,7 @@ mod tests {
             kind: ProcessNodeKind::UserTask {
                 assignee_user_id: None,
                 output_mapping: BTreeMap::new(),
+                work: None,
             },
         });
         model.nodes.push(ProcessNode {

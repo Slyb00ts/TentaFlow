@@ -218,6 +218,7 @@ Typy wejsc: `tentaflow-sdk-spec/src/protocol/export.rs`.
 | `on_knowledge_check` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` dla `[[knowledge_source]]` |
 | `on_collab_materialize` | `(in_ptr, in_len) -> i32` (tylko addon z `[[collab_store]]`) |
 | `on_collab_access` | `(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32` (tylko addon z `[[collab_store]]`) |
+| `on_process_record` | `(in_ptr, in_len) -> i32` (addon z `[[process_form]]`, sekcja 19) |
 | `tf_srv__<nazwa>` | `(args_ptr, args_len, out_ptr, out_cap, out_len_ptr) -> i32` (funkcja `#[server]`, nizej) |
 | `tf_auth__<nazwa>` | `(args_ptr, args_len) -> i32` (tylko funkcja z `mutates`, nizej) |
 
@@ -3627,3 +3628,53 @@ loop {
     tentaflow_sdk::bus_consume_commit(&consumer_id, &offsets)?;
 }
 ```
+
+---
+
+## 19. Rekordy formatek prowadzonych procesem
+
+Addon ogłasza formatkę w manifeście (`[[process_form]]`: sekcje, pola, etapy, przyciski). Rekordy trzyma Core, a kto
+co widzi, wypełnia i zatwierdza, ustawia proces BPMN. Addon tego nie decyduje i nie może obejść.
+Pełny opis: `docs/APP_FORMS_PLAN.md`. Ekran rekordów to komponent `ProcessRecords`
+(`docs/ADDON_UI_COMPONENT_CATALOG_v1.md`, tag `0x070D`).
+
+Funkcje nie wymagają uprawnienia w manifeście, bo addon może nazwać tylko własne formatki.
+
+### `process_record_put_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+`ProcessRecordPutInput {0: form_id, 1: external_key, 2: values}` -> `ProcessRecordPutOutput {0: record_id}`.
+Otwiera rekord dla obiektu addonu (`external_key`) w imieniu użytkownika wywołania. Dopóki rekord jest otwarty, kolejne
+wywołanie z tym samym kluczem zwraca ten sam rekord i niczego nie zmienia. Po końcu sprawy otwiera nowy.
+Wywołanie bez użytkownika (zadanie w tle, `on_event`) -> `Permission`.
+
+### `process_record_get_v1(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
+
+`ProcessRecordGetInput {0: form_id, 1: external_key}` -> `ProcessRecord`. Brak rekordu -> `NotFound`.
+
+### Eksport `on_process_record`
+
+Wejście: `ProcessRecord {0: form_id, 1: record_id, 2?: external_key, 3: title, 4: values, 5?: stage, 6: state,
+7: author, 8: revision}`. Core woła go po każdej zmianie rekordu, bez użytkownika. `0` = przyjęte, inny kod = Core
+ponowi później. Ten sam stan może przyjść dwa razy, a stany pośrednie mogą nie przyjść wcale, więc addon zapisuje stan,
+a nie różnicę. Addon bez tego eksportu nie dostaje rekordów i to nie jest błąd.
+
+### SDK
+
+```rust
+let record_id = tentaflow_sdk::process_record_put("company_check", &company_id, values)?;
+let record = tentaflow_sdk::process_record_get("company_check", &company_id)?; // Option<ProcessRecord>
+
+#[no_mangle]
+pub extern "C" fn on_process_record(ptr: i32, len: i32) -> i32 {
+    let Ok(record) = tentaflow_sdk::read_process_record(ptr, len) else { return 1 };
+    // zapis stanu po stronie addonu
+    0
+}
+```
+
+### Podpowiedzi z innego addonu
+
+Pole tekstowe z `lookup = "<pakiet>.<narzędzie>"` podpowiada wartości z narzędzia innego addonu. Narzędzie dostaje
+`{query, limit}` i odpowiada `{"suggestions": [{"value": "...", "hint": "..."}]}`. Wywołanie idzie z prawami osoby, która
+pisze, więc potrzebuje ona uprawnienia `llm` (narzędzia dodatku) i praw, z których korzysta samo narzędzie. Bez nich pole
+wypełnia się ręcznie, bez podpowiedzi.

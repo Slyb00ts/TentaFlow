@@ -1,4 +1,4 @@
-//! Replication of the eleven org-structure tables.
+//! Replication of the twelve org-structure tables.
 //!
 //! Every table is one row shape: a text primary key, `org_id`, and plain
 //! columns. That lets a single description of the columns drive all three
@@ -20,7 +20,7 @@ pub(crate) struct TableSpec {
     pub kind: Kind,
     pub table: &'static str,
     pub pk: &'static str,
-    /// Every column in the table, primary key included. Must match migrations 180 and 181.
+    /// Every column in the table, primary key included. Must match migrations 180, 181 and 245.
     pub columns: &'static [&'static str],
 }
 
@@ -28,7 +28,7 @@ pub(crate) const UNIT_TYPES: TableSpec = TableSpec {
     kind: Kind::OrgUnitType,
     table: "org_unit_types",
     pk: "id",
-    columns: &["id", "org_id", "name", "color", "icon"],
+    columns: &["id", "org_id", "name", "color", "icon", "sort_order"],
 };
 
 pub(crate) const UNITS: TableSpec = TableSpec {
@@ -47,6 +47,8 @@ pub(crate) const UNITS: TableSpec = TableSpec {
         "head_position_id",
         "valid_from",
         "valid_to",
+        "short_name",
+        "sort_order",
     ],
 };
 
@@ -66,6 +68,7 @@ pub(crate) const POSITIONS: TableSpec = TableSpec {
         "is_staff",
         "valid_from",
         "valid_to",
+        "sort_order",
     ],
 };
 
@@ -146,6 +149,8 @@ pub(crate) const CHANGE_SETS: TableSpec = TableSpec {
         "approver_user_id",
         "created_at_ms",
         "payload",
+        "note",
+        "reject_reason",
     ],
 };
 
@@ -181,7 +186,24 @@ pub(crate) const ABSENCES: TableSpec = TableSpec {
     ],
 };
 
-const ALL: [&TableSpec; 11] = [
+/// A photo is personal data of the person: one row per person, taken away with
+/// the membership (`repo::photo::remove_photo_tx`).
+pub(crate) const PERSON_PHOTOS: TableSpec = TableSpec {
+    kind: Kind::OrgPersonPhoto,
+    table: "org_person_photos",
+    pk: "id",
+    columns: &[
+        "id",
+        "org_id",
+        "user_id",
+        "external_person_id",
+        "image",
+        "rev",
+        "updated_by",
+    ],
+};
+
+const ALL: [&TableSpec; 12] = [
     &UNIT_TYPES,
     &UNITS,
     &POSITIONS,
@@ -193,6 +215,7 @@ const ALL: [&TableSpec; 11] = [
     &CHANGE_SETS,
     &DEPUTIES,
     &ABSENCES,
+    &PERSON_PHOTOS,
 ];
 
 pub(crate) fn all_specs() -> &'static [&'static TableSpec] {
@@ -317,6 +340,7 @@ fn references_of(table: &str) -> &'static [(&'static str, &'static str, &'static
             ("position_id", "org_positions", "position_id"),
             ("external_person_id", "org_external_persons", "id"),
         ],
+        "org_person_photos" => &[("external_person_id", "org_external_persons", "id")],
         _ => &[],
     }
 }

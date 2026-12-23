@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: modules/flows-builder/node-visuals.js
-// Opis: Jedno zrodlo ikony i koloru bloku Flow Buildera - uzywane przez palete
-//       i canvas, zeby ten sam blok wygladal tak samo w obu miejscach.
+// Opis: Jedno zrodlo ikony, grupy i koloru bloku Flow Buildera - uzywane przez
+//       panel blokow, plotno i ustawienia, zeby ten sam blok wygladal wszedzie tak samo.
 // =============================================================================
 
 // Backend nazywa ikony po swojemu (zestaw lucide), nasz sprite ma wlasne id.
@@ -36,7 +36,7 @@ const ICON_ALIAS = {
 // node_type -> ikona sprite. Trzymane dla blokow, ktorych ikona z backendu nie
 // oddaje roli bloku w flow (np. Code Studio wykonuje komendy w terminalu).
 const TYPE_ICON = {
-  trigger: 'bolt', start: 'bolt',
+  trigger: 'zap', start: 'zap', bpmn_call_activity: 'workflow',
   llm: 'brain', embeddings: 'sparkle', reranker: 'sparkle',
   stt: 'mic', tts: 'speaker',
   memory: 'database',
@@ -45,7 +45,7 @@ const TYPE_ICON = {
   condition: 'branch', switch: 'branch',
   template: 'code', transform: 'transform', router: 'transform',
   pii_filter: 'shield', tts_clean: 'shield',
-  output: 'arrow-out', end: 'arrow-out', activity_result: 'arrow-out',
+  output: 'arrow-right', end: 'arrow-right', activity_result: 'arrow-right',
   persist_turn: 'save',
   spawn: 'users', await_subagents: 'clock', subagent_status: 'chart-line', interval: 'clock',
   workspace_context: 'terminal', patch_review: 'eye',
@@ -54,63 +54,47 @@ const TYPE_ICON = {
 };
 
 const CATEGORY_ICON = {
-  trigger: 'bolt',
+  trigger: 'zap',
   service: 'chip',
   memory: 'database',
   transform: 'transform',
   logic: 'branch',
   filter: 'shield',
-  output: 'arrow-out',
+  output: 'arrow-right',
   other: 'puzzle',
   tentaflow: 'chip',
 };
 
-// node_type -> zmienna koloru. Bloki bez wlasnego wpisu biora kolor kategorii,
-// zeby rodzina (dokumenty, agenci, narzedzia) czytala sie jako jedna grupa.
-const TYPE_VAR = {
-  trigger: '--node-trigger', start: '--node-start', on_subagent_complete: '--node-trigger',
-  llm: '--node-llm', stt: '--node-stt', tts: '--node-tts',
-  memory: '--node-memory',
-  embeddings: '--node-embeddings', reranker: '--node-reranker',
-  condition: '--node-condition', switch: '--node-switch',
-  template: '--node-template', transform: '--node-transform',
-  pii_filter: '--node-pii_filter', tts_clean: '--node-tts_clean',
-  router: '--node-router', output: '--node-output', end: '--node-end', activity_result: '--node-output',
-  conversation_history: '--node-conversation_history',
-  session_context: '--node-session_context',
-  speaker_context: '--node-speaker_context',
-  memory_analyzer: '--node-memory_analyzer',
-  persist_turn: '--node-conversation_history',
-  spawn: '--node-spawn', await_subagents: '--node-spawn',
-  subagent_status: '--node-spawn', interval: '--node-spawn',
-  agent: '--node-agent', agent_context: '--node-agent', agent_router: '--node-agent',
-  delegate_cli: '--node-agent',
-  workspace_context: '--node-code_studio', patch_review: '--node-code_studio',
-  exec_command: '--node-code_studio',
-  ocr: '--node-document', ocr_pages: '--node-document',
-  page_detect: '--node-document', page_detect_pages: '--node-document',
-  vision_parse: '--node-document', vision_parse_pages: '--node-document',
-  document_parse: '--node-document', document_router: '--node-document',
-  document_merge: '--node-document', table_structure: '--node-document',
-  graphic_elements: '--node-document', pdf_rasterize: '--node-document',
-  excel_extract: '--node-transform', pptx_extract: '--node-transform',
-  word_extract: '--node-transform', text_extract: '--node-transform',
-  chunk: '--node-transform', compact_context: '--node-transform',
-  sentence_buffer: '--node-transform',
-  knowledge_search: '--node-rag', store: '--node-rag', embed_chunks: '--node-embeddings',
-  tool_exec: '--node-tools', ask_user: '--node-tools',
+// The groups of the block panel. A block without an entry of its own (one an
+// addon adds, a new one) goes by the category the server gives it.
+const GROUP_BLOCKS = {
+  trigger: ['trigger', 'start', 'on_subagent_complete', 'bus_consume'],
+  model: ['llm', 'vision_llm', 'stt', 'tts', 'embeddings', 'reranker', 'memory', 'memory_analyzer', 'tts_clean', 'pii_filter',
+    'vision_ocr', 'vision_classify', 'camera_verdict', 'camera_alert'],
+  agent: ['agent', 'agent_router', 'agent_context', 'spawn', 'await_subagents', 'subagent_status', 'delegate_cli', 'exec_command',
+    'workspace_context', 'patch_review', 'critic_gate', 'task_gate', 'tool_exec', 'ask_user'],
+  knowledge: ['knowledge_search', 'store', 'vector', 'chunk', 'embed_chunks', 'document_router', 'document_merge', 'document_parse',
+    'page_detect', 'page_detect_pages', 'graphic_elements', 'table_structure', 'ocr', 'ocr_pages', 'vision_parse', 'vision_parse_pages',
+    'pdf_rasterize', 'excel_extract', 'pptx_extract', 'word_extract', 'text_extract', 'tentagraf_openie', 'tentagraf_build',
+    'rag_query_seed', 'rag_subqueries', 'rag_accumulate', 'rag_followup', 'rag_finalize'],
+  transform: ['template', 'transform', 'router', 'sentence_buffer', 'conversation_history', 'session_context', 'speaker_context',
+    'compact_context', 'persist_turn', 'interval', 'bus_transform'],
+  logic: ['condition', 'switch', 'combine', 'map', 'loop', 'subflow', 'platform_switch'],
+  output: ['output', 'end', 'activity_result', 'flow_result', 'document_create', 'bus_publish'],
 };
+const GROUP_OF = new Map(Object.entries(GROUP_BLOCKS).flatMap(([group, types]) => types.map((type) => [type, group])));
+const CATEGORY_GROUP = { trigger: 'trigger', service: 'model', memory: 'transform', transform: 'transform', logic: 'logic', filter: 'model', output: 'output' };
+export const NODE_GROUPS = [...Object.keys(GROUP_BLOCKS), 'other'];
 
-const CATEGORY_VAR = {
-  trigger: '--node-cat-trigger',
-  service: '--node-cat-service',
-  memory: '--node-cat-memory',
-  transform: '--node-cat-transform',
-  logic: '--node-cat-logic',
-  filter: '--node-cat-filter',
-  output: '--node-cat-output',
-  other: '--node-cat-other',
-  tentaflow: '--node-cat-service',
+const GROUP_TONE = { trigger: 'success', model: 'accent', agent: 'info', knowledge: 'accent-2', transform: 'neutral', logic: 'warning', output: 'danger' };
+const PROCESS_TONE = {
+  bpmn_start: 'success', bpmn_timer_start: 'success', bpmn_message_start: 'success',
+  bpmn_end: 'danger', bpmn_error_end: 'danger', bpmn_terminate_end: 'danger',
+  bpmn_user_task: 'accent', bpmn_manual_task: 'warning', bpmn_service_task: 'info', bpmn_script_task: 'info',
+  bpmn_send_task: 'accent-2', bpmn_receive_task: 'accent-2', bpmn_sub_process: 'neutral', bpmn_call_activity: 'neutral',
+  bpmn_boundary_timer: 'warning', bpmn_boundary_message: 'warning', bpmn_boundary_error: 'warning', bpmn_boundary_escalation: 'warning',
+  bpmn_timer_catch: 'neutral', bpmn_exclusive_gateway: 'warning', bpmn_parallel_gateway: 'warning', bpmn_inclusive_gateway: 'warning',
+  bpmn_event_based_gateway: 'warning',
 };
 
 function spriteHas(id) {
@@ -131,7 +115,13 @@ export function nodeIconId(nodeType, templateIcon = '', category = '') {
   return spriteHas(cat) ? cat : 'puzzle';
 }
 
-/** Zmienna CSS koloru bloku (`--node-*`). */
-export function nodeColorVar(nodeType, category = '') {
-  return TYPE_VAR[nodeType] || CATEGORY_VAR[category] || '--node-cat-other';
+/** The group of the block panel a block belongs to. */
+export function nodeGroup(nodeType, category = '') {
+  return GROUP_OF.get(nodeType) ?? CATEGORY_GROUP[(category || '').toLowerCase()] ?? 'other';
 }
+
+/** CSS colour of a group of blocks. */
+export const nodeTone = (group) => `var(--fb-tone-${GROUP_TONE[group] ?? 'neutral'})`;
+
+/** CSS colour of a process element. */
+export const processTone = (nodeType) => `var(--fb-tone-${PROCESS_TONE[nodeType] ?? 'accent-2'})`;

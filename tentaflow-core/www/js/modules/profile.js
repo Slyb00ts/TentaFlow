@@ -6,7 +6,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { byId, escapeHtml, toast } from '/js/utils.js';
-import { userIdText } from '/js/modules/org-structure/tree.js';
+import { userIdText } from '/js/modules/org-structure/user-id.js';
 
 function sprite(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;

@@ -3,15 +3,17 @@
 //!
 //! `validate` holds the pure rules, `repo` the database layer that enforces
 //! them inside the write transaction, `replication` the sync plumbing shared by
-//! all eleven tables. `availability`, `escalation` and `privacy` answer who is
+//! all twelve tables. `availability`, `escalation` and `privacy` answer who is
 //! present, who is asked when somebody is not, and who may see what (WP9).
 
 pub mod availability;
 pub mod batch;
 pub mod change_set;
+pub mod draft;
 pub mod error;
 pub mod escalation;
 pub mod handover;
+pub mod hierarchy;
 pub mod history;
 pub mod import;
 pub mod nightly;
@@ -33,6 +35,8 @@ mod batch_tests;
 mod change_set_tests;
 #[cfg(test)]
 mod cover_tests;
+#[cfg(test)]
+mod hierarchy_tests;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]

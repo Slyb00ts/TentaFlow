@@ -33,6 +33,7 @@ mod change_set;
 mod cover;
 mod handover;
 mod history;
+mod import;
 
 use super::HandlerContext;
 use crate::services::org_structure as svc;
@@ -126,10 +127,20 @@ pub async fn org_structure_dispatch(
         P::AssignmentRequest { user_id, at } => assignment(ctx, user_id, at.as_deref())?,
         P::IntegrityReportRequest { at } => integrity_report(ctx, at.as_deref())?,
         P::RecomputeRequest {} => recompute(ctx)?,
-        P::ExportRequest { format, at } => export(ctx, *format, at.as_deref())?,
-        P::ImportDryRunRequest { .. }
-        | P::ImportApplyRequest { .. }
-        | P::ExportErrorsRequest { .. } => return import_dispatch(ctx, payload).await,
+        P::ExportRequest {
+            format,
+            at,
+            unit_id,
+        } => export(ctx, *format, at.as_deref(), unit_id.as_deref())?,
+        P::ImportDryRunRequest {
+            format,
+            bytes,
+            mode,
+            as_of,
+            resolutions,
+        } => {
+            return import::dry_run(ctx, *format, bytes, *mode, as_of.as_deref(), resolutions).await
+        }
         P::BatchRequest {
             ops,
             dry_run,
@@ -151,8 +162,10 @@ pub async fn org_structure_dispatch(
         | P::ChangeSetSubmitRequest { .. }
         | P::ChangeSetApproveRequest { .. }
         | P::ChangeSetWithdrawRequest { .. }
+        | P::ChangeSetRejectRequest { .. }
         | P::ChangeSetPreviewRequest { .. } => return change_set::dispatch(ctx, payload).await,
         P::CoverRequest { .. }
+        | P::CoverRangeRequest { .. }
         | P::MemberListRequest { .. }
         | P::AvailabilityRequest { .. }
         | P::EscalationChainRequest { .. }
@@ -170,8 +183,16 @@ pub async fn org_structure_dispatch(
         | P::HandoverApplyRequest { .. }
         | P::HandoverRetryRequest { .. }
         | P::HandoverPendingRequest { .. }
+        | P::HandoverCancelRequest { .. }
         | P::HandoverRecordsRequest { .. } => return handover::dispatch(ctx, payload).await,
-        P::CoverResponse { .. }
+        P::DraftGetRequest {} => draft(ctx)?,
+        P::DraftSaveRequest { payload } => save_draft(ctx, payload.as_deref())?,
+        P::PhotoListRequest { subjects } => photos(ctx, subjects)?,
+        P::PhotoSetRequest { subject, image } => set_photo(ctx, subject, image.as_deref())?,
+        P::DraftResponse { .. }
+        | P::PhotoListResponse { .. }
+        | P::CoverResponse { .. }
+        | P::CoverRangeResponse { .. }
         | P::MemberListResponse { .. }
         | P::AvailabilityResponse { .. }
         | P::EscalationChainResponse { .. }
@@ -245,7 +266,98 @@ fn structure(ctx: &HandlerContext, at: Option<&str>) -> Result<P, ProtocolError>
         import_max_file_bytes: file::MAX_FILE_BYTES as u32,
         import_max_rows: file::MAX_ROWS as u32,
         batch_max_ops: svc::batch::MAX_OPS as u32,
+        photos: svc::photo_refs(&ctx.state.db, &org.org_id)
+            .map_err(read_error)?
+            .into_iter()
+            .map(|p| wire::OrgPhotoRef {
+                subject: p.subject.into(),
+                rev: p.rev,
+            })
+            .collect(),
     })
+}
+
+fn draft(ctx: &HandlerContext) -> Result<P, ProtocolError> {
+    let org = require_admin(ctx)?;
+    let stored = svc::draft::read(&ctx.state.db, &org.org_id, &org.user_id).map_err(read_error)?;
+    Ok(match stored {
+        Some(draft) => P::DraftResponse {
+            payload: Some(draft.payload),
+            updated_at_ms: draft.updated_at_ms,
+        },
+        None => P::DraftResponse {
+            payload: None,
+            updated_at_ms: 0,
+        },
+    })
+}
+
+/// The answer carries no content: the screen has just sent it.
+fn save_draft(ctx: &HandlerContext, payload: Option<&str>) -> Result<P, ProtocolError> {
+    let org = require_admin(ctx)?;
+    let updated_at_ms =
+        svc::draft::write(&ctx.state.db, &org.org_id, &org.user_id, payload).map_err(read_error)?;
+    Ok(P::DraftResponse {
+        payload: None,
+        updated_at_ms,
+    })
+}
+
+fn photos(ctx: &HandlerContext, subjects: &[wire::OrgSubject]) -> Result<P, ProtocolError> {
+    let org = require_member(ctx)?;
+    let subjects: Vec<Subject> = subjects
+        .iter()
+        .take(svc::MAX_PHOTOS_PER_READ)
+        .cloned()
+        .map(Into::into)
+        .collect();
+    let photos = svc::photos_of(&ctx.state.db, &org.org_id, &subjects).map_err(read_error)?;
+    Ok(P::PhotoListResponse {
+        photos: photos
+            .into_iter()
+            .map(|p| wire::OrgPhoto {
+                subject: p.subject.into(),
+                rev: p.rev,
+                image: p.image,
+            })
+            .collect(),
+    })
+}
+
+/// A photo is the person's own; an administrator may set anybody's.
+fn set_photo(
+    ctx: &HandlerContext,
+    subject: &wire::OrgSubject,
+    image: Option<&[u8]>,
+) -> Result<P, ProtocolError> {
+    let org = require_member(ctx)?;
+    let own = matches!(subject, wire::OrgSubject::User(id) if *id == org.user_id);
+    if !own {
+        require_admin(ctx)?;
+    }
+    let write_ctx = WriteCtx {
+        org_id: &org.org_id,
+        actor_user_id: &org.user_id,
+        confirm_backdated: false,
+    };
+    match svc::set_photo(&ctx.state.db, &write_ctx, &subject.clone().into(), image) {
+        Ok(_) => {
+            publish(ctx, org, "org.photo_changed", json!({ "subject": subject }));
+            Ok(P::WriteResponse {
+                ok: true,
+                error: None,
+                warnings: Vec::new(),
+                result: Some(OrgWriteResult::Done),
+            })
+        }
+        Err(E::Db(detail)) => Err(db_error(detail)),
+        Err(e) => Ok(P::WriteResponse {
+            ok: false,
+            error: Some(op_error(&e)),
+            warnings: Vec::new(),
+            result: None,
+        }),
+    }
 }
 
 fn target_of(target: &wire::OrgTarget) -> Target {
@@ -419,6 +531,7 @@ fn export(
     ctx: &HandlerContext,
     format: wire::OrgFileFormat,
     at: Option<&str>,
+    unit_id: Option<&str>,
 ) -> Result<P, ProtocolError> {
     let org = require_member(ctx)?;
     let at = opt_day(at)?;
@@ -432,6 +545,7 @@ fn export(
         &org.org_id,
         format_of(format),
         at,
+        unit_id,
         org.has(PERM_ADMIN),
         file::columns::HeaderLanguage::of_preference(preferred.as_deref()),
     )
@@ -444,269 +558,6 @@ fn exported_file(file: file::export::ExportFile) -> P {
         file_name: file.file_name,
         mime: file.mime.to_string(),
         bytes: file.bytes,
-    }
-}
-
-/// A dry run, an apply and the error report are three views of one run of the
-/// file; the work is disk and CPU for seconds on a big file, so it runs off
-/// the async runtime.
-async fn import_dispatch(ctx: &HandlerContext, payload: &P) -> Result<MessageBody, ProtocolError> {
-    let org = require_admin(ctx)?;
-    let (
-        commit,
-        errors_only,
-        format,
-        bytes,
-        mode,
-        as_of,
-        confirm_backdated,
-        confirm_ended,
-        resolutions,
-    ) = match payload {
-        P::ImportDryRunRequest {
-            format,
-            bytes,
-            mode,
-            as_of,
-            confirm_backdated,
-            confirm_ended,
-            resolutions,
-        } => (
-            false,
-            false,
-            format,
-            bytes,
-            mode,
-            as_of,
-            confirm_backdated,
-            confirm_ended,
-            resolutions,
-        ),
-        P::ImportApplyRequest {
-            format,
-            bytes,
-            mode,
-            as_of,
-            confirm_backdated,
-            confirm_ended,
-            resolutions,
-        } => (
-            true,
-            false,
-            format,
-            bytes,
-            mode,
-            as_of,
-            confirm_backdated,
-            confirm_ended,
-            resolutions,
-        ),
-        P::ExportErrorsRequest {
-            format,
-            bytes,
-            mode,
-            as_of,
-            confirm_backdated,
-            confirm_ended,
-            resolutions,
-        } => (
-            false,
-            true,
-            format,
-            bytes,
-            mode,
-            as_of,
-            confirm_backdated,
-            confirm_ended,
-            resolutions,
-        ),
-        _ => return Err(ProtocolError::bad_request("not an import request")),
-    };
-    if resolutions.len() > file::MAX_RESOLUTIONS {
-        return Err(ProtocolError::bad_request(format!(
-            "more than {} decisions in one request",
-            file::MAX_RESOLUTIONS
-        )));
-    }
-    let as_of = opt_day(as_of.as_deref())?;
-    let format = format_of(*format);
-    let mode = match mode {
-        wire::OrgImportMode::Upsert => file::Mode::Upsert,
-        wire::OrgImportMode::Replace => file::Mode::Replace,
-    };
-    let resolutions: Vec<file::Resolution> = resolutions
-        .iter()
-        .map(|r| file::Resolution {
-            row: r.row,
-            login: r.login.clone(),
-            action: match r.action {
-                wire::OrgImportAction::UseSuggestedLogin => {
-                    file::ResolutionAction::UseSuggestedLogin
-                }
-                wire::OrgImportAction::LeaveVacant => file::ResolutionAction::LeaveVacant,
-                wire::OrgImportAction::SkipRow => file::ResolutionAction::SkipRow,
-            },
-        })
-        .collect();
-
-    let pool = ctx.state.db.clone();
-    let (org_id, user_id) = (org.org_id.clone(), org.user_id.clone());
-    let (bytes, confirm_backdated, confirm_ended) =
-        (bytes.clone(), *confirm_backdated, *confirm_ended);
-    let report = tokio::task::spawn_blocking(move || {
-        let write_ctx = WriteCtx {
-            org_id: &org_id,
-            actor_user_id: &user_id,
-            confirm_backdated,
-        };
-        file::run(
-            &pool,
-            &write_ctx,
-            &file::ImportRequest {
-                format,
-                bytes: &bytes,
-                mode,
-                as_of,
-                resolutions: &resolutions,
-                confirm_ended,
-            },
-            commit,
-        )
-    })
-    .await
-    .map_err(|e| db_error(format!("import task: {e}")))?
-    .map_err(read_error)?;
-
-    if errors_only {
-        if let Some(error) = &report.file_error {
-            return Err(ProtocolError::bad_request(error.to_string()));
-        }
-        let exported =
-            file::export::export_errors(&report.errors, report.as_of).map_err(read_error)?;
-        return Ok(MessageBody::OrgStructureBody(exported_file(exported)));
-    }
-    if report.applied {
-        // One event for the whole file: a listener that needs the details
-        // reads the structure, a per-row event would be thousands.
-        publish(
-            ctx,
-            org,
-            "org.structure_imported",
-            json!({
-                "mode": match report.mode { file::Mode::Upsert => "upsert", file::Mode::Replace => "replace" },
-                "as_of": fmt(report.as_of),
-                "counts": file::counts_json(&report.counts),
-            }),
-        );
-    }
-    Ok(MessageBody::OrgStructureBody(P::ImportReportResponse {
-        report: report_to_wire(report),
-    }))
-}
-
-fn issue_to_wire(issue: file::report::Issue) -> wire::OrgImportIssue {
-    wire::OrgImportIssue {
-        row: issue.row,
-        rows: issue.rows,
-        column: issue.column.map(|c| c.key().to_string()),
-        kind: issue.kind.code().to_string(),
-        value: issue.value,
-        message: issue.message,
-        suggestion: issue.suggestion,
-        suggestion_label: issue.suggestion_label,
-        code: issue.code.map(str::to_string),
-    }
-}
-
-fn report_to_wire(report: file::report::Report) -> wire::OrgImportReport {
-    use file::report::RowStatus;
-    let counts = report.counts;
-    wire::OrgImportReport {
-        mode: match report.mode {
-            file::Mode::Upsert => wire::OrgImportMode::Upsert,
-            file::Mode::Replace => wire::OrgImportMode::Replace,
-        },
-        as_of: fmt(report.as_of),
-        preview_at: fmt(report.preview_at),
-        applied: report.applied,
-        file_error: report.file_error.map(|error| wire::OrgOpError {
-            code: error.code().to_string(),
-            message: error.to_string(),
-            field: error.column().map(|c| c.key().to_string()),
-            ..Default::default()
-        }),
-        sheet: report.sheet,
-        ended: report
-            .ended
-            .into_iter()
-            .map(|e| wire::OrgImportEnded {
-                kind: e.kind.to_string(),
-                code: e.code,
-                name: e.name,
-                holders: e.holders,
-            })
-            .collect(),
-        max_file_bytes: file::MAX_FILE_BYTES as u32,
-        max_rows: file::MAX_ROWS as u32,
-        counts: wire::OrgImportCounts {
-            rows: counts.rows,
-            added: counts.added,
-            changed: counts.changed,
-            unchanged: counts.unchanged,
-            errors: counts.errors,
-            issues: counts.issues,
-            units_added: counts.units_added,
-            units_changed: counts.units_changed,
-            units_ended: counts.units_ended,
-            positions_added: counts.positions_added,
-            positions_changed: counts.positions_changed,
-            positions_ended: counts.positions_ended,
-            assignments_added: counts.assignments_added,
-            assignments_changed: counts.assignments_changed,
-            assignments_ended: counts.assignments_ended,
-        },
-        rows: report
-            .rows
-            .into_iter()
-            .map(|row| wire::OrgImportRow {
-                row: row.row,
-                status: match row.status {
-                    RowStatus::Added => wire::OrgImportRowStatus::Added,
-                    RowStatus::Changed => wire::OrgImportRowStatus::Changed,
-                    RowStatus::Unchanged => wire::OrgImportRowStatus::Unchanged,
-                    RowStatus::Error => wire::OrgImportRowStatus::Error,
-                },
-                effect: match row.effect {
-                    RowStatus::Added => wire::OrgImportRowStatus::Added,
-                    RowStatus::Changed => wire::OrgImportRowStatus::Changed,
-                    _ => wire::OrgImportRowStatus::Unchanged,
-                },
-                cells: row
-                    .cells
-                    .into_iter()
-                    .map(|(header, value)| wire::OrgImportCell { header, value })
-                    .collect(),
-                unit_code: row.unit_code,
-                position_code: row.position_code,
-                person: row.person,
-                changes: row
-                    .changes
-                    .into_iter()
-                    .map(|c| wire::OrgImportFieldChange {
-                        entity: c.entity.to_string(),
-                        field: c.field.to_string(),
-                        before: c.before,
-                        after: c.after,
-                    })
-                    .collect(),
-                unit_id: row.unit_id,
-                position_id: row.position_id,
-            })
-            .collect(),
-        errors: report.errors.into_iter().map(issue_to_wire).collect(),
-        warnings: report.warnings.into_iter().map(issue_to_wire).collect(),
-        preview: report.preview.map(Into::into),
-        preview_partial: report.preview_partial,
     }
 }
 
@@ -831,7 +682,7 @@ fn affected_subtree(
     ids
 }
 
-use svc::validate::{MAX_CODE_CHARS, MAX_NAME_CHARS};
+use svc::validate::{MAX_CODE_CHARS, MAX_NAME_CHARS, MAX_SHORT_NAME_CHARS};
 const MAX_NOTE_CHARS: usize = 1000;
 const MAX_DEPUTY_HEADS: usize = 20;
 
@@ -851,12 +702,24 @@ fn check_sizes(payload: &P) -> Result<(), E> {
     match payload {
         P::UnitTypeCreateRequest { name, .. } => check_len("name", Some(name), MAX_NAME_CHARS),
         P::UnitTypeUpdateRequest { name, .. } => check_len("name", name.as_deref(), MAX_NAME_CHARS),
-        P::UnitCreateRequest { name, code, .. } => {
+        P::UnitCreateRequest {
+            name,
+            code,
+            short_name,
+            ..
+        } => {
             check_len("name", Some(name), MAX_NAME_CHARS)?;
+            check_len("short_name", short_name.as_deref(), MAX_SHORT_NAME_CHARS)?;
             check_len("code", code.as_deref(), MAX_CODE_CHARS)
         }
-        P::UnitUpdateRequest { name, code, .. } => {
+        P::UnitUpdateRequest {
+            name,
+            code,
+            short_name,
+            ..
+        } => {
             check_len("name", name.as_deref(), MAX_NAME_CHARS)?;
+            check_len("short_name", short_name.as_deref(), MAX_SHORT_NAME_CHARS)?;
             check_len("code", code.as_deref(), MAX_CODE_CHARS)
         }
         P::PositionCreateRequest { name, code, .. } => {
@@ -932,6 +795,7 @@ fn to_op(payload: &P) -> Result<(Op, bool), E> {
             valid_from,
             valid_to,
             confirm_backdated,
+            short_name,
         } => (
             Op::UnitCreate(svc::NewUnit {
                 name: name.clone(),
@@ -939,6 +803,7 @@ fn to_op(payload: &P) -> Result<(Op, bool), E> {
                 type_id: type_id.clone(),
                 parent_unit_id: parent_unit_id.clone(),
                 color: color.clone(),
+                short_name: short_name.clone(),
                 valid_from: day(valid_from)?,
                 valid_to: opt_day_write(valid_to)?,
             }),
@@ -953,13 +818,15 @@ fn to_op(payload: &P) -> Result<(Op, bool), E> {
             clear,
             from,
             confirm_backdated,
+            short_name,
         } => {
-            let clear = clear_set(clear, &["code", "type_id", "color"])?;
+            let clear = clear_set(clear, &["code", "type_id", "color", "short_name"])?;
             let patch = svc::UnitPatch {
                 name: name.clone(),
                 code: tri("code", code, &clear)?,
                 type_id: tri("type_id", type_id, &clear)?,
                 color: tri("color", color, &clear)?,
+                short_name: tri("short_name", short_name, &clear)?,
             };
             (
                 Op::UnitUpdate {
@@ -1168,6 +1035,43 @@ fn to_op(payload: &P) -> Result<(Op, bool), E> {
             },
             *confirm_backdated,
         ),
+        P::PositionTransferRequest {
+            position_id,
+            unit_id,
+            from,
+            confirm_backdated,
+        } => (
+            Op::PositionTransfer {
+                position_id: position_id.clone(),
+                unit_id: unit_id.clone(),
+                from: day(from)?,
+            },
+            *confirm_backdated,
+        ),
+        P::FunctionalLineEndRequest {
+            position_id,
+            parent_position_id,
+            from,
+            confirm_backdated,
+        } => (
+            Op::FunctionalLineEnd {
+                position_id: position_id.clone(),
+                parent_position_id: parent_position_id.clone(),
+                from: day(from)?,
+            },
+            *confirm_backdated,
+        ),
+        P::OrderSetRequest { kind, ids } => (
+            Op::OrderSet {
+                kind: match kind {
+                    wire::OrgOrderKind::Unit => svc::OrderKind::Unit,
+                    wire::OrgOrderKind::Position => svc::OrderKind::Position,
+                    wire::OrgOrderKind::UnitType => svc::OrderKind::UnitType,
+                },
+                ids: ids.clone(),
+            },
+            false,
+        ),
         P::AssignmentEndRequest {
             assignment_id,
             from,
@@ -1316,6 +1220,46 @@ fn events_of(
                     "affected_position_ids": affected,
                 }),
             )]
+        }
+        P::PositionTransferRequest {
+            position_id,
+            unit_id,
+            from,
+            ..
+        } => {
+            let affected = day(from)
+                .map(|d| affected_subtree(ctx, &org.org_id, position_id, d))
+                .unwrap_or_default();
+            vec![
+                (
+                    "org.position_updated",
+                    json!({ "position_id": position_id, "unit_id": unit_id, "from": from }),
+                ),
+                (
+                    "org.reporting_line_changed",
+                    json!({
+                        "position_id": position_id,
+                        "from": from,
+                        "affected_position_ids": affected,
+                    }),
+                ),
+            ]
+        }
+        P::FunctionalLineEndRequest {
+            position_id,
+            parent_position_id,
+            from,
+            ..
+        } => vec![(
+            "org.functional_line_ended",
+            json!({
+                "position_id": position_id,
+                "parent_position_id": parent_position_id,
+                "from": from,
+            }),
+        )],
+        P::OrderSetRequest { kind, .. } => {
+            vec![("org.order_changed", json!({ "kind": kind }))]
         }
         P::PositionEndRequest {
             position_id, from, ..
@@ -1498,6 +1442,7 @@ fn op_error(e: &E) -> wire::OrgOpError {
         E::InvalidDate(_)
         | E::InvalidTimezone(_)
         | E::Duplicate { .. }
+        | E::CoverOverlap { .. }
         | E::NotPermitted(_)
         | E::Db(_) => {}
     }
@@ -1532,6 +1477,7 @@ fn unit_to_wire(unit: svc::Unit, deputy_head_position_ids: Vec<String>) -> wire:
         deputy_head_position_ids,
         valid_from: fmt(unit.valid_from),
         valid_to: unit.valid_to.map(fmt),
+        short_name: unit.short_name,
     }
 }
 
@@ -1558,6 +1504,7 @@ impl From<svc::Position> for wire::OrgPosition {
             functional_parent_position_ids: Vec::new(),
             is_head: false,
             is_vacant: false,
+            parent_is_default: false,
         }
     }
 }
@@ -1807,6 +1754,7 @@ impl From<svc::query::StructureView> for wire::OrgStructureView {
                     functional_parent_position_ids: p.functional_parent_position_ids,
                     is_head: p.is_head,
                     is_vacant: p.is_vacant,
+                    parent_is_default: p.parent_is_default,
                     ..p.position.into()
                 })
                 .collect(),
@@ -1871,9 +1819,7 @@ org_structure_handler_entry! {
     "OrgStructureTimezoneSetRequest" => "tentaflow_ws_handler_org_structure_timezone_set",
     "OrgStructureRecomputeRequest" => "tentaflow_ws_handler_org_structure_recompute",
     "OrgStructureImportDryRunRequest" => "tentaflow_ws_handler_org_structure_import_dry_run",
-    "OrgStructureImportApplyRequest" => "tentaflow_ws_handler_org_structure_import_apply",
     "OrgStructureExportRequest" => "tentaflow_ws_handler_org_structure_export",
-    "OrgStructureExportErrorsRequest" => "tentaflow_ws_handler_org_structure_export_errors",
     "OrgStructureBatchRequest" => "tentaflow_ws_handler_org_structure_batch",
     "OrgStructureHistoryListRequest" => "tentaflow_ws_handler_org_structure_history_list",
     "OrgStructureHistoryDiffRequest" => "tentaflow_ws_handler_org_structure_history_diff",
@@ -1882,6 +1828,7 @@ org_structure_handler_entry! {
     "OrgStructureChangeSetSaveRequest" => "tentaflow_ws_handler_org_structure_change_set_save",
     "OrgStructureChangeSetSubmitRequest" => "tentaflow_ws_handler_org_structure_change_set_submit",
     "OrgStructureChangeSetApproveRequest" => "tentaflow_ws_handler_org_structure_change_set_approve",
+    "OrgStructureChangeSetRejectRequest" => "tentaflow_ws_handler_org_structure_change_set_reject",
     "OrgStructureChangeSetWithdrawRequest" => "tentaflow_ws_handler_org_structure_change_set_withdraw",
     "OrgStructureChangeSetPreviewRequest" => "tentaflow_ws_handler_org_structure_change_set_preview",
     "OrgStructureCoverRequest" => "tentaflow_ws_handler_org_structure_cover",
@@ -1898,9 +1845,18 @@ org_structure_handler_entry! {
     "OrgStructureAbsenceAddRequest" => "tentaflow_ws_handler_org_structure_absence_add",
     "OrgStructureAbsenceUpdateRequest" => "tentaflow_ws_handler_org_structure_absence_update",
     "OrgStructureAbsenceDeleteRequest" => "tentaflow_ws_handler_org_structure_absence_delete",
+    "OrgStructurePositionTransferRequest" => "tentaflow_ws_handler_org_structure_position_transfer",
+    "OrgStructureFunctionalLineEndRequest" => "tentaflow_ws_handler_org_structure_functional_line_end",
+    "OrgStructureOrderSetRequest" => "tentaflow_ws_handler_org_structure_order_set",
+    "OrgStructureDraftGetRequest" => "tentaflow_ws_handler_org_structure_draft_get",
+    "OrgStructureDraftSaveRequest" => "tentaflow_ws_handler_org_structure_draft_save",
+    "OrgStructurePhotoListRequest" => "tentaflow_ws_handler_org_structure_photo_list",
+    "OrgStructurePhotoSetRequest" => "tentaflow_ws_handler_org_structure_photo_set",
+    "OrgStructureCoverRangeRequest" => "tentaflow_ws_handler_org_structure_cover_range",
     "OrgStructureHandoverListRequest" => "tentaflow_ws_handler_org_structure_handover_list",
     "OrgStructureHandoverApplyRequest" => "tentaflow_ws_handler_org_structure_handover_apply",
     "OrgStructureHandoverRetryRequest" => "tentaflow_ws_handler_org_structure_handover_retry",
+    "OrgStructureHandoverCancelRequest" => "tentaflow_ws_handler_org_structure_handover_cancel",
     "OrgStructureHandoverPendingRequest" => "tentaflow_ws_handler_org_structure_handover_pending",
     "OrgStructureHandoverRecordsRequest" => "tentaflow_ws_handler_org_structure_handover_records",
 }

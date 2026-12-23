@@ -1,5 +1,8 @@
 // ============ File: flows-builder/process-monitor.js - authorized process runs, human work and durable history ============
 
+import { openAssign, openTask } from '/js/modules/flows-builder/case-work.js';
+import { TaskDetails, courseHtml, dataHtml, stepHtml } from '/js/modules/flows-builder/case-view.js';
+import { peopleOptions } from '/js/modules/flows-builder/task-form.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
@@ -14,6 +17,7 @@ import '/js/components/tf-input.js';
 import '/js/components/tf-textarea.js';
 import '/js/components/tf-toggle.js';
 import '/js/components/tf-segmented.js';
+import '/js/components/tf-tabs.js';
 import { mountProcessDiagram, readInstanceModel } from './process-diagram.js';
 import { ATTENTION_PAGE, loadAttentionInstances } from './process-attention.js';
 import { focusFirstOf, replaceKeepingFocus } from './keep-focus.js';
@@ -22,6 +26,8 @@ import { retryAttemptsText, retryOffered, retryRefusal, retryWords } from './pro
 // Fired by an instance window after it changed the instance (cancel, retry), so a
 // list that is open reloads instead of showing the old state.
 const INSTANCE_CHANGED = 'tf:process-instance-changed';
+const CASE_WIDTH = 760;
+const CASE_DRAWING_WIDTH = 1240;
 const text = (key, values) => I18n.t(`bpmn.${key}`, values);
 const date = (ms, timeZone) => new Date(ms).toLocaleString(I18n.getLanguage(), timeZone ? { timeZone } : undefined);
 const tone = (status) => status === 'Completed' ? 'ok' : ['Incident', 'Error'].includes(status) ? 'err' : status === 'Cancelled' ? 'neutral' : 'info';
@@ -48,7 +54,7 @@ function readWindow(title, icon, width = 820) {
   win.setAttribute('min-width', '360');
   win.setAttribute('initial-x', 'center');
   win.setAttribute('initial-y', 'center');
-  win.classList.add('fb-process-window');
+  win.classList.add('fb-process-window', 'os-window');
   win.innerHTML = `<div slot="body" class="fb-process-content"><tf-alert data-error tone="danger" hidden></tf-alert><div data-content></div></div>`;
   document.body.appendChild(win);
   return win;
@@ -509,6 +515,7 @@ export async function openProcessInstances(definitionId = null, { attention: sta
     return button;
   };
   table.rowActionsKey = (row) => row.instanceId;
+  table.addEventListener('row-click', (event) => openProcessInstance(event.detail.row.instanceId));
   const row = (instance) => ({ ...instance, name: instance.definitionName,
     versionLabel: text('version_number', { version: instance.version }), statusLabel: processStatusLabel(instance.status), updated: date(instance.updatedAtMs) });
   async function load() {
@@ -552,14 +559,18 @@ export async function openProcessInstances(definitionId = null, { attention: sta
   return win;
 }
 
+const VIEWS = ['step', 'data', 'history', 'diagram', 'technical'];
+
 export async function openProcessInstance(instanceId, initial = null) {
-  const win = readWindow(text('instance'), 'play', 940);
+  const win = readWindow(text('instance'), 'briefcase', CASE_WIDTH);
   const host = win.querySelector('[data-content]');
   host.innerHTML = `<div data-summary></div>
-    <div class="fb-process-view" role="group" aria-label="${escapeAttr(text('diagram_view_label'))}"><tf-segmented data-view size="sm" value="list">
-      <option value="list">${escapeHtml(text('diagram_view_details'))}</option><option value="diagram">${escapeHtml(text('diagram_view_diagram'))}</option></tf-segmented></div>
+    <tf-tabs data-view variant="underline" value="step" aria-label="${escapeAttr(text('instance'))}">${VIEWS.map((id) => `<tf-tab id="${id}" label="${escapeAttr(text(`case_tab_${id}`))}"></tf-tab>`).join('')}</tf-tabs>
+    <div class="fb-case-view" data-pane="step"><section data-incidents></section><div data-step></div></div>
+    <div class="fb-case-view" data-pane="data" hidden></div>
+    <div class="fb-case-view" data-pane="history" hidden></div>
     <section class="fb-process-diagram" data-diagram hidden></section>
-    <div class="fb-process-lists" data-lists><section data-work></section><section data-incidents></section><section data-timer-section><h3>${escapeHtml(text('timers'))}</h3><div data-timers></div></section>
+    <div class="fb-process-lists" data-pane="technical" hidden><section data-work></section><section data-timer-section><h3>${escapeHtml(text('timers'))}</h3><div data-timers></div></section>
     <section data-calls><h3>${escapeHtml(text('calls'))}</h3><div data-call-rows></div></section>
     <section data-scopes><h3>${escapeHtml(text('scopes'))}</h3><div data-scope-rows></div><div data-scope-detail></div></section>
     <section data-repetition-groups><h3>${escapeHtml(text('repeat_groups'))}</h3><div data-repetition-group-rows></div></section>
@@ -569,8 +580,13 @@ export async function openProcessInstance(instanceId, initial = null) {
     <section data-outgoing><h3>${escapeHtml(text('outgoing_messages'))}</h3><div data-outgoing-rows></div></section>
     <div data-variables></div><section class="fb-process-history"><h3>${escapeHtml(text('history'))}</h3><ol data-events></ol>
       <tf-button variant="secondary" data-more>${escapeHtml(text('more_history'))}</tf-button></section></div>`;
+  const pane = (id) => host.querySelector(`[data-pane="${id}"]`);
+  const details = new TaskDetails(instanceId);
+  const told = [];
   let instance = initial;
   let renderedSnapshot = null;
+  let caseModel = null;
+  let casePeople = null;
   const attached = { key: '', names: null };
   let available = true;
   let readGeneration = 0;
@@ -620,6 +636,7 @@ export async function openProcessInstance(instanceId, initial = null) {
     try {
       const response = await ApiBinary.one('processHistoryRequest', { instanceId, afterSeq, limit: 50 });
       if (!win.isConnected) return;
+      told.push(...response.events.map((event) => ({ ...event, redacted: response.dataRedacted })));
       for (const event of response.events) {
         const item = document.createElement('li');
         item.dataset.processSeq = String(event.seq);
@@ -654,6 +671,7 @@ export async function openProcessInstance(instanceId, initial = null) {
       afterSeq = response.nextSeq;
       historyEnded = !response.hasMore;
       host.querySelector('[data-more]').hidden = historyEnded;
+      if (instance) renderCase();
     } catch (error) { showError(win, error); }
     finally { historyBusy = false; }
   }
@@ -689,7 +707,7 @@ export async function openProcessInstance(instanceId, initial = null) {
     retryAsking = true;
     try {
       const words = retryWords(incident);
-      const approved = await customElements.get('tf-window').confirm({ title: words.label, message: words.hint, confirmLabel: words.label });
+      const approved = await customElements.get('tf-window').confirm({ cls: 'os-window', title: words.label, message: words.hint, confirmLabel: words.label });
       if (!approved || !win.isConnected) return;
       const current = instance.incidents.find((candidate) => candidate.incidentId === incident.incidentId);
       if (!current || !retryOffered(current) || current.jobId !== incident.jobId || current.retry?.kind !== incident.retry?.kind || mutation) {
@@ -718,6 +736,7 @@ export async function openProcessInstance(instanceId, initial = null) {
       if (!win.isConnected) return;
       task = response.task;
     } catch (error) { showError(win, error); return; }
+    if (task.work) { openTask({ instanceId, userTaskId: task.userTaskId, onChanged: () => win.isConnected && refresh() }); return; }
     if (!task.canComplete || task.status !== 'Open') { await refresh(); return; }
     if (task.kind === 'Manual' && (typeof task.instructions !== 'string' || task.instructions.length === 0)) {
       showError(win, new Error(text('manual_instructions')));
@@ -731,7 +750,7 @@ export async function openProcessInstance(instanceId, initial = null) {
       instructions.innerHTML = `<tf-textarea readonly autogrow rows="3" label="${escapeAttr(text('manual_instructions'))}" value="${escapeAttr(task.instructions)}"></tf-textarea>`;
       const command = processCommand();
       const inputSection = activityInputsSection(task);
-      const workWindow = openFormWindow({ title: text('acknowledge_manual'), icon: 'check', subject: task.name,
+      const workWindow = openFormWindow({ cls: 'os-window', title: text('acknowledge_manual'), icon: 'check', subject: task.name,
         note: { text: text('manual_acknowledgment_notice') }, sections: [instructions, inputSection].filter(Boolean),
         submitLabel: text('acknowledge_manual'),
         canSubmit: () => available && win.isConnected && [instance.selectedUserTask, ...instance.userTasks]
@@ -761,7 +780,7 @@ export async function openProcessInstance(instanceId, initial = null) {
       <option value="">${escapeHtml(text('choose_review'))}</option><option value="true">${escapeHtml(text('approve_result'))}</option><option value="false">${escapeHtml(text('reject_result'))}</option></tf-select>`;
     const command = processCommand();
     const inputSection = activityInputsSection(task);
-    const workWindow = openFormWindow({ title: text(task.kind === 'Verification' ? 'verification_human' : 'complete_work'), icon: 'check', subject: task.name,
+    const workWindow = openFormWindow({ cls: 'os-window', title: text(task.kind === 'Verification' ? 'verification_human' : 'complete_work'), icon: 'check', subject: task.name,
       note: { text: text(task.kind === 'Verification' ? 'review_hint' : 'work_hint') },
       sections: [inputSection, originNote, outputs, approval].filter(Boolean), submitLabel: text('complete_work'),
       validate: () => task.kind === 'Verification' || validateJson(outputs),
@@ -803,8 +822,8 @@ export async function openProcessInstance(instanceId, initial = null) {
   function renderPageControls(container, name) {
     container.querySelector('[data-page-controls]')?.remove();
     const info = instance.pages[name];
-    // An empty list has nothing to page through, and its section is hidden with it.
-    if (!info.total && info.offset === 0) return;
+    // A list that fits on one page has nothing to page through.
+    if (!info.hasMore && info.offset === 0) return;
     const controls = document.createElement('div');
     controls.className = 'fb-process-page';
     controls.dataset.pageControls = name;
@@ -909,11 +928,11 @@ export async function openProcessInstance(instanceId, initial = null) {
   function render() {
     if (!win.isConnected) return;
     renderedSnapshot = JSON.stringify(instance);
-    host.querySelector('[data-summary]').innerHTML = `<div class="fb-process-summary"><h2>${escapeHtml(instance.definitionName)}</h2>
-      <tf-chip status="${tone(instance.status)}">${escapeHtml(processStatusLabel(instance.status))}</tf-chip>
-      <span>${escapeHtml(text('version_number', { version: instance.version }))}</span>
+    host.querySelector('[data-summary]').innerHTML = `<div class="fb-process-summary"><h2>${escapeHtml(instance.definitionName)}</h2><span class="fb-process-state">
+      <tf-chip variant="soft" dot status="${tone(instance.status)}">${escapeHtml(processStatusLabel(instance.status))}</tf-chip>
+      <span>${escapeHtml(text('version_number', { version: instance.version }))}</span></span>
       ${instance.canSendMessage && instance.messageNames.length ? `<tf-button variant="secondary" icon="mail" data-send-instance>${escapeHtml(text('send_message'))}</tf-button>` : ''}
-      ${instance.canCancel ? `<tf-button variant="danger" icon="x" data-cancel>${escapeHtml(text('cancel_instance'))}</tf-button>` : ''}</div>`;
+      ${instance.canCancel ? `<tf-button variant="secondary" icon="cancel" data-cancel>${escapeHtml(text('cancel_instance'))}</tf-button>` : ''}</div>`;
     host.querySelector('[data-send-instance]')?.addEventListener('click', () => openProcessMessageSend({ Catch: { definitionId: instance.definitionId, instanceId, subscriptionId: null } }, instance.messageNames, () => refresh()));
     if (instance.terminalError) {
       const detail = document.createElement('section');
@@ -925,7 +944,7 @@ export async function openProcessInstance(instanceId, initial = null) {
       host.querySelector('[data-summary]').append(detail);
     }
     host.querySelector('[data-cancel]')?.addEventListener('click', async () => {
-      const approved = await customElements.get('tf-window').confirm({ title: text('cancel_instance'), message: text('cancel_hint'), danger: true, confirmLabel: text('cancel_instance') });
+      const approved = await customElements.get('tf-window').confirm({ cls: 'os-window', title: text('cancel_instance'), message: text('cancel_hint'), danger: true, confirmLabel: text('cancel_instance') });
       if (approved && win.isConnected) await applyMutation('processInstanceCancelRequest', { instanceId, expectedRevision: instance.revision }, cancelCommand);
     });
     const work = host.querySelector('[data-work]');
@@ -1111,6 +1130,27 @@ export async function openProcessInstance(instanceId, initial = null) {
       }
     }
     diagram?.changed();
+    renderCase();
+    void readCase();
+  }
+
+  function renderCase() {
+    const step = host.querySelector('[data-step]');
+    replaceKeepingFocus(step, () => { step.innerHTML = stepHtml(instance, details); });
+    pane('data').innerHTML = dataHtml(instance, caseModel, casePeople);
+    pane('history').innerHTML = courseHtml(told, details, (event) => (event.redacted ? text('event_redacted', { node: event.nodeName || text('element_unavailable') }) : processEventText(event)), !historyEnded);
+  }
+
+  // The people of the tasks and the names of the fields come from requests of their own.
+  async function readCase() {
+    try {
+      const { model } = await readInstanceModel(instanceId, instance.version);
+      const people = model.fields?.some((field) => ['People', 'Unit'].includes(field.kind)) ? await peopleOptions() : null;
+      const first = caseModel !== model;
+      caseModel = model;
+      casePeople = people;
+      if ((await details.read(instance.userTasks) || first) && win.isConnected) renderCase();
+    } catch (error) { showError(win, error); }
   }
 
   async function refresh() {
@@ -1132,33 +1172,40 @@ export async function openProcessInstance(instanceId, initial = null) {
     }
     finally { refreshing = false; }
   }
-  const viewStore = 'tentaflow.process.instance.view';
-  function showView(view, { remember = true } = {}) {
+  function showView(view) {
     const picker = host.querySelector('[data-view]');
-    if (picker.value !== view) picker.value = view;
-    host.querySelector('[data-lists]').hidden = view === 'diagram';
-    if (view === 'diagram') diagram.show();
-    else diagram.hide();
-    if (!remember) return;
-    try { localStorage.setItem(viewStore, view); } catch (_) { /* storage can be blocked; the choice then lasts one window */ }
+    if (picker.getAttribute('value') !== view) picker.setAttribute('value', view);
+    for (const part of host.querySelectorAll('[data-pane]')) part.hidden = part.dataset.pane !== view;
+    // A drawing of a whole process needs the room that text does not.
+    win.setAttribute('width', String(view === 'diagram' ? CASE_DRAWING_WIDTH : CASE_WIDTH));
+    if (view === 'diagram') diagram?.show();
+    else diagram?.hide();
   }
+  host.querySelector('[data-view]').addEventListener('change', (event) => { if (event.target.matches('[data-view]')) showView(event.detail.value); });
+  host.addEventListener('click', (event) => {
+    const act = event.target.closest('[data-pane] [data-act]');
+    if (!act || act.hasAttribute('disabled')) return;
+    const task = instance.userTasks.find((entry) => entry.userTaskId === act.dataset.id);
+    const changed = () => { if (win.isConnected) refresh(); };
+    ({ 'more-history': () => loadHistory(),
+      'on-diagram': () => showView('diagram'),
+      task: () => (details.get(task.userTaskId) ? openTask({ instanceId, userTaskId: task.userTaskId, anchor: act, onChanged: changed }) : complete(task)),
+      assign: () => openAssign({ instanceId, userTaskId: task.userTaskId, name: task.name, list: details.get(task.userTaskId).assignable, anchor: act, onDone: changed }) })[act.dataset.act]?.();
+  });
   if (instance) render();
   else await refresh();
-  await loadHistory();
+  // The course is told from its latest event, so the first look reads it through; a very long one goes on by the button.
+  for (let page = 0, from = -1; page < 10 && !historyEnded && win.isConnected && afterSeq !== from; page += 1) { from = afterSeq; await loadHistory(); }
   if (!win.isConnected) return win;
   diagram = mountProcessDiagram(host.querySelector('[data-diagram]'), { instanceId, context: {
     instance: () => instance,
     openInstance: (id) => openProcessInstance(id),
-    inspectIncident: (incidentId) => { showView('list', { remember: false }); selectedIncidentId = incidentId; refresh(); },
+    inspectIncident: (incidentId) => { showView('step'); selectedIncidentId = incidentId; refresh(); },
     retryIncident: (incident) => retryIncident(incident),
     completeTask: (task) => complete(task),
-    showDetails: () => showView('list'),
+    showDetails: () => showView('step'),
     incidentText: (incident) => [incidentSentence(incident, instance.variablesRedacted), retryAttemptsText(incident)].filter(Boolean).join(' '),
   } });
-  host.querySelector('[data-view]').addEventListener('change', (event) => showView(event.detail.value));
-  let savedView = 'list';
-  try { savedView = localStorage.getItem(viewStore) === 'diagram' ? 'diagram' : 'list'; } catch (_) { /* default view */ }
-  if (savedView === 'diagram') showView('diagram', { remember: false });
   host.querySelector('[data-more]').addEventListener('click', loadHistory);
   const timer = setInterval(refresh, 3000);
   win.addEventListener('closed', () => {
@@ -1171,41 +1218,58 @@ export async function openProcessInstance(instanceId, initial = null) {
 }
 
 export function openProcessRun(definition, versions, startCatalog, selectedStart) {
-  const selection = document.createElement('div');
   const manualStarts = startCatalog.filter((entry) => entry.trigger?.Start?.canStart);
   const startLabels = processStartEntryLabels(manualStarts, definition.model);
-  selection.innerHTML = `<tf-select data-version label="${escapeAttr(text('published_version'))}">${versions.map((version) => `<option value="${version.version}">${escapeHtml(text('version_number', { version: version.version }))}</option>`).join('')}</tf-select>
-    <tf-select data-start wrap-selected label="${escapeAttr(text('start_entry'))}"><option value="">${escapeHtml(text('start_entry'))}</option>${manualStarts.map((entry, index) => `<option value="${index}">${escapeHtml(startLabels.get(index))}</option>`).join('')}</tf-select>`;
+  const selectedIndex = manualStarts.findIndex((entry) => entry.processId === selectedStart?.processId && entry.startNodeId === selectedStart?.startNodeId);
+  // One version and one start leave nothing to choose.
+  const selection = document.createElement('div');
+  selection.className = 'fb-process-fields';
+  selection.innerHTML = `<tf-select data-version label="${escapeAttr(text('published_version'))}"${versions.length > 1 ? '' : ' hidden'}>${versions.map((version) => `<option value="${version.version}">${escapeHtml(text('version_number', { version: version.version }))}</option>`).join('')}</tf-select>
+    <tf-select data-start wrap-selected label="${escapeAttr(text('start_entry'))}"${manualStarts.length > 1 ? '' : ' hidden'}><option value="">${escapeHtml(text('start_entry'))}</option>${manualStarts.map((entry, index) => `<option value="${index}">${escapeHtml(startLabels.get(index))}</option>`).join('')}</tf-select>`;
+  selection.querySelector('[data-start]').value = selectedIndex >= 0 ? String(selectedIndex) : manualStarts.length === 1 ? '0' : '';
   const variables = jsonSection(text('initial_variables'), definition.model.variables);
-  const selectedIndex = manualStarts.findIndex((entry) => entry.processId === selectedStart?.processId
-    && entry.startNodeId === selectedStart?.startNodeId);
-  selection.querySelector('[data-start]').value = selectedIndex < 0 ? '' : String(selectedIndex);
+  const advanced = document.createElement('tf-disclosure');
+  advanced.className = 'fb-adv';
+  advanced.setAttribute('label', I18n.t('flows_builder.advanced'));
+  advanced.append(variables);
   const command = processCommand();
-  return openFormWindow({ title: text('run'), icon: 'play', subject: definition.name,
-    note: { text: text('run_hint') }, sections: [selection, variables], submitLabel: text('run'),
+  // With one version and one way to start there is nothing to choose, so the lists are not in the window to be read.
+  const chosen = () => ({
+    version: versions.length === 1 ? versions[0].version : Number(selection.querySelector('[data-version]').value),
+    start: manualStarts.length === 1 ? manualStarts[0] : manualStarts[selection.querySelector('[data-start]').value || -1],
+  });
+  return openFormWindow({ title: text('run'), icon: 'play', subject: definition.name, width: 460, cls: 'os-window',
+    note: { text: text('run_hint') }, sections: [versions.length > 1 || manualStarts.length > 1 ? selection : null, advanced].filter(Boolean), submitLabel: text('run'), submitIcon: 'play',
     validate: () => validateJson(variables, true),
-    canSubmit: () => versions.length > 0 && manualStarts.length > 0 && !definition.archived
-      && selection.querySelector('[data-start]').value !== '',
+    canSubmit: () => versions.length > 0 && !!chosen().start && !definition.archived,
     collect: () => {
-      const value = selection.querySelector('[data-start]').value;
-      const selected = value === '' ? undefined : manualStarts[Number(value)];
-      if (!selected) throw new Error(text('start_entry_changed'));
-      return { definitionId: definition.definitionId,
-        version: Number(selection.querySelector('[data-version]').value),
-        processId: selected.processId, startNodeId: selected.startNodeId,
+      const { version, start } = chosen();
+      if (!start) throw new Error(text('start_entry_changed'));
+      return { definitionId: definition.definitionId, version,
+        processId: start.processId, startNodeId: start.startNodeId,
         variables: variables.jsonValue };
     },
     onSubmit: async (payload) => {
-      const response = await ApiBinary.one('processInstanceStartRequest', command(payload));
-      await openProcessInstance(response.instance.instanceId, response.instance);
+      const { instance } = await ApiBinary.one('processInstanceStartRequest', command(payload));
+      await openStarted(instance);
       return { message: text('started') };
     },
   });
 }
 
+// Whoever starts a case mostly has its first task: that is what opens, the case only when there is none.
+async function openStarted(instance) {
+  const mine = instance.userTasks.filter((task) => task.status === 'Open' && task.canComplete);
+  if (mine.length === 1 && mine[0].kind === 'Work') {
+    const { task } = await ApiBinary.one('processUserTaskGetRequest', { instanceId: instance.instanceId, userTaskId: mine[0].userTaskId });
+    if (task.work) { await openTask({ instanceId: instance.instanceId, userTaskId: task.userTaskId }); return; }
+  }
+  await openProcessInstance(instance.instanceId, instance);
+}
+
 export function openProcessVariables(value, onSave) {
   const section = jsonSection(text('initial_variables'), value);
-  return openFormWindow({ title: text('variables'), icon: 'code', sections: [section], submitLabel: text('apply'),
+  return openFormWindow({ cls: 'os-window', title: text('variables'), icon: 'code', sections: [section], submitLabel: text('apply'),
     validate: () => validateJson(section, true), collect: () => section.jsonValue,
     onSubmit: async (values) => { onSave(values); return { message: text('variables_updated') }; },
   });
@@ -1263,7 +1327,7 @@ export function openProcessDeclarations(model, readOnly, onSave) {
     return { messages: rows('message'), errors: rows('error'), escalations: rows('escalation'), signals: rows('signal'),
       targetNamespace: section.querySelector('[data-declaration-namespace]').value || null };
   };
-  return openFormWindow({ title: text('declarations'), icon: 'mail', width: 720, sections: [section],
+  return openFormWindow({ cls: 'os-window', title: text('declarations'), icon: 'mail', width: 720, sections: [section],
     submitLabel: text('apply'), canSubmit: () => !readOnly, collect,
     onSubmit: async (declarations) => { onSave(declarations); return { message: text('declarations_updated') }; },
   });
@@ -1588,7 +1652,7 @@ export function openProcessModeling(model, path, processId, readOnly, onSave) {
     } else return;
     render();
   });
-  const win = openFormWindow({ title: text('modeling_title'), icon: 'layers', width: 820,
+  const win = openFormWindow({ cls: 'os-window', title: text('modeling_title'), icon: 'layers', width: 820,
     sections: [section], submitLabel: text('apply'), canSubmit: () => !readOnly,
     validate: () => {
       const bounds = [...(body.diagram.modelingShapes || []), ...(draft.collaboration?.diagram.modelingShapes || [])];
@@ -1627,7 +1691,7 @@ export function openProcessMessageSend(target, names, onSent = () => {}) {
   let values;
   let previousMessage = null;
   let messageId = null;
-  return openFormWindow({ title: text('send_message'), icon: 'mail', width: 700, sections: [section], submitLabel: text('send_message'),
+  return openFormWindow({ cls: 'os-window', title: text('send_message'), icon: 'mail', width: 700, sections: [section], submitLabel: text('send_message'),
     validate: () => {
       error.hidden = true;
       const name = section.querySelector('[data-message-name]').value;
@@ -1690,7 +1754,7 @@ export async function openProcessMessageDetail(summary, onChanged = () => {}) {
     if (current.payloadAvailable) payloadHost.append(jsonSection(text('message_payload'), response.message.payload, false));
     else payloadHost.textContent = text('message_payload_unavailable');
     host.querySelector('[data-cancel-message]')?.addEventListener('click', async () => {
-      const approved = await customElements.get('tf-window').confirm({ title: text('cancel_message'), message: text('cancel_message_hint'), danger: true,
+      const approved = await customElements.get('tf-window').confirm({ cls: 'os-window', title: text('cancel_message'), message: text('cancel_message_hint'), danger: true,
         confirmLabel: text('cancel_message'), cancelLabel: I18n.t('common.cancel') });
       if (!approved || !win.isConnected) return;
       try {
@@ -1755,7 +1819,7 @@ export async function openProcessMessageDetail(summary, onChanged = () => {}) {
           errorHost.hidden = false;
         }
       });
-      openFormWindow({ title: text('resolve_message'), icon: 'mail', sections: [section], submitLabel: text('resolve_message'),
+      openFormWindow({ cls: 'os-window', title: text('resolve_message'), icon: 'mail', sections: [section], submitLabel: text('resolve_message'),
         canSubmit: () => !!section.querySelector('[data-resolve-instance]').value && !!select.value,
         collect: () => ({ messageId: current.messageId, expectedRevision: current.revision,
           instanceId: section.querySelector('[data-resolve-instance]').value, subscriptionId: select.value }),
@@ -1883,7 +1947,7 @@ export function openProcessCalendar(calendar, pin, pinState, readOnly, onSave) {
     if (hour > 24 || minute > 59 || (hour === 24 && minute !== 0)) throw new Error(text('calendar_invalid_window'));
     return hour * 60 + minute;
   };
-  return openFormWindow({ title: text('calendar_title'), icon: 'clock', width: 720, sections: [section],
+  return openFormWindow({ cls: 'os-window', title: text('calendar_title'), icon: 'clock', width: 720, sections: [section],
     submitLabel: text('apply'), canSubmit: () => !readOnly,
     validate: () => {
       error.hidden = true;

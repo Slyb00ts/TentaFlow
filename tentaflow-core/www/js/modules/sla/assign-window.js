@@ -25,6 +25,7 @@ export function openAssignPolicyWindow({ flow, policies, onChanged = () => {}, a
   const nameOf = (id) => policies.find((policy) => policy.id === id)?.spec.name ?? '';
 
   return openFormWindow({
+    cls: 'os-window',
     title: T('assign.title'),
     icon: 'shield',
     subject: T('assign.subject', { name: flow.name }),

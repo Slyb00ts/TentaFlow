@@ -27,7 +27,7 @@ import { byId, escapeHtml, escapeAttr, toast, formatBytes } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { followClient } from '/js/protocol/follow-client.js';
-import { PROCESS_INCIDENT_KIND } from '/js/modules/system-events.js';
+import { PROCESS_NOTICE_KINDS } from '/js/modules/system-events.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { TfAgentActivity } from '/js/components/tf-agent-activity.js';
 import { renderMarkdown } from '/js/lib/md-lite.js';
@@ -4870,7 +4870,7 @@ function renderMembersList() {
         if (canTransferOwnership() && !member.inherited && !owner && !self) items.push({ label: t('members_transfer'), icon: 'key', disabled: !member.active, reason: t('members_expired_badge'), run: () => transferOwnership(row._id) });
         if (canManageMembers() && !member.inherited) items.push({ label: t('members_handover'), icon: 'arrow', danger: true, disabled: owner || self,
           reason: t(owner ? 'members_owner_handover' : 'members_self_remove'),
-          run: () => openHandover({ userId: row._id, reason: 'project_removal', projectId: projectId() }) });
+          run: () => openHandover({ userId: row._id, projectId: projectId() }) });
         openActionMenu(button, items, member?.displayName || row._id);
       });
       return button;
@@ -12609,7 +12609,7 @@ export function installNotifListener() {
   followClient((client) => {
     client.addUnsolicitedListener(({ body }) => {
       if (!body || body._variant !== 'SystemEventBody.UserNotification') return;
-      if (body.kind === PROCESS_INCIDENT_KIND) return;
+      if (PROCESS_NOTICE_KINDS.includes(body.kind)) return;
       const text = taskNotificationText(body, t) ?? orgNotificationText(body, t);
       const title = text ? text.title : body.title || t('notif_title');
       const message = text ? text.body : body.body;

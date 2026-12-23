@@ -1504,7 +1504,210 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  );",
             ),
         ),
+        (245, "org_structure_editor", MigrationStep::Rust(org_structure_editor)),
+        (246, "bpmn_task_people", MigrationStep::Sql(BPMN_TASK_PEOPLE)),
+        (247, "app_form_records", MigrationStep::Sql(APP_FORM_RECORDS)),
     ]
+}
+
+/// v247 - records of the forms addons declare (`processes/app_forms`). A case is
+/// node-local, and so is the record it steers: nothing here replicates.
+/// `instance_id` has no foreign key, because the record names its case in the
+/// transaction that creates it, before the case is written.
+/// `app_form_outbox` marks a record whose newest state the addon has not heard
+/// of; one mark per record, so a slow addon gets the latest state once.
+const APP_FORM_RECORDS: &str = r#"
+CREATE TABLE app_form_bindings (
+    org_id TEXT NOT NULL,
+    addon_id TEXT NOT NULL,
+    form_id TEXT NOT NULL,
+    definition_id TEXT NOT NULL REFERENCES bpmn_definitions(definition_id) ON DELETE CASCADE,
+    bound_by TEXT NOT NULL,
+    bound_at_ms INTEGER NOT NULL,
+    PRIMARY KEY(org_id, addon_id, form_id)
+);
+CREATE INDEX idx_app_form_bindings_definition ON app_form_bindings(definition_id);
+CREATE TABLE app_form_records (
+    record_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    addon_id TEXT NOT NULL,
+    form_id TEXT NOT NULL,
+    external_key TEXT,
+    author_user_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    subtitle TEXT NOT NULL,
+    values_json TEXT NOT NULL CHECK(json_valid(values_json)),
+    stage TEXT,
+    status TEXT NOT NULL CHECK(status IN ('plain','ready','running','halted','completed','cancelled')),
+    instance_id TEXT UNIQUE,
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    created_at_ms INTEGER NOT NULL,
+    updated_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_app_form_records_form ON app_form_records(org_id, addon_id, form_id, updated_at_ms DESC);
+CREATE UNIQUE INDEX uq_app_form_records_key ON app_form_records(org_id, addon_id, form_id, external_key)
+    WHERE external_key IS NOT NULL;
+CREATE TABLE app_form_comments (
+    comment_id TEXT PRIMARY KEY,
+    record_id TEXT NOT NULL REFERENCES app_form_records(record_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    text TEXT NOT NULL
+);
+CREATE INDEX idx_app_form_comments_record ON app_form_comments(record_id, at_ms);
+CREATE TABLE app_form_log (
+    record_id TEXT NOT NULL REFERENCES app_form_records(record_id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    at_ms INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    user_id TEXT,
+    data_json TEXT NOT NULL,
+    PRIMARY KEY(record_id, seq)
+);
+CREATE TABLE app_form_files (
+    file_id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL,
+    uploaded_by TEXT NOT NULL,
+    case_id TEXT,
+    name TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL CHECK(length(sha256) = 64),
+    created_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_app_form_files_case ON app_form_files(case_id);
+CREATE INDEX idx_app_form_files_loose ON app_form_files(created_at_ms) WHERE case_id IS NULL;
+CREATE INDEX idx_app_form_files_sha ON app_form_files(sha256);
+CREATE TABLE app_form_outbox (
+    record_id TEXT PRIMARY KEY REFERENCES app_form_records(record_id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_at_ms INTEGER NOT NULL
+);
+CREATE INDEX idx_app_form_outbox_due ON app_form_outbox(next_at_ms);
+"#;
+
+/// v246 - the people of a BPMN task, beside the engine's own row: who may do
+/// it, what each of them answered, its deadlines, its history and the notices
+/// about it. A task without a `bpmn_task_work` row runs on the engine's
+/// assignee alone, so every task opened before this version stays as it was.
+/// `bpmn_versions.note` is the author's sentence about what a version changed.
+///
+/// The trigger closes the layer with the task whichever path closes it: an
+/// answer, a cancelled or failed case, a boundary event. A migration that
+/// rebuilds `bpmn_user_tasks` drops it with the table and must recreate it.
+const BPMN_TASK_PEOPLE: &str = r#"
+CREATE TABLE bpmn_task_work (
+    user_task_id TEXT PRIMARY KEY REFERENCES bpmn_user_tasks(user_task_id) ON DELETE CASCADE,
+    org_id TEXT NOT NULL,
+    places INTEGER NOT NULL CHECK(places > 0),
+    due_at_ms INTEGER,
+    remind_at_ms INTEGER,
+    escalate_at_ms INTEGER,
+    reminded_at_ms INTEGER,
+    escalated_at_ms INTEGER,
+    retry_at_ms INTEGER NOT NULL DEFAULT 0,
+    closed_at_ms INTEGER
+);
+CREATE INDEX idx_bpmn_task_work_remind ON bpmn_task_work(remind_at_ms)
+    WHERE closed_at_ms IS NULL AND reminded_at_ms IS NULL AND remind_at_ms IS NOT NULL;
+CREATE INDEX idx_bpmn_task_work_escalate ON bpmn_task_work(escalate_at_ms)
+    WHERE closed_at_ms IS NULL AND escalated_at_ms IS NULL AND escalate_at_ms IS NOT NULL;
+CREATE TABLE bpmn_task_people (
+    user_task_id TEXT NOT NULL REFERENCES bpmn_task_work(user_task_id) ON DELETE CASCADE,
+    place INTEGER NOT NULL CHECK(place >= 0),
+    role TEXT NOT NULL CHECK(role IN ('performer', 'candidate', 'chooser')),
+    user_id TEXT NOT NULL,
+    ord INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('offered', 'working', 'done', 'released')),
+    covering_user_id TEXT,
+    escalated INTEGER NOT NULL DEFAULT 0 CHECK(escalated IN (0, 1)),
+    assigned INTEGER NOT NULL DEFAULT 0 CHECK(assigned IN (0, 1)),
+    answer_json TEXT,
+    answered_at_ms INTEGER,
+    PRIMARY KEY(user_task_id, place, role, user_id)
+);
+CREATE INDEX idx_bpmn_task_people_user ON bpmn_task_people(user_id, state);
+CREATE TABLE bpmn_task_log (
+    user_task_id TEXT NOT NULL REFERENCES bpmn_task_work(user_task_id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL,
+    at_ms INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    user_id TEXT,
+    data_json TEXT NOT NULL,
+    PRIMARY KEY(user_task_id, seq)
+);
+CREATE TABLE bpmn_task_notices (
+    notice_id INTEGER PRIMARY KEY,
+    user_task_id TEXT NOT NULL REFERENCES bpmn_task_work(user_task_id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    queued_at_ms INTEGER NOT NULL,
+    notified_at_ms INTEGER,
+    suppressed INTEGER NOT NULL DEFAULT 0 CHECK(suppressed IN (0, 1))
+);
+CREATE INDEX idx_bpmn_task_notices_pending
+    ON bpmn_task_notices(user_id, queued_at_ms) WHERE notified_at_ms IS NULL;
+CREATE INDEX idx_bpmn_task_notices_task ON bpmn_task_notices(user_task_id);
+ALTER TABLE bpmn_versions ADD COLUMN note TEXT NOT NULL DEFAULT '';
+CREATE TRIGGER bpmn_user_tasks_close_people
+AFTER UPDATE OF status ON bpmn_user_tasks
+WHEN OLD.status = 'open' AND NEW.status <> 'open'
+BEGIN
+    UPDATE bpmn_task_people SET state = 'released'
+    WHERE user_task_id = NEW.user_task_id AND state IN ('offered', 'working');
+    UPDATE bpmn_task_notices SET notified_at_ms = NEW.updated_at_ms, suppressed = 1
+    WHERE user_task_id = NEW.user_task_id AND notified_at_ms IS NULL;
+    INSERT INTO bpmn_task_log(user_task_id, seq, at_ms, code, data_json)
+    SELECT w.user_task_id,
+        (SELECT COALESCE(MAX(l.seq), 0) + 1 FROM bpmn_task_log l WHERE l.user_task_id = w.user_task_id),
+        NEW.updated_at_ms, 'cancelled', '{}'
+    FROM bpmn_task_work w
+    WHERE w.user_task_id = NEW.user_task_id AND NEW.status = 'cancelled';
+    UPDATE bpmn_task_work SET closed_at_ms = NEW.updated_at_ms
+    WHERE user_task_id = NEW.user_task_id AND closed_at_ms IS NULL;
+END;
+"#;
+
+// v245 - what the structure editor needs. `sort_order` is nullable: a row from a
+// peer's ledger written before this version carries none and sorts last by name.
+// `org_structure_drafts` is the one table of the structure that does not
+// replicate: it is what an administrator is typing on this node, not a fact.
+fn org_structure_editor(conn: &Connection) -> Result<()> {
+    for (table, column, definition) in [
+        ("org_units", "short_name", "TEXT"),
+        ("org_units", "sort_order", "INTEGER"),
+        ("org_positions", "sort_order", "INTEGER"),
+        ("org_unit_types", "sort_order", "INTEGER"),
+        ("org_change_sets", "note", "TEXT"),
+        ("org_change_sets", "reject_reason", "TEXT"),
+        ("org_handovers", "undo", "TEXT"),
+        ("org_handovers", "cancelled_at_ms", "INTEGER"),
+    ] {
+        if !column_exists(conn, table, column)? {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        }
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS org_person_photos (
+            id                 TEXT PRIMARY KEY,
+            org_id             TEXT NOT NULL,
+            user_id            TEXT,
+            external_person_id TEXT,
+            image              TEXT NOT NULL,
+            rev                TEXT NOT NULL,
+            updated_by         TEXT,
+            CHECK ((user_id IS NULL) <> (external_person_id IS NULL))
+         );
+         CREATE INDEX IF NOT EXISTS org_person_photos_org ON org_person_photos(org_id);
+         CREATE TABLE IF NOT EXISTS org_structure_drafts (
+            org_id        TEXT NOT NULL,
+            user_id       TEXT NOT NULL,
+            payload       TEXT NOT NULL,
+            updated_at_ms INTEGER NOT NULL,
+            PRIMARY KEY (org_id, user_id)
+         );",
+    )?;
+    Ok(())
 }
 
 fn assistant_and_minutes(conn: &Connection) -> Result<()> {
@@ -6371,8 +6574,8 @@ CREATE INDEX IF NOT EXISTS org_absences_validity ON org_absences(org_id, valid_f
 // assignments, deputies) are ordinary org writes and replicate as such.
 //
 // `org_handover_items.status` is the resumable state of one item: `pending`
-// (recorded before the write), `done`, `scheduled` (a membership that ends on
-// the departure date), `failed` (`reason` names the rule), `skipped` (nothing
+// (recorded before the write), `done`, `scheduled` (waits for the departure
+// date), `failed` (`reason` names the rule), `skipped` (nothing
 // to do any more), and for a temporary handover `returned` or `kept` (the taker
 // closed or changed it). `detail` is what the item's provider needs to put the
 // work back. No foreign keys, like the rest of the org tables.
@@ -10077,6 +10280,11 @@ fn child_remaps() -> Vec<ChildRemap> {
         f("org_deputies", "created_by", UserAccounts),
         f("org_absences", "user_id", UserAccounts),
         f("org_absences", "created_by", UserAccounts),
+        // -- org structure (245): whose photo, who set it, whose unsaved draft --
+        f("org_person_photos", "user_id", UserAccounts),
+        f("org_person_photos", "updated_by", UserAccounts),
+        f("meeting_note_attendees", "user_id", UserAccounts),
+        f("org_structure_drafts", "user_id", UserAccounts),
         // -- org structure (182): who handed work over, from whom, to whom --
         f("org_handovers", "user_id", UserAccounts),
         f("org_handovers", "created_by", UserAccounts),
@@ -10297,6 +10505,44 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "TEXT recipient born in v208 (the instance initiator or the definition owner); no \
              user_accounts FK, so a purged account never blocks the notice, and an inactive \
              one is settled without a push",
+        ),
+        t(
+            "bpmn_task_people",
+            "user_id",
+            "TEXT person of a task (v246); what they answered is part of the case and outlives \
+             the account, and a closed account holds no place",
+        ),
+        t(
+            "bpmn_task_people",
+            "covering_user_id",
+            "TEXT id of the person a deputy stood in for (v246), kept with the answer",
+        ),
+        t(
+            "bpmn_task_log",
+            "user_id",
+            "TEXT id of who did what with a task (v246); the history outlives the account",
+        ),
+        t(
+            "bpmn_task_notices",
+            "user_id",
+            "TEXT recipient born in v246; no user_accounts FK, so a purged account never blocks \
+             the notice, and an inactive one is settled without a push",
+        ),
+        t(
+            "app_form_records",
+            "author_user_id",
+            "TEXT author of an application record (v247); the record belongs to the organization \
+             and outlives the account",
+        ),
+        t(
+            "app_form_comments",
+            "user_id",
+            "TEXT author of a comment (v247); part of the record, outlives the account",
+        ),
+        t(
+            "app_form_log",
+            "user_id",
+            "TEXT id of who did what with a record (v247); the history outlives the account",
         ),
         t(
             "legal_documents",
@@ -15875,6 +16121,7 @@ pub(crate) fn bpmn_boundary_migration_fixture(conn: &Connection) -> (String, Str
         kind: ProcessNodeKind::UserTask {
             assignee_user_id: Some("boundary-owner".into()),
             output_mapping: Default::default(),
+            work: None,
         },
     });
     model.nodes.push(ProcessNode { activity_io: None, repeat: None,
@@ -16740,6 +16987,11 @@ mod tests {
                 (240, "s3_cluster".into()),
                 (241, "private_document_access".into()),
                 (242, "knowledge_extraction_usage".into()),
+                (243, "assistant_and_minutes".into()),
+                (244, "meeting_note_exports".into()),
+                (245, "org_structure_editor".into()),
+                (246, "bpmn_task_people".into()),
+                (247, "app_form_records".into()),
             ]
         );
         conn.execute(
@@ -16871,7 +17123,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 242);
+        assert_eq!(head, 247);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -16892,7 +17144,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 63);
+        assert_eq!(applied_after_179.len(), 68);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -16947,6 +17199,11 @@ mod tests {
         assert_eq!(applied_after_179[60], "s3_cluster");
         assert_eq!(applied_after_179[61], "private_document_access");
         assert_eq!(applied_after_179[62], "knowledge_extraction_usage");
+        assert_eq!(applied_after_179[63], "assistant_and_minutes");
+        assert_eq!(applied_after_179[64], "meeting_note_exports");
+        assert_eq!(applied_after_179[65], "org_structure_editor");
+        assert_eq!(applied_after_179[66], "bpmn_task_people");
+        assert_eq!(applied_after_179[67], "app_form_records");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()
@@ -17271,7 +17528,7 @@ mod tests {
         for branch in 0..9 {
             let node_id = format!("Branch_{branch}");
             model.nodes.push(ProcessNode { activity_io: None, repeat: None, id: node_id.clone(), name: node_id.clone(),
-                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: Default::default() } });
+                kind: ProcessNodeKind::UserTask { assignee_user_id: None, output_mapping: Default::default(), work: None } });
             model.sequence_flows.push(ProcessSequenceFlow { call_start_node_id: None,
                 id: format!("To_{branch}"), source_id: "Split".into(), target_id: node_id.clone(), condition: None,
             });

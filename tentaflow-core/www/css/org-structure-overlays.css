@@ -1,0 +1,28 @@
+/* =============================================================================
+   org-structure-overlays.css - the frame of a window and the panel of a menu of
+   "Struktura organizacyjna" (mockup O01) inside the shadow roots of tf-window
+   and tf-menu. What stands inside them is styled by org-structure-screen.css.
+   ============================================================================= */
+
+.tf-window { max-height: 86%; border-color: var(--tf-border-hover); border-radius: 14px; background: var(--tf-bg-2); box-sizing: border-box; }
+.tf-window * { box-sizing: border-box; }
+.tf-window-header { padding: 14px 18px; background: none; }
+.tf-window-title .tf-window-title-text { font-size: 14px; line-height: 20px; }
+.tf-window-title .tf-window-icon { stroke-width: 2; }
+.tf-window-control[data-action="close"] { width: 28px; height: 28px; border-radius: 6px; background: transparent; color: var(--tf-text-3); }
+.tf-window-control[data-action="close"]:hover { transform: none; filter: none; box-shadow: none; background: var(--tf-bg-3); color: var(--tf-text); }
+.tf-window-control[data-action="close"] svg { width: 16px; height: 16px; color: inherit; opacity: 1; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tf-window-body { padding: 18px; background: none; }
+.tf-window-footer { padding: 12px 18px; background: var(--tf-bg); }
+@media (max-width: 640px) {
+  :host([sheet]) .tf-window { max-height: calc(100dvh - 24px) !important; border-radius: 16px 16px 0 0; }
+  :host([sheet].is-lg) .tf-window { height: calc(100dvh - 24px) !important; }
+  .tf-window-header { padding: 6px 6px 6px 16px; }
+  .tf-window-header { min-height: 52px; } .tf-window-title .tf-window-title-text { font-size: 16px; line-height: 22px; white-space: normal; }
+  .tf-window-control[data-action="close"] { width: 40px; height: 40px; }
+  .tf-window-body { padding: 14px 16px; }
+  .tf-window-footer { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); }
+}
+
+.tf-menu { box-sizing: border-box; min-width: 212px; max-width: 320px; padding: 5px; border-color: var(--tf-border-hover); border-radius: 10px; background: var(--tf-bg-card); }
+@media (max-width: 767px) { .tf-menu { max-width: calc(100vw - 16px); } }

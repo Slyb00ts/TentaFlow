@@ -1,1004 +1,220 @@
-/* =============================================================================
-   Plik: flows-builder.css
-   Opis: Style dla Flow Buildera - 3-kolumnowy shell (paleta/canvas/config),
-         topbar, bottombar, nody, krawedzie, mini-mapa, responsive overlays.
-   ============================================================================= */
+/* ===== File: flows-builder.css - Flow Builder: its lists, the blocks on the left, the settings, the trial, its windows ===== */
+/* The frame (side panel, title, tools, details, bottom bar) is `org-structure-screen.css`, the diagram `flow-canvas.css`;
+   here is what only Flow Builder puts into them. Loaded after both. */
 
-:root {
-  --node-trigger: #22c55e;
-  --node-llm: #6366f1;
-  --node-stt: #f59e0b;
-  --node-tts: #ec4899;
-  --node-rag: #3b82f6;
-  --node-memory: #06b6d4;
-  --node-embeddings: #8b5cf6;
-  --node-reranker: #f472b6;
-  --node-condition: #f97316;
-  --node-switch: #a855f7;
-  --node-template: #64748b;
-  --node-transform: #64748b;
-  --node-pii: #10b981;
-  --node-pii_filter: #10b981;
-  --node-tts-clean: #14b8a6;
-  --node-tts_clean: #14b8a6;
-  --node-router: #6b7280;
-  --node-output: #ef4444;
-  --node-conversation_history: #06b6d4;
-  --node-session_context: #14b8a6;
-  --node-speaker_context: #f59e0b;
-  --node-memory_analyzer: #8b5cf6;
-  --node-start: #22c55e;
-  --node-end: #94a3b8;
-  /* Harness background blocks (spawn/await_subagents/subagent_status/interval). */
-  --node-spawn: #0ea5e9;
-  --node-code_studio: #14b8a6;
-  --node-agent: #0284c7;
-  --node-document: #7c3aed;
-  --node-tools: #eab308;
-  /* Kolor rodziny: blok bez własnego wpisu bierze barwę swojej kategorii,
-     żeby paleta nie była ścianą jednego odcienia. */
-  --node-cat-trigger: #22c55e;
-  --node-cat-service: #6366f1;
-  --node-cat-memory: #06b6d4;
-  --node-cat-transform: #64748b;
-  --node-cat-logic: #f97316;
-  --node-cat-filter: #10b981;
-  --node-cat-output: #ef4444;
-  --node-cat-other: #94a3b8;
-  /* Loop region container accent. */
-  --node-loop-region: #f59e0b;
-}
+.main:has(> .fb-shell) { padding: 0; overflow: hidden; }
+.fb-shell { --os-panel: 366px; }
+.fb-shell .icon, .fb-ghost .icon { flex-shrink: 0; }
+.fb-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A button that is a row: what it holds fills it. */
+:is(.fb-side-row, .fb-node-item, .fb-lib-group, .fb-lib-more, .fb-adv-rows tf-button, .fb-problem) { display: flex; }
+:is(.fb-side-row, .fb-node-item, .fb-lib-group, .fb-lib-more, .fb-adv-rows tf-button, .fb-problem) > .tf-btn { width: 100%; justify-content: flex-start; font-weight: 400; text-align: left; white-space: normal; }
+:is(.fb-side-row, .fb-node-item, .fb-lib-group, .fb-lib-more, .fb-adv-rows tf-button, .fb-problem) > .tf-btn > span { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
 
-/* Pełnoekranowy builder – zastępuje standardowy padding .main */
-.main:has(.fb-shell) { padding: 0 !important; overflow: hidden; }
-
-.fb-shell {
-  display: grid;
-  grid-template-areas: 'toolbar' 'notice' 'error' 'attention' 'body' 'footer';
-  grid-template-rows: auto auto auto auto minmax(0, 1fr) 44px;
-  height: 100%;
-  width: 100%;
-  background: var(--tf-bg, #050818);
-  color: var(--tf-text, #f5f6ff);
-  font-size: 13px;
-  overflow: hidden;
-}
-.fb-shell [hidden] { display: none !important; }
-.fb-topbar { grid-area: toolbar; }
-.fb-process-notice { grid-area: notice; }
-.fb-shell > [data-role='error'] { grid-area: error; }
-.fb-shell > [data-role='attention'] { grid-area: attention; }
-.fb-body { grid-area: body; }
-.fb-bottombar { grid-area: footer; }
-
-/* ============================================================================
-   Topbar
-   ============================================================================ */
-.fb-topbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 16px;
-  background: linear-gradient(180deg, var(--tf-bg-2, #0a0e22), var(--tf-bg, #050818));
-  border-bottom: 1px solid var(--tf-border, #1f2548);
-  position: relative;
-  z-index: 20;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.fb-topbar::-webkit-scrollbar { display: none; }
-
-.fb-topbar-separator {
-  width: 1px;
-  height: 24px;
-  background: var(--tf-border, #1f2548);
-  flex-shrink: 0;
-}
-
-.fb-flow-name {
-  flex: 0 1 360px;
-  min-width: 160px;
-  max-width: 360px;
-}
-.fb-flow-name .tf-input { font-size: 15px; font-weight: 600; }
-
-@media (min-width: 768px) {
-  .fb-shell:not(.fb-process-shell) .fb-topbar {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    padding-block: 8px;
-  }
-  .fb-shell:not(.fb-process-shell) .fb-flow-name,
-  .fb-shell:not(.fb-process-shell) .fb-topbar > tf-button { flex-shrink: 0; }
-  /* The wrapping bar must not reflow when the chip changes from "Saved" to
-     "Unsaved changes…": a width that holds the usual texts, the rest is clipped
-     with an ellipsis (the full text is the tooltip). */
-  .fb-shell:not(.fb-process-shell) .fb-topbar .fb-autosave { box-sizing: border-box; width: 144px; overflow: hidden; }
-  .fb-shell:not(.fb-process-shell) .fb-topbar .fb-autosave [data-role="autosave-text"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-}
-
-/* The shared tf-select is a full-width form control; in the toolbar row it has
-   to shrink to its own label, so only the box metrics are overridden - colours,
-   focus ring and the chevron stay the component's. */
-.fb-status-select { display: inline-block; width: auto; flex-shrink: 0; }
-.fb-status-select .tf-select-wrap { width: auto; }
-.fb-status-select .tf-select {
-  width: auto;
-  min-height: 32px;
-  padding: 6px 34px 6px 12px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.fb-status-select .tf-select-wrap::after { right: 12px; }
-
-.fb-topbar-spacer { flex: 1; }
-
-.fb-zoom-controls {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  background: var(--tf-bg-card, #141836);
-  border: 1px solid var(--tf-border, #1f2548);
-  border-radius: var(--tf-radius, 10px);
-  flex-shrink: 0;
-}
-.fb-zoom-level {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--tf-text-2, #c1c5e0);
-  padding: 0 10px;
-  min-width: 48px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.fb-autosave {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  background: rgba(34, 197, 94, 0.08);
-  border: 1px solid rgba(34, 197, 94, 0.2);
-  border-radius: 999px;
-  font-size: 11px;
-  color: var(--tf-success, #22c55e);
-  font-weight: 600;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.fb-autosave.pending {
-  background: rgba(245, 158, 11, 0.08);
-  border-color: rgba(245, 158, 11, 0.25);
-  color: var(--tf-warning, #f59e0b);
-}
-.fb-autosave.error {
-  background: rgba(239, 68, 68, 0.1);
-  border-color: rgba(239, 68, 68, 0.3);
-  color: var(--tf-danger, #ef4444);
-}
-/* Zapisane, ale niekompletne: bloki z czerwoną obwódką na płótnie muszą mieć
-   odpowiednik w topbarze, inaczej „Zapisano" czyta się jako „gotowe". */
-.fb-autosave.warn {
-  background: rgba(245, 158, 11, 0.1);
-  border-color: rgba(245, 158, 11, 0.3);
-  color: var(--tf-warning, #f59e0b);
-}
-.fb-autosave svg { width: 12px; height: 12px; }
-
-/* ============================================================================
-   Body: paleta / canvas / config
-   ============================================================================ */
-.fb-body {
-  display: grid;
-  grid-template-columns: 280px 1fr 340px;
-  overflow: hidden;
-  position: relative;
-  min-height: 0;
-}
-
-/* ============================================================================
-   Paleta
-   ============================================================================ */
-.fb-palette {
-  display: flex;
-  flex-direction: column;
-  background: var(--tf-bg-2, #0a0e22);
-  border-right: 1px solid var(--tf-border, #1f2548);
-  overflow: hidden;
-  min-height: 0;
-}
-.fb-palette-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 14px 10px;
-}
-.fb-panel-title {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--tf-text-3, #6a7196);
-}
-.fb-palette-count {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  background: rgba(96, 165, 250, 0.15);
-  color: #60a5fa;
-  border-radius: 999px;
-  font-size: 10px;
-  font-weight: 700;
-}
-.fb-palette-search { padding: 0 14px 12px; }
-.fb-palette-search tf-searchbox { display: block; width: 100%; }
-
-.fb-palette-list {
-  flex: 1;
-  overflow-y: auto;
-  padding: 0 8px 14px;
-  touch-action: pan-y;
-}
-.fb-palette-list::-webkit-scrollbar { width: 8px; }
-.fb-palette-list::-webkit-scrollbar-thumb { background: var(--tf-border, #1f2548); border-radius: 4px; }
-
-.fb-palette-category { margin-bottom: 4px; }
-.fb-palette-cat-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 10px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--tf-text-3, #6a7196);
-  cursor: pointer;
-  user-select: none;
-  border-radius: var(--tf-radius-sm, 6px);
-  transition: background 0.12s;
-}
-.fb-palette-cat-header > .tf-btn { width: 100%; }
-.fb-palette-cat-header > .tf-btn > span { display: flex; flex: 1; gap: 8px; text-align: left; }
-.fb-palette-cat-header > .tf-btn > span > span:first-child { flex: 1; }
-.fb-palette-cat-header:hover { background: var(--tf-bg-3, #131736); color: var(--tf-text-2, #c1c5e0); }
-/* Nagłówek grupy: etykieta, licznik, strzałka - licznik odpycha strzałkę na
-   prawo, więc rozkład zostaje ten sam co przed dodaniem liczby. */
-.fb-palette-cat-header > span:first-child { flex: 1; }
-.fb-palette-cat-count {
-  color: var(--tf-text-3, #6a7196);
-  opacity: 0.8;
-  margin-right: 8px;
-  letter-spacing: 0;
-}
-.fb-palette-cat-header svg { width: 14px; height: 14px; transition: transform 0.22s; }
-.fb-palette-category.collapsed .fb-palette-cat-header svg { transform: rotate(-90deg); }
-.fb-palette-category.collapsed .fb-palette-items { display: none; }
-/* --tf-text-3 measures 4.0:1 on the palette background; --tf-text-2 is 11:1. */
-.fb-palette-subgroup {
-  padding: 6px 10px 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--tf-text-2, #c1c5e0);
-}
-.fb-palette-note {
-  padding: 4px 10px 8px;
-  font-size: 11px;
-  color: var(--tf-text-2, #c1c5e0);
-}
-
-.fb-palette-items {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 2px 0 8px;
-}
-.fb-node-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px;
-  border-radius: var(--tf-radius, 10px);
-  background: transparent;
-  border: 1px solid transparent;
-  cursor: grab;
-  transition: background 0.12s, border-color 0.12s, transform 0.15s;
-  min-height: 48px;
-  touch-action: none;
-}
-.fb-node-item > .tf-btn { width: 100%; padding: 0; min-width: 0; }
-.fb-node-item > .tf-btn > span { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; text-align: left; }
-.fb-node-item:hover { background: var(--tf-bg-card, #141836); border-color: var(--tf-border, #1f2548); transform: translateX(2px); }
-.fb-node-item:active, .fb-node-item.dragging { cursor: grabbing; opacity: 0.7; }
-.fb-node-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: rgba(99, 102, 241, 0.15);
-  color: var(--node-color, #818cf8);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--node-color, #818cf8) 30%, transparent);
-}
-.fb-node-icon svg {
-  width: 16px; height: 16px;
-  /* Ikony sprite uzywaja stroke-based outline - nadaj im stroke currentColor
-     i fill:none, inaczej renderuja sie jako czarne wypelnienia na ciemnym tle. */
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-/* i-bolt ma inline fill="currentColor" - wtedy zachowujemy wypelnienie
-   zamiast stroke. Inne ikony wypelnione (polygon solid) moga byc oznaczone
-   klasa .fb-icon-filled. */
-.fb-node-icon svg [fill="currentColor"] { fill: currentColor; stroke: none; }
-.fb-node-info { min-width: 0; flex: 1; }
-.fb-node-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--tf-text, #f5f6ff);
-  line-height: 1.2;
-}
-/* Names and descriptions of the BPMN TentaFlow group (flows, addon tools) are
-   user-authored and unbounded; those rows keep two lines each and the full
-   text is the row title. Other palettes show their text unclamped. */
-.fb-node-name,
-.fb-node-desc { overflow-wrap: anywhere; }
-.fb-node-desc {
-  font-size: 11px;
-  color: var(--tf-text-3, #6a7196);
-  line-height: 1.4;
-  margin-top: 2px;
-}
-.fb-node-clamped .fb-node-name,
-.fb-node-clamped .fb-node-desc {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-}
-.fb-palette-empty {
-  text-align: center;
-  padding: 24px 16px;
-  color: var(--tf-text-3, #6a7196);
-  font-size: 12px;
-}
-
-/* Drag ghost (floating preview) */
-.fb-drag-ghost {
-  position: fixed;
-  pointer-events: none;
-  z-index: 1000;
-  padding: 8px 12px;
-  background: var(--tf-bg-card, #141836);
-  border: 1px solid var(--node-color, #818cf8);
-  border-left: 3px solid var(--node-color, #818cf8);
-  border-radius: var(--tf-radius, 10px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--tf-text, #f5f6ff);
-  transform: translate(-50%, -50%) rotate(-2deg);
-  transition: opacity 0.1s;
-}
-
-/* ============================================================================
-   Canvas
-   ============================================================================ */
-.fb-canvas-wrap {
-  position: relative;
-  overflow: hidden;
-  background:
-    radial-gradient(1200px 800px at 50% 40%, rgba(99,102,241,0.08), transparent 70%),
-    var(--tf-bg, #050818);
-  min-height: 0;
-}
-.fb-canvas {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  background-image:
-    radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px),
-    radial-gradient(rgba(129,140,248,0.03) 1px, transparent 1px);
-  background-size: 24px 24px, 96px 96px;
-  background-position: 0 0, 12px 12px;
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
-}
-.fb-canvas.panning { cursor: grabbing; }
-/* A graph wider than the frame has to be panned, so a block WILL sit across the
-   edge. Without a gutter the cut lands flush against the palette and the
-   inspector and reads as "the panel is covering the canvas"; the fade makes the
-   same block visibly run off the canvas's own edge instead. */
-.fb-canvas::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 3;
-  background:
-    linear-gradient(90deg, var(--tf-bg, #050818), transparent 26px),
-    linear-gradient(270deg, var(--tf-bg, #050818), transparent 26px);
-}
-.fb-canvas.drop-target::before {
-  content: '';
-  position: absolute;
-  inset: 8px;
-  border: 2px dashed var(--tf-accent-1, #6366f1);
-  border-radius: var(--tf-radius-lg, 14px);
-  background: rgba(99, 102, 241, 0.05);
-  pointer-events: none;
-  z-index: 1;
-}
-
-/* Warstwa transformacji (zoom/pan) - zawiera nody i SVG */
-.fb-canvas-world {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 1px;
-  height: 1px;
-  transform-origin: 0 0;
-}
-
-/* Warstwa regionow petli - kontenery-tlo za wezlami i krawedziami.
-   pointer-events: none, zeby nie blokowac drag/connect. */
-.fb-regions-layer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
-  z-index: 0;
-}
-.fb-region-box {
-  position: absolute;
-  border: 1.5px dashed var(--node-loop-region, #f59e0b);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--node-loop-region, #f59e0b) 8%, transparent);
-  box-sizing: border-box;
-}
-.fb-region-label {
-  position: absolute;
-  top: 6px;
-  left: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--node-loop-region, #f59e0b);
-  background: color-mix(in srgb, var(--node-loop-region, #f59e0b) 16%, var(--tf-bg, #0b0e14));
-  border-radius: 8px;
-}
-.fb-region-label svg { width: 13px; height: 13px; }
-/* Entry/exit hints inside the region label: subtle pills so the user knows where
-   to wire the region entry (loop config) and which node closes the loop_back. */
-.fb-region-role {
-  margin-left: 6px;
-  padding: 1px 6px;
-  font-size: 10px;
-  font-weight: 600;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--node-loop-region, #f59e0b) 22%, var(--tf-bg, #0b0e14));
-}
-.fb-region-role.exit {
-  opacity: 0.85;
-}
-
-/* Krawedz wsteczna regionu (loop_back) - przerywana + znacznik "loop". */
-.fb-edge-path.loop-back {
-  stroke-dasharray: 7 5;
-  stroke: var(--node-loop-region, #f59e0b);
-}
-.fb-edge-loop-bg {
-  fill: var(--node-loop-region, #f59e0b);
-  opacity: 0.92;
-}
-.fb-edge-loop-text {
-  fill: #1a1205;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.fb-edges {
-  position: absolute;
-  left: 0;
-  top: 0;
-  overflow: visible;
-  pointer-events: none;
-  width: 1px;
-  height: 1px;
-}
-.fb-edges .fb-edge-hit {
-  fill: none;
-  stroke: transparent;
-  stroke-width: 14;
-  pointer-events: stroke;
-  cursor: pointer;
-}
-.fb-canvas.connecting .fb-edges .fb-edge-hit { pointer-events: none; }
-.fb-edge-path {
-  fill: none;
-  stroke: var(--tf-accent-1, #6366f1);
-  stroke-width: 2;
-  filter: drop-shadow(0 0 6px rgba(99,102,241,0.4));
-  transition: stroke-width 0.15s;
-}
-.fb-edge-path.selected { stroke-width: 3.5; stroke: var(--tf-danger, #ef4444); filter: drop-shadow(0 0 10px rgba(239,68,68,0.6)); }
-.fb-edge-path.temp { stroke-dasharray: 6 4; opacity: 0.7; }
-
-/* Hover na hit-area podswietla edge zeby user widzial co kliknie. */
-.fb-edges .fb-edge-hit:hover + .fb-edge-path {
-  stroke-width: 3;
-  filter: drop-shadow(0 0 8px rgba(99,102,241,0.6));
-}
-
-/* Animowana kropka NIE blokuje klikow w hit-area (inaczej user musialby
-   trafic miedzy kropkami zeby zaznaczyc krawedz). */
-.fb-edge-flow { pointer-events: none; }
-
-/* X-przycisk delete na srodku selected edge'a. Kolko czerwonego tla z
-   bialymi kreskami w srodku, hover scale + glow. */
-.fb-edge-delete { cursor: pointer; }
-.fb-edge-delete-bg {
-  fill: var(--tf-danger, #ef4444);
-  stroke: var(--tf-bg, #050818);
-  stroke-width: 2;
-  transition: transform 0.15s, filter 0.15s;
-  transform-origin: center;
-  transform-box: fill-box;
-}
-.fb-edge-delete-stroke {
-  stroke: #ffffff;
-  stroke-width: 2;
-  stroke-linecap: round;
-  pointer-events: none;
-}
-.fb-edge-delete:hover .fb-edge-delete-bg {
-  filter: drop-shadow(0 0 8px rgba(239,68,68,0.8));
-  transform: scale(1.15);
-}
-
-/* Animowany "przepływ energii" po krawędzi - pokazuje kierunek from→to.
-   Czysty CSS (animacja stroke-dashoffset na nakładce path), nie SVG
-   animateMotion - dzięki temu znika czysto przy `svg.innerHTML=''` (pan/zoom)
-   i nie zostawia duchów. Krótki jasny segment biegnie cyklicznie wzdłuż linii. */
-@keyframes fb-edge-flow-dash {
-  to { stroke-dashoffset: -16; }
-}
-.fb-edge-flow {
-  fill: none;
-  stroke: #a78bfa;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-dasharray: 2 14;
-  filter: drop-shadow(0 0 6px rgba(167,139,250,0.85));
-  pointer-events: none;
-  animation: fb-edge-flow-dash 0.9s linear infinite;
-}
-.fb-edge-flow.selected { stroke: #fca5a5; }
-
-/* Nody na canvas */
-.fb-node {
-  position: absolute;
-  width: 280px;
-  background: var(--tf-bg-card, #141836);
-  border: 1px solid var(--tf-border, #1f2548);
-  border-left: 3px solid var(--node-color, #818cf8);
-  border-radius: var(--tf-radius, 10px);
-  box-shadow: var(--tf-shadow, 0 8px 24px rgba(0,0,0,0.5));
-  user-select: none;
-  cursor: grab;
-  touch-action: none;
-  transition: box-shadow 0.2s, border-color 0.15s;
-}
-.fb-node:active { cursor: grabbing; }
-.fb-node:hover { border-color: var(--tf-border-hover, #2f3668); }
-.fb-node.selected {
-  border-color: var(--node-color, var(--tf-accent-1, #6366f1));
-  box-shadow: var(--tf-shadow, 0 8px 24px rgba(0,0,0,0.5)), 0 0 0 2px var(--node-color, #6366f1), 0 0 32px color-mix(in srgb, var(--node-color, #818cf8) 40%, transparent);
-}
-.fb-node.error {
-  border-color: var(--tf-danger, #ef4444);
-  box-shadow: var(--tf-shadow, 0 8px 24px rgba(0,0,0,0.5)), 0 0 0 1px var(--tf-danger, #ef4444);
-}
-.fb-node.dragging {
-  transform: rotate(1.5deg) scale(1.02);
-  box-shadow: 0 24px 48px rgba(0,0,0,0.6);
-  z-index: 10;
-  cursor: grabbing;
-}
-
-.fb-node-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px 10px;
-}
-.fb-node-badge {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: color-mix(in srgb, var(--node-color, #818cf8) 18%, transparent);
-  color: var(--node-color, #818cf8);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--node-color, #818cf8) 35%, transparent);
-}
-.fb-node-badge svg { width: 14px; height: 14px; }
-.fb-node-title {
-  flex: 1;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--tf-text, #f5f6ff);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Znacznik typu jest maszynowy, tytuł jest ludzki - przy długim typie
-   (`compact_context`) to znacznik ma się skrócić, nie nazwa bloku. */
-.fb-node-type {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--tf-text-3, #6a7196);
-  padding: 2px 6px;
-  background: var(--tf-bg-3, #131736);
-  border-radius: 4px;
-  max-width: 35%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.fb-node-error-icon { color: var(--tf-danger, #ef4444); }
-.fb-node-error-icon svg { width: 14px; height: 14px; display: block; }
-/* The side lanes are reserved by the canvas (`--fb-lane-*`) on whichever side
-   actually draws port labels, so a label can never land on a value. */
-.fb-node-body {
-  padding: 0 calc(14px + var(--fb-lane-out, 0px)) 12px calc(14px + var(--fb-lane-in, 0px));
-  font-size: 11px;
-  color: var(--tf-text-2, #c1c5e0);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow: hidden;
-}
-.fb-node-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 3px 0;
-  min-width: 0;
-}
-/* The field NAME is what tells you which value you are looking at, so it takes
-   whatever the (usually short) value leaves - a fixed 45 % cut `max_result_chars`
-   in half while `16000` sat in an empty half-row. */
-.fb-node-row .fb-key {
-  color: var(--tf-text-3, #6a7196);
-  font-weight: 500;
-  flex: 1 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fb-node-row .fb-val {
-  color: var(--tf-text, #f5f6ff);
-  font-family: ui-monospace, 'SF Mono', monospace;
-  font-size: 10.5px;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 55%;
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fb-node-row .fb-val.missing { color: var(--tf-danger, #ef4444); }
-/* Consumer state of a bus_consume flow: only a state that needs attention is coloured. */
-.fb-node-consumer .fb-key { font-weight: 600; }
-.fb-node-consumer[data-state="refused"] .fb-key,
-.fb-consumer-banner[data-state="refused"] { color: var(--tf-warning, #d9a300); }
-.fb-node-consumer[data-state="halted"] .fb-key,
-.fb-consumer-banner[data-state="halted"] { color: var(--tf-danger, #ef4444); }
-.fb-consumer-banner { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
-
-/* Porty */
-.fb-port {
-  position: absolute;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--tf-bg, #050818);
-  border: 2px solid var(--node-color, var(--tf-accent-1, #6366f1));
-  cursor: crosshair;
-  transition: background 0.18s, transform 0.18s, box-shadow 0.18s;
-  z-index: 2;
-  touch-action: none;
-}
-.fb-port::before {
-  content: '';
-  position: absolute;
-}
-.fb-port-in::before  { inset: -8px 0 -8px -10px; }
-.fb-port-out::before { inset: -8px -10px -8px 0; }
-.fb-port:hover, .fb-port.drop-target {
-  background: var(--node-color, var(--tf-accent-1, #6366f1));
-  transform: scale(1.3);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--node-color, #818cf8) 70%, transparent);
-}
-.fb-port-in { left: -9px; }
-.fb-port-out { right: -9px; }
-
-/* Porty streamujace (LLM, TTS) - obramowanie przerywane zeby wizualnie
-   odroznic od pelnej odpowiedzi. Wypelnienie po hoverze zachowane. */
-.fb-port[data-port-kind="stream"] {
-  border-style: dashed;
-  background: color-mix(in srgb, var(--node-color, #818cf8) 18%, transparent);
-}
-.fb-port[data-port-kind="full"] {
-  /* Pelne kolko - jawna klasa dla przewidywalnosci stylu nad heurystyka. */
-  border-style: solid;
-}
-
-/* Typed port colors - kazdy `FlowDataType` dostaje wlasny kolor obwodki +
-   accent dla hover/drop-target. Wartosci czerpiemy z wire string'a
-   (`data-port-type`) ktory backend przesyla w `output_port_types`/
-   `input_port_types` (Rust `FlowDataType::as_wire_str`). `any` zostaje przy
-   defaultowym kolorze nody zeby legacy porty (np. `condition` true/false)
-   nie zmienialy wygladu. */
-.fb-port-type-text     { --port-color: #38bdf8; border-color: var(--port-color); }
-.fb-port-type-audio    { --port-color: #f472b6; border-color: var(--port-color); }
-
-/* Port, ktorego WYBRANY MODEL nie obsluguje. Typ portu sie nie zmienia - to
-   wylacznie podpowiedz, ze to polaczenie nie zadziala z tym modelem. Port
-   zostaje klikalny: kto wie lepiej (model spoza katalogu, swiezy deploy),
-   moze go uzyc, a bieg i tak powie prawde. */
-.fb-port-unsupported {
-  opacity: 0.32;
-  border-style: dashed;
-  filter: grayscale(0.7);
-}
-.fb-port-unsupported:hover { opacity: 0.6; }
-.fb-port-type-image    { --port-color: #34d399; border-color: var(--port-color); }
-.fb-port-type-video    { --port-color: #f59e0b; border-color: var(--port-color); }
-.fb-port-type-embedding{ --port-color: #a78bfa; border-color: var(--port-color); }
-.fb-port-type-other    { --port-color: #94a3b8; border-color: var(--port-color); }
-.fb-port-type-json     { --port-color: #facc15; border-color: var(--port-color); }
-
-/* Hover/drop dla typed portów uzywa `--port-color` zamiast `--node-color` -
-   port niesie typ niezaleznie od koloru noda. */
-.fb-port[class*="fb-port-type-"]:hover,
-.fb-port[class*="fb-port-type-"].drop-target {
-  background: var(--port-color);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--port-color) 70%, transparent);
-}
-
-/* Hover nad NIEKOMPATYBILNYM portem podczas łączenia - czerwony, żeby user
-   widział, że typy się nie zgadzają, zanim puści (połączenie i tak odrzuci
-   walidacja typed na drop). Nadpisuje typed/accent kolory. */
-.fb-port.drop-incompatible,
-.fb-port[class*="fb-port-type-"].drop-incompatible {
-  background: var(--tf-danger, #ef4444) !important;
-  border-color: var(--tf-danger, #ef4444) !important;
-  transform: scale(1.3);
-  box-shadow: 0 0 12px color-mix(in srgb, #ef4444 75%, transparent);
-  cursor: not-allowed;
-}
-
-/* Etykieta portu (widoczna gdy node ma >=2 porty) dziedziczy kolor typu
-   zeby od razu pokazac uzytkownikowi czego sie spodziewa. */
-.fb-port[class*="fb-port-type-"] + .fb-port-label,
-.fb-port[class*="fb-port-type-"] .fb-port-label {
-  color: var(--port-color);
-}
-
-/* The cap matches the lane the node body gives up (`PORT_LABEL_LANE`): a longer
-   port name ellipsises inside its own lane instead of growing over the values. */
-.fb-port-label {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  max-width: 50px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--tf-text-3, #6a7196);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  letter-spacing: 0.02em;
-}
-.fb-port-in .fb-port-label { left: 20px; }
-.fb-port-out .fb-port-label { right: 20px; }
-
-/* Canvas empty hint */
-.fb-canvas-hint {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  color: var(--tf-text-3, #6a7196);
-  font-size: 13px;
-  gap: 8px;
-  opacity: 0.5;
-}
-.fb-canvas-hint svg { width: 40px; height: 40px; opacity: 0.6; }
-
-/* ============================================================================
-   Mini-mapa
-   ============================================================================ */
-.fb-minimap {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  width: 180px;
-  height: 120px;
-  background: rgba(10, 14, 34, 0.85);
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--tf-border, #1f2548);
-  border-radius: var(--tf-radius, 10px);
-  overflow: hidden;
-  box-shadow: var(--tf-shadow, 0 8px 24px rgba(0,0,0,0.5));
-  z-index: 5;
-  touch-action: none;
-}
-/* The press pans the canvas; folded, the panel keeps only its title bar and the
-   button that unfolds it. */
-.fb-minimap { cursor: pointer; }
-.fb-minimap-toggle { position: absolute; top: 0; right: 0; z-index: 1; }
-.fb-minimap.collapsed { height: 26px; width: auto; min-width: 96px; cursor: default; }
-.fb-minimap.collapsed .fb-minimap-node,
-.fb-minimap.collapsed .fb-minimap-viewport { display: none; }
-.fb-minimap-viewport {
-  position: absolute;
-  border: 1.5px solid var(--tf-accent-2, #818cf8);
-  background: rgba(99, 102, 241, 0.08);
-  border-radius: 4px;
-  cursor: move;
-  pointer-events: none;
-}
-.fb-minimap-node {
-  position: absolute;
-  border-radius: 2px;
-  background: var(--node-color, #818cf8);
-  opacity: 0.8;
-}
-.fb-minimap-label {
-  position: absolute;
-  top: 4px;
-  left: 8px;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--tf-text-3, #6a7196);
-  pointer-events: none;
-}
-
-/* ============================================================================
-   Prawy panel konfiguracji
-   ============================================================================ */
-.fb-config {
-  display: flex;
-  flex-direction: column;
-  background: var(--tf-bg-2, #0a0e22);
-  border-left: 1px solid var(--tf-border, #1f2548);
-  overflow: hidden;
-  min-height: 0;
-}
-.fb-config-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 16px 12px;
-  border-bottom: 1px solid var(--tf-border, #1f2548);
-}
-.fb-config-header .fb-node-badge { width: 32px; height: 32px; }
-.fb-config-title-wrap { flex: 1; min-width: 0; }
-.fb-config-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--tf-text, #f5f6ff);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fb-config-subtitle {
-  font-size: 11px;
-  color: var(--tf-text-3, #6a7196);
-  margin-top: 2px;
-  font-family: ui-monospace, monospace;
-}
-/* Cztery zakładki nie mieszczą się w panelu o szerokości 320 px - bez zawijania
-   ostatnia ("Zaawansowane") kończyła się 54 px za krawędzią i była przycięta. */
-.fb-config-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  border-bottom: 1px solid var(--tf-border, #1f2548);
-  padding: 0 8px;
-}
-.fb-config-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  touch-action: pan-y;
-}
-.fb-config-body::-webkit-scrollbar { width: 8px; }
-.fb-config-body::-webkit-scrollbar-thumb { background: var(--tf-border, #1f2548); border-radius: 4px; }
-
-.fb-field { display: flex; flex-direction: column; gap: 6px; }
-/* Section divider in the config tab - separates the region-entry loop config
-   from the node's own schema-driven fields. */
-.fb-field-section {
-  margin: 14px 0 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--tf-border, #1f2548);
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--node-loop-region, #f59e0b);
-}
-.fb-port-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.fb-port-list li { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--tf-text-2, #c1c5e0); }
-.fb-port-list code { font-family: ui-monospace, monospace; font-size: 11px; color: var(--tf-text, #f5f6ff); background: var(--tf-bg-input, #0b0e22); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--tf-border, #1f2548); }
-.fb-port-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--tf-accent-2, #818cf8); flex-shrink: 0; }
-.fb-port-dot.fb-port-type-text     { background: #38bdf8; }
-.fb-port-dot.fb-port-type-audio    { background: #f472b6; }
-.fb-port-dot.fb-port-type-image    { background: #34d399; }
-.fb-port-dot.fb-port-type-video    { background: #f59e0b; }
-.fb-port-dot.fb-port-type-embedding{ background: #a78bfa; }
-.fb-port-dot.fb-port-type-other    { background: #94a3b8; }
-.fb-port-dot.fb-port-type-json     { background: #facc15; }
-.fb-port-type-tag {
-  margin-left: auto;
-  font-family: ui-monospace, monospace;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--tf-text-3, #6a7196);
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--tf-bg-input, #0b0e22);
-}
-.fb-field-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.fb-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--tf-text-2, #c1c5e0);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  display: block;
-}
-.fb-field-hint { font-size: 11px; color: var(--tf-text-3, #6a7196); }
+/* ---- the title with the three sections, the tools ---- */
+.fb-screen-name { display: none; font-size: 14px; font-weight: 700; }
+.fb-sections { align-self: stretch; min-width: 0; margin: 0 2px -1px; }
+.fb-sections :is(.tf-tabs-viewport, .tf-tabs-underline) { height: 100%; border: 0; }
+.fb-sections .tf-tabs-underline { gap: 0; padding: 0; align-items: stretch; }
+.fb-sections .tf-tabs-underline .tf-tab { position: relative; height: 34px; min-height: 0; gap: 7px; padding: 0 12px 0 11px; border: solid transparent; border-width: 0 1px; border-radius: 0; font-size: 12px; font-weight: 600; color: var(--tf-text-3); background: none; }
+.fb-sections .tf-tabs-underline .tf-tab:hover { color: var(--tf-text); }
+.fb-sections .tf-tabs-underline .tf-tab.active { border-color: var(--tf-border); color: var(--tf-text); background: var(--tf-bg); }
+.fb-sections .tf-tabs-underline .tf-tab.active::before { content: ''; position: absolute; inset: 0 0 auto; height: 2px; background: var(--tf-accent-1); }
+.fb-sections .tf-tabs-underline .tf-tab::after { content: none; }
+.fb-sections .tf-tab svg { width: 13px; height: 13px; } .fb-sections .tf-tab.active svg { color: var(--tf-accent-2); }
+.fb-list-title { font-size: 13px; font-weight: 800; white-space: nowrap; }
+.fb-pick { min-width: 0; flex-shrink: 1; margin-left: -6px; } .fb-shell .fb-pick .tf-btn { max-width: 100%; padding: 0 6px; }
+.fb-pick .tf-btn > span, .fb-crumb .tf-btn > span, .fb-warns .tf-btn > span, .fb-status .tf-btn > span { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.fb-pick b { max-width: 260px; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 700; color: var(--tf-text); }
+.fb-pick .icon:first-child { width: 14px; height: 14px; color: var(--tf-accent-2); } :is(.fb-pick, .fb-status) .icon:last-child { width: 12px; height: 12px; color: var(--tf-text-3); }
+.fb-crumbs { display: flex; min-width: 0; flex-shrink: 1; } .fb-crumbs:empty { display: none; }
+.fb-crumb { min-width: 0; display: flex; align-items: center; } .fb-crumb::before { content: '/'; color: var(--tf-text-3); }
+.fb-shell .fb-crumb .tf-btn { padding: 0 6px; } .fb-crumb b { max-width: 160px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; color: var(--tf-text-2); } .fb-crumb .icon { width: 13px; height: 13px; }
+.fb-autosave { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; white-space: nowrap; color: var(--tf-text-3); } .fb-autosave > span { overflow: hidden; text-overflow: ellipsis; }
+.fb-autosave .icon { display: none; width: 12px; height: 12px; } .fb-autosave[data-state="error"] { color: var(--tf-danger); } .fb-autosave[data-state="warn"] { color: var(--warning); } .fb-autosave:is([data-state="error"], [data-state="warn"]) .icon { display: block; }
+.fb-shell .fb-warns .tf-btn { padding: 0 7px; color: var(--warning); } .fb-shell .fb-warns.is-bad .tf-btn { color: var(--tf-danger); } .fb-warns .icon { width: 14px; height: 14px; }
+.fb-state { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--tf-text-3); }
+.fb-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; } .fb-state.is-ok { color: var(--success); } .fb-state.is-warn { color: var(--warning); }
+.fb-shell .fb-status .tf-btn { padding: 0 7px; } .fb-status .fb-state { padding: 1px 8px; border-radius: 10px; font-size: 11px; line-height: 18px; background: color-mix(in srgb, currentColor 13%, transparent); }
+.fb-shell[data-panel="open"] .os-title [data-act="panel-toggle"] { display: none; }
+@container oswork (max-width: 639px) {
+  .fb-shell.is-editor .os-tools.tf-toolbar { flex-wrap: nowrap; gap: 4px; } .fb-shell.is-editor .fb-pick { flex: 1 1 64px; } .is-editor .fb-pick .tf-btn { width: 100%; justify-content: flex-start; }
+  .fb-shell.is-editor .os-tools:has(.fb-pick) > .tf-toolbar-spacer, .fb-shell .fb-autosave { display: none; } .fb-shell.is-editor .os-tools > :not(.fb-pick, .fb-crumbs) { flex-shrink: 0; }
+}
+@container oswork (min-width: 640px) { .fb-shell.is-editor .os-tools [data-narrow] .tf-btn { width: auto; padding: 0 11px; } .fb-shell.is-editor .os-tools [data-narrow] .tf-btn > span { display: inline; } }
+.fb-shell .os-work > tf-alert:not([hidden]) { flex: 0 0 auto; display: block; border-bottom: 1px solid var(--tf-border); }
+.fb-shell .os-work > tf-alert > .tf-alert { align-items: center; gap: 8px; min-height: 40px; margin: 0; padding: 4px 12px; border: 0; border-radius: 0; font-size: 12px; line-height: 1.4; box-shadow: none; }
+.fb-shell .os-work > tf-alert .tf-alert-icon, .fb-shell .os-work > tf-alert .tf-alert-icon svg { width: 14px; height: 14px; }
 /* The banner lists one problem per line; a line break in its message is kept. */
 .fb-shell tf-alert[data-role="error"] .tf-alert-message { white-space: pre-line; }
+.fb-shell .os-bar { min-height: 40px; } .fb-shell .os-bar-text { flex: 1; min-width: 0; line-height: 1.4; } .fb-shell .os-bar-text + .tf-toolbar-spacer { display: none; } .fb-shell .os-bar > .icon { color: var(--info); }
+.fb-shell .os-bar tf-button { flex-shrink: 0; }
+.fb-shell .fb-trial-bar { background: color-mix(in srgb, var(--success) 9%, var(--tf-bg-2)); } .fb-shell .fb-trial-bar > .icon { color: var(--success); }
+
+/* ---- the lists and what stands on their left ---- */
+.fb-list { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 20px; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; }
+.fb-list:has(> .os-empty) { display: grid; place-items: center; } .fb-list .os-empty p { max-width: 420px; margin: 0; } .fb-list .os-empty tf-button { margin-top: 6px; }
+.fb-list-lead { margin: 0 0 12px; }
+.fb-side { overflow-y: auto; padding-bottom: 12px; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; }
+.fb-side-head { padding: 14px 14px 10px; } .fb-side-head b { display: block; font-size: 14px; } .fb-side-head small { font-size: 11px; color: var(--tf-text-3); }
+.fb-side-title { padding: 14px 14px 5px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--tf-text-3); }
+.fb-side-list { display: flex; flex-direction: column; gap: 1px; padding: 0 6px; }
+.fb-shell .fb-side-row .tf-btn { min-height: 30px; padding: 4px 9px; border-radius: 7px; font-size: 12.5px; font-weight: 500; }
+.fb-side-row .icon { width: 14px; height: 14px; } .fb-side-row .tf-btn > span > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-side-row em { font-style: normal; font-size: 11px; color: var(--tf-text-3); } .fb-side-row em.is-warn { color: var(--warning); }
+.fb-shell .fb-side-row .tf-btn:hover { background: var(--os-hover); color: var(--tf-text); } .fb-shell .fb-side-row.is-on .tf-btn { background: var(--tf-accent-tint-strong); color: var(--tf-text); font-weight: 700; }
+
+/* ---- everything that can be added ---- */
+.fb-library { transition: opacity .12s; } .fb-library.is-away { opacity: 0; pointer-events: none; }
+.fb-lib-head { flex: 0 0 34px; display: flex; align-items: center; gap: 8px; padding: 0 6px 0 14px; font-size: 14px; }
+.fb-lib-head em { margin-right: auto; padding: 1px 8px; border-radius: 9px; background: var(--tf-accent-tint); color: var(--tf-text-2); font-size: 11px; font-style: normal; font-weight: 700; }
+.fb-lib-search { flex: 0 0 auto; display: block; width: auto; margin: 0 12px 8px; } .fb-shell .fb-lib-search .tf-searchbox { height: 33px; }
+.fb-lib-next { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 6px 6px 6px 11px; border: 1px solid var(--tf-accent-1); border-radius: 8px; background: var(--tf-accent-tint); font-size: 12px; line-height: 1.35; } .fb-lib-next > span { flex: 1; min-width: 0; }
+.fb-lib-list { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 14px; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; overscroll-behavior: contain; }
+.fb-lib-list > .os-hint { padding: 10px 8px; margin: 0; }
+.fb-lib-group { position: sticky; top: 0; z-index: 1; background: var(--tf-bg-2); }
+.fb-shell :is(.fb-lib-group, .fb-lib-more) .tf-btn { height: 34px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 700; color: var(--tf-text-2); background: none; }
+.fb-shell :is(.fb-lib-group, .fb-lib-more) .tf-btn:hover { color: var(--tf-text); } :is(.fb-lib-group, .fb-lib-more) i { margin-left: auto; font-style: normal; font-size: 11.5px; font-weight: 500; color: var(--tf-text-3); }
+:is(.fb-lib-group, .fb-lib-more) .icon { width: 13px; height: 13px; color: var(--tf-text-3); } .fb-palette-category.is-folded .fb-lib-group .icon { transform: rotate(-90deg); } .fb-palette-category.is-folded > div { display: none; }
+.fb-lib-more { margin: 8px 0 4px; } .fb-shell .fb-lib-more .tf-btn { border: 1px solid var(--tf-border); border-radius: 8px; } .fb-lib-more .icon:first-child { color: var(--tf-accent-2); } .fb-lib-more[aria-expanded="true"] .icon:last-child { transform: rotate(180deg); }
+.fb-lib-sub { margin: 0; padding: 8px 8px 3px; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--tf-text-3); } .fb-palette-note { margin: 0; padding: 2px 8px 6px; }
+.fb-node-item { --node-color: var(--accent-2); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.fb-shell .fb-node-item > .tf-btn { min-height: 0; padding: 7px 8px; border: 1px solid transparent; border-radius: 8px; color: var(--tf-text); background: none; cursor: grab; touch-action: pan-y; }
+.fb-shell .fb-node-item > .tf-btn > span { gap: 10px; align-items: flex-start; } .fb-shell .fb-node-item > .tf-btn:hover { border-color: var(--tf-border-hover); background: var(--tf-bg-card); } .fb-shell .fb-node-item > .tf-btn:disabled { cursor: default; }
+.fb-node-icon { flex: 0 0 30px; display: grid; place-items: center; width: 30px; height: 30px; margin-top: 1px; border: 1px solid color-mix(in srgb, var(--node-color) 34%, transparent); border-radius: 8px; color: var(--node-color); background: color-mix(in srgb, var(--node-color) 12%, transparent); } .fb-node-icon .icon { width: 15px; height: 15px; }
+.fb-node-text { flex: 1; min-width: 0; overflow-wrap: anywhere; } .fb-node-name { display: block; font-size: 12.5px; font-weight: 700; line-height: 1.3; }
+.fb-node-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 1px; font-size: 11px; line-height: 1.35; color: var(--tf-text-3); }
+.fb-ghost { --node-color: var(--accent-2); position: fixed; left: 0; top: 0; z-index: 400; pointer-events: none; display: flex; align-items: center; gap: 7px; padding: 8px 12px; border: 1px solid var(--tf-accent-1); border-radius: 8px; background: var(--tf-bg-card); box-shadow: var(--shadow); font-size: 12px; color: var(--tf-text); } .fb-ghost .icon { width: 14px; height: 14px; color: var(--node-color); }
+
+/* ---- the settings: rows, folds, lists ---- */
+.fb-panel-body { gap: 14px; } .fb-panel-body .os-form.is-panel { grid-template-columns: 92px minmax(0, 1fr); }
+.fb-panel-body [data-role="problems"] { display: grid; gap: 6px; } .fb-panel-body > div:not([class]):empty, .fb-panel-body [role="alert"]:empty { display: none; } .fb-panel-body p { margin: 0; }
+.fb-overview, .fb-process-fields, .fb-process-panel, .fb-repeat-fields, .fb-process-retry { display: flex; flex-direction: column; gap: 14px; min-width: 0; } :is(.fb-process-fields, .fb-process-panel, .fb-repeat-fields, .fb-process-retry):not([hidden]) { gap: 9px; }
+.fb-panel-body .os-label:has(+ .os-control tf-textarea) { align-self: start; margin-top: 9px; } .fb-panel-body .os-props dd > tf-button { display: inline-flex; vertical-align: baseline; }
+.fb-gap { display: flex; flex-direction: column; gap: 10px; } .fb-gap:empty { display: none; }
+.fb-inline { display: grid; grid-template-columns: 72px minmax(0, 1fr); align-items: center; gap: 8px; } .fb-inline > span { color: var(--tf-text-2); } .os-control .fb-inline tf-input[type="number"] { width: 72px; }
+.fb-over .os-label { display: block; margin-bottom: 5px; font-size: 12px; }
+:is(.fb-panel-body, .os-window) .os-section { margin: 0; } .fb-panel-body .os-section:not(:first-child) { margin-top: 4px; } .os-section > tf-button { font-size: 11px; letter-spacing: 0; text-transform: none; } .fb-shell .os-section .tf-btn-link { min-height: 0; font-size: 11px; }
+.os-note.is-bad { background: color-mix(in srgb, var(--tf-danger) 14%, var(--tf-bg-card)); } .os-note.is-bad .icon { color: var(--tf-danger); } .os-note.is-warn .icon { color: var(--warning); } .os-note.is-info .icon { color: var(--info); }
+.fb-adv > .tf-disclosure { border: 1px solid var(--tf-border); border-radius: 10px; }
+.fb-adv > .tf-disclosure > .tf-disclosure__summary { display: flex; align-items: center; gap: 8px; width: auto; min-height: 40px; padding: 6px 12px; border-radius: 10px; font-size: 12px; font-weight: 700; color: var(--tf-text); list-style: none; }
+.tf-disclosure__summary::-webkit-details-marker { display: none; }
+.fb-adv > .tf-disclosure > .tf-disclosure__summary::after, .fb-sees > .tf-disclosure > .tf-disclosure__summary::after { content: ''; order: 3; width: 6px; height: 6px; flex-shrink: 0; margin: -3px 2px 0 4px; border: solid var(--tf-text-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+:is(.fb-adv, .fb-sees) > .tf-disclosure[open] > .tf-disclosure__summary::after { margin-top: 3px; transform: rotate(-135deg); }
+:is(.fb-adv, .fb-sees) .tf-disclosure__summary:not(:has(.tf-disclosure__note))::after { margin-left: auto; }
+:is(.fb-adv, .fb-sees) .tf-disclosure__note { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+.fb-adv > .tf-disclosure > .tf-disclosure__body { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 4px 12px 12px; } .fb-adv > .tf-disclosure > .tf-disclosure__body:has(> .fb-adv-rows) { padding: 0 4px 4px; }
+.fb-adv-rows { display: flex; flex-direction: column; } .fb-shell .fb-adv-rows .tf-btn { min-height: 42px; padding: 5px 8px; border-radius: 7px; color: var(--tf-text); } .fb-shell .fb-adv-rows .tf-btn:hover { background: var(--os-hover); }
+.fb-adv-rows .icon { width: 14px; height: 14px; color: var(--tf-text-3); } .fb-adv-text { flex: 1; min-width: 0; line-height: 1.35; } .fb-adv-text b { display: block; font-size: 12.5px; font-weight: 600; } .fb-adv-text small { font-size: 11px; color: var(--tf-text-3); }
+.fb-try .os-hint, .fb-try + .os-hint { margin: 0; } .fb-try [data-why] { margin-top: 9px; } .fb-try [data-why] > .tf-disclosure { border: 0; } .fb-try [data-why] > .tf-disclosure > .tf-disclosure__summary { justify-content: flex-start; width: fit-content; min-height: 24px; padding: 0; font-size: 11.5px; font-weight: 400; color: var(--tf-text-3); } .fb-try [data-why] > .tf-disclosure > .tf-disclosure__body { padding: 0; }
+.fb-own-list { display: flex; flex-direction: column; } .fb-own { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 0; border-bottom: 1px solid var(--os-line); } .fb-own:last-child { border-bottom: 0; } .fb-own tf-button + tf-button { margin-left: -8px; }
+.fb-own-ico { flex-shrink: 0; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 7px; background: var(--tf-bg-3); color: var(--tf-text-3); } .fb-own-ico .icon { width: 13px; height: 13px; } .fb-own.is-on .fb-own-ico { color: var(--tf-accent-2); background: var(--tf-accent-tint); }
+.fb-own-text { flex: 1; min-width: 0; line-height: 1.35; overflow-wrap: anywhere; } .fb-own-text b { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 12.5px; font-weight: 600; color: var(--tf-text); } .fb-own-text small { display: block; font-size: 11px; color: var(--tf-text-3); }
+.fb-share { display: flex; gap: 10px; padding: 11px 12px; border: 1px solid var(--tf-border); border-radius: 10px; background: var(--tf-bg-card); font-size: 12px; } .fb-share > div { flex: 1; min-width: 0; } .fb-share b { margin-right: 9px; font-size: 12.5px; } .fb-share p { margin-top: 3px; font-size: 11.5px; line-height: 1.45; color: var(--tf-text-3); } .fb-share code { display: block; margin-top: 6px; padding: 0; background: none; font: 11px var(--tf-mono, monospace); color: var(--tf-text-2); overflow-wrap: anywhere; }
+
+/* Settings with their own caption stand like the rows of a form: the caption on the left; a longer text has it above. */
+:is(.fb-process-fields, .fb-task) :is(tf-input, tf-select)[label] > .tf-input-group { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 4px 10px; align-items: center; }
+:is(.fb-process-fields, .fb-task) :is(tf-input, tf-select)[label] > .tf-input-group > :not(.tf-label) { grid-column: 2; }
+/* Two and more beside each other have no room for that. */
+.fb-process-fields :is(.fb-activity-io-row, .fb-timer-clock) :is(tf-input, tf-select)[label] > .tf-input-group { display: flex; align-items: stretch; }
+:is(.fb-panel-body, .os-window) .tf-input-group .tf-label { margin: 0; font-size: 12px; font-weight: 600; line-height: 1.35; letter-spacing: 0; text-transform: none; color: var(--tf-text-2); transform: none; }
+.fb-panel-body .tf-input-group { gap: 5px; margin: 0; }
+.fb-panel-body :is(.tf-input-wrap, .tf-select) { height: var(--os-field); min-height: 0; padding: 0 11px; border-radius: 6px; font-size: 12px; background-color: var(--tf-bg-input); } .fb-panel-body .tf-select { padding-right: 28px; text-overflow: ellipsis; } .fb-panel-body .tf-input-wrap .tf-input { height: 100%; min-height: 0; padding: 0; font-size: 12px; }
+.fb-panel-body :is(.tf-input-wrap:focus-within, .tf-select:focus) { border-color: var(--tf-accent-1); box-shadow: var(--os-ring) !important; animation: none; }
+.fb-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; } .fb-field-row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; } .fb-field-row > div:first-child { min-width: 0; }
+.fb-label { display: block; font-size: 12px; font-weight: 600; line-height: 1.35; color: var(--tf-text-2); }
+.fb-field-hint { margin: 0; font-size: 11px; line-height: 1.45; color: var(--tf-text-3); overflow-wrap: anywhere; }
+.fb-field-section { margin: 4px 0 0; font-size: 10px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--tf-text-3); }
+.fb-vars-empty { padding: 12px; border: 1px dashed var(--tf-border); border-radius: 9px; font-size: 12px; text-align: center; color: var(--tf-text-3); }
+.fb-consumer-banner { padding: 9px 11px; border-radius: 8px; font-size: 12px; line-height: 1.45; color: var(--tf-text-2); background: color-mix(in srgb, var(--info) 9%, var(--tf-bg-card)); overflow-wrap: anywhere; } .fb-consumer-banner[data-state="refused"] { background: color-mix(in srgb, var(--warning) 11%, var(--tf-bg-card)); } .fb-consumer-banner[data-state="halted"] { background: color-mix(in srgb, var(--tf-danger) 14%, var(--tf-bg-card)); }
+.fb-port-list { list-style: none; margin: 0; padding: 0; } .fb-port-list li { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12px; } .fb-port-list code { flex: 1; padding: 0; background: none; font: 11.5px var(--tf-mono, monospace); } .fb-port-type-tag { font-size: 11px; color: var(--tf-text-3); }
+.fb-port-dot { --p: var(--tf-text-3); width: 9px; height: 9px; border: 2px solid var(--p); border-radius: 50%; } .fb-port-type-text { --p: var(--info); } .fb-port-type-image { --p: var(--success); } .fb-port-type-audio { --p: var(--tf-danger); } .fb-port-type-video { --p: var(--warning); } .fb-port-type-embedding { --p: var(--accent-2); }
+
+/* ---- a person's task ---- */
+.fb-steps { display: flex; flex-direction: column; gap: 8px; } .fb-step { padding: 10px; border: 1px solid var(--tf-border); border-radius: 9px; } .fb-step.is-on { border-color: var(--success); }
+.fb-step-head { display: flex; align-items: center; gap: 7px; min-height: 30px; margin-bottom: 8px; font-size: 12px; } .fb-step-head tf-input { width: 130px; }
+.fb-try { padding: 12px 13px; border: 1px solid var(--tf-border); border-radius: 10px; background: var(--tf-bg-card); } .fb-panel-body .fb-try .os-section { margin: 0 0 8px; }
+.fb-case { display: flex; gap: 8px; margin-bottom: 11px; font-size: 11.5px; line-height: 1.4; color: var(--tf-text-2); } .fb-case .icon { width: 13px; height: 13px; margin-top: 2px; }
+.fb-person { display: flex; align-items: center; gap: 10px; padding: 3px 0; min-width: 0; } .fb-person .fb-own-text b { font-size: 13px; }
+.fb-next { display: flex; gap: 7px; margin-top: 9px; font-size: 12px; line-height: 1.45; color: var(--tf-text-2); } .fb-next .icon { width: 13px; height: 13px; margin-top: 2px; } .fb-next b { color: var(--tf-text); }
+.fb-trace { margin: 0; padding: 0; list-style: none; font-size: 11.5px; line-height: 1.45; } .fb-trace li { display: flex; gap: 7px; padding: 3px 0; } .fb-trace .icon { width: 13px; height: 13px; margin-top: 2px; } .fb-trace .is-ok .icon { color: var(--success); } .fb-trace .is-no .icon { color: var(--tf-danger); }
+.fb-see-list { display: flex; flex-direction: column; } .fb-see { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--os-line); } .fb-see:last-child { border-bottom: 0; } .fb-see tf-toggle { font-weight: 500; color: var(--tf-text-2); } .fb-see.is-on tf-toggle { font-weight: 700; color: var(--tf-text); }
+.fb-see small { grid-column: 1 / -1; display: flex; gap: 6px; margin: 4px 0 0 43px; font-size: 11px; line-height: 1.4; color: var(--tf-text-3); } .fb-see small .icon { width: 12px; height: 12px; margin-top: 2px; }
+.fb-field-rows { display: flex; flex-direction: column; } .fb-panel-body .os-section + .fb-field-rows { margin-top: -8px; } .fb-field-row[data-row] { position: relative; display: block; padding: 5px 0; border-bottom: 1px solid var(--os-line); } .fb-field-row[data-row]:last-child { border-bottom: 0; }
+.fb-field-head { display: flex; align-items: center; gap: 6px; } .fb-field-head b { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; } .fb-field-head tf-select { flex: 0 0 132px; width: 132px; } .fb-panel-body :is(.fb-field-head, .fb-cond) .tf-select { height: 28px; padding-left: 9px; font-size: 11.5px; }
+.fb-grip { cursor: grab; line-height: 0; color: var(--tf-text-3); touch-action: none; } .fb-grip .icon { width: 12px; height: 12px; } .fb-field-row.is-drag { opacity: .45; } .fb-field-row.is-before::before, .fb-field-row.is-after::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--tf-accent-1); } .fb-field-row.is-before::before { top: -1px; } .fb-field-row.is-after::after { bottom: -1px; }
+.fb-cond { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; margin: 6px 0 2px 18px; }
+.fb-see > tf-select { width: 104px; } .fb-panel-body .fb-see > tf-select .tf-select { height: 28px; padding-left: 9px; font-size: 11.5px; } .fb-see > .fb-cond { grid-column: 1 / -1; margin: 7px 0 2px 43px; } .fb-who { display: block; margin: 0 0 4px; } .fb-who .tf-segmented { width: 100%; } .fb-who .tf-seg-opt { flex: 1; }
+.fb-files { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .fb-files .fb-pick-chip { max-width: 100%; } .fb-files .fb-pick-chip > .icon { width: 13px; height: 13px; flex-shrink: 0; color: var(--tf-text-3); } .fb-files .fb-pick-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- the whole form at once ---- */
+.fb-whole-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; } :is(.fb-whole-head, .fb-whole-one) > label { display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; color: var(--tf-text-2); } .fb-whole-head tf-select { width: 270px; }
+.fb-whole-keys { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11.5px; color: var(--tf-text-2); } .fb-whole-keys span { display: inline-flex; align-items: center; gap: 6px; } .fb-whole-keys .icon { width: 14px; height: 14px; }
+.fb-whole-keys .is-fill .icon { color: var(--tf-accent-1); } .fb-whole-keys .is-see .icon { color: var(--tf-text); } .fb-whole-keys .is-when .icon { color: var(--warning); } .fb-whole-keys .is-hide .icon { color: var(--tf-text-3); }
+.fb-whole-table { overflow: auto; border: 1px solid var(--tf-border); border-radius: 10px; scrollbar-width: thin; scrollbar-color: var(--tf-border) transparent; } .fb-whole-table table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.fb-whole-table :is(th, td) { padding: 0; border-bottom: 1px solid var(--os-line, var(--tf-border)); } .fb-whole-table tbody tr:last-child > * { border-bottom: 0; }
+.fb-whole-table thead th { min-width: 82px; padding: 9px 5px; vertical-align: top; text-align: center; font-size: 11px; font-weight: 600; line-height: 1.3; color: var(--tf-text-2); background: var(--tf-bg-3); }
+.fb-whole-table th:first-child { position: sticky; left: 0; z-index: 1; min-width: 168px; text-align: left; background: var(--tf-bg-card); } .fb-whole-table thead th:first-child { padding-left: 12px; background: var(--tf-bg-3); }
+.fb-whole-table tbody th span { display: flex; align-items: center; gap: 8px; padding: 0 12px; font-weight: 500; color: var(--tf-text); } .fb-whole-table tbody th .icon { width: 14px; height: 14px; flex-shrink: 0; color: var(--tf-text-3); }
+.fb-whole-table :is(th, td):nth-child(3) { border-right: 1px solid var(--tf-border); } .fb-whole-table td { text-align: center; } .fb-whole-table .is-out { opacity: .35; }
+.fb-whole-cell { display: inline-flex; margin: 3px 0; } .fb-whole-window .fb-whole-cell > .tf-btn { width: 32px; height: 32px; min-height: 0; padding: 0; justify-content: center; border: 1px solid transparent; border-radius: 8px; } .fb-whole-cell .icon { width: 15px; height: 15px; }
+.fb-whole-window .fb-whole-cell > .tf-btn:hover { border-color: var(--tf-accent-1); } .fb-whole-window .fb-whole-cell.is-fill > .tf-btn { background: var(--tf-accent-1); color: #fff; } .fb-whole-window .fb-whole-cell.is-see > .tf-btn { background: var(--tf-bg-3); color: var(--tf-text); }
+.fb-whole-window .fb-whole-cell.is-when > .tf-btn { border: 1px dashed var(--warning); color: var(--warning); } .fb-whole-window .fb-whole-cell.is-hide > .tf-btn { color: var(--tf-text-3); opacity: .6; }
+.fb-whole-one { display: none; } .fb-whole-one > label { margin-bottom: 6px; } .fb-whole-one tf-select { flex: 1; min-width: 0; } .fb-whole-one .fb-own > .icon { width: 16px; height: 16px; flex-shrink: 0; color: var(--tf-text-3); } .fb-whole-window > .os-hint { margin-top: 10px; }
+@media (max-width: 760px) {
+  .fb-whole-table, .fb-whole-keys { display: none; } .fb-whole-one { display: block; } .fb-whole-head > label { flex: 1; } .fb-whole-head tf-select { flex: 1; width: auto; min-width: 0; }
+  .fb-whole-one .fb-whole-cell > .tf-btn { width: 44px; height: 44px; } .fb-panel-body .fb-see > tf-select .tf-select { height: 38px; font-size: 14px; } .fb-see > .fb-cond { margin-left: 0; }
+}
+.fb-outs { display: flex; flex-direction: column; gap: 11px; } .fb-out { display: grid; grid-template-columns: 10px minmax(0, 1fr) 96px 28px; gap: 7px; align-items: center; } .fb-out tf-toggle { grid-column: 2 / -1; } .fb-out > tf-select:nth-last-child(2) { grid-column: 3 / -1; }
+.fb-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--success); } .is-warn > .fb-dot { background: var(--warning); } .is-bad > .fb-dot { background: var(--tf-danger); }
+.fb-time { margin: 0; padding: 0; list-style: none; } .fb-time li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 1px 8px; padding: 5px 0; font-size: 12px; } .fb-time .icon { width: 13px; height: 13px; margin-top: 2px; color: var(--tf-text-3); } .fb-time b { font-weight: 600; } .fb-time small { grid-column: 2 / -1; font-size: 11px; color: var(--tf-text-3); }
+.fb-ways { display: flex; flex-direction: column; gap: 10px; } .fb-way { padding: 9px 11px; border: 1px solid var(--tf-border); border-radius: 9px; } .fb-way.is-on { border-color: var(--tf-accent-1); } .fb-way-head { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; font-size: 12px; } .fb-way-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .fb-way-head .icon { width: 13px; height: 13px; color: var(--tf-text-3); } .fb-way tf-toggle { margin-top: 9px; } .fb-way .fb-over { margin-top: 9px; }
+
+/* ---- the form as its person gets it ---- */
+.fb-task { display: flex; flex-direction: column; gap: 14px; } .fb-task > div:empty { display: none; } .fb-task > [data-role="top"] { display: flex; flex-direction: column; gap: 10px; }
+.fb-before { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--tf-border); border-left: 3px solid var(--warning); border-radius: 8px; background: var(--tf-bg-3); } .fb-before .fb-own-text b { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12.5px; } .fb-before .fb-own-text small { font-weight: 400; } .fb-before .fb-own-text > span { font-size: 12.5px; line-height: 1.45; color: var(--tf-text-2); white-space: pre-line; }
+.fb-who .tf-seg-opt { justify-content: center; }
+.fb-instr { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--tf-text); white-space: pre-line; }
+.fb-sees { margin-bottom: 6px; } .fb-sees > .tf-disclosure { border: 1px solid var(--tf-border); border-radius: 8px; background: var(--tf-bg-card); } .fb-sees > .tf-disclosure > .tf-disclosure__summary { display: flex; align-items: center; gap: 8px; width: auto; padding: 7px 10px; font-size: 12px; font-weight: 600; color: var(--tf-text); list-style: none; } .fb-sees > .tf-disclosure > .tf-disclosure__body { margin: 0; padding: 4px 11px 11px; }
+.fb-in { margin: 12px 0; } .fb-in-label { display: flex; align-items: baseline; gap: 7px; margin-bottom: 5px; font-size: 12px; font-weight: 600; color: var(--tf-text-2); } .fb-in-label em { font-style: normal; font-weight: 500; font-size: 10.5px; color: var(--tf-text-3); }
+.fb-in :is(.tf-input-group, .tf-select-wrap, .tf-input-wrap) { margin: 0; } .os-window .fb-in :is(.tf-input-wrap, .tf-select, .tf-combobox-input) { height: var(--os-field); min-height: 0; border-radius: 6px; font-size: 12px; } .fb-in .tf-combobox-input { padding: 0 11px; } .fb-read { font-size: 13px; }
+.fb-form-error:empty { display: none; } .fb-form-error { margin: 10px 0; } .fb-outcomes { margin-top: 12px; }
+:is(.fb-shell .os-panel, .os-window > [slot="body"]) .fb-outcomes .tf-btn { min-height: 32px; padding: 0 13px; font-size: 12px; } .fb-outcomes .is-bad .tf-btn { color: var(--tf-danger); } .fb-outcomes .is-warn .tf-btn { color: var(--warning); }
+.fb-picks { display: flex; flex-wrap: wrap; gap: 5px; } .fb-picks tf-select { flex: 1 1 100%; } .fb-pick-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 2px 2px 8px; border-radius: 6px; background: var(--tf-bg-3); font-size: 12px; } :is(.fb-shell, .os-window > [slot="body"]) .fb-pick-chip .tf-btn.tf-btn-icon { width: 20px; min-height: 20px; } .fb-pick-chip .tf-btn svg { width: 11px !important; height: 11px !important; }
+.fb-trial-due { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--tf-text-2); } .fb-trial-due .icon { width: 13px; height: 13px; } .fb-trial-due.is-late { color: var(--tf-danger); }
+
+/* ---- the trial ---- */
+[data-role="trial-step"] { display: flex; flex-direction: column; gap: 10px; } [data-role="trial-person"] { display: flex; flex-direction: column; gap: 6px; } [data-role="trial-step"] p { margin: 0; }
+.fb-trial-items { display: flex; flex-wrap: wrap; gap: 6px; } .fb-shell .fb-trial-items [aria-pressed="true"] .tf-btn { border-color: var(--success); color: var(--tf-text); }
+.fb-trial-side { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 12px; } .fb-shell .fb-trial-side .tf-btn { font-size: 11.5px; }
+.fb-trial-end { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 0 6px; text-align: center; } .fb-trial-end > .icon { width: 30px; height: 30px; color: var(--success); } .fb-trial-end > b { font-size: 15px; } .fb-trial-end.is-bad > .icon { color: var(--tf-danger); }
+.fb-count { padding: 0 6px; border-radius: 8px; background: var(--tf-bg-3); font-weight: 700; letter-spacing: 0; color: var(--tf-text-2); }
+.fb-course ol { margin: 0; padding: 0; list-style: none; } .fb-course li { display: flex; gap: 9px; padding: 6px 0; } .fb-course-ico { flex-shrink: 0; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--tf-bg-3); color: var(--tf-text-3); } .fb-course-ico .icon { width: 12px; height: 12px; } .fb-course .is-bad .fb-course-ico { color: var(--tf-danger); }
+.fb-course .tf-avatar, .fb-course tf-avatar { flex-shrink: 0; }
+
+.fb-queue { margin-bottom: 14px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--warning) 55%, transparent); border-radius: 12px; background: var(--tf-bg-card); } .fb-queue .os-section { margin: 0 0 6px; } .fb-queue .os-section .icon { color: var(--warning); }
+.fb-queue-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 6px 0; } .fb-queue-row > div:first-child { flex: 1 1 200px; min-width: 0; display: grid; gap: 2px; } .fb-queue-row b { font-size: 13px; } .fb-queue-row small { font-size: 11.5px; color: var(--tf-text-3); } .fb-queue-row .os-actions { margin: 0; }
+.fb-list-only { flex: 0 1 220px; min-width: 0; width: auto; }
+
+/* ---- the window of a case ---- */
+.fb-case-view { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; } .fb-case-view[hidden], .fb-case-view > :empty { display: none; }
+.fb-case-step { display: flex; flex-direction: column; gap: 10px; } .fb-case-step + .fb-case-step { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--tf-border); } .fb-case-step :is(.os-section, .os-actions) { margin: 0; }
+.fb-process-state { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--tf-text-3); }
+.fb-process-window .fb-process-lists { display: flex; flex-direction: column; gap: 18px; padding-top: 14px; } .fb-process-window .fb-process-lists[hidden] { display: none; } .fb-process-window .fb-process-lists h3 { margin: 0 0 8px; font-size: 13px; } .fb-process-window .fb-process-lists > :empty { display: none; }
+.fb-process-window tf-tabs[data-view] { width: calc(100% + 30px); max-width: none; margin-inline: -15px; }
+.fb-process-window .fb-process-diagram { padding-top: 14px; }
+.os-window .fb-process-summary { margin-bottom: 12px; } .os-window .fb-process-summary h2 { font-size: 16px; }
+
+/* ---- windows ---- */
+.os-window [slot="body"] h3 { margin: 16px 0 8px; font-size: 13px; }
+.fb-problems, .fb-moves { display: flex; flex-direction: column; gap: 6px; } .os-window .fb-problem .tf-btn { min-height: 0; padding: 10px 11px; border: 1px solid var(--tf-border); border-radius: 9px; background: var(--tf-bg-card); font-size: 12.5px; line-height: 1.45; color: var(--tf-text); }
+.fb-problem .tf-btn > span > span { flex: 1; } .fb-problem .icon { width: 14px; height: 14px; color: var(--tf-text-3); } .fb-problem.is-bad .icon:first-child { color: var(--tf-danger); } .fb-problem.is-warn .icon:first-child { color: var(--warning); } .os-window .fb-problem .tf-btn:hover { border-color: var(--tf-accent-1); } .os-window .fb-problem[data-still] .tf-btn { cursor: default; border-color: var(--tf-border); }
+.fb-changes { margin: 0; padding: 0; list-style: none; } .fb-changes li { display: flex; gap: 9px; padding: 6px 0; font-size: 12.5px; line-height: 1.45; } .fb-changes .icon { width: 13px; height: 13px; margin-top: 3px; color: var(--info); } .fb-changes .is-ok .icon { color: var(--success); } .fb-changes .is-bad .icon { color: var(--tf-danger); }
+.fb-publish-note { margin: 14px 0 10px; } .fb-move { padding: 12px 0; border-top: 1px solid var(--os-line); } .fb-move .os-props { margin: 8px 0 0 43px; } .fb-move .os-note { margin-top: 8px; }
+.fb-runs { display: flex; flex-direction: column; gap: 12px; } .fb-runs-list { max-height: 60vh; overflow: auto; }
+.fb-vars-error { color: var(--tf-danger); font-size: 12px; } .fb-vars-editor { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---- the editors of data, variables and mappings ---- */
 /* Activity data I/O editor - declarations, associations, and repeat coordinator. */
 .fb-activity-io {
   display: flex;
@@ -1049,257 +265,6 @@
   .fb-activity-io-row { grid-template-columns: 1fr 1fr; }
   .fb-activity-io-row > tf-button { justify-self: start; }
 }
-.fb-input, .fb-select, .fb-textarea {
-  width: 100%;
-  padding: 9px 12px;
-  background: var(--tf-bg-input, #0b0e22);
-  border: 1px solid var(--tf-border, #1f2548);
-  border-radius: var(--tf-radius, 10px);
-  color: var(--tf-text, #f5f6ff);
-  font-size: 13px;
-  font-family: inherit;
-  min-height: 38px;
-  outline: none;
-}
-.fb-input:focus, .fb-select:focus, .fb-textarea:focus {
-  border-color: var(--tf-accent-1, #6366f1);
-  background: var(--tf-bg-card, #141836);
-}
-.fb-textarea { min-height: 80px; resize: vertical; font-family: ui-monospace, monospace; font-size: 12px; }
-.fb-select {
-  appearance: none;
-  padding-right: 36px;
-  background: var(--tf-bg-input, #0b0e22) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236a7196' stroke-width='2.5'><polyline points='6 9 12 15 18 9'/></svg>") no-repeat right 12px center;
-  cursor: pointer;
-}
-.fb-range {
-  width: 100%;
-  accent-color: var(--tf-accent-1, #6366f1);
-}
-.fb-range-val {
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
-  color: var(--tf-accent-2, #818cf8);
-  text-align: right;
-}
-.fb-toggle {
-  position: relative;
-  display: inline-flex;
-  width: 44px;
-  height: 24px;
-  background: var(--tf-bg-3, #131736);
-  border-radius: 12px;
-  border: 1px solid var(--tf-border, #1f2548);
-  cursor: pointer;
-  padding: 2px;
-  transition: all 0.2s;
-  flex-shrink: 0;
-}
-.fb-toggle::after {
-  content: '';
-  width: 18px;
-  height: 18px;
-  background: var(--tf-text, #f5f6ff);
-  border-radius: 50%;
-  transition: transform 0.25s;
-}
-.fb-toggle.on { background: var(--tf-gradient-accent, linear-gradient(135deg, #6366f1, #a78bfa)); border-color: var(--tf-accent-1, #6366f1); }
-.fb-toggle.on::after { transform: translateX(20px); }
-
-.fb-config-preview {
-  background: var(--tf-bg-input, #0b0e22);
-  border: 1px solid var(--tf-border, #1f2548);
-  border-radius: var(--tf-radius, 10px);
-  padding: 12px;
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
-  color: var(--tf-text-2, #c1c5e0);
-  white-space: pre-wrap;
-  line-height: 1.5;
-  max-height: 160px;
-  overflow-y: auto;
-}
-.fb-config-preview .k { color: var(--tf-accent-2, #818cf8); }
-.fb-config-preview .s { color: #10b981; }
-.fb-config-preview .n { color: var(--tf-warning, #f59e0b); }
-
-.fb-config-footer {
-  display: flex;
-  gap: 8px;
-  padding: 12px 16px;
-  border-top: 1px solid var(--tf-border, #1f2548);
-  background: var(--tf-bg-2, #0a0e22);
-}
-.fb-config-footer tf-button { flex: 1; }
-
-.fb-config-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 40px 24px;
-  text-align: center;
-  color: var(--tf-text-3, #6a7196);
-}
-.fb-config-empty-icon {
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
-  background: var(--tf-bg-card, #141836);
-  border: 1px dashed var(--tf-border, #1f2548);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 16px;
-  color: var(--tf-text-3, #6a7196);
-}
-.fb-config-empty-icon svg { width: 28px; height: 28px; }
-.fb-config-empty h4 { margin: 0 0 4px; font-size: 14px; color: var(--tf-text-2, #c1c5e0); }
-.fb-config-empty p { margin: 0; font-size: 12px; max-width: 240px; }
-
-/* ============================================================================
-   Bottombar
-   ============================================================================ */
-.fb-bottombar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 16px;
-  background: linear-gradient(0deg, var(--tf-bg-2, #0a0e22), var(--tf-bg, #050818));
-  border-top: 1px solid var(--tf-border, #1f2548);
-  font-size: 11px;
-  color: var(--tf-text-3, #6a7196);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.fb-bottombar::-webkit-scrollbar { display: none; }
-.fb-breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.fb-breadcrumb .fb-crumb.active { color: var(--tf-accent-2, #818cf8); }
-.fb-breadcrumb .fb-sep { opacity: 0.4; }
-.fb-bottombar-separator {
-  width: 1px;
-  height: 20px;
-  background: var(--tf-border, #1f2548);
-  flex-shrink: 0;
-}
-.fb-tool-group {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.fb-bottombar-spacer { flex: 1; }
-.fb-stats { color: var(--tf-text-3, #6a7196); white-space: nowrap; }
-
-/* ============================================================================
-   Responsive: tablet = overlay panele; mobile = bottom tab bar
-   ============================================================================ */
-@media (max-width: 1023px) {
-  .fb-body {
-    grid-template-columns: 1fr;
-  }
-  .fb-palette, .fb-config {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    z-index: 15;
-    width: min(320px, 86vw);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
-    transform: translateX(-105%);
-    transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
-  }
-  .fb-palette { left: 0; }
-  .fb-config {
-    right: 0;
-    left: auto;
-    transform: translateX(105%);
-  }
-  .fb-palette.open { transform: translateX(0); }
-  .fb-config.open { transform: translateX(0); }
-  .fb-body.overlay-backdrop::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.5);
-    z-index: 14;
-  }
-}
-
-@media (max-width: 767px) {
-  /* Na telefonie pasek nie mieści się w jednym rzędzie (1064 px treści na
-     390 px ekranu), a poziome przewijanie chowało "Zapisz" poza krawędzią bez
-     żadnej wskazówki, że tam jest. Zamiast tego pasek się zawija, a wiersz
-     shella rośnie razem z nim. */
-  .fb-shell {
-    grid-template-rows: auto auto auto auto minmax(0, 1fr) 52px;
-  }
-  .fb-topbar {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    gap: 8px;
-    padding: 8px 12px;
-  }
-  .fb-topbar-separator { display: none; }
-  .fb-flow-name {
-    flex: 1 1 120px;
-    min-width: 0;
-    order: 2;
-  }
-  .fb-topbar > [data-role="back"] { order: 1; }
-  .fb-topbar > [data-role="save"] { order: 3; }
-  /* Rozpychacz staje się łamaczem wiersza: akcje sterujące schodzą pod nazwę. */
-  .fb-topbar-spacer {
-    flex: 0 0 100%;
-    height: 0;
-    order: 4;
-  }
-  .fb-status-select { order: 5; }
-  .fb-autosave { order: 6; }
-  .fb-zoom-controls { order: 7; }
-  .fb-topbar > [data-role="variables"] { order: 8; }
-  .fb-topbar > [data-role="history"] { order: 10; }
-  /* Sam znacznik wystarczy - pełne "Zapisano" zjadało cały rząd. */
-  .fb-autosave [data-role="autosave-text"] { display: none; }
-  .fb-bottombar {
-    padding: 0;
-  }
-  /* The bar keeps Undo and Redo beside the tabs, so the commands stay in reach
-     of a thumb; the path and the counts have no room here. */
-  .fb-bottombar > :not(.fb-mobile-tabs):not(.fb-tool-group):not(.fb-breadcrumb) { display: none; }
-  .fb-bottombar .fb-breadcrumb { display: none; }
-  /* Inside a sub-process the way out stays: only its button of the path. */
-  .fb-bottombar .fb-breadcrumb:has([data-role="scope-up"]:not([hidden])) { display: flex; flex: none; }
-  .fb-bottombar .fb-breadcrumb > :not([data-role="scope-up"]) { display: none; }
-  .fb-bottombar { gap: 4px; padding: 0 4px; }
-  .fb-mobile-tabs {
-    display: flex !important;
-    height: 100%;
-  }
-  .fb-shell .fb-bottombar > .fb-mobile-tabs, .fb-shell.fb-process-shell .fb-bottombar > .fb-mobile-tabs { flex: 1 1 0; min-width: 0; }
-}
-
-.fb-mobile-tabs { display: none; }
-
-@media (min-width: 1024px) {
-  .fb-palette, .fb-config { transform: none !important; }
-}
-
-/* ============================================================================
-   Lista flow (flows.js) - ikon-only akcje + status chip
-   ============================================================================ */
-.flows-row-actions { display: flex; align-items: center; gap: 6px; }
-
-/* ============================================================================
-   Edytor zmiennych flow (variables.js) - tabela {name, type, default, desc}
-   ============================================================================ */
 .fb-vars-table {
   display: flex;
   flex-direction: column;
@@ -1319,14 +284,6 @@
   color: var(--tf-text-3, #94a3b8);
   padding: 0 2px 2px;
 }
-.fb-vars-empty {
-  padding: 16px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--tf-text-3, #94a3b8);
-  border: 1px dashed var(--tf-border, #1f2548);
-  border-radius: 10px;
-}
 @media (max-width: 640px) {
   .fb-vars-row {
     grid-template-columns: 1fr 1fr;
@@ -1336,10 +293,6 @@
   }
 }
 
-/* ============================================================================
-   Edytor io-mapping per node (config.js, zakladka "Mapowanie") - wiersze
-   {klucz konfiguracji -> CEL} oraz {zmienna -> CEL}
-   ============================================================================ */
 .fb-map-section {
   display: flex;
   flex-direction: column;
@@ -1394,219 +347,7 @@
   .fb-map-arrow { text-align: left; }
 }
 
-/* ============================================================================
-   Podgląd flow systemowego (read-only)
-   ============================================================================ */
-.fb-readonly [data-role="system-readonly"] {
-  grid-area: notice;
-  margin: 8px 12px 0;
-}
-.fb-readonly .fb-topbar [hidden],
-.fb-readonly .fb-bottombar [hidden] {
-  display: none !important;
-}
-.fb-readonly .fb-palette .fb-node-item {
-  cursor: default;
-  opacity: 0.6;
-}
-
-/* Process chrome follows its controls; the flexible body receives unused height.
-   The body row keeps room for an inspector whose scrolling part is at least 400 px
-   once its header and footer are paid for: on a short window the shell scrolls
-   instead of squeezing the canvas and inspector. */
-.fb-process-shell {
-  grid-template-rows:
-    max-content
-    max-content
-    max-content
-    max-content
-    minmax(clamp(520px, 70vh, 600px), 1fr)
-    minmax(52px, max-content);
-  align-content: start;
-  overflow-y: auto;
-}
-.fb-process-shell .fb-topbar {
-  flex-wrap: wrap;
-  align-content: flex-start;
-  min-height: 0;
-  padding-block: 8px;
-  /* The bar takes the rows its buttons need; it is never a scroll box, or Back and
-     the name would scroll away after a tap. `clip` also refuses the scrolling a
-     focus or a tap would otherwise do on a hidden box. */
-  overflow: hidden;
-  overflow: clip;
-  gap: 8px;
-}
-.fb-process-shell .fb-topbar > tf-button { flex-shrink: 0; }
-.fb-process-shell .fb-topbar-separator { display: none; }
-.fb-process-shell .fb-topbar-spacer { flex-basis: 20px; }
-.fb-process-shell .fb-flow-name {
-  flex: 1 1 560px;
-  min-width: min(360px, 100%);
-  max-width: min(560px, 100%);
-  align-self: flex-start;
-}
-/* Toasts normally appear in the top right corner, which is where this bar keeps
-   Publish and Save; while the builder is open they hang from the middle, under the bar. */
-body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transform: translateX(-50%); align-items: center; }
-@media (max-width: 767px) { body:has(.fb-shell) .toast-container { top: 120px; } }
-.fb-topbar > tf-menu { position: absolute; }
-/* The bar is one line from a tablet up, whatever the language or the state of the
-   autosave chip: the chip has a reserved width, the name is clipped to one line
-   and everything beyond the main actions sits behind the More menu. The menu's
-   own host takes no room. */
-@media (min-width: 768px) {
-  .fb-process-shell .fb-topbar {
-    flex-wrap: nowrap;
-    align-items: center;
-    align-content: center;
-    height: 52px;
-    padding-block: 0;
-    /* Clip, not just hidden: a hidden box is still scrolled by a focus, which moved
-       Back and the name away and shifted the More button under the pointer. */
-    overflow: hidden;
-    overflow: clip;
-  }
-  .fb-process-shell .fb-topbar .fb-flow-name { flex: 1 1 200px; min-width: 120px; max-width: 360px; align-self: center; }
-  .fb-process-shell .fb-topbar .fb-flow-name textarea {
-    height: 38px !important;
-    min-height: 38px;
-    max-height: 38px !important;
-    resize: none;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .fb-process-shell .fb-topbar .fb-autosave { max-width: 280px; box-sizing: border-box; overflow: hidden; position: relative; }
-  .fb-process-shell .fb-topbar .fb-autosave [data-role="autosave-text"] { overflow: hidden; text-overflow: ellipsis; }
-  .fb-process-shell .fb-topbar-spacer { flex: 1 1 0; min-width: 0; }
-}
-/* Four languages need a few more pixels than English beside the sidebar. */
-@media (min-width: 768px) and (max-width: 1279px) {
-  .fb-process-shell .fb-topbar { gap: 6px; padding-inline: 12px; }
-  /* The chip keeps its colour and its tooltip; the words stay for assistive
-     technology only, so no language needs more room than another. */
-  .fb-process-shell .fb-topbar .fb-autosave { width: 30px; height: 26px; padding: 0; justify-content: center; }
-  .fb-process-shell .fb-topbar .fb-autosave [data-role="autosave-text"] {
-    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-  }
-}
-@media (max-width: 767px) {
-  .fb-topbar > [data-role="publish"] { order: 8; }
-  .fb-topbar > [data-role="run-wrap"] { order: 9; }
-  .fb-topbar > [data-role="more"] { order: 10; }
-}
-/* A disabled button takes no pointer, so Run's tooltip hangs on this wrapper;
-   the reason is also the button's description, read but never drawn. */
-.fb-run-wrap { display: inline-flex; flex-shrink: 0; }
-.fb-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* The bar gives up room in steps measured on the bar itself (flows-builder.js
-   fitTopbar), not on the window: the sidebar and the language decide how much
-   the bar has. Back and Save keep their icon, then the zoom percentage goes,
-   then the name may shrink further. */
-.fb-process-shell .fb-topbar.fb-bar-1 [data-fit-compact] .tf-btn > span { display: none; }
-.fb-process-shell .fb-topbar.fb-bar-2 .fb-zoom-level { display: none; }
-.fb-process-shell .fb-topbar.fb-bar-3 .fb-flow-name { min-width: 72px; }
-.fb-process-shell .fb-topbar.fb-bar-3 .fb-zoom-controls [data-role="zoom-fit"] { display: none; }
-/* Below a wide window the secondary buttons keep their icon and lose the text
-   (it stays as the tooltip), so the bar stays one line. */
-@media (max-width: 1699px) {
-  .fb-process-shell .fb-topbar tf-button[data-compact] .tf-btn > span { display: none; }
-  .fb-process-shell .fb-flow-name { flex: 1 1 200px; min-width: 160px; max-width: 260px; }
-}
-.fb-process-shell .fb-flow-name textarea,
-.fb-process-shell [data-process="name"] textarea {
-  min-height: 38px;
-  max-height: none;
-  resize: vertical;
-  overflow-y: hidden;
-  overflow-wrap: anywhere;
-}
-.fb-process-shell .fb-config-header,
-.fb-process-shell .fb-config-footer { flex: none; }
-.fb-process-shell .fb-config-header { padding: 6px 14px; }
-.fb-process-shell .fb-config-footer { padding: 6px 14px; }
-.fb-process-shell .fb-config-subtitle { margin-top: 0; }
-.fb-process-shell .fb-config-body { min-height: 0; }
-.fb-process-shell .fb-config-title,
-.fb-process-shell .fb-config-subtitle { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-.fb-process-shell .fb-process-notice {
-  min-height: 0;
-  max-height: none;
-  align-content: flex-start;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-}
-.fb-process-shell .fb-process-notice > span {
-  flex: 1 1 100%;
-  min-width: 0;
-}
-.fb-process-shell .fb-process-notice > tf-select,
-.fb-process-shell .fb-process-notice > tf-input {
-  flex: 1 1 220px;
-  width: auto;
-  min-width: min(220px, 100%);
-  max-width: 360px;
-}
-/* One line, also inside a sub-process: the path and the name give way (ellipsis,
-   full text on hover), the undo buttons and the counts never leave the bar. */
-.fb-process-shell .fb-bottombar {
-  flex-wrap: nowrap;
-  min-height: 0;
-  padding-block: 8px;
-  overflow: hidden;
-}
-.fb-process-shell .fb-breadcrumb { flex: 1 1 0; min-width: 0; overflow: hidden; }
-.fb-process-shell .fb-breadcrumb .fb-crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.fb-process-shell .fb-breadcrumb .fb-crumb:first-child,
-.fb-process-shell .fb-breadcrumb .fb-sep,
-.fb-process-shell .fb-breadcrumb tf-button { flex: none; }
-.fb-process-shell .fb-bottombar > :not(.fb-breadcrumb) { flex: none; }
-.fb-process-shell .fb-bottombar-spacer { flex: 0 0 0; }
-/* The minimap floats over the canvas corner, so the drawing area (and a palette drop) covers the whole visible canvas. */
-.fb-process-shell .fb-minimap { right: 12px; bottom: 12px; width: 120px; height: 80px; }
-.fb-process-shell .fb-minimap.collapsed { width: auto; height: 26px; }
-.fb-process-notice { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--tf-border); color: var(--tf-text-2); }
-/* Collapsed, the settings row keeps only the publication state and its own toggle. */
-.fb-process-shell .fb-process-notice.fb-collapsed > :not([data-role="publication"]):not([data-role="notice-toggle"]) { display: none; }
-.fb-process-shell .fb-process-notice [data-role="notice-toggle"] { margin-left: auto; }
-.fb-palette-toggle { display: none; position: absolute; top: 12px; left: 12px; z-index: 12; }
-/* From a laptop width down, the palette is a drawer opened from the canvas and the
-   inspector keeps its column, so the canvas is not squeezed to a strip. */
-@media (min-width: 768px) and (max-width: 1439px) {
-  .fb-process-shell .fb-body { grid-template-columns: minmax(0, 1fr) 340px; }
-  .fb-process-shell .fb-palette { position: absolute; top: 0; bottom: 0; left: 0; z-index: 15; width: min(320px, 86vw); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6); transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 0s; }
-  /* Hidden only once it has slid out, so closing is animated like opening. */
-  .fb-process-shell .fb-palette:not(.open) { transform: translateX(-105%) !important; visibility: hidden; transition-delay: 0s, 0.28s; }
-  @media (prefers-reduced-motion: reduce) { .fb-process-shell .fb-palette { transition: none; } }
-  .fb-process-shell .fb-palette.open { transform: none !important; }
-  .fb-process-shell .fb-config { position: static; width: auto; transform: none !important; box-shadow: none; }
-  .fb-process-shell .fb-palette-toggle { display: inline-flex; }
-}
-/* The inspector's tab strip stays in view while its panel scrolls. */
-.fb-process-fields > tf-tabs[data-service-tabs] { position: sticky; top: -16px; z-index: 3; margin: 0 -16px; width: calc(100% + 32px); max-width: none; }
-.fb-process-notice > span { flex: 1; min-width: 220px; line-height: 1.5; }
-/* The sizes of the decorations a task carries. The designer reads them back
-   (canvas.js _decorationMetrics) to leave room for boundary events, so a change
-   here moves the slots with it. */
-.fb-process-node { --fb-task-icon-left: 10px; --fb-task-icon-size: 22px; --fb-deco-size: 20px; --fb-deco-inset: 6px; --fb-deco-gap: 4px; border: 2px solid var(--tf-accent-2); border-radius: 12px; background: var(--tf-bg-card); }
-.fb-process-symbol { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 100%; padding: 12px; box-sizing: border-box; overflow-wrap: anywhere; }
-.fb-process-symbol > span { min-width: 0; line-height: 1.4; font-weight: 600; max-height: 100%; overflow-y: auto; }
-.fb-process-node.fb-external-label .fb-process-symbol > span { display: none; }
-.fb-process-symbol svg { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; }
-.fb-process-node.bpmn_start, .fb-process-node.bpmn_end, .fb-process-node.bpmn_error_end, .fb-process-node.bpmn_terminate_end, .fb-process-node.bpmn_timer_start, .fb-process-node.bpmn_timer_catch, .fb-process-node.bpmn_boundary_timer, .fb-process-node.bpmn_message_start, .fb-process-node.bpmn_message_catch, .fb-process-node.bpmn_message_throw, .fb-process-node.bpmn_signal_throw, .fb-process-node.bpmn_signal_catch, .fb-process-node.bpmn_link_throw, .fb-process-node.bpmn_link_catch, .fb-process-node.bpmn_boundary_message, .fb-process-node.bpmn_boundary_error, .fb-process-node.bpmn_boundary_escalation { border-radius: 50%; }
-.fb-process-node.bpmn_timer_catch, .fb-process-node.bpmn_message_catch, .fb-process-node.bpmn_message_throw, .fb-process-node.bpmn_signal_throw, .fb-process-node.bpmn_signal_catch, .fb-process-node.bpmn_link_throw, .fb-process-node.bpmn_link_catch { border-style: double; border-width: 5px; }
-/* Kind badge and warning marker sit in the top-right corner, clear of the
-   centred icon and title and of the ports on the left and right edges. */
-.fb-process-kind, .fb-process-warn { position: absolute; top: 4px; display: inline-flex; align-items: center; justify-content: center; width: var(--fb-deco-size); height: var(--fb-deco-size); border-radius: 50%; box-sizing: border-box; pointer-events: auto; }
-.fb-process-kind { right: var(--fb-deco-inset); background: var(--tf-bg-hover, rgba(127, 127, 127, 0.16)); color: var(--tf-accent-2); }
-.fb-process-warn { right: calc(var(--fb-deco-inset) + var(--fb-deco-size) + var(--fb-deco-gap)); color: var(--tf-warning, #d97706); }
-.fb-process-kind svg, .fb-process-warn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
-.fb-process-kind[data-kind="block"] { color: var(--tf-accent-3, var(--tf-accent-2)); }
-.fb-process-kind[data-kind="tool"] { color: var(--tf-success, #16a34a); }
-.fb-process-kind[data-kind="unbound"] { color: var(--tf-warning, #d97706); }
-/* An imported element a person still has to settle: a solid outline, apart from the dashed one of a boundary event with no host. */
-.fb-process-node.fb-needs-attention { outline: 2px solid var(--tf-warning, #d97706); outline-offset: 4px; }
+/* ---- cases, calendars, messages, import, the technical part of a trial ---- */
 .fb-import-notes { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .fb-import-notes tf-alert { align-self: stretch; }
 .fb-import-review { display: flex; flex-direction: column; gap: 16px; min-width: 0; overflow-wrap: anywhere; }
@@ -1615,47 +356,9 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 .fb-routing-warnings { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
 .fb-routing-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .fb-process-panel[hidden], .fb-process-fields tf-alert[hidden] { display: none; }
-.fb-process-node .fb-port { opacity: 0; pointer-events: auto; }
-.fb-process-node:hover .fb-port,
-.fb-process-node:focus-within .fb-port,
-.fb-process-shell .fb-canvas.connecting .fb-process-node .fb-port,
-.fb-process-node .fb-port.drop-target,
-.fb-process-node .fb-port.drop-incompatible { opacity: 1; }
-.fb-process-node.bpmn_boundary_timer.fb-boundary-interrupting, .fb-process-node.bpmn_boundary_message.fb-boundary-interrupting, .fb-process-node.bpmn_boundary_escalation.fb-boundary-interrupting, .fb-process-node.bpmn_boundary_error.fb-boundary-interrupting { border-style: solid; border-width: 4px; }
-.fb-process-node.bpmn_boundary_timer.fb-boundary-noninterrupting, .fb-process-node.bpmn_boundary_message.fb-boundary-noninterrupting, .fb-process-node.bpmn_boundary_escalation.fb-boundary-noninterrupting { border-style: dashed; border-width: 3px; }
-.fb-process-node.bpmn_boundary_timer.fb-boundary-interrupting::before, .fb-process-node.bpmn_boundary_message.fb-boundary-interrupting::before, .fb-process-node.bpmn_boundary_escalation.fb-boundary-interrupting::before, .fb-process-node.bpmn_boundary_error.fb-boundary-interrupting::before, .fb-process-node.bpmn_boundary_timer.fb-boundary-noninterrupting::before, .fb-process-node.bpmn_boundary_message.fb-boundary-noninterrupting::before, .fb-process-node.bpmn_boundary_escalation.fb-boundary-noninterrupting::before { content: ''; position: absolute; inset: 5px; border: 1px solid currentColor; border-radius: 50%; pointer-events: none; }
-.fb-process-node.bpmn_boundary_timer.fb-boundary-noninterrupting::before, .fb-process-node.bpmn_boundary_message.fb-boundary-noninterrupting::before, .fb-process-node.bpmn_boundary_escalation.fb-boundary-noninterrupting::before { border-style: dashed; }
-.fb-process-node.bpmn_end, .fb-process-node.bpmn_error_end, .fb-process-node.bpmn_terminate_end { border-width: 4px; }
-.fb-process-node.bpmn_error_end { border-color: var(--tf-danger, #ef4444); }
-.fb-process-node.bpmn_terminate_end { border-color: var(--tf-danger, #ef4444); }
-.fb-process-node.bpmn_call_activity { border-width: 4px; }
-.fb-process-node.bpmn_user_task .fb-process-symbol > svg, .fb-process-node.bpmn_service_task .fb-process-symbol > svg, .fb-process-node.bpmn_script_task .fb-process-symbol > svg, .fb-process-node.bpmn_manual_task .fb-process-symbol > svg, .fb-process-node.bpmn_send_task .fb-process-symbol > svg, .fb-process-node.bpmn_receive_task .fb-process-symbol > svg { position: absolute; top: 8px; left: var(--fb-task-icon-left); width: var(--fb-task-icon-size); height: var(--fb-task-icon-size); }
-.fb-process-node.bpmn_sub_process .fb-process-symbol > svg, .fb-process-node.bpmn_call_activity .fb-process-symbol > svg { position: absolute; left: 50%; bottom: 4px; width: 18px; height: 18px; transform: translateX(-50%); }
-.fb-process-node.bpmn_sub_process .fb-repeat-marker, .fb-process-node.bpmn_call_activity .fb-repeat-marker { left: calc(50% + 15px); }
-.fb-process-node.bpmn_exclusive_gateway, .fb-process-node.bpmn_parallel_gateway, .fb-process-node.bpmn_inclusive_gateway, .fb-process-node.bpmn_event_based_gateway { background: transparent; border: none; box-shadow: none; }
-.fb-process-node.bpmn_exclusive_gateway::before, .fb-process-node.bpmn_parallel_gateway::before, .fb-process-node.bpmn_inclusive_gateway::before, .fb-process-node.bpmn_event_based_gateway::before { content: ''; position: absolute; inset: 15%; transform: rotate(45deg); background: var(--tf-bg-card); border: 2px solid var(--tf-warning); box-sizing: border-box; }
-.fb-process-node.bpmn_exclusive_gateway .fb-process-symbol > svg, .fb-process-node.bpmn_parallel_gateway .fb-process-symbol > svg, .fb-process-node.bpmn_inclusive_gateway .fb-process-symbol > svg, .fb-process-node.bpmn_event_based_gateway .fb-process-symbol > svg { position: relative; z-index: 1; width: 28px; height: 28px; }
-.fb-process-node .fb-process-symbol { position: relative; }
-.fb-repeat-marker { position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%); width: 18px; height: 14px; pointer-events: none; font-style: normal; font-size: 21px; font-weight: 700; line-height: 14px; text-align: center; color: var(--tf-text); }
-.fb-repeat-marker-sequential { background: repeating-linear-gradient(to bottom, var(--tf-text) 0 2px, transparent 2px 5px); height: 12px; }
-.fb-repeat-marker-parallel { background: repeating-linear-gradient(to right, var(--tf-text) 0 2px, transparent 2px 6px); height: 12px; }
-.fb-process-node:focus-visible { outline: 3px solid var(--tf-accent-1); outline-offset: 5px; }
-.fb-process-node.fb-unattached { outline: 2px dashed var(--tf-warning, #d97706); outline-offset: 6px; }
-.fb-process-node.fb-unattached::after { content: attr(data-unattached-label); position: absolute; left: 50%; bottom: calc(100% + 10px); transform: translateX(-50%); padding: 1px 8px; border-radius: 999px; background: var(--tf-warning, #d97706); color: #1a1205; font-size: 11px; font-weight: 700; line-height: 1.5; white-space: nowrap; pointer-events: none; z-index: 3; }
-.fb-process-label { position: absolute; width: max-content; max-width: 200px; padding: 4px 6px; box-sizing: border-box; line-height: 1.4; text-align: center; overflow-wrap: anywhere; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; background: var(--tf-bg-card); border: 1px solid var(--tf-border); border-radius: 6px; z-index: 2; }
-.fb-process-label[hidden], .fb-process-label-leader[hidden] { display: none; }
-.fb-process-node:hover > .fb-process-label, .fb-process-node.selected > .fb-process-label { border-color: var(--tf-accent-1); }
-.fb-process-node:hover > .fb-process-label-leader, .fb-process-node.selected > .fb-process-label-leader { border-top: 2px solid var(--tf-accent-1); }
-.fb-process-node.fb-label-deferred > .fb-process-label { left: 50%; top: auto; bottom: calc(100% + 8px); transform: translateX(-50%); visibility: hidden; }
-.fb-process-node.fb-label-deferred:hover > .fb-process-label, .fb-process-node.fb-label-deferred.selected > .fb-process-label, .fb-process-node.fb-label-deferred:focus-visible > .fb-process-label { visibility: visible; z-index: 6; }
-.fb-process-label-leader { position: absolute; height: 0; border-top: 1px solid var(--tf-accent-2); transform-origin: left center; pointer-events: none; }
-.fb-process-label-leader::before { content: ''; position: absolute; left: -3px; top: -4px; width: 6px; height: 6px; border-radius: 50%; background: var(--tf-accent-2); }
-.fb-process-edge-label { fill: var(--tf-text-2); font-size: 12px; paint-order: stroke; stroke: var(--tf-bg); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
-.fb-process-shell .fb-edge-hit:focus-visible { stroke: var(--tf-accent-1); stroke-opacity: 0.4; }
-.fb-process-fields, .fb-process-connect, .fb-process-content { min-width: 0; }
+.fb-process-fields, .fb-process-content { min-width: 0; }
 .fb-process-fields [data-boundary-target] { overflow-wrap: anywhere; }
 .fb-process-fields [data-target-capability] { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
-.fb-process-connect { display: flex; flex-direction: column; gap: 8px; }
 .fb-process-window .fb-process-content { display: flex; flex-direction: column; gap: 16px; overflow-wrap: anywhere; }
 .fb-process-declarations, .fb-declaration-row, .fb-process-message-form { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .fb-declaration-row { border: 1px solid var(--tf-border); border-radius: var(--tf-radius); padding: 12px; margin-block: 8px; }
@@ -1670,10 +373,8 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 .fb-process-facts dt { color: var(--tf-text-3); }
 .fb-process-facts dd { margin: 0; overflow-wrap: anywhere; }
 .fb-process-json tf-code-editor { display: block; height: 200px; max-width: 100%; border: 1px solid var(--tf-border); border-radius: var(--tf-radius); }
-.fb-simulation-wait, .fb-simulation-fixture, .fb-simulation-answer { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.fb-simulation-wait, .fb-simulation-fixture { border: 1px solid var(--tf-border); border-radius: var(--tf-radius); padding: 12px; margin-block: 8px; }
-.fb-simulation-wait .fb-process-json h4, .fb-simulation-answer .fb-process-json h4 { margin: 0 0 6px; }
-.fb-simulation-wait tf-code-editor[readonly] { height: 140px; }
+.fb-simulation-fixture, .fb-simulation-answer { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.fb-simulation-fixture { border: 1px solid var(--tf-border); border-radius: var(--tf-radius); padding: 12px; margin-block: 8px; }
 .fb-simulation-fixtures h3 { margin-block: 12px 4px; }
 .fb-simulation-fixtures p { color: var(--tf-text-2); margin: 0 0 8px; line-height: 1.5; }
 .fb-process-activity-inputs { min-width: 0; width: 100%; }
@@ -1686,13 +387,11 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 .fb-process-history ol { list-style: none; padding: 0; }
 .fb-process-history li { border-left: 2px solid var(--tf-border); padding: 4px 0 16px 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .fb-process-history time { display: block; font-size: 12px; color: var(--tf-text-3); }
-.fb-timer-timezone { flex: 1 1 260px; max-width: 340px; }
 .fb-timer-clock { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .fb-timer-literal { overflow-wrap: anywhere; line-height: 1.5; }
 .fb-process-timer dl { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr); gap: 8px 12px; margin-bottom: 0; }
 .fb-process-timer dt, .fb-process-timer dd { margin: 0; overflow-wrap: anywhere; line-height: 1.5; }
 .fb-process-timer dt { color: var(--tf-text-3); }
-.fb-process-notice [data-role="timer-summary"] { flex-basis: 100%; overflow-wrap: anywhere; }
 .fb-process-calendar { display: flex; flex-direction: column; gap: 14px; min-width: 0; overflow-wrap: anywhere; }
 .fb-process-calendar-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .fb-process-calendar [data-calendar-fields] { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -1706,42 +405,6 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
   .fb-calendar-row tf-button { justify-self: start; }
 }
 
-/* A column rather than a grid: the grid sized its middle row from the content, a
-   fraction of a pixel or the whole 600 px more than was left, and pushed the
-   bottom bar off a phone whenever the settings row grew. Where the window has
-   height for it the body keeps the room the inspector needs and the shell
-   scrolls (see above); on a phone, where the inspector is a drawer, the body
-   takes what is left so both bars stay in view. */
-.fb-shell.fb-process-shell { display: flex; flex-direction: column; }
-.fb-shell.fb-process-shell > * { flex: none; }
-.fb-shell.fb-process-shell > .fb-body { flex: 1 1 0; min-height: 0; }
-.fb-shell.fb-process-shell > .fb-bottombar { height: 52px; }
-@media (min-width: 768px) and (min-height: 600px) {
-  .fb-shell.fb-process-shell > .fb-body { min-height: clamp(520px, 70vh, 600px); }
-}
-/* A phone held sideways has height for little more than the canvas: the app's
-   own sidebar steps aside (Back still leaves the designer), the three bars get
-   slimmer and the inspector narrower. */
-@media (max-height: 500px) {
-  .fb-shell.fb-process-shell > .fb-bottombar { height: 36px; }
-  /* Under a tablet width the bar wraps to a second row; a fixed height would
-     draw that row over the canvas. */
-  .fb-process-shell .fb-topbar { height: 44px; }
-  .fb-process-shell .fb-process-notice { padding-block: 2px; }
-}
-@media (max-height: 500px) and (max-width: 767px) {
-  .fb-process-shell .fb-topbar { height: auto; min-height: 44px; }
-}
-/* Only a touch device held sideways gives up the app's sidebar; a desktop
-   window that is short (docked devtools) keeps it. */
-@media (max-height: 500px) and (pointer: coarse) {
-  .app:has(.fb-process-shell) { grid-template-columns: minmax(0, 1fr); }
-  .app:has(.fb-process-shell) > .sidebar { display: none; }
-}
-@media (max-height: 500px) and (min-width: 768px) and (max-width: 1439px) {
-  .fb-process-shell .fb-body { grid-template-columns: minmax(0, 1fr) 280px; }
-}
-
 /* Lists in the simulation window keep their markers inside the window's padding. */
 .fb-simulation-events { padding-inline-start: 2.2em; margin-block: 6px; }
 .fb-simulation-awaited { list-style: none; padding-inline-start: 0; margin-block: 6px; }
@@ -1751,13 +414,12 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 /* Run diagram in the instance window: the read-only canvas with the live token overlay. */
 .fb-process-diagram[hidden], .fb-process-lists[hidden] { display: none; }
 .fb-process-diagram { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.fb-process-view { display: flex; min-width: 0; }
 .fb-diagram-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .fb-diagram-trail { flex: 1 1 200px; min-width: 0; }
 .fb-diagram-zoom { display: inline-flex; gap: 4px; margin-inline-start: auto; }
-.fb-diagram-body { display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; }
-.fb-diagram-stage { flex: 3 1 420px; min-width: 0; height: clamp(320px, 52vh, 560px); border: 1px solid var(--tf-border); border-radius: var(--tf-radius); }
-.fb-diagram-panel { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.fb-diagram-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.fb-diagram-stage { position: relative; overflow: hidden; min-width: 0; height: clamp(280px, 44vh, 520px); border: 1px solid var(--tf-border); border-radius: var(--tf-radius); }
+.fb-diagram-panel { min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
 .fb-diagram-panel h4 { margin: 0; }
 .fb-diagram-panel p { margin: 0; color: var(--tf-text-2); line-height: 1.5; }
 .fb-diagram-panel .fb-diagram-incident { color: var(--tf-danger, #ef4444); }
@@ -1766,30 +428,42 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 .fb-diagram-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; list-style: none; color: var(--tf-text-2); font-size: 13px; }
 .fb-diagram-legend li { display: inline-flex; align-items: center; gap: 6px; }
 .fb-diagram-swatch { display: inline-block; width: 18px; height: 12px; border-radius: 4px; box-sizing: border-box; border: 2px solid var(--tf-border); }
-.fb-diagram-swatch[data-swatch="active"] { box-shadow: 0 0 0 2px var(--tf-accent-1, #6366f1); }
-.fb-diagram-swatch[data-swatch="waiting"] { box-shadow: 0 0 0 2px var(--tf-bg-card), 0 0 0 4px var(--tf-warning, #d97706); }
-.fb-diagram-swatch[data-swatch="incident"] { border-color: var(--tf-danger, #ef4444); box-shadow: 0 0 0 2px var(--tf-danger, #ef4444); }
+.fb-diagram-swatch[data-swatch="active"] { border-color: var(--tf-accent-1, #6366f1); }
+.fb-diagram-swatch[data-swatch="waiting"] { border-color: var(--tf-warning, #d97706); }
+.fb-diagram-swatch[data-swatch="incident"] { border-color: var(--tf-danger, #ef4444); }
 .fb-diagram-swatch[data-swatch="visited"] { border-color: var(--tf-success, #16a34a); }
-.fb-diagram-swatch[data-swatch="taken"] { height: 0; border-width: 0 0 3px; border-radius: 0; border-color: var(--tf-accent-1, #6366f1); }
+.fb-diagram-swatch[data-swatch="taken"] { height: 0; border-width: 0 0 3px; border-radius: 0; border-color: var(--tf-success, #16a34a); }
 
-.fb-canvas.fb-runtime .fb-port, .fb-canvas.fb-runtime .fb-edge-flow { display: none; }
-.fb-canvas.fb-runtime .fb-node:not(.fb-node--token-active):not(.fb-node--token-waiting):not(.fb-node--token-incident):not(.fb-node--visited) { opacity: 0.6; }
-.fb-canvas.fb-runtime .fb-edge-path:not(.fb-edge--taken) { opacity: 0.45; }
-.fb-canvas.fb-runtime .fb-edge-path.fb-edge--taken { stroke-width: 3.5; }
-.fb-canvas.fb-runtime .fb-node--visited { border-color: var(--tf-success, #16a34a); }
-.fb-canvas.fb-runtime .fb-node--token-active { box-shadow: 0 0 0 3px var(--tf-accent-1, #6366f1); }
-.fb-canvas.fb-runtime .fb-node--token-waiting { box-shadow: 0 0 0 3px var(--tf-bg-card), 0 0 0 6px var(--tf-warning, #d97706); }
-.fb-canvas.fb-runtime .fb-node--token-incident { border-color: var(--tf-danger, #ef4444); box-shadow: 0 0 0 3px var(--tf-danger, #ef4444); }
-.fb-runtime-badge { --fb-badge-tone: var(--tf-accent-1, #6366f1); position: absolute; top: -12px; right: -12px; z-index: 3; display: inline-flex; align-items: center; gap: 3px; min-width: 24px; height: 24px; padding: 0 6px; box-sizing: border-box; justify-content: center; border: 2px solid var(--fb-badge-tone); border-radius: 12px; background: var(--tf-bg-card); color: var(--fb-badge-tone); font-size: 12px; line-height: 1; pointer-events: auto; }
-.fb-runtime-badge[data-tone="waiting"] { --fb-badge-tone: var(--tf-warning, #d97706); }
-.fb-runtime-badge[data-tone="incident"] { --fb-badge-tone: var(--tf-danger, #ef4444); }
-.fb-runtime-badge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
-@keyframes fb-token-pulse { 50% { box-shadow: 0 0 0 6px var(--tf-accent-1, #6366f1); } }
-@keyframes fb-incident-pulse { 50% { box-shadow: 0 0 0 6px var(--tf-danger, #ef4444); } }
-@media (prefers-reduced-motion: no-preference) {
-  .fb-canvas.fb-runtime .fb-node--token-active { animation: fb-token-pulse 2s ease-in-out infinite; }
-  .fb-canvas.fb-runtime .fb-node--token-incident { animation: fb-incident-pulse 2s ease-in-out infinite; }
+/* ---- less room ---- */
+/* The settings are in use all the time here, so on a laptop they keep a column of their own instead of covering the diagram. */
+@media (min-width: 900px) and (max-width: 1360px) {
+  .fb-shell.is-editor[data-panel="open"]:not([data-drawer]) { --os-panel: 336px; }
+  .fb-shell.is-editor:not([data-drawer]) { grid-template-columns: var(--os-side) minmax(0, 1fr) var(--os-panel); }
+  .fb-shell.is-editor:not([data-drawer]) > .os-panel { grid-column: 3; justify-self: stretch; z-index: auto; width: auto; box-shadow: none; }
 }
+@container oswork (max-width: 700px) { .fb-shell .fb-autosave:not([data-state="error"], [data-state="warn"]) { display: none; } }
 
-/* Why a bus consumer is not running, under its chip in the flow list: a phone has no hover, so the reason is not left to the chip's title. */
-.flows-consumer-reason { font-size: 12px; font-weight: 400; color: var(--text-3, #8a8f98); overflow-wrap: anywhere; white-space: normal; margin-top: 2px; }
+@media (max-width: 767px) {
+  .fb-screen-name { display: block; align-self: center; padding: 0 6px; }
+  .fb-shell .os-title { flex-wrap: wrap; align-content: flex-start; } .fb-shell .os-title > :not(.fb-sections) { margin-block: auto; }
+  .fb-shell:not(.is-editor) .os-title { flex: 0 0 auto; padding: 0 6px; } .fb-shell:not(.is-editor) .os-title > .fb-screen-name { line-height: 49px; }
+  .fb-shell:not(.is-editor) .fb-sections { order: 5; flex: 1 1 100%; margin: 0 -6px -1px; border-top: 1px solid var(--tf-border); } .fb-shell.is-editor .fb-sections { display: none; }
+  .fb-sections .tf-tabs-underline .tf-tab { flex: 1 1 auto; justify-content: center; height: 42px; padding: 0 8px; font-size: 13px; } .fb-sections .tf-tabs-underline .tf-tab:first-child { border-left: 0; } .fb-sections .tf-tabs-underline .tf-tab:last-child { border-right: 0; }
+  .fb-list { padding: 12px; } .fb-list-title { font-size: 15px; } .fb-shell:not(.is-editor) .os-tools.tf-toolbar { flex-wrap: nowrap; } .fb-shell:not(.is-editor) .fb-list-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .fb-shell:not(.is-editor) .os-tools [data-narrow] .tf-btn { width: 40px; padding: 0; justify-content: center; } .fb-shell:not(.is-editor) .os-tools [data-narrow] .tf-btn > span { display: none; }
+  .fb-shell.is-editor .os-tools.tf-toolbar { flex-wrap: nowrap; gap: 4px; } .fb-shell .fb-wide, .fb-shell [data-act="trial-back"] { display: none; } .fb-shell .fb-pick { flex: 1 1 64px; } .fb-pick .tf-btn { width: 100%; justify-content: flex-start; } .fb-pick b { font-size: 14px; } .fb-shell .os-tools:has(.fb-pick) > .tf-toolbar-spacer { display: none; }
+  .fb-crumbs { flex: 1 1 60px; } .fb-crumbs:not(:empty) + * { margin-left: 0; } .fb-shell .fb-autosave { display: none; } .fb-shell.is-editor .os-tools [data-narrow] .tf-btn { width: 40px; padding: 0; justify-content: center; } .fb-shell.is-editor .os-tools [data-narrow] .tf-btn > span { display: none; }
+  .fb-shell .fb-side-row .tf-btn { min-height: 42px; font-size: 14px; } .fb-side-row .icon { width: 17px; height: 17px; } .fb-side-row em { font-size: 13px; }
+  .fb-lib-head { flex-basis: 48px; font-size: 16px; } .fb-lib-head tf-button { display: none; } .fb-shell .fb-lib-search .tf-searchbox { height: 42px; } .fb-lib-next { font-size: 13px; }
+  .fb-shell :is(.fb-lib-group, .fb-lib-more) .tf-btn { height: 44px; font-size: 13.5px; } .fb-shell .fb-node-item > .tf-btn { padding: 9px 8px; } .fb-node-icon { flex-basis: 36px; width: 36px; height: 36px; } .fb-node-icon .icon { width: 17px; height: 17px; } .fb-node-name { font-size: 14px; } .fb-node-desc { font-size: 12px; }
+  .fb-shell .fb-adv-rows .tf-btn { min-height: 48px; } .fb-adv-text b, .fb-own-text b { font-size: 14px; } .fb-adv-text small, .fb-own-text small, .fb-shell .os-panel .os-hint { font-size: 12.5px; }
+  .fb-panel-body .os-form.is-panel, .fb-process-fields :is(tf-input, tf-select)[label] > .tf-input-group { grid-template-columns: 100px minmax(0, 1fr); }
+  .fb-shell[data-panel="open"] .os-work > :is(tf-alert:not([tone="danger"]), .os-bar:not(.fb-trial-bar)) { display: none; }
+  .fb-shell .os-bar .os-bar-text { flex: 1 1 100%; }
+  .fb-panel-body .fb-label, .fb-panel-body .tf-input-group .tf-label, .fb-over .os-label { font-size: 13px; }
+  :is(.fb-panel-body, .os-window .fb-in) :is(.tf-input-wrap, .tf-select, .tf-combobox-input) { font-size: 16px; } .fb-panel-body .tf-input-wrap .tf-input { font-size: 16px; } .fb-panel-body :is(.fb-field-head, .fb-cond) .tf-select { height: 38px; font-size: 14px; }
+  .fb-field-head b { font-size: 13.5px; } .fb-grip { padding: 12px 8px; margin: -12px -4px -12px -8px; } .fb-grip .icon { width: 16px; height: 16px; } .fb-out { grid-template-columns: 10px minmax(0, 1fr) 104px 40px; } .fb-see tf-toggle { font-size: 14px; }
+  .fb-panel-body .tf-toggle, .os-window .tf-toggle { width: 42px; height: 24px; border-radius: 12px; } .fb-panel-body .tf-toggle::after, .os-window .tf-toggle::after { width: 18px; height: 18px; } .fb-panel-body .tf-toggle.on::after, .os-window .tf-toggle.on::after { transform: translateX(18px); }
+  :is(.fb-see small, .fb-move .os-props) { margin-left: 52px; } .fb-instr, .fb-read { font-size: 15px; } .fb-in-label { font-size: 13.5px; } :is(.fb-shell .os-panel, .os-window > [slot="body"]) .fb-outcomes .tf-btn { min-height: 44px; font-size: 14px; } .fb-outcomes tf-button { flex: 1 1 0; min-width: 120px; display: flex; } .fb-outcomes .tf-btn { width: 100%; justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { .fb-library { transition: none; } }

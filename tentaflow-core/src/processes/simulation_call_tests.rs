@@ -74,7 +74,7 @@ fn started_from(
         &fixture.db,
         &fixture.owner,
         &caller.definition_id,
-        caller.version,
+        Some(caller.version),
         &caller.model.process_id,
         "Start_1",
         &variables,

@@ -1,5 +1,5 @@
-//! The import end to end on a real database: parse, plan, dry run, apply,
-//! export, and the round trip between them.
+//! The import end to end on a real database: parse, plan, the operations it
+//! answers with, export, and the round trip between them.
 
 use super::report::{IssueKind, Report};
 use super::*;
@@ -74,12 +74,36 @@ fn request<'a>(bytes: &'a [u8], mode: Mode) -> ImportRequest<'a> {
         mode,
         as_of: None,
         resolutions: &[],
-        confirm_ended: false,
     }
 }
 
+/// Runs the file and saves the operations it is answered with.
+fn load(f: &Fixture, bytes: &[u8], mode: Mode) -> Report {
+    let report = run(&f.pool, &f.ctx(), &request(bytes, mode)).unwrap();
+    let failures = repo::run_batch(
+        &f.pool,
+        &f.ctx(),
+        "batch",
+        true,
+        repo::BatchMode {
+            backdating_checked: false,
+        },
+        |s| {
+            let executed = super::apply::execute(s, &report.ops)?;
+            s.record_summary("org.structure.batch", format!("org:{ORG}"), json!({}));
+            Ok(BatchOutcome {
+                keep: executed.failures.is_empty(),
+                value: executed.failures,
+            })
+        },
+    )
+    .unwrap();
+    assert!(failures.is_empty(), "{failures:?}");
+    report
+}
+
 fn apply(f: &Fixture, bytes: &[u8]) -> Report {
-    run(&f.pool, &f.ctx(), &request(bytes, Mode::Upsert), true).unwrap()
+    load(f, bytes, Mode::Upsert)
 }
 
 fn kinds(issues: &[report::Issue]) -> Vec<(u32, IssueKind)> {
@@ -158,12 +182,7 @@ fn people(f: &Fixture) {
 // ---------------------------------------------------------------------------
 
 fn replace(f: &Fixture, rows: &[R]) -> Report {
-    let file = csv(rows);
-    let request = ImportRequest {
-        confirm_ended: true,
-        ..request(&file, Mode::Replace)
-    };
-    run(&f.pool, &f.ctx(), &request, true).unwrap()
+    load(f, &csv(rows), Mode::Replace)
 }
 
 #[test]
@@ -182,7 +201,6 @@ fn a_replace_that_matches_nothing_is_refused_instead_of_ending_everything() {
 
     let report = replace(&f, &other);
 
-    assert!(!report.applied);
     assert_eq!(
         kinds(&report.errors),
         [(0, IssueKind::ReplaceMatchesNothing)]
@@ -199,6 +217,7 @@ fn export(f: &Fixture, format: FileFormat, include_contact: bool) -> export::Exp
         &f.pool,
         ORG,
         format,
+        None,
         None,
         include_contact,
         columns::HeaderLanguage::Polish,
@@ -326,7 +345,6 @@ fn xlsx_error(f: &Fixture, bytes: &[u8]) -> Option<&'static str> {
             format: FileFormat::Xlsx,
             ..request(bytes, Mode::Upsert)
         },
-        false,
     )
     .unwrap();
     report.file_error.as_ref().map(FileError::code)
@@ -383,4 +401,54 @@ fn a_workbook_that_inflates_past_the_cap_is_refused_by_what_comes_out_not_what_i
         ),
         "a lying directory is refused, never inflated"
     );
+}
+
+#[test]
+fn a_new_organization_gets_the_unit_types_its_file_names_and_a_typo_is_not_a_new_type() {
+    let f = Fixture::new();
+    people(&f);
+    let mut rows = company();
+    rows[0].kind = "Dział";
+    rows[2].kind = "Zespół";
+    let report = apply(&f, &csv(&rows));
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let types: Vec<String> = svc::list_unit_types(&f.pool, ORG)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(types.len(), 2, "{types:?}");
+
+    rows[2].kind = "Zespul";
+    let report = replace(&f, &rows);
+    assert_eq!(kinds(&report.errors), [(4, IssueKind::UnknownUnitType)]);
+}
+
+#[test]
+fn only_the_first_file_brings_days_of_the_past() {
+    let f = Fixture::new();
+    people(&f);
+    let mut rows = company();
+    for row in &mut rows {
+        row.from = "2024-03-01";
+    }
+    let hired = |report: &Report| -> Vec<NaiveDate> {
+        report
+            .ops
+            .iter()
+            .filter_map(|op| match &op.kind {
+                super::plan::OpKind::Assign { from, .. } => Some(*from),
+                _ => None,
+            })
+            .collect()
+    };
+    let past = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+    let first = run(&f.pool, &f.ctx(), &request(&csv(&rows), Mode::Upsert)).unwrap();
+    assert!(first.errors.is_empty(), "{:?}", first.errors);
+    assert!(hired(&first).iter().all(|day| *day == past) && !hired(&first).is_empty());
+
+    // The row of a position somebody else takes over still carries the day of the person before.
+    f.unit("Zarząd", None);
+    let later = run(&f.pool, &f.ctx(), &request(&csv(&rows), Mode::Upsert)).unwrap();
+    assert!(hired(&later).iter().all(|day| *day == today()) && !hired(&later).is_empty());
 }

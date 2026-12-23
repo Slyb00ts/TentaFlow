@@ -61,7 +61,7 @@ fn events(f: &Fixture, id: &str) -> Vec<ProcessEvent> {
         .0
 }
 
-pub(super) const TRANSITION_TABLES: [&str; 18] = [
+pub(super) const TRANSITION_TABLES: [&str; 21] = [
     "bpmn_instances",
     "bpmn_scopes",
     "bpmn_tokens",
@@ -80,11 +80,14 @@ pub(super) const TRANSITION_TABLES: [&str; 18] = [
     "bpmn_commands",
     "bpmn_repetition_groups",
     "bpmn_repetition_occurrences",
+    "bpmn_task_work",
+    "bpmn_task_people",
+    "bpmn_task_log",
 ];
 
 /// Process tables that a transition snapshot deliberately leaves out, with the reason.
 /// A table in neither list means a transition test would silently miss its rows.
-const NON_TRANSITION_TABLES: [&str; 10] = [
+const NON_TRANSITION_TABLES: [&str; 11] = [
     // Authoring tables: a transition reads the pinned version but never writes them.
     "bpmn_definitions",
     "bpmn_versions",
@@ -106,6 +109,9 @@ const NON_TRANSITION_TABLES: [&str; 10] = [
     // Queue of live incident notices: filled by the incident insert, settled by
     // the pusher outside any transition.
     "bpmn_incident_notices",
+    // Queue of live notices to the people of a task, settled by the pusher
+    // outside any transition.
+    "bpmn_task_notices",
 ];
 
 #[test]

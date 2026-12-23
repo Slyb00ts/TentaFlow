@@ -11087,3 +11087,21 @@ public sealed class ShareDialog : Component {
     }
 }
 
+/// <summary>ProcessRecords component (tag 0x070D, §§9 Domain-specific)</summary>
+public sealed class ProcessRecords : Component {
+    public const ushort Tag = 0x070D;
+    public override ushort ComponentTag => Tag;
+
+    /// <summary>Field 0: form_id (tstr)</summary>
+    public string FormId { get; set; } = "";
+    /// <summary>Field 1: open_path (Option<StatePath>)</summary>
+    public StatePath? OpenPath { get; set; }
+
+    public override FieldMap ToFieldMap() {
+        var map = new FieldMap();
+        map.Set(0, TfValue.Text(FormId));
+        if (OpenPath != null) map.Set(1, OpenPath.ToValue());
+        return map;
+    }
+}
+

@@ -20,8 +20,8 @@ use tentaflow_core::services::org::{self, DEFAULT_ORG_ID};
 use tentaflow_core::services::rbac::OrgContext;
 use tentaflow_protocol::org_structure::{
     OrgAssignmentType, OrgDirection, OrgFileFormat, OrgImportMode, OrgImportResolution,
-    OrgLineKind, OrgSeatScope, OrgStructurePayload as P, OrgSubject, OrgTarget, OrgWarning,
-    OrgWriteResult,
+    OrgLineKind, OrgOrderKind, OrgSeatScope, OrgStructurePayload as P, OrgSubject, OrgTarget,
+    OrgWarning, OrgWriteResult,
 };
 use tentaflow_protocol::{MessageBody, ProtocolErrorCode, SessionAuth};
 
@@ -176,6 +176,7 @@ fn unit_create(name: &str, parent: Option<&str>, from: String, confirm: bool) ->
         type_id: None,
         parent_unit_id: parent.map(str::to_string),
         color: None,
+        short_name: None,
         valid_from: from,
         valid_to: None,
         confirm_backdated: confirm,
@@ -210,8 +211,6 @@ fn assign(position: &str, subject: OrgSubject, share: f64, from: String) -> P {
     }
 }
 
-/// One request of every write variant, aimed at ids that need not exist:
-/// authorization is decided before any of them is looked at.
 const FILE: &str = "kod jednostki;nazwa jednostki;kod stanowiska;stanowisko;kierownik jednostki;login/e-mail osoby\n\
 IT;Dział IT;IT-1;Dyrektor;tak;org-admin\n\
 IT;;IT-2;Analityk;;org-member\n";
@@ -222,24 +221,12 @@ fn import_dry_run(file: &str, resolutions: Vec<OrgImportResolution>) -> P {
         bytes: file.as_bytes().to_vec(),
         mode: OrgImportMode::Upsert,
         as_of: None,
-        confirm_backdated: false,
-        confirm_ended: false,
         resolutions,
     }
 }
 
-fn import_apply(file: &str, resolutions: Vec<OrgImportResolution>) -> P {
-    P::ImportApplyRequest {
-        format: OrgFileFormat::Csv,
-        bytes: file.as_bytes().to_vec(),
-        mode: OrgImportMode::Upsert,
-        as_of: None,
-        confirm_backdated: false,
-        confirm_ended: false,
-        resolutions,
-    }
-}
-
+/// One request of every write variant, aimed at ids that need not exist:
+/// authorization is decided before any of them is looked at.
 fn every_write() -> Vec<P> {
     let d = day(3);
     vec![
@@ -273,6 +260,7 @@ fn every_write() -> Vec<P> {
             code: None,
             type_id: None,
             color: None,
+            short_name: None,
             clear: vec![],
             from: d.clone(),
             confirm_backdated: false,
@@ -348,26 +336,44 @@ fn every_write() -> Vec<P> {
         },
         P::AssignmentEndRequest {
             assignment_id: "a".into(),
+            from: d.clone(),
+            confirm_backdated: false,
+        },
+        P::PositionTransferRequest {
+            position_id: "p".into(),
+            unit_id: "u".into(),
+            from: d.clone(),
+            confirm_backdated: false,
+        },
+        P::FunctionalLineEndRequest {
+            position_id: "p".into(),
+            parent_position_id: "q".into(),
             from: d,
             confirm_backdated: false,
         },
+        P::OrderSetRequest {
+            kind: OrgOrderKind::Unit,
+            ids: vec!["u".into()],
+        },
+        P::DraftGetRequest {},
+        P::DraftSaveRequest {
+            payload: Some("{}".into()),
+        },
+        // A photo is the person's own; somebody else's is an administrator's to change.
+        P::PhotoSetRequest {
+            subject: OrgSubject::User("u".into()),
+            image: None,
+        },
+        P::HandoverCancelRequest {
+            handover_id: "h".into(),
+        },
+        P::HandoverPendingRequest {},
         P::TimezoneSetRequest {
             timezone: "Europe/Warsaw".into(),
         },
         P::RecomputeRequest {},
-        // A file import writes the whole structure: it is an administrator's,
-        // and so is the report of its errors (they quote the file's logins).
+        // What a file would change is an administrator's: its errors quote logins.
         import_dry_run(FILE, vec![]),
-        import_apply(FILE, vec![]),
-        P::ExportErrorsRequest {
-            format: OrgFileFormat::Csv,
-            bytes: FILE.as_bytes().to_vec(),
-            mode: OrgImportMode::Upsert,
-            as_of: None,
-            confirm_backdated: false,
-            confirm_ended: false,
-            resolutions: vec![],
-        },
     ]
 }
 
@@ -398,6 +404,7 @@ fn every_read() -> Vec<P> {
         P::ExportRequest {
             format: OrgFileFormat::Csv,
             at: None,
+            unit_id: None,
         },
         P::CoverRequest {
             user_id: None,

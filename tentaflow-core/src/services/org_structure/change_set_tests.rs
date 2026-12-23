@@ -34,7 +34,17 @@ fn ctx_as(user: &str) -> WriteCtx<'_> {
 }
 
 fn draft(w: &World, name: &str, from: i64) -> cs::ChangeSet {
-    cs::save(&w.f.pool, ORG, &w.f.actor, None, name, day(from), NO_OPS).unwrap()
+    cs::save(
+        &w.f.pool,
+        ORG,
+        &w.f.actor,
+        None,
+        name,
+        day(from),
+        None,
+        NO_OPS,
+    )
+    .unwrap()
 }
 
 fn pending(w: &World, name: &str, from: i64) -> cs::ChangeSet {
@@ -65,6 +75,7 @@ fn new_unit(name: &str, from: i64) -> Op {
         type_id: None,
         parent_unit_id: None,
         color: None,
+        short_name: None,
         valid_from: day(from),
         valid_to: None,
     })
@@ -92,6 +103,26 @@ fn nobody_approves_their_own_plan_and_only_a_pending_plan_is_approvable() {
             .code(),
         "not_found"
     );
+}
+
+/// A plan sent back is its author's draft again and carries the reason until it is changed or sent again.
+#[test]
+fn another_administrator_sends_a_waiting_plan_back_with_the_reason() {
+    let w = world();
+    let set = pending(&w, "Q1", 30);
+    let reject = |actor: &str, why: &str| cs::reject(&w.f.pool, ORG, actor, &set.id, why);
+    assert_eq!(reject(&w.f.actor, "nie").unwrap_err(), CE::SelfApproval);
+    assert!(reject(&w.second, "  ").is_err());
+    let back = reject(&w.second, " Brakuje zespołu ").unwrap();
+    assert_eq!(back.state, State::Draft);
+    assert_eq!(back.reject_reason.as_deref(), Some("Brakuje zespołu"));
+    assert_eq!(back.approver_user_id.as_deref(), Some(w.second.as_str()));
+    assert!(matches!(
+        reject(&w.second, "jeszcze raz").unwrap_err(),
+        CE::State { .. }
+    ));
+    let again = cs::submit(&w.f.pool, ORG, &w.f.actor, &set.id).unwrap();
+    assert_eq!((again.reject_reason, again.approver_user_id), (None, None));
 }
 
 #[test]

@@ -163,7 +163,7 @@ test('the read requests carry their target, direction and optional day', { skip 
 test('a unit is created, patched, moved and ended with dates and the backdating confirmation', { skip }, () => {
   assert.deepEqual(sent('orgUnitCreateRequest', { name: 'IT', parentUnitId: 'u-0', validFrom: DAY }), {
     UnitCreateRequest: {
-      name: 'IT', code: null, type_id: null, parent_unit_id: 'u-0', color: null,
+      name: 'IT', code: null, type_id: null, parent_unit_id: 'u-0', color: null, short_name: null,
       valid_from: DAY, valid_to: null, confirm_backdated: false,
     },
   });
@@ -171,7 +171,7 @@ test('a unit is created, patched, moved and ended with dates and the backdating 
     sent('orgUnitUpdateRequest', { unitId: 'u-1', name: 'IT 2', clear: ['code'], from: DAY, confirmBackdated: true }),
     {
       UnitUpdateRequest: {
-        unit_id: 'u-1', name: 'IT 2', code: null, type_id: null, color: null,
+        unit_id: 'u-1', name: 'IT 2', code: null, type_id: null, color: null, short_name: null,
         clear: ['code'], from: DAY, confirm_backdated: true,
       },
     },
@@ -222,7 +222,7 @@ test('positions carry the tri-state manager flag, their line and their clears', 
     PositionEndRequest: { position_id: 'p-1', from: DAY, confirm_backdated: true },
   });
   assert.deepEqual(
-    sent('orgReportingLineSetRequest', { positionId: 'p-1', parentPositionId: 'p-0', kind: 'functional', priority: 2, validFrom: DAY }),
+    sent('orgReportingLineSetRequest', { positionId: 'p-1', parentPositionId: 'p-0', lineKind: 'functional', priority: 2, validFrom: DAY }),
     {
       ReportingLineSetRequest: {
         position_id: 'p-1', parent_position_id: 'p-0', kind: 'functional', priority: 2,
@@ -381,25 +381,21 @@ test('an import request carries the file as a CBOR byte string and the defaults 
   assert.deepEqual(dry.bytes, FILE);
   assert.deepEqual(
     { ...dry, bytes: undefined },
-    { format: 'csv', bytes: undefined, mode: 'upsert', as_of: null, confirm_backdated: false, confirm_ended: false, resolutions: [] },
+    { format: 'csv', bytes: undefined, mode: 'upsert', as_of: null, resolutions: [] },
   );
 });
 
-test('an apply carries the mode, the day, the confirmation and the decisions taken on the dry run', { skip }, () => {
-  const apply = sent('orgImportApplyRequest', {
+test('an import request carries the mode, the day and the decisions taken on the run before', { skip }, () => {
+  const apply = sent('orgImportDryRunRequest', {
     format: 'xlsx',
     bytes: FILE,
     mode: 'replace',
     asOf: DAY,
-    confirmBackdated: true,
-    confirmEnded: true,
     resolutions: [{ row: 47, action: 'use_suggested_login', login: 'j.kowalski' }, { row: 3, action: 'leave_vacant' }, { row: 4, action: 'skip_row' }],
-  }).ImportApplyRequest;
+  }).ImportDryRunRequest;
   assert.equal(apply.format, 'xlsx');
   assert.equal(apply.mode, 'replace');
   assert.equal(apply.as_of, DAY);
-  assert.equal(apply.confirm_backdated, true);
-  assert.equal(apply.confirm_ended, true);
   assert.deepEqual(apply.resolutions, [
     { row: 47, action: 'use_suggested_login', login: 'j.kowalski' },
     { row: 3, action: 'leave_vacant', login: null },
@@ -408,30 +404,23 @@ test('an apply carries the mode, the day, the confirmation and the decisions tak
   assert.deepEqual(apply.bytes, FILE);
 });
 
-test('the error report request repeats the file and the run, and a plain array is a file too', { skip }, () => {
-  const errors = sent('orgExportErrorsRequest', { format: 'csv', bytes: Array.from(FILE), as_of: DAY }).ExportErrorsRequest;
-  assert.deepEqual(errors.bytes, FILE);
-  assert.equal(errors.as_of, DAY);
-  assert.equal(errors.mode, 'upsert');
-});
-
 test('a file over the socket frame limit is refused before it is encoded', { skip }, () => {
   const big = new Uint8Array(codec.ORG_IMPORT_MAX_FILE_BYTES + 1);
-  assert.throws(() => codec.encode.orgImportApplyRequest(1, { format: 'csv', bytes: big }), (e) => e.code === 'file_too_large');
+  assert.throws(() => codec.encode.orgImportDryRunRequest(1, { format: 'csv', bytes: big }), (e) => e.code === 'file_too_large');
   const edge = new Uint8Array(codec.ORG_IMPORT_MAX_FILE_BYTES);
   assert.doesNotThrow(() => codec.encode.orgImportDryRunRequest(1, { format: 'csv', bytes: edge }));
 });
 
-test('an export request names the format and an optional day', { skip }, () => {
-  assert.deepEqual(sent('orgExportRequest', { format: 'xlsx', at: DAY }), { ExportRequest: { format: 'xlsx', at: DAY } });
-  assert.deepEqual(sent('orgExportRequest', {}), { ExportRequest: { format: 'csv', at: null } });
+test('an export request names the format, an optional day and an optional unit', { skip }, () => {
+  assert.deepEqual(sent('orgExportRequest', { format: 'xlsx', at: DAY, unitId: 'u1' }), { ExportRequest: { format: 'xlsx', at: DAY, unit_id: 'u1' } });
+  assert.deepEqual(sent('orgExportRequest', {}), { ExportRequest: { format: 'csv', at: null, unit_id: null } });
 });
 
 test('the import report decodes its counts, rows, issues with suggestions and the preview', { skip }, () => {
   const body = decode({
     ImportReportResponse: {
       report: {
-        mode: 'replace', as_of: DAY, preview_at: DAY, applied: false, sheet: 'Osoby',
+        mode: 'replace', as_of: DAY, preview_at: DAY, sheet: 'Osoby',
         max_file_bytes: 921600, max_rows: 5000,
         ended: [{ kind: 'position', code: 'IT-2', name: 'Analityk', holders: ['Anna Nowak'] }],
         counts: { rows: 212, added: 184, changed: 12, unchanged: 13, errors: 3, issues: 4, assignments_added: 180, assignments_ended: 1 },
@@ -448,6 +437,7 @@ test('the import report decodes its counts, rows, issues with suggestions and th
         warnings: [],
         preview: { at: DAY, timezone: 'Europe/Warsaw' },
         preview_partial: true,
+        ops: [{ temp_id: 'tmp:file0', request: { UnitCreateRequest: { name: 'NX', code: 'NX', valid_from: DAY } } }],
       },
     },
   });
@@ -468,6 +458,8 @@ test('the import report decodes its counts, rows, issues with suggestions and th
   assert.deepEqual(report.errors[1].rows, [88, 89]);
   assert.equal(report.errors[1].suggestion, undefined, 'an absent suggestion stays absent');
   assert.equal(report.previewPartial, true);
+  assert.equal(report.ops[0].tempId, 'tmp:file0');
+  assert.equal(report.ops[0].request.UnitCreateRequest.validFrom, DAY);
   assert.equal(report.preview.units, undefined);
   assert.equal(report.fileError, undefined);
 });
@@ -476,7 +468,7 @@ test('an unusable file is a typed file error in the report', { skip }, () => {
   const body = decode({
     ImportReportResponse: {
       report: {
-        mode: 'upsert', as_of: DAY, preview_at: DAY, applied: false,
+        mode: 'upsert', as_of: DAY, preview_at: DAY,
         file_error: { code: 'file_too_large', message: 'the file is too large' }, counts: { rows: 0 },
       },
     },
@@ -519,7 +511,7 @@ test('a batch wraps ordinary write requests, each with its optional temporary id
   assert.deepEqual(batch.ops[0], { temp_id: 'tmp:t', request: { UnitTypeCreateRequest: { name: 'Dział', color: null, icon: null } } });
   assert.deepEqual(batch.ops[1].request, {
     UnitCreateRequest: {
-      name: 'IT', code: null, type_id: 'tmp:t', parent_unit_id: null, color: null,
+      name: 'IT', code: null, type_id: 'tmp:t', parent_unit_id: null, color: null, short_name: null,
       valid_from: DAY, valid_to: null, confirm_backdated: false,
     },
   });
@@ -756,6 +748,7 @@ test('the history reads carry their range, unit and page, absent values as null'
 test('a change set is saved with the batch\'s operations, and every step names it by id', { skip }, () => {
   const save = sent('orgChangeSetSaveRequest', {
     name: 'Q4',
+    note: 'Nowy kwartał',
     effectiveDate: '2026-11-01',
     ops: [
       { kind: 'unitCreate', tempId: 'tmp:q', name: 'Quality', validFrom: '2026-11-01' },
@@ -764,6 +757,7 @@ test('a change set is saved with the batch\'s operations, and every step names i
   }).ChangeSetSaveRequest;
   assert.equal(save.id, null);
   assert.equal(save.name, 'Q4');
+  assert.equal(save.note, 'Nowy kwartał');
   assert.equal(save.effective_date, '2026-11-01');
   assert.equal(save.ops[0].temp_id, 'tmp:q');
   assert.deepEqual(save.ops[1].request, {
@@ -775,6 +769,9 @@ test('a change set is saved with the batch\'s operations, and every step names i
   for (const step of ['Get', 'Submit', 'Approve', 'Withdraw']) {
     assert.deepEqual(sent(`orgChangeSet${step}Request`, { id: 'cs-1' }), { [`ChangeSet${step}Request`]: { id: 'cs-1' } });
   }
+  assert.deepEqual(sent('orgChangeSetRejectRequest', { id: 'cs-1', reason: 'Za wcześnie' }), {
+    ChangeSetRejectRequest: { id: 'cs-1', reason: 'Za wcześnie' },
+  });
   assert.deepEqual(sent('orgChangeSetPreviewRequest', { id: 'cs-1', unitId: 'u-1' }), {
     ChangeSetPreviewRequest: { id: 'cs-1', unit_id: 'u-1' },
   });
@@ -867,17 +864,18 @@ test('the handover requests carry the person, the reason, the day, the note and 
   });
   assert.deepEqual(sent('orgHandoverApplyRequest', {
     userId: 'u-1', reason: 'absence', returnDate: '2026-10-09', note: 'Wracam',
-    items: [{ key: 'task:p-1:t-1', takerUserId: 'u-2' }, { key: 'member:p-1' }],
+    items: [{ key: 'task:p-1:t-1', takerUserId: 'u-2', share: 0.5 }, { key: 'member:p-1' }],
   }), {
     HandoverApplyRequest: {
       user_id: 'u-1', reason: 'absence', project_id: null, date: null, return_date: '2026-10-09', note: 'Wracam',
-      items: [{ key: 'task:p-1:t-1', taker_user_id: 'u-2' }, { key: 'member:p-1', taker_user_id: null }],
+      items: [{ key: 'task:p-1:t-1', taker_user_id: 'u-2', share: 0.5 }, { key: 'member:p-1', taker_user_id: null, share: null }],
     },
   });
   assert.deepEqual(sent('orgHandoverRetryRequest', { handoverId: 'h-1', keys: ['a'] }), {
     HandoverRetryRequest: { handover_id: 'h-1', keys: ['a'] },
   });
   assert.deepEqual(sent('orgHandoverRetryRequest', { handoverId: 'h-1' }), { HandoverRetryRequest: { handover_id: 'h-1', keys: [] } });
+  assert.deepEqual(sent('orgHandoverCancelRequest', { handoverId: 'h-1' }), { HandoverCancelRequest: { handover_id: 'h-1' } });
   assert.deepEqual(sent('orgHandoverPendingRequest', {}), { HandoverPendingRequest: {} });
   assert.deepEqual(sent('orgHandoverRecordsRequest', {}), { HandoverRecordsRequest: { user_id: null } });
   assert.deepEqual(sent('orgHandoverRecordsRequest', { userId: 'u-3' }), { HandoverRecordsRequest: { user_id: 'u-3' } });

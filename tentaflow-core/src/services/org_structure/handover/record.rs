@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value as Json;
 
 use super::{Category, Reason};
+use crate::services::org_structure::change_set::Undo;
 use crate::services::org_structure::error::{OrgStructureError as E, Result};
 use crate::services::org_structure::validate::{format_date, parse_date};
 
@@ -114,6 +115,37 @@ pub(crate) fn set_status(
     Ok(())
 }
 
+/// Keeps what the structure's part of a departure changed, for the day it is taken back.
+pub(crate) fn set_undo(conn: &Connection, handover_id: &str, undo: &Undo) -> Result<()> {
+    let undo = serde_json::to_string(undo).map_err(|e| E::Db(e.to_string()))?;
+    conn.execute(
+        "UPDATE org_handovers SET undo = ?1 WHERE id = ?2",
+        [&undo, handover_id],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn undo_of(conn: &Connection, handover_id: &str) -> Result<Option<Undo>> {
+    let raw: Option<String> = conn.query_row(
+        "SELECT undo FROM org_handovers WHERE id = ?1",
+        [handover_id],
+        |r| r.get(0),
+    )?;
+    raw.map(|raw| {
+        serde_json::from_str(&raw).map_err(|e| E::Db(format!("unreadable undo record: {e}")))
+    })
+    .transpose()
+}
+
+/// Answers false when the handover was taken back before.
+pub(crate) fn set_cancelled(conn: &Connection, handover_id: &str) -> Result<bool> {
+    let changed = conn.execute(
+        "UPDATE org_handovers SET cancelled_at_ms = ?1 WHERE id = ?2 AND cancelled_at_ms IS NULL",
+        params![now_ms(), handover_id],
+    )?;
+    Ok(changed > 0)
+}
+
 /// `set_status` on its own write connection.
 pub(crate) fn mark(
     pool: &crate::db::DbPool,
@@ -162,7 +194,10 @@ const HEADER_COLS: &str = "id, org_id, user_id, reason, project_id, effective_on
 pub(crate) fn header(conn: &Connection, org_id: &str, id: &str) -> Result<Header> {
     let raw = conn
         .query_row(
-            &format!("SELECT {HEADER_COLS} FROM org_handovers WHERE org_id = ?1 AND id = ?2"),
+            &format!(
+                "SELECT {HEADER_COLS} FROM org_handovers WHERE org_id = ?1 AND id = ?2 \
+                 AND cancelled_at_ms IS NULL"
+            ),
             [org_id, id],
             header_from,
         )
@@ -209,10 +244,26 @@ pub(crate) fn items(conn: &Connection, handover_id: &str) -> Result<Vec<Item>> {
 pub(crate) fn headers_of(conn: &Connection, org_id: &str, user_id: &str) -> Result<Vec<Header>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {HEADER_COLS} FROM org_handovers WHERE org_id = ?1 AND user_id = ?2 \
-         ORDER BY created_at_ms DESC LIMIT 50"
+         AND cancelled_at_ms IS NULL ORDER BY created_at_ms DESC LIMIT 50"
     ))?;
     let raws = stmt
         .query_map([org_id, user_id], header_from)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    raws.into_iter().map(finish_header).collect()
+}
+
+/// The departures whose day comes after `today`, the nearest first.
+pub(crate) fn departures_after(
+    conn: &Connection,
+    org_id: &str,
+    today: NaiveDate,
+) -> Result<Vec<Header>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {HEADER_COLS} FROM org_handovers WHERE org_id = ?1 AND reason = 'departure' \
+         AND effective_on > ?2 AND cancelled_at_ms IS NULL ORDER BY effective_on, created_at_ms"
+    ))?;
+    let raws = stmt
+        .query_map([org_id, &format_date(today)], header_from)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     raws.into_iter().map(finish_header).collect()
 }
@@ -233,20 +284,22 @@ pub(crate) fn due_returns(
     )
 }
 
-/// Items scheduled for a day that has come (a membership that ends on the
-/// departure date).
+/// Items of a departure whose day has come, the work before the memberships: a member who still
+/// holds work is not removed.
 pub(crate) fn due_scheduled(
     conn: &Connection,
     org_id: &str,
     today: NaiveDate,
 ) -> Result<Vec<(Header, Item)>> {
-    pairs(
+    let mut due = pairs(
         conn,
         org_id,
-        "i.status = 'scheduled' AND h.effective_on <= ?2",
+        "i.status = 'scheduled' AND h.cancelled_at_ms IS NULL AND h.effective_on <= ?2",
         "scheduled",
         today,
-    )
+    )?;
+    due.sort_by_key(|(_, item)| item.category);
+    Ok(due)
 }
 
 fn pairs(

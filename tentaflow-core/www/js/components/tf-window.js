@@ -23,6 +23,9 @@
 //       animation. From then on the window is inert: no click, key or field
 //       inside it acts any more, so an answer read from it must be settled here.
 //
+//       `cls` of TfWindow.open/choose/confirm - class of the window, naming the
+//       screen whose sheet dresses it (`os-window`).
+//
 //       The `modal` attribute puts a dimmed, blurred backdrop behind the
 //       window for as long as it is in the document: the page underneath is
 //       shown but out of reach, and the backdrop leaves with the window
@@ -51,7 +54,7 @@
 //   });
 // =============================================================================
 
-import { adoptControlsInto, injectSpriteIntoShadow } from './shared-styles.js';
+import { adoptControlsInto, adoptScopedSheetsInto, injectSpriteIntoShadow } from './shared-styles.js';
 import { Sfx } from '/js/lib/sfx.js';
 import { I18n } from '/js/i18n.js';
 import { escapeHtml } from '/js/utils.js';
@@ -159,7 +162,10 @@ class TfWindow extends HTMLElement {
   }
 
   _build() {
-    adoptControlsInto(this._shadow);
+    // One after the other: the sheet of the screen has to win over the base.
+    adoptControlsInto(this._shadow)
+      .catch((err) => console.warn('[tf-window] control styles unavailable:', err))
+      .then(() => adoptScopedSheetsInto(this._shadow, this));
     injectSpriteIntoShadow(this._shadow);
 
     const win = document.createElement('div');
@@ -254,7 +260,8 @@ class TfWindow extends HTMLElement {
     this._footerEl = footerEl;
     this._resizeHandle = resizeHandle;
 
-    // ukryj footer gdy slot pusty (po pierwszym layoucie)
+    // An empty slot never reports a change, so the footer starts hidden and shows with its first content.
+    footerEl.style.display = 'none';
     footerSlot.addEventListener('slotchange', () => {
       const assigned = footerSlot.assignedElements();
       footerEl.style.display = assigned.length ? '' : 'none';
@@ -262,12 +269,12 @@ class TfWindow extends HTMLElement {
   }
 
   _applyAttrs() {
-    const title = this.getAttribute('title') || '';
-    this._titleEl.textContent = title;
     // Suppress browser native tooltip on host element: the value lives in the
     // header span, so the host's `title` attribute would only render as a stray
-    // hover bubble over the body. We strip it after consuming the value.
+    // hover bubble over the body. We strip it after consuming the value, so
+    // its absence means "as it was".
     if (this.hasAttribute('title')) {
+      this._titleEl.textContent = this.getAttribute('title');
       this._suppressTitleObserve = true;
       this.removeAttribute('title');
       this._suppressTitleObserve = false;
@@ -692,6 +699,7 @@ TfWindow.open = function openWindow(opts = {}) {
     initialY = 'center',
     closeOnAction = true,
     modal = false,
+    cls = '',
   } = opts;
 
   return new Promise((resolve) => {
@@ -704,6 +712,7 @@ TfWindow.open = function openWindow(opts = {}) {
     };
 
     const win = document.createElement('tf-window');
+    win.className = cls;
     win.setAttribute('title', title);
     if (subtitle) win.setAttribute('subtitle', subtitle);
     if (icon) win.setAttribute('icon', icon);
@@ -798,6 +807,7 @@ TfWindow.choose = function chooseDialog({
   choices = [],
   messageHtml = null,
   descriptionHtml = null,
+  cls = '',
 } = {}) {
   // `message` and `description` are text. A caller that deliberately sends markup
   // (already escaped where it embeds data) says so with `messageHtml` / `descriptionHtml`.
@@ -821,6 +831,7 @@ TfWindow.choose = function chooseDialog({
     minHeight: 160,
     width: 420,
     modal: true,
+    cls,
   }).then((result) => (choices.some(({ action }) => action === result.action) ? result.action : null));
 };
 
@@ -835,6 +846,7 @@ TfWindow.confirm = function confirmDialog({
   icon = null,
   messageHtml = null,
   descriptionHtml = null,
+  cls = '',
 } = {}) {
   return TfWindow.choose({
     title,
@@ -843,6 +855,7 @@ TfWindow.confirm = function confirmDialog({
     messageHtml,
     descriptionHtml,
     icon,
+    cls,
     choices: [
       { action: 'cancel', label: cancelLabel },
       { action: 'confirm', label: confirmLabel, variant: danger ? 'danger-solid' : 'primary', icon: danger ? 'trash' : null },

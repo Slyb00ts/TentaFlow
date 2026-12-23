@@ -746,6 +746,22 @@ extern "C" {
     fn directory_roles_v1(out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
     fn directory_org_v1(out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
 
+    /// Records of the addon's own `[[process_form]]` forms.
+    fn process_record_put_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    fn process_record_get_v1(
+        in_ptr: i32,
+        in_len: i32,
+        out_ptr: i32,
+        out_cap: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+
     /// Streaming API (F1a M1.W7) - frame bus + PickupToken. Frame bytes are
     /// NOT inlined in `stream_next` output; the addon receives `frame_ref`
     /// + metadata and uses `service_call` to hand the frame to a service.
@@ -1810,6 +1826,44 @@ pub fn write_knowledge_fetch(
     reply: &KnowledgeFetchOutput,
 ) -> i32 {
     write_export_reply(out_ptr, out_cap, out_len_ptr, reply)
+}
+
+pub use tentaflow_sdk_spec::{ProcessRecord, ProcessRecordState};
+
+/// The record Core passed to the export `on_process_record(ptr, len) -> i32`.
+/// Return 0 once its state is stored; any other code brings it again later.
+#[cfg(not(feature = "client"))]
+pub fn read_process_record(ptr: i32, len: i32) -> Result<ProcessRecord, String> {
+    decode_export_input(guest_input(ptr, len))
+}
+
+/// Opens a record of the addon's own form for one of its objects, in the name
+/// of the calling user, and returns the record id. While the record of
+/// `external_key` is open, that record is the answer and nothing changes.
+#[cfg(not(feature = "client"))]
+pub fn process_record_put(form_id: &str, external_key: &str, values: CborMap) -> Result<String, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::ProcessRecordPutInput {
+        form_id: form_id.to_owned(),
+        external_key: external_key.to_owned(),
+        values,
+    })?;
+    let bytes = call_sql_with_one_input(process_record_put_v1, &payload)?;
+    let out: tentaflow_sdk_spec::ProcessRecordPutOutput = decode_cbor(&bytes)?;
+    Ok(out.record_id)
+}
+
+/// The newest record of one of the addon's objects, or `None`.
+#[cfg(not(feature = "client"))]
+pub fn process_record_get(form_id: &str, external_key: &str) -> Result<Option<ProcessRecord>, AbiError> {
+    let payload = encode_cbor_input(&tentaflow_sdk_spec::ProcessRecordGetInput {
+        form_id: form_id.to_owned(),
+        external_key: external_key.to_owned(),
+    })?;
+    match call_sql_with_one_input(process_record_get_v1, &payload) {
+        Ok(bytes) => decode_cbor(&bytes).map(Some),
+        Err(AbiError::NotFound) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// The input Core passed to the export

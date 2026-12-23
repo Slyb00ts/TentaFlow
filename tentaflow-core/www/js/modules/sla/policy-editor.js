@@ -125,6 +125,7 @@ export function openPolicyEditor({ policy = null, onSaved = () => {}, anchor = n
 
   const assigned = policy?.assignedFlows ?? 0;
   const win = openFormWindow({
+    cls: 'os-window',
     title: T(policy ? 'editor.title_edit' : 'editor.title_new'),
     icon: 'shield',
     subject: policy

@@ -21,6 +21,8 @@
 //       (a tag chip of a sidebar).
 //       `variant="outline"` keeps the status pill but renders it sentence-case
 //       with a tinted 1px border (.tf-chip--outline).
+//       `variant="soft"` is the sentence-case pill of a list row: a tinted
+//       background, no border.
 // Przyklad: <tf-chip status="online" dot>Online</tf-chip>
 //           <tf-chip mono icon="branch">cs/piotr/9f2a1c4b</tf-chip>
 // =============================================================================
@@ -139,6 +141,7 @@ class TfChip extends HTMLElement {
     const cls = ['tf-chip'];
     const variant = this.getAttribute('variant') || '';
     if (variant === 'outline') cls.push('tf-chip--outline');
+    if (variant === 'soft') cls.push('tf-chip--soft');
     if (variant === 'raised') cls.push('tf-chip--raised');
     if (STATUS_CLASSES.has(status)) cls.push(status);
     else cls.push('info');

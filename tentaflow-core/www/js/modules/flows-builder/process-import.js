@@ -153,7 +153,7 @@ export function openProcessImportReview({ response, onImport, onReveal, onBack, 
     if (!loadable || loaded || asking) return;
     event.preventDefault();
     asking = true;
-    const discard = await TfWindow.confirm({ title: I18n.t('bpmn.import_result_discard_title'), message: I18n.t('bpmn.import_result_discard_hint'),
+    const discard = await TfWindow.confirm({ cls: 'os-window', title: I18n.t('bpmn.import_result_discard_title'), message: I18n.t('bpmn.import_result_discard_hint'),
       confirmLabel: I18n.t('bpmn.import_discard'), cancelLabel: I18n.t('bpmn.import_keep_result'), danger: true });
     asking = false;
     if (discard && win.isConnected) win.close(true);

@@ -2,6 +2,7 @@
 // File: tf-file-input.js
 // Description: <tf-file-input> - styled file upload component.
 //   Attributes: accept, multiple, label, disabled, capture (user/environment),
+//   hint (a line under the label), icon="<sprite-id>" (above the label),
 //   no-drop (disables drag-and-drop, click-to-pick only), variant="icon" with
 //   icon="<sprite-id>" (an icon-only trigger for a toolbar or composer; `label`
 //   becomes its accessible name and tooltip, there is no drop target).
@@ -15,7 +16,7 @@ import { setAttr, setText } from '../lib/dom-patch.js';
 
 class TfFileInput extends HTMLElement {
   static get observedAttributes() {
-    return ['accept', 'multiple', 'label', 'disabled', 'capture', 'no-drop'];
+    return ['accept', 'multiple', 'label', 'hint', 'disabled', 'capture', 'no-drop'];
   }
 
   constructor() {
@@ -62,14 +63,18 @@ class TfFileInput extends HTMLElement {
     dropzone.addEventListener('dragleave', this._onDragLeave);
     dropzone.addEventListener('drop', this._onDrop);
 
-    if (this._iconOnly) {
-      dropzone.classList.add('tf-file-input-icon');
-      const icon = (this.getAttribute('icon') || '').replace(/[^a-z0-9_-]/gi, '');
+    if (this._iconOnly) dropzone.classList.add('tf-file-input-icon');
+    const icon = (this.getAttribute('icon') || '').replace(/[^a-z0-9_-]/gi, '');
+    if (icon) {
       dropzone.innerHTML = `<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><use href="#i-${icon}"/></svg>`;
     }
     const labelEl = document.createElement('span');
     labelEl.className = 'tf-file-input-label';
     dropzone.appendChild(labelEl);
+
+    const hintEl = document.createElement('small');
+    hintEl.className = 'tf-file-input-hint';
+    dropzone.appendChild(hintEl);
 
     const display = document.createElement('span');
     display.className = 'tf-file-input-display';
@@ -102,6 +107,7 @@ class TfFileInput extends HTMLElement {
     this._input = input;
     this._dropzone = dropzone;
     this._labelEl = labelEl;
+    this._hintEl = hintEl;
     this._display = display;
   }
 
@@ -115,6 +121,9 @@ class TfFileInput extends HTMLElement {
     setAttr(this._input, 'multiple', multiple);
     setAttr(this._input, 'capture', this.getAttribute('capture'));
     setText(this._labelEl, label);
+    const hint = this.getAttribute('hint') || '';
+    setText(this._hintEl, hint);
+    this._hintEl.hidden = !hint;
     setAttr(this._input, 'aria-label', label);
     if (this._iconOnly) {
       setAttr(this._dropzone, 'aria-label', label);

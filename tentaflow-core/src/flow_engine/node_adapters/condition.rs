@@ -137,6 +137,8 @@ impl NodeAdapter for ConditionNodeAdapter {
 /// D1). `field` może być:
 /// - `"input"` → payload jako Text (Empty/non-Text → Null)
 /// - `"model"` → meta["model"]
+/// - `"payload"` / `"payload.x.y"` → payload; `"payload.text"` is the text of a text payload
+/// - `"vars.x"` → a variable of the flow
 /// - `"x"` lub `"x.y.z"` → najpierw artifacts["x"] z opcjonalnym Json path,
 ///   potem fallback na meta path
 pub fn resolve_field_value(field: &str, envelope: &FlowEnvelope) -> Value {
@@ -151,6 +153,25 @@ pub fn resolve_field_value(field: &str, envelope: &FlowEnvelope) -> Value {
         Some((h, t)) => (h, Some(t)),
         None => (field, None),
     };
+
+    if head == "payload" {
+        let payload = flow_value_to_json(&envelope.payload);
+        return match (tail, &envelope.payload) {
+            (None, _) | (Some("text"), FlowValue::Text(_)) => payload,
+            (Some(path), _) => resolve_json_path(&payload, path),
+        };
+    }
+    if head == "vars" {
+        let (name, path) = match tail.unwrap_or_default().split_once('.') {
+            Some((name, path)) => (name, Some(path)),
+            None => (tail.unwrap_or_default(), None),
+        };
+        let value = envelope.variables.get(name).map_or(Value::Null, flow_value_to_json);
+        return match path {
+            Some(path) => resolve_json_path(&value, path),
+            None => value,
+        };
+    }
 
     if let Some(artifact) = envelope.artifacts.get(head) {
         let as_json = flow_value_to_json(artifact);
@@ -241,18 +262,58 @@ fn resolve_json_path(value: &Value, path: &str) -> Value {
     current.clone()
 }
 
+/// The editor keeps the value a person typed as text, so a number may arrive as
+/// one, with the spaces people put between thousands.
+fn as_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::String(text) => text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .replace(',', ".")
+            .parse()
+            .ok(),
+        other => other.as_f64(),
+    }
+}
+
 fn compare_numbers<F: Fn(f64, f64) -> bool>(a: &Value, b: &Value, cmp: F) -> bool {
-    let to_num = |v: &Value| v.as_f64().or_else(|| v.as_i64().map(|i| i as f64));
-    match (to_num(a), to_num(b)) {
+    match (as_number(a), as_number(b)) {
         (Some(x), Some(y)) => cmp(x, y),
         _ => false,
     }
 }
 
+fn same(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Number(_), Value::String(_)) => compare_numbers(actual, expected, |a, b| a == b),
+        (Value::Bool(value), Value::String(text)) => text.trim() == value.to_string(),
+        _ => actual == expected,
+    }
+}
+
+fn matches_regex(text: &str, pattern: &str) -> bool {
+    match regex::Regex::new(pattern) {
+        Ok(regex) => regex.is_match(text),
+        Err(error) => {
+            warn!(%error, "condition: the pattern is not a valid regular expression");
+            false
+        }
+    }
+}
+
 pub fn evaluate_condition(actual: &Value, operator: &str, expected: &Value) -> bool {
     match operator {
-        "equals" | "eq" | "==" => actual == expected,
-        "not_equals" | "neq" | "!=" => actual != expected,
+        "equals" | "eq" | "==" => same(actual, expected),
+        "not_equals" | "neq" | "!=" => !same(actual, expected),
+        "starts_with" => match (actual.as_str(), expected.as_str()) {
+            (Some(h), Some(n)) => h.starts_with(n),
+            _ => false,
+        },
+        "matches" => match (actual.as_str(), expected.as_str()) {
+            (Some(text), Some(pattern)) => matches_regex(text, pattern),
+            _ => false,
+        },
         "contains" => match (actual.as_str(), expected.as_str()) {
             (Some(h), Some(n)) => h.contains(n),
             _ => false,
@@ -281,5 +342,39 @@ pub fn evaluate_condition(actual: &Value, operator: &str, expected: &Value) -> b
             warn!(operator, "condition: unknown operator");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // Every operator the block offers in the editor, with the value as the editor saves it: text.
+    #[test]
+    fn every_offered_operator_decides_on_a_value_typed_as_text() {
+        let mut envelope = FlowEnvelope::with_payload(FlowValue::Json(json!({"kwota": 25000, "dzial": "Laboratorium", "pilne": true})));
+        envelope.variables.insert("prog".into(), FlowValue::Json(json!(5)));
+        for (field, operator, value, expected) in [
+            ("payload.kwota", "equals", "25000", true),
+            ("payload.kwota", "not_equals", "25000", false),
+            ("payload.kwota", "gte", "10 000", true),
+            ("payload.kwota", "gt", "25000", false),
+            ("payload.kwota", "lt", "10000,5", false),
+            ("payload.kwota", "lte", "25000", true),
+            ("payload.pilne", "equals", "true", true),
+            ("payload.dzial", "contains", "bora", true),
+            ("payload.dzial", "not_contains", "bora", false),
+            ("payload.dzial", "starts_with", "Lab", true),
+            ("payload.dzial", "matches", "^Lab.*um$", true),
+            ("payload.dzial", "is_not_empty", "", true),
+            ("payload.brak", "is_empty", "", true),
+            ("vars.prog", "gte", "5", true),
+        ] {
+            let actual = resolve_field_value(field, &envelope);
+            assert_eq!(evaluate_condition(&actual, operator, &json!(value)), expected, "{field} {operator} {value}");
+        }
+        let text = FlowEnvelope::with_payload(FlowValue::Text("tak".into()));
+        assert!(evaluate_condition(&resolve_field_value("payload.text", &text), "equals", &json!("tak")));
     }
 }

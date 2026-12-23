@@ -1,33 +1,27 @@
 // =============================================================================
 // File: modules/org-structure/edit-draft.js
-// Description: The draft of the edit mode (mockup F02): the changes the
-//   administrator has made, kept locally as a list of operations (edit-ops.js)
-//   until "Zapisz zmiany" sends them ALL in one `orgBatchRequest` - one
-//   transaction, one audit entry, nothing half-saved.
+// Description: The draft of the structure editor: the changes an administrator
+//   has made, kept as a list of operations (edit-ops.js) until they are saved
+//   ALL in one `orgBatchRequest` - one transaction, nothing half-saved.
 //
-//   The canvas shows the draft, not the database: after every change the whole
-//   list is sent as a DRY RUN (debounced, and at once when a change must be
-//   checked before it is kept) and the structure it answers with is the preview.
-//   A dry run also says, per operation, which rule refused it - that is what the
-//   draft list and the inspector show on the right item.
+//   The chart shows the draft, not the database: after every change the whole
+//   list runs on the server as a DRY RUN and the structure it answers with is
+//   the preview. A change a rule of the structure refuses is not kept.
 //
-//   Ids. What the draft creates has no real id until it is saved, and a dry run's
-//   ids are thrown away with it (each run makes new ones), so every creating
-//   operation carries a "tmp:" id and the preview is rewritten to use it: a card of
-//   something the draft creates keeps its id from one preview to the next - the
-//   selection and the expansion of the chart survive - and an action taken on it
-//   is already in the draft's own terms.
+//   Ids. What the draft creates has no real id until it is saved, and every dry
+//   run makes new ones, so a creating operation carries a "tmp:" id and the
+//   preview is rewritten to use it: a card keeps its id from one preview to the
+//   next, and an action taken on it is already in the draft's own terms.
 //
-//   Undo and redo work on the draft - every change, creating ones included, has
-//   its inverse here because nothing has been written yet. Removing one row
-//   ("Cofnij" in the list) removes what depended on it too.
+//   Undo is a list of the earlier drafts, each with the words for what was done.
+//   The draft is stored per administrator after every change, so closing the
+//   browser loses nothing.
 // =============================================================================
 
-import { subjectKey } from '/js/modules/org-structure/model.js';
-import { addOp, isTempId, withDay, withoutOp } from '/js/modules/org-structure/edit-ops.js';
+import { addOp, withDay, withoutOp } from '/js/modules/org-structure/edit-ops.js';
 
 /** A rule of the structure refused: `code` is the stable name (`OrgOpError.code`). */
-export class OrgWriteError extends Error {
+class OrgWriteError extends Error {
   constructor(error) {
     super(error?.message ?? 'write refused');
     this.name = 'OrgWriteError';
@@ -38,281 +32,179 @@ export class OrgWriteError extends Error {
   }
 }
 
-export const BACKDATED = 'backdated_confirmation_required';
-const DEBOUNCE_MS = 220;
+const MAX_UNDO = 100;
+const STORE_MS = 400;
 
-const CREATES = { unitCreate: 'u', positionCreate: 'p', externalPersonCreate: 'e', assign: 'a' };
+/** The dry run's ids for what the draft creates, replaced by the temporary ones everywhere they appear. */
+function withTempIds(value, renames) {
+  if (!renames.size) return value;
+  const walk = (x) => {
+    if (typeof x === 'string') return renames.get(x) ?? x;
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, walk(v)]));
+    return x;
+  };
+  return walk(value);
+}
 
 /**
  * @param {object} deps
  * @param {(kind: string, payload: object) => Promise<object>} deps.send the transport (`ApiBinary.one`)
- * @param {() => object | null} deps.getLive the structure on the effective day WITHOUT the draft
- * @param {(day: string) => Promise<boolean>} deps.askBackdated asks the administrator to confirm a change dated in the past
- * @param {string} deps.day the effective day
+ * @param {string} deps.day the day the changes take effect
+ * @param {object | null} [deps.plan] the planned reorganization being edited: `{ id, name, effectiveDate }`
  */
-export function createDraft({ send, getLive, askBackdated, day }) {
+export function createDraft({ send, day, plan = null }) {
+  // Everything in a plan happens on its day, so only a draft without one may write into the past.
+  const past = !plan;
   let ops = [];
-  let at = day;
-  let confirmed = false;
-  let counter = 0;
-  let past = [];
+  let steps = [];
   let future = [];
   let preview = null;
-  let results = [];
-  let timer = 0;
-  let seq = 0;
-  const listeners = new Set();
+  // Changes wait for each other: the next one is built on the preview of the one before.
+  let queue = Promise.resolve();
+  let storing = 0;
+  let closed = false;
 
-  const notify = () => listeners.forEach((fn) => fn());
-  const snapshot = () => ({ ops, at });
+  const store = () => send('orgDraftSaveRequest', { payload: ops.length ? JSON.stringify({ ops, plan }) : null }).catch(() => {});
 
-  // ---- ids ------------------------------------------------------------------------
-
-  // An assignment of the preview is written as the live one it comes from: a version made by an earlier row of the
-  // draft has an id of the dry run's own, which will not exist when the draft is applied.
-  function liveAssignmentId(id) {
-    const shown = (preview?.view.assignments ?? []).find((a) => a.id === id);
-    const live = getLive();
-    if (!shown || !live) return id;
-    const same = (live.assignments ?? []).find((a) => a.positionId === shown.positionId && subjectKey(a.subject) === subjectKey(shown.subject));
-    return same ? same.id : id;
+  function storeSoon() {
+    clearTimeout(storing);
+    storing = setTimeout(store, STORE_MS);
   }
 
-  function inDraftTerms(op) {
-    const out = { ...op };
-    if (typeof out.assignmentId === 'string' && !isTempId(out.assignmentId)) out.assignmentId = liveAssignmentId(out.assignmentId);
-    return out;
-  }
-
-  // The dry run's ids for what the draft creates, replaced by the temporary ones, everywhere they appear.
-  function withTempIds(view, renames) {
-    if (!renames.size) return view;
-    const walk = (value) => {
-      if (typeof value === 'string') return renames.get(value) ?? value;
-      if (Array.isArray(value)) return value.map(walk);
-      if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)]));
-      return value;
-    };
-    return walk(view);
-  }
-
-  // ---- the dry run ------------------------------------------------------------------
-
-  const asOfWire = (list) => ({ ops: list, confirmBackdated: confirmed });
-
-  function take(answer) {
-    const list = answer.results ?? [];
-    results = list.map((r) => ({
-      index: r.index,
-      ok: Boolean(r.ok),
-      error: r.error ?? null,
-      tempId: r.tempId ?? null,
-      createdId: r.createdId ?? null,
-    }));
+  /** Runs `list` as a dry run; answers what it leaves and which operations were refused. */
+  async function dryRun(list) {
+    if (!list.length) return { preview: null, refused: [] };
+    const answer = await send('orgBatchRequest', { ops: list, dryRun: true });
+    if (answer.error) throw new OrgWriteError(answer.error);
+    const results = answer.results ?? [];
     const renames = new Map(results.filter((r) => r.tempId && r.createdId).map((r) => [r.createdId, r.tempId]));
-    preview = answer.preview
-      ? { view: withTempIds(answer.preview, renames), at: answer.previewAt ?? at, warnings: withTempIds(answer.warnings ?? [], renames) }
-      : null;
+    return { preview: withTempIds(answer.preview, renames), refused: results.filter((r) => !r.ok) };
   }
 
-  /** Sends the draft as a dry run now; the newest answer wins. Resolves when the preview is current. */
-  function previewNow() {
-    clearTimeout(timer);
-    timer = 0;
-    if (!ops.length) {
-      seq += 1;
-      preview = null;
-      results = [];
-      notify();
-      return Promise.resolve();
-    }
-    seq += 1;
-    const mine = seq;
-    return send('orgBatchRequest', { ...asOfWire(ops), dryRun: true }).then((answer) => {
-      if (mine !== seq) return;
-      if (answer.error) throw new OrgWriteError(answer.error);
-      take(answer);
-      notify();
-    });
+  function enqueue(work) {
+    const run = queue.then(work);
+    queue = run.catch(() => {});
+    return run;
   }
 
-  function schedule() {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      previewNow().catch(() => {});
-    }, DEBOUNCE_MS);
-    notify();
-  }
-
-  function record() {
-    past.push(snapshot());
-    future = [];
-  }
-
-  // ---- changes -----------------------------------------------------------------------
-
-  function prepared(list) {
-    let current = ops;
-    let subject = null;
-    for (const raw of list) {
-      const op = inDraftTerms(raw);
-      const prefix = CREATES[op.kind];
-      if (prefix && !op.tempId) op.tempId = `tmp:${prefix}${(counter += 1)}`;
-      if (op.createsSubject) subject = op.tempId;
-      delete op.createsSubject;
-      if (op.kind === 'assign' && op.subject?.id === null) op.subject = { ...op.subject, id: subject };
-      current = addOp(current, withDay(op, at));
-    }
-    return current;
-  }
-
-  /**
-   * Adds `list` (operations built from the preview) and checks them with a dry run before they are kept: an
-   * operation the structure refuses is not added, and the refusal is thrown as `OrgWriteError`. A change dated
-   * in the past is put to the administrator first, once for the day. Resolves with the creating operations it added.
-   */
-  async function addChecked(list) {
-    const before = ops;
-    record();
-    ops = prepared(list);
-    notify();
-    const revert = async () => {
-      ops = before;
-      past.pop();
-      await previewNow().catch(() => {});
-    };
-    try {
-      await previewNow();
-    } catch (err) {
-      await revert();
-      throw err;
-    }
-    // Only an operation this action added or changed is its fault; rows that already stood are not blamed on it.
-    const known = new Set(before);
-    const refused = results.find((r) => !r.ok && !known.has(ops[r.index]));
-    if (!refused) return ops.filter((op) => op.tempId && !known.has(op));
-    const error = new OrgWriteError(refused.error);
-    if (error.code === BACKDATED && !confirmed) {
-      ops = before;
-      past.pop();
-      if (await askBackdated(at)) {
-        confirmed = true;
-        await previewNow().catch(() => {});
-        return addChecked(list);
-      }
-      await previewNow().catch(() => {});
-      throw error;
-    }
-    await revert();
-    throw error;
+  async function replace(list) {
+    const next = await dryRun(list);
+    ops = list;
+    preview = next.preview;
+    storeSoon();
   }
 
   return {
     get ops() { return ops; },
-    get at() { return at; },
-    get results() { return results; },
+    get day() { return day; },
+    get plan() { return plan; },
     get preview() { return preview; },
-    get dirty() { return ops.length > 0; },
-    get canUndo() { return past.length > 0; },
-    get canRedo() { return future.length > 0; },
-    get confirmed() { return confirmed; },
+    get undoLabel() { return steps[steps.length - 1]?.label ?? null; },
+    get redoLabel() { return future[future.length - 1]?.label ?? null; },
 
-    /** Operations the last dry run refused, with the operation and the rule. */
-    errors() {
-      return results.filter((r) => !r.ok).map((r) => ({ index: r.index, op: ops[r.index], error: new OrgWriteError(r.error) }));
-    },
-
-    subscribe(fn) {
-      listeners.add(fn);
-      return () => listeners.delete(fn);
-    },
-
-    addChecked,
-
-    /** Starts from `list` on `day` (a reorganization opened for editing); the preview follows. */
-    load(list, loadDay) {
-      ops = list.map((op) => ({ ...op }));
-      at = loadDay ?? at;
-      confirmed = false;
-      past = [];
-      future = [];
-      counter = ops.length + 1000;
-      return previewNow().catch(() => {});
-    },
-
-    /** Drops the row at `index` and what depended on it. Returns how many operations went. */
-    remove(index) {
-      const next = withoutOp(ops, index);
-      const dropped = ops.length - next.length;
-      record();
-      ops = next;
-      schedule();
-      return dropped;
+    /**
+     * Adds the operations `build()` makes from the current preview. A change the structure refuses leaves the
+     * draft as it was and is thrown as `OrgWriteError`. With `fresh` they take the place of the whole draft, which
+     * undo brings back. Resolves with whether anything was added.
+     */
+    change(label, build, { fresh = false } = {}) {
+      return enqueue(async () => {
+        const list = build();
+        if (!list.length || closed) return false;
+        let next = fresh ? [] : ops;
+        for (const op of list) next = addOp(next, withDay(op, day, { past }));
+        const answer = await dryRun(next);
+        if (answer.refused.length) throw new OrgWriteError(answer.refused[0].error);
+        steps.push({ ops, label });
+        if (steps.length > MAX_UNDO) steps.shift();
+        future = [];
+        ops = next;
+        preview = answer.preview;
+        storeSoon();
+        return true;
+      });
     },
 
     undo() {
-      if (!past.length) return;
-      future.push(snapshot());
-      ({ ops, at } = past.pop());
-      schedule();
+      return enqueue(async () => {
+        const step = steps.pop();
+        if (!step) return;
+        future.push({ ops, label: step.label });
+        await replace(step.ops);
+      });
     },
 
     redo() {
-      if (!future.length) return;
-      past.push(snapshot());
-      ({ ops, at } = future.pop());
-      schedule();
+      return enqueue(async () => {
+        const step = future.pop();
+        if (!step) return;
+        steps.push({ ops, label: step.label });
+        await replace(step.ops);
+      });
     },
-
-    /** Every operation moves to `newDay`; a past day is asked about again. */
-    setDay(newDay) {
-      record();
-      at = newDay;
-      confirmed = false;
-      ops = ops.map((op) => withDay(op, newDay));
-      schedule();
-    },
-
-    /** Empties the draft. */
-    discard() {
-      record();
-      ops = [];
-      confirmed = false;
-      previewNow().catch(() => {});
-    },
-
-    /** Forgets the draft's history once it is saved: nothing left to undo. */
-    clear() {
-      ops = [];
-      past = [];
-      future = [];
-      confirmed = false;
-      counter = 0;
-      previewNow().catch(() => {});
-    },
-
-    flush: previewNow,
 
     /**
-     * Saves the draft in ONE batch: a dry run first, then the apply of the same list. Resolves with
-     * `{ ok, applied, results, error, warnings }`; `ok` is false when a rule refused, and nothing was written.
+     * Takes a stored draft or the operations of a plan. The structure may have changed since: what no longer fits
+     * it is left out. Resolves with the number of operations left out.
      */
-    async save() {
-      const dry = await send('orgBatchRequest', { ...asOfWire(ops), dryRun: true });
-      if (dry.error) return { ok: false, applied: false, error: dry.error, results: [], warnings: [] };
-      take(dry);
-      notify();
-      if (!dry.ok) return { ok: false, applied: false, error: null, results, warnings: dry.warnings ?? [] };
-      const answer = await send('orgBatchRequest', { ...asOfWire(ops), dryRun: false });
-      const applied = Boolean(answer.applied);
-      if (!applied) take(answer);
-      notify();
-      return { ok: applied, applied, error: answer.error ?? null, results: applied ? [] : results, warnings: answer.warnings ?? [] };
+    load(list) {
+      return enqueue(async () => {
+        let kept = list.map((op) => withDay(op, day, { past }));
+        for (;;) {
+          const answer = await dryRun(kept);
+          if (!answer.refused.length) {
+            ops = kept;
+            preview = answer.preview;
+            return list.length - kept.length;
+          }
+          kept = withoutOp(kept, answer.refused[0].index);
+        }
+      });
     },
 
-    /** Records that the administrator confirmed a change dated in the past for this day. */
-    confirm() {
-      confirmed = true;
+    /** The same changes again on the structure somebody else has just changed. */
+    refresh() {
+      return enqueue(async () => { if (ops.length) await replace(ops); });
+    },
+
+    /** The operations as they would be on another day. */
+    opsOn(from) { return ops.map((op) => withDay(op, from, { base: day, past })); },
+
+    /** Saves everything in ONE batch from `from` on. A refusal is thrown and nothing is written. */
+    save(from) {
+      return enqueue(async () => {
+        const answer = await send('orgBatchRequest', { ops: this.opsOn(from), dryRun: false });
+        if (answer.applied) return;
+        throw new OrgWriteError(answer.error ?? answer.results?.find((r) => !r.ok)?.error);
+      });
+    },
+
+    /** Ends the work; `keep` leaves the stored draft to come back to. */
+    async close({ keep = false } = {}) {
+      closed = true;
+      clearTimeout(storing);
+      if (!keep) ops = [];
+      await store();
+    },
+
+    /** Stores what the last moments changed; the page is going away. */
+    flush() {
+      if (closed) return;
+      clearTimeout(storing);
+      store();
     },
   };
+}
+
+/** The stored draft of the signed-in administrator: `{ ops, plan }` or null. */
+export async function storedDraft(send) {
+  const { payload } = await send('orgDraftGetRequest', {});
+  if (!payload) return null;
+  try {
+    const draft = JSON.parse(payload);
+    return Array.isArray(draft.ops) && draft.ops.length ? { ops: draft.ops, plan: draft.plan ?? null } : null;
+  } catch {
+    return null;
+  }
 }

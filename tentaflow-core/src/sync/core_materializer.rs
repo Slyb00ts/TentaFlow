@@ -178,6 +178,7 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::OrgChangeSet
             | CoreSyncResourceKind::OrgDeputy
             | CoreSyncResourceKind::OrgAbsence
+            | CoreSyncResourceKind::OrgPersonPhoto
             // SLA policies are edited from any node, and lifting a policy from a
             // service is a revocation: the Delete has to beat an older assignment
             // that arrived the long way round.
@@ -482,7 +483,8 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         | CoreSyncResourceKind::OrgStructureSettings
         | CoreSyncResourceKind::OrgChangeSet
         | CoreSyncResourceKind::OrgDeputy
-        | CoreSyncResourceKind::OrgAbsence => {
+        | CoreSyncResourceKind::OrgAbsence
+        | CoreSyncResourceKind::OrgPersonPhoto => {
             use crate::services::org_structure::replication as org_repl;
             let rows = org_repl::apply(&tx, descriptor.kind, operation)?;
             // A write that touched nothing because the row belongs to another organization is

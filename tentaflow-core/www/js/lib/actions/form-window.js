@@ -32,14 +32,20 @@ const describeError = (err) => String(err?.message || '').trim() || t('error_gen
  * with `undo` the window ends in an "Undo" toast, with only `message` in a plain
  * one. A rejection is shown inside the window (`errorMessage(err)` may turn a
  * typed server error into text; otherwise `err.message` is used).
+ * `submitLabel` may be a function when it depends on what is chosen; it is asked again with every change.
  * `busyLabel` replaces the generic "saving" text on the submit button while the request runs.
+ * `extras` are further buttons at the left of the footer: `{ id, label, icon, run(button) }`; one with
+ * `submit: true` sends the window like the main button and `onSubmit` receives its id as the second argument.
+ * `cls` names the screen whose sheet dresses the window; `sheet` docks it to the bottom edge of a phone.
+ * `submitIcon` may be null; `cancelVariant` is the look of the Cancel button.
  * `anchor` is the element focus returns to when the window closes.
  */
 export function openFormWindow({
   title, icon, subject, note = null, width = 560, sections = [], fields = [],
   validate = null, collect, canSubmit = null, submitLabel, submitVariant = 'primary',
-  submitIcon = 'check', busyLabel = null, onSubmit, errorMessage = describeError, anchor = null,
+  submitIcon = 'check', cancelVariant = 'ghost', cls = '', sheet = false, busyLabel = null, extras = [], onSubmit, errorMessage = describeError, anchor = null,
 }) {
+  const labelNow = () => (typeof submitLabel === 'function' ? submitLabel() : submitLabel);
   const win = document.createElement('tf-window');
   win.setAttribute('title', title);
   win.setAttribute('icon', icon);
@@ -50,7 +56,8 @@ export function openFormWindow({
   win.setAttribute('min-width', '360');
   win.setAttribute('initial-x', 'center');
   win.setAttribute('initial-y', 'center');
-  win.classList.add('tf-act-window');
+  win.toggleAttribute('sheet', sheet);
+  win.className = `tf-act-window ${cls}`.trim();
   win.innerHTML = `
     <div slot="body" class="tf-act">
       ${subject ? `<div class="tf-act__subject">${escapeHtml(subject)}</div>` : ''}
@@ -59,8 +66,9 @@ export function openFormWindow({
       <tf-alert class="tf-act__error" tone="danger" role="alert" hidden></tf-alert>
     </div>
     <div slot="footer">
-      <tf-button variant="ghost" data-act="cancel">${escapeHtml(t('cancel'))}</tf-button>
-      <tf-button variant="${escapeAttr(submitVariant)}" icon="${escapeAttr(submitIcon)}" data-act="submit">${escapeHtml(submitLabel)}</tf-button>
+      ${extras.map((x) => `<tf-button variant="ghost"${x.icon ? ` icon="${escapeAttr(x.icon)}"` : ''} data-extra="${escapeAttr(x.id)}">${escapeHtml(x.label)}</tf-button>`).join('')}${extras.length ? '<span class="tf-act__spacer"></span>' : ''}
+      <tf-button variant="${escapeAttr(cancelVariant)}" data-act="cancel">${escapeHtml(t('cancel'))}</tf-button>
+      <tf-button variant="${escapeAttr(submitVariant)}"${submitIcon ? ` icon="${escapeAttr(submitIcon)}"` : ''} data-act="submit">${escapeHtml(labelNow())}</tf-button>
     </div>`;
   const body = win.querySelector('.tf-act');
   win.querySelector('.tf-act__content').append(...sections);
@@ -70,6 +78,7 @@ export function openFormWindow({
   let busy = false;
 
   const syncSubmit = () => {
+    if (!busy) submitBtn.setAttribute('label', labelNow());
     submitBtn.toggleAttribute('disabled', busy || (canSubmit ? !canSubmit() : false));
   };
   const showError = (text) => {
@@ -82,11 +91,12 @@ export function openFormWindow({
     body.toggleAttribute('inert', on);
     body.setAttribute('aria-busy', String(on));
     cancelBtn.toggleAttribute('disabled', on);
-    submitBtn.setAttribute('label', on ? (busyLabel ?? t('saving')) : submitLabel);
+    win.querySelectorAll('[data-extra]').forEach((x) => x.toggleAttribute('disabled', on));
+    if (on) submitBtn.setAttribute('label', busyLabel ?? t('saving'));
     syncSubmit();
   };
 
-  async function submit() {
+  async function submit(way = null) {
     if (busy || submitBtn.hasAttribute('disabled')) return;
     showError('');
     const fieldsOk = validateFields(fields);
@@ -97,7 +107,7 @@ export function openFormWindow({
     setBusy(true);
     let result;
     try {
-      result = await onSubmit(values);
+      result = await onSubmit(values, way);
     } catch (err) {
       setBusy(false);
       showError(errorMessage(err));
@@ -112,6 +122,12 @@ export function openFormWindow({
   win.addEventListener('input', syncSubmit);
   win.addEventListener('change', syncSubmit);
   win.addEventListener('click', (e) => {
+    const extra = extras.find((x) => x.id === e.target.closest('[data-extra]')?.dataset.extra);
+    if (extra && !busy) {
+      if (extra.submit) submit(extra.id);
+      else extra.run(e.target.closest('[data-extra]'));
+      return;
+    }
     const btn = e.target.closest('[data-act]');
     if (!btn || !win.contains(btn)) return;
     if (btn.dataset.act === 'cancel' && !busy) win.close(true);
