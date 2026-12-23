@@ -7305,7 +7305,7 @@ export const encode = {
     const csv = Array.isArray(p.groupIds) ? p.groupIds.join(',') : String(p.groupIds ?? '');
     const body = requests.encodeIamCreateUserRequest(
       String(p.username ?? ''), String(p.password ?? ''), String(p.displayName ?? ''),
-      String(p.email ?? ''), String(p.role ?? 'user'), csv,
+      String(p.email ?? ''), String(p.role ?? ''), csv,
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -7313,7 +7313,7 @@ export const encode = {
     assertReady();
     const body = requests.encodeIamUpdateUserRequest(
       String(p.userId), String(p.displayName ?? ''), String(p.email ?? ''),
-      !!p.isActive, String(p.role ?? 'user'),
+      !!p.isActive, String(p.role ?? ''),
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -11821,6 +11821,10 @@ export const encode = {
   // wire: S3Body::BucketAccessSetRequest
   s3BucketAccessSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketAccessSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::AccessLogRequest - of every instance of the organization, so it names none
+  s3AccessLogRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3AccessLogRequest, payload, correlationId, sequence);
   },
   // wire: S3Body::SubjectFindRequest
   s3SubjectFindRequest(correlationId, payload = {}, sequence = 1) {

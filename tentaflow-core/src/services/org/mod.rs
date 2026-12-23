@@ -32,12 +32,18 @@ pub const DEFAULT_ORG_SLUG: &str = "default";
 /// else edits them, so their permissions are those of the build that runs here:
 /// a list that arrives from another node can only be one an older build wrote,
 /// and storing it would undo the migrations that came after.
-pub(crate) const BUILT_IN_ROLE_IDS: [&str; 5] = [
+pub(crate) const BUILT_IN_ROLE_IDS: [&str; 10] = [
     "role-org-admin",
     "role-org-operator",
     "role-org-viewer",
     "role-dpo",
     "role-supervisor",
+    // Those of the ready roles (`auth::ready_roles`).
+    "role-analyst",
+    "role-researcher",
+    "role-biobank-operator",
+    "role-auditor",
+    "role-member",
 ];
 
 /// The roles a member is given by name, by the command line and by the page

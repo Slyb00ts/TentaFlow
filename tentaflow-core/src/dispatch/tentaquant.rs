@@ -11,9 +11,9 @@
 //
 //       Two independent layers of access, and both always apply:
 //         * membership of the lab - the instance matrix (Addons) INTERSECTED
-//           with the instance's Visibility. `quant.read`/`quant.run` are
-//           `default = "allow"` (§10.2), so the matrix alone admits the whole
-//           organization; Visibility is what scopes an instance to the group it
+//           with the instance's Visibility. The matrix gives `quant.read` and
+//           `quant.run` to every researcher of the organization (a ready role);
+//           Visibility is what scopes an instance to the group it
 //           was created for, and this family enforces it on every request
 //           rather than only hiding a tile;
 //         * project ownership (ML Studio model, §18 decision 15) decides who
@@ -3033,11 +3033,8 @@ mod tests {
     }
 
     /// Installs one ENABLED lab the way a real install does: the REAL manifest
-    /// (so `app_db::open` finds `[native] db_file`) AND the permission defaults
-    /// `lifecycle::install_native_instance` seeds from it, then the extra
-    /// `permissions` for `user_id`. Seeding the defaults matters: `quant.read`
-    /// and `quant.run` are `default = "allow"`, so a fixture without them would
-    /// test an access configuration production never has.
+    /// (so `app_db::open` finds `[native] db_file`), what its researchers may do
+    /// allowed to everybody here, then the extra `permissions` for `user_id`.
     fn install_lab(fx: &mut Fixture, name: &str, user_id: &str, permissions: &[&str]) -> String {
         let manifest = crate::addon::native_apps::hooks_for(PACKAGE_ID)
             .expect("compiled app")
@@ -3046,7 +3043,7 @@ mod tests {
             .expect("manifest parses")
             .declared_permissions
             .iter()
-            .filter(|p| p.default_grant == "allow")
+            .filter(|p| !p.roles.is_empty())
             .map(|p| {
                 PERMISSION_IDS
                     .iter()

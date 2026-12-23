@@ -914,6 +914,7 @@ export const requests = {
   encodeS3BucketTagsSetRequest: (requestJson) => encodeJson('S3Body', 'BucketTagsSetRequest', requestJson),
   encodeS3BucketAccessGetRequest: (requestJson) => encodeJson('S3Body', 'BucketAccessGetRequest', requestJson),
   encodeS3BucketAccessSetRequest: (requestJson) => encodeJson('S3Body', 'BucketAccessSetRequest', requestJson),
+  encodeS3AccessLogRequest: (requestJson) => encodeJson('S3Body', 'AccessLogRequest', requestJson),
   encodeS3SubjectFindRequest: (requestJson) => encodeJson('S3Body', 'SubjectFindRequest', requestJson),
 
   encodeTentaNasElasticCapabilitiesRequest: (requestJson) => encodeJson('TentaNasBody', 'ElasticCapabilitiesRequest', requestJson),

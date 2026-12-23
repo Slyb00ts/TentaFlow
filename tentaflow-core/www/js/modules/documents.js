@@ -11,6 +11,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { Router } from '/js/router.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { groupName } from '/js/lib/ready-roles.js';
 import { confirmDialog, showModalWindow } from '/js/lib/confirm-dialog.js';
 import { downloadGenerated, openGeneratedPdf, formatTag, formatSize } from '/js/lib/generated-documents.js';
 import '/js/components/tf-tabs.js';
@@ -145,7 +146,7 @@ function activeTemplate(purpose, format) {
 
 function groupNames(ids) {
   if (!ids || ids.length === 0) return T('everyone');
-  return ids.map((id) => state.groups.find((g) => g.id === id)?.name || id).join(', ');
+  return ids.map((id) => groupName(state.groups.find((g) => g.id === id) ?? { id, name: id })).join(', ');
 }
 
 /// Uploads a file in chunks under one upload id; the caller commits it.
@@ -1154,7 +1155,7 @@ function openPurposeEditor(existing) {
     </div>`;
   const settle = showModalWindow(win, false, () => {});
   const groups = win.querySelector('#pf-groups');
-  groups.options = state.groups.map((g) => ({ value: g.id, label: g.name }));
+  groups.options = state.groups.map((g) => ({ value: g.id, label: groupName(g) }));
   groups.value = [...(base.groupIds || [])];
   win.querySelector('#pf-cancel').addEventListener('click', () => settle(false));
   win.querySelector('#pf-delete')?.addEventListener('click', async () => {

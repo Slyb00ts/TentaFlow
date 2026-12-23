@@ -53,6 +53,7 @@ pub mod ml_studio_remote_import;
 pub mod model_conversion;
 pub mod model_metrics;
 pub(crate) mod model_rights;
+pub(crate) mod read_rights;
 pub mod org_structure;
 pub mod organizations;
 pub mod processes;
@@ -275,12 +276,24 @@ pub(crate) fn record_refusal(ctx: &HandlerContext, operation: &str, error: &Prot
     );
 }
 
-pub fn check_password_rotation(
+/// Lets a request of a connection in, with the role its account has now: the
+/// connection outlives the role it was opened with.
+pub fn admit(body: &MessageBody, ctx: &mut HandlerContext) -> Result<(), ProtocolError> {
+    let account = check_account(body, ctx)?;
+    if let (Some(account), SessionAuth::UserSession { role, .. }) = (account, &mut ctx.session) {
+        *role = Some(account.session_role().to_string());
+    }
+    Ok(())
+}
+
+/// Refuses a request of an account that is gone, switched off or has to change
+/// its password first. `None` for what such an account may ask all the same.
+fn check_account(
     body: &MessageBody,
     ctx: &HandlerContext,
-) -> Result<(), ProtocolError> {
+) -> Result<Option<crate::db::models::UserAccount>, ProtocolError> {
     let SessionAuth::UserSession { user_id, role } = &ctx.session else {
-        return Ok(());
+        return Ok(None);
     };
     if matches!(
         body,
@@ -291,7 +304,7 @@ pub fn check_password_rotation(
             | MessageBody::MetaSchemaVersionCheck { .. }
             | MessageBody::IamBody(tentaflow_protocol::IamPayload::ReqLogout)
     ) {
-        return Ok(());
+        return Ok(None);
     }
     let user = crate::db::repository::get_user_account_by_id(
         &ctx.state.db,
@@ -317,13 +330,13 @@ pub fn check_password_rotation(
             PASSWORD_CHANGE_REQUIRED,
         ));
     }
-    Ok(())
+    Ok(Some(user))
 }
 
 /// Test-only: makes the context's session a REAL, active, non-rotating account
 /// in the context's own database.
 ///
-/// `dispatch()` runs `check_password_rotation` before any policy gate, so a
+/// `dispatch()` runs `check_account` before any policy gate, so a
 /// fixture session whose `user_id` has no `user_accounts` row is refused with
 /// `AuthRequired: account unavailable` - every per-handler assertion behind it
 /// (policy denial, NotFound, the handler's own answer) would then never be
@@ -367,7 +380,7 @@ pub fn run_sync_handler<R>(f: impl FnOnce() -> R) -> R {
 /// Zwraca (response_body, is_error_flag_needed). Signatura jest async -
 /// sync handlery sa owijane w `async move` przez makro `#[handler]`.
 pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody, bool) {
-    if let Err(error) = check_password_rotation(body, ctx) {
+    if let Err(error) = check_account(body, ctx) {
         return (MessageBody::Error(error), true);
     }
     let variant_name = variant_name_of(body);
@@ -3388,6 +3401,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::NodeSettingsSetResponse { .. } => "S3NodeSettingsSetResponse",
                 S::AccessLogVerifyRequest { .. } => "S3AccessLogVerifyRequest",
                 S::AccessLogVerifyResponse { .. } => "S3AccessLogVerifyResponse",
+                S::AccessLogRequest { .. } => "S3AccessLogRequest",
+                S::AccessLogResponse { .. } => "S3AccessLogResponse",
                 S::BucketListRequest { .. } => "S3BucketListRequest",
                 S::BucketListResponse { .. } => "S3BucketListResponse",
                 S::BucketCreateRequest { .. } => "S3BucketCreateRequest",
@@ -3822,7 +3837,7 @@ mod tests {
             state,
             org_context: None,
         };
-        assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_err());
+        assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_err());
         let change = |current: &str, new: &str| MessageBody::AuthPasswordChangeRequest {
             current_password: current.into(),
             new_password: new.into(),
@@ -3851,19 +3866,19 @@ mod tests {
             "repl-pw8",
             &user.password_hash
         ));
-        assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_err());
+        assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_err());
         if let SessionAuth::UserSession { role, .. } = &mut ctx.session {
             *role = Some("user".into());
         }
-        assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_ok());
+        assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_ok());
         ctx.state.db.write().unwrap().execute(
             "UPDATE user_accounts SET password_hash = '!synced-account-no-local-password!', must_change_password = 1 WHERE id = ?1", [&id],
         ).unwrap();
-        assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_err());
+        assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_err());
         crate::code_studio::remote_proxy::with_remote_origin(
             "verified-test-assertion".into(),
             async {
-                assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_ok());
+                assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_ok());
             },
         )
         .await;
@@ -3873,7 +3888,7 @@ mod tests {
         crate::code_studio::remote_proxy::with_remote_origin(
             "verified-test-assertion".into(),
             async {
-                assert!(check_password_rotation(&MessageBody::ModelListRequest, &ctx).is_err());
+                assert!(check_account(&MessageBody::ModelListRequest, &ctx).is_err());
             },
         )
         .await;

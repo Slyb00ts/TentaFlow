@@ -873,24 +873,9 @@ pub fn set_membership_role(
     let tx = conn.transaction().map_err(map_db)?;
     crate::db::repository::erasures::refuse_if_deleted_tx(&tx, org_id).map_err(map_db)?;
     let before = member_role_id(&tx, org_id, user_id)?;
-    let changed = tx
-        .execute(
-            "UPDATE org_memberships SET role_id = ?3, granted_by = ?4 \
-             WHERE org_id = ?1 AND user_id = ?2 AND role_id <> ?3",
-            params![org_id, user_id, role_id, granted_by],
-        )
-        .map_err(map_db)?;
-    if changed == 0 {
+    if !change_role_tx(&tx, org_id, user_id, role_id, granted_by)? {
         return Ok(false);
     }
-    record_membership_capture_tx(
-        &tx,
-        org_id,
-        user_id,
-        crate::sync::runtime::SqlWriteAction::Update,
-        org_membership_changed_fields(org_id, user_id, Some(role_id), Some(granted_by)),
-        None,
-    )?;
     log_membership_tx(
         &tx,
         Some(granted_by),
@@ -904,6 +889,50 @@ pub fn set_membership_role(
     drop(conn);
     membership_changed(org_id, user_id);
     Ok(true)
+}
+
+/// False when there is no such member, or the member has that role already.
+fn change_role_tx(
+    tx: &rusqlite::Transaction<'_>,
+    org_id: &str,
+    user_id: &str,
+    role_id: &str,
+    granted_by: &str,
+) -> Result<bool> {
+    let changed = tx
+        .execute(
+            "UPDATE org_memberships SET role_id = ?3, granted_by = ?4 \
+             WHERE org_id = ?1 AND user_id = ?2 AND role_id <> ?3",
+            params![org_id, user_id, role_id, granted_by],
+        )
+        .map_err(map_db)?;
+    if changed == 0 {
+        return Ok(false);
+    }
+    record_membership_capture_tx(
+        tx,
+        org_id,
+        user_id,
+        crate::sync::runtime::SqlWriteAction::Update,
+        org_membership_changed_fields(org_id, user_id, Some(role_id), Some(granted_by)),
+        None,
+    )?;
+    Ok(true)
+}
+
+/// Gives somebody a role in an organization, a member or not, inside the
+/// caller's transaction. False when they had that role. The caller writes the
+/// audit entry and says [`membership_changed`] once it has committed.
+pub(crate) fn put_membership_role_tx(
+    tx: &rusqlite::Transaction<'_>,
+    org_id: &str,
+    user_id: &str,
+    role_id: &str,
+    granted_by: Option<&str>,
+) -> Result<bool> {
+    let granted_by = granted_by.unwrap_or("system");
+    Ok(add_membership_tx(tx, org_id, user_id, role_id, granted_by)?
+        || change_role_tx(tx, org_id, user_id, role_id, granted_by)?)
 }
 
 /// The role a member has, `None` for somebody who is no member.

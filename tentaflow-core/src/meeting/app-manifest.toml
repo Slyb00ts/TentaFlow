@@ -44,7 +44,7 @@ id = "meeting.read"
 display_name = "View meetings"
 description = "Browse sessions, transcripts, summaries and action items."
 risk = "low"
-default = "allow"
+default = "deny"
 
 [[permission]]
 id = "meeting.write"

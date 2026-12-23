@@ -43,7 +43,7 @@ id = "nas.read"
 display_name = "View storage"
 description = "Browse disks, pools, shares and health on every node."
 risk = "low"
-default = "allow"
+default = "deny"
 
 [[permission]]
 id = "nas.shares.manage"

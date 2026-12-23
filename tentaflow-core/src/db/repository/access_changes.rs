@@ -12,7 +12,8 @@ use anyhow::Result;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde_json::{json, Value};
 
-use super::{with_writer_tx, NewUserAccount};
+use super::{ready_roles, with_writer_tx, NewUserAccount};
+use crate::auth::ready_roles::{by_group as role_of_group, is_built_in, ReadyRole};
 use crate::db::DbPool;
 
 /// Who changes something, on which node and in which module.
@@ -55,6 +56,67 @@ impl std::fmt::Display for NotThere {
 }
 
 impl std::error::Error for NotThere {}
+
+/// A change that would leave the rights in a state nobody asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAllowed {
+    /// Nobody would be left who can give anybody a right.
+    LastAdministrator,
+    /// The product looks this group up by its number.
+    BuiltInGroup,
+    /// Joining the group of a ready role alone would leave the account with
+    /// half of the role.
+    RoleGroup,
+}
+
+impl NotAllowed {
+    /// What the console words the refusal by.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::LastAdministrator => "last_administrator",
+            Self::BuiltInGroup => "built_in_group",
+            Self::RoleGroup => "role_group",
+        }
+    }
+}
+
+impl std::fmt::Display for NotAllowed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::LastAdministrator => "this is the last administrator who can sign in",
+            Self::BuiltInGroup => {
+                "a group the product brings cannot be renamed, and that of a ready role not deleted"
+            }
+            Self::RoleGroup => "the group of a ready role changes only with the role",
+        })
+    }
+}
+
+impl std::error::Error for NotAllowed {}
+
+/// Refuses to put people in and out of the groups of the ready roles.
+pub(super) fn refuse_role_groups<'a>(ids: impl IntoIterator<Item = &'a str>) -> Result<()> {
+    match ids.into_iter().any(|id| role_of_group(id).is_some()) {
+        true => Err(NotAllowed::RoleGroup.into()),
+        false => Ok(()),
+    }
+}
+
+/// Refuses to take away the last administrator, by whichever change.
+fn refuse_last_administrator(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    let last: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_accounts \
+                       WHERE id = ?1 AND is_active = 1 AND (is_admin = 1 OR role = 'admin')) \
+            AND NOT EXISTS(SELECT 1 FROM user_accounts \
+                       WHERE id <> ?1 AND is_active = 1 AND (is_admin = 1 OR role = 'admin'))",
+        [id],
+        |row| row.get(0),
+    )?;
+    if last {
+        return Err(NotAllowed::LastAdministrator.into());
+    }
+    Ok(())
+}
 
 /// A right in a module that keeps its rights itself: a project shared, a grant
 /// on a machine. `None` stands for no right.
@@ -144,22 +206,33 @@ fn subject_name(tx: &Transaction<'_>, subject_type: &str, id: &str) -> Result<St
     }
 }
 
-/// Creates an account with its rights (`create_user_account_with_rights`).
+/// Creates an account with its rights. Without a ready role it belongs to the
+/// organization and may do nothing until somebody gives it a right.
 pub fn create_user(
     pool: &DbPool,
     by: By<'_>,
     account: &NewUserAccount<'_>,
+    role: Option<&'static ReadyRole>,
     group_ids: &[String],
 ) -> Result<String> {
+    refuse_role_groups(group_ids.iter().map(String::as_str))?;
     with_writer_tx(pool, |tx| {
-        let id = super::create_user_account_with_rights_tx(tx, account, group_ids)?;
+        let no_role = crate::auth::ready_roles::NO_ROLE;
+        let id = super::create_user_account_with_rights_tx(tx, account, no_role, group_ids)?;
+        if let Some(role) = role {
+            ready_roles::give_tx(tx, &by, &id, role)?;
+        }
         let ids: Vec<&str> = group_ids.iter().map(String::as_str).collect();
         let groups = group_names(tx, &ids)?;
         by.log(
             tx,
             "iam.user.create",
             &format!("user:{id}"),
-            json!({ "username": account.username, "role": account.role, "groups": groups }),
+            json!({
+                "username": account.username,
+                "role": role.map(|role| role.key),
+                "groups": groups,
+            }),
         )?;
         Ok(id)
     })
@@ -170,42 +243,43 @@ pub struct UserChange<'a> {
     pub display_name: &'a str,
     pub email: &'a str,
     pub is_active: bool,
-    pub role: &'a str,
+    /// `None` leaves the role as it is.
+    pub role: Option<&'static ReadyRole>,
 }
 
 /// Changes an account; what stays as it was is neither written nor told.
 pub fn update_user(pool: &DbPool, by: By<'_>, id: &str, change: &UserChange<'_>) -> Result<()> {
-    let admission_changed = with_writer_tx(pool, |tx| {
-        let (name, role, is_admin, was_active, display_name, email) = tx
+    let rights_changed = with_writer_tx(pool, |tx| {
+        let (name, was_active, display_name, email) = tx
             .query_row(
-                "SELECT username, role, is_admin, is_active, display_name, COALESCE(email, '') \
+                "SELECT username, is_active, display_name, COALESCE(email, '') \
                  FROM user_accounts WHERE id = ?1",
                 [id],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?
-                            .unwrap_or_else(|| "user".into()),
-                        row.get::<_, bool>(2)?,
-                        row.get::<_, bool>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
+                        row.get::<_, bool>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
                     ))
                 },
             )
             .optional()?
             .ok_or(NotThere("user"))?;
         let about = format!("user:{id}");
-        // The role first: an activation derives the first membership of the
-        // account from it.
-        if role != change.role || is_admin != super::is_admin_role(change.role)? {
-            super::set_user_role_tx(tx, id, change.role)?;
-            by.log(
-                tx,
-                "iam.user.role",
-                &about,
-                json!({ "username": name, "role": from_to(role, change.role) }),
-            )?;
+        if !change.is_active || change.role.is_some_and(|role| role.account_role != "admin") {
+            refuse_last_administrator(tx, id)?;
+        }
+        // The role first: an activation gives an account without a membership
+        // the one of nobody's role.
+        let role_changed = match change.role {
+            Some(role) => ready_roles::give_tx(tx, &by, id, role)?,
+            None => None,
+        };
+        let role_given = role_changed.is_some();
+        if let Some(mut details) = role_changed {
+            details["username"] = name.as_str().into();
+            by.log(tx, "iam.user.role", &about, details)?;
         }
         let admission_changed = super::update_user_account_tx(
             tx,
@@ -236,9 +310,9 @@ pub fn update_user(pool: &DbPool, by: By<'_>, id: &str, change: &UserChange<'_>)
             described.insert("username".into(), name.into());
             by.log(tx, "iam.user.update", &about, Value::Object(described))?;
         }
-        Ok(admission_changed)
+        Ok(admission_changed || role_given)
     })?;
-    if admission_changed {
+    if rights_changed {
         super::user_admission_changed(id);
     }
     Ok(())
@@ -246,14 +320,16 @@ pub fn update_user(pool: &DbPool, by: By<'_>, id: &str, change: &UserChange<'_>)
 
 pub fn delete_user(pool: &DbPool, by: By<'_>, id: &str) -> Result<()> {
     let left = with_writer_tx(pool, |tx| {
-        let (name, role): (String, Option<String>) = tx
+        let name: String = tx
             .query_row(
-                "SELECT username, role FROM user_accounts WHERE id = ?1",
+                "SELECT username FROM user_accounts WHERE id = ?1",
                 [id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.get(0),
             )
             .optional()?
             .ok_or(NotThere("user"))?;
+        let role = ready_roles::named_tx(tx, id)?;
+        refuse_last_administrator(tx, id)?;
         let left = super::delete_user_account_tx(tx, id, by.user_id)?;
         by.log(
             tx,
@@ -301,6 +377,10 @@ pub fn update_group(
     name: &str,
     description: &str,
 ) -> Result<()> {
+    // The console says the names of these in the language of the reader.
+    if is_built_in(id) {
+        return Err(NotAllowed::BuiltInGroup.into());
+    }
     with_writer_tx(pool, |tx| {
         let (old_name, old_description): (String, String) = tx
             .query_row(
@@ -334,6 +414,9 @@ pub fn update_group(
 /// `false` when there is no such group. The entry names who was in it, because
 /// they lose its rights with it.
 pub fn delete_group(pool: &DbPool, by: By<'_>, id: &str) -> Result<bool> {
+    if role_of_group(id).is_some() {
+        return Err(NotAllowed::BuiltInGroup.into());
+    }
     with_writer_tx(pool, |tx| {
         let name = group_name(tx, id)?;
         let members = {
@@ -417,8 +500,10 @@ pub(super) fn change_rule_tx(
         (Some(level), action) => {
             // A topic's rule exists only while its topic does: written ahead of
             // it, it would be removed when the topic is created and on every
-            // node that receives it, silently.
+            // node that receives it, silently. `*` is every topic, also those
+            // that come later.
             if rule.resource_type == "topic"
+                && rule.resource_id != "*"
                 && !rules::topic_rule_target_exists(tx, rule.resource_id)?
             {
                 return Err(NotThere("topic").into());

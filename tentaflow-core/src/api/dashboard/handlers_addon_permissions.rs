@@ -16,8 +16,9 @@ use tentaflow_protocol::{
     AddonVisibilitySetResponse, MessageBody, ProtocolError, ProtocolErrorCode, SessionAuth,
 };
 
+use crate::auth::ready_roles::right;
 use crate::db::repository;
-use crate::dispatch::{addon_perm_broadcast, HandlerContext};
+use crate::dispatch::{addon_perm_broadcast, read_rights, HandlerContext};
 
 fn db_err(e: impl std::fmt::Display) -> ProtocolError {
     ProtocolError::internal(format!("database error: {}", e))
@@ -108,7 +109,7 @@ pub fn addon_detail(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     };
     // Visibility enforcement: non-admin bez widocznosci dostaje NotFound (nie Forbidden -
     // nie zdradzamy ze addon istnieje).
-    if !is_admin(ctx) {
+    if !read_rights::may_read(ctx, right::IAM_READ) {
         let uid = current_user_id(ctx).ok_or_else(|| {
             ProtocolError::new(ProtocolErrorCode::AuthRequired, "brak user_id w sesji")
         })?;
@@ -230,12 +231,13 @@ pub fn addon_detail(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 // =============================================================================
 
 #[handler(variant = "AddonVisibilityListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn addon_visibility_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let payload = match req {
         MessageBody::AddonVisibilityListRequestBody(p) => p,
         _ => {
@@ -385,12 +387,13 @@ pub fn addon_admin_only_set(
 // =============================================================================
 
 #[handler(variant = "AddonPermissionCatalogRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn addon_permission_catalog(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let payload = match req {
         MessageBody::AddonPermissionCatalogRequestBody(p) => p,
         _ => {
@@ -423,12 +426,13 @@ pub fn addon_permission_catalog(
 // =============================================================================
 
 #[handler(variant = "AddonPermissionMatrixRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn addon_permission_matrix(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let payload = match req {
         MessageBody::AddonPermissionMatrixRequestBody(p) => p,
         _ => {

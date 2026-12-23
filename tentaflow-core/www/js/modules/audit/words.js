@@ -8,6 +8,7 @@
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
+import { ROLES, roleName } from '/js/lib/ready-roles.js';
 
 const t = (key, vars) => I18n.t(`audit.${key}`, vars);
 
@@ -130,6 +131,7 @@ export function reasonOf(details) {
 function level(value) {
   if (value == null || value === '') return t('level.none');
   if (typeof value === 'boolean') return t(value ? 'level.yes' : 'level.no');
+  if (ROLES.includes(value)) return roleName(value);
   return LEVELS.has(value) ? t(`level.${value}`) : String(value);
 }
 
@@ -180,6 +182,7 @@ export function whatAbout(entry) {
     names(details.removed) && t('removed', { names: names(details.removed) }),
     details.permission_id || (details.right && details.right !== '*' ? details.right : ''),
     change ? `${change.from} → ${change.to}` : '',
+    details.previous_access_ended ? t('previous_access_ended') : '',
     reasonOf(details),
     count > 1 ? t('times', { count }) : '',
     details.text && (!WHAT[entry.action] || TELLING.has(entry.action)) ? details.text : '',

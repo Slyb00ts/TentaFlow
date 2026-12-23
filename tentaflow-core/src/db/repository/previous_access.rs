@@ -18,6 +18,7 @@
 //     account made under the new rules gets nothing here.
 // =============================================================================
 
+use super::resource_permissions::EVERY;
 use super::{
     group_changed_fields, group_member_changed_fields, group_member_resource_id, log_audit_conn,
     resource_permission_changed_fields, resource_permission_resource_id,
@@ -33,7 +34,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection};
 use std::collections::BTreeMap;
 
-pub const GROUP_ID: &str = "00000000-0000-4000-8000-000000000002";
+pub use crate::auth::ready_roles::PREVIOUS_ACCESS_GROUP as GROUP_ID;
 const NAME: &str = "Dotychczasowy dostęp";
 const DESCRIPTION: &str = "Wszystkie modele, aliasy, przepływy i topiki, jak przed \
      wprowadzeniem uprawnień wpisywanych wprost. Osobę, która dostała rolę, można stąd usunąć.";
@@ -42,22 +43,35 @@ const DESCRIPTION: &str = "Wszystkie modele, aliasy, przepływy i topiki, jak pr
 const WERE_OPEN: [&str; 4] = ["model", "alias", "flow", "topic"];
 
 /// Writes rows that replicate, unless somebody has taken them away already.
-struct Rows<'a> {
+pub(super) struct Rows<'a> {
     conn: &'a Connection,
     stamp: HybridLogicalTimestamp,
     written: i64,
 }
 
-impl Rows<'_> {
+impl<'a> Rows<'a> {
+    /// Rows older than anything a person has changed.
+    pub(super) fn oldest(conn: &'a Connection) -> Result<Self> {
+        Ok(Self {
+            conn,
+            stamp: HybridLogicalTimestamp {
+                wall_time_ms: 1,
+                logical: 0,
+                node_id: local_stamp(conn)?.node_id,
+            },
+            written: 0,
+        })
+    }
+
     /// Whether this row was removed: its last change is known, the row is not.
     /// Asked about a row that is not there.
-    fn removed(&self, kind: Kind, id: &str) -> Result<bool> {
+    pub(super) fn removed(&self, kind: Kind, id: &str) -> Result<bool> {
         let version =
             stored_resource_version(self.conn, descriptor_for_kind(kind).resource_type, id)?;
         Ok(version.is_some())
     }
 
-    fn capture(
+    pub(super) fn capture(
         &mut self,
         kind: Kind,
         id: &str,
@@ -86,28 +100,56 @@ impl Rows<'_> {
         record_core_write_capture(self.conn, &capture)
     }
 
-    /// An entry that allows `subject` every resource of `kind`.
-    fn open(&mut self, kind: &str, subject_type: &str, subject_id: &str) -> Result<()> {
-        let id = resource_permission_resource_id(kind, "*", subject_type, subject_id);
-        if self.removed(Kind::ResourcePermission, &id)? {
+    /// A group with a number of its own, under another name when a group is
+    /// called that already.
+    pub(super) fn group(&mut self, id: &str, name: &str, description: &str) -> Result<()> {
+        let taken = exists(self.conn, "SELECT 1 FROM user_groups WHERE name = ?1", name)?;
+        let name = if taken {
+            format!("{name} ({id})")
+        } else {
+            name.to_string()
+        };
+        self.conn.execute(
+            "INSERT INTO user_groups (id, name, description) VALUES (?1, ?2, ?3)",
+            params![id, name, description],
+        )?;
+        self.capture(
+            Kind::UserGroup,
+            id,
+            SqlWriteAction::Insert,
+            group_changed_fields(Some(&name), Some(description)),
+        )
+    }
+
+    /// An entry that allows `subject` the resource `id` of `kind`, [`EVERY`] for
+    /// every one.
+    pub(super) fn open(
+        &mut self,
+        kind: &str,
+        id: &str,
+        subject_type: &str,
+        subject_id: &str,
+    ) -> Result<()> {
+        let entry = resource_permission_resource_id(kind, id, subject_type, subject_id);
+        if self.removed(Kind::ResourcePermission, &entry)? {
             return Ok(());
         }
         let added = self.conn.execute(
             "INSERT OR IGNORE INTO resource_permissions \
              (resource_type, resource_id, subject_type, subject_id, action, access_level) \
-             VALUES (?1, '*', ?2, ?3, '*', 'allow')",
-            params![kind, subject_type, subject_id],
+             VALUES (?1, ?2, ?3, ?4, '*', 'allow')",
+            params![kind, id, subject_type, subject_id],
         )?;
         if added == 0 {
             return Ok(());
         }
         self.capture(
             Kind::ResourcePermission,
-            &id,
+            &entry,
             SqlWriteAction::Update,
             resource_permission_changed_fields(
                 kind,
-                "*",
+                id,
                 subject_type,
                 subject_id,
                 "*",
@@ -117,7 +159,7 @@ impl Rows<'_> {
     }
 }
 
-fn exists(conn: &Connection, query: &str, id: &str) -> Result<bool> {
+pub(super) fn exists(conn: &Connection, query: &str, id: &str) -> Result<bool> {
     Ok(conn.query_row(&format!("SELECT EXISTS({query})"), [id], |row| row.get(0))?)
 }
 
@@ -135,40 +177,17 @@ pub(crate) fn keep(conn: &Connection) -> Result<()> {
     if accounts.is_empty() {
         return Ok(());
     }
-    let own_node = local_stamp(conn)?.node_id;
-    let mut rows = Rows {
-        conn,
-        stamp: HybridLogicalTimestamp {
-            wall_time_ms: 1,
-            logical: 0,
-            node_id: own_node.clone(),
-        },
-        written: 0,
-    };
+    let mut rows = Rows::oldest(conn)?;
+    let own_node = rows.stamp.node_id.clone();
 
     let arrived = exists(conn, "SELECT 1 FROM user_groups WHERE id = ?1", GROUP_ID)?;
     if !arrived {
         if rows.removed(Kind::UserGroup, GROUP_ID)? {
             return Ok(());
         }
-        let taken = exists(conn, "SELECT 1 FROM user_groups WHERE name = ?1", NAME)?;
-        let name = if taken {
-            format!("{NAME} ({GROUP_ID})")
-        } else {
-            NAME.to_string()
-        };
-        conn.execute(
-            "INSERT INTO user_groups (id, name, description) VALUES (?1, ?2, ?3)",
-            params![GROUP_ID, name, DESCRIPTION],
-        )?;
-        rows.capture(
-            Kind::UserGroup,
-            GROUP_ID,
-            SqlWriteAction::Insert,
-            group_changed_fields(Some(&name), Some(DESCRIPTION)),
-        )?;
+        rows.group(GROUP_ID, NAME, DESCRIPTION)?;
         for kind in WERE_OPEN {
-            rows.open(kind, "group", GROUP_ID)?;
+            rows.open(kind, EVERY, "group", GROUP_ID)?;
         }
     }
 
@@ -180,7 +199,7 @@ pub(crate) fn keep(conn: &Connection) -> Result<()> {
          JOIN addon_permission_catalog p ON p.addon_id = a.addon_id \
          WHERE p.permission_id IN ('bus.publish', 'bus.subscribe') ORDER BY a.addon_id",
     )? {
-        rows.open("topic", "addon", &addon)?;
+        rows.open("topic", EVERY, "addon", &addon)?;
     }
 
     let account_type = descriptor_for_kind(Kind::UserAccount).resource_type;
@@ -311,7 +330,11 @@ mod tests {
                 )
                 .unwrap();
             let rows = entries.query_map([], |row| row.get(0)).unwrap();
-            rows.collect::<rusqlite::Result<_>>().unwrap()
+            let all: Vec<String> = rows.collect::<rusqlite::Result<_>>().unwrap();
+            // The groups of the ready roles come with entries of their own.
+            all.into_iter()
+                .filter(|entry| !entry.contains("group") || entry.contains(GROUP_ID))
+                .collect()
         };
         let written = entries();
         assert_eq!(

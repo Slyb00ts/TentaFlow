@@ -12557,13 +12557,27 @@ pub fn list_flow_executions_for_flow(
     flow_id: &str,
     limit: i64,
 ) -> Result<Vec<DbFlowExecution>> {
+    list_flow_executions_of(pool, flow_id, None, limit)
+}
+
+/// The latest runs of a flow, of one person when `user_id` names them.
+pub fn list_flow_executions_of(
+    pool: &DbPool,
+    flow_id: &str,
+    user_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<DbFlowExecution>> {
     let conn = acquire_read(pool)?;
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {} FROM flow_executions WHERE flow_id = ?1 ORDER BY id DESC LIMIT ?2",
+        "SELECT {} FROM flow_executions \
+         WHERE flow_id = ?1 AND (?2 IS NULL OR actor_user_id = ?2) ORDER BY id DESC LIMIT ?3",
         FLOW_EXEC_COLS
     ))?;
     let rows = stmt
-        .query_map(rusqlite::params![flow_id, limit], row_to_flow_execution)?
+        .query_map(
+            rusqlite::params![flow_id, user_id, limit],
+            row_to_flow_execution,
+        )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok(rows)
 }
@@ -12873,12 +12887,11 @@ fn is_admin_role(role: &str) -> Result<bool> {
     }
 }
 
-/// The role in the default organization an account starts with.
+/// The role in the default organization of an account nobody gave a ready role.
 fn first_org_role(account_role: &str) -> &'static str {
     match account_role {
         "admin" => "role-org-admin",
-        "power_user" => "role-org-operator",
-        _ => "role-org-viewer",
+        _ => crate::auth::ready_roles::NO_ROLE,
     }
 }
 
@@ -13010,30 +13023,35 @@ fn insert_user_account_tx(
     Ok(id)
 }
 
-/// Creates an account with what it may do: its role, its membership of the
-/// default organization and its groups. Without that membership a session has no
-/// organization, and everything scoped to one refuses it. Nothing is written
-/// when any part of the request is wrong.
+/// An account as it was before the ready roles, for tests of what such a person
+/// may do: with the organization role its account role used to bring.
+#[cfg(test)]
 pub fn create_user_account_with_rights(
     pool: &DbPool,
     account: &NewUserAccount<'_>,
     group_ids: &[String],
 ) -> Result<String> {
-    let mut conn = acquire(pool)?;
-    let tx = conn.transaction()?;
-    let id = create_user_account_with_rights_tx(&tx, account, group_ids)?;
-    tx.commit()?;
-    Ok(id)
+    let org_role = match account.role {
+        "admin" => "role-org-admin",
+        "power_user" => "role-org-operator",
+        _ => "role-org-viewer",
+    };
+    with_writer_tx(pool, |tx| {
+        create_user_account_with_rights_tx(tx, account, org_role, group_ids)
+    })
 }
 
+/// Creates an account with its membership of the default organization and its
+/// groups. Without that membership a session has no organization, and everything
+/// scoped to one refuses it.
 fn create_user_account_with_rights_tx(
     tx: &rusqlite::Transaction<'_>,
     account: &NewUserAccount<'_>,
+    org_role: &str,
     group_ids: &[String],
 ) -> Result<String> {
     use crate::services::org::{repo as org_repo, DEFAULT_ORG_ID};
     let id = insert_user_account_tx(tx, account)?;
-    let org_role = first_org_role(account.role);
     org_repo::add_membership_tx(tx, DEFAULT_ORG_ID, &id, org_role, "system")?;
     for group_id in group_ids {
         add_user_to_group_tx(tx, group_id, &id)
@@ -13452,6 +13470,7 @@ pub fn set_user_groups(
         if added.is_empty() && removed.is_empty() {
             return Ok(false);
         }
+        access_changes::refuse_role_groups(added.iter().chain(&removed).copied())?;
         for group_id in &added {
             add_user_to_group_tx(tx, group_id, user_id)
                 .map_err(|e| anyhow::anyhow!("group '{group_id}': {e}"))?;
@@ -14233,10 +14252,20 @@ fn audit_conditions(filters: &AuditLogFilters) -> (String, Vec<rusqlite::types::
         ),
         &filters.person,
     );
+    let readable = if filters.object_names_hidden {
+        format!(
+            "a.action NOT LIKE 's3.object.%' \
+             AND COALESCE({AUDIT_RESOURCE}, '') NOT LIKE '{}%' AND ",
+            crate::audit::object_names::OBJECT_PREFIX
+        )
+    } else {
+        String::new()
+    };
     add(
         &format!(
-            "(instr(lower(a.action), lower(?)) OR instr(lower({AUDIT_RESOURCE}), lower(?)) \
-             OR instr(lower(a.details), lower(?)) OR instr(a.ip_address, ?))"
+            "(instr(lower(a.action), lower(?)) OR instr(a.ip_address, ?) \
+             OR ({readable}(instr(lower({AUDIT_RESOURCE}), lower(?)) \
+                            OR instr(lower(a.details), lower(?)))))"
         ),
         &filters.search,
     );
@@ -14955,9 +14984,10 @@ pub fn delete_sso_provider(pool: &DbPool, id: i64) -> Result<()> {
 // SSO Users - tworzenie i wyszukiwanie uzytkownikow SSO
 // =============================================================================
 
-/// Creates an account that logs in through SSO (no password), as a viewer of
-/// the default organization: without a membership its session has no organization
-/// and every request filtered by one is refused.
+/// Creates an account that logs in through SSO (no password), with the ready
+/// role or the group its provider gives to new people. A provider from before
+/// the roles names another group, or the access everybody had: its people stay
+/// viewers of the organization, as they were.
 pub fn create_user_account_sso(
     pool: &DbPool,
     username: &str,
@@ -14965,6 +14995,7 @@ pub fn create_user_account_sso(
     email: &str,
     sso_provider: &str,
     sso_subject: &str,
+    default_group_id: Option<&str>,
 ) -> Result<String> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
@@ -14994,7 +15025,20 @@ pub fn create_user_account_sso(
         None,
     )?;
     let org_id = crate::services::org::DEFAULT_ORG_ID;
-    crate::services::org::repo::add_membership_tx(&tx, org_id, &id, "role-org-viewer", "system")?;
+    let org_role = match default_group_id {
+        Some(_) => "role-org-viewer",
+        None => crate::auth::ready_roles::NO_ROLE,
+    };
+    crate::services::org::repo::add_membership_tx(&tx, org_id, &id, org_role, "system")?;
+    match default_group_id {
+        None => {}
+        Some(group) => match crate::auth::ready_roles::by_group(group) {
+            Some(role) => {
+                ready_roles::give_tx(&tx, &access_changes::By::default(), &id, role)?;
+            }
+            None => add_user_to_group_tx(&tx, group, &id)?,
+        },
+    }
     tx.commit()?;
     Ok(id)
 }
@@ -28004,6 +28048,7 @@ pub mod access_changes;
 pub mod bus_bridges;
 pub mod erasures;
 pub mod previous_access;
+pub mod ready_roles;
 pub mod s3;
 
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \
@@ -30305,9 +30350,9 @@ mod org_membership_lifecycle_tests {
             .expect("admin")
             .id;
         assert_eq!(role_of(&db, &admin).as_deref(), Some("role-org-admin"));
-        let sso = create_user_account_sso(&db, "w11-sso", "SSO", "w11@x.io", "oidc", "subject")
+        let sso = create_user_account_sso(&db, "w11-sso", "SSO", "w11@x.io", "oidc", "subject", None)
             .expect("sso account");
-        assert_eq!(role_of(&db, &sso).as_deref(), Some("role-org-viewer"));
+        assert_eq!(role_of(&db, &sso).as_deref(), Some("role-member"));
         let sso_id = format!("{ORG}:{sso}");
         assert_eq!(actions(&db, "core.org_membership", &sso_id), ["insert"]);
 
@@ -30326,7 +30371,7 @@ mod org_membership_lifecycle_tests {
             for user in [&waiting, &sso] {
                 update_user_account(&db, user, "w", "", active).expect("update");
             }
-            let expected = active.then_some("role-org-viewer");
+            let expected = active.then_some("role-member");
             assert_eq!(role_of(&db, &waiting).as_deref(), expected);
             assert_eq!(role_of(&db, &sso), None);
         }

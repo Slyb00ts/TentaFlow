@@ -760,7 +760,7 @@ pub async fn handle_ws_connection<S>(
                 }
 
                 let org_context = current_org(&session_org).await;
-                let ctx = HandlerContext {
+                let mut ctx = HandlerContext {
                     session: session.clone(),
                     correlation_id: envelope.correlation_id,
                     connection_id,
@@ -775,7 +775,7 @@ pub async fn handle_ws_connection<S>(
                     origin: dispatch::RequestOrigin::Local,
                 };
 
-                if let Err(error) = dispatch::check_password_rotation(&body, &ctx) {
+                if let Err(error) = dispatch::admit(&body, &mut ctx) {
                     let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                     continue;
                 }
@@ -930,7 +930,7 @@ pub async fn handle_ws_connection<S>(
                 // kolejka (drop-oldest), wiec powolny klient nie zatrzymuje
                 // odpowiedzi sync ani innych streamow.
                 if let Some(stream_meta) = subscription::find_stream_handler(variant_name) {
-                    if !stream_meta.required_auth.session_satisfies(&session) {
+                    if !stream_meta.required_auth.session_satisfies(&ctx.session) {
                         let error = ProtocolError::new(
                             ProtocolErrorCode::PolicyDenied,
                             "stream handler requires elevated session",
@@ -957,7 +957,7 @@ pub async fn handle_ws_connection<S>(
                     let media_stream = Arc::clone(&media_queue);
                     let seq_clone = Arc::clone(&next_server_sequence);
                     let resume_secret_clone = Arc::clone(&resume_secret);
-                    let originating_user_id = match &session {
+                    let originating_user_id = match &ctx.session {
                         SessionAuth::UserSession { user_id, .. } => *user_id,
                         _ => [0u8; 16],
                     };
@@ -1429,11 +1429,8 @@ async fn push_rights(
             let org = session_org.cached()?;
             let id = uuid::Uuid::from_bytes(user_id).to_string();
             let account = crate::db::repository::get_user_account_by_id(&db, &id).ok()?;
-            Some(dispatch::handlers::describe_session(
-                user_id,
-                account.as_ref(),
-                org.as_deref(),
-            ))
+            dispatch::handlers::describe_session(&db, user_id, account.as_ref(), org.as_deref())
+                .ok()
         });
         let Some(me) = read.await.ok().flatten() else {
             tokio::time::sleep(RIGHTS_RETRY).await;

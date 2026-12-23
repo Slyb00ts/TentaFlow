@@ -221,7 +221,7 @@ async fn a_change_of_an_account_says_what_was_and_what_is() {
             password: PASSWORD.into(),
             display_name: "Jan".into(),
             email: "jan@example.test".into(),
-            role: "user".into(),
+            role: "analyst".into(),
             group_ids: Vec::new(),
         })
         .await;
@@ -235,9 +235,9 @@ async fn a_change_of_an_account_says_what_was_and_what_is() {
         is_active,
         role: role.into(),
     };
-    node.iam(update("admin", true)).await;
-    node.iam(update("admin", false)).await;
-    node.iam(update("admin", false)).await;
+    node.iam(update("administrator", true)).await;
+    node.iam(update("administrator", false)).await;
+    node.iam(update("administrator", false)).await;
     let answer = node
         .iam(P::ReqCreateGroup {
             name: "Laboratorium".into(),
@@ -298,12 +298,12 @@ async fn a_change_of_an_account_says_what_was_and_what_is() {
     let expected = [
         (
             "iam.user.create",
-            serde_json::json!({ "username": "jan-access-log", "role": "user", "groups": [] }),
+            serde_json::json!({ "username": "jan-access-log", "role": "analyst", "groups": [] }),
         ),
         (
             "iam.user.role",
             serde_json::json!({
-                "username": "jan-access-log", "role": { "from": "user", "to": "admin" },
+                "username": "jan-access-log", "role": { "from": "analyst", "to": "administrator" },
             }),
         ),
         ("iam.user.block", jan.clone()),
@@ -326,7 +326,7 @@ async fn a_change_of_an_account_says_what_was_and_what_is() {
         ),
         (
             "iam.user.delete",
-            serde_json::json!({ "username": "jan-access-log", "role": "admin" }),
+            serde_json::json!({ "username": "jan-access-log", "role": "administrator" }),
         ),
     ];
     assert_eq!(told, expected);
@@ -352,7 +352,7 @@ async fn a_change_that_cannot_be_written_down_is_not_made() {
         display_name: String::new(),
         email: String::new(),
         is_active: true,
-        role: "admin".into(),
+        role: "administrator".into(),
     });
     assert!(dispatch(&request, &node.admin).await.1);
     let account = repository::get_user_account_by_id(&node.state.db, &jan).unwrap();

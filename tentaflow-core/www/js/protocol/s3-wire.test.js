@@ -91,6 +91,7 @@ const REQUESTS = {
   s3BucketAccessGetRequest: inBucket,
   s3BucketAccessSetRequest: { ...inBucket, revision: 'r1', grants: [{ subjectType: 'group', subjectId: 'g1', action: 'read', effect: 'allow' }], policy: null },
   s3SubjectFindRequest: { instanceId, text: 'an' },
+  s3AccessLogRequest: { filters: { fromMs: 1, toMs: null, person: 'anna', bucket: null, refused: true }, before: '1766491200000:r-1', limit: 100 },
 };
 
 test('every request of the console passes the schema encoder with all its fields', { skip }, () => {

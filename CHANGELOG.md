@@ -126,8 +126,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
   wszystkich modeli, aliasów, przepływów i topików i dodaje do niej wszystkie
   dotychczasowe konta. Nowe konto i nowy dodatek nie dostają żadnego z tych
-  praw, dopóki administrator ich nie nada, na przykład przez dodanie konta do
-  grupy. Aby ograniczyć dostęp, usuń z grupy osoby albo jej wpisy.
+  praw, dopóki administrator ich nie nada, na przykład wybierając osobie gotową
+  rolę. Aby ograniczyć dostęp, nadaj osobom z tej grupy role albo usuń jej wpisy.
+- Migracja v255 (`ready_roles`) zakłada gotowe role: analityk, badacz, operator
+  biobanku i audytor. Dotychczasowe konta nie dostają roli i zachowują dostęp
+  przez grupę „Dotychczasowy dostęp”, także do modułów, które wcześniej
+  wpuszczały każdego (Projekty, ML Studio, Bot spotkań i inne). Moduł
+  zainstalowany później otwiera się tylko rolom ze swojego manifestu.
+- Dostawca logowania SSO bez grupy domyślnej zakłada konta dalej w grupie
+  „Dotychczasowy dostęp”. Nowy dostawca wymaga wyboru roli.
+- Tworzenie konta przez protokół (`IamCreateUserRequest`) przyjmuje w polu
+  `role` klucz gotowej roli albo pusty tekst. Dawne wartości `admin`,
+  `power_user` i `user` są odrzucane.
 
 ### Sieć i certyfikat
 
@@ -345,6 +355,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Bezpieczeństwo
 
+- Administrator zakłada konto i wybiera gotową rolę: administrator, analityk,
+  badacz, operator biobanku albo audytor. Każda ma jedno zdanie opisu
+  i najmniejsze potrzebne prawa. Konto bez roli nie może nic i widać to na
+  liście osób. Ostatniemu czynnemu administratorowi nie da się odebrać roli.
+- Audytor czyta dziennik, konta, uprawnienia, ustawienia, węzły i usługi.
+  Niczego nie zmienia i nie wchodzi do modułów. W dzienniku ma nową kartę
+  „Operacje na plikach (S3)”: kto, kiedy, skąd, jaka operacja, bucket i wynik.
+  Zamiast nazwy pliku widzi stały skrót z kluczem serwera; pełną nazwę widzi
+  tylko administrator.
+- Listy, które wcześniej czytał każdy zalogowany, pokazują teraz tylko to, do
+  czego osoba ma prawo: przepływy i ich uruchomienia, agenci, aliasy, modele
+  i prompty. Ustawienia węzła, usługi, węzły, parowania, kontenery i rejestry
+  obrazów czyta administrator i audytor.
 - Gdy praw nie da się odczytać z bazy, TentaFlow odmawia zamiast wpuszczać.
   Prawa do modułów działają jeszcze 60 sekund od ostatniego udanego odczytu,
   potem też jest odmowa. Model wywołany przez przepływ podlega tym samym prawom

@@ -1564,6 +1564,11 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  WHERE action IN ('user.login', 'sso.login');",
             ),
         ),
+        (
+            255,
+            "ready_roles",
+            MigrationStep::Rust(super::repository::ready_roles::create),
+        ),
     ]
 }
 
@@ -17077,6 +17082,7 @@ mod tests {
                 (252, "drop_unused_tls_settings".into()),
                 (253, "previous_access".into()),
                 (254, "audit_log_logins".into()),
+                (255, "ready_roles".into()),
             ]
         );
         conn.execute(
@@ -17208,7 +17214,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 254);
+        assert_eq!(head, 255);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17229,7 +17235,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 75);
+        assert_eq!(applied_after_179.len(), 76);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17296,6 +17302,7 @@ mod tests {
         assert_eq!(applied_after_179[72], "drop_unused_tls_settings");
         assert_eq!(applied_after_179[73], "previous_access");
         assert_eq!(applied_after_179[74], "audit_log_logins");
+        assert_eq!(applied_after_179[75], "ready_roles");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

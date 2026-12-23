@@ -21,6 +21,46 @@ use serde::{Deserialize, Serialize};
 
 use crate::message_body::ErrorReason;
 
+/// What of the access log is asked for; every empty field is no condition.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3AccessLogFilters {
+    pub from_ms: Option<i64>,
+    pub to_ms: Option<i64>,
+    /// Part of the name of a person or a key, or an access key id.
+    pub person: Option<String>,
+    /// Part of the name of a bucket.
+    pub bucket: Option<String>,
+    /// Only requests that were refused or failed.
+    pub refused: bool,
+}
+
+/// One request to a store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3AccessEntry {
+    pub time_ms: i64,
+    pub request_id: String,
+    /// The person or the key by name; `None` for one that is gone and for a
+    /// request without a valid key.
+    pub who: Option<String>,
+    pub access_key: Option<String>,
+    /// The name the client gave its session.
+    pub session_name: Option<String>,
+    /// The address the request came from.
+    pub from: Option<String>,
+    /// The S3 operation, e.g. `GetObject`; `None` for a request refused
+    /// before it was known.
+    pub operation: Option<String>,
+    pub bucket: Option<String>,
+    /// The name of the object, or its mark (`names_hidden`).
+    pub object: Option<String>,
+    /// The HTTP status and, for a refusal, the S3 code of it.
+    pub status: u16,
+    pub error_code: Option<String>,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    pub node: S3NodeRef,
+}
+
 /// Per-node settings of an instance (plan §5.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3NodeSettings {
@@ -992,6 +1032,24 @@ pub enum S3Payload {
         intact: bool,
         /// First batch whose link or content does not match.
         broken_batch: Option<i64>,
+    },
+    /// The requests the caller's organization made to its stores, on every
+    /// node that keeps them, newest first.
+    AccessLogRequest {
+        filters: S3AccessLogFilters,
+        /// `next` of the page before.
+        before: Option<String>,
+        limit: u32,
+    },
+    AccessLogResponse {
+        records: Vec<S3AccessEntry>,
+        /// `None` = there is nothing older.
+        next: Option<String>,
+        /// The caller sees a mark in place of the name of an object, always
+        /// the same one for the same object.
+        names_hidden: bool,
+        /// Nodes that did not answer: what they served is missing here.
+        away: Vec<S3NodeRef>,
     },
 
     // ---- buckets ----

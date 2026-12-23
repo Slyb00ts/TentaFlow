@@ -3138,16 +3138,10 @@ fn extract_ws_user_session(
     if !account.is_active {
         return None;
     }
-    // is_admin wymusza "admin"; poza tym honorujemy kolumnę `role`
-    // (np. "power_user" przypisany w UI), z fallbackiem do "user".
     let role = if claims.password_change_only || account.must_change_password {
         "password_change_required".to_string()
-    } else if account.is_admin || account.role == "admin" {
-        "admin".to_string()
-    } else if account.role == "power_user" {
-        "power_user".to_string()
     } else {
-        "user".to_string()
+        account.session_role().to_string()
     };
 
     Some((claims.user_id, Some(role), claims.jti))

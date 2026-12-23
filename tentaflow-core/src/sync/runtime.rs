@@ -8232,6 +8232,83 @@ mod tests {
         });
     }
 
+    /// Migration 255 as a node's update runs it.
+    fn write_ready_roles(node: &SyncRuntime) {
+        let conn = node.db.write().expect("db");
+        let tx = conn.unchecked_transaction().expect("transaction");
+        repository::ready_roles::create(&tx).expect("migration 255");
+        tx.commit().expect("commit");
+    }
+
+    /// A ready role given on one node is the same role on the other: its group,
+    /// its role in the organization, and the end of the access from before the
+    /// roles. The other node is updated later, and its migration changes none
+    /// of it.
+    #[test]
+    fn a_ready_role_given_on_one_node_holds_on_the_other() {
+        use crate::auth::ready_roles;
+        use repository::access_changes::{update_user, By, UserChange};
+
+        with_tmp_home(|| {
+            let (first, second) = two_sync_nodes((239, 238));
+            let (first, second) = (&first.runtime, &second.runtime);
+            let ada = new_account(first, "ada");
+            let olaf = new_account(first, "olaf");
+            let everybody = [("ada", &ada), ("olaf", &olaf)];
+            ship_captures(first, second);
+            for node in [first, second] {
+                keep_previous_access(node);
+            }
+            ship_captures(first, second);
+            ship_captures(second, first);
+            assert_eq!(who_may_use_any_model(second, &everybody), ["ada", "olaf"]);
+
+            write_ready_roles(first);
+            let by = By {
+                user_id: None,
+                node_id: None,
+                module: None,
+            };
+            let change = UserChange {
+                display_name: "ada",
+                email: "",
+                is_active: true,
+                role: ready_roles::by_key("biobank_operator"),
+            };
+            update_user(&first.db, by, &ada, &change).expect("role");
+            ship_captures(first, second);
+            write_ready_roles(second);
+            ship_captures(second, first);
+            ship_captures(first, second);
+
+            for node in [first, second] {
+                let of = |id: &str| {
+                    let groups: Vec<String> = repository::get_user_groups(&node.db, id)
+                        .expect("groups")
+                        .into_iter()
+                        .map(|group| group.id)
+                        .collect();
+                    ready_roles::of("user", false, &groups).map(|role| role.key)
+                };
+                assert_eq!(of(&ada), Some("biobank_operator"), "node {}", node.local_node_id);
+                assert_eq!(of(&olaf), None);
+                assert_eq!(who_may_use_any_model(node, &everybody), ["olaf"]);
+                let org_role: String = node
+                    .db
+                    .read()
+                    .expect("db")
+                    .query_row(
+                        "SELECT role_id FROM org_memberships WHERE user_id = ?1",
+                        [&ada],
+                        |row| row.get(0),
+                    )
+                    .expect("membership");
+                let expected = ready_roles::by_key("biobank_operator").expect("role");
+                assert_eq!(org_role, expected.org_role.id);
+            }
+        });
+    }
+
     /// Regression (TB-08 review, W1): with the nodes updated one at a time, a
     /// receiver still on a build without the fallback to the default
     /// organization's core policies kept the operations of another organization

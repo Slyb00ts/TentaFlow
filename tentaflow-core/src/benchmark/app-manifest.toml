@@ -35,7 +35,8 @@ id = "benchmark.read"
 display_name = "View benchmarks"
 description = "Browse benchmark runs, results and comparisons."
 risk = "low"
-default = "allow"
+default = "deny"
+roles = ["analyst"]
 
 [[permission]]
 id = "benchmark.write"

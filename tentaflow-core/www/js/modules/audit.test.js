@@ -42,6 +42,9 @@ test('an entry says what happened, to whom, from what to what and why', () => {
   assert.equal(whatAbout(role), 'jan · użytkownik → administrator');
   assert.equal(whoDidIt(role), 'szef');
 
+  const given = entry('iam.user.role', { username: 'jan', role: { from: null, to: 'auditor' }, previous_access_ended: true });
+  assert.equal(whatAbout(given), 'jan · brak → Audytor · koniec dotychczasowego dostępu');
+
   const groups = entry('iam.user.groups', { username: 'jan', added: ['Laboratorium'], removed: [] });
   assert.equal(whatAbout(groups), 'jan · dodano: Laboratorium');
 
@@ -81,4 +84,33 @@ test('the filters are asked of the server, and what was typed is shown as text',
   const last = asked.at(-1);
   assert.deepEqual([last.kind, last.person, last.severity, last.offset], ['refusals', 'anna', null, 0]);
   AuditScreen.unmount();
+});
+
+test('the operations on files are asked with their filters, and covered names are said to be covered', async () => {
+  const { mountFiles } = await import('./audit/files.js');
+  const sent = [];
+  ApiBinary.action = async (kind, request) => {
+    sent.push(request);
+    const record = {
+      timeMs: 1766491200000 - sent.length, requestId: `r${sent.length}`, who: '<b>anna</b>', accessKey: 'AK', sessionName: null, from: '10.0.0.7',
+      operation: 'GetObject', bucket: 'dicom', object: 'a1b2c3.dcm', status: 403, errorCode: 'AccessDenied', bytesIn: 0, bytesOut: 0, node: { nodeId: 'n1', name: 'węzeł' },
+    };
+    return { records: [record], next: sent.length === 2 ? '1:r2' : null, namesHidden: true, away: [] };
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  mountFiles(host);
+  const settled = () => new Promise((done) => { setTimeout(done, 0); });
+  await settled();
+  const text = () => host.querySelector('[data-part="rows"]').textContent.replace(/\s+/g, ' ');
+  assert.match(text(), /odmowa Pobranie plikudicom \/ a1b2c3\.dcm <b>anna<\/b> 10\.0\.0\.7/);
+  assert.match(host.querySelector('[data-part="notes"]').textContent, /Nazwy plików są zakryte/);
+
+  host.querySelector('[data-f="person"]').dispatchEvent(new window.CustomEvent('change', { bubbles: true, detail: { value: ' anna ' } }));
+  await settled();
+  assert.deepEqual([sent[1].filters.person, sent[1].before], ['anna', null]);
+  host.querySelector('[data-part="more"]').dispatchEvent(new window.Event('click'));
+  await settled();
+  assert.deepEqual([sent[2].filters.person, sent[2].before], ['anna', '1:r2']);
+  assert.equal(host.querySelectorAll('[data-record]').length, 2);
 });

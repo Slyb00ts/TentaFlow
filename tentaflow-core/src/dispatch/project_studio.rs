@@ -5260,6 +5260,15 @@ fn settings_get_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody
     for kind in RagFlowKind::ALL {
         let flows = rag_settings::selectable_flows(&ctx.state.db, kind)
             .map_err(|e| db_error("settings_flows", e))?;
+        // The flow of the product and the one the project follows already need
+        // no right of whoever opens the settings.
+        let chosen = rag_settings::chosen_flow_id(&pool, kind);
+        let flows = super::read_rights::visible(ctx, flows, |conn, person, flow| {
+            if flow.id == kind.factory_flow_id() || chosen.as_ref() == Some(&flow.id) {
+                return Ok(true);
+            }
+            crate::auth::acl::may_use_flow(conn, person, &flow.id, None)
+        })?;
         flow_options.extend(flows.into_iter().map(|flow| ProjectFlowOption {
             // The flow a project follows when it chooses none. Another factory
             // flow of the same kind is a choice like any user flow.

@@ -1123,6 +1123,18 @@ fn default_role() -> String {
     "user".to_string()
 }
 
+impl UserAccount {
+    /// The role a session of this account has.
+    pub fn session_role(&self) -> &'static str {
+        match self.role.as_str() {
+            _ if self.is_admin => "admin",
+            "admin" => "admin",
+            "power_user" => "power_user",
+            _ => "user",
+        }
+    }
+}
+
 /// Grupa uzytkownikow
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserGroup {
@@ -1431,6 +1443,9 @@ pub struct AuditLogFilters {
     /// Text in the action, the resource, the details or the address.
     pub search: Option<String>,
     pub kind: Option<crate::audit::access::Kind>,
+    /// For who may not read the names of S3 objects: `search` does not look
+    /// into them, or it would confirm a guess.
+    pub object_names_hidden: bool,
 }
 
 /// Podsumowanie sesji wygenerowane przez LLM po zakończonym meetingu. Jedna

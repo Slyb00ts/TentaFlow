@@ -55,28 +55,31 @@ id = "quant.read"
 display_name = "Enter the laboratory"
 description = "Open the lab: projects published to it, examples, the course and one's own progress. This is what being a member means."
 risk = "low"
-default = "allow"
+default = "deny"
+roles = ["researcher"]
 
 [[permission]]
 id = "quant.run"
 display_name = "Own projects and runs"
 description = "Own projects and notebooks, running on the browser, core and Python tiers within the lab's limits, forking examples."
 risk = "low"
-default = "allow"
+default = "deny"
+roles = ["researcher"]
 
 [[permission]]
 id = "quant.run.gpu"
 display_name = "Run on node GPUs"
 description = "The GPU tier of the fleet's nodes and the 'gpu' backend of the simulator."
 risk = "low"
-default = "allow"
+default = "deny"
+roles = ["researcher"]
 
 [[permission]]
 id = "quant.run.qpu"
 display_name = "Send to a real QPU"
 description = "Submitting to quantum hardware: from one's own provider token without further gates, from the lab account only within its pool, the per-person limit and a supervisor's approval."
 risk = "medium"
-default = "allow"
+default = "deny"
 
 [[permission]]
 id = "quant.instruct"

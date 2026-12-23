@@ -38,7 +38,7 @@ id = "code_studio.read"
 display_name = "Use Code Studio"
 description = "Open Code Studio and work in workspaces the caller is a member of."
 risk = "low"
-default = "allow"
+default = "deny"
 
 [[permission]]
 id = "code_studio.admin"

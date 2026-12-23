@@ -19,7 +19,7 @@ test('linked notes need both grants and an app admin cannot inspect links after 
   test.skip(!binaryExists(), 'tentaflow binary not built');
   test.setTimeout(240_000);
   const permissions = [...new Set([...NOTES_PERMISSIONS, 'projects.read', 'knowledge.federate'])];
-  const node = await freshNotesNode(browser, { port: PORT, label: 'notes-project', permissions, users: [{ ...reader, role: 'admin' }] });
+  const node = await freshNotesNode(browser, { port: PORT, label: 'notes-project', permissions, users: [{ ...reader, role: 'administrator' }] });
   let guest;
   let watching;
   let editing;

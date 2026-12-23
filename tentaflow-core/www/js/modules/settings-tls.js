@@ -136,7 +136,7 @@ function renderStatusCard() {
         <tf-key-value id="tls-summary"></tf-key-value>
         ${status.automatic && !status.problem ? `<p class="form-hint">${escapeHtml(t('automatic_hint'))}</p>` : ''}
         <tf-disclosure label="${escapeAttr(t('details'))}"><tf-key-value id="tls-details"></tf-key-value></tf-disclosure>
-        ${canReset ? `<div><tf-button variant="ghost" icon="refresh" id="tls-reset">${escapeHtml(t('reset'))}</tf-button></div>` : ''}
+        ${canReset ? `<div><tf-button data-write variant="ghost" icon="refresh" id="tls-reset">${escapeHtml(t('reset'))}</tf-button></div>` : ''}
       </div>
     </div>`;
 }
@@ -160,7 +160,7 @@ function renderUploadCard() {
           </div>
         </div>
         <div id="tls-refused">${renderRefused()}</div>
-        <div><tf-button variant="primary" icon="check" id="tls-save" ${files.cert && files.key ? '' : 'disabled'}>${escapeHtml(t('save'))}</tf-button></div>
+        <div><tf-button data-write variant="primary" icon="check" id="tls-save" ${files.cert && files.key ? '' : 'disabled'}>${escapeHtml(t('save'))}</tf-button></div>
       </div>
     </div>`;
 }

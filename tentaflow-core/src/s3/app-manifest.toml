@@ -44,6 +44,7 @@ display_name = "Read objects"
 description = "Use S3 keys of this instance to list and read objects in buckets the user owns or is granted."
 risk = "medium"
 default = "deny"
+roles = ["analyst", "researcher", "biobank_operator"]
 
 [[permission]]
 id = "s3.write"
@@ -51,6 +52,7 @@ display_name = "Write objects"
 description = "Use S3 keys of this instance to upload and delete objects in buckets the user owns or is granted."
 risk = "medium"
 default = "deny"
+roles = ["biobank_operator"]
 
 [[permission]]
 id = "s3.admin"

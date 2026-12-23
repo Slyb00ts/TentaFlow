@@ -65,10 +65,10 @@ const MeshScreen = {
           </div>
           <div class="d-actions">
             <span class="mesh-config-pull-wrap" id="mesh-config-pull-wrap" hidden>
-              <tf-button variant="secondary" icon="download" id="btn-config-pull">${escapeHtml(I18n.t('mesh.pull_wizard.title'))}</tf-button>
+              <tf-button data-write variant="secondary" icon="download" id="btn-config-pull">${escapeHtml(I18n.t('mesh.pull_wizard.title'))}</tf-button>
               <tf-chip variant="accent" size="sm">${escapeHtml(I18n.t('common.new_badge'))}</tf-chip>
             </span>
-            <tf-button variant="primary" icon="plus" id="btn-pair-new">${escapeHtml(I18n.t('mesh.pair_new'))}</tf-button>
+            <tf-button data-write variant="primary" icon="plus" id="btn-pair-new">${escapeHtml(I18n.t('mesh.pair_new'))}</tf-button>
           </div>
         </div>
         <tf-tabs slot="tabs" variant="underline" value="${activeTab}" id="mesh-tabs-nav">
@@ -459,7 +459,7 @@ function renderDiscoveredCard(node) {
           <div class="details">${details}</div>
         </div>
         <div class="mesh-card-actions">
-          <tf-button variant="primary" size="sm" icon="plus" title="${escapeAttr(I18n.t('mesh.pair'))}" data-node-pair="${escapeAttr(nodeId)}"></tf-button>
+          <tf-button data-write variant="primary" size="sm" icon="plus" title="${escapeAttr(I18n.t('mesh.pair'))}" data-node-pair="${escapeAttr(nodeId)}"></tf-button>
         </div>
       </div>
       <div class="mesh-card-meta">
@@ -481,8 +481,8 @@ function renderPendingCard(pairing) {
           <div class="details">${escapeHtml(I18n.t('mesh.pending_hint'))}</div>
         </div>
         <div class="mesh-card-actions">
-          <tf-button variant="primary" size="sm" icon="check" label="${escapeAttr(I18n.t('mesh.confirm_pairing'))}" data-pairing-confirm="${escapeAttr(nodeId)}"></tf-button>
-          <tf-button variant="ghost" size="sm" icon="x" title="${escapeAttr(I18n.t('mesh.reject_pairing'))}" data-pairing-reject="${escapeAttr(nodeId)}"></tf-button>
+          <tf-button data-write variant="primary" size="sm" icon="check" label="${escapeAttr(I18n.t('mesh.confirm_pairing'))}" data-pairing-confirm="${escapeAttr(nodeId)}"></tf-button>
+          <tf-button data-write variant="ghost" size="sm" icon="x" title="${escapeAttr(I18n.t('mesh.reject_pairing'))}" data-pairing-reject="${escapeAttr(nodeId)}"></tf-button>
         </div>
       </div>
       <div class="mesh-card-meta">
@@ -559,11 +559,11 @@ function renderNodeCard(node, kind) {
   let actions = '';
   if (kind === 'trusted') {
     actions = `
-      <tf-button variant="danger" size="sm" icon="trash" title="${escapeAttr(I18n.t('mesh.revoke_trust'))}" data-node-revoke="${escapeAttr(nodeId)}"></tf-button>
+      <tf-button data-write variant="danger" size="sm" icon="trash" title="${escapeAttr(I18n.t('mesh.revoke_trust'))}" data-node-revoke="${escapeAttr(nodeId)}"></tf-button>
     `;
   } else if (kind === 'discovered') {
     actions = `
-      <tf-button variant="primary" size="sm" icon="plus" title="${escapeAttr(I18n.t('mesh.pair'))}" data-node-pair="${escapeAttr(nodeId)}"></tf-button>
+      <tf-button data-write variant="primary" size="sm" icon="plus" title="${escapeAttr(I18n.t('mesh.pair'))}" data-node-pair="${escapeAttr(nodeId)}"></tf-button>
     `;
   }
 

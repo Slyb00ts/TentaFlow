@@ -14,8 +14,11 @@ use tentaflow_protocol::{
     PromptSummary, ProtocolError, ProtocolErrorCode, RegistrySummary, SessionAuth, SettingEntry,
 };
 
-use super::{model_rights, HandlerContext};
+use super::{model_rights, read_rights, HandlerContext};
 use crate::api::dashboard::auth;
+use crate::audit::object_names::ObjectMarks;
+use crate::auth::acl;
+use crate::auth::ready_roles::right;
 use crate::db::{self, repository};
 use crate::project_studio::citations::{DocumentAccess, Withheld};
 
@@ -1172,7 +1175,9 @@ pub fn auth_me(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, 
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::not_found("user account not found"))?;
 
-    let mut me = describe_session(user_id_bytes, Some(&user), ctx.org_context.as_ref());
+    let org = ctx.org_context.as_ref();
+    let mut me =
+        describe_session(&ctx.state.db, user_id_bytes, Some(&user), org).map_err(db_err)?;
     me.must_change_password |= matches!(&ctx.session, SessionAuth::UserSession { role: Some(role), .. } if role == "password_change_required");
     Ok(MessageBody::AuthMeResponseBody(me))
 }
@@ -1181,28 +1186,34 @@ pub fn auth_me(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, 
 /// Every request of a barred account is refused, so it has no organization here;
 /// `account` is `None` once it is deleted.
 pub(crate) fn describe_session(
+    db: &db::DbPool,
     user_id: [u8; 16],
     account: Option<&crate::db::models::UserAccount>,
     org: Option<&crate::services::rbac::OrgContext>,
-) -> AuthMeResponse {
+) -> anyhow::Result<AuthMeResponse> {
     let org = org.filter(|_| account.is_some_and(|account| account.is_active));
     let mut org_permissions: Vec<String> = org
         .map(|org| org.permissions.iter().cloned().collect())
         .unwrap_or_default();
     org_permissions.sort_unstable();
-    let role = match account {
-        Some(account) if account.is_admin || account.role == "admin" => "admin",
-        Some(account) if account.role == "power_user" => "power_user",
-        _ => "user",
+    let role = account.map_or("user", |account| account.session_role());
+    let ready_role = match account {
+        Some(account) => {
+            let groups = repository::get_user_groups(db, &account.id)?;
+            let groups: Vec<String> = groups.into_iter().map(|group| group.id).collect();
+            crate::auth::ready_roles::of(&account.role, account.is_admin, &groups)
+        }
+        None => None,
     };
-    AuthMeResponse {
+    Ok(AuthMeResponse {
         user_id,
         username: account.map_or_else(String::new, |account| account.username.clone()),
         role: role.to_owned(),
         must_change_password: account.is_some_and(|account| account.must_change_password),
         org_id: org.map(|org| org.org_id.clone()),
         org_permissions,
-    }
+        ready_role: ready_role.map(|role| role.key.to_string()),
+    })
 }
 
 #[handler(variant = "AuthPasswordChangeRequest", since = (1, 0))]
@@ -1334,12 +1345,13 @@ pub fn me_preferences_update(
 // =============================================================================
 
 #[handler(variant = "ApiKeyListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn api_key_list_request(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let db = &ctx.state.db;
     let keys = repository::list_api_keys(db).map_err(db_err)?;
 
@@ -1421,12 +1433,13 @@ pub fn service_account_list(
 /// when its node reads the caller's organisation (the same rule the bind-time
 /// check applies), so another tenant's flows are neither named nor counted.
 #[handler(variant = "ServiceAccountUsageRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn service_account_usage(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let key_uid = match req {
         MessageBody::ServiceAccountUsageRequest { key_uid } => key_uid.trim(),
         _ => {
@@ -2036,12 +2049,13 @@ fn key_bridge_marking(
 }
 
 #[handler(variant = "ApiKeyScopeListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn api_key_scope_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let key_uid = match req {
         MessageBody::ApiKeyScopeListRequest { key_uid } => key_uid,
         _ => {
@@ -2287,31 +2301,22 @@ pub fn model_list_request(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
-    // `None` = unfiltered catalog, reserved for trusted mesh peers. A session
+    // The unfiltered catalog is reserved for trusted mesh peers. A session
     // without a user identity has no ACL to evaluate, so it gets an empty list
     // rather than the node/endpoint topology of every model.
-    let user_acl = match &ctx.session {
-        crate::dispatch::SessionAuth::UserSession { user_id, .. } => {
-            Some(user_id_to_uuid(user_id))
-        }
-        crate::dispatch::SessionAuth::MeshTrust { .. } => None,
+    let of_a_person = match &ctx.session {
+        crate::dispatch::SessionAuth::UserSession { .. } => true,
+        crate::dispatch::SessionAuth::MeshTrust { .. } => false,
         crate::dispatch::SessionAuth::Anonymous | crate::dispatch::SessionAuth::ApiKey { .. } => {
             return Ok(MessageBody::ModelListResponse { models: Vec::new() });
         }
     };
 
     let mut models = ctx.state.mesh_services_registry.unique_models();
-    if let Some(user_id) = &user_acl {
-        let conn = ctx.state.db.read().map_err(db_err)?;
-        let mut allowed = Vec::with_capacity(models.len());
-        for model in models {
-            if crate::auth::acl::may_use_model(&conn, user_id, &model.model_name)
-                .map_err(db_err)?
-            {
-                allowed.push(model);
-            }
-        }
-        models = allowed;
+    if of_a_person {
+        models = read_rights::visible(ctx, models, |conn, person, model| {
+            acl::may_use_model(conn, person, &model.model_name)
+        })?;
     }
     let models: Vec<ModelSummary> = models
         .into_iter()
@@ -2380,16 +2385,20 @@ pub fn model_detail_request(
         _ => return Err(ProtocolError::bad_request("expected ModelDetailRequest")),
     };
 
-    let conn = ctx
-        .state
-        .db
-        .read()
-        .map_err(|_| ProtocolError::internal("db pool poisoned"))?;
-    let row = crate::services_repo::models::list_alive(&conn)
-        .map_err(db_err)?
-        .into_iter()
-        .find(|m| m.model_name == *model_id)
-        .ok_or_else(|| ProtocolError::not_found("model not found"))?;
+    let rows = {
+        let conn = ctx
+            .state
+            .db
+            .read()
+            .map_err(|_| ProtocolError::internal("db pool poisoned"))?;
+        crate::services_repo::models::list_alive(&conn).map_err(db_err)?
+    };
+    let row = rows.into_iter().find(|m| m.model_name == *model_id);
+    let row = read_rights::visible(ctx, row.into_iter().collect(), |conn, person, model| {
+        acl::may_use_model(conn, person, &model.model_name)
+    })?
+    .pop()
+    .ok_or_else(|| ProtocolError::not_found("model not found"))?;
 
     Ok(MessageBody::ModelDetailResponse(ModelDetail {
         id: row.model_name.clone(),
@@ -2571,6 +2580,7 @@ pub fn hub_model_search(
 #[observed]
 pub fn flow_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
     let flows = repository::list_flows(&ctx.state.db, 0, 1000).map_err(db_err)?;
+    let flows = read_rights::visible(ctx, flows, may_run)?;
     let mut sla = super::sla::flow_sla_overview(ctx, crate::sla::global());
     let mut statuses = ConsumerStatuses::new(ctx);
     let summaries: Vec<FlowSummary> = flows
@@ -2609,11 +2619,26 @@ pub fn flow_detail(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         _ => return Err(ProtocolError::bad_request("expected FlowDetailRequest")),
     };
 
-    let flow = repository::get_flow(&ctx.state.db, flow_id)
-        .map_err(db_err)?
-        .ok_or_else(|| ProtocolError::not_found("flow not found"))?;
-
+    let flow = visible_flow(ctx, flow_id)?;
     Ok(MessageBody::FlowDetailResponse(flow_detail_body(flow, ctx)))
+}
+
+/// Whether a person may run a flow, for [`read_rights::visible`].
+fn may_run(
+    conn: &rusqlite::Connection,
+    person: &str,
+    flow: &db::models::DbFlow,
+) -> anyhow::Result<bool> {
+    acl::may_use_flow(conn, person, &flow.id, None)
+}
+
+/// A flow the caller may see. One they may not is answered as one that is not
+/// there, so nobody learns its name from a number.
+fn visible_flow(ctx: &HandlerContext, id: &str) -> Result<db::models::DbFlow, ProtocolError> {
+    let flow = repository::get_flow(&ctx.state.db, id).map_err(db_err)?;
+    read_rights::visible(ctx, flow.into_iter().collect(), may_run)?
+        .pop()
+        .ok_or_else(|| ProtocolError::not_found("flow not found"))
 }
 
 /// The flow's consumer status on this node, for the wire. Who leads the
@@ -2780,9 +2805,12 @@ pub fn flow_delete(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     };
 
     // Existence check przed delete (delete_flow nie raisuje na missing).
-    let existing = match repository::get_flow(&ctx.state.db, flow_id).map_err(db_err)? {
-        Some(f) => f,
-        None => return Ok(MessageBody::FlowDeleteResponse { deleted: false }),
+    let existing = match visible_flow(ctx, flow_id) {
+        Ok(flow) => flow,
+        Err(e) if e.code == ProtocolErrorCode::NotFound => {
+            return Ok(MessageBody::FlowDeleteResponse { deleted: false });
+        }
+        Err(e) => return Err(e),
     };
     if existing.is_system {
         return Err(ProtocolError::bad_request(
@@ -2849,8 +2877,14 @@ pub fn flow_executions_list(
         }
     };
 
+    // Everybody sees their own runs, whoever else runs the same flow.
+    let person = match read_rights::may_read(ctx, right::SYSTEM_READ) {
+        true => None,
+        false => Some(user_id_to_uuid(&require_user_id(ctx)?)),
+    };
     let execs =
-        repository::list_flow_executions_for_flow(&ctx.state.db, flow_id, 100).map_err(db_err)?;
+        repository::list_flow_executions_of(&ctx.state.db, flow_id, person.as_deref(), 100)
+            .map_err(db_err)?;
 
     let summaries: Vec<FlowExecutionSummary> = execs
         .into_iter()
@@ -2885,9 +2919,7 @@ pub fn flow_update(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
 
     let flow_id = &payload.flow_id;
 
-    let existing = repository::get_flow(&ctx.state.db, flow_id)
-        .map_err(db_err)?
-        .ok_or_else(|| ProtocolError::not_found("flow not found"))?;
+    let existing = visible_flow(ctx, flow_id)?;
     // Guards edit AND status flips - status rides on the same update payload.
     if existing.is_system {
         return Err(ProtocolError::bad_request(
@@ -3151,12 +3183,7 @@ pub fn flow_version_list(
     };
     let flow_id = &payload.flow_id;
 
-    if repository::get_flow(&ctx.state.db, flow_id)
-        .map_err(db_err)?
-        .is_none()
-    {
-        return Err(ProtocolError::not_found("flow not found"));
-    }
+    visible_flow(ctx, flow_id)?;
 
     let rows = repository::list_flow_versions(&ctx.state.db, flow_id).map_err(db_err)?;
     let versions: Vec<tentaflow_protocol::FlowVersionSummary> = rows
@@ -3195,12 +3222,7 @@ pub fn flow_version_get(
     let flow_id = &payload.flow_id;
     let version_id = &payload.version_id;
 
-    if repository::get_flow(&ctx.state.db, flow_id)
-        .map_err(db_err)?
-        .is_none()
-    {
-        return Err(ProtocolError::not_found("flow not found"));
-    }
+    visible_flow(ctx, flow_id)?;
 
     let v = repository::get_flow_version(&ctx.state.db, flow_id, version_id)
         .map_err(db_err)?
@@ -3240,9 +3262,7 @@ pub fn flow_version_restore(
     let flow_id = &payload.flow_id;
     let version_id = &payload.version_id;
 
-    let existing = repository::get_flow(&ctx.state.db, flow_id)
-        .map_err(db_err)?
-        .ok_or_else(|| ProtocolError::not_found("flow not found"))?;
+    let existing = visible_flow(ctx, flow_id)?;
     if existing.is_system {
         return Err(ProtocolError::bad_request(
             "system flow cannot be modified - it is managed by the platform",
@@ -3328,9 +3348,7 @@ pub fn flow_factory_restore(
         ));
     };
 
-    let existing = repository::get_flow(&ctx.state.db, flow_id)
-        .map_err(db_err)?
-        .ok_or_else(|| ProtocolError::not_found("flow not found"))?;
+    let existing = visible_flow(ctx, flow_id)?;
     if existing.is_system {
         return Err(ProtocolError::bad_request(
             "system flow cannot be modified - it is managed by the platform",
@@ -3542,6 +3560,7 @@ pub fn cluster_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let rows = repository::list_clusters_with_counts(&ctx.state.db).map_err(db_err)?;
     let clusters: Vec<tentaflow_protocol::ClusterInfo> = rows
         .into_iter()
@@ -3563,6 +3582,7 @@ pub fn cluster_detail(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let payload = match req {
         MessageBody::ClusterDetailRequestBody(p) => p,
         _ => {
@@ -3925,6 +3945,7 @@ pub fn mesh_peers_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let peers: Vec<MeshPeerSummary> = ctx
         .state
         .mesh_peer_store
@@ -4016,6 +4037,7 @@ pub fn settings_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let settings = repository::list_settings(&ctx.state.db).map_err(db_err)?;
     // The platform admin's list of internal alert collectors names the
     // operator's internal hosts and networks: only a platform admin reads it
@@ -4031,6 +4053,8 @@ pub fn settings_list(
             let is_secret = crate::crypto::SettingsCipher::should_encrypt(&s.key);
             let value = if is_secret && !s.value.is_empty() {
                 "<redacted>".to_string()
+            } else if !platform_admin && s.value.contains("://") {
+                without_secrets(&s.value)
             } else {
                 s.value
             };
@@ -4224,12 +4248,13 @@ pub fn settings_update(
 // =============================================================================
 
 #[handler(variant = "SsoProvidersListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn sso_providers_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let providers = repository::list_sso_providers(&ctx.state.db).map_err(db_err)?;
     let entries: Vec<tentaflow_protocol::SsoProviderEntry> = providers
         .into_iter()
@@ -4291,6 +4316,18 @@ pub fn sso_provider_create(
         return Err(ProtocolError::bad_request(
             "Provider o tej nazwie już istnieje",
         ));
+    }
+
+    // An account made at the first sign-in may do what its role says; without
+    // one it would sign in to nothing.
+    let role = payload.default_group_id.as_deref();
+    if payload.auto_create_users
+        && !role.is_some_and(|id| crate::auth::ready_roles::by_group(id).is_some())
+    {
+        return Err(ProtocolError::bad_request(
+            "choose the ready role of the accounts this provider creates",
+        )
+        .because("sso_role_missing", [("", ""); 0]));
     }
 
     let encrypted_secret = ctx
@@ -4535,10 +4572,19 @@ pub fn dashboard_metrics(
 // Prompts
 // =============================================================================
 
+/// Prompts go into the blocks of a flow: whoever builds flows picks from them.
+fn require_builder(ctx: &HandlerContext) -> Result<(), ProtocolError> {
+    if super::SessionAuthKind::PowerUser.session_satisfies(&ctx.session) {
+        return Ok(());
+    }
+    read_rights::require(ctx, right::SYSTEM_READ)
+}
+
 #[handler(variant = "PromptListRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
 pub fn prompt_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
+    require_builder(ctx)?;
     let prompts = repository::list_prompts(&ctx.state.db, 0, 1000).map_err(db_err)?;
     let summaries: Vec<PromptSummary> = prompts
         .into_iter()
@@ -4564,6 +4610,7 @@ pub fn prompt_detail(
         _ => return Err(ProtocolError::bad_request("expected PromptDetailRequest")),
     };
 
+    require_builder(ctx)?;
     let prompt = repository::get_prompt_by_prompt_id(&ctx.state.db, prompt_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::not_found("prompt not found"))?;
@@ -4595,6 +4642,7 @@ pub fn registry_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let regs = repository::list_registries(&ctx.state.db).map_err(db_err)?;
     let summaries: Vec<RegistrySummary> = regs
         .into_iter()
@@ -4619,8 +4667,9 @@ pub fn registry_list(
 #[observed]
 pub fn container_list(
     _req: &MessageBody,
-    _ctx: &HandlerContext,
+    ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     // Real Docker API integration wymaga bollard async - w sync handler
     // zwracamy zarejestrowane kontenery z Service registry (proxy).
     // Pelne portainer integration jako oddzielny stream handler w przyszlosci.
@@ -5271,10 +5320,33 @@ pub async fn mesh_node_list(
     }
 
     fill_registry_fields(&ctx.state.db, &mut nodes);
+    if !read_rights::may_read(ctx, right::SYSTEM_READ) {
+        nodes.retain(|node| node.is_local || node.source == "trusted");
+        nodes.iter_mut().for_each(only_what_a_picker_needs);
+    }
 
     Ok(MessageBody::MeshNodeListResponseBody(
         tentaflow_protocol::MeshNodeListResponse { nodes },
     ))
+}
+
+/// Anybody picks the node a training runs on or a map is of: its name, whether
+/// it is there and what it computes with. Where it is reached and what runs on
+/// it are for whoever looks after the nodes.
+fn only_what_a_picker_needs(node: &mut tentaflow_protocol::MeshNodeInfo) {
+    node.ip = None;
+    node.network_interfaces = Vec::new();
+    node.models = Vec::new();
+    node.containers = Vec::new();
+    node.route = None;
+    node.profiling_collectors_available = Vec::new();
+    node.nsys_version = String::new();
+    if let Some(connection) = &mut node.connection {
+        connection.scope = None;
+        connection.address = None;
+        connection.relay_url = None;
+        connection.paths = Vec::new();
+    }
 }
 
 /// Stamps each node in the answer with what the identity registry says about it.
@@ -5319,6 +5391,7 @@ pub async fn mesh_node_detail(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let payload = match req {
         MessageBody::MeshNodeDetailRequestBody(p) => p,
         _ => {
@@ -5398,6 +5471,7 @@ pub fn mesh_pending_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let _ = repository::cleanup_expired_pairings(&ctx.state.db);
     let pairings = repository::list_pending_pairings(&ctx.state.db).map_err(db_err)?;
     let is_admin = session_is_admin(ctx);
@@ -5492,9 +5566,29 @@ pub fn mesh_identity(
         .and_then(|qm| qm.relay_url())
         .map(|url| url.to_string())
         .unwrap_or_default();
+    // Every page asks for the name of the node it is connected to; the rest is
+    // for whoever looks after the nodes.
+    if !read_rights::may_read(ctx, right::SYSTEM_READ) {
+        return Ok(MessageBody::MeshIdentityResponseBody(
+            tentaflow_protocol::MeshIdentityResponse {
+                node_id: local_node_id,
+                hostname,
+                public_key: String::new(),
+                addresses: Vec::new(),
+                relay_url: String::new(),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                invite_pin: String::new(),
+                invite_pin_expires_sec: 0,
+            },
+        ));
+    }
     // Generuj fresh invite PIN dla QR code (60s TTL). Frontend co 50s re-fetchuje
-    // identity zeby odswiezyc PIN, wiec zawsze w QR jest wazny kod.
-    let (invite_pin, invite_pin_expires_sec) = sec.generate_invite_pin();
+    // identity zeby odswiezyc PIN, wiec zawsze w QR jest wazny kod. The code pairs
+    // a node, which an administrator alone does.
+    let (invite_pin, invite_pin_expires_sec) = match session_is_admin(ctx) {
+        true => sec.generate_invite_pin(),
+        false => (String::new(), 0),
+    };
     Ok(MessageBody::MeshIdentityResponseBody(
         tentaflow_protocol::MeshIdentityResponse {
             node_id: local_node_id,
@@ -5516,6 +5610,7 @@ pub fn mesh_services_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let services: Vec<tentaflow_protocol::MeshServicesEntry> = ctx
         .state
         .mesh_services_registry
@@ -5540,6 +5635,7 @@ pub fn mesh_trusted_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     use crate::mesh::peer_registry::TrustStateTag;
     // Source of truth: in-memory PeerRegistry (hydrated from peer_persisted
     // at startup). When no registry is wired (test stubs) the response is
@@ -5623,6 +5719,9 @@ pub fn catalog_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 
     let snapshot = ctx.state.router.catalog_snapshot();
     let entries = catalog_snapshot_to_wire(&snapshot, request);
+    let entries = read_rights::visible(ctx, entries, |conn, person, entry| {
+        acl::may_use_model(conn, person, &entry.id)
+    })?;
     Ok(MessageBody::CatalogListResponseBody(
         tentaflow_protocol::CatalogListResponse {
             entries,
@@ -5757,6 +5856,9 @@ pub fn model_alias_list(
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
     let items = crate::services::models::list_aliases(&ctx.state.db).map_err(db_err)?;
+    let items = read_rights::visible(ctx, items, |conn, person, alias| {
+        acl::may_use_model(conn, person, &alias.alias)
+    })?;
     let aliases = items.into_iter().map(db_alias_to_proto).collect();
     Ok(MessageBody::ModelAliasListResponseBody(
         tentaflow_protocol::ModelAliasListResponse { aliases },
@@ -7264,12 +7366,13 @@ fn to_access_transitions(
 }
 
 #[handler(variant = "AliasConsumerListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn alias_consumer_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let payload = match req {
         MessageBody::AliasConsumerListRequestBody(p) => p,
         _ => {
@@ -7426,12 +7529,13 @@ pub fn alias_visibility_set(
 }
 
 #[handler(variant = "ModelVisibilityListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn model_visibility_list(
     _req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let rows = repository::list_model_visibility(&ctx.state.db).map_err(db_err)?;
     let models = rows
         .into_iter()
@@ -7490,12 +7594,13 @@ pub fn model_visibility_set(
 }
 
 #[handler(variant = "ModelConsumerListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn model_consumer_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let payload = match req {
         MessageBody::ModelConsumerListRequestBody(p) => p,
         _ => {
@@ -7600,12 +7705,13 @@ pub fn model_consumer_revoke(
 }
 
 #[handler(variant = "AddonAccessListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn addon_access_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::IAM_READ)?;
     let payload = match req {
         MessageBody::AddonAccessListRequestBody(p) => p,
         _ => {
@@ -8084,6 +8190,11 @@ pub fn deployment_status(
                 format!("deployment '{}' nieznany", deploy_id),
             )
         })?;
+    // A person asks about what they deployed themselves.
+    let own = require_user_id(ctx).is_ok_and(|id| row.user_id == Some(user_id_to_uuid(&id)));
+    if !own {
+        read_rights::require(ctx, right::SYSTEM_READ)?;
+    }
     Ok(MessageBody::DeploymentBody(
         tentaflow_protocol::DeploymentPayload::ResStatus(
             tentaflow_protocol::DeploymentStatusResponse {
@@ -8104,12 +8215,9 @@ pub fn deployment_list(
         MessageBody::DeploymentBody(tentaflow_protocol::DeploymentPayload::ReqList(r)) => r,
         _ => return Err(ProtocolError::bad_request("expected ReqList")),
     };
-    let is_admin = matches!(
-        &ctx.session,
-        SessionAuth::UserSession { role: Some(r), .. } if r == "admin"
-    );
     let uid = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    let filter_user_id = if payload.only_mine || !is_admin {
+    let everybodys = read_rights::may_read(ctx, right::SYSTEM_READ);
+    let filter_user_id = if payload.only_mine || !everybodys {
         uid
     } else {
         None
@@ -8155,16 +8263,14 @@ pub fn deployment_list(
 pub fn addons_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
     let user_id_bytes = require_user_id(ctx)?;
     let user_id = user_id_to_uuid(&user_id_bytes);
-    let is_admin = matches!(
-        &ctx.session,
-        SessionAuth::UserSession { role: Some(r), .. } if r == "admin"
-    );
+    let sees_all = read_rights::may_read(ctx, right::IAM_READ);
 
     let rows = repository::list_addons(&ctx.state.db).map_err(db_err)?;
     let mut addons: Vec<tentaflow_protocol::AddonInfo> = Vec::with_capacity(rows.len());
     for a in rows.into_iter() {
-        // Non-admin: filtruj po widocznosci (admin_only + group-based).
-        if !is_admin
+        // Anybody but an administrator and an auditor sees what is shown to them
+        // (admin_only + group-based).
+        if !sees_all
             && !repository::is_addon_visible_to_user(&ctx.state.db, &a.addon_id, &user_id)
                 .map_err(db_err)?
         {
@@ -8264,6 +8370,7 @@ fn audit_moment(at: &str) -> String {
 
 fn proto_filters_to_db(
     f: &tentaflow_protocol::AuditLogFilters,
+    ctx: &HandlerContext,
 ) -> crate::db::models::AuditLogFilters {
     crate::db::models::AuditLogFilters {
         user_id: f.user_id.clone(),
@@ -8275,7 +8382,24 @@ fn proto_filters_to_db(
         person: f.person.clone(),
         search: f.search.clone().filter(|text| !text.is_empty()),
         kind: f.kind.as_deref().and_then(crate::audit::access::Kind::parse),
+        object_names_hidden: !session_is_admin(ctx),
     }
+}
+
+/// The entries the caller asked for. Only an administrator reads the names of
+/// S3 objects.
+fn audit_entries(
+    ctx: &HandlerContext,
+    filters: &crate::db::models::AuditLogFilters,
+    offset: i64,
+    limit: i64,
+) -> anyhow::Result<Vec<crate::db::models::AuditLogEntry>> {
+    let mut rows = repository::list_audit_logs(&ctx.state.db, filters, offset, limit)?;
+    if filters.object_names_hidden {
+        let marks = ObjectMarks::open(&ctx.state.db, &ctx.state.settings_cipher)?;
+        rows.iter_mut().for_each(|row| marks.hide(row));
+    }
+    Ok(rows)
 }
 
 fn proto_entry_from_db(e: crate::db::models::AuditLogEntry) -> tentaflow_protocol::AuditLogEntry {
@@ -8543,6 +8667,7 @@ struct SkillSummary<'a> {
 #[policy(UserSession)]
 #[observed]
 pub fn skills_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let payload = match req {
         MessageBody::SkillsBody(tentaflow_protocol::SkillsPayload::ListRequest(p)) => p,
         _ => {
@@ -8590,6 +8715,7 @@ pub fn skills_detail(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let payload = match req {
         MessageBody::SkillsBody(tentaflow_protocol::SkillsPayload::DetailRequest(p)) => p,
         _ => {
@@ -9816,6 +9942,32 @@ pub(crate) fn session_is_admin(ctx: &HandlerContext) -> bool {
     )
 }
 
+/// Whether a person may ask an agent, for [`read_rights::visible`]: an agent
+/// answers with its model, so that right decides. One that names no model runs
+/// on the default of the node.
+fn may_ask_agent(
+    conn: &rusqlite::Connection,
+    person: &str,
+    agent: &db::models::DbAgent,
+) -> anyhow::Result<bool> {
+    let model = match agent.model.as_deref().filter(|model| !model.is_empty()) {
+        Some(model) => Some(model.to_string()),
+        None => crate::services_repo::models::default_llm_model(conn)?,
+    };
+    match model {
+        Some(model) => acl::may_use_model(conn, person, &model),
+        None => Ok(false),
+    }
+}
+
+/// An agent the caller may ask; any other is answered as one that is not there.
+fn visible_agent(ctx: &HandlerContext, id: &str) -> Result<db::models::DbAgent, ProtocolError> {
+    let agent = repository::get_agent(&ctx.state.db, id).map_err(db_err)?;
+    read_rights::visible(ctx, agent.into_iter().collect(), may_ask_agent)?
+        .pop()
+        .ok_or_else(|| ProtocolError::not_found(format!("agent not found: {id}")))
+}
+
 #[handler(variant = "AgentsListRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -9829,6 +9981,7 @@ pub fn agents_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         routable: payload.routable,
     };
     let agents = repository::list_agents(&ctx.state.db, &filter).map_err(db_err)?;
+    let agents = read_rights::visible(ctx, agents, may_ask_agent)?;
     let summaries: Vec<AgentSummary<'_>> = agents
         .iter()
         .map(|a| AgentSummary {
@@ -9866,11 +10019,7 @@ pub fn agents_detail(
         MessageBody::AgentsBody(tentaflow_protocol::AgentsPayload::DetailRequest(p)) => p,
         _ => return Err(ProtocolError::bad_request("expected AgentsDetailRequest")),
     };
-    let agent = repository::get_agent(&ctx.state.db, &payload.agent_id)
-        .map_err(db_err)?
-        .ok_or_else(|| {
-            ProtocolError::not_found(format!("agent not found: {}", payload.agent_id))
-        })?;
+    let agent = visible_agent(ctx, &payload.agent_id)?;
     let agent_json = serde_json::to_string(&AgentDetail::from_row(&agent)?)
         .map_err(|e| ProtocolError::internal(format!("agent encode failed: {}", e)))?;
     Ok(MessageBody::AgentsBody(
@@ -10032,11 +10181,7 @@ pub fn agents_delete(
         _ => return Err(ProtocolError::bad_request("expected AgentsDeleteRequest")),
     };
     let user_id = user_id_to_uuid(&require_user_id(ctx)?);
-    let agent = repository::get_agent(&ctx.state.db, &payload.agent_id)
-        .map_err(db_err)?
-        .ok_or_else(|| {
-            ProtocolError::not_found(format!("agent not found: {}", payload.agent_id))
-        })?;
+    let agent = visible_agent(ctx, &payload.agent_id)?;
     let deleted = repository::delete_agent(&ctx.state.db, &payload.agent_id).map_err(db_err)?;
 
     audit(
@@ -10389,11 +10534,7 @@ pub async fn agent_run_start(
     if payload.prompt.chars().count() > 8000 {
         return Err(ProtocolError::bad_request("prompt exceeds 8000 characters"));
     }
-    let agent = repository::get_agent(&ctx.state.db, &payload.agent_id)
-        .map_err(db_err)?
-        .ok_or_else(|| {
-            ProtocolError::not_found(format!("agent not found: {}", payload.agent_id))
-        })?;
+    let agent = visible_agent(ctx, &payload.agent_id)?;
     if !agent.is_enabled {
         return Err(ProtocolError::bad_request(format!(
             "agent is disabled: {}",
@@ -10685,12 +10826,13 @@ pub async fn agent_builder_assist(
 }
 
 #[handler(variant = "AuditLogListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn audit_log_list(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::AUDIT_READ)?;
     let payload = match req {
         MessageBody::AuditLogListRequestBody(p) => p,
         _ => {
@@ -10700,12 +10842,11 @@ pub fn audit_log_list(
         }
     };
 
-    let db_filters = proto_filters_to_db(&payload.filters);
+    let db_filters = proto_filters_to_db(&payload.filters, ctx);
     let limit = payload.limit.clamp(1, 1000) as i64;
     let offset = payload.offset as i64;
 
-    let rows =
-        repository::list_audit_logs(&ctx.state.db, &db_filters, offset, limit).map_err(db_err)?;
+    let rows = audit_entries(ctx, &db_filters, offset, limit).map_err(db_err)?;
     let total = repository::count_audit_logs(&ctx.state.db, &db_filters).map_err(db_err)?;
 
     let entries = rows.into_iter().map(proto_entry_from_db).collect();
@@ -10719,12 +10860,13 @@ pub fn audit_log_list(
 }
 
 #[handler(variant = "AuditLogExportRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn audit_log_export(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::AUDIT_READ)?;
     let payload = match req {
         MessageBody::AuditLogExportRequestBody(p) => p,
         _ => {
@@ -10734,9 +10876,8 @@ pub fn audit_log_export(
         }
     };
 
-    let db_filters = proto_filters_to_db(&payload.filters);
-    let rows =
-        repository::list_audit_logs(&ctx.state.db, &db_filters, 0, 100_000).map_err(db_err)?;
+    let db_filters = proto_filters_to_db(&payload.filters, ctx);
+    let rows = audit_entries(ctx, &db_filters, 0, 100_000).map_err(db_err)?;
 
     let mut csv = String::from(
         "id,timestamp,user_id,user_name,addon_id,action,resource,details,ip_address,node_id,severity\n",
@@ -10827,6 +10968,7 @@ fn user_to_info(
     u: crate::db::models::UserAccount,
     group_ids: Vec<String>,
 ) -> tentaflow_protocol::UserInfo {
+    let ready_role = crate::auth::ready_roles::of(&u.role, u.is_admin, &group_ids);
     tentaflow_protocol::UserInfo {
         id: u.id,
         username: u.username,
@@ -10839,7 +10981,20 @@ fn user_to_info(
         created_at: u.created_at,
         role: u.role,
         group_ids,
+        ready_role: ready_role.map(|role| role.key.to_string()),
     }
+}
+
+/// The ready role a request names, `None` for no name.
+fn named_role(
+    key: &str,
+) -> Result<Option<&'static crate::auth::ready_roles::ReadyRole>, ProtocolError> {
+    if key.is_empty() {
+        return Ok(None);
+    }
+    crate::auth::ready_roles::by_key(key)
+        .map(Some)
+        .ok_or_else(|| ProtocolError::bad_request(format!("unknown ready role: {key}")))
 }
 
 fn iam_err(e: anyhow::Error) -> ProtocolError {
@@ -10847,8 +11002,13 @@ fn iam_err(e: anyhow::Error) -> ProtocolError {
 }
 
 fn change_err(e: anyhow::Error) -> ProtocolError {
-    match e.downcast_ref::<repository::access_changes::NotThere>() {
-        Some(missing) => ProtocolError::not_found(missing.0),
+    use repository::access_changes::{NotAllowed, NotThere};
+    if let Some(missing) = e.downcast_ref::<NotThere>() {
+        return ProtocolError::not_found(missing.0);
+    }
+    match e.downcast_ref::<NotAllowed>() {
+        Some(why) => ProtocolError::bad_request(why.to_string())
+            .because(why.reason(), [("", ""); 0]),
         None => iam_err(e),
     }
 }
@@ -10863,6 +11023,20 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         MessageBody::IamBody(p) => p,
         _ => return Err(ProtocolError::bad_request("expected IamBody")),
     };
+    // Who changes something here is an administrator, by the policy of every
+    // variant but these.
+    if matches!(
+        payload,
+        P::ReqListUsers
+            | P::ReqGetUser { .. }
+            | P::ReqListGroups
+            | P::ReqGroupMembers { .. }
+            | P::ReqListPermsForResource { .. }
+            | P::ReqListPermsForSubject { .. }
+            | P::ReqListOrganizations
+    ) {
+        read_rights::require(ctx, right::IAM_READ)?;
+    }
     let db = &ctx.state.db;
     let actor = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
     let by = changes::By {
@@ -10938,10 +11112,11 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
                 password_hash: &hash,
                 display_name,
                 email,
-                role,
+                role: "user",
             };
+            let role = named_role(role)?;
             let user_id =
-                changes::create_user(db, by, &account, group_ids).map_err(change_err)?;
+                changes::create_user(db, by, &account, role, group_ids).map_err(change_err)?;
             P::ResCreateUser { user_id }
         }
         P::ReqUpdateUser {
@@ -10955,7 +11130,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
                 display_name,
                 email,
                 is_active: *is_active,
-                role,
+                role: named_role(role)?,
             };
             changes::update_user(db, by, user_id, &change).map_err(change_err)?;
             P::ResOk
@@ -10967,7 +11142,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         P::ReqSetUserGroups { user_id, group_ids } => {
             let changed =
                 repository::set_user_groups(db, user_id, group_ids, by.user_id, by.node_id)
-                    .map_err(iam_err)?;
+                    .map_err(change_err)?;
             if changed {
                 refresh.members_changed();
             }
@@ -11210,12 +11385,15 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 // jest file-private, wiec submit! musi byc w tym samym pliku.
 macro_rules! register_iam_variant {
     ($variant:literal, $metric:literal) => {
+        register_iam_variant!($variant, $metric, Admin);
+    };
+    ($variant:literal, $metric:literal, $auth:ident) => {
         ::inventory::submit! {
             crate::dispatch::HandlerMeta {
                 variant_name: $variant,
                 since_major: 1,
                 since_minor: 0,
-                required_auth: crate::dispatch::SessionAuthKind::Admin,
+                required_auth: crate::dispatch::SessionAuthKind::$auth,
                 metric_name: $metric,
                 dispatch_fn: __tentaflow_dispatch_iam_dispatch,
             }
@@ -11223,8 +11401,16 @@ macro_rules! register_iam_variant {
     };
 }
 
-register_iam_variant!("IamListUsersRequest", "tentaflow_ws_handler_iam_list_users");
-register_iam_variant!("IamGetUserRequest", "tentaflow_ws_handler_iam_get_user");
+register_iam_variant!(
+    "IamListUsersRequest",
+    "tentaflow_ws_handler_iam_list_users",
+    UserSession
+);
+register_iam_variant!(
+    "IamGetUserRequest",
+    "tentaflow_ws_handler_iam_get_user",
+    UserSession
+);
 register_iam_variant!(
     "IamCreateUserRequest",
     "tentaflow_ws_handler_iam_create_user"
@@ -11247,7 +11433,8 @@ register_iam_variant!(
 );
 register_iam_variant!(
     "IamListGroupsRequest",
-    "tentaflow_ws_handler_iam_list_groups"
+    "tentaflow_ws_handler_iam_list_groups",
+    UserSession
 );
 register_iam_variant!(
     "IamCreateGroupRequest",
@@ -11263,7 +11450,8 @@ register_iam_variant!(
 );
 register_iam_variant!(
     "IamGroupMembersRequest",
-    "tentaflow_ws_handler_iam_group_members"
+    "tentaflow_ws_handler_iam_group_members",
+    UserSession
 );
 register_iam_variant!(
     "IamSetPermissionRequest",
@@ -11275,15 +11463,18 @@ register_iam_variant!(
 );
 register_iam_variant!(
     "IamListPermsForResourceRequest",
-    "tentaflow_ws_handler_iam_list_perms_resource"
+    "tentaflow_ws_handler_iam_list_perms_resource",
+    UserSession
 );
 register_iam_variant!(
     "IamListPermsForSubjectRequest",
-    "tentaflow_ws_handler_iam_list_perms_subject"
+    "tentaflow_ws_handler_iam_list_perms_subject",
+    UserSession
 );
 register_iam_variant!(
     "IamListOrganizationsRequest",
-    "tentaflow_ws_handler_iam_list_organizations"
+    "tentaflow_ws_handler_iam_list_organizations",
+    UserSession
 );
 
 // =============================================================================
@@ -11373,7 +11564,7 @@ pub fn addon_ui_dispatch(
                 };
                 // Effective grants for THIS caller - UX hints only, the
                 // app_gate re-checks server-side on every request.
-                let permissions = match checker {
+                let permissions: Vec<String> = match checker {
                     Some(c) => manifest
                         .declared_permissions
                         .iter()
@@ -11382,6 +11573,11 @@ pub fn addon_ui_dispatch(
                         .collect(),
                     None => Vec::new(),
                 };
+                // Every screen of a native app asks for one of its rights: a
+                // tile that opens onto a refusal helps nobody.
+                if manifest.is_native() && permissions.is_empty() {
+                    continue;
+                }
                 apps.push(tentaflow_protocol::AppEntryWire {
                     addon_id: a.addon_id.clone(),
                     package_id: a.package_id.clone(),
@@ -11892,6 +12088,7 @@ pub fn network_dispatch(
 
     let res = match payload {
         P::ReqInterfacesList => {
+            read_rights::require(ctx, right::SYSTEM_READ)?;
             let interfaces = crate::mesh::network_interfaces::list_interfaces();
             tracing::info!(
                 count = interfaces.len(),
@@ -11901,7 +12098,11 @@ pub fn network_dispatch(
             P::ResInterfacesList { interfaces }
         }
         P::ReqConfigGet => {
-            let cfg = load_network_config(ctx)?;
+            read_rights::require(ctx, right::SYSTEM_READ)?;
+            let mut cfg = load_network_config(ctx)?;
+            if !session_is_admin(ctx) {
+                cfg.iroh_relay_url = without_secrets(&cfg.iroh_relay_url);
+            }
             P::ResConfigGet(cfg)
         }
         P::ReqConfigUpdate(new_cfg) => {
@@ -12021,13 +12222,17 @@ pub fn network_dispatch(
             P::ResConfigUpdate { restart_required }
         }
         P::ReqRelayStatus => {
+            read_rights::require(ctx, right::SYSTEM_READ)?;
             // Snapshot stanu relay z background monitora; gdy mesh nie wystartowal
             // (np. mesh.enabled=false), zwracamy "disabled" z pustym URL.
             let info = match &ctx.state.mesh_relay_health {
                 Some(state) => {
                     let g = state.read();
                     tentaflow_protocol::RelayHealthInfo {
-                        url: g.url.clone(),
+                        url: match session_is_admin(ctx) {
+                            true => g.url.clone(),
+                            false => without_secrets(&g.url),
+                        },
                         reachable: g.reachable,
                         rtt_ms: g.rtt_ms.unwrap_or(0),
                         last_check_unix_secs: g.last_check_unix_secs,
@@ -12083,18 +12288,19 @@ macro_rules! register_network_variant {
 
 register_network_variant!(
     "NetworkInterfacesListRequest",
-    "tentaflow_ws_handler_network_interfaces_list"
+    "tentaflow_ws_handler_network_interfaces_list",
+    UserSession
 );
 register_network_variant!(
     "NetworkConfigGetRequest",
-    "tentaflow_ws_handler_network_config_get"
+    "tentaflow_ws_handler_network_config_get",
+    UserSession
 );
 register_network_variant!(
     "NetworkConfigUpdateRequest",
     "tentaflow_ws_handler_network_config_update"
 );
-// Status relay jest informacja read-only dla zwyklych userow na ekranie Mesh -
-// nie wymaga roli admina. Zwykly UserSession wystarcza.
+// What only reads asks for its right itself, so that an auditor gets in.
 register_network_variant!(
     "NetworkRelayStatusRequest",
     "tentaflow_ws_handler_network_relay_status",
@@ -12170,9 +12376,10 @@ fn push_service_updated(ctx: &HandlerContext, service_id: i64) {
 }
 
 #[handler(variant = "ServiceListRequest", since = (1, 0))]
-#[policy(Admin)]
+#[policy(UserSession)]
 #[observed]
 pub fn service_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let payload = match req {
         MessageBody::ServiceBody(tentaflow_protocol::ServicePayload::ReqList(p)) => p,
         _ => {
@@ -14239,13 +14446,13 @@ mod iam_permission_refresh_tests {
         // The node's startup warm-up, before either account exists.
         checker.refresh_all();
 
-        let admin = create_user(&ctx, "late-admin", "admin", &[]);
+        let admin = create_user(&ctx, "late-admin", "administrator", &[]);
         assert_eq!(
             checker.check(ADDON, &admin, "llm", None),
             PermissionResult::Granted
         );
 
-        let member = create_user(&ctx, "late-member", "user", &[]);
+        let member = create_user(&ctx, "late-member", "", &[]);
         assert_ne!(
             checker.check(ADDON, &member, "llm", None),
             PermissionResult::Granted
@@ -14281,7 +14488,7 @@ mod iam_permission_refresh_tests {
         let group = repository::create_group(db, "writers", "").expect("group");
         for (name, role, groups) in [
             ("w11-role", "supervisor", vec![group.clone()]),
-            ("w11-group", "user", vec![group.clone(), "gone".to_string()]),
+            ("w11-group", "analyst", vec![group.clone(), "gone".to_string()]),
         ] {
             let req = MessageBody::IamBody(IamPayload::ReqCreateUser {
                 username: name.to_string(),
@@ -14295,7 +14502,7 @@ mod iam_permission_refresh_tests {
             let account = repository::get_user_account_by_username(db, name).expect("read");
             assert!(account.is_none(), "{name} was left behind");
         }
-        let id = create_user(&ctx, "w11-ok", "power_user", std::slice::from_ref(&group));
+        let id = create_user(&ctx, "w11-ok", "analyst", std::slice::from_ref(&group));
         let account = repository::get_user_account_by_id(db, &id)
             .expect("read")
             .expect("account");
@@ -14304,12 +14511,14 @@ mod iam_permission_refresh_tests {
             ("power_user", false)
         );
         let groups = repository::get_user_groups(db, &id).expect("groups");
-        assert_eq!(groups.len(), 1);
+        let groups: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(groups.len(), 2, "{groups:?}");
+        assert!(groups.contains(&"Analityk") && groups.contains(&"writers"));
         let org_role = |id: &str| {
             let org = crate::services::rbac::resolve_org_context(db, id, None);
             org.expect("membership").role_id
         };
-        assert_eq!(org_role(&id), "role-org-operator");
+        assert_eq!(org_role(&id), "role-analyst");
 
         // An account activated with a new role joins with the rights of that one.
         let id = repository::create_user_account(db, "w11-late", "hash", "", "").expect("account");
@@ -14319,10 +14528,10 @@ mod iam_permission_refresh_tests {
             display_name: String::new(),
             email: String::new(),
             is_active: true,
-            role: "power_user".to_string(),
+            role: "analyst".to_string(),
         });
         iam_dispatch(&req, &ctx).expect("activate");
-        assert_eq!(org_role(&id), "role-org-operator");
+        assert_eq!(org_role(&id), "role-analyst");
     }
 
     /// Regression (S3): each group was a write of its own and a failed one was
@@ -14345,7 +14554,7 @@ mod iam_permission_refresh_tests {
         let db = &ctx.state.db;
         let [kept, left, joined] = ["kept", "left", "joined"]
             .map(|name| repository::create_group(db, name, "").expect("group"));
-        let member = create_user(&ctx, "regrouped", "user", &[kept.clone(), left.clone()]);
+        let member = create_user(&ctx, "regrouped", "", &[kept.clone(), left.clone()]);
         let set = |groups: [&str; 2]| {
             let req = MessageBody::IamBody(IamPayload::ReqSetUserGroups {
                 user_id: member.clone(),
@@ -14424,7 +14633,7 @@ mod iam_permission_refresh_tests {
             .expect("seed addon row");
         let group = repository::create_group(db, "readers", "").expect("group");
         repository::set_addon_visibility(db, ADDON, &group, true, None).expect("visibility");
-        let member = create_user(&ctx, "leaving-member", "user", &[group]);
+        let member = create_user(&ctx, "leaving-member", "", &[group]);
         let registry = &ctx.state.ui_sessions;
         let outbox = registry.register(
             7,

@@ -6,6 +6,7 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { reasonCode } from '/js/modules/s3/errors.js';
+import { groupName } from '/js/lib/ready-roles.js';
 
 /** Changes that the server may work on longer than an ordinary answer takes. */
 const SLOW = { _isRequestOptions: true, timeoutMs: 60_000 };
@@ -171,7 +172,7 @@ export async function readDirectory(platform) {
     // Without the right to read the list of people their names are not known; they are not gone.
     known: Boolean(users && groups),
     users: (users?.users || []).map((u) => ({ type: 'user', id: u.id, name: u.displayName?.trim() || u.username })),
-    groups: (groups?.groups || []).map((g) => ({ type: 'group', id: g.id, name: g.name, members: Number(g.memberCount) })),
+    groups: (groups?.groups || []).map((g) => ({ type: 'group', id: g.id, name: groupName(g), members: Number(g.memberCount) })),
   };
 }
 

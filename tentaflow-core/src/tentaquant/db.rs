@@ -8,8 +8,8 @@
 //
 // There is deliberately NO member table: who belongs to a lab is the instance's
 // permission matrix INTERSECTED with that instance's Visibility (§10.1/§10.2) -
-// `quant.read` is `default = "allow"`, so the matrix alone admits the whole
-// organization and Visibility is what scopes the lab to its group.
+// the matrix gives `quant.read` to a whole ready role, and Visibility is what
+// scopes the lab to its group.
 // `project_shares` is a different thing entirely - it is the ML-Studio
 // ownership model INSIDE a lab (§18 decision 15), and a share row is dormant
 // until that same intersection also admits the person it names.

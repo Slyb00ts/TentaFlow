@@ -763,6 +763,9 @@ pub struct AuthMeResponse {
     pub must_change_password: bool,
     pub org_id: Option<String>,
     pub org_permissions: Vec<String>,
+    /// The key of the ready role (`UserInfo::ready_role`), to name the person by.
+    #[serde(default)]
+    pub ready_role: Option<String>,
 }
 
 // =============================================================================
@@ -8130,6 +8133,10 @@ pub struct UserInfo {
     /// starego payloadu.
     pub role: String,
     pub group_ids: Vec<String>,
+    /// `administrator` | `analyst` | `researcher` | `biobank_operator` |
+    /// `auditor`; `None` for an account nobody picked a role for.
+    #[serde(default)]
+    pub ready_role: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -8365,6 +8372,8 @@ pub enum IamPayload {
         password: String,
         display_name: String,
         email: String,
+        /// The key of a ready role (`UserInfo::ready_role`); empty for an account
+        /// without one, which may do nothing until it is given a right.
         role: String,
         group_ids: Vec<String>,
     },
@@ -8376,6 +8385,8 @@ pub enum IamPayload {
         display_name: String,
         email: String,
         is_active: bool,
+        /// The key of the ready role to give instead of the one there is; empty
+        /// leaves the role as it is.
         role: String,
     },
     ReqDeleteUser {

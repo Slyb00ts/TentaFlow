@@ -13,7 +13,8 @@ use tentaflow_protocol::{
     SttCorrection, TtsReadingRule,
 };
 
-use super::HandlerContext;
+use super::{read_rights, HandlerContext};
+use crate::auth::ready_roles::right;
 use crate::db::models::{
     DbPiiRule, DbSttCorrection, DbTtsCleaningRule, NewPiiRule, SttCorrectionWrite,
     TtsCleaningRuleWrite, UpdatePiiRule,
@@ -183,6 +184,7 @@ fn compile_pii(rule: &PiiMaskRule) -> Result<CompiledRule, ProtocolError> {
 #[policy(UserSession)]
 #[observed]
 pub fn rules_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     payload(req)?;
     let db = &ctx.state.db;
     let stt = repository::list_stt_corrections(db).map_err(db_err)?;
@@ -424,6 +426,7 @@ pub fn rules_preview(
     req: &MessageBody,
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
+    read_rights::require(ctx, right::SYSTEM_READ)?;
     let RulesPayload::PreviewRequest {
         set,
         text,

@@ -91,6 +91,9 @@ use crate::s3::{self as app, keys, PACKAGE_ID};
 mod hosts;
 #[cfg(test)]
 mod hosts_tests;
+mod journal;
+#[cfg(test)]
+mod journal_tests;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
@@ -3119,6 +3122,8 @@ enum RequestScope<'a> {
     /// A bucket by its id: the handler finds its instance, and tells another
     /// organization no more than of a bucket that is not there.
     CataloguedBucket,
+    /// Every instance of the caller's organization, which the handler finds.
+    Organization,
     Reply,
 }
 
@@ -3202,9 +3207,11 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::RemovedInstanceKeysPurgeRequest { .. }
         | P::RemovedInstanceKeysPurgeStopRequest { .. } => RequestScope::RemovedInstances,
         P::ObjectOpenableRequest { .. } => RequestScope::CataloguedBucket,
+        P::AccessLogRequest { .. } => RequestScope::Organization,
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
+        | P::AccessLogResponse { .. }
         | P::BucketListResponse { .. }
         | P::BucketCreateResponse { .. }
         | P::BucketDeleteResponse { .. }
@@ -3369,6 +3376,11 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         } => hosts::node_check(ctx, instance_id, settings.as_ref())?,
         P::HostSwitchRequest { instance_id, on } => hosts::host_switch(ctx, instance_id, *on)?,
         P::AccessLogVerifyRequest { instance_id } => access_log_verify(ctx, instance_id)?,
+        P::AccessLogRequest {
+            filters,
+            before,
+            limit,
+        } => journal::list(ctx, filters, before.as_deref(), *limit)?,
         P::BucketListRequest { instance_id } => bucket_list(ctx, instance_id)?,
         P::BucketCreateRequest {
             instance_id,
@@ -3800,6 +3812,7 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         P::NodeStatusResponse { .. }
         | P::NodeSettingsSetResponse { .. }
         | P::AccessLogVerifyResponse { .. }
+        | P::AccessLogResponse { .. }
         | P::BucketListResponse { .. }
         | P::BucketCreateResponse { .. }
         | P::BucketDeleteResponse { .. }
@@ -3913,6 +3926,7 @@ s3_handler_entry!(
     "S3AccessLogVerifyRequest",
     "tentaflow_ws_handler_s3_access_log_verify"
 );
+s3_handler_entry!("S3AccessLogRequest", "tentaflow_ws_handler_s3_access_log");
 s3_handler_entry!("S3BucketListRequest", "tentaflow_ws_handler_s3_bucket_list");
 s3_handler_entry!(
     "S3BucketCreateRequest",

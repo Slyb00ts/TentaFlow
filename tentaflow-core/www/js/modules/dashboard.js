@@ -13,6 +13,7 @@ import { byId, escapeHtml, formatDate } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { createRefresher } from '/js/lib/refresh.js';
 import { isOnline as isOnlineHelper } from '/js/modules/mesh-helpers.js';
+import { previousAccessNote } from '/js/lib/ready-roles.js';
 
 let metricsRefresher = null;
 let auditUnsubscribe = null;
@@ -40,6 +41,8 @@ const DashboardScreen = {
           <tf-button variant="primary" id="dash-add-node">${sprite('plus')}${escapeHtml(I18n.t('home.add_node'))}</tf-button>
         </div>
       </div>
+
+      <div id="dash-note"></div>
 
       <div class="hero">
         <!-- Animowana siatka particles + linie miedzy bliskimi sasiadami.
@@ -164,6 +167,9 @@ const DashboardScreen = {
       console.warn('[dashboard] hero network mount failed', e);
     }
 
+    ApiBinary.action('iamListGroupsRequest')
+      .then(({ groups }) => { const note = byId('dash-note'); if (note) note.innerHTML = previousAccessNote(groups); })
+      .catch((e) => console.warn('[dashboard] groups were not read', e));
     await refresh();
     metricsRefresher = createRefresher({
       run: refresh,

@@ -41,7 +41,7 @@ function rowHtml(entry, i) {
       <tf-input data-role="entry" value="${escapeAttr(entry.entry)}" placeholder="10.0.5.0/24" autocomplete="off" spellcheck="false"></tf-input>
       <tf-input data-role="port" type="number" value="${escapeAttr(String(entry.port || ''))}" placeholder="${escapeAttr(t('port_any'))}" class="alert-collector-port"></tf-input>
       <label class="alert-collector-http"><input type="checkbox" data-role="http" ${entry.allowHttp ? 'checked' : ''}> ${escapeHtml(t('allow_http'))}</label>
-      <tf-button size="sm" variant="ghost" icon="trash" data-act="remove" title="${escapeAttr(t('remove'))}"></tf-button>
+      <tf-button data-write size="sm" variant="ghost" icon="trash" data-act="remove" title="${escapeAttr(t('remove'))}"></tf-button>
     </div>`;
 }
 
@@ -57,8 +57,8 @@ export function renderAlertCollectorsCard(value) {
         <div id="alert-collectors-rows">${list.map(rowHtml).join('')}</div>
         <div class="num-err" id="alert-collectors-error" hidden></div>
         <div style="display:flex;gap:8px;margin-top:12px;">
-          <tf-button variant="ghost" icon="plus" id="alert-collectors-add">${escapeHtml(t('add'))}</tf-button>
-          <tf-button variant="primary" icon="check" id="alert-collectors-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
+          <tf-button data-write variant="ghost" icon="plus" id="alert-collectors-add">${escapeHtml(t('add'))}</tf-button>
+          <tf-button data-write variant="primary" icon="check" id="alert-collectors-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
         </div>
       </div>
     </div>`;
