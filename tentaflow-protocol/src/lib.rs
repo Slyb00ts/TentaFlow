@@ -38,6 +38,7 @@ pub mod profiling;
 pub mod processes;
 pub mod project_studio;
 pub mod provider_account;
+pub mod request_log;
 pub mod map;
 pub mod robot_cloud;
 pub mod sla;

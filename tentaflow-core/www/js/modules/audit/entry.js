@@ -55,7 +55,8 @@ export function entryRowHtml(entry, index) {
     </div>`;
 }
 
-const factsHtml = (rows) => {
+/** Names and values under each other; what has no value is left out. */
+export const factsHtml = (rows) => {
   const known = rows.filter(([, value]) => value != null && value !== '');
   return `<div class="audit-facts">${known.map(([k, v]) => `<div>${escapeHtml(String(k))}</div><div>${escapeHtml(String(v))}</div>`).join('')}</div>`;
 };

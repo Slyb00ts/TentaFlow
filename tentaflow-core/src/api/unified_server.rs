@@ -534,6 +534,7 @@ pub fn start_unified_server_with_permissions(
                         let ra = remote_addr_str.clone();
                         let client_ip = crate::audit::client::host_of(&ra);
                         let page = crate::api::sites::FromPage::of(&req);
+                        let entry = crate::api::request_log::begin(&req, &client_ip);
                         let sites_db = db.clone();
                         let served = async move {
                             let path = req.uri().path().to_string();
@@ -669,6 +670,7 @@ pub fn start_unified_server_with_permissions(
                                                 &db, &sc, key, &pepper,
                                             ) {
                                                 Ok(Some(api_key_row)) => {
+                                                    crate::api::request_log::sent_with_key(&api_key_row);
                                                     // Capture the per-key budget regardless of type;
                                                     // it is only enforced once the key resolves to a
                                                     // valid principal below.
@@ -710,6 +712,7 @@ pub fn start_unified_server_with_permissions(
                                                     let off = crate::api::dashboard::auth::disabled_api_key(
                                                         &db, &sc, key, &pepper,
                                                     );
+                                                    off.iter().for_each(crate::api::request_log::sent_with_key);
                                                     crate::audit::access::key_refused(
                                                         &db,
                                                         off.as_ref(),
@@ -844,7 +847,8 @@ pub fn start_unified_server_with_permissions(
                             }
                         };
                         let answered = crate::api::sites::answer_page(page, sites_db, served);
-                        crate::audit::client::with_ip(client_ip, answered)
+                        let recorded = crate::api::request_log::recorded(entry, answered);
+                        crate::audit::client::with_ip(client_ip, recorded)
                     });
 
                     let conn = http1::Builder::new()

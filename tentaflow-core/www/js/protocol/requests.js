@@ -50,6 +50,14 @@ const csvList = (text) => text.split(',').map((item) => item.trim()).filter((ite
 /** Pairs travel as `[key, value]` arrays; a missing list is empty. */
 const pairs = (list) => (list == null ? [] : list);
 
+const requestLogFilters = (f) => ({
+  search: f.search ?? null,
+  routes: pairs(f.routes),
+  result: f.result ?? null,
+  from_ms: f.fromMs ?? null,
+  to_ms: f.toMs ?? null,
+});
+
 const auditFilters = (f) => ({
   user_id: f.userId ?? null,
   addon_id: f.addonId ?? null,
@@ -532,6 +540,10 @@ export const requests = {
   encodeIamApiSiteAddRequest: (address) => encode('IamBody', 'ReqApiSiteAdd', { address }),
   encodeIamApiSiteRemoveRequest: (address) => encode('IamBody', 'ReqApiSiteRemove', { address }),
   encodeIamSessionActivityRequest: (idleMs) => encode('IamBody', 'ReqSessionActivity', { idle_ms: idleMs }),
+  encodeRequestLogListRequest: (p) => encode('RequestLogBody', 'ListRequest', { filters: requestLogFilters(p.filters ?? {}), before: p.before ?? null, limit: Number(p.limit ?? 100) }),
+  encodeRequestLogExportRequest: (p) => encode('RequestLogBody', 'ExportRequest', { filters: requestLogFilters(p.filters ?? {}) }),
+  encodeRequestLogStoreRequest: () => encode('RequestLogBody', 'StoreRequest', {}),
+  encodeRequestLogStoreSetRequest: (p) => encode('RequestLogBody', 'StoreSetRequest', { keep_days: Number(p.keepDays), storage: String(p.storage), pg_bridge_id: p.pgBridgeId ?? null }),
   encodeIamListPermsForSubjectRequest: (subjectType, subjectId) => encode('IamBody', 'ReqListPermsForSubject', { subject_type: subjectType, subject_id: subjectId }),
   encodeAppsListRequest: () => encode('AddonUiBody', 'ReqAppsList', {}),
   encodeNetworkInterfacesListRequest: () => encode('NetworkBody', 'ReqInterfacesList', {}),

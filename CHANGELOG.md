@@ -143,6 +143,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Migracja v256 (`login_sessions`) zapisuje logowania na serwerze. Po
   aktualizacji każdy loguje się jeszcze raz. Kluczy API i kont usług to nie
   dotyczy.
+- Każdy serwer zapisuje żądania do API w pliku `api-requests.db` w katalogu
+  danych i kasuje je po 90 dniach. Przy dużym ruchu zostaw na to miejsce na dysku
+  albo skróć ten czas w „Dzienniku audytu”.
 
 ### Sieć i certyfikat
 
@@ -415,6 +418,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Sesję kończy serwer, nie tylko strona. Wylogowanie, nowe hasło, wyłączenie
   i usunięcie konta działają od razu, także na otwartych połączeniach i na
   sparowanych węzłach. Wcześniej token działał do końca swojej ważności.
+- Karta „Żądania do API” w dzienniku audytu pokazuje każde żądanie HTTP: kto albo
+  jaki klucz, kiedy, skąd, metodę, ścieżkę, wynik i czas trwania. Można je
+  przeszukać, filtrować i pobrać jako CSV. Treść pytań i odpowiedzi nie jest
+  zapisywana, a tokeny w adresie i wszystko po znaku `?` są pomijane. Zapis
+  odbywa się w tle, do pliku na każdym węźle albo do wspólnej bazy PostgreSQL.
+  Gdy serwer nie nadąży z zapisem, żądanie i tak zostaje obsłużone, a ekran mówi,
+  ilu wpisów brakuje.
 - Strona internetowa może użyć API prosto z przeglądarki, jeśli administrator
   wpisał ją na listę: „Dostęp i klucze API”, karta „Strony internetowe”. Lista jest
   na początku pusta. Programów i serwerów nie dotyczy.

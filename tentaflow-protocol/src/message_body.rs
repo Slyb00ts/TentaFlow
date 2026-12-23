@@ -9608,6 +9608,8 @@ pub enum MessageBody {
     // request its pages. Project content never traverses an addon instance.
     KnowledgeCbor(#[serde(with = "serde_bytes")] Vec<u8>),
     KnowledgeEnvelope(#[serde(with = "serde_bytes")] Vec<u8>),
+    /// The requests sent to the HTTP addresses of the server.
+    RequestLogBody(crate::request_log::RequestLogPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.

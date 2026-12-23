@@ -22,6 +22,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::api::dashboard::auth::{self, Claims};
+use crate::api::request_log;
 use crate::db::models::UserAccount;
 use crate::db::{repository, DbPool};
 
@@ -122,6 +123,7 @@ pub fn claims(db: &DbPool, token: &str, secret: &str) -> Option<Claims> {
     let claims = auth::validate_jwt(token, secret).ok()?;
     match end_of(db, claims.jti) {
         Ok(None) => {
+            request_log::sent_by_person(&claims.user_id);
             Some(claims)
         }
         Ok(Some(_)) => None,

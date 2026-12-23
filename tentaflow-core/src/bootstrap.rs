@@ -1010,6 +1010,15 @@ impl CoreNode {
             self.router.service_manager().shutdown_rx.clone(),
         ));
 
+        // Every request to the HTTP addresses is written down from the first one:
+        // the server starts after this.
+        crate::api::request_log::start(
+            &self.db,
+            &self.local_node_id,
+            Some(self.settings_cipher.clone()),
+            self.router.service_manager().shutdown_rx.clone(),
+        );
+
         // Removes the data of deleted topics and organizations, starting with what
         // was deleted while this node was off.
         crate::services::org::erasure::spawn(
@@ -1221,6 +1230,7 @@ impl CoreNode {
         }
 
         crate::audit::repeats::flush();
+        crate::api::request_log::flush();
         if let Err(e) = db::checkpoint_wal(&self.db) {
             warn!("Checkpoint WAL nieudany: {}", e);
         }

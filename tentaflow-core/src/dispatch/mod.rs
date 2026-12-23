@@ -61,6 +61,7 @@ pub mod processes;
 pub mod project_studio;
 pub mod provider_account;
 pub mod recorder;
+pub mod request_log;
 pub mod resume_token;
 pub mod robot_cloud;
 pub mod robots;
@@ -3401,6 +3402,18 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::StatusResponse { .. } => "SlaStatusResponse",
                 S::BreachListRequest { .. } => "SlaBreachListRequest",
                 S::BreachListResponse { .. } => "SlaBreachListResponse",
+            }
+        }
+        MessageBody::RequestLogBody(p) => {
+            use tentaflow_protocol::request_log::RequestLogPayload as R;
+            match p {
+                R::ListRequest { .. } => "RequestLogListRequest",
+                R::ListResponse { .. } => "RequestLogListResponse",
+                R::ExportRequest { .. } => "RequestLogExportRequest",
+                R::ExportResponse { .. } => "RequestLogExportResponse",
+                R::StoreRequest { .. } => "RequestLogStoreRequest",
+                R::StoreSetRequest { .. } => "RequestLogStoreSetRequest",
+                R::StoreResponse { .. } => "RequestLogStoreResponse",
             }
         }
         MessageBody::S3Body(p) => {

@@ -92,6 +92,7 @@ const WHAT = {
   'project_studio.ownership_transferred': 'owner_change',
   'api.site.add': 'site_add',
   'api.site.remove': 'site_remove',
+  'api.requests.keep': 'requests_kept',
   'audit.export': 'log_export',
   'audit.cleanup': 'log_cleanup',
   'ai.completion': 'model_answer',
@@ -159,6 +160,7 @@ export function subjectOf(entry, details) {
   const [kind, ...rest] = String(entry.resource ?? '').split(':');
   const id = rest.join(':');
   if (kind === 'operation') return operationName(id);
+  if (kind === 'api_requests') return details.keep_days ? t('requests.days', { count: details.keep_days }) : t('tab_requests');
   if (['auth', 'login', 'many', 'user', 'apikey', 's3_key'].includes(kind) && !id) return '';
   return id || kind;
 }

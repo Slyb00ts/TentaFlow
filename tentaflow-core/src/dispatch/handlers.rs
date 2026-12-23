@@ -4193,11 +4193,12 @@ pub fn settings_update(
         }
     }
 
-    // The list of sites has requests of its own, which check it and write what
-    // changed to the log.
-    if let Some(entry) =
-        payload.entries.iter().find(|entry| entry.key == crate::api::sites::KEY)
-    {
+    // The list of sites and how the requests to the API are kept have requests
+    // of their own, which check them and write what changed to the log.
+    if let Some(entry) = payload.entries.iter().find(|entry| {
+        entry.key == crate::api::sites::KEY
+            || crate::api::request_log::settings::KEYS.contains(&entry.key.as_str())
+    }) {
         return Err(ProtocolError::bad_request(format!(
             "setting '{}' is saved by its own request",
             entry.key
@@ -8500,7 +8501,7 @@ fn proto_entry_from_db(e: crate::db::models::AuditLogEntry) -> tentaflow_protoco
 
 /// One cell of a CSV file. Text a stranger may have typed never starts a
 /// formula in the program that opens the file.
-fn escape_csv(s: &str) -> String {
+pub(super) fn escape_csv(s: &str) -> String {
     let text = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{s}")
     } else {

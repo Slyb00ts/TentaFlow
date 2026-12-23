@@ -43,6 +43,7 @@ pub mod dashboard;
 pub mod bus_rest;
 pub mod bus_schema_rest;
 
+pub mod request_log;
 pub mod sites;
 
 pub mod unified_server;

@@ -71,6 +71,11 @@ test('an entry says what happened, to whom, from what to what and why', () => {
   assert.equal(whatHappened(network), 'Zmiana ustawień sieci');
   assert.equal(whatAbout(network), 'relay: a -> none');
 
+  const kept = entry('api.requests.keep', { keep_days: 30, storage: 'sqlite' }, { resource: 'api_requests' });
+  assert.equal(whatHappened(kept), 'Zmiana przechowywania żądań do API');
+  assert.equal(whatAbout(kept), '30 dni');
+  assert.equal(whatAbout(entry('audit.export', null, { details: 'rows=5', resource: 'api_requests' })), 'Żądania do API');
+
   // An action nobody named here still shows its code and its text.
   const other = entry('mesh.pair', null, { details: 'node=1', resource: 'node:abc' });
   assert.equal(whatHappened(other), 'mesh.pair');
