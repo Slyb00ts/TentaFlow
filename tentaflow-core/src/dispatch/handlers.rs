@@ -5403,6 +5403,7 @@ pub fn mesh_pending_list(
 ) -> Result<MessageBody, ProtocolError> {
     let _ = repository::cleanup_expired_pairings(&ctx.state.db);
     let pairings = repository::list_pending_pairings(&ctx.state.db).map_err(db_err)?;
+    let is_admin = session_is_admin(ctx);
     let pending: Vec<tentaflow_protocol::MeshPendingPair> = pairings
         .into_iter()
         .map(|p| {
@@ -5423,8 +5424,9 @@ pub fn mesh_pending_list(
                 initiated_at: parse_ts(&p.expires_at) as i64,
                 // An incoming PIN was chosen by the requesting peer: showing it to
                 // the confirming side would let anyone "confirm" without the
-                // out-of-band PIN. Only a PIN this node generated is returned.
-                pin: if p.direction == "outgoing" && !p.pin_code.is_empty() {
+                // out-of-band PIN. Only a PIN this node generated is returned, and
+                // only to an administrator, who alone pairs nodes.
+                pin: if is_admin && p.direction == "outgoing" && !p.pin_code.is_empty() {
                     Some(p.pin_code)
                 } else {
                     None
@@ -13568,6 +13570,23 @@ mod mesh_node_list_visibility_tests {
                 );
             }
         }
+    }
+
+    /// Only an administrator pairs nodes, so only one sees the PIN of a pairing.
+    #[test]
+    fn the_pin_of_a_pairing_is_for_administrators() {
+        let state = AppState::for_test();
+        repository::create_pending_pairing(&state.db, "n-2", "123456", "outgoing", "2999-01-01")
+            .unwrap();
+        let pin = |role: &str| {
+            let ctx = crate::dispatch::test_handler_context(Arc::clone(&state), Some(role), None);
+            match mesh_pending_list(&MessageBody::MeshPendingListRequest, &ctx) {
+                Ok(MessageBody::MeshPendingListResponseBody(list)) => list.pending[0].pin.clone(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(pin("admin").as_deref(), Some("123456"));
+        assert_eq!(pin("power_user"), None);
     }
 }
 

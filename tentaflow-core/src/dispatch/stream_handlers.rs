@@ -1517,7 +1517,9 @@ fn cluster_probe_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<
 inventory::submit! {
     StreamHandlerMeta {
         variant_name: "ClusterProbeStreamRequest",
-        required_auth: SessionAuthKind::UserSession,
+        // It loads the links between the nodes and writes down which ones the
+        // cluster uses, like the other changes of a cluster.
+        required_auth: SessionAuthKind::Admin,
         handler_fn: cluster_probe_stream_handler,
     }
 }
