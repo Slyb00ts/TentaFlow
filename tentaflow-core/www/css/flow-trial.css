@@ -8,9 +8,9 @@
 .fb-course li > .ft-step { display: flex; flex: 1; min-width: 0; }
 .ft-step > .tf-btn { width: 100%; min-height: 0; padding: 6px 8px 6px 0; justify-content: flex-start; font-weight: 400; text-align: left; white-space: normal; }
 .ft-step > .tf-btn > span { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
-.ft-step[aria-pressed="true"] > .tf-btn { background: var(--tf-bg-3); }
+.ft-step > .tf-btn[aria-pressed="true"] { background: var(--tf-bg-3); }
 .fb-course li:has(> .ft-step) { padding: 0; }
-.ft-step .tf-btn > span > .icon { flex-shrink: 0; width: 13px; height: 13px; color: var(--tf-text-3); }
+.ft-step > .tf-btn > .trailing-icon { flex-shrink: 0; width: 13px; height: 13px; color: var(--tf-text-3); }
 
 [data-role="trial-step"] :is([data-side], [data-side] textarea) { max-height: 38vh; }
 .fb-trial-end.is-danger > .icon { color: var(--tf-danger); }

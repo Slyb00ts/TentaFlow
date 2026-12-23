@@ -245,7 +245,7 @@ export class FlowTrial {
     if (!rows.length) return '';
     return `<section class="fb-course"><div class="os-section">${icon('history')}${escapeHtml(I18n.t('bpmn.trial_course'))}<span class="fb-count">${rows.length}</span></div><ol>${rows.map((step) => {
       const bad = step.state === 'error';
-      return `<li class="${bad ? 'is-bad' : ''}"><tf-button variant="ghost" class="ft-step" data-act="trial" data-id="show:${escapeAttr(step.nodeId)}"${step.nodeId === this.picked ? ' aria-pressed="true"' : ''}><span class="fb-course-ico">${icon(bad ? 'alert' : 'check')}</span><span class="fb-own-text"><b>${escapeHtml(this._name(step))}</b><small>${escapeHtml(t(bad ? 'failed' : 'done'))}</small></span>${icon('chevron-right')}</tf-button></li>`;
+      return `<li class="${bad ? 'is-bad' : ''}"><tf-button variant="ghost" class="ft-step" trailing-icon="chevron-right" data-act="trial" data-id="show:${escapeAttr(step.nodeId)}"${step.nodeId === this.picked ? ' aria-pressed="true"' : ''}><span class="fb-course-ico">${icon(bad ? 'alert' : 'check')}</span><span class="fb-own-text"><b>${escapeHtml(this._name(step))}</b><small>${escapeHtml(t(bad ? 'failed' : 'done'))}</small></span></tf-button></li>`;
     }).join('')}</ol></section>`;
   }
 }
