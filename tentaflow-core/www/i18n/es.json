@@ -1823,6 +1823,7 @@
     "function_devops_name": "DevOps",
     "function_release_manager_name": "Responsable de versiones",
     "function_observer_name": "Observador/a / Cliente",
+    "function_customer_name": "Cliente",
     "function_pm_description": "Planificación y aceptación del proyecto",
     "function_analyst_description": "Requisitos y criterios de aceptación",
     "function_designer_description": "Diseño de interfaz y experiencia de usuario",
@@ -1832,6 +1833,7 @@
     "function_devops_description": "Entornos e integraciones de entrega",
     "function_release_manager_description": "Planificación y aprobación de versiones",
     "function_observer_description": "Progreso y resultados publicados",
+    "function_customer_description": "Avisa de los fallos, decide lo graves que son y acepta las reparaciones",
     "access_title": "Acceso al proyecto",
     "access_owner": "Propietario",
     "access_member": "Miembro",
@@ -2026,6 +2028,7 @@
     "attachment_owner_case": "Caso de prueba",
     "attachment_owner_run_item": "Ejecución de prueba",
     "attachment_owner_run_step": "Paso de prueba",
+    "attachment_owner_service_report": "Aviso de servicio",
     "task_event_created": "Creada",
     "task_event_imported": "Inicio del historial importado",
     "task_event_task_type": "Tipo cambiado",
@@ -8145,7 +8148,8 @@
     "cameras": "Cámaras",
     "vision": "Reconocimiento de imágenes",
     "live": "Vista en directo",
-    "virtual_machines": "Máquinas virtuales"
+    "virtual_machines": "Máquinas virtuales",
+    "service_reports": "Avisos de servicio"
   },
   "ready_roles": {
     "administrator": "Administrador",

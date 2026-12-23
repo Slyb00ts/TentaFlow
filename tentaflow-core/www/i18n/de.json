@@ -1823,6 +1823,7 @@
     "function_devops_name": "DevOps",
     "function_release_manager_name": "Release-Manager",
     "function_observer_name": "Beobachter / Kunde",
+    "function_customer_name": "Auftraggeber",
     "function_pm_description": "Projektplanung und Abnahme",
     "function_analyst_description": "Anforderungen und Abnahmekriterien",
     "function_designer_description": "Gestaltung von Benutzeroberfläche und Nutzererlebnis",
@@ -1832,6 +1833,7 @@
     "function_devops_description": "Umgebungen und Bereitstellungsintegrationen",
     "function_release_manager_description": "Release-Planung und Freigabe",
     "function_observer_description": "Fortschritt und veröffentlichte Ergebnisse",
+    "function_customer_description": "Meldet Störungen, entscheidet, wie schwer sie sind, und nimmt Reparaturen ab",
     "access_title": "Projektzugriff",
     "access_owner": "Eigentümer",
     "access_member": "Mitglied",
@@ -2026,6 +2028,7 @@
     "attachment_owner_case": "Testfall",
     "attachment_owner_run_item": "Testausführung",
     "attachment_owner_run_step": "Testschritt",
+    "attachment_owner_service_report": "Servicemeldung",
     "task_event_created": "Erstellt",
     "task_event_imported": "Importierter Ausgangsstand",
     "task_event_task_type": "Typ geändert",
@@ -8145,7 +8148,8 @@
     "cameras": "Kameras",
     "vision": "Bilderkennung",
     "live": "Live-Ansicht",
-    "virtual_machines": "Virtuelle Maschinen"
+    "virtual_machines": "Virtuelle Maschinen",
+    "service_reports": "Servicemeldungen"
   },
   "ready_roles": {
     "administrator": "Administrator",

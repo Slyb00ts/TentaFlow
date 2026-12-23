@@ -40,6 +40,7 @@ const PLACES = [
   [/^(Addon|Apps)/, 'nav.addons'],
   [/^(ProviderAccount|MyOAuth)/, 'nav.my_accounts'],
   [/^Meeting/, 'apps.meeting.name'],
+  [/^ProjectStudioService/, 'places.service_reports'],
   [/^ProjectStudio/, 'apps.projekty.name'],
   [/^CodeStudio/, 'apps.code-studio.name'],
   [/^MlStudio/, 'apps.ml-studio.name'],
@@ -62,7 +63,7 @@ const PLACES = [
 ];
 
 const VIEWS = /(List\w*|Get|Detail|Status|Overview|Catalog|Info|Browse|Search|Preview|Members|OnNode|Stats|Report|Read|Log|Logs|Sessions|Summary|Metrics\w*|Manifest|Presets|Usage|Versions|History|Progress|Rights|Identity|Topology|Capabilities|Download|Export|Tree|Grep|Diff)$/;
-const CHANGES = /(Set\w*|Save|Create|Delete|Update|Upsert|Start|Stop|Cancel|Add|Remove|Revoke|Clear|Install|Uninstall|Grant|Commit|Run|Apply|Import|Migrate|Reset|Rotate|Pause|Resume|Decide|Approve|Reject|Deploy|Redeploy|Write|Rename|Destroy|Mount|Wipe|Assign|Unassign|Publish|Restore|Retry|Discard|Archive|Cleanup|Connect|Control|Toggle|Pin|Confirm|Finalize|Push|Sync|Merge|Command)$/;
+const CHANGES = /(Set\w*|Save|Create|Delete|Update|Upsert|Start|Stop|Cancel|Add|Remove|Revoke|Clear|Install|Uninstall|Grant|Commit|Run|Apply|Import|Migrate|Reset|Rotate|Pause|Resume|Decide|Approve|Reject|Deploy|Redeploy|Write|Rename|Destroy|Mount|Wipe|Assign|Unassign|Publish|Restore|Retry|Discard|Archive|Cleanup|Connect|Control|Toggle|Pin|Confirm|Finalize|Push|Sync|Merge|Command|Step|Take)$/;
 
 /** The place (a key of the locales) and `view` or `change`; null where the name does not tell. */
 export function aboutOperation(request) {

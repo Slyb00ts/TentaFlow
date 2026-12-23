@@ -14,6 +14,7 @@ export const BUILTIN_FUNCTIONS = [
   ['devops', 'DevOps', 'Environments and delivery integrations'],
   ['release_manager', 'Release Manager', 'Release planning and approval'],
   ['observer', 'Observer / Client', 'Progress and published results'],
+  ['customer', 'Customer', 'Reports faults, decides how serious they are and accepts repairs'],
 ].map(([functionId, name, description]) => ({ functionId, name, description, builtin: true }));
 
 export function allowsArea(access, area, minimum = 'read') {

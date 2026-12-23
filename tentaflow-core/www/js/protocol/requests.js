@@ -1355,6 +1355,7 @@ export const requests = {
     });
   },
   encodeProcessRequest: (variant, fieldsJson) => encodeJson('ProcessBody', variant, fieldsJson),
+  encodeProjectServiceRequest: (variant, fields) => encode('ProjectStudioBody.Service', variant, fields),
   encodeProjectStudioAttachmentGetRequest: (projectId, ownerKind, ownerId, stepIndex, sha256, offset, maxBytes, preview) => encode('ProjectStudioBody', 'AttachmentGetRequest', {
     project_id: projectId, owner_kind: ownerKind, owner_id: ownerId, step_index: stepIndex, sha256, offset, max_bytes: maxBytes, preview,
   }),

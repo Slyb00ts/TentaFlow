@@ -1823,6 +1823,7 @@
     "function_devops_name": "DevOps",
     "function_release_manager_name": "Release Manager",
     "function_observer_name": "Observer / Client",
+    "function_customer_name": "Customer",
     "function_pm_description": "Project planning and acceptance",
     "function_analyst_description": "Requirements and acceptance criteria",
     "function_designer_description": "Interface and experience design",
@@ -1832,6 +1833,7 @@
     "function_devops_description": "Environments and delivery integrations",
     "function_release_manager_description": "Release planning and approval",
     "function_observer_description": "Progress and published results",
+    "function_customer_description": "Reports faults, decides how serious they are and accepts repairs",
     "access_title": "Project access",
     "access_owner": "Owner",
     "access_member": "Member",
@@ -2026,6 +2028,7 @@
     "attachment_owner_case": "Test case",
     "attachment_owner_run_item": "Test execution",
     "attachment_owner_run_step": "Test step",
+    "attachment_owner_service_report": "Service report",
     "task_event_created": "Created",
     "task_event_imported": "Imported history baseline",
     "task_event_task_type": "Type changed",
@@ -8178,7 +8181,8 @@
     "cameras": "Cameras",
     "vision": "Image recognition",
     "live": "Live view",
-    "virtual_machines": "Virtual machines"
+    "virtual_machines": "Virtual machines",
+    "service_reports": "Service reports"
   },
   "ready_roles": {
     "administrator": "Administrator",
