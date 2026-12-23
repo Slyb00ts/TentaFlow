@@ -28,6 +28,7 @@ pub mod addon_files;
 mod addon_client;
 pub mod addon_perm_broadcast;
 pub mod app_gate;
+pub mod api_sites;
 pub mod app_route;
 pub mod audit_broadcast;
 pub mod benchmark;
@@ -1794,6 +1795,10 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::IamPayload::ResSessionActivity { .. } => {
                 "IamSessionActivityResponse"
             }
+            tentaflow_protocol::IamPayload::ReqApiSites => "IamApiSitesRequest",
+            tentaflow_protocol::IamPayload::ReqApiSiteAdd { .. } => "IamApiSiteAddRequest",
+            tentaflow_protocol::IamPayload::ReqApiSiteRemove { .. } => "IamApiSiteRemoveRequest",
+            tentaflow_protocol::IamPayload::ResApiSites { .. } => "IamApiSitesResponse",
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",

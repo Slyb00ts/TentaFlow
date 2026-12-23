@@ -5136,6 +5136,8 @@
       "owner_change": "Owner changed",
       "file_described": "File description changed",
       "file_fields": "Description fields of a bucket changed",
+      "site_add": "Website allowed to use the API",
+      "site_remove": "Website no longer allowed to use the API",
       "idle_end": "Signed out after inactivity"
     },
     "reason": {
@@ -18949,7 +18951,23 @@
     "bus_schema_pick_action": "Tick reading, writing or both.",
     "bus_schema_pending_incomplete": "The message schema choice is not finished: {reason} Or clear that choice.",
     "bus_schema_unknown_instance": "Removed TentaBus",
-    "bus_schema_unknown_org": "Removed organization"
+    "bus_schema_unknown_org": "Removed organization",
+    "tab_sites": "Websites",
+    "sites": {
+      "lead": "Only these websites may use the API straight from a browser. The list does not apply to programs and servers.",
+      "empty": "No website may use the API from a browser now. If your portal should, add its address.",
+      "col_site": "Website",
+      "col_added": "Added",
+      "col_by": "Added by",
+      "add": "Add website",
+      "add_submit": "Add",
+      "address": "Website address",
+      "address_hint": "Copy it from the address bar. Its subpages are covered at once.",
+      "address_wrong": "This is not the address of a website. Type for example https://portal.example.org.",
+      "added": "The website {site} may now use the API.",
+      "remove": "Remove website",
+      "remove_lead": "The website {site} will stop working where it uses the API from a browser."
+    }
   },
   "addon_disable": {
     "title": "Disable {name}",

@@ -1231,6 +1231,8 @@ pub const SHARED_SETTING_KEYS: &[&str] = &[
     "stats.retention_hour_days",
     // How long nobody may be at the computer before a sign-in ends.
     crate::auth::sessions::IDLE_KEY,
+    // The sites whose pages may use the API from a browser.
+    crate::api::sites::KEY,
 ];
 
 /// Prefixes of per-instance non-secret keys that replicate fleet-wide: a key

@@ -7450,6 +7450,21 @@ export const encode = {
     const body = requests.encodeIamSubjectRightsRequest(String(p.subjectType), String(p.subjectId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  iamApiSitesRequest(correlationId, _payload, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiSitesRequest();
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamApiSiteAddRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiSiteAddRequest(String(p.address));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+  iamApiSiteRemoveRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamApiSiteRemoveRequest(String(p.address));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   /** How long nobody has done anything on this page; the answer says after how long the server ends the session. */
   iamSessionActivityRequest(correlationId, p, sequence = 1) {
     assertReady();

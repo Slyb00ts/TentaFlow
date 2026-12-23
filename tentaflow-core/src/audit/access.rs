@@ -83,7 +83,7 @@ impl Kind {
                  'project_studio.ownership_transferred', 'addon_permission_set', \
                  'addon_permission_default_set', 'addon_visibility_set', \
                  'addon_admin_only_set', 'tentaquant.share', 'tentavm.host.grant', \
-                 'camera.share'))"
+                 'camera.share', 'api.site.add', 'api.site.remove'))"
             }
         };
         one_of.to_string()

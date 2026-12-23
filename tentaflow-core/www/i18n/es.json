@@ -5351,6 +5351,8 @@
       "owner_change": "Propietario cambiado",
       "file_described": "Descripción de un archivo cambiada",
       "file_fields": "Campos de descripción de un bucket cambiados",
+      "site_add": "Sitio autorizado a usar la API",
+      "site_remove": "Sitio sin permiso para usar la API",
       "idle_end": "Cierre de sesión por inactividad"
     },
     "reason": {
@@ -18949,7 +18951,23 @@
     "bus_schema_pick_action": "Marca lectura, escritura o ambas.",
     "bus_schema_pending_incomplete": "La elección de esquemas de mensajes no está terminada: {reason} O borra esa elección.",
     "bus_schema_unknown_instance": "TentaBus eliminado",
-    "bus_schema_unknown_org": "Organización eliminada"
+    "bus_schema_unknown_org": "Organización eliminada",
+    "tab_sites": "Sitios web",
+    "sites": {
+      "lead": "Solo estos sitios pueden usar la API directamente desde el navegador. La lista no se aplica a programas ni servidores.",
+      "empty": "Ahora ningún sitio puede usar la API desde el navegador. Si su portal debe hacerlo, añada su dirección.",
+      "col_site": "Sitio",
+      "col_added": "Añadido",
+      "col_by": "Añadido por",
+      "add": "Añadir sitio",
+      "add_submit": "Añadir",
+      "address": "Dirección del sitio",
+      "address_hint": "Cópiela de la barra del navegador. Sus páginas quedan incluidas enseguida.",
+      "address_wrong": "Esta no es la dirección de un sitio. Escriba por ejemplo https://portal.example.org.",
+      "added": "El sitio {site} ya puede usar la API.",
+      "remove": "Quitar sitio",
+      "remove_lead": "El sitio {site} dejará de funcionar donde usa la API desde el navegador."
+    }
   },
   "addon_disable": {
     "title": "Desactivar {name}",

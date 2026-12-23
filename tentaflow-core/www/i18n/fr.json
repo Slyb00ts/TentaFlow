@@ -5351,6 +5351,8 @@
       "owner_change": "Propriétaire modifié",
       "file_described": "Description d'un fichier modifiée",
       "file_fields": "Champs de description d'un bucket modifiés",
+      "site_add": "Site autorisé à utiliser l'API",
+      "site_remove": "Site qui n'est plus autorisé à utiliser l'API",
       "idle_end": "Déconnexion pour inactivité"
     },
     "reason": {
@@ -18949,7 +18951,23 @@
     "bus_schema_pick_action": "Cochez lecture, écriture ou les deux.",
     "bus_schema_pending_incomplete": "Le choix des schémas de messages n'est pas terminé : {reason} Ou effacez ce choix.",
     "bus_schema_unknown_instance": "TentaBus supprimé",
-    "bus_schema_unknown_org": "Organisation supprimée"
+    "bus_schema_unknown_org": "Organisation supprimée",
+    "tab_sites": "Sites web",
+    "sites": {
+      "lead": "Seuls ces sites peuvent utiliser l'API directement depuis le navigateur. La liste ne concerne pas les programmes ni les serveurs.",
+      "empty": "Aucun site ne peut utiliser l'API depuis le navigateur pour le moment. Si votre portail doit le faire, ajoutez son adresse.",
+      "col_site": "Site",
+      "col_added": "Ajouté",
+      "col_by": "Ajouté par",
+      "add": "Ajouter un site",
+      "add_submit": "Ajouter",
+      "address": "Adresse du site",
+      "address_hint": "Copiez-la depuis la barre d'adresse. Ses pages sont incluses aussitôt.",
+      "address_wrong": "Ce n'est pas l'adresse d'un site. Saisissez par exemple https://portal.example.org.",
+      "added": "Le site {site} peut maintenant utiliser l'API.",
+      "remove": "Retirer le site",
+      "remove_lead": "Le site {site} cessera de fonctionner là où il utilise l'API depuis le navigateur."
+    }
   },
   "addon_disable": {
     "title": "Désactiver {name}",

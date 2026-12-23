@@ -415,6 +415,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Sesję kończy serwer, nie tylko strona. Wylogowanie, nowe hasło, wyłączenie
   i usunięcie konta działają od razu, także na otwartych połączeniach i na
   sparowanych węzłach. Wcześniej token działał do końca swojej ważności.
+- Strona internetowa może użyć API prosto z przeglądarki, jeśli administrator
+  wpisał ją na listę: „Dostęp i klucze API”, karta „Strony internetowe”. Lista jest
+  na początku pusta. Programów i serwerów nie dotyczy.
 - Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
   administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor

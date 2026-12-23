@@ -4193,6 +4193,17 @@ pub fn settings_update(
         }
     }
 
+    // The list of sites has requests of its own, which check it and write what
+    // changed to the log.
+    if let Some(entry) =
+        payload.entries.iter().find(|entry| entry.key == crate::api::sites::KEY)
+    {
+        return Err(ProtocolError::bad_request(format!(
+            "setting '{}' is saved by its own request",
+            entry.key
+        )));
+    }
+
     // The statistics settings are checked together (the PostgreSQL connection
     // must be usable) and saved by the TentaBus statistics settings request.
     if let Some(entry) = payload
@@ -11433,6 +11444,10 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         P::ReqLogout | P::ReqSessionActivity { .. } => {
             return Err(ProtocolError::bad_request("session request misrouted"));
         }
+        // `dispatch::api_sites`.
+        P::ReqApiSites | P::ReqApiSiteAdd { .. } | P::ReqApiSiteRemove { .. } => {
+            return Err(ProtocolError::bad_request("request about sites misrouted"));
+        }
 
         // Response-only variants nie powinny byc requestowane przez klienta.
         P::ResOrganizationsOverview { .. }
@@ -11451,6 +11466,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         | P::ResSubjectRights { .. }
         | P::ResListOrganizations { .. }
         | P::ResSessionActivity { .. }
+        | P::ResApiSites { .. }
         | P::ResOk => {
             return Err(ProtocolError::bad_request("response variant in request"));
         }

@@ -90,6 +90,8 @@ const WHAT = {
   'project_studio.creator_grant.removed': 'right_clear',
   'project_studio.member.removed': 'right_clear',
   'project_studio.ownership_transferred': 'owner_change',
+  'api.site.add': 'site_add',
+  'api.site.remove': 'site_remove',
   'audit.export': 'log_export',
   'audit.cleanup': 'log_cleanup',
   'ai.completion': 'model_answer',

@@ -5198,6 +5198,8 @@
       "owner_change": "Zmiana właściciela",
       "file_described": "Zmiana opisu pliku",
       "file_fields": "Zmiana pól opisu plików w buckecie",
+      "site_add": "Strona dostała dostęp do API",
+      "site_remove": "Strona straciła dostęp do API",
       "idle_end": "Wylogowanie po bezczynności"
     },
     "reason": {
@@ -18949,7 +18951,23 @@
     "bus_schema_pick_action": "Zaznacz czytanie, zapisywanie albo oba.",
     "bus_schema_pending_incomplete": "Wybór wzorów wiadomości nie jest skończony: {reason} Albo wyczyść ten wybór.",
     "bus_schema_unknown_instance": "Usunięty TentaBus",
-    "bus_schema_unknown_org": "Usunięta organizacja"
+    "bus_schema_unknown_org": "Usunięta organizacja",
+    "tab_sites": "Strony internetowe",
+    "sites": {
+      "lead": "Tylko te strony mogą używać API prosto z przeglądarki. Programów i serwerów ta lista nie dotyczy.",
+      "empty": "Żadna strona nie może teraz używać API z przeglądarki. Jeżeli Twój portal ma to robić, dodaj jego adres.",
+      "col_site": "Strona",
+      "col_added": "Dodano",
+      "col_by": "Kto dodał",
+      "add": "Dodaj stronę",
+      "add_submit": "Dodaj",
+      "address": "Adres strony",
+      "address_hint": "Skopiuj go z paska przeglądarki. Podstrony są objęte od razu.",
+      "address_wrong": "To nie jest adres strony. Wpisz na przykład https://portal.example.org.",
+      "added": "Strona {site} może już używać API.",
+      "remove": "Usuń stronę",
+      "remove_lead": "Strona {site} przestanie działać tam, gdzie używa API z przeglądarki."
+    }
   },
   "addon_disable": {
     "title": "Wyłącz {name}",

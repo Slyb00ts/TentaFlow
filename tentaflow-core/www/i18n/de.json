@@ -5351,6 +5351,8 @@
       "owner_change": "Eigentümer geändert",
       "file_described": "Beschreibung einer Datei geändert",
       "file_fields": "Beschreibungsfelder eines Buckets geändert",
+      "site_add": "Webseite für die API zugelassen",
+      "site_remove": "Webseite nicht mehr für die API zugelassen",
       "idle_end": "Abmeldung bei Untätigkeit"
     },
     "reason": {
@@ -18949,7 +18951,23 @@
     "bus_schema_pick_action": "Kreuzen Sie Lesen, Schreiben oder beides an.",
     "bus_schema_pending_incomplete": "Die Auswahl der Nachrichtenschemas ist nicht fertig: {reason} Oder leeren Sie diese Auswahl.",
     "bus_schema_unknown_instance": "Entfernter TentaBus",
-    "bus_schema_unknown_org": "Entfernte Organisation"
+    "bus_schema_unknown_org": "Entfernte Organisation",
+    "tab_sites": "Webseiten",
+    "sites": {
+      "lead": "Nur diese Webseiten dürfen die API direkt aus dem Browser verwenden. Für Programme und Server gilt die Liste nicht.",
+      "empty": "Zurzeit darf keine Webseite die API aus dem Browser verwenden. Wenn Ihr Portal das tun soll, fügen Sie seine Adresse hinzu.",
+      "col_site": "Webseite",
+      "col_added": "Hinzugefügt",
+      "col_by": "Hinzugefügt von",
+      "add": "Webseite hinzufügen",
+      "add_submit": "Hinzufügen",
+      "address": "Adresse der Webseite",
+      "address_hint": "Kopieren Sie sie aus der Adresszeile. Unterseiten sind sofort eingeschlossen.",
+      "address_wrong": "Das ist keine Adresse einer Webseite. Geben Sie zum Beispiel https://portal.example.org ein.",
+      "added": "Die Webseite {site} darf die API jetzt verwenden.",
+      "remove": "Webseite entfernen",
+      "remove_lead": "Die Webseite {site} funktioniert dort nicht mehr, wo sie die API aus dem Browser verwendet."
+    }
   },
   "addon_disable": {
     "title": "{name} deaktivieren",

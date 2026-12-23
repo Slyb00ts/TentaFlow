@@ -533,7 +533,9 @@ pub fn start_unified_server_with_permissions(
                         let lic = license.clone();
                         let ra = remote_addr_str.clone();
                         let client_ip = crate::audit::client::host_of(&ra);
-                        crate::audit::client::with_ip(client_ip, async move {
+                        let page = crate::api::sites::FromPage::of(&req);
+                        let sites_db = db.clone();
+                        let served = async move {
                             let path = req.uri().path().to_string();
 
                             // Zabbix metrics/template routes. Handled BEFORE
@@ -840,7 +842,9 @@ pub fn start_unified_server_with_permissions(
                                 );
                                 Ok::<_, hyper::Error>(resp)
                             }
-                        })
+                        };
+                        let answered = crate::api::sites::answer_page(page, sites_db, served);
+                        crate::audit::client::with_ip(client_ip, answered)
                     });
 
                     let conn = http1::Builder::new()

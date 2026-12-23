@@ -3,6 +3,19 @@
 // Opis: Handlery API - OpenAI-compatible API i Dashboard REST API.
 // =============================================================================
 
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Empty};
+use hyper::body::Bytes;
+
+/// The body of an answer of the HTTP server.
+pub type AnswerBody = UnsyncBoxBody<Bytes, Box<dyn std::error::Error + Send + Sync>>;
+
+pub fn no_body() -> AnswerBody {
+    let never = |e: std::convert::Infallible| -> Box<dyn std::error::Error + Send + Sync> {
+        match e {}
+    };
+    AnswerBody::new(Empty::new().map_err(never))
+}
+
 pub mod openai;
 
 pub mod frame_pickup;
@@ -29,6 +42,8 @@ pub mod dashboard;
 /// Thin external REST endpoint for TentaBus (PLAN §6.5/M4).
 pub mod bus_rest;
 pub mod bus_schema_rest;
+
+pub mod sites;
 
 pub mod unified_server;
 

@@ -8609,6 +8609,26 @@ pub enum IamPayload {
         limit_ms: u64,
         idle_ms: u64,
     },
+    /// The sites whose pages may use the API straight from a browser.
+    ReqApiSites,
+    ReqApiSiteAdd {
+        address: String,
+    },
+    ReqApiSiteRemove {
+        address: String,
+    },
+    ResApiSites {
+        sites: Vec<ApiSite>,
+    },
+}
+
+/// A site as a browser names it (`https://portal.example.org`), and who let it in.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct ApiSite {
+    pub address: String,
+    pub added_at: i64,
+    /// Empty once the account is gone.
+    pub added_by: String,
 }
 
 /// Jeden fragment pliku wgrywanego z panelu UI addona do JEGO document store.
