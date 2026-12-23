@@ -530,14 +530,15 @@ pub async fn search(engine: &Engine, caller: &Caller, q: &Query) -> Result<Answe
         return Ok(out);
     }
     let mut known = Vec::new();
-    for name in names.values() {
+    let mut in_order: Vec<&String> = names.values().collect();
+    in_order.sort();
+    for name in in_order {
         let settings = engine.bucket_settings(name).await?;
         known.extend(settings.into_iter().flat_map(|(_, c)| c.fields()));
         // What the files stored by an earlier build are is told in the
         // background: until then this search passes them over.
         out.behind |= q.criteria.kind.is_some() && engine.has_unlooked(name).await?;
     }
-    known.sort_by(|a, b| a.name.cmp(&b.name));
     out.fields = fields::together(known);
     let asked = Asked {
         criteria: &q.criteria,
