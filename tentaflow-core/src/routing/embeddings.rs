@@ -353,6 +353,7 @@ pub(crate) fn executor_err_to_core(
         }
         ExecutorError::Protection(reason) => CoreError::DataProtection { reason },
         ExecutorError::Sla(e) => crate::routing::dispatch_error_to_core(e, model),
+        ExecutorError::ToolsUnsupported => CoreError::ToolsUnsupported,
         ExecutorError::Busy {
             backend,
             retry_after_ms,

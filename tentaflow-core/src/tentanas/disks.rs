@@ -238,6 +238,7 @@ pub fn disk_from_lsblk(node: &Value) -> Option<NasDisk> {
         firmware: node.get("rev").and_then(json_str),
         role: role.to_string(),
         member_of,
+        missing: false,
         health: "unknown".to_string(),
         health_reason: String::new(),
         health_reasons: Vec::new(),
@@ -2733,11 +2734,15 @@ where
             let lost = lost_members(&found, &failed, arrays, |device| Path::new(device).exists());
             // The records are read only to name a disk that cannot say itself.
             let records = if lost.is_empty() { Vec::new() } else { store::disk_records(db)? };
-            Some(lost.into_iter().map(|m| missing_disk_of(m, &records, &found)).map(|d| (d.disk_id.clone(), d)))
+            Some(
+                lost.into_iter()
+                    .map(|m| missing_disk_of(m, &records, &found))
+                    .map(|d| (d.disk_id.clone(), d))
+                    .collect::<BTreeMap<_, _>>(),
+            )
         }
         _ => None,
-    }
-    .map(|missing| missing.collect::<BTreeMap<_, _>>());
+    };
     let complete = missing.is_some();
     let mut st = cell.write();
     let graded_before = st.grades();
