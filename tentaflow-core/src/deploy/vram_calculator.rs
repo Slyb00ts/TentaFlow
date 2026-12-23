@@ -303,9 +303,8 @@ pub fn quant_label_to_bytes(label: &str) -> Option<f64> {
         // fp8 per-tensor/block: znikomy overhead skali, 1 bajt/param.
         "fp8" | "fp8_e4m3" | "fp8_e5m2" | "modelopt_fp8" => Some(1.0),
         // int8 group-scale: 1 bajt + ~6.25% skali na grupe = 1.0625.
-        "int8" | "w8a8" | "w8a16" | "bnb_8bit" | "bitsandbytes_8bit" | "load_in_8bit" => {
-            Some(1.0625)
-        }
+        "int8" | "w8a8" | "w8a16" | "gptq_8bit" | "bnb_8bit" | "bitsandbytes_8bit"
+        | "load_in_8bit" => Some(1.0625),
         // 2-bit (rzadkie ale istnieje)
         "int2" | "w2a16" => Some(0.3125),
         // 16-bit warianty
@@ -329,6 +328,10 @@ pub fn mlx_weight_bytes(bits: u64, group_size: u64) -> f64 {
 /// Zwraca etykiete nadajaca sie do `quant_label_to_bytes` lub None.
 pub fn detect_quant_from_name(repo: &str) -> Option<String> {
     let lower = repo.to_lowercase();
+    let eight_bits = ["int8", "8bit", "8_bit"];
+    if lower.contains("gptq") && eight_bits.iter().any(|bits| lower.contains(bits)) {
+        return Some("gptq_8bit".into());
+    }
     // Kolejnosc wazna: bardziej specyficzne wzorce najpierw.
     let patterns: &[(&[&str], &str)] = &[
         (&["nvfp4"], "nvfp4"),
@@ -392,7 +395,10 @@ pub fn quant_label_from_config(qc: &serde_json::Value) -> Option<String> {
 
     match method.as_str() {
         "awq" => Some("awq".into()),
-        "gptq" => Some("gptq".into()),
+        "gptq" => match bits {
+            8 => Some("gptq_8bit".into()),
+            _ => Some("gptq".into()),
+        },
         "fp8" => Some("fp8".into()),
         "bitsandbytes" => match bits {
             8 => Some("bnb_8bit".into()),
@@ -2167,7 +2173,7 @@ pub fn build_vllm_args_string(spec: &ModelSpec, input: &VramEstimateInput) -> St
                 parts.push("--quantization".into());
                 parts.push("awq".into());
             }
-            "gptq" => {
+            "gptq" | "gptq_8bit" => {
                 parts.push("--quantization".into());
                 parts.push("gptq".into());
             }
@@ -3053,6 +3059,21 @@ mod tests {
         gguf_push_string(buf, key);
         buf.extend_from_slice(&8u32.to_le_bytes()); // value_type 8 = string
         gguf_push_string(buf, val);
+    }
+
+    /// GPTQ keeps a model in 4 bits or in 8, and in 8 it takes almost twice the memory.
+    #[test]
+    fn a_gptq_model_is_measured_by_its_bits() {
+        let stated = |bits: u64| serde_json::json!({"quantization_config": {"quant_method": "gptq", "bits": bits}});
+        for (repo, config, bytes) in [
+            ("org/model", stated(4), 0.5625),
+            ("org/model", stated(8), 1.0625),
+            ("org/Model-GPTQ-Int4", serde_json::json!({}), 0.5625),
+            ("org/Model-GPTQ-Int8", serde_json::json!({}), 1.0625),
+        ] {
+            let label = detect_quantization(repo, &config, None).unwrap();
+            assert_eq!(quant_label_to_bytes(&label), Some(bytes), "{repo} {label}");
+        }
     }
 
     #[test]

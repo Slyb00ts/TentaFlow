@@ -279,6 +279,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Trening w kontenerze znów się uruchamia, a wytrenowany w nim model zostaje po
   ponownym uruchomieniu TentaFlow.
 - Podgląd zbioru JSONL i zbioru zdjęć nie kończy się już błędem.
+- Model GPTQ zapisany w 8 bitach jest w kreatorze wdrożenia opisany jako „int8”,
+  a potrzebna pamięć liczona z prawdziwej liczby bitów.
 
 ### S3
 

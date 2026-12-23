@@ -1,4 +1,4 @@
-// ===== File: modules/catalog/deploy-labels.js - Names of engines, deploy methods and deploy stages, shared by the progress window and the Services screen =====
+// ===== File: modules/catalog/deploy-labels.js - Names of engines, deploy methods, deploy stages and formats of weights, shared by the screens that deploy and show services =====
 
 import { I18n } from '/js/i18n.js';
 import * as ManifestStore from '/js/modules/catalog/manifest-store.js';
@@ -52,4 +52,24 @@ export function methodName(method) {
   const kind = String(method || '').split('_')[0];
   if (kind === 'cluster') return I18n.t('deploy.method_cluster');
   return ['docker', 'native', 'external'].includes(kind) ? I18n.t(`catalog.method_${kind}`) : '';
+}
+
+// The labels of Core (`deploy/vram_calculator.rs`) that do not say by themselves how many bits a
+// weight takes.
+const WEIGHTS = {
+  awq: 'int4 (awq)',
+  gptq: 'int4 (gptq)',
+  gptq_8bit: 'int8 (gptq)',
+  compressed_tensors_4bit: 'int4 (compressed-tensors)',
+  w8a16: 'int8 (compressed-tensors)',
+  bnb_4bit: 'int4 (bitsandbytes)',
+  bnb_8bit: 'int8 (bitsandbytes)',
+  modelopt_fp8: 'fp8 (modelopt)',
+};
+
+/// In what the weights of a model are stored. A quantized model still names the type it was
+/// trained in as its `dtype`, so what Core found out about its quantization goes first.
+export function weightsFormat(spec) {
+  const found = String(spec?.quantization || '').toLowerCase();
+  return WEIGHTS[found] || found.replace(/_/g, '-') || spec?.dtype || '?';
 }
