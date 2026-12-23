@@ -77,7 +77,17 @@ impl San {
     }
 }
 
-/// Include active interface addresses except scoped IPv6 link-local addresses.
+/// A network Docker made for some containers (`br-` and the start of its id).
+/// It comes and goes with them, and a new certificate for each would shut out
+/// every program that was given the one before. The bridge all containers
+/// share, `docker0`, stays, and an administrator's own `br-lan` is a real one.
+fn made_for_containers(interface: &str) -> bool {
+    let id = interface.strip_prefix("br-");
+    id.is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Include active interface addresses except scoped IPv6 link-local addresses
+/// and those of networks that come and go with containers.
 /// Explicit hostnames and `extra_sans` are always considered separately.
 pub fn desired_sans(hostname: &str, extra_sans: &[String]) -> BTreeSet<San> {
     let mut sans = BTreeSet::new();
@@ -93,7 +103,7 @@ pub fn desired_sans(hostname: &str, extra_sans: &[String]) -> BTreeSet<San> {
     sans.insert(San::Ip(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)));
     sans.insert(San::Ip(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)));
     for iface in netdev::get_interfaces() {
-        if !iface.is_up() {
+        if !iface.is_up() || made_for_containers(&iface.name) {
             continue;
         }
         for net in &iface.ipv4 {
@@ -160,4 +170,24 @@ pub fn generate(hostname: &str, sans: &BTreeSet<San>) -> anyhow::Result<(String,
         .self_signed(&key_pair)
         .context("self-sign certificate")?;
     Ok((cert.pem(), key_pair.serialize_pem()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::made_for_containers;
+
+    #[test]
+    fn a_network_of_containers_does_not_change_the_certificate() {
+        assert!(made_for_containers("br-3f2a1b4c5d6e"));
+        for stays in [
+            "br-lan",
+            "br-0",
+            "docker0",
+            "eth0",
+            "br-3f2a1b4c5d6",
+            "br-3f2a1b4c5d6eff",
+        ] {
+            assert!(!made_for_containers(stays), "{stays}");
+        }
+    }
 }
