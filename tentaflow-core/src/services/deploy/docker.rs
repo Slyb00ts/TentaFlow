@@ -668,8 +668,7 @@ fn gpu_count_to_selection(count: Option<i64>) -> GpuSelection {
 /// Obecnosc bloku przelacza `DockerDeploy::prepare` na sciezke host-networking +
 /// RDMA, a komenda `ray start ... && vllm serve ...` i NCCL env przychodza przez
 /// istniejace pola `launch_command_override` + `engine_env` (zero nowej sciezki env).
-#[cfg_attr(not(feature = "docker"), allow(dead_code))]
-pub(super) const DISTRIBUTED_CONFIG_KEY: &str = "_distributed";
+pub(crate) const DISTRIBUTED_CONFIG_KEY: &str = "_distributed";
 
 /// Etykieta docker grupujaca kontenery jednego distributed-deploymentu - fallback
 /// teardownu gdy wiersza serwisu brak.
@@ -1123,6 +1122,7 @@ mod backend {
         gpu: GpuSelection,
         devices: &[String], // host device nodes, as `docker run --device`
         distributed: Option<DistributedDockerOpts>,
+        cpu_cores: Option<u32>,
         sandbox: Option<crate::deploy::docker::SandboxLimits>,
     ) -> DeployResult<String> {
         let mut port_bindings: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
@@ -1230,6 +1230,14 @@ mod backend {
                 hard: Some(-1),
             }]);
             host_config.shm_size = Some(opts.shm_size_bytes);
+        }
+        if let Some(cores) = cpu_cores.map(i64::from) {
+            // The daemon refuses more processors than it has, and in a virtual
+            // machine it may have fewer than this node.
+            let info = docker.info().await;
+            let own = info.ok().and_then(|info| info.ncpu).filter(|n| *n > 0);
+            let cores = own.map_or(cores, |own| cores.min(own));
+            host_config.nano_cpus = Some(cores * 1_000_000_000);
         }
         // Untrusted-code engines (the Project Studio test runner) get hard
         // resource + capability limits on top of the normal config.
@@ -2162,6 +2170,11 @@ impl DeployStrategy for DockerDeploy {
             gpu,
             &host_devices(docker_cfg_devices(&self.manifest)),
             distributed_opts,
+            crate::services::cpu_limit::configured(
+                &self.manifest.engine.id,
+                DeployMethod::Docker,
+                &self.user_config,
+            ),
             sandbox,
         )
         .await?;

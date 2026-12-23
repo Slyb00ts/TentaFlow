@@ -3351,10 +3351,11 @@ impl ModelRuntimeExecutor {
         ctx: &mut ExecutionContext,
     ) -> Result<TtsExecutionResult, ExecutorError> {
         let _slot = Self::embedded_slot(target).await?;
-        if let ResolvedExecutionTarget::Local{model_name,handle:BackendHandle::Embedded{engine_id,..},..}=target {
+        if let ResolvedExecutionTarget::Local{model_name,service_id,handle:BackendHandle::Embedded{engine_id,..}}=target {
             self.ensure_resident(target).await?;
             let repo=resolve_embedded_tts_repo(engine_id,model_name);
-            crate::tts::ensure_embedded_engine_loaded(engine_id,&repo,Some(model_name.as_str())).await
+            let cores=||crate::services::cpu_limit::of_service(self.db.as_ref()?,*service_id);
+            crate::tts::ensure_embedded_engine_loaded(engine_id,&repo,Some(model_name.as_str()),cores).await
                 .map_err(|_|ExecutorError::Protection("speech_model_unavailable"))?;
             // Speech-specific rules can insert words, so they run before the last content check.
             let db=self.db.clone().ok_or(ExecutorError::Protection("evidence_unavailable"))?;

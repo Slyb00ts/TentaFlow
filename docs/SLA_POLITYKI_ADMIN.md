@@ -6,7 +6,7 @@ Ten dokument opisuje, jak działają polityki SLA przypisywane do przepływów (
 
 ## Czym jest polityka SLA
 
-Polityka SLA to nazwany zestaw limitów i progów należący do organizacji. **Polityki przypisuje się wyłącznie do przepływów.** Serwisy AI nie dostają polityki SLA; mają własny limit wątków w sekcji „Limity” edycji serwisu (opis niżej). Przepływ ma najwyżej jedną politykę, a ponowne przypisanie zastępuje poprzednią. Przepływów systemowych (`is_system`) nie obejmuje się polityką.
+Polityka SLA to nazwany zestaw limitów i progów należący do organizacji. **Polityki przypisuje się wyłącznie do przepływów.** Serwisy AI nie dostają polityki SLA; mają własne limity w sekcji „Limity” edycji serwisu (opis niżej). Przepływ ma najwyżej jedną politykę, a ponowne przypisanie zastępuje poprzednią. Przepływów systemowych (`is_system`) nie obejmuje się polityką.
 
 Polityki zarządza się w menu „Flow Builder”, zakładka „Polityki SLA” (obok zakładki „Przepływy”). Lista polityk ma kolumny „Nazwa”, „Wątki (na węźle)” (np. „2 / kolejka 2, czekanie do 10 s, potem 429”), „Limit / okno (na węźle)” (np. „60 / minuta, ostrzeżenie przy 80 %”), „Progi” oraz „Usługi” (liczba przypisanych przepływów, np. „1 przepływ”). Przypisanie robi się ikoną tarczy „Przypisz politykę SLA” w wierszu przepływu; zdjęcie polityki to wybór „-” w tym samym oknie (przycisk nadal nazywa się „Przypisz”). Kolumna „Polityka SLA” na liście przepływów pokazuje stan: OK, ostrzeżenie, naruszenie lub brak odpowiedzi. **Lista przepływów nie ma stanu „wstrzymany limitem”**: wstrzymanie odbioru z TentaBus otwiera naruszenie „Limit wywołań osiągnięty”, więc wiersz pokazuje „naruszenie” z „limit wywołań N/M”. Stan „wstrzymany limitem” istnieje tylko w karcie „Stan SLA” (patrz niżej).
 
@@ -125,14 +125,27 @@ Sumy są licznikami w pamięci i szablon przechowuje wartości surowe (bez kroku
 
 ## Limity serwisów AI („Limity”)
 
-W edycji serwisu sekcja „Limity” ma dwa pola:
+W edycji serwisu sekcja „Limity” ma pola:
 
-- **Maks. liczba wątków (równoległych wykonań)**: puste lub 0 = bez limitu, zakres 1–1024.
-- **Timeout (ms)**: 100–86 400 000 (domyślnie 30 000). To także czas oczekiwania na wolny slot.
+- **Zapytania naraz**: ile żądań serwis obsługuje jednocześnie. Puste = bez limitu, zakres 1–1024.
+- **Najdłuższe czekanie w kolejce (sekundy)**: ile żądanie czeka na wolny slot, 0,1–86 400 (domyślnie 30).
+- **Rdzenie procesora**: ile rdzeni serwis może zająć. Puste = bez limitu, najwyżej tyle, ile ma serwer, na którym działa. Pole jest tylko tam, gdzie limit naprawdę działa (niżej).
 
-Limit dotyczy jednego węzła i jednego serwisu (węzła, na którym serwis działa) i obejmuje HTTP, QUIC, silniki wbudowane oraz `/v1/infer`, `/v1/rerank`, `/v1/ranking` i generowanie obrazów. Kolejne żądania czekają na slot najwyżej przez timeout, a kolejka ma długość równą limitowi. Potem dostają `503` z `Retry-After` (czas oczekiwania zaokrąglony w górę do sekund, minimum 1). W łańcuchu zapasowych serwisów kandydaci inni niż ostatni są próbowani bez czekania. Odmowa nie jest liczona jako błąd przez wyłącznik obwodu.
+Pierwsze dwa limity dotyczą jednego węzła i jednego serwisu (węzła, na którym serwis działa) i obejmują HTTP, QUIC, silniki wbudowane oraz `/v1/infer`, `/v1/rerank`, `/v1/ranking` i generowanie obrazów. Kolejne żądania czekają na slot najwyżej przez podany czas, a kolejka ma długość równą limitowi. Potem dostają `503` z `Retry-After` (czas oczekiwania zaokrąglony w górę do sekund, minimum 1). W łańcuchu zapasowych serwisów kandydaci inni niż ostatni są próbowani bez czekania. Odmowa nie jest liczona jako błąd przez wyłącznik obwodu. Te dwa limity działają od razu po zapisie, bez ponownego uruchomienia serwisu.
 
-Zmiana działa od razu, a zapis zawierający wyłącznie limity nie restartuje serwisu (audyt pokazuje `restarted=false`). Restart jest potrzebny tylko przy zmianie pozostałych pól. Okno edycji ma jednak domyślnie zaznaczone „Restart po zapisie” i przycisk „Zapisz i restartuj”, także gdy zmieniono tylko limity; po odznaczeniu restartu przycisk i ostrzeżenie w oknie się nie zmieniają. Jeśli węzeł hostujący jest starszy i nie obsługuje zdalnej zmiany limitów, zapis zostanie odrzucony komunikatem, że węzeł jest za stary i trzeba go zaktualizować. Zapis lokalny zostawia wpis audytu `service.update` (`service_id`, `restarted`, `max_concurrent`, `timeout_ms`). Zmiana przekazana do innego węzła kończy się tam przed zapisem audytu.
+Limit rdzeni działa od następnego uruchomienia serwisu. Okno mówi o tym przed zapisem i samo uruchamia serwis ponownie, chyba że w „Szczegółach technicznych” odznaczono „Uruchom serwis ponownie po zapisie”.
+
+| Serwis | Limit rdzeni | Jak działa |
+|---|---|---|
+| kontener Docker | tak | kontener dostaje najwyżej tyle czasu procesora (`--cpus`) |
+| wbudowany llama.cpp (także osadzenia i reranking GGUF), wbudowany whisper, wbudowany sherpa-onnx | tak | silnik liczy na tylu wątkach |
+| wbudowane silniki liczące na karcie graficznej (MLX, Kokoro) i głosy systemowe Apple | nie | nie przyjmują takiego ustawienia |
+| programy uruchamiane obok TentaFlow, zestawy kontenerów (`docker compose`), usługi w chmurze | nie | TentaFlow nie ma nad nimi takiej kontroli |
+| model rozłożony na kilka serwerów, uruchamianie testów Projekt Studio | nie | mają własne ustawienia |
+
+Dla llama.cpp to ta sama liczba co „Wątki CPU” przy wdrażaniu.
+
+Jeśli węzeł hostujący jest starszy i nie obsługuje zdalnej zmiany limitów, okno mówi, że trzeba go zaktualizować. Zapis lokalny zostawia wpis audytu `service.update` (`service_id`, `restarted`, `max_concurrent`, `timeout_ms`, `cpu_cores`). Zmiana przekazana do innego węzła kończy się tam przed zapisem audytu.
 
 ## Znane ograniczenia
 

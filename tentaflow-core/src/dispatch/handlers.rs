@@ -12892,6 +12892,7 @@ fn service_update_remote_command(
         max_concurrent: payload.max_concurrent,
         timeout_ms: payload.timeout_ms,
         restart_after_save: payload.restart_after_save,
+        cpu_cores: payload.cpu_cores,
     }
 }
 
@@ -12915,6 +12916,7 @@ fn service_edit_of(
         paused: p.paused,
         max_concurrent: p.max_concurrent,
         timeout_ms: p.timeout_ms,
+        cpu_cores: p.cpu_cores,
     }
 }
 
@@ -12923,13 +12925,20 @@ fn service_edit_of(
 fn ensure_peer_applies_limits(
     ctx: &HandlerContext,
     node_id: &str,
-    service_id: i64,
+    edit: &tentaflow_protocol::ServiceUpdateRequest,
 ) -> Result<(), ProtocolError> {
+    let queue = edit.max_concurrent.is_some() || edit.timeout_ms.is_some();
+    let cores = edit.cpu_cores.is_some();
+    if !queue && !cores {
+        return Ok(());
+    }
     let supported = ctx
         .state
         .mesh_services_registry
-        .find_service(node_id, service_id)
-        .is_some_and(|svc| svc.limits_editable);
+        .find_service(node_id, edit.service_id)
+        .is_some_and(|svc| {
+            (!queue || svc.limits_editable) && (!cores || svc.cpu_cores_max.is_some())
+        });
     if supported {
         Ok(())
     } else {
@@ -12962,9 +12971,7 @@ pub async fn service_update(
     .map_err(ProtocolError::bad_request)?;
 
     if let Some(target) = forward_target_node(ctx, &payload.node_id) {
-        if payload.max_concurrent.is_some() || payload.timeout_ms.is_some() {
-            ensure_peer_applies_limits(ctx, target, payload.service_id)?;
-        }
+        ensure_peer_applies_limits(ctx, target, &payload)?;
         let cmd = service_update_remote_command(&payload);
         let (success, error, restarted) = forward_service_command(ctx, target, cmd).await;
         // The receiver says whether it restarted. A peer that predates the
@@ -13100,7 +13107,7 @@ pub async fn service_update(
         "service.update",
         Some(&svc.engine_id),
         Some(&format!(
-            "service_id={} restarted={}{}{}",
+            "service_id={} restarted={}{}{}{}",
             payload.service_id,
             restarted,
             payload
@@ -13110,6 +13117,10 @@ pub async fn service_update(
             payload
                 .timeout_ms
                 .map(|v| format!(" timeout_ms={v}"))
+                .unwrap_or_default(),
+            payload
+                .cpu_cores
+                .map(|v| format!(" cpu_cores={v}"))
                 .unwrap_or_default(),
         )),
     );

@@ -433,6 +433,9 @@ pub enum MeshCommandType {
         #[serde(default)]
         timeout_ms: Option<u32>,
         restart_after_save: bool,
+        /// `None` = unchanged, `Some(0)` = the engine decides.
+        #[serde(default)]
+        cpu_cores: Option<u32>,
     },
     /// Forwarded web research request. Receiver executes it against its local
     /// SearXNG service and returns serialized WebResearchResponse JSON.

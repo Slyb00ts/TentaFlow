@@ -160,6 +160,14 @@ pub struct ServiceInfo {
     /// then waits its default).
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    /// Processor cores the service is held to; `None` = the engine decides.
+    #[serde(default)]
+    pub cpu_cores: Option<u32>,
+    /// The most cores it can be given on its node. `None` = the node cannot
+    /// hold this service to a number of cores (or is too old to say), so the
+    /// limit is not offered.
+    #[serde(default)]
+    pub cpu_cores_max: Option<u32>,
     /// Gdy niepuste: ten wiersz jest czlonkiem distributed-deploymentu klastra
     /// (head/worker kontenera TP) i niesie `deployment_cluster_id` calego
     /// klastra. GUI uzywa go do skierowania akcji stop/usun na CALY klaster
@@ -322,6 +330,11 @@ pub struct ServiceUpdateRequest {
     /// `None` leaves it unchanged. Applied at once, without a restart.
     #[serde(default)]
     pub timeout_ms: Option<u32>,
+    /// Processor cores the service may use (1..=`cpu_cores_max` of its row).
+    /// `None` leaves it unchanged, `Some(0)` leaves it to the engine again.
+    /// Works from the next start of the service.
+    #[serde(default)]
+    pub cpu_cores: Option<u32>,
     /// `true` = stop running service + respawn z nowym configiem.
     /// `false` = tylko zapisz do DB (zmiany aktywne po następnym restarcie).
     /// A request that carries only limits never restarts the service.
@@ -1028,6 +1041,11 @@ pub struct FlowInvokeRequest {
     /// `ChatStreamRequest::turn_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
+    /// A trial that stops before every block, reports each of them with
+    /// `FlowInvokeChunk::TrialStep` and goes on with `FlowTrialPayload`. Only for a
+    /// run started by hand, so together with `graph_sha256`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stepwise: bool,
 }
 
 /// Pojedynczy chunk odpowiedzi flow - odwzorowanie `EnvelopeDelta`. Klient
@@ -1041,11 +1059,6 @@ pub enum FlowInvokeChunk {
     Audio {
         choice_index: u32,
         mime: String,
-    /// A trial that stops before every block, reports each of them with
-    /// `FlowInvokeChunk::TrialStep` and goes on with `FlowTrialPayload`. Only for a
-    /// run started by hand, so together with `graph_sha256`.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub stepwise: bool,
         sample_rate: Option<u32>,
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
@@ -1079,19 +1092,6 @@ pub enum FlowInvokeChunk {
     Run {
         run_id: String,
     },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-pub struct FlowInvokeEnd {
-    pub finish_reason: String,
-    pub error: Option<String>,
-    /// Pelny zakumulowany tekst odpowiedzi. Front nadpisuje nim wiadomosc, bo
-    /// delty streamu bywaja ucinane gdy audio leci dluzej niz tekst.
-    /// `#[serde(default)]` zachowuje kompatybilnosc ze starszymi peerami.
-    #[serde(default)]
-    pub text: Option<String>,
-    /// See `ChatStreamEnd::stored`.
-    #[serde(default)]
     /// Where a trial stands at one block.
     TrialStep {
         /// What `FlowTrialPayload` names the trial by.
@@ -1137,6 +1137,19 @@ pub enum FlowTrialCommand {
     /// Run to the end without stopping.
     Finish,
     Stop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct FlowInvokeEnd {
+    pub finish_reason: String,
+    pub error: Option<String>,
+    /// Pelny zakumulowany tekst odpowiedzi. Front nadpisuje nim wiadomosc, bo
+    /// delty streamu bywaja ucinane gdy audio leci dluzej niz tekst.
+    /// `#[serde(default)]` zachowuje kompatybilnosc ze starszymi peerami.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// See `ChatStreamEnd::stored`.
+    #[serde(default)]
     pub stored: bool,
 }
 
@@ -9555,6 +9568,9 @@ pub enum MessageBody {
     // Appended at the END of the enum (ciborium tags by variant NAME). ONE
     // variant for the family (request+response) in `ExternalServicePayload`.
     ExternalServiceBody(crate::external_services::ExternalServicePayload),
+    // ----- Trial run of a flow, block by block -----
+    // Appended at the END of the enum (ciborium tags by variant NAME).
+    FlowTrialBody(FlowTrialPayload),
 }
 
 /// Most bytes one `MessageBody::AddonClientModuleChunk` carries.
@@ -9568,9 +9584,6 @@ pub fn check_client_module_sha256(bytes: &[u8]) -> Result<(), &'static str> {
     } else {
         Err("a client module SHA-256 must be 32 bytes")
     }
-    // ----- Trial run of a flow, block by block -----
-    // Appended at the END of the enum (ciborium tags by variant NAME).
-    FlowTrialBody(FlowTrialPayload),
 }
 
 /// One chunk of a client module: at most `ADDON_CLIENT_MODULE_CHUNK_MAX`.
