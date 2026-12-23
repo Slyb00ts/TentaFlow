@@ -299,7 +299,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Teams” i „SDK Showcase” działają w przepływie. Wcześniej każdy kończył się
   błędem. Pierwsze cztery oddają dane JSON. „Contacts”, „Deep Research”
   i „Microsoft Teams” także na wejściu potrzebują danych JSON z nazwanymi
-  polami, np. z bloku „Przekształć”.
+  polami, np. z bloku „Przekształcenie magistrali”.
 
 ### Bezpieczeństwo
 
