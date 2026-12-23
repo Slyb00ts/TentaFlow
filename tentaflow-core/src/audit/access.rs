@@ -61,7 +61,8 @@ impl Kind {
                  OR a.action IN ('alias.get', 'user.get_current')))"
             }
             Self::Logins => {
-                "a.action IN ('user.login', 'user.logout', 'user.login_failed', 'sso.login', \
+                "a.action IN ('user.login', 'user.logout', 'user.logout_idle', \
+                 'user.login_failed', 'sso.login', \
                  'sso.login_refused', 'apikey.login', 'apikey.refused', 's3.login', \
                  's3.login_failed')"
             }

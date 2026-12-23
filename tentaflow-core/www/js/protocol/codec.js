@@ -7450,6 +7450,12 @@ export const encode = {
     const body = requests.encodeIamSubjectRightsRequest(String(p.subjectType), String(p.subjectId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
+  /** How long nobody has done anything on this page; the answer says after how long the server ends the session. */
+  iamSessionActivityRequest(correlationId, p, sequence = 1) {
+    assertReady();
+    const body = requests.encodeIamSessionActivityRequest(Math.round(Number(p.idleMs)));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
   iamListPermsForSubjectRequest(correlationId, p, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListPermsForSubjectRequest(String(p.subjectType), String(p.subjectId));

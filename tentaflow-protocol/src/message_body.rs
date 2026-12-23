@@ -8598,6 +8598,17 @@ pub enum IamPayload {
     },
     /// The signed-in person ends their session.
     ReqLogout,
+    /// For how long nobody has touched any page of the session. Work in one tab
+    /// is work in the session; what a page does by itself is not.
+    ReqSessionActivity {
+        idle_ms: u64,
+    },
+    /// How long nobody may be there before the session ends (0 = no limit), and
+    /// for how long nobody has been, as the server sees it.
+    ResSessionActivity {
+        limit_ms: u64,
+        idle_ms: u64,
+    },
 }
 
 /// Jeden fragment pliku wgrywanego z panelu UI addona do JEGO document store.

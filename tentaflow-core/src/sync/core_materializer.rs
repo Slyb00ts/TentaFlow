@@ -319,8 +319,14 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         // A deletion is not undone by an edit made elsewhere at a later instant.
         let deleted = descriptor.kind == CoreSyncResourceKind::Organization
             && apply_organization_deletion(&tx, operation)?;
+        // Nor is a new password, by an edit of the same account that came first.
+        let signed_out = descriptor.kind == CoreSyncResourceKind::UserAccount
+            && end_sign_ins(&tx, operation)?;
         tx.commit().map_err(sql_error)?;
         drop(conn);
+        if signed_out {
+            crate::auth::sessions::changed();
+        }
         if merged > 0 {
             crate::bus::schema_registry::bump_generation();
         }
@@ -343,13 +349,17 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     // descriptor alone, so they keep the old behaviour.
     let mut authorized = true;
     let mut organization_deleted = false;
+    let mut signed_out = false;
     let rows = match descriptor.kind {
         CoreSyncResourceKind::Organization => {
             let rows = apply_organization(&tx, operation)?;
             organization_deleted = apply_organization_deletion(&tx, operation)?;
             rows
         }
-        CoreSyncResourceKind::UserAccount => apply_user_account(&tx, operation)?,
+        CoreSyncResourceKind::UserAccount => {
+            signed_out = end_sign_ins(&tx, operation)?;
+            apply_user_account(&tx, operation)?
+        }
         CoreSyncResourceKind::UserGroup => apply_user_group(&tx, operation)?,
         CoreSyncResourceKind::GroupMember => apply_group_member(&tx, operation)?,
         CoreSyncResourceKind::Role => apply_role(&tx, operation)?,
@@ -583,6 +593,9 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
 
     if organization_deleted {
         crate::services::org::erasure::organization_deleted(&operation.body.resource_id);
+    }
+    if signed_out {
+        crate::auth::sessions::changed();
     }
     // A change of rights made on another node ends what this one has cached the
     // way a local one does.
@@ -1669,6 +1682,22 @@ fn apply_organization_deletion(
             .map_err(failed)?;
     }
     Ok(deleted)
+}
+
+/// Ends on this node the sign-ins an operation takes from its account: with a new
+/// password, a block or a deletion. `true` when it took any. A change made on
+/// this node has ended them itself, all but the one it was made from.
+fn end_sign_ins(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> LedgerResult<bool> {
+    let body = &operation.body;
+    let ends = body.action == ActionType::Delete
+        || body.changed_fields.contains_key("password_changed")
+        || optional_present_bool(operation, "is_active")? == Some(false);
+    if !ends || APPLYING_OWN_OPERATION.with(|flag| flag.get()) {
+        return Ok(false);
+    }
+    let at_ms = body.hlc_timestamp.wall_time_ms;
+    crate::auth::sessions::end_older(tx, &body.resource_id, at_ms).map_err(sql_error)?;
+    Ok(true)
 }
 
 fn apply_user_account(
@@ -14740,6 +14769,43 @@ mod tests {
         )
     }
 
+    /// A new password and a block end the sign-ins on every node, also on one
+    /// that has changed the account since; another name ends none.
+    #[test]
+    fn what_an_account_loses_on_one_node_ends_its_sign_ins_on_another() {
+        use crate::auth::sessions;
+        let new_node = || crate::db::init(std::path::Path::new(":memory:")).unwrap();
+        let (a, b) = (new_node(), new_node());
+        let id = leaver(&a, "hash");
+        deliver(sent_by(&a, "node-a"), &b);
+        let sign_in = || {
+            let account = repository::get_user_account_by_id(&b, &id).unwrap();
+            sessions::open(&b, &account.unwrap(), "secret", 1).unwrap()
+        };
+        let stands = |token: &str| sessions::claims(&b, token, "secret").is_some();
+        let edit = |node: &crate::db::DbPool, name: &str, active: bool| {
+            repository::update_user_account(node, &id, name, "leaver@x.io", active).unwrap()
+        };
+
+        let first = sign_in();
+        edit(&a, "Renamed", true);
+        deliver(sent_by(&a, "node-a"), &b);
+        assert!(stands(&first), "another name");
+
+        repository::update_user_account_password(&a, &id, "new", None).unwrap();
+        let new_password = sent_by(&a, "node-a");
+        edit(&b, "Renamed later", true);
+        sent_by(&b, "node-b");
+        deliver(new_password, &b);
+        assert!(!stands(&first), "a new password");
+
+        let second = sign_in();
+        assert!(stands(&second));
+        edit(&a, "Leaver", false);
+        deliver(sent_by(&a, "node-a"), &b);
+        assert!(!stands(&second), "a block");
+    }
+
     /// Review of N3, U1: an account the donor deleted goes with the baseline
     /// from the node that still had it, and with it its membership. The next
     /// baseline that node gives does not bring the account to a third node, so
@@ -14753,7 +14819,7 @@ mod tests {
         deliver(sent_by(&a, "node-a"), &b);
         // An account that came with an operation has no password here. One
         // that came with a baseline has it, and so does this one now.
-        repository::update_user_account_password(&b, &id, &password).unwrap();
+        repository::update_user_account_password(&b, &id, &password, None).unwrap();
         let signs_in = |node: &crate::db::DbPool| {
             let signed = repository::verify_user_account_password(node, "leaver", "secret");
             signed.unwrap().is_some()

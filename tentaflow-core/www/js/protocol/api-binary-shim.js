@@ -14,6 +14,7 @@ import {
   SESSION_STORAGE_KEY, dropSessionToken, followStoredToken, keepSessionToken, sessionToken, tokenExpired, tokenSubject,
 } from './session-token.js';
 import { inWords } from './missing-right.js';
+import { holdPresence } from '../lib/idle/presence.js';
 import { I18n } from '../i18n.js';
 
 // Deadline for a whole call through the shim, not just for its round trip. The
@@ -23,6 +24,12 @@ import { I18n } from '../i18n.js';
 // call, applied here, is what makes "every request settles" true for all of
 // them instead of for the ones that got as far as the socket.
 const CALL_DEADLINE_MS = 30_000;
+
+// Streams that bring an answer the person asked for: until it ends they are here, waiting.
+const ANSWERS = new Set([
+  'chatStreamRequest', 'flowInvokeRequest', 'agentRunEventsSubscribeRequest', 'projectStudioChatStreamRequest',
+  'projectStudioTryRunStartRequest', 'projectStudioCodeAssistRequest', 'projectStudioRunAutoStreamRequest',
+]);
 
 /** Rejects `promise` if it has not settled within `timeoutMs`. */
 function withDeadline(promise, timeoutMs, what) {
@@ -265,10 +272,13 @@ export const ApiBinary = {
     }
     const frame = codec.encode[kind](correlationId, payload, sequence);
 
+    const answered = ANSWERS.has(kind) ? holdPresence() : () => {};
     const removeListener = client.subscribe(correlationId, ({ envelope, body }) => {
       if (envelope.isError) {
+        answered();
         onError?.(body);
       } else if (envelope.isStreamEnd) {
+        answered();
         onEnd?.(body);
       } else {
         onChunk?.(body);
@@ -287,6 +297,7 @@ export const ApiBinary = {
     // cancellation purely on correlation id, so an empty id here is fine.
     let closed = false;
     return () => {
+      answered();
       removeListener();
       if (closed) return;
       closed = true;

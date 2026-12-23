@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "Could not start the TentaGraf build"
   },
   "title": "TentaFlow - Dashboard",
+  "idle": {
+    "title": "Are you still here?",
+    "nobody": "Nobody has done anything here for {count} {count|minute|minutes}.",
+    "left": "We will sign you out in {count} {count|second|seconds}.",
+    "unsaved": "Unsaved changes will be lost.",
+    "stay": "I am here",
+    "end": "Sign out now"
+  },
   "login": {
     "back_to_login": "Back to sign in",
     "current_password": "Current password",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Wrong username or password. Check them and try again.",
     "error_current_password": "The current password does not match. Type it again.",
     "error_too_many": "Too many sign-in attempts. Wait a minute and try again.",
-    "error_account_off": "This account is turned off. Ask an administrator to turn it on."
+    "error_account_off": "This account is turned off. Ask an administrator to turn it on.",
+    "idle_end": "We signed you out because nobody did anything here for {count} {count|minute|minutes}. Sign in again."
   },
   "nav": {
     "home": "Home",
@@ -5126,7 +5135,8 @@
       "s3_key_on": "S3 key switched on",
       "owner_change": "Owner changed",
       "file_described": "File description changed",
-      "file_fields": "Description fields of a bucket changed"
+      "file_fields": "Description fields of a bucket changed",
+      "idle_end": "Signed out after inactivity"
     },
     "reason": {
       "wrong_password": "wrong password",
@@ -6580,6 +6590,18 @@
       "whole_module": "Whole module",
       "each_right": "All rights of the module ({n})",
       "follow_all": "Models and flows not shown here follow the “All” row. To see them, pick a kind or type a name."
+    },
+    "tab_signin": "Signing in",
+    "signin": {
+      "idle_title": "Sign-out after inactivity",
+      "idle_sub": "Protects an account when somebody walks away from a running computer.",
+      "idle_label": "Sign out when nobody does anything for",
+      "idle_hint": "A voice conversation, a meeting and waiting for the answer of a model do not count as inactivity.",
+      "never": "Never",
+      "minutes": "{count} {count|minute|minutes}",
+      "hours": "{count} {count|hour|hours}",
+      "save": "Save changes",
+      "saved": "Saved. The new time applies at once, on all nodes."
     }
   },
   "member_access": {

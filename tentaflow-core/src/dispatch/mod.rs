@@ -303,7 +303,10 @@ fn check_account(
             | MessageBody::AuthPasswordChangeRequest { .. }
             | MessageBody::MetaHeartbeat { .. }
             | MessageBody::MetaSchemaVersionCheck { .. }
-            | MessageBody::IamBody(tentaflow_protocol::IamPayload::ReqLogout)
+            | MessageBody::IamBody(
+                tentaflow_protocol::IamPayload::ReqLogout
+                    | tentaflow_protocol::IamPayload::ReqSessionActivity { .. }
+            )
     ) {
         return Ok(None);
     }
@@ -1785,6 +1788,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 "IamRemoveOrganizationMemberRequest"
             }
             tentaflow_protocol::IamPayload::ReqLogout => "IamLogoutRequest",
+            tentaflow_protocol::IamPayload::ReqSessionActivity { .. } => {
+                "IamSessionActivityRequest"
+            }
+            tentaflow_protocol::IamPayload::ResSessionActivity { .. } => {
+                "IamSessionActivityResponse"
+            }
         },
         MessageBody::AuditLogListRequestBody(_) => "AuditLogListRequest",
         MessageBody::AuditLogListResponseBody(_) => "AuditLogListResponse",

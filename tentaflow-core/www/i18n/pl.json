@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "Nie udało się uruchomić budowy TentaGrafu"
   },
   "title": "TentaFlow - Dashboard",
+  "idle": {
+    "title": "Czy nadal tu jesteś?",
+    "nobody": "Od {count} {count|minuty|minut|minut} nikt nic tu nie robił.",
+    "left": "Wylogujemy Cię za {count} {count|sekundę|sekundy|sekund}.",
+    "unsaved": "Niezapisane zmiany przepadną.",
+    "stay": "Zostaję",
+    "end": "Wyloguj teraz"
+  },
   "login": {
     "back_to_login": "Wróć do logowania",
     "current_password": "Obecne hasło",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Zły login albo hasło. Sprawdź je i spróbuj ponownie.",
     "error_current_password": "Obecne hasło się nie zgadza. Wpisz je jeszcze raz.",
     "error_too_many": "Za dużo prób logowania. Odczekaj minutę i spróbuj ponownie.",
-    "error_account_off": "To konto jest wyłączone. Poproś administratora, aby je włączył."
+    "error_account_off": "To konto jest wyłączone. Poproś administratora, aby je włączył.",
+    "idle_end": "Wylogowaliśmy Cię, bo przez {count} {count|minutę|minuty|minut} nikt nic tu nie robił. Zaloguj się ponownie."
   },
   "nav": {
     "home": "Strona główna",
@@ -5188,7 +5197,8 @@
       "s3_key_on": "Włączenie klucza S3",
       "owner_change": "Zmiana właściciela",
       "file_described": "Zmiana opisu pliku",
-      "file_fields": "Zmiana pól opisu plików w buckecie"
+      "file_fields": "Zmiana pól opisu plików w buckecie",
+      "idle_end": "Wylogowanie po bezczynności"
     },
     "reason": {
       "wrong_password": "złe hasło",
@@ -6642,6 +6652,18 @@
       "whole_module": "Cały moduł",
       "each_right": "Wszystkie prawa modułu ({n})",
       "follow_all": "Modele i przepływy, których tu nie widać, działają tak jak wiersz „Wszystkie”. Żeby je zobaczyć, wybierz rodzaj albo wpisz nazwę."
+    },
+    "tab_signin": "Logowanie",
+    "signin": {
+      "idle_title": "Wylogowanie po bezczynności",
+      "idle_sub": "Chroni konto, gdy ktoś odejdzie od włączonego komputera.",
+      "idle_label": "Wyloguj, gdy nikt nic nie robi przez",
+      "idle_hint": "Rozmowa głosowa, spotkanie i czekanie na odpowiedź modelu nie liczą się jako bezczynność.",
+      "never": "Nigdy",
+      "minutes": "{count} {count|minutę|minuty|minut}",
+      "hours": "{count} {count|godzinę|godziny|godzin}",
+      "save": "Zapisz zmiany",
+      "saved": "Zapisano. Nowy czas obowiązuje od razu, na wszystkich węzłach."
     }
   },
   "member_access": {

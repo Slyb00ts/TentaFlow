@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "Impossible de lancer la construction de TentaGraf"
   },
   "title": "TentaFlow",
+  "idle": {
+    "title": "Êtes-vous toujours là ?",
+    "nobody": "Personne n'a rien fait ici depuis {count} {count|minute|minutes}.",
+    "left": "Nous vous déconnecterons dans {count} {count|seconde|secondes}.",
+    "unsaved": "Les modifications non enregistrées seront perdues.",
+    "stay": "Je reste",
+    "end": "Se déconnecter maintenant"
+  },
   "login": {
     "back_to_login": "Retour à la connexion",
     "current_password": "Mot de passe actuel",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Identifiant ou mot de passe incorrect. Vérifiez-les et réessayez.",
     "error_current_password": "Le mot de passe actuel ne correspond pas. Saisissez-le à nouveau.",
     "error_too_many": "Trop de tentatives de connexion. Attendez une minute et réessayez.",
-    "error_account_off": "Ce compte est désactivé. Demandez à un administrateur de l’activer."
+    "error_account_off": "Ce compte est désactivé. Demandez à un administrateur de l’activer.",
+    "idle_end": "Nous vous avons déconnecté, car personne n'a rien fait ici pendant {count} {count|minute|minutes}. Reconnectez-vous."
   },
   "nav": {
     "home": "Accueil",
@@ -5341,7 +5350,8 @@
       "s3_key_on": "Clé S3 activée",
       "owner_change": "Propriétaire modifié",
       "file_described": "Description d'un fichier modifiée",
-      "file_fields": "Champs de description d'un bucket modifiés"
+      "file_fields": "Champs de description d'un bucket modifiés",
+      "idle_end": "Déconnexion pour inactivité"
     },
     "reason": {
       "wrong_password": "mauvais mot de passe",
@@ -6795,6 +6805,18 @@
       "whole_module": "Module entier",
       "each_right": "Tous les droits du module ({n})",
       "follow_all": "Les modèles et les flux absents d’ici suivent la ligne « Tous ». Pour les voir, choisissez un type ou tapez un nom."
+    },
+    "tab_signin": "Connexion",
+    "signin": {
+      "idle_title": "Déconnexion en cas d'inactivité",
+      "idle_sub": "Protège le compte quand quelqu'un s'éloigne d'un ordinateur allumé.",
+      "idle_label": "Déconnecter si personne ne fait rien pendant",
+      "idle_hint": "Une conversation vocale, une réunion et l'attente de la réponse d'un modèle ne comptent pas comme inactivité.",
+      "never": "Jamais",
+      "minutes": "{count} {count|minute|minutes}",
+      "hours": "{count} {count|heure|heures}",
+      "save": "Enregistrer les modifications",
+      "saved": "Enregistré. La nouvelle durée s'applique aussitôt, sur tous les nœuds."
     }
   },
   "member_access": {

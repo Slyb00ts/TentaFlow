@@ -528,6 +528,7 @@ export const requests = {
   encodeIamClearPermissionRequest: (resourceType, resourceId, subjectType, subjectId) => encode('IamBody', 'ReqClearPermission', { resource_type: resourceType, resource_id: resourceId, subject_type: subjectType, subject_id: subjectId }),
   encodeIamListPermsForResourceRequest: (resourceType, resourceId) => encode('IamBody', 'ReqListPermsForResource', { resource_type: resourceType, resource_id: resourceId }),
   encodeIamSubjectRightsRequest: (subjectType, subjectId) => encode('IamBody', 'ReqSubjectRights', { subject_type: subjectType, subject_id: subjectId }),
+  encodeIamSessionActivityRequest: (idleMs) => encode('IamBody', 'ReqSessionActivity', { idle_ms: idleMs }),
   encodeIamListPermsForSubjectRequest: (subjectType, subjectId) => encode('IamBody', 'ReqListPermsForSubject', { subject_type: subjectType, subject_id: subjectId }),
   encodeAppsListRequest: () => encode('AddonUiBody', 'ReqAppsList', {}),
   encodeNetworkInterfacesListRequest: () => encode('NetworkBody', 'ReqInterfacesList', {}),

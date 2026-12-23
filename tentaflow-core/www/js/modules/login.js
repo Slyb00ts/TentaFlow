@@ -11,6 +11,7 @@ import { byId, escapeHtml } from '/js/utils.js';
 import { I18n, SUPPORTED_LANGS } from '/js/i18n.js';
 import FaceBackground from '/js/modules/faceBackground.js';
 import { Sfx } from '/js/lib/sfx.js';
+import { forgetIdleEnd, idleEndMinutes } from '/js/lib/idle/presence.js';
 
 /** What the person reads when the server lets nobody in. */
 function refusalText(err, passwordRotation) {
@@ -19,6 +20,12 @@ function refusalText(err, passwordRotation) {
   if (err?.code !== 'AuthRequired') return message || I18n.t('common.error');
   if (message.includes('disabled')) return I18n.t('login.error_account_off');
   return I18n.t(passwordRotation ? 'login.error_current_password' : 'login.error_credentials');
+}
+
+/** Why somebody who did not sign out is here again. */
+function whyHereHtml() {
+  const minutes = idleEndMinutes();
+  return minutes ? `<p class="perm-header-hint" id="login-why" role="status">${escapeHtml(I18n.t('login.idle_end', { count: minutes }))}</p>` : '';
 }
 
 const LoginScreen = {
@@ -51,6 +58,7 @@ const LoginScreen = {
             <tf-button id="login-submit" variant="primary" size="md" type="submit" label="${escapeHtml(I18n.t(passwordRotation ? 'login.change_password' : 'login.submit'))}"></tf-button>
             ${passwordRotation ? `<tf-button id="login-back" variant="ghost" label="${escapeHtml(I18n.t('login.back_to_login'))}"></tf-button>` : ''}
             <div id="login-error" class="tf-error-text" style="display: none;"></div>
+            ${whyHereHtml()}
           </form>
         </div>
       </div>
@@ -99,6 +107,7 @@ const LoginScreen = {
         }
         const result = await ApiBinary.action('authLoginRequest', { username, password: passwordRotation ? newPassword : password });
         if (result._variant === 'AuthLoginResponseBody' && result.jwt) {
+          forgetIdleEnd();
           await ApiBinary.setJwt(result.jwt);
           if (result.mustChangePassword) {
             onSuccess();
@@ -120,6 +129,7 @@ const LoginScreen = {
       } catch (err) {
         errorEl.textContent = refusalText(err, passwordRotation);
         errorEl.style.display = 'block';
+        byId('login-why')?.remove();
         submitBtn.removeAttribute('disabled');
         submitBtn.setAttribute('label', I18n.t(passwordRotation ? 'login.change_password' : 'login.submit'));
         FaceBackground.shakeHead();

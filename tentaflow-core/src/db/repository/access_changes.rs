@@ -345,7 +345,7 @@ pub fn delete_user(pool: &DbPool, by: By<'_>, id: &str) -> Result<()> {
 
 pub fn reset_password(pool: &DbPool, by: By<'_>, id: &str, password_hash: &str) -> Result<()> {
     with_writer_tx(pool, |tx| {
-        if !super::update_user_account_password_tx(tx, id, password_hash)? {
+        if !super::update_user_account_password_tx(tx, id, password_hash, None)? {
             return Err(NotThere("user").into());
         }
         by.log(
@@ -354,7 +354,9 @@ pub fn reset_password(pool: &DbPool, by: By<'_>, id: &str, password_hash: &str) 
             &format!("user:{id}"),
             json!({ "username": username(tx, id)? }),
         )
-    })
+    })?;
+    crate::auth::sessions::changed();
+    Ok(())
 }
 
 pub fn create_group(pool: &DbPool, by: By<'_>, name: &str, description: &str) -> Result<String> {

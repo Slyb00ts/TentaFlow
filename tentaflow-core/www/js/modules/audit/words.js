@@ -17,6 +17,7 @@ const t = (key, vars) => I18n.t(`audit.${key}`, vars);
 const WHAT = {
   'user.login': 'login',
   'user.logout': 'logout',
+  'user.logout_idle': 'idle_end',
   'user.login_failed': 'login_failed',
   'user.password_change': 'password_change',
   'sso.login': 'sso_login',

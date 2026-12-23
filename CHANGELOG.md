@@ -140,6 +140,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Tworzenie konta przez protokół (`IamCreateUserRequest`) przyjmuje w polu
   `role` klucz gotowej roli albo pusty tekst. Dawne wartości `admin`,
   `power_user` i `user` są odrzucane.
+- Migracja v256 (`login_sessions`) zapisuje logowania na serwerze. Po
+  aktualizacji każdy loguje się jeszcze raz. Kluczy API i kont usług to nie
+  dotyczy.
 
 ### Sieć i certyfikat
 
@@ -403,6 +406,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   i dacie. Na początku nie pokazuje tego, co moduły robią same dla siebie, na
   przykład zapytań do ich baz; filtr „Wszystkie, także techniczne” to włącza.
   Zapis tego samego prawa drugi raz nie tworzy wpisu.
+- Komputer, przy którym nikogo nie ma, wylogowuje się sam. Czas ustawia
+  administrator w „Użytkownikach” na karcie „Logowanie”. Nowa instalacja zaczyna
+  od 30 minut, istniejąca ma to wyłączone. Minutę wcześniej pojawia się pytanie
+  „Czy nadal tu jesteś?”. Praca w innej karcie, rozmowa głosowa, spotkanie
+  i czekanie na odpowiedź modelu liczą się jako obecność, a odświeżanie strony
+  w tle nie. Po wylogowaniu ze strony znika wszystko, co na niej było.
+- Sesję kończy serwer, nie tylko strona. Wylogowanie, nowe hasło, wyłączenie
+  i usunięcie konta działają od razu, także na otwartych połączeniach i na
+  sparowanych węzłach. Wcześniej token działał do końca swojej ważności.
 - Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
   administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor

@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "TentaGraf-Aufbau konnte nicht gestartet werden"
   },
   "title": "TentaFlow",
+  "idle": {
+    "title": "Sind Sie noch da?",
+    "nobody": "Seit {count} {count|Minute|Minuten} hat hier niemand etwas getan.",
+    "left": "Wir melden Sie in {count} {count|Sekunde|Sekunden} ab.",
+    "unsaved": "Nicht gespeicherte Änderungen gehen verloren.",
+    "stay": "Ich bin da",
+    "end": "Jetzt abmelden"
+  },
   "login": {
     "back_to_login": "Zurück zur Anmeldung",
     "current_password": "Aktuelles Passwort",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Falscher Benutzername oder falsches Passwort. Prüfen Sie beides und versuchen Sie es erneut.",
     "error_current_password": "Das aktuelle Passwort stimmt nicht. Geben Sie es noch einmal ein.",
     "error_too_many": "Zu viele Anmeldeversuche. Warten Sie eine Minute und versuchen Sie es erneut.",
-    "error_account_off": "Dieses Konto ist deaktiviert. Bitten Sie einen Administrator, es zu aktivieren."
+    "error_account_off": "Dieses Konto ist deaktiviert. Bitten Sie einen Administrator, es zu aktivieren.",
+    "idle_end": "Wir haben Sie abgemeldet, weil hier {count} {count|Minute|Minuten} lang niemand etwas getan hat. Melden Sie sich wieder an."
   },
   "nav": {
     "home": "Startseite",
@@ -5341,7 +5350,8 @@
       "s3_key_on": "S3-Schlüssel eingeschaltet",
       "owner_change": "Eigentümer geändert",
       "file_described": "Beschreibung einer Datei geändert",
-      "file_fields": "Beschreibungsfelder eines Buckets geändert"
+      "file_fields": "Beschreibungsfelder eines Buckets geändert",
+      "idle_end": "Abmeldung bei Untätigkeit"
     },
     "reason": {
       "wrong_password": "falsches Passwort",
@@ -6795,6 +6805,18 @@
       "whole_module": "Ganzes Modul",
       "each_right": "Alle Rechte des Moduls ({n})",
       "follow_all": "Modelle und Abläufe, die hier fehlen, folgen der Zeile „Alle“. Um sie zu sehen, wählen Sie eine Art oder geben Sie einen Namen ein."
+    },
+    "tab_signin": "Anmeldung",
+    "signin": {
+      "idle_title": "Abmeldung bei Untätigkeit",
+      "idle_sub": "Schützt das Konto, wenn jemand von einem laufenden Computer weggeht.",
+      "idle_label": "Abmelden, wenn niemand etwas tut seit",
+      "idle_hint": "Ein Sprachgespräch, eine Besprechung und das Warten auf die Antwort eines Modells zählen nicht als Untätigkeit.",
+      "never": "Nie",
+      "minutes": "{count} {count|Minute|Minuten}",
+      "hours": "{count} {count|Stunde|Stunden}",
+      "save": "Änderungen speichern",
+      "saved": "Gespeichert. Die neue Zeit gilt sofort, auf allen Knoten."
     }
   },
   "member_access": {

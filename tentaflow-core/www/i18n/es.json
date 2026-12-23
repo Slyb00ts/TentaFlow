@@ -2233,6 +2233,14 @@
     "tentagraf_build_error": "No se pudo iniciar la construcción de TentaGraf"
   },
   "title": "TentaFlow",
+  "idle": {
+    "title": "¿Sigue aquí?",
+    "nobody": "Hace {count} {count|minuto|minutos} que nadie hace nada aquí.",
+    "left": "Cerraremos su sesión en {count} {count|segundo|segundos}.",
+    "unsaved": "Los cambios sin guardar se perderán.",
+    "stay": "Sigo aquí",
+    "end": "Cerrar sesión ahora"
+  },
   "login": {
     "back_to_login": "Volver al inicio de sesión",
     "current_password": "Contraseña actual",
@@ -2251,7 +2259,8 @@
     "error_credentials": "Usuario o contraseña incorrectos. Compruébalos e inténtalo de nuevo.",
     "error_current_password": "La contraseña actual no coincide. Escríbela otra vez.",
     "error_too_many": "Demasiados intentos de inicio de sesión. Espera un minuto e inténtalo de nuevo.",
-    "error_account_off": "Esta cuenta está desactivada. Pide a un administrador que la active."
+    "error_account_off": "Esta cuenta está desactivada. Pide a un administrador que la active.",
+    "idle_end": "Cerramos su sesión porque nadie hizo nada aquí durante {count} {count|minuto|minutos}. Inicie sesión de nuevo."
   },
   "nav": {
     "home": "Inicio",
@@ -5341,7 +5350,8 @@
       "s3_key_on": "Clave S3 activada",
       "owner_change": "Propietario cambiado",
       "file_described": "Descripción de un archivo cambiada",
-      "file_fields": "Campos de descripción de un bucket cambiados"
+      "file_fields": "Campos de descripción de un bucket cambiados",
+      "idle_end": "Cierre de sesión por inactividad"
     },
     "reason": {
       "wrong_password": "contraseña incorrecta",
@@ -6795,6 +6805,18 @@
       "whole_module": "Todo el módulo",
       "each_right": "Todos los permisos del módulo ({n})",
       "follow_all": "Los modelos y flujos que no aparecen aquí siguen la fila «Todos». Para verlos, elige un tipo o escribe un nombre."
+    },
+    "tab_signin": "Inicio de sesión",
+    "signin": {
+      "idle_title": "Cierre de sesión por inactividad",
+      "idle_sub": "Protege la cuenta cuando alguien se aleja de un ordenador encendido.",
+      "idle_label": "Cerrar la sesión si nadie hace nada durante",
+      "idle_hint": "Una conversación de voz, una reunión y la espera de la respuesta de un modelo no cuentan como inactividad.",
+      "never": "Nunca",
+      "minutes": "{count} {count|minuto|minutos}",
+      "hours": "{count} {count|hora|horas}",
+      "save": "Guardar cambios",
+      "saved": "Guardado. El nuevo tiempo se aplica enseguida, en todos los nodos."
     }
   },
   "member_access": {
