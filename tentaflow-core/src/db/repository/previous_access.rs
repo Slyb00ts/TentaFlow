@@ -35,7 +35,7 @@ use std::collections::BTreeMap;
 
 pub const GROUP_ID: &str = "00000000-0000-4000-8000-000000000002";
 const NAME: &str = "Dotychczasowy dostęp";
-const DESCRIPTION: &str = "Wszystkie modele, aliasy, przepływy i tematy, jak przed \
+const DESCRIPTION: &str = "Wszystkie modele, aliasy, przepływy i topiki, jak przed \
      wprowadzeniem uprawnień wpisywanych wprost. Osobę, która dostała rolę, można stąd usunąć.";
 
 /// The kinds of resources that were open without an entry.
