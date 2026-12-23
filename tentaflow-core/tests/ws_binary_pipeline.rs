@@ -32,12 +32,25 @@ fn server_handle(request_bytes: &[u8], session: SessionAuth) -> Vec<u8> {
 
     let body = tentaflow_protocol::cbor::decode::<MessageBody>(&env.body).expect("decode body");
 
+    let state = tentaflow_core::dispatch::state::AppState::for_test();
+    // A session is of an account; without one it is refused before its role.
+    if let SessionAuth::UserSession { user_id, .. } = &session {
+        state
+            .db
+            .write()
+            .unwrap()
+            .execute(
+                "INSERT INTO user_accounts (id, username, password_hash) VALUES (?1, 'ada', 'x')",
+                [uuid::Uuid::from_bytes(*user_id).to_string()],
+            )
+            .unwrap();
+    }
     let ctx = HandlerContext {
         session,
         correlation_id: env.correlation_id,
         connection_id: 0,
         resume_secret: None,
-        state: tentaflow_core::dispatch::state::AppState::for_test(),
+        state,
         origin: tentaflow_core::dispatch::RequestOrigin::Local,
         org_context: None,
     };
