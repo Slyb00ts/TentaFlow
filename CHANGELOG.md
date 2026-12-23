@@ -120,8 +120,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Dodatek zainstalowany w wersji 0.6.0-beta nie uruchomi się po aktualizacji,
   dopóki nie klikniesz „Aktualizuj” na jego karcie w „Addons”. Własny dodatek
   z pliku ZIP zbuduj najpierw jeszcze raz z SDK tej wersji.
-- Migracja `external_services` dodaje listę usług zewnętrznych i zapis
-  czekania na ich wyniki. Jeśli przed TentaFlow stoi serwer pośredniczący,
+- Migracje `external_services` i `external_service_releases` dodają
+  listę usług zewnętrznych, zapis czekania na ich wyniki i zgody na wysyłanie do
+  nich treści po anonimizacji. Jeśli przed TentaFlow stoi serwer pośredniczący,
   przepuść przez niego `POST /v1/callbacks/`, gdy usługi mają same odsyłać wyniki.
 
 ### Sieć i certyfikat
@@ -319,6 +320,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   na błąd, a na wynik zleconego zadania może poczekać: pyta o stan albo dostaje
   wynik na jednorazowy adres `/v1/callbacks/…`. Krok procesu czeka także po
   restarcie serwera. Opis: `docs/USLUGI_ZEWNETRZNE.md`.
+- Osoba zarządzająca ochroną danych może pozwolić na wysyłanie treści po
+  anonimizacji do wybranej usługi zewnętrznej („Ochrona danych”, „Dodaj usługę
+  zewnętrzną”). Zgoda dotyczy jednej usługi pod jednym adresem, po zmianie adresu
+  przestaje działać, a jej wycofanie zatrzymuje także wywołania w toku.
 - „Wybierz z OpenAPI” w bloku „Wywołaj usługę” pokazuje listę wywołań z opisu
   usługi (OpenAPI 3.x albo Swagger 2.0, z adresu albo z pliku) i wypełnia blok:
   metodę, ścieżkę, pola z objaśnieniami i pola odpowiedzi dla kolejnych bloków.

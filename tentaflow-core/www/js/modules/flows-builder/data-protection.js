@@ -15,6 +15,8 @@ const SETTINGS = {
 };
 const KNOWN = new Set(Object.values(SETTINGS).flat());
 const RESTORE_SECONDS = 900;
+/// The lists that name the place each kind of release profile leads to.
+const PLACES = { bus: 'bus_instances', external_service: 'external_services' };
 
 const actionOf = (config) => (Object.hasOwn(SETTINGS, config.mode) ? config.mode : 'detect');
 const hint = (copy) => `<p class="fb-field-hint">${escapeHtml(copy)}</p>`;
@@ -34,6 +36,9 @@ export function protectionPatch(config, patch) {
     next.ttl_seconds = RESTORE_SECONDS;
   } else if (next.profile !== config.profile && !Object.hasOwn(patch, 'scope')) {
     Object.assign(next, { scope: undefined, target: undefined });
+  } else if (next.profile === 'external_service' && next.scope !== config.scope && !Object.hasOwn(patch, 'target')) {
+    // The approval is for the service at the address it has now.
+    next.target = loadedOptions('external_services')?.options?.find((option) => option.value === next.scope)?.address;
   }
   if (next.format !== 'json') Object.assign(next, { private_fields: undefined, public_fields: undefined });
   const changed = {};
@@ -71,7 +76,7 @@ export function protectionSources(config) {
   const action = actionOf(config);
   if (action === 'pseudonymize' && config.target) return ['model_ids'];
   if (action !== 'anonymize' || !config.scope) return [];
-  return config.profile === 'bus' ? ['release_profiles', 'bus_instances'] : ['release_profiles'];
+  return ['release_profiles', PLACES[config.profile]].filter(Boolean);
 }
 
 const chosen = (config) => loadedOptions('release_profiles')?.options
@@ -84,7 +89,7 @@ function ruleState(config, { rule, obstacle }) {
 }
 
 /** Where an anonymizing block releases data to, for someone who may not list the profiles too. */
-const destinationName = ({ profile, scope, target }) => (profile === 'bus' ? `${referenceName('bus_instances', scope)} · ${target}`
+const destinationName = ({ profile, scope, target }) => (PLACES[profile] ? `${referenceName(PLACES[profile], scope)} · ${target}`
   : `${label('kind_', 'ml_dataset')} · ${label('training_', target)}`);
 
 function releaseName(config) {
@@ -114,6 +119,12 @@ export function protectionSummary(config) {
 
 function byHand(config, field) {
   const bus = config.profile !== 'training';
+  if (config.profile === 'external_service') {
+    return field('profile', {}, true)
+      + field('scope', { title_key: 'governance.external_service', dynamic_enum: { source: 'external_services' } }, true)
+      + field('target', { title_key: 'governance.approved_address' }, true)
+      + field('purpose', {}, true);
+  }
   return field('profile', {}, true)
     + (bus ? field('scope', { title_key: 'governance.bus_instance', dynamic_enum: { source: 'bus_instances' } }, true)
       + field('target', { title_key: 'governance.topic', suggest: { source: 'bus_topics', of: 'scope' } }, true)
@@ -262,13 +273,24 @@ function topicMismatch(guard, receiver) {
   };
 }
 
+function serviceMismatch(guard, receiver) {
+  const { profile, scope, target } = guard.config;
+  const used = fixedSetting(receiver.config, 'service_id');
+  if (!scope || !target || !used || (profile === 'external_service' && used === scope)) return null;
+  return {
+    copy: 'flow_service_mismatch', used: referenceName('external_services', used), expected: destinationName(guard.config),
+    action: 'flow_use_service', patch: profile === 'external_service' ? { service_id: scope } : null,
+  };
+}
+
 const RECEIVERS = {
   llm: { action: 'pseudonymize', source: 'models', mismatch: modelMismatch },
   bus_publish: { action: 'anonymize', source: 'bus_instances', mismatch: topicMismatch },
+  external_service: { action: 'anonymize', source: 'external_services', mismatch: serviceMismatch },
 };
 
 /**
- * Protected data wired straight to a model or a topic other than the approved
+ * Protected data wired straight to a model, a topic or a service other than the approved
  * one, seen from the block `node` on either end of the cable. It only advises:
  * a value the caller or an expression gives at run time is never reported, and
  * the server decides on its own. `pending` lists the names still to be loaded.
@@ -279,7 +301,7 @@ export function protectionMismatches(node, graph, names) {
   for (const { guard, receiver } of directLinks(node, graph)) {
     const rule = RECEIVERS[receiver.type];
     if (!rule || rule.action !== actionOf(guard.config)) continue;
-    if (referencePending(rule.source)) pending.add(rule.source);
+    for (const source of [rule.source, PLACES[guard.config.profile]]) if (source && referencePending(source)) pending.add(source);
     const problem = rule.mismatch(guard, receiver);
     if (!problem) continue;
     const { copy, used, expected, action, patch } = problem;

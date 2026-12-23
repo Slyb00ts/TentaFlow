@@ -1030,6 +1030,90 @@ fn retiring_an_activity_disables_defaults_without_changing_past_evidence() {
     assert_eq!(rows[0].task_id, after);
 }
 
+#[test]
+fn a_consent_for_an_external_service_names_the_service_as_it_is_now() {
+    use tentaflow_protocol::compliance::ReleaseProfile;
+    let (db, _) = open();
+    let place = |address: &str| {
+        let config = serde_json::json!({"name": "Laboratorium", "base_url": address}).to_string();
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO external_services VALUES ('lab',?1,'rest',?2,NULL,1,1)",
+                params![ORG, config],
+            )
+            .unwrap();
+    };
+    db.write()
+        .unwrap()
+        .execute(
+            "UPDATE org_memberships SET role_id=(SELECT role_id FROM roles WHERE name='org_admin')
+             WHERE user_id='u'",
+            [],
+        )
+        .unwrap();
+    let scope = resolve_org_context(&db, "u", Some(ORG)).unwrap();
+    let rule = |service: &str, address: &str| ReleaseProfile {
+        destination: "external_service".into(),
+        scope: service.into(),
+        target: address.into(),
+        format: "text".into(),
+        private_fields: vec![],
+        public_fields: vec![],
+        purpose: "badania".into(),
+        recipient: "laboratorium".into(),
+        risk_assessment: "none".into(),
+        enabled: true,
+    };
+    let set = |revision, releases| {
+        execute(
+            &db,
+            &scope,
+            NODE,
+            DataAction::SetPolicy {
+                revision,
+                enforcement: "local".into(),
+                models: vec![],
+                releases,
+                purposes: vec![],
+            },
+        )
+    };
+    let refused = |answer: Result<DataResult>| {
+        assert!(
+            matches!(answer, Err(Error::Invalid("external service address"))),
+            "{answer:?}"
+        );
+    };
+    let (first, second) = ("https://lab.example.test/api", "https://nowy.example.test");
+    place(first);
+    refused(set(0, vec![rule("inna", first)]));
+    refused(set(0, vec![rule("lab", second)]));
+    set(0, vec![rule("lab", first)]).unwrap();
+    let approved = |address: &str| {
+        let conn = db.read().unwrap();
+        policy::release(&conn, ORG, "external_service", "lab", address)
+            .unwrap()
+            .is_some()
+    };
+    assert!(approved(first));
+
+    // The service moved. The former consent stays on the list and gives nothing at the new address.
+    place(second);
+    assert!(!approved(second));
+    set(1, vec![rule("lab", first), rule("lab", second)]).unwrap();
+    assert!(approved(second));
+    let DataResult::Policy { services, .. } =
+        execute(&db, &scope, NODE, DataAction::Policy).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        services,
+        [("lab".into(), "Laboratorium".into(), second.into())]
+    );
+}
+
 /// Older databases hold the entries the system prepared in force, with nobody
 /// responsible and no data named.
 #[test]

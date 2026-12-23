@@ -351,12 +351,13 @@ async function fetchOptions(source, category, load) {
     // an empty policy.
     const api = await connectData();
     if (!api.can('policy.manage')) throw Object.assign(new Error('policy.manage'), { forbidden: true });
-    const [{ releases, datasets }, buses] = await Promise.all([
+    const [{ releases, datasets, services }, buses] = await Promise.all([
       api.send('Policy'), load('bus_instances').catch(() => null),
     ]);
     const scopes = [...new Set(releases.filter((rule) => rule.destination === 'bus').map((rule) => rule.scope))];
     const names = new Map([
       ...datasets.map(([id, name]) => [id, named(name, 'dataset')]),
+      ...services.map(([id, name]) => [id, named(name, 'service')]),
       ...pickerRows('bus_instances', buses, scopes).map((bus) => [bus.value, bus.label]),
     ]);
     // The topics come from the lists the TentaBus blocks offer, so a profile and
@@ -367,6 +368,10 @@ async function fetchOptions(source, category, load) {
       .filter((scope) => buses?.some((bus) => bus.value === scope && !bus.inactive))
       .map(async (scope) => [scope, await load('bus_topics', scope).catch(() => [])])));
     const obstacle = (rule) => {
+      if (rule.destination === 'external_service') {
+        const [, , address] = services.find(([id]) => id === rule.scope) ?? [];
+        return address === rule.target ? null : { obstacle: address === undefined ? 'service_gone' : 'service_moved', disabled: true };
+      }
       if (rule.destination !== 'bus' || !buses) return null;
       const bus = buses.find((option) => option.value === rule.scope);
       if (!bus || bus.inactive) return { obstacle: bus ? 'instance_off' : 'instance_missing', disabled: true };
@@ -375,11 +380,14 @@ async function fetchOptions(source, category, load) {
     };
     return distinctOptions(releases.map((rule) => ({
       value: releaseKey(rule.destination, rule.scope, rule.target), inactive: !rule.enabled, rule, ...obstacle(rule),
-      label: `${names.get(rule.scope) ?? named('', 'dataset')} · ${rule.destination === 'bus' ? rule.target : label('training_', rule.target)}`,
+      label: `${names.get(rule.scope) ?? named('', PROFILE_PLACES[rule.destination])} · ${rule.destination === 'training' ? label('training_', rule.target) : rule.target}`,
     })));
   }
   return [];
 }
+
+/** What each kind of release profile names, in the words for a name nobody may see. */
+const PROFILE_PLACES = { bus: 'instance', external_service: 'service', training: 'dataset' };
 
 /** One release profile of the policy: a destination has at most one per place and target. */
 export const releaseKey = (destination, scope, target) => JSON.stringify([destination, scope, target]);

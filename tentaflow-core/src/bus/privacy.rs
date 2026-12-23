@@ -31,7 +31,7 @@ use tentaflow_protocol::{
 };
 
 /// Reasons the catalogue shows for a check of the whole content and of a part of it.
-pub(super) struct Extent {
+pub(crate) struct Extent {
     pub whole: &'static str,
     pub part: &'static str,
 }
@@ -72,7 +72,7 @@ fn call_correlation(ctx: &BusCallContext) -> Option<&str> {
 
 /// A random identifier holds no personal data, and the classifier can take its digits for an
 /// account number.
-pub(super) fn random_uuid(id: &str) -> bool {
+pub(crate) fn random_uuid(id: &str) -> bool {
     id.len() == 36
         && uuid::Uuid::parse_str(id).is_ok_and(|id| matches!(id.get_version_num(), 4 | 7))
 }
@@ -484,7 +484,7 @@ impl BusService {
 
 /// Runs a check over the content of `input` and records in the catalogue what it found. `whole`
 /// says that `work` reads all of the content unless it fails.
-pub(super) fn examined<T>(
+pub(crate) fn examined<T>(
     db: &DbPool,
     trace: &Trace,
     kind: &str,

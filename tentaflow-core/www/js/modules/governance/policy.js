@@ -19,7 +19,7 @@ import {
 const operations = [
   'chat', 'embeddings', 'rerank', 'knowledge.graph', 'speech.transcription', 'speech.synthesis', 'speech.activity', 'document.parse',
   'image.generate', 'service.call', 'benchmark', 'code.delegation', 'document.infer', 'document.summary', 'document_classification', 'ocr', 'detect', 'pseudonymize', 'anonymize',
-  'bus.anonymize', 'training.anonymize', 'training.rust', 'training.autogluon', 'training.llm',
+  'bus.anonymize', 'external_service.anonymize', 'training.anonymize', 'training.rust', 'training.autogluon', 'training.llm',
   'training.recognition', 'training.classifier', 'training.ocr', 'training.speech', 'mlstudio.evaluate',
   'distill.questions', 'distill.teacher', 'distill.rejected', 'vision.ocr', 'vision.detect',
   'vision.classify', 'vision.face', 'vision.emotion', 'vision.person', 'vision.pose',
@@ -57,6 +57,13 @@ class Directory {
   constructor(policy) {
     this.activities = new Map(policy.activities);
     this.datasets = new Map(policy.datasets);
+    this.externals = policy.services;
+  }
+
+  /// The external service of a rule as it is now: its name and address, nothing when it is gone.
+  external(row) {
+    const [, name, address] = this.externals.find(([id]) => id === row.scope) ?? [];
+    return { name, address };
   }
 
   services() {
@@ -316,25 +323,66 @@ function trainingTarget(host, row, { view, directory }) {
   return () => ({ scope: listed ? scope : value(host, 'scope'), target: value(host, 'target') });
 }
 
+/// A consent names a service and the address it has now. Both come from the list of services, so neither is typed.
+function serviceTarget(host, row, { directory }) {
+  const services = directory.externals;
+  if (!services.length) {
+    host.innerHTML = `<div class="dg-wide">${message(t('no_external_services'), 'warning')}</div>`;
+    return () => ({ scope: '', target: '' });
+  }
+  const chosen = services.find(([id]) => id === row.scope) ?? services[0];
+  host.innerHTML = `<div class="dg-wide">${select('scope', services.map(([id, name]) => [id, name]), chosen[0], 'external_service')}
+    <p class="dg-hint" data-address role="status"></p></div>`;
+  const address = () => services.find(([id]) => id === value(host, 'scope'))?.[2] ?? '';
+  const show = () => { host.querySelector('[data-address]').textContent = t('service_address', { address: address() }); };
+  field(host, 'scope').addEventListener('change', show);
+  show();
+  return () => ({ scope: value(host, 'scope'), target: address() });
+}
+
+/// What a release profile can lead to: how it is named, picked and which formats it takes.
+const destinations = {
+  bus: {
+    icon: 'bus', formats: ['text', 'json', 'xml', 'hl7v2'], pick: busTarget, id: 'instance_id',
+    name: async (row, directory) => `${await directory.busName(row.scope)} · ${row.target}`,
+  },
+  external_service: {
+    icon: 'globe', formats: ['text', 'json'], pick: serviceTarget, id: 'external_service_id',
+    name: (row, directory) => `${named(directory.external(row).name, 'service')} · ${row.target}`,
+    /// Why a saved consent gives nothing any more.
+    lapsed(row, directory) {
+      const { address } = directory.external(row);
+      if (address === undefined) return { state: 'service_gone', hint: t('service_gone_hint') };
+      return address === row.target ? null : { state: 'service_moved', hint: t('service_moved_hint', { address }) };
+    },
+  },
+  training: {
+    icon: 'database', formats: ['csv', 'jsonl'], pick: trainingTarget, id: 'dataset_id',
+    name: (row, directory) => `${datasetLabel(directory.datasets.get(row.scope))} · ${label('training_', row.target)}`,
+  },
+};
+
 const release = {
   /// A saved one is only ever switched off: without it the original would pass, so the server refuses its removal.
   kept: true,
   async describe(row, directory) {
-    const bus = row.destination === 'bus';
-    const place = bus ? row.scope && await directory.busName(row.scope) : row.scope && datasetLabel(directory.datasets.get(row.scope));
-    const target = row.target && (bus ? row.target : label('training_', row.target));
+    const { icon, name, lapsed } = destinations[row.destination];
+    const chosen = row.scope && row.target;
+    const lost = chosen && row.enabled && lapsed?.(row, directory);
     return {
-      icon: bus ? 'bus' : 'database',
-      name: row.scope && row.target ? `${place} · ${target}` : t('add_' + row.destination),
+      icon,
+      name: chosen ? await name(row, directory) : t('add_' + row.destination),
       detail: [row.recipient && t('for_recipient', { name: row.recipient }), row.purpose].filter(Boolean).join(' · '),
-      state: (row.format ? chip(formatName(row.format)) : '') + chip(t(row.enabled ? 'profile_on' : 'profile_off'), row.enabled ? 'ok' : 'neutral', row.enabled ? 'check' : 'ban'),
+      state: (row.format ? chip(formatName(row.format)) : '')
+        + (lost ? chip(t(lost.state), 'warn', 'alert') : chip(t(row.enabled ? 'profile_on' : 'profile_off'), row.enabled ? 'ok' : 'neutral', row.enabled ? 'check' : 'ban')),
     };
   },
   form(host, row, context, refresh) {
-    const bus = row.destination === 'bus';
-    const formats = bus ? ['text', 'json', 'xml', 'hl7v2'] : ['csv', 'jsonl'];
+    const { formats, pick, id, lapsed } = destinations[row.destination];
+    const lost = row.saved && lapsed?.(row, context.directory);
     host.innerHTML = `<tf-toggle data-enable label="${tr('allow_release')}" ${row.enabled ? 'checked' : ''}></tf-toggle>
       <p class="dg-hint" data-enable-hint role="status"></p>
+      ${lost ? message(lost.hint, 'warning') : ''}
       ${row.saved ? '' : '<div class="dg-fields" data-target></div>'}
       <div class="dg-fields">
         ${select('format', formats.map((v) => [v, formatName(v)]), row.format || formats[0])}
@@ -344,7 +392,7 @@ const release = {
       <div data-schema><div data-schema-hint></div>
         <div class="dg-fields">${area('privateFields', row.privateFields?.join('\n'), 65536)}
           ${area('publicFields', row.publicFields?.join('\n'), 65536)}</div></div>
-      ${row.saved ? technical([[bus ? 'instance_id' : 'dataset_id', row.scope]]) : ''}`;
+      ${row.saved ? technical([[id, row.scope]]) : ''}`;
     const toggle = host.querySelector('[data-enable]');
     const redraw = () => {
       host.querySelector('[data-enable-hint]').textContent = [
@@ -368,7 +416,7 @@ const release = {
       refresh();
     };
     const target = row.saved ? () => ({ scope: row.scope, target: row.target })
-      : (bus ? busTarget : trainingTarget)(host.querySelector('[data-target]'), row, context, picked);
+      : pick(host.querySelector('[data-target]'), row, context, picked);
     return () => {
       const format = value(host, 'format');
       const paths = (key) => format === 'text' ? [] : readLines(host, key);
@@ -459,7 +507,7 @@ function collection(context, key, initial, editor) {
     rule.item.scrollIntoView({ block: 'nearest' });
   };
   if (key === 'releases') {
-    for (const destination of ['bus', 'training']) on(view.host, 'add-' + destination, () => start({ destination, enabled: false }));
+    for (const destination of Object.keys(destinations)) on(view.host, 'add-' + destination, () => start({ destination, enabled: false }));
     const asked = view.state.release;
     if (asked) {
       // Opened from the place the rule protects. A new one is only prepared here: nothing is changed until the reader edits it.
@@ -487,7 +535,7 @@ export async function showPolicy(view) {
         <p class="dg-hint" data-mode role="status"></p></div>`)}
       ${group('models', add('models'))}
       ${group('purposes', view.can('jobs.write') ? add('purposes') : '')}
-      ${group('releases', add('bus') + add('training'))}
+      ${group('releases', Object.keys(destinations).map(add).join(''))}
       <div class="dg-save"><span class="dg-secondary">${e(t('policy_number', { n: policy.revision }))}</span>
         <div data-errors></div><div class="dg-actions">${btn('save_policy', 'save', 'primary')}</div></div></div>`;
   const detector = host.querySelector('[data-detector]');

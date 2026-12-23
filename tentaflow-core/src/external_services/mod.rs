@@ -8,12 +8,14 @@
 //   client.rs  one checked HTTP exchange
 //   oauth.rs   client credentials tokens, in memory
 //   openapi.rs the calls a service offers, from its OpenAPI description
+//   release.rs the consent under which anonymized content may go to a service
 //   waits.rs   answers a service sends later to a one-time address
 
 pub mod client;
 pub mod model;
 mod oauth;
 pub mod openapi;
+pub(crate) mod release;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]

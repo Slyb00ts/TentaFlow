@@ -1550,6 +1550,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             ),
         ),
         (260, "external_services", MigrationStep::Sql(EXTERNAL_SERVICES)),
+        (261, "external_service_releases", MigrationStep::Sql(EXTERNAL_SERVICE_RELEASES)),
     ]
 }
 
@@ -1602,6 +1603,27 @@ CREATE TABLE external_waits (
 );
 CREATE INDEX idx_external_waits_job ON external_waits(job_id);
 CREATE INDEX idx_external_waits_due ON external_waits(next_check_at_ms) WHERE state IN ('waiting', 'answered');
+"#;
+
+// external_service_releases - the policy may name an external service as a destination of
+// anonymized content. SQLite cannot widen a CHECK in place, so the table is written anew with
+// the same columns and rows; nothing refers to it.
+const EXTERNAL_SERVICE_RELEASES: &str = r#"
+CREATE TABLE compliance_releases_wider (
+    org_id TEXT NOT NULL REFERENCES organizations(org_id) ON DELETE CASCADE,
+    destination TEXT NOT NULL CHECK(destination IN ('bus','training','external_service')),
+    scope TEXT NOT NULL,
+    target TEXT NOT NULL,
+    profile TEXT NOT NULL CHECK(json_valid(profile)),
+    revision INTEGER NOT NULL,
+    actor_id TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(org_id,destination,scope,target)
+);
+INSERT INTO compliance_releases_wider (org_id,destination,scope,target,profile,revision,actor_id,updated_at)
+    SELECT org_id,destination,scope,target,profile,revision,actor_id,updated_at FROM compliance_releases;
+DROP TABLE compliance_releases;
+ALTER TABLE compliance_releases_wider RENAME TO compliance_releases;
 "#;
 
 // relay_from_config_file - the base schema used to write the public relay into every new database,
@@ -17125,6 +17147,7 @@ mod tests {
                 (251, "relay_from_config_file".into()),
                 (252, "drop_unused_tls_settings".into()),
                 (260, "external_services".into()),
+                (261, "external_service_releases".into()),
             ]
         );
         conn.execute(
@@ -17247,6 +17270,41 @@ mod tests {
         assert_eq!(audited(), first);
     }
 
+    #[test]
+    fn a_service_becomes_a_destination_and_the_former_rules_stay() {
+        let conn = Connection::open_in_memory().unwrap();
+        let widening = get_migrations()
+            .into_iter()
+            .find(|(_, name, _)| *name == "external_service_releases")
+            .unwrap()
+            .0;
+        run_ladder_up_to(&conn, widening - 1);
+        let add = |destination: &str| {
+            conn.execute(
+                "INSERT INTO compliance_releases(org_id,destination,scope,target,profile,revision,actor_id,updated_at)
+                 VALUES ('org-default',?1,'s','t','{\"enabled\":true}',4,'u','2026-01-01')",
+                [destination],
+            )
+        };
+        add("bus").unwrap();
+        add("external_service").unwrap_err();
+        run(&conn).unwrap();
+        add("external_service").unwrap();
+        add("elsewhere").unwrap_err();
+        let rules: Vec<(String, String, i64)> = conn
+            .prepare("SELECT destination,profile,revision FROM compliance_releases ORDER BY destination")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let profile = "{\"enabled\":true}".to_string();
+        assert_eq!(
+            rules,
+            [("bus".to_string(), profile.clone(), 4), ("external_service".to_string(), profile, 4)]
+        );
+    }
+
     /// The ladder has no gaps and a database at main's v179 upgrades to the head,
     /// applying exactly the org-structure and BPMN rungs after it.
     #[test]
@@ -17256,7 +17314,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 260);
+        assert_eq!(head, 261);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17277,7 +17335,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 74);
+        assert_eq!(applied_after_179.len(), 75);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17343,6 +17401,7 @@ mod tests {
         assert_eq!(applied_after_179[71], "relay_from_config_file");
         assert_eq!(applied_after_179[72], "drop_unused_tls_settings");
         assert_eq!(applied_after_179[73], "external_services");
+        assert_eq!(applied_after_179[74], "external_service_releases");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

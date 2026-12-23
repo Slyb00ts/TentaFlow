@@ -89,6 +89,36 @@ z restartem serwera. W procesie BPMN krok czeka do ustawionego limitu, najwyżej
   puste, z adresu logowania OAuth w „Ustawieniach”. Musi prowadzić do węzła, na
   którym działa przepływ.
 
+## Wysyłanie treści po anonimizacji
+
+Treść z bloku „Ochrona danych” w trybie anonimizacji wychodzi tylko tam, dokąd na to
+pozwala zgoda. Usługa zewnętrzna jest takim miejscem obok tematu TentaBus i treningu.
+
+1. Osoba zarządzająca ochroną danych otwiera „Ochronę danych”, zakładkę „Ustawienia”,
+   i w części „Anonimizacja przed udostępnieniem” wybiera „Dodaj usługę zewnętrzną”.
+   Wskazuje usługę z listy administratora, odbiorcę, cel i ocenę ryzyka. Adres wpisuje
+   się sam.
+2. Autor przepływu stawia blok „Ochrona danych” przed blokiem „Wywołaj usługę”
+   i wybiera ten profil.
+
+- Zgoda dotyczy jednej usługi pod jednym adresem. Inna usługa jej nie ma, a po zmianie
+  adresu przestaje działać i na liście widać „Adres się zmienił”. Powrót do dokładnie
+  tego samego adresu znów ją włącza.
+- Wycofanie zgody działa od razu: zatrzymuje też wywołanie, które czeka na wynik albo
+  na ponowienie.
+- Przed wysłaniem serwer jeszcze raz sprawdza całe wywołanie. W treści ukrywa to, co
+  zostało, a dane osobowe w ścieżce, parametrach albo nagłówkach zatrzymują wysyłkę.
+- Brak zgody, nieudany odczyt zasad albo niedostępne sprawdzanie danych zatrzymują
+  przepływ z powodem na ekranie. Wyjście „błąd” tego nie przejmuje.
+- Każda wysyłka jest w „Zdarzeniach” i w ewidencji ochrony danych pod nazwą
+  „Anonimizacja dla usługi zewnętrznej”, a w dzienniku jako
+  `external_service.send_anonymized`.
+- Odpowiedź usługi ma to samo ograniczenie co wysłana treść. Żeby wysłać ją dalej
+  gdzie indziej, postaw za blokiem kolejną „Ochronę danych”.
+- Zgoda nie zastępuje prawa do usługi. Nie wymusza też anonimizacji: przepływ bez bloku
+  „Ochrona danych” wysyła do usługi zwykłą treść, jeżeli jego użytkownik ma prawo do
+  usługi.
+
 ## Gdy coś się nie uda
 
 - **Nie wiadomo, czy usługa przyjęła wywołanie** (przerwane POST bez odpowiedzi):
@@ -101,5 +131,3 @@ z restartem serwera. W procesie BPMN krok czeka do ustawionego limitu, najwyżej
 ## Czego jeszcze nie ma
 
 - Certyfikat klienta (mTLS), SOAP i WSDL.
-- Wysłanie treści zanonimizowanej: polityka ochrony danych nie zna jeszcze takiego
-  celu, więc blok odmawia i mówi dlaczego.

@@ -27,7 +27,7 @@ const columns = {
   missing: [['main', 'operation', '23%'], ['actor', 'account', '20%'], ['model', 'model_id', '18%'], ['privacy', 'missing_what', '13%'], ['updated', 'time', '12%']],
 };
 const icons = { catalog: 'database', activity: 'list', breach: 'alert', jobs: 'brain', missing: 'check' };
-const types = ['project_file', 'project_attachment', 'project_url', 'bus_input', 'bus_records', 'ml_dataset', 'speech_sample', 'knowledge', 's3_object',
+const types = ['project_file', 'project_attachment', 'project_url', 'bus_input', 'bus_records', 'external_service_input', 'ml_dataset', 'speech_sample', 'knowledge', 's3_object',
   'direct_text', 'direct_answer', 'direct_image', 'direct_audio', 'direct_page', 'chat_file'];
 const lookups = ['actorId', 'assetId', 'modelId', 'modelVersion', 'kind', 'versionId'];
 const captions = { actorId: 'actor_id', assetId: 'asset', kind: 'origin', versionId: 'data_version' };

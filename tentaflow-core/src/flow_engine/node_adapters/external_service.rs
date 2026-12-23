@@ -14,6 +14,10 @@
 // `wait` is for a service that starts a job and has its result later: the block
 // asks for it (`poll`) or lets the service send it (`callback`). A flow waits
 // here; a process step hands the wait over to the process store (`Hold`).
+//
+// Content anonymized for a destination goes out only under a consent for this
+// service and address (`external_services::release`). A refusal stops the run: it
+// is no answer of the service, so it does not leave by `error`.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -26,6 +30,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::external_services::client::{self, Answer, Call, CallError};
+use crate::external_services::release::Consent;
 use crate::external_services::waits::{
     self, answer_value, fault_outcome, field, status_outcome, CallbackToken, Handover, Hold,
     Outcome, Plan, PollPlan,
@@ -35,7 +40,6 @@ use crate::flow_engine::dispatchers::SafeFailure;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::expr::{evaluate, flow_value_to_json, ExprScope};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortFailure, PortSpec};
-use crate::flow_engine::node_adapters::data_protection::authorize_delivery;
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::services::org::DEFAULT_ORG_ID;
 
@@ -308,7 +312,7 @@ struct Filled {
     path: Vec<(String, String)>,
     query: Vec<(String, String)>,
     headers: Vec<(String, String)>,
-    body: Option<(&'static str, Vec<u8>)>,
+    body: Option<Value>,
 }
 
 fn fill(settings: &Settings, scope: &ExprScope) -> Result<Filled> {
@@ -326,7 +330,7 @@ fn fill(settings: &Settings, scope: &ExprScope) -> Result<Filled> {
             }
             Ok(filled)
         };
-    let content = match settings.body_mode {
+    let body = match settings.body_mode {
         BodyMode::None => None,
         BodyMode::Payload => Some(flow_value_to_json(scope.payload)),
         BodyMode::Fields => {
@@ -335,29 +339,6 @@ fn fill(settings: &Settings, scope: &ExprScope) -> Result<Filled> {
                 put(&mut body, name, read("body field", name, expression)?)?;
             }
             Some(body)
-        }
-    };
-    let body = match (content, settings.body_format) {
-        (None, _) => None,
-        (Some(content), BodyFormat::Json) => {
-            Some(("application/json", serde_json::to_vec(&content)?))
-        }
-        (Some(Value::Object(fields)), BodyFormat::Form) => {
-            let mut form = url::form_urlencoded::Serializer::new(String::new());
-            for (name, value) in fields {
-                if let Some(text) = as_text(value) {
-                    form.append_pair(&name, &text);
-                }
-            }
-            Some((
-                "application/x-www-form-urlencoded",
-                form.finish().into_bytes(),
-            ))
-        }
-        (Some(_), BodyFormat::Form) => {
-            return Err(anyhow!(
-                "external_service: a form needs a message with named fields"
-            ));
         }
     };
     Ok(Filled {
@@ -385,10 +366,33 @@ fn put(body: &mut Value, name: &str, value: Value) -> Result<()> {
     Ok(())
 }
 
+/// The body as it goes over the wire, with its content type.
+fn encode(body: Value, format: BodyFormat) -> Result<(&'static str, Vec<u8>)> {
+    match (body, format) {
+        (body, BodyFormat::Json) => Ok(("application/json", serde_json::to_vec(&body)?)),
+        (Value::Object(fields), BodyFormat::Form) => {
+            let mut form = url::form_urlencoded::Serializer::new(String::new());
+            for (name, value) in fields {
+                if let Some(text) = as_text(value) {
+                    form.append_pair(&name, &text);
+                }
+            }
+            Ok((
+                "application/x-www-form-urlencoded",
+                form.finish().into_bytes(),
+            ))
+        }
+        (_, BodyFormat::Form) => Err(anyhow!(
+            "external_service: a form needs a message with named fields"
+        )),
+    }
+}
+
 fn build(
     service: &Service,
     settings: &Settings,
     filled: Filled,
+    body: Option<(&'static str, Vec<u8>)>,
 ) -> std::result::Result<Call, Outcome> {
     let mut url = client::join(&service.form.base_url, &settings.path, &filled.path)
         .map_err(fault_outcome)?;
@@ -396,7 +400,7 @@ fn build(
         url.query_pairs_mut().extend_pairs(&filled.query);
     }
     let mut headers = HeaderMap::new();
-    if let Some((kind, _)) = &filled.body {
+    if let Some((kind, _)) = &body {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind));
     }
     for (name, value) in &filled.headers {
@@ -415,7 +419,7 @@ fn build(
         method: filled.method,
         url,
         headers,
-        body: filled.body.map(|(_, body)| body),
+        body: body.map(|(_, body)| body),
         timeout: Duration::from_secs(settings.timeout_secs),
     })
 }
@@ -425,16 +429,18 @@ enum Called {
     Failed(CallError),
 }
 
-/// Makes the call, again after a passing failure when that is harmless and the
-/// run has time for it. The call ends shortly before the run would be cut off, so
+/// Makes the call, again after a passing failure when that is harmless, still
+/// allowed and the run has time for it. The call ends shortly before the run would be cut off, so
 /// the author reads that the service was slow and not that the run was stopped.
 async fn call_with_retries(
-    services: &ExternalServices,
-    service: &Service,
+    consent: &Consent<'_>,
     mut call: Call,
     retries: u32,
     deadline: Option<Instant>,
-) -> Called {
+) -> Result<Called> {
+    let Consent {
+        services, service, ..
+    } = consent;
     let timeout = call.timeout;
     let harmless = matches!(call.method, Method::GET | Method::HEAD)
         || call
@@ -448,6 +454,7 @@ async fn call_with_retries(
                 .min(left.saturating_sub(BEFORE_DEADLINE))
                 .max(BEFORE_DEADLINE);
         }
+        consent.check().await?;
         let result = services.call(service, &call).await;
         let asked_pause = match &result {
             Ok(answer) if matches!(answer.status.as_u16(), 429 | 502 | 503 | 504) => {
@@ -457,17 +464,17 @@ async fn call_with_retries(
                 fault: client::Fault::Network | client::Fault::Timeout | client::Fault::Protocol,
                 ..
             }) => None,
-            Ok(_) | Err(_) => return finish(result),
+            Ok(_) | Err(_) => return Ok(finish(result)),
         };
         if !harmless || attempt >= retries {
-            return finish(result);
+            return Ok(finish(result));
         }
         let pause = asked_pause
             .unwrap_or(Duration::from_secs(1 << attempt))
             .min(MAX_BACKOFF);
         if deadline.is_some_and(|deadline| Instant::now() + pause + 2 * BEFORE_DEADLINE >= deadline)
         {
-            return finish(result);
+            return Ok(finish(result));
         }
         attempt += 1;
         tracing::info!(service = %service.id, attempt, "external service: calling again after a passing failure");
@@ -526,13 +533,16 @@ impl ExternalServiceNodeAdapter {
     /// Makes the call and, when the service finishes later, waits for it.
     async fn perform(
         &self,
-        services: &ExternalServices,
-        service: &Service,
+        consent: &Consent<'_>,
         settings: &Settings,
         input: &FlowEnvelope,
         hold: Option<&Hold>,
-        ctx: &ExecutionContext,
     ) -> Result<Finished> {
+        let Consent {
+            services,
+            service,
+            ctx,
+        } = consent;
         let started = Instant::now();
         // The address exists before the call: the result may come back faster
         // than the answer to the call.
@@ -558,7 +568,18 @@ impl ExternalServiceNodeAdapter {
             meta: &input.meta,
             extras: &extras,
         };
-        let call = match build(service, settings, fill(settings, &scope)?) {
+        let mut filled = fill(settings, &scope)?;
+        let named = [&filled.path, &filled.query, &filled.headers]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        let body = consent
+            .protect(named, filled.body.take(), callback_url)
+            .await?
+            .map(|body| encode(body, settings.body_format))
+            .transpose()?;
+        let call = match build(service, settings, filled, body) {
             Ok(call) => call,
             Err(outcome) => return Ok(Finished::Known(outcome, None)),
         };
@@ -568,16 +589,15 @@ impl ExternalServiceNodeAdapter {
             hold.tell(Handover::Unclear);
         }
         let deadline = ctx.effective_deadline();
-        let answer =
-            match call_with_retries(services, service, call, settings.retries, deadline).await {
-                Called::Answered(answer) => answer,
-                Called::Failed(error) if error.sent && !reads => {
-                    return Ok(Finished::Unclear(fault_outcome(error.fault)));
-                }
-                Called::Failed(error) => {
-                    return Ok(Finished::Known(fault_outcome(error.fault), None));
-                }
-            };
+        let answer = match call_with_retries(consent, call, settings.retries, deadline).await? {
+            Called::Answered(answer) => answer,
+            Called::Failed(error) if error.sent && !reads => {
+                return Ok(Finished::Unclear(fault_outcome(error.fault)));
+            }
+            Called::Failed(error) => {
+                return Ok(Finished::Known(fault_outcome(error.fault), None));
+            }
+        };
         let status = answer.status.as_u16();
         let body = answer_value(&answer);
         if !answer.status.is_success() {
@@ -599,7 +619,7 @@ impl ExternalServiceNodeAdapter {
         let limit = deadline.map_or(limit, |end| {
             limit.min(end.checked_sub(BEFORE_DEADLINE).unwrap_or(end))
         });
-        let outcome = wait_here(services, service, &plan, listening, limit, ctx).await;
+        let outcome = wait_here(consent, &plan, listening, limit).await?;
         Ok(Finished::Known(outcome, Some(status)))
     }
 }
@@ -640,37 +660,37 @@ fn poll_plan(settings: &Settings, answer: &Value) -> std::result::Result<PollPla
 }
 
 async fn wait_here(
-    services: &ExternalServices,
-    service: &Service,
+    consent: &Consent<'_>,
     plan: &Plan,
     listening: Option<waits::Listening>,
     limit: Instant,
-    ctx: &ExecutionContext,
-) -> Outcome {
+) -> Result<Outcome> {
     let result = async {
         match (plan, listening) {
             (Plan::Poll(plan), _) => loop {
                 tokio::time::sleep(Duration::from_secs(plan.every_secs)).await;
-                if let Some(outcome) = waits::poll(services, service, plan).await {
-                    return outcome;
+                consent.check().await?;
+                let asked = waits::poll(consent.services, consent.service, plan).await;
+                if let Some(outcome) = asked {
+                    return Ok(outcome);
                 }
             },
             (Plan::Callback, Some(mut listening)) => match (&mut listening.answer).await {
-                Ok(body) => Outcome::Done { body },
-                Err(_) => Outcome::too_late(),
+                Ok(body) => Ok(Outcome::Done { body }),
+                Err(_) => Ok(Outcome::too_late()),
             },
-            (Plan::Callback, None) => Outcome::too_late(),
+            (Plan::Callback, None) => Ok(Outcome::too_late()),
         }
     };
     tokio::select! {
         outcome = result => outcome,
-        _ = tokio::time::sleep_until(limit.into()) => Outcome::too_late(),
-        _ = ctx.cancel_token.cancelled() => Outcome::Failed {
+        _ = tokio::time::sleep_until(limit.into()) => Ok(Outcome::too_late()),
+        _ = consent.ctx.cancel_token.cancelled() => Ok(Outcome::Failed {
             code: "cancelled".into(),
             message: "the run was stopped while it waited for the service".into(),
             status: None,
             body: Value::Null,
-        },
+        }),
     }
 }
 
@@ -757,31 +777,18 @@ impl NodeAdapter for ExternalServiceNodeAdapter {
         let services = self.services.read().clone().ok_or_else(|| {
             plain_failure("external services are not available on this server".to_string())
         })?;
-        let org = ctx.org_id.as_deref().unwrap_or(DEFAULT_ORG_ID);
-        // Content anonymized for one place may go only there, and an external
-        // service is not yet a place such content can be approved for.
-        authorize_delivery(ctx, org, NODE_TYPE, &settings.service_id, "")
-            .await
-            .map_err(|refusal| {
-                const REASON: &str = "anonymized content cannot be sent to an external service: \
-                     data protection has no such approved destination";
-                refusal.context(SafeFailure::new(
-                    format!("external_service: {REASON}"),
-                    REASON,
-                ))
-            })?;
         let service = self.open(&services, &settings, ctx).await?;
+        let consent = Consent {
+            ctx,
+            services: &services,
+            service: &service,
+        };
+        consent.check().await?;
         let hold = services.holds.of(&ctx.request_id);
-        let finished = self
-            .perform(
-                &services,
-                &service,
-                &settings,
-                &input.envelope,
-                hold.as_deref(),
-                ctx,
-            )
-            .await?;
+        let finished = tokio::select! {
+            finished = self.perform(&consent, &settings, &input.envelope, hold.as_deref()) => finished?,
+            refusal = consent.withdrawn() => return Err(refusal),
+        };
         match (finished, hold) {
             (Finished::Known(outcome, status), Some(hold)) => {
                 hold.tell(Handover::Finished(outcome, status));
@@ -799,6 +806,117 @@ impl NodeAdapter for ExternalServiceNodeAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::external_services::testing::{
+        add, consent, form, released, services, withdraw, ORG,
+    };
+    use crate::flow_engine::node_adapter::test_support::stub_ctx;
+    use wiremock::matchers::path;
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    /// The consent is withdrawn while the first answer is on its way.
+    #[tokio::test]
+    async fn a_withdrawn_consent_stops_the_next_try_the_next_question_and_the_waiting() {
+        let server = MockServer::start().await;
+        let services = services();
+        for (at, status) in [("/busy", 503), ("/state", 200)] {
+            let db = services.db().clone();
+            Mock::given(path(at))
+                .respond_with(move |_: &Request| {
+                    withdraw(&db);
+                    ResponseTemplate::new(status)
+                        .insert_header("Retry-After", "0")
+                        .set_body_json(json!({"status": "running"}))
+                })
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let id = add(&services, form(&server.uri()), None, None);
+        let service = services.load(ORG, &id).unwrap();
+        let mut ctx = stub_ctx();
+        ctx.evidence = Some((services.db().clone(), "node".into()));
+        ctx.releases.insert(released(&id, &server.uri()));
+        let consent_now = Consent {
+            ctx: &ctx,
+            services: &services,
+            service: &service,
+        };
+        let approve = || {
+            let clear = "DELETE FROM compliance_releases";
+            services.db().write().unwrap().execute(clear, []).unwrap();
+            consent(&services, &id, &server.uri(), json!({"format": "text"}));
+        };
+        let settings = |extra: Value| Settings::parse(&extra).unwrap();
+        let withdrawn = |error: anyhow::Error| {
+            assert!(
+                error.to_string().contains("release_not_approved"),
+                "{error}"
+            );
+        };
+
+        approve();
+        let read = settings(json!({"service_id": id, "path": "/busy"}));
+        let filled = Filled {
+            method: Method::GET,
+            path: vec![],
+            query: vec![],
+            headers: vec![],
+            body: None,
+        };
+        let Ok(call) = build(&service, &read, filled, None) else {
+            panic!("a complete call");
+        };
+        withdrawn(
+            call_with_retries(&consent_now, call, 3, None)
+                .await
+                .err()
+                .expect("the second try is refused"),
+        );
+
+        approve();
+        let polled = settings(
+            json!({"service_id": id, "wait": "poll", "poll_path": "/state",
+            "poll_every_secs": 1}),
+        );
+        let plan = Plan::Poll(poll_plan(&polled, &json!({})).unwrap());
+        let limit = Instant::now() + Duration::from_secs(20);
+        withdrawn(
+            wait_here(&consent_now, &plan, None, limit)
+                .await
+                .expect_err("the second question is refused"),
+        );
+
+        approve();
+        let (refusal, ()) = tokio::join!(consent_now.withdrawn(), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            withdraw(services.db());
+        });
+        withdrawn(refusal);
+
+        // The address moves while the call waits: the consent was for the former one.
+        approve();
+        let mut moved = service.form.clone();
+        moved.base_url = "https://nowy.example.test".into();
+        services
+            .save(
+                ORG,
+                Some(&id),
+                service_stamp(&services, &id),
+                moved,
+                None,
+                "admin",
+            )
+            .unwrap();
+        let refusal = consent_now.check().await.unwrap_err();
+        assert!(
+            refusal.to_string().contains("release_target_mismatch"),
+            "{refusal}"
+        );
+    }
+
+    fn service_stamp(services: &ExternalServices, id: &str) -> i64 {
+        services.detail(ORG, id).unwrap().unwrap().updated_at_ms
+    }
 
     #[test]
     fn a_block_that_cannot_make_its_call_says_what_is_missing() {

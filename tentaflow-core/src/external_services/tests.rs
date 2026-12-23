@@ -13,13 +13,14 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::client::{join, Answer, Call, CallError, Fault};
 use super::openapi::OperationsError;
-use super::testing::{add, allow, form, over, services, ORG};
+use super::testing::{add, allow, consent, form, over, released, services, withdraw, ORG};
 use super::waits::CALLBACK_PATH;
 use super::{ExternalServices, OpenError, SaveError};
 use crate::auth::acl::Principal;
 use crate::db::{self, models::FlowParams, repository};
 use crate::flow_engine::dispatcher::{FlowActor, FlowDispatcher, FlowOrigin, FlowRequestMeta};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowExecutionOutcome, FlowValue};
+use crate::flow_engine::node_adapters::data_protection::Release;
 use crate::routing::Router;
 use crate::services::environment::set_node_environment;
 
@@ -464,6 +465,16 @@ impl Flows {
     }
 
     async fn run(&self, flow_id: &str, message: Value) -> FlowExecutionOutcome {
+        let initial = FlowEnvelope::with_payload(FlowValue::Json(message));
+        self.run_with(flow_id.into(), initial).await.unwrap()
+    }
+
+    /// The error is a run data protection stopped.
+    async fn run_with(
+        &self,
+        flow_id: String,
+        initial: FlowEnvelope,
+    ) -> Result<FlowExecutionOutcome, String> {
         let mut meta = FlowRequestMeta::new(
             uuid::Uuid::new_v4().to_string(),
             FlowOrigin::Dashboard,
@@ -472,11 +483,10 @@ impl Flows {
         meta.user_id = Some(self.author.clone());
         meta.user_role = Some("admin".into());
         meta.org_id = Some(ORG.into());
-        let initial = FlowEnvelope::with_payload(FlowValue::Json(message));
         self.dispatcher()
-            .dispatch_by_flow_id(flow_id.into(), initial, meta)
+            .dispatch_by_flow_id(flow_id, initial, meta)
             .await
-            .unwrap()
+            .map_err(|error| format!("{error:?}"))
     }
 }
 
@@ -762,4 +772,159 @@ async fn the_map_block_calls_the_service_for_every_item() {
         answer(&outcome),
         json!([{"number": 1}, {"number": 2}, {"number": 3}])
     );
+}
+
+// ----- anonymized content -----
+
+#[tokio::test]
+async fn anonymized_content_goes_only_to_the_service_and_address_it_was_approved_for() {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let flows = Flows::new();
+    let here = server.uri();
+    let lab = add(&flows.services, form(&here), None, Some(&flows.author));
+    let other = tentaflow_protocol::ExternalServiceForm {
+        name: "Rejestr".into(),
+        ..form(&here)
+    };
+    let other = add(&flows.services, other, None, Some(&flows.author));
+    let settings = |id: &str| json!({"service_id": id, "method": "POST", "body_mode": "payload"});
+    let to_lab = flows.save("lab", flow_of(settings(&lab), true));
+    let to_other = flows.save("other", flow_of(settings(&other), true));
+    let text = json!({"format": "text"});
+    let before = "https://dawniej.example.test";
+    consent(&flows.services, &lab, &here, text.clone());
+    consent(&flows.services, &lab, before, text);
+
+    let send = |flow: String, release| {
+        let mut initial = FlowEnvelope::with_payload(FlowValue::Json(json!({"wynik": "ujemny"})));
+        initial.releases.insert(release);
+        flows.run_with(flow, initial)
+    };
+    let old = Release {
+        revision: 0,
+        ..released(&lab, &here)
+    };
+    for (flow, release, expected) in [
+        // A consent for one service is none for another, though both lie at one address.
+        (&to_other, released(&lab, &here), "release_target_mismatch"),
+        (&to_other, released(&other, &here), "release_not_approved"),
+        // The consent was given for the address the service had before.
+        (&to_lab, released(&lab, before), "release_target_mismatch"),
+        (&to_lab, old, "release_not_approved"),
+    ] {
+        let error = send(flow.clone(), release.clone())
+            .await
+            .expect_err("the run stops, also when its error branch is wired");
+        assert!(error.contains(expected), "{release:?}: {error}");
+    }
+    withdraw(flows.services.db());
+    let error = send(to_lab, released(&lab, &here)).await.unwrap_err();
+    assert!(error.contains("release_not_approved"), "{error}");
+}
+
+/// Needs the local classifier for the content to leave. Without it the check
+/// cannot be made, and then nothing may leave.
+#[tokio::test]
+async fn approved_content_leaves_checked_and_on_record() {
+    let server = MockServer::start().await;
+    Mock::given(wiremock::matchers::any())
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+        .mount(&server)
+        .await;
+    let flows = Flows::new();
+    flows
+        .services
+        .db()
+        .write()
+        .unwrap()
+        .execute(
+            "INSERT INTO org_memberships(org_id,user_id,role_id,granted_at,granted_by)
+             SELECT ?1,?2,role_id,datetime('now'),'test' FROM roles WHERE name='org_viewer'",
+            [ORG, &flows.author],
+        )
+        .unwrap();
+    let here = server.uri();
+    let id = add(&flows.services, form(&here), None, Some(&flows.author));
+    consent(
+        &flows.services,
+        &id,
+        &here,
+        json!({"format": "json", "private_fields": ["/pacjent"], "public_fields": ["/stan"]}),
+    );
+    let graph = |extra: Value| {
+        let mut settings = json!({"service_id": id, "method": "POST", "body_mode": "payload"});
+        for (key, value) in extra.as_object().unwrap() {
+            settings[key] = value.clone();
+        }
+        let mut graph = flow_of(settings, false);
+        graph["nodes"].as_array_mut().unwrap().push(json!({
+            "id": "p", "type": "data_protection", "config": {"mode": "anonymize",
+            "profile": "external_service", "scope": id, "target": here, "purpose": "badania"}
+        }));
+        graph["edges"][0]["to"] = json!("p");
+        graph["edges"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from": "p", "to": "s", "from_port": "full", "to_port": "in"}));
+        graph
+    };
+    let send = |flow: String| {
+        let message = json!({"pacjent": "Anna Kowalska", "stan": "przyjęty"});
+        flows.run_with(flow, FlowEnvelope::with_payload(FlowValue::Json(message)))
+    };
+    let outcome = send(flows.save("sent", graph(json!({})))).await;
+    let count = |sql: &str| -> i64 {
+        let conn = flows.services.db().read().unwrap();
+        conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    };
+    const AUDITED: &str =
+        "SELECT count(*) FROM audit_log WHERE action='external_service.send_anonymized'";
+    if crate::compliance::privacy::installed_detector().is_none() {
+        let error = outcome.unwrap_err();
+        assert!(error.contains("inspection_unavailable"), "{error}");
+        assert!(server.received_requests().await.unwrap().is_empty());
+        assert_eq!(count(AUDITED), 0);
+        return;
+    }
+    assert_eq!(outcome.unwrap().error, None);
+    let requests = server.received_requests().await.unwrap();
+    let body: Value = requests[0].body_json().unwrap();
+    assert_eq!(body["stan"], json!("przyjęty"));
+    assert_eq!(body["pacjent"], json!(tentaflow_privacy::MASK));
+    assert_eq!(count(AUDITED), 1);
+    assert_eq!(
+        count("SELECT count(*) FROM ml_job_operations WHERE kind='external_service.anonymize'"),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM data_assessments s JOIN data_assets a USING(org_id,asset_id)
+             WHERE a.kind='external_service_input' AND a.name='Laboratorium'"
+        ),
+        1
+    );
+
+    // What a block in between put into the address or the body is caught here.
+    for (extra, reason) in [
+        (
+            json!({"query": {"kto": "'jan.kowalski@example.test'"}}),
+            "personal_data_in_address",
+        ),
+        (
+            json!({"body_mode": "fields", "body_fields": {
+                "pacjent": "payload.pacjent", "stan": "payload.stan", "uwagi": "'nowe'"}}),
+            "schema_mismatch",
+        ),
+    ] {
+        let flow = flows.save(reason, graph(extra));
+        let error = send(flow).await.unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    assert_eq!(count(AUDITED), 1);
 }
