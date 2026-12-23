@@ -17,6 +17,7 @@ use crate::store::quota::QuotaLimits;
 use crate::store::security::BucketEncryption;
 use crate::store::sse::CustomerKey;
 use crate::store::tests::{body, files_under, put, raw_db};
+use crate::store::volume::Durability;
 
 fn sha(data: &[u8]) -> String {
     hex::encode(Sha256::digest(data))
@@ -61,9 +62,14 @@ fn went(p: &StaticPlatform) -> Vec<(String, serde_json::Value)> {
 
 impl Node {
     fn new(platform: impl FnOnce(&Path) -> Arc<dyn Platform>) -> Self {
+        Self::with(Durability::Strict, platform)
+    }
+
+    fn with(durability: Durability, platform: impl FnOnce(&Path) -> Arc<dyn Platform>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg = EngineConfig::new(dir.path().join("vol"));
         cfg.min_part_size = PART;
+        cfg.durability = durability;
         let e = Engine::open(cfg, platform(dir.path())).unwrap();
         let service = crate::service::s3_service(e.clone());
         Self { e, service, dir }
@@ -790,10 +796,11 @@ async fn an_archive_in_trouble_keeps_the_files_waiting() {
 }
 
 /// The archive is on another node: the files go there through the nodes'
-/// own connection, wait while the node does not answer, and go on after it.
+/// own connection, wait while the node does not answer or cannot say that the
+/// copies it confirmed are on its disk, and go on after it.
 #[tokio::test]
 async fn an_archive_on_another_node_is_waited_for() {
-    let far = Node::new(|dir| Arc::new(keys(dir)));
+    let far = Node::with(Durability::Relaxed, |dir| Arc::new(keys(dir)));
     far.archive("old").await;
     let service = GuardedService::new(far.service.clone(), far.e.clone(), ConnInfo::default());
     let mut entry = None;
@@ -812,6 +819,14 @@ async fn an_archive_on_another_node_is_waited_for() {
     entry.silent.store(true, SeqCst);
     assert_eq!(near.problem("scans").await, Some(Why::ArchiveSilent));
     entry.silent.store(false, SeqCst);
+    // As after a write its disk did not take.
+    let disk = far.e.volume().settling.lock().take();
+    let report = near.pass("scans", 31).await.unwrap();
+    assert_eq!((report.gone, report.waiting), (0, 2));
+    assert_eq!(report.problem.map(|p| p.why), Some(Why::ArchiveSilent));
+    assert_eq!(near.versions_of("scans").await, ["large", "small"]);
+    assert_eq!(far.versions_of("old").await.len(), 2, "both read back well");
+    *far.e.volume().settling.lock() = disk;
     assert_eq!(near.problem("scans").await, None);
     assert_eq!(far.versions_of("old").await, ["scans/large", "scans/small"]);
     assert!(far.read("old", "scans/large").await.1 == large);

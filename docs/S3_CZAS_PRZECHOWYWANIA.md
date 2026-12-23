@@ -76,7 +76,9 @@ włączone poprzednie wersje. Plik, którego czas minął, magazyn:
 1. zapisuje w archiwum pod nazwą `<bucket>/<nazwa pliku>`, z tym samym opisem
    i etykietami,
 2. czyta z archiwum i porównuje SHA-256 tego, co przeczytał, z SHA-256 oryginału,
-3. tuż przed usunięciem sprawdza, czy ta sama wersja kopii nadal tam jest, i dopiero
+3. czeka, aż serwer archiwum potwierdzi, że wszystkie kopie są u niego na dysku, a nie
+   tylko w pamięci, także przy zapisie „relaxed”,
+4. tuż przed usunięciem sprawdza, czy ta sama wersja kopii nadal tam jest, i dopiero
    wtedy usuwa oryginał.
 
 Sama odpowiedź „zapisano” nie wystarcza. Kopia zrobiona wcześniej też jest czytana

@@ -10,6 +10,7 @@ use s3s::dto::*;
 use s3s::{S3Error, S3ErrorCode, S3Request, S3Response, S3Result, S3};
 
 use crate::authz::{self, Caller, Question};
+use crate::carry::ON_DISK;
 use crate::forward::Placement;
 use crate::local::Expected;
 use crate::platform::{self, AuthzRequest, Principal};
@@ -1963,6 +1964,10 @@ impl S3 for S3Engine {
         &self,
         req: S3Request<GetBucketVersioningInput>,
     ) -> S3Result<S3Response<GetBucketVersioningOutput>> {
+        let settles = req.headers.contains_key(ON_DISK);
+        if settles {
+            self.engine.volume().settle().await.map_err(s3err)?;
+        }
         let cfg = self
             .engine
             .bucket_config(&req.input.bucket)
@@ -1977,10 +1982,15 @@ impl S3 for S3Engine {
                 BucketVersioningStatus::SUSPENDED,
             )),
         };
-        Ok(S3Response::new(GetBucketVersioningOutput {
+        let mut answer = S3Response::new(GetBucketVersioningOutput {
             status,
             ..Default::default()
-        }))
+        });
+        if settles {
+            let done = http::HeaderValue::from_static("1");
+            answer.headers.insert(ON_DISK, done);
+        }
+        Ok(answer)
     }
 
     async fn put_bucket_versioning(
