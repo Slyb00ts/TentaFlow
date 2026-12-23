@@ -528,7 +528,7 @@ export const requests = {
   encodeIamGetUserRequest: (userId) => encode('IamBody', 'ReqGetUser', { user_id: userId }),
   encodeIamUpdateUserRequest: (userId, displayName, email, isActive, role) => encode('IamBody', 'ReqUpdateUser', { user_id: userId, display_name: displayName, email, is_active: isActive, role }),
   encodeIamDeleteUserRequest: (userId) => encode('IamBody', 'ReqDeleteUser', { user_id: userId }),
-  encodeIamResetUserPasswordRequest: (userId, newPassword) => encode('IamBody', 'ReqResetUserPassword', { user_id: userId, new_password: newPassword }),
+  encodeIamResetUserPasswordRequest: (userId, newPassword, mustChange) => encode('IamBody', 'ReqResetUserPassword', { user_id: userId, new_password: newPassword, must_change_password: mustChange }),
   encodeIamListGroupsRequest: () => encode('IamBody', 'ReqListGroups', {}),
   encodeIamListOrganizationsRequest: () => encode('IamBody', 'ReqListOrganizations', {}),
   encodeIamOrganizationsOverviewRequest: () => encode('IamBody', 'ReqOrganizationsOverview', {}),
@@ -1134,8 +1134,8 @@ export const requests = {
   encodeTentaNasTargetSessionResetRequest: (requestJson) => encodeJson('TentaNasBody', 'TargetSessionResetRequest', requestJson),
   encodeTentaNasTargetOpenRequest: (requestJson) => encodeJson('TentaNasBody', 'TargetOpenRequest', requestJson),
   encodeTentaNasTrimScheduleSetRequest: (requestJson) => encodeJson('TentaNasBody', 'TrimScheduleSetRequest', requestJson),
-  encodeIamCreateUserRequest: (username, password, displayName, email, role, groupIdsCsv) => encode('IamBody', 'ReqCreateUser', {
-    username, password, display_name: displayName, email, role, group_ids: csvList(groupIdsCsv),
+  encodeIamCreateUserRequest: (username, password, displayName, email, role, groupIdsCsv, mustChange) => encode('IamBody', 'ReqCreateUser', {
+    username, password, display_name: displayName, email, role, group_ids: csvList(groupIdsCsv), must_change_password: mustChange,
   }),
   encodeIamSetUserGroupsRequest: (userId, groupIdsCsv) => encode('IamBody', 'ReqSetUserGroups', { user_id: userId, group_ids: csvList(groupIdsCsv) }),
   encodeMlStudioDistillGenerateRequest: (projectId, datasetName, questionSource, sourceDatasetId, questionField, generatePrompt, questionModel, numQuestions, teacherModel, answerInstruction, temperature, maxTokens, objective, rejectedModel, rejectedInstruction) => encode('MlStudioBody', 'DistillGenerateRequest', {

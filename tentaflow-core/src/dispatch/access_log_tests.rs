@@ -223,11 +223,21 @@ async fn a_change_of_an_account_says_what_was_and_what_is() {
             email: "jan@example.test".into(),
             role: "analyst".into(),
             group_ids: Vec::new(),
+            must_change_password: true,
         })
         .await;
     let P::ResCreateUser { user_id } = answer else {
         panic!("{answer:?}")
     };
+    // The administrator knows this password, so the first sign-in is only there
+    // to set another one.
+    let asked = |user_id: &str| {
+        let account = repository::get_user_account_by_id(&node.state.db, user_id);
+        account.unwrap().unwrap().must_change_password
+    };
+    assert!(asked(&user_id));
+    repository::update_user_account_password(&node.state.db, &user_id, "own", None).unwrap();
+    assert!(!asked(&user_id));
     let update = |role: &str, is_active: bool| P::ReqUpdateUser {
         user_id: user_id.clone(),
         display_name: "Jan".into(),
@@ -266,8 +276,10 @@ async fn a_change_of_an_account_says_what_was_and_what_is() {
     node.iam(P::ReqResetUserPassword {
         user_id: user_id.clone(),
         new_password: "inne-haslo-2026".into(),
+        must_change_password: true,
     })
     .await;
+    assert!(asked(&user_id));
     node.iam(P::ReqDeleteGroup {
         group_id: group_id.clone(),
     })

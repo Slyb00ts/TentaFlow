@@ -568,7 +568,7 @@ function wireUserDetail(host, u) {
       const newPw = prompt(I18n.t('users.reset_prompt'));
       if (!newPw) return;
       try {
-        await ApiBinary.action('iamResetUserPasswordRequest', { userId: u.id, newPassword: newPw });
+        await ApiBinary.action('iamResetUserPasswordRequest', { userId: u.id, newPassword: newPw, mustChangePassword: true });
         toast(I18n.t('users.password_reset'), 'success');
       } catch (err) { toast(err.message, 'error'); }
       return;
@@ -808,6 +808,8 @@ function openCreateUserModal() {
         password: body.querySelector('#u-password').value,
         role: roleField.value || '',
         groupIds: Array.from(selectedGroupIds),
+        // Whoever makes the account knows this password.
+        mustChangePassword: true,
       };
       const missing = !payload.username || !payload.password ? 'users.err_required'
         : !payload.role ? 'ready_roles.required' : null;

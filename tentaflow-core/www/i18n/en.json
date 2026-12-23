@@ -6879,7 +6879,7 @@
     "group_deleted": "Group deleted",
     "reset_password": "Reset password",
     "reset_prompt": "New password:",
-    "password_reset": "Password reset",
+    "password_reset": "Password set. The person will choose their own at the next sign-in.",
     "edit": "Edit",
     "delete": "Delete",
     "confirm_delete_user": "Delete user {name}?",

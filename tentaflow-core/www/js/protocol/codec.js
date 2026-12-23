@@ -7565,7 +7565,7 @@ export const encode = {
     const csv = Array.isArray(p.groupIds) ? p.groupIds.join(',') : String(p.groupIds ?? '');
     const body = requests.encodeIamCreateUserRequest(
       String(p.username ?? ''), String(p.password ?? ''), String(p.displayName ?? ''),
-      String(p.email ?? ''), String(p.role ?? ''), csv,
+      String(p.email ?? ''), String(p.role ?? ''), csv, p.mustChangePassword === true,
     );
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -7590,7 +7590,7 @@ export const encode = {
   },
   iamResetUserPasswordRequest(correlationId, p, sequence = 1) {
     assertReady();
-    const body = requests.encodeIamResetUserPasswordRequest(String(p.userId), String(p.newPassword ?? ''));
+    const body = requests.encodeIamResetUserPasswordRequest(String(p.userId), String(p.newPassword ?? ''), p.mustChangePassword === true);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
   iamListGroupsRequest(correlationId, _payload, sequence = 1) {

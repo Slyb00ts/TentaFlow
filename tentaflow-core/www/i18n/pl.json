@@ -6941,7 +6941,7 @@
     "group_deleted": "Grupa usunięta",
     "reset_password": "Resetuj hasło",
     "reset_prompt": "Nowe hasło:",
-    "password_reset": "Hasło zresetowane",
+    "password_reset": "Hasło ustawione. Przy następnym logowaniu ta osoba ustawi własne.",
     "edit": "Edytuj",
     "delete": "Usuń",
     "confirm_delete_user": "Usunąć użytkownika {name}?",

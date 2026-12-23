@@ -8501,6 +8501,8 @@ pub enum IamPayload {
         /// without one, which may do nothing until it is given a right.
         role: String,
         group_ids: Vec<String>,
+        /// The person has to set a password of their own at the first sign-in.
+        must_change_password: bool,
     },
     ResCreateUser {
         user_id: String,
@@ -8524,6 +8526,8 @@ pub enum IamPayload {
     ReqResetUserPassword {
         user_id: String,
         new_password: String,
+        /// The person has to set a password of their own at the next sign-in.
+        must_change_password: bool,
     },
 
     // ---- Groups ----

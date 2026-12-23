@@ -7094,7 +7094,7 @@
     "group_deleted": "Gruppe gelöscht",
     "reset_password": "Passwort zurücksetzen",
     "reset_prompt": "Neues Passwort:",
-    "password_reset": "Passwort zurückgesetzt",
+    "password_reset": "Passwort gesetzt. Bei der nächsten Anmeldung wählt die Person ein eigenes.",
     "edit": "Bearbeiten",
     "delete": "Löschen",
     "confirm_delete_user": "Benutzer {name} löschen?",

@@ -209,17 +209,23 @@ fn subject_name(tx: &Transaction<'_>, subject_type: &str, id: &str) -> Result<St
 
 /// Creates an account with its rights. Without a ready role it belongs to the
 /// organization and may do nothing until somebody gives it a right.
+/// `must_change_password`: whoever creates it knows the password, so the person
+/// sets another one first.
 pub fn create_user(
     pool: &DbPool,
     by: By<'_>,
     account: &NewUserAccount<'_>,
     role: Option<&'static ReadyRole>,
     group_ids: &[String],
+    must_change_password: bool,
 ) -> Result<String> {
     refuse_role_groups(group_ids.iter().map(String::as_str))?;
     with_writer_tx(pool, |tx| {
         let no_role = crate::auth::ready_roles::NO_ROLE;
         let id = super::create_user_account_with_rights_tx(tx, account, no_role, group_ids)?;
+        if must_change_password {
+            ask_for_own_password(tx, &id)?;
+        }
         if let Some(role) = role {
             ready_roles::give_tx(tx, &by, &id, role)?;
         }
@@ -344,10 +350,20 @@ pub fn delete_user(pool: &DbPool, by: By<'_>, id: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn reset_password(pool: &DbPool, by: By<'_>, id: &str, password_hash: &str) -> Result<()> {
+/// `must_change_password`: as in [`create_user`].
+pub fn reset_password(
+    pool: &DbPool,
+    by: By<'_>,
+    id: &str,
+    password_hash: &str,
+    must_change_password: bool,
+) -> Result<()> {
     with_writer_tx(pool, |tx| {
         if !super::update_user_account_password_tx(tx, id, password_hash, None)? {
             return Err(NotThere("user").into());
+        }
+        if must_change_password {
+            ask_for_own_password(tx, id)?;
         }
         by.log(
             tx,
@@ -357,6 +373,15 @@ pub fn reset_password(pool: &DbPool, by: By<'_>, id: &str, password_hash: &str) 
         )
     })?;
     crate::auth::sessions::changed();
+    Ok(())
+}
+
+/// The next sign-in of the account only lets the person set a new password.
+fn ask_for_own_password(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE user_accounts SET must_change_password = 1 WHERE id = ?1",
+        [id],
+    )?;
     Ok(())
 }
 

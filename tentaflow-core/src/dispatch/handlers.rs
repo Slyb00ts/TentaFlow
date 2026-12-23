@@ -11352,6 +11352,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             email,
             role,
             group_ids,
+            must_change_password,
         } => {
             let hash = crate::crypto::hash_password(password)
                 .map_err(|e| iam_err(anyhow::anyhow!("hash: {}", e)))?;
@@ -11364,7 +11365,8 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             };
             let role = named_role(role)?;
             let user_id =
-                changes::create_user(db, by, &account, role, group_ids).map_err(change_err)?;
+                changes::create_user(db, by, &account, role, group_ids, *must_change_password)
+                    .map_err(change_err)?;
             P::ResCreateUser { user_id }
         }
         P::ReqUpdateUser {
@@ -11399,10 +11401,12 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         P::ReqResetUserPassword {
             user_id,
             new_password,
+            must_change_password,
         } => {
             let hash = crate::crypto::hash_password(new_password)
                 .map_err(|e| iam_err(anyhow::anyhow!("hash: {}", e)))?;
-            changes::reset_password(db, by, user_id, &hash).map_err(change_err)?;
+            changes::reset_password(db, by, user_id, &hash, *must_change_password)
+                .map_err(change_err)?;
             P::ResOk
         }
 
@@ -14709,6 +14713,7 @@ mod iam_permission_refresh_tests {
             email: format!("{username}@example.test"),
             role: role.to_string(),
             group_ids: groups.to_vec(),
+            must_change_password: false,
         });
         match iam_dispatch(&req, ctx).expect("create user") {
             MessageBody::IamBody(IamPayload::ResCreateUser { user_id }) => user_id,
@@ -14801,6 +14806,7 @@ mod iam_permission_refresh_tests {
                 email: String::new(),
                 role: role.to_string(),
                 group_ids: groups,
+                must_change_password: false,
             });
             assert!(iam_dispatch(&req, &ctx).is_err(), "{name}");
             let account = repository::get_user_account_by_username(db, name).expect("read");
