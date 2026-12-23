@@ -20,11 +20,10 @@ RUN pip install --no-cache-dir \
 
 WORKDIR /app
 
-# Build context = ten katalog (context_path = training/docker/ml-training), wiec
-# COPY siega tylko lokalnych plikow. server.py to ta sama logika co native bundle
-# (training/python/ml-training/server.py) - identyczna kopia trzymana w obu
-# lokalizacjach, bo build context Dockera nie siega poza swoj katalog.
-COPY server.py /app/server.py
+# Core builds every image from the root of the bundle, the parent of
+# tentaflow-containers/, so the path starts there. The native service has a copy
+# of its own (training/python/ml-training/server.py) with the same contract.
+COPY tentaflow-containers/training/docker/ml-training/server.py /app/server.py
 
 EXPOSE 8200
 

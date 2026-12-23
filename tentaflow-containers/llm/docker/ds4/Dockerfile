@@ -41,7 +41,8 @@ RUN if [ -n "${DS4_CUDA_ARCH}" ]; then \
 ENV DS4_GGUF_DIR=/models
 RUN mkdir -p /models
 
-COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+# Core builds every image from the root of the bundle, the parent of tentaflow-containers/.
+COPY tentaflow-containers/llm/docker/ds4/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 EXPOSE 8000
