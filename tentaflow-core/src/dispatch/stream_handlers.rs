@@ -205,7 +205,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
     };
 
     let router = ctx.state.router.clone();
-    tokio::spawn(async move {
+    crate::audit::client::spawn(async move {
         // Documents the answer creates are found by conversation and time, so
         // the clock is read before anything can create one.
         let started = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
@@ -569,7 +569,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         },
     };
 
-    tokio::spawn(async move {
+    crate::audit::client::spawn(async move {
         let Some(fd) = router.flow_dispatcher().cloned() else {
             let _ = push_end(
                 &sub,
@@ -2381,7 +2381,7 @@ fn project_studio_chat_stream_handler(
     let db = ctx.state.db.clone();
 
     let ctx = Arc::new(ctx);
-    tokio::spawn(async move {
+    crate::audit::client::spawn(async move {
         let allowed = {
             let id = chat_id.clone();
             let session = chat.session_id.clone();

@@ -4,8 +4,8 @@
 // Set once at the edge (the HTTP front door, the console socket) and read by
 // every audit writer, so an entry names the address without each handler having
 // to be handed it. It is the socket's peer; a forwarded header is not trusted.
-// Work moved to another task has no address unless it is started in `with_ip`
-// again; work for a blocking thread takes it along through `carry`.
+// Work moved to another task has no address unless it is started through `spawn`
+// here; work for a blocking thread takes it along through `carry`.
 // =============================================================================
 
 tokio::task_local! {
@@ -34,6 +34,15 @@ pub fn carry<R>(work: impl FnOnce() -> R) -> impl FnOnce() -> R {
     }
 }
 
+/// `tokio::spawn` of a task that keeps the address of the request it answers.
+pub fn spawn<F>(future: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    tokio::spawn(with_ip(ip().unwrap_or_default(), future))
+}
+
 /// The address without its port, as entries carry it.
 pub fn host_of(peer: &str) -> String {
     match peer.parse::<std::net::SocketAddr>() {
@@ -53,9 +62,12 @@ mod tests {
             assert_eq!(ip().as_deref(), Some("10.0.0.7"));
             let moved = tokio::task::spawn_blocking(carry(ip)).await.unwrap();
             assert_eq!(moved.as_deref(), Some("10.0.0.7"));
+            let answered = spawn(async { ip() }).await.unwrap();
+            assert_eq!(answered.as_deref(), Some("10.0.0.7"));
         })
         .await;
         assert_eq!(ip(), None);
+        assert_eq!(spawn(async { ip() }).await.unwrap(), None);
     }
 
     #[test]
