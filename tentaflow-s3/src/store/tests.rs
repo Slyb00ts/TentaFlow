@@ -1161,7 +1161,7 @@ async fn cleaning_waits_a_day_after_the_clock_jumped() {
     let jumped = now + 365 * DAY_MS;
     for (hours, left) in [(0, 1), (20, 1), (26, 0)] {
         let at = jumped + hours * 3_600_000;
-        e.lifecycle_pass(at, &mut done).await.unwrap();
+        e.lifecycle_round(at, &mut done).await.unwrap();
         assert_eq!(list_all_versions(&e).await.len(), left, "{hours} h later");
     }
     e.close();

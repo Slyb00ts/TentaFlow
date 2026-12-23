@@ -2101,14 +2101,14 @@ impl Engine {
             if self.works.closed() {
                 return;
             }
-            if let Err(e) = self.lifecycle_pass(now_ms(), &mut done).await {
+            if let Err(e) = self.lifecycle_round(now_ms(), &mut done).await {
                 tracing::warn!(error = %e, "s3 lifecycle: no pass was made");
             }
         }
     }
 
     /// The buckets whose rules did not run today; `done` says when they did.
-    pub(super) async fn lifecycle_pass(
+    pub(super) async fn lifecycle_round(
         &self,
         now: i64,
         done: &mut HashMap<String, i64>,
