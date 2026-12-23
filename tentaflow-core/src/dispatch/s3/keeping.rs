@@ -58,6 +58,7 @@ fn why_to_wire(p: &Problem) -> ErrorReason {
         Why::ArchiveFull => "archive_full",
         Why::ArchiveUnversioned => "archive_unversioned",
         Why::Nobody => "archive_nobody",
+        Why::OwnFault => "keeping_failed",
         Why::Locked => "file_locked",
         Why::CustomerKey => "file_sealed",
         Why::Damaged => "file_damaged",
@@ -72,6 +73,7 @@ fn why_to_wire(p: &Problem) -> ErrorReason {
 fn progress_to_wire(p: Progress) -> S3KeepingProgress {
     S3KeepingProgress {
         ran_ms: p.ran_ms,
+        rests_until_ms: p.rests_until_ms,
         problem: p.problem.as_ref().map(why_to_wire),
         gone: p.gone,
         waiting: p.waiting,

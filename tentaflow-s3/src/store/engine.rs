@@ -30,7 +30,9 @@ use super::quota::{Counted, QuotaBook, QuotaHold};
 use super::security::{encrypts_by_default, BucketEncryption, PublicAccessBlock};
 use super::sse::{self, CustomerKey, Dek, ReadKey, SegmentSealer, SseMode, SseRecord};
 use super::transfer::{self, Checked, Outcome, Source, Transfer, TransferRules, Unsummed};
-use super::volume::{now_ms, random_hex, segment_name, Durability, Volume};
+use super::volume::{
+    blocking, now_ms, random_hex, segment_name, sync_filesystem, Durability, Volume,
+};
 use crate::error::{Error, Result};
 use crate::platform::{
     AccessRecord, AuditEvent, BucketRecord, OrphanWithdrawal, OutboxEntry, Platform, Principal,
@@ -1437,9 +1439,7 @@ impl Engine {
             }
         }
         let vol = self.vol.root().to_path_buf();
-        tokio::task::spawn_blocking(move || sync_filesystem(&vol))
-            .await
-            .map_err(|e| Error::Internal(e.to_string()))??;
+        blocking(move || Ok(sync_filesystem(&std::fs::File::open(vol)?)?)).await?;
         Ok(QuiesceGuard { _gate: gate })
     }
 
@@ -4549,26 +4549,6 @@ fn bypass_event(
         version_id: version_id.map(str::to_string),
         details: serde_json::json!({ "operation": what, "mode": "GOVERNANCE" }),
     }
-}
-
-/// Flushes the file system holding the volume (quiesce).
-fn sync_filesystem(path: &std::path::Path) -> Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-        let dir = std::fs::File::open(path)?;
-        let fd = std::os::fd::AsRawFd::as_raw_fd(&dir);
-        // SAFETY: `fd` is an open descriptor owned by `dir` for the call.
-        if unsafe { libc::syncfs(fd) } != 0 {
-            return Err(Error::Io(std::io::Error::last_os_error()));
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = path;
-        // SAFETY: sync(2) takes no arguments and cannot fail.
-        unsafe { libc::sync() };
-    }
-    Ok(())
 }
 
 /// A bucket tree on the volume without a registration on this node and

@@ -20,6 +20,12 @@ Usuwanie plików, które już tu są, trzeba w oknie potwierdzić.
 **Nic nie dzieje się wcześniej niż dobę po zapisaniu ustawienia**, także gdy pliki są
 dużo starsze. Każda następna zmiana ustawienia liczy tę dobę od nowa.
 
+Tak samo jest, gdy serwer z bucketem był wyłączony dłużej niż dobę albo jego zegar
+przeskoczył o więcej niż dobę do przodu lub o więcej niż godzinę do tyłu. Przez
+następną dobę magazyn tylko liczy pliki, których czas minął, a wiersz „Archiwum”
+albo „Usuwanie plików” w ustawieniach mówi, od kiedy ruszy dalej. W tym czasie warto
+sprawdzić datę na serwerze: po dobie magazyn uznaje ją za prawdziwą.
+
 Buckety sprzed aktualizacji i nowe nie mają ustawionego czasu: pliki zostają bez
 terminu.
 
@@ -70,7 +76,9 @@ włączone poprzednie wersje. Plik, którego czas minął, magazyn:
 1. zapisuje w archiwum pod nazwą `<bucket>/<nazwa pliku>`, z tym samym opisem
    i etykietami,
 2. czyta z archiwum i porównuje SHA-256 tego, co przeczytał, z SHA-256 oryginału,
-3. tuż przed usunięciem sprawdza, czy ta sama wersja kopii nadal tam jest, i dopiero
+3. czeka, aż serwer archiwum potwierdzi, że wszystkie kopie są u niego na dysku, a nie
+   tylko w pamięci, także przy zapisie „relaxed”,
+4. tuż przed usunięciem sprawdza, czy ta sama wersja kopii nadal tam jest, i dopiero
    wtedy usuwa oryginał.
 
 Sama odpowiedź „zapisano” nie wystarcza. Kopia zrobiona wcześniej też jest czytana
@@ -89,6 +97,7 @@ przeniesiono, ile czeka i na co, a „Zobacz które” wymienia pliki, które zo
 | Powód | Co dalej |
 | --- | --- |
 | Serwer z archiwum nie odpowiada, archiwum jest pełne albo osoba, która je ustawiła, straciła do niego prawo | Czekają wszystkie. Magazyn próbuje co godzinę. |
+| Błąd na serwerze z bucketem | Czekają wszystkie, także pliki do usunięcia bez archiwum. Magazyn próbuje co godzinę, a co się stało, mówi dziennik serwera. |
 | Plik ma zakaz usuwania | Zostaje do końca zakazu. |
 | Plik zaszyfrował program swoim kluczem (SSE-C) | Zostaje. Magazyn nie może go przeczytać. |
 | Plik na dysku zmienił się od zapisania | Zostaje i nie trafia do archiwum. Trzeba go wysłać jeszcze raz. |

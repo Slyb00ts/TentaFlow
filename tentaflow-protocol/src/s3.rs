@@ -1122,6 +1122,8 @@ pub struct S3FilesAlike {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct S3KeepingProgress {
     pub ran_ms: i64,
+    /// None goes before: the server was off for long, or its clock was set.
+    pub rests_until_ms: Option<i64>,
     /// Why none of them goes.
     pub problem: Option<ErrorReason>,
     /// Files that went since it was set, and of those whose time is over the

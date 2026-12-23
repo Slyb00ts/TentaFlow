@@ -26911,7 +26911,8 @@
       "copy_differs": "La copie dans l’archive n’est pas identique, le fichier reste donc. Le stockage réessaiera.",
       "copy_name_too_long": "Le nom du fichier est trop long pour l’archive.",
       "file_came_back": "Ce fichier vient de cette archive, il n’y retourne donc pas.",
-      "copy_refused": "L’archive n’a pas accepté ce fichier. Vérifiez quels noms et sommes de contrôle elle exige."
+      "copy_refused": "L’archive n’a pas accepté ce fichier. Vérifiez quels noms et sommes de contrôle elle exige.",
+      "keeping_failed": "Une erreur s’est produite sur le serveur de ce bucket, les fichiers restent donc ici. Le serveur réessaiera à l’heure pleine. Si cela se répète, signalez-le à l’administrateur du stockage."
     },
     "field": {
       "name": "nom",
@@ -27296,7 +27297,8 @@
       "none_moved": "Rien n’a encore été déplacé.",
       "none_deleted": "Rien n’a encore été supprimé.",
       "p_moved": "{count} {n|fichier déplacé|fichiers déplacés}",
-      "p_deleted": "{count} {n|fichier supprimé|fichiers supprimés}"
+      "p_deleted": "{count} {n|fichier supprimé|fichiers supprimés}",
+      "rests": "Le serveur est resté longtemps éteint ou sa date a changé. Par précaution, les fichiers restent ici un jour de plus : la suite {when}."
     }
   },
   "data_assessment": {

@@ -6,9 +6,10 @@
 //! those of any other write.
 //!
 //! A copy counts once it was read back from the archive and has the SHA-256
-//! of the original, in the same pass that takes the original away, and is
-//! still there right before that; what an answer to the write says is never
-//! enough. The transaction that takes files away looks at each once more
+//! of the original, in the same pass that takes the original away, was
+//! written out to the archive's disk since ([`ON_DISK`]), and is still there
+//! right before that; what an answer to the write says is never enough. The
+//! transaction that takes files away looks at each once more
 //! (`MetaDb::leave`).
 
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use crate::local::{Answer, LocalClient};
 use crate::platform::{AuditEvent, Principal};
 use crate::sign::Unsigned;
 use crate::store::checksum::b64;
+use crate::store::clock::full_hour;
 use crate::store::engine::BucketHandle;
 use crate::store::keeping::{
     self, Copy, Due, Keeping, Leaving, Left, Moving, Problem, Progress, Then, Why,
@@ -36,7 +38,6 @@ use crate::store::transfer::SOURCE_SHA256;
 use crate::store::volume::now_ms;
 use crate::store::Engine;
 
-const HOUR_MS: i64 = 3_600_000;
 /// The largest file sent in one piece, and the parts a larger one is sent in:
 /// ten thousand of them make the largest file S3 knows.
 #[cfg(not(test))]
@@ -48,6 +49,11 @@ const WHOLE: u64 = 256 << 10;
 #[cfg(test)]
 const PART: u64 = 64 << 10;
 const MAX_KEY: usize = 1024;
+/// Asks the node of a bucket, beside a question about its versioning, to answer
+/// when everything it has confirmed so far is on its disk; the answer has it
+/// too. An archive may confirm writes sooner (`Durability::Relaxed`), and a
+/// copy read back then may come from memory.
+pub(crate) const ON_DISK: &str = "x-tentaflow-on-disk";
 /// `Host` of the requests: they do not leave the instance.
 const HOST: &str = "archive";
 /// How often a long pass says how far it is.
@@ -82,9 +88,13 @@ type Step<T> = std::result::Result<T, Halt>;
 /// another, until the engine closes. The host spawns it and aborts it on
 /// shutdown.
 pub async fn run(engine: Arc<Engine>, service: S3Service) {
+    // Beside the passes: one of them may take days.
+    tokio::join!(engine.watch_clock(), passes(&engine, &service));
+}
+
+async fn passes(engine: &Arc<Engine>, service: &S3Service) {
     loop {
-        let left = HOUR_MS - now_ms().rem_euclid(HOUR_MS);
-        tokio::time::sleep(Duration::from_millis(left as u64)).await;
+        full_hour().await;
         if engine.work().is_err() {
             return;
         }
@@ -96,7 +106,7 @@ pub async fn run(engine: Arc<Engine>, service: S3Service) {
             }
         };
         for b in buckets {
-            match pass(&engine, &service, &b.name, now_ms()).await {
+            match pass(engine, service, &b.name, now_ms()).await {
                 Ok(_) | Err(Error::NoSuchBucket) => {}
                 Err(Error::Stopped) => return,
                 Err(e) => tracing::warn!(bucket = %b.name, "s3: files past their time stay: {e}"),
@@ -106,7 +116,8 @@ pub async fn run(engine: Arc<Engine>, service: S3Service) {
 }
 
 /// One pass over a bucket at `now`. `None`: nobody set how long its files stay,
-/// or none may go yet.
+/// or none may go yet. While the clock is not to be believed
+/// ([`crate::store::clock`]) it only counts them.
 pub async fn pass(
     engine: &Arc<Engine>,
     service: &S3Service,
@@ -123,10 +134,12 @@ pub async fn pass(
     let k = keeping.clone();
     let before = h.db.read(move |c| keeping::progress(c, &k)).await?;
     let before = before.unwrap_or_default();
+    let rests_until_ms = engine.look_at_clock(now).await?;
     let mut pass = Pass {
         report: Progress {
             since_ms: keeping.since_ms,
             ran_ms: now,
+            rests_until_ms,
             gone: before.gone,
             ..Default::default()
         },
@@ -136,9 +149,14 @@ pub async fn pass(
         ready: Vec::new(),
         first_ready: Instant::now(),
     };
-    pass.count().await?;
-    pass.tell().await?;
-    pass.work(engine, service).await?;
+    let done = pass.run(engine, service).await;
+    if let Err(e) = &done {
+        if matches!(e, Error::Stopped) {
+            return done.map(|()| None);
+        }
+        // Whoever set it learns of it at the console, not in the log alone.
+        pass.report.problem = Some(Why::OwnFault.into());
+    }
     pass.tell().await?;
     let why = |p: &Progress| p.problem.as_ref().map(|p| p.why);
     let Pass {
@@ -169,7 +187,7 @@ pub async fn pass(
             })
             .await?;
     }
-    Ok(Some(report))
+    done.map(|()| Some(report))
 }
 
 /// What would keep every file of `bucket` from going to this archive with the
@@ -219,6 +237,15 @@ enum Taken {
 }
 
 impl Pass {
+    async fn run(&mut self, engine: &Arc<Engine>, service: &S3Service) -> Result<()> {
+        self.count().await?;
+        self.tell().await?;
+        if self.report.rests_until_ms.is_some() {
+            return Ok(());
+        }
+        self.work(engine, service).await
+    }
+
     /// Why this file does not go, whatever the archive says.
     fn stays(&self, f: &Due) -> Option<Why> {
         if f.locked {
@@ -371,7 +398,10 @@ impl Pass {
     /// Lets the files that are ready go. `false`: the others do not go now.
     async fn let_go(&mut self, engine: &Arc<Engine>, way: Option<&Way>) -> Result<bool> {
         let mut ready = std::mem::take(&mut self.ready);
-        if let Some(way) = way {
+        if let Some(way) = way.filter(|_| !ready.is_empty()) {
+            if let Err(why) = way.settle().await {
+                return self.not_now(engine, why);
+            }
             let mut there = Vec::with_capacity(ready.len());
             for f in ready {
                 let copy = f.copy.as_ref().expect("the archive has a copy of it");
@@ -379,12 +409,7 @@ impl Pass {
                     Ok(true) => there.push(f),
                     // The next pass makes another.
                     Ok(false) => self.h.db.moved(f.key, f.seq, Moving::default()).await?,
-                    Err(Halt::Own(e)) => return Err(e),
-                    Err(Halt::Problem(p)) => {
-                        engine.work()?;
-                        self.report.problem = Some(p);
-                        return Ok(false);
-                    }
+                    Err(why) => return self.not_now(engine, why),
                 }
             }
             ready = there;
@@ -413,6 +438,19 @@ impl Pass {
         }
         engine.give_way(began, 0).await?;
         Ok(true)
+    }
+
+    /// The archive does not vouch for the copies.
+    fn not_now(&mut self, engine: &Arc<Engine>, why: Halt) -> Result<bool> {
+        match why {
+            Halt::Own(e) => Err(e),
+            Halt::Problem(p) => {
+                // It may be this node's end.
+                engine.work()?;
+                self.report.problem = Some(p);
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -579,6 +617,14 @@ impl Way {
             return Err(Missed::Differs(copy));
         }
         Ok(copy)
+    }
+
+    /// The copies made so far outlive a power cut there.
+    async fn settle(&self) -> Step<()> {
+        let asked = [(ON_DISK.to_string(), "1".to_string())];
+        let answer = self.ask("GET", None, &[("versioning", "")], &asked).await?;
+        let done = answer.header(ON_DISK).map(drop);
+        done.ok_or_else(|| Why::ArchiveSilent.into())
     }
 
     /// Whether the archive still has this very copy, described as it was.

@@ -3,6 +3,7 @@
 //! ```text
 //! <root>/.tfs3/format.json              identity: format version, instance and node id
 //! <root>/.tfs3/meta/<bucket_id>.db      bucket metadata database
+//! <root>/.tfs3/clock.json               what the server's clock showed last
 //! <root>/.tfs3/tmp/<rand>               writes in progress
 //! <root>/.tfs3/tmp/mpu/<bucket_id>/<upload_id>/<part>-<rand>   uploaded parts
 //! <root>/.tfs3/trash/<rand>             removed trees waiting for unlink
@@ -91,6 +92,10 @@ pub struct Volume {
     /// symlinked path) and a claim are refused meanwhile (audit S3-6-3
     /// N22, review W16). Released by [`Volume::release`] or on drop.
     lock: Mutex<Option<File>>,
+    /// What [`Volume::settle`] syncs by in relaxed mode, open as long as the
+    /// volume: Linux tells of a write that failed since only to who had the
+    /// file system open then. `None` after such a write.
+    pub(crate) settling: Mutex<Option<File>>,
 }
 
 type Readers = Arc<Mutex<HashMap<PathBuf, usize>>>;
@@ -218,9 +223,15 @@ impl Volume {
                 .name("tfs3-flusher".into())
                 .spawn(move || loop {
                     thread::sleep(Duration::from_secs(1));
-                    sync_filesystem(&r);
+                    if let Ok(r) = File::open(&r) {
+                        let _ = sync_filesystem(&r);
+                    }
                 })?;
         }
+        let settling = match durability {
+            Durability::Strict => None,
+            Durability::Relaxed => File::open(root).ok(),
+        };
 
         let vol = Arc::new(Self {
             root: root.to_path_buf(),
@@ -232,6 +243,7 @@ impl Volume {
             fresh: Mutex::new(HashSet::new()),
             readers,
             lock: Mutex::new(Some(lock)),
+            settling: Mutex::new(settling),
         });
         // Leftovers of removals interrupted by a crash. `trash/` is a real
         // directory (checked above), and the deleter never follows a link.
@@ -284,6 +296,11 @@ impl Volume {
 
     pub fn meta_dir(&self) -> PathBuf {
         self.sys.join("meta")
+    }
+
+    /// What the clock of the server showed ([`super::clock`]).
+    pub(super) fn clock_path(&self) -> PathBuf {
+        self.sys.join("clock.json")
     }
 
     /// Gives up the volume lock (the engine closed); a claim or another
@@ -546,6 +563,29 @@ impl Volume {
         Ok(())
     }
 
+    /// Everything confirmed before this call is on the disk after it, in
+    /// relaxed mode too. A disk that refused a write is not asked again until
+    /// the volume is opened anew: what it lost still reads from memory.
+    pub async fn settle(self: &Arc<Self>) -> Result<()> {
+        if self.strict() {
+            return Ok(());
+        }
+        let vol = self.clone();
+        blocking(move || {
+            let mut settling = vol.settling.lock();
+            let synced = match settling.as_ref() {
+                Some(root) => sync_filesystem(root),
+                None => Err(io::Error::other("the disk did not take a write before")),
+            };
+            synced.map_err(|e| {
+                tracing::error!(volume = %vol.root.display(), "s3: writes may not be on the disk: {e}");
+                *settling = None;
+                e.into()
+            })
+        })
+        .await
+    }
+
     /// Registers a reader of `path` (a data file or segment directory).
     pub fn read_guard(&self, path: PathBuf) -> ReadGuard {
         *self.readers.lock().entry(path.clone()).or_insert(0) += 1;
@@ -759,6 +799,14 @@ impl DirSyncer {
     }
 }
 
+/// Runs file work outside the threads that serve requests.
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.map_err(|e| Error::Internal(format!("file work: {e}")))?
+}
+
 #[cfg(unix)]
 pub fn fsync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
@@ -770,25 +818,36 @@ pub fn fsync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Writes out all of the file system `root` is on, and waits for it.
 #[cfg(target_os = "linux")]
-fn sync_filesystem(root: &Path) {
+pub(super) fn sync_filesystem(root: &File) -> io::Result<()> {
     use std::os::fd::AsRawFd;
-    if let Ok(f) = File::open(root) {
-        // SAFETY: plain syscall on a valid descriptor.
-        unsafe {
-            libc::syncfs(f.as_raw_fd());
-        }
+    // SAFETY: plain syscall on a valid descriptor.
+    match unsafe { libc::syncfs(root.as_raw_fd()) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
     }
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
-fn sync_filesystem(_root: &Path) {
-    // SAFETY: sync(2) takes no arguments and cannot fail.
-    unsafe { libc::sync() };
+#[cfg(target_vendor = "apple")]
+pub(super) fn sync_filesystem(root: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn fsync_volume_np(fd: libc::c_int, flags: libc::c_int) -> libc::c_int;
+    }
+    /// `SYNC_VOLUME_FULLSYNC | SYNC_VOLUME_WAIT` of `unistd.h`.
+    const TO_THE_DISK: libc::c_int = 0x01 | 0x02;
+    // SAFETY: declared as in `unistd.h`, on a valid descriptor.
+    match unsafe { fsync_volume_np(root.as_raw_fd(), TO_THE_DISK) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 
-#[cfg(not(unix))]
-fn sync_filesystem(_root: &Path) {}
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+pub(super) fn sync_filesystem(_root: &File) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
 
 /// The identity file, `None` when it does not exist. Any other read error
 /// refuses the volume: an unreadable identity is not a missing one.
@@ -865,7 +924,11 @@ pub fn check_layout(root: &Path) -> Result<()> {
         sys.join("tombstones"),
         root.join("data"),
     ];
-    let files = [sys.join("format.json"), sys.join("lock")];
+    let files = [
+        sys.join("format.json"),
+        sys.join("lock"),
+        sys.join("clock.json"),
+    ];
     let wanted = dirs
         .iter()
         .map(|p| (p, true))
