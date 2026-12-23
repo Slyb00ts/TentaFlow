@@ -176,6 +176,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### ML Studio i modele
 
+- Ekran „Modele” opowiada historię modelu od danych do wycofania: import,
+  trening, strojenie, ocena, eksport, wdrożenie, publikacja i wycofanie, z osobą,
+  datą, algorytmem, ustawieniami, wynikami i wersją danych. Program zapisuje ją
+  sam przy tych czynnościach. Dane zmienione albo usunięte po treningu zostają
+  w historii z taką uwagą. Usunięcie usługi albo projektu nie kasuje historii,
+  a historia przechodzi na sparowane węzły.
+- Ekran wymaga prawa `models.registry.read`. Modele wytrenowane i uruchomione
+  przed aktualizacją dostają historię odtworzoną z tego, co było zapisane; gdy
+  nie wiadomo, kto coś zrobił, historia mówi to wprost.
+- Projekt dostrajania LLM ma zakładkę „Ewaluacja”: wyniki po treningu obok
+  wyniku modelu bazowego na tych samych pytaniach. Wynik bazowy mają treningi
+  rozpoczęte po aktualizacji obrazu treningowego.
 - Przeglądający w projekcie ML Studio tylko ogląda. Eksport, wdrożenie, rozmowa
   próbna, publikacja i usunięcie modelu, zapis oznaczeń i próbne rozpoznawanie
   wymagają roli właściciela albo edytora. Konto z samym prawem do oglądania
