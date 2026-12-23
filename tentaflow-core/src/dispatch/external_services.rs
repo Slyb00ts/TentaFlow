@@ -19,6 +19,29 @@ use super::{HandlerContext, SessionAuthKind};
 use crate::auth::acl::Principal;
 use crate::external_services::{ExternalServices, SaveError};
 
+fn services(ctx: &HandlerContext) -> Result<Arc<ExternalServices>, ProtocolError> {
+    let dispatcher = ctx.state.router.flow_dispatcher();
+    dispatcher
+        .and_then(|dispatcher| dispatcher.external_services())
+        .ok_or_else(|| ProtocolError::internal("external_service.unavailable"))
+}
+
+/// Writes a service that came from another server in a config bundle.
+pub(super) async fn bring(
+    ctx: &HandlerContext,
+    item: &crate::services::config_bundle::items::Item,
+    user_id: &str,
+) -> Result<(), ProtocolError> {
+    let org = ctx.org_context.as_ref().map(|org| org.org_id.clone());
+    let org = org.ok_or_else(|| {
+        ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required")
+    })?;
+    let form = serde_json::from_value(item.data.clone())
+        .map_err(|error| ProtocolError::bad_request(format!("import.unreadable: {error}")))?;
+    let (services, id, user_id) = (services(ctx)?, item.key.clone(), user_id.to_string());
+    blocking(move || services.bring(&org, &id, form, &user_id)).await
+}
+
 /// Whoever is signed in, as the rights to a service see them.
 pub(super) fn session_principal(ctx: &HandlerContext) -> Result<Principal, ProtocolError> {
     match &ctx.session {
@@ -36,7 +59,9 @@ pub(super) fn session_principal(ctx: &HandlerContext) -> Result<Principal, Proto
 fn refusal(error: SaveError) -> ProtocolError {
     let code = match &error {
         SaveError::Form(_) => ProtocolErrorCode::BadRequest,
-        SaveError::NameTaken | SaveError::Changed => ProtocolErrorCode::Conflict,
+        SaveError::NameTaken | SaveError::Changed | SaveError::IdTaken => {
+            ProtocolErrorCode::Conflict
+        }
         SaveError::NotFound => ProtocolErrorCode::NotFound,
         SaveError::Db(cause) => {
             tracing::warn!("external services: {cause:#}");
@@ -91,12 +116,7 @@ pub async fn external_services_dispatch(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required"))?
         .org_id
         .clone();
-    let services: Arc<ExternalServices> = ctx
-        .state
-        .router
-        .flow_dispatcher()
-        .and_then(|dispatcher| dispatcher.external_services())
-        .ok_or_else(|| ProtocolError::internal("external_service.unavailable"))?;
+    let services = services(ctx)?;
     let admin = SessionAuthKind::Admin.session_satisfies(&ctx.session);
     if !admin && !matches!(payload, P::ListRequest {} | P::OperationsRequest { .. }) {
         return Err(ProtocolError::new(

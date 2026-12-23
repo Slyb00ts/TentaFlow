@@ -74,6 +74,7 @@ function showActiveItem([{ target: list }]) {
 // Screens opened from another one. They have no menu item of their own, so a link
 // straight into one lights up the item it belongs to.
 const navOwners = {
+  'config-import': 'settings',
   'flow-builder': 'flows',
   'meeting-live': 'meeting',
   'profile-report': 'profiling-sessions',

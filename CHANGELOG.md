@@ -128,6 +128,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   serwera, który je uruchamia. Harmonogram z godziną uruchomi się teraz o tej godzinie
   w strefie, którą ma zapisaną, a nie w UTC. Sprawdź najbliższe terminy, jeśli ktoś
   przesunął godzinę, żeby to nadrobić.
+- Paczka konfiguracji ma nowy format. Plik ze starszej wersji TentaFlow da się tu
+  wczytać, ale starsza wersja nie przyjmie pliku zapisanego przez tę.
 
 ### Sieć i certyfikat
 
@@ -361,6 +363,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   „Wywołaj usługę” był po angielsku.
 - Przebieg przepływu przerwany wyłączeniem serwera kończy się w historii błędem.
   Wcześniej zostawał na liście jako trwający.
+- Plik z „Ustawień”, zakładki „Środowisko”, przenosi na inny serwer także topiki,
+  wzory wiadomości, mostki, usługi zewnętrzne i harmonogramy. Haseł w nim nie ma.
+  Przed importem widać, co jest nowe, a co się zmieni i jak, a po nim listę rzeczy do
+  uzupełnienia z nazwą bloku, którego dotyczą. To samo okno pokazuje ustawienia
+  pobrane z drugiego serwera w „Mesh”. Zaimportowane mostki i harmonogramy są
+  wyłączone. Opis: `docs/PRZENOSZENIE_KONFIGURACJI.md`.
+- Import zapisuje dotychczasową wersję przepływu w jego historii i nie nadpisuje
+  tego, co ktoś zmienił po otwarciu podglądu. Zaimportowany przepływ i alias modelu
+  działają od razu. Wcześniej stara wersja przepadała, a nowa zaczynała działać
+  dopiero po ponownym uruchomieniu serwera.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,

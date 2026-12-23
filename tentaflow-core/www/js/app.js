@@ -44,6 +44,7 @@ import DocumentsScreen from '/js/modules/documents.js';
 import UsersScreen from '/js/modules/users.js';
 import AccessKeysScreen from '/js/modules/access-keys.js';
 import OrganizationsScreen from '/js/modules/organizations.js';
+import ConfigImportScreen from '/js/modules/config-import.js';
 import SettingsScreen from '/js/modules/settings.js';
 import AuditScreen from '/js/modules/audit.js';
 import EventsScreen from '/js/modules/events.js';
@@ -765,6 +766,7 @@ async function renderApp() {
   Router.register('rules', RulesScreen);
   Router.register('documents', DocumentsScreen);
   Router.register('settings', SettingsScreen);
+  Router.register('config-import', ConfigImportScreen);
   Router.register('audit', AuditScreen);
   Router.register('events', EventsScreen);
   Router.register('data-protection', ProtectionScreen);

@@ -340,6 +340,9 @@ impl MeshCommandExecutor {
                     match crate::services::config_bundle::export_bundle(
                         &ctx.db,
                         &self.local_node_id,
+                        crate::services::org::DEFAULT_ORG_ID,
+                        // The administrator of a paired server.
+                        &|_, _| true,
                     ) {
                         Ok(exported) => {
                             let table_counts = exported

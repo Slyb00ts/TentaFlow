@@ -26,7 +26,7 @@ use crate::db::{repository, DbPool};
 use crate::flow_engine::dispatcher::FlowDispatcher;
 
 use action::{AddonAction, ScheduledAction, Start};
-use calendar::Rule;
+pub use calendar::Rule;
 pub use store::{ScheduledJob, ScheduledRun};
 use store::{Taken, SYSTEM};
 
@@ -386,7 +386,53 @@ impl Scheduler {
 
     pub fn save(
         &self,
+        mut request: UpsertJobRequest,
+        user_id: &str,
+    ) -> Result<ScheduledJob, ScheduleError> {
+        let before = match request.id.take() {
+            Some(id) => store::get(&self.db, &id)?.ok_or(ScheduleError::Refused("missing"))?,
+            None => ScheduledJob {
+                id: uuid::Uuid::new_v4().to_string(),
+                ..blank()
+            },
+        };
+        self.write(request, before, user_id)
+    }
+
+    /// Writes a schedule that comes from another server, under the id it has
+    /// there. A new one is switched off, so nothing starts before someone has
+    /// looked at it; one that is here keeps its switch and its server. Either
+    /// way it works from now on with the rights of `user_id`.
+    pub fn bring(
+        &self,
+        id: &str,
         request: UpsertJobRequest,
+        user_id: &str,
+    ) -> Result<ScheduledJob, ScheduleError> {
+        let before = store::get(&self.db, id)?;
+        if before
+            .as_ref()
+            .is_some_and(|here| Some(here.org_id()) != request.org_id.as_deref())
+        {
+            return Err(ScheduleError::Refused("id_taken"));
+        }
+        let before = before.unwrap_or_else(|| ScheduledJob {
+            id: id.to_string(),
+            ..blank()
+        });
+        let request = UpsertJobRequest {
+            enabled: before.enabled,
+            take_over: false,
+            ..request
+        };
+        self.write(request, before, user_id)
+    }
+
+    /// Replaces `before`, which is blank for a new schedule.
+    fn write(
+        &self,
+        request: UpsertJobRequest,
+        before: ScheduledJob,
         user_id: &str,
     ) -> Result<ScheduledJob, ScheduleError> {
         let name = request.name.trim();
@@ -404,20 +450,12 @@ impl Scheduler {
             return Err(ScheduleError::Refused("past"));
         }
         let action = self.action(&request.target_type)?;
-        let (id, before) = match request.id {
-            Some(id) => {
-                let stored = store::get(&self.db, &id)?;
-                (id, stored.ok_or(ScheduleError::Refused("missing"))?)
-            }
-            None => (uuid::Uuid::new_v4().to_string(), blank()),
-        };
         if before.is_system() {
             return Err(ScheduleError::Refused("system"));
         }
         let owner = before.node_id.clone().filter(|_| !request.take_over);
         let limit = request.max_runtime_seconds;
         let job = ScheduledJob {
-            id,
             name: name.to_string(),
             enabled: request.enabled,
             target_type: request.target_type,

@@ -1,0 +1,498 @@
+// ===== File: dispatch/environment_import_tests.rs - a bundle there and back through the real requests =====
+//
+// One process runs one bus engine, so the server a bundle comes from and the one
+// it goes to are the same here: what the bundle holds is changed or removed in
+// between.
+
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use tentaflow_protocol::environment::{
+    EnvironmentDiffEntry, EnvironmentExportBundleRequest, EnvironmentImportApplyRequest,
+    EnvironmentImportApplyResponse, EnvironmentImportFromFileRequest,
+    EnvironmentImportPreviewDiffRequest, EnvironmentImportPreviewDiffResponse,
+    EnvironmentPromotionPayload as P,
+};
+use tentaflow_protocol::{
+    BusBridgeSecretValue, BusEnvelope, BusPayload, BusTopicOptionsWire, ExternalServiceForm,
+    ExternalServiceLogin, MessageBody,
+};
+
+use crate::db::models::FlowParams;
+use crate::db::{repository, DbPool};
+use crate::dispatch::bus::tests::{bridge_session, bridge_wire, bus_fixture, fixture_instance_id};
+use crate::dispatch::{dispatch, seed_session_account, HandlerContext};
+use crate::external_services::ExternalServices;
+use crate::scheduler::store as schedules;
+use crate::scheduler::{Scheduler, UpsertJobRequest};
+
+const BRIDGE_PASSWORD: &str = "haslo-mostu-7731";
+const SERVICE_KEY: &str = "klucz-uslugi-4412";
+
+/// An organization with one thing of every kind a bundle carries. The flow uses
+/// a model nobody has.
+struct Server {
+    ctx: HandlerContext,
+    db: DbPool,
+    org: String,
+    user: String,
+    topic: String,
+    bridge: String,
+    service: String,
+    flow: String,
+    schedule: String,
+}
+
+fn bus_of(name: &str) -> String {
+    format!("{}/{name}", fixture_instance_id().as_str())
+}
+
+impl Server {
+    async fn new(db: DbPool) -> Self {
+        let (mut ctx, org, user) = bridge_session(&db);
+        let router = crate::routing::router::Router::new(Default::default(), Some(db.clone()));
+        let state = Arc::get_mut(&mut ctx.state).expect("the only owner");
+        state.router = Arc::new(router.expect("router"));
+        seed_session_account(&ctx);
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO user_accounts (id, username, password_hash, display_name, is_active, \
+                 is_admin, must_change_password, role) VALUES (?1, ?1, '', ?1, 1, 1, 0, 'admin')",
+                [&user],
+            )
+            .unwrap();
+        let roles = crate::services::org::repo::list_roles(&db).unwrap();
+        crate::services::org::repo::add_membership(&db, &org, &user, &roles[0].role_id, "test")
+            .unwrap();
+        let cipher = Arc::new(crate::crypto::SettingsCipher::new(&[7u8; 32]));
+        let services = Arc::new(ExternalServices::new(
+            db.clone(),
+            cipher,
+            "test-node".into(),
+        ));
+        let flows = ctx.state.router.flow_dispatcher().expect("flows");
+        flows.set_external_services(services.clone());
+
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let mut server = Self {
+            topic: format!("wyniki.{tag}"),
+            bridge: format!("Laboratorium {tag}"),
+            service: String::new(),
+            flow: String::new(),
+            schedule: String::new(),
+            ctx,
+            db,
+            org,
+            user,
+        };
+        let subject = format!("wzor.{tag}");
+        server
+            .bus(BusPayload::SchemaRegisterRequest {
+                subject: subject.clone(),
+                schema_type: "json_schema".into(),
+                schema_text: json!({ "type": "object" }).to_string(),
+                compatibility: Some("backward".into()),
+            })
+            .await;
+        server
+            .bus(BusPayload::TopicCreateRequest {
+                name: server.topic.clone(),
+                options: BusTopicOptionsWire {
+                    partitions: Some(1),
+                    schema_id: Some(subject),
+                    description: Some("Wyniki badań".into()),
+                    ..Default::default()
+                },
+            })
+            .await;
+        let bridge = server
+            .bus(BusPayload::BridgeCreateRequest {
+                config: tentaflow_protocol::BusBridgeConfigWire {
+                    environment: String::new(),
+                    tls_json: r#"{"mode":"server"}"#.into(),
+                    ..bridge_wire(&server.bridge, &server.topic)
+                },
+                confirm_unencrypted: false,
+            })
+            .await;
+        let BusPayload::BridgeCreateResponse { bridge } = bridge else {
+            panic!("{bridge:?}")
+        };
+        server
+            .bus(BusPayload::BridgeSecretSetRequest {
+                bridge_id: bridge.bridge_id,
+                name: "password".into(),
+                value: BusBridgeSecretValue::new(BRIDGE_PASSWORD.to_string()),
+            })
+            .await;
+        let form = ExternalServiceForm {
+            name: format!("Rejestr {tag}"),
+            base_url: "https://rejestr.example".into(),
+            enabled: true,
+            login: ExternalServiceLogin::Bearer,
+            ..Default::default()
+        };
+        server.service = services
+            .save(&server.org, None, 0, form, Some(SERVICE_KEY), &server.user)
+            .unwrap();
+        server.flow = repository::create_flow(
+            &server.db,
+            &server.flow_params("Wynik do rejestru", &server.graph("opis")),
+        )
+        .unwrap();
+        let schedule = server.scheduler().save(
+            UpsertJobRequest {
+                id: None,
+                name: "Co noc".into(),
+                enabled: true,
+                target_type: "flow".into(),
+                target_addon_id: String::new(),
+                target_action_id: server.flow.clone(),
+                payload_json: r#"{"dzien":"wczoraj"}"#.into(),
+                schedule_kind: "interval".into(),
+                schedule_expr: "1h".into(),
+                timezone: "UTC".into(),
+                max_runtime_seconds: Some(60),
+                take_over: false,
+                org_id: Some(server.org.clone()),
+            },
+            &server.user,
+        );
+        server.schedule = schedule.unwrap().id;
+        server
+    }
+
+    fn scheduler(&self) -> Scheduler {
+        let flows = self.ctx.state.router.flow_dispatcher().cloned();
+        Scheduler::new(self.db.clone(), "test-node".into(), None, flows)
+    }
+
+    fn graph(&self, prompt: &str) -> String {
+        let bus = fixture_instance_id();
+        json!({
+            "nodes": [
+                { "id": "t", "type": "trigger", "config": {} },
+                { "id": "m", "type": "llm", "label": "Opisz wynik",
+                  "config": { "model": "model-ktorego-nie-ma", "system_prompt": prompt } },
+                { "id": "s", "type": "external_service", "label": "Zapisz w rejestrze",
+                  "config": { "service_id": self.service, "path": "/wyniki", "method": "POST" } },
+                { "id": "b", "type": "bus_publish",
+                  "config": { "instance_id": bus.as_str(), "topic": self.topic } },
+            ],
+            "edges": [{ "from": "t", "to": "m", "from_port": "text", "to_port": "prompt" }]
+        })
+        .to_string()
+    }
+
+    fn flow_params<'a>(&'a self, name: &'a str, graph: &'a str) -> FlowParams<'a> {
+        FlowParams {
+            name,
+            description: None,
+            is_default: false,
+            service_type: None,
+            flow_json: graph,
+            status: "active",
+            published_model_name: None,
+            actor_user_id: Some(&self.user),
+        }
+    }
+
+    async fn bus(&self, payload: BusPayload) -> BusPayload {
+        let instance_id = fixture_instance_id().as_str().to_string();
+        let request = MessageBody::BusBody(BusEnvelope {
+            instance_id,
+            payload,
+        });
+        match dispatch(&request, &self.ctx).await.0 {
+            MessageBody::BusBody(answer) => answer.payload,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn environment(&self, payload: P) -> P {
+        let request = MessageBody::EnvironmentPromotionBody(payload);
+        match dispatch(&request, &self.ctx).await.0 {
+            MessageBody::EnvironmentPromotionBody(answer) => answer,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn export(&self) -> Vec<u8> {
+        match self
+            .environment(P::ExportBundleRequest(EnvironmentExportBundleRequest {}))
+            .await
+        {
+            P::ExportBundleResponse(answer) => answer.archive_bytes,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn upload(&self, archive_bytes: Vec<u8>) -> String {
+        let request = EnvironmentImportFromFileRequest { archive_bytes };
+        match self.environment(P::ImportFromFileRequest(request)).await {
+            P::PullStartResponse(answer) => answer.pull_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn preview(&self, pull_id: &str) -> EnvironmentImportPreviewDiffResponse {
+        let request = EnvironmentImportPreviewDiffRequest {
+            pull_id: pull_id.into(),
+        };
+        match self.environment(P::ImportPreviewDiffRequest(request)).await {
+            P::ImportPreviewDiffResponse(answer) => answer,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn import(
+        &self,
+        pull_id: &str,
+        chosen: &[&EnvironmentDiffEntry],
+    ) -> EnvironmentImportApplyResponse {
+        let key = |entry: &&EnvironmentDiffEntry| format!("{}:{}", entry.table, entry.resource_id);
+        let request = EnvironmentImportApplyRequest {
+            pull_id: pull_id.into(),
+            selected_resource_keys: chosen.iter().map(key).collect(),
+            confirm_environment_name: Some("PROD".into()),
+        };
+        match self.environment(P::ImportApplyRequest(request)).await {
+            P::ImportApplyResponse(answer) => answer,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The things of this server among `entries`: the database is shared by the
+    /// tests of the bus, and flows belong to no organization.
+    fn own<'a>(&self, entries: &'a [EnvironmentDiffEntry]) -> Vec<&'a EnvironmentDiffEntry> {
+        let ids = [
+            bus_of(&self.topic),
+            bus_of(&self.bridge),
+            self.service.clone(),
+            self.flow.clone(),
+            self.schedule.clone(),
+        ];
+        entries
+            .iter()
+            .filter(|entry| ids.contains(&entry.resource_id))
+            .collect()
+    }
+
+    async fn remove_everything_but_the_pattern(&self) {
+        self.scheduler().delete(&self.schedule, &self.user).unwrap();
+        repository::delete_flow(&self.db, &self.flow).unwrap();
+        let services = self
+            .ctx
+            .state
+            .router
+            .flow_dispatcher()
+            .unwrap()
+            .external_services()
+            .unwrap();
+        assert!(services
+            .delete(&self.org, &self.service, &self.user)
+            .unwrap());
+        let BusPayload::BridgeListResponse { bridges, .. } =
+            self.bus(BusPayload::BridgeListRequest {}).await
+        else {
+            panic!("bridges")
+        };
+        self.bus(BusPayload::BridgeDeleteRequest {
+            bridge_id: bridges[0].bridge_id.clone(),
+            confirm_name: self.bridge.clone(),
+        })
+        .await;
+        self.bus(BusPayload::TopicDeleteRequest {
+            name: self.topic.clone(),
+            generation: None,
+        })
+        .await;
+    }
+}
+
+fn kinds(entries: &[&EnvironmentDiffEntry]) -> Vec<String> {
+    let mut kinds: Vec<String> = entries.iter().map(|entry| entry.table.clone()).collect();
+    kinds.sort();
+    kinds
+}
+
+fn needs(entries: &[EnvironmentDiffEntry], table: &str) -> Vec<(String, String, String)> {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.table == table)
+        .expect("the entry");
+    let need = entry.needs.iter();
+    need.map(|need| (need.kind.clone(), need.name.clone(), need.block.clone()))
+        .collect()
+}
+
+fn own_need(kind: &str, name: &str, block: &str) -> (String, String, String) {
+    (kind.into(), name.into(), block.into())
+}
+
+#[tokio::test]
+async fn a_bundle_brings_everything_back_without_secrets_and_switched_off() {
+    let (_guard, db) = bus_fixture();
+    let server = Server::new(db.clone()).await;
+    let archive = server.export().await;
+    let text = String::from_utf8(archive.clone()).unwrap();
+    for secret in [BRIDGE_PASSWORD, SERVICE_KEY] {
+        assert!(!text.contains(secret), "a secret left the server");
+    }
+
+    let pull = server.upload(archive.clone()).await;
+    let same = server.preview(&pull).await;
+    assert!(server.own(&same.added).is_empty(), "{:?}", same.added);
+    assert!(server.own(&same.changed).is_empty(), "{:?}", same.changed);
+
+    server.remove_everything_but_the_pattern().await;
+    let new = server.preview(&pull).await;
+    let chosen = server.own(&new.added);
+    assert_eq!(
+        kinds(&chosen),
+        [
+            "bus_bridge",
+            "bus_topic",
+            "external_service",
+            "flows",
+            "schedule"
+        ]
+    );
+    let done = server.import(&pull, &chosen).await;
+    assert_eq!(done.failed, [], "nothing is refused");
+    assert_eq!(done.imported.len(), 5);
+
+    // What the person still has to do, with the block that waits for it.
+    assert_eq!(
+        needs(&done.imported, "flows"),
+        [own_need("models", "model-ktorego-nie-ma", "Opisz wynik")]
+    );
+    assert_eq!(
+        needs(&done.imported, "external_service"),
+        [
+            own_need("secret", "token", ""),
+            own_need("access", "", ""),
+            own_need("enable", "", "")
+        ]
+    );
+    assert_eq!(
+        needs(&done.imported, "bus_bridge"),
+        [
+            own_need("secret", "password", ""),
+            own_need("enable", "", "")
+        ]
+    );
+    assert_eq!(
+        needs(&done.imported, "schedule"),
+        [own_need("enable", "", "")]
+    );
+
+    // Nothing starts and nothing is called before someone has looked at it.
+    let schedule = schedules::get(&db, &server.schedule)
+        .unwrap()
+        .expect("the schedule");
+    assert!(!schedule.enabled);
+    assert_eq!(
+        schedule.created_by_user_id.as_deref(),
+        Some(server.user.as_str())
+    );
+    assert_eq!(schedule.org_id(), server.org);
+    let input: Value = serde_json::from_str(&schedule.payload_json).unwrap();
+    assert_eq!(input, json!({ "dzien": "wczoraj" }));
+    let services = server
+        .ctx
+        .state
+        .router
+        .flow_dispatcher()
+        .unwrap()
+        .external_services()
+        .unwrap();
+    let service = services
+        .detail(&server.org, &server.service)
+        .unwrap()
+        .expect("the service");
+    assert!(!service.form.enabled && service.secret_missing);
+    let BusPayload::BridgeListResponse { bridges, .. } =
+        server.bus(BusPayload::BridgeListRequest {}).await
+    else {
+        panic!("bridges")
+    };
+    assert_eq!(bridges.len(), 1);
+    assert!(!bridges[0].enabled);
+
+    let pull = server.upload(archive).await;
+    let again = server.preview(&pull).await;
+    assert!(server.own(&again.added).is_empty(), "{:?}", again.added);
+    assert!(server.own(&again.changed).is_empty(), "{:?}", again.changed);
+}
+
+#[tokio::test]
+async fn a_changed_flow_goes_to_history_and_a_later_change_is_not_written_over() {
+    let (_guard, db) = bus_fixture();
+    let server = Server::new(db.clone()).await;
+    let archive = server.export().await;
+    let here = |name: &str, prompt: &str| {
+        let version = repository::get_flow(&db, &server.flow)
+            .unwrap()
+            .unwrap()
+            .version;
+        let graph = server.graph(prompt);
+        repository::update_flow(
+            &db,
+            &server.flow,
+            version,
+            &server.flow_params(name, &graph),
+        )
+        .unwrap();
+    };
+    here("Wynik do rejestru", "opis na tym serwerze");
+    let topic = BusPayload::TopicUpdateRequest {
+        name: server.topic.clone(),
+        options: BusTopicOptionsWire {
+            description: Some("Inny opis".into()),
+            ..Default::default()
+        },
+    };
+    server.bus(topic).await;
+
+    let pull = server.upload(archive).await;
+    let preview = server.preview(&pull).await;
+    let changed = server.own(&preview.changed);
+    assert_eq!(kinds(&changed), ["bus_topic", "flows"]);
+    let flow = changed.iter().find(|entry| entry.table == "flows").unwrap();
+    assert!(flow.keeps_history);
+    let change = &flow.changes[0];
+    assert_eq!(
+        (change.part.as_str(), change.field.as_str()),
+        ("Opisz wynik", "system_prompt")
+    );
+    assert_eq!(change.before.as_deref(), Some("opis na tym serwerze"));
+    assert_eq!(change.after.as_deref(), Some("opis"));
+
+    here("Zmieniony po podglądzie", "opis na tym serwerze");
+    let done = server.import(&pull, &changed).await;
+    assert_eq!(done.imported.len(), 1, "the topic");
+    assert_eq!(done.failed.len(), 1);
+    assert_eq!(done.failed[0].reason, "import.changed_here");
+    let name = |db: &DbPool| {
+        repository::get_flow(db, &server.flow)
+            .unwrap()
+            .unwrap()
+            .name
+    };
+    assert_eq!(name(&db), "Zmieniony po podglądzie");
+
+    // The person looks again and imports it.
+    let preview = server.preview(&pull).await;
+    let done = server.import(&pull, &server.own(&preview.changed)).await;
+    assert_eq!((done.imported.len(), done.failed.len()), (1, 0));
+    assert_eq!(name(&db), "Wynik do rejestru");
+    let versions = repository::list_flow_versions(&db, &server.flow).unwrap();
+    assert!(
+        versions
+            .iter()
+            .any(|kept| kept.name == "Zmieniony po podglądzie"),
+        "{versions:?}"
+    );
+}

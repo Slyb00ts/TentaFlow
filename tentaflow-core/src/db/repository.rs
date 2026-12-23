@@ -8314,9 +8314,16 @@ fn group_member_changed_fields(
 }
 
 pub fn create_flow(pool: &DbPool, params: &FlowParams<'_>) -> Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    create_flow_as(pool, &id, params)?;
+    Ok(id)
+}
+
+/// `create_flow` under an id the flow already has on another server: schedules,
+/// bindings and other flows refer to it by that id.
+pub fn create_flow_as(pool: &DbPool, id: &str, params: &FlowParams<'_>) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
-    let id = uuid::Uuid::new_v4().to_string();
     tx.execute(
         "INSERT INTO flows (id, name, description, is_default, service_type, flow_json, status, published_model_name) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -8334,13 +8341,13 @@ pub fn create_flow(pool: &DbPool, params: &FlowParams<'_>) -> Result<String> {
     record_core_capture_tx(
         &tx,
         crate::sync::core_registry::CoreSyncResourceKind::Flow,
-        id.clone(),
+        id.to_string(),
         crate::sync::runtime::SqlWriteAction::Insert,
         flow_changed_fields(params),
         params.actor_user_id.map(|id| id.to_string()),
     )?;
     tx.commit()?;
-    Ok(id)
+    Ok(())
 }
 
 pub fn update_flow(

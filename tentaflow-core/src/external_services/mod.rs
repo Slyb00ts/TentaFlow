@@ -101,6 +101,10 @@ pub enum SaveError {
     NotFound,
     #[error("external_service.changed")]
     Changed,
+    /// The id a service is brought under belongs to one the organization does
+    /// not have or this version cannot read.
+    #[error("external_service.id_taken")]
+    IdTaken,
     #[error("external_service.unavailable")]
     Db(anyhow::Error),
 }
@@ -112,6 +116,7 @@ impl From<anyhow::Error> for SaveError {
             Some(Repo::NameTaken) => SaveError::NameTaken,
             Some(Repo::NotFound) => SaveError::NotFound,
             Some(Repo::Changed) => SaveError::Changed,
+            Some(Repo::IdTaken) => SaveError::IdTaken,
             None => SaveError::Db(error),
         }
     }
@@ -407,6 +412,49 @@ impl ExternalServices {
             }
             (Some(_), None) => SecretChange::Keep,
         };
+        let expected = service_id.map(|_| expected_updated_at_ms);
+        self.write(org_id, &id, expected, form, change, user_id)?;
+        Ok(id)
+    }
+
+    /// Writes a service that comes from another server, under the id it has
+    /// there: flows name it by that id. A new one is switched off and has no
+    /// secret. One that is here keeps its switch, the address it is answered at
+    /// and its secret, which works only for the place it was stored for.
+    pub fn bring(
+        &self,
+        org_id: &str,
+        service_id: &str,
+        form: ExternalServiceForm,
+        user_id: &str,
+    ) -> Result<(), SaveError> {
+        let row = repo::get(&self.db, org_id, service_id)?;
+        let here = match &row {
+            Some(row) => form_of(row).ok_or(SaveError::IdTaken)?,
+            None => ExternalServiceForm::default(),
+        };
+        let form = model::check(ExternalServiceForm {
+            enabled: row.is_some() && here.enabled,
+            callback_base_url: here.callback_base_url,
+            ..form
+        })?;
+        let change = match model::secret_name(&form.login) {
+            Some(_) => SecretChange::Keep,
+            None => SecretChange::Clear,
+        };
+        let expected = row.map(|row| row.updated_at_ms);
+        self.write(org_id, service_id, expected, form, change, user_id)
+    }
+
+    fn write(
+        &self,
+        org_id: &str,
+        id: &str,
+        expected_updated_at_ms: Option<i64>,
+        form: ExternalServiceForm,
+        change: SecretChange,
+        user_id: &str,
+    ) -> Result<(), SaveError> {
         // Names and addresses are configuration; the login appears by its kind
         // only.
         let details = serde_json::json!({
@@ -417,7 +465,7 @@ impl ExternalServices {
             "secret_changed": matches!(change, SecretChange::Set { .. }),
         });
         let row = DbExternalService {
-            service_id: id.clone(),
+            service_id: id.to_string(),
             org_id: org_id.to_string(),
             kind: model::KIND_REST.to_string(),
             config_json: serde_json::to_string(&form).map_err(anyhow::Error::from)?,
@@ -429,13 +477,13 @@ impl ExternalServices {
         repo::save(
             &self.db,
             row,
-            service_id.map(|_| expected_updated_at_ms),
+            expected_updated_at_ms,
             change,
             &details.to_string(),
             &self.actor(user_id),
             |other| form_of(other).is_some_and(|other| other.name.to_lowercase() == name),
         )?;
-        Ok(id)
+        Ok(())
     }
 
     pub fn delete(&self, org_id: &str, service_id: &str, user_id: &str) -> Result<bool> {
@@ -645,7 +693,7 @@ fn person_name(user: crate::db::models::UserAccount) -> String {
     }
 }
 
-fn form_of(row: &DbExternalService) -> Option<ExternalServiceForm> {
+pub(crate) fn form_of(row: &DbExternalService) -> Option<ExternalServiceForm> {
     if row.kind != model::KIND_REST {
         return None;
     }

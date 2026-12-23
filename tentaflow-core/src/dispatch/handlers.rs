@@ -99,7 +99,7 @@ fn flow_write_err(e: anyhow::Error) -> ProtocolError {
 /// model-resolution cache and the per-id cache the camera analysis path uses.
 /// Best-effort: `None` before the dispatcher is constructed (early startup)
 /// simply means nothing is cached yet.
-fn invalidate_flow_cache() {
+pub(super) fn invalidate_flow_cache() {
     if let Some(d) = crate::flow_engine::dispatcher::global_flow_dispatcher() {
         d.invalidate_cache();
     }
@@ -945,14 +945,29 @@ fn validate_bus_service_accounts_with(
 #[derive(Default)]
 pub(crate) struct ImportedBindings {
     changes: Vec<(String, BindingChanges)>,
-    demoted: Vec<(String, String)>,
-    demoted_names: Vec<String>,
+    demoted: Vec<DemotedFlow>,
+}
+
+struct DemotedFlow {
+    id: String,
+    name: String,
+    reason: String,
 }
 
 impl ImportedBindings {
     /// Names of the flows that were imported as drafts.
     pub(crate) fn demoted_names(&self) -> Vec<String> {
-        self.demoted_names.clone()
+        self.demoted.iter().map(|flow| flow.name.clone()).collect()
+    }
+
+    pub(crate) fn is_demoted(&self, flow_id: &str) -> bool {
+        self.demoted.iter().any(|flow| flow.id == flow_id)
+    }
+
+    /// Forgets the flows that were not written after all.
+    pub(crate) fn keep(&mut self, written: impl Fn(&str) -> bool) {
+        self.changes.retain(|(id, _)| written(id));
+        self.demoted.retain(|flow| written(&flow.id));
     }
 }
 
@@ -984,8 +999,11 @@ pub(crate) fn screen_imported_flows(
                 Ok(changes) => changes,
                 Err(e) => {
                     flow.status = "draft".to_string();
-                    out.demoted.push((flow.id.clone(), e.message.clone()));
-                    out.demoted_names.push(flow.name.clone());
+                    out.demoted.push(DemotedFlow {
+                        id: flow.id.clone(),
+                        name: flow.name.clone(),
+                        reason: e.message,
+                    });
                     diff_service_account_bindings(previous, None)
                 }
             }
@@ -1006,12 +1024,12 @@ pub(crate) fn audit_imported_bindings(ctx: &HandlerContext, imported: &ImportedB
         audit_service_account_bindings(ctx, flow_id, changes);
     }
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    for (flow_id, reason) in &imported.demoted {
+    for DemotedFlow { id, reason, .. } in &imported.demoted {
         audit(
             ctx,
             user_id.as_deref(),
             "flow.service_account.import_demoted",
-            Some(&format!("flow:{flow_id}")),
+            Some(&format!("flow:{id}")),
             Some(&format!("imported as draft: {reason}")),
         );
     }
@@ -8397,6 +8415,34 @@ fn scheduler(ctx: &HandlerContext) -> crate::scheduler::Scheduler {
         ctx.state.addon_manager.clone(),
         ctx.state.router.flow_dispatcher().cloned(),
     )
+}
+
+/// Writes a schedule that came from another server in a config bundle.
+pub(super) fn bring_schedule(
+    ctx: &HandlerContext,
+    item: &crate::services::config_bundle::items::Item,
+    user_id: &str,
+) -> Result<(), ProtocolError> {
+    let text = |key: &str| item.data[key].as_str().unwrap_or_default().to_string();
+    let request = crate::scheduler::UpsertJobRequest {
+        id: None,
+        name: item.name.clone(),
+        enabled: false,
+        target_type: text("target_type"),
+        target_addon_id: text("target_addon_id"),
+        target_action_id: text("target_action_id"),
+        payload_json: item.data["input"].to_string(),
+        schedule_kind: text("schedule_kind"),
+        schedule_expr: text("schedule_expr"),
+        timezone: text("timezone"),
+        max_runtime_seconds: item.data["max_runtime_seconds"].as_i64(),
+        take_over: false,
+        org_id: ctx.org_context.as_ref().map(|org| org.org_id.clone()),
+    };
+    scheduler(ctx)
+        .bring(&item.key, request, user_id)
+        .map_err(schedule_refusal)
+        .map(drop)
 }
 
 /// The console says the code of a refusal in the user's language.

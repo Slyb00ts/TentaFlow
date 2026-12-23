@@ -24,6 +24,8 @@ pub enum ExternalServiceRepoError {
     /// The stored row is not at the `updated_at_ms` the caller read.
     #[error("the service was changed meanwhile")]
     Changed,
+    #[error("the id belongs to a service of another organization")]
+    IdTaken,
 }
 
 /// One row of `external_services`. There is deliberately no secret field.
@@ -155,6 +157,12 @@ pub(crate) fn get_conn(
         .optional()?)
 }
 
+/// In any organization. An id brought from another server may be one of them.
+fn id_exists(conn: &rusqlite::Connection, service_id: &str) -> Result<bool> {
+    let mut stmt = conn.prepare("SELECT 1 FROM external_services WHERE service_id = ?1")?;
+    Ok(stmt.exists([service_id])?)
+}
+
 /// Writes the row as it is given (a save and the ledger materializer).
 pub(crate) fn upsert_tx(tx: &rusqlite::Transaction<'_>, row: &DbExternalService) -> Result<()> {
     tx.execute(
@@ -193,6 +201,9 @@ pub fn save(
         let now = crate::bus::now_ms();
         let stored = get_conn(tx, &row.org_id, &row.service_id)?;
         let action = match (&stored, expected_updated_at_ms) {
+            (None, None) if id_exists(tx, &row.service_id)? => {
+                return Err(ExternalServiceRepoError::IdTaken.into())
+            }
             (None, None) => {
                 row.created_at_ms = now;
                 row.updated_at_ms = now;

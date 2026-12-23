@@ -90,7 +90,8 @@ function sprite(id) {
 const SettingsScreen = {
   get title() { return I18n.t('settings.title'); },
 
-  render() {
+  render({ tab } = {}) {
+    if (tab) currentTab = tab;
     return `
       <div class="page-header">
         <div>
