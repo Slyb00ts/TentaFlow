@@ -121,6 +121,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   dopóki nie klikniesz „Aktualizuj” na jego karcie w „Addons”. Własny dodatek
   z pliku ZIP zbuduj najpierw jeszcze raz z SDK tej wersji.
 
+- Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
+  prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v253 (`previous_access`)
+  zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
+  wszystkich modeli, aliasów, przepływów i topików i dodaje do niej wszystkie
+  dotychczasowe konta. Nowe konto i nowy dodatek nie dostają żadnego z tych
+  praw, dopóki administrator ich nie nada, na przykład przez dodanie konta do
+  grupy. Aby ograniczyć dostęp, usuń z grupy osoby albo jej wpisy.
+
 ### Sieć i certyfikat
 
 - Własny certyfikat wgrany w „Ustawieniach” na karcie „TLS” obowiązuje od razu na
@@ -337,6 +345,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Bezpieczeństwo
 
+- Gdy praw nie da się odczytać z bazy, TentaFlow odmawia zamiast wpuszczać.
+  Prawa do modułów działają jeszcze 60 sekund od ostatniego udanego odczytu,
+  potem też jest odmowa. Model wywołany przez przepływ podlega tym samym prawom
+  co w czacie. Autor nowego przepływu dostaje do niego prawo od razu.
+- Dziennik audytu zapisuje udane i nieudane logowania (konsola, logowanie
+  firmowe, klucz API, klucz S3), wylogowanie, każdą zmianę konta, grupy, roli
+  i klucza, każdą zmianę prawa ze starą i nową wartością oraz odmowy, z adresem,
+  z którego przyszły. Powtórzone próby są jednym wpisem z liczbą. Ekran
+  „Dziennik audytu” mówi to zdaniami i filtruje po osobie, rodzaju, wadze
+  i dacie.
+- Pomiar łączy między węzłami klastra i PIN trwającego parowania są tylko dla
+  administratora. Wcześniej miał do nich dostęp każdy zalogowany.
 - Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor
   nie czyta. Wcześniej najpierw znikał znak `@`, więc adres e-mail nie był
   rozpoznawany: trafiał do modelu mowy, a zadanie w „Zadaniach AI” pokazywało
