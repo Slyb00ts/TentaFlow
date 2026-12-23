@@ -310,18 +310,13 @@ impl<'a> Asked<'a> {
             let need = [("permission", "s3.keys".to_string())];
             return Ok(plain("settings", false, reason("role", need)));
         }
-        let acl = |default_allow| {
-            bucket_acl_admin(self.ctx, self.instance_id, self.bucket, user, default_allow)
-        };
         let owner = self.bucket.owner_subject() == format!("user:{user}");
-        Ok(if acl(false)? {
-            plain("settings", true, self.by_acl("acl", "admin", "allow")?)
-        } else if !acl(true)? {
-            plain("settings", false, self.by_acl("acl_deny", "admin", "deny")?)
-        } else if owner {
-            plain("settings", true, reason("owner", []))
-        } else {
-            plain("settings", false, reason("not_administrator", []))
+        let acl = bucket_acl(self.ctx, self.instance_id, self.bucket, "admin", user)?;
+        Ok(match acl {
+            Some(true) => plain("settings", true, self.by_acl("acl", "admin", "allow")?),
+            Some(false) => plain("settings", false, self.by_acl("acl_deny", "admin", "deny")?),
+            None if owner => plain("settings", true, reason("owner", [])),
+            None => plain("settings", false, reason("not_administrator", [])),
         })
     }
 }

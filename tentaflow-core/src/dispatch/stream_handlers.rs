@@ -5759,6 +5759,15 @@ mod tests {
             )
             .unwrap();
         }
+        crate::db::repository::resource_permissions::set(
+            &state.db,
+            "flow",
+            "f",
+            "user",
+            &uuid::Uuid::from_bytes([7u8; 16]).to_string(),
+            "allow",
+        )
+        .unwrap();
         let subscriptions = SubscriptionRegistry::new();
         let run = |key: u64, graph_sha256: Option<String>| {
             let (sub, mut rx) = subscriptions.create(SubscriptionKey::new(0, key), None);

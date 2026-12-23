@@ -8367,6 +8367,26 @@ pub fn create_flow(pool: &DbPool, params: &FlowParams<'_>) -> Result<String> {
         flow_changed_fields(params),
         params.actor_user_id.map(|id| id.to_string()),
     )?;
+    // Nobody else has an entry for a new flow, so its author gets one.
+    if let Some(author) = params.actor_user_id {
+        access_changes::change_rule_tx(
+            &tx,
+            access_changes::By {
+                user_id: Some(author),
+                node_id: crate::sync::runtime::local_node_id().as_deref(),
+                module: None,
+            },
+            &[("iam.permission.set", &format!("flow:{id}"))],
+            &access_changes::Rule {
+                resource_type: "flow",
+                resource_id: &id,
+                subject_type: "user",
+                subject_id: author,
+                action: None,
+            },
+            Some("allow"),
+        )?;
+    }
     tx.commit()?;
     Ok(id)
 }
@@ -20867,12 +20887,12 @@ pub mod deployments {
 pub mod resource_permissions {
     // =========================================================================
     // resource_permissions - generyczna ACL dla modeli/flowow/addonow.
-    // Priorytet: user_deny > user_allow > group_deny > group_allow > default_allow.
+    // Priorytet: user_deny > user_allow > group_deny > group_allow. No entry
+    // grants nothing.
     // =========================================================================
 
     use crate::db::DbPool;
     use anyhow::Result;
-    use rusqlite::OptionalExtension;
 
     #[derive(Debug, Clone)]
     pub struct ResourcePermission {
@@ -20994,7 +21014,7 @@ pub mod resource_permissions {
             anyhow::bail!("subject_type must be 'user', 'group', 'api_key' or 'addon'");
         }
         // Only a TentaBus topic asks about an addon actor
-        // (`bus_authorizer::topic_acl_allows`); on any other resource an addon
+        // (`bus_authorizer::topic_acl`); on any other resource an addon
         // row would be stored and never consulted.
         if subject_type == "addon" && resource_type != "topic" {
             anyhow::bail!("subject_type 'addon' is only valid on a topic");
@@ -21041,7 +21061,7 @@ pub mod resource_permissions {
         Ok(())
     }
 
-    /// Usun wpis (reset do default-allow). Replikuje sie jako Delete (tombstone),
+    /// Usun wpis (bez wpisu dostepu nie ma). Replikuje sie jako Delete (tombstone),
     /// dzieki czemu starszy `allow` z innego wezla nie wskrzesi skasowanej reguly
     /// (LWW po HLC: nowszy clear wygrywa nad starszym allow).
     ///
@@ -21479,82 +21499,6 @@ pub mod resource_permissions {
         Ok(removed)
     }
 
-    /// Wspolna logika sprawdzania dostepu uzytkownika z priorytetem:
-    /// 1. Admin rola → zawsze allow.
-    /// 2. Explicit user-level deny → deny.
-    /// 3. Explicit user-level allow → allow.
-    /// 4. Any group-level deny dla grup usera → deny.
-    /// 5. Any group-level allow → allow.
-    /// 6. DEFAULT = `default_allow`.
-    fn check_inner(
-        conn: &rusqlite::Connection,
-        resource_type: &str,
-        resource_id: &str,
-        user_id: &str,
-        user_role: &str,
-        default_allow: bool,
-    ) -> Result<bool> {
-        // 1. Admin zawsze moze.
-        if user_role == "admin" {
-            return Ok(true);
-        }
-
-        // 2. + 3. User-level override. Only "no matching row" collapses to
-        // None; any real DB error must propagate to the caller instead of
-        // falling through to the group/default path. `action = '*'` restricts this to the
-        // action-blind row shape every caller of this function (model/flow/
-        // alias/model_bundle/ml_studio_export ACLs, never `topic`) writes -
-        // an action-scoped `topic` row would otherwise make `query_row`
-        // panic-free but wrong (it expects at most one row back).
-        let user_level: Option<String> = conn
-            .query_row(
-                "SELECT access_level FROM resource_permissions
-                 WHERE resource_type = ?1 AND resource_id = ?2
-                   AND subject_type = 'user' AND subject_id = ?3 AND action = '*'",
-                rusqlite::params![resource_type, resource_id, user_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if let Some(level) = user_level {
-            return Ok(level == "allow");
-        }
-
-        // 4. + 5. Group-level check - any deny wygrywa nad allow.
-        let mut stmt = conn.prepare_cached(
-            "SELECT access_level FROM resource_permissions rp
-             JOIN group_members gm ON rp.subject_id = gm.group_id
-             WHERE rp.resource_type = ?1 AND rp.resource_id = ?2
-               AND rp.subject_type = 'group' AND gm.user_id = ?3 AND rp.action = '*'",
-        )?;
-        let levels: Vec<String> = stmt
-            .query_map(
-                rusqlite::params![resource_type, resource_id, user_id],
-                |row| row.get::<_, String>(0),
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if levels.iter().any(|l| l == "deny") {
-            return Ok(false);
-        }
-        if levels.iter().any(|l| l == "allow") {
-            return Ok(true);
-        }
-
-        // 6. DEFAULT.
-        Ok(default_allow)
-    }
-
-    /// Sprawdza dostep uzytkownika - wariant Tier1 z default ALLOW
-    /// (public by default) i admin-bypass.
-    pub fn check_default_allow(
-        conn: &rusqlite::Connection,
-        resource_type: &str,
-        resource_id: &str,
-        user_id: &str,
-        user_role: &str,
-    ) -> Result<bool> {
-        check_inner(conn, resource_type, resource_id, user_id, user_role, true)
-    }
-
     /// Sprawdza dostep podmiotu - wariant /v1 (Tier 2) z default DENY.
     ///
     /// - `User`: admin→allow; potem user_deny/user_allow; group_deny/group_allow
@@ -21584,15 +21528,18 @@ pub mod resource_permissions {
                 if role == "admin" {
                     return Ok(true);
                 }
-                check_action(
-                    pool,
+                let conn = pool
+                    .read()
+                    .map_err(|_| anyhow::anyhow!("resource_permissions: db lock poisoned"))?;
+                let said = rule(
+                    &conn,
                     resource_type,
                     resource_id,
                     action,
                     crate::auth::actor::ActorKind::User,
                     user_id,
-                    false,
-                )
+                )?;
+                Ok(said == Some(true))
             }
             Principal::Group { group_id } => {
                 check_single_subject(pool, resource_type, resource_id, action, "group", group_id)
@@ -21638,11 +21585,18 @@ pub mod resource_permissions {
         Ok(false)
     }
 
-    /// Action-aware variant of `check_inner`'s priority chain (migration 168):
-    /// `own_deny > own_allow > group_deny > group_allow > default_allow`,
-    /// where every level sums the rows that match `action` EXACTLY plus the
-    /// rows recorded as `'*'` (matches every action - what every pre-168 row
-    /// means, per the migration's own mapping note).
+    /// The resource id of an entry that stands for every resource of its type.
+    /// `rule_or_every` asks it when no entry names the resource itself.
+    pub const EVERY: &str = "*";
+
+    /// What the access entries say about `subject_id` doing `action` to one
+    /// resource: `None` when they say nothing. Nothing is not a permission:
+    /// whoever asks refuses then, unless something else grants the right.
+    ///
+    /// The order is own deny, own allow, group deny, group allow, where every
+    /// level takes the entries recorded for exactly that action plus the
+    /// `'*'` ones (every action - what each entry older than migration 168
+    /// means).
     ///
     /// `subject_kind` says what `subject_id` names: its own level is the rows
     /// of that `subject_type`, and only a `User` goes on to the rows of its
@@ -21653,8 +21607,7 @@ pub mod resource_permissions {
     /// ledger, on a node that installs the addon later, or naming an id that
     /// is both a user and an addon. Failing closed on those rows is what lets
     /// the migration leave them untouched instead of rewriting them on each
-    /// node apart from the ledger. A `'user'` allow row never admits an
-    /// addon; with `default_allow` it would not change the answer anyway.
+    /// node apart from the ledger. A `'user'` allow row never admits an addon.
     ///
     /// An `ApiKey` is allowed only by an `'api_key'` row recorded for exactly
     /// the action asked about; its `'*'` rows still DENY but never allow.
@@ -21662,26 +21615,21 @@ pub mod resource_permissions {
     /// a `'*'` allow written before keys were enforced on topics would
     /// otherwise turn into both at once without anyone having chosen that.
     ///
-    /// No admin-role bypass: unlike `check_inner`'s Tier-1 shape, the bus
-    /// topic ACL sits BEHIND the addon permission matrix's own `bus.admin`
-    /// check, so folding a second, org-role-based bypass in here would let an
-    /// org admin who was never granted `bus.admin` on this instance skip that
-    /// layer entirely. The /v1 `User` branch of `check_subject_default_deny`
-    /// applies its own site-admin bypass before calling this.
-    pub fn check_action(
-        pool: &DbPool,
+    /// An administrator is not let through here: the topic entries sit BEHIND
+    /// the addon permission matrix's own `bus.admin` check, so a second,
+    /// role-based bypass would let an org admin who was never granted
+    /// `bus.admin` on this instance skip that layer entirely. The callers for
+    /// which the role decides (`auth::acl`, `check_subject_default_deny`) ask
+    /// about it first.
+    pub fn rule(
+        conn: &rusqlite::Connection,
         resource_type: &str,
         resource_id: &str,
         action: &str,
         subject_kind: crate::auth::actor::ActorKind,
         subject_id: &str,
-        default_allow: bool,
-    ) -> Result<bool> {
+    ) -> Result<Option<bool>> {
         use crate::auth::actor::ActorKind;
-        let conn = pool
-            .read()
-            .map_err(|_| anyhow::anyhow!("resource_permissions: db lock poisoned"))?;
-
         let mut own_stmt = conn.prepare_cached(
             "SELECT access_level, action FROM resource_permissions
              WHERE resource_type = ?1 AND resource_id = ?2 AND subject_id = ?4
@@ -21703,15 +21651,15 @@ pub mod resource_permissions {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if own_rows.iter().any(|(level, _)| level == "deny") {
-            return Ok(false);
+            return Ok(Some(false));
         }
         if own_rows.iter().any(|(level, row_action)| {
             level == "allow" && (subject_kind != ActorKind::ApiKey || row_action == action)
         }) {
-            return Ok(true);
+            return Ok(Some(true));
         }
         if subject_kind != ActorKind::User {
-            return Ok(default_allow);
+            return Ok(None);
         }
 
         let mut group_stmt = conn.prepare_cached(
@@ -21728,13 +21676,28 @@ pub mod resource_permissions {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if group_levels.iter().any(|l| l == "deny") {
-            return Ok(false);
+            return Ok(Some(false));
         }
-        if group_levels.iter().any(|l| l == "allow") {
-            return Ok(true);
-        }
+        Ok(group_levels.iter().any(|l| l == "allow").then_some(true))
+    }
 
-        Ok(default_allow)
+    /// [`rule`], and the entry for every resource of the type when none names
+    /// this one. A group may use every model but the one it is denied.
+    pub fn rule_or_every(
+        conn: &rusqlite::Connection,
+        resource_type: &str,
+        resource_id: &str,
+        action: &str,
+        subject_kind: crate::auth::actor::ActorKind,
+        subject_id: &str,
+    ) -> Result<Option<bool>> {
+        for id in [resource_id, EVERY] {
+            let said = rule(conn, resource_type, id, action, subject_kind, subject_id)?;
+            if said.is_some() {
+                return Ok(said);
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -28037,6 +28000,7 @@ pub struct DbBusFieldPolicy {
 pub mod access_changes;
 pub mod bus_bridges;
 pub mod erasures;
+pub mod previous_access;
 pub mod s3;
 
 const BUS_FIELD_POLICY_COLUMNS: &str = "instance_id, org_id, topic, subject_type, subject_id, \

@@ -64,6 +64,16 @@ pub enum CoreError {
     #[error("Model '{model_name}' nie został znaleziony w konfiguracji")]
     ModelNotFound { model_name: String },
 
+    /// The caller has no right to the model or flow. An API client is told the
+    /// same as about one that does not exist; the console says what is missing.
+    #[error("no right to use '{model_name}'")]
+    NoRight { model_name: String },
+
+    /// The database did not say whether the caller may use the model. Nobody is
+    /// let in on that, but it is no refusal: the same request may pass later.
+    #[error("The right to use this model could not be checked. Try again in a moment.")]
+    RightsUnreadable,
+
     /// Wszystkie backendy dla danego modelu sa niedostepne (circuit breaker OPEN lub health check failed).
     /// Opens with [`BACKEND_UNAVAILABLE_CODE`]: waiting can cure it.
     #[error("backend.unavailable: every backend of model '{model_name}' is unavailable")]
@@ -193,14 +203,14 @@ impl CoreError {
             CoreError::InvalidRequest { .. } | CoreError::ToolsUnsupported => 400,
 
             // 404 Not Found - model nie istnieje
-            CoreError::ModelNotFound { .. } => 404,
+            CoreError::ModelNotFound { .. } | CoreError::NoRight { .. } => 404,
 
             // 429 Too Many Requests - rate limiting
             CoreError::RateLimitExceeded { .. } | CoreError::Overloaded { .. } => 429,
 
             // 503 Service Unavailable - backendy niedostepne lub kolejka pelna
             CoreError::AllBackendsUnavailable { .. } | CoreError::BackendUnavailable { .. } => 503,
-            CoreError::SttServiceUnavailable => 503,
+            CoreError::SttServiceUnavailable | CoreError::RightsUnreadable => 503,
             CoreError::QueueFull { .. } | CoreError::BackendBusy { .. } => 503,
 
             // 504 Gateway Timeout
@@ -228,7 +238,9 @@ impl CoreError {
             CoreError::InferenceError { .. } => {
                 "Model processing failed. Please try again later.".to_string()
             }
-            CoreError::ModelNotFound { model_name } => format!("Model not found: {model_name}"),
+            CoreError::ModelNotFound { model_name } | CoreError::NoRight { model_name } => {
+                format!("Model not found: {model_name}")
+            }
             CoreError::QueueFull { .. }
             | CoreError::Overloaded { .. }
             | CoreError::BackendBusy { .. } => {

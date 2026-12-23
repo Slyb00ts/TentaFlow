@@ -997,8 +997,10 @@ fn administers_by_acl(
     row: &repo::DbS3Bucket,
 ) -> Result<bool, ProtocolError> {
     let me = user_id(ctx)?;
-    let acl = |default_allow| bucket_acl_admin(ctx, instance_id, row, me, default_allow);
-    Ok(acl(false)? || (row.owner_subject() == format!("user:{me}") && acl(true)?))
+    Ok(match bucket_acl(ctx, instance_id, row, "admin", me)? {
+        Some(said) => said,
+        None => row.owner_subject() == format!("user:{me}"),
+    })
 }
 
 /// [`require_bucket_admin`] as an answer, for a bucket of the caller's
@@ -1012,23 +1014,23 @@ fn administers(
         || (has(ctx, instance_id, "s3.keys") && administers_by_acl(ctx, instance_id, row)?))
 }
 
-/// What the access list says about a user administering the bucket;
-/// `default_allow` when it says nothing.
-fn bucket_acl_admin(
+/// What the access list says about a user doing `action` to the bucket;
+/// `None` when it says nothing.
+fn bucket_acl(
     ctx: &HandlerContext,
     instance_id: &str,
     row: &repo::DbS3Bucket,
+    action: &str,
     user: &str,
-    default_allow: bool,
-) -> Result<bool, ProtocolError> {
-    repository::resource_permissions::check_action(
-        &ctx.state.db,
+) -> Result<Option<bool>, ProtocolError> {
+    let conn = ctx.state.db.read().map_err(|e| db_err(e.into()))?;
+    repository::resource_permissions::rule(
+        &conn,
         repo::S3_BUCKET_ACL_TYPE,
         &repo::acl_resource_id(instance_id, &row.bucket_id),
-        "admin",
+        action,
         crate::auth::actor::ActorKind::User,
         user,
-        default_allow,
     )
     .map_err(db_err)
 }
@@ -3012,17 +3014,7 @@ fn may_know_home(
         return Ok(true);
     }
     for action in ["read", "write", "admin"] {
-        if repository::resource_permissions::check_action(
-            &ctx.state.db,
-            repo::S3_BUCKET_ACL_TYPE,
-            &repo::acl_resource_id(instance_id, &row.bucket_id),
-            action,
-            crate::auth::actor::ActorKind::User,
-            me,
-            false,
-        )
-        .map_err(db_err)?
-        {
+        if bucket_acl(ctx, instance_id, row, action, me)? == Some(true) {
             return Ok(true);
         }
     }

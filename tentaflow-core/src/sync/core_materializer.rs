@@ -864,9 +864,7 @@ pub(crate) fn stamp_local_write(
 
 /// The clock's stamp for a write of this node, not yet above any stored
 /// version, under the id the node's writes go out under (`stamp_local_write`).
-pub(crate) fn local_stamp(
-    tx: &rusqlite::Transaction<'_>,
-) -> rusqlite::Result<HybridLogicalTimestamp> {
+pub(crate) fn local_stamp(tx: &rusqlite::Connection) -> rusqlite::Result<HybridLogicalTimestamp> {
     let mut hlc = super::runtime::core_hlc_now();
     if hlc.node_id == super::runtime::UNIDENTIFIED_NODE {
         if let Some(node_id) = local_node_id(tx)? {
@@ -910,7 +908,7 @@ pub(crate) fn upsert_resource_version(
 }
 
 pub(crate) fn write_resource_version(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &rusqlite::Connection,
     resource_type: &str,
     resource_id: &str,
     hlc: &HybridLogicalTimestamp,
@@ -2053,7 +2051,7 @@ pub(crate) fn node_is_operator(
 /// mutation of that call site can be caught. `sync::runtime::init` records the
 /// same id in `settings` (`LOCAL_NODE_ID_SETTING`) precisely so this decision can
 /// be made from data every test can seed.
-fn local_node_id(tx: &rusqlite::Transaction<'_>) -> rusqlite::Result<Option<String>> {
+fn local_node_id(tx: &rusqlite::Connection) -> rusqlite::Result<Option<String>> {
     tx.query_row(
         "SELECT value FROM settings WHERE key = ?1",
         rusqlite::params![crate::db::repository::LOCAL_NODE_ID_SETTING],
@@ -10861,19 +10859,18 @@ mod tests {
             "orders",
         );
         let check = |kind| {
-            repository::resource_permissions::check_action(
-                &db,
+            repository::resource_permissions::rule(
+                &db.read().unwrap(),
                 "topic",
                 &acl,
                 "read",
                 kind,
                 "asystent-lekarza",
-                true,
             )
             .unwrap()
         };
-        assert!(!check(ActorKind::Addon));
-        assert!(!check(ActorKind::User));
+        assert_eq!(check(ActorKind::Addon), Some(false));
+        assert_eq!(check(ActorKind::User), Some(false));
     }
 
     fn dlq_row(wall_ms: i64) -> repository::DbBusTopic {

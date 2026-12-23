@@ -3142,13 +3142,7 @@ pub(super) fn require_source_current(
         )
         .optional()?
         .ok_or(ProcessAuthorityDenied("source flow is no longer active"))?;
-    if !crate::db::repository::resource_permissions::check_default_allow(
-            conn,
-            "flow",
-            flow_id,
-            &actor.user_id,
-            &role
-        )? {
+    if !crate::auth::acl::may_use_flow(conn, &actor.user_id, &role, flow_id, None)? {
         return Err(ProcessAuthorityDenied(
             "process actor no longer has source flow access",
         ).into());

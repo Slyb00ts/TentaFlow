@@ -32,7 +32,7 @@ pub type ModelRuntimeSlot =
 /// Buduje `UserContext` z opcjonalnych pól request DTO. Brak `user_id` =
 /// `None` (wewnętrzny / addon / mesh-reverse caller - ACL fail-open).
 /// Brak `role` przy obecnym `user_id` defaultuje na "user" (najściślejsza
-/// rola, ACL i tak gateuje wcześniej w FlowDispatcher::acl_allow).
+/// rola, ACL i tak gateuje wcześniej w FlowDispatcher::admit_flow).
 pub(crate) fn build_user_context(
     user_id: Option<String>,
     user_role: Option<&str>,

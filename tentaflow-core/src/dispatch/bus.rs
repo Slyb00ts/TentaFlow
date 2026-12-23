@@ -3605,7 +3605,7 @@ async fn acl_set_v1(
         ));
     }
     // An addon is its own kind of subject (migration 177), never a user row
-    // carrying the addon's id - see `bus_authorizer::topic_acl_allows`.
+    // carrying the addon's id - see `bus_authorizer::topic_acl`.
     if !matches!(
         subject_type.as_str(),
         "user" | "group" | "api_key" | "addon"
@@ -6691,7 +6691,8 @@ mod tests {
 
     /// plan-app-platform §7 W4: grants exactly `perms` through the addon
     /// permission matrix on the shared `bus_fixture` instance for `user_id`
-    /// and refreshes the live checker - the real authority `require_read`/
+    /// together with an entry for every topic, and refreshes the live checker -
+    /// the real authority `require_read`/
     /// `require_admin`/`InstanceBusAuthorizer` all consult. `seed_membership`
     /// (below) is the common "grant everything" case; this is the partial-
     /// grant primitive it (and `capabilities_v1`'s tests, which need
@@ -6711,6 +6712,15 @@ mod tests {
             )
             .unwrap();
         }
+        crate::db::repository::resource_permissions::set(
+            db,
+            "topic",
+            crate::db::repository::resource_permissions::EVERY,
+            "user",
+            user_id,
+            "allow",
+        )
+        .unwrap();
         shared_checker(db).refresh_addon(instance_id.as_str());
         org_id
     }
@@ -6908,8 +6918,6 @@ mod tests {
     /// another member of the organization does. A topic the reader's other
     /// group may read stays listed although its first group is denied writing
     /// to it: the list asks about reading, not about any rule of the topic.
-    /// (Reading is allowed unless denied, `topic_acl_allows`, so a group's
-    /// allow row is never what decides on its own.)
     #[tokio::test]
     async fn the_topic_list_shows_only_the_topics_the_caller_may_read() {
         let (_guard, db) = bus_fixture();

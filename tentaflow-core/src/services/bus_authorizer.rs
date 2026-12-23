@@ -26,15 +26,18 @@
 // key to include it, so a topic can now carry independent read/write/admin
 // rows per subject instead of one shared allow/deny gate. Every row recorded
 // before that migration was pinned to `action = '*'`, which the lookup
-// (`db::repository::resource_permissions::check_action`) treats as matching
+// (`db::repository::resource_permissions::rule`) treats as matching
 // every action asked about - an old deny still denies produce/consume/admin
 // alike, so existing grants keep their exact prior meaning. `subject_type =
-// 'group'` rows are now consulted too, via `check_action`'s group_members
+// 'group'` rows are now consulted too, via `rule`'s group_members
 // join - previously a documented gap, group grants were silently ignored.
-// Priority (same as every other resource type's `check_inner`, but with no
-// admin-role bypass - the matrix layer above already gates admin access):
-// user_deny > user_allow > group_deny > group_allow > default_allow, each
-// level summing rows for the exact action plus `'*'` rows.
+// Priority (same as every other resource type, but with no admin-role
+// bypass - the matrix layer above already gates admin access):
+// user_deny > user_allow > group_deny > group_allow, each level summing rows
+// for the exact action plus `'*'` rows, first of the topic itself and then of
+// every topic (resource id `*`). A topic nobody wrote an entry for is closed
+// to everybody but the holders of `bus.admin` on the instance, who write the
+// entries: until migration 253 it was open to every user of the instance.
 //
 // ADDON SUBJECTS (migration 177, owner decision P6): the caller is looked up
 // with the kind its entry point authenticated (`BusCallContext::actor_kind`,
@@ -42,7 +45,7 @@
 // `'addon'` rows and has no group step; a user never inherits an addon's
 // row. A `'user'` DENY row carrying an addon's id still denies that addon -
 // the pre-177 way of restricting one, kept fail-closed on every node (see
-// `resource_permissions::check_action`).
+// `resource_permissions::rule`).
 //
 // API KEY SUBJECTS (package K, owner decision P5, SUM/tentabus/
 // DECYZJE-2026-09-22.md: "one general key for everything"): a general API key
@@ -119,8 +122,7 @@ use crate::db::DbPool;
 static ACL_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Called after every committed change to a topic's access entries - a local
-/// write (`resource_permissions::set_topic_rule`, the clears in
-/// `dispatch/bus.rs` and `dispatch/handlers.rs`), a topic create/delete that
+/// write (`resource_permissions::rule_committed`), a topic create/delete that
 /// removed entries, and a replicated change applied by
 /// `sync::core_materializer`. One counter for every instance and topic: an
 /// open consumer re-checks its own topics when it moves. Never called from
@@ -193,20 +195,20 @@ pub fn topic_acl_resource_id(instance_id: &str, org_id: &str, topic: &str) -> St
     crate::sync::resource_id::composite_resource_id(&[instance_id, org_id, topic])
 }
 
-/// Full priority-chain ACL check for `(topic, action, actor)` - PLAN §8.1's
-/// list, `user_deny > user_allow > group_deny > group_allow > default_allow`,
-/// via `resource_permissions::check_action` (migration 168). Each level sums
+/// What the access entries say about `(topic, action, actor)` - PLAN §8.1's
+/// list, `user_deny > user_allow > group_deny > group_allow`, via
+/// `resource_permissions::rule_or_every` (migration 168). Each level sums
 /// rows matching `action` exactly plus `'*'` rows (every row recorded before
 /// the migration, still meaning "every action"), and group rows are resolved
 /// through `actor`'s `group_members` rows - the gap this file's doc used to
-/// name is closed.
+/// name is closed. `None` = no entry speaks of the actor.
 ///
 /// `actor_kind` (migration 177, owner decision P6): an addon is its own kind
 /// of subject, allowed only by `subject_type = 'addon'` rows, so a user whose
 /// id happens to equal an addon's never inherits the addon's rows. The one
 /// crossing is fail-closed: a `'user'` deny row with the addon's id still
-/// denies the addon (`resource_permissions::check_action`).
-fn topic_acl_allows(
+/// denies the addon (`resource_permissions::rule`).
+fn topic_acl(
     db: &DbPool,
     instance_id: &str,
     org_id: &str,
@@ -214,28 +216,16 @@ fn topic_acl_allows(
     actor: &str,
     actor_kind: ActorKind,
     action: &str,
-) -> bool {
-    let resource_id = topic_acl_resource_id(instance_id, org_id, topic);
-    match repository::resource_permissions::check_action(
-        db,
+) -> anyhow::Result<Option<bool>> {
+    let conn = db.read()?;
+    repository::resource_permissions::rule_or_every(
+        &conn,
         "topic",
-        &resource_id,
+        &topic_acl_resource_id(instance_id, org_id, topic),
         action,
         actor_kind,
         actor,
-        true, // default_allow: unchanged from the pre-168 "allow unless denied" shape.
-    ) {
-        Ok(allowed) => allowed,
-        Err(e) => {
-            // Fail CLOSED: an ACL read error must never be silently
-            // treated as "no rule, so allow".
-            tracing::warn!(
-                resource_id, action, error = %e,
-                "bus ACL lookup failed, denying"
-            );
-            false
-        }
-    }
+    )
 }
 
 /// Whether `group` is one of the consumer groups the API key `key_uid` may
@@ -311,16 +301,20 @@ pub fn api_key_topic_allows(
         }
     }
     let resource_id = topic_acl_resource_id(instance_id, org_id, topic);
-    match repository::resource_permissions::check_action(
-        db,
-        "topic",
-        &resource_id,
-        acl_action(action),
-        ActorKind::ApiKey,
-        key_uid,
-        false, // default DENY: a key holds only what was granted to it.
-    ) {
-        Ok(allowed) => allowed,
+    // A key holds only what was granted to it on this very topic: an entry for
+    // every topic is not asked.
+    let said = db.read().map_err(anyhow::Error::from).and_then(|conn| {
+        repository::resource_permissions::rule(
+            &conn,
+            "topic",
+            &resource_id,
+            acl_action(action),
+            ActorKind::ApiKey,
+            key_uid,
+        )
+    });
+    match said {
+        Ok(said) => said == Some(true),
         Err(e) => {
             tracing::warn!(
                 resource_id, error = %e,
@@ -411,21 +405,21 @@ impl crate::bus::BusAuthorizer for InstanceBusAuthorizer {
             return Ok(());
         }
         // The topics of the bridges (their read positions) are the broker's
-        // own: no user or addon, whatever the matrix or a default allow says,
+        // own: no user or addon, whatever the matrix or an entry says,
         // may write to them, read them or delete them.
         if topic.starts_with(BRIDGE_TOPIC_PREFIX) {
             return Err(denied(action, topic));
         }
         let (acl_topic, base_action) = resolve_check(topic, action);
-        let perm = required_permission(base_action);
-        if !self
-            .checker
-            .check(self.instance.as_str(), actor, perm, None)
-            .is_granted()
-        {
+        let holds = |permission: &str| {
+            self.checker
+                .check(self.instance.as_str(), actor, permission, None)
+                .is_granted()
+        };
+        if !holds(required_permission(base_action)) {
             return Err(denied(action, topic));
         }
-        if !topic_acl_allows(
+        let said = topic_acl(
             &self.db,
             self.instance.as_str(),
             &ctx.org_id,
@@ -433,10 +427,22 @@ impl crate::bus::BusAuthorizer for InstanceBusAuthorizer {
             actor,
             ctx.actor_kind,
             acl_action(base_action),
-        ) {
-            return Err(denied(action, topic));
+        );
+        let allowed = match said {
+            Ok(Some(said)) => said,
+            // Whoever manages the instance writes the entries, so a topic
+            // without one is theirs to open, not closed to them.
+            Ok(None) => holds(required_permission(BusAction::Admin)),
+            Err(e) => {
+                tracing::warn!(topic, error = %e, "bus ACL lookup failed, denying");
+                false
+            }
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(denied(action, topic))
         }
-        Ok(())
     }
 
     fn authorize_group(
@@ -596,6 +602,8 @@ mod tests {
         let checker = checker(&pool);
         grant(&pool, &checker, &instance_a(), "u-multi", "bus.read");
         grant(&pool, &checker, &instance_b(), "u-multi", "bus.read");
+        repository::resource_permissions::set(&pool, "topic", "*", "user", "u-multi", "allow")
+            .unwrap();
         repository::resource_permissions::set(
             &pool,
             "topic",
@@ -622,6 +630,60 @@ mod tests {
                 .is_ok(),
             "instance A's deny row must not leak into instance B's ACL check"
         );
+    }
+
+    /// A right to read an instance is no right to a topic nobody wrote an entry
+    /// for: the entry opens it, of the topic or of every topic, and only for
+    /// its action. Whoever manages the instance needs none. An addon asks for
+    /// itself, and an unreadable database opens nothing.
+    #[test]
+    fn a_topic_without_an_entry_is_closed() {
+        let (_d, pool) = open_pool();
+        let checker = checker(&pool);
+        for user in ["u-named", "u-every", "u-none", "u-head", "addon-1"] {
+            grant(&pool, &checker, &instance_a(), user, "bus.read");
+            grant(&pool, &checker, &instance_a(), user, "bus.write");
+        }
+        grant(&pool, &checker, &instance_a(), "u-head", "bus.admin");
+        let topic = topic_acl_resource_id(instance_a().as_str(), "org-1", "orders.created");
+        let allow = |id: &str, kind: &str, who: &str, action: &str| {
+            repository::resource_permissions::set_with_action(
+                &pool, "topic", id, kind, who, action, "allow",
+            )
+            .unwrap();
+        };
+        allow(&topic, "user", "u-named", "read");
+        allow("*", "user", "u-every", "*");
+        let auth = InstanceBusAuthorizer::new(pool.clone(), instance_a(), checker);
+        let may = |who: &str, action| {
+            auth.authorize(&ctx("org-1", who), action, "orders.created")
+                .is_ok()
+        };
+        assert!(may("u-named", BusAction::Consume) && !may("u-named", BusAction::Produce));
+        assert!(may("u-every", BusAction::Consume) && may("u-every", BusAction::Produce));
+        assert!(!may("u-none", BusAction::Consume) && !may("u-none", BusAction::Produce));
+        assert!(may("u-head", BusAction::Consume) && may("u-head", BusAction::Admin));
+
+        let addon = BusCallContext {
+            actor_kind: ActorKind::Addon,
+            ..ctx("org-1", "addon-1")
+        };
+        let addon_may = || {
+            auth.authorize(&addon, BusAction::Consume, "orders.created")
+                .is_ok()
+        };
+        assert!(!addon_may());
+        allow("*", "addon", "addon-1", "*");
+        assert!(addon_may());
+
+        pool.write()
+            .unwrap()
+            .execute_batch("ALTER TABLE resource_permissions RENAME TO lost")
+            .unwrap();
+        for who in ["u-named", "u-every", "u-head"] {
+            assert!(!may(who, BusAction::Consume), "{who}");
+        }
+        assert!(!addon_may());
     }
 
     // ---- API key subjects (package K, owner decision P5) --------------------

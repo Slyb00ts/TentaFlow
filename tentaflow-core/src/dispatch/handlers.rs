@@ -2305,21 +2305,21 @@ pub fn model_list_request(
         }
     };
 
-    let models: Vec<ModelSummary> = ctx
-        .state
-        .mesh_services_registry
-        .unique_models()
+    let mut models = ctx.state.mesh_services_registry.unique_models();
+    if let Some((user_id, role)) = &user_acl {
+        let conn = ctx.state.db.read().map_err(db_err)?;
+        let mut allowed = Vec::with_capacity(models.len());
+        for model in models {
+            if crate::auth::acl::may_use_model(&conn, user_id, role, &model.model_name)
+                .map_err(db_err)?
+            {
+                allowed.push(model);
+            }
+        }
+        models = allowed;
+    }
+    let models: Vec<ModelSummary> = models
         .into_iter()
-        .filter(|m| match &user_acl {
-            Some((uid, role)) => crate::auth::acl::check_access_safe(
-                &ctx.state.db,
-                "model",
-                &m.model_name,
-                uid,
-                role,
-            ),
-            None => true,
-        })
         .map(|m| {
             let display_name = m
                 .display_name
@@ -13630,6 +13630,15 @@ mod bus_service_account_save_tests {
             repository::upsert_permission(&state.db, INSTANCE, "user", USER, perm, "allow", None)
                 .expect("grant");
         }
+        repository::resource_permissions::set(
+            &state.db,
+            "topic",
+            repository::resource_permissions::EVERY,
+            "user",
+            USER,
+            "allow",
+        )
+        .expect("every topic");
         state
             .permission_checker
             .as_ref()

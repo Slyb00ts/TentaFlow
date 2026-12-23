@@ -1711,8 +1711,8 @@ pub enum BusPayload {
         topic: String,
         subject_type: String,
         subject_id: String,
-        /// 'allow' | 'deny' | 'clear' ('clear' removes the row entirely,
-        /// reverting the subject to default-allow).
+        /// 'allow' | 'deny' | 'clear' ('clear' removes the row entirely:
+        /// without one the topic is closed to the subject).
         access_level: String,
         /// 'read' | 'write' | 'admin' | '*' (matches every action).
         /// Defaults to `'*'` for a pre-168 caller - see

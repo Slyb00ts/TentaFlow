@@ -1066,28 +1066,33 @@ impl CorePlatform {
             (_, _, Some(u)) => (ActorKind::User, u),
             _ => return Ok(Ground::AclDeny),
         };
-        let acl = |default_allow: bool| {
-            repository::resource_permissions::check_action(
-                &self.db,
-                repo::S3_BUCKET_ACL_TYPE,
-                &repo::acl_resource_id(&self.instance_id, &record.bucket_id),
-                action,
-                kind,
-                subject,
-                default_allow,
-            )
-            .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))
-        };
-        if acl(false)? {
-            return Ok(Ground::Acl);
-        }
-        // Still allowed with a default allow = no row speaks of the caller,
-        // so the bucket policy may grant it; otherwise an explicit deny.
-        Ok(if acl(true)? {
-            Ground::NoGrant
-        } else {
-            Ground::AclDeny
+        Ok(match self.acl(&record, action, kind, subject)? {
+            Some(true) => Ground::Acl,
+            Some(false) => Ground::AclDeny,
+            // No entry speaks of the caller, so the bucket policy may.
+            None => Ground::NoGrant,
         })
+    }
+
+    /// What the bucket's access entries say about `subject` doing `action`.
+    fn acl(
+        &self,
+        bucket: &repo::DbS3Bucket,
+        action: &str,
+        kind: ActorKind,
+        subject: &str,
+    ) -> tentaflow_s3::Result<Option<bool>> {
+        let internal = |e: anyhow::Error| tentaflow_s3::Error::Internal(e.to_string());
+        let conn = self.db.read().map_err(|e| internal(e.into()))?;
+        repository::resource_permissions::rule(
+            &conn,
+            repo::S3_BUCKET_ACL_TYPE,
+            &repo::acl_resource_id(&self.instance_id, &bucket.bucket_id),
+            action,
+            kind,
+            subject,
+        )
+        .map_err(internal)
     }
 
     /// The registration of `bucket`, when it is the bucket the engine holds
@@ -1127,23 +1132,10 @@ impl CorePlatform {
         let Some(record) = self.registered(bucket, req.bucket_id)? else {
             return Ok(Ground::NoBucket);
         };
-        let acl = |default_allow: bool| {
-            repository::resource_permissions::check_action(
-                &self.db,
-                repo::S3_BUCKET_ACL_TYPE,
-                &repo::acl_resource_id(&self.instance_id, &record.bucket_id),
-                "admin",
-                ActorKind::User,
-                user,
-                default_allow,
-            )
-            .map_err(|e| tentaflow_s3::Error::Internal(e.to_string()))
-        };
-        if acl(false)? {
-            return Ok(Ground::Acl);
-        }
-        if !acl(true)? {
-            return Ok(Ground::HoldAclDeny);
+        match self.acl(&record, "admin", ActorKind::User, user)? {
+            Some(true) => return Ok(Ground::Acl),
+            Some(false) => return Ok(Ground::HoldAclDeny),
+            None => {}
         }
         if record.owner_subject() == format!("user:{user}") {
             return Ok(Ground::Owner);
