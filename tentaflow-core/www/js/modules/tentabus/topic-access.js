@@ -217,7 +217,7 @@ export function grantImpact({ subject, next, topic }) {
     }
   }
   if (denied.length) lines.push(T('access.grant.impact_deny', { name, rights: listFormat(denied.map((a) => T(`access.right.${a}`))) }));
-  if (unset.length) lines.push(T('access.grant.impact_unset', { rights: listFormat(unset.map((a) => T(`access.about.${a}`))) }));
+  if (unset.length) lines.push(T('access.grant.impact_unset', { rights: listFormat(unset.map((a) => T(`access.right.${a}`))) }));
   return lines;
 }
 
@@ -229,7 +229,7 @@ export function changeImpact({ name, current, next }) {
   const changed = ACL_ACTIONS.filter((a) => (current[a] || '') !== (next[a] || ''));
   for (const a of changed) {
     lines.push(T('access.change.impact_line', { right: T(`access.right_title.${a}`), name, from: levelWord(current[a]), to: levelWord(next[a]) }));
-    if (!next[a]) lines.push(T(`access.change.impact_role.${a}`));
+    if (!next[a]) lines.push(T('access.change.impact_unset'));
     else lines.push(T(`access.change.impact_${next[a] === 'allow' ? 'allow' : 'deny'}`, { doing: T(`access.can.${a}`) }));
   }
   if (changed.length && changed.length < ACL_ACTIONS.length) lines.push(T('access.change.impact_rest'));

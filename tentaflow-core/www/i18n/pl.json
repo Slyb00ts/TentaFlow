@@ -6706,6 +6706,7 @@
     "err_interrupted_empty": "Odpowiedź została przerwana, zanim zaczęła powstawać.",
     "err_generic_empty": "Nie udało się przygotować odpowiedzi. Spróbuj ponownie.",
     "err_empty": "Odpowiedź jest pusta. Spróbuj ponownie.",
+    "err_no_right": "Nie masz prawa do tego modelu albo przepływu. Poproś administratora o dostęp.",
     "tool_text": "Zapis narzędzi w treści odpowiedzi · {count}",
     "tool_text_note": "Model wypisał to jako zwykły tekst. Sam ten zapis nie potwierdza, że cokolwiek uruchomiono.",
     "tool_text_events": "Faktyczne wywołania narzędzi widać w Zdarzeniach.",
@@ -16355,11 +16356,6 @@
         "write": "zapis",
         "admin": "administracja"
       },
-      "about": {
-        "read": "czytaniu",
-        "write": "zapisie",
-        "admin": "administracji"
-      },
       "can": {
         "read": "czytać wiadomości",
         "write": "wysyłać wiadomości",
@@ -16368,8 +16364,8 @@
       "allowed": "pozwolono",
       "denied": "zabroniono",
       "not_set": "nie ustawiono",
-      "not_set_title": "Nie ustawiono tutaj - decyduje rola w organizacji.",
-      "legend": "- nie ustawiono tutaj: decyduje rola w organizacji. „Zabroniono” wygrywa z „pozwolono” z grupy.",
+      "not_set_title": "Nie ustawiono tutaj: to prawo mają tylko administrator instancji i osoby z dostępem do wszystkich topików.",
+      "legend": "- nie ustawiono tutaj: prawo mają tylko administrator instancji i osoby z dostępem do wszystkich topików. „Zabroniono” wygrywa z „pozwolono” z grupy.",
       "kind": {
         "user": "Użytkownik",
         "group": "Grupa",
@@ -16380,7 +16376,7 @@
       "unknown_subject": "Nieznany podmiot",
       "unknown_sub": "{kind} · identyfikator {id}",
       "empty_title": "Nikt nie ma tu jeszcze wpisu",
-      "empty_text": "O dostępie do tego topiku decyduje rola w organizacji. Nadaj dostęp, aby pozwolić albo zabronić wybranym osobom, grupom lub addonom.",
+      "empty_text": "Dostęp do tego topiku mają teraz tylko administrator instancji i osoby z dostępem do wszystkich topików. Nadaj dostęp, aby pozwolić albo zabronić wybranym osobom, grupom lub addonom.",
       "rights_label": "Prawa w topiku {topic}",
       "level": {
         "allow": "Pozwól",
@@ -16417,35 +16413,31 @@
         "impact_group_plain": "Grupa „{name}” dostanie w topiku {topic}: {rights}.",
         "impact_user": "Użytkownik „{name}” dostanie w topiku {topic}: {rights}.",
         "impact_addon": "Addon „{name}” dostanie w topiku {topic}: {rights}.",
-        "impact_deny": "Zakaz dla „{name}”: {rights} - wygrywa z rolą w organizacji i z pozwoleniem z grupy.",
-        "impact_unset": "O {rights} zdecyduje rola w organizacji.",
+        "impact_deny": "Zakaz dla „{name}”: {rights} - wygrywa z pozwoleniem z grupy i z dostępem do wszystkich topików.",
+        "impact_unset": "Bez ustawienia: {rights}. Takie prawo mają tylko administrator instancji i osoby z dostępem do wszystkich topików.",
         "saved_title": "Nadano dostęp"
       },
       "change": {
         "button": "Zmień",
         "window_title": "Zmień dostęp - {name}",
         "impact_line": "{right} dla „{name}” zmieni się z „{from}” na „{to}”.",
-        "impact_role": {
-          "read": "Zdecyduje o nim rola w organizacji.",
-          "write": "Zdecyduje o nim rola w organizacji.",
-          "admin": "Zdecyduje o niej rola w organizacji."
-        },
+        "impact_unset": "Bez wpisu to prawo mają tylko administrator instancji i osoby z dostępem do wszystkich topików.",
         "impact_rest": "Pozostałe prawa bez zmian.",
         "saved_title": "Zapisano",
         "impact_allow": "Będzie można {doing}.",
-        "impact_deny": "Nie będzie można {doing}, nawet jeśli pozwala na to rola w organizacji."
+        "impact_deny": "Nie będzie można {doing}, nawet jeśli pozwala na to grupa albo dostęp do wszystkich topików."
       },
       "remove": {
         "button": "Usuń",
         "window_title": "Usuń dostęp - {name}",
         "lead": "{name} straci wpis w tym topiku: {parts}.",
         "part": "{right} ({level})",
-        "lifts_deny": "Usunięcie „zabroniono” może dać te prawa, jeśli pozwala na nie rola w organizacji.",
+        "lifts_deny": "Usunięcie „zabroniono” może dać te prawa, jeśli pozwala na nie grupa albo dostęp do wszystkich topików.",
         "impact_title": "Co się stanie po usunięciu:",
-        "impact": "o dostępie do topiku {topic} zdecyduje rola w organizacji.",
+        "impact": "do topiku {topic} wpuści już tylko grupa, dostęp do wszystkich topików albo rola administratora instancji.",
         "confirm": "Usuń wpis",
         "saved_title": "Usunięto wpis",
-        "saved_text": "{name} nie ma już wpisu w tym topiku; o dostępie decyduje rola w organizacji."
+        "saved_text": "{name} nie ma już wpisu w tym topiku."
       },
       "keys": {
         "title": "Systemy zewnętrzne (klucze API)",

@@ -6858,6 +6858,7 @@
     "err_interrupted_empty": "Die Antwort wurde unterbrochen, bevor sie begann.",
     "err_generic_empty": "Die Antwort konnte nicht erstellt werden. Bitte versuchen Sie es erneut.",
     "err_empty": "Die Antwort ist leer. Bitte versuchen Sie es erneut.",
+    "err_no_right": "Sie haben kein Recht auf dieses Modell oder diesen Flow. Bitten Sie einen Administrator um Zugriff.",
     "tool_text": "Werkzeugnotation im Antworttext · {count}",
     "tool_text_note": "Das Modell hat dies als gewöhnlichen Text geschrieben. Das allein bestätigt nicht, dass etwas ausgeführt wurde.",
     "tool_text_events": "Tatsächlich erfolgte Werkzeugaufrufe stehen unter Ereignisse.",
@@ -16355,11 +16356,6 @@
         "write": "Schreiben",
         "admin": "Administration"
       },
-      "about": {
-        "read": "das Lesen",
-        "write": "das Schreiben",
-        "admin": "die Administration"
-      },
       "can": {
         "read": "Nachrichten lesen",
         "write": "Nachrichten senden",
@@ -16368,8 +16364,8 @@
       "allowed": "erlaubt",
       "denied": "verboten",
       "not_set": "nicht festgelegt",
-      "not_set_title": "Hier nicht festgelegt - die Rolle in der Organisation entscheidet.",
-      "legend": "- hier nicht festgelegt: die Rolle in der Organisation entscheidet. „Verboten“ gewinnt gegen „erlaubt“ aus einer Gruppe.",
+      "not_set_title": "Hier nicht festgelegt: Dieses Recht haben nur der Administrator der Instanz und Personen mit Zugriff auf alle Topics.",
+      "legend": "- hier nicht festgelegt: Das Recht haben nur der Administrator der Instanz und Personen mit Zugriff auf alle Topics. „Verboten“ gewinnt gegen „erlaubt“ aus einer Gruppe.",
       "kind": {
         "user": "Benutzer",
         "group": "Gruppe",
@@ -16380,7 +16376,7 @@
       "unknown_subject": "Unbekannter Eintrag",
       "unknown_sub": "{kind} · Kennung {id}",
       "empty_title": "Hier hat noch niemand einen Eintrag",
-      "empty_text": "Über den Zugriff auf dieses Topic entscheidet die Rolle in der Organisation. Gewähren Sie Zugriff, um ausgewählten Personen, Gruppen oder Addons etwas zu erlauben oder zu verbieten.",
+      "empty_text": "Dieses Topic können jetzt nur der Administrator der Instanz und Personen mit Zugriff auf alle Topics verwenden. Gewähren Sie Zugriff, um ausgewählten Personen, Gruppen oder Addons etwas zu erlauben oder zu verbieten.",
       "rights_label": "Rechte im Topic {topic}",
       "level": {
         "allow": "Erlauben",
@@ -16417,35 +16413,31 @@
         "impact_group_plain": "Die Gruppe „{name}“ erhält im Topic {topic}: {rights}.",
         "impact_user": "Der Benutzer „{name}“ erhält im Topic {topic}: {rights}.",
         "impact_addon": "Das Addon „{name}“ erhält im Topic {topic}: {rights}.",
-        "impact_deny": "Verboten für „{name}“: {rights} - gewinnt gegen die Rolle in der Organisation und gegen eine Erlaubnis aus einer Gruppe.",
-        "impact_unset": "Über {rights} entscheidet die Rolle in der Organisation.",
+        "impact_deny": "Verboten für „{name}“: {rights} - gewinnt gegen eine Erlaubnis aus einer Gruppe und gegen den Zugriff auf alle Topics.",
+        "impact_unset": "Nicht festgelegt: {rights}. Dieses Recht haben nur der Administrator der Instanz und Personen mit Zugriff auf alle Topics.",
         "saved_title": "Zugriff gewährt"
       },
       "change": {
         "button": "Ändern",
         "window_title": "Zugriff ändern - {name}",
         "impact_line": "{right} für „{name}“ ändert sich von „{from}“ zu „{to}“.",
-        "impact_role": {
-          "read": "Darüber entscheidet die Rolle in der Organisation.",
-          "write": "Darüber entscheidet die Rolle in der Organisation.",
-          "admin": "Darüber entscheidet die Rolle in der Organisation."
-        },
+        "impact_unset": "Ohne Eintrag haben dieses Recht nur der Administrator der Instanz und Personen mit Zugriff auf alle Topics.",
         "impact_rest": "Die übrigen Rechte bleiben unverändert.",
         "saved_title": "Gespeichert",
         "impact_allow": "Dann ist es möglich: {doing}.",
-        "impact_deny": "Dann ist es nicht mehr möglich: {doing}, auch wenn die Rolle in der Organisation es erlaubt."
+        "impact_deny": "Dann ist es nicht mehr möglich: {doing}, auch wenn eine Gruppe oder der Zugriff auf alle Topics es erlaubt."
       },
       "remove": {
         "button": "Entfernen",
         "window_title": "Zugriff entfernen - {name}",
         "lead": "{name} verliert den Eintrag in diesem Topic: {parts}.",
         "part": "{right} ({level})",
-        "lifts_deny": "Das Entfernen von „verboten“ kann diese Rechte geben, wenn die Rolle in der Organisation sie erlaubt.",
+        "lifts_deny": "Das Entfernen von „verboten“ kann diese Rechte geben, wenn eine Gruppe oder der Zugriff auf alle Topics sie erlaubt.",
         "impact_title": "Was nach dem Entfernen passiert:",
-        "impact": "über den Zugriff auf das Topic {topic} entscheidet die Rolle in der Organisation.",
+        "impact": "Zugriff auf das Topic {topic} geben nur noch eine Gruppe, der Zugriff auf alle Topics oder die Rolle als Administrator der Instanz.",
         "confirm": "Eintrag entfernen",
         "saved_title": "Eintrag entfernt",
-        "saved_text": "{name} hat keinen Eintrag mehr in diesem Topic; über den Zugriff entscheidet die Rolle in der Organisation."
+        "saved_text": "{name} hat keinen Eintrag mehr in diesem Topic."
       },
       "keys": {
         "title": "Externe Systeme (API-Schlüssel)",

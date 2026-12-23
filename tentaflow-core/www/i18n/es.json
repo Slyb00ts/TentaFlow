@@ -6858,6 +6858,7 @@
     "err_interrupted_empty": "La respuesta se interrumpió antes de empezar.",
     "err_generic_empty": "No se pudo preparar la respuesta. Inténtalo de nuevo.",
     "err_empty": "La respuesta llegó vacía. Inténtalo de nuevo.",
+    "err_no_right": "No tienes derecho a este modelo o flujo. Pide acceso a un administrador.",
     "tool_text": "Notación de herramientas en el texto de la respuesta · {count}",
     "tool_text_note": "El modelo lo escribió como texto normal. Por sí solo no confirma que se haya ejecutado nada.",
     "tool_text_events": "Las llamadas a herramientas realizadas de verdad se ven en Eventos.",
@@ -16355,11 +16356,6 @@
         "write": "escritura",
         "admin": "administración"
       },
-      "about": {
-        "read": "la lectura",
-        "write": "la escritura",
-        "admin": "la administración"
-      },
       "can": {
         "read": "leer mensajes",
         "write": "enviar mensajes",
@@ -16368,8 +16364,8 @@
       "allowed": "permitido",
       "denied": "prohibido",
       "not_set": "sin definir",
-      "not_set_title": "Sin definir aquí - decide el rol en la organización.",
-      "legend": "- sin definir aquí: decide el rol en la organización. «Prohibido» gana a «permitido» de un grupo.",
+      "not_set_title": "Sin definir aquí: este derecho solo lo tienen el administrador de la instancia y las personas con acceso a todos los topics.",
+      "legend": "- sin definir aquí: el derecho solo lo tienen el administrador de la instancia y las personas con acceso a todos los topics. «Prohibido» gana a «permitido» de un grupo.",
       "kind": {
         "user": "Usuario",
         "group": "Grupo",
@@ -16380,7 +16376,7 @@
       "unknown_subject": "Persona, grupo o addon desconocido",
       "unknown_sub": "{kind} · identificador {id}",
       "empty_title": "Aquí nadie tiene todavía una entrada",
-      "empty_text": "El acceso a este topic lo decide el rol en la organización. Concede acceso para permitir o prohibir a personas, grupos o addons concretos.",
+      "empty_text": "Ahora solo pueden usar este topic el administrador de la instancia y las personas con acceso a todos los topics. Concede acceso para permitir o prohibir a personas, grupos o addons concretos.",
       "rights_label": "Derechos en el topic {topic}",
       "level": {
         "allow": "Permitir",
@@ -16417,35 +16413,31 @@
         "impact_group_plain": "El grupo «{name}» obtendrá en el topic {topic}: {rights}.",
         "impact_user": "El usuario «{name}» obtendrá en el topic {topic}: {rights}.",
         "impact_addon": "El addon «{name}» obtendrá en el topic {topic}: {rights}.",
-        "impact_deny": "Prohibido para «{name}»: {rights} - gana al rol en la organización y al permiso de un grupo.",
-        "impact_unset": "Sobre {rights} decidirá el rol en la organización.",
+        "impact_deny": "Prohibido para «{name}»: {rights} - gana al permiso de un grupo y al acceso a todos los topics.",
+        "impact_unset": "Sin definir: {rights}. Este derecho solo lo tienen el administrador de la instancia y las personas con acceso a todos los topics.",
         "saved_title": "Acceso concedido"
       },
       "change": {
         "button": "Cambiar",
         "window_title": "Cambiar acceso - {name}",
         "impact_line": "{right} para «{name}» pasará de «{from}» a «{to}».",
-        "impact_role": {
-          "read": "Decidirá el rol en la organización.",
-          "write": "Decidirá el rol en la organización.",
-          "admin": "Decidirá el rol en la organización."
-        },
+        "impact_unset": "Sin entrada, este derecho solo lo tienen el administrador de la instancia y las personas con acceso a todos los topics.",
         "impact_rest": "Los demás derechos no cambian.",
         "saved_title": "Guardado",
         "impact_allow": "Se podrá {doing}.",
-        "impact_deny": "No se podrá {doing}, aunque lo permita el rol en la organización."
+        "impact_deny": "No se podrá {doing}, aunque lo permita un grupo o el acceso a todos los topics."
       },
       "remove": {
         "button": "Quitar",
         "window_title": "Quitar acceso - {name}",
         "lead": "{name} perderá la entrada en este topic: {parts}.",
         "part": "{right} ({level})",
-        "lifts_deny": "Quitar «prohibido» puede dar estos derechos si el rol en la organización los permite.",
+        "lifts_deny": "Quitar «prohibido» puede dar estos derechos si los permite un grupo o el acceso a todos los topics.",
         "impact_title": "Qué pasará al quitar:",
-        "impact": "el acceso al topic {topic} lo decidirá el rol en la organización.",
+        "impact": "al topic {topic} solo darán acceso un grupo, el acceso a todos los topics o ser administrador de la instancia.",
         "confirm": "Quitar entrada",
         "saved_title": "Entrada quitada",
-        "saved_text": "{name} ya no tiene entrada en este topic; el acceso lo decide el rol en la organización."
+        "saved_text": "{name} ya no tiene entrada en este topic."
       },
       "keys": {
         "title": "Sistemas externos (claves API)",

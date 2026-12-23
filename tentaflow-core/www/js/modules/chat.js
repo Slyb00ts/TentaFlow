@@ -1059,7 +1059,7 @@ function failTurn(tn, err) {
     const files = refusedFiles(tn, raw);
     tn.msg.failed = {
       kind: /no model/i.test(raw) ? 'unavailable' : 'fault',
-      reason: protectionStop(raw) || files || refusedRepeat(raw),
+      reason: protectionStop(raw) || files || refusedRepeat(raw) || (/no right to use/.test(raw) ? t('err_no_right') : ''),
       // The same files would be refused again.
       final: files !== '',
     };
