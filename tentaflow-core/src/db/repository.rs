@@ -12606,13 +12606,6 @@ pub fn close_timed_out_flow_execution(pool: &DbPool, id: i64) -> Result<usize> {
     Ok(changed)
 }
 
-pub fn delete_flow_execution(pool: &DbPool, id: i64) -> Result<()> {
-    let conn = acquire(pool)?;
-    conn.execute(
-        "DELETE FROM flow_executions WHERE id = ?1",
-        rusqlite::params![id],
-    )?;
-    Ok(())
 /// Settles the audit rows of the runs the previous process left without an end,
 /// and returns the ids of those runs. Called before this process can start a run.
 /// When such a run stopped is not known, so the rows get no end time.
@@ -12627,6 +12620,13 @@ pub(crate) fn close_interrupted_flow_executions(pool: &DbPool) -> Result<Vec<Str
     Ok(runs.into_iter().flatten().collect())
 }
 
+pub fn delete_flow_execution(pool: &DbPool, id: i64) -> Result<()> {
+    let conn = acquire(pool)?;
+    conn.execute(
+        "DELETE FROM flow_executions WHERE id = ?1",
+        rusqlite::params![id],
+    )?;
+    Ok(())
 }
 
 // --- Portainer Instances ---
