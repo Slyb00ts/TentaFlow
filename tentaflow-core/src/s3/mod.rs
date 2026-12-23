@@ -482,7 +482,7 @@ pub struct Running {
     pub settings: S3NodeSettings,
     pub engine: Arc<Engine>,
     /// Serves the requests other nodes pass on, as the listeners do theirs.
-    service: S3Service,
+    pub(crate) service: S3Service,
     guests: cluster::Guests,
     /// Places for the uploads other nodes pass on to this instance.
     uploads: Arc<tokio::sync::Semaphore>,
