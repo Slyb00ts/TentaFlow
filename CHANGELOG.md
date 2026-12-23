@@ -297,6 +297,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Bezpieczeństwo
 
+- Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor
+  nie czyta. Wcześniej najpierw znikał znak `@`, więc adres e-mail nie był
+  rozpoznawany: trafiał do modelu mowy, a zadanie w „Zadaniach AI” pokazywało
+  brak danych osobowych. Nagrania z adresami sprzed aktualizacji sprawdź ręcznie.
 - Wylogowanie i zmiana konta działają we wszystkich otwartych kartach panelu.
   Wcześniej druga karta pokazywała dokument i okna osoby wylogowanej, dopóki
   ktoś jej nie odświeżył. Teraz treść od razu znika, stare połączenie się

@@ -4,13 +4,46 @@
 
 | Warunek | Wcześniejsze próby | Próby z 22 i 23 grudnia (CET) |
 | --- | --- | --- |
-| Główna baza | 248 | 249 |
+| Główna baza | 248 | 249, a po połączeniu zmian 250 |
 | Protokół | 36 | 36 |
-| Kompilacja | Profil `dev` | Profil `dev`, przed ostatecznym połączeniem zmian |
+| Kompilacja | Profil `dev` | Profil `dev`, próby na bazie 250 już po połączeniu zmian |
 | Komputer | macOS, Apple M1 | macOS, Apple M1 |
 | Dane | Fikcyjne osoby i dokumenty | Fikcyjne osoby i dokumenty |
 
-Na bazie 249 potwierdzono tylko [dwa scenariusze](#próby-na-bazie-249). Zmiany dodane po próbie wymagają własnego sprawdzenia, a po ostatecznym połączeniu próby trzeba powtórzyć.
+Po połączeniu zmian, na bazie 250, sprawdzono [mowę, przebudowę grafu wiedzy i znaczniki w odpowiedzi](#próby-na-bazie-250). Na bazie 249 potwierdzono [dwa scenariusze](#próby-na-bazie-249). Pozostałych prób nie powtórzono na bazie 250.
+
+## Próby na bazie 250
+
+Węzeł uruchomił się po migracji 250 i działał także po ponownym uruchomieniu.
+
+### Synteza i rozpoznawanie mowy
+
+Użyto głosów systemowych macOS, polskiego Zosia i angielskiego Samantha, oraz lokalnego modelu Whisper. Wywołania szły przez API.
+
+| Co sprawdzono | Wynik |
+| --- | --- |
+| Tekst z nazwiskiem i adresem e-mail | W miejscu obu danych głos czyta „ukryto”. Zadanie ma oznaczenie danych osobowych wykrytych przez detektor. |
+| Tekst bez danych osobowych | Głos czyta całość, a zadanie ma wynik „brak danych osobowych” |
+| Dwa głosy użyte jednocześnie | Każde zadanie wskazuje własny głos i jego wersję |
+| Rozpoznanie polskiego i angielskiego nagrania | Tekst zgodny z nagranym. Zadanie wskazuje wersję modelu, a obecność danych osobowych jest nieznana, bo detektor nie słucha nagrań. |
+
+Pierwsza próba wykryła błąd. Program usuwał z tekstu znak `@` przed szukaniem danych osobowych, więc adres e-mail trafiał do głosu, a zadanie pokazywało brak danych. Tabela podaje wynik po poprawce. Nagrania z adresami i numerami wykonane wcześniej sprawdź ręcznie.
+
+### Przebudowa grafu wiedzy bez ponownego OCR
+
+Zamiast modeli tekstowych działał kontrolowany odbiornik.
+
+| Co sprawdzono | Wynik |
+| --- | --- |
+| Skan PDF, którego graf wcześniej się nie zbudował | Graf gotowy, bez nowego zadania OCR |
+| Pięć plików TXT, DOCX i PDF z takim samym błędem | Cztery grafy gotowe, bez nowego zadania OCR. Piąty plik wymaga ponownego indeksowania. |
+| Dane osobowe w zapytaniach do modeli | Żadne z 23 zapytań dla pięciu plików nie zawierało adresu e-mail ani numeru z 11 cyfr |
+
+Piąty plik zindeksowano, gdy detektor ukrywał w nim inny fragment niż dziś. Zapisany wektor nie pasował więc do obecnego tekstu. Komunikat wskazuje w takim wypadku tylko zmianę modelu, ale podana w nim czynność, czyli ponowne indeksowanie, jest właściwa.
+
+### Znacznik w odwrotnych apostrofach
+
+Odbiornik odsyłał dokładnie to, co dostał. Znacznik, który był jedyny w swoim wierszu, wrócił jako prawdziwy adres. Gdy w wierszu był jeszcze drugi znacznik, w odpowiedzi zostało `[ukryto]` w obu miejscach. Tak samo było w bloku kodu.
 
 ## Próby na bazie 249
 
@@ -150,8 +183,9 @@ Pomiar pomija oba rejestry z historią zmian, pliki, modele, dziennik WAL, Sync 
 ## Czego nie potwierdzono
 
 - Co najmniej 99,5% w pełni chronionych wiadomości przy niezmienionej reszcie tekstu. Służy do tego [pomiar na własnym zbiorze](wdrozenie.md#pomiar-na-własnym-zbiorze). Tryb „Tylko lokalnie” określa miejsce przetwarzania i nie gwarantuje wykrycia wszystkich danych.
-- Zmian, które czekają na końcowe próby. Należą do nich komunikaty o bieżącym błędzie RAG, pojedynczy znacznik ukrytych danych zapisany w odpowiedzi w backtickach oraz graf wiedzy po osobnej przebudowie.
-- Działania po migracji 250 i po ostatecznym połączeniu zmian.
+- Komunikatów o bieżącym błędzie RAG oraz odebrania dostępu do źródła w trakcie odpowiedzi, na działającym węźle po połączeniu zmian. Samo odebranie dostępu sprawdzają testy automatyczne.
+- Widoczności dawnych wyników agentów po migracji 250 w panelu. Reguły sprawdzają testy automatyczne.
+- Syntezy mowy przez silniki inne niż głosy systemowe macOS.
 - Pełnego C.2.1 w środowisku użytkownika, czyli wpisu dla każdego zadania ze wszystkich włączonych usług, także na GPU. Sposób podaje [mapa ścieżek ML](pokrycie-ml.md#3-jak-rozliczyć-wynik).
 - Pracy bota na spotkaniu i ustalania mówiącego.
 - Treningu AutoGluon i dostrajania modeli językowych na docelowym Linuxie, w Dockerze i z panelu. Są tylko [lokalne testy na macOS](#trening-z-prawdziwymi-usługami).

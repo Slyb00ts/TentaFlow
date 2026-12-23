@@ -3410,7 +3410,7 @@ impl ModelRuntimeExecutor {
                     // the voice of an Apple service ("zosia-pl").
                     let engine_id_owned = engine_id.clone();
                     let model = request.model.clone();
-                    let text = request.input.clone();
+                    let text = crate::tts::clean_cache::spoken(&request.input);
                     let speed = request.speed.unwrap_or(1.0);
                     // Multilingual silniki (Supertonic) potrzebuja jezyka z
                     // requestu (per-user trafia do `TTSRequest.language` przez
