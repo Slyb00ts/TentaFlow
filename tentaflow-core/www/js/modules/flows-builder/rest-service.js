@@ -1,0 +1,125 @@
+// ===== File: modules/flows-builder/rest-service.js - the "REST service" part of the flow settings window =====
+//
+// A published flow may have an address of its own under /v1/flows (flow_json
+// `rest_service`, api/flow_service.rs). The name it is published under is the
+// last part of the address, so the service exists only while the name does.
+
+import { I18n } from '/js/i18n.js';
+import { buildField } from '/js/lib/actions/fields.js';
+import '/js/components/tf-input.js';
+import '/js/components/tf-toggle.js';
+
+const T = (key, params) => I18n.t(`flow_rest_service.${key}`, params);
+
+/** The address of the service of the flow published as `name`. */
+export const serviceAddress = (name) => `${location.origin}/v1/flows/${encodeURIComponent(name)}`;
+
+/** The declaration a stored flow JSON carries, or `null`. */
+export function restServiceOf(flowJson) {
+  try {
+    const service = JSON.parse(flowJson || '{}').rest_service;
+    return service && typeof service === 'object' ? service : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether two declarations (or their absence) say the same. */
+export const sameRestService = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** The flow JSON with `service` in place of the declaration it carries. */
+export function withRestService(flowJson, service) {
+  const graph = JSON.parse(flowJson || '{"nodes":[],"edges":[]}');
+  if (service) graph.rest_service = service;
+  else delete graph.rest_service;
+  return JSON.stringify(graph);
+}
+
+/** What the server found wrong with the data description, or `null` for another refusal. */
+export const schemaRefusal = (err) => /flow rest service: (?:invalid schema: )?(.+)/is.exec(String(err?.message ?? ''))?.[1] ?? null;
+
+/** A JSON text: `{ value }` (`null` when empty) or `{ problem }`. */
+function readSchema(text) {
+  if (!text.trim()) return { value: null };
+  try {
+    const value = JSON.parse(text);
+    if (value && typeof value === 'object' && !Array.isArray(value)) return { value };
+  } catch { /* the same message as for a value that is no object */ }
+  return { problem: true };
+}
+
+function readonlyAddress(label) {
+  const input = document.createElement('tf-input');
+  input.setAttribute('label', label);
+  input.setAttribute('readonly', '');
+  const el = document.createElement('div');
+  el.className = 'tf-act__field tf-act__field--wide';
+  el.append(input);
+  return { el, input };
+}
+
+/**
+ * The fields for the settings window. `setName(name)` follows the name the flow
+ * is published under (`''` = not published, no service); `validate()` marks the
+ * faulty field, `read()` is the declaration or `null`, `markSchema(reason)`
+ * shows the refusal of the server.
+ */
+export function buildRestServiceSection(current) {
+  const toggle = document.createElement('tf-toggle');
+  toggle.setAttribute('label', T('enabled'));
+  if (current) toggle.setAttribute('checked', '');
+  const note = document.createElement('div');
+  note.className = 'fb-field-hint';
+  const toggleField = document.createElement('div');
+  toggleField.className = 'tf-act__field tf-act__field--wide';
+  toggleField.append(toggle, note);
+
+  const call = readonlyAddress(T('address'));
+  const description = readonlyAddress(T('description'));
+  description.input.setAttribute('hint', T('description_hint'));
+  const schema = buildField({
+    key: 'rest_schema', kind: 'area', label: T('schema'), hint: T('schema_hint'),
+    placeholder: '{ "type": "object", "required": ["pesel"], "properties": { "pesel": { "type": "string" } } }',
+    value: current?.input_schema ? JSON.stringify(current.input_schema, null, 2) : '',
+  });
+
+  let name = '';
+  const enabled = () => !!name && toggle.hasAttribute('checked');
+  const refresh = () => {
+    toggle.toggleAttribute('disabled', !name);
+    note.textContent = T(name ? 'access' : 'needs_name');
+    for (const el of [call.el, description.el, schema.el]) el.hidden = !enabled();
+    call.input.setAttribute('value', name ? `POST ${serviceAddress(name)}` : '');
+    description.input.setAttribute('value', name ? `GET ${serviceAddress(name)}/openapi.json` : '');
+  };
+  toggle.addEventListener('change', refresh);
+  refresh();
+
+  const el = document.createElement('div');
+  el.className = 'tf-act__content';
+  el.dataset.section = 'rest-service';
+  el.append(toggleField, call.el, description.el, schema.el);
+
+  return {
+    el,
+    setName(next) {
+      name = next;
+      refresh();
+    },
+    read() {
+      if (!enabled()) return null;
+      const { value } = readSchema(schema.read());
+      return value ? { input_schema: value } : {};
+    },
+    validate() {
+      if (!enabled() || !readSchema(schema.read()).problem) return true;
+      schema.markError(T('err_json'));
+      schema.focus();
+      return false;
+    },
+    markSchema(reason) {
+      schema.markError(T('err_schema', { reason }));
+      schema.focus();
+    },
+  };
+}

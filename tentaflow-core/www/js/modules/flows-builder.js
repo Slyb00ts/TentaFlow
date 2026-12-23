@@ -13,6 +13,7 @@ import { FlowPalette } from '/js/modules/flows-builder/palette.js';
 import { FlowConfig } from '/js/modules/flows-builder/config.js';
 import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
+import { restServiceOf } from '/js/modules/flows-builder/rest-service.js';
 import { openFlowRun, runBlocker } from '/js/modules/flows-builder/run-text.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { topOverlay } from '/js/components/overlay-stack.js';
@@ -248,6 +249,7 @@ const FlowBuilderScreen = {
     } catch (_) { parsed = { nodes: [], edges: [] }; }
     state.flowVariables = Array.isArray(parsed.variables) ? parsed.variables : [];
     state.flowAgentTool = parsed.agent_tool && typeof parsed.agent_tool === 'object' ? parsed.agent_tool : null;
+    state.flowRestService = restServiceOf(state.flow.flow_json);
 
     // Paleta
     state.palette = new FlowPalette(root.querySelector('[data-role="palette"]'), {
@@ -1573,6 +1575,7 @@ const FlowBuilderScreen = {
         graph.variables = s.flowVariables;
       }
       if (s.flowAgentTool) graph.agent_tool = s.flowAgentTool;
+      if (s.flowRestService) graph.rest_service = s.flowRestService;
       const graphJson = JSON.stringify(graph);
       await ApiBinary.action('flowUpdateRequest', {
         flowId: String(s.flowId),
@@ -1752,11 +1755,12 @@ const FlowBuilderScreen = {
       flow: { id: String(s.flowId), name: s.flow?.name ?? '', flowJson: s.flow?.flow_json ?? '' },
       current,
       anchor,
-      // The declaration is also kept for the next save of the canvas, which
+      // The declarations are also kept for the next save of the canvas, which
       // writes the whole flow JSON again.
-      onSaved: ({ publishedModelName, agentTool, flowJson }) => {
+      onSaved: ({ publishedModelName, agentTool, restService, flowJson }) => {
         s.flow = { ...s.flow, publishedModelName, flow_json: flowJson };
         s.flowAgentTool = agentTool;
+        s.flowRestService = restService;
       },
     });
   },

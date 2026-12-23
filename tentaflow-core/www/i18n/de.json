@@ -22879,6 +22879,20 @@
     "run_status_timeout": "Zeitüberschreitung",
     "run_status_skipped": "Übersprungen"
   },
+  "flow_rest_service": {
+    "enabled": "Als REST-Dienst anbieten",
+    "access": "Den Dienst kann nur ein API-Schlüssel mit dem Recht auf diesen Flow aufrufen. Das Recht vergeben Sie auf der Seite „Zugriff und API-Schlüssel“.",
+    "needs_name": "Bieten Sie den Flow zuerst in der API an und geben Sie ihm einen Namen. Der Name ist Teil der Adresse.",
+    "address": "Adresse des Dienstes",
+    "description": "OpenAPI-Beschreibung",
+    "description_hint": "Für Entwickler und Systeme, die den Dienst aufrufen. Sie wird mit demselben Schlüssel gelesen.",
+    "schema": "Welche Daten der Dienst verlangt (JSON Schema)",
+    "schema_hint": "Optional. Eine Anfrage mit anderen Daten wird abgelehnt und der Flow startet nicht. Ein leeres Feld nimmt jedes JSON an.",
+    "err_json": "Das ist kein gültiges JSON Schema. Prüfen Sie Klammern, Anführungszeichen und Kommas.",
+    "err_schema": "Der Server hat diese Beschreibung nicht angenommen: {reason}",
+    "saved": "Der REST-Dienst ist unter {address} erreichbar",
+    "saved_off": "Der Flow ist kein REST-Dienst mehr"
+  },
   "flow_agent_tool": {
     "enabled": "Diesen Flow Agenten als Werkzeug anbieten",
     "name": "Werkzeugname",

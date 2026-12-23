@@ -289,6 +289,7 @@ impl CompiledFlow {
             edges,
             variables: definition.variables.clone(),
             agent_tool: None,
+            rest_service: None,
         };
         Ok(Self {
             // Its traffic is counted as that of the whole flow.

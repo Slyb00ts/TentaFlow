@@ -1,0 +1,83 @@
+// ===== File: modules/flows-builder/rest-service.test.js - a published flow as a REST service in the flow settings window =====
+
+import { window } from '../tentabus/_test-setup.js';
+import { afterEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+
+globalThis.Document ??= window.Document;
+globalThis.location ??= { origin: 'https://szpital.example:8090' };
+await import('/js/components/index.js');
+const { openPublicationWindow } = await import('/js/modules/flows-builder/publication.js');
+
+const STORED = '{"nodes":[{"id":"t"}],"edges":[]}';
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+afterEach(() => document.body.replaceChildren());
+
+/** Opens the settings of a flow; `sent` collects what is saved, `refusal` is what the server answers with. */
+async function open({ current = 'próbka nowa', flowJson = STORED, refusal = null } = {}) {
+  const sent = [];
+  const saved = [];
+  const win = openPublicationWindow({
+    flow: { id: 'flow-1', name: 'Próbka', flowJson },
+    current,
+    onSaved: (result) => saved.push(result),
+    deps: { call: async (payload) => { if (refusal) throw new Error(refusal); sent.push(payload); }, readList: async () => ({ flows: [] }) },
+  });
+  await settle();
+  const part = win.querySelector('[data-section="rest-service"]');
+  const schema = part.querySelector('tf-textarea');
+  const type = (text) => {
+    schema.value = text;
+    schema.dispatchEvent(new CustomEvent('input', { bubbles: true }));
+  };
+  const flip = (toggle) => {
+    toggle.toggleAttribute('checked');
+    toggle.dispatchEvent(new CustomEvent('change', { bubbles: true }));
+  };
+  const save = async () => {
+    win.querySelector('[data-act="submit"]').click();
+    await settle();
+  };
+  const addresses = () => [...part.querySelectorAll('tf-input')].map((input) => input.getAttribute('value'));
+  return { win, part, schema, type, flip, save, addresses, sent, saved, toggle: part.querySelector('tf-toggle') };
+}
+
+test('a published flow gets an address and a description of its data', async () => {
+  const { part, flip, type, save, addresses, sent, saved, toggle, schema } = await open();
+  assert.equal(schema.parentElement.hidden, true, 'nothing to fill in before it is switched on');
+  flip(toggle);
+  assert.deepEqual(addresses(), [
+    `POST ${location.origin}/v1/flows/pr%C3%B3bka%20nowa`,
+    `GET ${location.origin}/v1/flows/pr%C3%B3bka%20nowa/openapi.json`,
+  ]);
+  assert.match(part.textContent, /klucz API z prawem do tego przepływu/);
+  type('{"type": ');
+  await save();
+  assert.equal(sent.length, 0);
+  assert.match(schema.getAttribute('error'), /JSON Schema/);
+  type('{"type": "object"}');
+  await save();
+  const service = { input_schema: { type: 'object' } };
+  assert.deepEqual(sent, [{ flowId: 'flow-1', flowJson: JSON.stringify({ ...JSON.parse(STORED), rest_service: service }) }]);
+  assert.deepEqual(saved[0].restService, service);
+});
+
+test('without a name in the API there is no service', async () => {
+  const flowJson = '{"nodes":[],"edges":[],"rest_service":{}}';
+  const { win, part, flip, save, sent, toggle } = await open({ flowJson });
+  assert.ok(toggle.hasAttribute('checked'));
+  flip(win.querySelector('tf-toggle'));
+  assert.ok(toggle.hasAttribute('disabled'));
+  assert.match(part.textContent, /Najpierw udostępnij przepływ w API/);
+  await save();
+  assert.deepEqual(sent, [{ flowId: 'flow-1', publishedModelName: '', flowJson: '{"nodes":[],"edges":[]}' }]);
+});
+
+test('a data description the server refuses is explained at its field', async () => {
+  const { win, flip, type, save, toggle, schema } = await open({ refusal: 'flow rest service: invalid schema: unsupported keyword `if`' });
+  flip(toggle);
+  type('{"if": {}}');
+  await save();
+  assert.match(schema.getAttribute('error'), /Serwer nie przyjął tego opisu: unsupported keyword `if`/);
+  assert.ok(win.isConnected, 'the window stays open');
+});

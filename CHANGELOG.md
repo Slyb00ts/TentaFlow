@@ -327,6 +327,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - „Wybierz z OpenAPI” w bloku „Wywołaj usługę” pokazuje listę wywołań z opisu
   usługi (OpenAPI 3.x albo Swagger 2.0, z adresu albo z pliku) i wypełnia blok:
   metodę, ścieżkę, pola z objaśnieniami i pola odpowiedzi dla kolejnych bloków.
+- Opublikowany przepływ może mieć własny adres REST, `/v1/flows/<nazwa>`: włącza
+  się go w „Ustawieniach” przepływu. System zewnętrzny wysyła dane w JSON i dostaje
+  wynik przepływu, a dane niezgodne z opisem są odrzucane przed uruchomieniem.
+  Klucz API potrzebuje prawa do przepływu; bez niego dostaje to samo co dla adresu,
+  którego nie ma. Usługa podaje własny opis OpenAPI.
+  Opis: `docs/PRZEPLYW_JAKO_USLUGA_REST.md`.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,

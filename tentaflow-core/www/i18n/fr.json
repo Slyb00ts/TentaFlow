@@ -22879,6 +22879,20 @@
     "run_status_timeout": "Délai dépassé",
     "run_status_skipped": "Ignorée"
   },
+  "flow_rest_service": {
+    "enabled": "Proposer comme service REST",
+    "access": "Seule une clé API ayant droit à ce flux peut appeler le service. Le droit s'accorde sur l'écran « Accès et clés API ».",
+    "needs_name": "Publiez d'abord le flux dans l'API et donnez-lui un nom. Le nom fait partie de l'adresse.",
+    "address": "Adresse du service",
+    "description": "Description OpenAPI",
+    "description_hint": "Pour les développeurs et les systèmes qui appellent le service. Elle se lit avec la même clé.",
+    "schema": "Quelles données le service exige (JSON Schema)",
+    "schema_hint": "Facultatif. Une requête avec d'autres données est refusée et le flux ne démarre pas. Un champ vide accepte tout JSON.",
+    "err_json": "Ce n'est pas un JSON Schema valide. Vérifiez les crochets, les guillemets et les virgules.",
+    "err_schema": "Le serveur n'a pas accepté cette description : {reason}",
+    "saved": "Le service REST fonctionne à l'adresse {address}",
+    "saved_off": "Le flux n'est plus un service REST"
+  },
   "flow_agent_tool": {
     "enabled": "Proposer ce flow aux agents comme outil",
     "name": "Nom de l'outil",

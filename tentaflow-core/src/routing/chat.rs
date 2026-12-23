@@ -5,11 +5,13 @@
 //       QUIC LLM routing, protocol-native completion.
 // =============================================================================
 
-use crate::api::openai::types::{ChatCompletionRequest, ChatCompletionResponse};
+use crate::api::openai::types::{
+    ChatCompletionRequest, ChatCompletionResponse, Message, MessageContent,
+};
 use crate::compliance::ai_gateway::{AiGateway, AiGatewayContext};
 use crate::error::{CoreError, Result};
 use crate::flow_engine::converter;
-use crate::flow_engine::envelope::FlowExecutionOutcome;
+use crate::flow_engine::envelope::{FlowExecutionOutcome, FlowValue};
 use crate::routing::router::Router;
 
 use tracing::{debug, error, warn};
@@ -36,6 +38,63 @@ impl Router {
         actor: crate::flow_engine::dispatcher::FlowActor,
         compliance_context: Option<AiGatewayContext>,
     ) -> Result<crate::routing::RouteResult<ChatCompletionResponse>> {
+        self.route_chat(request, None, user, origin, actor, compliance_context)
+            .await
+            .map(|(result, _)| result)
+    }
+
+    /// Runs the flow published as `model` on a document. The flow gets it as
+    /// its payload, and an `llm` block reads the same document as the question.
+    pub async fn route_flow_service(
+        &self,
+        model: &str,
+        input: serde_json::Value,
+        user: Option<crate::auth::acl::UserContext>,
+        actor: crate::flow_engine::dispatcher::FlowActor,
+    ) -> Result<FlowValue> {
+        let question = match &input {
+            serde_json::Value::Null => String::new(),
+            serde_json::Value::String(text) => text.clone(),
+            document => document.to_string(),
+        };
+        let request = ChatCompletionRequest {
+            model: model.to_string(),
+            messages: vec![Message {
+                role: "user".into(),
+                content: Some(MessageContent::Text(question)),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let input = crate::flow_engine::io_mapping::json_to_flow_value(input);
+        let origin = crate::flow_engine::dispatcher::FlowOrigin::Api;
+        let (_, result) = self
+            .route_chat(request, Some(input), user, origin, actor, None)
+            .await?;
+        // Without a flow run the flow was taken back since the caller's right
+        // was checked.
+        result.ok_or_else(|| {
+            CoreError::ModelNotFound {
+                model_name: model.to_string(),
+            }
+            .into()
+        })
+    }
+
+    /// The answer, and next to it the result of the flow if one ran. `input`
+    /// replaces the text of the request as the payload of that flow.
+    async fn route_chat(
+        &self,
+        request: ChatCompletionRequest,
+        input: Option<FlowValue>,
+        user: Option<crate::auth::acl::UserContext>,
+        origin: crate::flow_engine::dispatcher::FlowOrigin,
+        actor: crate::flow_engine::dispatcher::FlowActor,
+        compliance_context: Option<AiGatewayContext>,
+    ) -> Result<(
+        crate::routing::RouteResult<ChatCompletionResponse>,
+        Option<FlowValue>,
+    )> {
         if let Some(ref u) = user {
             if let Some(ref db) = self.db {
                 if !crate::auth::acl::check_access_safe(
@@ -224,7 +283,7 @@ impl Router {
                         usage,
                         finish_reason,
                     };
-                    return Ok(crate::routing::RouteResult { response, metadata });
+                    return Ok((crate::routing::RouteResult { response, metadata }, None));
                 }
                 Err(e) => {
                     if let Some(run) = direct_run {
@@ -249,6 +308,9 @@ impl Router {
                 &blobs,
             )
             .await?;
+            if let Some(input) = input {
+                initial.payload = input;
+            }
             // This is a true entry point: a nested flow reaches the engine
             // through the runtime executor, which records nothing.
             if crate::routing::records_call(origin, compliance_context.as_ref()) {
@@ -315,7 +377,8 @@ impl Router {
                     };
                     let finish_reason =
                         outcome.finish_reason.as_openai_str().map(|s| s.to_string());
-                    let response = flow_outcome_to_chat_response(outcome, &request.model);
+                    let response =
+                        converter::flow_outcome_to_chat_response(&outcome, &request.model);
                     let metadata = crate::routing::RouteMetadata {
                         served_by_node: crate::mesh::node_info_collector::local_hostname(),
                         backend_type: "flow_engine".to_string(),
@@ -334,7 +397,10 @@ impl Router {
                                 source: Some(e),
                             })?;
                     }
-                    return Ok(crate::routing::RouteResult { response, metadata });
+                    return Ok((
+                        crate::routing::RouteResult { response, metadata },
+                        Some(outcome.final_envelope.payload),
+                    ));
                 }
                 Err(e) => {
                     if let Some(event) = compliance_event.as_ref() {

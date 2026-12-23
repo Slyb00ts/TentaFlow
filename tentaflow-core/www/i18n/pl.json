@@ -22879,6 +22879,20 @@
     "run_status_timeout": "Przekroczony czas",
     "run_status_skipped": "Pominięte"
   },
+  "flow_rest_service": {
+    "enabled": "Udostępnij jako usługę REST",
+    "access": "Usługę wywoła tylko klucz API z prawem do tego przepływu. Prawo nadajesz na ekranie „Dostęp i klucze API”.",
+    "needs_name": "Najpierw udostępnij przepływ w API i podaj jego nazwę. Nazwa jest częścią adresu.",
+    "address": "Adres usługi",
+    "description": "Opis OpenAPI",
+    "description_hint": "Dla programistów i systemów, które wywołują usługę. Pobiera się go z tym samym kluczem.",
+    "schema": "Jakich danych wymaga usługa (JSON Schema)",
+    "schema_hint": "Niekonieczne. Zapytanie z innymi danymi dostaje odmowę, a przepływ się nie uruchamia. Puste pole przyjmuje każdy JSON.",
+    "err_json": "To nie jest poprawny opis JSON Schema. Sprawdź nawiasy, cudzysłowy i przecinki.",
+    "err_schema": "Serwer nie przyjął tego opisu: {reason}",
+    "saved": "Usługa REST działa pod adresem {address}",
+    "saved_off": "Przepływ nie jest już usługą REST"
+  },
   "flow_agent_tool": {
     "enabled": "Udostępnij agentom jako narzędzie",
     "name": "Nazwa narzędzia",

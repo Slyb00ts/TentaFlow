@@ -22879,6 +22879,20 @@
     "run_status_timeout": "Timed out",
     "run_status_skipped": "Skipped"
   },
+  "flow_rest_service": {
+    "enabled": "Offer as a REST service",
+    "access": "Only an API key with the right to this flow can call the service. You grant it on the “Access & API keys” screen.",
+    "needs_name": "First offer the flow in the API and give it a name. The name is part of the address.",
+    "address": "Service address",
+    "description": "OpenAPI description",
+    "description_hint": "For developers and systems that call the service. It is read with the same key.",
+    "schema": "What data the service requires (JSON Schema)",
+    "schema_hint": "Optional. A request with other data is refused and the flow does not run. An empty field accepts any JSON.",
+    "err_json": "This is not a valid JSON Schema. Check the brackets, quotes and commas.",
+    "err_schema": "The server did not accept this description: {reason}",
+    "saved": "The REST service works at {address}",
+    "saved_off": "The flow is no longer a REST service"
+  },
   "flow_agent_tool": {
     "enabled": "Offer this flow to agents as a tool",
     "name": "Tool name",

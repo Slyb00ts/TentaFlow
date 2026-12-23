@@ -27,6 +27,8 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tracing::{debug, error, info, warn};
 
+use crate::api::flow_service::flow_route;
+
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -45,7 +47,7 @@ pub type OpenAIBody = StreamBody<
 /// an authenticated external caller (a public path, or an internal call that
 /// never went through the HTTP gate), so it degrades to the system actor rather
 /// than inventing a user.
-pub(crate) fn v1_actor(req: &Request<Incoming>) -> FlowActor {
+pub(crate) fn v1_actor<B>(req: &Request<B>) -> FlowActor {
     req.extensions()
         .get::<FlowActor>()
         .cloned()
@@ -164,7 +166,7 @@ fn stream_error_line(e: &anyhow::Error) -> String {
 
 /// Mapuje dowolny anyhow::Error (potencjalnie CoreError) na error response z odpowiednim HTTP status.
 /// The full error goes to the log here; the client receives `client_message`.
-fn core_error_to_response(e: &anyhow::Error) -> Response<OpenAIBody> {
+pub(crate) fn core_error_to_response(e: &anyhow::Error) -> Response<OpenAIBody> {
     tracing::warn!(error = %format!("{e:#}"), "OpenAI API request failed");
     let core_error = e.downcast_ref::<CoreError>();
     if let Some(err) = core_error {
@@ -573,6 +575,12 @@ pub async fn handle_request(
             "application/javascript; charset=utf-8",
             crate::api::openai::openapi::scalar_js().as_bytes().to_vec(),
         )),
+
+        // A published flow as a service: the name is a part of the path.
+        (m, p) if flow_route(m, p).is_some() => {
+            let route = flow_route(m, p).expect("checked by the guard");
+            Ok(crate::api::flow_service::handle(req, &router, route).await)
+        }
 
         // TentaBus REST (records, record schemas, schema registry): the
         // routes have dynamic path segments, so they cannot be exact-match

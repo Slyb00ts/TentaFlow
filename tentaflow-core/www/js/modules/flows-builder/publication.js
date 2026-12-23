@@ -2,7 +2,8 @@
 //
 // A flow with a publish name is a model of the /v1 API: callers name it in the `model` field. The server
 // trims the name, refuses one that another flow or an active alias already holds, and unpublishes on "".
-// The same window declares the flow as an agent tool (`agent-tool.js`): both say who may call the flow.
+// The same window gives the published flow an address of its own (`rest-service.js`) and declares it as an
+// agent tool (`agent-tool.js`): all three say who may call the flow.
 // The rules here are pure; `openPublicationWindow` is the window of the mockups (2c, 2d).
 
 import { I18n } from '/js/i18n.js';
@@ -15,6 +16,9 @@ import { readFlowList } from '/js/modules/sla/flow-list.js';
 import {
   buildAgentToolSection, declarationOf, isToolNameClash, sameDeclaration, withDeclaration,
 } from '/js/modules/flows-builder/agent-tool.js';
+import {
+  buildRestServiceSection, restServiceOf, sameRestService, schemaRefusal, serviceAddress, withRestService,
+} from '/js/modules/flows-builder/rest-service.js';
 
 export const MODEL_NAME_MAX = 64;
 
@@ -89,9 +93,9 @@ export async function currentPublication(flowId, readList = readFlowList) {
 
 /**
  * Opens the window for `flow` (`{ id, name, flowJson }`) published as `current` (`null` = not published).
- * `flowJson` is the flow as the server stores it: the agent tool declaration lives in it, so a change of
- * the declaration is saved into that JSON and never into unsaved edits of the canvas.
- * `onSaved({ publishedModelName, agentTool, flowJson })` runs after the server accepted the change;
+ * `flowJson` is the flow as the server stores it: both declarations live in it, so a change of one is
+ * saved into that JSON and never into unsaved edits of the canvas.
+ * `onSaved({ publishedModelName, agentTool, restService, flowJson })` runs after the server accepted the change;
  * `deps` is for tests.
  */
 export function openPublicationWindow({ flow, current, onSaved = () => {}, anchor = null, deps = {} }) {
@@ -123,11 +127,15 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
   addressField.className = 'tf-act__field';
   addressField.append(address);
 
+  const storedService = restServiceOf(flow.flowJson);
+  const restService = buildRestServiceSection(storedService);
+
   const enabled = () => toggle.hasAttribute('checked');
   const refresh = () => {
     nameControl.toggleAttribute('disabled', !enabled());
-    const name = nameField.read();
-    address.setAttribute('value', enabled() && name ? callAddress(name) : '');
+    const name = enabled() ? nameField.read() : '';
+    address.setAttribute('value', name ? callAddress(name) : '');
+    restService.setName(name);
   };
   refresh();
   toggle.addEventListener('change', () => { nameField.markError(''); refresh(); });
@@ -144,10 +152,10 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
     title: T('title'),
     icon: 'settings',
     subject: T('subject', { name: flow.name }),
-    sections: [section, agentTool.el],
+    sections: [section, restService.el, agentTool.el],
     fields: [],
     validate: () => {
-      if (!agentTool.validate()) return false;
+      if (!agentTool.validate() || !restService.validate()) return false;
       if (!enabled()) return true;
       const problem = modelNameProblem(nameField.read());
       if (problem) {
@@ -157,19 +165,26 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
       }
       return true;
     },
-    collect: () => ({ enabled: enabled(), name: nameField.read(), agentTool: agentTool.read() }),
+    collect: () => ({ enabled: enabled(), name: nameField.read(), agentTool: agentTool.read(), restService: restService.read() }),
     submitLabel: T('submit'),
     errorMessage: (err) => (err?.onField ? '' : T('error.generic')),
     onSubmit: async (values) => {
       const change = publicationChange(current, values) ?? {};
       const toolChanged = !sameDeclaration(storedTool, values.agentTool);
       if (toolChanged) change.flowJson = withDeclaration(flow.flowJson, values.agentTool);
+      const serviceChanged = !sameRestService(storedService, values.restService);
+      if (serviceChanged) change.flowJson = withRestService(change.flowJson ?? flow.flowJson, values.restService);
       if (!Object.keys(change).length) return { message: T('saved_unchanged') };
       try {
         await call({ flowId: flow.id, ...change });
       } catch (err) {
         if (isToolNameClash(err)) {
           agentTool.markNameTaken();
+          throw Object.assign(new Error(''), { onField: true });
+        }
+        const refusedSchema = schemaRefusal(err);
+        if (refusedSchema) {
+          restService.markSchema(refusedSchema);
           throw Object.assign(new Error(''), { onField: true });
         }
         const clash = nameClash(err);
@@ -184,8 +199,12 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
       onSaved({
         publishedModelName,
         agentTool: values.agentTool,
+        restService: values.restService,
         flowJson: change.flowJson ?? flow.flowJson,
       });
+      if (serviceChanged && publishedModelName) {
+        return { message: I18n.t(`flow_rest_service.${values.restService ? 'saved' : 'saved_off'}`, { address: serviceAddress(publishedModelName) }) };
+      }
       if ('publishedModelName' in change) {
         return { message: publishedModelName ? T('saved_published', { name: publishedModelName }) : T('saved_unpublished') };
       }

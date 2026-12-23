@@ -71,6 +71,7 @@ pub fn build_spec() -> Value {
             { "name": "Models", "description": "Lista modeli dostępnych dla klucza API." },
             { "name": "Chat", "description": "Chat completions (tekst i vision), blocking lub SSE streaming." },
             { "name": "Anthropic (Messages API)", "description": "Zgodne z Anthropic Messages API (`POST /v1/messages` + `count_tokens`). Auth `x-api-key` + `anthropic-version`. Warstwa tłumacząca ponad tą samą ścieżką chatu - te same modele/ACL." },
+            { "name": "Flows", "description": "Przepływy wystawione jako usługi REST, każdy pod własnym adresem." },
             { "name": "Embeddings", "description": "Generowanie wektorów embeddingów." },
             { "name": "Reranking", "description": "Rerank dokumentów względem zapytania (kontrakty Cohere/Jina oraz NVIDIA NeMo)." },
             { "name": "Vision", "description": "Wizyjny inference NVIDIA NIM (OCR, detekcja, poza, emocje)." },
@@ -602,11 +603,59 @@ fn build_paths() -> Value {
         if let Value::Object(anthropic) = build_anthropic_paths() {
             map.extend(anthropic);
         }
+        if let Value::Object(flows) = build_flow_service_paths() {
+            map.extend(flows);
+        }
         if let Value::Object(bus) = openapi_bus::bus_paths() {
             map.extend(bus);
         }
     }
     paths
+}
+
+/// Adresy przeplywow-uslug (`api/flow_service.rs`). Dokladny opis danych jednej
+/// uslugi podaje ona sama, bo zna go tylko klucz z prawem do niej.
+fn build_flow_service_paths() -> Value {
+    let name = json!({
+        "name": "name", "in": "path", "required": true, "schema": { "type": "string" },
+        "description": "Nazwa, pod którą przepływ jest udostępniony w API."
+    });
+    let refused = json!({
+        "description": "Nie ma takiej usługi albo klucz nie ma do niej prawa",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+    });
+    json!({
+        "/v1/flows/{name}": { "post": {
+            "tags": ["Flows"],
+            "summary": "Uruchom przepływ",
+            "description": "Daje przepływowi dokument JSON i zwraca jego wynik: dokument JSON bez zmian, \
+                tekst jako `{\"text\": \"...\"}`, plik jako jego bajty, a `204`, gdy wyniku nie ma. \
+                Dane niezgodne z opisem usługi dostają `400` i przepływ się nie uruchamia.",
+            "operationId": "runFlowService",
+            "parameters": [name.clone()],
+            "requestBody": { "content": { "application/json": { "schema": {} } } },
+            "responses": {
+                "200": { "description": "Wynik przepływu", "content": { "application/json": { "schema": {} } } },
+                "204": { "description": "Przepływ zakończył się bez wyniku" },
+                "400": { "description": "Treść nie jest JSON-em albo nie pasuje do opisu danych",
+                    "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+                "401": { "$ref": "#/components/responses/Unauthorized" },
+                "404": refused.clone()
+            }
+        } },
+        "/v1/flows/{name}/openapi.json": { "get": {
+            "tags": ["Flows"],
+            "summary": "Opis OpenAPI jednej usługi",
+            "operationId": "describeFlowService",
+            "parameters": [name],
+            "responses": {
+                "200": { "description": "Dokument OpenAPI 3.1 z opisem danych tej usługi",
+                    "content": { "application/json": { "schema": { "type": "object" } } } },
+                "401": { "$ref": "#/components/responses/Unauthorized" },
+                "404": refused
+            }
+        } }
+    })
 }
 
 /// Sciezki Anthropic Messages API (`/v1/messages` + `count_tokens`).

@@ -255,6 +255,9 @@ pub struct FlowDefinition {
     /// Set when the flow is offered to agents as a tool (`agents::flow_tools`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_tool: Option<FlowAgentTool>,
+    /// Set when the flow is offered as a REST service (`api::flow_service`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rest_service: Option<FlowRestService>,
 }
 
 impl FlowDefinition {
@@ -304,6 +307,15 @@ pub struct FlowAgentTool {
     pub description: String,
     #[serde(default)]
     pub target: FlowToolTarget,
+}
+
+/// A flow's declaration as a REST service. Its address holds the name the flow
+/// is published under, so a flow that is not published has none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FlowRestService {
+    /// JSON Schema of the data a request has to carry; none = any JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_schema: Option<serde_json::Value>,
 }
 
 /// What a flow tool works on. The server binds it after an access check; the

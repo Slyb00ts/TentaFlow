@@ -351,6 +351,7 @@ fn block_graph(node_type: &str, config: Value, block: &AllowedBlock) -> FlowDefi
         ],
         variables: Vec::new(),
         agent_tool: None,
+        rest_service: None,
     }
 }
 

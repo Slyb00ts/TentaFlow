@@ -160,6 +160,10 @@ fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), P
         crate::agents::flow_tools::validate(tool)
             .map_err(|e| ProtocolError::bad_request(format!("flow validation failed: {e}")))?;
     }
+    if let Some(service) = &parsed.rest_service {
+        crate::api::flow_service::check(service)
+            .map_err(|e| ProtocolError::bad_request(format!("flow rest service: {e}")))?;
+    }
     dispatcher.validate_flow(&parsed).map_err(|e| {
         use crate::flow_engine::dispatcher::FlowSaveValidationError;
         if let FlowSaveValidationError::BusConsumeConfig { node_id, detail } = &e {
