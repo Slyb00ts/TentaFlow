@@ -589,23 +589,14 @@ mod tests {
         let broker = Arc::new(ProgressBroker::new());
         let mut rx_a = broker.subscribe("a");
         let mut rx_b = broker.subscribe("b");
-        broker.publish(
-            "a",
-            ProgressEvent::ToolCallStarted {
-                invocation: crate::flow_engine::dispatchers::progress::StepInvocation::new(),
-                call_id: "test-call".into(),
-                name: "search".into(),
-            },
-        );
+        let started = ProgressEvent::ToolCallStarted {
+            invocation: crate::flow_engine::dispatchers::progress::StepInvocation::new(),
+            call_id: "test-call".into(),
+            name: "search".into(),
+        };
+        broker.publish("a", started.clone());
         let got = rx_a.recv().await.expect("scope a delivered");
-        assert_eq!(
-            got.event,
-            ProgressEvent::ToolCallStarted {
-                invocation: crate::flow_engine::dispatchers::progress::StepInvocation::new(),
-                call_id: "test-call".into(),
-                name: "search".into()
-            }
-        );
+        assert_eq!(got.event, started);
         // Scope b saw nothing.
         assert!(rx_b.try_recv().is_err());
     }

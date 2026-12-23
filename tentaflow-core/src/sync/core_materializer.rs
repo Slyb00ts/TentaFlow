@@ -14868,7 +14868,9 @@ mod tests {
                 let mut conn = c.write().unwrap();
                 let tx = conn.transaction().unwrap();
                 let right = [COMPLIANCE_RIGHT.to_string()];
-                let set = set_compliance_permissions_tx(&tx, org, &id, Some(&right), "admin");
+                let admin = "SELECT id FROM user_accounts WHERE username = 'admin'";
+                let admin: String = tx.query_row(admin, [], |r| r.get(0)).unwrap();
+                let set = set_compliance_permissions_tx(&tx, org, &id, Some(&right), &admin);
                 assert!(set.unwrap());
                 tx.commit().unwrap();
             }
