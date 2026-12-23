@@ -140,6 +140,7 @@ export async function drawShares(screen, body) {
       if (!view.isConnected) return;
       state.targets = list.targets || [];
       targets.set(list);
+      if (!state.error) screen.setSharesCount?.(state.shares.length + state.targets.length);
     } catch (e) {
       state.targets = [];
       targets.fail(T('targets.failed', { error: errMessage(e) }));

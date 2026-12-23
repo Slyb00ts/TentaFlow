@@ -309,6 +309,27 @@ test('"Problemy" counts and shows the disks the header counts, not those whose s
   assert.deepEqual(root.querySelector('#nas-disk-table').rows.map((r) => r._disk.diskId), ['sn-2']);
 });
 
+test('the age of the last reading in the header grows while the page stays open, and a new target is counted', async (t) => {
+  t.after(() => { t.mock.timers.reset(); Screen.unmount(); });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-09-02T09:01:00Z') });
+  let targets = [];
+  stubTransport({ ...fixtures, tentaNasTargetsListRequest: () => ({ ...fixtures.tentaNasTargetsListRequest, targets }) });
+  const root = await mountScreen({ node: LOCAL });
+  const sub = () => root.querySelector('#nas-head-sub').textContent;
+  assert.match(sub(), /uptime 1 h 1 min .*1 min temu/);
+  t.mock.timers.setTime(Date.parse('2026-09-02T09:21:00Z'));
+  await Screen.watchDisks();
+  assert.match(sub(), /uptime 1 h 21 min .*21 min temu/);
+
+  const count = () => root.querySelector('#nas-tabs tf-tab#shares').getAttribute('count');
+  assert.equal(count(), '1');
+  targets = [target({})];
+  Screen.switchTab('shares');
+  await flush();
+  await flush();
+  assert.equal(count(), '2');
+});
+
 // -----------------------------------------------------------------------------
 // The forced setup step (n16)
 //

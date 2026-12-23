@@ -1249,6 +1249,14 @@ const TentaNasScreen = {
     setAttr(poolsTab, 'title', null);
   },
 
+  // The Sharing badge: file shares plus block targets, as the node itself
+  // answered them for this organisation.
+  setSharesCount(n) {
+    const tab = this.root?.querySelector('#nas-tabs tf-tab#shares');
+    setAttr(tab, 'count', String(n));
+    setAttr(tab, 'title', null);
+  },
+
   // One read of both lists for the badge. A failure leaves the dash and its
   // hint: an unknown count is not zero.
   async countPools() {
@@ -1340,21 +1348,11 @@ const TentaNasScreen = {
       this.root.querySelector('#nas-head-badges').innerHTML = badges.join('');
       if (disksRes) this.noteDisks(disksRes.disks || []);
       else this.paintDisksChip(this.disksSeen);
-      const sub = [
-        nodeHeadSub(node),
-        T('uptime', { d: fmtDuration(env.uptimeSecs) }),
-        env.elevation.coreVersion ? T('fleet.head_version', { v: env.elevation.coreVersion }) : null,
-        T('refreshed', { t: fmtAgo(env.probedAt) }),
-      ];
-      this.root.querySelector('#nas-head-sub').textContent = sub.filter(Boolean).join(' · ');
+      this.paintHeadSub();
       // The node's own share and target lists, answered for this
       // organisation, are the count its Sharing tab has (the tab lists both);
       // a remote row alone has none (`nodeShares`).
-      if (Array.isArray(sharesRes?.shares) && Array.isArray(targetsRes?.targets)) {
-        const tab = this.root.querySelector('#nas-tabs tf-tab#shares');
-        setAttr(tab, 'count', String(sharesRes.shares.length + targetsRes.targets.length));
-        setAttr(tab, 'title', null);
-      }
+      if (Array.isArray(sharesRes?.shares) && Array.isArray(targetsRes?.targets)) this.setSharesCount(sharesRes.shares.length + targetsRes.targets.length);
     } catch (e) {
       if (this.disposed) return;
       // A FAILED probe is a fact the tab body has to state. This used to only
@@ -1366,6 +1364,21 @@ const TentaNasScreen = {
     }
   },
 
+  // Both ages count from the moment of the probe, so they are written again as
+  // the page stays open: "14 s ago" used to stand there for a quarter of an hour.
+  paintHeadSub() {
+    const el = this.root?.querySelector('#nas-head-sub');
+    const env = this.environment;
+    if (!el || !env) return;
+    const since = Math.max(0, (Date.now() - (parseServerTs(env.probedAt)?.getTime() ?? Date.now())) / 1000);
+    el.textContent = [
+      nodeHeadSub(this.currentNode()),
+      T('uptime', { d: fmtDuration(Number(env.uptimeSecs) + since) }),
+      env.elevation.coreVersion ? T('fleet.head_version', { v: env.elevation.coreVersion }) : null,
+      T('refreshed', { t: fmtAgo(env.probedAt) }),
+    ].filter(Boolean).join(' · ');
+  },
+
   // Every screen of the node that reads its disk list hands it over here, and
   // `watchDisks` reads it for the ones that do not: the header must never
   // answer from an older read than the tab under it. It used to show the
@@ -1375,6 +1388,7 @@ const TentaNasScreen = {
     this.disksSeen = disks;
     this.disksSeenAt = Date.now();
     this.paintDisksChip(disks);
+    this.paintHeadSub();
     setAttr(this.root?.querySelector('#nas-tabs tf-tab#disks'), 'count', String(disks.length));
   },
 
