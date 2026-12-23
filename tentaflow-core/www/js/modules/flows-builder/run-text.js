@@ -64,6 +64,8 @@ const FAILURES = [
   [/^dispatch failed: flow \S+ compile failed\b/, 'unavailable'],
   [/^flow\.changed\b/, 'changed'],
   [/^flow\.outcome_lost\b/, 'lost'],
+  [/^flow\.trial_forgotten\b/, 'forgotten'],
+  [/^flow_trial\.denied\b/, 'denied'],
   [/^(?:sla\.overloaded|backend\.busy)\b/, 'busy'],
   [/^sla\.timeout\b|deadline exceeded|timeout after/, 'timeout'],
   [/^cancelled\b/, 'cancelled'],
@@ -109,9 +111,10 @@ const refusedFrame = (code) => {
 
 /**
  * Sends the text once and resolves with the outcome; `onRun(runId)` tells the run's id as soon as it is recorded.
- * It rejects only when nothing has been sent.
+ * It rejects only when nothing has been sent. A `stepwise` run stops before every block and tells `onStep` of each;
+ * `onOpen(release)` hands over what lets go of the run before its end.
  */
-async function sendText(flow, text, onRun) {
+export async function sendText(flow, text, onRun, { stepwise = false, onStep = () => {}, onOpen = () => {} } = {}) {
   const graph = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(flow.flow_json));
   return new Promise((resolve, reject) => {
     const got = { streamed: '', otherOutput: false, ownPath: handlesRefusal(flow.flow_json) };
@@ -122,16 +125,18 @@ async function sendText(flow, text, onRun) {
       text,
       sessionId: crypto.randomUUID(),
       outputAudio: false,
+      stepwise,
     }, {
       onChunk: (body) => {
         const kind = body._variant.split('.')[1];
-        if (kind === 'Run') onRun(body.runId);
+        if (kind === 'TrialStep') onStep(body);
+        else if (kind === 'Run') onRun(body.runId);
         else if (kind === 'Text') got.streamed += body.delta;
         else if (kind !== 'Transcript') got.otherOutput = true;
       },
       onEnd: (end) => resolve(runOutcome(end, got)),
       onError: (error) => resolve(withoutText(refusedFrame(error.code))),
-    }).catch(reject);
+    }).then(onOpen, reject);
   });
 }
 
@@ -147,18 +152,23 @@ const RESULTS = {
   busy: ['danger', 'failed'],
   timeout: ['danger', 'failed'],
   cancelled: ['danger', 'failed'],
+  stopped: ['warning', 'stopped'],
+  forgotten: ['warning', 'stopped'],
   failed: ['danger', 'failed'],
   denied: ['danger', 'not_run'],
   unavailable: ['danger', 'not_run'],
   changed: ['danger', 'not_run'],
   not_sent: ['danger', 'not_run'],
 };
+/** The tone and the title of an outcome. */
+export const outcomeHead = (state) => ({ tone: RESULTS[state][0], title: T(`result.${RESULTS[state][1]}`) });
 
 /**
  * Opens the window for `flow` (`{ id, name, flow_json }` as last saved) and returns it. Closing it does
  * not stop a run: the server may be half way through its writes, and the run is in Events either way.
+ * `onTrial(text)` starts a run that stops before every block; that one is watched on the diagram, so the window goes.
  */
-export function openFlowRun({ flow, anchor = null }) {
+export function openFlowRun({ flow, anchor = null, onTrial, text: given = '' }) {
   const win = document.createElement('tf-window');
   const attributes = {
     title: T('title'), icon: 'play', buttons: 'close', modal: '', draggable: '',
@@ -170,6 +180,7 @@ export function openFlowRun({ flow, anchor = null }) {
       <div class="tf-act__subject">${escapeHtml(I18n.t('flow_publication.subject', { name: flow.name }))}</div>
       <tf-alert tone="warning" title="${escapeAttr(T('warning_title'))}" message="${escapeAttr(T('warning'))}"></tf-alert>
       <tf-textarea data-role="input" rows="7" label="${escapeAttr(T('input'))}" hint="${escapeAttr(T('input_hint'))}"></tf-textarea>
+      <tf-checkbox data-role="stepwise" label="${escapeAttr(I18n.t('flow_trial.choice'))}"${given ? ' checked' : ''}></tf-checkbox>
       <tf-checkbox data-role="consent" label="${escapeAttr(T('consent'))}"></tf-checkbox>
       <tf-alert data-role="result" live hidden></tf-alert>
       <tf-textarea data-role="output" rows="7" readonly label="${escapeAttr(T('output'))}" hidden></tf-textarea>
@@ -182,6 +193,7 @@ export function openFlowRun({ flow, anchor = null }) {
   const part = (role) => win.querySelector(`[data-role="${role}"]`);
   const [input, consent, result, output, events, close, submit] =
     ['input', 'consent', 'result', 'output', 'events', 'close', 'submit'].map(part);
+  const stepwise = part('stepwise');
 
   let busy = false;
   let closed = false;
@@ -198,6 +210,7 @@ export function openFlowRun({ flow, anchor = null }) {
     busy = on;
     input.toggleAttribute('readonly', on);
     consent.toggleAttribute('disabled', on);
+    stepwise.toggleAttribute('disabled', on);
     submit.setAttribute('label', T(on ? 'busy' : 'button'));
     syncSubmit();
   };
@@ -224,6 +237,11 @@ export function openFlowRun({ flow, anchor = null }) {
     if (size > INPUT_MAX_BYTES) {
       input.setAttribute('error', T('input_too_long', { size: formatBytes(size), max: formatBytes(INPUT_MAX_BYTES) }));
       input.focus();
+      return;
+    }
+    if (stepwise.checked) {
+      win.close(true);
+      onTrial(text);
       return;
     }
     setBusy(true);
@@ -262,6 +280,7 @@ export function openFlowRun({ flow, anchor = null }) {
 
   win.opener = focusTarget(anchor);
   document.body.appendChild(win);
+  if (given) input.value = given;
   // A turned phone or a smaller browser window would leave the outcome under the footer. Added after the
   // window's own listener, which settles its size first.
   window.addEventListener('resize', onResize);

@@ -37,6 +37,7 @@ import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
 import { restServiceOf } from '/js/modules/flows-builder/rest-service.js';
 import { openFlowRun, runBlocker } from '/js/modules/flows-builder/run-text.js';
+import { FlowTrial } from '/js/modules/flows-builder/flow-trial.js';
 import { resetReferences } from '/js/modules/flows-builder/references.js';
 import { explainServiceAccountError } from '/js/modules/flows-builder/bus-consumer.js';
 import { checkProcessDocument, processAttentionContainers, processAttentionTargets, processBody, processCommand, processDiagnosticDetail, processDiagnosticSeverity, processDiagnosticText, processDistinctLabels, processElementNames, processElementNode, processExplainError, processHasTimerStart, processImportFlagged, processImportNeedsReview, processIsPristine, processNextAttention, processTimezoneCanonical, processTimezoneGaps, processTimezoneText } from '/js/modules/flows-builder/bpmn.js';
@@ -83,7 +84,7 @@ function toolsHtml(process) {
     ${process ? `${button('restore-version', p('version_restore'), { icon: 'restore', narrow: true })}${button('close-preview', p('version_close'), { icon: 'x', narrow: true })}
     ${button('trial-back', p('trial_step_back'), { variant: 'ghost', icon: 'undo', only: 'icon' })}${button('trial-again', p('trial_again'), { variant: 'ghost', icon: 'refresh', narrow: true })}${button('trial-end', p('trial_end'), { icon: 'x', narrow: true })}
     ${button('simulate', p('simulate'), { icon: 'play', narrow: true })}${button('publish', p('publish_open'), { variant: 'primary' })}`
-    : `${button('run', I18n.t('flow_run.button'), { icon: 'play', narrow: true, title: I18n.t('flow_run.button_title') })}${button('save', t('save'), { variant: 'primary' })}`}`;
+    : `${button('trial', I18n.t('flow_trial.stop'), { id: 'stop', icon: 'x', narrow: true })}${button('trial-end', p('trial_back_to_edit'), { icon: 'x', narrow: true })}${button('run', I18n.t('flow_run.button'), { icon: 'play', narrow: true, title: I18n.t('flow_run.button_title') })}${button('save', t('save'), { variant: 'primary' })}`}`;
 }
 
 const barsHtml = (process) => `
@@ -91,7 +92,7 @@ const barsHtml = (process) => `
   ${process ? `<tf-alert data-role="attention" tone="warning" inline-actions live hidden><div slot="actions">${button('next-attention', p('attention_next'), { icon: 'chevron-right' })}</div></tf-alert><span class="fb-sr-only" role="status" aria-live="polite" data-role="attention-status"></span>` : ''}
   <div class="os-bar" data-role="bar" hidden>${icon('lock')}<span class="os-bar-text" data-role="bar-text"></span></div>
   ${process ? `<div class="os-bar fb-trial-bar" data-role="trial" hidden>${icon('play')}<span class="os-bar-text" data-role="trial-text"></span><span class="tf-toolbar-spacer"></span>${button('trial-data', p('trial_change_data'), { variant: 'link' })}</div>
-  <div class="os-bar" data-role="old" hidden>${icon('info')}<span class="os-bar-text">${escapeHtml(p('old_bar'))}</span><span class="tf-toolbar-spacer"></span>${button('old-seen', p('old_seen'), { variant: 'ghost' })}${button('old-move', p('old_move'), { icon: 'user' })}</div>` : ''}`;
+  <div class="os-bar" data-role="old" hidden>${icon('info')}<span class="os-bar-text">${escapeHtml(p('old_bar'))}</span><span class="tf-toolbar-spacer"></span>${button('old-seen', p('old_seen'), { variant: 'ghost' })}${button('old-move', p('old_move'), { icon: 'user' })}</div>` : `<div class="os-bar" data-role="trial" hidden>${icon('alert')}<span class="os-bar-text">${escapeHtml(I18n.t('flow_trial.bar'))}</span></div>`}`;
 
 const FlowBuilderScreen = {
   get title() { return I18n.t('flows.screen_title'); },
@@ -107,7 +108,7 @@ const FlowBuilderScreen = {
     if (!flowId) { Router.navigate('flows'); return; }
     const root = document.querySelector('[data-role="shell"]');
     // Whatever an earlier screen left to carry over belongs to its own process only.
-    if (this._carry?.flowId !== flowId) this._carry = null;
+    if (this._carry?.flowId !== flowId) { this._carry?.trial?.end?.(); this._carry = null; }
     if (this._review?.flowId !== flowId) this._review = null;
     const state = {
       flowId, mode, root,
@@ -139,6 +140,7 @@ const FlowBuilderScreen = {
     // After a language switch the editor comes back as it was, not as the server last saw it. What is carried is
     // consumed only once this mount has a canvas: a mount torn down before that (a second switch) leaves it for the next.
     const carried = mode === 'bpmn' ? this._carry : null;
+    const flowTrial = mode === 'flow' ? this._carry?.trial : null;
     if (carried) model = carried.model;
 
     const configRoot = root.querySelector('[data-role="config"]');
@@ -178,6 +180,7 @@ const FlowBuilderScreen = {
     this._setAutosave('ok');
     // A trial a language switch closed goes on where it was.
     if (carried?.trial) await this._resumeTrial(state, carried.trial);
+    if (flowTrial) this._showFlowTrial(state, flowTrial);
     if (!this._current(state)) return;
     this._sync(state);
     if (history && mode === 'flow') openFlowRuns(await this._flowRow(state));
@@ -292,6 +295,7 @@ const FlowBuilderScreen = {
     if (s.canvas) {
       this._carry = s.mode === 'bpmn' && I18n.getLanguage() !== s.language
         ? { flowId: s.flowId, model: s.canvas.getData(), dirty: s.dirty, attention: s.attention, trial: s.trial?.handOver() ?? null } : null;
+      if (s.mode === 'flow' && s.trial && I18n.getLanguage() !== s.language) { this._carry = { flowId: s.flowId, trial: s.trial }; s.trial = null; }
       if (!this._carry) this._review = null;
     }
     // The window belongs to this screen's state: a fresh one is drawn after a remount, never a stale one kept.
@@ -577,7 +581,7 @@ const FlowBuilderScreen = {
     const process = state.mode === 'bpmn';
     const { canvas } = state;
     state.frame.drawDock({ side: I18n.t(process ? 'flows_palette.title_steps' : 'flows_palette.title_blocks'), panel: state.trial ? p('trial_kind') : t('tab_config'), panelIcon: state.trial ? 'play' : 'sliders', adds: !state.readOnly,
-      tools: state.trial ? [{ act: 'trial-back', label: p('trial_step_back'), icon: 'undo', disabled: !state.trial.done.length }] : state.readOnly ? [] : [{ act: 'undo', label: t('undo_title'), icon: 'undo', disabled: canvas.historyIndex <= 0 }, { act: 'redo', label: t('redo_title'), icon: 'redo', disabled: canvas.historyIndex >= canvas.history.length - 1 }] });
+      tools: state.trial && !process ? [] : state.trial ? [{ act: 'trial-back', label: p('trial_step_back'), icon: 'undo', disabled: !state.trial.done.length }] : state.readOnly ? [] : [{ act: 'undo', label: t('undo_title'), icon: 'undo', disabled: canvas.historyIndex <= 0 }, { act: 'redo', label: t('redo_title'), icon: 'redo', disabled: canvas.historyIndex >= canvas.history.length - 1 }] });
   },
 
   _drawPanel(state) {
@@ -636,6 +640,7 @@ const FlowBuilderScreen = {
         this._drawPanel(state);
       }
     }
+    if (!process) this._syncFlowTrial(state, show);
     root.querySelector('[data-role="title"]').textContent = state.name;
     act('undo').toggleAttribute('disabled', canvas.historyIndex <= 0);
     act('redo').toggleAttribute('disabled', canvas.historyIndex >= canvas.history.length - 1);
@@ -651,7 +656,7 @@ const FlowBuilderScreen = {
       act('status').toggleAttribute('disabled', state.readOnly);
       show('save', !state.readOnly);
       act('save').toggleAttribute('disabled', !state.dirty);
-      this._bar(state, state.readOnly ? t('system_readonly') : '');
+      this._bar(state, state.flow.isSystem ? t('system_readonly') : '');
     }
     this._drawDock(state);
   },
@@ -866,6 +871,37 @@ const FlowBuilderScreen = {
     state.frame.openPanel(true);
     trial._settle();
     if (!state.frame.narrow) state.canvas.fitToContent();
+  },
+
+  // ---- a real run of the flow, one block at a time ---------------------------------------------------------
+
+  _startFlowTrial(state, flow, text) {
+    const trial = new FlowTrial({ flow, text });
+    this._showFlowTrial(state, trial);
+    trial.begin().catch(() => { if (this._current(state)) this._endTrial(state); toast(I18n.t('flow_run.state.not_sent'), 'error'); });
+  },
+
+  _showFlowTrial(state, trial) {
+    trial.attach({ host: state.root.querySelector('[data-role="config"]'), canvas: state.canvas, onChange: () => this._syncTrial(state), onShow: (id) => state.canvas.revealNode(id),
+      onAgain: () => { this._endTrial(state); this._runFlow(state.root.querySelector('[data-act="run"]'), trial.text); } });
+    this._showTrial(state, trial);
+  },
+
+  _syncFlowTrial(state, show) {
+    const { root, trial, canvas } = state;
+    // What runs is the flow as saved, so it is not changed under the run.
+    state.readOnly = !!trial || state.flow.isSystem;
+    if (canvas.readOnly !== state.readOnly) {
+      canvas.readOnly = state.readOnly;
+      state.config.readOnly = state.readOnly;
+      state.palette.setReadOnly(state.readOnly);
+      canvas.render();
+    }
+    show('trial', !!trial && !trial.outcome);
+    show('trial-end', !!trial?.outcome);
+    for (const name of ['more', 'run', 'status']) show(name, !trial);
+    root.querySelector('[data-role="autosave"]').hidden = !!trial;
+    root.querySelector('[data-role="trial"]').hidden = !trial;
   },
 
   _syncTrial(state) {
@@ -1345,7 +1381,7 @@ const FlowBuilderScreen = {
   },
 
   /** One run of the saved flow on a text. Unsaved edits are saved first or nothing runs. */
-  async _runFlow(anchor) {
+  async _runFlow(anchor, text) {
     const s = this._state;
     if (s.openingRun) return;
     s.openingRun = true;
@@ -1360,7 +1396,7 @@ const FlowBuilderScreen = {
       const flow = { id: s.flowId, name: s.name, status: s.status, flow_json: s.flow.graphJson };
       const blocker = runBlocker(flow);
       if (blocker) toast(I18n.t(`flow_run.blocked.${blocker}`), 'warning', 8000);
-      else s.runWindow = openFlowRun({ flow, anchor });
+      else s.runWindow = openFlowRun({ flow, anchor, text, onTrial: (typed) => this._startFlowTrial(s, flow, typed) });
     } finally { s.openingRun = false; }
   },
 
