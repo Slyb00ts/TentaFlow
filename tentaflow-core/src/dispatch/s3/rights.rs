@@ -561,7 +561,7 @@ pub(super) struct Everywhere<T> {
     pub away: Vec<S3NodeRef>,
     /// The buckets of the nodes that did not answer.
     pub silent: Vec<repo::DbS3Bucket>,
-    incomplete: bool,
+    pub incomplete: bool,
 }
 
 /// Every bucket of the caller's organization.

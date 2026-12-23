@@ -28,6 +28,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use super::checksum::{ChecksumAlgorithm, Hasher};
+use super::kind::{Class, Ends};
 use super::sse::{ReadKey, SegmentOpener, SegmentSealer, HEADER_LEN, PACKAGE};
 use crate::error::{Error, Result};
 
@@ -46,8 +47,11 @@ pub struct WriteOutcome {
     pub md5: [u8; 16],
     /// Raw additional checksum, when one was requested.
     pub checksum: Option<(ChecksumAlgorithm, Vec<u8>)>,
-    /// Second checksum computed alongside (implicit CRC64NVME of multipart parts).
+    /// Second checksum computed alongside (implicit CRC64NVME of multipart
+    /// parts, SHA-256 of whole objects).
     pub extra: Option<(ChecksumAlgorithm, Vec<u8>)>,
+    /// What the file is, when it was written under a name.
+    pub class: Option<Class>,
 }
 
 /// Hashers for the requested algorithms, finalized in request order.
@@ -73,6 +77,7 @@ fn outcome(
     checksum: Option<ChecksumAlgorithm>,
     extra: Option<ChecksumAlgorithm>,
     mut results: Vec<(ChecksumAlgorithm, Vec<u8>)>,
+    class: Option<Class>,
 ) -> WriteOutcome {
     let mut take = |a: Option<ChecksumAlgorithm>| {
         let a = a?;
@@ -86,6 +91,7 @@ fn outcome(
         md5,
         checksum,
         extra,
+        class,
     }
 }
 
@@ -93,7 +99,8 @@ type Batch = Arc<Vec<Bytes>>;
 
 /// Streams `body` into `file`, hashing on the way (and sealing it when
 /// `seal` is given), then `fdatasync`s when `sync`. On error the caller
-/// removes the file.
+/// removes the file. With a `name` the outcome says what the file is.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn write_body(
     mut body: BodyStream,
     file: File,
@@ -102,6 +109,7 @@ pub(crate) async fn write_body(
     expected_len: Option<u64>,
     sync: bool,
     seal: Option<SegmentSealer>,
+    name: Option<String>,
 ) -> Result<WriteOutcome> {
     let extra = extra.filter(|e| Some(*e) != checksum);
     let algs: Vec<ChecksumAlgorithm> = checksum.into_iter().chain(extra).collect();
@@ -145,12 +153,18 @@ pub(crate) async fn write_body(
                 if sync {
                     file.sync_data()?;
                 }
+                let class = name.map(|n| {
+                    let mut ends = Ends::default();
+                    ends.feed(&parts);
+                    ends.classify(&n)
+                });
                 Ok(outcome(
                     got,
                     md5.finalize().into(),
                     checksum,
                     extra,
                     h.finalize(),
+                    class,
                 ))
             })
             .await
@@ -163,37 +177,43 @@ pub(crate) async fn write_body(
 
     let (wtx, mut wrx) = mpsc::channel::<Batch>(CHANNEL_DEPTH);
     type Sums = Vec<(ChecksumAlgorithm, Vec<u8>)>;
-    let writer: JoinHandle<io::Result<Sums>> = tokio::task::spawn_blocking(move || {
-        let mut file = file;
-        let mut crc = Hashers::new(crc_algs);
-        let mut seal = seal;
-        let mut sealed = Vec::new();
-        let sealing = |e: Error| io::Error::other(e.to_string());
-        while let Some(batch) = wrx.blocking_recv() {
-            for b in batch.iter() {
-                crc.update(b);
-            }
-            match seal.as_mut() {
-                Some(s) => {
-                    sealed.clear();
-                    for b in batch.iter() {
-                        s.update(b, &mut sealed).map_err(sealing)?;
-                    }
-                    file.write_all(&sealed)?;
+    let writer: JoinHandle<io::Result<(Sums, Option<Class>)>> =
+        tokio::task::spawn_blocking(move || {
+            let mut file = file;
+            let mut named = name.map(|n| (n, Ends::default()));
+            let mut crc = Hashers::new(crc_algs);
+            let mut seal = seal;
+            let mut sealed = Vec::new();
+            let sealing = |e: Error| io::Error::other(e.to_string());
+            while let Some(batch) = wrx.blocking_recv() {
+                for b in batch.iter() {
+                    crc.update(b);
                 }
-                None => write_all_vectored(&mut file, &batch)?,
+                if let Some((_, ends)) = &mut named {
+                    ends.feed(&batch);
+                }
+                match seal.as_mut() {
+                    Some(s) => {
+                        sealed.clear();
+                        for b in batch.iter() {
+                            s.update(b, &mut sealed).map_err(sealing)?;
+                        }
+                        file.write_all(&sealed)?;
+                    }
+                    None => write_all_vectored(&mut file, &batch)?,
+                }
             }
-        }
-        if let Some(s) = seal {
-            sealed.clear();
-            s.finish(&mut sealed).map_err(sealing)?;
-            file.write_all(&sealed)?;
-        }
-        if sync {
-            file.sync_data()?;
-        }
-        Ok(crc.finalize())
-    });
+            if let Some(s) = seal {
+                sealed.clear();
+                s.finish(&mut sealed).map_err(sealing)?;
+                file.write_all(&sealed)?;
+            }
+            if sync {
+                file.sync_data()?;
+            }
+            let class = named.map(|(n, ends)| ends.classify(&n));
+            Ok((crc.finalize(), class))
+        });
 
     let (mtx, mut mrx) = mpsc::channel::<Batch>(CHANNEL_DEPTH);
     let md5_task: JoinHandle<[u8; 16]> = tokio::task::spawn_blocking(move || {
@@ -288,14 +308,14 @@ pub(crate) async fn write_body(
         }
         other => other?,
     };
-    let mut sums = crc?;
+    let (mut sums, class) = crc?;
     sums.extend(sha);
     if let Some(len) = expected_len {
         if size != len {
             return Err(Error::IncompleteBody);
         }
     }
-    Ok(outcome(size, md5, checksum, extra, sums))
+    Ok(outcome(size, md5, checksum, extra, sums, class))
 }
 
 const PIPELINE_STOPPED: &str = "write pipeline stopped";

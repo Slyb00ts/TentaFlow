@@ -1791,12 +1791,25 @@ async fn file_messages_are_refused_at_the_door() {
                 confirm: None,
             },
             S3Payload::ObjectTagsSetRequest {
-                instance_id,
-                bucket,
-                key,
+                instance_id: instance_id.clone(),
+                bucket: bucket.clone(),
+                key: key.clone(),
                 version_id: None,
                 tags: vec![],
                 expected_etag: None,
+            },
+            S3Payload::ObjectDescribeRequest {
+                instance_id: instance_id.clone(),
+                bucket: bucket.clone(),
+                key: key.clone(),
+                version_id: None,
+                set: vec![],
+                expected_etag: None,
+            },
+            S3Payload::ObjectDescribedRequest {
+                instance_id,
+                bucket,
+                key,
             },
         ]
     };

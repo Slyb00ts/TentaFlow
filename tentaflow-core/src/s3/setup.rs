@@ -84,7 +84,8 @@ pub fn check(
     let root = super::check_volume_location(db, instance_id, node_id, data_dir, &s.volume_path)?;
     check_folder(&root, instance_id, keeps_buckets(db, instance_id, node_id)?)?;
     check_ports(instance_id, s)?;
-    check_certificate(s)
+    check_certificate(s)?;
+    super::index::check(db, instance_id, s.index_db.as_ref())
 }
 
 pub(super) fn keeps_buckets(db: &DbPool, instance_id: &str, node_id: &str) -> Result<bool> {

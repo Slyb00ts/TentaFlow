@@ -1,6 +1,7 @@
 // ===== File: modules/s3/routes.js - the address of "Magazyn danych": which instance, tab and thing the screen shows =====
 //
-// `#/s3?instance=…&tab=nodes`, `#/s3?instance=…&tab=keys&access=…` and
+// `#/s3?instance=…&tab=nodes`, `#/s3?instance=…&tab=search&find=…`,
+// `#/s3?instance=…&tab=keys&access=…` and
 // `#/s3?instance=…&bucket=…&section=…&prefix=…&key=…&version=…`.
 // Written with the router's own `replaceParams`/`pushParams`, read back by
 // `mount(params)`, so a reload or a pasted link opens the same view. A link
@@ -8,7 +9,7 @@
 // of a version that never passes to another content.
 
 /** `nodes` is for administrators of the store only. */
-export const TABS = ['buckets', 'keys', 'nodes'];
+export const TABS = ['buckets', 'search', 'keys', 'nodes'];
 export const SECTIONS = ['files', 'access', 'protection', 'settings'];
 
 const text = (v) => (v == null || v === '' ? null : String(v));
@@ -21,7 +22,7 @@ export function parseRoute(params = {}) {
     const files = section === 'files';
     const key = files ? text(params.key) : null;
     return {
-      instance, tab: 'buckets', bucket, section, key, access: null,
+      instance, tab: 'buckets', bucket, section, key, access: null, find: null,
       prefix: files && !key ? text(params.prefix) || '' : '',
       version: key ? text(params.version) : null,
       write: key ? text(params.write) : null,
@@ -29,11 +30,13 @@ export function parseRoute(params = {}) {
   }
   const access = text(params.access);
   const tab = access ? 'keys' : TABS.includes(params.tab) ? params.tab : TABS[0];
-  return { instance, tab, bucket: null, section: null, prefix: '', key: null, version: null, write: null, access };
+  // What is looked for, as `search-model.js` writes it: back from a file the same results are there.
+  const find = tab === 'search' ? text(params.find) : null;
+  return { instance, tab, bucket: null, section: null, prefix: '', key: null, version: null, write: null, access, find };
 }
 
 /** Router params of a view; defaults are left out so the address stays short. */
-export function routeParams({ instance, tab, bucket, section, prefix, key, version, write, access }) {
+export function routeParams({ instance, tab, bucket, section, prefix, key, version, write, access, find }) {
   const out = {};
   if (instance) out.instance = instance;
   if (bucket) {
@@ -48,6 +51,7 @@ export function routeParams({ instance, tab, bucket, section, prefix, key, versi
   }
   if (access) { out.tab = 'keys'; out.access = access; return out; }
   if (tab && tab !== TABS[0]) out.tab = tab;
+  if (tab === 'search' && find) out.find = find;
   return out;
 }
 

@@ -8,7 +8,9 @@ import { decide, mergeSet, mergeValue } from '/js/modules/s3/merge.js';
 import { openPolicy } from '/js/modules/s3/access.js';
 import { createReadings, snapshot } from '/js/modules/s3/snapshot.js';
 import { openTags } from '/js/modules/s3/tags-window.js';
-import { bar, btn, cancelBtn, choicesIn, common, copyText, dangerZone, disclosure, dzRow, esc, field, input, mark, meetingBox, mono, openWindow, resultHtml, retype, retyped, select, tag, text, vrow, vrows } from '/js/modules/s3/ui.js';
+import { fieldLabel } from '/js/modules/s3/describe-model.js';
+import { openFields } from '/js/modules/s3/fields-window.js';
+import { bar, btn, cancelBtn, choicesIn, common, copyText, dangerZone, disclosure, dzRow, esc, field, input, mark, meetingBox, mono, openWindow, resultHtml, retype, retyped, select, tag, text, vrow, vrows, warning } from '/js/modules/s3/ui.js';
 import '/js/components/tf-tag-input.js';
 
 const BUCKET_TAGS_MAX = 50;
@@ -61,6 +63,7 @@ export function settingsSection(ctx, view, first, page) {
       vrow(T('limit.room'), `${esc(room)}${share != null ? bar(Math.min(100, share * 100), share >= 0.9 ? 'warning' : 'accent') : ''}`, { hint: overFree(limit, used, free) ? T('limit.free_left', { size: fmtSize(free) }) : '', action: bucket.admin ? change('limit', T('limit.room')) : '' }),
       vrow(T('cleanup.title'), esc(cleanupText(config.cleanup)), { hint: cleanupOf(config.cleanup).expireDays == null ? T('cleanup.files_stay') : '', action: change('cleanup', T('cleanup.title')) }),
       vrow(T('tags.title'), config.tags.length ? config.tags.map((t) => tag(`${t.name}: ${t.value}`)).join('') : none, { action: change('tags', T('tags.title')) }),
+      vrow(T('fields.title'), config.fields.length ? config.fields.map((f) => tag(fieldLabel(f))).join('') : none, { hint: T('fields.what'), action: change('fields', T('fields.title')) }),
       // Which machine holds it matters to the one who runs the store, and says nothing to anybody else.
       bucket.store.admin ? vrow(T('bucket.node'), esc(nodeOf(info.homeNode, bucket.store).name || T('common.unknown'))) : '',
     ];
@@ -330,6 +333,37 @@ export function settingsSection(ctx, view, first, page) {
     });
   }
 
+  /** Puts the same fields into the other buckets; what the files are described with already stays with them. */
+  async function spreadFields(fields) {
+    const others = (await ctx.api.bucketList()).buckets.map((b) => b.name).filter((other) => other !== name);
+    const left = [];
+    for (const other of others) {
+      try {
+        const { fieldsRevision } = await ctx.api.config(other);
+        await ctx.api.slow('BucketFieldsSet', { bucket: other, fields, revision: fieldsRevision });
+      } catch {
+        left.push(other);
+      }
+    }
+    if (left.length) ctx.notice(warning(T('fields.not_everywhere', { list: fmtList(left), n: left.length })));
+    else ctx.said(T('fields.everywhere_done'));
+  }
+
+  function openFieldList() {
+    let seen = snapshot(config);
+    openFields({
+      subtitle: name, fields: seen.fields, everywhere: bucket.admin,
+      async save(fields, everywhere) {
+        const same = JSON.stringify(fields) === JSON.stringify(seen.fields.map(({ name: header, label, holds, options }) => ({ name: header, label, holds, options })));
+        const done = same || await save(null, 'BucketFieldsSet', { fields, revision: seen.fieldsRevision }, 'fields_changed', (now) => { seen = now; });
+        if (!done) return seen.fields;
+        if (everywhere) await spreadFields(fields);
+        return null;
+      },
+      kept: () => saved(T('met.kept_theirs')),
+    });
+  }
+
   const acts = {
     limit: openLimit,
     cleanup: openCleanup,
@@ -344,6 +378,7 @@ export function settingsSection(ctx, view, first, page) {
         kept: () => saved(T('met.kept_theirs')),
       });
     },
+    fields: openFieldList,
     project: openProject,
     policy: () => openPolicy(ctx, bucket, { onSaved: () => page.changed() }),
     cors: openCors,

@@ -3,6 +3,7 @@
 import { patchKeyedList, setAttr, setRowsIfChanged, setText } from '/js/lib/dom-patch.js';
 import { T, fileIcon, fileName, fmtList, fmtNumber, fmtSize, fmtWhen, folderName, folderOf, pathOf } from '/js/modules/s3/format.js';
 import { errorText } from '/js/modules/s3/errors.js';
+import { kindCell } from '/js/modules/s3/describe-model.js';
 import { allowedAt, guardOf, guardText } from '/js/modules/s3/rights.js';
 import { openNewKey } from '/js/modules/s3/key-new.js';
 import { createReadings } from '/js/modules/s3/snapshot.js';
@@ -43,7 +44,7 @@ export function filesSection(ctx, view, first, page) {
   const gone = () => canSend() && keepsVersions() && ctx.showDeleted === true;
 
   const folderRow = (f, label = folderName(f)) => ({
-    name: `<div class="s3p-file">${ico('folder', 'is-dir')}<a href="${escapeAttr(ctx.href({ bucket: bucket.name, prefix: f }))}">${esc(label)}</a></div>`, size: '', time: '',
+    name: `<div class="s3p-file">${ico('folder', 'is-dir')}<a href="${escapeAttr(ctx.href({ bucket: bucket.name, prefix: f }))}">${esc(label)}</a></div>`, kind: '', size: '', time: '',
   });
   const fileRow = (o) => {
     const name = fileName(o.key) || o.key;
@@ -51,11 +52,12 @@ export function filesSection(ctx, view, first, page) {
     const when = fmtWhen(Number(o.modifiedAtMs));
     return {
       name: `<div class="s3p-file${o.deleted ? ' is-gone' : ''}">${ico(fileIcon(name))}<a href="${escapeAttr(ctx.href({ bucket: bucket.name, key: o.key }))}">${esc(name)}</a>${why ? lockIcon(why) : ''}</div>`,
+      kind: o.deleted ? '' : kindCell(o.kind),
       size: esc(fmtSize(o.size)),
       time: esc(o.deleted ? T('files.deleted_at', { when }) : when),
     };
   };
-  const columns = () => table('files', [['name', T('files.col_name'), { width: '56%' }], ['size', T('files.col_size')], ['time', T('files.col_time')]], { empty: T('common.nothing_found') });
+  const columns = () => table('files', [['name', T('files.col_name'), { width: '50%' }], ['kind', T('what.kind')], ['size', T('files.col_size')], ['time', T('files.col_time')]], { empty: T('common.nothing_found') });
 
   // ---- the way in for somebody with a right to a part of the bucket ----
 
@@ -63,7 +65,7 @@ export function filesSection(ctx, view, first, page) {
     const places = placesOf(bucket.rights.read);
     if (places.length === 1 && !prefix && places[0].endsWith('/')) { ctx.go({ bucket: bucket.name, prefix: places[0] }, { replace: true }); return; }
     ctx.draw('places', () => `<div class="s3p-bar">${text(places.length ? T('files.places') : T(canSend() ? 'files.write_only' : bucket.manage ? 'files.no_right_manage' : 'files.no_right'))}<span class="s3p-space"></span>${canSend() ? sendButton() : ''}</div>${canSend() ? picker() : ''}<div class="s3p-sends" data-role="sends"></div>${places.length ? columns() : ''}`);
-    if (places.length) setRowsIfChanged(at('files'), places.map((p) => (p.endsWith('/') ? folderRow(p, p.slice(0, -1)) : { name: `<div class="s3p-file">${ico(fileIcon(p))}<a href="${escapeAttr(ctx.href({ bucket: bucket.name, key: p }))}">${esc(p)}</a></div>`, size: '', time: '' })));
+    if (places.length) setRowsIfChanged(at('files'), places.map((p) => (p.endsWith('/') ? folderRow(p, p.slice(0, -1)) : { name: `<div class="s3p-file">${ico(fileIcon(p))}<a href="${escapeAttr(ctx.href({ bucket: bucket.name, key: p }))}">${esc(p)}</a></div>`, kind: '', size: '', time: '' })));
     wire();
   }
 

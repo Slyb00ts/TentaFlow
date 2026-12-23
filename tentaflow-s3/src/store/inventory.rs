@@ -51,7 +51,11 @@ pub enum After {
 
 impl Engine {
     /// The bucket of that name while it still is the one with this id.
-    async fn held_bucket(&self, bucket: &str, bucket_id: &str) -> Result<Arc<BucketHandle>> {
+    pub(super) async fn held_bucket(
+        &self,
+        bucket: &str,
+        bucket_id: &str,
+    ) -> Result<Arc<BucketHandle>> {
         let h = self.bucket(bucket).await?;
         if h.record.bucket_id != bucket_id {
             return Err(Error::NoSuchBucket);

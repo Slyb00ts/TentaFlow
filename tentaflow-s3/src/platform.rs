@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::forward::{ForwardRequest, Forwarded, Placement};
+use crate::search::{Asked, Found, Place};
 use crate::store::lock::BucketConfig;
 use crate::store::quota::{QuotaAlert, QuotaLimits, QuotaScope};
 
@@ -359,6 +360,26 @@ pub trait Platform: Send + Sync + 'static {
         Err(Error::NodeUnavailable(format!(
             "node {node} cannot be reached from here"
         )))
+    }
+
+    /// Looks for files in the host's index, the newest first, at most `limit`
+    /// after the place `after`. Rights are not its matter: the engine asks
+    /// about every file it names ([`crate::search`]).
+    async fn find_files(
+        &self,
+        _asked: &Asked<'_>,
+        _after: Option<Place>,
+        _limit: usize,
+    ) -> Result<Found> {
+        Err(Error::NotImplemented(
+            "This store keeps no index of its files.".into(),
+        ))
+    }
+
+    /// The other nodes that keep buckets of the instance: a search asks them
+    /// as well.
+    async fn other_hosts(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
     }
 
     /// Room for one more access record. `false` = the log is full and the

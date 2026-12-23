@@ -155,6 +155,14 @@ pub struct BucketConfig {
     /// Bucket policy (plan §7.4), validated when stored.
     pub policy: Option<crate::policy::StoredPolicy>,
     pub public_access_block: Option<super::security::PublicAccessBlock>,
+    /// What the files are described with; `None` = [`super::fields::standard`].
+    pub fields: Option<Vec<super::fields::Field>>,
+}
+
+impl BucketConfig {
+    pub fn fields(&self) -> Vec<super::fields::Field> {
+        self.fields.clone().unwrap_or_else(super::fields::standard)
+    }
 }
 
 /// Object Lock settings a write asks for (`x-amz-object-lock-*` headers of

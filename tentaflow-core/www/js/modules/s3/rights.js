@@ -54,7 +54,7 @@ export function guardText(guard) {
 
 /**
  * The buttons of one file: `{ download, link, remove, restore, purge, protect,
- * tags }`, each `null` (not shown) or `{ off }` with the reason it cannot be
+ * tags, describe }`, each `null` (not shown) or `{ off }` with the reason it cannot be
  * pressed now. `rights` is `byAction(...)`.
  */
 export function fileButtons(rights, entry, { old = false, nowMs = Date.now() } = {}) {
@@ -72,6 +72,7 @@ export function fileButtons(rights, entry, { old = false, nowMs = Date.now() } =
     purge: gone && may('purge') ? on : null,
     protect: !gone && may('protect') ? on : null,
     tags: !gone && may('write') ? on : null,
+    describe: !gone && may('write') ? on : null,
   };
 }
 

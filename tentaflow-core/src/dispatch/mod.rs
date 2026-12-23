@@ -3557,6 +3557,16 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::ObjectLegalHoldSetResponse { .. } => "S3ObjectLegalHoldSetResponse",
                 S::ObjectTagsSetRequest { .. } => "S3ObjectTagsSetRequest",
                 S::ObjectTagsSetResponse { .. } => "S3ObjectTagsSetResponse",
+                S::ObjectSearchRequest { .. } => "S3ObjectSearchRequest",
+                S::ObjectSearchResponse { .. } => "S3ObjectSearchResponse",
+                S::ObjectSearchPartRequest { .. } => "S3ObjectSearchPartRequest",
+                S::ObjectSearchPartResponse { .. } => "S3ObjectSearchPartResponse",
+                S::ObjectDescribeRequest { .. } => "S3ObjectDescribeRequest",
+                S::ObjectDescribeResponse { .. } => "S3ObjectDescribeResponse",
+                S::ObjectDescribedRequest { .. } => "S3ObjectDescribedRequest",
+                S::ObjectDescribedResponse { .. } => "S3ObjectDescribedResponse",
+                S::BucketFieldsSetRequest { .. } => "S3BucketFieldsSetRequest",
+                S::BucketFieldsSetResponse { .. } => "S3BucketFieldsSetResponse",
             }
         }
     }

@@ -31,6 +31,7 @@ use tentaflow_s3::store::lock::{LockMode, Versioning};
 use tentaflow_s3::store::meta::{Expects, VersionSet};
 use tentaflow_s3::store::states::VersionState;
 
+use super::search::{field_to_wire, kind_to_wire};
 use super::*;
 use crate::s3::console::{escape, Person, Refused, Xml};
 
@@ -101,7 +102,11 @@ pub(super) fn require_files(ctx: &HandlerContext, instance_id: &str) -> Result<(
 
 /// The caller as a client of the bucket. Without one here, the service
 /// answers as for any bucket it does not have.
-fn person(ctx: &HandlerContext, instance_id: &str, bucket: &str) -> Result<Person, ProtocolError> {
+pub(super) fn person(
+    ctx: &HandlerContext,
+    instance_id: &str,
+    bucket: &str,
+) -> Result<Person, ProtocolError> {
     require_files(ctx, instance_id)?;
     let row = repo::s3_bucket_get(&ctx.state.db, instance_id, bucket)
         .map_err(db_err)?
@@ -140,7 +145,7 @@ fn refused(r: &Refused, operation: &str) -> ErrorReason {
 }
 
 /// Asks the S3 service, as [`Person::send`], with the refusal as a reason.
-async fn ask(
+pub(super) async fn ask(
     person: &Person,
     operation: &str,
     call: Unsigned<'_>,
@@ -172,6 +177,12 @@ fn bare_etag(etag: &str) -> Option<String> {
         .unwrap_or(etag);
     let plain = |c: char| c.is_ascii_graphic() && c != '"';
     (!bare.is_empty() && bare.chars().all(plain)).then(|| bare.to_string())
+}
+
+/// The ETag of the file somebody saw, as the store keeps it.
+pub(super) fn expected_etag(etag: Option<&str>) -> Result<Option<String>, ProtocolError> {
+    etag.map(|e| bare_etag(e).ok_or_else(|| invalid("expected_etag")))
+        .transpose()
 }
 
 fn query<const N: usize>(pairs: [(&str, &str); N]) -> Vec<(String, String)> {
@@ -406,7 +417,13 @@ async fn entries(
             continue;
         }
         let seen = rights.sees_lock(&l.key).await?;
-        out.push((s.seq, entry(&mut names, l, s, seen)?));
+        // What a file is comes from its contents.
+        let version = l.version_id.as_deref().filter(|_| !l.latest);
+        let opens = rights.may("GetObject", &l.key, version).await?;
+        let kind = s.class.as_ref().filter(|_| opens).map(kind_to_wire);
+        let seq = s.seq;
+        let entry = entry(&mut names, l, s, seen)?;
+        out.push((seq, S3ObjectEntry { kind, ..entry }));
     }
     Ok(out)
 }
@@ -446,6 +463,7 @@ fn entry(
         },
         version_id: s.version_id,
         deleted,
+        kind: None,
     })
 }
 
@@ -864,13 +882,15 @@ async fn detail(
             .into(),
         deleted: false,
     };
-    let mut metadata: Vec<S3Pair> = answer
-        .headers_below("x-amz-meta-")
-        .into_iter()
-        .map(|(name, value)| S3Pair { name, value })
-        .collect();
-    metadata.sort_by(|a, b| a.name.cmp(&b.name));
+    let metadata = s.meta.iter().map(|(name, value)| S3Pair {
+        name: name.clone(),
+        value: value.clone(),
+    });
+    let metadata = metadata.collect();
+    let (kind, sha256) = (s.class.as_ref().map(kind_to_wire), s.sha256.clone());
     let settings = person.settings(bucket).await.map_err(engine_err)?;
+    let fields = settings.iter().flat_map(|(_, c)| c.fields());
+    let fields = fields.map(|f| field_to_wire(&f)).collect();
     let catalogue = match (settings, &s.object_id, &s.write_id) {
         (Some((bucket_id, _)), Some(object), Some(write)) => Some(S3CatalogueKey {
             bucket_id,
@@ -879,8 +899,9 @@ async fn detail(
         }),
         _ => None,
     };
+    let entry = entry(&mut names, line, s, seen)?;
     Ok(S3ObjectDetail {
-        entry: entry(&mut names, line, s, seen)?,
+        entry: S3ObjectEntry { kind, ..entry },
         content_type: answer.header("content-type"),
         cache_control: answer.header("cache-control"),
         content_disposition: answer.header("content-disposition"),
@@ -891,6 +912,8 @@ async fn detail(
         checksum_hex: checksum.as_ref().and_then(|(_, v)| checksum_hex(v)),
         checksum_algorithm: checksum.map(|(name, _)| name.to_uppercase()),
         checksum_type: answer.header("x-amz-checksum-type"),
+        sha256,
+        fields,
         encryption: answer.header("x-amz-server-side-encryption"),
         expires_at_ms,
         expiry_rule,
@@ -2360,21 +2383,17 @@ pub(super) fn tags_set(
             format!("<Tagging><TagSet>{set}</TagSet></Tagging>"),
         )
     };
-    let expected = match expected_etag.map(bare_etag) {
-        None => None,
-        Some(None) => return Err(invalid("expected_etag")),
-        Some(etag) => {
-            let file = Expects::File {
-                version_id: None,
-                etag,
-            };
-            let named = (key.to_string(), version_id.map(str::to_string));
-            Some(Expected {
-                each: HashMap::from([(named, file)]),
-                versions: None,
-            })
+    let expected = self::expected_etag(expected_etag)?.map(|etag| {
+        let file = Expects::File {
+            version_id: None,
+            etag: Some(etag),
+        };
+        let named = (key.to_string(), version_id.map(str::to_string));
+        Expected {
+            each: HashMap::from([(named, file)]),
+            versions: None,
         }
-    };
+    });
     let person = person(ctx, instance_id, bucket)?;
     let call = Unsigned {
         method,

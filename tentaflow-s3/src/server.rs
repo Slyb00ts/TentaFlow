@@ -28,6 +28,7 @@ use crate::forward::{
 use crate::local::Own;
 use crate::platform::{AccessRecord, Platform};
 use crate::relay::Relay;
+use crate::search;
 use crate::sign;
 use crate::store::cors::{CorsConfig, CorsRule};
 use crate::store::Engine;
@@ -180,6 +181,9 @@ impl GuardedService {
         if let Some(Own(bucket_id)) = req.extensions_mut().remove() {
             return self.serve_here(req, request_id, None, bucket_id).await;
         }
+        if search::is_search(req.method(), req.uri()) {
+            return self.search(req, request_id).await;
+        }
         let Some(bucket) = path_bucket(req.uri()) else {
             return self.serve_here(req, request_id, None, None).await;
         };
@@ -259,6 +263,84 @@ impl GuardedService {
             .await
     }
 
+    /// A search in the buckets of every node: all of them look at the same
+    /// time, each checks the caller itself, and the answers become one.
+    async fn search(
+        self,
+        req: http::Request<s3s::Body>,
+        request_id: String,
+    ) -> std::result::Result<HttpResponse, HttpError> {
+        let others = match self.platform.other_hosts().await {
+            Ok(nodes) => nodes,
+            Err(e) => {
+                tracing::warn!(request_id, "s3: the other nodes were not read: {e}");
+                return error_response(
+                    s3s::S3ErrorCode::InternalError,
+                    "We encountered an internal error.",
+                );
+            }
+        };
+        // A query that does not read is refused by the search itself.
+        let limit = search::Query::parse(req.uri().query())
+            .map(|(q, _)| q.limit())
+            .unwrap_or_default();
+        let theirs = others.into_iter().map(|node| {
+            let request = ForwardRequest {
+                parts: head_of(&req).into_parts().0,
+                body: s3s::Body::empty(),
+                conn: self.conn,
+                request_id: request_id.clone(),
+                bucket_id: None,
+            };
+            let platform = self.platform.clone();
+            async move {
+                let asked = search::ask(&*platform, &node, request).await;
+                (node, asked)
+            }
+        });
+        let theirs = futures::future::join_all(theirs.collect::<Vec<_>>());
+        let engine = self.engine.clone();
+        let mine = self.serve_here(req, request_id.clone(), None, None);
+        let (mine, theirs) = futures::join!(mine, theirs);
+        let (mut parts, body) = mine?.into_parts();
+        if !parts.status.is_success() {
+            return Ok(http::Response::from_parts(parts, body));
+        }
+        let mut found = Vec::new();
+        let mut absent = Vec::new();
+        for (node, answer) in theirs {
+            match answer {
+                Ok(a) => found.push(a),
+                Err(e) => {
+                    tracing::warn!(request_id, node, "s3: a node did not search: {e}");
+                    absent.push(node);
+                }
+            }
+        }
+        let whole = async {
+            found.push(search::read(body).await?);
+            let reply = search::reply(&engine, search::merge(found, limit), absent).await?;
+            serde_json::to_vec(&reply).map_err(|e| Error::Internal(e.to_string()))
+        };
+        match whole.await {
+            Ok(json) => {
+                parts.headers.insert(
+                    http::header::CONTENT_TYPE,
+                    http::HeaderValue::from_static("application/json"),
+                );
+                parts.headers.remove(http::header::CONTENT_LENGTH);
+                Ok(http::Response::from_parts(parts, s3s::Body::from(json)))
+            }
+            Err(e) => {
+                tracing::error!(request_id, "s3: the search was not answered: {e}");
+                error_response(
+                    s3s::S3ErrorCode::InternalError,
+                    "We encountered an internal error.",
+                )
+            }
+        }
+    }
+
     /// Serves a request the node `from` took for a bucket of this one,
     /// exactly as if the client had sent it here: signature, rights, locks,
     /// quotas, access log and audit are this node's, with the caller's
@@ -278,6 +360,14 @@ impl GuardedService {
         }
         if let Some((code, why)) = without_body(&mut req).await {
             return Ok(error_response(code, why));
+        }
+        let request_id = if is_request_id(request_id) {
+            request_id.to_string()
+        } else {
+            new_request_id()
+        };
+        if search::is_search(req.method(), req.uri()) {
+            return Ok(self.serve_here(req, request_id, Some(from), None).await);
         }
         let Some(bucket) = path_bucket(req.uri()) else {
             return Err(NotHome { home: None });
@@ -305,11 +395,6 @@ impl GuardedService {
             return Err(NotHome { home: None });
         }
         let wanted = bucket_id.filter(|_| !makes);
-        let request_id = if is_request_id(request_id) {
-            request_id.to_string()
-        } else {
-            new_request_id()
-        };
         if let (Some(wanted), Some(known)) = (&wanted, &known) {
             if *wanted != known.bucket_id {
                 tracing::info!(

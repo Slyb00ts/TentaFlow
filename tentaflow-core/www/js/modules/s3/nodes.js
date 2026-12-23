@@ -17,6 +17,12 @@ export function nodesPage(ctx) {
   const readings = createReadings();
   let store = null;
 
+  /** The list of files the search uses: said only when the search may miss something. */
+  function indexHint(index) {
+    if (index?.problem) return `<div class="s3p-hint is-warn">${esc(problemText(index.problem))}</div>`;
+    return index?.building ? `<div class="tb-vr-hint">${esc(T('node.indexing', { n: index.building }))}</div>` : '';
+  }
+
   function row(h) {
     const state = nodeState(h);
     const disk = state === 'ok' ? diskOf(h) : null;
@@ -28,7 +34,7 @@ export function nodesPage(ctx) {
     const actions = !store.manage || state === 'silent' ? '' : `${act('node-settings', T('node.settings'), { variant: 'ghost' })}${state === 'off' ? act('node-on', T('node.turn_on')) : act('node-off', T('node.turn_off'))}`;
     return `<div class="tb-vrow" data-node="${esc(h.nodeId)}"><div class="tb-vr-label">${esc(name)}</div>
       <div><div class="tb-vr-value">${chip(TONES[state], T(`node.state_${state}`), { dot: true })}${disk ? `${bar(disk.share * 100, disk.share >= 0.9 ? 'warning' : 'accent')}` : ''}</div>
-        ${disk ? `<div class="tb-vr-hint">${esc(diskText(disk))}</div>` : ''}${why ? `<div class="s3p-hint is-warn">${esc(why)}</div>` : ''}<div class="tb-vr-hint">${about.map(esc).join('<span aria-hidden="true"> · </span>')}</div></div>
+        ${disk ? `<div class="tb-vr-hint">${esc(diskText(disk))}</div>` : ''}${why ? `<div class="s3p-hint is-warn">${esc(why)}</div>` : ''}<div class="tb-vr-hint">${about.map(esc).join('<span aria-hidden="true"> · </span>')}</div>${state === 'ok' ? indexHint(h.index) : ''}</div>
       ${actions ? `<div class="tb-vr-action">${actions}</div>` : ''}</div>`;
   }
 

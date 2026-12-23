@@ -11785,6 +11785,18 @@ export const encode = {
   s3ObjectTagsSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3ObjectTagsSetRequest, payload, correlationId, sequence);
   },
+  // wire: S3Body::ObjectSearchRequest
+  s3ObjectSearchRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectSearchRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectDescribeRequest
+  s3ObjectDescribeRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectDescribeRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::ObjectDescribedRequest
+  s3ObjectDescribedRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3ObjectDescribedRequest, payload, correlationId, sequence);
+  },
 
   // ----- Rights and the settings of a bucket -----
   // wire: S3Body::BucketRightsRequest
@@ -11818,6 +11830,10 @@ export const encode = {
   // wire: S3Body::BucketTagsSetRequest
   s3BucketTagsSetRequest(correlationId, payload = {}, sequence = 1) {
     return s3Frame(requests.encodeS3BucketTagsSetRequest, payload, correlationId, sequence);
+  },
+  // wire: S3Body::BucketFieldsSetRequest
+  s3BucketFieldsSetRequest(correlationId, payload = {}, sequence = 1) {
+    return s3Frame(requests.encodeS3BucketFieldsSetRequest, payload, correlationId, sequence);
   },
   // wire: S3Body::BucketAccessGetRequest
   s3BucketAccessGetRequest(correlationId, payload = {}, sequence = 1) {

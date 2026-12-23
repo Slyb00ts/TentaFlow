@@ -94,6 +94,34 @@ pub struct S3NodeSettings {
     /// turned on again. Absent in older settings.
     #[serde(default = "turned_on")]
     pub enabled: bool,
+    /// The PostgreSQL database that keeps the node's index of files; `None`
+    /// = a file next to the node's other data.
+    #[serde(default)]
+    pub index_db: Option<S3IndexDb>,
+}
+
+/// A PostgreSQL database reached over the connection of a message journal
+/// bridge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3IndexDb {
+    pub instance_id: String,
+    pub org_id: String,
+    pub bridge_id: String,
+}
+
+/// A database a node may keep its index of files in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct S3IndexDbChoice {
+    pub db: S3IndexDb,
+    /// The bridge's name.
+    pub name: String,
+    /// `host:port`, database and schema.
+    pub address: String,
+    pub database: String,
+    pub schema: String,
+    /// What the administrator of the database runs first; `None` = the node
+    /// makes the tables itself.
+    pub script: Option<String>,
 }
 
 fn default_archive_days() -> u32 {
@@ -494,6 +522,18 @@ pub struct S3HostInfo {
     /// being available when it is turned off.
     #[serde(default)]
     pub buckets: Vec<String>,
+    /// Its index of files; `None` = it did not say.
+    #[serde(default)]
+    pub index: Option<S3IndexHealth>,
+}
+
+/// How a node's index of files is doing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3IndexHealth {
+    /// Buckets it is reading: a search may miss files of theirs.
+    pub building: u32,
+    /// Why it does not take changes over now.
+    pub problem: Option<ErrorReason>,
 }
 
 /// A key or bucket of the instance recorded for another organization than
@@ -602,6 +642,91 @@ pub struct S3Pair {
     pub value: String,
 }
 
+/// What a file is, told from its content.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3FileKind {
+    /// `fastq`, `bam`, `cram`, `vcf`, `bcf`, `dicom`, `png`, ... or
+    /// `unrecognised`.
+    pub kind: String,
+    /// `gzip` | `bgzip`.
+    pub packing: Option<String>,
+    /// Why it was not recognised: `empty`, `unknown`, `not_what_named`,
+    /// `another_kind`, `truncated`, `damaged`, `customer_key`, with the kinds
+    /// its content (`looks`) and its name (`named`) speak of.
+    pub doubt: Option<ErrorReason>,
+}
+
+/// A field the files of a bucket are described with. Its value is the
+/// metadata of the same name.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3Field {
+    pub name: String,
+    /// `None` = one of the usual fields, which the console has words for.
+    pub label: Option<String>,
+    /// `text` | `list` | `number` | `date`.
+    pub holds: String,
+    /// The values of a list.
+    pub options: Vec<String>,
+}
+
+/// A field of a description and what to put in it; `None` takes it away.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3FieldValue {
+    pub name: String,
+    pub value: Option<String>,
+}
+
+/// One change of the description of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3FieldChange {
+    pub at_ms: i64,
+    /// `user:<id>` or `key:<api key uid>`, and their name.
+    pub by: Option<String>,
+    pub by_name: Option<String>,
+    pub version_id: Option<String>,
+    pub name: String,
+    /// `None` = there was none, or it was taken away.
+    pub old: Option<String>,
+    pub new: Option<String>,
+}
+
+/// What files are looked for; all of it at once.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct S3FileQuery {
+    /// Part of the name with its folders, in any case.
+    pub name: Option<String>,
+    pub bucket: Option<String>,
+    /// As in [`S3FileKind`].
+    pub kind: Option<String>,
+    /// Saved at this moment or later, and before `to_ms`.
+    pub from_ms: Option<i64>,
+    pub to_ms: Option<i64>,
+    pub min_size: Option<u64>,
+    pub max_size: Option<u64>,
+    /// Values of descriptive fields in any case; one that ends with `*` is
+    /// the beginning of a value.
+    pub fields: Vec<S3Pair>,
+    pub tags: Vec<S3Pair>,
+    /// Previous versions too.
+    pub versions: bool,
+}
+
+/// A file a search found.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct S3FoundFile {
+    pub bucket: String,
+    pub key: String,
+    /// `None` in a bucket without versions.
+    pub version_id: Option<String>,
+    pub latest: bool,
+    pub size: u64,
+    pub modified_at_ms: i64,
+    /// `None` = nobody has looked at it yet.
+    pub kind: Option<S3FileKind>,
+    pub metadata: Vec<S3Pair>,
+}
+
 /// What keeps a version from being deleted.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct S3Protection {
@@ -651,6 +776,9 @@ pub struct S3ObjectEntry {
     /// before this was kept, or by somebody who is gone.
     #[serde(default)]
     pub by_name: Option<String>,
+    /// `None` = nobody has looked at it yet, or the caller may not open it.
+    #[serde(default)]
+    pub kind: Option<S3FileKind>,
 }
 
 /// The file somebody means by its name: the version and the contents they
@@ -683,6 +811,13 @@ pub struct S3ObjectDetail {
     pub checksum_algorithm: Option<String>,
     pub checksum_hex: Option<String>,
     pub checksum_type: Option<String>,
+    /// SHA-256 of the whole contents, in hex; `None` = not computed.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// The fields the files of its bucket are described with; their values
+    /// are in `metadata`.
+    #[serde(default)]
+    pub fields: Vec<S3Field>,
     /// `AES256` (SSE-S3); `None` = not encrypted by the storage.
     pub encryption: Option<String>,
     /// When the cleanup rules delete the current version, and the rule.
@@ -917,6 +1052,11 @@ pub struct S3BucketConfig {
     pub cors_revision: String,
     #[serde(default)]
     pub tags_revision: String,
+    /// What the files are described with.
+    #[serde(default)]
+    pub fields: Vec<S3Field>,
+    #[serde(default)]
+    pub fields_revision: String,
 }
 
 /// Somebody who has, or may be given, access to a bucket.
@@ -2080,6 +2220,9 @@ pub enum S3Payload {
         total_bytes: Option<u64>,
         /// What keeps the store from working with them; `None` = nothing.
         problem: Option<ErrorReason>,
+        /// Databases the index of files may be kept in instead of a file.
+        #[serde(default)]
+        index_dbs: Vec<S3IndexDbChoice>,
     },
     /// Turns the store on the answering node, which has settings for it, off
     /// or on again. Settings and files stay. Needs `s3.admin` and
@@ -2093,6 +2236,89 @@ pub enum S3Payload {
         running: bool,
         /// Why it does not run although it is turned on.
         problem: Option<ErrorReason>,
+    },
+    /// What the files of the bucket are described with. Values that files
+    /// have already stay as they are.
+    BucketFieldsSetRequest {
+        instance_id: String,
+        bucket: String,
+        fields: Vec<S3Field>,
+        /// `fields_revision`, as in the cleanup: `fields_changed`.
+        #[serde(default)]
+        revision: Option<String>,
+    },
+    BucketFieldsSetResponse {
+        instance_id: String,
+        bucket: String,
+        config: S3BucketConfig,
+    },
+    /// The caller's files in every bucket of the instance that meet the
+    /// query, the newest first. A file is there when they may list it and
+    /// open it.
+    ObjectSearchRequest {
+        instance_id: String,
+        query: S3FileQuery,
+        limit: u32,
+        /// `next` of the answer before, for the same query.
+        #[serde(default)]
+        after: Option<String>,
+    },
+    ObjectSearchResponse {
+        instance_id: String,
+        files: Vec<S3FoundFile>,
+        /// `None` = these were the last. There may be a `next` after an answer
+        /// without files: it looked as long as it may.
+        next: Option<String>,
+        /// The fields of the buckets that were looked in, each once.
+        fields: Vec<S3Field>,
+        /// An index of files is being made or catches up: new files may be
+        /// missing.
+        indexing: bool,
+        /// Nodes that keep buckets the caller knows of and did not answer.
+        away: Vec<S3NodeRef>,
+        /// Some other node did not answer: there may be more files.
+        incomplete: bool,
+    },
+    /// The part of one node, for the node that was asked: the engine's own
+    /// query and answer (`tentaflow_s3::search`) in JSON.
+    ObjectSearchPartRequest {
+        instance_id: String,
+        query: String,
+    },
+    ObjectSearchPartResponse {
+        instance_id: String,
+        found: String,
+    },
+    /// Sets fields of a version's description, or takes them away (`None`).
+    /// The contents stay, and so does the version, also one that is locked.
+    ObjectDescribeRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: Option<String>,
+        set: Vec<S3FieldValue>,
+        /// Refused with `object_changed` when the version meant has another
+        /// ETag.
+        #[serde(default)]
+        expected_etag: Option<String>,
+    },
+    ObjectDescribeResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        version_id: String,
+    },
+    /// How the description of a file changed, the newest first.
+    ObjectDescribedRequest {
+        instance_id: String,
+        bucket: String,
+        key: String,
+    },
+    ObjectDescribedResponse {
+        instance_id: String,
+        bucket: String,
+        key: String,
+        changes: Vec<S3FieldChange>,
     },
 }
 

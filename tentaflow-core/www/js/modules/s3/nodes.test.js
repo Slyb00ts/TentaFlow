@@ -213,3 +213,26 @@ test('who stops being an administrator loses the nodes and the open question wit
   assert.match(page(), /tylko administrator magazynu/);
   assert.doesNotMatch(page(), /serwer-1|wyniki/);
 });
+
+test('the list of files for the search moves to a database of the organization, with the script its administrator needs', async () => {
+  const db = { instanceId: 'tentabus-1', orgId: 'org-1', bridgeId: 'b1' };
+  const store = createStore({ nodes: [host('n1', 'serwer-1', { index: { building: 2, problem: null } })] });
+  store.indexDbs = [{ db, name: 'Baza kliniczna', address: 'db.example:5432', database: 'dane', schema: 's', script: 'CREATE TABLE s.files ();' }];
+  await openScreen({ tab: 'nodes' });
+  assert.match(page(), /Spis plików do wyszukiwania jeszcze powstaje \(2 buckety\)/);
+  await click('node-settings');
+  assert.equal(role('script').hidden, true, 'a file needs no script');
+  await choose('index', JSON.stringify(['tentabus-1', 'org-1', 'b1']));
+  await quiet();
+  assert.equal(role('script').hidden, false);
+  assert.match(said(), /CREATE TABLE s\.files/);
+  await click('turn-on');
+  assert.deepEqual(store.asked('s3NodeSettingsSetRequest')[0].settings.indexDb, db);
+  assert.doesNotMatch(page(), /CREATE TABLE/);
+});
+
+test('a list of files that cannot be written is a warning at its node', async () => {
+  createStore({ nodes: [host('n1', 'serwer-1', { index: { building: 0, problem: { code: 'index_db_failed', params: {} } } })] });
+  await openScreen({ tab: 'nodes' });
+  assert.match(page(), /Baza PostgreSQL ze spisem plików nie odpowiada/);
+});

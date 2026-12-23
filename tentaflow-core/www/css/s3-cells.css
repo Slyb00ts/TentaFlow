@@ -22,6 +22,8 @@
 .s3p-file > .icon.is-dir { color: var(--tf-accent-2); }
 .s3p-file .s3p-lock { display: inline-flex; color: var(--tf-text-3); }
 .s3p-file .s3p-lock .icon { width: 13px; height: 13px; }
+.s3p-odd { display: inline-flex; align-items: center; gap: 6px; color: var(--tf-warning); }
+.s3p-about { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .s3p-file.is-gone a { color: var(--tf-text-3); text-decoration: line-through; }
 .s3p-room-cell { display: flex; flex-direction: column; gap: 6px; max-width: 230px; font-size: 12px; }
 

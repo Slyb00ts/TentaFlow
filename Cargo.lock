@@ -16347,6 +16347,7 @@ dependencies = [
  "bytes",
  "ciborium",
  "crc-fast",
+ "flate2",
  "futures",
  "getrandom 0.4.3",
  "hex",

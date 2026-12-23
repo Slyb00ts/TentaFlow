@@ -13,6 +13,9 @@ const DAY_MS = 86_400_000;
 
 const decimal = (n, digits) => new Intl.NumberFormat(uiLocale(), { maximumFractionDigits: digits, useGrouping: false }).format(n);
 
+/** What separates the fraction in the reader's language. */
+export const decimalMark = () => decimal(1.5, 1)[1];
+
 export const fmtNumber = (n) => new Intl.NumberFormat(uiLocale()).format(n);
 
 const unitOf = (bytes) => {

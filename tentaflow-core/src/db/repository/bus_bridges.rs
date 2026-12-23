@@ -286,6 +286,18 @@ pub fn bus_bridge_list_instance(pool: &DbPool, instance_id: &str) -> Result<Vec<
     Ok(rows)
 }
 
+/// Every bridge of an organisation, across instances.
+pub fn bus_bridge_list_org(pool: &DbPool, org_id: &str) -> Result<Vec<DbBusBridge>> {
+    let conn = acquire_read(pool)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {BRIDGE_COLUMNS} FROM bus_bridges WHERE org_id = ?1 ORDER BY name, instance_id"
+    ))?;
+    let rows = stmt
+        .query_map(rusqlite::params![org_id], map_bridge_row)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
 /// The bridge a key belongs to, if the bridge is hosted on this node.
 pub fn bus_bridge_find_by_key_uid(pool: &DbPool, key_uid: &str) -> Result<Option<DbBusBridge>> {
     let conn = acquire_read(pool)?;
