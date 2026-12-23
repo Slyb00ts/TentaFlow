@@ -61,7 +61,8 @@ macOS       shasum -a 256 -c SHA256SUMS
 WAS HIER FEHLT UND WARUM
 
 - Passwörter, Schlüssel und Tokens. Mit ihnen könnte jeder in Ihre Systeme
-  gelangen. Im neuen System müssen sie neu vergeben werden.
+  gelangen. Im neuen System müssen sie neu vergeben werden. Wo eines davon
+  stand, steht [redacted].
 - Private Gespräche, Notizen und Dateien, die nur ihr Eigentümer sieht.
 - Ein Teil der Unterlagen zum Datenschutz. In „people/data-protection“ sind
   das Verzeichnis der Tätigkeiten, die Verletzungen und die KI-Aufgaben.

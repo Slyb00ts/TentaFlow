@@ -153,6 +153,15 @@ impl Live {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    /// Asked between pieces of work, whether somebody paused it.
+    pub fn go_on(&self) -> Result<(), Halt> {
+        if self.stop.load(Ordering::Relaxed) {
+            Err(Halt::Paused)
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn now(&self) -> Now {
         self.lock().clone()
     }
@@ -222,9 +231,7 @@ pub struct Pace {
 
 impl Pace {
     pub fn beat(&mut self, bytes: usize) -> Result<(), Halt> {
-        if self.live.stop.load(Ordering::Relaxed) {
-            return Err(Halt::Paused);
-        }
+        self.live.go_on()?;
         let bytes = bytes as u64;
         self.live.moved.fetch_add(bytes, Ordering::Relaxed);
         self.live.lock().bytes += bytes;
@@ -356,9 +363,7 @@ impl Run {
             if found.is_some() || self.live.started.elapsed() > STARTING {
                 return Ok(found);
             }
-            if self.live.stop.load(Ordering::Relaxed) {
-                return Err(Halt::Paused);
-            }
+            self.live.go_on()?;
             std::thread::sleep(Duration::from_millis(500));
         }
     }

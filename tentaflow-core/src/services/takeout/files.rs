@@ -44,7 +44,7 @@ pub struct Source {
 pub enum Named {
     /// The folder itself.
     Folder,
-    /// The same, with settings of git that may hold a sign-in to be cleaned.
+    /// The same, with settings of git that may hold a sign-in.
     Code,
     /// Tables of this database.
     Table { database: PathBuf, which: Which },
@@ -171,7 +171,7 @@ fn one(run: &mut Run, pace: &mut Pace, step: i64, of: &Source, item: Item) -> Re
     };
     let mut about = item.about;
     about["name"] = shown(&item.name).into();
-    let settings = of.named == Named::Code && item.from.file_name().is_some_and(|n| n == "config");
+    let settings = of.named == Named::Code && is_git_settings(&item.from);
     let taken = Original {
         group: of.group,
         source: &item.source,
@@ -181,13 +181,10 @@ fn one(run: &mut Run, pace: &mut Pace, step: i64, of: &Source, item: Item) -> Re
     };
     let kept = if settings {
         let mut held = String::new();
-        let read = file.read_to_string(&mut held).map(|_| clean::text(&held));
-        let mut left = match &read {
-            Ok(Some(clean)) => Some(clean.as_bytes().to_vec()),
-            Ok(None) => return run.state.miss(step, &item.source, Lost::Secret),
-            // Not text, so not settings of git.
-            Err(_) => return run.state.miss(step, &item.source, Lost::Unreadable),
-        };
+        if file.read_to_string(&mut held).is_err() {
+            return run.state.miss(step, &item.source, Lost::Unreadable);
+        }
+        let mut left = Some(clean::git_settings(&held).into_bytes());
         original(run, pace, step, taken, &mut || Ok(left.take()))?
     } else {
         let mut piece = vec![0; PIECE];
@@ -202,6 +199,18 @@ fn one(run: &mut Run, pace: &mut Pace, step: i64, of: &Source, item: Item) -> Re
         }
     }
     Ok(())
+}
+
+/// The settings of a repository, of a module inside it or of one more working
+/// folder, and not any file somebody called `config`.
+fn is_git_settings(path: &Path) -> bool {
+    let (Some(name), Some(folder)) = (path.file_name(), path.parent()) else {
+        return false;
+    };
+    let extra = name == "config.worktree";
+    (name == "config" || extra)
+        && (folder.file_name().is_some_and(|name| name == ".git")
+            || folder.join("HEAD").is_file() && (extra || folder.join("objects").is_dir()))
 }
 
 /// A file taken as it is.
@@ -429,7 +438,10 @@ fn module_files(snapshot: &Snapshot) -> Result<String> {
         ]
         .iter()
         .all(|wanted| columns.iter().any(|column| column.name == *wanted));
-        if let (true, Fate::Taken(_, table)) = (is_store, modules::fate(&all, name, &columns)) {
+        if !is_store {
+            continue;
+        }
+        if let Fate::Taken(_, table) = modules::fate(snapshot, &all, name)? {
             let only = table
                 .only
                 .map(|(column, holds)| format!(" AND {column} {holds}"))

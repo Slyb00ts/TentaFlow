@@ -60,7 +60,8 @@ macOS       shasum -a 256 -c SHA256SUMS
 CZEGO TU NIE MA I DLACZEGO
 
 - Haseł, kluczy i tokenów. Z nimi każdy mógłby wejść do Twoich systemów.
-  W nowym systemie trzeba je nadać od nowa.
+  W nowym systemie trzeba je nadać od nowa. Tam, gdzie któreś stało, jest
+  napis [redacted].
 - Prywatnych rozmów, notatek i plików, które widzi tylko ich właściciel.
 - Części spraw ochrony danych. W „people/data-protection” są rejestr
   czynności, naruszenia i zadania AI. Innych list program jeszcze nie

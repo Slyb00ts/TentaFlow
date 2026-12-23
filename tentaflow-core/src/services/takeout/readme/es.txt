@@ -61,7 +61,8 @@ macOS       shasum -a 256 -c SHA256SUMS
 QUÉ NO ESTÁ AQUÍ Y POR QUÉ
 
 - Contraseñas, claves y tokens. Con ellos cualquiera podría entrar en sus
-  sistemas. En el sistema nuevo hay que volver a crearlos.
+  sistemas. En el sistema nuevo hay que volver a crearlos. Donde había uno,
+  pone [redacted].
 - Conversaciones, notas y archivos privados, que solo ve su dueño.
 - Parte de los registros de protección de datos. En «people/data-protection»
   están el registro de actividades, las brechas y las tareas de IA. El

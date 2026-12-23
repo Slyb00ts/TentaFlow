@@ -1,7 +1,6 @@
 // ===== File: services/takeout/describe.rs - the end of a takeout: every file read once more, then what is in it and what is not =====
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 
 use anyhow::{Context, Result};
@@ -94,12 +93,13 @@ fn check(run: &Run) -> Result<()> {
     let mut piece = vec![0; PIECE];
     let mut since = 0;
     let (after, before) = run.state.checked()?;
+    let mut last = after;
     run.live.check(before);
+    run.folder.settle().map_err(|e| run.blocked(&e))?;
     run.state.each_file(None, after, |id, file| {
         run.live.checking(&file.path);
         let mut sum = Sha256::new();
-        let read = File::open(run.folder.root().join(&file.path));
-        let mut held = match read {
+        let mut held = match run.folder.reread(&file.path) {
             Ok(held) => held,
             Err(e) if e.kind() == ErrorKind::NotFound && run.folder.is_there() => {
                 return run.state.miss(-1, &file.path, Lost::GoneThere);
@@ -119,13 +119,15 @@ fn check(run: &Run) -> Result<()> {
         if hex::encode(sum.finalize()) != file.sha256 {
             run.state.miss(-1, &file.path, Lost::ChangedThere)?;
         }
+        last = id;
         since += file.size;
         if since >= REMEMBER {
             since = 0;
             run.state.check_from(id)?;
         }
         Ok(())
-    })
+    })?;
+    run.state.check_from(last)
 }
 
 /// Writes a file of the description beside the folders and says its checksum.

@@ -63,7 +63,7 @@ CE QUI N'EST PAS ICI, ET POURQUOI
 
 - Les mots de passe, les clés et les jetons. Avec eux, n'importe qui
   pourrait entrer dans vos systèmes. Dans le nouveau système, il faut les
-  créer de nouveau.
+  créer de nouveau. Là où il y en avait un, il est écrit [redacted].
 - Les conversations, notes et fichiers privés, que seul leur propriétaire
   voit.
 - Une partie des registres de protection des données. Dans

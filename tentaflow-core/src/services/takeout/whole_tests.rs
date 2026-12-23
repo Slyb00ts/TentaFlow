@@ -1,6 +1,6 @@
 // ===== File: services/takeout/whole_tests.rs - a small server taken out whole and read back without it =====
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -92,7 +92,7 @@ fn a_project(indexes: &NamespaceManager) {
         .unwrap()
         .execute_batch(&format!(
             "INSERT INTO sources (source_id, kind, name, secret_enc, created_by)
-             VALUES ('s', 'files', 'Umowy', 'tajne-zrodlo', 'u-1');
+             VALUES ('s', 'document', 'Umowy', 'tajne-zrodlo', 'u-1');
              INSERT INTO source_files (file_id, source_id, path, sha256, mime, status, chunk_count, updated_at)
              VALUES ('f', 's', 'umowy/Najem.txt', '{sum}', 'text/plain', 'ready', 2, '2026-01-01 10:00:00');"
         ))
@@ -127,7 +127,21 @@ fn a_project(indexes: &NamespaceManager) {
     }
 }
 
-/// Two notes with a file each, one of them shared.
+const PLAIN: &[u8] = b"api_key = wpisz tutaj\xff\x00";
+
+/// Code with a sign-in in the settings of git, and a file of its own that is
+/// only called the same.
+fn a_repository() {
+    let repo = paths::data_dir().join("code-studio/w-1/repo");
+    std::fs::create_dir_all(repo.join(".git/objects")).unwrap();
+    std::fs::create_dir_all(repo.join("app")).unwrap();
+    std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let settings = "[remote \"origin\"]\n\turl = https://jan:tajne@kod.example/a.git\n";
+    std::fs::write(repo.join(".git/config"), settings).unwrap();
+    std::fs::write(repo.join("app/config"), PLAIN).unwrap();
+}
+
+/// Three notes, one of them shared; two have a file.
 fn notes() {
     let home = paths::orgs_dir().join(ORG).join("addons/notes");
     let blobs = home.join("files/blobs");
@@ -135,10 +149,11 @@ fn notes() {
     let own = stored(&blobs, b"prywatny plik", true);
     let conn = Connection::open(home.join("data.db")).unwrap();
     conn.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
-    super::tables::modules::migrate_notes(&conn);
+    super::tables::modules::migrate(&conn, "notes");
     conn.execute_batch(&format!(
         "INSERT INTO notes (id, org_id, owner_user_id, title, created_at, updated_at)
-         VALUES ('n-1', '{ORG}', 'u-1', 'Wspolna', 0, 0), ('n-2', '{ORG}', 'u-1', 'Prywatna', 0, 0);
+         VALUES ('n-1', '{ORG}', 'u-1', 'Wspolna', 0, 0), ('n-2', '{ORG}', 'u-1', 'Prywatna', 0, 0),
+                ('n-3', '{ORG}', 'u-2', 'Prywatna', 0, 0);
          INSERT INTO note_shares (note_id, subject_type, subject_id, created_by, created_at)
          VALUES ('n-1', 'org', '', 'u-1', 0);
          INSERT INTO attachments (id, note_id, sha256, size, mime, name, mode, origin_node_id, author_user_id, created_at)
@@ -339,6 +354,7 @@ fn everything_of_a_server_comes_out() {
         a_process(&db);
         a_register(&db);
         a_project(&indexes);
+        a_repository();
         notes();
         let _broker = a_topic(&db);
         let runtime = Runtime::new().unwrap();
@@ -348,6 +364,12 @@ fn everything_of_a_server_comes_out() {
 
         let found = sources::find(&main, &crate::s3::local_node_id(), "u-1").unwrap();
         assert_eq!(found.unknown, [paths::data_dir().join("nowe.db")]);
+
+        let mut people = BTreeSet::new();
+        for work in &found.work {
+            people.extend(work.measure(runtime.handle()).unwrap().people);
+        }
+        assert!(people.contains("u-2"), "{people:?}");
 
         let root = disk.path().join("export");
         let state = taken(&found, &db, indexes, &runtime, &root);
@@ -390,6 +412,10 @@ fn everything_of_a_server_comes_out() {
         assert!(vectors.iter().any(|one| one["text"] == "najmu"
             && one["doc_id"] == "f"
             && one["vector"] == serde_json::json!([0.0, 1.0])));
+
+        let settings = text("projects/code/w-1/.git/config");
+        assert!(settings.contains("https://jan:[redacted]@kod.example/a.git"));
+        assert_eq!(files["projects/code/w-1/app/config"], PLAIN);
 
         let addon = format!("addons/{ORG}/notes");
         let notes = lines(&format!("{addon}/notes.jsonl"));

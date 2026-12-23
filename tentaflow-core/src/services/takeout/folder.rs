@@ -115,6 +115,26 @@ impl Folder {
         }
     }
 
+    /// Waits until everything written so far is on the disk.
+    pub fn settle(&self) -> io::Result<()> {
+        settle(&self.root)
+    }
+
+    /// Opens a written file to be compared with what was written. After
+    /// `settle` it is read from the disk, and not from the memory of the
+    /// server, which would hide a disk that is going bad.
+    pub fn reread(&self, path: &str) -> io::Result<File> {
+        let file = File::open(self.root.join(path))?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor is open for the whole call. A disk that
+            // cannot do it is read as it is.
+            unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        }
+        Ok(file)
+    }
+
     /// Everything is written: puts it on the disk for good, so the disk may be
     /// taken away, and ends the takeout.
     pub fn finish(self) -> io::Result<()> {

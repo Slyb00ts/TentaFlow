@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::clean::names_secret;
+
 mod apps;
 mod main_db;
 pub mod modules;
@@ -121,7 +123,7 @@ pub struct Table<'a> {
     /// Rows are a name and a value: a value under the name of a secret is not
     /// written.
     pub keyed: Option<(&'a str, &'a str)>,
-    /// In a private table, the column with its owner.
+    /// The column with the person the private rows belong to.
     pub owner: Option<&'a str>,
     /// A column and what must be true of it for a row to be taken. The other
     /// rows are private.
@@ -169,6 +171,11 @@ impl<'a> Table<'a> {
 
     const fn only(mut self, column: &'a str, holds: &'a str) -> Self {
         self.only = Some((column, holds));
+        self
+    }
+
+    const fn owned(mut self, owner: &'a str) -> Self {
+        self.owner = Some(owner);
         self
     }
 
@@ -231,7 +238,8 @@ pub fn database(file: &str) -> Option<&'static Database> {
     DATABASES.iter().find(|d| d.file == file)
 }
 
-/// Parts of a column's name that mean a secret.
+/// Parts of a column's name that mean a secret, beside those that name one
+/// anywhere (`clean::names_secret`).
 const SECRET_COLUMN: &[&str] = &[
     "password",
     "secret",
@@ -267,6 +275,7 @@ const HARMLESS: &[&str] = &[
     "is_private_address",
     "is_secret",
     "must_change_password",
+    "onvif_profile_token",
     "signature_b64",
 ];
 
@@ -274,5 +283,7 @@ const HARMLESS: &[&str] = &[
 /// version of the program is not in any list.
 pub fn sounds_secret(column: &str) -> bool {
     !HARMLESS.contains(&column)
-        && (column.ends_with("_enc") || SECRET_COLUMN.iter().any(|part| column.contains(part)))
+        && (column.ends_with("_enc")
+            || SECRET_COLUMN.iter().any(|part| column.contains(part))
+            || names_secret(column))
 }

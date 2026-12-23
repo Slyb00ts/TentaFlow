@@ -17,6 +17,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use super::clean;
 use super::tables::{sounds_secret, Table};
+use crate::code_studio::redact::REDACTED;
 use crate::services::org_structure::import::export::guard_formula;
 
 /// One database as it was when it was opened.
@@ -66,12 +67,19 @@ impl Snapshot {
         Ok(columns.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The accounts with rows in a private table.
-    pub fn owners(&self, table: &str, owner: &str) -> Result<Vec<String>> {
+    /// The accounts whose rows of `table` stay because they are private.
+    pub fn owners(&self, table: &Table<'_>) -> Result<Vec<String>> {
+        let Some(owner) = table.owner else {
+            return Ok(Vec::new());
+        };
+        let stay = match table.only {
+            Some((column, holds)) => format!(" AND ({} {holds}) IS NOT TRUE", quoted(column)),
+            None => String::new(),
+        };
         let sql = format!(
-            "SELECT DISTINCT CAST({0} AS TEXT) FROM {1} WHERE {0} IS NOT NULL AND {0} <> ''",
+            "SELECT DISTINCT CAST({0} AS TEXT) FROM {1} WHERE {0} IS NOT NULL AND {0} <> ''{stay}",
             quoted(owner),
-            quoted(table)
+            quoted(table.name)
         );
         let mut found = self.conn.prepare(&sql)?;
         let names = found.query_map([], |row| row.get::<_, String>(0))?;
@@ -84,12 +92,21 @@ impl Snapshot {
             return Ok(0);
         };
         let sql = format!(
-            "SELECT COUNT(*) FROM {} WHERE NOT ({} {holds})",
+            "SELECT COUNT(*) FROM {} WHERE ({} {holds}) IS NOT TRUE",
             quoted(table.name),
             quoted(column)
         );
         let rows: i64 = self.conn.query_row(&sql, [], |row| row.get(0))?;
         Ok(rows.unsigned_abs())
+    }
+
+    /// The tables the rows of `table` belong to, by its foreign keys.
+    pub fn parents(&self, table: &str) -> Result<Vec<String>> {
+        let mut found = self
+            .conn
+            .prepare("SELECT DISTINCT \"table\" FROM pragma_foreign_key_list(?1)")?;
+        let names = found.query_map([table], |row| row.get(0))?;
+        Ok(names.collect::<rusqlite::Result<_>>()?)
     }
 
     /// The answer to a question with four columns, all read as text.
@@ -200,8 +217,8 @@ impl Snapshot {
                 line.push(b':');
                 let held = row.get_ref(i)?;
                 let cell = Cell::of(held, secret == Some(i))?;
-                if cell.emptied {
-                    *written.emptied.entry(column.name.clone()).or_default() += 1;
+                if cell.cleaned {
+                    *written.cleaned.entry(column.name.clone()).or_default() += 1;
                 }
                 line.extend_from_slice(cell.json.as_bytes());
                 if let Some(sheet) = &mut sheet {
@@ -239,7 +256,7 @@ pub struct Written {
     /// Columns that are not in the file.
     pub left: Vec<Column>,
     /// By column, how many values lost a secret.
-    pub emptied: BTreeMap<String, u64>,
+    pub cleaned: BTreeMap<String, u64>,
 }
 
 /// Why a column is not written.
@@ -264,7 +281,8 @@ impl Table<'_> {
 struct Cell {
     json: String,
     sheet: String,
-    emptied: bool,
+    /// Whether a secret was taken out of it.
+    cleaned: bool,
 }
 
 impl Cell {
@@ -272,35 +290,36 @@ impl Cell {
         let plain = |text: String| Self {
             sheet: text.clone(),
             json: text,
-            emptied: false,
+            cleaned: false,
         };
-        let empty = |emptied| Self {
-            json: "null".to_string(),
-            sheet: String::new(),
-            emptied,
-        };
-        if secret && !matches!(held, ValueRef::Null) {
-            return Ok(empty(true));
-        }
         Ok(match held {
-            ValueRef::Null => empty(false),
+            ValueRef::Null => Self {
+                json: "null".to_string(),
+                sheet: String::new(),
+                cleaned: false,
+            },
+            _ if secret => Self {
+                json: serde_json::to_string(REDACTED)?,
+                sheet: REDACTED.to_string(),
+                cleaned: true,
+            },
             ValueRef::Integer(number) => plain(number.to_string()),
             // JSON has no word for infinity.
             ValueRef::Real(number) if !number.is_finite() => Self {
                 json: format!("\"{number}\""),
                 sheet: number.to_string(),
-                emptied: false,
+                cleaned: false,
             },
             ValueRef::Real(number) => plain(serde_json::to_string(&number)?),
             ValueRef::Text(bytes) => match std::str::from_utf8(bytes) {
-                Ok(text) => match clean::text(text) {
-                    Some(clean) => Self {
+                Ok(text) => {
+                    let clean = clean::text(text);
+                    Self {
                         json: serde_json::to_string(clean.as_ref())?,
                         sheet: guard_formula(&clean),
-                        emptied: clean != text,
-                    },
-                    None => empty(true),
-                },
+                        cleaned: clean != text,
+                    }
+                }
                 Err(_) => Self::binary(bytes),
             },
             ValueRef::Blob(bytes) => Self::binary(bytes),
@@ -312,7 +331,7 @@ impl Cell {
         Self {
             json: format!("{{\"base64\":\"{text}\"}}"),
             sheet: text,
-            emptied: false,
+            cleaned: false,
         }
     }
 }

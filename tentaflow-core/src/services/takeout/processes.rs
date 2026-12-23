@@ -3,7 +3,6 @@
 // The tables hold processes the way this program keeps them. Other programs
 // open the same processes from BPMN files.
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -87,17 +86,11 @@ pub fn take(run: &mut Run, step: i64, source: &Source) -> Result<Value> {
 
 /// The process as a BPMN file, or why there is none.
 fn written(model: &str) -> Result<String, Lost> {
-    let clean = clean::text(model).ok_or(Lost::Secret)?;
-    let secrets = matches!(clean, Cow::Owned(_));
-    serde_json::from_str::<ProcessModel>(&clean)
+    serde_json::from_str::<ProcessModel>(&clean::text(model))
         .map_err(anyhow::Error::from)
         .and_then(|model| export_xml(&model))
         .map_err(|e| {
             tracing::warn!("takeout: a process without its BPMN file: {e:#}");
-            if secrets {
-                Lost::Secret
-            } else {
-                Lost::NotBpmn
-            }
+            Lost::NotBpmn
         })
 }

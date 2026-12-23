@@ -137,7 +137,7 @@ pub fn fate<'a>(
     table: &'a str,
 ) -> Result<Fate<'a>> {
     if file == MODULE {
-        return Ok(modules::fate(all, table, &snapshot.columns(table)?));
+        return modules::fate(snapshot, all, table);
     }
     match database(file) {
         Some(known) => Ok(known.fate(table)),
@@ -204,7 +204,7 @@ fn table_out(
                 column: column.name,
             })
             .collect(),
-        secrets_removed: written.emptied,
+        secrets_removed: written.cleaned,
     };
     let path = source.place(group, table.name, "jsonl");
     let named = |ending| format!("{}/{}.{ending}", source.name(), table.name);
@@ -241,19 +241,13 @@ pub fn measure(source: &Source) -> Result<Size> {
     let snapshot = Snapshot::open(&source.path)?;
     let all = snapshot.tables()?;
     for name in &all {
-        let owned = match fate(&source.file, &snapshot, &all, name)? {
+        match fate(&source.file, &snapshot, &all, name)? {
             Fate::Taken(group, table) => {
                 *size.by_group.entry(group).or_default() += snapshot.about_bytes(&table)?;
-                None
+                size.people.extend(snapshot.owners(&table)?);
             }
-            Fate::Private(table) => table.owner,
-            Fate::Left(why) => {
-                size.unknown += usize::from(why == Why::Unknown);
-                None
-            }
-        };
-        if let Some(owner) = owned {
-            size.people.extend(snapshot.owners(name, owner)?);
+            Fate::Private(table) => size.people.extend(snapshot.owners(&table)?),
+            Fate::Left(why) => size.unknown += usize::from(why == Why::Unknown),
         }
     }
     Ok(size)

@@ -69,7 +69,7 @@ pub fn redact_credentials(input: &str) -> String {
     splice(input, merge(spans))
 }
 
-fn splice(input: &str, spans: Vec<Range<usize>>) -> String {
+pub(crate) fn splice(input: &str, spans: Vec<Range<usize>>) -> String {
     let mut out = String::with_capacity(input.len() + spans.len() * REDACTED.len());
     let mut cursor = 0;
     for span in spans {
@@ -177,7 +177,7 @@ fn collect_header_spans(input: &str, spans: &mut Vec<Range<usize>>) {
     }
 }
 
-fn collect_token_shape_spans(input: &str, spans: &mut Vec<Range<usize>>) {
+pub(crate) fn collect_token_shape_spans(input: &str, spans: &mut Vec<Range<usize>>) {
     for m in token_shape_re().find_iter(input) {
         spans.push(m.range());
     }
@@ -413,7 +413,7 @@ fn is_numeric(value: &str) -> bool {
 /// It is applied ONLY in positions where a secret is plausible - after `=`,
 /// after a flag, in a URL - never to arbitrary prose, which would shred normal
 /// build output.
-fn looks_secret(value: &str) -> bool {
+pub(crate) fn looks_secret(value: &str) -> bool {
     if value.len() < ENTROPY_MIN_LEN {
         return false;
     }
@@ -484,7 +484,7 @@ fn shannon_entropy(value: &str) -> f64 {
         .sum()
 }
 
-fn merge(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
+pub(crate) fn merge(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
     if spans.len() < 2 {
         return spans;
     }
