@@ -108,12 +108,15 @@ function sentences(event, answer) {
   }
 }
 
+/** A setting kept as a 32-bit number reads 0.0003000000142492354. */
+const setting = (value) => (/^-?\d+\.\d{8,}(e-?\d+)?$/.test(value) ? number(Number(value), { maximumSignificantDigits: 6 }) : value);
+
 /** Everything a step has beside its sentence, for whoever looks closer. */
 function more(event) {
   return [
     event.algorithmVersion && { key: T('more_program'), value: event.algorithmVersion },
     ...event.compared.map((method, i) => ({ key: `${i + 1}`, value: method })),
-    ...event.parameters.map(([key, value]) => ({ key, value })),
+    ...event.parameters.map(([key, value]) => ({ key, value: setting(value) })),
     ...(event.metrics.length > 1 ? event.metrics.map(([key, value]) => ({ key, value: number(value, { maximumSignificantDigits: 4 }) })) : []),
   ].filter(Boolean);
 }

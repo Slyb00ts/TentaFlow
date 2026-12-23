@@ -23,7 +23,7 @@ const answer = {
     last: { stage: 'training', atEpoch: 40, actor: ANNA, reconstructed: false },
   },
   events: [
-    event('v1', 'training', 10, { algorithm: 'LightGBM', seconds: 840, parameters: [['num_leaves', '31']], data: [dataset('changed')], taskId: 'run-1' }),
+    event('v1', 'training', 10, { algorithm: 'LightGBM', seconds: 840, parameters: [['num_leaves', '31'], ['learning_rate', '0.0003000000142492354']], data: [dataset('changed')], taskId: 'run-1' }),
     event('v1', 'evaluation', 10, { metrics: [['accuracy', 0.911], ['f1_macro', 0.9]] }),
     event('v1', 'deployment', 20, { service: 'Reklamacje', servedAs: 'ft-1' }),
     event('v2', 'training', 25, { algorithm: 'LightGBM', data: [dataset('current')] }),
@@ -40,7 +40,7 @@ test('a version tells its whole way, from its data to the version that replaced 
   assert.deepEqual(steps.map(({ icon }) => icon), ['database', 'cpu', 'check-circle', 'play', 'ban']);
   assert.deepEqual(steps.map(({ warning }) => !!warning), [true, false, false, false, false]);
   assert.match(steps[1].says.join(' '), /LightGBM.*14/);
-  assert.deepEqual(steps[1].more.at(-1), { key: 'num_leaves', value: '31' });
+  assert.deepEqual(steps[1].more.slice(-2), [{ key: 'num_leaves', value: '31' }, { key: 'learning_rate', value: '0,0003' }]);
   assert.match(steps.at(-1).says[0], /2/);
 });
 
@@ -60,7 +60,7 @@ test('a model that is being taught says so instead of telling how long it took',
   const taught = { model: { ...answer.model, versions: [version('run', 1, 'training')] }, events: [event('run', 'training', 10, { data: [dataset('current')] })] };
   const [, step] = story(taught, 'run');
   assert.deepEqual(step.says, ['Trening jeszcze trwa.']);
-  assert.equal(madeBy(taught, 'run').says.replace(/\s/g, ' '), 'na danych „Zgłoszenia” z 1 sty 1970 (12 480 wierszy)');
+  assert.equal(madeBy(taught, 'run').says.replace(/\s/g, ' '), 'na danych „Zgłoszenia” z 1 sty 1970 (12 480 pozycji)');
 });
 
 test('the screen draws the list and the page of a model', async () => {
