@@ -900,9 +900,25 @@ async fn of_another_organization_nothing_is_told_or_granted() {
     }
     acl("user", &member).unwrap();
     acl("group", &ours).unwrap();
-    // One nobody is in yet is not theirs either: it is given rights first.
+    // One nobody is in yet belongs to nobody. Whoever runs the platform gives
+    // it rights first and fills it later; the administrator of an organization
+    // hears of it no more than of one that is not there.
     let new = repository::create_group(db, "nowi", "").unwrap();
-    acl("group", &new).unwrap();
+    let new_by = |c: &HandlerContext| {
+        let asked = S3Payload::AclSetRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            grant: grant("group", &new),
+        };
+        super::tests::send(c, asked).map_err(|e| (e.code, e.message, e.reason.map(|r| r.code)))
+    };
+    let mut listed = l.access(&admin);
+    listed.grants.push(grant("group", &new));
+    assert_eq!(why(l.save_access(&admin, &listed)), "invalid");
+    let of_organization = super::tests::ctx(&l.state, &admin, true);
+    assert_eq!(new_by(&of_organization).unwrap_err(), unknown);
+    let of_platform = super::tests::ctx_in(&l.state, &admin, false, "org-1", Some("admin"));
+    new_by(&of_platform).unwrap();
 
     for (kind, id) in [("user", outsider.as_str()), ("group", theirs.as_str())] {
         let mut access = l.access(&admin);

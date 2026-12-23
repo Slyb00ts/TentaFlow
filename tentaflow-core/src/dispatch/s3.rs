@@ -1136,7 +1136,8 @@ fn check_grant(grant: &S3AclGrant) -> Result<(), ProtocolError> {
 
 /// Whether a right may name this person or group: a member of the bucket's
 /// organization, or a group with members in it (audit N7). Of anybody else
-/// nothing is told, not even whether the id is somebody's.
+/// nothing is told, not even whether the id is somebody's; only an
+/// administrator of the platform may name a group nobody is in yet.
 fn in_organization(
     ctx: &HandlerContext,
     org_id: &str,
@@ -1150,13 +1151,16 @@ fn in_organization(
             .is_some(),
         "group" => {
             let theirs = repository::list_org_groups(db, org_id).map_err(db_err)?;
-            // A group nobody is in yet is of no organization: it was made to be
-            // given rights first and filled later.
-            let empty = || -> anyhow::Result<bool> {
+            // A group nobody is in yet is of no organization. Whoever makes
+            // groups, an administrator of the platform, gives it rights first
+            // and fills it later.
+            let makes_groups = super::SessionAuthKind::Admin.session_satisfies(&ctx.session);
+            let new = || -> anyhow::Result<bool> {
                 Ok(repository::get_group_by_id(db, subject_id)?.is_some()
                     && repository::list_group_members(db, subject_id)?.is_empty())
             };
-            theirs.iter().any(|g| g.id == subject_id) || empty().map_err(db_err)?
+            theirs.iter().any(|g| g.id == subject_id)
+                || (makes_groups && new().map_err(db_err)?)
         }
         _ => true,
     })
