@@ -44,6 +44,22 @@ test('a version tells its whole way, from its data to the version that replaced 
   assert.match(steps.at(-1).says[0], /2/);
 });
 
+test('what is known of a training is told in words, the rest under its own name', () => {
+  const taught = {
+    ...answer,
+    events: [
+      event('v1', 'training', 10, { parameters: [['early_stopping', 'true'], ['num_leaves', '31'], ['resolution', '640'], ['target', 'true'], ['task', 'classification']] }),
+      event('v1', 'evaluation', 10, { metrics: [['accuracy', 0.911], ['holdout_rows', 12483]] }),
+    ],
+  };
+  const [training, evaluation] = story(taught, 'v1').map(({ more }) => more.map(({ key, value }) => [key, value.replace(/\s/g, ' ')]));
+  assert.deepEqual(training, [
+    ['Koniec nauki, gdy wynik przestaje rosnąć', 'tak'], ['num_leaves', '31'], ['Rozmiar obrazu w pikselach', '640'],
+    ['Co model przewiduje', 'true'], ['Rodzaj zadania', 'wybór jednej z grup'],
+  ]);
+  assert.deepEqual(evaluation, [['Trafne odpowiedzi', '91,1%'], ['Sprawdzono na przykładach', '12 483']]);
+});
+
 test('a result is compared with the version before it', () => {
   assert.equal(say('v1', 'check-circle').length, 1);
   const [value, change] = say('v2', 'check-circle');

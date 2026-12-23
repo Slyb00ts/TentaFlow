@@ -5,7 +5,7 @@
 import { uiLocale } from '/js/lib/date-format.js';
 import { dateTimeFormat } from '/js/lib/intl-cache.js';
 import { who } from '/js/lib/who-when.js';
-import { T, better, mainResult, number, shown } from './results.js';
+import { T, better, mainResult, measurement, number, shown } from './results.js';
 
 const ICONS = {
   data: 'database', import: 'download', training: 'cpu', tuning: 'settings', evaluation: 'check-circle',
@@ -109,15 +109,30 @@ function sentences(event, answer) {
 }
 
 /** A setting kept as a 32-bit number reads 0.0003000000142492354. */
-const setting = (value) => (/^-?\d+\.\d{8,}(e-?\d+)?$/.test(value) ? number(Number(value), { maximumSignificantDigits: 6 }) : value);
+const plain = (value) => (/^-?\d+\.\d{8,}(e-?\d+)?$/.test(value) ? number(Number(value), { maximumSignificantDigits: 6 }) : value);
+
+// Settings our own trainings write down. Those of a service somebody else made keep their own names.
+const SETTINGS = new Set(['target', 'task', 'engine', 'feature_count', 'train_rows', 'class_labels', 'attribute', 'source_class',
+  'variant', 'epochs', 'batch_size', 'grad_accum', 'learning_rate', 'image_size', 'early_stopping', 'freeze_backbone', 'real_repeat',
+  'synthetic_per_epoch', 'method', 'objective', 'teacher_model', 'merge_adapter', 'num_gpus', 'multi_rig', 'max_seq_len', 'language',
+  'samples', 'seed']);
+const SAME_SETTING = { values: 'class_labels', resolution: 'image_size', grad_accum_steps: 'grad_accum' };
+const SETTING_VALUES = { true: 'on', false: 'off', classification: 'task_classification', regression: 'task_regression' };
+
+function setting([name, value]) {
+  const known = SAME_SETTING[name] || name;
+  if (!SETTINGS.has(known)) return { key: name, value: plain(value) };
+  const says = ['task', 'early_stopping', 'freeze_backbone', 'merge_adapter', 'multi_rig'].includes(known) && SETTING_VALUES[value];
+  return { key: T(`setting_${known}`), value: says ? T(`setting_${says}`) : plain(value) };
+}
 
 /** Everything a step has beside its sentence, for whoever looks closer. */
 function more(event) {
   return [
     event.algorithmVersion && { key: T('more_program'), value: event.algorithmVersion },
     ...event.compared.map((method, i) => ({ key: `${i + 1}`, value: method })),
-    ...event.parameters.map(([key, value]) => ({ key, value: setting(value) })),
-    ...(event.metrics.length > 1 ? event.metrics.map(([key, value]) => ({ key, value: number(value, { maximumSignificantDigits: 4 }) })) : []),
+    ...event.parameters.map(setting),
+    ...(event.metrics.length > 1 ? event.metrics.map(([name, value]) => measurement(name, value)) : []),
   ].filter(Boolean);
 }
 
