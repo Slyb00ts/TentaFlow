@@ -16,6 +16,24 @@ use crate::processes::human_tasks::{commands as tasks, TaskRefusal};
 use crate::processes::{bpmn, repository, runtime, simulation};
 use repository::{CommandStamp, PinnedServiceSnapshot, ProcessActor};
 
+/// The refusals an ordinary person meets, as the reasons the console words.
+static REFUSALS: [(&str, &str); 4] = [
+    ("processes.monitor permission required", super::NO_RIGHT),
+    ("only process initiator", "process_starter_only"),
+    ("user task is not currently completable", "process_task_not_open"),
+    ("process actor is not active", "not_in_organization"),
+];
+
+/// Refuses with `message`, and with its reason when it is one of `REFUSALS`.
+fn refused(message: String) -> ProtocolError {
+    let reason = REFUSALS.iter().find(|(begins, _)| message.starts_with(begins));
+    let answer = ProtocolError::new(ProtocolErrorCode::PolicyDenied, message);
+    match reason {
+        Some((_, code)) => answer.because(*code, [("", ""); 0]),
+        None => answer,
+    }
+}
+
 pub(super) fn error(error: anyhow::Error) -> ProtocolError {
     let message = error.to_string();
     // A coded refusal is worded by the client, so its code comes first: its log
@@ -36,7 +54,7 @@ pub(super) fn error(error: anyhow::Error) -> ProtocolError {
         return ProtocolError::bad_request(message);
     }
     if error.downcast_ref::<repository::ProcessOperationDenied>().is_some() {
-        return ProtocolError::new(ProtocolErrorCode::PolicyDenied, message);
+        return refused(message);
     }
     if message.contains("not found") || message.contains("Query returned no rows") {
         return ProtocolError::not_found("process resource not found");
@@ -47,7 +65,7 @@ pub(super) fn error(error: anyhow::Error) -> ProtocolError {
         || message.contains("not currently completable")
         || message.contains("access denied")
     {
-        return ProtocolError::new(ProtocolErrorCode::PolicyDenied, message);
+        return refused(message);
     }
     if error.downcast_ref::<rusqlite::Error>().is_some()
         || error.downcast_ref::<crate::db::DbError>().is_some()
@@ -1667,6 +1685,43 @@ mod tests {
             panic!("private simulation advance expected")
         };
         view
+    }
+
+    /// Whoever only has a task in a process is told who may cancel it.
+    #[tokio::test]
+    async fn cancelling_the_process_of_somebody_else_names_the_one_who_may() {
+        let state = AppState::for_test();
+        let owner = test_support::actor(&state.db, "refusal-owner");
+        let helper = test_support::actor(&state.db, "refusal-helper");
+        let ctx = context(&state, &owner);
+        let model = test_support::user_model(Some(&helper.user_id));
+        let published = save_and_publish(&ctx, model).await;
+        let P::InstanceStartResponse { instance } = request(
+            &ctx,
+            P::InstanceStartRequest {
+                command_id: uuid::Uuid::new_v4().to_string(),
+                definition_id: published.definition_id,
+                version: 1,
+                variables: json!({}),
+                process_id: None,
+                start_node_id: None,
+            },
+        )
+        .await
+        else {
+            panic!("production instance expected")
+        };
+        let cancel = MessageBody::ProcessBody(P::InstanceCancelRequest {
+            command_id: uuid::Uuid::new_v4().to_string(),
+            instance_id: instance.instance_id,
+            expected_revision: instance.revision,
+        });
+        let (answer, _) = super::super::dispatch(&cancel, &context(&state, &helper)).await;
+        let MessageBody::Error(refused) = answer else {
+            panic!("the helper cancelled the process: {answer:?}")
+        };
+        assert_eq!(refused.code, ProtocolErrorCode::PolicyDenied);
+        assert_eq!(refused.reason.map(|reason| reason.code).as_deref(), Some("process_starter_only"));
     }
 
     #[tokio::test]

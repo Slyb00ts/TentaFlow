@@ -8226,7 +8226,21 @@
     "model": "Nie masz prawa do modelu „{name}”. Wybierz inny albo poproś administratora o dostęp.",
     "every_model": "Nazwa modelu ma się tu wyliczyć dopiero w trakcie pracy, więc potrzebujesz prawa do wszystkich modeli. Wpisz konkretny model albo poproś administratora o dostęp.",
     "flow": "Nie masz prawa do przepływu „{name}”. Wybierz inny albo poproś administratora o dostęp.",
-    "every_flow": "Przepływ ma się tu wyliczyć dopiero w trakcie pracy, więc potrzebujesz prawa do wszystkich przepływów. Wybierz konkretny przepływ albo poproś administratora o dostęp."
+    "every_flow": "Przepływ ma się tu wyliczyć dopiero w trakcie pracy, więc potrzebujesz prawa do wszystkich przepływów. Wybierz konkretny przepływ albo poproś administratora o dostęp.",
+    "see": "Nie masz prawa tego zobaczyć w części „{place}”. Poproś administratora o dostęp.",
+    "do": "Nie masz prawa tego zrobić w części „{place}”. Poproś administratora o dostęp.",
+    "ask_owner": "Nie masz prawa tego zrobić w części „{place}”. Poproś o dostęp właściciela.",
+    "anything": "Nie masz do tego prawa. Poproś administratora o dostęp.",
+    "process_starter_only": "Może to zrobić tylko osoba, która uruchomiła ten proces. Poproś ją o to.",
+    "process_task_not_open": "Tego zadania nie możesz teraz zakończyć: wykonuje je ktoś inny albo jest już zamknięte. Odśwież listę zadań.",
+    "not_in_organization": "Twoje konto nie jest aktywne w tej organizacji. Poproś administratora, żeby Cię do niej dodał."
+  },
+  "places": {
+    "processes": "Procesy",
+    "cameras": "Kamery",
+    "vision": "Rozpoznawanie obrazu",
+    "live": "Podgląd na żywo",
+    "virtual_machines": "Maszyny wirtualne"
   },
   "ready_roles": {
     "administrator": "Administrator",

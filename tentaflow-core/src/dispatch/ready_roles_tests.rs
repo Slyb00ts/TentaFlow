@@ -357,7 +357,8 @@ async fn an_auditor_reads_and_changes_nothing() {
     ];
     for change in changes {
         let refused = node.iam(&auditor, change).await.unwrap_err();
-        assert_eq!(refused.0, ProtocolErrorCode::PolicyDenied, "{refused:?}");
+        let no_right = (ProtocolErrorCode::PolicyDenied, "no_right".to_string());
+        assert_eq!(refused, no_right);
     }
     let new = PromptsPayload::SaveRequest {
         id: None,
@@ -371,7 +372,10 @@ async fn an_auditor_reads_and_changes_nothing() {
     assert_eq!(refused, ProtocolErrorCode::PolicyDenied);
     // A person without the role reads nobody's rights.
     let refused = node.iam(&anna, of_anna("user")).await.unwrap_err();
-    assert_eq!(refused.0, ProtocolErrorCode::PolicyDenied);
+    assert_eq!(
+        refused,
+        (ProtocolErrorCode::PolicyDenied, "no_right".into())
+    );
 }
 
 /// A connection opened by an administrator goes by the role the account has

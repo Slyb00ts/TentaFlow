@@ -962,10 +962,8 @@ pub async fn handle_ws_connection<S>(
                 // odpowiedzi sync ani innych streamow.
                 if let Some(stream_meta) = subscription::find_stream_handler(variant_name) {
                     if !stream_meta.required_auth.session_satisfies(&ctx.session) {
-                        let error = ProtocolError::new(
-                            ProtocolErrorCode::PolicyDenied,
-                            "stream handler requires elevated session",
-                        );
+                        let error =
+                            dispatch::no_right("stream handler requires elevated session");
                         crate::audit::client::with_ip(client_ip.clone(), async {
                             dispatch::record_refusal(&ctx, variant_name, &error)
                         })

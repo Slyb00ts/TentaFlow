@@ -64,10 +64,9 @@ fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 fn require_manage(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
     let org = require_org(ctx)?;
     if !org.has(PERM_MANAGE) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
-            format!("{PERM_MANAGE} permission required"),
-        ));
+        return Err(super::no_right(format!(
+            "{PERM_MANAGE} permission required"
+        )));
     }
     Ok(org)
 }
@@ -76,8 +75,7 @@ fn require_manage(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 /// `sla.manage`: the tier `flow_update` is registered with.
 fn require_flow_edit(ctx: &HandlerContext) -> Result<(), ProtocolError> {
     if !SessionAuthKind::PowerUser.session_satisfies(&ctx.session) {
-        return Err(ProtocolError::new(
-            ProtocolErrorCode::PolicyDenied,
+        return Err(super::no_right(
             "the right to edit flows is required to assign a policy",
         ));
     }
