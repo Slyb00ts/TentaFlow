@@ -293,6 +293,17 @@ enum Rule {
 impl Rule {
     fn parse(operator: &str, config: &Value) -> Result<Self, RuleError> {
         let value = || config.get("value").cloned().unwrap_or(Value::Null);
+        // Every text contains and starts with an empty one, so comparing with
+        // none would let everything through.
+        let given = || {
+            let value = value();
+            if value.is_null() || value == "" {
+                return Err(RuleError::MissingValue {
+                    operator: operator.to_string(),
+                });
+            }
+            Ok(value)
+        };
         let ordered = |accepts: fn(Ordering) -> bool| {
             let value = value();
             let text = text_of(&value).unwrap_or_default();
@@ -311,16 +322,11 @@ impl Rule {
         Ok(match operator {
             "equals" | "eq" | "==" => Rule::Equals(value()),
             "not_equals" | "neq" | "!=" => Rule::NotEquals(value()),
-            "contains" => Rule::Contains(value()),
-            "not_contains" => Rule::NotContains(value()),
-            "starts_with" => Rule::StartsWith(text_of(&value()).unwrap_or_default()),
+            "contains" => Rule::Contains(given()?),
+            "not_contains" => Rule::NotContains(given()?),
+            "starts_with" => Rule::StartsWith(text_of(&given()?).unwrap_or_default()),
             "matches" => {
-                let pattern = text_of(&value()).unwrap_or_default();
-                if pattern.is_empty() {
-                    return Err(RuleError::MissingValue {
-                        operator: operator.to_string(),
-                    });
-                }
+                let pattern = text_of(&given()?).unwrap_or_default();
                 Rule::Matches(Regex::new(&pattern).map_err(|e| RuleError::InvalidPattern {
                     detail: e.to_string(),
                     pattern,
@@ -777,6 +783,9 @@ mod tests {
             json!({"field": "payload", "operator": "matches", "value": "alarm("}),
             json!({"field": "payload", "operator": "gt", "value": "dużo"}),
             json!({"field": "payload", "operator": "gt", "value": ""}),
+            json!({"field": "payload", "operator": "contains", "value": ""}),
+            json!({"field": "payload", "operator": "not_contains"}),
+            json!({"field": "payload", "operator": "starts_with", "value": ""}),
             json!({"field": "", "operator": "equals", "value": "alarm"}),
         ] {
             assert!(

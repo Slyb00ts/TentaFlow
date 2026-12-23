@@ -109,8 +109,11 @@ test('a value is asked for only when the comparison needs one', async () => {
   const node = { id: 'gate', type: 'condition', config: { field: 'payload', operator: 'gt', value: '' } };
   const root = await openForm(node);
   assert.deepEqual(missing(node), ['Value']);
-  change(root.querySelector('[data-condition="operator"]'), 'matches');
-  assert.deepEqual(missing(node), ['Value']);
+  for (const operator of ['matches', 'contains', 'not_contains', 'starts_with']) {
+    change(root.querySelector('[data-condition="operator"]'), operator);
+    assert.deepEqual(missing(node), ['Value'], operator);
+    assert.equal(root.querySelector('[data-condition="value"]').getAttribute('label'), 'Value *', operator);
+  }
   change(root.querySelector('[data-condition="value"]'), '^alarm');
   assert.deepEqual(missing(node), []);
   change(root.querySelector('[data-condition="operator"]'), 'is_empty');

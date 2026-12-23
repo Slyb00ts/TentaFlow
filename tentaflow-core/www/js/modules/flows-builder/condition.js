@@ -29,8 +29,11 @@ const operandOf = (schema, name) => operatorEntry(schema, name)?.operand ?? 'any
 /** What to type where not every text will do. */
 const VALUE_HINTS = { order: 'value_order_hint', pattern: 'value_pattern_hint' };
 
+/** Every text contains and starts with an empty one, so these too ask for a value. */
+const needsValue = (operand) => operand === 'text' || operand in VALUE_HINTS;
+
 function comparisonRequires(config, schema) {
-  return operandOf(schema, savedOperator(config, schema)) in VALUE_HINTS ? [...schema.required, 'value'] : schema.required;
+  return needsValue(operandOf(schema, savedOperator(config, schema))) ? [...schema.required, 'value'] : schema.required;
 }
 
 /** The settings the condition cannot work without; an expression decides alone and needs none of them. */
@@ -52,7 +55,7 @@ function valueForm(config, schema) {
   if (operand === 'none') return '';
   const saved = config?.value ?? '';
   const hint = VALUE_HINTS[operand];
-  const label = escapeAttr(t('value') + (hint ? ' *' : ''));
+  const label = escapeAttr(t('value') + (needsValue(operand) ? ' *' : ''));
   // A list or an object cannot be typed here; one saved elsewhere is shown and kept.
   if (typeof saved === 'object') return `<tf-input readonly label="${label}" value="${escapeAttr(JSON.stringify(saved))}"></tf-input>`;
   return `<tf-input type="text" data-condition="value" label="${label}"${hint ? ` hint="${escapeAttr(t(hint))}"` : ''} value="${escapeAttr(String(saved))}"></tf-input>`;
