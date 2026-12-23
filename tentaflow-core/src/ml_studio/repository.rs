@@ -592,11 +592,15 @@ pub(crate) fn create_training_run(
 ) -> Result<()> {
     let pool = super::db::pool()?;
     let conn = pool.write().map_err(|e| anyhow::anyhow!("db write: {e}"))?;
+    // Before the row is there: whoever reads it takes a run without the marker for one that a
+    // restart has left behind, and closes it.
+    super::live_view::register_local_run(run_id);
     conn.execute(
         "INSERT INTO training_runs (run_id, project_id, status, config_json, started_at, dataset_id) \
          VALUES (?1, ?2, 'running', ?3, datetime('now'), ?4)",
         params![run_id, project_id, config_json, dataset_id],
-    )?;
+    )
+    .inspect_err(|_| super::live_view::forget_local_run(run_id))?;
     Ok(())
 }
 

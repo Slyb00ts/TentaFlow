@@ -57,9 +57,9 @@ pub fn local_job(run_id: &str) -> Option<(String, String)> {
         .and_then(|m| m.get(run_id).cloned())
 }
 
-// Runy, których pętla nadzoru żyje W TYM procesie. Marker zakłada się przy starcie
-// taska treningowego - czyli ZANIM serwis przyjmie job i pojawi się wpis w
-// `LOCAL_JOBS` (przygotowanie datasetu potrafi trwać minuty). Dzięki temu brak
+// Runy, których pętla nadzoru żyje W TYM procesie. Marker zakłada się razem z wierszem
+// runu (`repository::create_training_run`) - czyli ZANIM serwis przyjmie job i pojawi się
+// wpis w `LOCAL_JOBS` (przygotowanie datasetu potrafi trwać minuty). Dzięki temu brak
 // markera jednoznacznie znaczy „ten proces nie nadzoruje tego runu", co pozwala
 // odróżnić trening w toku od runu OSIEROCONEGO przez restart Core - bez zgadywania
 // po czasie startu.
@@ -69,7 +69,7 @@ fn local_runs() -> &'static Mutex<std::collections::HashSet<String>> {
     LOCAL_RUNS.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
 }
 
-/// Zgłasza, że pętla nadzoru runu startuje w tym procesie.
+/// Zgłasza, że run należy do tego procesu.
 pub fn register_local_run(run_id: &str) {
     if let Ok(mut m) = local_runs().lock() {
         m.insert(run_id.to_string());
