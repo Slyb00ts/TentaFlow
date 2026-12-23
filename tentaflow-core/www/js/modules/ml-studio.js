@@ -6925,7 +6925,7 @@ function renderVisionRegistrySection(panel, p) {
         del.textContent = I18n.t('common.delete');
         del.addEventListener('click', async () => {
           const modelName = live()._modelName;
-          if (!window.confirm(tr('vision.delete_confirm', { name: modelName }))) return;
+          if (!(await confirmDialog({ title: tr('vision.delete_confirm', { name: modelName }), confirmLabel: I18n.t('common.delete'), variant: 'danger' }))) return;
           try {
             const resp = await ApiBinary.one('mlStudioVisionModelDeleteRequest', { modelName });
             if (!resp.ok) throw new Error(resp.error || tr('vision.delete_rejected'));
