@@ -8113,11 +8113,11 @@ mod tests {
         pushes
     }
 
-    /// Migration 253 as a node's update runs it.
+    /// Migration 256 as a node's update runs it.
     fn keep_previous_access(node: &SyncRuntime) {
         let conn = node.db.write().expect("db");
         let tx = conn.unchecked_transaction().expect("transaction");
-        repository::previous_access::keep(&tx).expect("migration 253");
+        repository::previous_access::keep(&tx).expect("migration 256");
         tx.commit().expect("commit");
     }
 
@@ -8232,11 +8232,11 @@ mod tests {
         });
     }
 
-    /// Migration 255 as a node's update runs it.
+    /// Migration 258 as a node's update runs it.
     fn write_ready_roles(node: &SyncRuntime) {
         let conn = node.db.write().expect("db");
         let tx = conn.unchecked_transaction().expect("transaction");
-        repository::ready_roles::create(&tx).expect("migration 255");
+        repository::ready_roles::create(&tx).expect("migration 258");
         tx.commit().expect("commit");
     }
 

@@ -119,6 +119,10 @@ pub enum OrgStructureError {
     #[error("duplicate {entity} '{name}'")]
     Duplicate { entity: &'static str, name: String },
 
+    /// The person has the same absence, or the same deputy for the same scope, in these days already.
+    #[error("the {entity} overlaps one that exists")]
+    CoverOverlap { entity: &'static str },
+
     /// The caller may not do this to this row (a person changing somebody
     /// else's absence, or one that came from another source).
     #[error("not permitted: {0}")]
@@ -159,6 +163,8 @@ impl OrgStructureError {
             Self::PositionNotInUnit { .. } => "position_not_in_unit",
             Self::UnitTypeInUse(_) => "unit_type_in_use",
             Self::Duplicate { .. } => "duplicate",
+            Self::CoverOverlap { entity: "absence" } => "absence_overlap",
+            Self::CoverOverlap { .. } => "deputy_overlap",
             Self::NotPermitted(_) => "not_permitted",
             Self::Db(_) => "internal",
         }

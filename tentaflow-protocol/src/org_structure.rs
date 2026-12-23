@@ -55,6 +55,9 @@ pub struct OrgUnit {
     pub valid_from: String,
     #[serde(default)]
     pub valid_to: Option<String>,
+    /// What the unit is called where the full name does not fit.
+    #[serde(default)]
+    pub short_name: Option<String>,
 }
 
 /// One VERSION of a position; `position_id` is the identity.
@@ -77,7 +80,9 @@ pub struct OrgPosition {
     pub valid_from: String,
     #[serde(default)]
     pub valid_to: Option<String>,
-    /// The next position up the primary line. Filled by the structure read only.
+    /// The next position up the primary line: the one entered for the position,
+    /// otherwise the head its unit gives it (`parent_is_default`). Filled by the
+    /// structure read only.
     #[serde(default)]
     pub primary_parent_position_id: Option<String>,
     #[serde(default)]
@@ -86,6 +91,8 @@ pub struct OrgPosition {
     pub is_head: bool,
     #[serde(default)]
     pub is_vacant: bool,
+    #[serde(default)]
+    pub parent_is_default: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -160,6 +167,31 @@ pub struct OrgExternalPerson {
     pub email: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+}
+
+/// What an `OrderSetRequest` sorts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrgOrderKind {
+    Unit,
+    Position,
+    UnitType,
+}
+
+/// Who has a photo and which one; `rev` changes with the picture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrgPhotoRef {
+    pub subject: OrgSubject,
+    pub rev: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OrgPhoto {
+    pub subject: OrgSubject,
+    pub rev: String,
+    /// A square JPEG.
+    #[serde(with = "serde_bytes")]
+    pub image: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -374,7 +406,7 @@ pub enum OrgImportAction {
     SkipRow,
 }
 
-/// The administrator's decision about one row of a dry run. An apply that
+/// The administrator's decision about one row of a dry run. A request that
 /// carries a decision that does not fit its row is refused in the report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrgImportResolution {
@@ -455,13 +487,12 @@ pub struct OrgImportIssue {
     #[serde(default)]
     pub column: Option<String>,
     /// Stable snake_case kind (`unknown_person`, `unit_cycle`,
-    /// `missing_parent_unit`, `two_heads`, `backdated_confirmation_required`,
-    /// `rejected`...); the screen keys its message on it.
+    /// `missing_parent_unit`, `two_heads`, `rejected`...); the screen keys its message on it.
     pub kind: String,
     /// What the file says there.
     #[serde(default)]
     pub value: Option<String>,
-    /// English, for logs and the CSV report.
+    /// English, for logs.
     pub message: String,
     /// What to use instead: a login for `unknown_person`, a name for `unknown_unit_type`.
     #[serde(default)]
@@ -513,9 +544,9 @@ pub struct OrgImportEnded {
     pub holders: Vec<String>,
 }
 
-/// What a dry run or an apply found. The file itself may be unusable
-/// (`file_error`); otherwise every mistake is in `errors` and nothing was
-/// written unless `applied`.
+/// What a file would change. The file itself may be unusable (`file_error`);
+/// otherwise every mistake is in `errors`. Nothing is ever written: the editor
+/// takes `ops` into its draft.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OrgImportReport {
     pub mode: OrgImportMode,
@@ -524,7 +555,6 @@ pub struct OrgImportReport {
     pub as_of: String,
     /// The day `preview` shows: the latest a row takes effect.
     pub preview_at: String,
-    pub applied: bool,
     #[serde(default)]
     pub file_error: Option<OrgOpError>,
     /// The worksheet the rows come from (XLSX); row numbers are that sheet's.
@@ -549,14 +579,17 @@ pub struct OrgImportReport {
     #[serde(default)]
     pub warnings: Vec<OrgImportIssue>,
     /// The structure the file leaves, as `StructureResponse` shows it.
-    /// New units and positions have ids that exist only in the preview
-    /// until the file is applied.
+    /// New units and positions have ids that exist only in the preview.
     #[serde(default)]
     pub preview: Option<OrgStructureView>,
     /// The rows with errors are left out of `preview`, or only the part of
     /// them that is wrong is.
     #[serde(default)]
     pub preview_partial: bool,
+    /// The operations that turn the structure into the one of the file, in the
+    /// form `BatchRequest` takes; empty while `errors` is not.
+    #[serde(default)]
+    pub ops: Vec<OrgWriteOp>,
 }
 
 /// One edit of a batch: any of the write requests below, unchanged, plus the
@@ -641,6 +674,8 @@ pub enum OrgStructurePayload {
         /// The most operations one `BatchRequest` takes.
         #[serde(default)]
         batch_max_ops: u32,
+        #[serde(default)]
+        photos: Vec<OrgPhotoRef>,
     },
     ReportsChainRequest {
         target: OrgTarget,
@@ -734,8 +769,10 @@ pub enum OrgStructurePayload {
         valid_to: Option<String>,
         #[serde(default)]
         confirm_backdated: bool,
+        #[serde(default)]
+        short_name: Option<String>,
     },
-    /// `clear` names: `code`, `type_id`, `color`.
+    /// `clear` names: `code`, `type_id`, `color`, `short_name`.
     UnitUpdateRequest {
         unit_id: String,
         #[serde(default)]
@@ -751,6 +788,8 @@ pub enum OrgStructurePayload {
         from: String,
         #[serde(default)]
         confirm_backdated: bool,
+        #[serde(default)]
+        short_name: Option<String>,
     },
     /// `new_parent_unit_id: None` makes the unit a root.
     UnitMoveRequest {
@@ -824,8 +863,8 @@ pub enum OrgStructurePayload {
         #[serde(default)]
         confirm_backdated: bool,
     },
-    /// Re-points the primary reporting line; `None` leaves the position
-    /// without a manager.
+    /// Enters a reporting line of the position's own; `None` takes it away, and
+    /// the position reports to the head its unit gives it.
     PositionMoveRequest {
         position_id: String,
         #[serde(default)]
@@ -919,11 +958,10 @@ pub enum OrgStructurePayload {
     },
 
     // ----- File import and export (docs §2.5) -----
-    /// Tries a file without writing anything (`org.admin`). `as_of` defaults
-    /// to today in the organization's timezone. A row dated before today is an
-    /// error (`backdated_confirmation_required`) unless `confirm_backdated`.
-    /// The file travels in ONE frame of at most 4 MiB; a larger one is
-    /// `file_too_large` in the report.
+    /// Reads a file and says what it would change, without writing anything
+    /// (`org.admin`). `as_of` defaults to today in the organization's timezone;
+    /// a row dated before it takes effect on it. The file travels in ONE frame
+    /// (`max_file_bytes`); a larger one is `file_too_large` in the report.
     ImportDryRunRequest {
         format: OrgFileFormat,
         #[serde(with = "serde_bytes")]
@@ -933,31 +971,6 @@ pub enum OrgStructurePayload {
         #[serde(default)]
         as_of: Option<String>,
         #[serde(default)]
-        confirm_backdated: bool,
-        /// A replace that ends anything is an error until the request says the
-        /// administrator saw the report's `ended` list and accepts it.
-        #[serde(default)]
-        confirm_ended: bool,
-        #[serde(default)]
-        resolutions: Vec<OrgImportResolution>,
-    },
-    /// The same run as the dry run, kept when the file has no error: ONE
-    /// transaction (all or nothing), one `org.structure_imported` event.
-    ImportApplyRequest {
-        format: OrgFileFormat,
-        #[serde(with = "serde_bytes")]
-        bytes: Vec<u8>,
-        #[serde(default)]
-        mode: OrgImportMode,
-        #[serde(default)]
-        as_of: Option<String>,
-        #[serde(default)]
-        confirm_backdated: bool,
-        /// A replace that ends anything is an error until the request says the
-        /// administrator saw the report's `ended` list and accepts it.
-        #[serde(default)]
-        confirm_ended: bool,
-        #[serde(default)]
         resolutions: Vec<OrgImportResolution>,
     },
     /// The structure on a day in the columns the import reads. Open to every
@@ -966,24 +979,9 @@ pub enum OrgStructurePayload {
         format: OrgFileFormat,
         #[serde(default)]
         at: Option<String>,
-    },
-    /// The errors of a dry run of the same file, as a CSV (`org.admin`).
-    ExportErrorsRequest {
-        format: OrgFileFormat,
-        #[serde(with = "serde_bytes")]
-        bytes: Vec<u8>,
+        /// Only this unit with everything below it.
         #[serde(default)]
-        mode: OrgImportMode,
-        #[serde(default)]
-        as_of: Option<String>,
-        #[serde(default)]
-        confirm_backdated: bool,
-        /// A replace that ends anything is an error until the request says the
-        /// administrator saw the report's `ended` list and accepts it.
-        #[serde(default)]
-        confirm_ended: bool,
-        #[serde(default)]
-        resolutions: Vec<OrgImportResolution>,
+        unit_id: Option<String>,
     },
     ImportReportResponse {
         report: OrgImportReport,
@@ -1026,7 +1024,7 @@ pub enum OrgStructurePayload {
         #[serde(default)]
         warnings: Vec<OrgWarning>,
         /// The day `preview` shows: the latest an operation takes effect,
-        /// today when none has a date.
+        /// never before today.
         #[serde(default)]
         preview_at: Option<String>,
         /// The structure the batch leaves on `preview_at`; a dry run only.
@@ -1115,6 +1113,8 @@ pub enum OrgStructurePayload {
         name: String,
         effective_date: String,
         ops: Vec<OrgWriteOp>,
+        #[serde(default)]
+        note: Option<String>,
     },
     /// draft -> pending; refused (`change_set_invalid`) unless the operations
     /// pass a dry run now and (`effective_date_passed`) the day is still ahead.
@@ -1171,7 +1171,7 @@ pub enum OrgStructurePayload {
         /// The day both views show.
         #[serde(default)]
         at: String,
-        /// The live structure on `at`, without the reorganization.
+        /// The live structure on `at`, without the reorganization; for an applied one the day before `at`.
         #[serde(default)]
         live: Option<OrgStructureView>,
         /// The structure on `at` with the reorganization applied.
@@ -1464,11 +1464,20 @@ pub enum OrgStructurePayload {
         #[serde(default)]
         keys: Vec<String>,
     },
+    /// Takes a departure back before its day (`org.admin`): the structure gets back what the
+    /// departure ends and nothing that waits for the day happens. Answered with
+    /// `HandoverApplyResponse`.
+    HandoverCancelRequest {
+        handover_id: String,
+    },
     /// `org.admin`: the people whose assignment ended and who still hold work.
     HandoverPendingRequest {},
     HandoverPendingResponse {
         #[serde(default)]
         people: Vec<crate::org_structure_handover::OrgHandoverPending>,
+        /// The departures whose day has not come yet; `date` is the first day without the person.
+        #[serde(default)]
+        departures: Vec<crate::org_structure_handover::OrgHandoverRecord>,
     },
     /// The handovers made for `user_id` (default the caller), newest first.
     HandoverRecordsRequest {
@@ -1484,7 +1493,84 @@ pub enum OrgStructurePayload {
     MemberListRequest {},
     MemberListResponse {
         #[serde(default)]
-        members: Vec<crate::org_structure_cover::OrgPersonRef>,
+        members: Vec<crate::org_structure_cover::OrgMemberRef>,
+    },
+
+    // ----- What the graphical editor needs -----
+    /// Puts a position into another unit. It stops heading and standing in for
+    /// the head of the old one, and a reporting line entered for it ends; the
+    /// people on it stay (`org.admin`).
+    PositionTransferRequest {
+        position_id: String,
+        unit_id: String,
+        from: String,
+        #[serde(default)]
+        confirm_backdated: bool,
+    },
+    /// Ends a functional line (`org.admin`).
+    FunctionalLineEndRequest {
+        position_id: String,
+        parent_position_id: String,
+        from: String,
+        #[serde(default)]
+        confirm_backdated: bool,
+    },
+    /// The order in which siblings are shown, first to last. It has no date:
+    /// every day of the structure is drawn in it (`org.admin`).
+    OrderSetRequest {
+        kind: OrgOrderKind,
+        ids: Vec<String>,
+    },
+    /// The caller's unsaved draft of the editor on this node (`org.admin`).
+    DraftGetRequest {},
+    /// `payload: None` throws the draft away. The content is the screen's own.
+    DraftSaveRequest {
+        #[serde(default)]
+        payload: Option<String>,
+    },
+    DraftResponse {
+        #[serde(default)]
+        payload: Option<String>,
+        #[serde(default)]
+        updated_at_ms: i64,
+    },
+    /// The photos of up to 100 people; those without one are left out. Open to
+    /// every member.
+    PhotoListRequest {
+        subjects: Vec<OrgSubject>,
+    },
+    PhotoListResponse {
+        #[serde(default)]
+        photos: Vec<OrgPhoto>,
+    },
+    /// Sets or (`image: None`) removes a photo: the person's own, or anybody's
+    /// for `org.admin`. A JPEG of at most 32 KiB.
+    PhotoSetRequest {
+        subject: OrgSubject,
+        #[serde(default)]
+        #[serde(with = "serde_bytes")]
+        image: Option<Vec<u8>>,
+    },
+    /// Everybody's absences and deputies between two days (`to` is exclusive,
+    /// at most 100 days): only of the people whose dates the caller may see,
+    /// and the covers the caller was given.
+    CoverRangeRequest {
+        from: String,
+        to: String,
+    },
+    CoverRangeResponse {
+        /// The organization's current day.
+        today: String,
+        #[serde(default)]
+        absences: Vec<crate::org_structure_cover::OrgAbsence>,
+        #[serde(default)]
+        deputies: Vec<crate::org_structure_cover::OrgDeputy>,
+    },
+    /// pending -> draft with the reason, by an administrator who is not its
+    /// author (`self_approval`). Answered with `ChangeSetResponse`.
+    ChangeSetRejectRequest {
+        id: String,
+        reason: String,
     },
 }
 
@@ -1548,9 +1634,7 @@ mod tests {
             "RecomputeResponse",
             "WriteResponse",
             "ImportDryRunRequest",
-            "ImportApplyRequest",
             "ExportRequest",
-            "ExportErrorsRequest",
             "ImportReportResponse",
             "ExportResponse",
             "BatchRequest",
@@ -1594,12 +1678,25 @@ mod tests {
             "HandoverApplyRequest",
             "HandoverApplyResponse",
             "HandoverRetryRequest",
+            "HandoverCancelRequest",
             "HandoverPendingRequest",
             "HandoverPendingResponse",
             "HandoverRecordsRequest",
             "HandoverRecordsResponse",
             "MemberListRequest",
             "MemberListResponse",
+            "PositionTransferRequest",
+            "FunctionalLineEndRequest",
+            "OrderSetRequest",
+            "DraftGetRequest",
+            "DraftSaveRequest",
+            "DraftResponse",
+            "PhotoListRequest",
+            "PhotoListResponse",
+            "PhotoSetRequest",
+            "CoverRangeRequest",
+            "CoverRangeResponse",
+            "ChangeSetRejectRequest",
         ];
         assert_eq!(
             live, pinned,

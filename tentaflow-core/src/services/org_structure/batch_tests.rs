@@ -3,7 +3,7 @@
 //! layer and are tested there.
 
 use super::batch::{self, Decision, Op};
-use super::tests::{day, Fixture};
+use super::tests::{add_user, day, Fixture, ORG};
 use super::*;
 
 fn new_unit(name: &str, from: i64) -> Op {
@@ -13,6 +13,7 @@ fn new_unit(name: &str, from: i64) -> Op {
         type_id: None,
         parent_unit_id: None,
         color: None,
+        short_name: None,
         valid_from: day(from),
         valid_to: None,
     })
@@ -115,4 +116,44 @@ fn one_refused_operation_is_reported_where_it_is_and_the_whole_batch_is_dropped(
     assert_eq!(units_in_db(&f), 1, "nothing was saved");
     assert_eq!(org_audit(&f).len(), before, "and nothing was audited");
     assert_eq!(existing.name, "Existing");
+}
+
+#[test]
+fn later_operations_reach_an_assignment_by_the_id_it_had_before_the_batch() {
+    let f = Fixture::new();
+    let unit = f.unit("Unit", None);
+    let position = f.position(&unit, "Position", None);
+    let user = add_user(&f.pool, ORG, "anna");
+    let held = f.assign_user(&position, &user, 1.0, None).unwrap().value;
+    let share = |share: f64| {
+        let id = held.id.clone();
+        move |_: &[Option<String>]| Op::AssignmentUpdate {
+            assignment_id: id.clone(),
+            patch: AssignmentPatch {
+                share: Some(share),
+                ..Default::default()
+            },
+            from: day(5),
+        }
+    };
+    let ran = run_ops(
+        &f,
+        true,
+        &[&share(0.5), &share(0.7), &|_| Op::AssignmentEnd {
+            assignment_id: held.id.clone(),
+            from: day(9),
+        }],
+        false,
+    );
+    assert!(ran.outcomes.iter().all(|o| o.is_ok()), "{:?}", ran.outcomes);
+    let share_on = |at: i64| {
+        list_assignments_at(&f.pool, f.ctx().org_id, day(at))
+            .unwrap()
+            .iter()
+            .map(|a| a.share)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(share_on(0), [1.0], "the time before the change stays");
+    assert_eq!(share_on(6), [0.7]);
+    assert!(share_on(9).is_empty());
 }

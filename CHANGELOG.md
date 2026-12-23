@@ -10,7 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 - Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
   jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
-  parowaniu (`SCHEMA_VERSION` 36). Zmiany dla niego czekają w kolejce do jego
+  parowaniu (`SCHEMA_VERSION` 37). Zmiany dla niego czekają w kolejce do jego
   aktualizacji.
 - Migracje v238 (`bus_topic_ack_guarantee`), v239 (`erasure_jobs`) i v240
   (`s3_cluster`). Bazę testową, która przeszła przez roboczą migrację 238
@@ -44,6 +44,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   przebiegu i własne polecenia widać jak dotąd. Pozostałą pracę trzeba zlecić
   ponownie, a potrzebne wyniki warto skopiować przed aktualizacją. Kontrolę
   skutków opisuje `docs/zgodnosc-c1-c2/wdrozenie.md`.
+- Migracja v251 (`org_structure_editor`) dodaje edytor struktury organizacyjnej:
+  stanowiska, zastępstwa, wersje robocze i archiwum struktury. v252
+  (`bpmn_task_people`) zapisuje, komu i dlaczego przypadło zadanie procesu,
+  a v253 (`app_form_records`) łączy procesy z formularzami aplikacji. Bazę
+  testową, która przeszła przez robocze migracje 245-247 o tych nazwach, trzeba
+  założyć od nowa.
 - Cztery czynności, które system zakłada w rejestrze przy tworzeniu organizacji,
   są teraz szkicami. Istniejące wpisy zostają bez zmian, a oba rejestry pokazują,
   których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
@@ -133,13 +139,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Paczka konfiguracji ma nowy format. Plik ze starszej wersji TentaFlow da się tu
   wczytać, ale starsza wersja nie przyjmie pliku zapisanego przez tę.
 - Model, przepływ i topik TentaBus są dostępne tylko dla tego, kto ma do nich
-  prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v253 (`previous_access`)
+  prawo. Wcześniej brak wpisu znaczył „wolno”. Migracja v256 (`previous_access`)
   zachowuje to, co działało: zakłada grupę „Dotychczasowy dostęp” z prawem do
   wszystkich modeli, aliasów, przepływów i topików i dodaje do niej wszystkie
   dotychczasowe konta. Nowe konto i nowy dodatek nie dostają żadnego z tych
   praw, dopóki administrator ich nie nada, na przykład wybierając osobie gotową
   rolę. Aby ograniczyć dostęp, nadaj osobom z tej grupy role albo usuń jej wpisy.
-- Migracja v255 (`ready_roles`) zakłada gotowe role: analityk, badacz, operator
+- Migracja v258 (`ready_roles`) zakłada gotowe role: analityk, badacz, operator
   biobanku i audytor. Dotychczasowe konta nie dostają roli i zachowują dostęp
   przez grupę „Dotychczasowy dostęp”, także do modułów, które wcześniej
   wpuszczały każdego (Projekty, ML Studio, Bot spotkań i inne). Moduł
@@ -179,6 +185,25 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   zmieniło.
 - Serwer nie pobiera już przy starcie pliku z github.com, z którego nic nie
   korzystało. Bot spotkań dostaje swój model wykrywania mowy przy wdrożeniu.
+
+### Procesy, przepływy i struktura firmy
+
+- Edytor przepływów i procesów BPMN ma nowy, wspólny wygląd: panel klocków
+  z wyszukiwarką, karty bloków z najważniejszymi ustawieniami, linie, które
+  omijają bloki, próbę procesu bez publikowania i pełną obsługę na telefonie.
+- Strukturę organizacyjną rysuje się na schemacie: działy, stanowiska, osoby
+  i zastępstwa. Zmiany powstają w wersji roboczej, a wcześniejsze struktury
+  zostają w archiwum. Schemat można wyeksportować.
+- Zadanie procesu może trafić do osoby wynikającej ze struktury, na przykład do
+  kierownika zgłaszającego albo do stanowiska w dziale. Kto i od jakiej kwoty
+  zatwierdza, ustawia się wyłącznie w zadaniu procesu.
+- „Moja praca” zbiera zadania człowieka ze wszystkich procesów: decyzje,
+  formularze i zatwierdzanie dokumentów.
+- Proces może sterować formularzem aplikacji: które pola są widoczne, wymagane
+  i do zmiany na danym etapie oraz kto może je zmienić. Aplikacja opisuje swoje
+  formularze w manifeście, więc działa to dla każdego dodatku.
+- Kontakty sprawdzają firmę w rejestrach i podpowiadają istniejące wpisy, zanim
+  powstanie nowy.
 
 ### Czat i Zdarzenia
 

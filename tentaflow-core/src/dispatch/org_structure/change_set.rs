@@ -28,6 +28,7 @@ use crate::services::org_structure as svc;
 use crate::services::org_structure::change_set::{self as cs, ChangeSetError as CE};
 use crate::services::org_structure::history::{DiffContext, Privacy};
 use crate::services::org_structure::OrgStructureError as E;
+use crate::services::rbac::OrgContext;
 
 pub(super) async fn dispatch(
     ctx: &HandlerContext,
@@ -41,10 +42,22 @@ pub(super) async fn dispatch(
             name,
             effective_date,
             ops,
-        } => save(ctx, id.as_deref(), name, effective_date, ops).await?,
+            note,
+        } => {
+            save(
+                ctx,
+                id.as_deref(),
+                name,
+                effective_date,
+                note.as_deref(),
+                ops,
+            )
+            .await?
+        }
         P::ChangeSetSubmitRequest { id } => submit(ctx, id).await?,
         P::ChangeSetApproveRequest { id } => approve(ctx, id).await?,
         P::ChangeSetWithdrawRequest { id } => withdraw(ctx, id)?,
+        P::ChangeSetRejectRequest { id, reason } => reject(ctx, id, reason)?,
         P::ChangeSetPreviewRequest { id, unit_id } => preview(ctx, id, unit_id).await?,
         _ => return Err(ProtocolError::bad_request("not a change set request")),
     };
@@ -80,10 +93,12 @@ fn to_wire(set: &cs::ChangeSet, with_ops: bool) -> Result<OrgChangeSet, Protocol
         } else {
             Vec::new()
         },
+        note: set.note.clone(),
+        reject_reason: set.reject_reason.clone(),
     })
 }
 
-fn error_of(e: &CE) -> wire::OrgOpError {
+pub(super) fn error_of(e: &CE) -> wire::OrgOpError {
     match e {
         CE::Org(inner) => op_error(inner),
         CE::NotFound(id) | CE::State { id, .. } => wire::OrgOpError {
@@ -265,6 +280,7 @@ async fn save(
     id: Option<&str>,
     name: &str,
     effective_date: &str,
+    note: Option<&str>,
     ops: &[wire::OrgWriteOp],
 ) -> Result<P, ProtocolError> {
     let org = require_admin(ctx)?;
@@ -285,7 +301,16 @@ async fn save(
     }
     let payload = serde_json::to_string(ops)
         .map_err(|e| db_error(format!("operations cannot be stored: {e}")))?;
-    let saved = match cs::save(&ctx.state.db, &org_id, &actor, id, name, day, &payload) {
+    let saved = match cs::save(
+        &ctx.state.db,
+        &org_id,
+        &actor,
+        id,
+        name,
+        day,
+        note,
+        &payload,
+    ) {
         Ok(saved) => saved,
         Err(e) => return refused(ctx, &org_id, id.unwrap_or_default(), &e),
     };
@@ -457,18 +482,31 @@ async fn approve(ctx: &HandlerContext, id: &str) -> Result<P, ProtocolError> {
 
 fn withdraw(ctx: &HandlerContext, id: &str) -> Result<P, ProtocolError> {
     let org = require_admin(ctx)?;
-    match cs::withdraw(&ctx.state.db, &org.org_id, &org.user_id, id) {
-        Ok(withdrawn) => {
-            publish(
-                ctx,
-                org,
-                "org.change_set_withdrawn",
-                json!({ "change_set_id": withdrawn.id }),
-            );
+    let done = cs::withdraw(&ctx.state.db, &org.org_id, &org.user_id, id);
+    taken_off(ctx, org, id, "org.change_set_withdrawn", done)
+}
+
+fn reject(ctx: &HandlerContext, id: &str, reason: &str) -> Result<P, ProtocolError> {
+    let org = require_admin(ctx)?;
+    let done = cs::reject(&ctx.state.db, &org.org_id, &org.user_id, id, reason);
+    taken_off(ctx, org, id, "org.change_set_rejected", done)
+}
+
+/// The answer once a plan no longer waits: withdrawn, or sent back to its author.
+fn taken_off(
+    ctx: &HandlerContext,
+    org: &OrgContext,
+    id: &str,
+    event: &str,
+    done: cs::Result<cs::ChangeSet>,
+) -> Result<P, ProtocolError> {
+    match done {
+        Ok(set) => {
+            publish(ctx, org, event, json!({ "change_set_id": set.id }));
             Ok(P::ChangeSetResponse {
                 ok: true,
                 error: None,
-                change_set: Some(to_wire(&withdrawn, false)?),
+                change_set: Some(to_wire(&set, false)?),
                 valid: false,
                 results: Vec::new(),
                 warnings: Vec::new(),
@@ -509,17 +547,28 @@ async fn preview(
     // Only a plan that is still a document can be tried; an applied one is
     // already in the structure and a withdrawn one never will be.
     if !matches!(set.state, cs::State::Draft | cs::State::Pending) {
-        let live = view_on(ctx, &org_id, Some(set.effective_date))?;
+        let applied = set.state == cs::State::Applied;
+        // The operations of an applied plan are in the structure from its day on, so what it changed
+        // is the difference to the day before.
+        let before = match set.effective_date.pred_opt() {
+            Some(day) if applied => day,
+            _ => set.effective_date,
+        };
+        let live = view_on(ctx, &org_id, Some(before))?;
+        let preview = match applied {
+            true => Some(view_on(ctx, &org_id, Some(set.effective_date))?),
+            false => None,
+        };
         return Ok(P::ChangeSetPreviewResponse {
             ok: true,
             error: None,
             change_set: Some(to_wire(&set, true)?),
-            valid: set.state == cs::State::Applied,
+            valid: applied,
             results: Vec::new(),
             warnings: Vec::new(),
             at: effective,
-            live: Some(live.clone()),
-            preview: (set.state == cs::State::Applied).then_some(live),
+            live: Some(live),
+            preview,
             items: Vec::new(),
         });
     }

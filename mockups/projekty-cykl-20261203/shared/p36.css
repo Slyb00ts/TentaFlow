@@ -1,4 +1,4 @@
-/* ===== File: p36.css - P36 Sprzedaż: Na dziś, Lejek, Akceptacje, Prognoza ===== */
+/* ===== File: p36.css - P36 Sprzedaż: Na dziś, Lejek, Zgody, Prognoza ===== */
 /* Stage colours follow the TentaQuant tier palette (blue, violet, pink, amber, green); they are defined in pj.css as
    --s-* because Szanse and Oferty use them too. Motion: one entry per render, off under prefers-reduced-motion. */
 @property --l { syntax: '<number>'; inherits: true; initial-value: 0; }
@@ -10,6 +10,7 @@
 .p36-nudge .cell-ico .icon { color: var(--info); } .p36-nudge.is-warn .cell-ico .icon { color: var(--warning); } .p36-nudge.is-bad .cell-ico .icon { color: var(--danger); }
 .p36-nudge-go .icon { width: 14px; height: 14px; color: var(--agent); }
 .p36-stack { min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 12px; }
+.p36-stack.has-tasks { grid-template-rows: fit-content(45%) minmax(0, 1fr); }
 .p36-note { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
 .p36-note .icon { width: 14px; height: 14px; flex-shrink: 0; }
 .p36-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 22%, transparent); flex-shrink: 0; }

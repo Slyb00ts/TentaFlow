@@ -104,7 +104,6 @@ test('the block panel of a flow keeps what the form changes', async () => {
   assert.equal(root.querySelector('[data-call="error_as_result"]'), null, 'a flow has the error port');
   change(root.querySelector('[data-call="path"]'), '/stan');
   assert.equal(node.config.path, '/stan');
-  assert.match(root.querySelector('.fb-config-preview').textContent, /\/stan/);
 });
 
 test('a process step may take a failed call as its result', async () => {

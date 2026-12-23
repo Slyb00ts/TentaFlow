@@ -541,6 +541,53 @@ pub fn person_cover(
     })
 }
 
+/// The longest period `cover_between` answers for.
+const MAX_COVER_DAYS: i64 = 100;
+
+/// Absences and covers that touch a period, see `cover_between`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverBetween {
+    pub today: NaiveDate,
+    pub absences: Vec<Absence>,
+    pub deputies: Vec<Deputy>,
+}
+
+/// Everybody's absences and covers in `[from, to)` as `viewer` may see them. The right to the dates is
+/// judged on today's structure; an entry whose dates the viewer may not see is left out altogether,
+/// because its place in a calendar is its dates.
+pub fn cover_between(
+    pool: &DbPool,
+    org_id: &str,
+    viewer: &str,
+    viewer_is_admin: bool,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<CoverBetween> {
+    if to <= from || (to - from).num_days() > MAX_COVER_DAYS {
+        return Err(E::InvalidValue {
+            field: "to",
+            reason: format!("a period of 1 to {MAX_COVER_DAYS} days is expected"),
+        });
+    }
+    let conn = pool.read().map_err(|e| E::Db(e.to_string()))?;
+    let today = validate::today_in_zone(&timezone_of(&conn, org_id)?)?;
+    let snap = Snapshot::load(&conn, org_id, today)?;
+    let may_see = dates_visible(&snap, None, viewer, viewer_is_admin);
+    let (from, to) = (validate::format_date(from), validate::format_date(to));
+    let period = [org_id, from.as_str(), to.as_str()];
+    let touching = "org_id = ?1 AND valid_from < ?3 AND (valid_to IS NULL OR valid_to > ?2) \
+                    ORDER BY valid_from, id";
+    let mut absences = availability::absences_where(&conn, touching, period)?;
+    absences.retain(|a| may_see(&a.user_id));
+    let mut deputies = availability::deputies_where(&conn, touching, period)?;
+    deputies.retain(|d| may_see(&d.user_id) || d.deputy_user_id == viewer);
+    Ok(CoverBetween {
+        today,
+        absences,
+        deputies,
+    })
+}
+
 /// A person who may see something of the subject: the strongest rule and every
 /// kind they may see.
 #[derive(Debug, Clone, PartialEq, Eq)]

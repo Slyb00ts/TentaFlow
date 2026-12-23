@@ -42,6 +42,323 @@ pub struct ProcessModel {
     pub collaboration: Option<ProcessCollaboration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data_stores: Vec<ProcessDataStore>,
+    /// The process's own form fields, shared by every body of the model.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<ProcessFieldSpec>,
+    /// The application form this process steers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<ProcessApplication>,
+}
+
+/// The form of an application steered by the process. The sections and buttons
+/// are the application's; what each person sees of them is said here and in the
+/// tasks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessApplication {
+    pub addon_id: String,
+    pub form_id: String,
+    /// Rules for whoever started the case and has no task in it now.
+    #[serde(default)]
+    pub author: ProcessBystander,
+    /// Rules for everybody else who may open the record.
+    #[serde(default)]
+    pub others: ProcessBystander,
+    /// The stage of the record from the moment the case reaches a step.
+    #[serde(default)]
+    pub stages: Vec<ProcessStageAt>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessBystander {
+    /// Sections never shown.
+    #[serde(default)]
+    pub hidden: Vec<String>,
+    /// Sections shown only while a condition holds.
+    #[serde(default)]
+    pub when: Vec<ProcessSectionWhen>,
+    /// Fields that stay editable outside a task.
+    #[serde(default)]
+    pub edit: Vec<ProcessFieldGrant>,
+    #[serde(default)]
+    pub actions_off: Vec<String>,
+    #[serde(default)]
+    pub actions_when: Vec<ProcessActionWhen>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessSectionWhen {
+    pub section: String,
+    pub when: ProcessCaseCondition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessFieldGrant {
+    pub field_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<ProcessCaseCondition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessActionWhen {
+    pub action: String,
+    pub when: ProcessCaseCondition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessStageAt {
+    pub node_id: String,
+    pub stage: String,
+}
+
+/// What a part of the form depends on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ProcessCaseCondition {
+    /// An empty field meets neither form.
+    Field {
+        field_id: String,
+        equals: String,
+        #[serde(default)]
+        negate: bool,
+    },
+    /// Whether the case has already left the step.
+    Step { node_id: String, done: bool },
+}
+
+/// A field a person fills in or reads in a task. Its value lives in the process
+/// variable `id`: `Date` is `YYYY-MM-DD`, `People` a list of user ids, `Unit` a
+/// unit id, `Amount` and `Number` a number, `YesNo` a boolean, `Files` a list of
+/// `{id, name, size}`, the rest text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessFieldSpec {
+    pub id: String,
+    pub name: String,
+    pub kind: ProcessFieldKind,
+    /// The choices of a `Choice` field, in the order that decides which of two
+    /// answers goes further.
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// Heading the field is shown under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Section of the application form the field belongs to; absent for a field
+    /// of the process itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessFieldKind {
+    Text,
+    LongText,
+    Number,
+    Amount,
+    Date,
+    Choice,
+    YesNo,
+    People,
+    Unit,
+    Files,
+}
+
+/// What a user task asks of people: who does it, what they see and fill in,
+/// how they finish it and by when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskWork {
+    #[serde(default)]
+    pub instructions: String,
+    pub who: ProcessTaskWho,
+    /// Fields shown to the person, by id, on top of the form.
+    #[serde(default)]
+    pub sees: Vec<String>,
+    /// Sections of the application form shown to the person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<ProcessTaskSection>,
+    #[serde(default)]
+    pub form: Vec<ProcessTaskFormField>,
+    #[serde(default)]
+    pub outcomes: Vec<ProcessTaskOutcome>,
+    /// The process variable that receives the id of the chosen outcome.
+    pub outcome_variable: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<ProcessTaskDue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskSection {
+    pub section: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<ProcessCaseCondition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskWho {
+    pub rule: ProcessPeopleRule,
+    /// With it the rule comes from the first step the amount fits in and
+    /// `rule` is not used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<ProcessTaskAmount>,
+    #[serde(default)]
+    pub many: ProcessTaskMany,
+    #[serde(default)]
+    pub agree: ProcessTaskAgree,
+    /// Whoever started the case may not do the task, not even as a deputy.
+    #[serde(default)]
+    pub not_starter: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskAmount {
+    pub field_id: String,
+    /// Rising limits; the last step has none.
+    pub steps: Vec<ProcessTaskAmountStep>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskAmountStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_to: Option<f64>,
+    pub rule: ProcessPeopleRule,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ProcessPeopleRule {
+    UnitHead { unit: ProcessUnitSource },
+    RoleInUnit { role_id: String, unit: ProcessUnitSource },
+    StarterManager,
+    Starter,
+    PeopleField { field_id: String },
+    Person { user_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ProcessUnitSource {
+    Fixed {
+        unit_id: String,
+    },
+    Field {
+        field_id: String,
+    },
+    /// The starter's unit or, with a type, the nearest unit of that type from
+    /// it upwards.
+    StarterUnit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        type_id: Option<String>,
+    },
+}
+
+/// What happens when the rule finds several people.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ProcessTaskMany {
+    /// Offered to all; whoever takes it does it.
+    #[default]
+    First,
+    /// Everybody answers and the answers are merged.
+    Everyone,
+    /// Their superior picks one of them.
+    HeadAssigns,
+}
+
+/// The outcome of a task everybody answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ProcessTaskAgree {
+    #[default]
+    StrictestWins,
+    Majority,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskFormField {
+    pub field_id: String,
+    pub mode: ProcessTaskFieldMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<ProcessTaskFieldWhen>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessTaskFieldMode {
+    Required,
+    Optional,
+    RequiredWhen,
+    ReadOnly,
+}
+
+/// Condition of a `RequiredWhen` field. An empty field meets neither form.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskFieldWhen {
+    pub field_id: String,
+    pub equals: String,
+    #[serde(default)]
+    pub negate: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskOutcome {
+    pub id: String,
+    pub label: String,
+    pub tone: ProcessTaskTone,
+    #[serde(default)]
+    pub requires_note: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessTaskTone {
+    Ok,
+    Warn,
+    Bad,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessTaskDue {
+    pub basis: ProcessTaskDueBasis,
+    /// Working days before the deadline; 0 = no reminder.
+    #[serde(default)]
+    pub remind_days_before: u32,
+    /// Working days after the deadline; absent = the task never goes higher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalate_after_days: Option<u32>,
+    #[serde(default)]
+    pub escalate_to: ProcessTaskEscalateTo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum ProcessTaskDueBasis {
+    AfterStart { amount: u32, unit: ProcessTaskDueUnit },
+    BeforeField { field_id: String, working_days: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessTaskDueUnit {
+    WorkingDays,
+    WorkingHours,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ProcessTaskEscalateTo {
+    #[default]
+    Manager,
+    ProcessOwner,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -626,6 +943,10 @@ pub enum ProcessNodeKind {
     UserTask {
         assignee_user_id: Option<String>,
         output_mapping: BTreeMap<String, String>,
+        /// People, form and deadline; without it the task is the assignee's
+        /// (or the initiator's) alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        work: Option<ProcessTaskWork>,
     },
     ServiceTask {
         flow_id: String,
@@ -1135,6 +1456,19 @@ pub struct ProcessDefinitionSummary {
     pub archived: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar_pin_state: Option<ProcessCalendarPinState>,
+    /// Only the rows of a definition list carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<ProcessDefinitionActivity>,
+}
+
+/// What a list says about a definition beside its own row.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessDefinitionActivity {
+    pub published_at_ms: Option<i64>,
+    /// The draft differs from the version in force; false before the first publication.
+    pub changed_since_publish: bool,
+    /// Cases of every person and version that have not ended.
+    pub open_instances: u32,
 }
 
 impl From<&ProcessDefinition> for ProcessDefinitionSummary {
@@ -1148,6 +1482,7 @@ impl From<&ProcessDefinition> for ProcessDefinitionSummary {
             published_version: value.published_version,
             archived: value.archived,
             calendar_pin_state: value.calendar_pin_state.clone(),
+            activity: None,
         }
     }
 }
@@ -1178,6 +1513,9 @@ pub struct ProcessVersion {
     pub published_at_ms: i64,
     pub published_by: String,
     pub model_sha256: String,
+    /// What the author said changed; empty for a version published before notes existed.
+    #[serde(default)]
+    pub note: String,
     pub service_flows: Vec<PinnedFlowInfo>,
     pub call_activities: Vec<ProcessCallPinInfo>,
 }
@@ -1189,6 +1527,8 @@ pub struct ProcessVersionSummary {
     pub published_at_ms: i64,
     pub published_by: String,
     pub model_sha256: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 impl From<&ProcessVersion> for ProcessVersionSummary {
@@ -1199,6 +1539,7 @@ impl From<&ProcessVersion> for ProcessVersionSummary {
             published_at_ms: value.published_at_ms,
             published_by: value.published_by.clone(),
             model_sha256: value.model_sha256.clone(),
+            note: value.note.clone(),
         }
     }
 }
@@ -1303,6 +1644,99 @@ pub struct ProcessUserTask {
     pub instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub activity_inputs: Vec<ProcessUserTaskInput>,
+    /// Present for a task whose step has `work` settings, as this reader may
+    /// see it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<ProcessUserTaskWork>,
+}
+
+/// A task of a step with `work` settings, for one reader.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ProcessUserTaskWork {
+    pub instructions: String,
+    pub sees: Vec<ProcessTaskFieldValue>,
+    /// Sections of the application form shown in this task; their fields are in
+    /// `sees`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<String>,
+    pub form: Vec<ProcessTaskFormValue>,
+    pub outcomes: Vec<ProcessTaskOutcome>,
+    pub many: ProcessTaskMany,
+    pub people: Vec<ProcessTaskPerson>,
+    pub can_take: bool,
+    pub can_release: bool,
+    pub can_assign: bool,
+    /// Whom the reader may name; empty unless `can_assign`.
+    pub assignable: Vec<ProcessOptionUser>,
+    pub unassigned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalate_at_ms: Option<i64>,
+    pub log: Vec<ProcessTaskLogEntry>,
+    /// What the step that led here was answered with, when a note came with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<ProcessTaskBefore>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessTaskBefore {
+    pub step: String,
+    pub outcome: String,
+    pub names: Vec<String>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessTaskFieldValue {
+    pub field: ProcessFieldSpec,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessTaskFormValue {
+    pub field: ProcessFieldSpec,
+    pub mode: ProcessTaskFieldMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<ProcessTaskFieldWhen>,
+    pub value: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessTaskPerson {
+    pub user_id: String,
+    pub name: String,
+    pub state: ProcessTaskPersonState,
+    /// Whose place the person takes, as a deputy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covering_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at_ms: Option<i64>,
+    /// Added because nobody answered in time.
+    pub escalated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessTaskPersonState {
+    Offered,
+    Working,
+    Done,
+    /// Gave the task back, or somebody else finished it.
+    Released,
+}
+
+/// One line of a task's history: a code and its data, worded by the client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessTaskLogEntry {
+    pub at_ms: i64,
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    pub data: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1316,6 +1750,11 @@ pub struct ProcessUserTaskSummary {
     pub revision: u64,
     pub can_complete: bool,
     pub scope_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at_ms: Option<i64>,
+    /// Nobody can do the task until somebody is named.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unassigned: bool,
 }
 
 impl From<&ProcessUserTask> for ProcessUserTaskSummary {
@@ -1330,6 +1769,8 @@ impl From<&ProcessUserTask> for ProcessUserTaskSummary {
             revision: value.revision,
             can_complete: value.can_complete,
             scope_id: value.scope_id.clone(),
+            due_at_ms: value.work.as_ref().and_then(|work| work.due_at_ms),
+            unassigned: value.work.as_ref().is_some_and(|work| work.unassigned),
         }
     }
 }
@@ -1948,6 +2389,20 @@ pub struct ProcessInstanceSummary {
     pub process_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<ProcessInstanceAccess>,
+    /// Where an open case stands. Only the rows of an instance list carry it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<ProcessInstanceStep>,
+}
+
+/// One step an open case waits at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessInstanceStep {
+    pub node_id: String,
+    pub name: String,
+    /// Display names of the people it waits for; empty for an automatic step
+    /// and for a task nobody holds.
+    pub people: Vec<String>,
+    pub due_at_ms: Option<i64>,
 }
 
 impl From<&ProcessInstance> for ProcessInstanceSummary {
@@ -1966,6 +2421,7 @@ impl From<&ProcessInstance> for ProcessInstanceSummary {
             can_retry: value.can_retry,
             process_id: value.process_id.clone(),
             access: value.access,
+            steps: Vec::new(),
         }
     }
 }
@@ -2415,6 +2871,378 @@ pub struct ProcessInstanceTokens {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessOrgUnitOption {
+    pub unit_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_unit_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessOrgRoleOption {
+    pub role_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessOrgUnitTypeOption {
+    pub type_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessPreviewPerson {
+    pub user_id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covering_name: Option<String>,
+}
+
+/// One step of the search for a person, as a code the client words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessPreviewReason {
+    pub ok: bool,
+    pub code: String,
+    #[serde(default)]
+    pub params: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessTaskListScope {
+    /// Open tasks the caller has a part in.
+    Mine,
+    /// Open tasks nobody can do: of the caller's processes and, for an
+    /// administrator, of the whole organization.
+    Unassigned,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessTaskRow {
+    pub instance_id: String,
+    pub instance_revision: u64,
+    pub user_task_id: String,
+    pub node_id: String,
+    pub name: String,
+    pub kind: ProcessUserTaskKind,
+    pub definition_id: String,
+    pub definition_name: String,
+    pub starter_name: String,
+    pub created_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at_ms: Option<i64>,
+    pub overdue: bool,
+    pub unassigned: bool,
+    /// The task has the settings of a human task (people, form, answers); without
+    /// them it is answered in the window of its case.
+    #[serde(default)]
+    pub has_form: bool,
+    /// Name of the person who has the task now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_by: Option<String>,
+    /// Several people may do the task and none of them has taken it.
+    #[serde(default)]
+    pub up_for_grabs: bool,
+    /// The application record the case is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record: Option<ProcessRecordRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub record_title: Option<String>,
+}
+
+/// One record of an application form.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProcessRecordRef {
+    pub addon_id: String,
+    pub form_id: String,
+    pub record_id: String,
+}
+
+/// A form an installed addon declares, with names in the reader's language.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessFormSpec {
+    pub addon_id: String,
+    pub addon_name: String,
+    pub form_id: String,
+    pub name: String,
+    pub plural: String,
+    /// What the button that adds a record says.
+    pub create_label: String,
+    pub icon: String,
+    pub title_field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount_field: Option<String>,
+    /// The case starts with the record, not from a button on it.
+    pub starts_on_create: bool,
+    pub columns: Vec<String>,
+    pub create: Vec<String>,
+    pub sections: Vec<ProcessFormSection>,
+    pub fields: Vec<ProcessFieldSpec>,
+    /// Text fields that suggest values from another addon.
+    pub lookups: Vec<String>,
+    pub stages: Vec<ProcessFormStage>,
+    /// Buttons that end the case, each with its own wording.
+    pub actions: Vec<ProcessFormAction>,
+    /// Choices whose shown text differs from the stored one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub option_names: BTreeMap<String, String>,
+    /// The process that runs for its records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bound: Option<ProcessFormCandidate>,
+    /// Published processes that steer this form; only for an administrator.
+    #[serde(default)]
+    pub candidates: Vec<ProcessFormCandidate>,
+    /// The reader may create a record.
+    pub can_create: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessFormCandidate {
+    pub definition_id: String,
+    pub name: String,
+    pub version: u32,
+    pub owner_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessFormSection {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    /// The section carries the comments of the record.
+    pub comments: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessFormStage {
+    pub id: String,
+    pub name: String,
+    pub tone: ProcessFormTone,
+    /// The record is finished in this stage.
+    pub closed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProcessFormTone {
+    #[default]
+    Muted,
+    Info,
+    Ok,
+    Warn,
+    Bad,
+    Accent,
+    Pink,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessFormAction {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessRecordFilter {
+    Open,
+    /// Records waiting for the reader.
+    ForMe,
+    /// Records the reader created.
+    Mine,
+    Closed,
+    All,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessRecordStatus {
+    /// No process runs for the form; the record is an ordinary card.
+    Plain,
+    /// The case has not been started yet.
+    Ready,
+    Running,
+    /// The case stopped on an error the process owner must solve.
+    Halted,
+    Completed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessRecordRow {
+    pub record_id: String,
+    pub title: String,
+    pub subtitle: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    pub status: ProcessRecordStatus,
+    pub author_user_id: String,
+    pub author_name: String,
+    /// Steps open now.
+    pub steps: Vec<String>,
+    /// The steps of the record's page in their order, without what they say.
+    pub path: Vec<ProcessRecordStepState>,
+    pub waiting_for: Vec<String>,
+    /// Something waits for the reader.
+    pub for_me: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_at_ms: Option<i64>,
+    /// Absent when the reader may not see the amount.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<f64>,
+    /// Values of the list's columns the reader may see, by field id.
+    pub values: Value,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessRecordStageSum {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    pub count: u32,
+    pub amount: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessRecordStepState {
+    Done,
+    Current,
+    Ahead,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessRecordStep {
+    pub node_id: String,
+    pub name: String,
+    pub state: ProcessRecordStepState,
+    pub people: Vec<ProcessOptionUser>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessRecordField {
+    pub field: ProcessFieldSpec,
+    pub value: Value,
+    /// The reader may change it now.
+    pub editable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessRecordSection {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    pub comments: bool,
+    pub fields: Vec<ProcessRecordField>,
+}
+
+/// A section that shows up once the case leaves a step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessRecordLater {
+    pub section: String,
+    pub icon: String,
+    pub step: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessRecordComment {
+    pub comment_id: String,
+    pub user_id: String,
+    pub name: String,
+    pub at_ms: i64,
+    pub text: String,
+    pub own: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessRecordLogEntry {
+    pub at_ms: i64,
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub data: Value,
+}
+
+/// A record as one reader may see it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProcessRecordView {
+    pub record: ProcessRecordRef,
+    pub revision: u64,
+    pub form: ProcessFormSpec,
+    pub title: String,
+    pub subtitle: String,
+    pub author: ProcessOptionUser,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub status: ProcessRecordStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_name: Option<String>,
+    /// The case of the record, for the requests about its tasks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance_id: Option<String>,
+    /// The reader sees the record itself, not only a task of its case.
+    pub full: bool,
+    pub can_start: bool,
+    pub can_comment: bool,
+    pub steps: Vec<ProcessRecordStep>,
+    /// Open tasks the reader has a part in.
+    pub tasks: Vec<ProcessUserTask>,
+    /// Open tasks of other people.
+    pub waiting: Vec<ProcessUserTask>,
+    pub sections: Vec<ProcessRecordSection>,
+    pub later: Vec<ProcessRecordLater>,
+    pub comments: Vec<ProcessRecordComment>,
+    pub actions: Vec<String>,
+    pub log: Vec<ProcessRecordLogEntry>,
+    /// Display names of the people and units the values name.
+    pub names: BTreeMap<String, String>,
+    /// The position of each person of the open tasks, by user id.
+    pub positions: BTreeMap<String, String>,
+    /// Where the files the reader sees came from.
+    pub files: Vec<ProcessRecordFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessRecordFile {
+    pub id: String,
+    pub added_by: String,
+    pub added_at_ms: i64,
+}
+
+/// What a request about a record points at. A person who has only a task of the
+/// case names the task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessRecordTarget {
+    Record(ProcessRecordRef),
+    Task {
+        instance_id: String,
+        user_task_id: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessFileRef {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessLookupItem {
+    pub value: String,
+    pub hint: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ProcessPayload {
     OptionsRequest {},
     OptionsResponse {
@@ -2460,6 +3288,8 @@ pub enum ProcessPayload {
         expected_revision: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repin_calendar: Option<bool>,
+        /// One sentence for the version history.
+        note: String,
     },
     DefinitionPublishResponse {
         definition: ProcessDefinitionSummary,
@@ -2531,7 +3361,7 @@ pub enum ProcessPayload {
         status: Option<ProcessInstanceStatus>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         has_incident: Option<bool>,
-        /// Absent means `Mine`.
+        /// Absent means every instance the caller may read.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<ProcessInstanceListScope>,
     },
@@ -2666,7 +3496,9 @@ pub enum ProcessPayload {
     },
     SimulationStartRequest {
         definition_id: String,
-        version: u32,
+        /// Absent = the saved draft; otherwise the version in force.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u32>,
         selected_process_id: String,
         start_node_id: String,
         variables: Value,
@@ -2780,6 +3612,212 @@ pub enum ProcessPayload {
         model: ProcessModel,
         structure_only: bool,
     },
+    /// What the rules of a task may point at: units, roles, unit types, people.
+    PeopleOptionsRequest {},
+    PeopleOptionsResponse {
+        units: Vec<ProcessOrgUnitOption>,
+        roles: Vec<ProcessOrgRoleOption>,
+        unit_types: Vec<ProcessOrgUnitTypeOption>,
+        users: Vec<ProcessOptionUser>,
+    },
+    /// Who would get the task if it opened now, and why.
+    TaskPeoplePreviewRequest {
+        work: ProcessTaskWork,
+        fields: Vec<ProcessFieldSpec>,
+        variables: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        starter_user_id: Option<String>,
+        #[serde(default)]
+        away_user_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        calendar: Option<ProcessWorkCalendar>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timezone: Option<String>,
+    },
+    TaskPeoplePreviewResponse {
+        people: Vec<ProcessPreviewPerson>,
+        /// Who picks one of `people`, when their superior does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chooser: Option<ProcessPreviewPerson>,
+        /// Who it would be without the first person.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        next: Option<ProcessPreviewPerson>,
+        /// Index of the amount step that decided.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matched_step: Option<u32>,
+        trace: Vec<ProcessPreviewReason>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due_at_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remind_at_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        escalate_at_ms: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        escalate_to: Option<ProcessPreviewPerson>,
+    },
+    TaskListRequest {
+        scope: ProcessTaskListScope,
+        offset: u32,
+        limit: u32,
+    },
+    TaskListResponse {
+        tasks: Vec<ProcessTaskRow>,
+        total: u32,
+        has_more: bool,
+    },
+    TaskTakeRequest {
+        command_id: String,
+        instance_id: String,
+        user_task_id: String,
+    },
+    TaskReleaseRequest {
+        command_id: String,
+        instance_id: String,
+        user_task_id: String,
+    },
+    TaskAssignRequest {
+        command_id: String,
+        instance_id: String,
+        user_task_id: String,
+        user_id: String,
+    },
+    /// The task after it was taken, given back or assigned, as the caller sees
+    /// it.
+    TaskPeopleResponse {
+        task: ProcessUserTask,
+    },
+    /// The forms of installed addons.
+    FormListRequest {
+        locale: String,
+    },
+    FormListResponse {
+        forms: Vec<ProcessFormSpec>,
+    },
+    /// Which published process runs for the records of a form; none = the
+    /// records are ordinary cards. For an administrator.
+    FormBindingSetRequest {
+        locale: String,
+        addon_id: String,
+        form_id: String,
+        #[serde(default)]
+        definition_id: Option<String>,
+    },
+    FormBindingSetResponse {
+        form: ProcessFormSpec,
+    },
+    RecordListRequest {
+        addon_id: String,
+        form_id: String,
+        filter: ProcessRecordFilter,
+        #[serde(default)]
+        search: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<String>,
+        offset: u32,
+        limit: u32,
+    },
+    RecordListResponse {
+        rows: Vec<ProcessRecordRow>,
+        total: u32,
+        has_more: bool,
+        /// Over every record the filter and the search let through.
+        stages: Vec<ProcessRecordStageSum>,
+        for_me: u32,
+    },
+    RecordGetRequest {
+        locale: String,
+        target: ProcessRecordTarget,
+        /// Answers without the record when it is still at this revision.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        if_revision: Option<u64>,
+    },
+    RecordCreateRequest {
+        command_id: String,
+        locale: String,
+        addon_id: String,
+        form_id: String,
+        values: Value,
+    },
+    RecordStartRequest {
+        command_id: String,
+        locale: String,
+        record: ProcessRecordRef,
+    },
+    /// Fields changed outside a task. Only the fields that changed are sent.
+    RecordEditRequest {
+        locale: String,
+        record: ProcessRecordRef,
+        values: Value,
+    },
+    RecordCommentAddRequest {
+        locale: String,
+        target: ProcessRecordTarget,
+        text: String,
+    },
+    RecordCommentRemoveRequest {
+        locale: String,
+        target: ProcessRecordTarget,
+        comment_id: String,
+    },
+    RecordActionRequest {
+        command_id: String,
+        locale: String,
+        record: ProcessRecordRef,
+        action_id: String,
+        note: String,
+    },
+    /// Reminds the people an open task waits for. At most once an hour a task.
+    RecordRemindRequest {
+        locale: String,
+        record: ProcessRecordRef,
+        user_task_id: String,
+    },
+    /// Finishes a task of a record. Unlike `UserTaskCompleteRequest` it names no
+    /// revision: a comment or an edit made meanwhile must not refuse the answer.
+    RecordTaskCompleteRequest {
+        command_id: String,
+        locale: String,
+        instance_id: String,
+        user_task_id: String,
+        outputs: Value,
+    },
+    /// The record after a request, or nothing when it did not change
+    /// (`if_revision`) or the reader no longer has a ground to see it.
+    RecordResponse {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        record: Option<ProcessRecordView>,
+        not_modified: bool,
+    },
+    /// Turns a finished upload of the caller into a file a `Files` field may
+    /// name. Until a value names it, only the caller may use it.
+    RecordFileAddRequest {
+        upload_id: String,
+        name: String,
+    },
+    RecordFileAddResponse {
+        file: ProcessFileRef,
+    },
+    RecordFileReadRequest {
+        target: ProcessRecordTarget,
+        file_id: String,
+        offset: u64,
+    },
+    RecordFileReadResponse {
+        name: String,
+        size: u64,
+        #[serde(with = "serde_bytes")]
+        bytes: Vec<u8>,
+    },
+    /// Suggestions for a text field with a lookup.
+    RecordLookupRequest {
+        addon_id: String,
+        form_id: String,
+        field_id: String,
+        query: String,
+    },
+    RecordLookupResponse {
+        items: Vec<ProcessLookupItem>,
+    },
 }
 
 #[cfg(test)]
@@ -2799,6 +3837,11 @@ mod tests {
                     published_version: Some(1),
                     archived: false,
                     calendar_pin_state: None,
+                    activity: Some(ProcessDefinitionActivity {
+                        published_at_ms: Some(5),
+                        changed_since_publish: true,
+                        open_instances: 3,
+                    }),
                 }],
                 total: 1,
                 has_more: false,
@@ -2808,7 +3851,8 @@ mod tests {
         assert_eq!(decoded, body);
         let golden = serde_json::json!({"ProcessBody":{"DefinitionListResponse":{
             "definitions":[{"definition_id":"d","name":"Decision","description":"",
-                "owner_user_id":"u","draft_revision":2,"published_version":1,"archived":false}],
+                "owner_user_id":"u","draft_revision":2,"published_version":1,"archived":false,
+                "activity":{"published_at_ms":5,"changed_since_publish":true,"open_instances":3}}],
             "total":1,"has_more":false
         }}});
         assert_eq!(serde_json::to_value(decoded).unwrap(), golden);

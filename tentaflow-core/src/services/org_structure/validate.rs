@@ -14,6 +14,7 @@ const DATE_FORMAT: &str = "%Y-%m-%d";
 /// so the wire and the file import bound them before anything is written.
 pub const MAX_NAME_CHARS: usize = 200;
 pub const MAX_CODE_CHARS: usize = 50;
+pub const MAX_SHORT_NAME_CHARS: usize = 30;
 
 /// Shares above this are a warning, not an error (overtime, transitions).
 pub const FULL_TIME: f64 = 1.0;
@@ -31,10 +32,17 @@ pub fn format_date(date: NaiveDate) -> String {
 /// The organization's calendar day right now. The day is the organization's,
 /// not the server's: a change at 23:30 UTC is already tomorrow in Warsaw.
 pub fn today_in_zone(timezone: &str) -> Result<NaiveDate> {
-    let zone: chrono_tz::Tz = timezone
+    Ok(today_in(zone_of(timezone)?))
+}
+
+pub fn today_in(zone: chrono_tz::Tz) -> NaiveDate {
+    chrono::Utc::now().with_timezone(&zone).date_naive()
+}
+
+pub fn zone_of(timezone: &str) -> Result<chrono_tz::Tz> {
+    timezone
         .parse()
-        .map_err(|_| OrgStructureError::InvalidTimezone(timezone.to_string()))?;
-    Ok(chrono::Utc::now().with_timezone(&zone).date_naive())
+        .map_err(|_| OrgStructureError::InvalidTimezone(timezone.to_string()))
 }
 
 /// `[from, to)`; `to == None` is open-ended.

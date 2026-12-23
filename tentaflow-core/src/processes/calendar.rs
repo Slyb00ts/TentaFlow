@@ -610,6 +610,96 @@ pub fn working_due(pin: &ProcessCalendarPin, anchor_at_ms: i64, seconds: u32) ->
     bail!("working duration exhausts the pinned legal/timezone horizon")
 }
 
+/// What one working day of the calendar holds on average. A calendar with
+/// uneven days has no single answer, and a deadline of "two working days" must
+/// not depend on which weekday the case arrived.
+pub(super) fn working_day_seconds(calendar: &ProcessWorkCalendar) -> u32 {
+    let minutes: u32 = calendar
+        .weekly_windows
+        .iter()
+        .map(|window| u32::from(window.end_minute.saturating_sub(window.start_minute)))
+        .sum();
+    let days: HashSet<u8> = calendar.weekly_windows.iter().map(|window| window.weekday).collect();
+    minutes * 60 / u32::try_from(days.len()).unwrap_or(1).max(1)
+}
+
+/// The working day `days` working days before `day`; 0 is `day` itself or, when
+/// nobody works on it, the nearest working day before it.
+fn working_day_before(pin: &ProcessCalendarPin, day: NaiveDate, days: u32) -> Result<NaiveDate> {
+    let coverage_start = date(&pin.legal_release.valid_from)?;
+    let coverage_end = date(&pin.legal_release.valid_until)?;
+    let closures = pin
+        .calendar
+        .manual_days_off
+        .iter()
+        .map(|closure| date(&closure.date))
+        .collect::<Result<HashSet<_>>>()?;
+    let mut day = day;
+    let mut left = days;
+    let mut first = true;
+    loop {
+        ensure!(
+            coverage_start <= day && day < coverage_end,
+            "working day is outside pinned legal coverage"
+        );
+        let open = pin
+            .calendar
+            .weekly_windows
+            .iter()
+            .any(|window| u32::from(window.weekday) == day.weekday().number_from_monday())
+            && !closures.contains(&day)
+            && (pin.calendar.holiday_policy == HolidayPolicy::None
+                || !statutory_closed(&pin.legal_release, day)?);
+        // The day the count starts from is not one of the days before it.
+        if open && (!first || days == 0) {
+            left = left.saturating_sub(1);
+            if left == 0 {
+                return Ok(day);
+            }
+        }
+        first = false;
+        day = day.checked_sub_days(Days::new(1)).context("working calendar date overflow")?;
+    }
+}
+
+/// The instant of a local wall-clock time of the pinned zone.
+fn instant_of(pin: &ProcessCalendarPin, day: NaiveDate, local_ms: i64) -> Result<i64> {
+    let local = day
+        .and_hms_opt(0, 0, 0)
+        .context("invalid local calendar midnight")?
+        .and_utc()
+        .timestamp_millis()
+        + local_ms;
+    let guess = local - i64::from(pinned_offset_at(pin, local)?) * 1000;
+    Ok(local - i64::from(pinned_offset_at(pin, guess)?) * 1000)
+}
+
+/// When work ends on the working day `days` working days before `day`.
+pub(super) fn close_of_working_day_before(
+    pin: &ProcessCalendarPin,
+    day: NaiveDate,
+    days: u32,
+) -> Result<i64> {
+    let day = working_day_before(pin, day, days)?;
+    let end = pin
+        .calendar
+        .weekly_windows
+        .iter()
+        .filter(|window| u32::from(window.weekday) == day.weekday().number_from_monday())
+        .map(|window| window.end_minute)
+        .max()
+        .context("working day has no working window")?;
+    instant_of(pin, day, i64::from(end) * 60_000)
+}
+
+/// The same local time `days` working days before `at_ms`.
+pub(super) fn working_days_before(pin: &ProcessCalendarPin, at_ms: i64, days: u32) -> Result<i64> {
+    let offset = pinned_offset_at(pin, at_ms)?;
+    let day = local_date(at_ms, offset)?;
+    let local_ms = (at_ms + i64::from(offset) * 1000).rem_euclid(24 * 60 * 60 * 1000);
+    instant_of(pin, working_day_before(pin, day, days)?, local_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

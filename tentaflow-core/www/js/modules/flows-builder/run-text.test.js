@@ -28,7 +28,7 @@ function savedGraph(links) {
   const canvas = new FlowCanvas(document.createElement('div'), {});
   canvas.setTemplates(PORTS.map(([nodeType, inputPorts, outputPorts]) => ({ nodeType, inputPorts, outputPorts })));
   canvas.setData(PORTS.map(([type], i) => ({ id: type, type, position: { x: i * 300, y: 0 }, config: {} })), []);
-  for (const link of links) assert.notEqual(canvas.connectNodes(...link), false);
+  for (const link of links) assert.equal(canvas.tryConnect(...link), true);
   const { nodes, edges } = canvas.getData();
   return JSON.stringify({ nodes, edges });
 }

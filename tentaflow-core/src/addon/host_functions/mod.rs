@@ -33,6 +33,7 @@ pub mod log;
 pub mod network;
 pub mod oauth;
 #[cfg(feature = "camera")]
+pub mod process_records;
 pub mod recording;
 pub mod robot;
 pub mod secrets;
@@ -424,6 +425,23 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
     linker
         .func_wrap("tentaflow", "directory_org_v1", directory::directory_org_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja directory_org_v1: {e}"))?;
+
+    // --- Records of the addon's own process forms ---
+    linker
+        .func_wrap(
+            "tentaflow",
+            "process_record_put_v1",
+            process_records::process_record_put_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("Rejestracja process_record_put_v1: {e}"))?;
+
+    linker
+        .func_wrap(
+            "tentaflow",
+            "process_record_get_v1",
+            process_records::process_record_get_v1,
+        )
+        .map_err(|e| anyhow::anyhow!("Rejestracja process_record_get_v1: {e}"))?;
 
     // --- Secrets API ---
     linker

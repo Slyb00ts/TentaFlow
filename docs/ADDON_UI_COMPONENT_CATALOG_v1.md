@@ -3971,6 +3971,21 @@ Kopiowanie wymaga kliknięcia przez użytkownika i nie zmienia uprawnień.
 
 ---
 
+### 0x070D - `ProcessRecords`
+
+Rekordy formatki `[[process_form]]` tego addonu: tablica etapów, lista i strona jednego rekordu z zadaniem,
+danymi, komentarzami, dokumentami i historią. Host czyta je z Core z prawami osoby, która patrzy, więc
+żadna wartość rekordu nie przechodzi przez stan panelu. Komponent wypełnia miejsce, które dostanie;
+w układzie `workspace` jest to cały obszar aplikacji.
+
+| Pole | Nazwa | Typ | Wymagane | Opis |
+|------|-------|-----|----------|------|
+| 0 | `form_id` | tstr | tak | `id` formatki z manifestu tego addonu |
+| 1 | `open_path` | StatePath | nie | gdy addon wpisze tu id rekordu, otwiera się ten rekord; komponent tylko czyta tę ścieżkę |
+
+Komponent nie ma zdarzeń. O zmianie rekordu addon dowiaduje się w eksporcie `on_process_record`
+(`ADDON_HOST_FUNCTIONS.md`).
+
 ## 10. Walidacja per komponent
 
 Każdy komponent jest validated po stronie core'a (decoded payload) i frontend (defensive). Validation rules:

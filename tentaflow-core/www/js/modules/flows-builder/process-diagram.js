@@ -6,6 +6,7 @@ import { I18n } from '/js/i18n.js';
 import { FlowCanvas } from './canvas.js';
 import { processBody, processElementNames, processPlainError, processTemplates } from './bpmn.js';
 import { replaceKeepingFocus } from './keep-focus.js';
+import { peopleOptions } from './task-form.js';
 import { retryOffered, retryRefusal, retryWords } from './process-retry.js';
 import {
   ascendTo, buildTokenOverlay, canvasOverlay, createTokenFeed, drillInto, instanceIsTerminal, repeatingNodeIds, scopeHasEnded,
@@ -76,6 +77,8 @@ export function mountProcessDiagram(section, { instanceId, context }) {
   const panel = section.querySelector('[data-panel]');
   let canvas = null;
   let model = null;
+  // Filled with the first model: the canvas stands before it is read.
+  const names = { people: null, forms: [] };
   let modelKey = '';
   let shownBodyKey = '';
   let trail = [];
@@ -110,7 +113,7 @@ export function mountProcessDiagram(section, { instanceId, context }) {
   function ensureCanvas() {
     if (canvas) return;
     canvas = new FlowCanvas(section.querySelector('[data-canvas]'), {
-      mode: 'bpmn', readOnly: true,
+      mode: 'bpmn', readOnly: true, processOptions: names,
       onSelect: (node) => { selectedNodeId = node?.id ?? null; renderPanel(); },
     });
     canvas.setTemplates(processTemplates());
@@ -119,7 +122,12 @@ export function mountProcessDiagram(section, { instanceId, context }) {
   async function ensureModel(version) {
     const key = `${instanceId}:${version}`;
     if (model && key === modelKey) return;
-    model = (await readInstanceModel(instanceId, version)).model;
+    // The drawing keeps the ids of people, units and answers; their names come from the organization and the applications.
+    const [read, people, { forms }] = await Promise.all([
+      readInstanceModel(instanceId, version), peopleOptions(), ApiBinary.one('processFormListRequest', { locale: I18n.getLanguage() }),
+    ]);
+    Object.assign(names, { people, forms });
+    model = read.model;
     modelKey = key;
     shownBodyKey = '';
     selectedNodeId = null;

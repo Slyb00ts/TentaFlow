@@ -70,7 +70,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
       const saved = await ApiBinary.one('processDefinitionSaveRequest', {
         commandId: crypto.randomUUID(), definitionId: null, expectedRevision: 0, name, description: '', model });
       await ApiBinary.one('processDefinitionPublishRequest', {
-        commandId: crypto.randomUUID(), definitionId: saved.definition.definitionId, expectedRevision: saved.definition.draftRevision });
+        commandId: crypto.randomUUID(), definitionId: saved.definition.definitionId, expectedRevision: saved.definition.draftRevision, note: 'First version' });
       return { id: saved.definition.definitionId, processId: model.processId };
     };
     const user = (id, name, assignee = null, outputMapping = {}) => ({ id, name, kind: { UserTask: { assigneeUserId: assignee, outputMapping } } });
@@ -139,7 +139,7 @@ async function openDiagram(page, instanceId) {
   }, instanceId);
   const win = instanceWindow(page);
   await expect(win.locator('[data-view]')).toBeVisible({ timeout: 15000 });
-  await win.locator('[data-view] button[data-value="diagram"]').click();
+  await win.getByRole('tab', { name: 'Diagram' }).click();
   await expect(win.locator('.fb-process-diagram')).toBeVisible();
   await expect(win.locator('.fb-canvas.fb-runtime')).toHaveCount(1, { timeout: 15000 });
   return win;

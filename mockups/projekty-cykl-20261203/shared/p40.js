@@ -10,6 +10,15 @@
   'use strict';
   var PJ = window.PJ, D = PJ.D, F = D.fmt, esc = PJ.esc, icon = PJ.icon, doc = document;
   var sc = PJ.scene(), A = D.pm.alloc;
+  // functions a plan approved in Wymagania needs and nobody has yet; weeks as far as this view reaches
+  D.projects.forEach(function (p) {
+    var pl = p.id !== 'wd' && D.plan(p.id), last = A.weeks.length - 1; if (!pl || !pl.req) return;
+    pl.req.demand.forEach(function (d) {
+      var from = pl.tasks.filter(function (t) { return t[1] === d[0]; }).reduce(function (m, t) { return t[3] < m ? t[3] : m; }, '9999'), i = 0;
+      while (i < last && A.weeks[i + 1] <= from) i++;
+      if (d[1] !== 'PM' && from < '2027-02-28') A.open.push([p.id, d[1], from > '2027-01-24' ? last : i, last, Math.round(d[2] * 100), d[0]]);
+    });
+  });
   var pid = sc.param('projekt') || (sc.scene === 'projekt' ? 'wd' : null);
   var root = doc.querySelector('.pj-shell');
   if (pid) { PJ.setProject(pid); PJ.setNav('mod:roadmapa'); }
@@ -113,7 +122,7 @@
     return '<table class="p40-grid"><thead><tr><th>' + (P ? 'Osoba · udział w projekcie / razem' : 'Osoba · razem we wszystkich projektach') + '</th>' + A.weeks.map(function (wk, i) { return '<th' + (i === 0 ? ' class="is-now"' : '') + '><b>' + weekLabel(wk) + '</b>' + (A.absences.all[i] ? '<span>' + esc(A.absences.all[i][1].split(' ')[0] + ' ' + A.absences.all[i][1].split(' ')[1]) + '</span>' : i === 0 ? '<span>ten tydzień</span>' : '') + '</th>'; }).join('') + '</tr></thead><tbody>' +
       groups.map(function (g) {
         var ppl = g[1].filter(function (w) { if (seen[w]) return false; seen[w] = true; return true; });
-        return (g[0] && ppl.length ? '<tr class="p40-unit"><th colspan="' + (A.weeks.length + 1) + '">' + icon('sitemap') + esc(g[0].name) + '<span class="pj-muted">kieruje: ' + esc(D.person(g[0].head).name) + '</span></th></tr>' : '') + ppl.map(personRows).join('');
+        return (g[0] && ppl.length ? '<tr class="p40-unit"><th colspan="' + (A.weeks.length + 1) + '">' + icon('sitemap') + esc(g[0].name) + '<span class="pj-muted">' + (g[0].head ? 'kieruje: ' + esc(D.person(g[0].head).name) : 'brak kierownika') + '</span></th></tr>' : '') + ppl.map(personRows).join('');
       }).join('') + demandRows() + '</tbody></table>';
   }
 

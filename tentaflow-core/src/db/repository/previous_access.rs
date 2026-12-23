@@ -1,7 +1,7 @@
 // =============================================================================
 // File: db/repository/previous_access.rs - who keeps the access everybody had
 //
-// Until migration 253 a model, an alias, a flow or a topic nobody wrote an
+// Until migration 256 a model, an alias, a flow or a topic nobody wrote an
 // entry for was open to everybody; now it is closed. The access people had by
 // that is written down here as entries an administrator sees and takes away: a
 // group with an entry for every model, alias, flow and topic, and every account
@@ -171,7 +171,7 @@ fn ids(conn: &Connection, query: &str) -> Result<Vec<String>> {
     Ok(rows)
 }
 
-/// Migration 253.
+/// Migration 256.
 pub(crate) fn keep(conn: &Connection) -> Result<()> {
     let accounts = ids(conn, "SELECT id FROM user_accounts ORDER BY id")?;
     if accounts.is_empty() {

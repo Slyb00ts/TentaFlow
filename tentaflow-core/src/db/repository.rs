@@ -7781,7 +7781,8 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             | K::OrgStructureSettings
             | K::OrgChangeSet
             | K::OrgDeputy
-            | K::OrgAbsence => {
+            | K::OrgAbsence
+            | K::OrgPersonPhoto => {
                 emitted += crate::services::org_structure::replication::reseed(&tx, descriptor.kind)?;
             }
             K::SlaPolicy | K::SlaAssignment => {
@@ -14376,7 +14377,7 @@ pub fn count_audit_logs(pool: &DbPool, filters: &AuditLogFilters) -> Result<u64>
 }
 
 /// Asked while somebody tries passwords, so it has an index of its own
-/// (migration 254).
+/// (migration 257).
 pub(crate) const SIGNED_IN_FROM: &str =
     "SELECT EXISTS(SELECT 1 FROM audit_log WHERE user_id = ?1 AND ip_address = ?2 \
      AND action IN ('user.login', 'sso.login') AND timestamp >= datetime('now', '-30 days'))";
@@ -18542,7 +18543,14 @@ pub fn compute_addon_oauth_mode(pool: &DbPool, addon_id: &str) -> Result<Option<
 /// wystarczy dowolna grupa usera z `visible=1`. Gdy nikt nie skonfigurowal widocznosci -
 /// default = widoczny dla wszystkich.
 pub fn is_addon_visible_to_user(pool: &DbPool, addon_id: &str, user_id: &str) -> Result<bool> {
-    let conn = acquire_read(pool)?;
+    is_addon_visible_to_user_on(&*acquire_read(pool)?, addon_id, user_id)
+}
+
+pub(crate) fn is_addon_visible_to_user_on(
+    conn: &rusqlite::Connection,
+    addon_id: &str,
+    user_id: &str,
+) -> Result<bool> {
     let admin_only: i64 = conn
         .query_row(
             "SELECT admin_only FROM addons WHERE addon_id = ?1",

@@ -22,6 +22,8 @@ pub struct Unit {
     pub type_id: Option<String>,
     pub parent_unit_id: Option<String>,
     pub color: Option<String>,
+    /// What the unit is called where the full name does not fit.
+    pub short_name: Option<String>,
     pub head_position_id: Option<String>,
     pub valid_from: NaiveDate,
     pub valid_to: Option<NaiveDate>,
@@ -248,6 +250,7 @@ pub struct NewUnit {
     pub type_id: Option<String>,
     pub parent_unit_id: Option<String>,
     pub color: Option<String>,
+    pub short_name: Option<String>,
     pub valid_from: NaiveDate,
     pub valid_to: Option<NaiveDate>,
 }
@@ -260,6 +263,15 @@ pub struct UnitPatch {
     pub code: Option<Option<String>>,
     pub type_id: Option<Option<String>>,
     pub color: Option<Option<String>>,
+    pub short_name: Option<Option<String>>,
+}
+
+/// What an order of siblings is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderKind {
+    Unit,
+    Position,
+    UnitType,
 }
 
 #[derive(Debug, Clone, Default)]

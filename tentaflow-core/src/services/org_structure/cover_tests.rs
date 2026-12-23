@@ -20,7 +20,7 @@ struct Co {
 
 fn co() -> Co {
     let f = Fixture::new();
-    let mut user = |name: &str| add_user(&f.pool, ORG, name);
+    let user = |name: &str| add_user(&f.pool, ORG, name);
     let (alice, bob, carol, ian) = (user("alice"), user("bob"), user("carol"), user("ian"));
     let (dora, erin, zed) = (user("dora"), user("erin"), user("zed"));
     user("tom");
@@ -158,6 +158,18 @@ fn a_person_writes_their_own_absences_and_nobody_elses() {
     )
     .unwrap_err();
     assert_eq!(refused.code(), "not_permitted");
+    let again = add_absence(
+        &c.f.pool,
+        &ctx_of(&c.carol, false),
+        PERSON,
+        &new_absence(&c.carol, 2, Some(5)),
+    )
+    .unwrap_err();
+    assert_eq!(
+        again.code(),
+        "absence_overlap",
+        "the same days are entered once"
+    );
 
     // Change and delete: own yes, another's no.
     let patch = AbsencePatch {
@@ -267,4 +279,32 @@ fn the_chain_asked_about_another_day_does_not_reveal_an_absence_the_asker_may_no
     let ian = chain_for(&c.ian);
     assert_eq!(who(&ian)[0], c.bob.as_str());
     assert!(ian.skipped.is_empty());
+}
+
+#[test]
+fn a_calendar_lists_only_entries_whose_dates_the_viewer_may_see() {
+    let co = co();
+    co.absent(&co.carol, 3, Some(6));
+    co.absent(&co.bob, 40, Some(50));
+    let seen_by = |viewer: &str, admin: bool| -> Vec<String> {
+        privacy::cover_between(&co.f.pool, ORG, viewer, admin, day(0), day(30))
+            .unwrap()
+            .absences
+            .into_iter()
+            .map(|a| a.user_id)
+            .collect()
+    };
+    let carol = vec![co.carol.clone()];
+    assert_eq!(seen_by(&co.carol, false), carol, "the person");
+    assert_eq!(seen_by(&co.bob, false), carol, "the manager");
+    assert_eq!(
+        seen_by(&co.ian, true),
+        carol,
+        "an administrator, outside the period nothing"
+    );
+    assert!(
+        seen_by(&co.ian, false).is_empty(),
+        "a report sees no dates of the manager"
+    );
+    assert!(privacy::cover_between(&co.f.pool, ORG, &co.bob, true, day(0), day(101)).is_err());
 }

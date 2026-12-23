@@ -66,6 +66,9 @@ fn is_batch_op(request: &P) -> bool {
             | P::AssignRequest { .. }
             | P::AssignmentUpdateRequest { .. }
             | P::AssignmentEndRequest { .. }
+            | P::PositionTransferRequest { .. }
+            | P::FunctionalLineEndRequest { .. }
+            | P::OrderSetRequest { .. }
     )
 }
 
@@ -147,7 +150,25 @@ fn id_slots(request: &mut P) -> Vec<(IdKind, &mut String)> {
             slots.extend(opt(Position, new_parent_position_id));
             slots
         }
+        P::PositionTransferRequest {
+            position_id,
+            unit_id,
+            ..
+        } => vec![(Position, position_id), (Unit, unit_id)],
+        P::OrderSetRequest { kind, ids } => {
+            let kind = match kind {
+                wire::OrgOrderKind::Unit => Unit,
+                wire::OrgOrderKind::Position => Position,
+                wire::OrgOrderKind::UnitType => UnitType,
+            };
+            ids.iter_mut().map(|id| (kind, id)).collect()
+        }
         P::ReportingLineSetRequest {
+            position_id,
+            parent_position_id,
+            ..
+        }
+        | P::FunctionalLineEndRequest {
             position_id,
             parent_position_id,
             ..
@@ -394,6 +415,7 @@ pub(super) async fn dispatch_with(
             let mut affected = Affected::default();
             let mut preview_at: Option<NaiveDate> = None;
             for (index, op) in ops.iter().enumerate() {
+                batch.begin_op(index);
                 batch.scope_ids(id_scope.as_ref().map(|scope| format!("{scope}:{index}")));
                 let mut request = op.request.clone();
                 let outcome = (|| {
@@ -465,6 +487,13 @@ pub(super) async fn dispatch_with(
                     },
                 });
             }
+            // Managers follow from the units, so only the finished structure can
+            // tell whether people report in a circle.
+            if let Some((index, date)) = batch.reporting_loop()? {
+                let refused = &mut results[index];
+                refused.ok = false;
+                refused.error = Some(op_error(&E::ReportingCycle { date: fmt(date) }));
+            }
             let failed = results.iter().filter(|r| !r.ok).count();
             let from_change_set = after_kept.is_some();
             if failed == 0 {
@@ -472,7 +501,8 @@ pub(super) async fn dispatch_with(
                     after(batch)?;
                 }
             }
-            let preview_at = preview_at.unwrap_or(today);
+            // A row dated in the past must not take the picture back with it.
+            let preview_at = preview_at.map_or(today, |day| day.max(today));
             let view = batch.preview(Some(preview_at))?;
             let warnings = warnings_that_hold(batch.warnings(), &view)
                 .into_iter()

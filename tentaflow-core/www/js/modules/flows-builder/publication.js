@@ -151,6 +151,7 @@ export function openPublicationWindow({ flow, current, onSaved = () => {}, ancho
   const agentTool = buildAgentToolSection(storedTool);
 
   return openFormWindow({
+    cls: 'os-window',
     title: T('title'),
     icon: 'settings',
     subject: T('subject', { name: flow.name }),

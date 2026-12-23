@@ -1,7 +1,7 @@
 // =============================================================================
 // File: db/repository/ready_roles.rs - the ready roles in the tables of rights
 //
-// Migration 255 writes the groups and the organization roles of
+// Migration 258 writes the groups and the organization roles of
 // `auth::ready_roles`; a role is given and taken here, and here a module brings
 // what it lets each role do.
 // =============================================================================
@@ -22,11 +22,11 @@ use crate::sync::core_registry::CoreSyncResourceKind as Kind;
 use crate::sync::ledger::FieldValue;
 use crate::sync::runtime::SqlWriteAction;
 
-/// Modules that let every signed-in person in until migration 255.
+/// Modules that let every signed-in person in until migration 258.
 const LET_EVERYBODY_IN: &str = "'benchmark-studio', 'code-studio', 'meeting-bot', 'ml-studio', \
      'projekty', 'tentanas', 'tentaquant', 'tentavm'";
 
-/// Migration 255. Every node writes the same rows; they are older than any
+/// Migration 258. Every node writes the same rows; they are older than any
 /// change a person makes, and a node not updated yet gets them from this one.
 pub(crate) fn create(conn: &Connection) -> Result<()> {
     let mut rows = Rows::oldest(conn)?;

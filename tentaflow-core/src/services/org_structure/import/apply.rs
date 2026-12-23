@@ -5,11 +5,12 @@
 
 use std::collections::HashMap;
 
-use super::plan::{Op, OpKind, PositionRef, UnitRef};
+use super::plan::{Op, OpKind, PositionRef, UnitRef, UnitTypeRef};
 use super::report::{Issue, IssueKind};
 use crate::services::org_structure::error::{OrgStructureError as E, Result};
 use crate::services::org_structure::repo::{self, Session};
 use crate::services::org_structure::types::*;
+use crate::services::org_structure::validate;
 
 pub struct Executed {
     /// Ids of the units and positions the run made, by the code key of the file.
@@ -21,11 +22,19 @@ pub struct Executed {
 }
 
 struct Ids {
+    unit_types: HashMap<String, String>,
     units: HashMap<String, String>,
     positions: HashMap<String, String>,
 }
 
 impl Ids {
+    fn unit_type(&self, reference: &UnitTypeRef) -> Option<String> {
+        match reference {
+            UnitTypeRef::Existing(id) => Some(id.clone()),
+            UnitTypeRef::New(key) => self.unit_types.get(key).cloned(),
+        }
+    }
+
     fn unit(&self, reference: &UnitRef) -> Option<String> {
         match reference {
             UnitRef::Existing(id) => Some(id.clone()),
@@ -58,12 +67,14 @@ impl Ids {
 
 pub fn execute(s: &mut Session<'_>, ops: &[Op]) -> Result<Executed> {
     let mut ids = Ids {
+        unit_types: HashMap::new(),
         units: HashMap::new(),
         positions: HashMap::new(),
     };
     let mut failures = Vec::new();
     let mut done = Vec::with_capacity(ops.len());
-    for op in ops {
+    for (index, op) in ops.iter().enumerate() {
+        s.begin_op(index);
         let outcome = run_op(s, &mut ids, &op.kind);
         match outcome {
             Ok(ran) => done.push(ran),
@@ -77,6 +88,15 @@ pub fn execute(s: &mut Session<'_>, ops: &[Op]) -> Result<Executed> {
             }
         }
     }
+    if let Some((index, day)) = s.reporting_loop()? {
+        let refused = E::ReportingCycle {
+            date: validate::format_date(day),
+        };
+        failures.push(
+            Issue::new(ops[index].row, IssueKind::Rejected, refused.to_string())
+                .code(refused.code()),
+        );
+    }
     Ok(Executed {
         unit_ids: ids.units,
         position_ids: ids.positions,
@@ -88,11 +108,18 @@ pub fn execute(s: &mut Session<'_>, ops: &[Op]) -> Result<Executed> {
 /// `Ok(false)`: skipped because something it needs was not made.
 fn run_op(s: &mut Session<'_>, ids: &mut Ids, kind: &OpKind) -> Result<bool> {
     match kind {
+        OpKind::CreateUnitType { key, name, .. } => {
+            let made = s.attempt("org.unit_type.create", |s| {
+                repo::create_unit_type_in(s, name, None, None)
+            })?;
+            ids.unit_types.insert(key.clone(), made.id);
+        }
         OpKind::CreateUnit {
             key,
             name,
             code,
-            type_id,
+            short_name,
+            type_ref,
             parent,
             from,
         } => {
@@ -102,9 +129,10 @@ fn run_op(s: &mut Session<'_>, ids: &mut Ids, kind: &OpKind) -> Result<bool> {
             let new = NewUnit {
                 name: name.clone(),
                 code: Some(code.clone()),
-                type_id: type_id.clone(),
+                type_id: type_ref.as_ref().and_then(|t| ids.unit_type(t)),
                 parent_unit_id,
                 color: None,
+                short_name: short_name.clone(),
                 valid_from: *from,
                 valid_to: None,
             };
@@ -114,14 +142,18 @@ fn run_op(s: &mut Session<'_>, ids: &mut Ids, kind: &OpKind) -> Result<bool> {
         OpKind::UpdateUnit {
             unit_id,
             name,
-            type_id,
+            short_name,
+            type_ref,
             from,
         } => {
             let patch = UnitPatch {
                 name: name.clone(),
                 code: None,
-                type_id: type_id.clone(),
+                type_id: type_ref
+                    .as_ref()
+                    .map(|t| t.as_ref().and_then(|t| ids.unit_type(t))),
                 color: None,
+                short_name: short_name.clone().map(Some),
             };
             s.attempt("org.unit.update", |s| {
                 repo::update_unit_in(s, unit_id, &patch, *from)

@@ -8150,6 +8150,29 @@ pub const SHAREDIALOG_SCHEMA: ComponentMeta = ComponentMeta {
     handlers: &["input", "submit", "close"],
 };
 
+pub const PROCESSRECORDS_SCHEMA: ComponentMeta = ComponentMeta {
+    tag: 0x070D,
+    name: "ProcessRecords",
+    section: section::DOMAIN,
+    fields: &[
+        FieldMeta {
+            key: 0,
+            name: "form_id",
+            wire: "tstr",
+            required: true,
+            default: None,
+        },
+        FieldMeta {
+            key: 1,
+            name: "open_path",
+            wire: "Option<StatePath>",
+            required: false,
+            default: None,
+        },
+    ],
+    handlers: &[],
+};
+
 /// All catalog components (ordered by file scan order).
 pub const ALL_COMPONENTS: &[&ComponentMeta] = &[
     &EMPTYSTATE_SCHEMA,
@@ -8298,6 +8321,7 @@ pub const ALL_COMPONENTS: &[&ComponentMeta] = &[
     &RELATIONGRAPH_SCHEMA,
     &KNOWLEDGEVIEW_SCHEMA,
     &SHAREDIALOG_SCHEMA,
+    &PROCESSRECORDS_SCHEMA,
 ];
 
 /// All catalog enums (`Enum<X>` wire types), from each `wire_enum!`'s `META`.
@@ -8489,6 +8513,7 @@ pub const ALL_WIRE_ENUMS: &[&EnumMeta] = &[
     &crate::protocol::http::HttpMethod::META,
     &crate::protocol::inference::LlmTask::META,
     &crate::protocol::inference::LlmFinishReason::META,
+    &crate::protocol::process_records::ProcessRecordState::META,
     &crate::protocol::knowledge::KnowledgeAuditKind::META,
     &crate::protocol::knowledge::KnowledgeViewKind::META,
     &crate::protocol::knowledge::KnowledgeFrameKind::META,

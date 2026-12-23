@@ -5,7 +5,7 @@
 // Wszystkie with counts, filter by my function, subproject tree, open / mine / overdue task counters, menu: new subproject, move under
 // another parent, end / resume with the blocking tasks and the prefix typed, archive (PJ.impactWindow), delete (P28), import with the
 // tree preview and the vectors decision. "Nowy projekt" and "Dodaj podprojekt" open the wizard P35 (p35-nowy-projekt.html).
-// Scenes: domyslna | przenies | zakoncz | archiwizuj | archiwum | import (nowy and z-szansy redirect to P35).
+// Scenes: domyslna | przenies | zakoncz | archiwizuj | archiwum | import (nowy opens P35, z-szansy opens S02).
 (function () {
   'use strict';
   var PJ = window.PJ, D = PJ.D, F = D.fmt, esc = PJ.esc, icon = PJ.icon, doc = document;
@@ -70,18 +70,19 @@
       h.bezp = { tone: 'ok', text: 'Brak otwartych znalezisk High' };
       h.harm = { tone: 'ok', text: (p.method || 'Kanban') + ', linia 0.4' };
     } else if (p.type === 'utrzymanie') {
-      h.sla = slaOf(p.client);
-      h.wydania = installsOf(p.client);
+      h.sla = slaOf(p.clientId);
+      h.wydania = installsOf(p.clientId);
     } else if (p.template === 'realizacja' && p.golive) {
       // the deployment of the data (WD); a realisation made in the wizard has no schedule yet
-      var d = D.deployment;
-      h.harm = { tone: 'warn', text: d.delay.stream + ' opóźniona o ' + d.delay.days + ' dni rob. (' + d.delay.cause + ')' };
-      h.wydania = { tone: 'info', text: 'Go-live ' + F.date(p.golive) + ' wymaga ' + p.requires + ' (' + F.date(D.release('2.5.0').planned) + ')' };
+      var d = D.deployment, pl = D.plan(p.id);
+      if (p.id !== 'wd') { h.harm = pl ? { tone: 'ok', text: 'Harmonogram w terminie, ' + pl.tasks.length + ' ' + F.plural(pl.tasks.length, 'zadanie', 'zadania', 'zadań') } : { tone: 'info', text: 'Harmonogram do ułożenia' }; h.wydania = { tone: 'info', text: 'Koniec ' + F.date(p.golive) }; }
+      else h.harm = { tone: 'warn', text: d.delay.stream + ' opóźniona o ' + d.delay.days + ' dni rob. (' + d.delay.cause + ')' };
+      if (p.id === 'wd') h.wydania = { tone: 'info', text: 'Go-live ' + F.date(p.golive) + ' wymaga ' + p.requires + ' (' + F.date(D.release('2.5.0').planned) + ')' };
     } else if (p.template === 'klient' && p.children.length) {
       // a project with subprojects sums them up: SLA and installations of the company, the schedule of a deployment
-      h.sla = slaOf(p.client);
-      h.wydania = installsOf(p.client);
-      var dep = p.children.map(D.project).filter(function (c) { return c.template === 'realizacja'; })[0];
+      h.sla = slaOf(p.clientId);
+      h.wydania = installsOf(p.clientId);
+      var dep = p.children.map(D.project).filter(function (c) { return c.id === 'wd'; })[0];
       if (dep) h.harm = { tone: 'warn', text: dep.name + ': ' + D.deployment.delay.stream.toLowerCase() + ' opóźniona o ' + D.deployment.delay.days + ' dni rob.' };
     } else if (p.template === 'ml') {
       h.harm = { tone: 'info', text: 'Trening v3 w toku' };
@@ -396,7 +397,7 @@
             }).join('') + '</section>';
           }).join('') + (sh ? '<div class="pj-actions"><a class="btn btn-sm" href="' + sh + '" data-same-tab>' + icon('settings') + 'Zmień moduły w ustawieniach</a></div>' : '');
         } }
-      ]
+      ].concat(PJ.projectSales(r.id) ? [{ id: 'sprzedaz', label: 'Ze sprzedaży', render: function () { return PJ.projectSales(r.id); } }] : [])
     }, o);
   }
 
@@ -711,8 +712,8 @@
   }
 
   // =============================================================================
-  // "Nowy projekt": every entry point (toolbar, menu "Dodaj podprojekt", "Nowy projekt z wygranej szansy", palette, scenes
-  // nowy and z-szansy) opens the wizard P35 with ?rodzic=, ?szansa= or ?szablon=
+  // "Nowy projekt": every entry point (toolbar, menu "Dodaj podprojekt", palette, scene
+  // nowy) opens the wizard P35 with ?rodzic= or ?szablon=; a won deal goes through the handover S02
   // =============================================================================
   var seq = 0;
   // a company of Kontakty opens its card
@@ -723,7 +724,6 @@
     preset = preset || {};
     var q = [];
     if (preset.parent) q.push('rodzic=' + encodeURIComponent(preset.parent));
-    if (preset.deal) q.push('szansa=' + encodeURIComponent(preset.deal));
     if (preset.template) q.push('szablon=' + encodeURIComponent(preset.template));
     return 'p35-nowy-projekt.html' + (q.length ? '?' + q.join('&') : '');
   }
@@ -757,8 +757,8 @@
     else if (k === 'group') PJ.menu(b, groupItems(b));
     else if (k === 'more') PJ.menu(b, [{ label: 'Grupowanie', icon: 'layers', items: groupItems(doc.querySelector('[data-p02="group"]')) }, { label: 'Kolumny…', icon: 'columns', run: function () { ctrl.columnsMenu(b); } }, { sep: true },
       { label: 'Importuj archiwum projektu…', icon: 'upload', run: function () { importWindow(); } },
-      { label: 'Nowy projekt z wygranej szansy…', icon: 'trending-up', run: function () { newProject({ deal: 'sz-bms' }); } },
-      { sep: true }, { label: 'Kosz organizacji', icon: 'trash', href: 'p28-kosz.html?scene=kosz' }]);
+    ].concat(PJ.canApp('sprzedaz') ? [{ label: 'Z wygranej szansy…', icon: 'trending-up', href: 's02-przekazanie.html?jako=' + D.me }] : [], [
+      { sep: true }, { label: 'Kosz organizacji', icon: 'trash', href: 'p28-kosz.html?scene=kosz' }]));
     else if (k === 'clear') { var all = PJ.ui.get('filters', {}); delete all.projekty; PJ.ui.set('filters', all); status = 'all'; PJ.ui.set('status', status); buildChips(); rebuild(); var s = doc.querySelector('[data-pj-search="projekty"]'); if (s) { s.value = ''; ctrl.setSearch(''); } }
   });
   function groupItems(btn) {
@@ -774,8 +774,13 @@
   // =============================================================================
   function pick(id) { var r = byId(id); ctrl.activate(r.id, { open: false, scroll: true }); showProject(r, { open: PJ.bp() === 'wide' }); return r; }
   // the former scenes of the window "Nowy projekt" lead to the wizard (old links keep working)
-  if (sc.scene === 'nowy') newProject({}, true);
-  else if (sc.scene === 'z-szansy') newProject({ deal: 'sz-bms' }, true);
+  // a link to one project opens its card, also when a filter kept in the browser would hide it
+  if (sc.param('projekt') && byId(sc.param('projekt')) && !sc.param('scene')) {
+    var asked = byId(sc.param('projekt')); if (!inStatus(asked)) { status = 'all'; PJ.ui.set('status', status); rebuild(); }
+    ctrl.activate(asked.id, { open: false, scroll: true }); showProject(asked, { open: true });
+  }
+  else if (sc.scene === 'nowy') newProject({}, true);
+  else if (sc.scene === 'z-szansy') location.replace('s02-przekazanie.html');
   else if (sc.scene === 'przenies') { pick('rd'); moveWindow(byId('rd')); var mv = doc.querySelector('[data-p02w="to"]'); if (mv) { mv.value = 'nextapp'; mv.dispatchEvent(new Event('change')); } }
   else if (sc.scene === 'zakoncz') { pick('wd'); lifecycleWindow(byId('wd')); }
   else if (sc.scene === 'archiwizuj') { pick('przetargi'); archiveWindow(byId('przetargi')); }

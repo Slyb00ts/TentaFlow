@@ -144,6 +144,7 @@ fn review_then_repeated_script_with_failing_output(fixture: &Fixture) -> Process
         kind: ProcessNodeKind::UserTask {
             assignee_user_id: Some(fixture.owner.user_id.clone()),
             output_mapping: BTreeMap::new(),
+            work: None,
         },
         repeat: None,
         activity_io: None,

@@ -1,6 +1,6 @@
 /* =============================================================================
    org-structure-handover.css - the handover screen "Do przekazania" (mockup
-   F07) of the org structure and its counter in the header. Layout only:
+   F07) of the org structure. Layout only:
    controls are tf-* components styled by controls.css. Nothing here clips
    text: every cell wraps, so a long task title or a long German label grows
    its row instead of being cut.
@@ -33,7 +33,6 @@
   gap: var(--tf-space-md, 12px);
 }
 
-.org-ho-titlebar tf-segmented { flex: 0 1 auto; max-width: 100%; }
 .org-ho-dates { flex: 0 0 220px; min-width: 200px; }
 .org-ho-dates:empty { display: none; }
 .org-ho-ctx tf-alert { flex: 1 1 320px; min-width: 260px; }
@@ -153,8 +152,6 @@
 .org-ho-result-actions { display: flex; gap: var(--tf-space-sm, 8px); margin-top: var(--tf-space-md, 12px); }
 
 /* ---- header counter ---- */
-
-.org-ho-pending { display: inline-flex; }
 
 @media (max-width: 900px) {
   .org-ho-row { grid-template-columns: 24px minmax(0, 1fr); }

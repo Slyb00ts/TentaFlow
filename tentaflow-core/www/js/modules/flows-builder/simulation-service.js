@@ -43,7 +43,6 @@ export const SIMULATION_EVENT_INCIDENT_CODES = ['CALL_ADMISSION_ERROR', 'CALL_CH
   'SCOPE_RETURN_ERROR', 'MESSAGE_MAPPING_ERROR', 'MESSAGE_PREDICATE_ERROR', 'SIGNAL_DELIVERY_FAILED',
   'SIGNAL_MAPPING_FAILED', 'SIGNAL_PAYLOAD_FAILED', 'SIGNAL_PAYLOAD_LIMIT', 'SIGNAL_PENDING_LIMIT', 'SIGNAL_RECIPIENT_LIMIT'];
 export const SIMULATION_STATUSES = ['Running', 'Waiting', 'Completed', 'Incident', 'Cancelled', 'Error'];
-export const SIMULATION_TASK_KINDS = ['Work', 'Verification', 'Manual'];
 
 export const SERVICE_OUTCOMES = ['Completed', 'Error', 'NeedsHuman', 'Cancelled'];
 export const SERVICE_VERDICTS = ['Approved', 'Rejected', 'Unavailable'];
@@ -192,12 +191,6 @@ export function simulationFinished(status) {
   return TERMINAL_STATUSES.includes(status);
 }
 
-// A run that is only waiting for an answer is still worth keeping; a finished one is not.
-export function simulationOpen(view) {
-  const status = view?.instance?.status;
-  return !status || status === 'Running' || status === 'Waiting';
-}
-
 // The steps the engine refuses when the run is created, with the reason, so the start
 // window can say why they get no result source.
 export function simulationUnsupportedSteps(model) {
@@ -214,14 +207,6 @@ export function simulationUnsupportedSteps(model) {
     if (eventWithIo.includes(kind) && node.activityIo != null) return [{ nodeId: node.id, reason: 'event_io' }];
     return [];
   });
-}
-
-// What the view says about a finished task: the verification decision comes from the
-// events, because the task itself only keeps its outputs.
-export function simulationTaskDecision(events, userTaskId) {
-  const event = (events || []).find((candidate) => candidate.data?.user_task_id === userTaskId
-    && ['verification_approved', 'verification_rejected'].includes(candidate.kind));
-  return event ? (event.kind === 'verification_approved' ? 'approved' : 'rejected') : null;
 }
 
 // The open waits an operator message can address: the ones that take a message.

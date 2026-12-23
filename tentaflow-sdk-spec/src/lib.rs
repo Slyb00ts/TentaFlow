@@ -134,6 +134,10 @@ pub use protocol::{
         LIDAR_FRAME_VERSION, LIDAR_HEADER_LEN, LIDAR_HOST_SEND_US_OFFSET, LIDAR_LAYOUT_XYZ,
         LIDAR_LAYOUT_XYZI, LIDAR_LAYOUT_XYZ_I16_PLANAR,
     },
+    process_records::{
+        ProcessRecord, ProcessRecordGetInput, ProcessRecordPutInput, ProcessRecordPutOutput,
+        ProcessRecordState, PROCESS_RECORD_EXPORT,
+    },
     recording::{
         FrameUrlInput, GetStreamOut, PurgeOut, RecordingGetUrlInput, RecordingListInput,
         RecordingListItem, RecordingListOut, RecordingRefInput, RecordingSaveSegmentInput,
@@ -201,7 +205,7 @@ pub use protocol::{
             Paragraph, PieChart, ProgressBar, RatingDisplay, RichText, Sparkline, StackedBar, Stat,
             StatCard, Table, Tag, Text, Timeline, Tree, VisuallyHidden,
         },
-        domain::{KnowledgeView, RelationGraph, ShareDialog},
+        domain::{KnowledgeView, ProcessRecords, RelationGraph, ShareDialog},
         error_code::ErrorCode,
         event::{Event, Topic, TopicSegment},
         feedback::{

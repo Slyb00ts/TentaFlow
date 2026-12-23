@@ -1901,6 +1901,7 @@ mod tests {
                 kind: ProcessNodeKind::UserTask {
                     assignee_user_id: None,
                     output_mapping: BTreeMap::new(),
+                    work: None,
                 },
                 repeat: None,
                 activity_io: None,

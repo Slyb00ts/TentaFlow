@@ -1,32 +1,24 @@
-// ===== File: p31.js - P31 Oferty: the list of offers of Sprzedaż and the card of one offer - versions, calculation with margin, v1/v2 comparison, PDF from a template, budget approval as a procedure, sending as an activity =====
+// ===== File: p31.js - P31 Oferty: the list of offers of Sprzedaż and the card of one offer - versions, calculation with margin, comparison, PDF from a template, consent, sending, the answer of the client =====
 // Offers are PJ_DATA (D.offers, calculation lines {what, qty, unit, cost, price}). A draft version is edited in place: lines typed by hand or
 // taken from the price list (D.priceList); a version that left the draft state is changed by making the next version (D.addOffer).
-// Margin and costs are visible only to functions with access to finances (PM, Handlowiec, Dyrektor Działu Realizacji; założenia 22.5).
-// Budget approval is the BPMN procedure "Akceptacja budżetu": the approver comes from the chain of the organisation structure and decides in
-// the application (no token link). The procedure is not in PJ_DATA.procedures yet (asked of the coordinator); it is defined here and served to
-// the shared diagram viewer through D.proc. Scenes: domyslna | porownanie | pdf | akceptacja (MK decides) | wysylka (after approval, KW sends)
-// | bez-finansow (PZ, Developer: no margin) | lista (every offer the person sees by the structure). Deep link: ?oferta=<offer id>.
+// Margin and costs are visible only to functions with access to finances (założenia 22.5).
+// Who agrees to an offer is never decided here: it comes from the process connected in Połączenia, and so do the buttons of the answer (case-model.js).
+// Scenes: domyslna | porownanie | pdf | akceptacja (the head of the company answers) | wysylka (a new version after the talks, agreed, to be sent)
+// | bez-finansow (no margin) | lista (every offer the person sees by the structure). Deep links: ?oferta=<offer id>, ?nowa=<deal id>.
 (function () {
   'use strict';
-  var PJ = window.PJ, D = PJ.D, F = D.fmt, esc = PJ.esc, icon = PJ.icon, doc = document;
+  var PJ = window.PJ, D = PJ.D, F = D.fmt, esc = PJ.esc, icon = PJ.icon, doc = document, CS = window.CASE, O = window.ORG;
   var sc = PJ.scene();
 
-  if (sc.scene === 'akceptacja') PJ.setMe('mk');
-  else if (sc.scene === 'wysylka') PJ.setMe('kw');
-  else if (sc.scene === 'bez-finansow') PJ.setMe('pz');
+  var AS = { akceptacja: 'mk', wysylka: 'ol', 'bez-finansow': 'pz' };
+  if (AS[sc.scene]) PJ.setMe(AS[sc.scene]);
 
   var bar = doc.querySelector('[data-p31="toolbar"]'), body = doc.querySelector('[data-p31="body"]');
-
-  // the procedure "Akceptacja budżetu" is PJ_DATA.procedures (drawing procesy/akceptacja-budzetu.svg)
-  var PROC = D.proc('akceptacja-budzetu');
 
   // =============================================================================
   // Model
   // =============================================================================
   var FIN = D.financeFunctions;
-  var decisions = {};   // offer id -> {state: 'zaakceptowana' | 'odrzucona', by, at, note}
-  var sent = [];        // activities written by sending from this screen
-  var actState = {};    // activity id -> state changed here (the planned step "send the offer" becomes done)
   var TYPE_ICON = { email: 'mail', meeting: 'users', call: 'phone', note: 'note', task: 'check-square' };
   var TYPE_LABEL = { email: 'e-mail', meeting: 'spotkanie', call: 'telefon', note: 'notatka', task: 'zaplanowany krok' };
   var VIEWS = [['kalkulacja', 'Kalkulacja', 'table'], ['porownanie', 'Porównanie', 'diff'], ['pdf', 'PDF', 'file-pdf']];
@@ -44,70 +36,36 @@
   function sel() { return selId ? D.offer(selId) : null; }
   function dealOf(o) { return D.deal(o.deal); }
   function isLatest(o) { var d = dealOf(o); return d.offers[d.offers.length - 1] === o.id; }
-  // state of an offer with the decisions taken here
-  function stateOf(o) {
-    var dc = decisions[o.id];
-    if (dc) return dc.state;
-    if (o.approval && o.approval.state === 'czeka') return 'czeka';
-    return o.state;
-  }
-  function approver(o) { return o.approval ? D.person(o.approval.approver) : null; }
-  function stepOf(o) {
-    var s = stateOf(o);
-    if (s === 'czeka') return 'akceptacja';
-    if (s === 'odrzucona') return 'kalkulacja';
-    if (s === 'zaakceptowana') return sent.some(function (a) { return a.ref === 'offer:' + o.id; }) ? 'decyzja' : 'wysylka';
-    return 'decyzja';
-  }
-  function stateChip(o) {
-    var s = stateOf(o);
-    if (s === 'czeka') return PJ.st('warn', 'czeka na akceptację budżetu');
-    if (s === 'zaakceptowana') return PJ.st('ok', 'budżet zaakceptowany');
-    if (s === 'odrzucona') return PJ.st('bad', 'budżet odrzucony');
-    return PJ.st('muted', s);
-  }
+  function stateChip(o) { var s = CS.offerSt(o); return PJ.st(s[0], s[1]); }
+  // the open task of the consent to this version and, when the signed-in person answers it, their task
+  function asked(o) { return isLatest(o) && o.state === 'czeka na zgodę' ? CS.consent(o.deal) : null; }
+  function myTask(o) { var x = asked(o); return x ? CS.tasksOf(D.me).filter(function (t) { return t.c === x.c && !t.choose; })[0] || null : null; }
+  function runs(o) { return o.author === D.me || dealOf(o).owner === D.me; }
+  function caseUrl(c, as) { return 's01-kwalifikacja.html?sprawa=' + CS.main(c).id + '&jako=' + (as || D.me); }
   function lineCost(l) { return l.qty * l.cost; }
   function lineRev(l) { return l.qty * l.price; }
   function lineMargin(l) { var r = lineRev(l); return r ? (r - lineCost(l)) / r * 100 : 0; }
-  function activitiesOf(o) {
-    var d = dealOf(o);
-    return D.activities.filter(function (a) { return a.deal === d.id; }).concat(sent.filter(function (a) { return d.offers.indexOf(a.ref.slice(6)) >= 0; }))
-      .map(function (a) { if (!actState[a.id]) return a; var c = {}; for (var k in a) c[k] = a[k]; c.state = actState[a.id]; return c; })
-      .sort(function (a, b) { return a.at < b.at ? 1 : -1; });
-  }
-  function remindAt(o) { return D.time.addWork(o.approval.since, 480, 'pl-8-16'); }
+  function activitiesOf(o) { return D.activities.filter(function (a) { return a.deal === o.deal; }).sort(function (a, b) { return a.at < b.at ? 1 : -1; }); }
 
   // =============================================================================
   // Toolbar
   // =============================================================================
-  function sendState(o) {
-    if (!o) return 'Brak oferty';
-    if (!isLatest(o)) return 'Wersja ' + o.version + ' jest zastąpiona przez nowszą';
-    var s = stateOf(o);
-    if (s === 'czeka') return 'Wysyłka po akceptacji budżetu (zatwierdza: ' + approver(o).name + ')';
-    if (s === 'odrzucona') return 'Budżet odrzucony: popraw kalkulację i wyślij ją ponownie do akceptacji';
-    if (s === 'robocza') return 'Wersja robocza: najpierw poproś o akceptację budżetu';
-    if (sent.some(function (a) { return a.ref === 'offer:' + o.id; })) return 'Oferta ' + o.version + ' została już wysłana';
-    return '';
-  }
   function toolbar() {
     var o = sel();
     if (mode === 'lista') {
-      var rows = listRows(), wait = rows.filter(function (x) { return stateOf(x) === 'czeka'; }).length;
-      bar.innerHTML = PJ.sales.pickerHtml() + '<span class="pj-toolbar-meta">' + rows.length + ' ' + PJ.plural(rows.length, 'oferta', 'oferty', 'ofert') + ' · <b>' + money(rows.reduce(function (a, x) { return a + x.revenue; }, 0)) + '</b>' + (wait ? ' · ' + wait + ' czeka na akceptację' : '') + '</span>' +
+      var rows = listRows(), wait = rows.filter(function (x) { return x.state === 'czeka na zgodę'; }).length;
+      bar.innerHTML = PJ.sales.pickerHtml() + '<span class="pj-toolbar-meta">' + rows.length + ' ' + PJ.plural(rows.length, 'oferta', 'oferty', 'ofert') + ' · <b>' + money(rows.reduce(function (a, x) { return a + x.revenue; }, 0)) + '</b>' + (wait ? ' · ' + wait + ' czeka na zgodę' : '') + '</span>' +
         '<label class="search-box pj-search"><svg class="icon"><use href="#i-search"/></svg><input type="text" data-p31-search placeholder="Szukaj oferty" aria-label="Szukaj oferty" autocomplete="off" spellcheck="false"></label>' +
         '<span class="pj-toolbar-spacer"></span><button class="btn btn-primary" type="button" data-menu="p31-new" aria-haspopup="menu">' + icon('plus') + '<span class="pj-btn-text">Nowa oferta</span></button>';
       return;
     }
     if (!o) { bar.innerHTML = '<span class="pj-toolbar-title">Oferty</span><span class="pj-toolbar-spacer"></span>'; return; }
-    var d = dealOf(o), mine = me() && o.approval && o.approval.approver === me().id && stateOf(o) === 'czeka';
-    var primary = mine ? '<button class="btn btn-primary" type="button" data-p31-approve="' + o.id + '">' + icon('check') + '<span class="pj-btn-text">Zatwierdź budżet</span></button>'
-      : (function () { var why = sendState(o); return '<button class="btn btn-primary" type="button" data-p31-send="' + o.id + '"' + (why ? ' aria-disabled="true" data-tip="' + esc(why) + '"' : '') + '>' + icon('send') + '<span class="pj-btn-text">Wyślij klientowi</span></button>'; })();
+    var d = dealOf(o);
     bar.innerHTML = '<button class="btn btn-ghost btn-sm" type="button" data-p31-list data-tip="Wróć do listy ofert">' + icon('chevron-l') + '<span class="pj-btn-text">Oferty</span></button><div class="segmented" role="group" aria-label="Widok">' + VIEWS.map(function (v) { return '<button type="button" data-p31-view="' + v[0] + '"' + (view === v[0] ? ' class="active"' : '') + '>' + icon(v[2]) + '<span class="p31-seg-l">' + v[1] + '</span></button>'; }).join('') + '</div>' +
       '<button class="pj-fchip is-on p31-deal-chip" type="button" data-menu="p31-deal" aria-haspopup="menu">' + icon('trending-up') + 'Szansa: <b>' + esc(d.title) + '</b>' + icon('chevron-d') + '</button>' +
       '<span class="pj-toolbar-spacer"></span>' +
-      (editable(o) ? '<button class="btn btn-sm" type="button" data-p31-pricelist>' + icon('list') + '<span class="pj-btn-text">Cennik</span></button><button class="btn btn-primary" type="button" data-p31-request="' + o.id + '"' + (o.lines.length ? '' : ' aria-disabled="true" data-tip="Dodaj przynajmniej jedną pozycję"') + '>' + icon('send') + '<span class="pj-btn-text">Poproś o akceptację</span></button>'
-        : (isLatest(o) ? '<button class="btn btn-sm" type="button" data-p31-newver="' + d.id + '" data-tip="Zmiany w kalkulacji wprowadza nowa wersja">' + icon('copy') + '<span class="pj-btn-text">Nowa wersja</span></button>' : '') + primary);
+(editable(o) ? '<button class="btn btn-sm" type="button" data-p31-pricelist>' + icon('list') + '<span class="pj-btn-text">Cennik</span></button>'
+        : isLatest(o) && o.state !== 'czeka na zgodę' && PJ.sales.isOpen(d) ? '<button class="btn btn-sm" type="button" data-p31-newver="' + d.id + '" data-tip="Zmiany w kalkulacji wprowadza nowa wersja">' + icon('copy') + '<span class="pj-btn-text">Nowa wersja</span></button>' : '');
   }
 
   // =============================================================================
@@ -126,7 +84,7 @@
         { key: 'stage', label: 'Etap szansy', width: 132, priority: 3, sort: function (o) { return PJ.sales.stageIdx(dealOf(o).stage); }, render: function (o) { return PJ.sales.chip(dealOf(o).stage); } },
         { key: 'revenue', label: 'Wartość', width: 120, align: 'end', priority: 1, sort: function (o) { return o.revenue; }, render: function (o) { return '<span class="pj-num">' + money(o.revenue) + '</span>'; } }
       ].concat(fin ? [{ key: 'margin', label: 'Marża', width: 132, align: 'end', priority: 3, sort: function (o) { return o.margin; }, render: function (o) { return marginBar(o.margin); } }] : []).concat([
-        { key: 'state', label: 'Stan', width: 210, priority: 1, sort: function (o) { return stateOf(o); }, render: stateChip },
+        { key: 'state', label: 'Stan', width: 210, priority: 1, sort: function (o) { return o.state; }, render: stateChip },
         { key: 'date', label: 'Data', width: 84, priority: 4, sort: function (o) { return o.date; }, render: function (o) { return F.date(o.date); } },
         { key: 'author', label: 'Autor', width: 60, priority: 5, sort: function (o) { return o.author; }, render: function (o) { return PJ.avatar(o.author, { size: 'sm' }); } }
       ]),
@@ -138,7 +96,8 @@
     PJ.hydrate(body);
     markScene();
   }
-  function openOffer(id) { selId = id; mode = 'karta'; view = 'kalkulacja'; render(); }
+  function openOffer(id) { selId = id; mode = 'karta'; view = 'kalkulacja'; render(); url(); }
+  function url() { try { history.replaceState(null, '', location.pathname + '?' + (mode === 'lista' ? 'scene=lista' : 'oferta=' + selId) + '&jako=' + D.me); } catch (e) { /* a file opened from disk may refuse it: the address stays */ } }
   PJ.sales.onChange = function () { if (mode === 'karta' && sel() && !PJ.sales.inScope(dealOf(sel()))) mode = 'lista'; render(); };
   function render() {
     toolbar();
@@ -163,36 +122,46 @@
     out += '<div class="p31-sec"><div class="pj-sec-title">' + icon('layers') + 'Wersje<span class="n">' + d.offers.length + '</span></div>' + offersOf(d).slice().reverse().map(function (x) {
       return '<div class="p31-ver' + (x.id === o.id ? ' is-active' : '') + '" role="button" tabindex="0" data-p31-ver="' + x.id + '"><div class="p31-ver-top"><b>' + esc(x.version) + '</b><span>' + F.date(x.date) + ' · ' + esc(D.person(x.author).initials) + '</span><span class="pj-spacer"></span><button class="pj-icon-btn is-sm" type="button" data-menu="p31-ver" data-ref="' + x.id + '" aria-label="Więcej akcji" aria-haspopup="menu">' + icon('more') + '</button></div>' +
         '<div class="p31-ver-val">' + money(x.revenue) + (fin ? '<span class="pj-muted"> · marża ' + pct(x.margin) + '</span>' : '') + '</div>' + stateChip(x) + '</div>';
-    }).join('') + '<button class="btn btn-ghost btn-sm p31-newver" type="button" data-p31-newver="' + d.id + '">' + icon('plus') + 'Nowa wersja</button></div>';
+    }).join('') + (['robocza', 'czeka na zgodę'].indexOf(offersOf(d).pop().state) < 0 && PJ.sales.isOpen(d) ? '<button class="btn btn-ghost btn-sm p31-newver" type="button" data-p31-newver="' + d.id + '">' + icon('plus') + 'Nowa wersja</button>' : '') + '</div>';
     out += '<div class="p31-sec"><div class="pj-sec-title">' + icon('activity') + 'Aktywności<span class="n">' + acts.length + '</span>' + '</div>' + acts.map(function (a) {
       var who = a.who ? D.entity(a.who) : null;
       return '<button class="p31-act" type="button" data-p31-act="' + a.id + '">' + icon(TYPE_ICON[a.type] || 'activity') + '<span class="cell-2"><span class="cell-title">' + esc(a.title) + '</span><span class="cell-sub">' + esc(TYPE_LABEL[a.type]) + (a.dir === 'out' ? ' wysłany' : '') + ' · ' + F.dt(a.at) + (who ? ' · ' + esc(who.name) : '') + '</span>' + (a.state === 'zaplanowana' ? '<span class="p31-act-st">' + PJ.st('info', 'zaplanowana') + '</span>' : '') + '</span></button>';
     }).join('') + '</div>';
     return out;
   }
-  function procBar(o) {
-    if (!o.approval) return '';
-    var step = stepOf(o), at = PROC.steps.map(function (s) { return s.id; }).indexOf(step), ap = approver(o), dc = decisions[o.id], due = dealOf(o).next && dealOf(o).next.ref === 'offer:' + o.id ? dealOf(o).next.due : null;
-    var who = step === 'akceptacja' ? ap.id : step === 'wysylka' || step === 'kalkulacja' ? o.author : null;
-    // the steps span the whole bar, each with its name: the bar is the status line of the offer
-    var steps = PROC.steps.map(function (s, i) {
-      var cls = i < at ? 'is-done' : i === at ? 'is-current' : 'is-next';
-      return '<span class="p31-pstep ' + cls + '"><span class="p31-pdot">' + (i < at ? icon('check') : i === at && who ? PJ.avatar(who, { size: 'sm' }) : i + 1) + '</span><span class="p31-plabel">' + esc(s.label) + '</span></span>';
-    }).join('');
-    var foot = step === 'akceptacja' ? 'Akceptacja budżetu · ' + ap.name + ' (z łańcucha struktury) · w aplikacji' : dc ? (dc.state === 'zaakceptowana' ? 'Zaakceptowany przez ' + D.person(dc.by).name + ' ' + F.dt(dc.at) : 'Odrzucony przez ' + D.person(dc.by).name + ': ' + dc.note) : PROC.steps[at].label;
-    return '<button class="pj-proc p31-proc" type="button" data-p31-proc="' + step + '"' + (due ? ' data-p31-due="' + due + '"' : '') + '>' +
-      '<span class="pj-proc-head">' + icon('workflow') + '<b>' + esc(PROC.name) + '</b> ' + PROC.version + ' ' + (PROC.mandatory ? icon('lock') : '') + '<span class="pj-spacer"></span>krok ' + (at + 1) + ' z ' + PROC.steps.length + '</span>' +
-      '<span class="p31-psteps">' + steps + '</span><span class="pj-proc-foot"><span>' + esc(foot) + '</span><span class="pj-spacer"></span>' + (due && step === 'akceptacja' ? '<span class="pj-muted">termin ' + F.date(due) + '</span>' : '') + icon('chevron-r') + '</span></button>';
+  function box(tone, ic, title, text, acts, extra) { return '<div class="pj-box ' + tone + '"><div class="pj-box-title">' + icon(ic) + title + '</div>' + (text ? '<div class="pj-box-text">' + text + '</div>' : '') + (extra || '') + (acts ? '<div class="pj-box-acts">' + acts + '</div>' : '') + '</div>'; }
+  function act(name, ic, label, cls, o) { o = o || {}; return '<button class="btn btn-sm' + (cls ? ' ' + cls : '') + '" type="button"' + (o.off ? ' aria-disabled="true" data-tip="' + esc(o.off) + '"' : ' data-p31-do="' + name + '"' + (o.v ? ' data-v="' + esc(o.v) + '"' : '')) + '>' + icon(ic) + esc(label) + '</button>'; }
+  function toCase(c, label, cls) { return '<a data-same-tab class="btn btn-sm' + (cls ? ' ' + cls : '') + '" href="' + caseUrl(c) + '">' + icon('workflow') + esc(label) + '</a>'; }
+  function pname(id) { return esc(O.pname(id)); }
+  // what the deal waits for and the one thing that can be done about it now; the consent itself is a task of the process
+  function stateBox(o) {
+    var d = dealOf(o), last = D.offer(d.offers[d.offers.length - 1]), x, t, w, way, no;
+    if (o !== last) return box('', 'layers', 'To jest starsza wersja', '', '<button class="btn btn-sm" type="button" data-p31-ver="' + last.id + '">' + icon('file-text') + 'Pokaż ' + esc(last.version) + '</button>');
+    if (o.state === 'czeka na zgodę') {
+      x = asked(o); t = myTask(o); no = runs(o) ? '' : 'Robi to ' + O.pname(o.author);
+      if (t) return box('p31-mine', 'check-square', 'Do Twojej decyzji: oferta ' + esc(o.version) + ' na ' + money(o.revenue), pname(o.author) + ' prosi o zgodę na wysłanie od ' + F.dt(x.t.since) + '.', t.n.out.map(function (r, i) { return act('answer', i ? 'edit' : 'check', r.label, i ? '' : 'btn-primary', { v: r.id }); }).join('') + toCase(x.c, 'Otwórz sprawę'));
+      if (!x || !x.who) return box('is-warn', 'alert', 'Brakuje osoby, która da zgodę', 'Osobę do tej sprawy przydziela autor albo właściciel procesu.', x ? toCase(x.c, 'Otwórz sprawę', 'btn-primary') : '');
+      return box('is-warn', 'hourglass', 'Czeka na zgodę: ' + pname(x.who), 'Od ' + F.dt(x.t.since) + (x.due ? ', termin ' + F.dt(x.due) : '') + '.', act('remind', 'bell', x.t.reminded ? 'Przypomnij ponownie' : 'Przypomnij', '', { off: no }) + act('withdraw', 'edit', 'Wycofaj i popraw', '', { off: no }) + toCase(x.c, 'Otwórz sprawę'),
+        '<a class="p31-mock" href="p31-oferty.html?oferta=' + o.id + '&jako=' + x.who + '">Makieta: zobacz jako ' + pname(x.who) + '</a>');
+    }
+    if (o.state === 'robocza') {
+      way = CS.draftWay(d.id); w = o.approval && o.approval.state === 'zwrot' ? CS.lastWord(d.id) : null;
+      var said = w && w.note ? '<div class="p31-said">' + PJ.avatar(w.who, { size: 'sm' }) + '<span><b>' + pname(w.who) + '</b> <small>' + F.dt(w.at) + '</small><q>' + esc(w.note) + '</q></span></div>' : '', title = w ? 'Do poprawy' : 'Wersja robocza';
+      if (way.k === 'step') return box('p31-draft', 'edit', title, way.x.who === D.me ? 'Gdy kwoty są gotowe, wróć do sprawy: dołączysz część techniczną i handlową, a potem przekażesz ofertę do zgody.' : 'Do zgody przekazuje ją ' + pname(way.x.who) + '.', toCase(way.c, way.x.who === D.me ? 'Wróć do sprawy' : 'Otwórz sprawę', 'btn-primary'), said);
+      if (way.k === 'early') return box('p31-draft', 'edit', title, 'Możesz już liczyć. Do zgody oferta pójdzie później, bo sprawa jest teraz na kroku: ' + esc(way.x ? way.x.n.name : 'brak zadania') + (way.x && way.x.who ? ', ' + pname(way.x.who) : '') + '.', toCase(way.c, 'Otwórz sprawę', 'btn-primary'), said);
+      if (way.k === 'none') return box('is-warn', 'alert', 'Nie ma procesu zgody na ofertę', 'Administrator podłącza go w Połączeniach aplikacji Sprzedaż.', '<a class="btn btn-sm" href="b02-polaczenia.html">' + icon('plug') + 'Połączenia</a>');
+      return box('p31-draft', 'edit', title, '<span data-p31-will>' + willHtml(o) + '</span>', act('ask', 'send', 'Przekaż do zgody', 'btn-primary', { off: o.revenue ? '' : 'Dodaj pozycję z ceną' }), said);
+    }
+    if (o.state === 'zgoda na wysłanie') { w = CS.lastWord(d.id); return box('p31-mine', 'check-circle', 'Można wysłać', w ? 'Zgoda: ' + pname(w.who) + ', ' + F.dt(w.at) + '.' : '', act('send', 'send', 'Wyślij klientowi', 'btn-primary', { off: runs(o) ? '' : 'Wysyła ' + O.pname(o.author) })); }
+    if (o.state === 'wysłana') return box('', 'send', 'U klienta od ' + F.date(o.date), 'Zapisz odpowiedź, gdy przyjdzie.', act('yes', 'check', 'Klient przyjął', 'btn-primary') + act('talks', 'message', 'Klient chce zmian') + act('no', 'x', 'Klient odrzucił'));
+    if (o.state === 'przyjęta') return box('p31-mine', 'check-circle', 'Klient przyjął ofertę', d.stage === 'wygrana' ? 'Ta wersja jest budżetem projektu.' : 'Zostało podpisanie umowy.', '<a data-same-tab class="btn btn-sm btn-primary" href="p37-szansa.html?szansa=' + d.id + '&jako=' + D.me + '">' + icon('trending-up') + 'Karta szansy</a>');
+    if (o.state === 'odrzucona') return box('is-bad', 'x-circle', 'Klient odrzucił ofertę', esc(d.lostWhy || ''), '');
+    return '';
   }
-  function decisionBox(o) {
-    if (stateOf(o) !== 'czeka') return '';
-    var ap = approver(o), mine = me() && me().id === ap.id, author = D.person(o.author);
-    var acts = mine
-      ? '<button class="btn btn-sm" type="button" data-p31-approve="' + o.id + '">' + icon('check') + 'Zatwierdź budżet</button><button class="btn btn-sm" type="button" data-p31-changes="' + o.id + '">' + icon('edit') + 'Poproś o zmiany</button><button class="btn btn-sm btn-danger" type="button" data-p31-reject="' + o.id + '">' + icon('x') + 'Odrzuć</button>'
-      : '<button class="btn btn-sm" type="button" aria-disabled="true" data-tip="Zatwierdza ' + esc(ap.name) + ' (łańcuch struktury organizacyjnej); autor kalkulacji (' + esc(author.name) + ') nie zatwierdza własnej oferty">' + icon('lock') + 'Zatwierdź budżet</button><button class="btn btn-sm" type="button" data-p31-remind="' + o.id + '">' + icon('bell') + 'Przypomnij</button><button class="btn btn-sm" type="button" data-p31-withdraw="' + o.id + '" data-tip="Wniosek wraca do wersji roboczej, którą można edytować">' + icon('edit') + 'Wycofaj i edytuj</button><button class="btn btn-sm btn-ghost" type="button" data-p31-approval="' + o.id + '">' + icon('panel-right') + 'Szczegóły akceptacji</button>';
-    return '<div class="pj-box ' + (mine ? 'p31-mine' : 'is-warn') + '"><div class="pj-box-title">' + icon(mine ? 'check-square' : 'hourglass') + (mine ? 'Do Twojej decyzji: budżet oferty ' + esc(o.version) : 'Czeka na decyzję: ' + esc(ap.name)) + '</div>' +
-      '<div class="pj-box-text">' + (mine ? esc(author.name) + ' prosi o akceptację budżetu od ' + F.dt(o.approval.since) + '. Decyzja w aplikacji zapisze się w procedurze i w historii szansy; e-mail tylko powiadamia.'
-        : 'Wniosek od ' + F.dt(o.approval.since) + ' (' + esc(author.name) + '). Przypomnienie poszło ' + F.dt(remindAt(o)) + ' do Skrzynki i e-mailem z odnośnikiem do aplikacji, bez linku z tokenem.') + '</div><div class="pj-box-acts">' + acts + '</div></div>';
+  // the person who will answer follows the amount while it is being typed
+  function willHtml(o) {
+    var r = o.revenue ? CS.willAsk(o) : null, i, s; if (!r) return 'Kwotę liczy tabela poniżej.'; if (!r.person) return 'Proces nie wskazuje nikogo, kto da zgodę na tę kwotę.';
+    s = r.step; i = r.steps.indexOf(s); return 'Zgodę da <b>' + pname(r.person) + '</b>' + (s ? ' (' + (s.upTo === null ? 'powyżej ' + money(i > 0 ? r.steps[i - 1].upTo : 0) : 'do ' + money(s.upTo)) + ')' : '') + '.';
   }
   function head(o) {
     var d = dealOf(o);
@@ -207,7 +176,7 @@
     return '<div class="pj-box p31-lock"><div class="pj-box-title">' + icon('lock') + 'Marża i koszty kalkulacji są ukryte</div><div class="pj-box-text">Widzą je funkcje z dostępem do finansów (PM, Handlowiec, Dyrektor Działu Realizacji). Twoja funkcja: ' + esc(myFunction()) + '. Ceny dla klienta są widoczne, bo trafiają do PDF oferty.</div></div>';
   }
   // ----- Calculation: a draft is edited in place, line by line; a version that left the draft state is changed by a new version -----
-  function editable(o) { var s = stateOf(o); return isLatest(o) && (s === 'robocza' || s === 'odrzucona'); }
+  function editable(o) { return isLatest(o) && o.state === 'robocza'; }
   // the latest version carries the value of its deal, so the board, the funnel and the forecast follow the calculation
   function recalc(o) {
     D.sumOffer(o);
@@ -215,8 +184,6 @@
     if (isLatest(o) && o.revenue) { d.value = o.revenue; d.weighted = Math.round(d.value * d.probability / 100); D.patchDeal(d.id, { value: d.value, weighted: d.weighted }); }
     D.putOffer(o);
   }
-  // the approver of a budget is the superior of the author in the organisation structure
-  function superior(o) { var c = PJ.sales.chain(o.author); return c[1] ? c[1].person : o.author; }
   function kpisHtml(o) {
     var fin = canFinance();
     return '<div class="pj-kpi"><span class="pj-kpi-label">' + icon('wallet') + 'Przychód planowany</span><span class="pj-kpi-value">' + F.int(o.revenue) + ' <small>zł</small></span><span class="pj-kpi-sub">cena dla klienta, netto</span></div>' +
@@ -244,11 +211,7 @@
       '<button class="btn btn-sm" type="button" data-p31-pricelist>' + icon('list') + 'Cennik</button><div class="p31-sug" data-p31-sug role="listbox" hidden></div></div></td></tr>' : '';
     var table = '<div class="p31-tablewrap' + (ed ? ' is-edit' : '') + '"><table class="pj-matrix p31-calc"><thead><tr><th>Pozycja</th><th class="is-num p31-c-qty' + opt + '">Ilość</th><th class="is-num p31-c-num' + unit + '">Cena jedn.</th><th class="is-num p31-c-num">Przychód</th>' +
       (fin ? '<th class="is-num p31-c-num' + unit + '">Koszt jedn.</th>' + (ed ? '' : '<th class="is-num">Koszt</th>') + '<th class="is-num p31-c-m">Marża</th>' : '') + (ed ? '<th class="p31-rowact"></th>' : '') + '</tr></thead><tbody>' + o.lines.map(function (l, i) { return lineHtml(l, i, ed, fin); }).join('') + add + '</tbody><tfoot data-p31-foot>' + footHtml(o, ed) + '</tfoot></table></div>';
-    var state = ed ? '<div class="pj-box p31-draft"><div class="pj-box-title">' + icon('edit') + (stateOf(o) === 'odrzucona' ? 'Budżet odrzucony: popraw kalkulację i wyślij ponownie' : 'Wersja robocza: edytujesz ją wprost w tabeli') + '</div>' +
-        '<div class="pj-box-text">Zmiany zapisują się od razu, a wartość szansy idzie za kalkulacją. Gotową wersję wyślij do akceptacji budżetu; zatwierdza ' + esc(D.person(superior(o)).name) + ' (przełożony ze struktury).</div>' +
-        '<div class="pj-box-acts"><button class="btn btn-sm btn-primary" type="button" data-p31-request="' + o.id + '"' + (o.lines.length ? '' : ' aria-disabled="true" data-tip="Dodaj przynajmniej jedną pozycję"') + '>' + icon('send') + 'Poproś o akceptację budżetu</button></div></div>'
-      : isLatest(o) ? '<div class="pj-muted p31-note">' + icon('lock') + 'Ta wersja wyszła z edycji (' + esc(stateOf(o) === 'czeka' ? 'czeka na akceptację budżetu' : stateOf(o)) + '). ' + (stateOf(o) === 'czeka' ? 'Możesz wycofać wniosek i edytować tę wersję albo zrobić nową. <button class="pj-link" type="button" data-p31-withdraw="' + o.id + '">Wycofaj i edytuj</button> · ' : 'Zmiany wprowadza nowa wersja. ') + '<button class="pj-link" type="button" data-p31-newver="' + d.id + '">Utwórz v' + (d.offers.length + 1) + ' z tej kalkulacji</button></div>' : '';
-    return '<div class="p31-pane">' + head(o) + procBar(o) + decisionBox(o) + state + '<div class="pj-kpis p31-kpis" data-p31-kpis>' + kpisHtml(o) + '</div>' + (fin ? '' : finLock()) +
+    return '<div class="p31-pane">' + head(o) + stateBox(o) + '<div class="pj-kpis p31-kpis" data-p31-kpis>' + kpisHtml(o) + '</div>' + (fin ? '' : finLock()) +
       '<section><div class="pj-sec-title">' + icon('table') + 'Kalkulacja' + (fin ? '' : ' (ceny)') + (ed ? '<span class="pj-spacer"></span><span class="p31-hint">Tab przechodzi między polami, Enter schodzi wiersz niżej</span>' : '') + '</div>' + table + '</section>' +
       (o.changes ? '<div class="pj-muted p31-note">' + icon('diff') + 'Zmiany względem poprzedniej wersji: ' + esc(o.changes) + '. <button class="pj-link" type="button" data-p31-view="porownanie">Porównaj</button></div>' : '') + '</div>';
   }
@@ -256,6 +219,7 @@
   function refreshTotals(o) {
     body.querySelector('[data-p31-kpis]').innerHTML = kpisHtml(o);
     body.querySelector('[data-p31-foot]').innerHTML = footHtml(o, true);
+    var will = body.querySelector('[data-p31-will]'); if (will) will.innerHTML = willHtml(o);
     body.querySelector('.p31-side').innerHTML = sideHtml(o);
     PJ.hydrate(body.querySelector('.p31-side'));
   }
@@ -300,23 +264,14 @@
     list();
   }
   function newVersion(dealId) {
-    var d = D.deal(dealId), base = d.offers.length ? D.offer(d.offers[d.offers.length - 1]) : null, was = { selId: selId, mode: mode, value: d.value, weighted: d.weighted };
-    var o = D.addOffer(dealId, base, me().id);
+    var d = D.deal(dealId), base = d.offers.length ? D.offer(d.offers[d.offers.length - 1]) : null;
+    if (base && (base.state === 'robocza' || base.state === 'czeka na zgodę')) { openOffer(base.id); toast(base.state === 'robocza' ? 'Jest już wersja robocza ' + base.version + ', edytuj ją w tabeli.' : 'Oferta ' + base.version + ' czeka na zgodę. Wycofaj ją, żeby poprawić.', { tone: 'info' }); return; }
+    var was = { selId: selId, mode: mode, value: d.value, weighted: d.weighted }, o = D.addOffer(dealId, base, d.owner === D.me ? D.me : base ? base.author : d.owner);
     D.putOffer(o); D.patchDeal(dealId, { offers: d.offers });
-    selId = o.id; mode = 'karta'; view = 'kalkulacja';
-    render();
-    toast((base ? 'Wersja ' + o.version + ' z kalkulacji ' + base.version : 'Pierwsza oferta szansy „' + d.title + '”') + ': wersja robocza, edytujesz ją w tabeli', { undo: function () { D.removeOffer(o.id); D.patchDeal(d.id, { value: was.value, weighted: was.weighted }); selId = was.selId; mode = was.mode; render(); } });
+    selId = o.id; mode = 'karta'; view = 'kalkulacja'; render(); url();
+    toast((base ? 'Wersja ' + o.version + ' z kalkulacji ' + base.version : 'Pierwsza oferta szansy „' + d.title + '”') + '. Edytujesz ją w tabeli.', { undo: function () { D.removeOffer(o.id); D.patchDeal(d.id, { value: was.value, weighted: was.weighted }); selId = was.selId; mode = was.mode; render(); url(); } });
     var f = body.querySelector('[data-p31-add]');
     if (f && !base) f.focus();
-  }
-  function requestApproval(oid) {
-    var o = D.offer(oid), prev = { state: o.state, approval: o.approval, decision: decisions[oid] };
-    o.approval = { proc: PROC.name, approver: superior(o), state: 'czeka', since: nowIso() };
-    o.state = 'czeka na akceptację budżetu';
-    delete decisions[oid];
-    D.putOffer(o);
-    render();
-    toast('Wysłano do akceptacji budżetu: ' + D.person(o.approval.approver).name + ' dostanie wniosek w Skrzynce', { icon: 'send', undo: function () { o.state = prev.state; o.approval = prev.approval; if (prev.decision) decisions[oid] = prev.decision; D.putOffer(o); render(); } });
   }
   function marginBar(m) { return '<span class="p31-mbar"><span class="pj-progress ' + (m >= 50 ? 'is-ok' : m >= 30 ? '' : 'is-warn') + '"><i style="--p:' + Math.max(0, Math.min(1, m / 100)).toFixed(3) + '"></i></span>' + pct(m) + '</span>'; }
   // a rising cost is the unwelcome direction (costUp), a rising revenue or margin the welcome one
@@ -330,8 +285,10 @@
     var d = dealOf(o), list = offersOf(d), fin = canFinance(), i = list.indexOf(o), a = i > 0 ? list[i - 1] : null, b = a ? o : null;
     if (!a) { var nx = list[i + 1]; if (nx) { a = o; b = nx; } }
     if (!a) return '<div class="p31-pane">' + head(o) + '<div class="pj-empty">' + icon('diff') + '<b>Jedna wersja</b><span>Porównanie pokaże się, gdy powstanie kolejna wersja oferty.</span></div></div>';
-    var rows = a.lines.map(function (la, k) {
-      var lb = b.lines[k];
+    var none = function (l) { return { what: l.what, qty: 0, unit: l.unit, cost: 0, price: 0 }; }, find = function (list, l) { return list.filter(function (x) { return x.what === l.what; })[0]; };
+    var pairs = b.lines.map(function (l) { return [find(a.lines, l) || none(l), l]; }).concat(a.lines.filter(function (l) { return !find(b.lines, l); }).map(function (l) { return [l, none(l)]; }));
+    var rows = pairs.map(function (p) {
+      var la = p[0], lb = p[1];
       var qty = la.qty !== lb.qty ? '<span class="p31-chg">' + F.int(la.qty) + ' → ' + F.int(lb.qty) + ' ' + esc(lb.unit) + '</span>' : '<span class="pj-muted">' + F.int(lb.qty) + ' ' + esc(lb.unit) + '</span>';
       var price = la.price !== lb.price ? '<span class="p31-chg">' + money(la.price) + ' → ' + money(lb.price) + '</span>' : '<span class="pj-muted">' + money(lb.price) + '</span>';
       return '<tr' + (lineRev(la) !== lineRev(lb) || lineCost(la) !== lineCost(lb) ? ' class="is-changed"' : '') + '><td>' + esc(lb.what) + '<div class="p31-sub">' + qty + ' · ' + price + '</div></td><td class="is-num p31-opt">' + money(lineRev(la)) + '</td><td class="is-num"><b>' + money(lineRev(lb)) + '</b></td><td class="is-num">' + delta(lineRev(la), lineRev(lb)) + '</td>' +
@@ -341,7 +298,7 @@
       cmpTile('Przychód', money(a.revenue), money(b.revenue), delta(a.revenue, b.revenue)) +
       (fin ? cmpTile('Koszt', money(a.cost), money(b.cost), delta(a.cost, b.cost, '', true)) + cmpTile('Marża', pct(a.margin), pct(b.margin), delta(a.margin, b.margin, '%')) : '') + '</div>';
     return '<div class="p31-pane">' + head(b) + sum + (fin ? '' : finLock()) +
-      (b.changes ? '<div class="pj-box"><div class="pj-box-title">' + icon('edit') + 'Co zmienił ' + esc(D.person(b.author).name) + ' w ' + esc(b.version) + '</div><div class="pj-box-text">' + esc(b.changes) + '</div></div>' : '') +
+      (b.changes ? '<div class="pj-box"><div class="pj-box-title">' + icon('edit') + 'Zmiany w ' + esc(b.version) + '</div><div class="pj-box-text">' + esc(b.changes) + '</div></div>' : '') +
       '<section><div class="pj-sec-title">' + icon('diff') + esc(a.version) + ' (' + F.date(a.date) + ') → ' + esc(b.version) + ' (' + F.date(b.date) + ')</div><div class="p31-tablewrap"><table class="pj-matrix p31-calc p31-cmp"><thead><tr><th>Pozycja</th><th class="is-num p31-opt">' + esc(a.version) + '</th><th class="is-num">' + esc(b.version) + '</th><th class="is-num">Zmiana przychodu</th>' + (fin ? '<th class="is-num p31-opt">Zmiana kosztu</th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div></section></div>';
   }
   function cmpTile(label, va, vb, dl) { return '<div class="p31-cmp-tile"><span class="pj-kpi-label">' + esc(label) + '</span><span class="p31-cmp-v"><span class="pj-muted">' + va + '</span>' + icon('arrow-r') + '<b>' + vb + '</b></span>' + dl + '</div>'; }
@@ -382,63 +339,59 @@
           '<div class="pj-muted p31-note">Aktywność należy do usługi Aktywności; widać ją w osi szansy i karcie firmy.</div>';
       } }] });
   }
-  function approvalCtx(oid) {
-    var o = D.offer(oid), ap = approver(o), author = D.person(o.author), dc = decisions[o.id];
-    var hist = [[o.date, 'Kalkulacja ' + o.version + ' zapisana', o.author], [o.approval.since, 'Wniosek o akceptację budżetu: ' + money(o.revenue), o.author], [remindAt(o), 'Przypomnienie dla: ' + ap.name + ' (Skrzynka i e-mail z odnośnikiem do aplikacji)', null]];
-    if (dc) hist.push([dc.at, (dc.state === 'zaakceptowana' ? 'Budżet zaakceptowany' : 'Budżet odrzucony: ' + dc.note), dc.by]);
-    PJ.ctx({ type: 'Procedura · Akceptacja budżetu', icon: 'workflow', title: 'Akceptacja budżetu: oferta ' + o.version, sub: stateChip(o),
-      menu: function () { return [{ label: 'Pokaż diagram', icon: 'workflow', run: function () { openDiagram(o); } }, { label: 'Przypomnij zatwierdzającemu', icon: 'bell', disabled: stateOf(o) !== 'czeka' ? 'Decyzja już zapadła' : undefined, run: function () { remind(o); } }]; },
-      tabs: [{ id: 'przebieg', label: 'Przebieg', render: function () {
-        return procBar(o) + '<dl class="pj-props"><dt>Zatwierdza</dt><dd>' + PJ.who(ap.id) + '</dd><dt>Łańcuch</dt><dd>' + esc(author.name) + ' (' + esc(author.functions[0]) + ') → ' + esc(ap.name) + ' (' + esc(ap.functions[0]) + ')</dd>' +
-          '<dt>Rozdział obowiązków</dt><dd>autor kalkulacji nie zatwierdza własnej oferty</dd><dt>Kanał</dt><dd>decyzja w aplikacji; e-mail tylko powiadamia, bez linku z tokenem</dd></dl>' +
-          '<section><div class="pj-sec-title">' + icon('history') + 'Historia</div>' + hist.map(function (h) { return '<div class="pj-row p31-hist">' + (h[2] ? PJ.avatar(h[2], { size: 'sm' }) : '<span class="pj-av is-none is-sm">' + icon('bell') + '</span>') + '<span class="cell-2"><span class="cell-title">' + esc(h[1]) + '</span><span class="cell-sub">' + F.dt(h[0]) + '</span></span></div>'; }).join('') + '</section>';
-      } }] });
-  }
-
   // =============================================================================
-  // Actions: approve, reject, ask for changes, remind, PDF, send (always an activity), new version in Sprzedaż
+  // Actions: the consent, sending (always an activity), the answer of the client
   // =============================================================================
-  function openDiagram(o) { var due = dealOf(o).next && dealOf(o).next.ref === 'offer:' + o.id ? dealOf(o).next.due : null; PJ.procDiagram(PROC.id, stepOf(o), { deadline: PROC.steps.filter(function (s) { return s.id === stepOf(o); })[0].label + (stepOf(o) === 'akceptacja' ? ' · ' + approver(o).initials + (due ? ' · termin ' + F.date(due) : '') : '') }); }
-  function nowIso() { return D.NOW; }
-  function decide(oid, state, note) {
-    var prev = decisions[oid], offer = D.offer(oid), was = { state: offer.state, approval: offer.approval };
-    decisions[oid] = { state: state, by: me().id, at: nowIso(), note: note || '' };
-    // the decision is written to the offer itself so the card of the deal and the board see the accepted budget on other screens
-    offer.state = state; offer.approval = Object.assign({}, offer.approval, { state: state });
-    D.putOffer(offer);
-    render(); refreshApproval(oid);
-    toast((state === 'zaakceptowana' ? 'Zaakceptowano budżet oferty ' : 'Odrzucono budżet oferty ') + D.offer(oid).version + ' · ' + money(D.offer(oid).revenue) + (state === 'zaakceptowana' ? '. Handlowiec może wysłać ofertę.' : ''), { undo: function () { if (prev) decisions[oid] = prev; else delete decisions[oid]; offer.state = was.state; offer.approval = was.approval; D.putOffer(offer); render(); refreshApproval(oid); } });
+  // every action goes through the case, and one "Cofnij" takes back the case, the deal and the offers together
+  function change(o, text, fn, more) { var undo = CS.snap(o.deal); fn(); PJ.ctx(null); render(); toast(typeof text === 'function' ? text() : text, Object.assign({ undo: function () { undo(); if (!D.offer(selId) || D.deal(o.deal).offers.indexOf(selId) < 0) selId = o.id; render(); } }, more)); }
+  function nowWho(o) { var x = CS.consent(o.deal); return x && x.who ? ' Teraz: ' + O.pname(x.who) + '.' : ''; }
+  function noteWindow(title, ic, text, label, ok, tone, done) {
+    var w = PJ.window({ title: title, icon: ic, size: 'sm', body: (text ? '<p>' + text + '</p>' : '') + '<div class="pj-form"><label for="p31-why">' + label + '</label><textarea class="textarea" id="p31-why" rows="3" autofocus></textarea></div><p class="pj-form-err" role="alert" hidden></p>',
+      foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn ' + tone + '" type="button" data-p31-why-go>' + esc(ok) + '</button>' });
+    w.el.querySelector('[data-p31-why-go]').addEventListener('click', function () { var v = w.el.querySelector('#p31-why').value.trim(), e = w.el.querySelector('.pj-form-err'); if (!v) { e.hidden = false; e.textContent = 'Wpisz kilka słów. Zostaną w historii.'; w.el.querySelector('#p31-why').focus(); return; } w.close(); done(v); });
   }
-  function refreshApproval(oid) { var t = doc.querySelector('.pj-ctx-title'); if (t && /Akceptacja budżetu/.test(t.textContent)) approvalCtx(oid); }
-  function reasonWindow(oid, kind) {
-    var o = D.offer(oid), changes = kind === 'zmiany';
-    var w = PJ.window({ title: (changes ? 'Poproś o zmiany: oferta ' : 'Odrzuć budżet: oferta ') + o.version, icon: changes ? 'edit' : 'x-circle', size: 'sm',
-      body: '<p>' + (changes ? 'Kalkulacja wraca do autora (' + esc(D.person(o.author).name) + ') z Twoim komentarzem; po poprawce wniosek przyjdzie ponownie.' : 'Odrzucenie kończy wniosek; handlowiec przygotowuje nową wersję.') + '</p>' +
-        '<div class="pj-form"><label for="p31-why">Komentarz</label><textarea class="textarea" id="p31-why" autofocus>' + (changes ? 'Proszę o wariant z 4 dniami szkoleń i rabatem na licencję.' : 'Marża integracji poniżej progu działu.') + '</textarea></div>',
-      foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn ' + (changes ? 'btn-primary' : 'btn-danger') + '" type="button" data-p31-why-go>' + icon(changes ? 'send' : 'x') + (changes ? 'Wyślij do autora' : 'Odrzuć budżet') + '</button>' });
-    w.el.querySelector('[data-p31-why-go]').addEventListener('click', function () { var note = w.el.querySelector('#p31-why').value.trim() || '-'; w.close(); decide(oid, 'odrzucona', changes ? 'prośba o zmiany: ' + note : note); });
-  }
-  function remind(o) { toast('Przypomnienie do ' + approver(o).name + ': Skrzynka i e-mail z odnośnikiem do aplikacji (bez linku z tokenem)', { icon: 'bell' }); }
+  var DO = {
+    answer: function (o, v) {
+      var t = myTask(o); if (!t) { render(); toast('To zadanie zostało już zrobione.', { tone: 'warn' }); return; } var r = t.n.out.filter(function (q) { return q.id === v; })[0];
+      var go = function (note) { change(o, function () { var n = D.offer(o.id); return t.n.name + ': ' + r.label.toLowerCase() + '. Oferta ' + o.version + ': ' + CS.offerSt(n)[1] + '.'; }, function () { CS.complete(t.c, t.t, v, D.me, note || '', Object.assign({}, t.c.vals)); }); };
+      if (r.note) noteWindow(r.label + ': oferta ' + o.version, 'edit', 'Oferta wróci do: ' + pname(o.author) + '.', 'Co zmienić', 'Odeślij', 'btn-primary', go); else go();
+    },
+    remind: function (o) { var x = asked(o); change(o, 'Przypomnienie wysłane: ' + O.pname(x.who), function () { CS.remind(x.c, x.t, x.who); }); },
+    withdraw: function (o) { change(o, 'Oferta ' + o.version + ' jest znów wersją roboczą.', function () { CS.withdraw(o.deal); view = 'kalkulacja'; }); },
+    ask: function (o) { change(o, function () { return 'Oferta ' + o.version + ' przekazana do zgody.' + nowWho(o); }, function () { CS.askConsent(o, o.author); }); },
+    send: function (o) { sendWindow(o.id); },
+    yes: function (o) { change(o, 'Klient przyjął ofertę ' + o.version + '. Szansa jest na etapie Commit.', function () { CS.answer(o, true); }); },
+    no: function (o) { noteWindow('Klient odrzucił ofertę ' + o.version, 'x-circle', 'Szansa przejdzie do przegranych. Dokumenty i historia zostają.', 'Powód', 'Zapisz odrzucenie', 'btn-danger', function (v) { change(o, 'Szansa jest wśród przegranych.', function () { CS.answer(o, false, v); }); }); },
+    talks: function (o) {
+      var m = CS.ofDeal(o.deal), n = m && CS.reopenNode(m), w = PJ.window({ title: 'Co chce zmienić klient?', icon: 'message', size: 'sm', body: '<div class="p31-talks"><button type="button" class="p31-talk" data-t="cena">' + icon('wallet') + '<span><b>Cenę albo warunki</b><small>Powstanie nowa wersja. Wymaga zgody, zakres zostaje.</small></span></button>' +
+        (n ? '<button type="button" class="p31-talk" data-t="zakres">' + icon('diff') + '<span><b>Zakres</b><small>Sprawa wróci do kroku: ' + esc(n.name) + '.</small></span></button>' : '') + '</div>', foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button>' });
+      w.el.addEventListener('click', function (e) { var b = e.target.closest('[data-t]'); if (!b) return; w.close(); if (b.getAttribute('data-t') === 'cena') { newVersion(o.deal); return; }
+        noteWindow('Klient zmienił zakres', 'diff', 'Zobaczą to osoby, które dostaną zadanie.', 'Co się zmieniło', 'Wróć do: ' + n.name, 'btn-primary', function (v) { change(o, 'Sprawa wróciła do: ' + n.name, function () { CS.reopen(m, v); }, { action: { label: 'Otwórz sprawę', run: function () { location.href = caseUrl(m); } } }); }); });
+    }
+  };
   function sendWindow(oid) {
-    var o = D.offer(oid), d = dealOf(o), comp = D.company(d.company), ppl = (d.people || []).map(function (x) { return [D.entity(x[0]), x[1]]; }).filter(function (x) { return x[0]; });
+    // everybody known at the client may get the offer; the people of the deal come first with their role
+    var o = D.offer(oid), d = dealOf(o), comp = D.company(d.company), role = {}; (d.people || []).forEach(function (x) { role[x[0].replace('person:', '')] = x[1]; });
+    var ppl = D.persons.filter(function (p) { return p.company === comp.id || role[p.id]; }).sort(function (a, b) { return (role[b.id] ? 1 : 0) - (role[a.id] ? 1 : 0); }).map(function (p) { return [p, role[p.id] || p.title]; });
     var it = pdfItem(o), from = me();
-    var w = PJ.window({ title: 'Wyślij ofertę ' + o.version + ' klientowi', icon: 'send', size: 'lg',
-      body: '<div class="p31-send"><div class="pj-form"><label for="p31-to">Do</label><select class="select" id="p31-to">' + ppl.map(function (x) { return '<option value="' + x[0].id + '">' + esc(x[0].name + ' <' + x[0].email + '> · ' + x[1]) + '</option>'; }).join('') + '</select>' +
-        '<label for="p31-cc">DW</label><select class="select" id="p31-cc"><option value="">-</option>' + ppl.map(function (x, i) { return '<option value="' + x[0].id + '"' + (i === 1 ? ' selected' : '') + '>' + esc(x[0].name + ' <' + x[0].email + '>') + '</option>'; }).join('') + '</select>' +
-        '<label>Od</label><span>' + esc(from.name) + ' · usługa e-mail organizacji</span>' +
+    var w = PJ.window({ title: 'Wyślij ofertę ' + o.version + ' klientowi', icon: 'send',
+      body: '<div class="p31-send"><div class="pj-form"><label for="p31-to">Do</label><select class="select" id="p31-to">' + (ppl.length ? '' : '<option value="">wybierz osobę</option>') + ppl.map(function (x) { return '<option value="' + x[0].id + '">' + esc(x[0].name + ' <' + x[0].email + '> · ' + x[1]) + '</option>'; }).join('') + '<option value="+">nowa osoba…</option></select>' +
+        '<label for="p31-cc">DW</label><select class="select" id="p31-cc"><option value="">-</option>' + ppl.map(function (x, i) { return '<option value="' + x[0].id + '"' + (i === 1 && role[x[0].id] ? ' selected' : '') + '>' + esc(x[0].name + ' <' + x[0].email + '>') + '</option>'; }).join('') + '</select>' +
+        '<label>Od</label><span>' + esc(from.name) + '</span>' +
         '<label for="p31-subj">Temat</label><input class="input" id="p31-subj" value="Oferta ' + esc(o.version) + ': ' + esc(d.title) + '">' +
-        '<label for="p31-msg" class="p31-top">Treść</label><textarea class="textarea p31-msg" id="p31-msg">Szanowny Panie,\n\nw załączniku przesyłam ofertę ' + esc(o.version) + ' na moduł BMS NextApp. Uwzględniliśmy uwagi z rozmowy z 25.11: sześć dni szkoleń administratorów i operatorów oraz integrację Modbus i BACnet dla 8 budynków po wizji lokalnej.\n\nZ poważaniem\n' + esc(from.name) + '</textarea>' +
+        '<label for="p31-msg" class="p31-top">Treść</label><textarea class="textarea p31-msg" id="p31-msg">Dzień dobry,\n\nw załączniku przesyłam ofertę ' + esc(o.version) + ': ' + esc(d.title.split(' - ').pop()) + '.' + (o.changes ? ' Zmiany względem poprzedniej wersji: ' + esc(o.changes) + '.' : '') + '\n\nPozdrawiam\n' + esc(from.name) + '</textarea>' +
         '<label>Załącznik</label><span class="p31-attach">' + icon('file-pdf') + esc(it ? it.name : 'Oferta ' + o.version + '.pdf') + (it ? ' <span class="pj-muted">' + F.bytes(it.bytes) + '</span>' : '') + '</span></div>' +
-        '<div class="pj-box p31-actnote"><div class="pj-box-title">' + icon('activity') + 'Wysyłka zapisze się jako aktywność</div><div class="pj-box-text">E-mail wychodzący z załącznikiem trafi do osi szansy' + ' i karty firmy (usługa Aktywności). Zaplanowany krok „Wysłać ofertę ' + esc(o.version) + ' po akceptacji budżetu” zostanie oznaczony jako wykonany.</div></div></div>',
+        '</div>',
       foot: '<button class="btn btn-ghost" type="button" data-window-close>Anuluj</button><button class="btn btn-primary" type="button" data-p31-send-go>' + icon('send') + 'Wyślij</button>' });
+    w.el.querySelector('#p31-to').addEventListener('change', function (e) {
+      var s = e.target; if (s.value !== '+') return; s.selectedIndex = 0;
+      PJ.newPerson({ company: d.company, roles: ['decydent', 'influencer', 'zakupy', 'użytkownik'], done: function (p, r) { D.patchDeal(d.id, { people: (d.people || []).concat([['person:' + p.id, r]]) }); var n = new Option(p.name + ' <' + p.email + '> · ' + r, p.id, true, true); s.insertBefore(n, s.lastChild); if (!s.options[0].value) s.remove(0); } });
+    });
     w.el.querySelector('[data-p31-send-go]').addEventListener('click', function () {
-      var to = D.person(w.el.querySelector('#p31-to').value), subj = w.el.querySelector('#p31-subj').value.trim() || 'Oferta ' + o.version;
-      var act = { id: 'p31-sent-' + (sent.length + 1), kind: 'activity', type: 'email', deal: d.id, company: d.company, at: nowIso(), who: 'person:' + to.id, by: me().id, dir: 'out', title: subj, ref: 'offer:' + o.id, state: 'wykonana', attach: it ? it.name : null };
-      sent.push(act);
-      var step = D.activities.filter(function (x) { return x.ref === 'offer:' + o.id && x.state === 'zaplanowana'; })[0];
-      if (step) actState[step.id] = 'wykonana';
-      w.close(); render();
-      toast('Oferta wysłana (do: ' + to.name + ') · zapisano jako aktywność e-mail w osi szansy', { icon: 'mail', action: { label: 'Pokaż', run: function () { activityCtx(act.id); } } });
+      var id = w.el.querySelector('#p31-to').value, to = id && D.entity('person:' + id), subj = w.el.querySelector('#p31-subj').value.trim(), sent;
+      if (!to || !subj) { toast(to ? 'Wpisz temat wiadomości.' : 'Wybierz osobę, do której idzie oferta.', { tone: 'warn' }); return; }
+      w.close();
+      change(o, 'Oferta ' + o.version + ' wysłana do: ' + to.name, function () { sent = CS.send(o, { to: 'person:' + id, by: D.me, title: subj, file: it ? it.name : null }); CS.save(); }, { action: { label: 'Pokaż wiadomość', run: function () { activityCtx(sent.id); } } });
     });
   }
 
@@ -451,7 +404,6 @@
       { label: 'Pokaż wersję', icon: 'eye', run: function () { selId = o.id; render(); } },
       { label: 'Porównaj z poprzednią', icon: 'diff', disabled: list.length < 2 ? 'Jedna wersja' : undefined, run: function () { selId = o.id; view = 'porownanie'; render(); } },
       { label: 'Podgląd PDF', icon: 'file-pdf', run: function () { selId = o.id; view = 'pdf'; render(); } },
-      { label: 'Przebieg akceptacji', icon: 'workflow', disabled: o.approval ? undefined : 'Wersja bez procedury akceptacji', run: function () { approvalCtx(o.id); } },
       { sep: true },
       { label: 'Nowa wersja z aktualnej kalkulacji', icon: 'copy', run: function () { newVersion(o.deal); } },
       { label: 'Kopiuj link', icon: 'link', run: function () { PJ.copy(location.href.split('?')[0] + '?oferta=' + o.id, 'Link do oferty skopiowany'); } }
@@ -459,7 +411,7 @@
   });
   PJ.registerMenu('p31-new', function () {
     var open = D.deals.filter(PJ.sales.inScope).filter(PJ.sales.isOpen);
-    return [{ header: 'Oferta powstaje przy szansie' }].concat(open.map(function (d) { return { label: d.title, icon: 'trending-up', end: d.offers.length ? 'nowa v' + (d.offers.length + 1) : 'pierwsza', run: function () { newVersion(d.id); } }; }));
+    return [{ header: 'Do której szansy' }].concat(open.map(function (d) { return { label: d.title, icon: 'trending-up', end: d.offers.length ? 'nowa v' + (d.offers.length + 1) : 'pierwsza', run: function () { newVersion(d.id); } }; }));
   });
   PJ.registerMenu('p31-deal', function () {
     return [{ header: 'Szanse z ofertami' }].concat(dealsWithOffers().map(function (d) { var o = sel(); return { label: d.title, icon: 'trending-up', checked: o && o.deal === d.id, run: function () { selId = d.offers[d.offers.length - 1]; render(); } }; }))
@@ -468,23 +420,10 @@
   PJ.app.addEventListener('click', function (e) {
     var t = e.target, n;
     if (!t.closest || t.closest('[aria-disabled="true"]')) return;
-    if (t.closest('[data-p31-list]')) { mode = 'lista'; PJ.ctx(null); render(); return; }
+    if (t.closest('[data-p31-list]')) { mode = 'lista'; PJ.ctx(null); render(); url(); return; }
     if ((n = t.closest('[data-p31-view]'))) { view = n.getAttribute('data-p31-view'); render(); return; }
-    if ((n = t.closest('[data-p31-approve]'))) { decide(n.getAttribute('data-p31-approve'), 'zaakceptowana'); return; }
-    if ((n = t.closest('[data-p31-reject]'))) { reasonWindow(n.getAttribute('data-p31-reject'), 'odrzuc'); return; }
-    if ((n = t.closest('[data-p31-changes]'))) { reasonWindow(n.getAttribute('data-p31-changes'), 'zmiany'); return; }
-    if ((n = t.closest('[data-p31-remind]'))) { remind(D.offer(n.getAttribute('data-p31-remind'))); return; }
-    if ((n = t.closest('[data-p31-approval]'))) { approvalCtx(n.getAttribute('data-p31-approval')); return; }
-    if ((n = t.closest('[data-p31-send]'))) { sendWindow(n.getAttribute('data-p31-send')); return; }
+    if ((n = t.closest('[data-p31-do]'))) { DO[n.getAttribute('data-p31-do')](sel(), n.getAttribute('data-v')); return; }
     if ((n = t.closest('[data-p31-newver]'))) { newVersion(n.getAttribute('data-p31-newver')); return; }
-    if ((n = t.closest('[data-p31-withdraw]'))) {
-      var wo = D.offer(n.getAttribute('data-p31-withdraw')), prev = { state: wo.state, approval: wo.approval };
-      wo.approval = null; wo.state = 'robocza'; view = 'kalkulacja';
-      PJ.ctx(null); render();
-      toast('Wniosek o akceptację wycofany: oferta ' + wo.version + ' jest znów wersją roboczą', { undo: function () { wo.state = prev.state; wo.approval = prev.approval; render(); } });
-      return;
-    }
-    if ((n = t.closest('[data-p31-request]'))) { requestApproval(n.getAttribute('data-p31-request')); return; }
     if (t.closest('[data-p31-pricelist]')) { priceListWindow(); return; }
     if ((n = t.closest('[data-p31-pick]'))) { addLine(D.priceList.filter(function (p) { return p.id === n.getAttribute('data-p31-pick'); })[0]); return; }
     if ((n = t.closest('[data-p31-del]'))) {
@@ -493,12 +432,11 @@
       toast('Usunięto pozycję: ' + gone.what, { undo: function () { eo.lines.splice(at, 0, gone); recalc(eo); render(); } });
       return;
     }
-    if ((n = t.closest('[data-p31-proc]'))) { openDiagram(sel()); return; }
-    if ((n = t.closest('[data-p31-pdf]'))) { var po = D.offer(n.getAttribute('data-p31-pdf')), pit = pdfItem(po); toast('PDF z szablonu „' + TEMPLATES.filter(function (x) { return x[0] === tpl; })[0][1] + '” zapisany' + (pit ? ' jako nowa wersja pliku ' + pit.name : '') + ' w Danych projektu', { icon: 'file-pdf', undo: function () {} }); return; }
+    if ((n = t.closest('[data-p31-pdf]'))) { var po = D.offer(n.getAttribute('data-p31-pdf')), wasFile = po.file || null; po.file = { name: 'Oferta ' + po.version + ' - ' + dealOf(po).title.split(' - ').pop() + '.pdf', bytes: 1200000 + po.lines.length * 140000 }; D.putOffer(po); render(); toast('Zapisany plik: ' + po.file.name, { icon: 'file-pdf', undo: function () { po.file = wasFile; D.putOffer(po); render(); } }); return; }
     if ((n = t.closest('[data-p31-download]'))) { toast('Pobieranie PDF oferty ' + D.offer(n.getAttribute('data-p31-download')).version + ' (podpisany adres, ważny 5 min)', { icon: 'download', tone: 'info' }); return; }
     if ((n = t.closest('[data-p31-act]'))) { body.querySelectorAll('.p31-act.is-active').forEach(function (x) { x.classList.remove('is-active'); }); n.classList.add('is-active'); activityCtx(n.getAttribute('data-p31-act')); return; }
     if (t.closest('[data-menu]')) return;
-    if ((n = t.closest('[data-p31-ver]'))) { selId = n.getAttribute('data-p31-ver'); render(); }
+    if ((n = t.closest('[data-p31-ver]'))) { selId = n.getAttribute('data-p31-ver'); render(); url(); }
   });
   body.addEventListener('keydown', function (e) {
     var v = e.target.closest && e.target.closest('[data-p31-ver]');
@@ -541,16 +479,25 @@
   // =============================================================================
   // Scenes
   // =============================================================================
+  // a scene of the hospital offer needs both versions of the story; the others keep whatever was clicked before
+  var story = ['akceptacja', 'porownanie', 'pdf', 'bez-finansow'].indexOf(sc.scene) >= 0 && !sc.param('oferta');
+  if (sc.scene === 'akceptacja' || (story && D.deal('sz-bms').offers.length < 2)) CS.demo('zgoda');
+  // the steel works asked for a lower price: a new version, agreed this morning
+  if (sc.scene === 'wysylka') {
+    var hut = D.deal('huta-utrzymanie'); hut.offers.slice(2).forEach(D.removeOffer);
+    var v3 = D.addOffer(hut.id, D.offer('hut-v2'), 'ol'); v3.lines[0].price = 62000; v3.date = '2026-12-02'; v3.changes = 'cena utrzymania 64 000 → 62 000 zł'; D.sumOffer(v3); D.putOffer(v3); D.patchDeal(hut.id, { offers: hut.offers, value: v3.revenue });
+    CS.askConsent(v3, 'ol', '2026-12-02T16:05'); var ask = CS.consent(hut.id); if (ask) CS.complete(ask.c, ask.t, ask.n.out[0].id, ask.who, '', Object.assign({}, ask.c.vals), '2026-12-03T09:12');
+    CS.save(); selId = v3.id;
+  }
   var deals = dealsWithOffers();
   var deep = sc.param('oferta');
   if (deep && D.offer(deep) && deals.some(function (d) { return d.id === D.offer(deep).deal; })) selId = deep;
-  else if (deals.length) selId = deals[0].offers[deals[0].offers.length - 1];
+  else if (!selId && deals.length) { var first = story && deals.filter(function (d) { return d.id === 'sz-bms'; })[0] || deals[0]; selId = first.offers[first.offers.length - 1]; }
   if (sc.scene === 'lista' && !deep) mode = 'lista';
+  render();
   // ?nowa=<deal id>: the way in from the deal card - a new draft version for that deal
   var fresh = sc.param('nowa') && D.deal(sc.param('nowa'));
-  if (sc.scene === 'wysylka' && selId) decisions[selId] = { state: 'zaakceptowana', by: 'mk', at: '2026-12-03T09:12', note: '' };
-  render();
   if (fresh && PJ.sales.inScope(fresh)) newVersion(fresh.id);
-  if (sc.scene === 'wysylka' && selId) sendWindow(selId);
-  if (sc.scene === 'akceptacja' && selId) approvalCtx(selId);
+  if (sc.scene === 'wysylka' && D.offer(selId).state === 'zgoda na wysłanie') sendWindow(selId);
+  window.BPM.onOther(function () { render(); });
 })();

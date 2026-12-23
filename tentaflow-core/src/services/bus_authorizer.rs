@@ -37,7 +37,7 @@
 // for the exact action plus `'*'` rows, first of the topic itself and then of
 // every topic (resource id `*`). A topic nobody wrote an entry for is closed
 // to everybody but the holders of `bus.admin` on the instance, who write the
-// entries: until migration 253 it was open to every user of the instance.
+// entries: until migration 256 it was open to every user of the instance.
 //
 // ADDON SUBJECTS (migration 177, owner decision P6): the caller is looked up
 // with the kind its entry point authenticated (`BusCallContext::actor_kind`,

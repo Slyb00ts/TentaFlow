@@ -106,14 +106,12 @@ function orgResolutions(payload) {
     : [];
 }
 
-/** The scalar fields the three file requests share; the file itself is a separate wasm argument. */
+/** The scalar fields of the file request; the file itself is a separate wasm argument. */
 function orgFileRequestFields(payload) {
   return JSON.stringify({
     format: String(orgField(payload, 'format') ?? 'csv'),
     mode: String(orgField(payload, 'mode') ?? 'upsert'),
     as_of: strOrNull(orgField(payload, 'asOf')),
-    confirm_backdated: Boolean(orgField(payload, 'confirmBackdated')),
-    confirm_ended: Boolean(orgField(payload, 'confirmEnded')),
     resolutions: orgResolutions(payload),
   });
 }
@@ -145,6 +143,7 @@ const ORG_WRITE_FIELDS = {
     type_id: strOrNull(orgField(payload, 'typeId')),
     parent_unit_id: strOrNull(orgField(payload, 'parentUnitId')),
     color: strOrNull(orgField(payload, 'color')),
+    short_name: strOrNull(orgField(payload, 'shortName')),
     valid_from: String(orgField(payload, 'validFrom') ?? ''),
     valid_to: strOrNull(orgField(payload, 'validTo')),
     confirm_backdated: Boolean(orgField(payload, 'confirmBackdated')),
@@ -155,6 +154,7 @@ const ORG_WRITE_FIELDS = {
     code: strOrNull(orgField(payload, 'code')),
     type_id: strOrNull(orgField(payload, 'typeId')),
     color: strOrNull(orgField(payload, 'color')),
+    short_name: strOrNull(orgField(payload, 'shortName')),
     clear: orgClear(payload),
     from: String(orgField(payload, 'from') ?? ''),
     confirm_backdated: Boolean(orgField(payload, 'confirmBackdated')),
@@ -216,10 +216,11 @@ const ORG_WRITE_FIELDS = {
     from: String(orgField(payload, 'from') ?? ''),
     confirm_backdated: Boolean(orgField(payload, 'confirmBackdated')),
   }),
+  // `lineKind` is the kind of the line: `primary` or `functional`.
   reportingLineSet: (payload) => ({
     position_id: String(orgField(payload, 'positionId') ?? ''),
     parent_position_id: String(orgField(payload, 'parentPositionId') ?? ''),
-    kind: String(orgField(payload, 'kind') ?? 'primary'),
+    kind: String(orgField(payload, 'lineKind') ?? 'primary'),
     priority: Number(orgField(payload, 'priority') ?? 0),
     valid_from: String(orgField(payload, 'validFrom') ?? ''),
     valid_to: strOrNull(orgField(payload, 'validTo')),
@@ -253,6 +254,23 @@ const ORG_WRITE_FIELDS = {
     from: String(orgField(payload, 'from') ?? ''),
     confirm_backdated: Boolean(orgField(payload, 'confirmBackdated')),
   }),
+  positionTransfer: (payload) => ({
+    position_id: String(orgField(payload, 'positionId') ?? ''),
+    unit_id: String(orgField(payload, 'unitId') ?? ''),
+    from: String(orgField(payload, 'from') ?? ''),
+    confirm_backdated: Boolean(orgField(payload, 'confirmBackdated')),
+  }),
+  functionalLineEnd: (payload) => ({
+    position_id: String(orgField(payload, 'positionId') ?? ''),
+    parent_position_id: String(orgField(payload, 'parentPositionId') ?? ''),
+    from: String(orgField(payload, 'from') ?? ''),
+    confirm_backdated: Boolean(orgField(payload, 'confirmBackdated')),
+  }),
+  // `target` is what is sorted: `unit`, `position` or `unit_type`.
+  orderSet: (payload) => ({
+    kind: String(orgField(payload, 'target') ?? ''),
+    ids: (orgField(payload, 'ids') ?? []).map(String),
+  }),
 };
 
 /**
@@ -277,7 +295,7 @@ export function orgWriteOpsToWire(list) {
 }
 
 /** The most operations one `orgBatchRequest` takes; the server states it as `batchMaxOps`. */
-export const ORG_BATCH_MAX_OPS = 500;
+export const ORG_BATCH_MAX_OPS = 3000;
 
 /**
  * The largest file an org-structure import takes. The dashboard socket closes
@@ -756,6 +774,21 @@ function processCollaboration(collaboration) {
   };
 }
 
+// Settings made only of declared fields: `fieldId` travels as `field_id`, a
+// variant name (`UnitHead`) as it is and an absent choice not at all. No key in
+// them is a value the user typed, and the server refuses a key it does not know.
+function processTaskSettings(value) {
+  if (Array.isArray(value)) return value.map(processTaskSettings);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([, entry]) => entry != null)
+    .map(([key, entry]) => [/^[A-Z]/.test(key) ? key : processFieldKey(key), processTaskSettings(entry)]));
+}
+
+function processFieldKey(name) {
+  return name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+
 function processModel(model, bodyType = 'primary') {
   if (!model || typeof model !== 'object') throw new TypeError('process model is required');
   const nodes = (model.nodes ?? []).map((node) => {
@@ -772,7 +805,8 @@ function processModel(model, bodyType = 'primary') {
     let fields;
     if (tag === 'UserTask') {
       fields = { assignee_user_id: processField(body, 'assigneeUserId') ?? null,
-        output_mapping: processField(body, 'outputMapping') ?? {} };
+        output_mapping: processField(body, 'outputMapping') ?? {},
+        ...(body.work == null ? {} : { work: processTaskSettings(body.work) }) };
     } else if (tag === 'ServiceTask') {
       const verified = processVerification(body.verification);
       fields = { flow_id: String(processField(body, 'flowId') ?? ''),
@@ -947,7 +981,7 @@ function processModel(model, bodyType = 'primary') {
   }
   processKnownFields(model, ['schemaVersion', 'processId', 'nodes', 'sequenceFlows', 'variables', 'diagram',
     'timerTimezone', 'workCalendar', 'calendarPin', 'messages', 'errors', 'targetNamespace', 'escalations',
-    'signals', 'processName', 'additionalProcesses', 'modeling', 'collaboration', 'dataStores'], 'process model');
+    'signals', 'processName', 'additionalProcesses', 'modeling', 'collaboration', 'dataStores', 'fields', 'application'], 'process model');
   if ((model.additionalProcesses != null && !Array.isArray(model.additionalProcesses)) ||
     (model.dataStores != null && !Array.isArray(model.dataStores))) {
     throw new TypeError('process bodies and data stores must be arrays');
@@ -993,6 +1027,8 @@ function processModel(model, bodyType = 'primary') {
         ...(store.capacity == null ? {} : { capacity: store.capacity }),
         ...(store.isUnlimited == null ? {} : { is_unlimited: store.isUnlimited }) };
     }) } : {}),
+    ...(model.fields?.length ? { fields: processTaskSettings(model.fields) } : {}),
+    ...(model.application == null ? {} : { application: processTaskSettings(model.application) }),
   };
 }
 
@@ -1040,7 +1076,7 @@ function processRequestBody(variant, payload) {
     OptionsRequest: [],
     DefinitionListRequest: ['offset', 'limit'], DefinitionGetRequest: ['definitionId'],
     DefinitionSaveRequest: ['commandId', 'definitionId', 'expectedRevision', 'name', 'description', 'model'],
-    DefinitionPublishRequest: ['commandId', 'definitionId', 'expectedRevision', 'repinCalendar'],
+    DefinitionPublishRequest: ['commandId', 'definitionId', 'expectedRevision', 'repinCalendar', 'note'],
     DefinitionArchiveRequest: ['commandId', 'definitionId', 'expectedRevision', 'archived'],
     VersionListRequest: ['definitionId', 'offset', 'limit'], VersionGetRequest: ['definitionId', 'version'],
     XmlImportRequest: ['xml'], XmlExportRequest: ['definitionId', 'version'],
@@ -1070,11 +1106,23 @@ function processRequestBody(variant, payload) {
     SimulationMessageSendRequest: ['simulationId', 'messageName', 'correlationKey', 'payload', 'ttlSeconds', 'subscriptionId'],
     SimulationManualTaskAcknowledgeRequest: ['simulationId', 'userTaskId'],
     SimulationReleaseRequest: ['simulationId'],
+    PeopleOptionsRequest: [],
+    TaskPeoplePreviewRequest: ['work', 'fields', 'variables', 'starterUserId', 'awayUserIds', 'calendar', 'timezone'],
+    TaskListRequest: ['scope', 'offset', 'limit'],
+    TaskTakeRequest: ['commandId', 'instanceId', 'userTaskId'],
+    TaskReleaseRequest: ['commandId', 'instanceId', 'userTaskId'],
+    TaskAssignRequest: ['commandId', 'instanceId', 'userTaskId', 'userId'],
   }[variant];
   if (!fieldNames) throw new TypeError(`unknown process request ${variant}`);
   for (const name of fieldNames) {
-    const key = name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+    const key = processFieldKey(name);
     const value = processField(payload, name);
+    if (variant === 'TaskPeoplePreviewRequest' && value == null) {
+      if (!['starterUserId', 'awayUserIds', 'calendar', 'timezone'].includes(name)) {
+        throw new TypeError(`process request ${variant} requires ${name}`);
+      }
+      continue;
+    }
     if (value === undefined && !['definitionId', 'version', 'approved', 'repinCalendar'].includes(name)
       && !(variant === 'InstanceStartRequest' && ['processId', 'startNodeId'].includes(name))
       && !(variant === 'InstanceGetRequest' && name === 'pages')
@@ -1103,6 +1151,14 @@ function processRequestBody(variant, payload) {
       continue;
     }
     if (name === 'verdict' && value != null) processSimulationVerdict(value);
+    if (variant === 'TaskPeoplePreviewRequest' && ['work', 'fields'].includes(name)) {
+      fields[key] = processTaskSettings(value);
+      continue;
+    }
+    if (name === 'calendar') {
+      fields[key] = processWorkCalendar(value);
+      continue;
+    }
     fields[key] = name === 'model' ? processModel(value)
       : (name === 'pages' ? processInstancePages(value)
         : (name === 'target' ? processMessageTarget(value)
@@ -1117,6 +1173,44 @@ function processFrame(correlationId, sequence, variant, payload) {
   return _wasm.encodeEnvelopeDirect(
     BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body,
   );
+}
+
+// Requests about the records of application forms (`ProcessPayload`), with the fields each one carries.
+const RECORD_REQUESTS = {
+  FormListRequest: ['locale'],
+  FormBindingSetRequest: ['locale', 'addonId', 'formId', 'definitionId'],
+  RecordListRequest: ['addonId', 'formId', 'filter', 'search', 'stage', 'offset', 'limit'],
+  RecordGetRequest: ['locale', 'target', 'ifRevision'],
+  RecordCreateRequest: ['commandId', 'locale', 'addonId', 'formId', 'values'],
+  RecordStartRequest: ['commandId', 'locale', 'record'],
+  RecordEditRequest: ['locale', 'record', 'values'],
+  RecordCommentAddRequest: ['locale', 'target', 'text'],
+  RecordCommentRemoveRequest: ['locale', 'target', 'commentId'],
+  RecordActionRequest: ['commandId', 'locale', 'record', 'actionId', 'note'],
+  RecordRemindRequest: ['locale', 'record', 'userTaskId'],
+  RecordTaskCompleteRequest: ['commandId', 'locale', 'instanceId', 'userTaskId', 'outputs'],
+  RecordFileAddRequest: ['uploadId', 'name'],
+  RecordFileReadRequest: ['target', 'fileId', 'offset'],
+  RecordLookupRequest: ['addonId', 'formId', 'fieldId', 'query'],
+};
+const RECORD_OPTIONAL = ['definitionId', 'stage', 'ifRevision'];
+
+const recordRef = ({ addonId, formId, recordId }) => ({ addon_id: addonId, form_id: formId, record_id: recordId });
+/** `{ record }` names the record itself, `{ instanceId, userTaskId }` the task somebody has in its case. */
+const recordTarget = ({ record, instanceId, userTaskId }) => (record ? { Record: recordRef(record) } : { Task: { instance_id: instanceId, user_task_id: userTaskId } });
+
+function recordFrame(correlationId, sequence, variant, payload) {
+  assertReady();
+  const fields = {};
+  for (const name of RECORD_REQUESTS[variant]) {
+    const value = payload[name];
+    if (value === undefined || value === null) {
+      if (!RECORD_OPTIONAL.includes(name)) throw new TypeError(`process request ${variant} requires ${name}`);
+      continue;
+    }
+    fields[processFieldKey(name)] = name === 'target' ? recordTarget(value) : name === 'record' ? recordRef(value) : value;
+  }
+  return bodyFrame(correlationId, sequence, requests.encodeProcessRequest(variant, JSON.stringify(fields)));
 }
 
 /** The organization a read names (platform administrator only); `null` = the caller's own. */
@@ -1190,6 +1284,35 @@ export const encode = {
   processInstanceModelGetRequest(correlationId, payload, sequence = 1) {
     return processFrame(correlationId, sequence, 'InstanceModelGetRequest', payload);
   },
+  /** ProcessPayload::PeopleOptionsRequest - units, roles, unit types and people a task rule may name. */
+  processPeopleOptionsRequest(correlationId, payload = {}, sequence = 1) {
+    return processFrame(correlationId, sequence, 'PeopleOptionsRequest', payload);
+  },
+  /**
+   * ProcessPayload::TaskPeoplePreviewRequest - who would get the task now, and why.
+   * payload: { work, fields, variables, starterUserId?, awayUserIds?, calendar?, timezone? }.
+   */
+  processTaskPeoplePreviewRequest(correlationId, payload, sequence = 1) {
+    return processFrame(correlationId, sequence, 'TaskPeoplePreviewRequest', payload);
+  },
+  /** ProcessPayload::TaskListRequest - payload: { scope: 'Mine' | 'Unassigned', offset, limit }. */
+  processTaskListRequest(correlationId, payload, sequence = 1) {
+    return processFrame(correlationId, sequence, 'TaskListRequest', payload);
+  },
+  /** ProcessPayload::TaskTakeRequest - payload: { commandId, instanceId, userTaskId }. */
+  processTaskTakeRequest(correlationId, payload, sequence = 1) {
+    return processFrame(correlationId, sequence, 'TaskTakeRequest', payload);
+  },
+  /** ProcessPayload::TaskReleaseRequest - payload: { commandId, instanceId, userTaskId }. */
+  processTaskReleaseRequest(correlationId, payload, sequence = 1) {
+    return processFrame(correlationId, sequence, 'TaskReleaseRequest', payload);
+  },
+  /** ProcessPayload::TaskAssignRequest - payload: { commandId, instanceId, userTaskId, userId }. */
+  processTaskAssignRequest(correlationId, payload, sequence = 1) {
+    return processFrame(correlationId, sequence, 'TaskAssignRequest', payload);
+  },
+  ...Object.fromEntries(Object.keys(RECORD_REQUESTS).map((variant) => [`process${variant}`,
+    (correlationId, payload, sequence = 1) => recordFrame(correlationId, sequence, variant, payload)])),
   processUserTaskGetRequest(correlationId, payload, sequence = 1) {
     return processFrame(correlationId, sequence, 'UserTaskGetRequest', payload);
   },
@@ -7782,6 +7905,7 @@ export const encode = {
     ) {
       req.default_visibility_scope = String(payload.defaultVisibilityScope);
     }
+    req.reactivate = !!payload?.reactivate;
     const body = requests.encodeRoleCatalogUpdateRequest(JSON.stringify(req));
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
@@ -11029,6 +11153,38 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
+  /** The administrator's unsaved draft of the structure editor on this node. */
+  // wire: OrgStructureBody::DraftGetRequest
+  orgDraftGetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeOrgStructureDraftGetRequest(JSON.stringify({}));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** Keeps the draft (`payload` is a text of the screen's own); null throws it away. */
+  // wire: OrgStructureBody::DraftSaveRequest
+  orgDraftSaveRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeOrgStructureDraftSaveRequest(JSON.stringify({ payload: strOrNull(orgField(payload, 'payload')) }));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** The photos of up to 100 people (`subjects`: `{ kind, id }`). */
+  // wire: OrgStructureBody::PhotoListRequest
+  orgPhotoListRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeOrgStructurePhotoListRequest(JSON.stringify({ subjects: (orgField(payload, 'subjects') ?? []).map(orgRef) }));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** Sets a person's photo (`image`: the bytes of a square JPEG) or, without `image`, removes it. */
+  // wire: OrgStructureBody::PhotoSetRequest
+  orgPhotoSetRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeOrgStructurePhotoSetRequest(JSON.stringify({ subject: orgRef(orgField(payload, 'subject')) }), payload.image ?? null);
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
   /** A person's absences, deputies and presence as the caller may see them. `userId` defaults to the caller. */
   // wire: OrgStructureBody::CoverRequest
   orgCoverRequest(correlationId, payload = {}, sequence = 1) {
@@ -11038,6 +11194,14 @@ export const encode = {
       at: strOrNull(orgField(payload, 'at')),
       include_past: Boolean(orgField(payload, 'includePast')),
     }));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** Everybody's absences and deputies in `[from, to)` (up to 100 days) whose dates the caller may see. */
+  // wire: OrgStructureBody::CoverRangeRequest
+  orgCoverRangeRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeOrgStructureCoverRangeRequest(JSON.stringify({ from: String(orgField(payload, 'from') ?? ''), to: String(orgField(payload, 'to') ?? '') }));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
@@ -11207,7 +11371,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Moves the chosen items (`items: [{ key, takerUserId }]`) and records the handover; the note is required. */
+  /** Moves the chosen items (`items: [{ key, takerUserId, share }]`) and records the handover; the note is required. */
   // wire: OrgStructureBody::HandoverApplyRequest
   orgHandoverApplyRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -11222,6 +11386,7 @@ export const encode = {
       items: (Array.isArray(items) ? items : []).map((item) => ({
         key: String(orgField(item, 'key') ?? ''),
         taker_user_id: strOrNull(orgField(item, 'takerUserId')),
+        share: numOrNull(orgField(item, 'share')),
       })),
     }));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
@@ -11239,7 +11404,15 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** The people whose assignment ended and who still hold work (org.admin). */
+  /** Takes a planned departure back before its day (org.admin). */
+  // wire: OrgStructureBody::HandoverCancelRequest
+  orgHandoverCancelRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeOrgStructureHandoverCancelRequest(JSON.stringify({ handover_id: String(orgField(payload, 'handoverId') ?? '') }));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** The planned departures, and the people whose assignment ended and who still hold work (org.admin). */
   // wire: OrgStructureBody::HandoverPendingRequest
   orgHandoverPendingRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -11276,8 +11449,7 @@ export const encode = {
 
   /**
    * Tries a structure file (CSV or XLSX) without writing anything.
-   * payload: { format, bytes: Uint8Array, mode?: 'upsert' | 'replace', asOf?, confirmBackdated?,
-   * confirmEnded?: true when the administrator confirmed what a replace ends,
+   * payload: { format, bytes: Uint8Array, mode?: 'upsert' | 'replace', asOf?,
    * resolutions?: [{ row, action: 'use_suggested_login' | 'leave_vacant' | 'skip_row', login? }] } -
    * `login` pins the login the administrator saw suggested.
    */
@@ -11288,29 +11460,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** The same run as the dry run, kept when the file has no error. Same payload. */
-  // wire: OrgStructureBody::ImportApplyRequest
-  orgImportApplyRequest(correlationId, payload = {}, sequence = 1) {
-    assertReady();
-    const body = requests.encodeOrgStructureImportApplyRequest(orgFileRequestFields(payload), orgFileBytes(payload));
-    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
-  },
-
-  /** The errors of a dry run of the file as a CSV. Same payload as the dry run. */
-  // wire: OrgStructureBody::ExportErrorsRequest
-  orgExportErrorsRequest(correlationId, payload = {}, sequence = 1) {
-    assertReady();
-    const body = requests.encodeOrgStructureExportErrorsRequest(orgFileRequestFields(payload), orgFileBytes(payload));
-    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
-  },
-
-  /** The structure on a day as a file. payload: { format: 'csv' | 'xlsx', at? }. */
+  /** The structure on a day as a file. payload: { format: 'csv' | 'xlsx', at?, unitId? }. */
   // wire: OrgStructureBody::ExportRequest
   orgExportRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeOrgStructureExportRequest(JSON.stringify({
       format: String(orgField(payload, 'format') ?? 'csv'),
       at: strOrNull(orgField(payload, 'at')),
+      unit_id: strOrNull(orgField(payload, 'unitId')),
     }));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
@@ -11366,7 +11523,7 @@ export const encode = {
 
   /**
    * Creates (no `id`) or replaces a draft, and dry-runs its operations.
-   * payload: { id?, name, effectiveDate, ops: [{ kind, tempId?, ...fields }] } - every operation dated on or after `effectiveDate`.
+   * payload: { id?, name, effectiveDate, note?, ops: [{ kind, tempId?, ...fields }] } - every operation dated on or after `effectiveDate`.
    */
   // wire: OrgStructureBody::ChangeSetSaveRequest
   orgChangeSetSaveRequest(correlationId, payload = {}, sequence = 1) {
@@ -11382,6 +11539,7 @@ export const encode = {
       name: String(orgField(payload, 'name') ?? ''),
       effective_date: String(orgField(payload, 'effectiveDate') ?? ''),
       ops: orgWriteOpsToWire(list),
+      note: strOrNull(orgField(payload, 'note')),
     }));
     if (body.length > ORG_IMPORT_MAX_FILE_BYTES) {
       const error = new Error(`org change set is ${body.length} bytes; the limit is ${ORG_IMPORT_MAX_FILE_BYTES}`);
@@ -11412,6 +11570,17 @@ export const encode = {
   orgChangeSetWithdrawRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeOrgStructureChangeSetWithdrawRequest(JSON.stringify({ id: String(orgField(payload, 'id') ?? '') }));
+    return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
+  },
+
+  /** pending -> draft with the reason, by an administrator other than the author. payload: { id, reason }. */
+  // wire: OrgStructureBody::ChangeSetRejectRequest
+  orgChangeSetRejectRequest(correlationId, payload = {}, sequence = 1) {
+    assertReady();
+    const body = requests.encodeOrgStructureChangeSetRejectRequest(JSON.stringify({
+      id: String(orgField(payload, 'id') ?? ''),
+      reason: String(orgField(payload, 'reason') ?? ''),
+    }));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 

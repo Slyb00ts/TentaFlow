@@ -122,10 +122,7 @@ fn ensure_no_overlapping_deputy(
             continue;
         }
         if row.interval()?.overlaps(interval) {
-            return Err(E::Duplicate {
-                entity: "deputy",
-                name: scope_wire,
-            });
+            return Err(E::CoverOverlap { entity: "deputy" });
         }
     }
     Ok(())
@@ -314,6 +311,30 @@ fn ensure_may_write_absence(actor: &str, is_admin: bool, absence: &Absence) -> R
     Ok(())
 }
 
+/// One absence of a kind at a time: the same days entered twice are a mistake. Another kind may
+/// overlap (an illness during a vacation), and so may a row of another source.
+fn ensure_no_overlapping_absence(
+    s: &Session<'_>,
+    user_id: &str,
+    kind: AbsenceKind,
+    interval: &Interval,
+    except_id: Option<&str>,
+) -> Result<()> {
+    for row in s.rows_where(
+        &repl::ABSENCES,
+        &[
+            ("user_id", user_id),
+            ("kind", kind.as_str()),
+            ("source", SOURCE_MANUAL),
+        ],
+    )? {
+        if except_id != Some(row.text("id").as_str()) && row.interval()?.overlaps(interval) {
+            return Err(E::CoverOverlap { entity: "absence" });
+        }
+    }
+    Ok(())
+}
+
 pub fn add_absence(
     pool: &DbPool,
     ctx: &WriteCtx<'_>,
@@ -334,9 +355,10 @@ fn add_absence_in(
     if new.user_id != actor && !who.is_admin {
         return Err(E::NotPermitted("an absence of another person"));
     }
-    Interval::new(new.valid_from, new.valid_to)?;
+    let interval = Interval::new(new.valid_from, new.valid_to)?;
     s.ensure_not_backdated_by(new.valid_from, who.is_admin)?;
     s.require_user(&new.user_id)?;
+    ensure_no_overlapping_absence(s, &new.user_id, new.kind, &interval, None)?;
     let mut row = s.new_row(&repl::ABSENCES);
     let id = row.text("id");
     row.set("user_id", text(&new.user_id));
@@ -388,8 +410,11 @@ fn update_absence_in(
     }
     let from = patch.valid_from.unwrap_or(before.valid_from);
     let to = patch.valid_to.unwrap_or(before.valid_to);
-    Interval::new(from, to)?;
+    let interval = Interval::new(from, to)?;
     let kind = patch.kind.unwrap_or(before.kind);
+    if before.source == SOURCE_MANUAL {
+        ensure_no_overlapping_absence(s, &before.user_id, kind, &interval, Some(id))?;
+    }
     if kind != before.kind {
         s.ensure_history_editable(before.valid_from, who.is_admin)?;
     }

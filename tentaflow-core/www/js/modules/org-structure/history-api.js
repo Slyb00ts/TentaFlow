@@ -46,29 +46,17 @@ export async function listHistory(params = {}) {
   };
 }
 
-/** What differs between two days. `{ from, to, unitId? }` → `{ items, personalVisible }`. */
-export async function diffDays(params) {
-  const body = await one('orgHistoryDiffRequest', params);
-  return { items: body.items ?? [], personalVisible: Boolean(body.personalVisible), from: body.from, to: body.to };
-}
-
-/** The planned reorganizations without their operations (`org.admin`). */
-export async function listChangeSets() {
-  const body = await one('orgChangeSetListRequest', {});
-  return { items: body.items ?? [], today: body.today ?? '', soleAdmin: Boolean(body.soleAdmin) };
-}
-
 /** One reorganization with its operations in the edit mode's shape. */
 export async function getChangeSet(id) {
   return setAnswer(await one('orgChangeSetGetRequest', { id }));
 }
 
 /**
- * Creates (no `id`) or replaces a draft and dry-runs it. `{ id?, name, effectiveDate, ops }`. The draft is kept
+ * Creates (no `id`) or replaces a draft and dry-runs it. `{ id?, name, effectiveDate, note?, ops }`. The draft is kept
  * even when some operation fails the dry run: `valid` and `results` say which.
  */
-export async function saveChangeSet({ id = null, name, effectiveDate, ops = [] }) {
-  return setAnswer(await one('orgChangeSetSaveRequest', { id, name, effectiveDate, ops }));
+export async function saveChangeSet({ id = null, name, effectiveDate, note = null, ops = [] }) {
+  return setAnswer(await one('orgChangeSetSaveRequest', { id, name, effectiveDate, note, ops }));
 }
 
 export async function submitChangeSet(id) {
@@ -77,6 +65,11 @@ export async function submitChangeSet(id) {
 
 export async function approveChangeSet(id) {
   return setAnswer(await one('orgChangeSetApproveRequest', { id }));
+}
+
+/** Sends a waiting reorganization back to its author with the reason. */
+export async function rejectChangeSet(id, reason) {
+  return setAnswer(await one('orgChangeSetRejectRequest', { id, reason }));
 }
 
 export async function withdrawChangeSet(id) {

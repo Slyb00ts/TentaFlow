@@ -35,6 +35,7 @@ pub mod ingest;
 pub mod job;
 pub mod knowledge;
 pub mod lidar;
+pub mod process_records;
 pub mod recording;
 pub mod robot;
 pub mod robot_joints;

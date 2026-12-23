@@ -1,16 +1,20 @@
-// =============================================================================
-// Plik: modules/flows-builder/config.js
-// Opis: Panel konfiguracji wybranego node'a w Flow Builderze. Generuje
-//       formularz na podstawie params_schema z template, zakładki
-//       (Konfiguracja/Porty/Zaawansowane), preview JSON, akcje Duplikuj/Usuń.
-// =============================================================================
+// ===== File: flows-builder/config.js - the details panel of the chosen step or arrow =====
+//
+// Blocks of a flow are drawn from the params schema of their template, steps of a process from their kind. A person's
+// task and a decision have panels of their own (task-panel.js, gateway-panel.js); every one wears the frame of panel.js.
 
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { loadOptions, loadedOptions, pickerRows, referenceName, refreshOptions } from '/js/modules/flows-builder/references.js';
-import { getNodeName, getNodeDescription, getNodeDisplayTitle, getPortName, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
-import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
+import { getNodeDescription, getNodeName, getNodeDisplayTitle, getPortName, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
+import { nodeIconId } from '/js/modules/flows-builder/node-visuals.js';
+import { GatewayPanel, isDecision } from '/js/modules/flows-builder/gateway-panel.js';
+import { stageRow, TaskPanel, WORK_TABS } from '/js/modules/flows-builder/task-panel.js';
+import { setStage } from '/js/modules/flows-builder/app-form.js';
+import { isGateway } from '/js/modules/flows-builder/cards.js';
+import { fold, formHtml, keepPlace, note, onPanelTab, panelHtml } from '/js/modules/flows-builder/panel.js';
+import { button } from '/js/lib/workspace.js';
 import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-consumer.js';
 import { topicNote, topicSuggestions } from '/js/modules/flows-builder/bus-topic.js';
 import { bindCondition, conditionForm } from '/js/modules/flows-builder/condition.js';
@@ -27,7 +31,6 @@ import '/js/components/tf-multiselect.js';
 import '/js/components/tf-keyvalue-editor.js';
 import '/js/components/tf-disclosure.js';
 import '/js/components/tf-person-picker.js';
-import '/js/components/tf-tabs.js';
 import '/js/components/tf-table.js';
 import '/js/components/tf-alert.js';
 import { PROCESS_RETRY_LIMITS, CRITIC_CRITERIA_MAX_BYTES, processCriteriaBytes, processNodeKind, processAgentPreset, processAgentIterationLimit, processTimeoutCeiling, processTimeoutProblem, processRetryMode, processRetryChange, processRetryProblems, processSortedAgents, processBoundaryKind, processBoundaryHosts, processBody, processBlockTemplate, processBlockLabel, processNodeWarnings, processWarningText, processResultRouting, processRoutingTextKeys, processVerificationMode, processVerificationFor, processHandlerName, processBodyLabels, processDistinctLabels, processExplainError, processNodeLabels, processElementNames, processStartEntryLabels, processItemLabels } from './bpmn.js';
@@ -141,11 +144,61 @@ export class FlowConfig {
     this.reduction = null;
     this.readOnly = !!opts.readOnly;
     this.mode = opts.mode || 'flow';
-    this.root.classList.add('fb-config');
-    this.renderEmpty();
+    this.workTab = WORK_TABS[0];
+    this.advanced = false;
+    this.task = new TaskPanel(opts, () => this.redraw());
+    this.gateway = new GatewayPanel(opts, () => this.redraw());
+    this.task.bind(this.root);
+    this.root.addEventListener('toggle', (event) => { if (event.target.matches('[data-fold]')) this.advanced = event.detail.open; });
   }
 
-  setTemplate(tpl) { this.template = tpl; }
+  /** What the buttons of the panel do; the screen carries them out together with its own. */
+  get acts() {
+    return { ...this.task.acts, ...this.gateway.acts, 'show-ways': (_el, id) => this.opts.getCanvas().selectNode(id) };
+  }
+
+  /** One finished change of a control that carries `data-k`. */
+  setControl(key, value) {
+    if (this.readOnly) return;
+    const canvas = this.opts.getCanvas();
+    const node = this.node ?? canvas.node(this.edge?.from_node);
+    if (!node) return;
+    if (key === 'name') {
+      this.opts.onLabelChange(node.id, value.trim());
+      this.root.querySelector('[data-role="panel-title"]').textContent = getNodeDisplayTitle(node, this.template);
+      return;
+    }
+    if (key === 'stage') { canvas.editModel((model) => setStage(model, node.id, value)); return; }
+    if (node.config.work && this.task.set(key, value)) return;
+    this.gateway.set(node, key, value);
+  }
+
+  /** Brings a tab of the shown step forward. */
+  openTab(tab) {
+    if (WORK_TABS.includes(tab)) this.workTab = tab;
+    this.redraw();
+  }
+
+  /** Draws what is shown again, with the values of now. */
+  redraw() {
+    if (this.node) { if (this.mode === 'bpmn') this._renderProcess(); else this._render(); } else if (this.edge) this.showEdge(this.edge);
+    else this.renderEmpty();
+  }
+
+  // The frame around a panel; a panel of the same thing keeps the reader's place.
+  _frame(subject, parts, open) {
+    const draw = () => { this.root.innerHTML = panelHtml(parts); };
+    if (this.subject === subject) keepPlace(this.root, draw); else draw();
+    this.subject = subject;
+    onPanelTab(this.root, open);
+    this.showProblems();
+  }
+
+  /** What is still wrong with the shown step, above its settings. */
+  showProblems() {
+    const host = this.root.querySelector('[data-role="problems"]');
+    if (host) host.innerHTML = this.readOnly ? '' : this.opts.getProblems(this.node?.id ?? this.edge?.id).map(({ tone, text }) => note(text, tone)).join('');
+  }
 
   /** Whether a text is still being typed: an autosave waits for it instead of storing half a sentence. */
   get typing() { return performance.now() - this.typedAt < TYPING_REST_MS; }
@@ -218,7 +271,7 @@ export class FlowConfig {
     const panel = control?.closest('[data-service-panel]');
     if (panel?.hidden && this.node?.id === nodeId) {
       this.processTab = panel.dataset.servicePanel;
-      this._renderProcess();
+      this._showServicePanel();
       control = this.root.querySelector(`[data-process="${field}"]`);
     }
     control?.focus?.();
@@ -226,6 +279,7 @@ export class FlowConfig {
 
   show(node, template) {
     this.node = node;
+    this.edge = null;
     this.template = template;
     this.activeTab = 'config';
     if (!node) { this.renderEmpty(); return; }
@@ -251,52 +305,28 @@ export class FlowConfig {
     const target = canvas.nodes.find((node) => node.id === edge.to_node);
     const labels = processNodeLabels(canvas.nodes, canvas.templates);
     const name = (node) => labels.get(node?.id) ?? getNodeName(node?.type);
-    const exclusive = source?.type === 'bpmn_exclusive_gateway';
-    const inclusive = source?.type === 'bpmn_inclusive_gateway'
-      && canvas.edges.filter((candidate) => candidate.from_node === source.id).length >= 2;
-    const inclusiveJoin = source?.type === 'bpmn_inclusive_gateway' && !inclusive;
-    const inclusiveDefault = inclusive && source.config.defaultFlowId === edge.id;
     const calledProcessId = target?.config?.localBody?.processId;
     const calledBody = calledProcessId ? [canvas.processModel, ...(canvas.processModel.additionalProcesses || [])]
       .find((body) => body.processId === calledProcessId) : null;
     const localStarts = calledBody?.nodes.filter((node) => node.kind === 'Start') || [];
     const startLabels = processDistinctLabels(localStarts.map((node) => [node.id, String(node.name || '').trim() || I18n.t('bpmn.node_start')]));
-    this.root.innerHTML = `
-      <div class="fb-config-header"><div class="fb-config-title-wrap">
-        <div class="fb-config-title">${escapeHtml(I18n.t('bpmn.sequence_flow'))}</div>
-        <div class="fb-config-subtitle">${escapeHtml(name(source))} → ${escapeHtml(name(target))}</div>
-      </div></div>
-      <div class="fb-config-body">
-        ${inclusiveJoin ? '' : inclusive ? `<tf-textarea data-process="condition" autogrow rows="3" label="${escapeAttr(I18n.t('bpmn.condition'))}" hint="${escapeAttr(I18n.t('bpmn.or_condition_hint'))}" value="${escapeAttr(edge.condition || '')}" ${this.readOnly || inclusiveDefault ? 'disabled' : ''}></tf-textarea>`
-          : `<tf-input data-process="condition" label="${escapeAttr(I18n.t('bpmn.condition'))}" hint="${escapeAttr(I18n.t('bpmn.condition_hint'))}" value="${escapeAttr(edge.condition || '')}" ${this.readOnly ? 'disabled' : ''}></tf-input>`}
-        ${exclusive || inclusive ? `<tf-toggle data-process="default" label="${escapeAttr(I18n.t('bpmn.default_path'))}" ${source.config.defaultFlowId === edge.id ? 'checked' : ''} ${this.readOnly ? 'disabled' : ''}></tf-toggle>` : ''}
-        ${target?.type === 'bpmn_call_activity' ? (calledBody
+    const sorted = isDecision(canvas, source);
+    const body = `<div data-role="problems"></div><div class="fb-process-fields">
+        ${sorted ? this.gateway.wayHtml(source, edge) : `<div class="os-hint">${escapeHtml(I18n.t('bpmn.edge_plain'))}</div>`}
+                ${target?.type === 'bpmn_call_activity' ? (calledBody
           ? `<tf-select data-process="callStartNodeId" label="${escapeAttr(I18n.t('bpmn.call_start_entry'))}" value="${escapeAttr(edge.callStartNodeId || '')}" ${this.readOnly ? 'disabled' : ''}>
               <option value="">${escapeHtml(I18n.t('bpmn.call_start_automatic'))}</option>
               ${localStarts.map((node) => `<option value="${escapeAttr(node.id)}">${escapeHtml(startLabels.get(node.id))}</option>`).join('')}
             </tf-select>`
           : `<tf-input data-process="callStartNodeId" label="${escapeAttr(I18n.t('bpmn.call_start_entry'))}" value="${escapeAttr(edge.callStartNodeId || '')}" ${this.readOnly ? 'disabled' : ''}></tf-input>`) : ''}
-        <tf-disclosure label="${escapeAttr(I18n.t('bpmn.technical_details'))}" data-technical><tf-textarea data-process="elementId" readonly autogrow rows="2" label="${escapeAttr(I18n.t('bpmn.element_id'))}" value="${escapeAttr(edge.id)}"></tf-textarea></tf-disclosure>
-      </div>
-      ${this.readOnly ? '' : `<footer class="fb-config-footer"><tf-button variant="danger" icon="trash" data-process="delete">${escapeHtml(I18n.t('flows_config.delete'))}</tf-button></footer>`}`;
-    this.root.querySelector('[data-process="condition"]')?.addEventListener('change', (event) => {
-      if (!['TF-INPUT', 'TF-TEXTAREA'].includes(event.target.tagName) || this.readOnly) return;
-      this.opts.onEdgeChange(edge.id, { condition: event.target.value.trim() || null });
-    });
+        <div class="os-actions">${sorted ? button('show-ways', I18n.t('bpmn.ways_all'), { id: source.id, icon: 'branch' }) : this.readOnly ? '' : button('edge-insert', I18n.t('flows_builder.menu_insert_step'), { id: edge.id, icon: 'plus', menu: true })}
+          ${sorted || this.readOnly ? '' : button('way-delete', I18n.t('flows_config.delete'), { id: edge.id, icon: 'trash' })}</div>
+        ${fold(I18n.t('flows_builder.advanced'), '', `<tf-input data-process="elementId" readonly label="${escapeAttr(I18n.t('bpmn.element_id'))}" value="${escapeAttr(edge.id)}"></tf-input>`, this.advanced)}
+      </div>`;
+    this._frame(`edge:${edge.id}`, { icon: 'arrow-right', type: I18n.t('bpmn.sequence_flow'), title: `${name(source)} → ${name(target)}`, menu: false, body }, () => {});
     this.root.querySelector('[data-process="callStartNodeId"]')?.addEventListener('change', (event) => {
       if (this.readOnly || !['TF-INPUT', 'TF-SELECT'].includes(event.target.tagName)) return;
       this.opts.onEdgeChange(edge.id, { callStartNodeId: event.target.value.trim() || null });
-    });
-    this.root.querySelector('[data-process="default"]')?.addEventListener('change', (event) => {
-      if (event.target.tagName !== 'TF-TOGGLE' || this.readOnly) return;
-      if (inclusive && event.detail.checked) this.opts.onEdgeChange(edge.id, { condition: null });
-      this.opts.onConfigChange(source.id, { defaultFlowId: event.detail.checked ? edge.id : null });
-      if (inclusive) this.root.querySelector('[data-process="condition"]').toggleAttribute('disabled', event.detail.checked);
-    });
-    this.root.querySelector('[data-process="delete"]')?.addEventListener('click', () => {
-      canvas.selectedEdgeId = edge.id;
-      canvas.deleteSelected();
-      this.renderEmpty();
     });
   }
 
@@ -642,10 +672,17 @@ export class FlowConfig {
       return `<tf-select data-process="attachedToId" wrap-selected label="${escapeAttr(I18n.t('bpmn.boundary_attach'))}" value="${escapeAttr(config.attachedToId || '')}" ${disabled}><option value="">${escapeHtml(I18n.t('bpmn.boundary_choose_activity'))}</option>${activities.map((candidate) => `<option value="${escapeAttr(candidate.id)}">${escapeHtml(names.get(candidate.id))}</option>`).join('')}${config.attachedToId && !target ? `<option value="${escapeAttr(config.attachedToId)}" disabled>${escapeHtml(I18n.t('bpmn.boundary_unavailable_option'))}</option>` : ''}</tf-select><p class="fb-field-hint" data-boundary-target>${escapeHtml(target ? names.get(target.id) : I18n.t(config.attachedToId ? 'bpmn.boundary_unavailable' : 'bpmn.boundary_required'))}</p>${scopeHint ? `<p class="fb-field-hint" data-boundary-scope>${escapeHtml(I18n.t(scopeHint))}</p>` : ''}`;
     };
     let servicePanels = '';
+    let serviceTabs = [];
     let servicePanel = null;
     let serviceRouting = null;
-    let fields = `<tf-textarea data-process="name" label="${escapeAttr(I18n.t('bpmn.element_name'))}" value="${escapeAttr(node.label || '')}" autogrow rows="1" ${disabled}></tf-textarea>`;
-    if (kind === 'UserTask' || kind === 'ManualTask') {
+    // What few steps need stands folded away under the rest.
+    let mappings = '';
+    const stage = isGateway(node.type) ? '' : stageRow(this.opts.getCanvas(), node.id);
+    let fields = `${input('name', 'element_name', node.label || '')}${stage ? formHtml([stage]) : ''}`;
+    if (config.work) {
+      fields = '';
+      mappings = mapping('outputMapping', 'output_mapping');
+    } else if (kind === 'UserTask' || kind === 'ManualTask') {
       const available = !config.assigneeUserId || this.opts.processOptions.assignees.some((user) => user.userId === config.assigneeUserId);
       fields += `<tf-person-picker data-process="assigneeUserId" label="${escapeAttr(I18n.t('bpmn.assignee'))}" ${this.readOnly ? 'inert' : ''}></tf-person-picker>
         ${available ? '' : `<tf-alert tone="warning" message="${escapeAttr(I18n.t('bpmn.assignee_unavailable'))}"></tf-alert>`}
@@ -655,8 +692,11 @@ export class FlowConfig {
           : (config.assigneeUserId ? 'bpmn.assignee_hint' : 'bpmn.initiator')))}</p>
         ${kind === 'ManualTask' ? `${textarea('instructions', 'manual_instructions', config.instructions, 3)}
           <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.manual_access_disclosure'))}</p>
-          <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.node_manual_task_hint'))}</p>`
-          : mapping('outputMapping', 'output_mapping')}`;
+          <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.node_manual_task_hint'))}</p>` : ''}`;
+      if (kind === 'UserTask') {
+        mappings = mapping('outputMapping', 'output_mapping');
+        fields += `${note(I18n.t('bpmn.old_task'), 'info')}${this.readOnly ? '' : `<div class="os-actions">${button('old-move', I18n.t('bpmn.old_move'), { icon: 'arrow-right' })}</div>`}`;
+      }
     } else if (kind === 'ServiceTask') {
       const flows = this.opts.processOptions.serviceFlows;
       const blocks = this.opts.processOptions.serviceBlocks || [];
@@ -720,12 +760,11 @@ export class FlowConfig {
       const criticWarning = criticIsWorker ? 'bpmn.verification_critic_is_worker_warning' : criticGone ? 'bpmn.verification_critic_unavailable_warning' : null;
       const criteriaBytes = processCriteriaBytes(criticVerification?.criteria);
       const routing = processResultRouting(this.opts.getCanvas(), node.id);
-      const tabs = [['impl', 'tab_implementation', 'puzzle'], ['io', 'tab_io', 'transform'], ['result', 'tab_result', 'check-circle'],
-        ['time', 'tab_time', 'clock'], ['advanced', 'tab_advanced', 'settings']];
+      const tabs = [['impl', 'tab_implementation'], ['io', 'tab_io'], ['result', 'tab_result'], ['time', 'tab_time'], ['advanced', 'tab_advanced']];
       if (!tabs.some(([id]) => id === this.processTab)) this.processTab = 'impl';
-      const panel = servicePanel = (id, html) => `<section class="fb-process-panel" role="tabpanel" id="svc-panel-${id}" aria-labelledby="${id}" data-service-panel="${id}" ${this.processTab === id ? '' : 'hidden'}>${html}</section>`;
-      servicePanels = `<tf-tabs variant="bar" layout="stacked" value="${this.processTab}" data-service-tabs>${tabs.map(([id, label, icon]) => `<tf-tab id="${id}" icon="${icon}" panel="svc-panel-${id}" label="${escapeAttr(I18n.t(`bpmn.${label}`))}" title="${escapeAttr(I18n.t(`bpmn.${label}_title`))}"></tf-tab>`).join('')}</tf-tabs>`
-        + panel('impl', `${blockTask ? `<tf-alert tone="warning" data-service-warning="empty_setting" message="${escapeAttr(processWarningText(node, 'empty_setting', blocks))}" ${processNodeWarnings(node, blocks).includes('empty_setting') ? '' : 'hidden'}></tf-alert>` : ''}${unboundTask ? `<tf-alert tone="warning" data-unbound-notice message="${escapeAttr(I18n.t('bpmn.unbound_notice', { origin: unboundTask.origin }))}"></tf-alert>` : ''}<tf-select data-process="implementation" label="${escapeAttr(I18n.t('bpmn.service_implementation'))}" value="${agentTask ? 'agent' : blockTask ? 'block' : tool ? 'tool' : unboundTask ? (pendingKind ?? '') : 'flow'}" ${disabled}>
+      const panel = servicePanel = (id, html) => `<section class="fb-process-panel" role="tabpanel" data-service-panel="${id}" ${this.processTab === id ? '' : 'hidden'}>${html}</section>`;
+      serviceTabs = tabs.map(([id, label]) => ({ id, label: I18n.t(`bpmn.${label}`) }));
+      servicePanels = panel('impl', `${fields}${blockTask ? `<tf-alert tone="warning" data-service-warning="empty_setting" message="${escapeAttr(processWarningText(node, 'empty_setting', blocks))}" ${processNodeWarnings(node, blocks).includes('empty_setting') ? '' : 'hidden'}></tf-alert>` : ''}${unboundTask ? `<tf-alert tone="warning" data-unbound-notice message="${escapeAttr(I18n.t('bpmn.unbound_notice', { origin: unboundTask.origin }))}"></tf-alert>` : ''}<tf-select data-process="implementation" label="${escapeAttr(I18n.t('bpmn.service_implementation'))}" value="${agentTask ? 'agent' : blockTask ? 'block' : tool ? 'tool' : unboundTask ? (pendingKind ?? '') : 'flow'}" ${disabled}>
           ${unboundTask ? `<option value="" disabled>${escapeHtml(I18n.t('bpmn.implementation_choose'))}</option>` : ''}
           <option value="flow">${escapeHtml(I18n.t('bpmn.implementation_flow'))}</option>
           <option value="tool">${escapeHtml(I18n.t('bpmn.implementation_tool'))}</option>
@@ -780,7 +819,7 @@ export class FlowConfig {
       fields += declaration('signalRef', 'signal_reference', model.signals, 'signalId', config.signalRef);
       if (kind === 'SignalThrow') fields += `${textarea('payloadExpression', 'signal_payload_expression', config.payloadExpression, 4)}
         ${input('ttlSeconds', 'signal_ttl', config.ttlSeconds, 'type="number" min="1" max="604800" step="1"')}`;
-      else fields += mapping('outputMapping', 'output_mapping');
+      else mappings = mapping('outputMapping', 'output_mapping');
       fields += `<p class="fb-field-hint">${escapeHtml(I18n.t(`bpmn.node_${kind === 'SignalThrow' ? 'signal_throw' : 'signal_catch'}_hint`))}</p>`;
     } else if (kind === 'LinkThrow' || kind === 'LinkCatch') {
       const definition = config.definition;
@@ -797,12 +836,12 @@ export class FlowConfig {
           ${candidates.map((candidate) => `<option value="${escapeAttr(candidate.config.definition.id)}">${escapeHtml(candidateNames.get(candidate.config.definition.id))}</option>`).join('')}
         </tf-select>`;
       } else {
-        fields += textarea('linkSourceRefs', 'link_sources', definition.sourceRefs.join('\n'), 3);
+        fields += textarea('linkSourceRefs', 'link_sources', (definition.sourceRefs ?? []).join('\n'), 3);
       }
       fields += `<p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.link_pair_hint'))}</p>`;
     } else if (kind === 'SubProcess') {
-      fields += `${mapping('inputMapping', 'input_mapping')}${mapping('outputMapping', 'output_mapping')}
-        <tf-button variant="secondary" data-process-enter>${escapeHtml(I18n.t('bpmn.enter_subprocess'))}</tf-button>
+      mappings = `${mapping('inputMapping', 'input_mapping')}${mapping('outputMapping', 'output_mapping')}`;
+      fields += `<tf-button variant="primary" size="sm" icon="enter" data-process-enter>${escapeHtml(I18n.t('bpmn.enter_subprocess'))}</tf-button>
         <p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.subprocess_hint'))}</p>`;
     } else if (kind === 'CallActivity') {
       const published = config.localBody ? null : {
@@ -839,8 +878,8 @@ export class FlowConfig {
         ${this.readOnly ? '' : `<tf-button variant="secondary" data-load-call-versions hidden>${escapeHtml(I18n.t('bpmn.call_load_versions'))}</tf-button>`}
         <tf-disclosure label="${escapeAttr(I18n.t('bpmn.technical_details'))}" data-technical><tf-textarea readonly autogrow rows="2" data-process="calledElement" label="${escapeAttr(I18n.t('bpmn.call_qname'))}" value="${escapeAttr(target.namespaceUri && target.processId ? `${target.namespaceUri} · ${target.processId}` : '')}"></tf-textarea></tf-disclosure>
         <p class="fb-field-hint" data-call-capability>${escapeHtml(I18n.t('bpmn.call_exact_hint'))}</p>
-        <tf-button variant="secondary" data-preview-called ${published?.definitionId && published?.version && !local ? '' : 'disabled'} ${local ? 'hidden' : ''}>${escapeHtml(I18n.t('bpmn.call_preview'))}</tf-button>
-        ${mapping('inputMapping', 'input_mapping')}${mapping('outputMapping', 'output_mapping')}`;
+        <tf-button variant="secondary" data-preview-called ${published?.definitionId && published?.version && !local ? '' : 'disabled'} ${local ? 'hidden' : ''}>${escapeHtml(I18n.t('bpmn.call_preview'))}</tf-button>`;
+      mappings = `${mapping('inputMapping', 'input_mapping')}${mapping('outputMapping', 'output_mapping')}`;
     } else if (kind === 'ErrorEnd') {
       fields += declaration('errorRef', 'error_reference', model.errors, 'errorId', config.errorRef)
         + `<p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.error_end_hint'))}</p>`;
@@ -882,22 +921,14 @@ export class FlowConfig {
         if (targetKind === 'Catch') fields += textarea('instanceIdExpression', 'message_target_instance_expression', target.Catch.instanceIdExpression || '', 3) + textarea('subscriptionIdExpression', 'message_target_subscription_expression', target.Catch.subscriptionIdExpression || '', 3);
         fields += textarea('payloadExpression', 'message_payload_expression', config.payloadExpression, 4) + input('ttlSeconds', 'message_ttl', config.ttlSeconds, 'type="number" min="1" max="604800" step="1"');
       }
-      if (kind !== 'MessageThrow' && kind !== 'SendTask') fields += mapping('outputMapping', 'output_mapping');
+      if (kind !== 'MessageThrow' && kind !== 'SendTask') mappings = mapping('outputMapping', 'output_mapping');
       if (kind === 'SendTask' || kind === 'ReceiveTask') fields += `<p class="fb-field-hint">${escapeHtml(I18n.t(`bpmn.node_${kind === 'SendTask' ? 'send' : 'receive'}_task_hint`))}</p>`;
     } else if (kind === 'ExclusiveGateway' || kind === 'InclusiveGateway') {
-      const canvas = this.opts.getCanvas();
-      const outgoing = canvas.edges.filter((edge) => edge.from_node === node.id);
-      const pathLabels = processDistinctLabels(outgoing.map((edge) => [edge.id,
-        `${targetLabels.get(edge.to_node) ?? ''}${edge.condition ? ` \u2014 ${edge.condition}` : ''}`]));
-      if (kind === 'InclusiveGateway' && outgoing.length < 2) {
-        fields += `<p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.or_join_hint'))}</p>`;
-      } else fields += `<tf-select data-process="defaultFlowId" wrap-selected label="${escapeAttr(I18n.t('bpmn.default_path'))}" value="${escapeAttr(config.defaultFlowId || '')}" ${disabled}>
-        <option value="">${escapeHtml(I18n.t('bpmn.no_default'))}</option>
-        ${outgoing.map((edge) => `<option value="${escapeAttr(edge.id)}">${escapeHtml(pathLabels.get(edge.id))}</option>`).join('')}</tf-select><p class="fb-field-hint">${escapeHtml(I18n.t(kind === 'InclusiveGateway' ? 'bpmn.or_hint' : 'bpmn.xor_hint'))}</p>`;
+      fields = this.gateway.html(node);
     } else {
-      fields += `<p class="fb-field-hint">${escapeHtml(getNodeName(node.type))}: ${escapeHtml(I18n.t(`bpmn.node_${node.type.slice(5)}_hint`))}</p>`;
+      fields += `<p class="fb-field-hint">${escapeHtml(I18n.t(`bpmn.node_${node.type.slice(5)}_hint`))}</p>`;
     }
-    if (kind !== 'ServiceTask') fields += this._renderActivityIo(node, kind, disabled);
+    const io = kind === 'ServiceTask' ? '' : this._renderActivityIo(node, kind, disabled);
     let repeatHtml = '';
     if (['UserTask', 'ServiceTask', 'ScriptTask', 'ManualTask', 'SendTask', 'ReceiveTask', 'SubProcess', 'CallActivity'].includes(kind)) {
       const repeat = node.repeat;
@@ -939,18 +970,22 @@ export class FlowConfig {
       repeatHtml += `<p class="fb-field-hint">${escapeHtml(I18n.t(`bpmn.${repeatHint}`))}</p></section>`;
     }
     const canvas = this.opts.getCanvas();
-    const outgoing = canvas.edges.filter((edge) => edge.from_node === node.id);
-    let sequenceHtml = '';
-    const sequenceLabels = processDistinctLabels(outgoing.map((edge) => [edge.id, targetLabels.get(edge.to_node) ?? '']));
-    if (outgoing.length) sequenceHtml += `<tf-select data-process="editSequence" label="${escapeAttr(I18n.t('bpmn.edit_sequence'))}"><option value="">${escapeHtml(I18n.t('bpmn.choose_sequence'))}</option>${outgoing.map((edge) => `<option value="${escapeAttr(edge.id)}">${escapeHtml(sequenceLabels.get(edge.id))}</option>`).join('')}</tf-select>`;
-    if (!['End', 'ErrorEnd', 'TerminateEnd'].includes(kind) && !this.readOnly) sequenceHtml += `<div class="fb-process-connect"><tf-select data-connect label="${escapeAttr(I18n.t('bpmn.connect_to'))}"><option value="">${escapeHtml(I18n.t('bpmn.choose_element'))}</option>${canvas.nodes.filter((target) => target.id !== node.id && !['bpmn_start', 'bpmn_timer_start', 'bpmn_message_start'].includes(target.type) && !processBoundaryKind(target.type)).map((target) => `<option value="${escapeAttr(target.id)}">${escapeHtml(targetLabels.get(target.id))}</option>`).join('')}</tf-select><tf-button variant="secondary" data-connect-add disabled>${escapeHtml(I18n.t('bpmn.add_sequence'))}</tf-button></div>`;
-    const elementIdHtml = `<tf-disclosure label="${escapeAttr(I18n.t('bpmn.technical_details'))}" data-technical><tf-textarea data-process="elementId" readonly autogrow rows="2" label="${escapeAttr(I18n.t('bpmn.element_id'))}" value="${escapeAttr(node.id)}"></tf-textarea></tf-disclosure>`;
-    fields += kind === 'ServiceTask'
-      ? `${servicePanels}${servicePanel('advanced', repeatHtml + elementIdHtml)}${sequenceHtml}`
-      : `${repeatHtml}${sequenceHtml}${elementIdHtml}`;
-    this.root.innerHTML = `<div class="fb-config-header"><div class="fb-config-title-wrap"><div class="fb-config-title">${escapeHtml(getNodeDisplayTitle(node, this.template))}</div><div class="fb-config-subtitle">${escapeHtml(getNodeName(node.type))}</div></div></div>
-      <div class="fb-config-body fb-process-fields">${this._attentionHtml(node)}${fields}<p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.mapping_hint'))}</p></div>
-      ${this.readOnly ? '' : `<footer class="fb-config-footer"><tf-button variant="secondary" icon="copy" data-process="duplicate">${escapeHtml(I18n.t('flows_config.duplicate'))}</tf-button><tf-button variant="danger" icon="trash" data-process="delete">${escapeHtml(I18n.t('flows_config.delete'))}</tf-button></footer>`}`;
+    const elementId = `<tf-input data-process="elementId" readonly label="${escapeAttr(I18n.t('bpmn.element_id'))}" value="${escapeAttr(node.id)}"></tf-input>`;
+    const mapped = Object.keys(config.inputMapping ?? {}).length + (config.work ? 0 : Object.keys(config.outputMapping ?? {}).length);
+    const used = [node.repeat && 'adv_repeat', (mapped || node.activityIo) && 'adv_data'].filter(Boolean).map((key) => I18n.t(`bpmn.${key}`)).join(', ');
+    const advanced = fold(I18n.t('flows_builder.advanced'), used, `${mappings}${mappings ? `<p class="fb-field-hint">${escapeHtml(I18n.t('bpmn.mapping_hint'))}</p>` : ''}${io}${repeatHtml}${elementId}`, this.advanced);
+    const body = config.work ? this.task.html(node, this.workTab, advanced)
+      : kind === 'ServiceTask' ? `${servicePanels}${servicePanel('advanced', repeatHtml + elementId)}` : `${fields}${advanced}`;
+    this._frame(`node:${node.id}`, {
+      icon: nodeIconId(node.type, this.template?.icon, this.template?.category), type: getNodeName(node.type), title: getNodeDisplayTitle(node, this.template), menu: !this.readOnly,
+      tabs: config.work ? this.task.tabs() : serviceTabs, tab: config.work ? this.workTab : this.processTab,
+      body: `<div data-role="problems"></div><div class="fb-process-fields">${this._attentionHtml(node)}${body}</div>`,
+    }, (tab) => {
+      if (config.work) { this.workTab = tab; this.redraw(); return; }
+      this.processTab = tab;
+      this._showServicePanel();
+      if (tab === 'result') this._renderRouting(node);
+    });
     const repeatModeChoice = this.root.querySelector('[data-process="repeatMode"]');
     if (repeatModeChoice) repeatModeChoice.setOptions(['off', 'mi_sequential', 'mi_parallel', 'loop'].map((value) => ({
       value, label: I18n.t(`bpmn.repeat_${value}`),
@@ -960,7 +995,8 @@ export class FlowConfig {
       if (!this.readOnly) this.opts.onAttentionDismiss?.(node.id);
     });
     this._bindActivityIo(node);
-    if (serviceRouting) this._bindServiceTabs(node);
+    this._mountServiceStep(node);
+    if (serviceRouting) this._renderRouting(node);
     this.root.querySelector('[data-process-enter]')?.addEventListener('click', () => this.opts.onEnterProcess?.(node.id));
     const choice = this.root.querySelector('[data-process="targetDefinitionChoice"]');
     if (choice) {
@@ -1279,7 +1315,6 @@ export class FlowConfig {
       const control = event.target.closest('[data-process]');
       if (!control || control !== event.target || !this.root.contains(control)) return;
       const key = control.dataset.process;
-      if (key === 'editSequence') { canvas.selectEdge(control.value); return; }
       if (this.readOnly) return;
       if (RETRY_POLICY_KEYS.includes(key)) { this._changeRetry(node, key, control); return; }
       if (key === 'callTargetMode' || key === 'localBodyChoice'
@@ -1288,7 +1323,7 @@ export class FlowConfig {
       if (node.config.implementation?.Unbound && this._pendingImplementation(node, key, control)) return;
       if (key === 'name') {
         this.opts.onLabelChange(node.id, control.value);
-        this.root.querySelector('.fb-config-title').textContent = getNodeDisplayTitle(node, this.template);
+        this.root.querySelector('[data-role="panel-title"]').textContent = getNodeDisplayTitle(node, this.template);
       }
       else if (key === 'cancelActivity') {
         this.opts.onConfigChange(node.id, { cancelActivity: event.detail?.checked ?? control.checked });
@@ -1501,8 +1536,7 @@ export class FlowConfig {
         if (node.label === previous) this.opts.onLabelChange(node.id, processHandlerName(node.type, codeOf(control.value) ?? null));
       } else if (key === 'resultExpression') this.opts.onConfigChange(node.id, { [key]: control.value || null });
       else if (key !== 'elementId') {
-        if (key === 'defaultFlowId' && kind === 'InclusiveGateway' && control.value) this.opts.onEdgeChange(control.value, { condition: null });
-        this.opts.onConfigChange(node.id, { [key]: key === 'timeoutSeconds' || key === 'ttlSeconds' ? Number(control.value) : (control.value || (key === 'assigneeUserId' || key === 'defaultFlowId' ? null : '')) });
+        this.opts.onConfigChange(node.id, { [key]: key === 'timeoutSeconds' || key === 'ttlSeconds' ? Number(control.value) : (control.value || (key === 'assigneeUserId' ? null : '')) });
         if (key === 'timeoutSeconds') {
           if (this.reduction?.nodeId === node.id) this.reduction = { ...this.reduction, timeout: null };
           const hint = this.root.querySelector('[data-timeout-hint]');
@@ -1517,18 +1551,6 @@ export class FlowConfig {
         ? (control.value ? 'bpmn.manual_assignee_hint' : 'bpmn.manual_initiator_hint')
         : (control.value ? 'bpmn.assignee_hint' : 'bpmn.initiator'));
     });
-    const connect = this.root.querySelector('[data-connect]');
-    const add = this.root.querySelector('[data-connect-add]');
-    connect?.addEventListener('change', (event) => {
-      if (event.target !== connect) return;
-      add.toggleAttribute('disabled', !connect.value);
-    });
-    add?.addEventListener('click', () => {
-      if (!canvas.connectNodes(node.id, connect.value)) return;
-      this._renderProcess();
-    });
-    this.root.querySelector('[data-process="delete"]')?.addEventListener('click', () => { this.opts.onDelete(node.id); this.renderEmpty(); });
-    this.root.querySelector('[data-process="duplicate"]')?.addEventListener('click', () => this.opts.onDuplicate(node.id));
   }
 
   // The retry policy of a Service task, in the Timing tab: nothing is hidden, the
@@ -1581,6 +1603,12 @@ export class FlowConfig {
     this.root.querySelector('[data-retry-growing]').hidden = !grown;
   }
 
+  _showServicePanel() {
+    const tabs = this.root.querySelector('.os-panel-tabs');
+    if (tabs.getAttribute('value') !== this.processTab) tabs.setAttribute('value', this.processTab);
+    this.root.querySelectorAll('[data-service-panel]').forEach((panel) => { panel.hidden = panel.dataset.servicePanel !== this.processTab; });
+  }
+
   _changeBlockConfig(node, config) {
     this.opts.onConfigChange(node.id, { implementation: { Block: { ...node.config.implementation.Block, config } } });
     const warning = this.root.querySelector('[data-service-warning="empty_setting"]');
@@ -1589,27 +1617,16 @@ export class FlowConfig {
     warning.setAttribute('message', processWarningText(node, 'empty_setting', blocks));
   }
 
-  _bindServiceTabs(node) {
-    const call = this.root.querySelector('[data-role="service-call"]');
-    if (call) {
-      const current = () => node.config.implementation.Block.config ?? {};
-      mountServiceCall(call, {
-        config: current,
-        change: (patch) => this._changeBlockConfig(node, { ...current(), ...patch }),
-        process: true,
-        readOnly: this.readOnly,
-      });
-    }
-    const tabs = this.root.querySelector('[data-service-tabs]');
-    tabs.addEventListener('change', (event) => {
-      if (event.target !== tabs) return;
-      this.processTab = event.detail.value;
-      this.root.querySelectorAll('[data-service-panel]').forEach((panel) => {
-        panel.hidden = panel.dataset.servicePanel !== this.processTab;
-      });
-      if (this.processTab === 'result') this._renderRouting(node);
+  _mountServiceStep(node) {
+    const host = this.root.querySelector('[data-role="service-call"]');
+    if (!host) return;
+    const current = () => node.config.implementation.Block.config ?? {};
+    mountServiceCall(host, {
+      config: current,
+      change: (patch) => this._changeBlockConfig(node, { ...current(), ...patch }),
+      process: true,
+      readOnly: this.readOnly,
     });
-    this._renderRouting(node);
   }
 
   // The criteria limit is in bytes, which no length attribute counts: the
@@ -1701,16 +1718,13 @@ export class FlowConfig {
     return this.opts.processOptions.serviceAgents?.some((agent) => agent.agentId === agentId) ? 'bpmn.agent_iterations_hint' : 'bpmn.agent_iterations_hint_unavailable';
   }
 
+  /** Nothing is chosen: the panel is about the whole. */
   renderEmpty() {
     this.node = null;
-    this.root.innerHTML = `
-      <div class="fb-config-empty">
-        <div class="fb-config-empty-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-        </div>
-        <h4>${escapeHtml(I18n.t('flows_config.empty_title'))}</h4>
-        <p>${escapeHtml(I18n.t('flows_config.empty_hint'))}</p>
-      </div>`;
+    this.edge = null;
+    this.subject = null;
+    this.task.stop();
+    this.opts.renderOverview(this.root);
   }
 
   _paramsSchema() {
@@ -1732,47 +1746,10 @@ export class FlowConfig {
   _render() {
     const n = this.node;
     if (n.type === 'data_protection' && this.activeTab === 'mapping') this.activeTab = 'config';
-    const iconId = nodeIconId(n.type, this.template?.icon, this.template?.category);
-    const varName = nodeColorVar(n.type, this.template?.category);
-    const title = getNodeDisplayTitle(n, this.template);
-    // What a renamed block is; under its own name the title says it already.
-    const kind = getNodeName(n.type, this.template?.label);
-
-    this.root.innerHTML = `
-      <div class="fb-config-header">
-        <div class="fb-node-badge" style="--node-color: var(${varName})"><svg><use href="#i-${iconId}"/></svg></div>
-        <div class="fb-config-title-wrap">
-          <div class="fb-config-title">${escapeHtml(title)}</div>
-          ${kind === title ? '' : `<div class="fb-config-subtitle">${escapeHtml(kind)}</div>`}
-        </div>
-      </div>
-      <tf-tabs class="fb-config-tabs" value="${this.activeTab}" variant="underline">
-        <tf-tab id="config" label="${escapeAttr(I18n.t('flows_config.tab_config'))}"></tf-tab>
-        ${n.type === 'data_protection' ? '' : `<tf-tab id="mapping" label="${escapeAttr(I18n.t('flows_config.tab_mapping'))}"></tf-tab>`}
-        <tf-tab id="ports" label="${escapeAttr(I18n.t('flows_config.tab_ports'))}"></tf-tab>
-        <tf-tab id="advanced" label="${escapeAttr(I18n.t('flows_config.tab_advanced'))}"></tf-tab>
-      </tf-tabs>
-      <div class="fb-config-body" data-role="body"></div>
-      ${this.readOnly ? '' : `<footer class="fb-config-footer">
-        <tf-button variant="secondary" size="sm" icon="copy" data-action="duplicate">${escapeHtml(I18n.t('flows_config.duplicate'))}</tf-button>
-        <tf-button variant="danger" size="sm" icon="trash" data-action="delete">${escapeHtml(I18n.t('flows_config.delete'))}</tf-button>
-      </footer>`}
-    `;
-
-    this.root.querySelector('tf-tabs').addEventListener('change', (event) => {
-      if (event.target.tagName !== 'TF-TABS') return;
-      this.activeTab = event.detail.value;
-      this._renderBody();
-    });
-
-    this.root.querySelectorAll('[data-action]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const act = btn.dataset.action;
-        if (act === 'delete') this.opts.onDelete?.(n.id);
-        else if (act === 'duplicate') this.opts.onDuplicate?.(n.id);
-      });
-    });
-
+    this._frame(`node:${n.id}`, {
+      icon: nodeIconId(n.type, this.template?.icon, this.template?.category), type: getNodeName(n.type, this.template?.label), title: getNodeDisplayTitle(n, this.template), menu: !this.readOnly,
+      tabs: ['config', 'mapping', 'ports', 'advanced'].filter((id) => id !== 'mapping' || n.type !== 'data_protection').map((id) => ({ id, label: I18n.t(`flows_config.tab_${id}`) })), tab: this.activeTab,
+    }, (tab) => { this.activeTab = tab; this._renderBody(); });
     this._renderBody();
   }
 
@@ -1808,7 +1785,6 @@ export class FlowConfig {
     body.querySelectorAll('[data-bind-case]').forEach((inp) => {
       inp.addEventListener('change', () => {
         this.opts.onConfigChange?.(n.id, { cases: readCases() });
-        this._refreshPreview();
       });
     });
     const addBtn = body.querySelector('[data-action="add-case"]');
@@ -1816,7 +1792,6 @@ export class FlowConfig {
       const current = readCases();
       current.push(`case_${current.length + 1}`);
       this.opts.onConfigChange?.(n.id, { cases: current });
-      this._refreshPreview();
       // Re-render ports tab żeby pojawił się nowy wiersz
       this._renderBody();
     });
@@ -1826,7 +1801,6 @@ export class FlowConfig {
         const current = readCases();
         current.splice(idx, 1);
         this.opts.onConfigChange?.(n.id, { cases: current });
-        this._refreshPreview();
         this._renderBody();
       });
     });
@@ -1892,7 +1866,7 @@ export class FlowConfig {
     if (n.type === 'data_protection') {
       return html + protectionForm(n.config, (key, def, needed) => this._renderField(key, { ...props[key], ...def }, n.config[key], needed));
     }
-    if (n.type === SERVICE_CALL) return `${html}<div data-role="service-call"></div>${MESSAGE_FIELDS}${this._technicalPreview()}`;
+    if (n.type === SERVICE_CALL) return `${html}<div data-role="service-call"></div>${MESSAGE_FIELDS}`;
     const harness = HARNESS_FIELDS[n.type] || [];
     const harnessKeys = new Set(harness.map((f) => f.key));
     const isCondition = n.type === 'condition' && !!props.operator;
@@ -1945,19 +1919,7 @@ export class FlowConfig {
         .map((text) => `<div class="fb-field-hint">${escapeHtml(text)}</div>`).join('');
     }
 
-    return html + this._technicalPreview();
-  }
-
-  _technicalPreview() {
-    const { label, type, config } = this.node;
-    return `
-      <tf-disclosure label="${escapeAttr(I18n.t('bpmn.technical_details'))}">
-        <div class="fb-field">
-          <label class="fb-label">${escapeHtml(I18n.t('flows_config.preview_label'))}</label>
-          <div class="fb-config-preview">${this._jsonPreview({ label, type, config })}</div>
-        </div>
-      </tf-disclosure>
-    `;
+    return html;
   }
 
   // `bus_consume` runs as a service account: its consumer group is that key's
@@ -2179,7 +2141,7 @@ export class FlowConfig {
         change: (patch) => this._changeProtection(node, patch),
         redraw: () => {
           // The card on the canvas tells the state of the same profile.
-          this.opts.getCanvas?.()._refreshReferenceRows();
+          this.opts.getCanvas?.().refreshLines();
           if (this.node === node && this.activeTab === 'config') this._renderBody();
         },
       });
@@ -2188,10 +2150,7 @@ export class FlowConfig {
     if (call) {
       mountServiceCall(call, {
         config: () => node.config ?? {},
-        change: (patch) => {
-          this.opts.onConfigChange?.(node.id, patch);
-          this._refreshPreview();
-        },
+        change: (patch) => this.opts.onConfigChange?.(node.id, patch),
         messagePaths: () => this._messageFieldsAt(this.opts.getCanvas()).fields.map(({ path }) => path),
       });
     }
@@ -2209,7 +2168,6 @@ export class FlowConfig {
         el.addEventListener('change', (e) => {
           const on = e.detail?.checked ?? el.checked;
           this.opts.onConfigChange?.(node.id, { [key]: on });
-          this._refreshPreview();
         });
         return;
       }
@@ -2221,7 +2179,6 @@ export class FlowConfig {
         el.value = current && typeof current === 'object' ? current : {};
         el.addEventListener('change', (e) => {
           this.opts.onConfigChange?.(node.id, { [key]: e.detail?.value ?? el.value });
-          this._refreshPreview();
         });
         return;
       }
@@ -2230,7 +2187,6 @@ export class FlowConfig {
           // The search field inside it fires a native `change` of its own.
           if (e.target !== el) return;
           this.opts.onConfigChange?.(node.id, { [key]: el.value });
-          this._refreshPreview();
         });
         return;
       }
@@ -2250,7 +2206,6 @@ export class FlowConfig {
           return;
         }
         this.opts.onConfigChange?.(node.id, { [key]: v });
-        this._refreshPreview();
         if (node.type === 'bus_consume' && (key === 'group' || key === 'service_account')) {
           this._refreshBusGroupLine();
           const warning = body.querySelector('[data-role="bus-new-group-warning"]');
@@ -2268,7 +2223,6 @@ export class FlowConfig {
       bindCondition(body, node, this._paramsSchema(), {
         change: (patch) => {
           this.opts.onConfigChange?.(node.id, patch);
-          this._refreshPreview();
         },
         expressionProblem: (text) => this._expressionHint(text),
       });
@@ -2605,7 +2559,6 @@ export class FlowConfig {
       // byte-identically (backend uses skip_serializing_if on absent mappings).
       const patch = { [mapping]: Object.keys(obj).length ? obj : undefined };
       this.opts.onConfigChange?.(n.id, patch);
-      this._refreshPreview();
     };
 
     body.querySelectorAll('.fb-map-section').forEach((sectionEl) => {
@@ -2773,13 +2726,6 @@ export class FlowConfig {
         <tf-input value="${escapeAttr(n.id)}" readonly></tf-input>
       </div>
       <div class="fb-field">
-        <label class="fb-label">${escapeHtml(I18n.t('flows_config.advanced_position'))}</label>
-        <div style="display:flex; gap:8px;">
-          <tf-input type="number" data-bind-pos="x" value="${n.x}"></tf-input>
-          <tf-input type="number" data-bind-pos="y" value="${n.y}"></tf-input>
-        </div>
-      </div>
-      <div class="fb-field">
         <label class="fb-label">${escapeHtml(I18n.t('flows_config.advanced_raw'))}</label>
         <tf-textarea data-bind-raw="config" rows="6" value="${escapeAttr(JSON.stringify(n.config || {}, null, 2))}"></tf-textarea>
         <div class="fb-field-hint">${escapeHtml(I18n.t('flows_config.advanced_raw_hint'))}</div>
@@ -2791,15 +2737,8 @@ export class FlowConfig {
     // The node is captured once, as in `_bindConfigInputs`: selecting another
     // node reassigns `this.node` before the panel is re-rendered, and tearing a
     // focused field out fires its `change` on the way - which would write this
-    // node's position, or its pasted JSON, onto the node just selected.
+    // node's pasted JSON onto the node just selected.
     const node = this.node;
-    body.querySelectorAll('[data-bind-pos]').forEach((el) => {
-      el.addEventListener('change', () => {
-        const axis = el.dataset.bindPos;
-        const v = parseInt(el.value, 10) || 0;
-        this.opts.onPositionChange?.(node.id, { [axis]: v });
-      });
-    });
     const raw = body.querySelector('[data-bind-raw="config"]');
     if (raw) {
       raw.addEventListener('change', () => {
@@ -2811,31 +2750,11 @@ export class FlowConfig {
     }
   }
 
-  /// Re-renders the "Podgląd konfiguracji" block from the node's CURRENT
-  /// config. The panel renders that JSON once when it opens, so every later
-  /// edit left it showing the values the node had on open - a `bus_publish`
-  /// node whose instance and topic were both set still displayed
-  /// `"instance_id": "", "topic": ""`, which reads as "nothing was saved".
-  /// `onConfigChange` routes through `canvas.updateNodeConfig`, which mutates
-  /// this same node object, so re-reading `this.node` here is enough.
-  _refreshPreview() {
-    const el = this.root?.querySelector('.fb-config-preview');
-    const n = this.node;
-    if (!el || !n) return;
-    el.innerHTML = this._jsonPreview({ label: n.label, type: n.type, config: n.config });
-  }
-
-  _jsonPreview(obj) {
-    // Prosta kolorowa serializacja JSON
-    const json = JSON.stringify(obj, null, 2);
-    return escapeHtml(json)
-      .replace(/&quot;([^&]+)&quot;(\s*:)/g, '<span class="k">&quot;$1&quot;</span>$2')
-      .replace(/:\s*&quot;([^&]*)&quot;/g, ': <span class="s">&quot;$1&quot;</span>')
-      .replace(/:\s*(-?\d+\.?\d*)/g, ': <span class="n">$1</span>')
-      .replace(/:\s*(true|false|null)/g, ': <span class="n">$1</span>');
-  }
+  /** Another panel takes the place of this one: nothing still on its way may draw over it. */
+  stop() { this.task.stop(); }
 
   destroy() {
+    this.stop();
     this.root.innerHTML = '';
   }
 }
