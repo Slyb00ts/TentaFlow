@@ -217,11 +217,11 @@ const READ_ONLY_VARIANTS: &[&str] = &[
     "NetworkRelayStatusRequest",
     "NgcStatusRequest",
     "NimCatalogListRequest",
+    "OrgStructureCoverRangeRequest",
     "OrgStructureHandoverListRequest",
     "OrgStructureHistoryListRequest",
     "OrgStructureMemberListRequest",
     "OrgStructurePhotoListRequest",
-    "OrgStructureCoverRangeRequest",
     "ProcessDefinitionGetRequest",
     "ProcessDefinitionListRequest",
     "ProcessInstanceGetRequest",
@@ -723,3 +723,17 @@ async fn execute_remote_side_inner(
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lookup is a binary search: in a list out of order it misses names.
+    #[test]
+    fn the_read_only_variants_are_in_order() {
+        let out_of_order: Vec<_> = READ_ONLY_VARIANTS
+            .windows(2)
+            .filter(|pair| pair[0] >= pair[1])
+            .collect();
+        assert!(out_of_order.is_empty(), "{out_of_order:?}");
+    }
+}
