@@ -325,6 +325,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Dodatki i przepływy
 
+- Ekran „Prompty” pozwala tworzyć, zmieniać, kopiować i usuwać polecenia dla
+  modeli. Każdy zapis to nowa wersja: kto, kiedy i co zmienił. Dwie wersje widać
+  obok siebie, a starszą można przywrócić. „Wypróbuj” zadaje to samo pytanie
+  dwóm wersjom albo dwóm modelom według tych samych zasad ochrony danych co
+  Chat. Prompty i ich historia przechodzą na sparowane węzły.
+- Blok „Model LLM” wskazuje prompt z biblioteki i jego wersję. Nowo wybrany
+  prompt zostaje przy wersji z chwili wyboru, więc cudza zmiana nie zmieni
+  działającego przepływu; „Zawsze najnowsza” trzeba wybrać. Miejsca w nawiasach
+  klamrowych, na przykład `{odbiorca}`, wypełnia się w bloku albo ze zmiennych
+  przepływu.
+- Promptu, którego używa przepływ albo opublikowany proces, nie da się usunąć;
+  ekran mówi, gdzie jest używany. Przepływu z usuniętym promptem albo wersją nie
+  da się zapisać.
 - Bloki dodatku łączą się w edytorze przepływów także wtedy, gdy paczka podaje
   typ portu słowem z JSON Schema, np. `object`. Taki port przyjmuje każde dane.
   Paczka z typem, którego TentaFlow nie zna, jest odrzucana przy instalacji,
