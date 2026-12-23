@@ -589,7 +589,12 @@ def _load_model(base_model: str, method: str):  # noqa: ANN001
         )
         from peft import prepare_model_for_kbit_training
 
-        model = prepare_model_for_kbit_training(model)
+        # torchrun always wraps the model in DDP, and DDP refuses the reentrant
+        # checkpointing peft turns on by default: training dies at step 0 with
+        # "Expected to mark a variable ready only once".
+        model = prepare_model_for_kbit_training(
+            model, gradient_checkpointing_kwargs={"use_reentrant": False}
+        )
         return model
     # LoRA / full: load on CPU (no device_map → no meta tensors); the Trainer
     # moves the model to the per-rank GPU itself. `device_map="auto"` here triggers
