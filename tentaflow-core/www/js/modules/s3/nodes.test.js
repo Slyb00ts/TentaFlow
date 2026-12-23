@@ -52,6 +52,19 @@ test('a folder the node cannot use is refused at the field before anything is tu
   assert.deepEqual([sent.settings.volumePath, sent.settings.bind], ['/mnt/dane', '0.0.0.0:9001']);
 });
 
+test('one click is enough after typing: leaving a field that was looked at already asks nothing again', async () => {
+  const store = createStore({ nodes: [], candidates: [NODES[0]] });
+  await openScreen();
+  await typed('folder', '/mnt/dane');
+  const looks = store.asked('s3NodeCheckRequest').length;
+  // A browser says "change" when the field loses the focus, which is what the press of the button does to it.
+  role('folder').dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: '/mnt/dane' } }));
+  assert.equal(off('turn-on'), false, 'the button under the finger stays on');
+  await click('turn-on');
+  assert.equal(store.asked('s3NodeCheckRequest').length, looks);
+  assert.equal(store.asked('s3NodeSettingsSetRequest')[0].settings.volumePath, '/mnt/dane');
+});
+
 test('what stops being possible between the look and the button is said in the window', async () => {
   const store = createStore({ nodes: [], candidates: [NODES[0]] });
   await openScreen();
@@ -75,19 +88,6 @@ test('a further node is added from the console of the first, and the room of bot
   assert.match(page(), /serwer-2 działa/);
 });
 
-test('turning a node off names the buckets that go with it, and it comes back with one button', async () => {
-  const store = createStore({ nodes: [host('n1', 'serwer-1'), host('n2', 'serwer-2')] });
-  store.bucket('wyniki');
-  store.bucket('obrazy', { node: 'n2' });
-  store.bucket('tentaflow-audit-1', { node: 'n2' });
-  await openScreen({ tab: 'nodes' });
-  const second = document.querySelector('[data-node="n2"]');
-  await click('node-off', second);
-  assert.equal(titled(), 'Wyłączyć magazyn na węźle serwer-2?');
-  assert.equal(role('lost').textContent, 'obrazy', 'the bucket of the other node and the journal are not in the question');
-  assert.equal(store.asked('s3HostSwitchRequest').length, 0, 'nothing happens before the answer');
-  await click('turn-off');
-  assert.deepEqual([store.asked('s3HostSwitchRequest')[0].on, ...store.askedOf('s3HostSwitchRequest')], [false, 'n2']);
 test('a further node that takes a moment to start is waited for, and is there when the window goes', async () => {
   const store = createStore({ nodes: [host('n1', 'serwer-1')], candidates: [NODES[1]] });
   store.slowStart = 2;
@@ -111,6 +111,19 @@ test('a further node that does not start by itself says what it waits for', asyn
   assert.match(toasts.at(-1), /czeka na klucze/);
 });
 
+test('turning a node off names the buckets that go with it, and it comes back with one button', async () => {
+  const store = createStore({ nodes: [host('n1', 'serwer-1'), host('n2', 'serwer-2')] });
+  store.bucket('wyniki');
+  store.bucket('obrazy', { node: 'n2' });
+  store.bucket('tentaflow-audit-1', { node: 'n2' });
+  await openScreen({ tab: 'nodes' });
+  const second = document.querySelector('[data-node="n2"]');
+  await click('node-off', second);
+  assert.equal(titled(), 'Wyłączyć magazyn na węźle serwer-2?');
+  assert.equal(role('lost').textContent, 'obrazy', 'the bucket of the other node and the journal are not in the question');
+  assert.equal(store.asked('s3HostSwitchRequest').length, 0, 'nothing happens before the answer');
+  await click('turn-off');
+  assert.deepEqual([store.asked('s3HostSwitchRequest')[0].on, ...store.askedOf('s3HostSwitchRequest')], [false, 'n2']);
   assert.match(page(), /serwer-2 wyłączony/);
   assert.match(page(), /na 1 węźle/, 'its room is not promised any more');
   await go('tab=buckets');

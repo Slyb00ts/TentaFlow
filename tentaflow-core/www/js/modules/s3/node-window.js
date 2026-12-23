@@ -13,6 +13,8 @@ const TYPING_MS = 600;
 /** A further node gets the keys of the store within a second or so: how often and how many times the list is asked about it. */
 const ASK_MS = 1000;
 const ASKS = 10;
+/** The fields a node looks at. */
+const FIELDS = ['folder', 'port', 'reach', 'address', 'cert', 'cert-key'];
 /** Most buckets the question before turning off names one by one. */
 const NAMED = 12;
 export const bucketsOf = (host) => (host.buckets || []).filter((name) => !isJournal(name)).sort((a, b) => a.localeCompare(b));
@@ -41,6 +43,9 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
   let checking = true;
   let asked = 0;
   let timer = null;
+  /** What the fields held at the last look: leaving one unchanged asks nothing, or the button would go off under the click. */
+  let looked = '';
+  const held = (w) => JSON.stringify(FIELDS.map((name) => w.role(name).value));
   const nameOf = (id) => (host || nodes.find((n) => n.nodeId === id))?.name || T('node.unnamed');
 
   const typed = (w) => withFields(settings, {
@@ -89,7 +94,7 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
     if (answer) {
       settings = answer.settings;
       problem = answer.problem;
-      if (!wanted) fill(w);
+      if (!wanted) { fill(w); looked = held(w); }
     }
     known(w);
     show(w, answer);
@@ -98,6 +103,7 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
   /** Looks at what is typed, or says that a port is no number without asking. */
   function lookAtTyped(w) {
     clearTimeout(timer);
+    looked = held(w);
     if (!isPort(w.role('port').value)) {
       asked += 1;
       checking = false;
@@ -135,7 +141,7 @@ export function openNodeWindow(ctx, { nodes, host = null, first = false, onDone 
           show(win, null);
           timer = setTimeout(() => lookAtTyped(win), TYPING_MS);
         });
-        fields.addEventListener('change', () => { if (settings) lookAtTyped(win); });
+        fields.addEventListener('change', () => { if (settings && held(win) !== looked) lookAtTyped(win); });
       }
     },
     on: {
