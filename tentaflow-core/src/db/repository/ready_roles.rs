@@ -115,6 +115,16 @@ pub fn seed_module(
                 )?;
             }
         }
+        // The catalog also has rights no manifest declares: the use of the tools of
+        // a module by agents, and what it does on the computer of a person.
+        added += tx.execute(
+            "INSERT OR IGNORE INTO addon_permissions \
+             (addon_id, subject_type, subject_id, permission_id, granted, grant_mode) \
+             SELECT c.addon_id, 'group', g.id, c.permission_id, 0, 'deny' \
+             FROM addon_permission_catalog c JOIN user_groups g ON g.id = ?2 \
+             WHERE c.addon_id = ?1",
+            [addon_id, AUDITOR_GROUP],
+        )?;
         if added > 0 {
             super::bump_every_sync_permission_epoch_with_conn(tx)?;
         }
@@ -285,6 +295,14 @@ mod tests {
                 [],
             )
             .unwrap();
+        // The use of its tools by agents, which the manifest does not declare.
+        db.write()
+            .unwrap()
+            .execute(
+                "INSERT INTO addon_permission_catalog (addon_id, permission_id) VALUES ('m-1', 'llm')",
+                [],
+            )
+            .unwrap();
         let declared: Vec<AddonDeclaredPermission> = crate::addon::lifecycle::parse_manifest_toml(
             include_str!("../../ml_studio/app-manifest.toml"),
         )
@@ -307,7 +325,7 @@ mod tests {
         );
         assert_eq!(
             modes(AUDITOR_GROUP),
-            ["mlstudio.read deny", "mlstudio.write deny"]
+            ["llm deny", "mlstudio.read deny", "mlstudio.write deny"]
         );
 
         // What an administrator has set since is not written over.

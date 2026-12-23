@@ -13855,21 +13855,30 @@ mod mesh_node_list_visibility_tests {
         }
     }
 
-    /// Only an administrator pairs nodes, so only one sees the PIN of a pairing.
+    /// Only an administrator pairs nodes, so only one sees the PIN of a pairing;
+    /// an auditor sees that there is one.
     #[test]
     fn the_pin_of_a_pairing_is_for_administrators() {
         let state = AppState::for_test();
         repository::create_pending_pairing(&state.db, "n-2", "123456", "outgoing", "2999-01-01")
             .unwrap();
+        let reads = crate::services::rbac::OrgContext {
+            user_id: String::new(),
+            org_id: String::new(),
+            role_id: String::new(),
+            permissions: [right::SYSTEM_READ.to_string()].into(),
+        };
         let pin = |role: &str| {
-            let ctx = crate::dispatch::test_handler_context(Arc::clone(&state), Some(role), None);
+            let state = Arc::clone(&state);
+            let ctx =
+                crate::dispatch::test_handler_context(state, Some(role), Some(reads.clone()));
             match mesh_pending_list(&MessageBody::MeshPendingListRequest, &ctx) {
                 Ok(MessageBody::MeshPendingListResponseBody(list)) => list.pending[0].pin.clone(),
                 other => panic!("{other:?}"),
             }
         };
         assert_eq!(pin("admin").as_deref(), Some("123456"));
-        assert_eq!(pin("power_user"), None);
+        assert_eq!(pin("user"), None);
     }
 }
 
