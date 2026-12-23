@@ -26997,6 +26997,7 @@
       "reach": "Qui peut se connecter",
       "reach_all": "n’importe quel ordinateur du réseau",
       "reach_here": "seulement les programmes de ce nœud",
+      "reach_note": "Le stockage sera visible par tous les ordinateurs du réseau. Vous pouvez changer cela dans « Plus de paramètres ».",
       "reach_one": "par l’adresse {address}",
       "address": "Adresse pour les programmes",
       "address_hint": "Un champ vide signifie le nom du nœud et le port.",

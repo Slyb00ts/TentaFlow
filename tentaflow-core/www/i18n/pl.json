@@ -26997,6 +26997,7 @@
       "reach": "Kto może się połączyć",
       "reach_all": "każdy komputer w sieci",
       "reach_here": "tylko programy na tym węźle",
+      "reach_note": "Magazyn będzie widoczny dla każdego komputera w sieci. Zmienisz to w „Więcej ustawień”.",
       "reach_one": "przez adres {address}",
       "address": "Adres dla programów",
       "address_hint": "Puste pole to nazwa węzła i port.",

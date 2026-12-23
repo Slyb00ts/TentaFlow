@@ -26997,6 +26997,7 @@
       "reach": "Wer sich verbinden kann",
       "reach_all": "jeder Computer im Netz",
       "reach_here": "nur Programme auf diesem Knoten",
+      "reach_note": "Der Speicher wird für jeden Computer im Netz sichtbar sein. Das ändern Sie unter „Weitere Einstellungen“.",
       "reach_one": "über die Adresse {address}",
       "address": "Adresse für Programme",
       "address_hint": "Ein leeres Feld bedeutet den Namen des Knotens und den Port.",

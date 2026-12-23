@@ -10,7 +10,7 @@ const { DAMAGED_FILE_KIND, showDamagedFileNotice } = await import('../system-eve
 after(closeScreen);
 
 const AT = new Date(2026, 11, 20, 14, 31).getTime();
-const line = (id, fields) => ({ id, atMs: AT + id, key: `seria-${id}.dcm`, size: 5, outcome: 'match', algorithm: 'SHA-256', claimed: 'aa', computed: 'aa', sourceId: null, by: 'user:u1', byName: 'TK-2', part: null, versionId: 'null', storedAs: null, ...fields });
+const line = (id, fields) => ({ id, atMs: AT + id, key: `seria-${id}.dcm`, size: 5, outcome: 'match', algorithm: 'SHA-256', claimed: 'aa', computed: null, sourceId: null, by: 'user:u1', byName: 'TK-2', part: null, versionId: 'null', storedAs: null, ...fields });
 const strict = (b) => { b.config.transfer = { checksumRequired: true, refuseSameContent: false }; };
 const flip = async (name, on) => {
   role(name).toggleAttribute('checked', on);
@@ -139,6 +139,7 @@ test('whoever runs the bucket hears of a damaged file at once, and one press lea
 test('the report has every line, and no name in it runs as a formula', async () => {
   assert.equal(csvLine(['=1+1', 'a;b', 'say "x"', null, 7n]), '\'=1+1;"a;b";"say ""x""";;7');
   assert.match(reportHead(), /^Plik;Wynik;Wyjaśnienie;Czas \(UTC\)/);
+  assert.equal(reportLine(line(1)), `seria-1.dcm;zgodny;;${new Date(AT + 1).toISOString()};5;TK-2;;SHA-256;aa;aa;`, 'both sums of a good file');
   assert.equal(reportLine(line(2, { outcome: 'mismatch', computed: 'bb', part: 3 })), `seria-2.dcm;odrzucony;"zmienił się po drodze, trzeba wysłać jeszcze raz";${new Date(AT + 2).toISOString()};5;TK-2;;SHA-256;aa;bb;3`);
 
   const store = createStore();
