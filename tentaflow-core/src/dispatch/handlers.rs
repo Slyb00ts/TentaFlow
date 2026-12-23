@@ -6981,7 +6981,7 @@ pub async fn deploy_vllm_recommend(
             _ => fetch_chat_template(&client, &payload.model, hf_token.as_deref()).await,
         };
         let entry =
-            vllm_recipes::complete_tool_flags(recipe, family_defaults(), template.as_deref());
+            vllm_recipes::complete_flags(recipe, family_defaults(), template.as_deref());
         if let Some(parser) = entry
             .as_ref()
             .and_then(|entry| vllm_recipes::flag_value(&entry.base_argv, "--tool-call-parser"))
@@ -7032,7 +7032,7 @@ pub async fn deploy_vllm_recommend(
                     Some(recipe) if vllm_recipes::settles_tool_calls(recipe) => None,
                     _ => fetch_chat_template(&client, &payload.model, hf_token.as_deref()).await,
                 };
-                let entry = vllm_recipes::complete_tool_flags(
+                let entry = vllm_recipes::complete_flags(
                     entry,
                     family_defaults(),
                     template.as_deref(),
