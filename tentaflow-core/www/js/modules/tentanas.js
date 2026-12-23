@@ -1403,7 +1403,13 @@ const TentaNasScreen = {
 
   async reprobe() {
     await this.refreshHeader(true);
-    if (this.tab === 'environment') this.drawTab();
+    this.redrawChannel();
+  },
+
+  // The two views that speak of the permission channel, after the node was
+  // looked at again: the environment tab, and the setup step over any tab.
+  redrawChannel() {
+    if (!this.disposed && (this.tab === 'environment' || this.root.querySelector('#nas-setup'))) this.drawTab();
   },
 
   drawTab() {
@@ -1545,10 +1551,7 @@ const TentaNasScreen = {
 
     body.querySelector('[data-act="setup-mode-a"]')?.addEventListener('click', () => this.openChannelWizard('helper'));
     body.querySelector('[data-act="setup-mode-b"]')?.addEventListener('click', () => this.openChannelWizard('interactive'));
-    body.querySelector('[data-act="setup-recheck"]')?.addEventListener('click', async () => {
-      await this.refreshHeader(true);
-      if (!this.disposed) this.drawTab();
-    });
+    body.querySelector('[data-act="setup-recheck"]')?.addEventListener('click', () => this.reprobe());
     // Dismissing is allowed - mode B is a deliberate downgrade and nobody is
     // trapped here. It drops only the post-install forcing: a node with no
     // channel still fails `channelUnusable()` and is held on this step, so it
@@ -3748,6 +3751,8 @@ const TentaNasScreen = {
   // size, header, progress rail and footer) with TentaNas content: mode
   // choice → password (+ plan for the helper, TTL for interactive) → run.
   async openChannelWizard(presetMode = null) {
+    const nodeId = this.nodeId;
+    const here = () => !this.disposed && this.nodeId === nodeId;
     if (this.openWindow) { this.openWindow.remove(); this.openWindow = null; }
     const node = this.currentNode();
     const env = this.environment;
@@ -3967,36 +3972,36 @@ const TentaNasScreen = {
       // Redraw whenever the step was on screen, not only on the environment
       // tab: the post-install route lands on `overview`, so a tab-conditional
       // redraw left the stale "not configured" panel in place.
-      const wasForced = this.forceSetup;
-      this.refreshHeader(false).then(() => {
-        if (this.disposed) return;
-        if (this.forceSetup && !this.channelUnusable()) this.forceSetup = false;
-        if (this.tab === 'environment' || wasForced) this.drawTab();
-      });
+      if (!here()) return;
+      await this.refreshHeader(false);
+      if (!here()) return;
+      if (this.forceSetup && !this.channelUnusable()) this.forceSetup = false;
+      this.redrawChannel();
     };
 
+    // Followed to its end even when the window is closed meanwhile: the page
+    // behind it waits for the helper too.
     const pollJob = async () => {
-      if (!win.isConnected || !state.job) return;
-      try {
-        const r = await this.nas('tentaNasJobGetRequest', { jobId: state.job.jobId });
-        state.job = r.job;
-      } catch (e) {
-        state.result = { ok: false, detail: errMessage(e) };
+      while (here()) {
+        try {
+          state.job = (await this.nas('tentaNasJobGetRequest', { jobId: state.job.jobId })).job;
+        } catch (e) {
+          state.result = { ok: false, detail: errMessage(e) };
+          draw();
+          return;
+        }
+        const s = state.job.status;
+        if (s !== 'running' && s !== 'queued') {
+          state.result = { ok: s === 'succeeded', detail: s === 'succeeded' ? T('wizard.provisioned') : (state.job.error || T('jobs.status_' + s)) };
+          draw();
+          return;
+        }
         draw();
-        return;
+        await new Promise((resolve) => { setTimeout(resolve, POLL_JOB_MODAL_MS); });
       }
-      const s = state.job.status;
-      if (s === 'running' || s === 'queued') {
-        draw();
-        state.timer = setTimeout(pollJob, POLL_JOB_MODAL_MS);
-        return;
-      }
-      state.result = { ok: s === 'succeeded', detail: s === 'succeeded' ? T('wizard.provisioned') : (state.job.error || T('jobs.status_' + s)) };
-      draw();
     };
 
     win.addEventListener('close-request', () => {
-      if (state.timer) clearTimeout(state.timer);
       if (this.openWindow === win) this.openWindow = null;
     });
     draw();
