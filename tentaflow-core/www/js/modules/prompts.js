@@ -96,6 +96,7 @@ const PromptsScreen = {
       state.mayReadEvents = ['events.read', 'events.read_all'].some((right) => me.orgPermissions?.includes(right));
     }).catch(() => { /* Without the rights only the way to Events is left out. */ });
     if (copy) await openCopy(copy);
+    else if (id === 'new') openNew();
     else if (id) await openPrompt(id, tab);
     else await openList();
   },
