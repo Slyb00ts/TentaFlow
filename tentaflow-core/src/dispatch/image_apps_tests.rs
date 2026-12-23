@@ -84,10 +84,11 @@ async fn seen(ctx: &HandlerContext) -> Vec<AppEntryWire> {
     }
 }
 
+/// The prompts people wrote, without the ones that come with the program.
 fn prompts_stored(state: &AppState) -> i64 {
     let conn = state.db.read().unwrap();
-    conn.query_row("SELECT COUNT(*) FROM prompts", [], |row| row.get(0))
-        .unwrap()
+    let written = "SELECT COUNT(*) FROM prompts WHERE is_system = 0";
+    conn.query_row(written, [], |row| row.get(0)).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]

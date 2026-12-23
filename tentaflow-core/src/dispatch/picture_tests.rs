@@ -80,7 +80,7 @@ struct Model<'a> {
 
 const LOCAL: Model<'static> = Model {
     name: READER,
-    capabilities: r#"["chat","vision"]"#,
+    capabilities: r#"["chat","image_input"]"#,
     method: DeployMethod::Docker,
     version: true,
 };
