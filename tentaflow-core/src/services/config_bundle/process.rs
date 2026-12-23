@@ -96,8 +96,16 @@ fn pointers(node: &ProcessNode, settings: &Settings) -> Vec<Pointer> {
         }
     };
     match &node.kind {
-        ProcessNodeKind::UserTask { assignee_user_id, work, .. } => {
-            add(PEOPLE, USERS, assignee_user_id.as_deref().unwrap_or_default());
+        ProcessNodeKind::UserTask {
+            assignee_user_id,
+            work,
+            ..
+        } => {
+            add(
+                PEOPLE,
+                USERS,
+                assignee_user_id.as_deref().unwrap_or_default(),
+            );
             for rule in work.iter().flat_map(|work| rules(&work.who)) {
                 let unit = match rule {
                     ProcessPeopleRule::Person { user_id } => {
@@ -113,17 +121,28 @@ fn pointers(node: &ProcessNode, settings: &Settings) -> Vec<Pointer> {
                 };
                 match unit {
                     ProcessUnitSource::Fixed { unit_id } => add(PEOPLE, UNITS, unit_id),
-                    ProcessUnitSource::StarterUnit { type_id: Some(type_id) } => {
-                        add(PEOPLE, UNIT_TYPES, type_id)
-                    }
+                    ProcessUnitSource::StarterUnit {
+                        type_id: Some(type_id),
+                    } => add(PEOPLE, UNIT_TYPES, type_id),
                     _ => {}
                 }
             }
         }
-        ProcessNodeKind::ManualTask { assignee_user_id, .. } => {
-            add(PEOPLE, USERS, assignee_user_id.as_deref().unwrap_or_default());
+        ProcessNodeKind::ManualTask {
+            assignee_user_id, ..
+        } => {
+            add(
+                PEOPLE,
+                USERS,
+                assignee_user_id.as_deref().unwrap_or_default(),
+            );
         }
-        ProcessNodeKind::ServiceTask { flow_id, implementation, verification, .. } => {
+        ProcessNodeKind::ServiceTask {
+            flow_id,
+            implementation,
+            verification,
+            ..
+        } => {
             match implementation {
                 ServiceImplementation::Flow => add(ACTION, FLOWS, flow_id),
                 ServiceImplementation::AddonTool { addon_id, .. } => add(ACTION, ADDONS, addon_id),
@@ -142,8 +161,17 @@ fn pointers(node: &ProcessNode, settings: &Settings) -> Vec<Pointer> {
             }
         }
         ProcessNodeKind::CallActivity(call) => {
-            if let ProcessCallTarget::PublishedBody { definition_id, version, .. } = &call.target {
-                add(CALLED, PROCESS_VERSIONS, &format!("{definition_id}@{version}"));
+            if let ProcessCallTarget::PublishedBody {
+                definition_id,
+                version,
+                ..
+            } = &call.target
+            {
+                add(
+                    CALLED,
+                    PROCESS_VERSIONS,
+                    &format!("{definition_id}@{version}"),
+                );
             }
         }
         ProcessNodeKind::MessageThrow { target, .. } | ProcessNodeKind::SendTask { target, .. } => {
@@ -203,11 +231,20 @@ pub fn references(model: &ProcessModel, settings: &Settings) -> Vec<Reference> {
 fn grouped(node: &ProcessNode) -> BTreeMap<&'static str, BTreeMap<String, Value>> {
     let mut groups: BTreeMap<_, BTreeMap<String, Value>> = BTreeMap::new();
     let mut put = |key: &str, value: Value| {
-        let group = GROUPS.iter().find(|(name, _)| *name == key).map_or(REST, |(_, group)| *group);
-        groups.entry(group).or_default().insert(key.to_string(), value);
+        let group = GROUPS
+            .iter()
+            .find(|(name, _)| *name == key)
+            .map_or(REST, |(_, group)| *group);
+        groups
+            .entry(group)
+            .or_default()
+            .insert(key.to_string(), value);
     };
     let kind = serde_json::to_value(&node.kind).unwrap_or_default();
-    let fields = kind.as_object().and_then(|kind| kind.values().next()).and_then(Value::as_object);
+    let fields = kind
+        .as_object()
+        .and_then(|kind| kind.values().next())
+        .and_then(Value::as_object);
     for (key, value) in fields.into_iter().flatten() {
         match (key.as_str(), value) {
             ("work", Value::Object(work)) => {
@@ -219,10 +256,16 @@ fn grouped(node: &ProcessNode) -> BTreeMap<&'static str, BTreeMap<String, Value>
         }
     }
     if let Some(repeat) = &node.repeat {
-        groups.entry(REPEAT).or_default().insert("repeat".to_string(), json!(repeat));
+        groups
+            .entry(REPEAT)
+            .or_default()
+            .insert("repeat".to_string(), json!(repeat));
     }
     if let Some(io) = &node.activity_io {
-        groups.entry(DATA).or_default().insert("activity_io".to_string(), json!(io));
+        groups
+            .entry(DATA)
+            .or_default()
+            .insert("activity_io".to_string(), json!(io));
     }
     groups
 }
@@ -250,21 +293,40 @@ fn between(part: &str, kind: &str, field: &str, before: String, after: String) -
 
 fn whole(part: &str, kind: &str, removed: bool) -> Change {
     let there = Some(String::new());
-    let (before, after) = if removed { (there, None) } else { (None, there) };
-    Change { before, after, ..marked(part, kind, "") }
+    let (before, after) = if removed {
+        (there, None)
+    } else {
+        (None, there)
+    };
+    Change {
+        before,
+        after,
+        ..marked(part, kind, "")
+    }
 }
 
 /// Every arrow of the process without its number, which each drawing makes up anew.
 fn arrows(model: &ProcessModel) -> Vec<String> {
     let mut flows: Vec<_> = model.sequence_flows.iter().collect();
-    flows.extend(model.additional_processes.iter().flat_map(|body| &body.sequence_flows));
+    flows.extend(
+        model
+            .additional_processes
+            .iter()
+            .flat_map(|body| &body.sequence_flows),
+    );
     for node in all_nodes(model) {
         if let ProcessNodeKind::SubProcess { body, .. } = &node.kind {
             flows.extend(&body.sequence_flows);
         }
     }
     let ends = |flow: &tentaflow_protocol::processes::ProcessSequenceFlow| {
-        json!([flow.source_id, flow.target_id, flow.condition, flow.call_start_node_id]).to_string()
+        json!([
+            flow.source_id,
+            flow.target_id,
+            flow.condition,
+            flow.call_start_node_id
+        ])
+        .to_string()
     };
     let mut arrows: Vec<String> = flows.into_iter().map(ends).collect();
     arrows.sort();
@@ -294,7 +356,13 @@ pub fn changes(
             continue;
         };
         if step.name != held.name {
-            out.push(between(&held.name, &kind, "name", step.name.clone(), held.name.clone()));
+            out.push(between(
+                &held.name,
+                &kind,
+                "name",
+                step.name.clone(),
+                held.name.clone(),
+            ));
         }
         let (was, will) = (grouped(step), grouped(held));
         let named = |step: &ProcessNode, group: &str| {
@@ -307,16 +375,34 @@ pub fn changes(
         let mut groups: Vec<_> = was.keys().chain(will.keys()).copied().collect();
         groups.sort_unstable();
         groups.dedup();
-        for group in groups.into_iter().filter(|group| was.get(group) != will.get(group)) {
-            out.push(between(&held.name, &kind, group, named(step, group), named(held, group)));
+        for group in groups
+            .into_iter()
+            .filter(|group| was.get(group) != will.get(group))
+        {
+            out.push(between(
+                &held.name,
+                &kind,
+                group,
+                named(step, group),
+                named(held, group),
+            ));
         }
     }
-    for step in new_steps.iter().filter(|step| !old_steps.iter().any(|held| same(held, step))) {
+    for step in new_steps
+        .iter()
+        .filter(|step| !old_steps.iter().any(|held| same(held, step)))
+    {
         out.push(whole(&step.name, &kind_of(step), false));
     }
     let (was, will) = (arrows(&old), arrows(&new));
     if was != will {
-        out.push(between("", "", "edges", was.len().to_string(), will.len().to_string()));
+        out.push(between(
+            "",
+            "",
+            "edges",
+            was.len().to_string(),
+            will.len().to_string(),
+        ));
     }
     for field in &old.fields {
         match new.fields.iter().find(|held| held.id == field.id) {
@@ -325,7 +411,11 @@ pub fn changes(
             Some(_) => {}
         }
     }
-    for field in new.fields.iter().filter(|field| !old.fields.iter().any(|held| held.id == field.id)) {
+    for field in new
+        .fields
+        .iter()
+        .filter(|field| !old.fields.iter().any(|held| held.id == field.id))
+    {
         out.push(whole(&field.name, "", false));
     }
     if old.application != new.application {
@@ -350,16 +440,28 @@ pub fn changes(
 /// The parts of a model that belong to no step.
 const REST_OF_MODEL: [(&str, fn(&ProcessModel) -> Value); 3] = [
     ("start_data", |model| {
-        let bodies = model.additional_processes.iter().map(|body| &body.variables);
+        let bodies = model
+            .additional_processes
+            .iter()
+            .map(|body| &body.variables);
         json!([model.variables, bodies.collect::<Vec<_>>()])
     }),
     ("calendar", |model| {
         let bodies = model.additional_processes.iter();
         let bodies = bodies.map(|body| json!([body.timer_timezone, body.work_calendar]));
-        json!([model.timer_timezone, model.work_calendar, bodies.collect::<Vec<_>>()])
+        json!([
+            model.timer_timezone,
+            model.work_calendar,
+            bodies.collect::<Vec<_>>()
+        ])
     }),
     ("messages", |model| {
-        json!([model.messages, model.errors, model.escalations, model.signals])
+        json!([
+            model.messages,
+            model.errors,
+            model.escalations,
+            model.signals
+        ])
     }),
 ];
 
@@ -408,17 +510,27 @@ mod tests {
         let settings = Settings::read(&crate::db::init(std::path::Path::new(":memory:")).unwrap());
         let settings = settings.unwrap();
         let name = |source: &'static str, id: &str| {
-            let known = [(USERS, "u-1", "Anna"), (USERS, "u-2", "Jan"), (FLOWS, "f-1", "Opis")];
+            let known = [
+                (USERS, "u-1", "Anna"),
+                (USERS, "u-2", "Jan"),
+                (FLOWS, "f-1", "Opis"),
+            ];
             let mut known = known.into_iter();
-            known.find(|(kind, held, _)| (*kind, *held) == (source, id)).map(|held| held.2.into())
+            known
+                .find(|(kind, held, _)| (*kind, *held) == (source, id))
+                .map(|held| held.2.into())
         };
         let changes = |before: &Item, after: &Item| {
-            let found = changes(before, after, &settings, &name).unwrap().into_iter();
+            let found = changes(before, after, &settings, &name)
+                .unwrap()
+                .into_iter();
             found
                 .map(|change| {
                     let side = |side: Option<String>| side.unwrap_or_else(|| "-".into());
                     let (before, after) = (side(change.before), side(change.after));
-                    let Change { part, kind, field, .. } = change;
+                    let Change {
+                        part, kind, field, ..
+                    } = change;
                     format!("{part}|{kind}|{field}|{before}|{after}")
                 })
                 .collect::<Vec<_>>()
@@ -462,8 +574,12 @@ mod tests {
                 ("c", "Zadzwoń", person("u-1")),
             ],
             |model| {
-                let shape = json!({ "element_id": "a", "x": 5.0, "y": 5.0, "width": 9.0, "height": 9.0 });
-                model.diagram.shapes.push(serde_json::from_value(shape).unwrap());
+                let shape =
+                    json!({ "element_id": "a", "x": 5.0, "y": 5.0, "width": 9.0, "height": 9.0 });
+                model
+                    .diagram
+                    .shapes
+                    .push(serde_json::from_value(shape).unwrap());
             },
         );
         assert_eq!(changes(&before, &moved), ["||layout||"]);
