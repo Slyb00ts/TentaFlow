@@ -313,33 +313,11 @@ pub fn start_unified_server_with_permissions(
     let mtls_offers_client_auth = pickup_mtls.requests_client_cert();
     crate::api::mtls::set_pickup_mtls_config(pickup_mtls);
 
-    // Per-installation certificate from <data>/tls (generated on first start,
-    // regenerated when local IPs change). When the data dir is unusable the
-    // node serves a certificate generated for this process only.
+    // The certificate is asked for at every handshake: one an administrator
+    // installs in the console is served from the next connection on.
     let tls_acceptor = {
-        let extra_sans = config
-            .server
-            .tls
-            .as_ref()
-            .map(|t| t.extra_sans.clone())
-            .unwrap_or_default();
-        let hostname = crate::mesh::node_info_collector::local_hostname();
-        let identity = match crate::api::tls_identity::load_or_generate(
-            &crate::paths::tls_dir(),
-            &hostname,
-            &extra_sans,
-        ) {
-            Ok(identity) => identity,
-            Err(e) => {
-                warn!(
-                    error = %e,
-                    "TLS: per-installation certificate unavailable, using an ephemeral one"
-                );
-                crate::api::tls_identity::generate_ephemeral(&hostname, &extra_sans)
-                    .expect("Nie udalo sie wygenerowac tymczasowego certyfikatu TLS")
-            }
-        };
-        let (certs, key) = (identity.certs, identity.key);
+        let certificate = crate::api::tls_store::node();
+        certificate.set_console_address(&bind_addr);
 
         // TLS 1.3 only - F1b is HTTPS-native, no legacy clients to support.
         // Pinning the version here also pins AEAD-only cipher suites and
@@ -351,13 +329,11 @@ pub fn start_unified_server_with_permissions(
         let mut tls_config = if mtls_offers_client_auth {
             builder
                 .with_client_cert_verifier(crate::api::mtls::AnyClientCertVerifier::new())
-                .with_single_cert(certs, key)
-                .expect("Nie udalo sie skonfigurowac TLS (mTLS)")
+                .with_cert_resolver(certificate)
         } else {
             builder
                 .with_no_client_auth()
-                .with_single_cert(certs, key)
-                .expect("Nie udalo sie skonfigurowac TLS")
+                .with_cert_resolver(certificate)
         };
 
         tls_config.alpn_protocols = vec![b"http/1.1".to_vec()];

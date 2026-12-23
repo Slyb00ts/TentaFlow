@@ -1,0 +1,153 @@
+// =============================================================================
+// File: modules/settings-tls.test.js
+// Description: Settings -> TLS against the real Polish texts and components:
+// what an administrator reads about the certificate in use, that a refused one
+// leaves the old one on the screen with the reason in words, and that a taken
+// one shows up at once. Every reason the server can give has a text in every
+// language.
+// =============================================================================
+
+import { window } from './tentabus/_test-setup.js';
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
+const Tls = await import('./settings-tls.js');
+
+const norm = (s) => String(s).replace(/\s+/g, ' ').trim();
+const settle = () => new Promise((r) => setTimeout(r, 15));
+const day = (text) => Date.parse(`${text}T12:00:00`);
+
+const automatic = {
+  automatic: true, subject: 'rejestracja', issuer: 'rejestracja', names: ['rejestracja', '10.20.0.5'],
+  notBeforeMs: day('2026-12-01'), notAfterMs: day('2037-12-01'), sha256: 'ab12cd', uncoveredNames: [], problem: null,
+  ports: [{ kind: 'console', name: '', address: '0.0.0.0:8090', ownCertificate: false }],
+};
+const hospital = {
+  ...automatic, automatic: false, subject: 'konsola.szpital.example', issuer: 'Szpital CA', names: ['konsola.szpital.example'],
+  notAfterMs: day('2027-06-30'),
+  ports: [
+    { kind: 'console', name: '', address: '0.0.0.0:8090', ownCertificate: false },
+    { kind: 's3', name: 'Obrazy', address: '0.0.0.0:9000', ownCertificate: false },
+    { kind: 's3', name: 'Archiwum', address: '0.0.0.0:9010', ownCertificate: true },
+  ],
+};
+
+const real = { one: ApiBinary.one, action: ApiBinary.action };
+const sent = [];
+
+async function open(answers) {
+  const answer = async (kind, payload) => {
+    sent.push([kind, payload]);
+    const given = answers[kind];
+    if (given instanceof Error) throw given;
+    return given;
+  };
+  ApiBinary.one = answer;
+  ApiBinary.action = answer;
+  document.body.innerHTML = '<main id="main"></main>';
+  const host = document.getElementById('main');
+  await Tls.loadTlsTab();
+  host.innerHTML = Tls.renderTlsTab();
+  Tls.bindTlsTab(host);
+  return host;
+}
+
+function pick(host, id, file) {
+  host.querySelector(id).dispatchEvent(new window.CustomEvent('change', { detail: { files: [file] } }));
+}
+const pem = (text) => ({ size: text.length, text: async () => text });
+
+async function upload(host) {
+  pick(host, '#tls-cert-file', pem('CERT'));
+  pick(host, '#tls-key-file', pem('KEY'));
+  host.querySelector('#tls-save').click();
+  await settle();
+}
+
+afterEach(() => {
+  Object.assign(ApiBinary, real);
+  document.body.innerHTML = '';
+  sent.length = 0;
+});
+
+test('the certificate in use, from whom and until when', async () => {
+  const host = await open({ tlsStatusRequest: hospital });
+  const summary = norm(host.querySelector('#tls-summary').textContent);
+  assert.match(summary, /Wgrany przez administratora/);
+  assert.match(summary, /Wystawca\s*Szpital CA/);
+  assert.match(summary, /Ważny do\s*2027-06-30/);
+  assert.match(summary, /Używają go\s*konsola i API \(0\.0\.0\.0:8090\), magazyn Obrazy \(0\.0\.0\.0:9000\)/);
+  assert.match(summary, /Własny certyfikat mają\s*magazyn Archiwum/);
+  assert.equal(host.querySelector('#tls-problem'), null);
+  assert.ok(host.querySelector('#tls-reset'));
+});
+
+test('a server with its own certificate has nothing to go back to', async () => {
+  const host = await open({ tlsStatusRequest: automatic });
+  assert.match(norm(host.textContent), /ostrzegają przy pierwszym wejściu/);
+  assert.equal(host.querySelector('#tls-reset'), null);
+});
+
+test('names the certificate does not cover are a warning, a broken stored one an error', async () => {
+  let host = await open({ tlsStatusRequest: { ...hospital, uncoveredNames: ['rejestracja'] } });
+  assert.match(host.querySelector('#tls-uncovered').getAttribute('message'), /rejestracja/);
+  assert.equal(host.querySelector('#tls-uncovered').getAttribute('tone'), 'warning');
+
+  host = await open({ tlsStatusRequest: { ...automatic, problem: { code: 'key_mismatch', name: '', atMs: 0 } } });
+  assert.match(host.querySelector('#tls-problem').getAttribute('message'), /nie pasuje do tego certyfikatu/);
+  assert.ok(host.querySelector('#tls-reset'), 'the way out of a broken file');
+});
+
+test('a refused certificate says why and leaves the old one', async () => {
+  const refused = { code: 'expired', name: 'konsola.szpital.example', atMs: day('2026-01-31') };
+  const host = await open({ tlsStatusRequest: automatic, tlsCertificateSetRequest: { refused, status: automatic } });
+  assert.ok(host.querySelector('#tls-save').hasAttribute('disabled'), 'nothing to send yet');
+  await upload(host);
+  assert.deepEqual(sent.at(-1), ['tlsCertificateSetRequest', { certPem: 'CERT', keyPem: 'KEY' }]);
+  const alert = host.querySelector('#tls-refused tf-alert');
+  assert.match(alert.getAttribute('message'), /„konsola\.szpital\.example” stracił ważność 2026-01-31/);
+  assert.match(norm(host.querySelector('#tls-summary').textContent), /Automatyczny/);
+  assert.equal(host.querySelector('#tls-save').hasAttribute('disabled'), false, 'another try is possible');
+});
+
+test('a taken certificate is on the screen at once', async () => {
+  const host = await open({ tlsStatusRequest: automatic, tlsCertificateSetRequest: { refused: null, status: hospital } });
+  await upload(host);
+  assert.match(norm(host.querySelector('#tls-summary').textContent), /Szpital CA/);
+  assert.equal(host.querySelector('#tls-refused tf-alert'), null);
+});
+
+test('a file far too big for a certificate never leaves the browser', async () => {
+  const host = await open({ tlsStatusRequest: automatic });
+  pick(host, '#tls-cert-file', { size: 3e9, text: async () => assert.fail('read a file of gigabytes') });
+  pick(host, '#tls-key-file', pem('KEY'));
+  host.querySelector('#tls-save').click();
+  await settle();
+  assert.match(host.querySelector('#tls-refused tf-alert').getAttribute('message'), /nie jest certyfikatem w formacie PEM/);
+  assert.equal(sent.length, 1);
+});
+
+test('a server that does not answer is no server without a certificate', async () => {
+  const quiet = console.error;
+  console.error = () => {};
+  const host = await open({ tlsStatusRequest: new Error('offline') });
+  console.error = quiet;
+  assert.ok(host.querySelector('#tls-retry'));
+  assert.equal(host.querySelector('#tls-save'), null);
+});
+
+test('every reason of the server has a text in every language', () => {
+  const source = readFileSync(new URL('../../../src/api/tls_check.rs', import.meta.url), 'utf8')
+    + readFileSync(new URL('../../../src/api/tls_store.rs', import.meta.url), 'utf8');
+  const codes = new Set([
+    ...[...source.matchAll(/Problem::(?:new|of)\(\s*"([a-z_]+)"/g)].map((m) => m[1]),
+    ...[...source.matchAll(/=> \("([a-z_]+)", (?:from|until)\)/g)].map((m) => m[1]),
+  ]);
+  assert.ok(codes.size >= 14, `found only ${[...codes]}`);
+  for (const lang of ['pl', 'en', 'de', 'es', 'fr']) {
+    const { problem } = JSON.parse(readFileSync(new URL(`../../i18n/${lang}.json`, import.meta.url), 'utf8')).settings.tls;
+    assert.deepEqual(Object.keys(problem).sort(), [...codes].sort(), lang);
+  }
+});

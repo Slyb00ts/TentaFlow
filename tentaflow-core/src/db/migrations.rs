@@ -1528,8 +1528,36 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
             ),
         ),
         (249, "conversation_turns", MigrationStep::Sql(CONVERSATION_TURNS)),
+        (
+            251,
+            "relay_from_config_file",
+            MigrationStep::Sql(RELAY_FROM_CONFIG_FILE),
+        ),
+        (
+            252,
+            "drop_unused_tls_settings",
+            // The console stored a certificate and its key here, and nothing
+            // served them. `api::tls_store` keeps them in files now. A deleted
+            // row stays readable in the file, so the key is written over first.
+            MigrationStep::Sql(
+                "UPDATE settings SET value = printf('%*s', length(value), '') WHERE key = 'tls_key_pem';
+                 DELETE FROM settings WHERE key IN ('tls_cert_pem', 'tls_key_pem');",
+            ),
+        ),
     ]
 }
+
+// relay_from_config_file - the base schema used to write the public relay into every new database,
+// where it won over config.toml. A value the schema wrote cannot be told from the
+// same one saved in the console, and an empty one meant the default there, so both
+// are set aside: `net::iroh::relay` uses them only while the file has no relay.
+const RELAY_FROM_CONFIG_FILE: &str = r#"
+INSERT OR IGNORE INTO settings(key, value)
+SELECT 'mesh.iroh_relay_url_inherited', 'https://relay.nextapp.pl' FROM settings
+WHERE key = 'mesh.iroh_relay_url' AND rtrim(trim(value), '/') IN ('', 'https://relay.nextapp.pl');
+DELETE FROM settings
+WHERE key = 'mesh.iroh_relay_url' AND rtrim(trim(value), '/') IN ('', 'https://relay.nextapp.pl');
+"#;
 
 // v249 - one execution of a question asked in the chat, written before the run
 // starts, because a run that fails or is stopped leaves no message. It is kept
@@ -14748,8 +14776,7 @@ INSERT INTO settings(key, value) VALUES
     ('mesh.advertise_hide_link_local', '1'),
     ('mesh.advertise_hide_loopback', '1'),
     ('mesh.advertise_hide_cgnat', '0'),
-    ('mesh.advertise_prefer_same_subnet', '1'),
-    ('mesh.iroh_relay_url', 'https://relay.nextapp.pl');
+    ('mesh.advertise_prefer_same_subnet', '1');
 "#;
 
 const SCHEDULED_JOBS: &str = r#"
@@ -16962,6 +16989,8 @@ mod tests {
                 (247, "conversation_owners".into()),
                 (248, "model_call_performers".into()),
                 (249, "conversation_turns".into()),
+                (251, "relay_from_config_file".into()),
+                (252, "drop_unused_tls_settings".into()),
             ]
         );
         conn.execute(
@@ -17093,7 +17122,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 249);
+        assert_eq!(head, 252);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();

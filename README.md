@@ -559,8 +559,8 @@ Pacman requires confirmation of the upgrade and user decisions on package confli
 > On macOS 26+ (Xcode 26) the Metal compiler is a separate component. Without it, MLX models return
 > gibberish with no build error - `setup.sh` installs it and `build.rs` fails loudly if it's missing.
 
-TLS certs are generated automatically on first start (self-signed EC P-256, pure Rust via `rcgen`)
-into `<data>/tls/`; drop your own `cert.pem` + `key.pem` there to override.
+A TLS certificate is generated automatically on first start (self-signed EC P-256, pure Rust via
+`rcgen`). To use your own, upload it in **Settings → TLS** (see [Configuration](#configuration)).
 
 ### Build from source
 
@@ -617,14 +617,38 @@ A single TOML file passed with `--config`. Main sections: `[server]`, `[server.m
 `[server.tls]`, `[protocols.quic]`, `[mesh]`, `[load_balancing]`, `[monitoring]`. Default
 HTTPS/QUIC port **8090**.
 
-The HTTPS certificate is generated per installation on first start into `<data>/tls/`
-(EC P-256, SANs: `localhost`, the hostname, every local IP) and regenerated automatically
-when the local addresses change. Add names clients will use to reach the node with:
+One HTTPS certificate serves every port of the node (console, API, S3 instances). By default
+the node makes its own on first start in `<data>/tls/` (EC P-256, SANs: `localhost`, the
+hostname, every local IP) and makes a new one at the start after the local addresses change.
+Add names clients will use to reach the node with:
 
 ```toml
 [server.tls]
 extra_sans = ["192.168.11.26", "tentaflow.lan"]
 ```
+
+A certificate of your own goes in through **Settings → TLS**: the node checks that the key
+belongs to it, that it is valid now and that its issuers are in the file, then uses it at once
+on every port. `cert.pem` + `key.pem` put into `<data>/tls/` by hand are used from the next
+start. The node never replaces a certificate it did not make; names of the node such a
+certificate does not cover are shown as a warning. The same screen goes back to the
+automatic one.
+
+#### Closed networks
+
+A node in a network without internet access needs no relay and no DHT, and where multicast is
+filtered no mDNS either. Paired nodes then find each other at fixed addresses:
+
+```toml
+[mesh]
+iroh_relay_url = ""        # no relay; also turns the DHT and port mapping off
+mdns_enabled = false
+static_peers = ["10.20.0.11:8090", "10.20.0.12:8090"]
+```
+
+`static_peers` says where to look, never whom to trust: a node found there is connected only
+if it was paired. The relay can be changed or turned off later in **Settings → Mesh**; what is
+chosen there wins over the file.
 
 ---
 

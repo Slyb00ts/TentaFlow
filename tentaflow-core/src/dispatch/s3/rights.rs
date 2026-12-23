@@ -958,15 +958,14 @@ pub(super) fn overview(
 }
 
 /// The certificate a client must trust to connect to this node, with the rest
-/// of its chain. Nothing else of the file is read out: it may hold the private
-/// key too.
+/// of its chain: the one its port shows now.
 pub(super) fn certificate(
     ctx: &HandlerContext,
     instance_id: &str,
 ) -> Result<S3Payload, ProtocolError> {
     require_files(ctx, instance_id)?;
     let run = app::running(instance_id).ok_or_else(|| not_running(instance_id))?;
-    let c = app::certificate(&run.settings).map_err(db_err)?;
+    let c = app::certificate(&run).map_err(db_err)?;
     Ok(S3Payload::CertificateGetResponse {
         instance_id: instance_id.to_string(),
         node_id: app::local_node_id(),

@@ -18,7 +18,7 @@ use tentaflow_protocol::SCHEMA_VERSION;
 pub use endpoint::{IrohConfig, IrohEndpoint, IrohEndpointError};
 pub use handler::{IrohConnection, IrohStreamError};
 pub use pairing::{initiate_pairing_over_iroh, PairingHandler};
-pub use relay::{load_relay_url, RELAY_URL_SETTING_KEY};
+pub use relay::load_relay_url;
 
 /// `<name>/v<SCHEMA_VERSION>`. The version is in the name because the ALPN is
 /// the one thing both ends must agree on before a single byte of ours is

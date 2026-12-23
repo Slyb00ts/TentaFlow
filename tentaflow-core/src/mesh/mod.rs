@@ -39,6 +39,7 @@ pub mod robot_dispatch;
 pub mod roce_config;
 pub mod security;
 pub mod shared_secrets;
+pub(crate) mod static_peers;
 pub mod token_coordinator;
 pub mod ufp2;
 pub mod vector_transport;

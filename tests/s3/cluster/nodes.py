@@ -66,7 +66,8 @@ class Node:
                        stdout=subprocess.DEVNULL, env=self._env())
         text = open(self.config).read()
         head, mesh = text.split("[mesh]\n", 1)
-        for key, value in (("enabled", "true"), ("mdns_enabled", "false"), ("dht_enabled", "false")):
+        for key, value in (("enabled", "true"), ("mdns_enabled", "false"), ("dht_enabled", "false"),
+                           ("iroh_relay_url", '""')):
             mesh, n = re.subn(rf"(?m)^{key} = .*$", f"{key} = {value}", mesh, count=1)
             if n != 1:
                 raise RuntimeError(f"no {key} in [mesh] of the default configuration")
@@ -78,18 +79,9 @@ class Node:
         return env
 
     def prepare(self):
-        """The first start, without the mesh, makes the node's database; the
-        relay it would register with is replaced there (the database wins
-        over config.toml) before the node ever joins a mesh."""
+        """The first start, without the mesh, makes the node's database."""
         self.start("--no-mesh", first=True)
         self.stop()
-        conn = sqlite3.connect(os.path.join(self.home, "data/tentaflow.db"))
-        with conn:
-            n = conn.execute("UPDATE settings SET value = 'http://127.0.0.1:9/' "
-                             "WHERE key = 'mesh.iroh_relay_url'").rowcount
-        conn.close()
-        if n != 1:
-            raise RuntimeError("no relay setting in the node's database")
 
     def start(self, *extra, first=False):
         out = open(self.log, "ab")

@@ -45,6 +45,8 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use parking_lot::Mutex;
+use rustls::server::ResolvesServerCert;
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
 use tentaflow_protocol::message_body::ErrorReason;
 use tentaflow_protocol::s3::S3NodeSettings;
 use tentaflow_s3::forward::S3Service;
@@ -52,6 +54,7 @@ use tentaflow_s3::server::{self, ServerOptions, TlsProvider};
 use tentaflow_s3::store::volume::Durability;
 use tentaflow_s3::store::{Engine, EngineConfig};
 
+use crate::api::{tls_check, tls_store};
 use crate::db::repository::{self, s3 as repo};
 use crate::db::DbPool;
 
@@ -486,6 +489,8 @@ pub struct Running {
     pub log: Arc<access_log::AccessLog>,
     pub endpoint: String,
     pub plain_endpoint: Option<String>,
+    /// Of this instance alone; `None`: the certificate of the server.
+    pub own_certificate: Option<Arc<CertifiedKey>>,
     pub events: Arc<events::Delivery>,
     /// Wakes the re-wrap of data keys under retired KEKs (`security.rs`).
     pub rewrap: Arc<tokio::sync::Notify>,
@@ -742,23 +747,19 @@ fn node_secret(data_dir: &Path) -> Result<[u8; 32]> {
     Ok(key)
 }
 
-/// PEM pair of the listener: the configured one, or this node's own
-/// per-installation certificate (`api/tls_identity.rs`).
-fn tls_paths(settings: &S3NodeSettings) -> Result<(PathBuf, PathBuf)> {
-    match (&settings.tls_cert_path, &settings.tls_key_path) {
-        (Some(c), Some(k)) if !c.is_empty() && !k.is_empty() => {
-            Ok((PathBuf::from(c), PathBuf::from(k)))
-        }
-        _ => {
-            let dir = crate::paths::tls_dir();
-            crate::api::tls_identity::load_or_generate(
-                &dir,
-                &crate::mesh::node_info_collector::local_hostname(),
-                &[],
-            )?;
-            Ok((dir.join("cert.pem"), dir.join("key.pem")))
-        }
+/// The certificate files set for this instance alone, if any. Without them it
+/// serves the certificate of the server, like every other https port.
+fn own_certificate(settings: &S3NodeSettings) -> Result<Option<CertifiedKey>> {
+    let (Some(cert), Some(key)) = (&settings.tls_cert_path, &settings.tls_key_path) else {
+        return Ok(None);
+    };
+    if cert.is_empty() || key.is_empty() {
+        return Ok(None);
     }
+    let read = |path: &str| std::fs::read(path).with_context(|| format!("read {path}"));
+    tls_check::pair(&read(cert)?, &read(key)?)
+        .map(Some)
+        .map_err(|problem| anyhow!("certificate {cert} with key {key}: {}", problem.code))
 }
 
 /// The public half of the listener's certificate.
@@ -769,31 +770,18 @@ pub struct Certificate {
     pub self_signed: bool,
 }
 
-/// What the listener shows its clients. Only the certificates are taken from
-/// the file: the private key may be in it as well.
-pub fn certificate(settings: &S3NodeSettings) -> Result<Certificate> {
-    use base64::Engine as _;
+/// What the listener shows its clients now.
+pub fn certificate(run: &Running) -> Result<Certificate> {
     use sha2::{Digest, Sha256};
-    let (path, _) = tls_paths(settings)?;
-    let file = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-    let chain = rustls_pemfile::certs(&mut file.as_slice()).collect::<Result<Vec<_>, _>>()?;
-    let first = chain
-        .first()
-        .ok_or_else(|| anyhow!("{} holds no certificate", path.display()))?;
-    let (_, cert) = x509_parser::parse_x509_certificate(first.as_ref())
-        .map_err(|e| anyhow!("{}: {e}", path.display()))?;
-    let mut pem = String::new();
-    for der in &chain {
-        let text = base64::engine::general_purpose::STANDARD.encode(der);
-        pem.push_str("-----BEGIN CERTIFICATE-----\n");
-        for line in text.as_bytes().chunks(64) {
-            pem.push_str(&String::from_utf8_lossy(line));
-            pem.push('\n');
-        }
-        pem.push_str("-----END CERTIFICATE-----\n");
-    }
+    let chain = match &run.own_certificate {
+        Some(own) => own.cert.clone(),
+        None => tls_store::node().chain(),
+    };
+    let first = chain.first().ok_or_else(|| anyhow!("no certificate"))?;
+    let (_, cert) =
+        x509_parser::parse_x509_certificate(first).map_err(|e| anyhow!("the certificate: {e}"))?;
     Ok(Certificate {
-        pem,
+        pem: tls_store::chain_pem(&chain),
         sha256: hex::encode(Sha256::digest(first)),
         not_after_ms: cert.validity().not_after.timestamp() * 1000,
         self_signed: cert.subject() == cert.issuer(),
@@ -981,8 +969,12 @@ fn start_locked(
     cfg.expect_initialized = setup::keeps_buckets(db, instance_id, node_id)?;
     let engine = Engine::open(cfg, platform.clone())
         .with_context(|| format!("volume {}", settings.volume_path))?;
-    let (cert, key) = tls_paths(&settings)?;
-    let tls = server::tls_config(&cert, &key, TlsProvider::Ring)?;
+    let own_certificate = own_certificate(&settings)?.map(Arc::new);
+    let shown: Arc<dyn ResolvesServerCert> = match &own_certificate {
+        Some(own) => Arc::new(SingleCertAndKey::from(own.clone())),
+        None => tls_store::node(),
+    };
+    let tls = server::tls_config_with(shown, TlsProvider::Ring)?;
 
     let bind = |addr: &str| -> Result<tokio::net::TcpListener> {
         let std = std::net::TcpListener::bind(addr).with_context(|| format!("bind {addr}"))?;
@@ -1068,6 +1060,7 @@ fn start_locked(
         log,
         endpoint,
         plain_endpoint,
+        own_certificate,
         events,
         rewrap,
         pause: Mutex::new(None),
@@ -1224,6 +1217,80 @@ mod tests {
         assert!(running(instance).is_none());
     }
 
+    /// B2: an S3 port shows the certificate of the server, also one installed
+    /// while the instance runs, and the console hands out that same one.
+    #[test]
+    fn an_s3_port_shows_the_certificate_of_the_server() {
+        async fn shown(port: u16) -> Vec<u8> {
+            let http = reqwest::Client::builder()
+                .danger_accept_invalid_certs(true)
+                .tls_info(true)
+                .no_proxy()
+                .build()
+                .unwrap();
+            let answer = http.get(format!("https://127.0.0.1:{port}/")).send().await;
+            let answer = answer.unwrap();
+            let tls = answer.extensions().get::<reqwest::tls::TlsInfo>().unwrap();
+            tls.peer_certificate().unwrap().to_vec()
+        }
+        crate::addon::fs_sandbox::with_tmp_home(|| {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            runtime.block_on(async {
+                let conn = rusqlite::Connection::open_in_memory().unwrap();
+                crate::db::migrations::run(&conn).unwrap();
+                let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+                let dir = tempfile::tempdir().unwrap();
+                let instance = "s3-0000dddd";
+                let port = std::net::TcpListener::bind("127.0.0.1:0")
+                    .and_then(|listener| listener.local_addr())
+                    .unwrap()
+                    .port();
+                let settings = S3NodeSettings {
+                    bind: format!("127.0.0.1:{port}"),
+                    durability: "relaxed".into(),
+                    ..default_settings(dir.path().join("volume").display().to_string())
+                };
+                repository::upsert_addon_config_value(
+                    &db,
+                    instance,
+                    &settings_key(&local_node_id()),
+                    &serde_json::to_string(&settings).unwrap(),
+                    false,
+                    None,
+                )
+                .unwrap();
+                let data = dir.path().join("data");
+                tokio::task::spawn_blocking(move || start(&db, instance, &data).unwrap())
+                    .await
+                    .unwrap();
+                let run = running(instance).unwrap();
+                let server = tls_store::node();
+                assert_eq!(shown(port).await, server.chain()[0].as_ref());
+
+                let names =
+                    std::collections::BTreeSet::from([crate::api::tls_identity::San::parse(
+                        "s3.szpital.example",
+                    )
+                    .unwrap()]);
+                let (cert, key) =
+                    crate::api::tls_identity::generate("s3.szpital.example", &names).unwrap();
+                server.install(&cert, &key).unwrap();
+                let now = shown(port).await;
+                assert_eq!(now, server.chain()[0].as_ref());
+                let given = certificate(&run).unwrap();
+                let given = rustls_pemfile::certs(&mut given.pem.as_bytes())
+                    .next()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(given.as_ref(), now);
+                drop(run);
+                tokio::task::spawn_blocking(move || stop(instance))
+                    .await
+                    .unwrap();
+            });
+        });
+    }
+
     /// Reviews S3-8-1 R-8 and S3-8-1-2 B5: a stop, also the one inside a
     /// change of the port, waits for the requests of other nodes and for the
     /// work on the volume that outlives its request, and takes none
@@ -1234,7 +1301,7 @@ mod tests {
         crate::db::migrations::run(&conn).unwrap();
         let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
         let dir = tempfile::tempdir().unwrap();
-        crate::api::tls_identity::load_or_generate(dir.path(), "localhost", &[]).unwrap();
+        tls_store::TlsStore::open(dir.path().into(), "localhost".into(), Vec::new());
         let instance = "s3-0000eeee";
         let started = |bind: &str| {
             let settings = S3NodeSettings {

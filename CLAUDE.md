@@ -204,11 +204,23 @@ non-camera build fail.
 `[server.mtls]` (optional) - Service-to-Core mTLS pinning for `/core/frame/pickup`.
 Production: `pickup_required = true` + at least one `client_cert_fingerprints` (SHA-256 hex).
 
-`[server.tls]` (optional) - `extra_sans = [...]` added to the per-installation HTTPS
-certificate (`api/tls_identity.rs`): generated with rcgen into `<data>/tls/{cert,key}.pem`
-(EC P-256, CN = hostname, SANs = localhost + hostname + every local IP + extras), regenerated
-when a desired SAN is missing from the stored cert; when `<data>/tls` is unusable the node
-serves an in-memory certificate generated for that process only. `/v1/models` reports `supports_embeddings` and
+HTTPS certificate - ONE for every port (console/API, S3 instances): `api/tls_store.rs` is the
+`ResolvesServerCert` each listener gets, over `<data>/tls/{cert,key}.pem` (key 0600, never in
+the database). A new https listener takes `tls_store::node()`, never the files. The node makes
+its own (`api/tls_identity.rs`, rcgen, EC P-256, CN = hostname, SANs = localhost + hostname +
+every local IP + `[server.tls] extra_sans`) and renews ONLY those (fingerprints in
+`<data>/tls/automatic.txt`). A certificate it did not make is never overwritten: Settings → TLS
+installs one after `api/tls_check.rs` accepts it (live, no restart) or goes back to automatic,
+keeping copies of the replaced files; a stored one that cannot be used is left in place and the
+node serves an in-memory certificate for that process. Mesh links have their own identity
+(raw public keys) and do not depend on this certificate.
+
+`[mesh] iroh_relay_url` - a non-empty value is the relay, `""` is no relay (and no DHT, no port
+mapping), a missing key is the default one. The console setting `mesh.iroh_relay_url` wins once
+an administrator changes it there; nothing else writes it. `[mesh] static_peers` (`host:port`)
+says where to look for PAIRED nodes (`mesh/static_peers.rs`), it is not a grant of trust.
+
+`/v1/models` reports `supports_embeddings` and
 `supports_structured_output` per entry (the latter is true only for a LOCAL HTTP-transport
 chat service - embedded, QUIC, mesh-forwarded and flow paths drop `response_format`).
 `ChatCompletionRequest.extra` / `ResponseFormat.{json_schema,extra}` pass unknown vendor

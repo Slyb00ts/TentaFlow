@@ -4904,7 +4904,7 @@ pub struct NetworkInterfaceInfo {
 
 /// Perzistowana konfiguracja mesh networking. `bind_mode="auto"` pozwala iroh
 /// bindowac 0.0.0.0, `"custom"` wymusza `bind_ipv4`. Flagi `hide_*` filtruja
-/// adresy wysylane peerom. `iroh_relay_url` pusty = default N0 preset.
+/// adresy wysylane peerom. `iroh_relay_url` pusty = bez przekaznika.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct NetworkConfig {
     /// "auto" | "custom"
@@ -5578,11 +5578,66 @@ pub struct SsoProviderDeleteResponse {
     pub deleted: bool,
 }
 
-/// Response: status konfiguracji TLS (obecnosc cert/key w settings, bez ujawniania wartosci).
+/// The https certificate a server shows on its ports now. The private key never
+/// leaves the server.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct TlsStatusResponse {
-    pub has_cert: bool,
-    pub has_key: bool,
+    /// Made by the server itself, not installed by an administrator.
+    pub automatic: bool,
+    pub subject: String,
+    pub issuer: String,
+    /// Names and addresses the certificate is good for.
+    pub names: Vec<String>,
+    pub not_before_ms: i64,
+    pub not_after_ms: i64,
+    pub sha256: String,
+    /// Names of the server the certificate is not good for.
+    pub uncovered_names: Vec<String>,
+    pub problem: Option<TlsProblem>,
+    pub ports: Vec<TlsPort>,
+}
+
+/// What is wrong with a certificate: the console has a text for every `code`,
+/// `name` (whose certificate) and `at_ms` (a date) fill it in.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct TlsProblem {
+    pub code: String,
+    pub name: String,
+    pub at_ms: i64,
+}
+
+/// One https port of the server.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct TlsPort {
+    /// "console" (the console and the API) | "s3"
+    pub kind: String,
+    /// Which instance, empty for the console.
+    pub name: String,
+    pub address: String,
+    /// Shows a certificate set for it alone instead of the one of the server.
+    pub own_certificate: bool,
+}
+
+/// Request: use this certificate on every https port. PEM text; the certificate
+/// with the ones of its issuers.
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct TlsCertificateSetRequest {
+    pub cert_pem: String,
+    pub key_pem: String,
+}
+
+impl std::fmt::Debug for TlsCertificateSetRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TlsCertificateSetRequest([redacted])")
+    }
+}
+
+/// Response to a change of the certificate: what is in use now and, when the
+/// certificate was refused, why.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct TlsCertificateChangeResponse {
+    pub refused: Option<TlsProblem>,
+    pub status: TlsStatusResponse,
 }
 
 /// Response: status konfiguracji NGC (czy API key jest ustawiony, bez ujawniania wartosci).
@@ -8889,6 +8944,10 @@ pub enum MessageBody {
     SsoProviderDeleteResponseBody(SsoProviderDeleteResponse),
     TlsStatusRequest,
     TlsStatusResponseBody(TlsStatusResponse),
+    TlsCertificateSetRequestBody(TlsCertificateSetRequest),
+    /// Go back to the certificate the server makes itself.
+    TlsCertificateResetRequest,
+    TlsCertificateChangeResponseBody(TlsCertificateChangeResponse),
     NgcStatusRequest,
     NgcStatusResponseBody(NgcStatusResponse),
 

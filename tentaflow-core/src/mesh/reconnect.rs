@@ -11,7 +11,7 @@ use tracing::{debug, warn};
 
 use crate::mesh::iroh_manager::IrohMeshManager;
 use crate::mesh::peer_registry::{
-    ConnectionStateTag, DialPath, HintKind, NodeId, PeerDelta, PeerRegistry, StateTrigger,
+    ConnectionStateTag, DialPath, NodeId, PeerDelta, PeerRegistry, StateTrigger,
     TransportHints,
 };
 use crate::net::iroh::pairing::PairingContactHints;
@@ -23,10 +23,9 @@ const MAX_CONCURRENT_DIALS: usize = 32;
 const IDLE_RESCAN_INTERVAL: Duration = Duration::from_secs(60);
 /// Maximum jitter added on top of registry-supplied backoff_until.
 const JITTER_MAX_MS: u64 = 1000;
-/// After this many consecutive failures we drop the cached hints and let
-/// pure DHT lookup take over - hints from pairing may be stale (peer's IP
-/// rotated, relay changed).
-const HINT_FAILURE_THRESHOLD: u32 = 2;
+/// After this many failures in a row the relay remembered for a peer gives way to
+/// the one this node uses: the servers may have moved to another relay.
+const RELAY_HINT_FAILURES: u32 = 2;
 
 /// Drives reconnect logic by reacting to PeerDelta events from the registry.
 /// Owns a timer wheel keyed on the wall-clock instant a dial should fire.
@@ -147,20 +146,6 @@ impl ReconnectManager {
             return;
         }
         let detail = self.registry.snapshot_detail(&id);
-        let attempts_before = detail.as_ref().map(|d| d.retry.attempts).unwrap_or(0);
-        let hints_present = detail
-            .as_ref()
-            .map(|d| !d.hints.addresses.is_empty() || d.hints.relay_url.is_some())
-            .unwrap_or(false);
-
-        // After repeated failures with the cached hints, drop them so the
-        // next attempt falls through to DHT/relay lookup. Mirrors the old
-        // FAILURE_THRESHOLD behaviour from the deleted reconnect loop.
-        if hints_present && attempts_before >= HINT_FAILURE_THRESHOLD {
-            self.registry.invalidate_hint(&id, HintKind::DirectAddr);
-            self.registry.invalidate_hint(&id, HintKind::RelayUrl);
-        }
-
         self.registry.transition_state(
             &id,
             StateTrigger::DialStarted {
@@ -169,12 +154,16 @@ impl ReconnectManager {
         );
 
         let id_hex = hex::encode(id);
+        // The known addresses are tried every time, however often they failed: a
+        // server that was switched off comes back where it was, and in a network
+        // without mDNS, the DHT and a relay nothing else says where it is. iroh
+        // asks its lookups in parallel, so an outdated address delays nobody.
         let result = match detail.as_ref() {
-            Some(d)
-                if attempts_before < HINT_FAILURE_THRESHOLD
-                    && (!d.hints.addresses.is_empty() || d.hints.relay_url.is_some()) =>
-            {
-                let pairing = pairing_hints_from(&id_hex, &d.hints);
+            Some(d) if !d.hints.addresses.is_empty() || d.hints.relay_url.is_some() => {
+                let mut pairing = pairing_hints_from(&id_hex, &d.hints);
+                if d.retry.attempts >= RELAY_HINT_FAILURES {
+                    pairing.relay_url.clear();
+                }
                 self.iroh.connect_to_peer_with_hints(&pairing).await
             }
             _ => {
@@ -281,3 +270,80 @@ fn pairing_hints_from(node_id_hex: &str, hints: &TransportHints) -> PairingConta
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crypto::SettingsCipher;
+    use crate::mesh::iroh_manager::IrohMeshConfig;
+    use crate::mesh::security::MeshSecurity;
+
+    async fn server(security: &Arc<MeshSecurity>) -> (Arc<IrohMeshManager>, std::net::SocketAddr) {
+        let address = std::net::UdpSocket::bind("127.0.0.1:0")
+            .and_then(|socket| socket.local_addr())
+            .unwrap();
+        let config = IrohMeshConfig {
+            bind_addr: address,
+            enable_lan_discovery: false,
+            enable_dht_discovery: false,
+            disable_portmapper: true,
+            ..Default::default()
+        };
+        let manager = IrohMeshManager::new(config, security.clone())
+            .await
+            .unwrap();
+        manager.start();
+        (manager, address)
+    }
+
+    /// C17: a paired server that was off for longer than a few attempts is found
+    /// again at the address known from pairing. Nothing else tells where it is in
+    /// a network without mDNS, the DHT and a relay.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_known_address_outlives_failed_dials() {
+        let security = || {
+            let conn = rusqlite::Connection::open_in_memory().unwrap();
+            crate::db::migrations::run(&conn).unwrap();
+            let db = Arc::new(crate::db::Db::from_connection(conn));
+            Arc::new(MeshSecurity::new(db, Arc::new(SettingsCipher::new(&[0u8; 32]))).unwrap())
+        };
+        let mut keys = [security(), security()];
+        keys.sort_by_key(|key| key.ed25519_public_key_hex());
+        let [ours, theirs] = &keys;
+        for (one, other) in [(ours, theirs), (theirs, ours)] {
+            one.trust_in_memory_for_test(&other.ed25519_public_key_hex(), &other.public_key_hex());
+        }
+        let peer_hex = theirs.ed25519_public_key_hex();
+        let peer: NodeId = hex::decode(&peer_hex).unwrap().try_into().unwrap();
+        let (_peer_server, address) = server(theirs).await;
+        let (mesh, _) = server(ours).await;
+
+        let registry = PeerRegistry::new(64);
+        let hints = TransportHints {
+            addresses: [address].into_iter().collect(),
+            ..Default::default()
+        };
+        registry.upsert_discovered(peer, hints.clone());
+        for _ in 0..5 {
+            registry.transition_state(
+                &peer,
+                StateTrigger::DialStarted {
+                    via: DialPath::Direct,
+                },
+            );
+            registry.transition_state(
+                &peer,
+                StateTrigger::DialFail {
+                    err: "it is switched off".into(),
+                },
+            );
+        }
+        let manager =
+            ReconnectManager::new(registry.clone(), mesh.clone(), ours.ed25519_public_key_hex());
+        tokio::time::timeout(Duration::from_secs(10), manager.try_dial(peer))
+            .await
+            .expect("the dial has no address to go to");
+        assert!(mesh.is_connected(&peer_hex).await);
+        assert_eq!(registry.snapshot_detail(&peer).unwrap().hints, hints);
+    }
+}

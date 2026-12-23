@@ -5056,6 +5056,12 @@ tf-screen {
 
 .settings-mesh-tab { display: flex; flex-direction: column; }
 
+/* Settings -> TLS. */
+.settings-tls { display: flex; flex-direction: column; gap: 16px; }
+.settings-tls .tls-body { display: flex; flex-direction: column; gap: 16px; }
+.settings-tls .tls-body .form-hint { margin: 0; }
+.settings-tls .tls-files { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+
 /* Ustawienia -> Środowisko (ROADMAP Z12). */
 .settings-env { display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
 .settings-env .card h3 { font-size: 14px; font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }

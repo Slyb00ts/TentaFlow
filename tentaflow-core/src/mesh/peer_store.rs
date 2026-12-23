@@ -807,6 +807,17 @@ impl MeshPeerStore {
         self.shadow_consistency_check(node_id, "set_addresses");
     }
 
+    /// The one address of a server found through `[mesh] static_peers`. Its port
+    /// is kept, unlike the one of a server found on mDNS: nothing can look this
+    /// server up again, so pairing needs the whole address from here.
+    pub fn set_static_address(&self, node_id: &str, address: std::net::SocketAddr) {
+        self.peers
+            .entry(node_id.to_string())
+            .or_insert_with(|| Self::empty_peer(node_id))
+            .port = address.port();
+        self.set_addresses(node_id, vec![address.ip()]);
+    }
+
     /// Hostname - ustawiany na podstawie Hello payload od peera lub seed_local.
     /// Nigdy nie nadpisuje niepustej wartosci pustym stringiem.
     pub fn set_hostname(&self, node_id: &str, hostname: &str) {

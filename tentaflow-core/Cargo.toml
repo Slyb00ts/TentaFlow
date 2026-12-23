@@ -143,6 +143,9 @@ lz4_flex = { workspace = true, features = ["safe-encode", "safe-decode"] }
 iroh = { workspace = true, features = ["portmapper", "tls-ring"] }
 iroh-mdns-address-lookup = { workspace = true }
 iroh-mainline-address-lookup = { workspace = true }
+# The QUIC stack of iroh. Used directly to read which server stands at a fixed address
+# (mesh/static_peers.rs), which iroh cannot tell: it only dials an identity.
+noq = { workspace = true, features = ["runtime-tokio", "rustls", "ring"] }
 tentaflow-transport = { workspace = true }
 rustls = { workspace = true, features = ["ring"], default-features = true }
 tokio-rustls = { workspace = true }
@@ -384,8 +387,8 @@ serde_yaml_ng = { workspace = true }
 # z wersją w addonie RAG).
 quick-xml = { workspace = true }
 rcgen = { workspace = true }
-# Reads SANs back from the stored per-installation HTTPS certificate.
-x509-parser = { workspace = true }
+# Reads the https certificate of the server and checks its chain (api/tls_check.rs).
+x509-parser = { workspace = true, features = ["verify"] }
 
 # Pobieranie modeli z HuggingFace. `tokio` = async API (model_manager, stt);
 # `ureq` = sync API (`api::sync`) wymagane przez loader Apple MLX Kokoro

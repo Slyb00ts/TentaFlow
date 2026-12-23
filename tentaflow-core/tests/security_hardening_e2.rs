@@ -29,14 +29,16 @@ fn test_tls_config_builds_with_tls13_only() {
     // udaje i ze server config nie panikuje (panicowalby gdyby kombinacja
     // version/cipher byla pusta).
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let identity = tentaflow_core::api::tls_identity::generate_ephemeral("localhost", &[])
-        .expect("ephemeral TLS identity");
-    let (certs, key) = (identity.certs, identity.key);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let certificate = tentaflow_core::api::tls_store::TlsStore::open(
+        dir.path().to_path_buf(),
+        "localhost".into(),
+        Vec::new(),
+    );
 
     let cfg = rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
         .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .expect("TLS 1.3 only ServerConfig powinien sie zbudowac");
+        .with_cert_resolver(std::sync::Arc::new(certificate));
     // Smoke check: alpn ustawiany potem; brak panic = sukces.
     drop(cfg);
 }
