@@ -39,9 +39,35 @@ const caps = (over = {}) => ({
   ...over,
 });
 
+const createdWith = async (win, name) => {
+  typeInto(win.querySelector('#nas-tw-name'), name);
+  await flush();
+  click(nextButton(win));
+  await flush();
+};
 const nextButton = (win) => win.querySelector('[data-wizard-next]');
 const setValue = (el, value) => el.dispatchEvent(new window.CustomEvent('change', { bubbles: true, detail: { value } }));
 const settled = () => new Promise((r) => setTimeout(r, 260));
+
+test('a new volume is proposed in a pool this node has, and the way to one is told when it has none', async () => {
+  const screen = fakeScreen({ tentaNasPoolsListRequest: { pools: [{ name: 'badania' }] } });
+  let win = openTargetWizard(screen, { capabilities: caps({ volumes: [] }) });
+  await flush();
+  await createdWith(win, 'dysk-analiz');
+  assert.equal(win.querySelector('#nas-tw-newname').getAttribute('value'), 'badania/dysk-analiz');
+  win.remove();
+
+  const bare = fakeScreen({ tentaNasPoolsListRequest: { pools: [] } });
+  win = openTargetWizard(bare, { capabilities: caps({ volumes: [] }) });
+  await flush();
+  await createdWith(win, 'dysk-analiz');
+  assert.equal(win.querySelector('#nas-tw-newname').getAttribute('value'), '');
+  assert.match(win.textContent, /nie ma puli/);
+  setValue(win.querySelector('#nas-tw-auth'), 'none');
+  await flush();
+  assert.ok(nextButton(win).hasAttribute('disabled'), 'there is nowhere to put the volume');
+  win.remove();
+});
 
 test('an authenticated NVMe-oF subsystem cannot be created without a host NQN', async () => {
   let sent = null;

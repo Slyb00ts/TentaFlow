@@ -11741,6 +11741,7 @@
       "volume_taken_other": "{name} - bereits von einem Target einer anderen Organisation exportiert",
       "volume_free": "{name} · {size}",
       "volume_none": "Kein freies zvol - legen Sie ein neues an.",
+      "no_pool": "Dieser Knoten hat keinen ZFS-Pool. Erstellen Sie zuerst einen auf der Registerkarte „Pools“.",
       "new_size_label": "Größe des neuen zvol",
       "new_size_hint": "Zum Beispiel 1T, 500G. Thin: das zvol reserviert keinen Platz im Voraus.",
       "portal_label": "Portal (Schnittstelle)",

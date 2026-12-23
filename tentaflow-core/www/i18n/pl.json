@@ -11836,6 +11836,7 @@
       "volume_taken_other": "{name} - już wyeksportowany przez target innej organizacji",
       "volume_free": "{name} · {size}",
       "volume_none": "Brak wolnych zvolów - utwórz nowy.",
+      "no_pool": "Na tym nodzie nie ma puli ZFS. Utwórz ją najpierw w zakładce „Pule”.",
       "new_size_label": "Rozmiar nowego zvola",
       "new_size_hint": "Np. 1T, 500G. Thin: zvol nie rezerwuje miejsca z góry.",
       "portal_label": "Portal (interfejs)",

@@ -11741,6 +11741,7 @@
       "volume_taken_other": "{name}: ya exportado por un destino de otra organización",
       "volume_free": "{name} · {size}",
       "volume_none": "No hay zvol libre: crea uno nuevo.",
+      "no_pool": "Este nodo no tiene ningún pool ZFS. Cree uno primero en la pestaña «Pools».",
       "new_size_label": "Tamaño del nuevo zvol",
       "new_size_hint": "Por ejemplo 1T, 500G. Thin: el zvol no reserva espacio por adelantado.",
       "portal_label": "Portal (interfaz)",
