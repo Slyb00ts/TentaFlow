@@ -261,6 +261,8 @@ async fn a_change_of_an_account_says_what_was_and_what_is() {
     };
     node.iam(rule("allow")).await;
     node.iam(rule("deny")).await;
+    // The same right once more is no change and gets no entry.
+    node.iam(rule("deny")).await;
     node.iam(P::ReqResetUserPassword {
         user_id: user_id.clone(),
         new_password: "inne-haslo-2026".into(),

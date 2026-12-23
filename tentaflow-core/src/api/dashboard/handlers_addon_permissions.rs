@@ -305,19 +305,21 @@ pub fn addon_visibility_set(
     )
     .map_err(db_err)?;
     refresh_checker(ctx, &payload.addon_id);
-    audit(
-        ctx,
-        "addon_visibility_set",
-        "addon",
-        &payload.addon_id,
-        serde_json::json!({
-            "group_id": payload.group_id,
-            "group_name": group_name,
-            "visible_old": visible_old,
-            "visible_new": payload.visible,
-        }),
-        "info",
-    );
+    if visible_old != Some(payload.visible) {
+        audit(
+            ctx,
+            "addon_visibility_set",
+            "addon",
+            &payload.addon_id,
+            serde_json::json!({
+                "group_id": payload.group_id,
+                "group_name": group_name,
+                "visible_old": visible_old,
+                "visible_new": payload.visible,
+            }),
+            "info",
+        );
+    }
     addon_perm_broadcast::publish(AddonPermissionChangedEvent {
         addon_id: payload.addon_id.clone(),
         subject_type: Some("group".to_string()),
@@ -357,17 +359,19 @@ pub fn addon_admin_only_set(
     repository::set_addon_admin_only(&ctx.state.db, &payload.addon_id, payload.admin_only)
         .map_err(db_err)?;
     refresh_checker(ctx, &payload.addon_id);
-    audit(
-        ctx,
-        "addon_admin_only_set",
-        "addon",
-        &payload.addon_id,
-        serde_json::json!({
-            "admin_only_old": admin_only_old,
-            "admin_only_new": payload.admin_only,
-        }),
-        "warning",
-    );
+    if admin_only_old != Some(payload.admin_only) {
+        audit(
+            ctx,
+            "addon_admin_only_set",
+            "addon",
+            &payload.addon_id,
+            serde_json::json!({
+                "admin_only_old": admin_only_old,
+                "admin_only_new": payload.admin_only,
+            }),
+            "warning",
+        );
+    }
     addon_perm_broadcast::publish(AddonPermissionChangedEvent {
         addon_id: payload.addon_id.clone(),
         subject_type: None,
@@ -485,6 +489,9 @@ pub fn addon_permission_matrix(
 // 7. AddonPermissionSetRequest - Admin
 // =============================================================================
 
+/// The `permission_id` that stands for every right of the module at once.
+const EVERY_RIGHT: &str = "*";
+
 #[handler(variant = "AddonPermissionSetRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -510,21 +517,43 @@ pub fn addon_permission_set(
             "grant_mode musi być allow|deny|inherit",
         ));
     }
-    let grant_mode_old = repository::get_permission_grant_mode(
-        &ctx.state.db,
-        &payload.addon_id,
-        &payload.subject_type,
-        &payload.subject_id,
-        &payload.permission_id,
-    )
-    .map_err(db_err)?;
-    let risk = repository::get_permission_catalog_risk(
-        &ctx.state.db,
-        &payload.addon_id,
-        &payload.permission_id,
-    )
-    .map_err(db_err)?
-    .unwrap_or_else(|| "low".to_string());
+    let every = payload.permission_id == EVERY_RIGHT;
+    let mut declared = repository::list_permission_catalog(&ctx.state.db, &payload.addon_id)
+        .map_err(db_err)?;
+    declared.retain(|p| every || p.permission_id == payload.permission_id);
+    let rights: Vec<&str> = if every {
+        declared.iter().map(|p| p.permission_id.as_str()).collect()
+    } else {
+        vec![payload.permission_id.as_str()]
+    };
+    let mut before = Vec::with_capacity(rights.len());
+    for right in &rights {
+        let mode = repository::get_permission_grant_mode(
+            &ctx.state.db,
+            &payload.addon_id,
+            &payload.subject_type,
+            &payload.subject_id,
+            right,
+        );
+        // Where nothing was said, the roles and the groups decide.
+        before.push(mode.map_err(db_err)?.unwrap_or_else(|| "inherit".into()));
+    }
+    let grant_mode_old = match before.split_first() {
+        None => {
+            return Err(ProtocolError::bad_request(
+                "this module declares no rights, so there is nothing to set",
+            ))
+        }
+        Some((first, rest)) if rest.iter().all(|mode| mode == first) => first.clone(),
+        Some(_) => "mixed".to_string(),
+    };
+    let risk = ["critical", "high", "medium"]
+        .into_iter()
+        .find(|risk| declared.iter().any(|p| p.risk == *risk))
+        .unwrap_or("low");
+    let module_name = repository::get_addon(&ctx.state.db, &payload.addon_id)
+        .map_err(db_err)?
+        .map(|addon| addon.name);
     let subject_name = match payload.subject_type.as_str() {
         "user" => repository::get_user_account_by_id(&ctx.state.db, &payload.subject_id)
             .map_err(db_err)?
@@ -536,38 +565,44 @@ pub fn addon_permission_set(
         _ => String::new(),
     };
     let updated_by = current_user_id(ctx);
-    repository::upsert_permission(
+    repository::upsert_permissions(
         &ctx.state.db,
         &payload.addon_id,
         &payload.subject_type,
         &payload.subject_id,
-        &payload.permission_id,
+        &rights,
         &payload.grant_mode,
         updated_by.as_deref(),
     )
     .map_err(db_err)?;
     refresh_checker(ctx, &payload.addon_id);
-    let severity = if matches!(risk.as_str(), "high" | "critical") {
+    let severity = if matches!(risk, "high" | "critical") {
         "warning"
     } else {
         "info"
     };
-    audit(
-        ctx,
-        "addon_permission_set",
-        "addon",
-        &payload.addon_id,
-        serde_json::json!({
+    // The mode it had already is no change to tell of.
+    if grant_mode_old != payload.grant_mode {
+        let entry = serde_json::json!({
             "subject_type": payload.subject_type,
             "subject_id": payload.subject_id,
             "subject_name": subject_name,
+            "resource_name": module_name,
             "permission_id": payload.permission_id,
+            "permission_name": declared.first().filter(|_| !every).map(|p| &p.display_name),
             "grant_mode_old": grant_mode_old,
             "grant_mode_new": payload.grant_mode,
             "risk": risk,
-        }),
-        severity,
-    );
+        });
+        audit(
+            ctx,
+            "addon_permission_set",
+            "addon",
+            &payload.addon_id,
+            entry,
+            severity,
+        );
+    }
     addon_perm_broadcast::publish(AddonPermissionChangedEvent {
         addon_id: payload.addon_id.clone(),
         subject_type: Some(payload.subject_type.clone()),
@@ -623,18 +658,20 @@ pub fn addon_permission_default_set(
     )
     .map_err(db_err)?;
     refresh_checker(ctx, &payload.addon_id);
-    audit(
-        ctx,
-        "addon_permission_default_set",
-        "addon",
-        &payload.addon_id,
-        serde_json::json!({
-            "permission_id": payload.permission_id,
-            "grant_mode_old": grant_mode_old,
-            "grant_mode_new": payload.grant_mode,
-        }),
-        "info",
-    );
+    if grant_mode_old.as_deref() != Some(payload.grant_mode.as_str()) {
+        audit(
+            ctx,
+            "addon_permission_default_set",
+            "addon",
+            &payload.addon_id,
+            serde_json::json!({
+                "permission_id": payload.permission_id,
+                "grant_mode_old": grant_mode_old,
+                "grant_mode_new": payload.grant_mode,
+            }),
+            "info",
+        );
+    }
     addon_perm_broadcast::publish(AddonPermissionChangedEvent {
         addon_id: payload.addon_id.clone(),
         subject_type: None,
@@ -761,7 +798,9 @@ mod tests {
     use super::*;
     use crate::addon::ui_session::SessionRegistry;
     use crate::dispatch::state::AppState;
-    use tentaflow_protocol::{AddonAdminOnlySetRequest, AddonVisibilitySetRequest};
+    use tentaflow_protocol::{
+        AddonAdminOnlySetRequest, AddonPermissionSetRequest, AddonVisibilitySetRequest,
+    };
     use tentaflow_sdk_spec::{Envelope, ErrorCode, UiPayload};
 
     /// Regression (independent review, 4; verification review, 1): hiding
@@ -846,5 +885,87 @@ mod tests {
         });
         addon_admin_only_set(&req, &ctx).expect("admin only set");
         hidden(admin_only);
+    }
+
+    /// One press for a whole module is one change and one entry in the log, not
+    /// one per right, and the entry says what stood there before.
+    #[test]
+    fn every_right_of_a_module_is_set_at_once_and_logged_once() {
+        let state = AppState::for_test();
+        let (admin, person) = (uuid::Uuid::from_bytes([9u8; 16]).to_string(), "u-anna");
+        {
+            let conn = state.db.write().unwrap();
+            conn.execute_batch(&format!(
+                "INSERT INTO user_accounts (id, username, password_hash, display_name, role) \
+                 VALUES ('{admin}', 'rights-admin', '', 'Admin', 'admin'), \
+                        ('{person}', 'anna', '', 'Anna', 'user'); \
+                 INSERT INTO addons (addon_id, name, version, package_id, package_version, \
+                 manifest_json, is_enabled) VALUES ('notes-1', 'Notes', '1', 'notes', '1', '', 1); \
+                 INSERT INTO addon_permission_catalog \
+                 (addon_id, permission_id, display_name, description, risk, sort_order) \
+                 VALUES ('notes-1', 'read', 'Read', '', 'low', 1), \
+                        ('notes-1', 'share', 'Share', '', 'high', 2);"
+            ))
+            .unwrap();
+        }
+        let ctx = HandlerContext {
+            session: SessionAuth::UserSession {
+                user_id: [9u8; 16],
+                role: Some("admin".to_string()),
+            },
+            correlation_id: 1,
+            connection_id: 0,
+            resume_secret: None,
+            state: state.clone(),
+            origin: crate::dispatch::RequestOrigin::Local,
+            org_context: None,
+        };
+        let set = |addon: &str, permission: &str, mode: &str| {
+            let request = AddonPermissionSetRequest {
+                addon_id: addon.to_string(),
+                subject_type: "user".to_string(),
+                subject_id: person.to_string(),
+                permission_id: permission.to_string(),
+                grant_mode: mode.to_string(),
+            };
+            addon_permission_set(&MessageBody::AddonPermissionSetRequestBody(request), &ctx)
+        };
+        let last = || {
+            let conn = state.db.read().unwrap();
+            let (count, details): (i64, String) = conn
+                .query_row(
+                    "SELECT (SELECT COUNT(*) FROM audit_log WHERE action = 'addon_permission_set'), \
+                     details FROM audit_log WHERE action = 'addon_permission_set' \
+                     ORDER BY id DESC LIMIT 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            (count, serde_json::from_str::<serde_json::Value>(&details).unwrap())
+        };
+
+        set("notes-1", "share", "deny").unwrap();
+        let (count, details) = last();
+        assert_eq!(count, 1);
+        assert_eq!(details["resource_name"], "Notes");
+        assert_eq!(details["permission_name"], "Share");
+
+        set("notes-1", "*", "allow").unwrap();
+        for right in ["read", "share"] {
+            let mode =
+                repository::get_permission_grant_mode(&state.db, "notes-1", "user", person, right);
+            assert_eq!(mode.unwrap().as_deref(), Some("allow"), "{right}");
+        }
+        let (count, details) = last();
+        assert_eq!(count, 2);
+        assert_eq!(details["permission_id"], "*");
+        assert_eq!(details["grant_mode_old"], "mixed");
+        assert_eq!(details["risk"], "high");
+
+        // What stands already is no change.
+        set("notes-1", "*", "allow").unwrap();
+        set("notes-1", "read", "allow").unwrap();
+        assert_eq!(last().0, 2);
+        assert!(set("no-such-module", "*", "allow").is_err());
     }
 }

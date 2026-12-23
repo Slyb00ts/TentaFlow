@@ -495,7 +495,21 @@ pub(super) fn change_rule_tx(
     level: Option<&str>,
 ) -> Result<()> {
     use super::resource_permissions as rules;
-    let before = rule_level(tx, rule)?;
+    let before = match level {
+        // Set without an action it is the rule for every action, not any of them.
+        Some(_) => rule_level(
+            tx,
+            &Rule {
+                action: rule.action.or(Some("*")),
+                ..*rule
+            },
+        )?,
+        None => rule_level(tx, rule)?,
+    };
+    // The level it stands at already is no change: nothing to write, or to tell.
+    if before.as_deref() == level {
+        return Ok(());
+    }
     match (level, rule.action) {
         (Some(level), action) => {
             // A topic's rule exists only while its topic does: written ahead of

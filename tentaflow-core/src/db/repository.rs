@@ -18835,35 +18835,60 @@ pub fn upsert_permission(
     grant_mode: &str,
     updated_by: Option<&str>,
 ) -> Result<()> {
+    let one = [permission_id];
+    upsert_permissions(
+        pool,
+        addon_id,
+        subject_type,
+        subject_id,
+        &one,
+        grant_mode,
+        updated_by,
+    )
+}
+
+/// Sets several rights of one module to the same mode: all of them or none.
+pub fn upsert_permissions(
+    pool: &DbPool,
+    addon_id: &str,
+    subject_type: &str,
+    subject_id: &str,
+    permission_ids: &[&str],
+    grant_mode: &str,
+    updated_by: Option<&str>,
+) -> Result<()> {
     let conn = acquire(pool)?;
     let granted = matches!(grant_mode, "allow") as i64;
     let tx = conn.unchecked_transaction()?;
-    tx.execute(
-        "INSERT INTO addon_permissions \
-           (addon_id, subject_type, subject_id, permission_id, granted, grant_mode, updated_at, updated_by) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'), ?7) \
-         ON CONFLICT(addon_id, subject_type, subject_id, permission_id) DO UPDATE SET \
-           granted = excluded.granted, \
-           grant_mode = excluded.grant_mode, \
-           updated_at = datetime('now'), \
-           updated_by = excluded.updated_by",
-        rusqlite::params![addon_id, subject_type, subject_id, permission_id, granted, grant_mode, updated_by],
-    )?;
-    if addon_is_syncable_tx(&tx, addon_id)? {
-        record_core_capture_tx(
-            &tx,
-            crate::sync::core_registry::CoreSyncResourceKind::AddonPermission,
-            addon_permission_resource_id(addon_id, subject_type, subject_id, permission_id),
-            crate::sync::runtime::SqlWriteAction::Update,
-            addon_permission_changed_fields(
-                addon_id,
-                subject_type,
-                subject_id,
-                permission_id,
-                grant_mode,
-            ),
-            None,
+    let syncable = addon_is_syncable_tx(&tx, addon_id)?;
+    for permission_id in permission_ids {
+        tx.execute(
+            "INSERT INTO addon_permissions \
+               (addon_id, subject_type, subject_id, permission_id, granted, grant_mode, updated_at, updated_by) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, datetime('now'), ?7) \
+             ON CONFLICT(addon_id, subject_type, subject_id, permission_id) DO UPDATE SET \
+               granted = excluded.granted, \
+               grant_mode = excluded.grant_mode, \
+               updated_at = datetime('now'), \
+               updated_by = excluded.updated_by",
+            rusqlite::params![addon_id, subject_type, subject_id, permission_id, granted, grant_mode, updated_by],
         )?;
+        if syncable {
+            record_core_capture_tx(
+                &tx,
+                crate::sync::core_registry::CoreSyncResourceKind::AddonPermission,
+                addon_permission_resource_id(addon_id, subject_type, subject_id, permission_id),
+                crate::sync::runtime::SqlWriteAction::Update,
+                addon_permission_changed_fields(
+                    addon_id,
+                    subject_type,
+                    subject_id,
+                    permission_id,
+                    grant_mode,
+                ),
+                None,
+            )?;
+        }
     }
     bump_every_sync_permission_epoch_with_conn(&tx)?;
     tx.commit()?;
@@ -18954,24 +18979,6 @@ pub fn get_permission_default_grant_mode(
     let v: Option<String> = conn
         .query_row(
             "SELECT grant_mode FROM addon_permission_defaults \
-             WHERE addon_id = ?1 AND permission_id = ?2",
-            rusqlite::params![addon_id, permission_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(v)
-}
-
-/// Zwraca risk (low/medium/high/critical) dla pozycji katalogu uprawnien, lub None gdy brak.
-pub fn get_permission_catalog_risk(
-    pool: &DbPool,
-    addon_id: &str,
-    permission_id: &str,
-) -> Result<Option<String>> {
-    let conn = acquire_read(pool)?;
-    let v: Option<String> = conn
-        .query_row(
-            "SELECT risk FROM addon_permission_catalog \
              WHERE addon_id = ?1 AND permission_id = ?2",
             rusqlite::params![addon_id, permission_id],
             |row| row.get(0),

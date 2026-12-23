@@ -7399,6 +7399,14 @@ pub fn alias_consumer_list(
     ))
 }
 
+/// Whether an add-on was let in and nobody has taken that back. Letting in one
+/// that is in already changes nothing, so the audit log does not tell of it.
+fn is_admitted(consumers: &[crate::db::models::DbAccessConsumer], addon_id: &str) -> bool {
+    consumers
+        .iter()
+        .any(|c| c.addon_id == addon_id && c.revoked_at.is_none())
+}
+
 #[handler(variant = "AliasConsumerGrantRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -7414,6 +7422,8 @@ pub fn alias_consumer_grant(
             ))
         }
     };
+    let consumers = repository::list_alias_consumers(&ctx.state.db, payload.alias_id);
+    let admitted = is_admitted(&consumers.map_err(db_err)?, &payload.addon_id);
     let transitions = repository::grant_alias_consumer_audited(
         &ctx.state.db,
         payload.alias_id,
@@ -7422,13 +7432,15 @@ pub fn alias_consumer_grant(
     )
     .map_err(db_err)?;
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    audit(
-        ctx,
-        user_id.as_deref(),
-        "alias.consumer.grant",
-        Some(&format!("alias:{}", payload.alias_id)),
-        Some(&payload.addon_id),
-    );
+    if !admitted {
+        audit(
+            ctx,
+            user_id.as_deref(),
+            "alias.consumer.grant",
+            Some(&format!("alias:{}", payload.alias_id)),
+            Some(&payload.addon_id),
+        );
+    }
     Ok(MessageBody::AccessMutationResponseBody(
         tentaflow_protocol::AccessMutationResponse {
             ok: true,
@@ -7452,6 +7464,8 @@ pub fn alias_consumer_revoke(
             ))
         }
     };
+    let consumers = repository::list_alias_consumers(&ctx.state.db, payload.alias_id);
+    let admitted = is_admitted(&consumers.map_err(db_err)?, &payload.addon_id);
     let transitions = repository::revoke_alias_consumer_audited(
         &ctx.state.db,
         payload.alias_id,
@@ -7460,13 +7474,15 @@ pub fn alias_consumer_revoke(
     )
     .map_err(db_err)?;
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    audit(
-        ctx,
-        user_id.as_deref(),
-        "alias.consumer.revoke",
-        Some(&format!("alias:{}", payload.alias_id)),
-        Some(&payload.addon_id),
-    );
+    if admitted {
+        audit(
+            ctx,
+            user_id.as_deref(),
+            "alias.consumer.revoke",
+            Some(&format!("alias:{}", payload.alias_id)),
+            Some(&payload.addon_id),
+        );
+    }
     Ok(MessageBody::AccessMutationResponseBody(
         tentaflow_protocol::AccessMutationResponse {
             ok: true,
@@ -7513,13 +7529,15 @@ pub fn alias_visibility_set(
     )
     .map_err(db_err)?;
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    audit(
-        ctx,
-        user_id.as_deref(),
-        "alias.visibility.set",
-        Some(&format!("alias:{}", payload.alias_id)),
-        Some(&level_change(&was, &payload.visibility)),
-    );
+    if was != payload.visibility {
+        audit(
+            ctx,
+            user_id.as_deref(),
+            "alias.visibility.set",
+            Some(&format!("alias:{}", payload.alias_id)),
+            Some(&level_change(&was, &payload.visibility)),
+        );
+    }
     Ok(MessageBody::AccessMutationResponseBody(
         tentaflow_protocol::AccessMutationResponse {
             ok: true,
@@ -7578,13 +7596,15 @@ pub fn model_visibility_set(
     )
     .map_err(db_err)?;
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    audit(
-        ctx,
-        user_id.as_deref(),
-        "model.visibility.set",
-        Some(&format!("model:{}", payload.model_id)),
-        Some(&level_change(&was, &payload.visibility)),
-    );
+    if was != payload.visibility {
+        audit(
+            ctx,
+            user_id.as_deref(),
+            "model.visibility.set",
+            Some(&format!("model:{}", payload.model_id)),
+            Some(&level_change(&was, &payload.visibility)),
+        );
+    }
     Ok(MessageBody::AccessMutationResponseBody(
         tentaflow_protocol::AccessMutationResponse {
             ok: true,
@@ -7643,6 +7663,8 @@ pub fn model_consumer_grant(
             ))
         }
     };
+    let consumers = repository::list_model_consumers(&ctx.state.db, &payload.model_id);
+    let admitted = is_admitted(&consumers.map_err(db_err)?, &payload.addon_id);
     let transitions = repository::grant_model_consumer_audited(
         &ctx.state.db,
         &payload.model_id,
@@ -7651,13 +7673,15 @@ pub fn model_consumer_grant(
     )
     .map_err(db_err)?;
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    audit(
-        ctx,
-        user_id.as_deref(),
-        "model.consumer.grant",
-        Some(&format!("model:{}", payload.model_id)),
-        Some(&payload.addon_id),
-    );
+    if !admitted {
+        audit(
+            ctx,
+            user_id.as_deref(),
+            "model.consumer.grant",
+            Some(&format!("model:{}", payload.model_id)),
+            Some(&payload.addon_id),
+        );
+    }
     Ok(MessageBody::AccessMutationResponseBody(
         tentaflow_protocol::AccessMutationResponse {
             ok: true,
@@ -7681,6 +7705,8 @@ pub fn model_consumer_revoke(
             ))
         }
     };
+    let consumers = repository::list_model_consumers(&ctx.state.db, &payload.model_id);
+    let admitted = is_admitted(&consumers.map_err(db_err)?, &payload.addon_id);
     let transitions = repository::revoke_model_consumer_audited(
         &ctx.state.db,
         &payload.model_id,
@@ -7689,13 +7715,15 @@ pub fn model_consumer_revoke(
     )
     .map_err(db_err)?;
     let user_id = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
-    audit(
-        ctx,
-        user_id.as_deref(),
-        "model.consumer.revoke",
-        Some(&format!("model:{}", payload.model_id)),
-        Some(&payload.addon_id),
-    );
+    if admitted {
+        audit(
+            ctx,
+            user_id.as_deref(),
+            "model.consumer.revoke",
+            Some(&format!("model:{}", payload.model_id)),
+            Some(&payload.addon_id),
+        );
+    }
     Ok(MessageBody::AccessMutationResponseBody(
         tentaflow_protocol::AccessMutationResponse {
             ok: true,
