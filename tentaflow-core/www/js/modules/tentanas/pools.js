@@ -277,7 +277,8 @@ export function poolDescription(p) {
   if (vdevs.some((v) => v.role === 'cache')) parts.push(T('pools.desc_cache'));
   if (vdevs.some((v) => v.role === 'spare')) parts.push(T('pools.desc_spare'));
   const topo = parts.join(' + ');
-  return topo ? `${topo} · ${T('pools.desc_tolerance', { n: p.faultTolerance })}` : T('pools.desc_tolerance', { n: p.faultTolerance });
+  const tolerance = p.faultTolerance ? T('pools.desc_tolerance', { n: p.faultTolerance }) : T('pools.no_tolerance');
+  return topo ? `${topo} · ${tolerance}` : tolerance;
 }
 
 /** "6 danych + 2 special + spare" - the Dyski row of the card. */
