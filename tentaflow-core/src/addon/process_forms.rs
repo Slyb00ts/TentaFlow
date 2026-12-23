@@ -120,6 +120,9 @@ pub struct FormAction {
     pub id: String,
     pub name: String,
     pub icon: String,
+    /// The closing stage a record ends in; without one it keeps the stage it had.
+    #[serde(default)]
+    pub stage: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +206,15 @@ impl ProcessForm {
         check_ids(&at, self.sections.iter().map(|section| section.id.as_str()))?;
         check_ids(&at, self.stages.iter().map(|stage| stage.id.as_str()))?;
         check_ids(&at, self.actions.iter().map(|action| action.id.as_str()))?;
+        for action in &self.actions {
+            if let Some(id) = &action.stage {
+                ensure!(
+                    self.stages.iter().any(|stage| stage.id == *id && stage.closed),
+                    "{at} action '{}': '{id}' is not a stage that ends a record",
+                    action.id
+                );
+            }
+        }
         let fields = check_ids(&at, self.fields().map(|(_, field)| field.id.as_str()))?;
         ensure!(
             self.sections.iter().filter(|section| section.comments).count() <= 1,

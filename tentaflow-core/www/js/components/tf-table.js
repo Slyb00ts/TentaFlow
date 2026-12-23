@@ -18,6 +18,9 @@
 //       tf-table (flush) = tabela w waskiej karcie: kolumna fill traci swoje
 //       minimum, paski udzialu sie kurcza, a na telefonie szablon procentowy
 //       zostaje (tabela miesci sie w karcie zamiast przewijac).
+//       `scroll-arrows` on tf-table: while columns are out of sight, a row above
+//       the table holds an arrow for either side (one press brings the next whole
+//       columns) and the edge they are behind is lit.
 //       Properties .rows (array;
 //       a row's optional `_class` adds modifier classes to its <tr>) +
 //       .columns (computed z dzieci). Emituje "row-click", "row-dblclick",
@@ -40,6 +43,7 @@
 
 import { I18n } from '/js/i18n.js';
 import { adoptControlsInto, adoptScopedSheetsInto, injectSpriteIntoShadow } from './shared-styles.js';
+import './tf-button.js';
 
 class TfColumn extends HTMLElement {
   // rola pamietaj-tagu - dane czerpane z atrybutow przez parenta
@@ -382,6 +386,95 @@ class TfTable extends HTMLElement {
     this._pagerRange = range;
     this._pagerPrev = prev;
     this._pagerNext = next;
+  }
+
+  _buildArrows() {
+    const strip = document.createElement('div');
+    strip.className = 'tf-table__arrows';
+    strip.hidden = true;
+    const arrow = (icon, name, forward) => {
+      const button = document.createElement('tf-button');
+      const attrs = { variant: 'ghost', size: 'sm', icon, 'aria-label': I18n.t(name) };
+      for (const [key, value] of Object.entries(attrs)) button.setAttribute(key, value);
+      button.addEventListener('click', () => this._scrollColumns(forward));
+      button.addEventListener('focusout', () => this._syncArrows());
+      strip.append(button);
+      return button;
+    };
+    this._arrowBefore = arrow('chevron-left', 'common.scroll_left', false);
+    this._arrowAfter = arrow('chevron-right', 'common.scroll_right', true);
+    this._arrows = strip;
+    this._wrap.before(strip);
+    this._wrap.addEventListener('scroll', () => this._syncArrows(), { passive: true });
+    this._wrap.addEventListener('scrollend', () => { this._scrollingTo = null; });
+    if (typeof ResizeObserver !== 'function') return;
+    const sizes = new ResizeObserver(() => {
+      this._scrollingTo = null;
+      this.style.setProperty('--tf-table-pinned', `${this._pinnedWidth()}px`);
+      this._syncArrows();
+    });
+    sizes.observe(this._wrap);
+    sizes.observe(this._table);
+  }
+
+  // The sides of a header cell within the view of the wrap, to a fraction of a pixel. `offsetLeft`
+  // is a whole number, counted from whichever ancestor happens to be positioned.
+  _sidesInView(th) {
+    const { left, right } = th.getBoundingClientRect();
+    const edge = this._wrap.getBoundingClientRect().left + this._wrap.clientLeft;
+    return { left: left - edge, right: right - edge };
+  }
+
+  // The width taken by the pinned columns, which the others go under.
+  _pinnedWidth() {
+    const last = [...this._thead.querySelectorAll('.tf-table__sticky-col')].at(-1);
+    return last ? this._sidesInView(last).right : 0;
+  }
+
+  _syncArrows() {
+    const { scrollLeft, clientWidth, scrollWidth } = this._wrap;
+    const before = scrollLeft > 2;
+    const after = scrollLeft + clientWidth < scrollWidth - 2;
+    const focused = this.shadowRoot.activeElement?.closest('tf-button');
+    this._arrows.hidden = !before && !after && !this._arrows.contains(focused);
+    this._wrap.classList.toggle('tf-table-wrap--more-before', before);
+    this._wrap.classList.toggle('tf-table-wrap--more-after', after);
+    for (const [arrow, more] of [[this._arrowBefore, before], [this._arrowAfter, after]]) {
+      // `disabled` would drop the focus of whoever is on the arrow, and the next Tab would start from the
+      // top of the page. A spent arrow keeps the focus, says it is spent, and is disabled once it is left.
+      const kept = arrow === focused;
+      arrow.toggleAttribute('disabled', !more && !kept);
+      const button = arrow.querySelector('button');
+      if (!more && kept) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
+  }
+
+  // Moves by whole columns, as many as fit: the first of them ends up beside the pinned ones.
+  _scrollColumns(forward) {
+    const { scrollLeft, clientWidth, scrollWidth } = this._wrap;
+    const pinned = this._pinnedWidth();
+    // A press during a smooth scroll counts from where that scroll ends, or it would bring the same column again.
+    const from = this._scrollingTo ?? scrollLeft;
+    const start = from + pinned;
+    const end = from + clientWidth;
+    const columns = [...this._thead.querySelectorAll('th:not(.tf-table__sticky-col)')]
+      .filter((th) => th.offsetWidth > 0)
+      .map((th) => this._sidesInView(th))
+      .map(({ left, right }) => ({ left: left + scrollLeft, right: right + scrollLeft }));
+    let next;
+    if (forward) {
+      next = columns.find(({ left, right }) => left > start + 2 && right > end + 2);
+    } else {
+      const hidden = columns.filter(({ left }) => left < start - 2);
+      next = hidden.find(({ left }) => hidden.at(-1).right - left <= end - start) ?? hidden.at(-1);
+    }
+    // Rounded down: a fraction of a pixel too far would already cut the column.
+    const target = next ? Math.floor(next.left - pinned) : forward ? scrollWidth : 0;
+    const left = Math.min(Math.max(target, 0), scrollWidth - clientWidth);
+    this._scrollingTo = 'onscrollend' in window && Math.abs(left - scrollLeft) > 1 ? left : null;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this._wrap.scrollTo({ left, behavior: still ? 'auto' : 'smooth' });
   }
 
   // Reads pagination attributes: page-size (>0 enables the pager), total row
@@ -1054,6 +1147,7 @@ class TfTable extends HTMLElement {
 
   _render() {
     if (!this._thead) return;
+    if (!this._arrows && this.hasAttribute('scroll-arrows')) this._buildArrows();
     this._syncTableModifiers();
     const cols = this.columns;
     const sortableTable = this.hasAttribute('sortable');

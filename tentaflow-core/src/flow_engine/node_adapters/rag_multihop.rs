@@ -719,7 +719,7 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
         &self,
         node: &FlowNode,
         inputs: &[NodeInput],
-        _ctx: &ExecutionContext,
+        ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
         let input = inputs
             .first()
@@ -747,13 +747,14 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
             .find_map(|key| out.meta.get(*key).and_then(|v| v.as_str()))
             .unwrap_or("")
             .to_string();
-        let (context, _, _) = build_context_text(
+        let (context, _, rendered) = build_context_text(
             &question,
             &merged,
             budget.max_context_chars,
             None,
             ContextExtras::default(),
         );
+        ctx.excerpts().label(ctx, rendered);
         out.payload = FlowValue::Text(context);
         Ok(out)
     }
@@ -998,11 +999,20 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
                 earlier_answers: &earlier,
             },
         );
+        ctx.excerpts().label(ctx, rendered);
         out.payload = FlowValue::Text(context);
 
         // The answer's sources are the passages its context shows; the output
         // block emits them from `rag_citations`.
         accumulated.truncate(rendered);
+        crate::compliance::governance::passages::carry(
+            &mut out.passages,
+            accumulated.iter().map(|row| {
+                let text = row.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                (row, explicit_empty_cells(text).into_owned())
+            }),
+            ctx.knowledge.as_ref().map(|scope| scope.handle().to_string()).as_deref(),
+        );
         out.meta
             .insert(META_CITATIONS.to_string(), Value::Array(accumulated));
 

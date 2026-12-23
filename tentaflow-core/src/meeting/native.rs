@@ -12,10 +12,12 @@ use anyhow::{anyhow, Context, Result};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use tokio::process::{Child, Command};
+use tentaflow_protocol::HearingModel;
 use tokio::sync::{oneshot, Mutex};
 use tracing::{info, warn};
 
 use super::container_name;
+use super::hearing::{self, Ears};
 use super::port_pool::NativeAllocatedPorts;
 
 /// Parametry startu subprocesu - analogiczne do `container::SpawnRequest`,
@@ -146,16 +148,18 @@ pub async fn spawn(
     // pliku konfig - env-only).
     let mut cmd = Command::new(&bin);
     cmd.env_remove("TENTAFLOW_NEMOTRON_MLX");
+    let mut recognizer = None;
     if req.nemotron_mlx {
         let path = crate::paths::models_root()
             .join("engine-assets/teams-bot")
-            .join(super::flow_turn::NEMOTRON_MODEL);
+            .join(HearingModel::Recognizer.name());
         anyhow::ensure!(
             cfg!(all(target_os = "macos", target_arch = "aarch64"))
                 && path.join("model.safetensors").is_file(),
             "Nemotron MLX requires Apple Silicon and installed weights in {}", path.display()
         );
-        cmd.env("TENTAFLOW_NEMOTRON_MLX", path);
+        cmd.env("TENTAFLOW_NEMOTRON_MLX", &path);
+        recognizer = Some(path);
     }
     if let Some(chrome) = chromium_env {
         cmd.env("TENTAFLOW_CHROMIUM_PATH", chrome);
@@ -182,8 +186,8 @@ pub async fn spawn(
         .kill_on_drop(false);
 
     // Sciezki modeli (VAD_MODEL_PATH) wprost z manifestu - ten sam plik na
-    // hoscie, ktory kontenerowy wariant montuje pod `mount_path`. Brak pliku to
-    // twardy blad: bot cicho zszedlby na detektor RMS.
+    // hoscie, ktory kontenerowy wariant montuje pod `mount_path`. Bez pliku bot
+    // nie wystartuje, wiec mowimy o tym tutaj.
     let manifest = super::container::bot_manifest()?;
     crate::services::deploy::required_assets::verify_present(manifest)
         .map_err(|e| anyhow!("Meeting Bot: {}", e))?;
@@ -191,6 +195,7 @@ pub async fn spawn(
         cmd.env(key, value);
     }
 
+    hearing::expect(&req.meeting_key, Ears::measure(recognizer).await?);
     let child = cmd
         .spawn()
         .with_context(|| format!("spawn subprocess {}", bin.display()))?;

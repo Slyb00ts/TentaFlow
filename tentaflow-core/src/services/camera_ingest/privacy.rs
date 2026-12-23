@@ -209,7 +209,10 @@ impl ProbeState {
             ColorCoeffs { kr, kb, full_range }
         };
         let analysis = detectors.and_then(|(coco, faces)| {
-            analyse(&coco, &faces, gpu, planes, color)
+            super::evidence::Capture::from_frames(&[super::evidence::Frame {
+                camera: self.camera_id.clone(), captured_ms: ts_ms,
+                pts_ns: buffer.pts().map(|t| t.nseconds()), width, height, data: Arc::from([]),
+            }]).and_then(|capture| analyse(&capture, &coco, &faces, gpu, planes, color))
                 .map_err(|e| {
                     self.stats.analysis_errors += 1;
                     if self.stats.analysis_errors == 1
@@ -344,6 +347,7 @@ struct Analysis {
 /// stretched at 640, both BGR 0..255), the stream is synchronized (ORT reads on
 /// its own stream), then the blocking forwards run on the shared pools.
 fn analyse(
+    capture: &super::evidence::Capture,
     coco: &CocoHandle,
     faces: &FaceHandle,
     gpu: &mut GpuResources,
@@ -375,7 +379,7 @@ fn analyse(
     // a frame waits for the slower one, not for both in a row.
     let (coco_ptr, face_ptr) = (gpu.coco_input.device_ptr() as usize, gpu.face_input.device_ptr() as usize);
     let (persons, faces) = std::thread::scope(|scope| {
-        let persons = scope.spawn(|| {
+        let persons = scope.spawn(|| capture.apply("vision.person", "yolox-tiny", &coco.version, || {
             // SAFETY: a live device-0 tensor of YOLOX's input shape, owned by this
             // probe and not written again before the scope ends; the stream sync
             // above completed every write.
@@ -387,9 +391,11 @@ fn analyse(
                     PRIVACY_PERSON_SCORE,
                 )
             }
-        });
+        }));
         // SAFETY: as above, for YuNet's input tensor.
-        let faces = unsafe { faces.detect_device_input(face_ptr as *const f32, face_yunet::FACE_SCORE_THRESHOLD) };
+        let faces = capture.apply("vision.face", "yunet", &faces.version, || unsafe {
+            faces.detect_device_input(face_ptr as *const f32, face_yunet::FACE_SCORE_THRESHOLD)
+        });
         let persons = persons.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         (persons, faces)
     });

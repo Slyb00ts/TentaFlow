@@ -29,7 +29,7 @@ export const stagePill = (form, id) => { const stage = stageOf(form, id); return
 export const unitOf = (form) => form.fields.find((field) => field.id === form.amountField)?.unit ?? 'PLN';
 export const amountText = (form, amount) => (Number.isFinite(amount) ? `${amount.toLocaleString(I18n.getLanguage())} ${unitOf(form)}` : '');
 
-export const moment = (ms) => new Date(ms).toLocaleString(I18n.getLanguage(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+export const moment = (ms) => { const at = new Date(ms); return `${at.toLocaleDateString(I18n.getLanguage(), { day: '2-digit', month: '2-digit' })} ${at.toLocaleTimeString(I18n.getLanguage(), { hour: '2-digit', minute: '2-digit' })}`; };
 export const dayText = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString(I18n.getLanguage(), { day: '2-digit', month: '2-digit', year: 'numeric' });
 export const daysTo = (iso) => Math.round((new Date(`${iso}T00:00:00`) - new Date(new Date().toDateString())) / 86400000);
 
@@ -42,7 +42,8 @@ export function duePill(ms) {
 
 const sizeText = (bytes) => (bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toLocaleString(I18n.getLanguage(), { maximumFractionDigits: 1 })} MB`);
 
-export const fileRow = (file, note = '') => `<tf-button variant="ghost" class="pr-row pr-file" data-act="file" data-id="${escapeAttr(file.id)}" title="${escapeAttr(t('file_open', { name: file.name }))}">${icon('file-text')}<span class="fb-own-text"><b>${escapeHtml(file.name)}</b><small>${escapeHtml([note, sizeText(file.size)].filter(Boolean).join(', '))}</small></span></tf-button>`;
+/** `origin` says who added the file and when; without it the row tells its size. */
+export const fileRow = (file, origin = null) => `<tf-button variant="ghost" class="pr-row pr-file" data-act="file" data-id="${escapeAttr(file.id)}" title="${escapeAttr(t('file_open', { name: file.name }))}">${icon('file-text')}<span class="fb-own-text"><b>${escapeHtml(file.name)}</b><small>${escapeHtml(origin ? `${origin.addedBy}, ${new Date(Number(origin.addedAtMs)).toLocaleDateString(I18n.getLanguage(), { day: '2-digit', month: '2-digit' })}` : sizeText(file.size))}</small></span></tf-button>`;
 
 async function upload(file) {
   if (file.size > MAX_FILE_BYTES) throw new Error(t('file_too_large', { name: file.name, limit: MAX_FILE_BYTES / 1024 / 1024 }));

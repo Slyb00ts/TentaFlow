@@ -677,6 +677,7 @@ async fn resolve_in_order(
                 }
             }
             Planned::Unreadable(raw, reason) => {
+                let reason=if env.svc.private_topic(&env.ctx.org_id,topic){"invalid protected record"}else{reason.as_str()};
                 match quarantine(env, topic, "mapping", reason, raw.clone()).await {
                     Some(Ok(())) => {
                         env.stats.note_rejection("mapping", reason, env.now_ms());

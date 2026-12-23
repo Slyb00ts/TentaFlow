@@ -45,6 +45,9 @@ export function nodeLabel(node) {
   return shared ? `${label} (${shortNodeId(id)})` : label;
 }
 
+/** The name of a node without any part of its id, for a list whose details give the id: its label, or `''` when it has none. */
+export const nodeNameOnly = (node) => realLabel(node) || known.get(node?.nodeId) || '';
+
 /** The full id to show as a tooltip beside a node's name, or `''` when the name is a label (or no id is known). */
 export const nodeTitle = (node) => (realLabel(node) ? '' : String(node?.nodeId ?? ''));
 

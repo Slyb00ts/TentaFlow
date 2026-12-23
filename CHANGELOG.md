@@ -8,16 +8,56 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Uwagi do aktualizacji
 
+- Trzeba zaktualizować wszystkie węzły. Węzeł z inną wersją protokołu
+  jest teraz odrzucany przy każdym połączeniu między węzłami, także przy
+  parowaniu (`SCHEMA_VERSION` 37). Zmiany dla niego czekają w kolejce do jego
+  aktualizacji.
 - Migracje v238 (`bus_topic_ack_guarantee`), v239 (`erasure_jobs`) i v240
   (`s3_cluster`). Bazę testową, która przeszła przez roboczą migrację 238
   `s3_cluster`, trzeba założyć od nowa.
 - Węzły można aktualizować po jednym, także gdy są organizacje inne niż
-  domyślna. Węzeł ze starą wersją zapisuje rdzeń takiej organizacji tylko jako
-  rekord zastępczy, więc jej nie widzi. Po aktualizacji, przy pierwszym
+  domyślna. Węzeł ze starą wersją mógł zapisać rdzeń takiej organizacji tylko
+  jako rekord zastępczy i wtedy jej nie widzi. Po aktualizacji, przy pierwszym
   połączeniu z innym zaktualizowanym węzłem, dostaje od niego jeden raz pełne
   operacje w miejsce rekordów zastępczych. Organizacja pojawia się na nim, gdy
   zaktualizowany jest on i węzeł, który ją ma; nie trzeba zatrzymywać
   pozostałych węzłów.
+- Migracja v247 (`conversation_owners`) wiąże historię rozmów z kontem
+  i organizacją. Rozmowy sprzed aktualizacji, których właściciela nie da się
+  potwierdzić (czat w panelu, wywołania API), zostają w bazie, ale nie są już
+  odczytywane, więc taka rozmowa zaczyna się od nowa. Czaty projektów, sesje
+  Code Studio i przebiegi agentów zachowują historię.
+- Migracja v248 (`model_call_performers`) dodaje do prób wywołań modeli
+  bezpośredniego wykonawcę. Próby sprzed aktualizacji go nie mają i karta
+  zadania mówi o tym wprost. Eksport CSV zadań ma trzy nowe kolumny na końcu:
+  `performer_kind`, `performer_id` i `performer_name`.
+- Migracja v249 (`conversation_turns`) zapisuje, które wykonanie odpowiada na
+  które pytanie czatu. Dawnych kliknięć „Wygeneruj ponownie” nie zgaduje: zostają
+  osobnymi pytaniami, a zamiast ponownego wygenerowania odpowiedzi sprzed
+  aktualizacji czat proponuje zadanie pytania jeszcze raz, jako osobnego wpisu.
+- Migracja v250 (`agent_result_sources`) zamyka wyniki przebiegów agentów
+  i zlecenia dla sub-agentów sprzed aktualizacji, bo nie zapisano, z jakich
+  źródeł powstały. Treść zostaje w bazie do końca okresu przechowywania, ale
+  nikt jej nie zobaczy, także administrator. Wyjątkiem są odpowiedzi z czatu,
+  o których zapisane kroki, przepływ i cała wcześniejsza rozmowa zgodnie mówią,
+  że nie użyto żadnego źródła: widzi je dalej tylko osoba, która pytała. Status
+  przebiegu i własne polecenia widać jak dotąd. Pozostałą pracę trzeba zlecić
+  ponownie, a potrzebne wyniki warto skopiować przed aktualizacją. Kontrolę
+  skutków opisuje `docs/zgodnosc-c1-c2/wdrozenie.md`.
+- Migracja v251 (`org_structure_editor`) dodaje edytor struktury organizacyjnej:
+  stanowiska, zastępstwa, wersje robocze i archiwum struktury. v252
+  (`bpmn_task_people`) zapisuje, komu i dlaczego przypadło zadanie procesu,
+  a v253 (`app_form_records`) łączy procesy z formularzami aplikacji. Bazę
+  testową, która przeszła przez robocze migracje 245-247 o tych nazwach, trzeba
+  założyć od nowa.
+- Cztery czynności, które system zakłada w rejestrze przy tworzeniu organizacji,
+  są teraz szkicami. Istniejące wpisy zostają bez zmian, a oba rejestry pokazują,
+  których obowiązkowych danych w nich brakuje. W nowej regule celu i przy zadaniu
+  można wskazać tylko aktywną i uzupełnioną czynność; dotychczasowe odwołania
+  zostają.
+- Baza każdego bucketu S3 przechodzi do schematu v9, gdy uruchomiona instancja
+  pierwszy raz otworzy wolumen. Starsza wersja TentaFlow już jej nie otworzy,
+  więc przed aktualizacją zrób migawkę wolumenu.
 - Organizacja bez własnych zasad synchronizacji replikuje rdzeń według zasad
   organizacji domyślnej, czyli na każdy zaufany węzeł tego samego środowiska.
   Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
@@ -33,6 +73,89 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   węzeł straciłby ostatniego aktywnego administratora, jest odrzucany. Przepływ
   zmieniony po usunięciu u dawcy wraca do niego z powiązaniami modeli i historią
   (`SYNC-FINDINGS.md`, punkty 23 do 25).
+- Usługę AutoGluon trzeba zaktualizować w „Serwisach”. Do starszej TentaFlow nie
+  wyśle danych, bo nie potwierdza ona, na jakich danych i w jakiej wersji
+  trenuje. Jeśli jej wersję w „Wersjach modeli” potwierdza skrót plików, po
+  aktualizacji przypisz ją ponownie.
+- Dostrajanie LLM używa tylko commitu przypisanego modelowi. Przed aktualizacją
+  zakończ trwające treningi. Po niej zaktualizuj usługę „ML Training (HF)” na
+  każdym węźle, który trenuje, i przypisz w „Wersjach modeli” commit („Rewizja
+  repozytorium”) każdemu modelowi bazowemu i nauczycielowi. Bez tego trening nie
+  ruszy, a jego powód widać w ML Studio. Modele dostrojone wcześniej nie mają
+  zapisanej wersji modelu bazowego, więc nie da się ich wyeksportować. Jeśli
+  eksport jest potrzebny, wykonaj go przed aktualizacją.
+- Próbki mowy z ML Studio trafiają do Katalogu, każda z własną wersją i oceną,
+  a trening Whisper LoRA do „Zadań AI”. Tryb „Tylko lokalny tekst” blokuje ten
+  trening. Baza ML Studio przechodzi do schematu 10, a próbki sprzed
+  aktualizacji zostaną dopisane do Katalogu same.
+- Bot spotkań nie rozpoznaje już osób po głosie. Nazwę mówiącego bierze z Teams,
+  a gdy Teams nie wskazuje jednej osoby, transkrypcja pokazuje „Nieustalony
+  mówca”. W połączeniu, w którym Teams nie podaje numerów źródeł dźwięku, dotyczy
+  to każdej wypowiedzi. Zapisane wcześniej profile głosu zostają w bazie, ale
+  program z nich nie korzysta. Węzeł i bota zaktualizuj razem, po zakończeniu
+  trwających spotkań. Feature `inference-diarization` został usunięty.
+- PDF dłuższy niż 200 stron kończy się błędem w wiedzy projektu, w przepływie
+  i w dodatku. Wcześniej TentaFlow czytał 200 pierwszych stron i nie mówił
+  o reszcie. Blok „Rasteryzacja PDF” z mniejszą liczbą w polu „Maks. stron”
+  nadal czyta tylko tyle pierwszych stron.
+- Gęsta strona, którą model dotąd ucinał, kończy się teraz błędem. Zwiększ „Maks.
+  tokenów odpowiedzi” agenta czytającego strony albo limit w bloku „Parsowanie
+  strony (VLM)”, lub dodaj do aliasu `rag-parse` kolejny model. Blok „Parsuj
+  dokument (VLM)” i odczyt przez dodatek mają stały limit 8192 tokenów. Usługę Nemotron Parse zaktualizuj
+  w „Serwisach”: starsza nie zgłasza ucięcia, więc jej urwana strona nadal
+  wygląda na pełną.
+- Silnik `paddle-ocr-mlx` (PaddleOCR-VL na Macu) naprawdę czyta teraz strony
+  dokumentów. Wcześniej dało się go wdrożyć, ale żadna funkcja nie korzystała
+  z jego wyników. Istniejące wdrożenia zostają. Jeśli wskazuje na nie alias
+  `rag-parse`, po aktualizacji zaczną czytać dokumenty, więc sprawdź jakość na
+  kilku własnych stronach. Silnik zawsze przepisuje całą stronę i pomija
+  instrukcję z bloku lub agenta.
+- Baza każdego projektu przechodzi do schematu 9 przy pierwszym otwarciu.
+  Starsza wersja TentaFlow nie wczyta archiwum projektu utworzonego po
+  aktualizacji. Skany wczytane z `[ukryto]` w miejscu danych popraw przez
+  „Indeksuj ponownie”, bo sama aktualizacja niczego nie czyta od nowa.
+
+### Procesy, przepływy i struktura firmy
+
+- Edytor przepływów i procesów BPMN ma nowy, wspólny wygląd: panel klocków
+  z wyszukiwarką, karty bloków z najważniejszymi ustawieniami, linie, które
+  omijają bloki, próbę procesu bez publikowania i pełną obsługę na telefonie.
+- Strukturę organizacyjną rysuje się na schemacie: działy, stanowiska, osoby
+  i zastępstwa. Zmiany powstają w wersji roboczej, a wcześniejsze struktury
+  zostają w archiwum. Schemat można wyeksportować.
+- Zadanie procesu może trafić do osoby wynikającej ze struktury, na przykład do
+  kierownika zgłaszającego albo do stanowiska w dziale. Kto i od jakiej kwoty
+  zatwierdza, ustawia się wyłącznie w zadaniu procesu.
+- „Moja praca” zbiera zadania człowieka ze wszystkich procesów: decyzje,
+  formularze i zatwierdzanie dokumentów.
+- Proces może sterować formularzem aplikacji: które pola są widoczne, wymagane
+  i do zmiany na danym etapie oraz kto może je zmienić. Aplikacja opisuje swoje
+  formularze w manifeście, więc działa to dla każdego dodatku.
+- Kontakty sprawdzają firmę w rejestrach i podpowiadają istniejące wpisy, zanim
+  powstanie nowy.
+
+### Czat i Zdarzenia
+
+- „Wygeneruj ponownie” i „Wznów generowanie” w czacie wykonują to samo pytanie
+  jeszcze raz, zamiast zadawać nowe. Model nie widzi poprzedniej odpowiedzi ani
+  powtórzonego pytania, a nieudane ponowienie zostawia poprzednią odpowiedź.
+  Zdarzenia pokazują pod pytaniem jego wykonania, każde z własnymi krokami,
+  a „Zadania AI” oznaczają ponowienia.
+- Po zatrzymaniu, błędzie, utracie połączenia i odświeżeniu strony czat pyta
+  serwer, co stało się z odpowiedzią. Jeśli zapisano ją przed zatrzymaniem,
+  pokazuje całą. Odpowiedź urwana, nieudana albo ze schematu, który nie zapisuje
+  rozmowy, zostaje poza pamięcią modelu, a czat mówi o tym przy niej.
+- Przycisk pod odpowiedzią pasuje do jej stanu: „Wygeneruj ponownie” i „Wznów
+  generowanie” powtarzają znane pytanie, „Wyślij ponownie” wysyła takie, którego
+  serwer nie przyjął, a „Zadaj jako nowe pytanie” dodaje osobny wpis.
+- Odpowiedź z dokumentu, do którego czytelnik stracił prawo, znika z czatu
+  i z pamięci przeglądarki po ponownym otwarciu rozmowy. Wraca razem z prawem.
+- Przycisk „Nowe wiadomości” działa z klawiatury.
+- Agent w czacie dostaje wskazówkę, że załączone pliki są już w rozmowie: ma
+  odpowiadać wprost z ich treści, zamiast szukać ich w projektach albo zlecać ich
+  czytanie. Wskazówka pojawia się tylko przy prawdziwym załączniku, także
+  w następnym pytaniu i po „Wygeneruj ponownie”, dopóki plik mieści się w historii
+  przekazanej modelowi. Instrukcje i narzędzia agenta zostają bez zmian.
 
 ### S3
 
@@ -46,6 +169,54 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   etykiety i CORS. Gdy dwie osoby zmieniają to samo, okno pokazuje obie wersje
   i pozwala wybrać. Okno nowego bucketu z danymi pacjentów ostrzega przed
   dyskiem bez szyfrowania.
+- Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,
+  przy powiązaniach w rejestrach oraz na liście, w filtrze i w danych wejściowych
+  „Zadań AI”. Pod nazwą stoi projekt, źródło i folder, a dla innych zasobów projekt
+  ML Studio, instancja TentaBus albo bucket. Serwer podaje je tylko osobie, która
+  ma dostęp do tego miejsca, a po jego odebraniu znikają też z otwartego ekranu.
+  Pozostałym zasoby o wspólnej nazwie rozróżnia dokładny czas.
+- Odczyty z jednego topicu TentaBus można odróżnić w „Zadaniach AI” i Zdarzeniach,
+  także przed rozwinięciem wpisu z jednym przebiegiem. Obok nazwy topicu stoi
+  partycja i numer wiadomości albo ich zakres i liczba. Przy kilku partycjach lub
+  lukach w numeracji lista podaje samą liczbę, a przy kilku źródłach tylko ich nazwy.
+- Na karcie pliku z czatu w Katalogu danych przycisk „Porównaj z plikiem” sprawdza,
+  czy plik z Twojego urządzenia ma dokładnie tę samą treść co załącznik. Porównanie
+  odbywa się w przeglądarce, a plik nie jest nigdzie wysyłany.
+- Karta zadania AI pisze „Cały plik” przy załączniku z czatu, który model dostał
+  w całości, zamiast „Bez wskazania fragmentu”. Użyty początek pliku i treść zmienioną
+  w przepływie nadal podaje osobno.
+- Kreator i okno postępu wdrożenia oraz „Serwisy” podają nazwy silników i nodów oraz
+  etapy słowami, bez identyfikatorów w tabelach, dymkach i potwierdzeniach. Identyfikatory
+  wdrożenia są w rozwijanych danych technicznych okna. Po zakończeniu wdrożenia
+  zostaje w nim tylko „Zamknij”, a nieudane zachowuje etap i procent, na których stanęło.
+- Ochrona danych i Zdarzenia podają model wdrożony z presetu pod nazwą z katalogu
+  silników, a filtry znajdują go po tej nazwie. Identyfikator zostaje w danych
+  technicznych i pliku CSV.
+- Pliki z bucketów trafiają same do Katalogu danych, a każdy zapis ocenia lokalny
+  detektor danych osobowych. Nadpisany plik jest nową wersją tego samego zasobu,
+  a plik utworzony po usunięciu nowym zasobem. Z karty zasobu można otworzyć plik
+  w Magazynie danych, a na stronie pliku widać ocenę, jeśli konto ma prawo do
+  Katalogu. Plik zaszyfrowany kluczem klienta lub większy niż 50 MiB ma wpis bez
+  oceny treści, z podanym powodem.
+- Strona poprzedniej wersji pliku S3 pokazuje ocenę dokładnie tego zapisu i otwiera
+  go w Katalogu danych. Wersja, której nie oceniono, gdy była bieżąca, ma „Brak
+  oceny” i nie jest odczytywana wstecz. Każda wersja w Katalogu otwiera w Magazynie
+  danych dokładnie ten zapis, także po podmianie lub usunięciu pliku w buckecie
+  z wersjonowaniem. Przycisk widać tylko przy wersjach, które dana osoba może tam
+  otworzyć. Gdy zapisu już nie ma, strona to mówi i nie otwiera innego pliku
+  o tej samej nazwie. Usunięty plik bez oceny ma „Brak oceny” zamiast „Czeka
+  na ocenę”. Karta „Ochrona” nazywa się teraz „Ochrona przed usunięciem”, żeby nie
+  mylić jej z „Oceną danych”.
+- Na stronie pliku S3 i każdej jego poprzedniej wersji „Pokaż tekst” wczytuje po
+  kliknięciu treść pliku UTF-8 do 256 KiB i pokazuje ją jako zwykły tekst. Tekst
+  znika po ukryciu, zmianie wersji, podmianie pliku i utracie prawa do niego.
+- Otwarty widok Magazynu danych nadąża za prawami. Po odebraniu dostępu znikają
+  dane, przyciski, historia, ocena i otwarte okna, a zostaje to, co pokazałby sam
+  link. „Spróbuj ponownie” pyta serwer o aktualne prawa, więc po nadaniu dostępu
+  wracają „Pobierz”, „Link” i „Pokaż tekst” bez przeładowania strony. Wylogowanie
+  i zmiana konta czyszczą cały widok. O zmianie listy dostępu, reguły folderu albo
+  składu grupy widok dowiaduje się od razu, a zmiana z innego węzła dociera po
+  synchronizacji.
 
 ### TentaBus
 
@@ -61,12 +232,160 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Konsola: strona „Organizacje” (zakładanie, usuwanie z postępem na każdym
   serwerze), karta „Zapis i kopie”, kreator topiku, alerty replikacji i okno
   „Uzupełnij kopie”. Topiki wewnętrzne (`__`) nie liczą się do organizacji.
+- Topik z regułą ochrony usuwa dane osobowe z wiadomości, zanim je zapisze.
+  Taka wiadomość nie ma nagłówka `tf.actor`; autor zostaje w audycie
+  i w ewidencji zadań AI. Wyłączenie reguły wstrzymuje publikację, a stan
+  widać w topiku na karcie „Ukrywanie danych”.
+- Zadanie AI uruchomione przez flow zasilany z topiku wskazuje w ewidencji
+  dokładnie te wiadomości, które flow dostał: topik, partycje, numery, skrót
+  treści i grupę konsumentów. Ponowne dostarczenie jest osobnym zadaniem na tej
+  samej wersji danych. Treść wiadomości nie trafia do katalogu.
+- Topik z innego środowiska niż node jest oznaczony na liście (np.
+  „Produkcyjne”), przy wyborze celu reguły ochrony i w blokach flow, z podanym
+  powodem niedostępności. Jego strona się otwiera, więc ustawieniami i zasadami
+  można zarządzać. Wcześniej pokazywała brak prawa czytania.
+- Podgląd wiadomości i Dziennik mówią słowami, skąd jest wiadomość („Panel”,
+  „API zewn.”, „Mostek”), a Dziennik także, jakiego rodzaju konto ją wysłało.
+  Identyfikatory i skróty stoją w całości w rozwijanych „Danych technicznych”
+  wiadomości. Do przebiegu prowadzi link „Zobacz w Zdarzeniach”. Lista Dziennika
+  mieści się w karcie na każdej szerokości ekranu, a jego filtry mają równe pola.
+- REST: publikacja, odczyt i zatwierdzenie w topiku z innego środowiska to 409
+  `bus_environment_mismatch` bez `Retry-After`. Wcześniej był to błąd 500
+  z wewnętrznym opisem, a gdy topik prowadził inny node, odczyt
+  i zatwierdzenie dawały 503, który klienty bezskutecznie ponawiały.
+- Środowisko noda zmienia tylko zakładka „Środowisko”. Zakładka „Ogólne”
+  pozwalała nadpisać samą zapisaną wartość, bez potwierdzenia i bez przełączenia
+  synchronizacji oraz TentaBus; ogólny zapis ustawień odrzuca teraz ten klucz.
 
 ### Bezpieczeństwo
 
+- Synteza mowy ukrywa dane osobowe, zanim usunie z tekstu znaki, których lektor
+  nie czyta. Wcześniej najpierw znikał znak `@`, więc adres e-mail nie był
+  rozpoznawany: trafiał do modelu mowy, a zadanie w „Zadaniach AI” pokazywało
+  brak danych osobowych. Nagrania z adresami sprzed aktualizacji sprawdź ręcznie.
+- Wylogowanie i zmiana konta działają we wszystkich otwartych kartach panelu.
+  Wcześniej druga karta pokazywała dokument i okna osoby wylogowanej, dopóki
+  ktoś jej nie odświeżył. Teraz treść od razu znika, stare połączenie się
+  zamyka, a strona zaczyna od logowania albo od sesji nowej osoby, także po
+  powrocie do karty uśpionej w tle. Karta nie wysyła zapytań na innym koncie
+  niż to, dla którego ją otwarto, i nie kasuje świeższej sesji. Pytanie przed
+  wylogowaniem liczy też niezapisane notatki w innych kartach.
+- Otwarty ekran dostosowuje się do zmienionych uprawnień bez przeładowania
+  strony. Wcześniej karta czynności, naruszenia albo zadania zostawała na
+  ekranie po odebraniu prawa do jej odczytu, choć serwer odmawiał już nowych
+  pobrań. Teraz serwer sam powiadamia otwartą sesję: dane i formularz znikają,
+  a trwający eksport jest przerywany. Przy poszerzeniu uprawnień niezapisany
+  formularz zostaje, a widok proponuje odświeżenie. Dotyczy to też menu,
+  Zdarzeń i oznaczeń Katalogu w Projektach, ML Studio i S3 oraz konta, które
+  wyłączono w trakcie sesji.
+- Gdy ktoś zapisze wpis rejestru czynności albo naruszeń, który właśnie edytujesz,
+  formularz pokazuje, kto i co zmienił, oraz obie wersje pól zmienionych po obu
+  stronach. Twój tekst zostaje, a zapis czeka na wybór wersji.
 - Osłona adresów przy parowaniu i `mesh_connect` ocenia adres IPv4 zapisany
   jako IPv6 (`::ffff:127.0.0.1`) jak adres IPv4, więc nie przepuszcza pętli
   zwrotnej.
+- Historia rozmowy, także w blokach Flow, jest dostępna tylko dla konta
+  i organizacji, które ją prowadzą. Znajomość identyfikatora sesji już nie
+  wystarcza, żeby ją odczytać albo do niej dopisać.
+- Zmiana grup osoby zapisuje się w całości albo wcale. Wcześniej nieudane
+  usunięcie z grupy przechodziło bez komunikatu i osoba zachowywała jej prawa.
+  Teraz administrator widzi błąd, a grupy zostają takie, jakie były. Udana
+  zmiana ma wpis w dzienniku audytu.
+- Uprawnienia ról wbudowanych pochodzą wyłącznie z migracji danego węzła.
+  Spóźniona zmiana lub stan bazowy ze starszą listą już ich nie cofa.
+- Model wywołany przez dodatek w trakcie flow należy w ewidencji do zadania tego
+  przebiegu: to samo konto, rozmowa i źródła z gałęzi, na której stoi blok.
+  Dotyczy to też kolejnych flow uruchomionych przez dodatek. Dodatek nie dostaje
+  przez to dostępu ani prawa do odsłonięcia zamaskowanych danych.
+- Karta zadania AI i eksport CSV podają bezpośredniego wykonawcę każdego
+  wywołania modelu obok konta inicjującego: użytkownika, klucz API, dodatek albo
+  usługę systemu. Wykonawca niczego nie autoryzuje. Gdy użytkownik zleca pracę
+  dodatkowi poza flow, także w tle albo przez ręczne uruchomienie zadania
+  z harmonogramu, konto inicjujące to ten użytkownik. Praca własna dodatku
+  (cykl, zdarzenie, start) pozostaje przypisana dodatkowi, a zadanie uruchomione
+  o swojej porze harmonogramowi.
+- Dodatek nie użyje modelu na rzecz osoby, która nie jest aktywnym członkiem
+  organizacji: spoza niej, po odebraniu członkostwa albo z wyłączonym kontem.
+  Wywołanie jest odrzucane przed modelem i nie trafia do ewidencji jako praca
+  dodatku. Dotyczy to też zadań z harmonogramu działających na koncie takiej
+  osoby. Aby je wznowić, inny administrator musi założyć zadanie od nowa.
+- Pytanie zadane w panelu wiedzy dodatku jest jednym zadaniem AI, a odpowiedź
+  wskazuje fragmenty, które model rzeczywiście dostał.
+- Odczyt PDF przez dodatek nie pomija już stron. Gdy ochrona danych odrzuci
+  jedną stronę albo model jej nie odczyta, cały odczyt kończy się tą odmową lub
+  błędem. Wcześniej wynik wyglądał na kompletny, a dalsze strony dostawały złe
+  numery. Blok „Mapowanie” z polityką `collect` też zatrzymuje się na odmowie
+  ochrony, zamiast wpisać ją między wyniki.
+- Strona, której model nie doczytał do końca, nie jest już wynikiem. Gdy model
+  zatrzyma się na limicie tokenów albo filtrze treści, nie odpowie lub nie
+  potwierdzi, że skończył, odczyt strony kończy się błędem, a wywołanie ma
+  w ewidencji stan „Błąd”. Wcześniej początek gęstej strony trafiał do wyniku
+  i do ewidencji jako cała strona. Usługa Nemotron Parse zgłasza teraz stronę
+  uciętą na limicie, przerwaną z powodu powtórzeń albo z niedomkniętym
+  fragmentem, zamiast zawsze podawać, że skończyła.
+- Strony czytane przez `paddle-ocr-mlx` przechodzą te same kontrole co inne
+  modele: uprawnienia, tryb ochrony, wersję modelu, źródło strony i stan
+  wywołania w ewidencji. Obraz dostaje tylko silnik na tym samym węźle. Poprawiono
+  też przygotowanie obrazu i układ strony w tym silniku.
+- Tekst strony odczytany z obrazu przez model na tym samym węźle zostaje
+  w oryginalnym brzmieniu. Wcześniej nazwiska i adresy e-mail ze skanu stały się
+  w wiedzy projektu napisem `[ukryto]`. Ewidencja nadal zapisuje, jakie dane
+  wykryto, a model, który później dostaje ten tekst, widzi znaczniki. „Indeksuj
+  ponownie” odświeża teraz także streszczenie pliku. Wcześniej zostawało ono,
+  dopóki nie zmienił się sam plik. Gdy odczytany tekst jest taki sam, streszczenie
+  zostaje bez wywołania modelu.
+- „Ponów nieudane”, budowa brakujących i przebudowa grafu wiedzy w projekcie
+  korzystają z zapisanych fragmentów i wektorów. Nie uruchamiają ponownie OCR
+  i nie zmieniają indeksu. Gdy nie da się potwierdzić wersji pliku, graf nie
+  powstaje, a plik pozostaje dostępny w wyszukiwaniu.
+- Odpowiedź czatu pokazuje w oryginale nazwiska, adresy i inne dane z projektów
+  i źródeł wiedzy, które pytająca osoba może czytać. Wcześniej było w tych
+  miejscach `[ukryto]`. Modele nadal widzą same znaczniki. Prawo do źródeł jest
+  sprawdzane jeszcze raz przed pokazaniem odpowiedzi, a po jego utracie nie
+  pojawia się żadna jej część, także odpowiedź już zapisana w rozmowie.
+- Agent znajduje w wiedzy osobę, o którą ktoś pyta po nazwisku. Wcześniej takie
+  wyszukiwanie kończyło się odmową ochrony danych. Nazwisko czyta tylko
+  wyszukiwanie po słowach na tym samym węźle. Nie dostają go modele, inne
+  narzędzia ani dziennik, a zmieniony schemat przepływu nie może go wyprowadzić.
+- Zlecenie dla sub-agenta i jego wynik, które powstały ze źródeł wiedzy, widzi
+  tylko osoba, dla której agent pracował, i tylko dopóki może czytać te źródła.
+  Prawo jest sprawdzane przy każdym odczycie, także po ponownym uruchomieniu
+  węzła. Lista przebiegów, jej wyszukiwarka, plik CSV i szczegóły pokazują bez
+  niego status i powód zamiast treści. Wcześniej lista podawała początek zlecenia
+  także po utracie dostępu.
+- Trening na kopii bez danych osobowych rusza dopiero po sprawdzeniu treści tej
+  kopii. Musi ona dostać ocenę „Nie wykryto” albo „Wykluczono po sprawdzeniu”,
+  a ocena zbioru źródłowego jej nie zastępuje. Kopia sprawdzana, bez pewnego
+  wyniku albo z wykrytymi lub potwierdzonymi danymi osobowymi zatrzymuje trening,
+  zanim ten dostanie dane. ML Studio podaje powód przy przycisku i odblokowuje
+  go samo, gdy kopia jest gotowa. Gdy zatwierdzono ją dla innego silnika niż
+  wybrany, przycisk pozostaje zablokowany, a komunikat podaje oba silniki.
+- Potwierdzenia danych osobowych przez osobę nie zastępuje już późniejszy wynik
+  „Nie wykryto”, brak wyniku ani błąd detektora, także z innego węzła. Zmienia je
+  tylko następna decyzja osoby z prawem weryfikacji. Wykluczenie ustępuje
+  wykryciu danych, których osoba nie sprawdzała. Tę samą regułę stosują lista
+  i karta w Katalogu, automatyczna ocena, oznaczenia zadań i kontrola treningu,
+  a obowiązująca ocena ma na karcie znacznik „Bieżąca”.
+- Ocena kopii treningowej jest sprawdzana także w trakcie treningu. Gdy ktoś
+  potwierdzi w niej dane osobowe, detektor wskaże nowe albo profil ochrony
+  kopii zostanie wyłączony, następny model nie rusza, dostrajanie jest
+  zatrzymywane, a wynik nie trafia do projektu. Dotyczy to też dostrajania na
+  innym węźle, także przy zamkniętym podglądzie. Gdy oceny nie da się odczytać,
+  dostrajanie kończy się bez modelu.
+- Dostrajanie LLM na innym węźle ma po restarcie węzła zlecającego jeden, zgodny
+  stan w ML Studio, w zadaniu AI i w pliku CSV. Nadzór trwa dalej, a zadanie
+  dostaje rzeczywisty wynik zamiast „Wynik nieznany”. Anulowanie przetrwa
+  restart i zawsze oznacza brak modelu.
+- Gdy usługa „ML Training (HF)” na tym samym węźle przestaje podawać stan
+  treningu, TentaFlow każe jej go zatrzymać. Wcześniej trening z wynikiem
+  „Wynik nieznany” mógł trwać dalej bez nadzoru i blokować następny.
+- Dostrajanie LLM pokazuje krok i łączną liczbę kroków podane przez usługę,
+  także po zakończeniu i po restarcie TentaFlow. Dopóki usługa ich nie poda,
+  ekran mówi, że postęp nie jest jeszcze znany.
+- Przygotowanie kopii treningowej pokazuje, co trwa i jak długo. Zapis dokończy
+  się po opuszczeniu ekranu, a ponowienie dla tego samego zbioru i profilu
+  wskazuje istniejącą kopię. Jedną wersję pliku detektor czyta raz, także gdy
+  kilka funkcji prosi o jej ocenę jednocześnie.
 
 ## [0.6.0-beta] - 2026-12-07
 

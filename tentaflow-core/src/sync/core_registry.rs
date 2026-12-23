@@ -191,6 +191,7 @@ pub enum CoreSyncResourceKind {
     /// lifts a limit), composite PK, so the Delete tombstone has to win over an
     /// older assignment that arrived the long way round.
     SlaAssignment,
+    ComplianceChange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -692,6 +693,15 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         table_name: "compliance_processing_activities",
         resource_type: "core.compliance_processing_activity",
         primary_key_column: "activity_id",
+        scope: CoreSyncScope::Organization,
+        retention: CoreSyncRetention::Durable,
+        partition_suffix: "compliance",
+    },
+    CoreSyncDescriptor {
+        kind: CoreSyncResourceKind::ComplianceChange,
+        table_name: "compliance_changes",
+        resource_type: "core.compliance_change",
+        primary_key_column: "change_id",
         scope: CoreSyncScope::Organization,
         retention: CoreSyncRetention::Durable,
         partition_suffix: "compliance",

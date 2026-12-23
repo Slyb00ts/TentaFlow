@@ -16,6 +16,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast, fmtCompact, uuidFromBytes } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
+import { distinctOptions, loadOptions, pickerRows, resetReferences } from '/js/modules/flows-builder/references.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
@@ -27,6 +28,7 @@ import '/js/components/tf-textarea.js';
 import '/js/components/tf-searchbox.js';
 import '/js/components/tf-table.js';
 import '/js/components/tf-tabs.js';
+import '/js/components/tf-tooltip.js';
 import '/js/components/tf-menu.js';
 import '/js/components/tf-slider.js';
 import '/js/components/tf-filter-chips.js';
@@ -37,9 +39,11 @@ import '/js/components/tf-stat-card.js';
 import '/js/components/tf-segmented.js';
 import '/js/components/tf-radio.js';
 import { TfAgentActivity } from '/js/components/tf-agent-activity.js';
-import { AgentAccounts, engineName } from '/js/modules/agent-accounts.js';
+import { AgentAccounts, engineName, providerIdentity } from '/js/modules/agent-accounts.js';
 import { activityLabels, activityStatusText } from '/js/lib/agent-activity-bridge.js';
 import { renderMarkdown } from '/js/lib/md-lite.js';
+import { coreToolName, describeTool, keyedNameHtml } from '/js/lib/tool-names.js';
+import { loadUserNames } from '/js/lib/user-names.js';
 
 // Limits mirror db::repository AGENT_* constants so violations surface inline
 // instead of as backend bad_request round-trips.
@@ -219,6 +223,9 @@ const state = {
   runsQuery: '',
   // run principal id -> display name, filled once per mount for admins.
   userNames: new Map(),
+  // Settles once the agents and the user names are in. A run list waits for it:
+  // drawn earlier, it would call every agent and person unknown for a moment.
+  namesReady: null,
   myUserId: null,
   selectedRunId: null,
   // Live AgentRunEvent steps keyed by run id (in-memory, ephemeral). Reconciled
@@ -310,7 +317,7 @@ const AgentsScreen = {
     const me = await ApiBinary.one('authMeRequest').catch(() => null);
     state.isAdmin = (me?.role ?? 'user').toLowerCase() === 'admin';
     state.myUserId = me?.userId ? uuidFromBytes(me.userId) : null;
-    loadUserNames();
+    resetReferences();
     if (!state.isAdmin) {
       byId('agents-new')?.setAttribute('hidden', '');
       byId('agents-templates')?.setAttribute('hidden', '');
@@ -352,7 +359,11 @@ const AgentsScreen = {
     });
     byId('runs-export')?.addEventListener('click', () => exportRunsCsv());
     wireGridEvents();
-    await loadAgents();
+    state.namesReady = Promise.all([
+      loadAgents(),
+      state.isAdmin ? loadUserNames().then((names) => { state.userNames = names; }) : null,
+    ]);
+    await state.namesReady;
   },
 
   unmount() {
@@ -369,7 +380,8 @@ const AgentsScreen = {
     state.enabledFilter = 'all';
     state.topTab = 'agents';
     state.runs = [];
-    state.userNames.clear();
+    state.userNames = new Map();
+    state.namesReady = null;
     state.myUserId = null;
     state.runsStatusFilter = 'all';
     state.runsAgentFilter = 'all';
@@ -843,6 +855,8 @@ async function openDetail(agentId, tab = 'config') {
     agentRunSteps: new Map(),
     agentRunsUnsub: null,
     agentRunsToken: 0,
+    // null until loaded, and when the list could not be loaded.
+    flows: null,
   };
 
   const listView = byId('agents-list-view');
@@ -868,12 +882,14 @@ async function openDetail(agentId, tab = 'config') {
   renderDetailTabs();
   // Picker/model data feeds every tab; loading it up front keeps the first
   // paint of each tab complete instead of popping options in afterwards.
-  const [catalogRows, skillRows, modelRows, runRows, accountOptions] = await Promise.all([
+  const [catalogRows, skillRows, modelRows, runRows, accountOptions, flows] = await Promise.all([
     loadToolsCatalog(),
     loadSkillList(),
     loadModelOptions(),
     fetchAgentRuns(agentId).catch(() => []),
     loadAgentAccountOptions(),
+    loadOptions('flows').catch(() => null),
+    state.namesReady,
   ]);
   const dd = state.detail;
   if (!dd || dd.agentId !== agentId) return;
@@ -883,6 +899,7 @@ async function openDetail(agentId, tab = 'config') {
   dd.cliModels = modelRows.cli;
   dd.accountEngines = accountOptions.engines;
   dd.globalAccounts = accountOptions.accounts;
+  dd.flows = flows;
   dd.agentRuns = runRows;
   dd.runsLoaded = true;
   // The header names the application and the account, which are known only now.
@@ -1035,7 +1052,7 @@ function renderDetailTabs() {
     runs: d.runsLoaded ? String(d.agentRuns.length) : null,
   };
   host.innerHTML = `
-    <tf-tabs variant="underline" value="${escapeAttr(d.tab)}" id="agent-detail-tabs">
+    <tf-tabs variant="underline" scroll-arrows value="${escapeAttr(d.tab)}" id="agent-detail-tabs">
       ${DETAIL_TABS.map((tab) => `
         <tf-tab id="${escapeAttr(tab.id)}" icon="${escapeAttr(tab.icon)}"${counts[tab.id] ? ` count="${escapeAttr(counts[tab.id])}"` : ''}>${escapeHtml(t(tab.labelKey))}</tf-tab>
       `).join('')}
@@ -1386,13 +1403,18 @@ function cliModelOptions(d) {
 
 function cliAccountOptions(d) {
   const c = d.cfg;
-  const forEngine = d.globalAccounts.filter((a) => a.engineId === c.cli_engine);
-  if (!forEngine.length) return [{ value: '', label: t('cli_account_none') }];
-  return [{ value: '', label: t('cli_account_pick') }, ...forEngine.map((a) => {
-    const id = a.accountId;
-    const subject = a.providerSubject;
-    return { value: id, label: subject ? `${a.displayName} (${subject})` : String(a.displayName ?? id) };
-  })];
+  const accounts = distinctOptions(d.globalAccounts.filter((a) => a.engineId === c.cli_engine).map((a) => {
+    const name = a.displayName || I18n.t('references.unnamed');
+    const identity = providerIdentity(a);
+    return { value: a.accountId, label: identity ? `${name} (${identity})` : name };
+  }));
+  // The account the agent runs on stays selected when it is gone or not the
+  // user's to see; without its option the field would look empty.
+  if (c.account_id && !accounts.some((a) => a.value === c.account_id)) {
+    accounts.push({ value: c.account_id, label: t('cli_account_unavailable') });
+  }
+  if (!accounts.length) return [{ value: '', label: t('cli_account_none') }];
+  return [{ value: '', label: t('cli_account_pick') }, ...accounts];
 }
 
 // A tf-select consumes its light-DOM options when it builds, so the initial
@@ -1573,10 +1595,7 @@ function renderConfigTab(body) {
           <div class="agents-field-hint">${escapeHtml(t('enabled_desc'))}</div>
         </div>
       </div>
-      <tf-input data-cfg="flow_id" class="mono" label="${escapeAttr(t('label_flow_id'))}"
-        value="${escapeAttr(c.flow_id || '')}"
-        placeholder="${escapeAttr(t('ph_flow_id'))}"
-        hint="${escapeAttr(t('hint_flow_id'))}"></tf-input>
+      ${flowSelectHtml('data-cfg="flow_id"', d.flows, c.flow_id)}
     `)}
   `;
 
@@ -1585,6 +1604,15 @@ function renderConfigTab(body) {
   wireConfigInputs(body);
   updatePromptCount();
   refreshDetailReasoning(body);
+}
+
+// The flow that takes over the agent's loop, chosen by name. `flows` is null
+// when the list could not be loaded; the saved one stays selected either way.
+function flowSelectHtml(attrs, flows, selected) {
+  const options = [{ value: '', label: t('ph_flow_id') }, ...pickerRows('flows', flows, selected ? [selected] : [])];
+  return `
+      <tf-select ${attrs} wrap-selected label="${escapeAttr(t('label_flow_id'))}" value="${escapeAttr(selected || '')}"
+        hint="${escapeAttr(flows ? t('hint_flow_id') : I18n.t('references.list_not_loaded'))}">${optionsHtml(options, selected || '')}</tf-select>`;
 }
 
 // The runtime switch, the application picker and the account cards. Every
@@ -1635,10 +1663,11 @@ function wireRuntimeInputs(body) {
 // an agent added later is covered by it and by no list.
 function renderRoster(d) {
   const others = state.agents.filter((a) => a.id !== d.agent.id && a.is_enabled);
+  const names = agentNames(others.map((a) => a.id));
   const rows = d.roster === null ? '' : others.map((a) => `
           <label class="agents-skill-row">
             <tf-checkbox data-roster-agent="${escapeAttr(a.name)}" ${d.roster.has(a.name) ? 'checked' : ''}></tf-checkbox>
-            <span class="agents-skill-name">${escapeHtml(a.display_name || a.name)}</span>
+            <span class="agents-skill-name">${escapeHtml(names.get(a.id))}</span>
             <span class="agents-skill-desc" title="${escapeAttr(a.description || '')}">${escapeHtml(a.description || '')}</span>
           </label>`).join('');
   return `
@@ -1761,12 +1790,21 @@ function nameFlowGroup(group) {
   };
 }
 
+// Two installed instances of one addon may carry one name; numbering them says
+// there are two without showing the id of either.
+function distinctGroupNames(groups) {
+  const labels = new Map(distinctOptions(groups.map((group) => ({
+    value: group.instance_id || group.addon_id, label: addonGroupLabel(group).title,
+  }))).map((option) => [option.value, option.label]));
+  return groups.map((group) => ({ ...group, display_name: labels.get(group.instance_id || group.addon_id) }));
+}
+
 async function loadToolsCatalog() {
   try {
     const resp = await ApiBinary.one('toolsCatalogRequest', {});
     const parsed = JSON.parse(resp.toolsJson ?? '{}');
     return {
-      addons: (Array.isArray(parsed?.addons) ? parsed.addons : []).map(nameFlowGroup),
+      addons: distinctGroupNames((Array.isArray(parsed?.addons) ? parsed.addons : []).map(nameFlowGroup)),
       core: Array.isArray(parsed?.core) ? parsed.core : [],
     };
   } catch {
@@ -1787,7 +1825,9 @@ async function loadSkillList() {
 async function renderToolsTab(body) {
   const d = state.detail;
   if (!d || !body) return;
-  if (!d.pickersLoaded) {
+  // A catalog that did not load (or is not the user's to read) is empty and says
+  // nothing about which entries still exist.
+  if (!d.pickersLoaded && d.catalog.core.length) {
     // Drop allowlist entries that no longer exist anywhere - a stale wildcard or
     // an uninstalled-and-renamed addon would silently admit nothing.
     const known = new Set(d.catalog.core.map((tool) => tool.name));
@@ -1867,14 +1907,53 @@ function toolByName(d, name) {
   return d.catalog.core.find((t) => t.name === name) || null;
 }
 
-function toolRowHtml(name, description, checked, disabled) {
+// What people call a pick: a core tool by its own name, an addon by the name the
+// catalogue gives it, with the tool when the pick is a single one. Empty when
+// there is only the key: an addon that is gone or has no name.
+function toolPickName(d, entry) {
+  const core = coreToolName(entry);
+  if (core) return core;
+  const tool = toolByName(d, entry);
+  // A pick made by package covers every installed instance of the addon.
+  const groups = d.catalog.addons.filter((group) => (tool
+    ? group.tools.some((item) => item.name === entry || item.alias === entry)
+    : entry === `${group.addon_id}.*` || entry === `${group.instance_id}.*`));
+  const addon = groups.map((group) => addonGroupLabel(group).title)
+    .filter((title, i) => title !== groups[i].addon_id).join(', ');
+  if (!addon) return '';
+  return tool ? `${addon} › ${tool.name.slice(groups[0].addon_id.length + 1)}` : addon;
+}
+
+function toolPickHtml(d, entry) {
+  const { name, key } = describeTool(entry, toolPickName(d, entry));
+  const status = entry.endsWith('.*') ? 'accent' : 'neutral';
+  if (!key) return `<tf-chip mono status="${status}">${escapeHtml(name)}</tf-chip>`;
+  return keyedNameHtml(name, key, `<tf-chip variant="outline" status="${status}">${escapeHtml(name)}</tf-chip>`);
+}
+
+// The labels of a run on an agent's own page name an addon's tool by the
+// catalogue the page has loaded, as the agent's list of tools does.
+function runLabels() {
+  const { detail } = state;
+  return detail
+    ? { ...activityLabels(), tool: (key) => describeTool(key, toolPickName(detail, key)) }
+    : activityLabels();
+}
+
+function toolRowHtml(tool, checked, disabled) {
+  const { name, key } = describeTool(tool.name);
   return `
     <div class="agents-tool-item">
-      <span class="agents-tool-name mono">${escapeHtml(name)}</span>
-      <span class="agents-tool-desc" title="${escapeAttr(description || '')}">${escapeHtml(description || '')}</span>
-      <tf-toggle data-tool="${escapeAttr(name)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}></tf-toggle>
+      ${key ? keyedNameHtml(name, key) : `<span class="agents-tool-name">${escapeHtml(name)}</span>`}
+      <span class="agents-tool-desc" title="${escapeAttr(tool.description || '')}">${escapeHtml(tool.description || '')}</span>
+      <tf-toggle data-tool="${escapeAttr(tool.name)}" aria-label="${escapeAttr(name)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}></tf-toggle>
     </div>
   `;
+}
+
+// The name people read, the key and the description all lead to a tool.
+function toolMatchesSearch(tool, search) {
+  return !search || `${coreToolName(tool.name)} ${tool.name} ${tool.description || ''}`.toLowerCase().includes(search);
 }
 
 // While a filter is active every surviving group opens: a match hidden inside a
@@ -1887,7 +1966,7 @@ function groupMatchesSearch(group, search) {
   if (!search) return true;
   const hay = `${group.display_name || ''} ${group.addon_id} ${group.description || ''}`.toLowerCase();
   if (hay.includes(search)) return true;
-  return group.tools.some((tool) => `${tool.name} ${tool.description || ''}`.toLowerCase().includes(search));
+  return group.tools.some((tool) => toolMatchesSearch(tool, search));
 }
 
 function addonGroupHtml(group, opts = {}) {
@@ -1898,9 +1977,7 @@ function addonGroupHtml(group, opts = {}) {
   const instanceWildcard = group.instance_id ? `${group.instance_id}.*` : '';
   const wildcardOn = d.selectedTools.has(wildcard) || (!!instanceWildcard && d.selectedTools.has(instanceWildcard));
   const { title, subtitle } = addonGroupLabel(group);
-  const visibleTools = search
-    ? group.tools.filter((tool) => `${tool.name} ${tool.description || ''}`.toLowerCase().includes(search))
-    : group.tools;
+  const visibleTools = group.tools.filter((tool) => toolMatchesSearch(tool, search));
   const headBadges = opts.notInstalled
     ? `<span class="ag-install-hint">${sprite('alert')} ${escapeHtml(t('tools_requires_install'))}</span>`
     : `<tf-chip status="ok" dot>${escapeHtml(t('tools_group_instance'))}</tf-chip>`;
@@ -1921,7 +1998,7 @@ function addonGroupHtml(group, opts = {}) {
         <span class="agents-tool-chev">${sprite('chevron-down')}</span>
       </div>
       <div class="agents-tool-group-body" ${hasSelection || searchOpen() ? '' : 'hidden'}>
-        ${visibleTools.map((tool) => toolRowHtml(tool.name, tool.description, toolSelected(d.selectedTools, tool), wildcardOn || !!opts.notInstalled)).join('')}
+        ${visibleTools.map((tool) => toolRowHtml(tool, toolSelected(d.selectedTools, tool), wildcardOn || !!opts.notInstalled)).join('')}
       </div>
       ${opts.notInstalled ? `
         <div class="agents-tool-group-foot">
@@ -1940,7 +2017,7 @@ function renderAddonGroups() {
   const installed = d.catalog.addons.filter((g) => g.installed !== false);
   host.innerHTML = installed.map((group) => addonGroupHtml(group, {
     icon: 'puzzle',
-    subline: [group.instance_id || group.addon_id, packageLine(group)].filter(Boolean).join(' · '),
+    subline: packageLine(group),
   })).join('') || `<div class="agents-tree-empty">${escapeHtml(t('tools_addons_none_installed'))}</div>`;
   wireGroupToggles(host);
   wireInstallButtons(host);
@@ -1980,9 +2057,7 @@ function renderCoreGroups() {
     }
     if (!tools.length) return '';
     const hasSelection = tools.some((tool) => toolSelected(d.selectedTools, tool));
-    const visibleTools = d.toolsSearch
-      ? tools.filter((tool) => `${tool.name} ${tool.description || ''}`.toLowerCase().includes(d.toolsSearch))
-      : tools;
+    const visibleTools = tools.filter((tool) => toolMatchesSearch(tool, d.toolsSearch));
     if (!visibleTools.length) return '';
     return `
       <div class="agents-tool-group ${hasSelection ? 'is-selected' : ''} ${hasSelection || searchOpen() ? 'is-open' : ''}" data-core-group="${escapeAttr(g.id)}">
@@ -1995,13 +2070,14 @@ function renderCoreGroups() {
           <span class="agents-tool-chev">${sprite('chevron-down')}</span>
         </div>
         <div class="agents-tool-group-body" ${hasSelection || searchOpen() ? '' : 'hidden'}>
-          ${visibleTools.map((tool) => toolRowHtml(tool.name, tool.description, toolSelected(d.selectedTools, tool), false)).join('')}
+          ${visibleTools.map((tool) => toolRowHtml(tool, toolSelected(d.selectedTools, tool), false)).join('')}
         </div>
       </div>
     `;
   }).join('');
   const otherTools = d.catalog.core.filter((tool) => !groupedIds.has(tool.name));
-  if (otherTools.length && (!d.toolsSearch || otherTools.some((tool) => `${tool.name} ${tool.description || ''}`.toLowerCase().includes(d.toolsSearch)))) {
+  const visibleOther = otherTools.filter((tool) => toolMatchesSearch(tool, d.toolsSearch));
+  if (visibleOther.length) {
     const otherSelection = otherTools.some((tool) => toolSelected(d.selectedTools, tool));
     html += `
       <div class="agents-tool-group ${otherSelection ? 'is-selected' : ''} ${otherSelection || searchOpen() ? 'is-open' : ''}" data-core-group="other">
@@ -2013,7 +2089,7 @@ function renderCoreGroups() {
           <span class="agents-tool-chev">${sprite('chevron-down')}</span>
         </div>
         <div class="agents-tool-group-body" ${otherSelection || searchOpen() ? '' : 'hidden'}>
-          ${otherTools.filter((tool) => !d.toolsSearch || `${tool.name} ${tool.description || ''}`.toLowerCase().includes(d.toolsSearch)).map((tool) => toolRowHtml(tool.name, tool.description, toolSelected(d.selectedTools, tool), false)).join('')}
+          ${visibleOther.map((tool) => toolRowHtml(tool, toolSelected(d.selectedTools, tool), false)).join('')}
         </div>
       </div>
     `;
@@ -2105,9 +2181,7 @@ function updateToolsSummary() {
       addon: exactAddon.length + wildcards.length,
       core: coreCount,
     }))}
-    ${shown.map((name) => name.endsWith('.*')
-      ? `<tf-chip mono status="accent">${escapeHtml(name)}</tf-chip>`
-      : `<tf-chip mono status="neutral">${escapeHtml(name)}</tf-chip>`).join('')}
+    ${shown.map((entry) => toolPickHtml(d, entry)).join('')}
     ${rest > 0 ? `<tf-chip mono status="neutral">${escapeHtml(t('tools_summary_more', { count: rest }))}</tf-chip>` : ''}
   `;
 }
@@ -2189,6 +2263,12 @@ function addonGroupLabel(group) {
 // Tab: Testowanie (A04) - sandbox chat + live run timeline
 // =============================================================================
 
+// The panel goes by its title: beside the chat on a wide screen, it stands under
+// the chat on a phone.
+function greetingMessage() {
+  return { role: 'assistant', content: t('pg_greeting', { panel: t('pg_run_title') }), time: nowTime() };
+}
+
 function renderTestTab(body) {
   const d = state.detail;
   if (!d || !body) return;
@@ -2196,10 +2276,12 @@ function renderTestTab(body) {
   body.innerHTML = `
     <div class="ag-test-cols">
       <section class="card agents-pg-chat">
-        <div class="agents-pg-panel-head">
-          <span class="agents-pg-panel-title">${sprite('message')} ${escapeHtml(t('pg_chat_title'))}</span>
-          <tf-chip variant="outline" status="accent" dot>${escapeHtml(t('pg_session_chip'))}</tf-chip>
-          <tf-button variant="ghost" size="sm" icon="refresh" data-pg-new-session>${escapeHtml(t('pg_new_session'))}</tf-button>
+        <div class="agents-pg-chat-head">
+          <div class="agents-pg-panel-head">
+            <span class="agents-pg-panel-title">${sprite('message')} ${escapeHtml(t('pg_chat_title'))}</span>
+            <tf-chip variant="outline" status="accent" dot>${escapeHtml(t('pg_session_chip'))}</tf-chip>
+            <tf-button variant="ghost" size="sm" icon="refresh" data-pg-new-session>${escapeHtml(t('pg_new_session'))}</tf-button>
+          </div>
         </div>
         <div class="agents-pg-msgs" data-pg-msgs></div>
         <div class="agents-pg-composer">
@@ -2211,7 +2293,7 @@ function renderTestTab(body) {
         <div class="ag-test-widget" data-pg-widget hidden></div>
         <section class="card agents-pg-run">
           <div class="agents-pg-panel-head">
-            <span class="agents-pg-panel-title">${sprite('clock')} <span data-pg-run-title>${escapeHtml(t('pg_run_title'))}</span></span>
+            <span class="agents-pg-panel-title">${sprite('clock')} ${escapeHtml(t('pg_run_title'))}</span>
             <span data-pg-run-status></span>
           </div>
           <div class="agents-pg-timeline" data-pg-timeline></div>
@@ -2229,7 +2311,7 @@ function renderTestTab(body) {
   if (!state.pg || state.pg.agentId !== d.agentId) {
     state.pg = {
       agentId: d.agentId,
-      messages: [{ role: 'assistant', content: t('pg_greeting'), time: nowTime() }],
+      messages: [greetingMessage()],
       steps: [],
       widget: null,
       unsub: null,
@@ -2244,7 +2326,7 @@ function renderTestTab(body) {
   // its CustomEvents are forwarded to the binary protocol exactly like the
   // chat bridge does (agent-activity-bridge contract).
   const widget = document.createElement('tf-agent-activity');
-  widget.labels = activityLabels();
+  widget.labels = runLabels();
   widget.addEventListener('agent-reply', async (e) => {
     const { runId, interactionId, answer } = e.detail || {};
     try {
@@ -2339,12 +2421,8 @@ function renderPlaygroundTimeline() {
   const pg = state.pg;
   const host = document.querySelector('#ag-detail-body [data-pg-timeline]');
   if (!pg || !host) return;
-  host.innerHTML = TfAgentActivity.renderTimeline(pg.steps, activityLabels());
+  host.innerHTML = TfAgentActivity.renderTimeline(pg.steps, runLabels());
   host.scrollTop = host.scrollHeight;
-  const title = document.querySelector('#ag-detail-body [data-pg-run-title]');
-  if (title) {
-    title.textContent = pg.runId ? t('pg_run_title_id', { id: shortId(pg.runId) }) : t('pg_run_title');
-  }
   const widgetHost = document.querySelector('#ag-detail-body [data-pg-widget]');
   if (widgetHost) widgetHost.hidden = !pg.runId;
   const status = document.querySelector('#ag-detail-body [data-pg-run-status]');
@@ -2423,7 +2501,7 @@ async function startPlaygroundRun(prompt) {
           pg.widget?.applyEvent(body);
           const statusBefore = pg.status;
           applyPlaygroundStatsEvent(pg, body);
-          const step = TfAgentActivity.stepsFromEvents([body], activityLabels())[0];
+          const step = TfAgentActivity.stepsFromEvents([body], runLabels())[0];
           step.ts = new Date().toLocaleTimeString();
           pg.steps.push(step);
           renderPlaygroundTimeline();
@@ -2501,7 +2579,7 @@ async function finishPlaygroundRun(pg, runId) {
     renderPlaygroundMessages();
     return;
   }
-  const content = run?.result
+  const content = givenText(run?.result, run?.result_withheld)
     || (run?.exit_reason ? `${runStatusLabel(run.status)} · ${run.exit_reason}` : t('pg_no_result'));
   pg.stats.endedMs = Date.now();
   pg.status = '';
@@ -2518,7 +2596,7 @@ async function finishPlaygroundRun(pg, runId) {
 // The event stream is the only live source of iteration/tool counters; the
 // totals in `agent_runs` land only when the run is over.
 function applyPlaygroundStatsEvent(pg, ev) {
-  const status = activityStatusText(ev);
+  const status = activityStatusText(ev, runLabels());
   if (status) pg.status = status;
   if (ev.kind === 'iteration_started') {
     pg.stats.iteration = ev.n ?? pg.stats.iteration;
@@ -2543,7 +2621,7 @@ async function resetPlaygroundSession() {
   pg.runId = null;
   pg.steps = [];
   pg.stats = emptyPgStats();
-  pg.messages = [{ role: 'assistant', content: t('pg_greeting'), time: nowTime() }];
+  pg.messages = [greetingMessage()];
   renderPlaygroundMessages();
   renderPlaygroundTimeline();
   renderPlaygroundStats();
@@ -2654,7 +2732,6 @@ function renderAgentRunsTable() {
   }
   host.innerHTML = `
     <tf-table id="agent-runs-table" sortable>
-      <tf-column key="run" label="${escapeAttr(t('runs_col_id'))}"></tf-column>
       <tf-column key="status" label="${escapeAttr(t('runs_col_status'))}" renderer="chip"></tf-column>
       <tf-column key="started" label="${escapeAttr(t('runs_col_started'))}" sortable></tf-column>
       <tf-column key="duration" label="${escapeAttr(t('runs_col_duration'))}" nowrap></tf-column>
@@ -2668,7 +2745,6 @@ function renderAgentRunsTable() {
   table.rows = runs.map((r) => ({
     _id: r.id,
     _status: r.status,
-    run: shortId(r.id),
     status: { status: RUN_STATUS_CHIP[r.status] || 'info', label: runStatusLabel(r.status), dot: true },
     started: formatTimestamp(r.started_at || r.created_at),
     duration: runDuration(r),
@@ -2781,12 +2857,12 @@ async function openRunDetail(runId, hostId = 'runs-detail-host', scope = 'global
             : (state.selectedRunId === runId && state.runsSubToken === token);
           if (!stillCurrent) return;
           const steps = stepsMap.get(runId) || [];
-          const step = TfAgentActivity.stepsFromEvents([body], activityLabels())[0];
+          const step = TfAgentActivity.stepsFromEvents([body], runLabels())[0];
           step.ts = new Date().toLocaleTimeString();
           steps.push(step);
           stepsMap.set(runId, steps);
           const tl = byId(hostId)?.querySelector('[data-run-timeline]');
-          if (tl) tl.innerHTML = TfAgentActivity.renderTimeline(steps, activityLabels());
+          if (tl) tl.innerHTML = TfAgentActivity.renderTimeline(steps, runLabels());
         },
         onError: () => {},
         onEnd: () => {
@@ -2822,12 +2898,20 @@ function runLogToSteps(run) {
   } catch {
     raw = [];
   }
-  return raw.map((s) => ({
-    tone: s.status === 'error' || s.status === 'failed' ? 'err' : s.status === 'ok' ? 'ok' : 'info',
-    kind: String(s.kind || s.type || t('run_step')),
-    detail: String(s.detail || s.message || s.tool || ''),
-    ts: s.at || s.timestamp ? formatTimestamp(String(s.at || s.timestamp)) : '',
-  }));
+  const labels = runLabels();
+  return raw.flatMap((s) => {
+    const ts = s.at || s.timestamp ? formatTimestamp(String(s.at || s.timestamp)) : '';
+    if (Array.isArray(s.calls)) {
+      const calls = s.calls.map((call) => ({ kind: 'tool_call_finished', name: call.name, status: call.success ? 'ok' : 'error' }));
+      return TfAgentActivity.stepsFromEvents(calls, labels).map((step) => ({ ...step, ts }));
+    }
+    return {
+      tone: s.status === 'error' || s.status === 'failed' ? 'err' : s.status === 'ok' ? 'ok' : 'info',
+      kind: String(s.kind || s.type || t('run_step')),
+      detail: String(s.detail || s.message || s.tool || ''),
+      ts,
+    };
+  });
 }
 
 // A05: a titled head, then a two-column grid - a key/value summary card beside
@@ -2844,21 +2928,21 @@ function renderRunDetail(run) {
     [t('runs_col_status'), `<tf-chip status="${RUN_STATUS_CHIP[run.status] || 'info'}">${escapeHtml(runStatusLabel(run.status))}</tf-chip>`],
     [t('runs_col_agent'), escapeHtml(agent.title)],
     [t('runs_col_exit'), run.exit_reason ? `<span class="mono">${escapeHtml(run.exit_reason)}</span>` : '-'],
-    [t('run_prompt'), run.prompt ? escapeHtml(run.prompt) : '-'],
-    [t('run_result'), run.result ? escapeHtml(run.result) : '-'],
+    [t('run_prompt'), escapeHtml(givenText(run.prompt, run.prompt_withheld) || '-')],
+    [t('run_result'), escapeHtml(givenText(run.result, run.result_withheld) || '-')],
     [t('runs_col_initiator'), escapeHtml(runInitiator(run))],
     [t('run_span'), `<span class="mono">${escapeHtml(runSpan(run))}</span>`],
     [t('runs_col_iterations'), `<span class="mono">${escapeHtml(iterationsLabel(run))}</span>`],
     [t('runs_col_tokens'), `<span class="mono">${escapeHtml(String(run.total_tokens ?? 0))}</span>`],
     [t('run_subruns'), subRuns.length
-      ? subRuns.map((r) => `${escapeHtml(shortId(r.id))} - ${escapeHtml(runStatusLabel(r.status))}`).join('<br>')
+      ? subRuns.map((r) => escapeHtml([agentLabel(r.agent_id).title, formatTimestamp(r.started_at || r.created_at), runStatusLabel(r.status)].join(' · '))).join('<br>')
       : '-'],
   ];
 
   return `
     <div class="agents-run-detail-head">
-      <div class="title">${sprite('clock')} ${escapeHtml(t('run_detail_title', { id: shortId(run.id), status: runStatusLabel(run.status) }))}</div>
-      <div class="hint">${escapeHtml(runDetailHint(run, subRuns.length))}</div>
+      <div class="title">${sprite('clock')} ${escapeHtml(t('run_detail_title', { agent: agent.title, status: runStatusLabel(run.status) }))}</div>
+      <div class="hint">${escapeHtml(t('run_subruns_count', { count: subRuns.length }))}</div>
     </div>
     <div class="agents-run-detail-grid">
       <section class="card agents-pg-run">
@@ -2878,17 +2962,22 @@ function renderRunDetail(run) {
         <div class="agents-pg-panel-head">
           <span class="agents-pg-panel-title">${sprite('clock')} ${escapeHtml(t('run_timeline'))}</span>
         </div>
-        <div class="agents-pg-timeline" data-run-timeline>${TfAgentActivity.renderTimeline(steps, activityLabels())}</div>
+        <div class="agents-pg-timeline" data-run-timeline>${TfAgentActivity.renderTimeline(steps, runLabels())}</div>
       </section>
     </div>
   `;
 }
 
+// A text of a run, or why the server does not give it out: who may read a task or
+// a result made from somebody's sources is checked each time it is shown.
+function givenText(text, withheld) {
+  return withheld ? t(`run_withheld_${withheld}`) : String(text ?? '').trim();
+}
+
 // What identifies a run to a human. A failed run often has no prompt worth
 // reading on its own, so its exit reason stands in rather than an empty cell.
 function runPromptText(run) {
-  const excerpt = String(run.prompt_excerpt ?? '').trim();
-  return excerpt || String(run.exit_reason ?? '') || '';
+  return givenText(run.prompt_excerpt, run.prompt_withheld) || String(run.exit_reason ?? '');
 }
 
 // Table form of the same text, clamped to one line: a failed run's reason is a
@@ -2907,19 +2996,6 @@ function runInitiator(run) {
   return run.user_id === state.myUserId ? t('run_initiator_me') : t('run_initiator_unknown');
 }
 
-// The IAM roster is Admin-only; for everyone else the map stays empty and
-// `runInitiator` falls back - the list only returns their own runs anyway.
-async function loadUserNames() {
-  if (!state.isAdmin || state.userNames.size) return;
-  try {
-    const resp = await ApiBinary.action('iamListUsersRequest');
-    for (const u of resp?.users ?? []) {
-      const label = u.displayName || u.username || u.email;
-      if (u.id && label) state.userNames.set(u.id, label);
-    }
-  } catch { /* roster unavailable - the fallback labels stay */ }
-}
-
 function runSpan(run) {
   const start = sqliteTime(run.started_at || run.created_at);
   const end = sqliteTime(run.finished_at);
@@ -2934,14 +3010,6 @@ function iterationsLabel(run) {
   const n = run.iterations ?? 0;
   return cap ? `${n} / ${cap}` : String(n);
 }
-
-function runDetailHint(run, subRunCount) {
-  const parts = [];
-  if (run.flow_execution_id != null) parts.push(t('run_flow_execution', { id: run.flow_execution_id }));
-  parts.push(t('run_subruns_count', { count: subRunCount }));
-  return parts.join(' · ');
-}
-
 
 function runStatusLabel(status) {
   return RUN_STATUS_CHIP[status] ? t(`run_status_${status}`) : status;
@@ -2979,7 +3047,7 @@ async function loadRunsTab() {
   const host = byId('runs-table-host');
   if (host) host.innerHTML = `<div class="agents-tree-empty">${escapeHtml(t('runs_loading'))}</div>`;
   try {
-    const resp = await ApiBinary.one('agentRunsListRequest', {});
+    const [resp] = await Promise.all([ApiBinary.one('agentRunsListRequest', {}), state.namesReady]);
     const rows = JSON.parse(resp.runsJson ?? '[]');
     state.runs = Array.isArray(rows) ? rows : [];
   } catch (err) {
@@ -3004,7 +3072,7 @@ function syncRunsAgentFilter() {
   if (!ids.includes(state.runsAgentFilter)) state.runsAgentFilter = 'all';
   select.innerHTML = `
     <option value="all">${escapeHtml(t('runs_filter_agent_all'))}</option>
-    ${ids.map((id) => `<option value="${escapeAttr(id)}">${escapeHtml(agentLabel(id).title)}</option>`).join('')}
+    ${[...agentNames(ids)].map(([id, name]) => `<option value="${escapeAttr(id)}">${escapeHtml(name)}</option>`).join('')}
   `;
   select.setAttribute('value', state.runsAgentFilter);
 }
@@ -3039,11 +3107,20 @@ function applyRunFilters(rows, { status = 'all', agent = 'all', days = 0, query 
 
 // A run row carries the agent UUID only; the roster in `state.agents` turns it
 // into the display name the mockup's Agent column shows (a bare UUID as a table
-// title is what A06 explicitly replaces).
+// title is what A06 explicitly replaces). An agent that is gone is named neutrally.
 function agentLabel(agentId) {
   const row = state.agents.find((x) => x.id === agentId);
-  if (!row) return { title: t('runs_agent_unknown'), sub: shortId(agentId) };
+  if (!row) return { title: I18n.t('references.unavailable.agents'), sub: '' };
   return { title: row.display_name || row.name, sub: row.name };
+}
+
+// Agent id -> name for a list of choices, where two agents under one display
+// name have to be told apart.
+function agentNames(ids) {
+  return new Map(distinctOptions(ids.map((id) => {
+    const { title, sub } = agentLabel(id);
+    return { value: id, label: title, handle: sub };
+  })).map((option) => [option.value, option.label]));
 }
 
 // Two-line table cell (title + muted identifier), the shape every list in this
@@ -3051,13 +3128,8 @@ function agentLabel(agentId) {
 function twoLineCell(title, sub) {
   return `<div class="tf-table__ent"><div>`
     + `<div class="tf-table__cell-title" title="${escapeAttr(title)}"><b>${escapeHtml(title)}</b></div>`
-    + `<div class="tf-table__cell-sub tf-table__cell-sub--mono" title="${escapeAttr(sub)}">${escapeHtml(sub)}</div>`
+    + (sub ? `<div class="tf-table__cell-sub tf-table__cell-sub--mono" title="${escapeAttr(sub)}">${escapeHtml(sub)}</div>` : '')
     + `</div></div>`;
-}
-
-function shortId(id) {
-  const raw = String(id ?? '');
-  return raw ? `#${raw.slice(0, 8)}` : '-';
 }
 
 // Wall-clock length of a run. `started_at`/`finished_at` are SQLite
@@ -3107,7 +3179,7 @@ function renderRunsKpis() {
     <tf-stat-card label="${escapeAttr(t('kpi_active'))}" value="${escapeAttr(String(active.length))}"
       accent="${active.length ? 'info' : ''}"
       delta-type="neutral" delta="${escapeAttr(active.length
-        ? `${shortId(active[0].id)} · ${agentLabel(active[0].agent_id).title}`
+        ? `${agentLabel(active[0].agent_id).title}${active.length > 1 ? ` +${active.length - 1}` : ''}`
         : t('kpi_active_none'))}"></tf-stat-card>
   `;
 }
@@ -3123,7 +3195,6 @@ function renderRunsTable() {
   }
   host.innerHTML = `
     <tf-table id="runs-tab-table" sortable>
-      <tf-column key="run" label="${escapeAttr(t('runs_col_id'))}"></tf-column>
       <tf-column key="agent" label="${escapeAttr(t('runs_col_agent'))}" renderer="html" sortable></tf-column>
       <tf-column key="status" label="${escapeAttr(t('runs_col_status'))}" renderer="chip"></tf-column>
       <tf-column key="started" label="${escapeAttr(t('runs_col_started'))}" sortable></tf-column>
@@ -3140,7 +3211,6 @@ function renderRunsTable() {
     return {
       _id: r.id,
       _status: r.status,
-      run: shortId(r.id),
       agent: twoLineCell(agent.title, agent.sub),
       status: { status: RUN_STATUS_CHIP[r.status] || 'info', label: runStatusLabel(r.status), dot: true },
       started: formatTimestamp(r.started_at || r.created_at),
@@ -3269,7 +3339,9 @@ async function openWizard(agent, { forceCreate = false } = {}) {
   };
   state.wizard = wzPending;
 
-  const [modelRows, catalog, skills] = await Promise.all([loadModelOptions(), loadToolsCatalog(), loadSkillList()]);
+  const [modelRows, catalog, skills, flows] = await Promise.all([
+    loadModelOptions(), loadToolsCatalog(), loadSkillList(), loadOptions('flows').catch(() => null),
+  ]);
   if (!win.isConnected || state.wizard !== wzPending) return;
   // The wizard creates plain LLM agents; a CLI runtime is chosen in the detail
   // editor, where the account it needs is editable too.
@@ -3278,12 +3350,12 @@ async function openWizard(agent, { forceCreate = false } = {}) {
   wzPending.catalog = catalog;
   wzPending.skills = skills;
 
-  body.innerHTML = wizardBodyHtml(wzPending.agent, mode, models);
+  body.innerHTML = wizardBodyHtml(wzPending.agent, mode, models, flows);
   wireWizard();
   setWizardStep(1);
 }
 
-function wizardBodyHtml(agent, mode, models) {
+function wizardBodyHtml(agent, mode, models, flows) {
   const modelOptions = [
     `<option value="">${escapeHtml(t('model_inherited'))}</option>`,
     ...models.map((m) => `<option value="${escapeAttr(m.value)}">${escapeHtml(m.label)}</option>`),
@@ -3365,9 +3437,7 @@ function wizardBodyHtml(agent, mode, models) {
             value="${escapeAttr(agent?.model || '')}">${modelOptions}</tf-select>
           <div class="agents-field-hint">${escapeHtml(t('model_hint'))}</div>
         </div>
-        <tf-input id="agent-wz-flow-id" label="${escapeAttr(t('label_flow_id'))}"
-          value="${escapeAttr(agent?.flow_id || '')}"
-          hint="${escapeAttr(t('hint_flow_id'))}"></tf-input>
+        ${flowSelectHtml('id="agent-wz-flow-id"', flows, agent?.flow_id)}
       </div>
 
       <div class="agents-editor-grid">
@@ -3682,7 +3752,7 @@ function renderToolPicker() {
           <div class="agents-tool-group-meta">
             <div class="agents-tool-group-title">
               <tf-chip status="accent">${escapeHtml(title)}</tf-chip>
-              <span class="agents-tool-group-id" title="${escapeAttr(t('tools_group_instance_id', { id: group.addon_id }))}">${escapeHtml(group.addon_id)}</span>
+              <span class="agents-tool-group-id">${escapeHtml(packageLine(group))}</span>
             </div>
             <span class="agents-tool-group-sub" title="${escapeAttr(subtitle)}">${escapeHtml(subtitle)}</span>
           </div>
@@ -3690,13 +3760,7 @@ function renderToolPicker() {
           <span class="agents-tool-chev">${sprite('chevron-down')}</span>
         </div>
         <div class="agents-tool-group-body" hidden>
-          ${group.tools.map((tool) => `
-            <div class="agents-tool-item">
-              <span class="agents-tool-name">${escapeHtml(tool.name)}</span>
-              <span class="agents-tool-desc" title="${escapeAttr(tool.description || '')}">${escapeHtml(tool.description || '')}</span>
-              <tf-toggle data-tool="${escapeAttr(tool.name)}" ${wz.selectedTools.has(tool.name) ? 'checked' : ''} ${wildcardOn ? 'disabled' : ''}></tf-toggle>
-            </div>
-          `).join('')}
+          ${group.tools.map((tool) => toolRowHtml(tool, wz.selectedTools.has(tool.name), wildcardOn)).join('')}
         </div>
       </div>
     `;
@@ -3727,13 +3791,7 @@ function renderToolPicker() {
         <span class="agents-tool-chev">${sprite('chevron-down')}</span>
       </div>
       <div class="agents-tool-group-body" hidden>
-        ${core.map((tool) => `
-          <div class="agents-tool-item">
-            <span class="agents-tool-name">${escapeHtml(tool.name)}</span>
-            <span class="agents-tool-desc" title="${escapeAttr(tool.description || '')}">${escapeHtml(tool.description || '')}</span>
-            <tf-toggle data-tool="${escapeAttr(tool.name)}" ${wz.selectedTools.has(tool.name) ? 'checked' : ''}></tf-toggle>
-          </div>
-        `).join('')}
+        ${core.map((tool) => toolRowHtml(tool, wz.selectedTools.has(tool.name), false)).join('')}
       </div>
     </div>
   ` : '';

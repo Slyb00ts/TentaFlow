@@ -76,7 +76,7 @@ impl Router {
         // once per backend call; booking it here as well would count it twice.
         let nested = crate::routing::made_inside_a_run(context.as_ref());
         let routed = self
-            .route_embeddings_inner(request, user, origin, actor, nested)
+            .route_embeddings_inner(request, user, origin, actor, nested, run.as_ref(),context.as_ref())
             .await;
         if let Some(run) = run {
             match &routed {
@@ -99,6 +99,8 @@ impl Router {
         origin: crate::flow_engine::dispatcher::FlowOrigin,
         actor: crate::flow_engine::dispatcher::FlowActor,
         nested_in_run: bool,
+        run: Option<&super::direct_run::DirectRun>,
+        context: Option<&crate::compliance::ai_gateway::AiGatewayContext>,
     ) -> Result<crate::routing::RouteResult<EmbeddingResponse>> {
         debug!("Routing embeddings dla modelu: {}", request.model);
 
@@ -108,7 +110,7 @@ impl Router {
         // skonfigurowany, inaczej model embeddingów wykonywany bezpośrednio na
         // executorze (NotFound → direct execution wewnątrz dispatchera).
         if let Some(ref dispatcher) = self.flow_dispatcher {
-            let (initial, mut meta) =
+            let (mut initial, mut meta) =
                 crate::services::runtime::executor::embeddings_request_to_initial_envelope(
                     &request,
                     user.clone(),
@@ -116,6 +118,15 @@ impl Router {
                     actor.clone(),
                 );
             meta.nested_in_run = nested_in_run;
+            crate::routing::apply_caller_scope(&mut initial,&mut meta,context);
+            if let Some(run) = run {
+                run.bind_attempt(&mut meta.settle.lineage.lock());
+            }
+            // A flow passes a list of one on as a lone text.
+            if matches!(&request.input, crate::api::openai::types::EmbeddingInput::Multiple(_)) {
+                meta.settle.lineage.lock().texts =
+                    crate::compliance::governance::material::Texts::Stored;
+            }
             match dispatcher
                 .try_dispatch(&request.model, "embeddings", initial, meta)
                 .await
@@ -247,9 +258,10 @@ impl Router {
     /// guard (`hop_count = MAX_HOP_COUNT`) przeciw re-forward loopowi. Bez tego
     /// rerank na zdalnym wezle pada (odbiorca nie obslugiwal Discriminant Rerank)
     /// i retrieval degradowal do czystego vector order.
-    pub async fn route_rerank_via_quic(&self, payload: &RerankPayload) -> Result<ModelResponse> {
+    pub(crate) async fn route_rerank_via_quic(
+        &self, payload: &RerankPayload, mut exec_ctx: crate::services::runtime::context::ExecutionContext,
+    ) -> Result<ModelResponse> {
         use crate::api::openai::types::RerankRequest;
-        use crate::services::runtime::context::ExecutionContext;
 
         let executor =
             self.executor
@@ -265,15 +277,6 @@ impl Router {
             documents: payload.documents.clone(),
             top_n: payload.top_n.map(|n| n as u32),
         };
-
-        // §2.5 - a peer node forwarded this call; the originating user stays on
-        // the initiator's node, so the acting identity here is the mesh peer.
-        let mut exec_ctx = ExecutionContext::new(
-            None,
-            crate::flow_engine::dispatcher::FlowOrigin::Mesh,
-            crate::flow_engine::dispatcher::FlowActor::system_component("mesh_peer"),
-        );
-        exec_ctx.hop_count = crate::services::runtime::context::MAX_HOP_COUNT;
 
         let response = match executor.execute_rerank(request, &mut exec_ctx).await {
             Ok(r) => r,
@@ -348,6 +351,7 @@ pub(crate) fn executor_err_to_core(
         ExecutorError::FlowFailed { model, error } => {
             crate::routing::chat::flow_error_to_core(&error, &model)
         }
+        ExecutorError::Protection(reason) => CoreError::DataProtection { reason },
         ExecutorError::Sla(e) => crate::routing::dispatch_error_to_core(e, model),
         ExecutorError::Busy {
             backend,
@@ -380,15 +384,86 @@ mod tests {
         }
     }
 
+    fn booked(
+        model: &str,
+    ) -> Vec<(
+        crate::services::runtime::token_usage_cache::UsageKey,
+        crate::services::runtime::token_usage_cache::UsageTotals,
+    )> {
+        crate::services::runtime::token_usage_cache::global()
+            .pending_deltas_snapshot()
+            .into_iter()
+            .filter(|(key, _)| key.model_id == model)
+            .collect()
+    }
+
+    /// The routing edge books nothing itself: a flow that answers without
+    /// calling a model leaves no usage. The one booking of a real call belongs
+    /// to the embeddings dispatcher, which tests it on its own; both run
+    /// without the classifier that the whole path below needs.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_routing_edge_books_no_usage_of_its_own() {
+        const MODEL: &str = "booking-edge-embed";
+        let state = crate::dispatch::state::AppState::for_test();
+        let graph = serde_json::json!({
+            "nodes": [
+                {"id": "trigger", "type": "trigger", "config": {}},
+                {"id": "vectors", "type": "bus_transform", "config": {
+                    "instance_id": "tentabus-0badc0de",
+                    "expression": "{\"embeddings\": [[0.1, 0.2, 0.3]]}"
+                }}
+            ],
+            "edges": [{"from": "trigger", "to": "vectors", "from_port": "text", "to_port": "in"}]
+        })
+        .to_string();
+        crate::db::repository::create_flow(
+            &state.db,
+            &crate::db::models::FlowParams {
+                name: "Constant vectors",
+                description: None,
+                is_default: false,
+                service_type: Some("embeddings"),
+                flow_json: &graph,
+                status: "active",
+                published_model_name: Some(MODEL),
+                actor_user_id: None,
+            },
+        )
+        .expect("flow");
+
+        let served = state
+            .router
+            .route_embeddings_for_user(
+                request(MODEL),
+                None,
+                FlowOrigin::Dashboard,
+                FlowActor::system(),
+            )
+            .await
+            .expect("the flow serves the model");
+        assert_eq!(served.response.data[0].embedding, [0.1, 0.2, 0.3]);
+        let rows = booked(MODEL);
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
     /// One successful call through the whole stack is booked exactly once, as
     /// embedding tokens: no chat tokens (which quotas count toward
     /// `total_tokens`) and no second booking from the routing edge.
+    ///
+    /// No text reaches a model before the classifier has read it, so this path
+    /// cannot be served without the real one.
     #[tokio::test]
+    #[ignore = "requires the pinned local classifier and ONNX Runtime"]
     async fn a_served_call_books_embedding_tokens_exactly_once() {
         use crate::project_studio::ingest::access_test_support::{
             advertise_model, DelayedModel, ModelReply,
         };
         const MODEL: &str = "booking-once-embed";
+        // Loading the classifier takes longer than the model server waits for a request.
+        tokio::task::spawn_blocking(crate::compliance::privacy::installed_detector)
+            .await
+            .expect("classifier task")
+            .expect("the pinned classifier and ONNX Runtime are installed");
         let state = crate::dispatch::state::AppState::for_test();
         let mut backend = DelayedModel::new(MODEL, ModelReply::Embedding);
         advertise_model(&state, "embeddings", MODEL, &backend.endpoint);
@@ -409,11 +484,7 @@ mod tests {
         call.await.expect("call task").expect("embeddings served");
         backend.finish();
 
-        let rows: Vec<_> = crate::services::runtime::token_usage_cache::global()
-            .pending_deltas_snapshot()
-            .into_iter()
-            .filter(|(key, _)| key.model_id == MODEL)
-            .collect();
+        let rows = booked(MODEL);
         assert_eq!(rows.len(), 1, "{rows:?}");
         let totals = &rows[0].1;
         assert_eq!(

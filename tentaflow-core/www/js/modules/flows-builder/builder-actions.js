@@ -6,7 +6,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { Router } from '/js/router.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { openFormWindow } from '/js/lib/actions/form-window.js';
-import { executionsTableHtml } from '/js/lib/flow-executions.js';
+import { executionsTable } from '/js/lib/flow-executions.js';
 import { readFlowList } from '/js/modules/sla/flow-list.js';
 import { openAssignPolicyWindow } from '/js/modules/sla/assign-window.js';
 import { startSlaState } from '/js/modules/sla/exec-state.js';
@@ -187,18 +187,26 @@ export async function restoreFactoryFlow({ id, name }) {
 
 export const assignPolicy = (flow, policies, onChanged, anchor = null) => openAssignPolicyWindow({ flow, policies, onChanged, anchor });
 
-/** The runs of a flow and, when a policy governs it, how it keeps to it now. `flow` is a row of the flow list. */
+/**
+ * The runs of a flow and, when a policy governs it, how it keeps to it now. `flow` is a row of the flow list. The address
+ * names the open window, so Back from the events of a run, a reload and another language come back to it.
+ */
 export async function openFlowRuns(flow, anchor = null) {
-  let runs;
-  try { runs = (await ApiBinary.one('flowExecutionsListRequest', { flowId: flow.id })).executions ?? []; } catch (error) { failed(error); return; }
+  let runs, me;
+  try { [{ executions: runs = [] }, me] = await Promise.all([ApiBinary.one('flowExecutionsListRequest', { flowId: flow.id }), ApiBinary.one('authMeRequest')]); } catch (error) { failed(error); return; }
   const governed = !!flow.slaPolicyId && !flow.isSystem;
   const body = document.createElement('div');
   body.className = 'fb-runs';
   body.innerHTML = `${governed ? '<div data-sla></div>' : ''}<p class="os-hint">${escapeHtml(I18n.t(execMetaKey(runs.length), { count: runs.length, n: runs.length }))}</p>
-    ${runs.length ? `<div class="fb-runs-list">${executionsTableHtml(runs)}</div>` : ''}`;
+    ${runs.length ? '<div class="fb-runs-list"></div>' : ''}`;
+  if (runs.length) body.querySelector('.fb-runs-list').append(executionsTable(runs, { timeline: ['events.read', 'events.read_all'].some((right) => me.orgPermissions?.includes(right)) }));
   TfWindow.open({ title: I18n.t('flows.exec_title', { name: flow.name }), icon: 'history', body, buttons: 'close', width: 920, modal: true });
   const win = body.closest('tf-window');
   win.classList.add('os-window');
+  const { history: _open, ...rest } = Router.currentParams() ?? {};
+  Router.replaceParams({ ...rest, history: flow.id });
+  // Only a person closing it takes it out of the address: a screen that is left keeps it for the way back.
+  win.addEventListener('close-request', () => Router.replaceParams(rest));
   if (governed) {
     const state = startSlaState({ host: body.querySelector('[data-sla]'), flow, onOpenPolicies: () => { win.close(true); Router.navigate('flows', { tab: 'sla' }); } });
     win.addEventListener('closed', () => state.dispose(), { once: true });

@@ -263,6 +263,18 @@ impl Person {
         self.client.bound(read).await
     }
 
+    /// The version of the file a write made, and whether it is the latest.
+    pub async fn version_written(
+        &self,
+        bucket: &str,
+        key: &str,
+        write_id: &str,
+    ) -> tentaflow_s3::Result<Option<(String, bool)>> {
+        let engine = &self.client.engine;
+        let read = engine.versions_written(bucket, key, vec![write_id.to_string()]);
+        Ok(self.client.bound(read).await?.pop().flatten())
+    }
+
     /// A link that makes this request for whoever has it.
     pub fn link(
         &self,

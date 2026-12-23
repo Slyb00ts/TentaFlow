@@ -1504,13 +1504,42 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
                  );",
             ),
         ),
-        (245, "org_structure_editor", MigrationStep::Rust(org_structure_editor)),
-        (246, "bpmn_task_people", MigrationStep::Sql(BPMN_TASK_PEOPLE)),
-        (247, "app_form_records", MigrationStep::Sql(APP_FORM_RECORDS)),
+        (245, "data_governance", MigrationStep::Rust(data_governance)),
+        (
+            246,
+            "member_compliance_access",
+            MigrationStep::Sql(
+                "ALTER TABLE org_memberships ADD COLUMN compliance_permissions_json TEXT
+                 CHECK(json_valid(compliance_permissions_json)
+                   AND json_type(compliance_permissions_json)='array');",
+            ),
+        ),
+        (247, "conversation_owners", MigrationStep::Sql(CONVERSATION_OWNERS)),
+        (
+            248,
+            // An attempt from before keeps no performer: nothing stored says who made it.
+            "model_call_performers",
+            MigrationStep::Sql(
+                "ALTER TABLE ml_job_attempts ADD COLUMN performer_kind TEXT;
+                 ALTER TABLE ml_job_attempts ADD COLUMN performer_id TEXT;
+                 ALTER TABLE ml_job_attempts ADD COLUMN performer_name TEXT
+                 CHECK((performer_kind IS NULL)=(performer_id IS NULL)
+                   AND (performer_id IS NULL)=(performer_name IS NULL));",
+            ),
+        ),
+        (249, "conversation_turns", MigrationStep::Sql(CONVERSATION_TURNS)),
+        (
+            250,
+            "agent_result_sources",
+            MigrationStep::Rust(super::agent_result_sources::settle_results_from_before),
+        ),
+        (251, "org_structure_editor", MigrationStep::Rust(org_structure_editor)),
+        (252, "bpmn_task_people", MigrationStep::Sql(BPMN_TASK_PEOPLE)),
+        (253, "app_form_records", MigrationStep::Sql(APP_FORM_RECORDS)),
     ]
 }
 
-/// v247 - records of the forms addons declare (`processes/app_forms`). A case is
+/// v253 - records of the forms addons declare (`processes/app_forms`). A case is
 /// node-local, and so is the record it steers: nothing here replicates.
 /// `instance_id` has no foreign key, because the record names its case in the
 /// transaction that creates it, before the case is written.
@@ -1586,7 +1615,7 @@ CREATE TABLE app_form_outbox (
 CREATE INDEX idx_app_form_outbox_due ON app_form_outbox(next_at_ms);
 "#;
 
-/// v246 - the people of a BPMN task, beside the engine's own row: who may do
+/// v252 - the people of a BPMN task, beside the engine's own row: who may do
 /// it, what each of them answered, its deadlines, its history and the notices
 /// about it. A task without a `bpmn_task_work` row runs on the engine's
 /// assignee alone, so every task opened before this version stays as it was.
@@ -1668,7 +1697,7 @@ BEGIN
 END;
 "#;
 
-// v245 - what the structure editor needs. `sort_order` is nullable: a row from a
+// v251 - what the structure editor needs. `sort_order` is nullable: a row from a
 // peer's ledger written before this version carries none and sorts last by name.
 // `org_structure_drafts` is the one table of the structure that does not
 // replicate: it is what an administrator is typing on this node, not a fact.
@@ -1708,6 +1737,93 @@ fn org_structure_editor(conn: &Connection) -> Result<()> {
          );",
     )?;
     Ok(())
+}
+
+// v249 - one execution of a question asked in the chat, written before the run
+// starts, because a run that fails or is stopped leaves no message. It is kept
+// no longer than the Events log keeps its run. `turn_id` is the name the browser
+// gave the execution, so the browser can ask what became of it even when no
+// reply ever reached it; it means something only inside its conversation.
+// `question_id` is the first run of the question, and the digest tells whether
+// the text and the files of a repeat are the same. `outcome` is NULL until the
+// answer was given whole (`answered`), or was not kept because its author lost
+// the right to a document it was made from (`withheld`).
+//
+// `turn_id` and `question_id` of a message say which execution wrote it, and
+// `superseded_by` names the repeat whose answer replaced it. A message from
+// before has none of them: nothing stored says which run it came from. A
+// delegated result names the run that was given it, so that it is not lost with
+// an execution that never answered.
+const CONVERSATION_TURNS: &str = "
+CREATE TABLE conversation_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL UNIQUE,
+    turn_id TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    org_id TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    digest TEXT,
+    outcome TEXT CHECK(outcome IN ('answered', 'withheld')),
+    created_ms INTEGER NOT NULL,
+    UNIQUE(org_id, owner, session_id, turn_id)
+);
+ALTER TABLE conversation_messages ADD COLUMN turn_id TEXT;
+ALTER TABLE conversation_messages ADD COLUMN question_id TEXT;
+ALTER TABLE conversation_messages ADD COLUMN superseded_by TEXT;
+ALTER TABLE agent_mailbox ADD COLUMN delivered_run_id TEXT;
+ALTER TABLE ml_jobs ADD COLUMN execution_id TEXT;
+";
+
+// v247 - a stored message belongs to one account in one organization
+// (`ConversationOwner`), and a session id is only a name inside that pair. The
+// position is therefore unique per owner, which SQLite changes only with the
+// table. A row keeps its id: the project chat addresses it by id.
+//
+// The rows from before stay without an owner and are not read until
+// `settle_known_owners` finds one. It compares registers kept in several
+// databases of this node, so no single one of them decides here.
+const CONVERSATION_OWNERS: &str = "
+CREATE TABLE conversation_messages_247 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_id TEXT,
+    owner TEXT,
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('system','user','assistant','tool')),
+    content TEXT,
+    reasoning_content TEXT,
+    tool_calls TEXT,
+    tool_call_id TEXT,
+    name TEXT,
+    payload_ref TEXT,
+    payload_kind TEXT,
+    node_id TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    citations_json TEXT,
+    document_access TEXT,
+    CHECK((org_id IS NULL) = (owner IS NULL)),
+    UNIQUE(org_id, owner, session_id, seq)
+);
+INSERT INTO conversation_messages_247
+    (id, session_id, seq, role, content, reasoning_content, tool_calls, tool_call_id, name,
+     payload_ref, payload_kind, node_id, created_at, citations_json, document_access)
+SELECT id, session_id, seq, role, content, reasoning_content, tool_calls, tool_call_id, name,
+       payload_ref, payload_kind, node_id, created_at, citations_json, document_access
+FROM conversation_messages;
+DROP TABLE conversation_messages;
+ALTER TABLE conversation_messages_247 RENAME TO conversation_messages;
+CREATE INDEX idx_conv_msgs_unowned ON conversation_messages(session_id) WHERE owner IS NULL;
+";
+
+fn data_governance(conn: &Connection) -> Result<()> {
+    conn.execute_batch(include_str!("../compliance/governance/schema.sql"))?;
+    roles_add_permissions(
+        conn,
+        &["org_admin", "dpo"],
+        crate::compliance::governance::REGISTER_PERMISSIONS,
+    )?;
+    roles_add_permissions(conn, &["org_admin"], &["compliance.policy.manage"])
 }
 
 fn assistant_and_minutes(conn: &Connection) -> Result<()> {
@@ -9387,8 +9503,8 @@ fn strip_pii_from_default_chat_flow(conn: &Connection) -> Result<()> {
 // (tool results) round-trip via JSON, and multimodal payloads live in the blob
 // store referenced by `payload_ref`/`payload_kind` instead of being flattened
 // to text. `seq` is a per-session monotonic counter; UNIQUE(session_id, seq)
-// makes the per-turn batch insert idempotent on retry. Runtime-only table:
-// it is not replicated through the sync ledger.
+// makes the per-turn batch insert idempotent on retry (v247 counts both per
+// owner). Runtime-only table: it is not replicated through the sync ledger.
 const CONVERSATION_MESSAGES: &str = "
 CREATE TABLE conversation_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -10280,7 +10396,7 @@ fn child_remaps() -> Vec<ChildRemap> {
         f("org_deputies", "created_by", UserAccounts),
         f("org_absences", "user_id", UserAccounts),
         f("org_absences", "created_by", UserAccounts),
-        // -- org structure (245): whose photo, who set it, whose unsaved draft --
+        // -- org structure (251): whose photo, who set it, whose unsaved draft --
         f("org_person_photos", "user_id", UserAccounts),
         f("org_person_photos", "updated_by", UserAccounts),
         f("meeting_note_attendees", "user_id", UserAccounts),
@@ -10311,6 +10427,8 @@ fn child_remaps() -> Vec<ChildRemap> {
             "owner_user_id",
             UserAccounts,
         ),
+        f("compliance_breach_incidents", "owner_user_id", UserAccounts),
+        f("meeting_note_attendees", "user_id", UserAccounts),
         f("compliance_legal_holds", "created_by_user_id", UserAccounts),
         f(
             "compliance_legal_holds",
@@ -10509,40 +10627,40 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
         t(
             "bpmn_task_people",
             "user_id",
-            "TEXT person of a task (v246); what they answered is part of the case and outlives \
+            "TEXT person of a task (v252); what they answered is part of the case and outlives \
              the account, and a closed account holds no place",
         ),
         t(
             "bpmn_task_people",
             "covering_user_id",
-            "TEXT id of the person a deputy stood in for (v246), kept with the answer",
+            "TEXT id of the person a deputy stood in for (v252), kept with the answer",
         ),
         t(
             "bpmn_task_log",
             "user_id",
-            "TEXT id of who did what with a task (v246); the history outlives the account",
+            "TEXT id of who did what with a task (v252); the history outlives the account",
         ),
         t(
             "bpmn_task_notices",
             "user_id",
-            "TEXT recipient born in v246; no user_accounts FK, so a purged account never blocks \
+            "TEXT recipient born in v252; no user_accounts FK, so a purged account never blocks \
              the notice, and an inactive one is settled without a push",
         ),
         t(
             "app_form_records",
             "author_user_id",
-            "TEXT author of an application record (v247); the record belongs to the organization \
+            "TEXT author of an application record (v253); the record belongs to the organization \
              and outlives the account",
         ),
         t(
             "app_form_comments",
             "user_id",
-            "TEXT author of a comment (v247); part of the record, outlives the account",
+            "TEXT author of a comment (v253); part of the record, outlives the account",
         ),
         t(
             "app_form_log",
             "user_id",
-            "TEXT id of who did what with a record (v247); the history outlives the account",
+            "TEXT id of who did what with a record (v253); the history outlives the account",
         ),
         t(
             "legal_documents",
@@ -10977,7 +11095,8 @@ fn core_identity_int_to_uuid(conn: &Connection, version: i64, name: &str) -> Res
         // the parent's pre-rewrite id space via the map). For polymorphic
         // subject_id columns the remap is conditioned on subject_type.
         for remap in child_remaps() {
-            if !table_exists(&tx, remap.table)? {
+            // The same allowlist covers user references introduced after this migration.
+            if !table_exists(&tx, remap.table)? || !column_exists(&tx, remap.table, remap.column)? {
                 continue;
             }
             remap_child_column(&tx, &remap, map_for(remap.parent))?;
@@ -16907,6 +17026,164 @@ mod tests {
         );
     }
 
+    /// The upgrade keeps every stored message under its id and shows none of
+    /// them until a register proves whose they are. An owner two registers
+    /// disagree on, a run without an organization, a grant of somebody else and
+    /// an id a browser chose prove nothing.
+    #[test]
+    fn conversations_from_v246_keep_their_rows_and_only_proven_owners() {
+        use crate::db::models::ConversationOwner;
+        use crate::db::repository;
+
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 246);
+        conn.execute_batch(
+            r#"INSERT INTO agent_runs (id, agent_id, user_id, org_id, status, prompt) VALUES
+                ('run', 'helper', 'anna', 'org', 'completed', ''),
+                ('orgless', 'helper', 'anna', NULL, 'completed', '');
+             INSERT INTO conversation_messages
+                (id, session_id, seq, role, content, citations_json, document_access) VALUES
+                (5, 'run', 0, 'user', 'task', NULL, NULL),
+                (6, 'project', 0, 'user', 'question', NULL, NULL),
+                (8, 'project', 1, 'assistant', 'answer', '[1]', NULL),
+                (9, 'browser', 0, 'user', 'whose', NULL, NULL),
+                (11, 'orgless', 0, 'user', 'task', NULL, NULL),
+                (12, 'disputed', 0, 'user', 'task', NULL, NULL),
+                (14, 'granted', 0, 'assistant', 'secret', NULL, '{"org":"org","user":"bartek"}');"#,
+        )
+        .unwrap();
+        run(&conn).unwrap();
+
+        let pool: crate::db::DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        let anna = ConversationOwner::user("org", "anna");
+        let bartek = ConversationOwner::user("org", "bartek");
+        let read = |owner: &ConversationOwner, session: &str| -> Vec<(i64, String)> {
+            repository::recent_conversation_messages(&pool, owner, session, 10, None)
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.id, row.content.unwrap_or_default()))
+                .collect()
+        };
+        for session in [
+            "run", "project", "browser", "orgless", "disputed", "granted",
+        ] {
+            assert!(read(&anna, session).is_empty(), "{session}");
+        }
+
+        // A turn stored before the registers could be read stays the last one.
+        repository::append_project_chat_message(
+            &pool,
+            &anna,
+            "project",
+            "user",
+            "and then?",
+            None,
+            "[]",
+        )
+        .unwrap();
+        let mut named = repository::run_conversation_owners(&pool).unwrap();
+        assert_eq!(named, [("run".to_string(), anna.clone())]);
+        named.extend([
+            ("project".to_string(), anna.clone()),
+            ("disputed".to_string(), anna.clone()),
+            ("disputed".to_string(), bartek.clone()),
+            ("disputed".to_string(), anna.clone()),
+            ("granted".to_string(), anna.clone()),
+        ]);
+        let settled = crate::flow_engine::dispatchers_impl::settle_owners(&pool, named).unwrap();
+        assert_eq!(settled, (2, 1));
+
+        assert_eq!(read(&anna, "run"), [(5, "task".to_string())]);
+        let project = read(&anna, "project");
+        assert_eq!(
+            project
+                .iter()
+                .map(|(_, text)| text.as_str())
+                .collect::<Vec<_>>(),
+            ["question", "answer", "and then?"]
+        );
+        assert_eq!((project[0].0, project[1].0), (6, 8));
+        for session in ["browser", "orgless", "disputed", "granted"] {
+            assert!(read(&anna, session).is_empty(), "{session}");
+            assert!(read(&bartek, session).is_empty(), "{session}");
+        }
+        let kept: (i64, i64, String) = pool
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*), SUM(owner IS NULL), \
+                        (SELECT citations_json FROM conversation_messages WHERE id = 8) \
+                 FROM conversation_messages",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, (8, 4, "[1]".to_string()));
+    }
+
+    /// The upgrade gives out no result whose sources were not recorded, also when it names some
+    /// documents, and keeps every one of them as it was.
+    #[tokio::test]
+    async fn agent_results_from_v249_are_kept_and_given_to_nobody() {
+        use crate::db::repository;
+        use crate::project_studio::citations::{DocumentAccess, Withheld};
+
+        let conn = Connection::open_in_memory().unwrap();
+        run_ladder_up_to(&conn, 249);
+        let documents =
+            r#"{"org":"org","user":"anna","shared":false,"documents":[["addon:a/b","1"]]}"#;
+        conn.execute(
+            r#"INSERT INTO agent_runs
+                (id, agent_id, user_id, org_id, status, prompt, result, document_access) VALUES
+                ('plain', 'helper', 'anna', 'org', 'completed', '', 'old answer', NULL),
+                ('documents', 'helper', 'anna', 'org', 'completed', '', 'old answer', ?1),
+                ('empty', 'helper', 'anna', 'org', 'completed', '', '', NULL),
+                ('failed', 'helper', 'anna', 'org', 'failed', '', NULL, NULL)"#,
+            [documents],
+        )
+        .unwrap();
+        // Tasks without a result: a person's own, a sub-agent's, one redacted by the retention
+        // and one that hands over what a sub-agent found.
+        conn.execute(
+            "INSERT INTO agent_runs (id, agent_id, parent_run_id, user_id, org_id, status, prompt)
+             VALUES ('own', 'helper', NULL, 'anna', 'org', 'failed', 'my question'),
+                ('task', 'helper', 'plain', 'anna', 'org', 'failed', 'old task'),
+                ('redacted', 'helper', 'plain', 'anna', 'org', 'failed', ''),
+                ('continued', 'helper', NULL, 'anna', 'org', 'failed', ?1 || ' old answer')",
+            [crate::project_studio::citations::CONTINUATION],
+        )
+        .unwrap();
+        run(&conn).unwrap();
+        run(&conn).unwrap();
+
+        let pool: crate::db::DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
+        for (id, refused) in [
+            ("plain", Some(Err(Withheld::Unrecorded))),
+            ("documents", Some(Err(Withheld::Unrecorded))),
+            ("empty", None),
+            ("failed", None),
+        ] {
+            let row = repository::get_agent_run(&pool, id).unwrap().unwrap();
+            assert_eq!(row.result.is_some(), id == "empty", "{id}");
+            let given = DocumentAccess::agent_result(&pool, id, "org", "anna", None).await;
+            assert_eq!(given, refused, "{id}");
+        }
+        let runs = repository::list_agent_runs(&pool, &Default::default()).unwrap();
+        let closed = DocumentAccess::closed_tasks(&pool, &runs, "org", "anna").await;
+        let unrecorded = ["continued", "task"].map(|id| (id.to_owned(), Withheld::Unrecorded));
+        assert_eq!(closed, std::collections::BTreeMap::from(unrecorded));
+        let (kept, named): (i64, i64) = pool
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT SUM(result = 'old answer'), SUM(document_access = ?1) FROM agent_runs",
+                [documents],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((kept, named), (2, 1));
+    }
+
     /// A database at v225 with S3 data upgrades to the head with it (review
     /// S3-6-3 D7), through the per-organization addon rungs 226-229 and the
     /// speech rungs 230-231 first: the instance keys stay, a host known
@@ -16989,9 +17266,15 @@ mod tests {
                 (242, "knowledge_extraction_usage".into()),
                 (243, "assistant_and_minutes".into()),
                 (244, "meeting_note_exports".into()),
-                (245, "org_structure_editor".into()),
-                (246, "bpmn_task_people".into()),
-                (247, "app_form_records".into()),
+                (245, "data_governance".into()),
+                (246, "member_compliance_access".into()),
+                (247, "conversation_owners".into()),
+                (248, "model_call_performers".into()),
+                (249, "conversation_turns".into()),
+                (250, "agent_result_sources".into()),
+                (251, "org_structure_editor".into()),
+                (252, "bpmn_task_people".into()),
+                (253, "app_form_records".into()),
             ]
         );
         conn.execute(
@@ -17123,7 +17406,7 @@ mod tests {
             assert_eq!(*version, index as i64 + 1, "the ladder must stay contiguous");
         }
         let head = ladder.last().unwrap().0;
-        assert_eq!(head, 247);
+        assert_eq!(head, 253);
 
         let fresh = Connection::open_in_memory().unwrap();
         run(&fresh).unwrap();
@@ -17144,7 +17427,7 @@ mod tests {
             .unwrap();
         // Rung 216 (`bus_bridges`) comes from parallel work; the rungs of the
         // knowledge rewrite follow it.
-        assert_eq!(applied_after_179.len(), 68);
+        assert_eq!(applied_after_179.len(), 74);
         assert_eq!(applied_after_179[0], "org_structure");
         assert_eq!(applied_after_179[19], "bpmn_activity_io_witnesses");
         assert_eq!(applied_after_179[20], "org_absences_drop_reason");
@@ -17201,9 +17484,15 @@ mod tests {
         assert_eq!(applied_after_179[62], "knowledge_extraction_usage");
         assert_eq!(applied_after_179[63], "assistant_and_minutes");
         assert_eq!(applied_after_179[64], "meeting_note_exports");
-        assert_eq!(applied_after_179[65], "org_structure_editor");
-        assert_eq!(applied_after_179[66], "bpmn_task_people");
-        assert_eq!(applied_after_179[67], "app_form_records");
+        assert_eq!(applied_after_179[65], "data_governance");
+        assert_eq!(applied_after_179[66], "member_compliance_access");
+        assert_eq!(applied_after_179[67], "conversation_owners");
+        assert_eq!(applied_after_179[68], "model_call_performers");
+        assert_eq!(applied_after_179[69], "conversation_turns");
+        assert_eq!(applied_after_179[70], "agent_result_sources");
+        assert_eq!(applied_after_179[71], "org_structure_editor");
+        assert_eq!(applied_after_179[72], "bpmn_task_people");
+        assert_eq!(applied_after_179[73], "app_form_records");
         let tables = |conn: &Connection| -> Vec<String> {
             conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
                 .unwrap()

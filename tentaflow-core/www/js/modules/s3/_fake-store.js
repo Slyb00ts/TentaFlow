@@ -18,6 +18,7 @@ globalThis.setTimeout = (run, ms, ...args) => later(run, Math.min(ms || 0, 5), .
 
 const { ApiBinary } = await import('../../protocol/api-binary-shim.js');
 const { default: S3Screen } = await import('../s3.js');
+const { allowedAt } = await import('./rights.js');
 
 export const refuse = (code, params = {}) => Object.assign(new Error(`raw ${code}`), { reason: { code, params } });
 const NODE = 'n1';
@@ -28,8 +29,11 @@ const sum = (value) => [...JSON.stringify(value)].reduce((a, c) => (a * 31 + c.c
 
 export const person = (id, name, login) => ({ userId: id, displayName: name, username: login, isActive: true });
 
-/** `admin`: an administrator of the store; `directory`: also of the platform, who may read people and groups. */
-export function createStore({ admin = true, directory = true, users = [], groups = [], keys = [], nodes = null, templates = null } = {}) {
+/**
+ * `admin`: an administrator of the store; `directory`: also of the platform, who may read people and groups;
+ * `assets`: what the data catalogue holds, for a person who may read it (`null`: may not).
+ */
+export function createStore({ admin = true, directory = true, users = [], groups = [], keys = [], nodes = null, templates = null, assets = null } = {}) {
   // One node unless a test needs more: `{ nodeId, name, freeBytes, volumeEncryption }`.
   const hosts = (nodes || [{ nodeId: NODE, name: 'vm-s3-1', freeBytes: 5 * 1024 ** 3 }]).map((h) => ({ online: true, ...h }));
   const buckets = new Map();
@@ -76,7 +80,10 @@ export function createStore({ admin = true, directory = true, users = [], groups
   }
 
   const answers = {
-    authMeRequest: () => ({ userId: new Uint8Array(16), username: 'anna', role: directory ? 'admin' : 'user' }),
+    authMeRequest: () => ({ userId: new Uint8Array(16), username: 'anna', role: directory ? 'admin' : 'user', orgId: ORG, orgPermissions: assets ? ['compliance.catalog.read'] : [] }),
+    governanceRequest: ({ orgId, action, fields }) => ({ orgId, result: action === 'SourceAssets'
+      ? { Assets: { rows: assets.filter((a) => a.namespaceId === fields.namespaceId && fields.nativeIds.includes(a.nativeId)), incomplete: false } }
+      : { Asset: { versions: assets.find((a) => a.assetId === fields.assetId).versions } } }),
     projectStudioProjectsListRequest: () => ({ projects: [] }),
     iamListUsersRequest: () => { if (!directory) throw refuse('role'); return { users: users.map((u) => ({ id: u.userId, ...u })) }; },
     iamListGroupsRequest: () => { if (!directory) throw refuse('role'); return { groups }; },
@@ -135,6 +142,7 @@ export function createStore({ admin = true, directory = true, users = [], groups
     },
     s3ObjectListRequest({ bucket, prefix, view }) {
       const b = readable(bucketOf(bucket));
+      if (!allowedAt(b.rights.read, prefix)) throw refuse('access_denied');
       const folders = new Set();
       const objects = [];
       for (const [key, [top]] of [...b.files].sort()) {
@@ -144,15 +152,26 @@ export function createStore({ admin = true, directory = true, users = [], groups
       }
       return { folders: [...folders], objects, nextCursor: null };
     },
-    s3ObjectHeadRequest({ bucket, key, versionId }) {
+    s3ObjectHeadRequest({ bucket, key, versionId, sourceVersion }) {
       const b = readable(bucketOf(bucket));
-      if (!b.rights.read.allowed) throw refuse('access_denied');
+      if (!allowedAt(b.rights.read, key)) throw refuse('access_denied');
       const all = versionsOf(b, key);
-      const v = versionId ? all.find((x) => x.versionId === versionId) : all[0];
-      if (!v) throw refuse(versionId ? 'no_such_version' : 'no_such_key');
+      const v = sourceVersion ? all.find((x) => x.write === sourceVersion) : versionId ? all.find((x) => x.versionId === versionId) : all[0];
+      if (!v) throw refuse(versionId || sourceVersion ? 'no_such_version' : 'no_such_key');
+      if (b.currentOnly && v !== all[0]) throw refuse('access_denied');
       // Of a deleted file only its versions are left, for whoever may list them.
       if (v.marker && b.versionsHidden) throw refuse('object_deleted');
-      return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: [], checksumHex: '', encryption: null, expiresAtMs: null } };
+      return { object: { entry: entryOf(b, key, v), contentType: 'text/plain', tags: structuredClone(v.tags), metadata: [], checksumHex: '', encryption: null, expiresAtMs: null,
+        catalogue: v.marker ? null : { bucketId: `id-${bucket}`, nativeId: `${v.object}/${key}`, sourceVersion: v.write } } };
+    },
+    s3ObjectOpenableRequest({ bucketId, key, sourceVersions }) {
+      // The real codec refuses the whole request over one entry that is no text.
+      const odd = sourceVersions.findIndex((write) => typeof write !== 'string');
+      if (odd >= 0) throw new Error(`invalid ObjectOpenableRequest: ObjectOpenableRequest.source_versions.${odd}: expected a string, found null`);
+      const b = [...buckets.values()].find((x) => bucketId === `id-${x.name}`);
+      const all = b && allowedAt(b.rights.read, key) ? versionsOf(b, key) : [];
+      const open = sourceVersions.filter((write) => all.some((v, i) => v.write === write && !(b.currentOnly && i)));
+      return { instanceId: open.length ? 'i1' : '', bucket: open.length ? b.name : '', sourceVersions: open };
     },
     s3ObjectVersionListRequest({ bucket, key, cursor, limit }) {
       const b = readable(bucketOf(bucket));
@@ -222,7 +241,10 @@ export function createStore({ admin = true, directory = true, users = [], groups
     const b = bucketOf(bucket);
     version += 1;
     const keeps = b.config.versioning === 'enabled';
-    const v = { versionId: keeps ? `v${version}` : 'null', etag: sum(content), size: content.length, at: tick(), by, tags, ...more };
+    const [top] = versionsOf(b, key);
+    // An object lives from its first write to its deletion; each write has an id of its own.
+    const object = top && !top.marker ? top.object : `o${version}`;
+    const v = { versionId: keeps ? `v${version}` : 'null', object, write: `w${version}`, etag: sum(content), size: content.length, at: tick(), by, tags, ...more };
     b.files.set(key, [v, ...(keeps ? versionsOf(b, key) : [])]);
     return v;
   }

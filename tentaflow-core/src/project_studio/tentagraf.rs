@@ -1,11 +1,13 @@
 // ===== File: project_studio/tentagraf.rs - a project's TentaGraf outside the ingest flow =====
 //
-// The ingest flow builds TentaGraf with its own blocks. Three things a project
+// The ingest flow builds TentaGraf with its own blocks. Four things a project
 // does with its graph run without a flow and live here:
 //   - the native ingest path (source code, web pages) writes the passages of
 //     the fragments it stored, so every fragment of the dense index is a graph
 //     node: code as isolated passages without extraction, a page with full
 //     entity and triple extraction;
+//   - the graph of an indexed file is built from the fragments its index holds,
+//     for the native path and the ingest flow alike (`build_stored`);
 //   - a file whose graph could not be built is recorded as failed next to its
 //     ready status, and a deleted file takes its graph contribution with it,
 //     in one transaction of `project.db`;
@@ -13,6 +15,7 @@
 // The model calls go through the platform router with the same aliases,
 // agents and per-call deadline as the flow blocks.
 
+use crate::flow_engine::dispatcher::{CallProvenance, FlowOrigin, FlowActor};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,6 +23,7 @@ use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
 use super::ingest::{embed_texts, EMBEDDINGS_ALIAS};
+use super::summary::Reading;
 use crate::api::openai::types::{ChatCompletionRequest, Message, MessageContent};
 use crate::db::DbPool;
 use crate::flow_engine::node_adapters::tentagraf_openie::{
@@ -48,28 +52,34 @@ pub fn embedding_identity() -> EmbeddingIdentity {
 /// The platform embeddings model behind [`EMBEDDINGS_ALIAS`].
 pub struct RouterEmbedder {
     pub router: Arc<Router>,
+    caller:CallProvenance,
 }
 
 #[async_trait]
 impl TextEmbedder for RouterEmbedder {
     async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
-        tokio::time::timeout(CALL_TIMEOUT, embed_texts(&self.router, texts.to_vec()))
+        tokio::time::timeout(CALL_TIMEOUT, embed_texts(&self.router, texts.to_vec(),self.caller.clone()))
             .await
             .map_err(|_| anyhow!("embeddings call exceeded {} s", CALL_TIMEOUT.as_secs()))?
     }
 }
 
 /// The platform chat models of the two OpenIE steps.
-pub struct RouterChatModel {
+pub struct RouterChatModel<'a> {
     router: Arc<Router>,
-    org_id: String,
+    caller: CallProvenance,
+    /// The reading the fragments were read back from.
+    stored: Option<&'a Reading>,
     ner_model: String,
     triple_model: String,
 }
 
 #[async_trait]
-impl ChatModel for RouterChatModel {
+impl ChatModel for RouterChatModel<'_> {
     async fn chat(&self, request: ChatRequest<'_>) -> Result<ChatReply> {
+        if let Some(reading) = self.stored {
+            reading.check()?;
+        }
         let executor = self
             .router
             .executor()
@@ -115,12 +125,8 @@ impl ChatModel for RouterChatModel {
             audio_input: None,
             extra: Default::default(),
         };
-        let mut rctx = crate::services::runtime::context::ExecutionContext::new(
-            None,
-            crate::flow_engine::dispatcher::FlowOrigin::Project,
-            crate::flow_engine::dispatcher::FlowActor::system_component("project_studio"),
-        );
-        rctx.org_id = Some(self.org_id.clone());
+        let mut rctx=crate::services::runtime::context::ExecutionContext::from_provenance(self.caller.clone());
+        rctx.task_kind=Some(tentagraf::TASK_KIND);
         // A timeout or a failure of this one call costs only its fragment;
         // an outage, or a timeout spent waiting for the engine to take the
         // call, stays an error the ingest waits for. A call here has no
@@ -189,18 +195,51 @@ pub enum NativeKind {
     Page,
 }
 
-/// Writes the graph contribution of a file the native path just stored.
+/// Writes the graph contribution of a file from the fragments of `reading` its index holds. The
+/// gate must be held by the caller.
+///
+/// The model calls behind `document` can take hours, so what they were given is checked against
+/// the present file only now, and once more behind the write: a job that replaces the fragments
+/// meanwhile withdraws the graph it finds, and this one was not there yet.
+pub(crate) async fn build_stored(
+    reading: &Reading,
+    gate: &WriteGate,
+    document: DocumentInput,
+    embedder: &dyn TextEmbedder,
+    settings: &BuildSettings,
+) -> Result<BuildReport> {
+    tentagraf::confirm_vectors(embedder, &document).await?;
+    reading.check()?;
+    reading.whole()?;
+    let report =
+        tentagraf::build_document(&reading.pool, gate, document, embedder, settings).await?;
+    if let Err(changed) = reading.whole() {
+        let mut conn = reading
+            .pool
+            .write()
+            .map_err(|e| anyhow!("project db write: {e}"))?;
+        let tx = conn.transaction()?;
+        tentagraf::withdraw_document(&tx, gate, &reading.file.file_id)?;
+        tx.commit()?;
+        return Err(changed);
+    }
+    Ok(report)
+}
+
+/// Writes the graph contribution of a file the native path indexes. `stored` is the reading the
+/// fragments were read back from; without one they were stored just now.
 #[allow(clippy::too_many_arguments)]
-pub async fn build_native(
+pub(super) async fn build_native(
     core_db: &DbPool,
     router: &Arc<Router>,
     project_pool: &DbPool,
-    org_id: &str,
+    caller: CallProvenance,
     project_id: &str,
     model_hint: Option<&str>,
     file_id: &str,
     kind: NativeKind,
     fragments: &[NativeFragment<'_>],
+    stored: Option<&Reading>,
 ) -> Result<BuildReport> {
     let openie = match kind {
         NativeKind::Code => fragments
@@ -215,7 +254,8 @@ pub async fn build_native(
             let extractor = extractor(&ner_agent, &ner_model, &triple_agent, &triple_model);
             let model = RouterChatModel {
                 router: router.clone(),
-                org_id: org_id.to_string(),
+                caller: caller.clone(),
+                stored,
                 ner_model,
                 triple_model,
             };
@@ -255,32 +295,43 @@ pub async fn build_native(
             .collect(),
     };
     let embedder = RouterEmbedder {
+        caller,
         router: router.clone(),
     };
+    let settings = BuildSettings::default();
     let gate = tentagraf::write_gate(project_id).await;
-    Ok(tentagraf::build_document(
-        project_pool,
-        &gate,
-        document,
-        &embedder,
-        &BuildSettings::default(),
-    )
-    .await?)
+    match stored {
+        Some(reading) => build_stored(reading, &gate, document, &embedder, &settings).await,
+        None => Ok(
+            tentagraf::build_document(project_pool, &gate, document, &embedder, &settings).await?,
+        ),
+    }
 }
 
 /// Records that the graph of `file_id` could not be built. The file stays
 /// ready and searchable by its dense and word index; only its graph is gone.
+/// With `index_untouched` a ready graph stays: it was built from the fragments
+/// the file still has, and a rebuild that failed wrote nothing over it.
 pub async fn mark_file_failed(
     project_pool: &DbPool,
     project_id: &str,
     file_id: &str,
     error: &str,
+    index_untouched: bool,
 ) -> Result<()> {
     let gate = tentagraf::write_gate(project_id).await;
     let mut conn = project_pool
         .write()
         .map_err(|e| anyhow!("project db write: {e}"))?;
     let tx = conn.transaction()?;
+    let ready: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tg_documents WHERE doc_id = ?1 AND status = 'ready')",
+        [file_id],
+        |row| row.get(0),
+    )?;
+    if ready && index_untouched {
+        return Ok(());
+    }
     tentagraf::mark_failed(&tx, &gate, file_id, error)?;
     tx.commit()?;
     Ok(())
@@ -358,7 +409,7 @@ impl BuildScope {
     }
 }
 
-/// A ready file a build covers, with what its source needs to fetch it again.
+/// A ready file a build covers. `source_config` tells the web page of a `url` source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildFile {
     pub source_id: String,
@@ -523,10 +574,21 @@ pub fn graph_view(project_pool: &DbPool, limit: usize) -> Result<GraphView> {
 pub async fn reembed(
     router: &Arc<Router>,
     project_pool: &DbPool,
+    org_id:&str,
+    job_id:&str,
     project_id: &str,
     only_stale: bool,
 ) -> Result<Option<tentagraf::ReembedReport>> {
+    let job=super::repository::get_ingest_job(project_pool,job_id)?.ok_or_else(||anyhow!("ingest job not found"))?;
+    let mut caller=CallProvenance::new(FlowOrigin::Project,FlowActor::user(job.started_by)).with_org(Some(org_id.into()));
+    caller.lineage=Some(crate::compliance::governance::jobs::Lineage{
+        session:Some(job_id.into()),
+        texts:crate::compliance::governance::material::Texts::Stored,
+        ..Default::default()
+    });
+
     let embedder = RouterEmbedder {
+        caller,
         router: router.clone(),
     };
     let gate = tentagraf::write_gate(project_id).await;

@@ -11,7 +11,7 @@
 // chapter and article headings, and list items that open a sub-list. Every
 // fragment then starts with one line naming its place.
 
-use super::extract::split_into_chunks;
+use super::chunks::split_into_chunks;
 
 /// Keep the same markdown boundaries as the editor, including setext and
 /// ATX headings, while preserving the original text of fenced code blocks.

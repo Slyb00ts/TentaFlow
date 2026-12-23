@@ -21,16 +21,19 @@ use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::knowledge::{indexed_fragments, page_text, IndexedTextError};
 use super::repository;
+use super::summary::Reading;
 use crate::api::openai::types::{EmbeddingInput, EmbeddingRequest};
 use crate::db::DbPool;
 use crate::deploy::log_bus::{self, BusMessage, LogLine};
 use crate::routing::router::Router;
+use crate::services::document::chunks::split_into_chunks;
 use crate::services::document::extract::{
-    classify_source, split_into_chunks, SourceKind, CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS,
+    classify_source, SourceKind, CHUNK_OVERLAP_CHARS, CHUNK_SIZE_CHARS,
 };
 use crate::services::ingest_jobs;
-use crate::services::knowledge::project_vector_scope;
+use crate::services::knowledge::{project_vector_scope, FileIndex, FileIndexWrites};
 use crate::services::vector::backend::{Field, FieldSpec, Metric, UpsertItem};
 use crate::services::vector::NamespaceLocation;
 use crate::services::vector::error::VectorError;
@@ -169,11 +172,31 @@ fn close_job_as_cancelled(project_pool: &DbPool, payload: &JobPayload) {
     if repository::finish_ingest_job(project_pool, &payload.job_id, "cancelled", "")
         .unwrap_or(false)
     {
-        let _ = repository::set_source_status(project_pool, &payload.source_id, "cancelled", "");
+        stop_source(
+            project_pool,
+            payload.mode,
+            &payload.source_id,
+            "cancelled",
+            "",
+        );
     }
     let tx = log_bus::sender_for(&payload.job_id);
     emit_end_and_close(&tx, &payload.job_id, "cancelled", "");
     unregister_cancel(&payload.job_id);
+}
+
+/// Ends the source of a job that stopped before it was done. A stopped ingest leaves files
+/// unread, so its source takes the end of the job. A graph build owes its source nothing but
+/// graphs: the source is what its files are.
+fn stop_source(project_pool: &DbPool, mode: JobMode, source_id: &str, status: &str, error: &str) {
+    let written = if mode == JobMode::TentaGrafBuild {
+        repository::settle_source(project_pool, source_id)
+    } else {
+        repository::set_source_status(project_pool, source_id, status, error)
+    };
+    if let Err(e) = written {
+        tracing::warn!(source_id, error = %e, "source status not recorded");
+    }
 }
 
 // =============================================================================
@@ -759,7 +782,7 @@ pub fn recover_orphaned_jobs(pool: &DbPool) {
 
 /// Embeds `texts` through the platform executor under the shared
 /// `rag-embeddings` alias. Order of the returned vectors matches `texts`.
-pub async fn embed_texts(router: &Router, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
+pub async fn embed_texts(router: &Router, texts: Vec<String>, caller:crate::flow_engine::dispatcher::CallProvenance) -> Result<Vec<Vec<f32>>> {
     if texts.is_empty() {
         return Ok(Vec::new());
     }
@@ -780,13 +803,7 @@ pub async fn embed_texts(router: &Router, texts: Vec<String>) -> Result<Vec<Vec<
         user: None,
         extra: serde_json::Map::new(),
     };
-    // §2.5 - project ingest / retrieval embeddings run on behalf of a project,
-    // not of the user who happened to trigger the job.
-    let mut rctx = crate::services::runtime::context::ExecutionContext::new(
-        None,
-        crate::flow_engine::dispatcher::FlowOrigin::Project,
-        crate::flow_engine::dispatcher::FlowActor::system_component("project_studio"),
-    );
+    let mut rctx = crate::services::runtime::context::ExecutionContext::from_provenance(caller);
     let response = executor
         .execute_embeddings(request, &mut rctx)
         .await
@@ -1402,6 +1419,9 @@ fn extract_file(dir_path: &Path, work: &FileWork) -> Result<ExtractOutcome> {
             let blob_path = dir_path.join("files").join(&work.sha256);
             let bytes =
                 std::fs::read(&blob_path).map_err(|e| anyhow!("blob {} read: {e}", work.sha256))?;
+            if crate::compliance::governance::digest(&bytes)!=work.sha256 {
+                return Err(anyhow!("source version changed"));
+            }
             let content = String::from_utf8_lossy(&bytes);
             Ok(ExtractOutcome::Chunks(chunk_code(&work.path, &content)))
         }
@@ -1437,8 +1457,10 @@ pub enum JobMode {
     /// Index the files: dense, word index and (when switched on) TentaGraf.
     #[default]
     Ingest,
-    /// Build the TentaGraf of files indexed before, without writing their
-    /// dense index again unless it no longer matches the file.
+    /// Build the TentaGraf of files indexed before from the fragments and
+    /// vectors their index holds. The original is not read again and the index
+    /// is not written: a file whose stored fragments cannot be proven to be
+    /// those of its present version gets no graph until it is indexed again.
     TentaGrafBuild,
     /// Recompute the TentaGraf vectors with the current embedding model. Has
     /// no files and no source.
@@ -1687,8 +1709,9 @@ fn close_panicked_job(job: &crate::services::ingest_jobs::QueuedJob) {
             if repository::finish_ingest_job(&project_pool, job_id, "failed", PANIC_ERROR)
                 .unwrap_or(false)
             {
-                let _ = repository::set_source_status(
+                stop_source(
                     &project_pool,
+                    payload.mode,
                     &payload.source_id,
                     "error",
                     PANIC_ERROR,
@@ -1829,7 +1852,13 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
     // sprawdza flage przed kazdym plikiem.
     if cancel.load(Ordering::Relaxed) {
         let _ = repository::finish_ingest_job(&project_pool, &job_id, "cancelled", "");
-        let _ = repository::set_source_status(&project_pool, &payload.source_id, "cancelled", "");
+        stop_source(
+            &project_pool,
+            payload.mode,
+            &payload.source_id,
+            "cancelled",
+            "",
+        );
     } else {
         if crate::services::ingest_gate::would_wait() {
             emit_line(
@@ -1843,6 +1872,8 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
         }
         let org_id = payload.org_id.clone();
         let project_id = payload.project_id.clone();
+        let source_id = payload.source_id.clone();
+        let mode = payload.mode;
         let task = IngestTask {
             core_db: runtime_core_db(),
             router: runtime_router(),
@@ -1853,12 +1884,12 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
             source_id: payload.source_id,
             job_id: job_id.clone(),
             files: payload.files,
-            mode: payload.mode,
+            mode,
         };
         let tx_run = tx.clone();
         let cancel_run = cancel.clone();
         let queue_claim = job.clone();
-        run_guarded(&project_pool, &job_id, async move {
+        run_guarded(&project_pool, &job_id, &source_id, mode, async move {
             let content = task.project_pool.clone();
             let run_id = task.job_id.clone();
             let pipeline: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> =
@@ -1897,14 +1928,17 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
 }
 
 /// Runs the pipeline supervised and turns a panic in it into a terminal job
-/// status - a panicking job must end FAILED, never stay `running` forever.
-async fn run_guarded<F>(project_pool: &DbPool, job_id: &str, fut: F)
+/// status - a panicking job must end FAILED, never stay `running` forever, and
+/// its source must not stay `indexing` with no job behind it.
+async fn run_guarded<F>(project_pool: &DbPool, job_id: &str, source_id: &str, mode: JobMode, fut: F)
 where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
-    if !supervised(job_id, "pipeline", fut).await {
-        let _ =
-            repository::finish_ingest_job(project_pool, job_id, "failed", "ingest task panicked");
+    const ERROR: &str = "ingest task panicked";
+    if !supervised(job_id, "pipeline", fut).await
+        && repository::finish_ingest_job(project_pool, job_id, "failed", ERROR).unwrap_or(false)
+    {
+        stop_source(project_pool, mode, source_id, "error", ERROR);
     }
 }
 
@@ -2002,7 +2036,7 @@ pub fn start_job(task: IngestTask) {
             tracing::error!(job_id = %job_id, error = %e, "ingest job could not be queued");
             let message = format!("ingest queue unavailable: {e}");
             let _ = repository::finish_ingest_job(&project_pool, &job_id, "failed", &message);
-            let _ = repository::set_source_status(&project_pool, &source_id, "error", &message);
+            stop_source(&project_pool, mode, &source_id, "error", &message);
             emit_end_and_close(&tx, &job_id, "failed", &message);
         }
     }
@@ -2044,7 +2078,7 @@ fn announce_queue_wait(tx: &tokio::sync::broadcast::Sender<BusMessage>, job_id: 
     );
 }
 
-fn require_ingest_access(
+pub(super) fn require_ingest_access(
     pool: &DbPool,
     org_id: &str,
     project_id: &str,
@@ -2079,6 +2113,7 @@ async fn run_reembed_job(task: IngestTask, tx: tokio::sync::broadcast::Sender<Bu
     let IngestTask {
         router,
         project_pool,
+        org_id,
         project_id,
         job_id,
         ..
@@ -2092,7 +2127,7 @@ async fn run_reembed_job(task: IngestTask, tx: tokio::sync::broadcast::Sender<Bu
         0,
     );
     let (status, error) =
-        match super::tentagraf::reembed(&router, &project_pool, &project_id, false).await {
+        match super::tentagraf::reembed(&router, &project_pool,&org_id,&job_id, &project_id, false).await {
             Ok(report) => {
                 if let Some(report) = report {
                     emit_line(
@@ -2223,17 +2258,9 @@ async fn run_job(
     // Read once per job, not per file: a switch flipped mid-job would otherwise
     // give one source a graph for half of its files. A build of the graph of
     // indexed files was asked for explicitly, so it ignores the switch.
-    let run = match mode {
-        JobMode::TentaGrafBuild => FileRun {
-            tentagraf: true,
-            graph_only: true,
-        },
-        _ => FileRun {
-            tentagraf: graph_extraction_enabled(&project_pool),
-            graph_only: false,
-        },
-    };
-    if run.tentagraf {
+    let graph_only = mode == JobMode::TentaGrafBuild;
+    let tentagraf = graph_only || graph_extraction_enabled(&project_pool);
+    if tentagraf {
         emit_line(
             &tx,
             &job_id,
@@ -2245,7 +2272,7 @@ async fn run_job(
         // A graph whose vectors came from another embedding model (an imported
         // archive) refuses every write until they are recomputed; doing it
         // first costs embeddings only.
-        match super::tentagraf::reembed(&router, &project_pool, &project_id, true).await {
+        match super::tentagraf::reembed(&router, &project_pool,&org_id,&job_id, &project_id, true).await {
             Ok(Some(report)) => emit_line(
                 &tx,
                 &job_id,
@@ -2273,9 +2300,8 @@ async fn run_job(
     let mut done = 0u32;
     let mut failed = 0u32;
     let mut graph_failed = 0u32;
-    let mut dense_rewritten = 0u32;
     let mut cancelled = false;
-    let mut summary_targets: Vec<super::summary::SummaryTarget> = Vec::new();
+    let mut to_summarize: Vec<String> = Vec::new();
     // One outage spans files: a backend that is down for the first file is
     // still down for the next, and the budget bounds the whole outage.
     let mut outage = BackendOutage::default();
@@ -2299,7 +2325,16 @@ async fn run_job(
             cancelled = true;
             break;
         }
-        let _ = repository::mark_file_indexing(&project_pool, &work.file_id);
+        // A graph build changes nothing but the graph: the file keeps its row and its fragments,
+        // and whatever goes wrong is wrong with its graph alone.
+        let indexed = if graph_only {
+            let file = repository::get_source_file(&project_pool, &work.file_id);
+            Some(file.ok().flatten().map_or(0, |file| file.chunk_count))
+        } else {
+            let _ = repository::mark_file_indexing(&project_pool, &work.file_id);
+            None
+        };
+        let writes = FileIndexWrites::new(project_pool.clone(), &work.file_id);
         emit_line(
             &tx,
             &job_id,
@@ -2347,29 +2382,68 @@ async fn run_job(
                     done * 100 / total,
                 );
             },
-            || {
-                process_file(
-                    &core_db,
-                    &router,
-                    &project_pool,
-                    &job_id,
-                    &org_id,
-                    &project_id,
-                    &dir_path,
-                    &source_id,
-                    &work,
-                    run,
-                    &cancel,
-                )
+            || async {
+                let result = if graph_only {
+                    build_stored_graph(
+                        &core_db,
+                        &router,
+                        &project_pool,
+                        &job_id,
+                        &org_id,
+                        &project_id,
+                        &source_id,
+                        &work,
+                        &cancel,
+                    )
+                    .await
+                } else {
+                    process_file(
+                        &core_db,
+                        &router,
+                        &project_pool,
+                        &job_id,
+                        &org_id,
+                        &project_id,
+                        &dir_path,
+                        &source_id,
+                        &work,
+                        tentagraf,
+                        &writes,
+                        &cancel,
+                    )
+                    .await
+                };
+                // Fragments written again leave the graph of the previous text behind. Unless
+                // this attempt built a new one, it goes now: the next may be half an hour away.
+                let graph_built = tentagraf
+                    && matches!(&result, FileResult::Ready(stored) if stored.graph_error.is_none());
+                if !graph_built && writes.state() != FileIndex::Untouched {
+                    super::tentagraf::withdraw_stale_graph(
+                        &project_pool,
+                        &project_id,
+                        &work.file_id,
+                    )
+                    .await;
+                }
+                if cancel.load(Ordering::Relaxed) {
+                    FileResult::Cancelled
+                } else {
+                    result
+                }
             },
         )
         .await;
         done += 1;
         let progress = done * 100 / total;
+        let index = writes.state();
+        let outcome = if tentagraf {
+            with_text_kept(outcome, index, indexed)
+        } else {
+            outcome
+        };
         match outcome {
             FileResult::Ready(stored) => {
                 let chunks = stored.chunks;
-                dense_rewritten += u32::from(stored.dense_rewritten);
                 if let Some(error) = &stored.graph_error {
                     graph_failed += 1;
                     // The file stays ready and searchable; only its graph is
@@ -2379,6 +2453,7 @@ async fn run_job(
                         &project_id,
                         &work.file_id,
                         error,
+                        graph_only,
                     )
                     .await
                     {
@@ -2393,22 +2468,20 @@ async fn run_job(
                         progress,
                     );
                 }
-                summary_targets.push(super::summary::SummaryTarget {
-                    file_id: work.file_id.clone(),
-                    source_id: source_id.clone(),
-                    path: work.path.clone(),
-                    sha256: work.sha256.clone(),
-                    chunk_count: chunks,
-                });
-                let _ = repository::record_file_progress(
-                    &project_pool,
-                    &job_id,
-                    &work.file_id,
-                    "ready",
-                    "",
-                    chunks,
-                    chunks,
-                );
+                let _ = if graph_only {
+                    repository::record_unchanged_file(&project_pool, &job_id, chunks)
+                } else {
+                    to_summarize.push(work.file_id.clone());
+                    repository::record_file_progress(
+                        &project_pool,
+                        &job_id,
+                        &work.file_id,
+                        "ready",
+                        "",
+                        chunks,
+                        true,
+                    )
+                };
                 emit_line(
                     &tx,
                     &job_id,
@@ -2426,7 +2499,7 @@ async fn run_job(
                     "skipped",
                     &reason,
                     0,
-                    0,
+                    false,
                 );
                 emit_line(
                     &tx,
@@ -2448,7 +2521,7 @@ async fn run_job(
                     "error",
                     &message,
                     0,
-                    0,
+                    false,
                 );
                 emit_line(
                     &tx,
@@ -2461,61 +2534,51 @@ async fn run_job(
             }
             FileResult::Cancelled => {
                 cancelled = true;
+                // The stop may come behind the text: what is stored stays stored.
+                let (status, error, chunks) = match index {
+                    FileIndex::Untouched => break,
+                    FileIndex::Written(chunks) => ("ready", "", chunks),
+                    FileIndex::Broken => {
+                        ("error", "cancelled while its fragments were replaced", 0)
+                    }
+                };
+                let _ = repository::record_file_progress(
+                    &project_pool,
+                    &job_id,
+                    &work.file_id,
+                    status,
+                    error,
+                    chunks,
+                    matches!(index, FileIndex::Written(_)),
+                );
                 break;
             }
         }
     }
 
-    if dense_rewritten > 0 {
-        emit_line(
-            &tx,
-            &job_id,
-            "log",
-            "store",
-            format!(
-                "{dense_rewritten} file(s) were indexed with fragments that no longer match the \
-                 file; their dense and word index was written again"
-            ),
-            100,
-        );
-    }
-    let JobOutcome {
-        job_status,
-        job_error,
-        source_status,
-        source_error,
-    } = job_outcome(cancelled, failed, graph_failed, total);
+    let (job_status, job_error) = job_outcome(cancelled, failed, graph_failed, total);
     let _ = repository::finish_ingest_job(&project_pool, &job_id, job_status, &job_error);
-    let _ = repository::set_source_status(&project_pool, &source_id, source_status, &source_error);
+    if cancelled {
+        stop_source(&project_pool, mode, &source_id, "cancelled", "");
+    } else if let Err(e) = repository::settle_source(&project_pool, &source_id) {
+        tracing::warn!(job_id = %job_id, error = %e, "source status not recorded");
+    }
     // The entity matrix of the synonym search only saves work between the
     // files of a job; an idle project does not keep it in memory.
-    if run.tentagraf {
+    if tentagraf {
         crate::services::tentagraf::release_write_memory(&project_id);
     }
 
     // Summaries trail the ingest: the source is searchable the moment it is
     // `ready`, and a slow model must not hold the job (or its worker slot) open.
-    if !summary_targets.is_empty() {
-        // The summaries are written for whoever added the source.
-        let attribution = repository::get_source(&project_pool, &source_id)
-            .ok()
-            .flatten()
-            .map(|source| {
-                crate::auth::acl::UserContext::new(source.created_by, "user")
-                    .with_org(org_id.clone())
-            });
-        let reasoning_effort = super::rag_settings::summary_reasoning_effort(&project_pool);
-        tokio::spawn(super::summary::summarize_targets(
+    if !to_summarize.is_empty() {
+        tokio::spawn(super::summary::summarize_files(
             core_db,
-            Arc::new(super::summary::RouterModel {
-                router,
-                attribution,
-                reasoning_effort,
-            }),
+            router,
             project_pool,
             org_id,
             project_id,
-            summary_targets,
+            to_summarize,
         ));
     }
 }
@@ -2524,65 +2587,46 @@ async fn run_job(
 #[derive(Debug, PartialEq)]
 struct Stored {
     chunks: u32,
-    /// The stored fragments of an indexed file did not match and the file was
-    /// written again (a TentaGraf build only).
-    dense_rewritten: bool,
     /// The file's TentaGraf could not be built.
     graph_error: Option<String>,
-}
-
-/// What one file of a job builds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileRun {
-    /// Build the file's TentaGraf.
-    tentagraf: bool,
-    /// Build only the TentaGraf of a file indexed before; its dense index is
-    /// verified and written again only when out of date.
-    graph_only: bool,
 }
 
 /// The result of a file whose index was written. A TentaGraf failure the
 /// backend's outage caused is waited for like any other: the retry takes the
 /// extraction from the cache and costs embeddings only.
-fn stored_file(chunks: u32, dense_rewritten: bool, graph_error: Option<String>) -> FileResult {
+fn stored_file(chunks: u32, graph_error: Option<String>) -> FileResult {
     match graph_error {
         Some(error) if crate::error::is_backend_unavailable_text(&error) => {
             FileResult::BackendUnavailable(error)
         }
         graph_error => FileResult::Ready(Stored {
             chunks,
-            dense_rewritten,
             graph_error,
         }),
     }
 }
 
-/// Whether the project's index already holds exactly these fragments of
-/// `file_id` (index, text, vector).
-fn stored_chunks_match(
-    core_db: &DbPool,
-    org_id: &str,
-    project_id: &str,
-    file_id: &str,
-    expected: &[(u64, String, Vec<f32>)],
-) -> Result<bool> {
-    let mgr = crate::services::vector_namespace_manager(core_db);
-    let backend = match mgr.get(org_id, &project_vector_scope(project_id), VECTOR_NAMESPACE) {
-        Ok(backend) => backend,
-        Err(VectorError::NamespaceNotFound { .. }) => return Ok(false),
-        Err(e) => return Err(anyhow!("vector namespace open: {e}")),
+/// The outcome of a file whose TentaGraf was to be built. While its fragments are in place -
+/// written by this job, or the `indexed` ones a graph build leaves alone - only the graph has
+/// failed, however early the attempt stopped: the file is still searchable, with its fragments.
+fn with_text_kept(outcome: FileResult, index: FileIndex, indexed: Option<u32>) -> FileResult {
+    let in_place = match index {
+        FileIndex::Written(chunks) => Some(chunks),
+        FileIndex::Untouched => indexed,
+        FileIndex::Broken => None,
     };
-    let fragments: Vec<_> = expected
-        .iter()
-        .map(|(index, text, vector)| crate::services::vector::doc_vectors::ExpectedFragment {
-            index: *index,
-            text,
-            vector,
-        })
-        .collect();
-    Ok(crate::services::vector::doc_vectors::document_matches(
-        &*backend, file_id, &fragments,
-    )?)
+    match (outcome, in_place) {
+        (
+            FileResult::Skipped(error)
+            | FileResult::Error(error)
+            | FileResult::BackendUnavailable(error),
+            Some(chunks),
+        ) => FileResult::Ready(Stored {
+            chunks,
+            graph_error: Some(error),
+        }),
+        (outcome, _) => outcome,
+    }
 }
 
 enum FileResult {
@@ -2608,13 +2652,19 @@ fn model_call_failure(message: String) -> FileResult {
     }
 }
 
-/// The terminal state of a job and of its source.
-#[derive(Debug, PartialEq, Eq)]
-struct JobOutcome {
-    job_status: &'static str,
-    job_error: String,
-    source_status: &'static str,
-    source_error: String,
+/// What is wrong with `total` files of a job or of a whole source. The dashboard reads these
+/// phrases to tell a source without its graph from one with unread files.
+pub(super) fn files_problem(failed: u32, graph_failed: u32, total: u32) -> Option<String> {
+    let mut problems = Vec::new();
+    if failed > 0 {
+        problems.push(format!("{failed} of {total} file(s) failed"));
+    }
+    if graph_failed > 0 {
+        problems.push(format!(
+            "TentaGraf failed for {graph_failed} of {total} file(s)"
+        ));
+    }
+    (!problems.is_empty()).then(|| problems.join("; "))
 }
 
 /// Decides how a job ends from what happened to its files. A job is a success
@@ -2623,37 +2673,19 @@ struct JobOutcome {
 /// nineteenth of its documents. A file whose TentaGraf failed is searchable but
 /// incomplete, so it fails the job too - with its own message, because nothing
 /// is missing from the search. Cancel keeps everything already ingested; the
-/// job and source just stop.
-fn job_outcome(cancelled: bool, failed: u32, graph_failed: u32, total: u32) -> JobOutcome {
+/// job just stops.
+fn job_outcome(
+    cancelled: bool,
+    failed: u32,
+    graph_failed: u32,
+    total: u32,
+) -> (&'static str, String) {
     if cancelled {
-        return JobOutcome {
-            job_status: "cancelled",
-            job_error: String::new(),
-            source_status: "cancelled",
-            source_error: String::new(),
-        };
+        return ("cancelled", String::new());
     }
-    let mut problems = Vec::new();
-    if failed > 0 {
-        problems.push(format!("{failed} of {total} file(s) failed"));
-    }
-    if graph_failed > 0 {
-        problems.push(format!("TentaGraf failed for {graph_failed} of {total} file(s)"));
-    }
-    if !problems.is_empty() {
-        let message = problems.join("; ");
-        return JobOutcome {
-            job_status: "failed",
-            job_error: message.clone(),
-            source_status: "error",
-            source_error: message,
-        };
-    }
-    JobOutcome {
-        job_status: "success",
-        job_error: String::new(),
-        source_status: "ready",
-        source_error: String::new(),
+    match files_problem(failed, graph_failed, total) {
+        Some(problem) => ("failed", problem),
+        None => ("success", String::new()),
     }
 }
 
@@ -2775,15 +2807,15 @@ where
 }
 
 /// `IngestRequest.options` for one file. They are copied verbatim into
-/// `envelope.meta`, so this carries only vector METADATA, the TentaGraf switch
-/// and which indexes to build - never a decision about WHERE anything is
-/// written or which model writes it (both ride on the request's knowledge
-/// scope, which no node can rewrite).
+/// `envelope.meta`, so this carries only vector METADATA and the TentaGraf
+/// switch - never a decision about WHERE anything is written or which model
+/// writes it (both ride on the request's knowledge scope, which no node can
+/// rewrite).
 fn ingest_flow_options(
     file_id: &str,
     source_id: &str,
     path: &str,
-    run: FileRun,
+    tentagraf: bool,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut options = serde_json::Map::new();
     options.insert(
@@ -2804,17 +2836,30 @@ fn ingest_flow_options(
     // an absent key as ON.
     options.insert(
         crate::flow_engine::node_adapters::tentagraf_openie::META_TENTAGRAF_ENABLED.to_string(),
-        serde_json::Value::Bool(run.tentagraf),
+        serde_json::Value::Bool(tentagraf),
     );
-    if run.graph_only {
-        // A TentaGraf build of an indexed file: `store` verifies the stored
-        // fragments instead of writing them again.
-        options.insert(
-            crate::flow_engine::node_adapters::store::META_INDEX_TARGETS.to_string(),
-            serde_json::json!(["tentagraf"]),
-        );
-    }
     options
+}
+
+/// Runs `flow` to its end. It does not see the cancel flag of the job, so the flag is watched
+/// beside it and passed on through `token`; without that a stopped job would keep the model busy
+/// to the end of the file.
+async fn stopped_by<T>(
+    cancel: &AtomicBool,
+    token: &tokio_util::sync::CancellationToken,
+    flow: impl std::future::Future<Output = T>,
+) -> T {
+    tokio::pin!(flow);
+    loop {
+        tokio::select! {
+            result = &mut flow => return result,
+            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
+                if cancel.load(Ordering::Relaxed) {
+                    token.cancel();
+                }
+            }
+        }
+    }
 }
 
 /// Ingestuje JEDEN plik przez wspolny flow zamiast wlasnej sciezki
@@ -2825,9 +2870,6 @@ fn ingest_flow_options(
 /// verbatim into `envelope.meta`, which any node may rewrite.
 /// `doc_id`/`source_id`/`path` go through meta on purpose - they are vector
 /// metadata the `store` block records, not a decision about WHERE it writes.
-///
-/// Anulowanie: `execute_ingest` nie widzi naszej flagi, wiec pilnujemy jej obok i
-/// przewracamy token. Bez tego zatrzymany job dalej mielilby model do konca pliku.
 #[allow(clippy::too_many_arguments)]
 async fn ingest_file_via_flow(
     core_db: &DbPool,
@@ -2839,7 +2881,8 @@ async fn ingest_file_via_flow(
     source_id: &str,
     work: &FileWork,
     bytes: Vec<u8>,
-    run: FileRun,
+    tentagraf: bool,
+    writes: &FileIndexWrites,
     cancel: &Arc<AtomicBool>,
 ) -> FileResult {
     let Some(executor) = router.executor() else {
@@ -2851,11 +2894,13 @@ async fn ingest_file_via_flow(
         cancel.store(true, Ordering::Relaxed);
         return FileResult::Cancelled;
     }
-    let options = ingest_flow_options(&work.file_id, source_id, &work.path, run);
+    let options = ingest_flow_options(&work.file_id, source_id, &work.path, tentagraf);
     // Write access was checked when the job was queued and again just above;
     // the scope is minted only here, on the job's own path.
     let knowledge = match crate::services::knowledge::KnowledgeScope::for_project_ingest(
-        org_id, project_id,
+        org_id,
+        project_id,
+        writes.clone(),
     ) {
         Ok(scope) => Arc::new(scope),
         Err(e) => return FileResult::Error(e.to_string()),
@@ -2876,54 +2921,202 @@ async fn ingest_file_via_flow(
         flow_depth: 0,
     };
 
-    // §2.5 - the acting identity is the project: an ingest job outlives the
-    // session that queued it, so the project id is the honest actor.
-    let mut rctx = crate::services::runtime::context::ExecutionContext::new(
-        None,
-        crate::flow_engine::dispatcher::FlowOrigin::Project,
-        crate::flow_engine::dispatcher::FlowActor::system_component(format!(
-            "project:{project_id}"
-        )),
-    );
-    rctx.org_id = Some(org_id.to_string());
-
-    let fut = executor.execute_ingest(request, &mut rctx);
-    tokio::pin!(fut);
-    let result = loop {
-        tokio::select! {
-            result = &mut fut => break result,
-            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {
-                if cancel.load(Ordering::Relaxed) {
-                    token.cancel();
-                }
-            }
-        }
+    let digest=crate::compliance::governance::digest(&request.document_bytes);
+    if digest!=work.sha256 {return FileResult::Error("source version changed".into())}
+    let provenance=match file_provenance(core_db,router,project_pool,job_id,org_id,project_id,source_id,work,&digest,None) {
+        Ok(provenance)=>provenance,
+        Err(_)=>return FileResult::Error("source evidence unavailable".into())
     };
-    // The run's `store` may have written the file's fragments again before
-    // the graph branch failed or the run was cancelled; the graph row of the
-    // previous text goes then, so the file counts as a missing graph. A
-    // cancelled run does not say how far it got, so it is treated as written.
-    let graph_built = matches!(&result, Ok(response) if response.tentagraf_error.is_none());
-    if !graph_built && (cancel.load(Ordering::Relaxed) || result.is_ok()) {
-        super::tentagraf::withdraw_stale_graph(project_pool, project_id, &work.file_id).await;
+    let mut rctx=crate::services::runtime::context::ExecutionContext::from_provenance(provenance);
+
+    match stopped_by(cancel, &token, executor.execute_ingest(request, &mut rctx)).await {
+        Ok(response) if response.chunks == 0 => FileResult::Skipped("no text content".to_string()),
+        Ok(response) => stored_file(response.chunks, response.tentagraf_error),
+        Err(e) => model_call_failure(e.to_string()),
     }
-    match result {
-        Ok(response) => {
-            if cancel.load(Ordering::Relaxed) {
-                FileResult::Cancelled
-            } else if response.chunks == 0 {
-                FileResult::Skipped("no text content".to_string())
-            } else {
-                stored_file(response.chunks, response.dense_rewritten, response.tentagraf_error)
-            }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn file_provenance(core_db:&DbPool,router:&Router,project_pool:&DbPool,job_id:&str,org_id:&str,
+    project_id:&str,source_id:&str,work:&FileWork,digest:&str,url_text:Option<&str>)->Result<crate::flow_engine::dispatcher::CallProvenance>{
+    use crate::compliance::governance::{catalog,discovery::{Document,IngestFile}};
+    use crate::flow_engine::dispatcher::FlowOrigin;
+    let node=router.local_node_id();
+    let source=IngestFile{project:project_id,source:source_id,file:&work.file_id,job:job_id,org:org_id,node:&node};
+    let (actor,mut input)=source.resolve(core_db,project_pool,digest,url_text.is_some())?;
+    if let Some(text)=url_text{
+        Document{db:core_db,node:&node,org:org_id,origin:FlowOrigin::Project,actor:&actor,input:&input,mime:"text/plain",retry:false}
+            .classify(||Ok(text.as_bytes().to_vec()))?;
+        let conn=core_db.read().map_err(|_|anyhow!("source assessment unavailable"))?;
+        input=catalog::input(&conn,org_id,&input.asset_id,&input.version_id,"chunks")?;
+    }
+    Ok(job_caller(org_id,job_id,actor,input))
+}
+
+/// Whoever started the job, as the caller of a model that is given `input`.
+fn job_caller(
+    org_id: &str,
+    job_id: &str,
+    actor: crate::flow_engine::dispatcher::FlowActor,
+    input: tentaflow_protocol::compliance::TaskInput,
+) -> crate::flow_engine::dispatcher::CallProvenance {
+    use crate::flow_engine::dispatcher::{CallProvenance, FlowOrigin};
+    let mut caller =
+        CallProvenance::new(FlowOrigin::Project, actor).with_org(Some(org_id.to_string()));
+    caller.lineage = Some(crate::compliance::governance::jobs::Lineage {
+        session: Some(job_id.to_string()),
+        inputs: vec![input],
+        ..Default::default()
+    });
+    caller
+}
+
+/// Builds the TentaGraf of one indexed file from what its index holds. The file is searchable
+/// whatever comes of it.
+#[allow(clippy::too_many_arguments)]
+async fn build_stored_graph(
+    core_db: &DbPool,
+    router: &Arc<Router>,
+    project_pool: &DbPool,
+    job_id: &str,
+    org_id: &str,
+    project_id: &str,
+    source_id: &str,
+    work: &FileWork,
+    cancel: &AtomicBool,
+) -> FileResult {
+    let built = async {
+        let file = repository::get_source_file(project_pool, &work.file_id)?
+            .filter(|file| file.source_id == source_id && file.sha256 == work.sha256)
+            .ok_or_else(|| anyhow!("source version changed since the graph was asked for"))?;
+        let job = repository::get_ingest_job(project_pool, job_id)?
+            .ok_or_else(|| anyhow!("ingest job not found"))?;
+        let reading = Arc::new(Reading {
+            pool: project_pool.clone(),
+            org: org_id.to_string(),
+            project: project_id.to_string(),
+            file,
+            job,
+        });
+        graph_from_index(core_db, router, reading, work, cancel).await
+    };
+    match built.await {
+        Ok(chunks) => stored_file(chunks, None),
+        Err(_) if require_ingest_access(project_pool, org_id, project_id, job_id).is_err() => {
+            cancel.store(true, Ordering::Relaxed);
+            FileResult::Cancelled
         }
-        Err(e) => {
-            if cancel.load(Ordering::Relaxed) {
-                FileResult::Cancelled
-            } else {
-                model_call_failure(e.to_string())
-            }
-        }
+        Err(error) => model_call_failure(format!("{error:#}")),
+    }
+}
+
+/// Hands the stored fragments of `reading` to the graph blocks of the project's ingest flow, or to
+/// the native build for the files the native path indexes. Returns how many there are.
+///
+/// Every model call names the version the fragments were cut from, taken from the record made when
+/// they were indexed. Without that record there is nothing to name, and nothing is called.
+async fn graph_from_index(
+    core_db: &DbPool,
+    router: &Arc<Router>,
+    reading: Arc<Reading>,
+    work: &FileWork,
+    cancel: &AtomicBool,
+) -> Result<u32> {
+    use crate::services::runtime::executor::{ExecutorError, StoredGraphRequest};
+
+    let page = matches!(work.payload, WorkPayload::Url(_));
+    reading.check()?;
+    reading.whole()?;
+    let indexed = {
+        let (core_db, reading) = (core_db.clone(), reading.clone());
+        tokio::task::spawn_blocking(move || {
+            let vectors = crate::services::vector_namespace_manager(&core_db);
+            let (org, project) = (&reading.org, &reading.project);
+            indexed_fragments(&core_db, vectors, org, project, &reading.file, page)
+        })
+        .await
+        .map_err(|_| anyhow!("index read task panicked"))?
+    };
+    // Fragments replaced while they were read are a mix of two versions, whatever they prove.
+    reading.whole()?;
+    let indexed = indexed.map_err(|error| match error {
+        IndexedTextError::Failed(error) => error,
+        unproven => anyhow!("source evidence unavailable: {unproven}; index the file again"),
+    })?;
+
+    let mut version = indexed.version;
+    if page {
+        version.selection = "chunks".to_string();
+    }
+    let actor = crate::flow_engine::dispatcher::FlowActor::user(reading.job.started_by.clone());
+    let caller = job_caller(&reading.org, &reading.job.job_id, actor, version);
+    let count = reading.file.chunk_count;
+    let numbered = indexed.fragments.iter().zip(&indexed.vectors);
+
+    if page || code_ext(&work.path).is_some() {
+        let kind = if page {
+            super::tentagraf::NativeKind::Page
+        } else {
+            super::tentagraf::NativeKind::Code
+        };
+        let fragments: Vec<_> = numbered
+            .map(|((index, text), vector)| super::tentagraf::NativeFragment {
+                index: *index as u64,
+                text,
+                vector,
+            })
+            .collect();
+        let model_hint = super::rag_settings::project_model(&reading.pool);
+        super::tentagraf::build_native(
+            core_db,
+            router,
+            &reading.pool,
+            caller,
+            &reading.project,
+            model_hint.as_deref(),
+            &work.file_id,
+            kind,
+            &fragments,
+            Some(&*reading),
+        )
+        .await
+        .map_err(|error| anyhow!("TentaGraf: {error:#}"))?;
+        return Ok(count);
+    }
+
+    let executor = router
+        .executor()
+        .ok_or_else(|| anyhow!("model runtime executor not available"))?;
+    let model = super::rag_settings::ingest_flow_model(core_db, &reading.pool)
+        .map_err(|error| anyhow!(error))?;
+    let mut seed = crate::flow_engine::envelope::FlowEnvelope::empty();
+    let source_id = &reading.file.source_id;
+    seed.meta
+        .extend(ingest_flow_options(&work.file_id, source_id, &work.path, true));
+    seed.meta
+        .insert("ingest_model".to_string(), serde_json::json!(model));
+    let fragments =
+        numbered.map(|((index, text), vector)| (*index as u64, text.clone(), vector.clone()));
+    let stored = crate::flow_engine::node_adapters::store::stored_answer(
+        &seed,
+        &work.file_id,
+        fragments,
+    );
+    let token = tokio_util::sync::CancellationToken::new();
+    let request = StoredGraphRequest {
+        model,
+        stored,
+        knowledge: Arc::new(crate::services::knowledge::KnowledgeScope::for_graph_build(
+            reading,
+        )?),
+        cancel_token: token.clone(),
+    };
+    let mut rctx = crate::services::runtime::context::ExecutionContext::from_provenance(caller);
+    let built = stopped_by(cancel, &token, executor.execute_stored_graph(request, &mut rctx));
+    match built.await {
+        Ok(()) => Ok(count),
+        Err(ExecutorError::FlowFailed { error, .. }) => Err(anyhow!(error)),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -2938,7 +3131,8 @@ async fn process_file(
     dir_path: &Path,
     source_id: &str,
     work: &FileWork,
-    run: FileRun,
+    tentagraf: bool,
+    writes: &FileIndexWrites,
     cancel: &Arc<AtomicBool>,
 ) -> FileResult {
     // Pliki binarne, ktore umie wspolny flow (proza / office / PDF / skan /
@@ -2970,7 +3164,8 @@ async fn process_file(
             source_id,
             work,
             bytes,
-            run,
+            tentagraf,
+            writes,
             cancel,
         )
         .await;
@@ -3005,6 +3200,12 @@ async fn process_file(
         ExtractOutcome::Chunks(chunks) => chunks,
     };
 
+    let url_text=matches!(work.payload,WorkPayload::Url(_)).then(||page_text(chunks.iter().map(|c|c.text.as_str())));
+    let digest=url_text.as_deref().map(|t|crate::compliance::governance::digest(t.as_bytes())).unwrap_or_else(||work.sha256.clone());
+    let provenance=match file_provenance(core_db,router,project_pool,job_id,org_id,project_id,source_id,work,&digest,url_text.as_deref()) {
+        Ok(provenance)=>provenance,
+        Err(_)=>return FileResult::Error("source evidence unavailable".into())
+    };
     let mut vectors: Vec<Vec<f32>> = Vec::with_capacity(chunks.len());
     for batch in chunks.chunks(EMBED_BATCH) {
         if cancel.load(Ordering::Relaxed)
@@ -3014,7 +3215,7 @@ async fn process_file(
             return FileResult::Cancelled;
         }
         let texts: Vec<String> = batch.iter().map(|c| c.text.clone()).collect();
-        match embed_texts(router, texts).await {
+        match embed_texts(router, texts, provenance.clone()).await {
             Ok(mut vecs) => vectors.append(&mut vecs),
             Err(e) => return model_call_failure(format!("{e:#}")),
         }
@@ -3022,91 +3223,76 @@ async fn process_file(
 
     // Shared with the blocking store task; TentaGraf reads them afterwards.
     let chunks = Arc::new(chunks);
+    let Some(input) = provenance.lineage.as_ref().and_then(|line|line.inputs.first()).cloned() else {
+        return FileResult::Error("unbound source for indexed passages".into());
+    };
     let vectors = Arc::new(vectors);
-    // A TentaGraf build of an indexed file writes the dense index again only
-    // when the stored fragments are not the ones this file produces today.
-    let dense_current = run.graph_only && {
+    let store_result = {
         let core_db = core_db.clone();
+        let project_pool = project_pool.clone();
+        let job_id = job_id.to_string();
+        let persist_cancel = cancel.clone();
         let org_id = org_id.to_string();
         let project_id = project_id.to_string();
+        let dir = dir_path.to_path_buf();
+        let src = source_id.to_string();
         let file_id = work.file_id.clone();
-        let expected: Vec<(u64, String, Vec<f32>)> = chunks
-            .iter()
-            .zip(vectors.iter())
-            .map(|(c, v)| (c.index, c.text.clone(), v.clone()))
-            .collect();
-        tokio::task::spawn_blocking(move || {
-            stored_chunks_match(&core_db, &org_id, &project_id, &file_id, &expected)
+        let path = work.path.clone();
+        let writes = writes.clone();
+        let chunks = chunks.clone();
+        let vectors = vectors.clone();
+        match tokio::task::spawn_blocking(move || {
+            if persist_cancel.load(Ordering::Relaxed)
+                || require_ingest_access(&project_pool, &org_id, &project_id, &job_id).is_err()
+            {
+                persist_cancel.store(true, Ordering::Relaxed);
+                return Err(anyhow!("ingest cancelled before vector persistence"));
+            }
+            writes.begin()?;
+            store_chunks_blocking(
+                &core_db,
+                &org_id,
+                &project_id,
+                &dir,
+                &src,
+                &file_id,
+                &path,
+                &chunks,
+                &vectors,
+            )
         })
         .await
-        .unwrap_or(Ok(false))
-        .unwrap_or(false)
-    };
-    if !dense_current {
-        let store_result = {
-            let core_db = core_db.clone();
-            let project_pool = project_pool.clone();
-            let job_id = job_id.to_string();
-            let persist_cancel = cancel.clone();
-            let org_id = org_id.to_string();
-            let project_id = project_id.to_string();
-            let dir = dir_path.to_path_buf();
-            let src = source_id.to_string();
-            let file_id = work.file_id.clone();
-            let path = work.path.clone();
-            let chunk_count = chunks.len() as u32;
-            let chunks = chunks.clone();
-            let vectors = vectors.clone();
-            match tokio::task::spawn_blocking(move || {
-                if persist_cancel.load(Ordering::Relaxed)
-                    || require_ingest_access(&project_pool, &org_id, &project_id, &job_id).is_err()
-                {
-                    persist_cancel.store(true, Ordering::Relaxed);
-                    return Err(anyhow!("ingest cancelled before vector persistence"));
-                }
-                store_chunks_blocking(
-                    &core_db,
-                    &org_id,
-                    &project_id,
-                    &dir,
-                    &src,
-                    &file_id,
-                    &path,
-                    &chunks,
-                    &vectors,
-                )
-                .map(|_| chunk_count)
-            })
-            .await
-            {
-                Ok(r) => r,
-                Err(_) => Err(anyhow!("vector store task panicked")),
-            }
-        };
-        match store_result {
-            Ok(_) => {}
-            Err(_) if cancel.load(Ordering::Relaxed) => return FileResult::Cancelled,
-            Err(e) => return FileResult::Error(e.to_string()),
+        {
+            Ok(r) => r,
+            Err(_) => Err(anyhow!("vector store task panicked")),
         }
+    };
+    match store_result {
+        Ok(()) => {}
+        Err(_) if cancel.load(Ordering::Relaxed) => return FileResult::Cancelled,
+        Err(e) => return FileResult::Error(e.to_string()),
+    }
+    let indexed = {
+        let chunks = chunks.clone();
+        let db = core_db.clone();
+        let org = org_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            crate::compliance::governance::passages::index(&db,&org,&input,
+                chunks.iter().map(|chunk|(chunk.index,chunk.text.as_str())))
+        }).await
+    };
+    if !matches!(indexed, Ok(Ok(()))) {
+        return FileResult::Error("unable to bind indexed passages".into());
     }
     let count = chunks.len() as u32;
-    // Fragments written again leave the graph row of the previous text behind
-    // unless this run builds the graph anew; every exit below that does not
-    // end in a successful build takes that row out first.
-    let dense_written = !dense_current;
-    if !run.tentagraf {
-        if dense_written {
-            super::tentagraf::withdraw_stale_graph(project_pool, project_id, &work.file_id).await;
-        }
-        return stored_file(count, false, None);
+    writes.finish(count);
+    if !tentagraf {
+        return stored_file(count, None);
     }
     if cancel.load(Ordering::Relaxed)
         || require_ingest_access(project_pool, org_id, project_id, job_id).is_err()
     {
         cancel.store(true, Ordering::Relaxed);
-        if dense_written {
-            super::tentagraf::withdraw_stale_graph(project_pool, project_id, &work.file_id).await;
-        }
         return FileResult::Cancelled;
     }
     let kind = match work.payload {
@@ -3127,23 +3313,18 @@ async fn process_file(
         core_db,
         router,
         project_pool,
-        org_id,
+        provenance,
         project_id,
         model_hint.as_deref(),
         &work.file_id,
         kind,
         &fragments,
+        None,
     )
     .await
     .err()
     .map(|e| format!("TentaGraf: {e:#}"));
-    if graph.is_some() && dense_written {
-        super::tentagraf::withdraw_stale_graph(project_pool, project_id, &work.file_id).await;
-    }
-    if cancel.load(Ordering::Relaxed) {
-        return FileResult::Cancelled;
-    }
-    stored_file(count, run.graph_only && dense_written, graph)
+    stored_file(count, graph)
 }
 
 #[cfg(test)]
@@ -3188,6 +3369,8 @@ pub(crate) mod access_test_support {
                         Err(error) => panic!("model accept: {error}"),
                     }
                 };
+                // macOS hands the listener's non-blocking mode on to the socket.
+                socket.set_nonblocking(false).expect("blocking socket");
                 socket
                     .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                     .expect("read timeout");
@@ -3267,6 +3450,8 @@ pub(crate) mod access_test_support {
         }
     }
 
+    /// A model container of this node, set up the way data protection lets text through: on
+    /// loopback, with the version an administrator bound to it.
     pub fn advertise_model(state: &Arc<AppState>, category: &str, model: &str, endpoint: &str) {
         use crate::config::{ConnectionType, ServiceBackend};
         use crate::services::backend::client::BackendClient;
@@ -3275,7 +3460,7 @@ pub(crate) mod access_test_support {
         use crate::services_repo::services::{DeployMethod, NewService, ServiceStatus};
         let mut service = NewService::minimal(
             "project-access-test",
-            DeployMethod::External,
+            DeployMethod::Docker,
             Transport::HttpDirect,
         );
         service.category = category.into();
@@ -3298,6 +3483,17 @@ pub(crate) mod access_test_support {
                 },
             )
             .expect("service model");
+            conn.execute(
+                "INSERT INTO compliance_model_versions
+                   (org_id, service_id, model_id, model_version, source, actor_id, updated_at)
+                 VALUES (?1, ?2, ?3, 'v1', 'provider', 'admin', '2026-01-01')",
+                rusqlite::params![
+                    crate::services::org::DEFAULT_ORG_ID,
+                    service_id.to_string(),
+                    model
+                ],
+            )
+            .expect("model version");
             service_id
         };
         let node_id = state.local_node_id.to_string();
@@ -3399,6 +3595,7 @@ pub(crate) mod access_test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::org::DEFAULT_ORG_ID;
 
     /// Publishes ONE process-wide queue for the whole test binary, exactly as
     /// startup does - `start_job`, `signal_cancel` and `recover_orphaned_jobs`
@@ -3438,7 +3635,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("files")).expect("project dir");
         repository::create_project(
             &project_id,
-            "org-1",
+            DEFAULT_ORG_ID,
             &format!("Projekt {project_id}"),
             "",
             "knowledge",
@@ -3481,7 +3678,7 @@ mod tests {
             core_db: state.db.clone(),
             router: state.router.clone(),
             project_pool: pool,
-            org_id: "org-1".to_string(),
+            org_id: DEFAULT_ORG_ID.to_string(),
             project_id: project_id.to_string(),
             dir_path: dir.to_path_buf(),
             source_id: "src-1".to_string(),
@@ -3553,6 +3750,244 @@ mod tests {
         {
             ingest_jobs::finish(&queue, &job).expect("drain finish");
         }
+    }
+
+    /// "Retry failed" on the graph used to read its files again. It must not, not even where the
+    /// index proves nothing about its fragments: such a file gets no graph and stays searchable,
+    /// and the end of the job does not hide what is wrong with the other files of its source.
+    #[test]
+    fn a_graph_build_without_proven_fragments_leaves_the_file_and_its_source_as_they_were() {
+        let (_guard, queue) = exclusive_queue();
+        let state = crate::dispatch::state::AppState::for_test();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (project_id, dir, sha) = registered_project(tmp.path());
+        let build = || {
+            let job_id = format!("job-{}", uuid::Uuid::new_v4());
+            let mut task = queued_task(&state, &project_id, &dir, &sha, &job_id, "indexed.rs");
+            task.mode = JobMode::TentaGrafBuild;
+            (job_id, task)
+        };
+        let ((first, first_task), (second, second_task)) = (build(), build());
+        let pool = first_task.project_pool.clone();
+        let file = first_task.files[0].file_id.clone();
+        let unread = repository::upsert_source_file(&pool, "src-1", "b.rs", &sha, 0, "text/x-rust")
+            .expect("unread file");
+        repository::create_ingest_job(&pool, "earlier", "src-1", 2, "tester").expect("job row");
+        for (file, status, chunks) in [(&file, "ready", 3), (&unread, "error", 0)] {
+            repository::record_file_progress(&pool, "earlier", file, status, "", chunks, true)
+                .expect("earlier ingest");
+        }
+        repository::finish_ingest_job(&pool, "earlier", "failed", "").expect("earlier end");
+
+        let row = || {
+            let file = repository::get_source_file(&pool, &file)
+                .expect("read")
+                .expect("file");
+            (file.status, file.error, file.chunk_count, file.reading_id)
+        };
+        let source = || {
+            let source = repository::get_source(&pool, "src-1")
+                .expect("read")
+                .expect("source");
+            (source.status, source.error)
+        };
+        let before = row();
+
+        start_job(first_task);
+        let claimed = ingest_jobs::claim(&queue, ingest_jobs::QUEUE_PROJECT_STUDIO)
+            .expect("claim")
+            .expect("queued build");
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(run_claimed(claimed));
+        let job = repository::get_ingest_job(&pool, &first)
+            .expect("read")
+            .expect("job");
+        assert_eq!(
+            (job.status.as_str(), job.error.as_str()),
+            ("failed", "TentaGraf failed for 1 of 1 file(s)")
+        );
+        assert_eq!(row(), before);
+        let graph_error: String = pool
+            .read()
+            .expect("project db")
+            .query_row(
+                "SELECT error FROM tg_documents WHERE doc_id = ?1",
+                [&file],
+                |row| row.get(0),
+            )
+            .expect("recorded graph");
+        assert!(
+            graph_error.starts_with("source evidence unavailable"),
+            "the original is there, but nobody asked to read it: {graph_error}"
+        );
+        assert_eq!(
+            source(),
+            ("indexing".into(), String::new()),
+            "the second build is waiting"
+        );
+
+        start_job(second_task);
+        assert!(signal_cancel(&second));
+        assert_eq!(row(), before);
+        let problem = "1 of 2 file(s) failed; TentaGraf failed for 1 of 2 file(s)";
+        assert_eq!(source(), ("error".into(), problem.into()));
+    }
+
+    /// The graph of an indexed file failed. Building it again takes the stored fragments and
+    /// their vectors, so the original may be gone, and nothing passes for them: neither the text
+    /// of another reading, nor vectors of another model, nor the word of someone without access.
+    #[tokio::test]
+    async fn a_failed_graph_is_built_again_from_the_proven_fragments_of_the_index_alone() {
+        use super::super::{models::SourceFileRecord, tentagraf as graph};
+        use crate::compliance::governance::{catalog, passages};
+        use crate::services::tentagraf::{
+            write_gate, BuildSettings, DocumentInput, FragmentInput, FragmentOpenIe, TextEmbedder,
+        };
+        use crate::services::vector::doc_vectors::ref_id_for;
+
+        struct Embeddings([f32; 3]);
+        #[async_trait::async_trait]
+        impl TextEmbedder for Embeddings {
+            async fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>> {
+                Ok(vec![self.0.to_vec(); texts.len()])
+            }
+        }
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let core = crate::db::init(Path::new(":memory:")).expect("core db");
+        let (project, dir, sha) = registered_project(tmp.path());
+        let pool = super::super::project_db::open(&project).expect("project db");
+        let file = repository::upsert_source_file(&pool, "src-1", "a.rs", &sha, 0, "text/x-rust")
+            .expect("file row");
+        for (job, initiator) in [("index", "tester"), ("build", "tester"), ("foreign", "stranger")] {
+            repository::create_ingest_job(&pool, job, "src-1", 1, initiator).expect("job row");
+        }
+        let store = |texts: [&str; 2]| {
+            let chunks: Vec<_> = (0..)
+                .zip(texts)
+                .map(|(index, text)| ChunkText {
+                    index,
+                    text: text.to_string(),
+                    location: String::new(),
+                })
+                .collect();
+            let vectors = [vec![1.0, 0.0, 0.0], vec![0.0, 1.0, 0.0]];
+            store_chunks_blocking(
+                &core,
+                DEFAULT_ORG_ID,
+                &project,
+                &dir,
+                "src-1",
+                &file,
+                "a.rs",
+                &chunks,
+                &vectors,
+            )
+            .expect("stored fragments");
+        };
+        let texts = ["fn first() {}", "fn second() {}"];
+        store(texts);
+        let version = catalog::register(
+            &core,
+            DEFAULT_ORG_ID,
+            catalog::Source {
+                kind: "project_file",
+                namespace: &project,
+                native_id: &file,
+                name: "a.rs",
+                owner: None,
+                source_version: &sha,
+                digest: &sha,
+                manifest: &serde_json::json!({}),
+            },
+        )
+        .expect("catalogued version");
+        passages::index(&core, DEFAULT_ORG_ID, &version, (0..).zip(texts)).expect("evidence");
+        repository::record_file_progress(&pool, "index", &file, "ready", "", 2, true)
+            .expect("indexed");
+        graph::mark_file_failed(&pool, &project, &file, "the answer was no JSON", false)
+            .await
+            .expect("failed graph");
+        std::fs::remove_file(dir.join("files").join(&sha)).expect("the original is gone");
+
+        let row = || {
+            repository::get_source_file(&pool, &file)
+                .expect("read")
+                .expect("file")
+        };
+        let read = |file: &SourceFileRecord| {
+            let vectors = crate::services::vector_namespace_manager(&core);
+            indexed_fragments(&core, vectors, DEFAULT_ORG_ID, &project, file, false)
+        };
+        let build = |job: &str, file: SourceFileRecord, model: [f32; 3]| {
+            let stored = read(&file).expect("proven fragments");
+            assert_eq!(stored.version.version_id, version.version_id);
+            let fragments = stored
+                .fragments
+                .into_iter()
+                .zip(stored.vectors)
+                .map(|((chunk_index, text), embedding)| FragmentInput {
+                    chunk_index,
+                    ref_id: ref_id_for(&file.file_id, chunk_index as u64),
+                    text,
+                    embedding,
+                    openie: FragmentOpenIe::NotApplicable,
+                })
+                .collect();
+            let document = DocumentInput {
+                doc_id: file.file_id.clone(),
+                embedding: graph::embedding_identity(),
+                fragments,
+            };
+            let reading = Reading {
+                pool: pool.clone(),
+                org: DEFAULT_ORG_ID.to_string(),
+                project: project.clone(),
+                file,
+                job: repository::get_ingest_job(&pool, job)
+                    .expect("read")
+                    .expect("job"),
+            };
+            async move {
+                let gate = write_gate(&reading.project).await;
+                let settings = BuildSettings::default();
+                graph::build_stored(&reading, &gate, document, &Embeddings(model), &settings)
+                    .await
+                    .map(|report| report.passages)
+                    .map_err(|error| format!("{error:#}"))
+            }
+        };
+        let graph = || -> String {
+            pool.read()
+                .expect("project db")
+                .query_row("SELECT status FROM tg_documents", [], |row| row.get(0))
+                .expect("graph row")
+        };
+        let (same_model, other_model) = ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let indexed = row();
+
+        for (job, model, reason) in [
+            ("build", other_model, "do not come from the model"),
+            ("foreign", same_model, "access revoked"),
+        ] {
+            let refused = build(job, row(), model).await.expect_err("no graph");
+            assert!(refused.contains(reason), "{refused}");
+            assert_eq!(graph(), "failed");
+        }
+        assert_eq!(build("build", row(), same_model).await, Ok(2));
+        assert_eq!(graph(), "ready");
+        assert_eq!(row().reading_id, indexed.reading_id, "nothing was read again");
+        assert_eq!(row().updated_at, indexed.updated_at);
+
+        repository::record_file_progress(&pool, "index", &file, "ready", "", 2, true)
+            .expect("indexed again");
+        let late = build("build", indexed, same_model).await.expect_err("an earlier reading");
+        assert!(late.contains("source version changed"), "{late}");
+        store(["fn first() {}", "fn third() {}"]);
+        assert!(matches!(read(&row()), Err(IndexedTextError::Unproven)));
     }
 
     fn sequence_chunk<'a>(

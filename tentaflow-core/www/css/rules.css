@@ -1,16 +1,18 @@
 /* =============================================================================
  * File: css/rules.css
- * Description: Rules screen - the voice pipeline strip, the rules list beside
+ * Description: Rules screen - the strip of where the rules act, the rules list beside
  * its tester, the tester's microphone and rewrite marks, and the rule editor.
  * Table cells live in rules-cells.css (shadow-scoped).
  * ========================================================================== */
 
-/* Where the rules act: mic -> STT -> corrections -> PII -> model -> reading -> voice */
+/* Where the rules act: the voice path, or the blocks around the PII filter of a flow. */
 .rules-pipe {
-  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 8px 6px; flex-wrap: wrap;
   background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 10px 14px; margin-bottom: 16px; font-size: 11.5px; color: var(--text-3);
 }
+/* The arrow wraps together with the step it leads to, so none is left at the end of a line. */
+.rules-stage { display: inline-flex; align-items: center; gap: 6px; }
 .rules-step {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 14px;
   border: 1px solid var(--border); background: var(--bg-3); color: var(--text-2); font-weight: 600;
@@ -21,7 +23,7 @@
 .rules-step--rule.is-on {
   border-style: solid; border-color: var(--accent-1); background: var(--accent-glow); color: var(--text);
 }
-.rules-pipe-arrow { display: inline-flex; opacity: .5; }
+.rules-pipe-arrow { display: inline-flex; opacity: .7; }
 .rules-pipe-arrow .icon { width: 12px; height: 12px; }
 
 .rules-tabs { margin-bottom: 14px; }
@@ -30,20 +32,22 @@
   display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start;
 }
 .rules-list { min-width: 0; }
-.rules-toolbar { margin-bottom: 12px; flex-wrap: nowrap; }
-.rules-toolbar tf-searchbox { flex: 1 1 180px; min-width: 140px; max-width: 260px; }
-.rules-toolbar tf-select { flex: 0 1 150px; width: auto; min-width: 110px; }
-.rules-toolbar tf-button { flex: none; }
+.rules-about { margin-bottom: 12px; }
+.rules-toolbar { margin-bottom: 12px; }
+.rules-toolbar tf-searchbox { flex: 4 1 140px; max-width: 260px; }
+.rules-toolbar tf-select { flex: 1 1 130px; width: auto; min-width: 130px; max-width: 150px; }
+.rules-toolbar tf-button { flex: none; margin-left: auto; }
 
 .rules-card { padding: 0; overflow: hidden; margin-bottom: 0; }
-.rules-row-actions { display: inline-flex; gap: 2px; }
+/* `space-between` puts the note at the right end of the counts, and at the left under them where both do not fit. */
 .rules-footer {
-  display: flex; gap: 14px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--border);
+  display: flex; justify-content: space-between; gap: 6px 14px; flex-wrap: wrap;
+  padding: 10px 14px; border-top: 1px solid var(--border);
   font-size: 11.5px; color: var(--text-3);
 }
-.rules-footer span { white-space: nowrap; }
+.rules-footer-counts { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.rules-footer-counts span { white-space: nowrap; }
 .rules-footer b { color: var(--text-2); }
-.rules-footer .rules-footer-note { white-space: normal; margin-left: auto; text-align: right; }
 
 /* Tester */
 .rules-tester { position: sticky; top: 0; min-width: 0; }
@@ -159,6 +163,11 @@
 }
 @media (max-width: 640px) {
   .rules-form-row { grid-template-columns: 1fr; }
-  .rules-toolbar { flex-wrap: wrap; }
-  .rules-toolbar tf-searchbox { max-width: none; }
+  .rules-field .tf-segmented { flex-wrap: wrap; border-radius: 14px; }
+  /* The search takes a row of its own; the filters and the button fill the rows under it. */
+  .rules-toolbar { gap: 10px; }
+  .rules-toolbar tf-searchbox { flex-basis: 100%; max-width: none; }
+  .rules-toolbar tf-select { max-width: none; }
+  .rules-toolbar tf-button { flex: 1 0 auto; }
+  .rules-toolbar tf-button .tf-btn { width: 100%; justify-content: center; }
 }

@@ -15,6 +15,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import * as ManifestStore from '/js/modules/catalog/manifest-store.js';
+import { engineName, methodName, serviceName } from '/js/modules/catalog/deploy-labels.js';
 import { limitRefusal, limitsDelta, initialValues, limitsEditable, limitsAfterSave, limitsFromService, readLimits, renderLimitsSection, savePlan, showLimitProblems, validateLimits } from '/js/modules/services-limits.js';
 
 // True when the engine is served by CUDA vLLM (manifest backend="vllm", not the
@@ -209,7 +210,7 @@ async function openExternalModelPicker(svc, opts = {}) {
   overlay.innerHTML = `
     <div class="modal-shell">
       <div class="modal-head">
-        <h2>${escapeHtml(svc.displayName || svc.engineId)} - ${escapeHtml(I18n.t('external.select_models'))}</h2>
+        <h2>${escapeHtml(serviceName(svc))} - ${escapeHtml(I18n.t('external.select_models'))}</h2>
         <button class="modal-x" data-close aria-label="${escapeAttr(I18n.t('services_edit.close'))}">×</button>
       </div>
       <div class="modal-body">
@@ -703,7 +704,8 @@ function renderShell(svc, engineId, cfg, isVllm, initialPresetId, initialModelRe
   const status = (svc.status || '').toLowerCase();
   const isStarting = status === 'starting';
   const dotCls = status === 'running' ? 'ok' : (status === 'failed' ? '' : 'warn');
-  const headMeta = `#${svc.id} · ${svc.endpointUrl ? svc.endpointUrl.replace(/^https?:\/\/[^/]*/, '') : ''} · ${svc.status}`;
+  const headMeta = [svc.endpointUrl?.replace(/^https?:\/\/[^/]*/, ''), I18n.t(`services.status.${status || 'none'}`)]
+    .filter(Boolean).join(' · ');
   const restartWarn = isStarting || status === 'running' || status === 'degraded';
   const tk = (k) => I18n.t(`services_edit.${k}`);
 
@@ -711,13 +713,13 @@ function renderShell(svc, engineId, cfg, isVllm, initialPresetId, initialModelRe
     <div class="modal-shell" style="margin-top:5vh;">
       <div class="modal-head">
         <div class="dot ${dotCls}"></div>
-        <h3>${escapeHtml(tk('title'))}: ${escapeHtml(svc.displayName || engineId)}</h3>
+        <h3>${escapeHtml(tk('title'))}: ${escapeHtml(serviceName(svc))}</h3>
         <span class="head-meta">${escapeHtml(headMeta)}</span>
         <button class="btn ghost" data-close style="padding:4px 10px;min-height:0;font-size:18px;" title="${escapeAttr(tk('close'))}">×</button>
       </div>
       <div class="modal-body">
         <div class="step-heading">
-          <h2>${escapeHtml(tk('subtitle').replace('{engine}', engineId))}</h2>
+          <h2>${escapeHtml(tk('subtitle').replace('{engine}', engineName(engineId)))}</h2>
           <p>${escapeHtml(tk('subtitle_desc'))}</p>
         </div>
         ${restartWarn ? `
@@ -740,8 +742,8 @@ function renderShell(svc, engineId, cfg, isVllm, initialPresetId, initialModelRe
         <div class="body-section">
           <div class="body-section-title">${escapeHtml(tk('immutable'))}</div>
           <div class="fact-list">
-            <div class="row"><span class="key">${escapeHtml(tk('immutable_engine'))}</span><span class="val">${escapeHtml(svc.engineId || '')}</span></div>
-            <div class="row"><span class="key">${escapeHtml(tk('immutable_method'))}</span><span class="val">${escapeHtml(svc.deployMethod || '')}</span></div>
+            <div class="row"><span class="key">${escapeHtml(tk('immutable_engine'))}</span><span class="val">${escapeHtml(engineName(svc.engineId))}</span></div>
+            <div class="row"><span class="key">${escapeHtml(tk('immutable_method'))}</span><span class="val">${escapeHtml(methodName(svc.deployMethod))}</span></div>
             <div class="row"><span class="key">${escapeHtml(tk('immutable_transport'))}</span><span class="val">${escapeHtml(svc.transport || '')}</span></div>
             <div class="row"><span class="key">${escapeHtml(tk('immutable_port'))}</span><span class="val">${escapeHtml(String(svc.runtimePort || ''))}</span></div>
           </div>

@@ -27,6 +27,8 @@
   color: var(--tf-text-2);
 }
 .conn-bar[hidden] { display: none; }
+/* The page of an ended session (lib/start-over.js): whatever its old code still draws stays unseen. */
+html[data-session-over] body > :not(.conn-bar) { display: none !important; }
 .conn-bar-icon {
   width: 16px;
   height: 16px;

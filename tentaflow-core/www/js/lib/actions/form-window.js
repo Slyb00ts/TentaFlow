@@ -119,8 +119,10 @@ export function openFormWindow({
   }
 
   win.addEventListener('close-request', (e) => { if (busy) e.preventDefault(); });
-  win.addEventListener('input', syncSubmit);
-  win.addEventListener('change', syncSubmit);
+  // A refusal is about what was sent; what is typed now has not been refused.
+  const edited = () => { if (!errorEl.hidden) showError(''); syncSubmit(); };
+  win.addEventListener('input', edited);
+  win.addEventListener('change', edited);
   win.addEventListener('click', (e) => {
     const extra = extras.find((x) => x.id === e.target.closest('[data-extra]')?.dataset.extra);
     if (extra && !busy) {

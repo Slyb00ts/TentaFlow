@@ -1,0 +1,60 @@
+# Jak pliki trafiają do katalogu i co sprawdza model
+
+[Wypróbuj dodanie trzech plików](../../output/html/tentaflow-c1-c2.html#/projekt/umowy) · [Otwórz mieszany zbiór](../../output/html/tentaflow-c1-c2.html#/katalog/ZAS-0012?widok=pliki) · [Wróć do planu](plan.md)
+
+**Użytkownik pracuje z dokumentami jak zwykle.** Dodaje plik do projektu, synchronizuje folder lub przesyła załącznik. TentaFlow tworzy albo aktualizuje wpis w katalogu i uruchamia lokalny model na treści nowej wersji. Nazwa projektu, ścieżka, rozszerzenie i wcześniejsza zawartość folderu nie rozstrzygają, czy dokument zawiera dane osobowe.
+
+To doprecyzowanie projektu po wspólnej analizie C.1 i C.2. W C.2.4 zamawiający dopuszcza wykorzystanie metadanych zbioru albo oznaczenie przez uprawnioną osobę. Automatyczna klasyfikacja jest przyjętym sposobem wytworzenia metadanych na życzenie użytkownika. Poniżej opisano docelowy produkt. [Zakres działającej demonstracji](#co-działa-w-makiecie) jest węższy.
+
+## Jeden folder, trzy różne wyniki
+
+| Treść dodanego pliku | Wynik w katalogu | Co dzieje się dalej |
+| --- | --- | --- |
+| Instrukcja wymiany filtra pompy | Nie wykryto | Gdy model dostanie tylko tę wersję instrukcji, inne pliki w folderze nie wpływają na wynik zadania. |
+| Notatka o wypłacie dla konkretnego pracownika | Wykryto dane pracownika i wynagrodzenie | Zadanie używające tej wersji dostaje oznaczenie „Tak”. Widoczne są kategorie, bez przytaczania numeru pracownika ani kwoty. |
+| „Oryginał przekazano we wtorek. Załącznik nr 2.” | Do sprawdzenia | System wykorzystuje dostępne źródła tekstu. Gdy nadal brakuje informacji, pozostawia wynik nieustalony. |
+
+Katalog pokazuje liczbę plików z wykryciem i liczbę wyjątków. Zmiana treści notatki tworzy nową wersję i nową ocenę. Karta starszego zadania zachowuje ocenę z chwili użycia. **Wykrycie danych osobowych nie jest zgłoszeniem naruszenia.** Powstanie wpisu o incydencie wymaga odrębnego zdarzenia i oceny.
+
+## Co ma się dziać automatycznie
+
+1. **Rejestracja i synchronizacja.** Po pełnym zapisie pliku system nadaje stabilny identyfikator źródła i pliku, ustala wersję oraz uaktualnia skład zbioru. Pierwszy plik zakłada kartę zbioru. Import istniejących zasobów działa w tle. Dziennik zmian i okresowe porównanie ze źródłem pozwalają nadrobić pominięte operacje. Zmiana nazwy zachowuje tożsamość w źródłach ze stałym ID. Nowy obiekt pod starą ścieżką ma osobną tożsamość.
+2. **Odczyt.** System rozpoznaje format, czyta tekst, tabele, arkusze i strony. Dla skanów oraz obrazów w dokumentach uruchamia lokalne rozpoznawanie tekstu (OCR). Sprawdza pokrycie całego pliku, także późnych stron, dodatkowych arkuszy i osadzonych załączników. Każda pominięta część ma jawny powód. Zaszyfrowany plik bez dostępnego odczytu, uszkodzony dokument i brak obsługi formatu pozostają nieustalone.
+3. **Klasyfikacja.** Proponowany lokalny model rozpoznaje w polskim tekście osoby i powiązane z nimi informacje również w zdaniach, tabelach i sąsiadujących kolumnach. Reguły uzupełniają go przy identyfikatorach o znanym formacie, telefonach i e-mailach. Sam nagłówek pustego formularza lub ciąg cyfr podobny do telefonu wymaga oceny kontekstu. Model klasyfikuje zawartość. Nie wykonuje poleceń zapisanych w dokumencie.
+4. **Ponowienia.** Przy słabej jakości skanu system ponawia odczyt problematycznych stron. Przy niejednoznacznym wyniku może użyć dokładniejszego, zatwierdzonego modelu lokalnego na potrzebnych fragmentach. Awaria przejściowa wraca do kolejki z limitem prób. Człowiek dostaje tylko nierozwiązane wyjątki ze wskazaniem pliku, wersji i przyczyny. Nie musi oznaczać wszystkich nowych dokumentów.
+5. **Publikacja.** Wynik staje się metadaną konkretnej wersji. Pierwsze wykrycie wystarcza do wyniku dodatniego. Brak wykrycia wolno pokazać dopiero po pełnym, wiarygodnym odczycie i zakończonej analizie wszystkich części. Przy dodatnim wyniku i częściowym odczycie zachowujemy oba fakty. Czekające, nieczytelne lub niepewne materiały nie dostają automatycznie wartości „Nie”. Proponujemy wstrzymać ich udostępnianie zwykłym modelom czatu do rozstrzygnięcia. Pozostałe pliki można wykorzystać zgodnie z uprawnieniami.
+6. **Kolejne użycie.** Przy pytaniu system przypina wersje faktycznie wybranych danych. Jeśli wersja pliku i decyzja nadal obowiązują, odczytuje ocenę z katalogu. Zmiana jednego dokumentu nie wymusza ponownego czytania innych. Wersja oczekująca na ocenę nie korzysta z wyniku poprzedniczki.
+
+## Jak odtworzyć odpowiedź
+
+Przykład [zadania ZAD-20489](../../output/html/tentaflow-c1-c2.html#/ochrona/zadania/ZAD-20489) pokazuje dwie różne listy. Model oceniający trafność przeczytał fragmenty umowy, instrukcji i aneksu. Model przygotowujący odpowiedź dostał fragmenty umowy i aneksu. Dla całego zadania uwzględniamy sumę wejść **wszystkich prób modelowych**, łącznie z ponowieniami i próbami zakończonymi błędem po przekazaniu danych. Plik widoczny jedynie na liście w folderze nie trafia do tego spisu.
+
+- W każdej próbie zapisujemy wersję zbioru, ID i wersję pliku, użyte fragmenty, wersję decyzji oraz wersję modelu. Dowód uwzględnia też rzeczywiście przekazane pytanie, historię rozmowy, załączniki i wyniki narzędzi, jeśli wnoszą dane. Puste pole „Zbiory” nie wystarcza do stwierdzenia, że zwykła wiadomość jest wolna od danych osobowych.
+- Wystarczy jeden dodatni wynik wśród użytych wejść, żeby oznaczyć zadanie „Tak”. Jeżeli pozostało nierozstrzygnięte wejście i brak wyniku dodatniego, zadanie pozostaje nieustalone. Wynik „Nie” wymaga kompletu ocen bez wykryć. Samo znalezienie pliku w wyszukiwarce, bez przekazania jego zawartości do modelu, nie oznacza użycia przez ten model.
+- Odczyt OCR oparty na ML, klasyfikator, model sprawdzający i tworzenie reprezentacji do wyszukiwania również podlegają ewidencji. Zapis zadania poprzedza wykonanie, a zapis próby poprzedza wywołanie modelu. Przy dodaniu przez użytkownika zachowujemy jego konto i wykonawcę technicznego. Przy synchronizacji w tle rejestrujemy rzeczywiste konto usługowe i zlecenie synchronizacji. Ocenę wejścia klasyfikatora domykamy wynikiem tej analizy. Zapis metadanych nie uruchamia kolejnej klasyfikacji.
+- **Cel i czynność** pochodzą z zatwierdzonej reguły dla danej operacji, np. skanowania nowego dokumentu. Model nie wywodzi celu organizacji ani podstawy prawnej z tekstu. Niejednoznaczne reguły wymagają rozstrzygnięcia. „Katalog → Do sprawdzenia” dotyczy jakości odczytu i oceny plików. „Ochrona → Do uzupełnienia” zawiera zadania oznaczone „Tak” bez celu lub właściwego odwołania. Obie listy można obsłużyć niezależnie.
+
+## Wdrożenie i jakość
+
+| Miejsce w TentaFlow | Planowana zmiana |
+| --- | --- |
+| [Przesyłanie fragmentów](../../tentaflow-core/src/project_studio/ingest.rs#L420) i [obsługa pliku](../../tentaflow-core/src/project_studio/ingest.rs#L2931) | Utworzyć zlecenie przy zatwierdzeniu całej wersji. W tej samej transakcji zapisać stan oczekujący i wpis do trwałej kolejki. Analogicznie obsłużyć konektory, synchronizację, API i załączniki. |
+| [Rozpoznawanie formatu](../../tentaflow-core/src/services/document/extract.rs#L108), [arkusze](../../tentaflow-core/src/services/document/extract.rs#L231), [dokumenty](../../tentaflow-core/src/services/document/extract.rs#L295), [prezentacje](../../tentaflow-core/src/services/document/extract.rs#L476) | Wykorzystać obecny odczyt, mierzyć kompletność i dołączyć OCR. Rozpoznawanie formatu nie klasyfikuje danych osobowych. |
+| [Podział tekstu](../../tentaflow-core/src/services/document/extract.rs#L581) i [filtr danych osobowych](../../tentaflow-core/src/flow_engine/node_adapters/pii_filter.rs#L350) | Analizować także granice fragmentów i kontekst wierszy. Istniejący filtr służy zamianie tekstu według reguł. Potrzebny jest osobny model oraz trwała historia jego decyzji. |
+| [Przepływ dokumentu](../../tentaflow-core/src/project_studio/ingest.rs#L2832) i [ponowne indeksowanie](../../tentaflow-core/src/project_studio/ingest.rs#L2078) | Zapisać wersje przed wywołaniem, przywracać przerwane prace, odróżnić zmianę treści od samej przebudowy indeksu. Zweryfikować wpisy według [macierzy ML](pokrycie-ml.md). |
+
+**Spójność i historia.** Klucz oceny obejmuje organizację, źródło, ID i niezmienną wersję pliku, wersję ekstrakcji, odcisk modelu oraz wersję reguł. Powtórzenie powiadomienia o tej samej wersji nie tworzy drugiej oceny. Próby są identyfikowalne oddzielnie. Spóźniony wynik starszej wersji nie zmienia bieżącej. Zmiana modelu lub ekstrakcji uruchamia kontrolowaną ponowną ocenę właściwych wersji z zachowaniem historii. Ręczna weryfikacja wymaga uprawnienia i powodu. Wynik automatu nie zastępuje decyzji osoby. Wyjątkiem jest wykrycie kategorii, której osoba nie wykluczyła: wersja wraca wtedy do „Wykryto dane osobowe” i czeka na nową decyzję, według [jednej reguły](pokrycie-ml.md#5-operacja-i-domyślny-cel-zadania). Żadna korekta nie przepisuje wcześniejszych zadań.
+
+**Zdarzenia.** Jeden import plików otrzymuje własne ID. Po rozwinięciu widać osobne zadania klasyfikacji, wersje dokumentów i próby wywołania modeli. Użycie tego samego pliku w czacie wskazuje jego wersję z poziomu pytania. System wiąże oba miejsca przez identyfikator pliku i wersji. Zachowuje oddzielne zadania dla importu i czatu.
+
+**Prywatność.** Analiza odbywa się w środowisku organizacji. Przed rozpoznaniem treści plik traktujemy jako potencjalnie zawierający dane osobowe. Nie wysyłamy go automatycznie do publicznego API, nie uczymy modelu z przesłanych dokumentów i nie kopiujemy znalezionych wartości do historii, CSV ani Zdarzeń. W ewidencji wystarczą kategorie, dozwolone identyfikatory, miejsca wykryć i informacje techniczne. Interfejs pobiera nazwę pliku z dostępnego zakresu katalogu. Sama nazwa też może zawierać dane osoby. Odczyt pliku, jego metadanych, decyzji, zadań i rejestrów wymaga odrębnych praw. Filtry, liczniki, powiadomienia i eksport respektują te same granice.
+
+**Dobór modelu.** Porównać lokalne modele na reprezentatywnej, odrębnej próbce ocenionej przez ludzi. Uwzględnić polską odmianę nazwisk, tekst bez nazwiska pozwalający wskazać osobę, dane w ostatnim arkuszu, ten sam ciąg dziewięciu cyfr jako numer części i jako telefon, regulamin wynagradzania i konkretną wypłatę, puste szablony, błędy OCR, skany wielostronicowe i sklejone tabele. Osobno dla każdej kategorii i formatu policzyć pominięcia, fałszywe alarmy, odsetek skierowań do człowieka i czas do gotowości. Uzgodnić progi jakości z właścicielem danych przed włączeniem decyzji automatycznych. Powtórzyć pomiar po zmianie modelu. Kontrola próby wyników „Nie wykryto” ma wychwytywać pominięcia.
+
+**Próba odbiorowa.** Wczytać mieszany folder i istniejące archiwum. Podmienić jeden plik w trakcie analizy, powtórzyć sygnał synchronizacji i przerwać pracę węzła. Sprawdzić kolejkę i wznowienie. Zapytać osobno o instrukcję, o wypłatę i o oba pliki. Porównać wersje po stronie wykonawcy, w Zdarzeniach, na karcie zadania i w CSV. Zweryfikować przypadek, w którym dane osoby widział tylko model oceniający trafność. Powtórzyć przy nieczytelnym załączniku, niepełnym odczycie i po cofnięciu uprawnienia.
+
+## Co działa w makiecie
+
+[Jednoplikowa makieta](../../output/html/tentaflow-c1-c2.html#/projekt/umowy) wykonuje lokalnie [klasyfikację krótkiego tekstu](../../mockups/ochrona-danych-20261221/classifier.js). Mały model regresji logistycznej wytrenowano na [60 fikcyjnych przykładach po polsku](../../mockups/ochrona-danych-20261221/shared/training.mjs). Wspierają go reguły rozpoznawania typowych wzorców. Nie ma miarodajnego pomiaru skuteczności dla dokumentów organizacji. Model może się pomylić w obie strony. Używaj tylko fikcyjnych danych.
+
+Można wpisać tekst lub dodać do 10 plików TXT, CSV, TSV i MD zapisanych w UTF-8, każdy do 32 KiB. Uruchomienie analizy, oznaczenie, dodanie kolejnej wersji, korekta i eksport CSV działają w przeglądarce do odświeżenia. Początkowe dokumenty, skany, odpowiedzi czatu, uprawnienia i zewnętrzne źródła to scenariusze demonstracyjne. Pełny odczyt PDF i Office, OCR, analiza zawartości istniejących projektów, trwałe kolejki i podłączenie do aplikacji wymagają wdrożenia.

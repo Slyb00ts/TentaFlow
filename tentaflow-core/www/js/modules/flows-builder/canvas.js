@@ -7,10 +7,11 @@
 
 import { toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
-import { getNodeDisplayTitle, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
+import { getNodeDisplayTitle, getPortName, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
 import { CRITIC_CRITERIA_MAX_BYTES, DRAWING_SCALE, processCriteriaBytes, processToCanvas, canvasToProcess, processBody, cloneProcessBody, cloneProcessActivityIo, processNodeKind, processNodeConfig, processBoundaryKind, processNodeWarnings, processWarningText, processHandlerName, processBoundaryRefusals, processEscalationPathProblem, processTimeoutProblem, processRetryRefusalText, processHasTimer, processTimezoneCanonical, processTimezoneGaps, processTimezoneProblem, processTimezoneText } from './bpmn.js';
 import { CanvasView, GRID } from './canvas-view.js';
-import { dataTypeName, isGateway, isProcessCard, missingSettings } from './cards.js';
+import { isGateway, isProcessCard, missingSettings } from './cards.js';
+import { protectionProblem } from './data-protection.js';
 import { addLane, growLanes, growPool, laneAt, laneRows, moveLane, poolRows, removeLane, renameLane, resizeLane, syncLaneSteps } from './lanes.js';
 import { diagramSvg } from './canvas-image.js';
 import { outcomeConditions } from './outcomes.js';
@@ -342,12 +343,12 @@ export class FlowCanvas extends CanvasView {
       const toPort = edge.to_port || 'in';
       if (fromTpl && Array.isArray(fromTpl.outputPorts) && fromTpl.outputPorts.length > 0) {
         if (!fromTpl.outputPorts.includes(fromPort)) {
-          errors.push(I18n.t('flows_builder.invalid_port', { node_type: from.type, port: fromPort }));
+          errors.push(I18n.t('flows_builder.invalid_port', { node_type: this.nameOf(from), port: getPortName(fromPort) }));
         }
       }
       if (toTpl && Array.isArray(toTpl.inputPorts) && toTpl.inputPorts.length > 0) {
         if (!toTpl.inputPorts.includes(toPort)) {
-          errors.push(I18n.t('flows_builder.invalid_port', { node_type: to.type, port: toPort }));
+          errors.push(I18n.t('flows_builder.invalid_port', { node_type: this.nameOf(to), port: getPortName(toPort) }));
         }
       }
     }
@@ -395,6 +396,11 @@ export class FlowCanvas extends CanvasView {
       }
     }
     return errors;
+  }
+
+  /** What keeps the protection blocks from being saved, one sentence for each. */
+  protectionProblems() {
+    return this.nodes.filter((node) => node.type === 'data_protection').map((node) => protectionProblem(this.nameOf(node), node.config)).filter(Boolean);
   }
 
   // An edge saved under a port name the block no longer has goes to the port of
@@ -454,11 +460,11 @@ export class FlowCanvas extends CanvasView {
   // History
   // -------------------------------------------------------------------------
   /** Ends every change: one step of the history, a fresh drawing, a word to the screen. */
-  _changed() {
+  _changed(edit = null) {
     this._edited = true;
-    this._pushHistory();
+    this._pushHistory(edit);
     this.render();
-    this.onChange();
+    this._announce();
   }
 
   /** Ends a change that moved, added or removed something: the lanes follow the steps. */
@@ -467,11 +473,15 @@ export class FlowCanvas extends CanvasView {
     this._changed();
   }
 
-  _pushHistory() {
+  // A text is taken over while it is typed; `edit` names that visit to the field,
+  // and all of it stays one step until something else is done.
+  _pushHistory(edit = null) {
+    const goesOn = edit !== null && edit === this._openEdit;
+    this._openEdit = edit;
     // A new step cuts off what was undone before it. A process snapshot is the
     // whole model: the body being viewed is not part of the step, so an undo
     // never moves the author between bodies.
-    this.history = this.history.slice(0, this.historyIndex + 1);
+    this.history = this.history.slice(0, this.historyIndex + (goesOn ? 0 : 1));
     this.history.push(structuredClone(this.mode === 'bpmn'
       ? { processModel: this.getData() } : { nodes: this.nodes, edges: this.edges }));
     if (this.history.length > MAX_HISTORY) this.history.shift();
@@ -496,6 +506,7 @@ export class FlowCanvas extends CanvasView {
   _restoreHistory(index) {
     const forward = index > this.historyIndex;
     this.historyIndex = index;
+    this._openEdit = null;
     const snap = structuredClone(this.history[index]);
     let hidden = false;
     let settingsChanged = false;
@@ -895,7 +906,7 @@ export class FlowCanvas extends CanvasView {
     return true;
   }
 
-  updateNodeConfig(id, patch) {
+  updateNodeConfig(id, patch, edit = null) {
     if (this.readOnly) return;
     const node = this.node(id);
     if (!node) return;
@@ -919,7 +930,7 @@ export class FlowCanvas extends CanvasView {
       if (parent) this._placeNewBoundary(node, parent);
       this._geometryChanged();
     } else {
-      this._changed();
+      this._changed(edit);
     }
   }
 
@@ -1060,9 +1071,9 @@ export class FlowCanvas extends CanvasView {
   _typeRefusal(from, to, fromPort, toPort) {
     const output = this._ports(from, 'out').find((port) => port.name === fromPort);
     const input = this._ports(to, 'in').find((port) => port.name === toPort);
-    if (!output) return I18n.t('flows_builder.invalid_port', { node_type: this.nameOf(from), port: fromPort });
-    if (!input) return I18n.t('flows_builder.invalid_port', { node_type: this.nameOf(to), port: toPort });
-    return arePortTypesCompatible(output.type, input.type) ? '' : I18n.t('flows_builder.invalid_port_type', { from_type: dataTypeName(output.type), to_type: dataTypeName(input.type) });
+    if (!output) return I18n.t('flows_builder.invalid_port', { node_type: this.nameOf(from), port: getPortName(fromPort) });
+    if (!input) return I18n.t('flows_builder.invalid_port', { node_type: this.nameOf(to), port: getPortName(toPort) });
+    return arePortTypesCompatible(output.type, input.type) ? '' : I18n.t('flows_builder.invalid_port_type', { from_type: getPortName(output.type), to_type: getPortName(input.type) });
   }
 
   // Whether an arrow from→to would close a circle of arrows that go forward.

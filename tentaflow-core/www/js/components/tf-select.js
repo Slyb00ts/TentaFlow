@@ -5,6 +5,8 @@
 // Event: change with detail.value.
 // =============================================================================
 
+let hints = 0;
+
 class TfSelect extends HTMLElement {
   static get observedAttributes() {
     return ['value', 'disabled', 'name', 'label', 'prefix', 'dot', 'hint', 'wrap-selected', 'title', 'aria-label'];
@@ -142,6 +144,7 @@ class TfSelect extends HTMLElement {
     group.appendChild(wrap);
     const hint = document.createElement('span');
     hint.className = 'tf-hint';
+    hint.id = `tf-select-hint-${++hints}`;
     group.appendChild(hint);
     this.appendChild(group);
     this._hintEl = hint;
@@ -167,6 +170,8 @@ class TfSelect extends HTMLElement {
     const hintText = this.getAttribute('hint') || '';
     this._hintEl.textContent = hintText;
     this._hintEl.style.display = hintText ? '' : 'none';
+    if (hintText) this._select.setAttribute('aria-describedby', this._hintEl.id);
+    else this._select.removeAttribute('aria-describedby');
     this._wrap.classList.toggle('tf-select-wrap--wrap-selected', this.hasAttribute('wrap-selected'));
     this._updatePrefix();
     this._updateSelected();

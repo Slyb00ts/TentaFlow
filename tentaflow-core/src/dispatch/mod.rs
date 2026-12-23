@@ -36,6 +36,7 @@ pub mod bus;
 pub mod camera_admin;
 #[cfg(feature = "camera")]
 pub mod camera_detections;
+mod chat_turns;
 pub mod code_studio;
 pub mod collab;
 pub mod compliance_admin;
@@ -540,6 +541,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
         MessageBody::ChatStreamRequestBody(_) => "ChatStreamRequest",
         MessageBody::ChatStreamChunkBody(_) => "ChatStreamChunk",
         MessageBody::ChatStreamEndBody(_) => "ChatStreamEnd",
+        MessageBody::ChatTurnsRequestBody(_) => "ChatTurnsRequest",
+        MessageBody::ChatTurnsResponseBody(_) => "ChatTurnsResponse",
         MessageBody::FlowInvokeRequestBody(_) => "FlowInvokeRequest",
         MessageBody::FlowInvokeChunkBody(_) => "FlowInvokeChunk",
         MessageBody::FlowInvokeEndBody(_) => "FlowInvokeEnd",
@@ -641,6 +644,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             }
         },
         MessageBody::ComplianceAdminBody(p) => match p {
+            tentaflow_protocol::ComplianceAdminPayload::GovernanceRequest { .. } => "ComplianceGovernanceRequest",
+            tentaflow_protocol::ComplianceAdminPayload::GovernanceResponse { .. } => "ComplianceGovernanceResponse",
             tentaflow_protocol::ComplianceAdminPayload::ListDataCategoriesRequest => {
                 "ComplianceDataCategoriesListRequest"
             }
@@ -951,6 +956,12 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             }
             tentaflow_protocol::MlStudioPayload::SpeechRequest { .. } => "MlStudioSpeechRequest",
             tentaflow_protocol::MlStudioPayload::SpeechResponse { .. } => "MlStudioSpeechResponse",
+            tentaflow_protocol::MlStudioPayload::InviteCandidatesRequest { .. } => {
+                "MlStudioInviteCandidatesRequest"
+            }
+            tentaflow_protocol::MlStudioPayload::InviteCandidatesResponse { .. } => {
+                "MlStudioInviteCandidatesResponse"
+            }
             tentaflow_protocol::MlStudioPayload::OcrTrainStartResponse(_) => {
                 "MlStudioOcrTrainStartResponse"
             }
@@ -1404,8 +1415,6 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             }
             tentaflow_protocol::ContainerPayload::LogChunkBody(_) => "ContainerLogChunk",
         },
-        MessageBody::VoiceProfileListRequest => "VoiceProfileListRequest",
-        MessageBody::VoiceProfileListResponse { .. } => "VoiceProfileListResponse",
         MessageBody::RulesBody(p) => match p {
             tentaflow_protocol::RulesPayload::ListRequest => "RulesListRequest",
             tentaflow_protocol::RulesPayload::ListResponse { .. } => "RulesListResponse",
@@ -1985,6 +1994,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             tentaflow_protocol::EventsPayload::RunResponse(_) => "EventsRunResponse",
             tentaflow_protocol::EventsPayload::StepIoRequest(_) => "EventsStepIoRequest",
             tentaflow_protocol::EventsPayload::StepIoResponse(_) => "EventsStepIoResponse",
+            tentaflow_protocol::EventsPayload::TreeRequest { .. } => "EventsTreeRequest",
+            tentaflow_protocol::EventsPayload::TreeResponse { .. } => "EventsTreeResponse",
         },
         MessageBody::ModelConversionBody(p) => match p {
             tentaflow_protocol::ModelConversionPayload::StartRequest(_) => {
@@ -2180,6 +2191,16 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Ps::SourceFileDeleteResult { .. } => "ProjectStudioSourceFileDeleteResult",
                 Ps::SourceFilePreviewRequest { .. } => "ProjectStudioSourceFilePreviewRequest",
                 Ps::SourceFilePreviewResponse { .. } => "ProjectStudioSourceFilePreviewResponse",
+                Ps::SourceFileIndexedTextRequest { .. } => {
+                    "ProjectStudioSourceFileIndexedTextRequest"
+                }
+                Ps::SourceFileIndexedTextResponse { .. } => {
+                    "ProjectStudioSourceFileIndexedTextResponse"
+                }
+                Ps::SourceFileOriginalRequest { .. } => "ProjectStudioSourceFileOriginalRequest",
+                Ps::SourceFileOriginalResponse { .. } => "ProjectStudioSourceFileOriginalResponse",
+                Ps::SourceFilePageRequest { .. } => "ProjectStudioSourceFilePageRequest",
+                Ps::SourceFilePageResponse { .. } => "ProjectStudioSourceFilePageResponse",
                 Ps::KbSearchRequest { .. } => "ProjectStudioKbSearchRequest",
                 Ps::KbSearchResponse { .. } => "ProjectStudioKbSearchResponse",
                 Ps::OverviewRequest { .. } => "ProjectStudioOverviewRequest",
@@ -3506,6 +3527,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 S::ObjectVersionListResponse { .. } => "S3ObjectVersionListResponse",
                 S::ObjectHeadRequest { .. } => "S3ObjectHeadRequest",
                 S::ObjectHeadResponse { .. } => "S3ObjectHeadResponse",
+                S::ObjectOpenableRequest { .. } => "S3ObjectOpenableRequest",
+                S::ObjectOpenableResponse { .. } => "S3ObjectOpenableResponse",
                 S::ObjectPresignRequest { .. } => "S3ObjectPresignRequest",
                 S::ObjectPresignResponse { .. } => "S3ObjectPresignResponse",
                 S::ObjectDeleteRequest { .. } => "S3ObjectDeleteRequest",
@@ -3636,9 +3659,14 @@ mod wire_name_guard {
     /// Names declared on the wire that no handler anywhere implements. Each one
     /// is a wire shape somebody added and nobody built - checked by grep, not
     /// assumed - and NOT a registration anybody forgot.
+    ///
+    /// `S3BoundRequest` is no shape of its own: a bound request goes by the name
+    /// of the one inside it, and this name is left for one bound twice, which
+    /// `dispatch::s3` refuses.
     const UNIMPLEMENTED_ON_THE_WIRE: &[&str] = &[
         "MeetingWakeWordRequest",
         "ContainerLogStreamRequest",
+        "S3BoundRequest",
     ];
 
     /// Every request name this node can utter must reach a handler.
@@ -3994,6 +4022,132 @@ mod tests {
             MessageBody::Error(e) => assert_eq!(e.code, ProtocolErrorCode::NotFound),
             other => panic!("expected NotFound, got {:?}", other),
         }
+    }
+
+    /// A delegated task and the answer to it come with the sources they were made from. Their
+    /// person reads them while those are open, also in the list and in its search, and an
+    /// administrator learns only that the run was there. What a person asked for stays visible.
+    #[tokio::test]
+    async fn agent_runs_hold_back_what_was_made_from_closed_sources() {
+        use crate::compliance::governance::excerpts::tests::{project, restore, withdraw};
+        use crate::flow_engine::node_adapter::test_support::stub_ctx;
+        use crate::project_studio::citations::DocumentAccess;
+        use serde_json::{json, Value};
+        use tentaflow_protocol::{AgentRunDetailRequest, AgentRunsListRequest, AgentsPayload};
+
+        let root = tempfile::tempdir().unwrap();
+        let state = state::AppState::for_test();
+        let account = *uuid::Uuid::new_v4().as_bytes();
+        let user = uuid::Uuid::from_bytes(account).to_string();
+        let org = crate::services::org::DEFAULT_ORG_ID;
+        let source = project(root.path(), org, &user);
+        let mut run = stub_ctx();
+        run.user_id = Some(user.clone());
+        run.excerpts().quote_parts(
+            &run,
+            &[format!("project:{source}")].into(),
+            "private passage",
+            Vec::new(),
+        );
+        let grant = DocumentAccess::for_run(&run.settle, None, Some(&user))
+            .unwrap()
+            .unwrap();
+        state
+            .db
+            .write()
+            .unwrap()
+            .execute(
+                r#"INSERT INTO agent_runs (id, agent_id, parent_run_id, user_id, status, prompt,
+                       result, exit_reason, run_log, document_access) VALUES
+                   ('own', 'boss', NULL, ?1, 'completed', 'my question', 'private answer',
+                       'final_response', NULL, ?2),
+                   ('child', 'helper', 'own', ?1, 'completed', 'private task', 'private summary',
+                       'final_response', NULL, ?2),
+                   ('failed', 'helper', 'own', ?1, 'failed', 'private task', NULL,
+                       'error:private words',
+                       '[{"kind":"agent_router","routing":{"selected":"x","reason":"private"}}]',
+                       ?2),
+                   ('old', 'helper', 'own', ?1, 'completed', 'private task', 'private summary',
+                       'final_response', NULL, '{}')"#,
+                [&user, &grant],
+            )
+            .unwrap();
+        let ask = |request: AgentsPayload, ctx: &HandlerContext| {
+            let ctx = ctx.clone();
+            async move {
+                let (resp, is_err) = dispatch(&MessageBody::AgentsBody(request), &ctx).await;
+                assert!(!is_err);
+                let json = match resp {
+                    MessageBody::AgentsBody(AgentsPayload::RunDetailResponse(r)) => r.run_json,
+                    MessageBody::AgentsBody(AgentsPayload::RunsListResponse(r)) => r.runs_json,
+                    other => panic!("expected runs, got {other:?}"),
+                };
+                serde_json::from_str::<Value>(&json).unwrap()
+            }
+        };
+        // Every run by its id, first as the list has it and then as its details do.
+        let shown = |ctx: &HandlerContext| {
+            let ctx = ctx.clone();
+            async move {
+                let all = AgentsPayload::RunsListRequest(AgentRunsListRequest {
+                    agent_id: None,
+                    status: None,
+                    parent_run_id: None,
+                });
+                let mut runs = std::collections::BTreeMap::new();
+                for row in ask(all, &ctx).await.as_array().unwrap() {
+                    let run_id = row["id"].as_str().unwrap().to_owned();
+                    let detail = AgentsPayload::RunDetailRequest(AgentRunDetailRequest {
+                        run_id: run_id.clone(),
+                    });
+                    runs.insert(run_id, (row.clone(), ask(detail, &ctx).await));
+                }
+                assert_eq!(runs.len(), 4);
+                runs
+            }
+        };
+        let person = agents_ctx("user", account, state.clone());
+        let admin = agents_ctx("admin", seeded_admin_bytes(), state.clone());
+
+        let open = shown(&person).await;
+        for id in ["child", "failed"] {
+            let (row, detail) = &open[id];
+            assert_eq!(row["prompt_excerpt"], "private task");
+            assert_eq!(detail["prompt"], "private task");
+            assert!(row.get("prompt_withheld").is_none());
+        }
+        assert_eq!(open["child"].1["result"], "private summary");
+        assert_eq!(open["failed"].0["exit_reason"], "error:private words");
+        assert_eq!(open["old"].0["prompt_withheld"], "unrecorded");
+        assert_eq!(open["old"].1["result_withheld"], "unrecorded");
+
+        withdraw(&source, &user);
+        for (ctx, reason, old) in [
+            (&person, "no_access", "unrecorded"),
+            (&admin, "other_person", "other_person"),
+        ] {
+            let closed = shown(ctx).await;
+            for (id, (row, detail)) in &closed {
+                assert!(!row.to_string().contains("private"), "{id}: {row}");
+                assert!(!detail.to_string().contains("private"), "{id}: {detail}");
+                let withheld = match id.as_str() {
+                    "own" => Value::Null,
+                    "old" => json!(old),
+                    _ => json!(reason),
+                };
+                assert_eq!(row["prompt_withheld"], withheld, "{id}");
+                assert_eq!(detail["prompt_withheld"], withheld, "{id}");
+            }
+            assert_eq!(closed["own"].0["prompt_excerpt"], "my question");
+            assert_eq!(closed["own"].1["prompt"], "my question");
+            assert_eq!(closed["own"].1["result_withheld"], reason);
+            assert_eq!(closed["failed"].0["status"], "failed");
+            assert_eq!(closed["failed"].0["exit_reason"], "error");
+        }
+
+        restore(&source, &user);
+        assert_eq!(shown(&person).await["child"].1["result"], "private summary");
+        std::mem::forget(root);
     }
 
     #[tokio::test]

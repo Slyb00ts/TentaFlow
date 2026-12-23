@@ -5,10 +5,13 @@
 
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
-import { getNodeDisplayTitle, getNodeName } from '/js/modules/flows-builder/node-i18n.js';
+import { getNodeDisplayTitle, getNodeName, getPortName, settingCaption } from '/js/modules/flows-builder/node-i18n.js';
 import { nodeGroup, nodeIconId, nodeTone } from '/js/modules/flows-builder/node-visuals.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
+import { conditionRequired } from './condition.js';
+import { protectionMissing, protectionPort, protectionSources, protectionSummary } from './data-protection.js';
+import { configValueText, referenceCaption, referenceName, referenceSource } from './references.js';
 import { processBlockLabel, processBoundaryKind, processServiceKind } from './bpmn.js';
 import { ruleText } from './task-work.js';
 import { textWidth, wrapText } from './route.js';
@@ -45,7 +48,7 @@ function markUnsupported(node, ports, accepts) {
     const modality = type === 'image' || type === 'audio' ? type : 'text';
     if ((accepts ? ModelModalities.accepts(model, modality) : ModelModalities.emits(model, modality)) !== false) continue;
     port.unsupported = true;
-    port.unsupportedReason = I18n.t('flows_builder.port_unsupported', { model, modality });
+    port.unsupportedReason = I18n.t('flows_builder.port_unsupported', { model: referenceName('models', model), modality: getPortName(modality) });
   }
 }
 
@@ -77,11 +80,13 @@ export function portsForNode(node, template) {
     if (node.type === 'condition') outputs = [{ name: 'true', type: 'any' }, { name: 'false', type: 'any' }];
     else if (node.type === 'switch' || node.type === 'router') {
       const cases = nonEmpty(node.config?.cases) ?? ['case_1', 'case_2'];
-      outputs = [...cases.map((entry, index) => ({ name: typeof entry === 'string' ? entry : entry.name || `case_${index + 1}`, type: 'any' })),
+      // The author named these, so they are shown as typed.
+      outputs = [...cases.map((entry, index) => (typeof entry === 'string' ? entry : entry.name || `case_${index + 1}`)).map((name) => ({ name, type: 'any', label: name })),
         { name: 'default', type: 'any' }];
     } else if (['output', 'end', 'activity_result'].includes(node.type)) outputs = [];
     else outputs = [{ name: 'full', type: 'any' }];
   }
+  if (node.type === 'data_protection') for (const port of outputs) port.label = protectionPort(port.name);
   markUnsupported(node, inputs, true);
   markUnsupported(node, outputs, false);
   return { inputs, outputs };
@@ -97,28 +102,21 @@ export function templateSchema(template) {
 
 /** Labels of the required settings a block still lacks, in schema order. */
 export function missingSettings(node, template) {
+  if (node.type === 'data_protection') return protectionMissing(node.config);
   const schema = templateSchema(template);
-  return (schema.required || []).filter((key) => {
+  const required = node.type === 'condition' && schema.properties?.operator ? conditionRequired(node.config, schema) : schema.required ?? [];
+  return required.filter((key) => {
+    // An expression gives the value when the block runs.
+    if (Object.hasOwn(node.config?.input_mapping ?? {}, key)) return false;
     const value = node.config?.[key];
     return value === null || value === undefined || value === '';
-  }).map((key) => schema.properties?.[key]?.title || key);
+  }).map((key) => (schema.properties?.[key]?.title_key ? I18n.t(schema.properties[key].title_key) : schema.properties?.[key]?.title || key));
 }
 
 export const portTone = (type) => `var(--fb-data-${['text', 'image', 'audio', 'video', 'embedding'].includes(type) ? type : 'any'})`;
 
-/** What a port is called on the card; a name only the backend knows is shown as it is. */
-export function portName(port) {
-  const own = I18n.t(`flows_builder.port_names.${port.name}`);
-  if (own !== `flows_builder.port_names.${port.name}`) return own;
-  if (port.name !== 'in' && port.name !== 'out') return port.name;
-  return dataTypeName(port.type);
-}
-
-export function dataTypeName(type) {
-  const key = `flows_builder.data_types.${(type || 'any').toLowerCase()}`;
-  const text = I18n.t(key);
-  return text === key ? type : text;
-}
+// What a port is called on the card: one that only says "in" is told by what it takes.
+const portName = (port) => port.label ?? getPortName(['in', 'out'].includes(port.name) ? (port.type || 'any').toLowerCase() : port.name);
 
 /** Size of a step in drawing units. A process step carries its own; a block grows with its ports. */
 export function cardSize(node, template) {
@@ -150,15 +148,55 @@ const muted = (key) => `<em>${escapeHtml(I18n.t(key))}</em>`;
 
 const flagHtml = ({ text, cls = '', attrs = '' }) => `<span class="fb-flag ${cls}" ${attrs} role="img" title="${escapeAttr(text)}" aria-label="${escapeAttr(text)}">${svg('alert')}</span>`;
 
-const IDENTITY_KEYS = ['model', 'agent_name', 'agent_id', 'tool', 'query_var', 'expression', 'field'];
-const LOOKS_LIKE_ID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/iu;
+const IDENTITY_KEYS = ['tool', 'query_var', 'expression', 'field'];
+// Settings a saved flow carries for a block that does not read them: whether an answer is streamed follows
+// from the port it is wired by.
+const UNREAD_SETTINGS = { llm: ['stream'], output: ['format'] };
+// Settings of a loop are kept on the block that opens it, whatever that block is, so its own schema does not name them.
+const LOOP_SETTINGS = {
+  loop_max_iterations: { type: 'integer', title_key: 'flows_config.harness.loop_max_iterations' },
+  loop_final_pass: { type: 'boolean', title_key: 'flows_config.harness.loop_final_pass' },
+};
+const MOST_SETTINGS = 6;
+
+const isSet = (value) => !(value === null || value === undefined || value === '' || (typeof value === 'object' && !Object.keys(value).length));
+
+// The settings a block has been given, what it works with first: { source, caption, text }.
+function blockSettings(node, template) {
+  const config = node.config ?? {};
+  if (node.type === 'data_protection') return protectionSummary(config).map(([caption, text], index) => ({ source: index === 1, caption, text }));
+  const mapped = config.input_mapping ?? {};
+  const props = { ...LOOP_SETTINGS, ...templateSchema(template).properties };
+  const found = [...new Set([...Object.keys(config), ...Object.keys(mapped)])]
+    .filter((key) => !['input_mapping', 'output_mapping'].includes(key) && !UNREAD_SETTINGS[node.type]?.includes(key) && (Object.hasOwn(mapped, key) || isSet(config[key])))
+    .map((key) => {
+      const source = referenceSource(key, props[key]);
+      const text = Object.hasOwn(mapped, key) ? I18n.t('flows_builder.setting_computed')
+        : source ? [config[key]].flat().map((value) => referenceName(source, value)).join(', ') : configValueText(config[key], props[key]);
+      return { source: !!(source || props[key]?.suggest), caption: source ? referenceCaption(source, props[key]) : settingCaption(key, props[key]), text };
+    });
+  // A block without a model of its own is complete: the model comes with the run.
+  if (node.type === 'llm' && !isSet(config.model) && !Object.hasOwn(mapped, 'model')) {
+    found.unshift({ source: true, caption: settingCaption('model', props.model), text: I18n.t(config.knowledge_model ? 'flows_builder.model_from_source' : 'flows_builder.model_from_call') });
+  }
+  return found.sort((a, b) => b.source - a.source);
+}
+
+/** The lists whose names the card of a block shows. */
+export function blockSources(node, template) {
+  if (node.type === 'data_protection') return protectionSources(node.config);
+  const props = templateSchema(template).properties ?? {};
+  return Object.keys(node.config ?? {}).filter((key) => isSet(node.config[key])).map((key) => referenceSource(key, props[key])).filter(Boolean);
+}
 
 /** The second line of a block: what it uses, or what kind of block it is when its name says something else. */
-function blockDetail(node, template) {
+function blockDetail(node, template, settings) {
   const kind = getNodeName(node.type, template?.label);
   if (getNodeDisplayTitle(node, template) !== kind) return kind;
-  const used = IDENTITY_KEYS.map((key) => node.config?.[key]).find((value) => typeof value === 'string' && value && !LOOKS_LIKE_ID.test(value));
+  const used = settings.find((setting) => setting.source)?.text
+    ?? IDENTITY_KEYS.map((key) => node.config?.[key]).find((value) => typeof value === 'string' && value);
   if (used) return used;
+  if (node.type === 'data_protection') return settings[0].text;
   const group = nodeGroup(node.type, template?.category);
   return ['trigger', 'output'].includes(group) ? '' : I18n.t(`flows_palette.groups.${group}`);
 }
@@ -167,20 +205,29 @@ function portHtml(node, port, side, ports) {
   const type = (port.type || 'any').toLowerCase();
   const name = portName(port);
   // The tooltip must say why a port is dim, otherwise it reads as broken.
-  const tooltip = `${port.name === 'in' || port.name === 'out' ? '' : `${name} · `}${dataTypeName(type)}${port.unsupported ? ` - ${port.unsupportedReason}` : ''}`;
+  const tooltip = `${port.name === 'in' || port.name === 'out' ? '' : `${name} · `}${getPortName(type)}${port.unsupported ? ` - ${port.unsupportedReason}` : ''}`;
   const label = ports.length > 1 ? `<span class="fb-port-label">${escapeHtml(name)}</span>` : '';
   return `<div class="fb-port fb-port-${side}${port.unsupported ? ' fb-port-unsupported' : ''}" data-node-id="${escapeAttr(node.id)}" data-port="${escapeAttr(port.name)}" data-port-type="${escapeAttr(type)}" style="top:${portOffset(ports, port.name)}px;--fb-port:${portTone(type)}" title="${escapeAttr(tooltip)}">${side === 'in' ? '<i></i>' : ''}${label}${side === 'out' ? '<i></i>' : ''}</div>`;
+}
+
+/** The second line of a block and what it says when it is pointed at. */
+export function blockLine(node, template, busConsumer) {
+  const consumer = node.type === 'bus_consume' ? busConsumerText(busConsumer) : null;
+  if (consumer) return { text: consumer.text, about: consumer.detail };
+  const settings = blockSettings(node, template);
+  return { text: blockDetail(node, template, settings), about: settings.slice(0, MOST_SETTINGS).map((setting) => `${setting.caption}: ${setting.text}`).join('\n') };
 }
 
 export function blockHtml(node, template, { busConsumer }) {
   const { inputs, outputs } = portsForNode(node, template);
   const missing = missingSettings(node, template);
   const consumer = node.type === 'bus_consume' ? busConsumerText(busConsumer) : null;
+  const { text, about } = blockLine(node, template, busConsumer);
   const flag = missing.length ? flagHtml({ text: I18n.t('flows_builder.node_error_tooltip', { fields: missing.join(', ') }), cls: 'is-bad' })
     : consumer && ['refused', 'halted'].includes(consumer.state) ? flagHtml({ text: consumer.detail || consumer.text }) : '';
   return `<span class="fb-node-ico">${svg(nodeIconId(node.type, template?.icon, template?.category))}</span>
     <b class="fb-node-title">${escapeHtml(getNodeDisplayTitle(node, template))}</b>
-    <span class="fb-node-sub" ${consumer ? `data-state="${escapeAttr(consumer.state)}" title="${escapeAttr(consumer.detail)}"` : ''}>${escapeHtml(consumer ? consumer.text : blockDetail(node, template))}</span>
+    <span class="fb-node-sub" ${consumer ? `data-state="${escapeAttr(consumer.state)}"` : ''} title="${escapeAttr(about)}">${escapeHtml(text)}</span>
     ${inputs.map((port) => portHtml(node, port, 'in', inputs)).join('')}${outputs.map((port) => portHtml(node, port, 'out', outputs)).join('')}${flag}`;
 }
 

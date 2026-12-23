@@ -174,7 +174,7 @@ impl LiveHandlesCache {
         &self,
         model_name: &str,
         registry: &MeshServicesRegistry,
-    ) -> Option<BackendHandle> {
+    ) -> Option<(String, i64, BackendHandle)> {
         let owner = registry.find_node_for_model(model_name)?;
         // Per (node_id, service_id) - szukamy w services tego node'a service
         // ktory eksponuje ten model_name.
@@ -183,7 +183,7 @@ impl LiveHandlesCache {
             .into_iter()
             .find(|s| s.node_id == owner && s.models.iter().any(|m| m.model_name == model_name))
             .map(|s| s.id)?;
-        self.get(&owner, svc_id)
+        self.get(&owner, svc_id).map(|handle| (owner, svc_id, handle))
     }
 
     /// Wszystkie aktualne klucze cache. Uzywane przez supervisor w kroku N7.2

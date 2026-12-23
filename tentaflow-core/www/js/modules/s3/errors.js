@@ -44,6 +44,15 @@ export function reasonCode(err) {
 /** The access rules of a bucket do not read: the one refusal that has a repair. */
 export const brokenRules = (err) => reasonCode(err) === 'settings_unreadable' && err.reason.params?.part === 'policy';
 
+const DENIED = new Set(['role', 'not_administrator', 'other_organization', 'access_denied']);
+const GONE = new Set(['no_such_bucket', 'no_such_key', 'no_such_version', 'object_deleted', 'no_such_access_key']);
+/** The server has no such thing for this person: it was deleted, or belongs to an organization they have left. */
+export const isGone = (err) => GONE.has(reasonCode(err));
+/** What a page shows is not for this person any more. Any other refusal may pass by itself. */
+export const isClosed = (err) => DENIED.has(reasonCode(err)) || isGone(err) || brokenRules(err)
+  // The checks that stand before the store (session, application) refuse without a reason.
+  || (!reasonCode(err) && ['PolicyDenied', 'AuthRequired', 'AppUnavailable'].includes(err?.code));
+
 /** Whether the person runs the store: only they are told which node is silent. */
 let admin = false;
 export const viewerIsAdmin = (yes) => { admin = Boolean(yes); };

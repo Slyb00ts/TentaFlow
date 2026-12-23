@@ -58,10 +58,15 @@ name = "New"
 [[process_form.stage]]
 id = "review"
 name = "Review"
+[[process_form.stage]]
+id = "dropped"
+name = "Dropped"
+closed = true
 [[process_form.action]]
 id = "stop"
 name = "Stop"
 icon = "x"
+stage = "dropped"
 "#;
 
 fn at() -> i64 {
@@ -248,38 +253,41 @@ fn the_process_decides_what_each_person_sees_and_changes() {
     assert_eq!(cases.len(), 1, "the owner of the process finds the case others started");
 }
 
+/// After the task its answer decides: "ok" ends the case, "back" leads to `back_to`.
+fn send_back_to(model: &mut ProcessModel, back_to: &str) {
+    let ProcessNodeKind::UserTask { work: Some(work), .. } = &mut model.nodes[1].kind else {
+        panic!("the fixture has a user task")
+    };
+    work.outcomes.push(ProcessTaskOutcome {
+        id: "back".into(),
+        label: "Back".into(),
+        tone: ProcessTaskTone::Warn,
+        requires_note: false,
+    });
+    let (start, end) = (model.nodes[0].id.clone(), model.nodes[2].id.clone());
+    let mut gate = model.nodes[2].clone();
+    gate.id = "Gate".into();
+    gate.kind = ProcessNodeKind::ExclusiveGateway { default_flow_id: None };
+    model.nodes.push(gate);
+    let flow = |id: &str, from: &str, to: &str, answer: Option<&str>| ProcessSequenceFlow {
+        id: id.into(),
+        source_id: from.into(),
+        target_id: to.into(),
+        condition: answer.map(|answer| format!("vars.decision == \"{answer}\"")),
+        call_start_node_id: None,
+    };
+    model.sequence_flows = vec![
+        flow("in", &start, "Work", None),
+        flow("asked", "Work", "Gate", None),
+        flow("back", "Gate", back_to, Some("back")),
+        flow("out", "Gate", &end, Some("ok")),
+    ];
+    model.diagram = Default::default();
+}
+
 #[test]
 fn an_arrow_back_gives_the_same_step_again_until_it_is_accepted() {
-    let sales = Sales::new(|model| {
-        let ProcessNodeKind::UserTask { work: Some(work), .. } = &mut model.nodes[1].kind else {
-            panic!("the fixture has a user task")
-        };
-        work.outcomes.push(ProcessTaskOutcome {
-            id: "back".into(),
-            label: "Back".into(),
-            tone: ProcessTaskTone::Warn,
-            requires_note: false,
-        });
-        let (start, end) = (model.nodes[0].id.clone(), model.nodes[2].id.clone());
-        let mut gate = model.nodes[2].clone();
-        gate.id = "Gate".into();
-        gate.kind = ProcessNodeKind::ExclusiveGateway { default_flow_id: None };
-        model.nodes.push(gate);
-        let flow = |id: &str, from: &str, to: &str, answer: Option<&str>| ProcessSequenceFlow {
-            id: id.into(),
-            source_id: from.into(),
-            target_id: to.into(),
-            condition: answer.map(|answer| format!("vars.decision == \"{answer}\"")),
-            call_start_node_id: None,
-        };
-        model.sequence_flows = vec![
-            flow("in", &start, "Work", None),
-            flow("asked", "Work", "Gate", None),
-            flow("back", "Gate", "Work", Some("back")),
-            flow("out", "Gate", &end, Some("ok")),
-        ];
-        model.diagram = Default::default();
-    });
+    let sales = Sales::new(|model| send_back_to(model, "Work"));
     let Firm { celina, dawid, admin, fixture, .. } = &sales.firm;
     let version = publish_model(fixture, &sales.model);
     commands::bind(&fixture.db, admin, "en", "sales", "lead", Some(&version.definition_id), at()).unwrap();
@@ -308,6 +316,33 @@ fn an_arrow_back_gives_the_same_step_again_until_it_is_accepted() {
 }
 
 #[test]
+fn a_step_the_case_returns_to_lies_ahead_of_it() {
+    let sales = Sales::new(|model| {
+        send_back_to(model, "Fix");
+        let mut fix = model.nodes[1].clone();
+        fix.id = "Fix".into();
+        model.nodes.push(fix);
+        model.sequence_flows.push(ProcessSequenceFlow {
+            id: "fixed".into(),
+            source_id: "Fix".into(),
+            target_id: "Work".into(),
+            condition: None,
+            call_start_node_id: None,
+        });
+    });
+    let Firm { celina, dawid, admin, fixture, .. } = &sales.firm;
+    let version = publish_model(fixture, &sales.model);
+    commands::bind(&fixture.db, admin, "en", "sales", "lead", Some(&version.definition_id), at()).unwrap();
+    let lead = sales.new_lead(dawid);
+    let (instance_id, user_task_id) = sales.open_task(&lead);
+    complete(&fixture.db, celina, &stamp("answer"), &instance_id, &user_task_id,
+        &json!({"outcome": "back", "margin": "1", "note": "Too little"}), at()).unwrap();
+    let steps = sales.see(dawid, &whole(&lead)).unwrap().steps;
+    let way: Vec<_> = steps.iter().map(|step| (step.node_id.as_str(), step.state)).collect();
+    assert_eq!(way, [("Fix", ProcessRecordStepState::Current), ("Work", ProcessRecordStepState::Ahead)]);
+}
+
+#[test]
 fn only_the_author_ends_the_case_and_only_with_the_button_of_the_form() {
     let sales = Sales::bound();
     let Firm { dawid, bartek, fixture, .. } = &sales.firm;
@@ -324,7 +359,7 @@ fn only_the_author_ends_the_case_and_only_with_the_button_of_the_form() {
     assert_eq!(code(direct.unwrap_err()), "record_ends_in_application");
     press(dawid, "stop").unwrap();
     let view = sales.see(dawid, &whole(&lead)).unwrap();
-    assert_eq!(view.status, ProcessRecordStatus::Cancelled);
+    assert_eq!((view.status, view.stage.as_deref()), (ProcessRecordStatus::Cancelled, Some("dropped")));
     assert!(view.waiting.is_empty() && view.actions.is_empty());
 }
 

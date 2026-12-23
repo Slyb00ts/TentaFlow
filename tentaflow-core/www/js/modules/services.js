@@ -10,14 +10,17 @@
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
-import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
+import { byId, escapeHtml, escapeAttr, fmtDuration, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { Router } from '/js/router.js';
 import { patchInner } from '/js/lib/patch.js';
 import { createRefresher } from '/js/lib/refresh.js';
+import { withoutIds } from '/js/lib/protection-stop.js';
 import { TfWindow } from '/js/components/tf-window.js';
+import '/js/components/tf-disclosure.js';
 import '/js/components/tf-spinner.js';
 import * as ManifestStore from '/js/modules/catalog/manifest-store.js';
+import { engineName, serviceName, stageName } from '/js/modules/catalog/deploy-labels.js';
 import { openDeployProgressModal } from '/js/modules/catalog/deploy-progress-modal.js';
 import * as Access from '/js/modules/services/access.js';
 import * as AgentAccountsTab from '/js/modules/services/agent-accounts-tab.js';
@@ -47,6 +50,9 @@ let aliasEditingId = null;
 // Per-alias staged edit state: { targetModel, strategy, fallbackTargets[] }.
 // Keyed by alias id so opening another row resets cleanly.
 let aliasEditDraft = null;
+// Whether the technical details of the edited alias are unfolded: the 5 s refresh
+// rebuilds the panel and would fold them under the reader.
+let aliasTechnicalOpen = false;
 // M16b: id of the alias whose access panel (visibility + consumers) is expanded,
 // or null. M8b mirrors this with modelAccessId for the Models tab. Both are
 // single-open (one panel at a time) to keep the lazy consumer fetch cheap.
@@ -326,7 +332,7 @@ function bindTabEvents() {
         b.dataset.svcDelete,
         b.dataset.svcName,
         b.dataset.svcNode,
-        b.dataset.svcNodeLabel,
+        b.dataset.svcNodeName,
         b.dataset.svcClusterDep,
       );
     };
@@ -605,6 +611,9 @@ function bindAliasInlineEditEvents(root) {
       patchAliasesTab();
     };
   });
+  root.querySelector('[data-alias-technical]')?.addEventListener('toggle', (e) => {
+    aliasTechnicalOpen = e.detail?.open === true;
+  });
   // Drag-and-drop reorder. We use the native HTML5 API on .svc-fallback-item
   // elements with draggable=true. Dropping reorders the draft array; the
   // primary row is non-draggable (no draggable attribute).
@@ -765,14 +774,29 @@ function renderListTab(rows = services) {
   `;
 }
 
-// Resolve a friendly label for a service.node_id by joining against the cached
-// meshNodes list. Falls back to a 12-char short hex when hostname is missing.
+// The node a service runs on, by its name from the cached meshNodes list. A node
+// without a name, or one this node does not see, is said to be so.
 function nodeLabelFor(nodeId) {
-  if (!nodeId) return { label: '?', isLocal: false, hostname: null, full: '' };
-  const node = meshNodes.find((n) => n.nodeId === nodeId);
-  const hostname = node?.hostname || null;
-  const label = hostname || nodeId.slice(0, 12);
-  return { label, isLocal: !!node?.isLocal, hostname, full: nodeId };
+  const node = nodeId ? meshNodes.find((n) => n.nodeId === nodeId) : null;
+  const hostname = node?.hostname || '';
+  const label = hostname || I18n.t(node ? 'services.node_unnamed' : 'services.node_unavailable');
+  return { label, isLocal: !!node?.isLocal, hostname };
+}
+
+// The supervisor's own notes about a start, written for its log. Any other
+// message is the reason of a failure and is shown as it came, less identifiers.
+const START_NOTES = [
+  [/^starting - bootstrap\+spawn$/, 'start_preparing'],
+  [/^warming up - alive (\d+)s, waiting for ready$/, 'start_waiting'],
+  [/^failed after (\d+)s$/, 'start_failed'],
+];
+
+function startMessage(message) {
+  for (const [note, key] of START_NOTES) {
+    const found = note.exec(message);
+    if (found) return I18n.t(`services.${key}`, { time: fmtDuration(Number(found[1]) * 1000) });
+  }
+  return withoutIds(message);
 }
 
 // Row identity used by the delete/pause/pin state maps and by the inline error
@@ -840,6 +864,15 @@ function startDeployWatcher(deployId) {
     // render retries, and until then the row falls back to the list snapshot.
     if (deployWatchers.get(deployId) === entry) deployWatchers.delete(deployId);
   });
+  // The stream tells only what happens from now on, and one stage can last for
+  // minutes, so the stage already running comes from the stored deployment.
+  ApiBinary.one('deploymentStatusRequest', { deployId }).then((reply) => {
+    const stored = reply?.deployment;
+    if (!stored || entry.closed || entry.phase) return;
+    entry.phase = stored.phase || '';
+    entry.pct ??= clampPct(stored.progressPct);
+    paintDeployProgress(deployId, entry);
+  }).catch(() => { /* a deployment of another node is not stored here */ });
 }
 
 function onDeployChunk(deployId, chunk) {
@@ -865,7 +898,7 @@ function paintDeployProgress(deployId, entry) {
   if (!body) return;
   const selector = CSS.escape(String(deployId));
   body.querySelectorAll(`[data-svc-deploy-phase="${selector}"]`).forEach((el) => {
-    el.textContent = entry.phase;
+    el.textContent = stageName(entry.phase);
   });
   body.querySelectorAll(`[data-svc-deploy-pct="${selector}"]`).forEach((el) => {
     el.textContent = `${clampPct(entry.pct ?? 0)}%`;
@@ -959,8 +992,7 @@ function renderRow(s) {
   // Podawany do tf-chip przez atrybut `label`: morphdom nie schodzi w dzieci
   // komponentu tf-*, wiec tekst wpisany miedzy tagi zamarzlby na wartosci, z
   // ktora chip zostal zbudowany, i wiersz nigdy nie zmienilby statusu.
-  const statusLabel = I18n.t(`services.status.${statusInfo.key}`)
-    || s.status || '-';
+  const statusLabel = I18n.t(`services.status.${statusInfo.key || 'none'}`);
   // progress_message niesie krotki opis fazy startu od supervisor
   // heartbeat (np. "warming up - alive 30s, waiting for /v1/models").
   // Renderujemy pod chipem statusu, zeby user widzial PROGRES startu
@@ -969,9 +1001,7 @@ function renderRow(s) {
     ? I18n.t('services.on_demand_hint')
     : (statusInfo.key === 'deploying'
       ? ''
-      : (typeof s.progressMessage === 'string' && s.progressMessage.length > 0
-        ? s.progressMessage
-        : ''));
+      : startMessage(s.progressMessage || ''));
   const progressBadge = progressMsg
     ? `<div style="font-size:11px;color:var(--text-3);margin-top:4px;line-height:1.3;">${escapeHtml(progressMsg)}</div>`
     : '';
@@ -983,8 +1013,9 @@ function renderRow(s) {
     ? s.deploymentProgressPct
     : (Number.isFinite(s.deploymentProgressPct) ? s.deploymentProgressPct : 0);
   const deployPct = Number.isFinite(liveDeploy?.pct) ? liveDeploy.pct : snapshotPct;
-  const deployPhase = liveDeploy?.phase
-    || (typeof s.progressMessage === 'string' ? s.progressMessage : '');
+  // Without a stream (a deployment of another node) the list only carries the last
+  // line of the build log; that belongs to the deploy window, not to a table cell.
+  const deployPhase = stageName(liveDeploy?.phase);
   const deployProgress = statusInfo.key === 'deploying'
     ? `<div class="svc-deploy-progress">
         <span class="svc-deploy-phase" data-svc-deploy-phase="${escapeAttr(watchedDeployId)}">${escapeHtml(deployPhase)}</span>
@@ -1002,7 +1033,7 @@ function renderRow(s) {
         .join(' ');
   const restartCount = Number.isFinite(s.restartCount) ? s.restartCount : 0;
   const restartTitle = s.healthLastErr
-    ? `title="${escapeAttr(s.healthLastErr)}"`
+    ? `title="${escapeAttr(withoutIds(s.healthLastErr))}"`
     : '';
   const restartCell = restartCount > 0
     ? `<tf-chip status="warn" ${restartTitle}>${restartCount}</tf-chip>`
@@ -1012,8 +1043,8 @@ function renderRow(s) {
   // rozni sie od aktualnego zrodla w binarce, wiec serwis trzeba wdrozyc ponownie.
   const updateAvailable = !!s.updateAvailable;
 
-  const displayName = s.displayName || s.engineId || '';
-  const engineLabel = s.engineId || '';
+  const displayName = serviceName(s);
+  const engineLabel = engineName(s.engineId);
   const category = s.category || '';
   const serviceNodeId = s.nodeId || '';
   const nodeInfo = nodeLabelFor(serviceNodeId);
@@ -1021,7 +1052,7 @@ function renderRow(s) {
     ? `<span class="svc-node-local">${escapeHtml(I18n.t('services.node_local_badge'))}</span>`
     : '';
   const nodeCell = `
-    <span class="svc-node-cell" title="${escapeAttr(nodeInfo.full)}">
+    <span class="svc-node-cell">
       ${escapeHtml(nodeInfo.label)}${nodeBadge}
     </span>`;
 
@@ -1045,7 +1076,7 @@ function renderRow(s) {
 
   const svcId = escapeAttr(s.id);
   const svcNodeId = escapeAttr(serviceNodeId);
-  const svcNodeLabel = escapeAttr(nodeInfo.label);
+  const svcNodeName = escapeAttr(nodeInfo.hostname);
   const rowKey = escapeAttr(`svc-${serviceNodeId || 'unknown'}-${s.id}`);
   const svcActionKey = escapeAttr(serviceActionKey(s));
   // Badge "Aktualizacja dostepna" jest klikalny - otwiera kreator wdrozenia
@@ -1130,7 +1161,7 @@ function renderRow(s) {
           data-svc-delete="${svcId}"
           data-svc-name="${escapeAttr(displayName)}"
           data-svc-node="${svcNodeId}"
-          data-svc-node-label="${svcNodeLabel}"
+          data-svc-node-name="${svcNodeName}"
           data-svc-cluster-dep="${escapeAttr(s.clusterDeploymentId || '')}"
           title="${escapeAttr(I18n.t('services.btn_delete'))}"></tf-button>`}
         <span class="svc-row-error" data-svc-error="${svcActionKey}" hidden></span>
@@ -1285,17 +1316,14 @@ function filterAliases(list, filters, search) {
   });
 }
 
-// ownerType/ownerId are optional in current ModelAliasEntry schema -
-// backend extension lands with M1.W5 follow-up. Frontend reads defensively:
-// explicit `ownerType` / `ownerId` when present, otherwise default to
-// `manual` so existing admin-created aliases keep their UI badge.
+// ownerType is optional in the current ModelAliasEntry schema. Without it the
+// owner defaults to `manual` so existing admin-created aliases keep their UI badge.
 function aliasOwnerInfo(a) {
   const type = String(a.ownerType || 'manual').toLowerCase();
-  const id = a.ownerId || '';
   if (type === 'addon') {
-    return { type: 'addon', label: id || 'addon', icon: 'puzzle' };
+    return { type: 'addon', label: I18n.t('services.alias_owner_addon'), icon: 'puzzle' };
   }
-  return { type: 'manual', label: id || I18n.t('services.alias_owner_manual'), icon: 'users' };
+  return { type: 'manual', label: I18n.t('services.alias_owner_manual'), icon: 'users' };
 }
 
 // Visibility is also not exposed on ModelAliasEntry yet (model_alias_visibility
@@ -1373,7 +1401,7 @@ function renderAliasRow(a) {
     <div class="${rowClasses}" data-key="alias-${escapeAttr(a.id)}">
       <div class="svc-alias-name" title="${escapeAttr(a.alias)}">${escapeHtml(a.alias)}</div>
       <div>
-        <span class="svc-alias-owner ${owner.type}" title="${escapeAttr(owner.type + ':' + owner.label)}">
+        <span class="svc-alias-owner ${owner.type}">
           ${sprite(owner.icon)}${escapeHtml(owner.label)}
         </span>
       </div>
@@ -1500,10 +1528,11 @@ function renderAliasInlineEdit(a) {
       </div>
 
       <div class="meta-block">
-        <strong>${escapeHtml(I18n.t('services.alias_meta_owner'))}:</strong>
-        <code>${escapeHtml(owner.type)}${owner.label && owner.type === 'addon' ? ':' + owner.label : ''}</code>
-        · <strong>${escapeHtml(I18n.t('services.alias_meta_id'))}:</strong>
-        <code>${escapeHtml(String(a.id))}</code>
+        <strong>${escapeHtml(I18n.t('services.alias_meta_owner'))}:</strong> ${escapeHtml(owner.label)}
+        <tf-disclosure data-key="alias-technical-${escapeAttr(a.id)}" data-alias-technical ${aliasTechnicalOpen ? 'open' : ''}
+                       label="${escapeAttr(I18n.t('governance.technical'))}">
+          <strong>${escapeHtml(I18n.t('services.alias_meta_id'))}:</strong> <code>${escapeHtml(String(a.id))}</code>
+        </tf-disclosure>
       </div>
 
       ${aliasEditDraft.parseFailed
@@ -1626,8 +1655,7 @@ function collectUniqueModels() {
     const backend = m.engineId || '';
     const kind = (m.category || '').toLowerCase();
     const key = `${alias}|${backend}`;
-    const nodeInfo = nodeLabelFor(m.nodeId || '');
-    const nodeLabel = nodeInfo.label;
+    const nodeId = m.nodeId || '';
     const isLoaded = (m.availability || '').toLowerCase() === 'running';
     if (!map.has(key)) {
       map.set(key, {
@@ -1636,11 +1664,11 @@ function collectUniqueModels() {
         backend,
         sizeMb: 0,
         loaded: isLoaded,
-        nodes: nodeLabel ? [nodeLabel] : [],
+        nodes: [nodeId],
       });
     } else {
       const entry = map.get(key);
-      if (nodeLabel && !entry.nodes.includes(nodeLabel)) entry.nodes.push(nodeLabel);
+      if (!entry.nodes.includes(nodeId)) entry.nodes.push(nodeId);
       entry.loaded = entry.loaded || isLoaded;
     }
   }
@@ -1688,7 +1716,7 @@ function renderModelRow(m) {
   const statusChip = m.loaded
     ? `<span class="tag-status online">● ${escapeHtml(I18n.t('services.model_loaded'))}</span>`
     : `<span class="tag-status offline">● ${escapeHtml(I18n.t('services.model_unloaded'))}</span>`;
-  const nodeBadges = m.nodes.map((n) => `<span class="scope-chip mesh-read">${escapeHtml(n)}</span>`).join(' ');
+  const nodeBadges = m.nodes.map((nodeId) => `<span class="scope-chip mesh-read">${escapeHtml(nodeLabelFor(nodeId).label)}</span>`).join(' ');
   const effVis = Access.effectiveVisibility('model', modelId, modelVisibilityFor(modelId));
   const isAccess = modelAccessId === modelId;
   const visChip = `<span class="svc-alias-vis ${escapeAttr(effVis)}">${sprite(Access.visibilityIcon(effVis))}${escapeHtml(I18n.t(`services.alias_visibility_${effVis}`))}</span>`;
@@ -1703,7 +1731,7 @@ function renderModelRow(m) {
     <tr data-key="model-${escapeAttr(key)}">
       <td data-label="${escapeAttr(I18n.t('services.model_col_alias'))}"><strong>${escapeHtml(m.alias)}</strong></td>
       <td data-label="${escapeAttr(I18n.t('services.model_col_kind'))}"><span class="scope-chip ${typeChipClass(m.kind)}">${escapeHtml(m.kind.toUpperCase() || '-')}</span></td>
-      <td data-label="${escapeAttr(I18n.t('services.model_col_backend'))}"><code style="font-size:11px;">${escapeHtml(m.backend || '-')}</code></td>
+      <td data-label="${escapeAttr(I18n.t('services.model_col_backend'))}">${escapeHtml(engineName(m.backend))}</td>
       <td data-label="${escapeAttr(I18n.t('services.model_col_status'))}">${statusChip}</td>
       <td data-label="${escapeAttr(I18n.t('services.alias_col_visibility'))}">${visChip}</td>
       <td data-label="${escapeAttr(I18n.t('services.model_col_nodes'))}">${nodeBadges}</td>
@@ -1728,7 +1756,7 @@ function buildTargetOptionList(_excludeAliasName) {
   //   2) published flows (catalogListRequest entries z kind=flow)
   const models = collectUniqueModels().map((m) => ({
     value: m.alias,
-    label: m.alias + (m.backend ? ` · ${m.backend}` : '') + (m.kind ? ` (${m.kind})` : ''),
+    label: m.alias + (m.backend ? ` · ${engineName(m.backend)}` : '') + (m.kind ? ` (${m.kind})` : ''),
   }));
   const flows = (Array.isArray(unifiedModels) ? unifiedModels : [])
     .filter((e) => e?.kind?.Flow && typeof e.id === 'string')
@@ -1996,12 +2024,12 @@ async function deleteAlias(id, name) {
 function clusterStopFailure(resp) {
   const failed = (resp.members || [])
     .filter((m) => m && m.ok === false)
-    .map((m) => `${m.hostname || m.nodeId}: ${m.error || '?'}`);
+    .map((m) => `${m.hostname || nodeLabelFor(m.nodeId).label}: ${m.error || I18n.t('services.status.failed')}`);
   const parts = [resp.message, ...failed].filter(Boolean);
   return parts.length ? parts.join(' · ') : I18n.t('services.cluster_stop_failed');
 }
 
-async function stopService(id, name, nodeId, nodeLabel, clusterDep) {
+async function stopService(id, name, nodeId, nodeName, clusterDep) {
   // Wiersz czlonka klastra (head/worker kontenera TP): usuniecie pojedynczego
   // ranka rozwaliloby caly TP-klaster, wiec kierujemy akcje na CALY klaster -
   // koordynator rozsyla stop do wszystkich nodow (ClusterDeployStopRequest).
@@ -2012,10 +2040,7 @@ async function stopService(id, name, nodeId, nodeLabel, clusterDep) {
       : I18n.t('services.confirm_delete_title'),
     message: isCluster
       ? I18n.t('cluster_detail.deploy_stop_confirm')
-      : I18n.t('services.confirm_delete_body', {
-        name: name || id,
-        node: nodeLabel || nodeId || '-',
-      }),
+      : I18n.t(nodeName ? 'services.confirm_delete_body' : 'services.confirm_delete_unnamed_node', { name, node: nodeName }),
     confirmLabel: isCluster ? I18n.t('cluster_detail.deploy_stop') : I18n.t('services.btn_delete'),
     cancelLabel: I18n.t('common.cancel'),
     danger: true,
@@ -2053,7 +2078,7 @@ async function stopService(id, name, nodeId, nodeLabel, clusterDep) {
         throw new Error(resp.error || 'Unknown error');
       }
     }
-    toast(I18n.t('services.deleted', { name: name || id }), 'success');
+    toast(I18n.t('services.deleted', { name }), 'success');
     window.dispatchEvent(new CustomEvent('tf:nav-counts-stale'));
   } catch (err) {
     const message = err?.message || String(err);

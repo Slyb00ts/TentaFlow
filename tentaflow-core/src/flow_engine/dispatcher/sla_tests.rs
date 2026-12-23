@@ -553,7 +553,7 @@ async fn dropping_a_stream_cancels_the_run_and_releases_the_slot_as_cancelled() 
     let cancel = meta.cancel_token.clone();
     let exec = rig
         .dispatcher
-        .dispatch_by_flow_id_streaming("streamer".into(), input(), meta)
+        .dispatch_by_flow_id_streaming("streamer".into(), None, input(), meta)
         .await
         .expect("the stream starts");
     assert_eq!(stats(&gate).in_flight, 1);

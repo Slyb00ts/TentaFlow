@@ -3085,6 +3085,8 @@ pub struct ProcessRecordRow {
     pub author_name: String,
     /// Steps open now.
     pub steps: Vec<String>,
+    /// The steps of the record's page in their order, without what they say.
+    pub path: Vec<ProcessRecordStepState>,
     pub waiting_for: Vec<String>,
     /// Something waits for the reader.
     pub for_me: bool,
@@ -3203,6 +3205,17 @@ pub struct ProcessRecordView {
     pub log: Vec<ProcessRecordLogEntry>,
     /// Display names of the people and units the values name.
     pub names: BTreeMap<String, String>,
+    /// The position of each person of the open tasks, by user id.
+    pub positions: BTreeMap<String, String>,
+    /// Where the files the reader sees came from.
+    pub files: Vec<ProcessRecordFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessRecordFile {
+    pub id: String,
+    pub added_by: String,
+    pub added_at_ms: i64,
 }
 
 /// What a request about a record points at. A person who has only a task of the

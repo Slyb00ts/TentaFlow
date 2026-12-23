@@ -1,6 +1,6 @@
 // ============ File: app_forms/view.rs - one record as one reader may see it ============
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -13,7 +13,8 @@ use tentaflow_protocol::processes::{
 
 use super::access::{Case, Gate, Ground, Rights};
 use super::catalog::{self, AppForm};
-use super::store::{self, Record};
+use super::files;
+use super::store::{self, is_ended, Record};
 use crate::db::DbPool;
 use crate::processes::human_tasks::{self, OrgDay, TaskRefusal};
 use crate::processes::repository::{self, ProcessActor};
@@ -165,7 +166,7 @@ pub(super) fn view_on(
         return Ok(None);
     }
     let form = catalog::spec_on(conn, actor, &record.addon_id, &opened.form, texts, false)?;
-    let can_comment = opened.sees_comments(&rights, &tasks);
+    let sees_comments = opened.sees_comments(&rights, &tasks);
 
     let shown_section = |section: &ProcessFormSection| ProcessRecordSection {
         id: section.id.clone(),
@@ -188,18 +189,32 @@ pub(super) fn view_on(
     } else {
         Vec::new()
     };
-    let names = names_in(
-        &opened.org,
-        sections
-            .iter()
-            .flat_map(|section| section.fields.iter().map(|field| (&field.field, &field.value)))
-            .chain(tasks.iter().filter_map(|task| task.work.as_ref()).flat_map(|work| {
-                work.sees
-                    .iter()
-                    .map(|field| (&field.field, &field.value))
-                    .chain(work.form.iter().map(|field| (&field.field, &field.value)))
-            })),
-    );
+    let shown: Vec<(&ProcessFieldSpec, &Value)> = sections
+        .iter()
+        .flat_map(|section| section.fields.iter().map(|field| (&field.field, &field.value)))
+        .chain(tasks.iter().filter_map(|task| task.work.as_ref()).flat_map(|work| {
+            work.sees
+                .iter()
+                .map(|field| (&field.field, &field.value))
+                .chain(work.form.iter().map(|field| (&field.field, &field.value)))
+        }))
+        .collect();
+    let names = names_in(&opened.org, shown.iter().copied());
+    let file_ids: BTreeSet<&str> = shown
+        .iter()
+        .filter(|(field, _)| field.kind == ProcessFieldKind::Files)
+        .filter_map(|(_, value)| value.as_array())
+        .flatten()
+        .filter_map(|file| file.get("id")?.as_str())
+        .collect();
+    let files = files::origins_on(conn, &opened.org, &file_ids.into_iter().collect::<Vec<_>>())?;
+    let positions = tasks
+        .iter()
+        .chain(&waiting)
+        .filter_map(|task| task.work.as_ref())
+        .flat_map(|work| &work.people)
+        .filter_map(|person| Some((person.user_id.clone(), opened.org.position_name(&person.user_id)?)))
+        .collect();
     let step_names: HashMap<&str, &str> = opened
         .case
         .iter()
@@ -218,8 +233,8 @@ pub(super) fn view_on(
         })
         .collect();
     let steps = match &opened.case {
-        Some(case) if full => super::steps::steps_on(conn, record, case, &opened.org)?,
-        _ => Vec::new(),
+        Some(case) => super::steps::steps_on(conn, record, case, &opened.org)?,
+        None => Vec::new(),
     };
     Ok(Some(ProcessRecordView {
         record: record.reference(),
@@ -238,13 +253,13 @@ pub(super) fn view_on(
         instance_id: record.instance_id.clone(),
         full,
         can_start: full && rights.may_start(),
-        can_comment,
+        can_comment: sees_comments && !is_ended(record.status),
         steps,
         tasks,
         waiting,
         sections,
         later,
-        comments: if can_comment {
+        comments: if sees_comments {
             comments_on(conn, actor, &record.id, &opened.org)?
         } else {
             Vec::new()
@@ -257,6 +272,8 @@ pub(super) fn view_on(
             .collect(),
         log: if full { log_on(conn, record, opened.case.as_ref(), &opened.org)? } else { Vec::new() },
         names,
+        positions,
+        files,
         form,
     }))
 }

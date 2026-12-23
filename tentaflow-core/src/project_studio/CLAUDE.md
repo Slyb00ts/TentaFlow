@@ -10,9 +10,10 @@ migrations on every open, strict `validate_project_id` path guard, `checkpoint_a
 shutdown). UI `www/js/modules/project-studio.js`, apps-home tile `projekty` WITHOUT
 `requiresPowerUser`.
 
-**Wire contract.** One `MessageBody::ProjectStudioBody(ProjectStudioPayload)`, currently 248
-variants - strictly append-only (ciborium tags by variant NAME: never rename or reorder; golden
-test `project_studio_wire_golden`). There is **no** 256-variant cap - that claim, still repeated
+**Wire contract.** One `MessageBody::ProjectStudioBody(ProjectStudioPayload)` - strictly
+append-only (ciborium tags by variant NAME: never rename or reorder; the current list is the enum
+itself in `tentaflow-protocol/src/project_studio.rs`, golden test `project_studio_wire_golden`
+beside it). There is **no** 256-variant cap - that claim, still repeated
 in a few file headers, is wrong on both counts: the dependency is ciborium 0.2.2 (there is no
 0.8), and `MessageBody` ships well over 256 variants. Tags are NAMES, proved by
 `events::tests::message_body_is_tagged_by_variant_name`. So the binding rule is **never rename a
@@ -64,7 +65,10 @@ lines, line range as `location`) and URL sources stay on the native path (`inges
 writes their passages to TentaGraf itself (`project_studio/tentagraf.rs`: code as isolated
 passages, pages with full extraction). Vectors live under scope `ps-<project_id>`
 (`project_vector_scope`), namespace `passages` at `<project dir>/vectors`. Jobs: cancel registry +
-`log_bus` progress + panic guard + semaphore of 2 concurrent ingests. Upload: the server takes
+`log_bus` progress + panic guard + semaphore of 2 concurrent ingests. The state of a source comes
+from ALL its files (`repository::settle_source`), never from the last job: a job reads some of them.
+While another job of the source is outstanding it stays `indexing`; files an ingest never reached make it
+`cancelled`. The dashboard reads the phrases of `files_problem` word for word. Upload: the server takes
 chunks up to 4 MiB and caps neither file size nor file count; the dashboard sends 512 KiB chunks
 because a 1 MiB chunk plus its CBOR envelope exceeds the 1 MiB binary-WS frame limit.
 
@@ -75,8 +79,9 @@ is cut into windows, each is summarised, the partials are folded level by level,
 more than 24 windows is covered by evenly spaced ones (`coverage_pct` says how much). A reply cut off by
 its token cap is retried shorter, never stored. Agent tools `core.knowledge_file_summaries` (list /
 random / by id) and `core.knowledge_digest` (folds many summaries into one text of a requested size);
-a run that read a source as a whole sets `meta["rag_overview_done"]`. Summaries are keyed by file
-sha256, so a re-ingest of unchanged content keeps them.
+a run that read a source as a whole sets `meta["rag_overview_done"]`. A summary belongs to one reading
+of its file (`source_files.reading_id`), because the same bytes can be read into another text later. A
+re-ingest checks it again, and when the text is the same (`text_sha256`) it stays without a model call.
 
 **Chat and RAG flows.** A project chat turn runs the project's SEARCH flow by id
 (`project_studio/rag_settings.rs`: settings `rag_search_flow` / `rag_ingest_flow` /
@@ -162,6 +167,20 @@ gone; v219/v220 dropped the old project graphs and collection files after commit
   file is ready, its graph is recorded failed (`mark_file_failed`, no partial graph), and the job
   ends `failed` with "TentaGraf failed for N of M file(s)". A graph error caused by an
   unavailable backend is retried like any outage.
+- `FileIndexWrites` travels in the ingest scope and says what became of the stored fragments, also when
+  the run fails or is cancelled: written whole = only the graph failed (`with_text_kept`), broken = the
+  file failed.
+- A build of missing, failed or all graphs (`JobMode::TentaGrafBuild`) works on the fragments and vectors
+  the index holds (`ingest.rs::graph_from_index`). It never reads the original, registers no version,
+  calls no OCR and writes no index; its scope (`KnowledgeScope::for_graph_build`, access `Graph`) refuses
+  `store`. Documents run only the graph blocks of the project's ingest flow with their own settings
+  (`CompiledFlow::graph_branch`), code and pages the native build. Every fragment must be recorded in the
+  catalogue as a fragment of the file's present version (`knowledge::indexed_fragments`), and the calls run
+  as the job's initiator with that version as their input. Anything unproven, changed or no longer allowed
+  is refused with a message, NEVER answered by an ingest: the file stays searchable, its graph fails. The
+  index does not name the model of its vectors, so one fragment is embedded again and compared
+  (`confirm_vectors`). `Reading::check` runs before every extraction call; `build_stored` checks again
+  under the write gate and once more behind the write.
 - When `store` rewrote a file without a graph (switch off, graph failed, run cancelled), the
   file's old graph row is withdrawn (`withdraw_stale_graph`, also in `tentagraf_build` with the
   switch off), so the graph never claims to cover text the index no longer holds.
@@ -303,5 +322,6 @@ metric/dim/field fingerprint matches - otherwise the import re-indexes from arch
 
 **UI conventions** pinned by `mockups/projekty-20260723/`: one toolbar row (searchbox + selects,
 primary action right-aligned via `.ps-toolbar-spacer`), a `.ps-table-footer` summary under every
-list, two-line table cells (`tf-table__cell-title` + `tf-table__cell-sub` with the short id), and
-KPI rows built from full `tf-stat-card`s in `.ps-kpi-grid`.
+list, two-line table cells (`tf-table__cell-title` + `tf-table__cell-sub` with a readable detail), and
+KPI rows built from full `tf-stat-card`s in `.ps-kpi-grid`. Lists never show an id, not even a short
+one: a linked item goes by its name, or by a neutral "unavailable" text when it has none to show.

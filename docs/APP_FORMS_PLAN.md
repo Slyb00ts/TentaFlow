@@ -51,6 +51,7 @@ tone = "info"                # muted info ok warn bad accent pink
 id = "stop"
 name = "Zakończ bez oferty"
 icon = "x-circle"            # przycisk zawsze kończy sprawę przed czasem
+stage = "bez_oferty"         # opcjonalnie: etap z closed = true, w którym zostaje rekord
 ```
 `lookup = "contacts.suggest_companies"` przy polu tekstowym podpowiada wartości z narzędzia innego addonu (gdy jest
 zainstalowany, osoba go widzi i ma w nim uprawnienie `llm`, czyli prawo do narzędzi). Narzędzie dostaje `{query, limit}` i zwraca `{"suggestions":[{"value","hint"}]}`.

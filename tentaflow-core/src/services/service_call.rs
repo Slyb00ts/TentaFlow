@@ -245,36 +245,21 @@ pub async fn dispatch(
         }
     };
 
-    // ---- alias failover (A1 §0.4) ----
-    // Gdy `service_name` jest aktywnym aliasem ORAZ mamy `ModelRuntimeExecutor`,
-    // dispatch idzie przez TĘ SAMĄ ścieżkę co `/v1` i flow: `AliasResolver`
-    // rozwiązuje alias na `ResolvedExecutionTarget` (embedded/local/remote-node),
-    // a pętla failoveru w executorze próbuje kandydatów [target_model] +
-    // fallbacks w kolejności, schodząc na pierwszy DOSTĘPNY - w tym do modelu
-    // EMBEDDED na telefonie (brak endpoint_url nie jest niedostępnością) i z
-    // mesh-forwardem gdy właściciel modelu to inny węzeł. Bez executora (boot/
-    // test DB-less) degradujemy do legacy dispatchu po nazwie aliasu poniżej.
-    if let (Some(_), Some(executor)) = (&alias_row, executor) {
+    let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
+        None,
+        req.caller.origin(),
+        req.caller.actor(),
+    )
+    .with_addon_identity(Some(req.caller.addon_id.clone()), req.caller.org_id.clone());
+    let own = crate::addon::AddonCallProvenance::addon();
+    let provenance = req.caller.provenance.as_ref().unwrap_or(&own);
+    exec_ctx.join_run(
+        provenance.parent.as_ref(),
+        Some(&provenance.caller(&req.caller.addon_id)),
+    );
+    if alias_row.is_some() {
+        let executor = executor.ok_or(ServiceCallError::ServiceManagerNotInitialized)?;
         let started = Instant::now();
-        // RAG E1.0 - zasiej tożsamość addona-callera (instance_id) i org z
-        // `req.caller`. `service_call::dispatch` to ścieżka addon-as-model
-        // (host-fn `service_request` + operatory flow_runtime), więc `addon_id`
-        // jest tu zawsze instancją addona. Executor przepisze to do
-        // `FlowRequestMeta` dla `ResolvedExecutionTarget::Flow`.
-        // §2.5 - addon-as-model: the caller IS the addon instance.
-        let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
-            None,
-            req.caller.origin(),
-            req.caller.actor(),
-        )
-        .with_addon_identity(Some(req.caller.addon_id.clone()), req.caller.org_id.clone());
-        // An addon block lent to a running flow makes its model calls on behalf
-        // of that run; an addon acting on its own behalf enters from outside.
-        exec_ctx.nested_in_run = req
-            .caller
-            .provenance
-            .as_ref()
-            .is_some_and(|provenance| provenance.parent.is_some());
         let routed = route_alias_via_executor(
             executor,
             &service_name,
@@ -401,25 +386,48 @@ pub async fn dispatch(
         }
     };
 
-    // ---- pickup token mint (best-effort: only when payload carries frame_ref) ----
+    use crate::services::runtime::{protection, target::ResolvedExecutionTarget};
+    let missing = || ServiceCallError::NotFound { service: service_name.clone() };
+    let (owner, service_id, handle) = service_manager
+        .find_live_handle_for_model(&service_name)
+        .ok_or_else(missing)?;
+    let local = service_manager.mesh_services_registry.read().as_ref()
+        .is_some_and(|registry| registry.local().node_id == owner);
+    if !local {
+        return Err(missing());
+    }
+    let target = ResolvedExecutionTarget::Local {
+        service_id,
+        model_name: service_name.clone(),
+        handle: handle.clone(),
+    };
     let request_id = uuid::Uuid::new_v4().to_string();
+    let mut run = open_service_run(&service_name, &req.payload_json, db, &req.caller);
+    if let Some(record) = &run {
+        record.bind_attempt(&mut exec_ctx.lineage);
+    }
+    let frame = serde_json::from_str::<serde_json::Value>(&req.payload_json).ok()
+        .and_then(|v| v.get("frame_ref").and_then(|s| s.as_str()).map(str::to_owned));
+    let input = protection::ServiceInput { text: req.payload_json, frame };
+    let (safe, access) = protection::prepare(Some(db), owner, &target, &exec_ctx, input).await
+        .map_err(|error| {
+            fail_call_run(&mut run);
+            ServiceCallError::Internal(error.to_string())
+        })?;
+    // Only the verified local service receives a freshly issued frame capability.
     let (effective_payload, frame_ref_for_audit, minted_token_wire) =
-        maybe_inject_pickup_token(&req.payload_json, &service_name, &request_id)
+        maybe_inject_pickup_token(&safe.text, &service_name, &request_id)
             .map_err(ServiceCallError::PickupTokenInjection)?;
-
-    // ---- dispatch with bounded timeout ----
     let timeout = if req.timeout_ms == 0 {
         DISPATCH_TIMEOUT
     } else {
         Duration::from_millis(req.timeout_ms as u64)
     };
-    // The addon's own payload, not the one with the pickup token injected.
-    let mut run = open_service_run(&service_name, &req.payload_json, db, &req.caller);
     let started = Instant::now();
     let dispatch_outcome = tokio::time::timeout(
         timeout,
         dispatch_to_service(
-            &service_manager,
+            &handle,
             &service_name,
             &effective_payload,
             &addon_id,
@@ -429,7 +437,14 @@ pub async fn dispatch(
     let duration_ms = started.elapsed().as_millis() as i64;
 
     let result = match dispatch_outcome {
-        Ok(inner) => inner,
+        Ok(inner) => {
+            let was_missing = matches!(inner, Err(DispatchErr::NotFound));
+            access.service(inner.ok()).await.map_err(|_| if was_missing {
+                DispatchErr::NotFound
+            } else {
+                DispatchErr::Other("protected_service_failed".into())
+            })
+        },
         Err(_) => {
             fail_call_run(&mut run);
             if let Some(ref wire) = minted_token_wire {
@@ -646,34 +661,19 @@ enum DispatchErr {
 }
 
 async fn dispatch_to_service(
-    service_manager: &ServiceManager,
+    handle: &crate::services::handles_cache::BackendHandle,
     service_name: &str,
     request_json: &str,
     addon_id: &str,
 ) -> Result<String, DispatchErr> {
     use tentaflow_protocol::*;
 
-    let quic_client = service_manager
-        .get_quic_llm_client(service_name)
-        .await
-        .or(service_manager
-            .get_quic_embedding_client(service_name)
-            .await)
-        .or(service_manager.get_quic_tts_client(service_name).await)
-        .or(service_manager.get_quic_stt_client(service_name).await);
-
-    let quic_client = match quic_client {
-        Some(c) => c,
-        None => {
-            // No QUIC sidecar - direct-http engines (the standard since the
-            // sidecar removal). Reach the service over HTTP via its BackendClient.
-            if let Some(http) = service_manager.find_http_backend_for_model(service_name) {
-                return dispatch_http(&http, service_name, request_json).await;
-            }
-            return Err(DispatchErr::NotFound);
-        }
+    use crate::services::handles_cache::BackendHandle;
+    let quic_client = match handle {
+        BackendHandle::Http(client) => return dispatch_http(client, service_name, request_json).await,
+        BackendHandle::Quic(client) => client.get_client().await.ok_or(DispatchErr::NotFound)?,
+        BackendHandle::Embedded { .. } => return Err(DispatchErr::NotFound),
     };
-
     let request_id = uuid::Uuid::new_v4().to_string();
     let model_request = ModelRequest {
         request_id,
@@ -820,6 +820,9 @@ async fn route_alias_via_executor(
     // call made inside a run (it belongs to that run, and a bus run keeps no
     // bodies anywhere).
     let mut run = open_call_run(&chat_req, db, caller);
+    if let Some(record) = &run {
+        record.bind_attempt(&mut exec_ctx.lineage);
+    }
     let chat = executor.execute_chat(chat_req, exec_ctx).await;
     match chat {
         Ok(resp) => {

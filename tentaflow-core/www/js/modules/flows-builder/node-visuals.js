@@ -44,7 +44,7 @@ const TYPE_ICON = {
   speaker_context: 'user', memory_analyzer: 'sparkle',
   condition: 'branch', switch: 'branch',
   template: 'code', transform: 'transform', router: 'transform',
-  pii_filter: 'shield', tts_clean: 'shield',
+  data_protection: 'shield', pii_filter: 'filter', tts_clean: 'shield',
   output: 'arrow-right', end: 'arrow-right', activity_result: 'arrow-right',
   persist_turn: 'save',
   spawn: 'users', await_subagents: 'clock', subagent_status: 'chart-line', interval: 'clock',
@@ -69,7 +69,7 @@ const CATEGORY_ICON = {
 // addon adds, a new one) goes by the category the server gives it.
 const GROUP_BLOCKS = {
   trigger: ['trigger', 'start', 'on_subagent_complete', 'bus_consume'],
-  model: ['llm', 'vision_llm', 'stt', 'tts', 'embeddings', 'reranker', 'memory', 'memory_analyzer', 'tts_clean', 'pii_filter',
+  model: ['llm', 'vision_llm', 'stt', 'tts', 'embeddings', 'reranker', 'memory', 'memory_analyzer', 'tts_clean', 'data_protection', 'pii_filter',
     'vision_ocr', 'vision_classify', 'camera_verdict', 'camera_alert'],
   agent: ['agent', 'agent_router', 'agent_context', 'spawn', 'await_subagents', 'subagent_status', 'delegate_cli', 'exec_command',
     'workspace_context', 'patch_review', 'critic_gate', 'task_gate', 'tool_exec', 'ask_user'],

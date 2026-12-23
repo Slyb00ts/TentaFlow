@@ -2,7 +2,8 @@
 // Plik: audio.rs
 // Opis: Most audio miedzy wstrzyknietym JS w Chromium a Rust przez WebSocket
 //       na 127.0.0.1:9999. Capture: ramki [0x02][PCM i16 16kHz mono] od JS,
-//       kazda poprzedzona ramka tekstowa {"type":"speakers"} z mowcami chunku.
+//       kazda poprzedzona ramka tekstowa {"type":"speakers"} z tym, co strona
+//       pokazywala o mowcach w czasie tego chunku.
 //       Playback: ramki [0x01][PCM i16 16kHz mono] do JS (mic injection).
 //       Zastepuje wczesniejsze podejscie z parec/pacat/PulseAudio monitor.
 // =============================================================================
@@ -14,6 +15,8 @@ use tokio::net::TcpListener;
 use std::sync::Mutex as StdMutex;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
+
+use crate::speakers::Tick;
 
 /// Domyslny port mostu WebSocket. Docker uzywa 9999 (1 sesja per kontener,
 /// brak kolizji). Native uruchamia wiele sesji w tym samym network namespace,
@@ -38,22 +41,16 @@ pub fn bridge_addr(port: u16) -> String {
 const CAPTURE_BUFFER: usize = 64;
 /// Bounds on what the page may attach to one chunk: the names come from the
 /// Teams DOM, which is not ours.
-const MAX_CHUNK_SPEAKERS: usize = 16;
+const MAX_CHUNK_TICKS: usize = 16;
+const MAX_TICK_VOICES: usize = 16;
 const MAX_SPEAKER_NAME_CHARS: usize = 128;
 
-/// A participant heard during one chunk; `ticks` counts the tracker samples
-/// (80 ms apart) that named them, so a segment can weigh its speakers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChunkSpeaker {
-    pub name: String,
-    pub ticks: u32,
-}
-
-/// One ~250 ms chunk of meeting audio with the speakers heard in it.
+/// One ~250 ms chunk of meeting audio with what the page showed about its
+/// speakers while it was recorded.
 #[derive(Debug, Clone)]
 pub struct CapturedChunk {
     pub samples: Vec<i16>,
-    pub speakers: Vec<ChunkSpeaker>,
+    pub ticks: Vec<Tick>,
 }
 
 /// Odbiornik probek PCM z Chromium (monoton 16kHz i16, chunki ~256ms)
@@ -72,43 +69,28 @@ impl AudioCapture {
 struct SpeakersFrame {
     #[serde(rename = "type")]
     kind: String,
-    #[serde(default)]
-    speakers: Vec<SpeakerTicks>,
+    ticks: Vec<Tick>,
 }
 
-#[derive(serde::Deserialize)]
-struct SpeakerTicks {
-    name: String,
-    #[serde(default)]
-    ticks: u32,
-}
-
-fn parse_speakers_frame(text: &str) -> Option<Vec<ChunkSpeaker>> {
-    let frame: SpeakersFrame = serde_json::from_str(text).ok()?;
+fn parse_speakers_frame(text: &str) -> Option<Vec<Tick>> {
+    let mut frame: SpeakersFrame = serde_json::from_str(text).ok()?;
     if frame.kind != "speakers" {
         return None;
     }
-    Some(
-        frame
-            .speakers
-            .into_iter()
-            .filter_map(|s| {
-                let name: String = s
-                    .name
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(MAX_SPEAKER_NAME_CHARS)
-                    .collect::<String>()
-                    .trim()
-                    .to_string();
-                (!name.is_empty() && s.ticks > 0).then_some(ChunkSpeaker {
-                    name,
-                    ticks: s.ticks,
-                })
-            })
-            .take(MAX_CHUNK_SPEAKERS)
-            .collect(),
-    )
+    frame.ticks.truncate(MAX_CHUNK_TICKS);
+    for tick in &mut frame.ticks {
+        tick.sources.truncate(MAX_TICK_VOICES);
+        tick.lit.truncate(MAX_TICK_VOICES);
+        for name in &mut tick.lit {
+            let clean: String = name
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_SPEAKER_NAME_CHARS)
+                .collect();
+            *name = clean.trim().to_owned();
+        }
+    }
+    Some(frame.ticks)
 }
 
 /// Wysylka probek PCM do Chromium (mic injection bota).
@@ -226,8 +208,8 @@ async fn handle_bridge_connection(
 
     // Glowna petla - odbieraj ramki capture od JS
     let mut frame_count: u64 = 0;
-    // Names announced by the text frame that precedes the next audio frame.
-    let mut pending_speakers: Vec<ChunkSpeaker> = Vec::new();
+    // Announced by the text frame that precedes the next audio frame.
+    let mut pending_ticks: Vec<Tick> = Vec::new();
     while let Some(msg) = ws_stream.next().await {
         let msg = match msg {
             Ok(m) => m,
@@ -260,7 +242,7 @@ async fn handle_bridge_connection(
                         }
                         let chunk = CapturedChunk {
                             samples,
-                            speakers: std::mem::take(&mut pending_speakers),
+                            ticks: std::mem::take(&mut pending_ticks),
                         };
                         if capture_tx.send(chunk).await.is_err() {
                             break;
@@ -272,8 +254,8 @@ async fn handle_bridge_connection(
                 }
             }
             Message::Text(text) => {
-                if let Some(speakers) = parse_speakers_frame(&text) {
-                    pending_speakers = speakers;
+                if let Some(ticks) = parse_speakers_frame(&text) {
+                    pending_ticks = ticks;
                 }
             }
             Message::Close(_) => break,

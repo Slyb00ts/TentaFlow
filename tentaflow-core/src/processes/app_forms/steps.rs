@@ -10,7 +10,7 @@ use tentaflow_protocol::processes::{
     ProcessRecordStepState, ProcessSequenceFlow, ProcessTaskTone,
 };
 
-use super::access::Case;
+use super::access::{done_steps_on, Case};
 use super::store::{is_ended, Record};
 use crate::processes::human_tasks::{resolve_people, OrgDay};
 use crate::processes::runtime;
@@ -171,73 +171,87 @@ pub(super) fn steps_on(
         state,
         people,
     };
-    let mut did: HashMap<String, Vec<ProcessOptionUser>> = HashMap::new();
+    // Who answered a finished task, and whom an open one waits for.
+    let mut busy: HashMap<(String, bool), Vec<ProcessOptionUser>> = HashMap::new();
     if let Some(instance_id) = &record.instance_id {
         let mut statement = conn.prepare_cached(
-            "SELECT t.node_id,p.user_id FROM bpmn_user_tasks t JOIN bpmn_task_people p ON p.user_task_id=t.user_task_id \
-             WHERE t.instance_id=?1 AND t.status='completed' AND p.role='performer' AND p.state='done' \
+            "SELECT t.node_id,p.user_id,t.status='open' FROM bpmn_user_tasks t \
+             JOIN bpmn_task_people p ON p.user_task_id=t.user_task_id \
+             WHERE t.instance_id=?1 AND p.role='performer' AND ((t.status='open' AND p.state<>'released') \
+             OR (t.status='completed' AND p.state='done' \
              AND NOT EXISTS (SELECT 1 FROM bpmn_user_tasks n WHERE n.instance_id=t.instance_id AND n.node_id=t.node_id \
-             AND n.status='completed' AND n.rowid>t.rowid) ORDER BY p.answered_at_ms,p.place",
+             AND n.status='completed' AND n.rowid>t.rowid))) ORDER BY p.answered_at_ms,p.place,p.ord",
         )?;
-        let rows = statement.query_map([instance_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let rows = statement.query_map([instance_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
         for row in rows {
-            let (node_id, user_id): (String, String) = row?;
+            let (node_id, user_id, open): (String, String, bool) = row?;
             let person = ProcessOptionUser { display_name: org.name(&user_id), user_id };
-            did.entry(node_id).or_default().push(person);
+            busy.entry((node_id, open)).or_default().push(person);
         }
     }
+    // Walked before the finished steps are listed: a case sent back goes through some
+    // of them again, and such a step lies ahead of it, not behind.
+    let mut ahead = Vec::new();
+    if !is_ended(record.status) {
+        let mut values = case.values.clone();
+        if !values.is_object() {
+            values = Value::Object(Default::default());
+        }
+        let mut queue: VecDeque<&ProcessNode> = if tokens.is_empty() {
+            case.model.nodes.iter().filter(|node| node.kind == ProcessNodeKind::Start).collect()
+        } else {
+            current.iter().copied().collect()
+        };
+        let mut walked: HashSet<&str> = queue.iter().map(|node| node.id.as_str()).collect();
+        while let Some(node) = queue.pop_front() {
+            assume_passed(node, &mut values);
+            for id in graph.next(node, &values) {
+                let Some(next) = graph.nodes.get(id).copied() else { continue };
+                if !walked.insert(&next.id) {
+                    continue;
+                }
+                if is_task(next) && seen.insert(&next.id) && ahead.len() < MAX_STEPS {
+                    let people = match &next.kind {
+                        ProcessNodeKind::UserTask { work: Some(work), .. } => {
+                            resolve_people(org, &work.who, &case.values, &record.author)
+                        }
+                        _ => Vec::new(),
+                    };
+                    let people = people
+                        .into_iter()
+                        .take(5)
+                        .map(|user_id| ProcessOptionUser { display_name: org.name(&user_id), user_id })
+                        .collect();
+                    ahead.push(step(next, ProcessRecordStepState::Ahead, people));
+                }
+                queue.push_back(next);
+            }
+        }
+    }
+
+    let answered = done_steps_on(conn, record.instance_id.as_deref().unwrap_or_default())?;
     let mut steps = Vec::new();
     for (id, _) in tokens.iter().filter(|(_, status)| !is_open(status)) {
         if let Some(node) = graph.nodes.get(id.as_str()).filter(|node| is_task(node)) {
             if seen.insert(&node.id) {
-                let people = did.remove(id).unwrap_or_default();
-                steps.push(step(node, ProcessRecordStepState::Done, people));
+                let people = busy.remove(&(id.clone(), false)).unwrap_or_default();
+                // Closing the case leaves its open step behind without an answer.
+                let state = if answered.contains(id) {
+                    ProcessRecordStepState::Done
+                } else {
+                    ProcessRecordStepState::Ahead
+                };
+                steps.push(step(node, state, people));
             }
         }
     }
     let mut shown = HashSet::new();
     for node in current.iter().filter(|node| waits(node)) {
         if shown.insert(node.id.as_str()) {
-            steps.push(step(node, ProcessRecordStepState::Current, Vec::new()));
+            let people = busy.remove(&(node.id.clone(), true)).unwrap_or_default();
+            steps.push(step(node, ProcessRecordStepState::Current, people));
         }
     }
-    if is_ended(record.status) {
-        return Ok(steps);
-    }
-
-    let mut values = case.values.clone();
-    if !values.is_object() {
-        values = Value::Object(Default::default());
-    }
-    let mut queue: VecDeque<&ProcessNode> = if tokens.is_empty() {
-        case.model.nodes.iter().filter(|node| node.kind == ProcessNodeKind::Start).collect()
-    } else {
-        current.into()
-    };
-    let mut walked: HashSet<&str> = queue.iter().map(|node| node.id.as_str()).collect();
-    while let Some(node) = queue.pop_front() {
-        assume_passed(node, &mut values);
-        for id in graph.next(node, &values) {
-            let Some(next) = graph.nodes.get(id).copied() else { continue };
-            if !walked.insert(&next.id) {
-                continue;
-            }
-            if is_task(next) && seen.insert(&next.id) && steps.len() < MAX_STEPS {
-                let people = match &next.kind {
-                    ProcessNodeKind::UserTask { work: Some(work), .. } => {
-                        resolve_people(org, &work.who, &case.values, &record.author)
-                    }
-                    _ => Vec::new(),
-                };
-                let people = people
-                    .into_iter()
-                    .take(5)
-                    .map(|user_id| ProcessOptionUser { display_name: org.name(&user_id), user_id })
-                    .collect();
-                steps.push(step(next, ProcessRecordStepState::Ahead, people));
-            }
-            queue.push_back(next);
-        }
-    }
+    steps.append(&mut ahead);
     Ok(steps)
 }

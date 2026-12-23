@@ -11,7 +11,7 @@ import { openFormWindow } from '/js/lib/actions/form-window.js';
 import { button, icon } from '/js/lib/workspace.js';
 import { formHtml, onControls, properties, row, select, textArea, textInput } from '/js/modules/flows-builder/panel.js';
 import { formOf, optionNamer } from '/js/modules/flows-builder/app-form.js';
-import { initials } from '/js/modules/org-structure/structure.js';
+import { initials, toneOf } from '/js/modules/org-structure/structure.js';
 import '/js/components/tf-alert.js';
 import '/js/components/tf-avatar.js';
 import '/js/components/tf-combobox.js';
@@ -37,7 +37,7 @@ export function valueText(field, value, people, support = null) {
   if (!hasValue(value)) return '';
   const language = I18n.getLanguage();
   if (NUMBERS.includes(field.kind)) return [Number(value).toLocaleString(language), unitOf(field)].filter(Boolean).join(' ');
-  if (field.kind === 'Date') return new Date(`${value}T12:00:00`).toLocaleDateString(language, { dateStyle: 'medium' });
+  if (field.kind === 'Date') return new Date(`${value}T12:00:00`).toLocaleDateString(language, { day: '2-digit', month: '2-digit', year: 'numeric' });
   if (field.kind === 'YesNo') return I18n.t(value ? 'common.yes' : 'common.no');
   if (field.kind === 'Choice') return support?.optionName(value) ?? String(value);
   if (field.kind === 'Files') return [value].flat().map((file) => file.name).join(', ');
@@ -46,7 +46,10 @@ export function valueText(field, value, people, support = null) {
   return String(value);
 }
 
-export const avatarHtml = (name) => `<tf-avatar initials="${escapeAttr(initials(name))}" size="sm"></tf-avatar>`;
+// The tones of the circles in the organization structure, in their order.
+const PERSON_COLORS = ['#818cf8', '#60a5fa', '#34d399', '#fbbf24', '#a78bfa', '#f472b6', '#38bdf8', '#fb7185'];
+export const personColor = (name) => PERSON_COLORS[toneOf(name) - 1];
+export const avatarHtml = (name) => `<tf-avatar initials="${escapeAttr(initials(name))}" size="sm" color="${personColor(name)}"></tf-avatar>`;
 export const personHtml = (name, small = '') => `<span class="fb-person">${avatarHtml(name)}<span class="fb-own-text"><b>${escapeHtml(name)}</b>${small ? `<small>${escapeHtml(small)}</small>` : ''}</span></span>`;
 
 const dropChip = (what, key, id, name) => button(what, t('person_remove', { name }), { id, icon: 'close', variant: 'ghost', only: 'icon' }).replace(`data-act="${what}"`, `data-${what}="${escapeAttr(key)}"`);
@@ -197,11 +200,14 @@ export class TaskForm {
   draw(focus = '') {
     const { task, people, support } = this;
     const groups = Map.groupBy(task.sees, ({ field }) => field.group || t('sees_group'));
-    const asked = task.form.filter((entry) => isAsked(entry, this.values));
+    const inForm = task.form.filter((entry) => isAsked(entry, this.values));
+    const facts = inForm.filter(({ mode }) => mode === 'ReadOnly');
+    const asked = inForm.filter(({ mode }) => mode !== 'ReadOnly');
     const { before } = task;
     this.root.innerHTML = `${before ? `<div class="fb-before">${avatarHtml(before.names[0] ?? before.step)}<span class="fb-own-text"><b>${escapeHtml(before.names.join(', '))}<small>${escapeHtml(`${before.step}: ${before.outcome}`)}</small></b><span>${escapeHtml(before.note)}</span></span></div>` : ''}${task.instructions ? `<p class="fb-instr">${escapeHtml(task.instructions)}</p>` : ''}
       ${[...groups].map(([name, entries]) => { const known = entries.filter(({ value }) => hasValue(value)); return `<tf-disclosure class="fb-sees" label="${escapeAttr(name)}" note="${known.length || escapeAttr(t('sees_empty'))}"${known.length ? ' open' : ''}>${known.length ? properties(known.map(({ field, value }) => [field.name, escapeHtml(valueText(field, value, people, support))])) : `<div class="os-hint">${escapeHtml(t('sees_nothing'))}</div>`}</tf-disclosure>`; }).join('')}
-      ${asked.map((entry) => { const { field, mode } = entry; return `<div class="fb-in" data-field="${escapeAttr(field.id)}"><span class="fb-in-label">${escapeHtml(field.name)}${['Required', 'RequiredWhen'].includes(mode) ? `<em>${escapeHtml(t('required'))}</em>` : ''}</span>${mode === 'ReadOnly' ? `<div class="fb-read">${escapeHtml(valueText(field, this.values[field.id], people, support) || t('sees_empty'))}</div>` : fieldInput(`f:${field.id}`, field, this.values[field.id], people, support)}</div>`; }).join('')}
+      ${facts.length ? `<dl class="fb-facts">${facts.map(({ field }) => `<div><dt>${escapeHtml(field.name)}</dt><dd>${escapeHtml(valueText(field, this.values[field.id], people, support) || t('sees_empty'))}</dd></div>`).join('')}</dl>` : ''}
+      ${asked.map((entry) => { const { field, mode } = entry; return `<div class="fb-in" data-field="${escapeAttr(field.id)}"><span class="fb-in-label">${escapeHtml(field.name)}${['Required', 'RequiredWhen'].includes(mode) ? `<em>${escapeHtml(t('required'))}</em>` : ''}</span>${fieldInput(`f:${field.id}`, field, this.values[field.id], people, support)}</div>`; }).join('')}
       ${this.asksNote ? `<div class="fb-in"><span class="fb-in-label">${escapeHtml(t('note'))}<em>${escapeHtml(t('required'))}</em></span>${textArea('note', this.note, t('note'), { rows: 2 })}</div>` : ''}
       <div class="fb-form-error" role="alert">${this.error ? `<tf-alert tone="danger" message="${escapeAttr(this.error)}"></tf-alert>` : ''}</div>
       <div class="os-actions fb-outcomes">${task.outcomes.map(({ id, label, tone }, index) => `<tf-button size="sm" variant="${index ? 'secondary' : 'primary'}" class="is-${tone.toLowerCase()}" data-outcome="${escapeAttr(id)}"${this.busy ? ' disabled' : ''}>${escapeHtml(label)}</tf-button>`).join('')}</div>${this.extras}`;
@@ -234,17 +240,18 @@ export class TaskForm {
     if (this.note.trim()) outputs.note = this.note.trim();
     this.busy = true;
     this.draw();
-    try { await this.send(outputs, outcome); } catch (error) { this.busy = false; this._refuse(taskErrorText(error)); }
+    try { await this.send(outputs, outcome); } catch (error) { this.busy = false; this._refuse(taskErrorText(error, asked.map(({ field }) => field))); }
   }
 }
 
 const REFUSED = /\b((?:task|work|app|record|comment|file|lookup)_[a-z_]+)\b(.*)$/u;
-/** A refusal of the server in words: it travels as a code with its parameters. */
-export function taskErrorText(error) {
+/** A refusal of the server in words: it travels as a code with its parameters. `fields` name a field in the reader's language, the server only in the form's own. */
+export function taskErrorText(error, fields = []) {
   const [, code, rest] = REFUSED.exec(error.message ?? '') ?? [];
   const key = `human_task.refused.${code}`;
   if (!code || I18n.t(key) === key) return error.message;
-  return I18n.t(key, Object.fromEntries([...rest.matchAll(/ (\w+)=(.*?)(?= \w+=|$)/gu)].map(([, name, value]) => [name, value])));
+  const params = Object.fromEntries([...rest.matchAll(/ (\w+)=(.*?)(?= \w+=|$)/gu)].map(([, name, value]) => [name, value]));
+  return I18n.t(key, { ...params, field: fields.find((field) => field.id === params.field_id)?.name ?? params.field });
 }
 
 /** What a form drawn without a record knows of its application: the names of the options, no files and no suggestions. */

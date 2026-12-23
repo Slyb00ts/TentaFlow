@@ -45,7 +45,7 @@ pub struct MeetingConfig {
     #[serde(default)]
     pub enable_dht_discovery: bool,
 
-    /// Sciezka do modelu Silero VAD ONNX (None = prosty detektor RMS)
+    /// Sciezka do modelu Silero VAD ONNX. Bez niej bot nie wystartuje.
     pub vad_model_path: Option<String>,
 
     /// Alias serwisu summarization w routerze.
@@ -69,10 +69,6 @@ pub struct MeetingConfig {
     /// Prog ciszy w milisekundach - po tym czasie VAD uznaje koniec wypowiedzi
     #[serde(default = "default_silence_threshold")]
     pub silence_threshold_ms: u32,
-
-    /// Prog RMS powyzej ktorego VAD uznaje za mowe (uzywany gdy brak modelu Silero)
-    #[serde(default = "default_vad_rms_threshold")]
-    pub vad_rms_threshold: f32,
 
     /// Czy bot ma dolaczac z wlaczona kamerka (generowana z canvas przez MSTG).
     /// Default true: the canvas avatar is the visible identity of the bot in
@@ -104,10 +100,6 @@ fn default_silence_threshold() -> u32 {
     750
 }
 
-fn default_vad_rms_threshold() -> f32 {
-    100.0
-}
-
 fn default_bot_name() -> String {
     "TentaFlow Jarvis".to_string()
 }
@@ -130,8 +122,7 @@ fn default_meeting_language() -> String {
 
 /// Fallback path to the Silero VAD model when `VAD_MODEL_PATH` is absent.
 /// Only the container mount point - Core always passes the explicit path
-/// (manifest `[[required_asset]].env_var`). None means the VadDetector runs
-/// on the RMS fallback.
+/// (manifest `[[required_asset]].env_var`).
 fn default_vad_model_path() -> Option<String> {
     let mount = std::path::PathBuf::from("/opt/models/silero_vad.onnx");
     mount
@@ -194,8 +185,6 @@ impl MeetingConfig {
                 .ok().and_then(|v| v.parse().ok()).unwrap_or(250),
             silence_threshold_ms: std::env::var("SILENCE_THRESHOLD_MS")
                 .ok().and_then(|v| v.parse().ok()).unwrap_or_else(default_silence_threshold),
-            vad_rms_threshold: std::env::var("VAD_RMS_THRESHOLD")
-                .ok().and_then(|v| v.parse().ok()).unwrap_or(100.0),
             // Default true: the canvas avatar is the visible identity of the
             // bot in the meeting tile. Without it Teams renders a generic
             // initials circle and the user can't tell the bot ever joined.

@@ -816,7 +816,8 @@ samo wyrażenie i rodzaj błędu, nigdy wartości z wiadomości.
   od `tf.`, które stempluje TentaBus przy zapisie do topiku (m.in. `tf.actor`
   i `tf.actor_kind`: kto opublikował, `tf.org`: organizacja, `tf.origin`: skąd).
   Idą wtedy niezależnie od wyboru „Nagłówki wiadomości”. Wyłączone, zostają
-  wewnątrz TentaFlow. To dane o ludziach i organizacji, więc włączaj je
+  wewnątrz TentaFlow. Wiadomości z topiku z regułą anonimizacji przed zapisem
+  nie mają `tf.actor`. To dane o ludziach i organizacji, więc włączaj je
   świadomie (rozdział „Bezpieczeństwo i RODO”). W MQTT 3.1.1 nie ma ich jak
   przenieść.
 

@@ -4,11 +4,11 @@
 // Przykład: AiGateway::start_chat_event(&request, user, context)?;
 // =============================================================================
 
-use anyhow::{anyhow, Context, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use anyhow::{anyhow, Result};
+use rusqlite::{params, Connection};
 
 use crate::api::openai::types::{
-    ChatCompletionRequest, ChatCompletionResponse, ContentPart, MessageContent, ToolCall, Usage,
+    ChatCompletionRequest, ChatCompletionResponse, ToolCall, Usage,
 };
 use crate::auth::acl::UserContext;
 use crate::db::DbPool;
@@ -19,7 +19,7 @@ use super::models::{
     ToolCallStatus,
 };
 use super::repository::{
-    add_ai_payload, add_ai_tool_call, default_ai_legal_basis_id, finish_ai_event, start_ai_event,
+    add_ai_payload, add_ai_tool_call, finish_ai_event, start_ai_event,
 };
 
 /// Procesowy przelacznik egzekwowania limitow tokenow, ustawiany raz na
@@ -45,6 +45,8 @@ pub struct AiGatewayContext {
     /// a flow). Its content belongs to that run: the router opens no top-level
     /// run for it and records it as a child step of the parent, or not at all.
     pub parent_run: Option<crate::flow_engine::dispatchers::ParentRun>,
+    /// The addon making the call, for its evidence. Nothing is allowed or refused by it.
+    pub caller: Option<crate::addon::AddonCaller>,
     pub org_id: Option<String>,
     pub addon_id: Option<String>,
     pub instance_id: Option<String>,
@@ -79,9 +81,21 @@ pub struct AiGatewayContext {
     /// waiting for its first token is known to be alive. Set like
     /// `flow_citations`, only by the addon `llm` stream host function.
     pub flow_steps: Option<crate::routing::FlowSteps>,
+    /// Told the id of the run this call opens on the Events log. Only the
+    /// dashboard chat sets it; not audit data either.
+    pub run_recorded: Option<crate::flow_engine::progress_broker::RunRecorded>,
+    /// The files that a person attached to the message, as Core put them into its text. Only the
+    /// dashboard chat sets it, after it has checked them.
+    pub attachments: crate::compliance::governance::attachments::Attachments,
+    /// The execution of a question that this call is, and the token of whoever
+    /// reads its answer. Only the dashboard chat sets it.
+    pub turn: Option<(
+        crate::flow_engine::chat_turn::ChatTurn,
+        tokio_util::sync::CancellationToken,
+    )>,
 }
 
-const PRIVATE_CONTENT: &str = "[private document]";
+const PRIVATE_CONTENT: &str = "[protected]";
 
 #[derive(Debug, Clone)]
 pub struct AiGateway {
@@ -93,7 +107,6 @@ pub struct AiGateway {
     /// it through. Only callers that must not run on an unknown quota (BPMN
     /// process steps) turn it on; chat and flows stay fail-open.
     strict_quota_reads: bool,
-    private_documents: bool,
 }
 
 /// The token quota could not be read, so nobody can tell whether it is spent.
@@ -124,8 +137,6 @@ pub struct AiEventHandle {
     model_id: String,
     /// Czy zliczac zuzycie tokenow przy finiszu (lustro AiGateway.quota_enabled).
     quota_enabled: bool,
-    private_documents: bool,
-    run: Option<std::sync::Arc<crate::flow_engine::node_adapter::RunSettle>>,
 }
 
 /// One EXECUTED tool call (HARNESS_PLAN §3.1) - the real outcome of running
@@ -156,15 +167,7 @@ impl AiGateway {
             node_id: node_id.into(),
             quota_enabled,
             strict_quota_reads: false,
-            private_documents: false,
         }
-    }
-
-    /// A protected document is readable under a revocable grant. The
-    /// operator's audit still receives attribution, status and usage.
-    pub(crate) fn with_private_documents(mut self) -> Self {
-        self.private_documents = true;
-        self
     }
 
     /// Makes an unreadable quota refuse the call (see `strict_quota_reads`).
@@ -208,11 +211,7 @@ impl AiGateway {
         self.start_event(
             "chat",
             &request.model,
-            if self.private_documents {
-                PRIVATE_CONTENT.to_owned()
-            } else {
-                chat_request_prompt_text(request)
-            },
+            PRIVATE_CONTENT.to_owned(),
             user,
             context,
         )
@@ -266,7 +265,6 @@ impl AiGateway {
         let correlation_id = context
             .and_then(|c| c.correlation_id.clone())
             .unwrap_or_else(|| request_id.clone());
-        let legal_basis_id = default_ai_legal_basis_id(&org_id);
 
         // Owned captures for the write (inline in sync mode, worker in async).
         let db = self.db.clone();
@@ -282,7 +280,6 @@ impl AiGateway {
         let w_agent = context.and_then(|c| c.agent_id.clone());
         let w_agent_run = context.and_then(|c| c.agent_run_id.clone());
         let w_model = model.to_string();
-        let private_documents = self.private_documents;
         dispatch_write(move || {
             let conn = db.write().map_err(|_| anyhow!("blokada DB zatruta"))?;
             start_ai_event(
@@ -303,7 +300,7 @@ impl AiGateway {
                     model_id: &w_model,
                     backend,
                     risk_class: ComplianceRiskClass::High,
-                    legal_basis_id: Some(&legal_basis_id),
+                    legal_basis_id: None,
                 },
             )?;
             add_ai_payload(
@@ -312,7 +309,7 @@ impl AiGateway {
                     event_id: &w_event_id,
                     payload_kind: AiPayloadKind::Prompt,
                     content_text: &prompt_text,
-                    content_redacted: private_documents,
+                    content_redacted: true,
                     token_count: None,
                 },
             )?;
@@ -328,8 +325,6 @@ impl AiGateway {
             user_id: user_id_owned,
             model_id: model_id_owned,
             quota_enabled: self.quota_enabled,
-            private_documents,
-            run: None,
         })
     }
 
@@ -465,7 +460,7 @@ impl AiGateway {
                 } else {
                     ToolCallStatus::Failed
                 },
-                error_message: execution.error_message,
+                error_message: execution.error_message.map(|_| PRIVATE_CONTENT),
                 started_at: Some(&started_at),
             },
         )?;
@@ -474,22 +469,6 @@ impl AiGateway {
 }
 
 impl AiEventHandle {
-    /// An agent can start a turn before it knows which sources it needs.
-    pub(crate) fn bind_run(
-        &mut self,
-        run: &std::sync::Arc<crate::flow_engine::node_adapter::RunSettle>,
-    ) {
-        self.run = Some(run.clone());
-    }
-
-    fn private_payload(&self) -> bool {
-        self.private_documents
-            || self
-                .run
-                .as_ref()
-                .is_some_and(|run| run.has_private_documents())
-    }
-
     pub fn event_id(&self) -> &str {
         &self.event_id
     }
@@ -524,56 +503,44 @@ impl AiEventHandle {
                 } else {
                     ToolCallStatus::Failed
                 },
-                error_message: execution.error_message.map(|message| {
-                    if self.private_payload() {
-                        PRIVATE_CONTENT
-                    } else {
-                        message
-                    }
-                }),
+                error_message: execution.error_message.map(|_| PRIVATE_CONTENT),
                 started_at: Some(&started_at),
             },
         )
     }
 
     pub fn finish_success(&self, response: &ChatCompletionResponse) -> Result<()> {
-        let response_text = chat_response_text(response);
         let usage = response.usage.clone();
         let tool_calls: Vec<ToolCall> =
             response_tool_calls(response).into_iter().cloned().collect();
-        self.finish_stream_success(&response_text, usage.as_ref(), &tool_calls)
+        self.finish_stream_success(usage.as_ref(), &tool_calls)
     }
 
-    pub fn finish_failed(&self, error_message: &str) -> Result<()> {
+    pub fn finish_failed(&self, _error_message: &str) -> Result<()> {
         let db = self.db.clone();
         let event_id = self.event_id.clone();
-        let error_message = if self.private_payload() {
-            PRIVATE_CONTENT.to_owned()
-        } else {
-            error_message.to_owned()
-        };
+        let error_message = PRIVATE_CONTENT;
         dispatch_write(move || {
             let conn = db.write().map_err(|_| anyhow!("blokada DB zatruta"))?;
             let audit_log_id =
-                insert_ai_audit_row(&conn, &event_id, "error", Some(&error_message))?;
+                insert_ai_audit_row(&conn, &event_id, "error", Some(error_message))?;
             finish_ai_event(
                 &conn,
                 &event_id,
                 AiEventStatus::Failed,
                 Some(audit_log_id),
-                Some(&error_message),
+                Some(error_message),
             )
         })
     }
 
     pub fn finish_stream_success(
         &self,
-        response_text: &str,
         usage: Option<&Usage>,
         tool_calls: &[ToolCall],
     ) -> Result<()> {
         self.finish_success_booking(
-            response_text,
+            PRIVATE_CONTENT,
             usage.cloned().map(UsageBooking::Chat),
             tool_calls,
         )
@@ -603,13 +570,8 @@ impl AiEventHandle {
         let user_id = self.user_id.clone();
         let model_id = self.model_id.clone();
         let quota_enabled = self.quota_enabled;
-        let private_documents = self.private_payload();
-        let response_text = if private_documents {
-            PRIVATE_CONTENT.to_owned()
-        } else {
-            response_text.to_owned()
-        };
-        let tool_calls = tool_calls.to_vec();
+        let response_text = response_text.to_owned();
+        let tool_calls = tool_calls.iter().map(|call| (call.id.clone(),call.function.name.clone())).collect::<Vec<_>>();
         dispatch_write(move || {
             // Token accounting only touches the in-memory usage cache (no DB
             // lock), so ordering against `conn` below does not matter.
@@ -628,19 +590,19 @@ impl AiEventHandle {
                     event_id: &event_id,
                     payload_kind: AiPayloadKind::Response,
                     content_text: &response_text,
-                    content_redacted: private_documents,
+                    content_redacted: true,
                     token_count: usage.as_ref().and_then(UsageBooking::response_tokens),
                 },
             )?;
-            for call in &tool_calls {
+            for (call_id,name) in &tool_calls {
                 add_ai_tool_call(
                     &conn,
                     &NewAiToolCall {
                         event_id: &event_id,
-                        llm_tool_call_id: Some(&call.id),
+                        llm_tool_call_id: Some(call_id),
                         addon_id: None,
-                        tool_name: &call.function.name,
-                        input_text: &call.function.arguments,
+                        tool_name: name,
+                        input_text: PRIVATE_CONTENT,
                         output_text: "",
                         // Request-only row: the model REQUESTED this call; the
                         // execution outcome is recorded separately via
@@ -677,73 +639,12 @@ fn resolve_org_id(
     user: Option<&UserContext>,
     context: Option<&AiGatewayContext>,
 ) -> Result<String> {
-    if let Some(org_id) = context.and_then(|c| c.org_id.as_deref()) {
-        return Ok(org_id.to_string());
+    let explicit = context.and_then(|c| c.org_id.as_deref());
+    let active = user.and_then(|u|u.org_id.as_deref());
+    if explicit.is_some() && active.is_some() && explicit!=active {
+        return Err(anyhow!("organization mismatch"));
     }
-    if let Some(user) = user {
-        let user_id = user.user_id.to_string();
-        let org_id = conn
-            .query_row(
-                "SELECT org_id FROM org_memberships WHERE user_id = ?1 ORDER BY granted_at ASC, org_id ASC LIMIT 1",
-                params![user_id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .context("odczyt organizacji użytkownika dla AI audit")?;
-        if let Some(org_id) = org_id {
-            return Ok(org_id);
-        }
-    }
-    Ok(crate::services::org::DEFAULT_ORG_ID.to_string())
-}
-
-fn chat_request_prompt_text(request: &ChatCompletionRequest) -> String {
-    let mut lines = Vec::with_capacity(request.messages.len());
-    for message in &request.messages {
-        let content = message
-            .content
-            .as_ref()
-            .map(message_content_text)
-            .unwrap_or_default();
-        lines.push(format!("{}: {}", message.role, content));
-    }
-    lines.join("\n")
-}
-
-fn message_content_text(content: &MessageContent) -> String {
-    match content {
-        MessageContent::Text(text) => text.clone(),
-        MessageContent::Parts(parts) => parts
-            .iter()
-            .map(|part| match part {
-                ContentPart::Text { text } => text.clone(),
-                ContentPart::ImageUrl { image_url } => {
-                    format!("[image_url:{}]", image_url.url)
-                }
-                // Audit keeps a MARKER, never the payload: a base64 waveform in
-                // the compliance log is megabytes of noise and, unlike a URL,
-                // says nothing a reviewer can act on.
-                ContentPart::InputAudio { input_audio } => {
-                    format!(
-                        "[input_audio:{} {}B]",
-                        input_audio.format,
-                        input_audio.data.len()
-                    )
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-    }
-}
-
-fn chat_response_text(response: &ChatCompletionResponse) -> String {
-    response
-        .choices
-        .iter()
-        .filter_map(|choice| choice.message.content.as_ref())
-        .map(message_content_text)
-        .collect::<Vec<_>>()
-        .join("\n")
+    Ok(super::governance::jobs::resolve_org(conn,active.or(explicit),user.map(|u|u.user_id.as_str()))?)
 }
 
 fn response_tool_calls(response: &ChatCompletionResponse) -> Vec<&ToolCall> {
@@ -884,7 +785,7 @@ fn insert_ai_audit_row(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::api::openai::types::{Choice, Message, Usage};
+    use crate::api::openai::types::{Choice, Message, MessageContent, Usage};
     use crate::db::migrations;
     use std::sync::Arc;
 
@@ -895,7 +796,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn ai_gateway_zapisuje_prompt_odpowiedz_i_audit() {
+    fn ai_gateway_retains_usage_without_prompt_reply_or_implicit_basis() {
         let db = db();
         let gateway = AiGateway::new(db.clone(), "node-test", true);
         let request = ChatCompletionRequest {
@@ -984,12 +885,16 @@ pub(crate) mod tests {
         assert_eq!(status, "success");
         assert_eq!(payload_count, 2);
         assert_eq!(audit_count, 1);
+        let exposed:bool=conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM compliance_ai_events e JOIN compliance_ai_payloads p ON p.event_id=e.event_id
+                WHERE e.event_id=?1 AND (e.legal_basis_id IS NOT NULL OR p.content_redacted=0 OR p.content_text!=?2))",
+            params![handle.event_id(),PRIVATE_CONTENT],|r|r.get(0)).unwrap();
+        assert!(!exposed);
         drop(conn);
 
-        let private = gateway.with_private_documents();
-        let hidden = private.start_chat_event(&request, None, None).unwrap();
+        let hidden = gateway.start_chat_event(&request, None, None).unwrap();
         hidden.finish_success(&response).unwrap();
-        let failed = private.start_chat_event(&request, None, None).unwrap();
+        let failed = gateway.start_chat_event(&request, None, None).unwrap();
         failed
             .finish_failed("failed on a private fragment")
             .unwrap();

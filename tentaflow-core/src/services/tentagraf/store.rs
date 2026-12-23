@@ -265,6 +265,31 @@ struct Snapshot {
     fact_vectors: Vec<Vec<f32>>,
 }
 
+/// Least cosine of two vectors of one text that count as computed by one model. Batching and
+/// precision move a vector by far less, another model by far more.
+const SAME_MODEL_COSINE: f32 = 0.99;
+
+/// Refuses a document whose fragment vectors were read back from the dense index and come from
+/// another model than `embedder`. The index does not say which model computed them, and the graph
+/// sets them beside vectors of entities and facts computed now. One run computed all vectors of a
+/// document, so its first fragment, embedded again, speaks for the rest.
+pub async fn confirm_vectors(embedder: &dyn TextEmbedder, input: &DocumentInput) -> Result<()> {
+    let Some(fragment) = input.fragments.first() else {
+        return Ok(());
+    };
+    let stored = unit_vector(&fragment.embedding)?;
+    let texts = [fragment.text.clone()];
+    let same = embed_all(embedder, &texts, 0, 1).await?.iter().all(|now| {
+        let cosine: f32 = now.iter().zip(&stored).map(|(a, b)| a * b).sum();
+        now.len() == stored.len() && cosine >= SAME_MODEL_COSINE
+    });
+    if same {
+        Ok(())
+    } else {
+        Err(TentaGrafError::ForeignVectors)
+    }
+}
+
 /// Writes (or replaces) the graph contribution of one document. The previous
 /// contribution of the document stays untouched until the final transaction,
 /// so any failure before it (embedding call, invalid vector, model mismatch)

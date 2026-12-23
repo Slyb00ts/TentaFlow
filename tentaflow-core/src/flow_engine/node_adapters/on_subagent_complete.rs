@@ -5,7 +5,9 @@
 // behaves exactly like a trigger at execute time (no input edges, emits a clone
 // of `ctx.initial_envelope`); the reactor (`agents::subagent_reactor`) seeds the
 // initial envelope with the finished child's result as the payload plus meta
-// keys (`child_run_id`, `child_status`, `agent_id`). The node's `config` carries
+// keys (`child_run_id`, `child_status`, `agent_id`). A result made from sources is
+// not in the seed: this block takes it over with the rights to those sources, or
+// ends the run when its person may not read them now. The node's `config` carries
 // the subscription FILTER the reactor matches against - `agent_id` (only react
 // to children of that agent) and/or `match_status` (only that terminal status).
 // Validation (R5) treats this and `trigger` as the two mutually exclusive entry
@@ -17,6 +19,7 @@ use std::collections::HashSet;
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::agents::AgentRunManager;
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
@@ -28,6 +31,25 @@ pub struct OnSubagentCompleteNodeAdapter;
 impl OnSubagentCompleteNodeAdapter {
     pub fn new() -> Self {
         Self
+    }
+
+    /// The seed of the reactor, with a result that it had to leave out.
+    pub(crate) async fn seed(
+        manager: Option<&AgentRunManager>,
+        ctx: &ExecutionContext,
+    ) -> Result<FlowEnvelope> {
+        let mut out = (*ctx.initial_envelope).clone();
+        let of_child = |key: &str| ctx.initial_envelope.meta.get(key).and_then(|v| v.as_str());
+        let left_out = of_child("child_status") == Some("completed")
+            && ctx.initial_envelope.payload.as_text() == Some("");
+        if let (true, Some(run_id), Some(manager)) = (left_out, of_child("child_run_id"), manager) {
+            if let Some(result) = manager.protected_result(run_id, ctx).await {
+                let text = result
+                    .map_err(|withheld| anyhow!("on_subagent_complete: {}", withheld.message()))?;
+                out.payload = FlowValue::Text(text);
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -132,7 +154,7 @@ impl NodeAdapter for OnSubagentCompleteNodeAdapter {
                 inputs.len()
             ));
         }
-        Ok((*ctx.initial_envelope).clone())
+        Self::seed(crate::agents::agent_run_manager_global().as_deref(), ctx).await
     }
 
     /// Modality gating mirrors `trigger`: only the port matching the seeded

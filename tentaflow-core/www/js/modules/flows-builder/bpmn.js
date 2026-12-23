@@ -170,7 +170,7 @@ function tentaflowTemplates(options) {
       entry('flows', 'flow', flowNames.get(flow.flowId), flow.description || I18n.t('bpmn.palette_flow_hint'),
         { flowId: flow.flowId })),
     ...(options.serviceBlocks || []).map((block) => entry('blocks', block.nodeType === 'llm' ? 'brain'
-      : block.nodeType === 'pii_filter' ? 'shield' : 'sparkle',
+      : block.nodeType === 'pii_filter' ? 'filter' : 'sparkle',
     localized(`bpmn.block_${block.nodeType}`, block.label),
     localized(`bpmn.block_${block.nodeType}_hint`, block.description),
     { implementation: { Block: { nodeType: block.nodeType, config: processBlockTemplate(block) } } })),

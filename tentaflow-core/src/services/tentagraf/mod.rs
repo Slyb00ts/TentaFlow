@@ -48,13 +48,17 @@ use std::sync::{Arc, OnceLock};
 use async_trait::async_trait;
 
 pub use store::{
-    any_file_without_graph, build_document, delete_document, entity_pair_weights, fact_rows,
+    any_file_without_graph, build_document, confirm_vectors, delete_document, entity_pair_weights, fact_rows,
     has_document, index_meta, mark_failed, mark_stale_embeddings, passage_entity_links,
     passage_rows, reembed, status, sweep, withdraw, withdraw_document, BuildReport,
     BuildSettings, DeleteReport, DocumentInput, EmbeddingIdentity, EntityPairWeight, FactRow,
     FragmentInput, FragmentOpenIe, GraphState, GraphStatus, IndexMeta, PassageRow,
     ReembedReport,
 };
+
+/// How the task register names the model calls that write or read the graph. They are chat
+/// requests, but a file being indexed is not an answer to anyone.
+pub(crate) const TASK_KIND: &str = "knowledge.graph";
 
 /// Errors of TentaGraf operations. Callers distinguish the variants:
 /// `EmbeddingMismatch` / `StaleEmbeddings` call for a re-embedding job,
@@ -86,6 +90,11 @@ pub enum TentaGrafError {
     },
     #[error("TentaGraf vectors are stale - recompute TentaGraf vectors")]
     StaleEmbeddings,
+    #[error(
+        "the stored vectors of the file do not come from the model the embedding alias points to \
+         now - index the file again"
+    )]
+    ForeignVectors,
     #[error("the model returned unreadable answers for {unreadable} of {total} fragments")]
     Unreadable { unreadable: usize, total: usize },
     #[error("TentaGraf changed while the document was being prepared")]

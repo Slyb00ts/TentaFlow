@@ -9,7 +9,6 @@
 import { window } from '../../sdk-runtime/_dom-test-harness.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 
 import { CollabClient } from './collab-client.js';
 import {
@@ -557,44 +556,6 @@ test('end of session empties the store, versions set aside included', async () =
   w.store.endSession();
   assert.equal(w.store.entries.size, 0);
   assert.equal(w.store.pendingBytes, 0);
-});
-
-test('auth-rejected on a reconnect ends the session while the token still names the user: the store is empty', async () => {
-  const w = await world({ collection: new Map([['a', { writable: true }]]) });
-  w.show('a');
-  w.openAndGreet('a', 91);
-  w.edit('a');
-  // The shim's own `buildClient`, evaluated over a fake socket client: the
-  // module pulls the wasm codec in at import time.
-  const src = readFileSync(new URL('../../protocol/api-binary-shim.js', import.meta.url), 'utf8');
-  const start = src.indexOf('function buildClient()');
-  let depth = 0;
-  let end = src.indexOf('{', start);
-  for (; end < src.length; end += 1) {
-    if (src[end] === '{') depth += 1;
-    else if (src[end] === '}' && --depth === 0) break;
-  }
-  const order = [];
-  const storage = new Map([['tentaflow_jwt', 'alice']]);
-  let options = null;
-  const buildClient = new Function(
-    'window', 'localStorage', 'BinaryWsClient', 'JWT_STORAGE_KEY', 'notifySessionChanged', 'emit',
-    `${src.slice(start, end + 1)}\nreturn buildClient;`,
-  )(
-    { location: { protocol: 'https:', host: 'node' } },
-    { getItem: (k) => storage.get(k) ?? null, removeItem: (k) => { order.push('token removed'); storage.delete(k); } },
-    class { constructor(_url, o) { options = o; } },
-    'tentaflow_jwt',
-    () => {
-      order.push(`session ended (token ${storage.get('tentaflow_jwt') ?? 'gone'})`);
-      w.store.endSession();
-    },
-    (event) => order.push(event.type),
-  );
-  buildClient();
-  options.onAuthRejected({});
-  assert.deepEqual(order, ['session ended (token alice)', 'token removed', 'auth-rejected']);
-  assert.equal(w.store.entries.size, 0);
 });
 
 test('source mode + revoke: a draft set aside while it was being written is never written again by itself', async () => {
@@ -1473,6 +1434,35 @@ test('the logout\'s own session change takes the dialog away before the login sc
   endSessionNow(ApiBinary);
   assert.ok(!document.querySelector('tf-window, .tf-window-backdrop'), 'no window or backdrop over the login screen');
   assert.doesNotMatch(document.body.textContent, /Bank meeting/);
+});
+
+// A logout ends the session of every tab, and with it what the others have not saved.
+test('a logout asks about notes unsaved in another tab, which tells their number and nothing else', async () => {
+  const w = await world({ collection: new Map([['a', { writable: true }]]) });
+  w.show('a');
+  w.openAndGreet('a', 11);
+  w.t.open = false;
+  w.edit('a', 'Bank meeting ');
+  const heard = [];
+  const wire = new BroadcastChannel('tentaflow-unsaved-notes');
+  wire.onmessage = ({ data }) => heard.push(data);
+  const otherTab = await import('./doc-store.js?tab=other');
+  const other = new otherTab.DocStore({ client: w.store.client, Y, awarenessLib, window, user: () => 'alice' });
+  other.unsavedEntries = () => w.store.unsavedEntries();
+  const { confirmLogout } = await import('./logout-guard.js');
+  try {
+    const decision = confirmLogout(null);
+    for (let i = 0; i < 50 && !document.querySelector('tf-window'); i += 1) await new Promise((r) => { setTimeout(r, 20); });
+    assert.doesNotMatch(document.body.textContent, /Bank meeting/);
+    assert.deepEqual(heard.filter((m) => 'answer' in m).map((m) => m.unsaved), [1]);
+    assert.doesNotMatch(JSON.stringify(heard), /Bank/);
+    document.querySelector('tf-window').dispatchEvent(new CustomEvent('action', { detail: { action: 'discard' } }));
+    assert.equal(await decision, true);
+    other.unsavedEntries = () => [];
+    assert.equal(await confirmLogout(null), true, 'nothing unsaved anywhere: nothing is asked');
+  } finally {
+    wire.close();
+  }
 });
 
 test('a version set aside by a Reset takes the source draft with it: never written later, copied and discarded whole', async () => {

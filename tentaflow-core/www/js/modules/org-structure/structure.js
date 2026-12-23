@@ -19,6 +19,14 @@ export function initials(name) {
   return `${words[0][0]}${last}`.toUpperCase();
 }
 
+const PERSON_TONES = 8;
+/** The tone of the circle of a person, 1 to 8. It follows the name, because a task names people without their account. */
+export function toneOf(name) {
+  let sum = 0;
+  for (const letter of String(name ?? '')) sum = (sum * 31 + letter.codePointAt(0)) % 9973;
+  return (sum % PERSON_TONES) + 1;
+}
+
 /** Text without letter case and accents, for searching. */
 export function fold(text) {
   return String(text ?? '').toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');

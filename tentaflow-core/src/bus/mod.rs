@@ -82,6 +82,7 @@ pub mod db;
 pub mod dedup;
 pub mod dlq;
 pub mod erasure;
+pub mod evidence;
 pub mod field_hash_key;
 pub mod field_policies;
 pub mod groups;
@@ -93,6 +94,7 @@ mod leader_balance_plan;
 pub mod leader_return;
 pub mod native;
 pub mod payload_format;
+mod privacy;
 pub mod producer;
 pub mod quota;
 pub mod reactor;
@@ -904,9 +906,7 @@ pub enum BusServiceError {
     DedupKeyRequired { topic: String },
     #[error("producer epoch fenced: current epoch is {current_epoch}")]
     ProducerFenced { current_epoch: u32 },
-    #[error(
-        "topic environment {topic_env} does not match node environment {node_env}; fail-closed per PLAN §4.4 (Z12)"
-    )]
+    #[error("the topic belongs to the environment {topic_env} and this node runs in {node_env}")]
     EnvironmentMismatch {
         topic_env: NodeEnvironment,
         node_env: NodeEnvironment,
@@ -4281,13 +4281,9 @@ pub struct BusService {
     /// Removes the second per-`publish` SQLite read
     /// (`settings.node_environment`) that a naive implementation would do
     /// on every call. Encoded as `u8` (0=Dev/1=Test/2=Prod) so the
-    /// read/write is a single atomic op with no lock - wiring
-    /// `switch_node_environment` to call `invalidate_environment_cache`
-    /// automatically is tor P's dispatch hook (`dispatch/environment.rs`);
-    /// until that lands, a node that changes environment mid-run keeps
-    /// stamping `tf.env`/evaluating `check_environment` against the STALE
-    /// value until this service is restarted or a caller invalidates it
-    /// explicitly.
+    /// read/write is a single atomic op with no lock. A change of the node's
+    /// environment invalidates it on every running instance
+    /// (`dispatch/environment.rs`).
     node_environment_cache: Arc<AtomicU8>,
     /// Shared with every `ConsumerHandle` this service opens (`Arc::clone`
     /// at `open_consumer` time) - the windowed quota/denial audit
@@ -8075,7 +8071,7 @@ impl BusService {
             );
             return Err(deny(BusAction::Produce, topic));
         }
-        if let Some(policy) = write_policy {
+        if let Some(policy) = write_policy.as_ref() {
             match field_policies::topic_kind(
                 &self.db,
                 &self.instance_id,
@@ -8097,7 +8093,7 @@ impl BusService {
                     );
                     for r in &batch.records {
                         if let Err(e) = field_policies::validate_write_binary(
-                            &policy,
+                            policy,
                             resolved.schema_type,
                             &resolved.compiled,
                             &r.payload,
@@ -8121,7 +8117,7 @@ impl BusService {
                     };
                     for r in &batch.records {
                         if let Err(e) =
-                            field_policies::validate_write(&policy, format, &r.payload, topic)
+                            field_policies::validate_write(policy, format, &r.payload, topic)
                         {
                             self.audit_windowed(
                                 ctx,
@@ -8146,6 +8142,22 @@ impl BusService {
         // here may be another leader's replica (`ReplicationState::Awaiting`).
         // Read once, with the coordinator used below, so a coordinator
         // installed meanwhile cannot let this call append with no preflight.
+        let protected = self.protect_batch(ctx, &cfg, &mut batch, broker_dead_letter)?;
+        if protected.is_some() {
+            self.authorizer.authorize(ctx,BusAction::Produce,topic).map_err(|_|deny(BusAction::Produce,topic))?;
+            if !broker_dead_letter {
+                if let Some(permissions)=field_policies::resolve(
+                    &self.db,&self.instance_id,&ctx.org_id,topic,
+                    field_policies::PolicySubject::Actor(ctx.actor_kind,ctx.actor.as_deref().unwrap_or("")),
+                    field_policies::Direction::Write,
+                )?{
+                    let format=payload_format::PayloadFormat::from_content_type(&cfg.content_type);
+                    for record in &batch.records{
+                        field_policies::validate_write(&permissions,format,&record.payload,topic)?;
+                    }
+                }
+            }
+        }
         let replication = self.replication_state();
         if matches!(replication, ReplicationState::Awaiting) {
             PREFLIGHT_REFUSED.with(|flag| flag.set(true));
@@ -8571,15 +8583,18 @@ impl BusService {
         // same key still needs `producer` identity (layer 1) on top of this.
         let mut seen_this_call: HashSet<Bytes> = HashSet::new();
 
-        let node_env = self.cached_environment();
-        // Validated once per publish: an invalid ctx id is not stamped.
-        let ctx_correlation_id = ctx.correlation_id.as_deref().filter(|id| {
-            let ok = correlation::validate(id);
-            if !ok {
-                tracing::warn!("bus: ignoring invalid correlation id on the call context");
-            }
-            ok
-        });
+        // Validated once per publish: an invalid ctx id is not stamped. A
+        // protected topic takes only the id its check let through.
+        let ctx_correlation_id = match &protected {
+            Some(checked) => checked.correlation_id.as_deref(),
+            None => ctx.correlation_id.as_deref().filter(|id| {
+                let ok = correlation::validate(id);
+                if !ok {
+                    tracing::warn!("bus: ignoring invalid correlation id on the call context");
+                }
+                ok
+            }),
+        };
         let mut acks: Vec<PartitionAck> = Vec::with_capacity(groups.len());
         let mut total_accepted = 0u32;
         let mut total_accepted_bytes = 0u64;
@@ -8813,9 +8828,12 @@ impl BusService {
                 // the loop above strips any caller-supplied copy.
                 rec = rec.with_header("tf.org", ctx.org_id.clone());
                 if let Some(actor) = &ctx.actor {
-                    rec = rec.with_header("tf.actor", actor.clone());
+                    if protected.is_none() {
+                        rec = rec.with_header("tf.actor", actor.clone());
+                    }
                     // What `tf.actor` names - a key's uid and a user's id
-                    // are both bare strings.
+                    // are both bare strings. It stays on a protected topic:
+                    // the kind of an author names nobody.
                     rec = rec.with_header("tf.actor_kind", ctx.actor_kind.as_str());
                 }
                 // Record header wins over the ctx id; an invalid header
@@ -8828,7 +8846,9 @@ impl BusService {
                 }
                 rec = rec.with_header("tf.origin", ctx.origin.clone());
                 rec = rec.with_header("tf.content_type", cfg.content_type.clone());
-                rec = rec.with_header("tf.env", node_env.as_str());
+                // The environment `check_environment` let through, not a
+                // second read of the node's: that one may have changed since.
+                rec = rec.with_header("tf.env", cfg.environment.as_str());
                 builder
                     .push(rec)
                     .map_err(|e| partial_publish(&acks, &fates, BusServiceError::Engine(e)))?;
@@ -9468,6 +9488,11 @@ impl BusService {
             actor_kind: ActorKind::System,
             ..ctx.clone()
         };
+        let stripped;
+        let (reason,record)=if self.private_topic(&ctx.org_id,topic) {
+            stripped=PublishRecord{key:None,headers:vec![],payload:Bytes::new(),timestamp_ms:record.timestamp_ms,schema_id:0,seq:None};
+            ("content withheld by data policy",&stripped)
+        }else{(reason,record)};
         let mut copy = dlq::build_publish_violation_record(
             topic,
             dlq::DlqReason::BridgeRejected.as_str(),
@@ -10446,6 +10471,7 @@ impl BusService {
                     environment: env_byte,
                     gap_audited: std::sync::atomic::AtomicBool::new(false),
                     topic_generation: topic_cfg.generation,
+                    topic_created_at_ms: topic_cfg.created_at_ms,
                 });
             }
         }
@@ -13284,6 +13310,9 @@ struct ConsumerPartition {
     /// `TopicConfig::generation` (the topic incarnation) this partition was
     /// opened under - compared by `BusService::consumer_is_current`.
     topic_generation: u64,
+    /// `TopicConfig::created_at_ms` of the same incarnation: `evidence` names
+    /// the topic by it, as `privacy` does for the messages coming in.
+    topic_created_at_ms: i64,
 }
 
 pub struct ConsumerHandle {
@@ -14475,6 +14504,7 @@ pub(crate) mod tests {
 
     mod leader_balance_tests;
     mod leader_return_tests;
+    mod privacy_tests;
     mod replica_read_tests;
 
     struct AllowAllAuthorizer;

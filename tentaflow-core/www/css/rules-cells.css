@@ -12,11 +12,45 @@
   background: var(--tf-bg-input, var(--bg-input)); border: 1px solid var(--tf-border, var(--border));
   border-radius: 5px; padding: 1px 6px;
 }
-.rules-from-to .rules-tok:first-child { min-width: 0; flex: 0 1 auto; }
-.rules-from-to > :last-child { flex: none; max-width: 160px; }
+.rules-from-to > .rules-tok { min-width: 0; flex: 0 1 auto; }
+/* The arrow stays with what the text becomes, also where that goes to a line of its own. */
+.rules-to { display: flex; align-items: center; gap: 8px; flex: none; }
+.rules-to > :last-child { max-width: 160px; }
 .rules-arrow { flex: none; width: 13px; height: 13px; color: var(--tf-text-3, var(--text-3)); }
 .rules-empty-target { font-size: 11.5px; font-style: italic; color: var(--tf-text-3, var(--text-3)); }
 /* An inactive rule fades, but its switch and buttons stay readable. */
 tr.rules-row--off .rules-from-to,
 tr.rules-row--off .tf-table__cell-sub,
 tr.rules-row--off tf-chip { opacity: .45; }
+
+/* On a phone a rule is a card, not a row to scroll sideways: its name, the whole
+   pattern with what it becomes, then the named switch and the buttons. */
+@media (max-width: 720px) {
+  .tf-table--variant-flush { display: block; min-width: 0; }
+  .tf-table--variant-flush thead { display: none; }
+  .tf-table--variant-flush tbody { display: block; }
+  .tf-table--variant-flush tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    gap: 8px 12px; padding: 12px 14px;
+  }
+  .tf-table--variant-flush tbody tr + tr { border-top: 1px solid var(--tf-border); }
+  .tf-table--variant-flush tbody tr + tr td { border-top: 0; }
+  .tf-table--variant-flush td { display: block; grid-column: 1 / -1; padding: 0; white-space: normal; }
+  .tf-table--variant-flush td.fill { max-width: none; }
+  /* The switch is the last column before the buttons in every tab. */
+  .tf-table--variant-flush td:nth-last-child(2) {
+    display: flex; flex-direction: row; align-items: center; gap: 10px; grid-column: 1;
+  }
+  .tf-table--variant-flush td:nth-last-child(2)::before { display: inline; }
+  .tf-table--variant-flush td.tf-table__actions-cell { grid-column: 2; padding: 0; }
+  .tf-table__row-actions { gap: 8px; }
+  /* The size of a switch for a finger; a near miss would open the editor of the rule. */
+  tf-toggle[size="sm"] .tf-toggle { width: 44px; height: 24px; }
+  tf-toggle[size="sm"] .tf-toggle::after { width: 18px; height: 18px; }
+  tf-toggle[size="sm"] .tf-toggle.on::after { transform: translateX(20px); }
+
+  .rules-from-to { flex-wrap: wrap; gap: 6px 8px; }
+  .rules-tok { box-sizing: border-box; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .rules-to { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+  .rules-to > :last-child { min-width: 0; max-width: 100%; }
+}

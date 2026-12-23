@@ -44,6 +44,7 @@ struct Services {
     db: DbPool,
     router: Option<Arc<Router>>,
     addon_id: String,
+    org_id: Option<String>,
     user_id: Option<String>,
     provenance: crate::addon::AddonCallProvenance,
 }
@@ -54,6 +55,7 @@ impl Services {
             db: state.db.clone(),
             router: state.router.clone(),
             addon_id: state.addon_id.clone(),
+            org_id: state.org_id.clone(),
             user_id: state.user_id.clone(),
             provenance: state.call_provenance.clone(),
         }
@@ -541,18 +543,19 @@ fn rerank_pages(
     let user = state
         .user_id
         .clone()
-        .map(|user_id| crate::auth::acl::UserContext {
-            user_id,
-            role: "user".to_string(),
-            org_id: None,
-        });
+        .map(|user_id| crate::auth::acl::UserContext::new(user_id, "user"));
     let mut ctx = crate::services::runtime::context::ExecutionContext::new(
         user,
         state.provenance.origin,
         state.provenance.actor_for(&state.addon_id),
+    )
+    .with_addon_identity(Some(state.addon_id.clone()), state.org_id.clone());
+    ctx.join_run(
+        state.provenance.parent.as_ref(),
+        Some(&state.provenance.caller(&state.addon_id)),
     );
-    ctx.addon_id = Some(state.addon_id.clone());
-    ctx.nested_in_run = state.provenance.parent.is_some();
+    // The pages come from the web and not from what the run has read.
+    ctx.lineage = ctx.lineage.without_sources();
     let response = tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(executor.execute_rerank(request, &mut ctx))
     })

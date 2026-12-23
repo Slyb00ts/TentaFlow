@@ -33,12 +33,10 @@ use crate::flow_engine::dispatchers_impl::{
     RerankDispatcherImpl, ServiceManagerQuicFinder, SttDispatcherImpl, TtsCleaningStoreImpl,
     TtsDispatcherImpl, VisionDispatcherImpl,
 };
-use crate::flow_engine::envelope::{
-    AudioStreamChunk, EnvelopeDelta, FlowEnvelope, FlowExecutionOutcome, FlowValue, LlmStreamChunk,
-};
+use crate::flow_engine::envelope::{FlowEnvelope, FlowExecutionOutcome, FlowValue};
 use crate::flow_engine::executor::{
     execute_blocking, execute_direct_blocking, execute_direct_streaming, execute_streaming,
-    StreamingExecution,
+    outcome_as_stream, StreamingExecution,
 };
 use crate::flow_engine::node_adapter::{AdapterRegistry, ExecutionContext, NodeAdapter, UsageSink};
 use crate::flow_engine::node_adapters::{
@@ -103,10 +101,16 @@ fn flow_backstop(definition: &FlowDefinition) -> Duration {
 /// - `Internal` → 500 (runtime err / timeout / inne).
 #[derive(Debug, thiserror::Error)]
 pub enum DispatchError {
+    #[error("data_protection.{0}")]
+    Protection(&'static str),
     #[error("flow {flow_id} ACL denied for user")]
     Denied { flow_id: String },
     #[error("flow {flow_id} compile failed: {msg}")]
     CompileFailed { flow_id: String, msg: String },
+    /// The stored graph is not the one a person agreed to run, so nothing was
+    /// started. The text starts with the stable code `flow.changed`.
+    #[error("flow.changed: flow {flow_id} is not the saved graph that was confirmed")]
+    GraphChanged { flow_id: String },
     #[error("direct dispatch unsupported for service_type='{service_type}', model='{model}'")]
     Unsupported { service_type: String, model: String },
     #[error("flow dispatch internal: {0}")]
@@ -150,6 +154,9 @@ impl From<SlaRefusal> for DispatchError {
 impl From<anyhow::Error> for DispatchError {
     fn from(e: anyhow::Error) -> Self {
         match e.downcast_ref::<crate::error::CoreError>() {
+            Some(crate::error::CoreError::DataProtection { reason }) => {
+                DispatchError::Protection(reason)
+            }
             Some(crate::error::CoreError::SttServiceUnavailable) => {
                 DispatchError::SttServiceUnavailable
             }
@@ -192,6 +199,8 @@ pub enum FlowSaveValidationError {
     /// values.
     #[error("node '{node_id}': {detail}")]
     BusConsumeConfig { node_id: String, detail: String },
+    #[error("node '{node_id}': {detail}")]
+    ProtectionConfig { node_id:String,detail:String },
 }
 
 /// Parses every `bus_consume` node's `config` with the same
@@ -430,6 +439,7 @@ impl FlowActor {
 /// event log would lose the entry point one node below the top.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallProvenance {
+    pub(crate) lineage: Option<crate::compliance::governance::jobs::Lineage>,
     pub origin: FlowOrigin,
     pub actor: FlowActor,
     /// The organization a BPMN process runs in. Set only for
@@ -445,6 +455,9 @@ pub struct CallProvenance {
     /// own targets: no generic local fallback when it resolves to nothing
     /// live. Set by an entry point (dictation), never from request content.
     pub exact_model: bool,
+    /// What the task register calls this one call when the kind of its request would mislead,
+    /// as a chat request that builds a knowledge graph does. A flow it reaches names its own.
+    pub(crate) task_kind: Option<&'static str>,
     /// Nested model calls retain the source run's payload restrictions.
     pub(crate) private_documents:
         Option<std::sync::Arc<crate::flow_engine::node_adapter::DocumentInput>>,
@@ -458,7 +471,9 @@ impl CallProvenance {
             org_id: None,
             nested_in_run: false,
             exact_model: false,
+            task_kind: None,
             private_documents: None,
+            lineage: None,
         }
     }
 
@@ -484,7 +499,9 @@ impl CallProvenance {
             org_id: None,
             nested_in_run: false,
             exact_model: false,
+            task_kind: None,
             private_documents: None,
+            lineage: None,
         }
     }
 }
@@ -609,6 +626,8 @@ pub struct FlowRequestMeta {
     /// collide with it (and its events and audit rows be suppressed) and would
     /// file one run's trailing rows under the next.
     pub(crate) progress_scope_override: Option<String>,
+    /// Told the run's id once the run is on the Events log.
+    pub run_recorded: Option<crate::flow_engine::progress_broker::RunRecorded>,
 }
 
 /// Maps a refused block access to the dispatch error a caller already handles:
@@ -654,6 +673,7 @@ impl FlowRequestMeta {
             settle: Arc::default(),
             bus_source: None,
             progress_scope_override: None,
+            run_recorded: None,
         }
     }
 
@@ -747,6 +767,7 @@ pub struct FlowDispatcher {
 /// Pre-zbudowane Arc'i wszystkich capability dispatcherów + clock + blobs.
 /// `make_context` klonuje je do nowego `ExecutionContext` per request.
 struct ContextFactory {
+    evidence:Option<(DbPool,crate::services::runtime::resolver::LocalNodeIdProvider)>,
     clock: Arc<dyn Clock>,
     blobs: Arc<dyn BlobStore>,
     vectors: Arc<crate::services::vector::NamespaceManager>,
@@ -777,6 +798,9 @@ impl ContextFactory {
         // reconstruct them from anything a node could have written.
         crate::flow_engine::progress_broker::begin_run(meta, descriptor);
         ExecutionContext {
+            passages: Default::default(),
+            releases: Default::default(),
+            evidence: self.evidence.as_ref().map(|(db,local)|(db.clone(),local())),
             request_id: meta.request_id.clone(),
             execution_id: 0,
             settle: meta.settle.clone(),
@@ -802,6 +826,7 @@ impl ContextFactory {
             subflow_depth: meta.flow_depth,
             subflow_visited: Arc::new(Vec::new()),
             nested_agent: false,
+            asked_by_model: false,
             exact_model: meta.exact_model,
             initial_envelope: Arc::new(FlowEnvelope::empty()),
             clock: self.clock.clone(),
@@ -910,6 +935,7 @@ impl FlowDispatcher {
         let vectors = crate::services::vector_namespace_manager(&db).clone();
 
         let ctx_factory = Arc::new(ContextFactory {
+            evidence:Some((db.clone(),local_node_id.clone())),
             clock,
             blobs: ctx_blobs,
             vectors,
@@ -1032,6 +1058,12 @@ impl FlowDispatcher {
                     }
                 };
             validation::validate_bus_instances(def, &installed)?;
+        }
+        for node in &def.nodes {
+            if node.node_type=="data_protection"{
+                crate::flow_engine::node_adapters::data_protection::validate(node)
+                    .map_err(|error|FlowSaveValidationError::ProtectionConfig{node_id:node.id.clone(),detail:error.to_string()})?;
+            }
         }
         validate_bus_consume_configs(def)
     }
@@ -1574,6 +1606,48 @@ impl FlowDispatcher {
         }
     }
 
+    /// Runs only the TentaGraf branch of the ingest flow of `model_name`
+    /// (`CompiledFlow::graph_branch`) for a document whose fragments are in the
+    /// index. `stored` stands in for the answer of the flow's `store`. A model
+    /// without an ingest flow has no such branch, so there is nothing to fall
+    /// back to.
+    pub async fn dispatch_graph_branch(
+        &self,
+        model_name: &str,
+        stored: FlowEnvelope,
+        meta: FlowRequestMeta,
+    ) -> std::result::Result<FlowExecutionOutcome, DispatchError> {
+        let failed = |flow_id: &str, msg: String| DispatchError::CompileFailed {
+            flow_id: flow_id.to_string(),
+            msg,
+        };
+        let cache_key = format!("{model_name}:ingest:document");
+        let ResolvedFlow::Found(cached) = self
+            .resolve_cached(&cache_key, model_name, "ingest", "document")
+            .await
+            .map_err(DispatchError::from)?
+        else {
+            return Err(failed("", format!("no usable ingest flow for '{model_name}'")));
+        };
+        if !self.acl_allow(&cached.flow.id, &meta) {
+            return Err(DispatchError::Denied {
+                flow_id: cached.flow.id.clone(),
+            });
+        }
+        let branch = cached
+            .compiled
+            .graph_branch()
+            .map_err(|e| failed(&cached.flow.id, e.to_string()))?;
+        self.run_blocking(
+            Arc::new(branch),
+            stored,
+            meta,
+            RunDescriptor::resolved(model_name, "ingest", "document"),
+            None,
+        )
+        .await
+    }
+
     pub async fn dispatch_by_flow_id(
         &self,
         flow_id: String,
@@ -1981,12 +2055,19 @@ impl FlowDispatcher {
     /// Streaming wariant `dispatch_by_flow_id` - odpala KONKRETNY flow po ID
     /// (np. wybrany przez usera w trybie audio chatu), bez rozwiązywania przez
     /// model/service_type. Blocking-only flow opakowany w single-chunk stream.
+    ///
+    /// `confirmed_graph` is the SHA-256 of the graph a person agreed to run. It is
+    /// compared with the very text compiled below, so a save made between the
+    /// consent and the start cannot slip another graph in.
     pub async fn dispatch_by_flow_id_streaming(
         &self,
         flow_id: String,
+        confirmed_graph: Option<&str>,
         initial: FlowEnvelope,
         meta: FlowRequestMeta,
     ) -> std::result::Result<StreamingExecution, DispatchError> {
+        use sha2::{Digest, Sha256};
+
         let pool = self.db.clone();
         let lookup_id = flow_id.clone();
         let flow_opt = tokio::task::spawn_blocking(move || repository::get_flow(&pool, &lookup_id))
@@ -2006,6 +2087,11 @@ impl FlowDispatcher {
         if !self.acl_allow(&flow_id, &meta) {
             return Err(DispatchError::Denied { flow_id });
         }
+        if confirmed_graph.is_some_and(|confirmed| {
+            confirmed != hex::encode(Sha256::digest(flow.flow_json.as_bytes()))
+        }) {
+            return Err(DispatchError::GraphChanged { flow_id });
+        }
         let compiled = match CompiledFlow::from_json(&flow.id, &flow.flow_json, &self.registry) {
             Ok(c) => Arc::new(c),
             Err(e) => {
@@ -2019,7 +2105,7 @@ impl FlowDispatcher {
             let outcome = self
                 .run_blocking(compiled, initial, meta, RunDescriptor::default(), None)
                 .await?;
-            return Ok(wrap_blocking_as_stream(outcome, self.blobs()));
+            return Ok(outcome_as_stream(outcome, self.blobs()));
         }
         // Dispatched by flow id: no model routing key was resolved, so the flow
         // is the whole descriptor.
@@ -2059,7 +2145,7 @@ impl FlowDispatcher {
                             None,
                         )
                         .await?;
-                    return Ok(wrap_blocking_as_stream(outcome, self.blobs()));
+                    return Ok(outcome_as_stream(outcome, self.blobs()));
                 }
                 cached.compiled.clone()
             }
@@ -2095,7 +2181,7 @@ impl FlowDispatcher {
                 let outcome = self
                     .run_direct_blocking(service_type, model_name, modality, initial, meta)
                     .await?;
-                return Ok(wrap_blocking_as_stream(outcome, self.blobs()));
+                return Ok(outcome_as_stream(outcome, self.blobs()));
             }
             ResolvedFlow::CompileFailed => {
                 return Err(DispatchError::CompileFailed {
@@ -2602,81 +2688,6 @@ fn derive_modality(envelope: &FlowEnvelope) -> &'static str {
     }
 }
 
-/// Stage 3d-0a-5: opakowuje blocking `FlowExecutionOutcome` w `StreamingExecution`
-/// żeby user-defined blocking-only flow miał ten sam wire shape co native
-/// streaming flow. Klient SSE konsumuje jednolicie - single chunk z całością
-/// payloadu + finish_reason ze stop. Outcome `oneshot` channel jest natychmiast
-/// rozwiązany - wrapper nie czeka na EOF, blocking już skończył.
-///
-/// Dla `FlowValue::Audio { blob_ref, mime, .. }` (np. blocking TTS-as-flow przez
-/// `/v1/audio/speech/flow-stream`) wrapper fetchuje bytes z `BlobStore` i emit'uje
-/// `EnvelopeDelta::Audio` zamiast Llm-z-JSON-em - żeby audio sink endpoint dostał
-/// realne ramki.
-fn wrap_blocking_as_stream(
-    outcome: FlowExecutionOutcome,
-    blobs: Arc<dyn BlobStore>,
-) -> StreamingExecution {
-    use futures::stream::StreamExt;
-    let payload_for_stream = outcome.final_envelope.payload.clone();
-    let usage = outcome.usage.clone();
-    let perf = outcome.perf;
-    let finish = outcome.finish_reason.clone();
-    let err = outcome.error.clone();
-    let stream = futures::stream::once(async move {
-        match payload_for_stream {
-            FlowValue::Audio {
-                blob_ref,
-                mime,
-                sample_rate,
-            } => {
-                let bytes = blobs
-                    .get(&blob_ref)
-                    .await
-                    .map_err(|e| anyhow::anyhow!("audio blob fetch: {e}"))?;
-                Ok(EnvelopeDelta::Audio(AudioStreamChunk {
-                    choice_index: 0,
-                    bytes_delta: bytes,
-                    mime,
-                    sample_rate,
-                    finish_reason: Some(finish),
-                    text: None,
-                }))
-            }
-            other => {
-                let text_delta = match &other {
-                    FlowValue::Text(t) => t.clone(),
-                    FlowValue::Empty => String::new(),
-                    v => serde_json::to_string(&crate::flow_engine::converter::payload_to_json(v))
-                        .unwrap_or_default(),
-                };
-                Ok(EnvelopeDelta::Llm(LlmStreamChunk {
-                    flush_speech: false,
-                    choice_index: 0,
-                    text_delta,
-                    reasoning_delta: None,
-                    tool_calls: Vec::new(),
-                    usage: Some(usage),
-                    perf,
-                    finish_reason: Some(finish),
-                    model: None,
-                    error: err,
-                }))
-            }
-        }
-    })
-    .boxed();
-    // No producer ran here - the final envelope is the closest equivalent, it
-    // carries the meta every node wrote on the way.
-    let producer_input = Arc::new(outcome.final_envelope.clone());
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let _ = tx.send(outcome);
-    StreamingExecution {
-        stream,
-        outcome: rx,
-        producer_input,
-    }
-}
-
 /// Buduje AdapterRegistry z wszystkimi 14 adapterami (13 stage 1c +
 /// tts_stream_bridge stage 3d Krok 2b). Side effect-free.
 ///
@@ -2705,6 +2716,7 @@ fn build_registry(
         Arc::new(crate::flow_engine::node_adapters::BusConsumeNodeAdapter::new()),
         Arc::new(crate::flow_engine::node_adapters::BusPublishNodeAdapter::new()),
         Arc::new(crate::flow_engine::node_adapters::BusTransformNodeAdapter::new()),
+        Arc::new(crate::flow_engine::node_adapters::data_protection::DataProtection),
         Arc::new(OutputNodeAdapter::new()),
         Arc::new(crate::flow_engine::node_adapters::DocumentCreateNodeAdapter::new()),
         Arc::new(crate::flow_engine::node_adapters::ActivityResultNodeAdapter::new()),
@@ -2747,9 +2759,9 @@ fn build_registry(
         // na markdown przez VLM (vision-chat) oraz detektory struktury dokumentu
         // (layout / tabele / grafika / OCR) przez typed surface Documents.
         Arc::new(VisionParseNodeAdapter::new()),
-        // Jawny blok parse na powierzchni document-parse (ctx.documents.parse).
-        // Model widoczny w configu (paddle-ocr-mlx / nemotron-parse / ...);
-        // resolver dobiera backend per-urządzenie (embedded MLX / docker / mesh).
+        // Jawny blok parse (ctx.documents.parse) z modelem widocznym w configu.
+        // Stronę czyta model czatu z obrazem (np. nemotron-parse) albo wbudowany
+        // parser paddle-ocr-mlx na Macu, na którym go wdrożono.
         Arc::new(DocumentParseNodeAdapter::new()),
         Arc::new(PageDetectNodeAdapter::new()),
         Arc::new(TableStructureNodeAdapter::new()),
@@ -2889,6 +2901,7 @@ fn stub_context_factory() -> ContextFactory {
         StubPiiRules, StubPrompts, StubReranker, StubStt, StubTts, StubTtsCleaning,
     };
     ContextFactory {
+        evidence:None,
         clock: Arc::new(SystemClock),
         blobs: Arc::new(crate::flow_engine::blob_store::InMemoryBlobStore::new()),
         vectors: stub_vectors(),

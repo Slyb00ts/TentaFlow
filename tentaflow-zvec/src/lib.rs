@@ -246,12 +246,57 @@ unsafe fn read_sparse_field(doc: *const sys::zvec_doc_t) -> Option<(Vec<u32>, Ve
     Some((indices, values))
 }
 
+/// The `ref_id` a doc is stored under, `None` when the doc names no key.
+unsafe fn read_ref_id(doc: *const sys::zvec_doc_t) -> Result<Option<u64>> {
+    let pk_ptr = sys::zvec_doc_get_pk_copy(doc);
+    if pk_ptr.is_null() {
+        return Ok(None);
+    }
+    let parsed = CStr::from_ptr(pk_ptr)
+        .to_str()
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok());
+    sys::zvec_free(pk_ptr as *mut c_void);
+    parsed.map(Some).ok_or(ZvecError::NonUtf8Pk)
+}
+
+/// The dense vector of a doc, empty when it was read without one. zvec hands it back as a
+/// copied byte buffer of LE f32.
+unsafe fn read_vector(doc: *const sys::zvec_doc_t) -> Vec<f32> {
+    let mut value: *mut c_void = ptr::null_mut();
+    let mut size: usize = 0;
+    let rc = sys::zvec_doc_get_field_value_copy(
+        doc,
+        VEC_FIELD.as_ptr() as *const std::os::raw::c_char,
+        sys::ZVEC_DATA_TYPE_VECTOR_FP32 as sys::zvec_data_type_t,
+        &mut value,
+        &mut size,
+    );
+    if rc != sys::zvec_error_code_t_ZVEC_OK || value.is_null() {
+        return Vec::new();
+    }
+    let vector = std::slice::from_raw_parts(value as *const u8, size)
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    sys::zvec_free(value);
+    vector
+}
+
 /// One k-NN hit: the stored ref_id, the raw metric distance (lower = closer),
 /// and any requested metadata fields.
 #[derive(Debug, Clone)]
 pub struct Hit {
     pub ref_id: u64,
     pub score: f32,
+    pub fields: Vec<Field>,
+}
+
+/// One stored document read back by its `ref_id`.
+#[derive(Debug, Clone)]
+pub struct Stored {
+    pub ref_id: u64,
+    pub vector: Vec<f32>,
     pub fields: Vec<Field>,
 }
 
@@ -812,38 +857,40 @@ impl Collection {
             if doc.is_null() {
                 continue;
             }
-            let pk_ptr = sys::zvec_doc_get_pk_copy(doc);
-            if pk_ptr.is_null() {
-                continue;
-            }
-            let parsed = CStr::from_ptr(pk_ptr)
-                .to_str()
-                .ok()
-                .and_then(|s| s.parse::<u64>().ok());
-            sys::zvec_free(pk_ptr as *mut c_void);
-            let ref_id = match parsed {
-                Some(id) => id,
-                None => {
+            let ref_id = match read_ref_id(doc) {
+                Ok(Some(id)) => id,
+                Ok(None) => continue,
+                Err(e) => {
                     sys::zvec_docs_free(results, count);
-                    return Err(ZvecError::NonUtf8Pk);
+                    return Err(e);
                 }
             };
             let score = sys::zvec_doc_get_score(doc);
-            let mut fields = Vec::with_capacity(output_fields.len());
-            for name in output_fields {
-                if let Some(fd) = self.field_defs.iter().find(|f| &f.name == name) {
-                    if let Some(value) = read_field(doc, name, fd.field_type) {
-                        fields.push(Field {
-                            name: name.clone(),
-                            value,
-                        });
-                    }
-                }
-            }
+            let fields = self.read_fields(doc, output_fields);
             hits.push(Hit { ref_id, score, fields });
         }
         sys::zvec_docs_free(results, count);
         Ok(hits)
+    }
+
+    /// The declared metadata fields of a doc named in `output_fields`; an absent one is left out.
+    unsafe fn read_fields(
+        &self,
+        doc: *const sys::zvec_doc_t,
+        output_fields: &[String],
+    ) -> Vec<Field> {
+        let mut fields = Vec::with_capacity(output_fields.len());
+        for name in output_fields {
+            if let Some(fd) = self.field_defs.iter().find(|f| &f.name == name) {
+                if let Some(value) = read_field(doc, name, fd.field_type) {
+                    fields.push(Field {
+                        name: name.clone(),
+                        value,
+                    });
+                }
+            }
+        }
+        fields
     }
 
     /// Hybrid dense + sparse search fused with `fusion`. Runs a zvec multi-query
@@ -1042,6 +1089,58 @@ impl Collection {
         }
     }
 
+    /// Read the documents stored under `ref_ids` back: the dense vector and the metadata fields
+    /// named in `output_fields`. A `ref_id` nothing is stored under is left out, and the order is
+    /// the engine's own.
+    pub fn fetch(&self, ref_ids: &[u64], output_fields: &[String]) -> Result<Vec<Stored>> {
+        if ref_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keys: Vec<CString> = ref_ids
+            .iter()
+            .map(|ref_id| CString::new(ref_id.to_string()).unwrap())
+            .collect();
+        let pks: Vec<_> = keys.iter().map(|key| key.as_ptr()).collect();
+        unsafe {
+            let mut results: *mut *mut sys::zvec_doc_t = ptr::null_mut();
+            let mut found: usize = 0;
+            let r = sys::zvec_collection_fetch(
+                self.handle,
+                pks.as_ptr(),
+                pks.len(),
+                ptr::null(),
+                0,
+                true,
+                &mut results,
+                &mut found,
+            );
+            check(r)?;
+            let mut stored = Vec::with_capacity(found);
+            if results.is_null() {
+                return Ok(stored);
+            }
+            for &doc in std::slice::from_raw_parts(results, found) {
+                if doc.is_null() {
+                    continue;
+                }
+                match read_ref_id(doc) {
+                    Ok(Some(ref_id)) => stored.push(Stored {
+                        ref_id,
+                        vector: read_vector(doc),
+                        fields: self.read_fields(doc, output_fields),
+                    }),
+                    Ok(None) => {}
+                    Err(e) => {
+                        sys::zvec_docs_free(results, found);
+                        return Err(e);
+                    }
+                }
+            }
+            sys::zvec_docs_free(results, found);
+            Ok(stored)
+        }
+    }
+
     /// Flush buffered writes to disk.
     pub fn flush(&self) -> Result<()> {
         unsafe { check(sys::zvec_collection_flush(self.handle)) }
@@ -1119,39 +1218,15 @@ impl Collection {
                     if doc.is_null() {
                         continue;
                     }
-                    let pk_ptr = sys::zvec_doc_get_pk_copy(doc);
-                    if pk_ptr.is_null() {
-                        continue;
-                    }
-                    let parsed = CStr::from_ptr(pk_ptr)
-                        .to_str()
-                        .ok()
-                        .and_then(|s| s.parse::<u64>().ok());
-                    sys::zvec_free(pk_ptr as *mut c_void);
-                    let Some(ref_id) = parsed else {
-                        sys::zvec_docs_free(results, got);
-                        return Err(ZvecError::NonUtf8Pk);
+                    let ref_id = match read_ref_id(doc) {
+                        Ok(Some(id)) => id,
+                        Ok(None) => continue,
+                        Err(e) => {
+                            sys::zvec_docs_free(results, got);
+                            return Err(e);
+                        }
                     };
-
-                    // Vector field comes back as a copied byte buffer of LE f32.
-                    let mut vptr: *mut c_void = ptr::null_mut();
-                    let mut vsize: usize = 0;
-                    let vrc = sys::zvec_doc_get_field_value_copy(
-                        doc,
-                        VEC_FIELD.as_ptr() as *const std::os::raw::c_char,
-                        sys::ZVEC_DATA_TYPE_VECTOR_FP32 as sys::zvec_data_type_t,
-                        &mut vptr,
-                        &mut vsize,
-                    );
-                    let mut vector = Vec::new();
-                    if vrc == sys::zvec_error_code_t_ZVEC_OK && !vptr.is_null() {
-                        let bytes = std::slice::from_raw_parts(vptr as *const u8, vsize);
-                        vector = bytes
-                            .chunks_exact(4)
-                            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                            .collect();
-                        sys::zvec_free(vptr);
-                    }
+                    let vector = read_vector(doc);
 
                     let mut fields = Vec::with_capacity(self.field_defs.len());
                     for fd in &self.field_defs {
@@ -1365,6 +1440,35 @@ mod tests {
             .search(&vector, 1, Some("acl_class = 2"), &[])
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn a_stored_vector_is_read_back_by_its_key_with_the_fields_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fetch");
+        let schema = ["text", "path"].map(|name| FieldDef {
+            name: name.into(),
+            field_type: FieldType::Str,
+        });
+        let coll = Collection::create_or_open(&path, 3, Metric::Cosine, &schema, true).unwrap();
+        let text = |value: &str| Field {
+            name: "text".into(),
+            value: FieldValue::Str(value.into()),
+        };
+        for (ref_id, vector, words) in [(1, [3.0, 4.0, 0.0], "a"), (2, [0.0, 0.0, 1.0], "b")] {
+            let fields = [text(words), Field { name: "path".into(), ..text("x.pdf") }];
+            coll.upsert(ref_id, &vector, &fields, Some((&[4], &[1.0]))).unwrap();
+        }
+
+        let found = coll.fetch(&[7, 1], &["text".to_string()]).unwrap();
+        assert_eq!(found.len(), 1, "a key nothing is stored under is left out");
+        assert_eq!(found[0].ref_id, 1);
+        assert!(matches!(&found[0].fields[..], [Field { value: FieldValue::Str(s), .. }] if s == "a"));
+        // The engine may keep a cosine vector normalized; its direction is what counts.
+        let vector = &found[0].vector;
+        assert_eq!(vector.len(), 3);
+        assert!((vector[1] / vector[0] - 4.0 / 3.0).abs() < 1e-4, "{vector:?}");
+        assert!(vector[0] > 0.0 && vector[2].abs() < 1e-6, "{vector:?}");
     }
 
     #[test]

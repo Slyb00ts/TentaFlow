@@ -315,7 +315,7 @@ const FlowsScreen = {
 
   render({ tab = 'flow' } = {}) { return frameHtml({ section: tab in SECTIONS ? tab : 'flow', body: '<div class="fb-list" data-role="list"></div>' }); },
 
-  async mount({ tab = 'flow', view = '' } = {}) {
+  async mount({ tab = 'flow', view = '', history = '' } = {}) {
     const section = tab in SECTIONS ? tab : 'flow';
     const root = document.querySelector('[data-role="shell"]');
     const screen = { root, canCreate: false, reload: () => this._load(), redraw: () => this._draw(), fail: (error) => toast(section === 'sla' ? failureText(error) : `${f('error_prefix')}: ${error.message}`, 'error') };
@@ -323,7 +323,7 @@ const FlowsScreen = {
     try { screen.canCreate = ['admin', 'power_user'].includes((await ApiBinary.one('authMeRequest')).role); } catch (error) { screen.fail(error); }
     if (this._screen !== screen) return;
     // Flows are made by administrators; everybody else comes here for the processes they take part in.
-    if (!screen.canCreate && section === 'flow') { Router.navigate('flows', { tab: 'bpmn' }); return; }
+    if (!screen.canCreate && section === 'flow' && !history) { Router.navigate('flows', { tab: 'bpmn' }); return; }
     screen.section = new KINDS[section](screen, view);
     const act = (name) => (el, id) => screen.section.acts()[name]?.(el, id);
     screen.frame = new BuilderFrame(root, { acts: Object.fromEntries(['new', 'import', 'open', 'view', 'my-work', 'runs', 'assign', 'rule'].map((name) => [name, act(name)])) });
@@ -333,6 +333,11 @@ const FlowsScreen = {
     window.addEventListener('tf:process-task', screen.onTask);
     screen.timer = setInterval(() => { if (!document.hidden && !document.querySelector('tf-window')) this._load({ quiet: true }); }, POLL_MS);
     await this._load();
+    if (!history || section !== 'flow' || this._screen !== screen) return;
+    const flow = screen.section.flows.find(({ id }) => id === history);
+    if (flow) { openFlowRuns(flow); return; }
+    Router.replaceParams({ tab });
+    toast(I18n.t('references.unavailable.flows'), 'warning');
   },
 
   unmount() {

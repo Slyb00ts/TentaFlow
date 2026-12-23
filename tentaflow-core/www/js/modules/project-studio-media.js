@@ -5,6 +5,8 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 // CBOR metadata shares the transport's 1 MiB frame budget with the file bytes.
 export const ATTACHMENT_CHUNK_BYTES = 512 * 1024;
 const STORAGE_KEY = 'ps.attachment.uploads';
+// The server compares a whole file with its recorded hash before the first part of it leaves.
+const ORIGINAL_DEADLINE_MS = 120000;
 const sessions = new Map();
 let workerListener = false;
 
@@ -102,10 +104,19 @@ export async function refreshAttachmentUpload(record) {
   return updated;
 }
 
-export async function readAttachmentChunk(owner, attachment, offset, maxBytes = ATTACHMENT_CHUNK_BYTES, preview = false) {
-  const response = await ApiBinary.one('projectStudioAttachmentGetRequest', { ...owner, sha256: attachment.sha256, offset, maxBytes, preview });
+function chunkOf(response) {
   const bytes = response.bytes instanceof Uint8Array ? response.bytes : new Uint8Array(response.bytes);
   return { ...response, bytes, totalSize: Number(response.totalSize) };
+}
+
+function closeSession(token, session) {
+  sessions.delete(token);
+  for (const port of session.ports) { port.postMessage({ type: 'revoked' }); port.close(); }
+  session.ports.clear();
+}
+
+function closeSessions() {
+  for (const [token, session] of [...sessions]) closeSession(token, session);
 }
 
 function installWorkerListener() {
@@ -132,7 +143,7 @@ function installWorkerListener() {
       try {
         if (!sessions.has(event.data.token)) throw new Error('Attachment session is closed');
         if (!Number.isSafeInteger(data.offset) || data.offset < 0 || !Number.isSafeInteger(data.maxBytes) || data.maxBytes < 1 || data.maxBytes > ATTACHMENT_CHUNK_BYTES) throw new Error('Invalid attachment byte range');
-        const response = await readAttachmentChunk(session.owner, session.attachment, data.offset, data.maxBytes, session.preview);
+        const response = chunkOf(await session.read(data.offset, data.maxBytes));
         if (response.totalSize !== session.totalSize || response.bytes.length > data.maxBytes || data.offset + response.bytes.length > session.totalSize) throw new Error('Attachment bytes do not match the stream metadata');
         const bytes = response.bytes.byteOffset === 0 && response.bytes.byteLength === response.bytes.buffer.byteLength ? response.bytes : response.bytes.slice();
         const received = bytes.length;
@@ -143,40 +154,66 @@ function installWorkerListener() {
     port.start();
     port.postMessage({ totalSize: session.totalSize, mime: session.mime, filename: session.filename });
   });
-  window.addEventListener('pagehide', () => {
-    for (const session of sessions.values()) for (const port of session.ports) { port.postMessage({ type: 'revoked' }); port.close(); }
-    sessions.clear();
-  });
+  window.addEventListener('pagehide', closeSessions);
+  // A stream reads under the account that opened it, never under the next one.
+  ApiBinary.onSessionChange(closeSessions);
 }
 
-export async function openAttachmentStream(owner, attachment, { preview = false } = {}) {
-  if (!navigator.serviceWorker?.controller) throw new Error('attachment_stream_reload');
+// Files reach the page only through its Service Worker. A registered one serves the page once it is
+// loaded again. The browser registers none without a trusted certificate or without support for
+// it, and then loading the page again changes nothing.
+async function missingWorker() {
+  const registration = await navigator.serviceWorker?.getRegistration().catch(() => null);
+  return new Error(registration ? 'attachment_stream_reload' : 'attachment_stream_unavailable');
+}
+
+/// Makes what `read(offset, maxBytes)` hands out an address of this page, for as long as the
+/// stream is open. `name` stands in when the server names no file.
+async function openStream(read, name) {
+  if (!navigator.serviceWorker?.controller) throw await missingWorker();
   installWorkerListener();
-  const first = await readAttachmentChunk(owner, attachment, 0, 1, preview);
+  const account = ApiBinary.sessionGeneration();
+  const first = chunkOf(await read(0, 1));
+  if (ApiBinary.sessionGeneration() !== account) throw new Error('Attachment session is closed');
   if (!Number.isSafeInteger(first.totalSize) || first.totalSize < 0 || first.bytes.length !== Math.min(1, first.totalSize)) throw new Error('Invalid attachment size');
   const token = crypto.randomUUID();
-  const session = { owner: { ...owner }, attachment, preview, totalSize: first.totalSize, mime: first.mime, filename: first.filename, ports: new Set() };
+  const session = { read, totalSize: first.totalSize, mime: first.mime, filename: first.filename, ports: new Set() };
   sessions.set(token, session);
-  const url = new URL(`/__project_attachment/${token}/${encodeURIComponent(first.filename || attachment.name)}`, location.origin);
+  const url = new URL(`/__project_attachment/${token}/${encodeURIComponent(first.filename || name)}`, location.origin);
   return { url: url.href, totalSize: first.totalSize, mime: first.mime, filename: first.filename,
     set onComplete(callback) { session.onComplete = callback; },
     set onProgress(callback) { session.onProgress = callback; },
     set onError(callback) { session.onError = callback; },
     set onCancel(callback) { session.onCancel = callback; },
-    close() {
-      sessions.delete(token);
-      for (const port of session.ports) { port.postMessage({ type: 'revoked' }); port.close(); }
-      session.ports.clear();
-    },
+    close() { closeSession(token, session); },
   };
 }
 
-export async function downloadProjectAttachment(owner, attachment) {
-  const stream = await openAttachmentStream(owner, attachment);
+export function openAttachmentStream(owner, attachment, { preview = false } = {}) {
+  const asked = { ...owner, sha256: attachment.sha256, preview };
+  return openStream((offset, maxBytes) => ApiBinary.one('projectStudioAttachmentGetRequest', { ...asked, offset, maxBytes }), attachment.name);
+}
+
+function startDownload(stream) {
   const anchor = document.createElement('a');
   anchor.href = `${stream.url}?download=1`;
   // Content-Disposition starts the download through the controlled Service Worker.
   document.body.appendChild(anchor); anchor.click(); anchor.remove();
   // A download has its own lifetime; revoking the card's playback must not truncate it.
   return stream;
+}
+
+export const downloadProjectAttachment = async (owner, attachment) => startDownload(await openAttachmentStream(owner, attachment));
+
+/// Downloads a file of the knowledge base exactly as it was added. All its parts are one version,
+/// and the server checks the right to the file before it hands out each of them. The type is not
+/// passed on, so the browser has no reason to open what is in the file.
+export async function downloadSourceOriginal({ projectId, fileId }) {
+  let revision = '';
+  const read = async (offset, maxBytes) => {
+    const part = await ApiBinary.action('projectStudioSourceFileOriginalRequest', { projectId, fileId, revision, offset, maxBytes }, { timeoutMs: ORIGINAL_DEADLINE_MS });
+    revision = part.revision;
+    return { ...part, mime: 'application/octet-stream' };
+  };
+  return startDownload(await openStream(read, 'original'));
 }

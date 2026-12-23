@@ -12,7 +12,7 @@ use tentaflow_protocol::processes::{
 use super::access::Ground;
 use super::files::{self, CaseDirectory};
 use super::list::{self, Question};
-use super::store::{self, Opening, Record};
+use super::store::{self, is_ended, Opening, Record};
 use super::view::{self, Opened};
 use super::{case_changed_on, catalog};
 use crate::addon::process_forms::{FormStart, ProcessForm};
@@ -168,7 +168,7 @@ pub(crate) fn create(
             .map(|key| store::by_key(conn, &actor.org_id, addon_id, form_id, key))
             .transpose()?
             .flatten()
-            .filter(|record| !store::is_ended(record.status))
+            .filter(|record| !is_ended(record.status))
         {
             return Ok((Some(open.reference()), None));
         }
@@ -426,7 +426,7 @@ fn opened_for_comments(
     let opened = view::open_on(conn, actor, target)?;
     let gate = opened.gate(conn, actor)?;
     let (tasks, _) = opened.tasks_on(conn, actor)?;
-    if !opened.sees_comments(&opened.rights(&gate), &tasks) {
+    if is_ended(opened.record.status) || !opened.sees_comments(&opened.rights(&gate), &tasks) {
         return Err(TaskRefusal::denied("comment_denied").into());
     }
     drop(gate);
@@ -472,6 +472,12 @@ pub(crate) fn act(
         Some(&actor.user_id),
         json!({ "action": action_id, "note": note }),
     )?;
+    let ends_in = opened.form.form.actions.iter().find(|action| action.id == action_id);
+    if let Some(stage) = ends_in.and_then(|action| action.stage.clone()) {
+        let mut record = opened.record.clone();
+        record.stage = Some(stage);
+        store::save(&tx, &record, at_ms)?;
+    }
     let claims = repository::cancel_case_on(&tx, actor, &instance_id, at_ms)?;
     repository::store_command(&tx, actor, stamp, &StoredRecord { record_id: opened.record.id.clone() }, at_ms)?;
     tx.commit()?;

@@ -561,7 +561,7 @@ tf-chip.addon-badge.state-off > .tf-chip {
 
 .section-card .section-sub {
   font-size: 11.5px;
-  color: var(--text-3);
+  color: var(--text-2);
   margin-bottom: 12px;
 }
 
@@ -639,7 +639,7 @@ tf-chip.addon-badge.state-off > .tf-chip {
   position: sticky;
   top: 0;
   background: var(--bg-2);
-  color: var(--text-3);
+  color: var(--text-2);
   text-transform: uppercase;
   font-size: 10px;
   letter-spacing: 0.06em;
@@ -727,18 +727,20 @@ tf-chip.addon-badge.state-off > .tf-chip {
   padding: 6px 12px;
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--text-3);
+  color: var(--text-2);
   cursor: pointer;
   border-radius: var(--radius-sm, 8px);
   user-select: none;
 }
 
-.subtab:hover { color: var(--text-2); }
+.subtab:hover { color: var(--text); }
 
 .subtab.active {
   background: var(--accent-glow, rgba(99,102,241,0.15));
   color: var(--accent-2);
 }
+
+.addon-perms > tf-tabs { margin-bottom: 16px; }
 
 /* ---- Mockup-faithful matrix (rows = groups, cols = permissions) ---------- */
 
@@ -756,7 +758,7 @@ tf-chip.addon-badge.state-off > .tf-chip {
 
 .perm-matrix .group-meta {
   font-size: 10px;
-  color: var(--text-3);
+  color: var(--text-2);
   margin-top: 2px;
 }
 
@@ -766,10 +768,6 @@ tf-chip.addon-badge.state-off > .tf-chip {
 
 .perm-matrix tr.row-default .group-name {
   color: var(--accent-2);
-}
-
-.perm-matrix tr.row-locked {
-  opacity: 0.6;
 }
 
 /* Okragly przycisk allow/deny/inherit w komorce macierzy. */
@@ -784,7 +782,7 @@ tf-chip.addon-badge.state-off > .tf-chip {
   border: 1px solid var(--border);
   cursor: pointer;
   transition: border-color 120ms, background 120ms;
-  color: var(--text-3);
+  color: var(--text-2);
   padding: 0;
   font: inherit;
   line-height: 1;
@@ -807,7 +805,7 @@ tf-chip.addon-badge.state-off > .tf-chip {
 
 .perm-btn.inherit {
   background: transparent;
-  color: var(--text-3);
+  color: var(--text-2);
   border-style: dashed;
 }
 
@@ -819,7 +817,7 @@ tf-chip.addon-badge.state-off > .tf-chip {
   gap: 16px;
   flex-wrap: wrap;
   font-size: 11px;
-  color: var(--text-3);
+  color: var(--text-2);
   margin-top: 12px;
   align-items: center;
 }
@@ -829,14 +827,6 @@ tf-chip.addon-badge.state-off > .tf-chip {
 .legend .dot.allow { background: var(--success); }
 .legend .dot.deny { background: var(--danger); }
 .legend .dot.inherit { background: transparent; border: 1px dashed var(--text-3); }
-
-/* Pigulka z ID uprawnienia w tabeli opisow (mono font). */
-.perm-id-mono {
-  font-family: ui-monospace, 'SF Mono', monospace;
-  font-size: 11.5px;
-  color: var(--text);
-  font-weight: 600;
-}
 
 /* ---- OAuth config ------------------------------------------------------- */
 

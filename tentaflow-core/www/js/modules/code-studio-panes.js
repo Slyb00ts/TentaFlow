@@ -1823,7 +1823,7 @@ export function renderTimelinePane(hostEl, ctx) {
     detail.replaceChildren();
     detail.hidden = !record;
     if (!record) return;
-    const bits = [record.name, record.actor, record.detail].filter(Boolean);
+    const bits = [record.name, record.toolKey, record.actor, record.detail].filter(Boolean);
     const span = record.duration === null
       ? T('code_studio.panes.timeline.in_flight')
       : fmtMs(record.duration, lang());

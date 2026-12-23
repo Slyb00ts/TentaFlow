@@ -223,6 +223,42 @@ pub struct ModelRequest {
     pub session_id: Option<String>,
 }
 
+/// The authenticated mesh stream identifies the sender. No application role,
+/// session credential or reversible mapping crosses this boundary.
+#[derive(Clone, SerdeSerialize, SerdeDeserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardIdentity {
+    pub sender: String,
+    pub destination: String,
+    pub service_id: i64,
+    pub model: String,
+    pub version: String,
+    pub source_task: String,
+    pub source_attempt: String,
+    pub source_operation: String,
+    pub source_parent: Option<String>,
+    pub source_run: Option<String>,
+    pub source_step: Option<String>,
+    pub conversation: String,
+    pub origin: String,
+    pub actor_kind: String,
+    pub actor_id: String,
+    pub org: String,
+    pub initiator: Option<String>,
+    pub issued_at_ms: i64,
+    pub markers: Vec<String>,
+    /// How many fragments the sender has labelled `F1`, `F2` and so on for the models of the run
+    /// of `initiator`. An answer names them in its footnotes.
+    pub fragments: u32,
+}
+
+#[derive(SerdeSerialize, SerdeDeserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForwardedInference {
+    pub identity: ForwardIdentity,
+    pub request: ModelRequest,
+}
+
 /// Payload dla różnych typów modeli.
 ///
 /// Każdy wariant zawiera specyficzne dane dla danego typu operacji.
@@ -282,6 +318,11 @@ pub enum ModelPayload {
     /// TTS) i strumieniuje `Transcript` / `TextDelta` / `AudioChunk` / `Done`.
     /// Wysyłane wyłącznie jako reverse request (`stream = true`).
     FlowInvoke(FlowInvokePayload),
+
+    /// Asks Core for permission before a model of the Meeting Bot listens and
+    /// reports how it ended. Travels only from the bot to the Core that started
+    /// it, never between nodes, so it does not move `SCHEMA_VERSION`.
+    Hearing(HearingRequest),
 }
 
 /// Segment audio dla `ModelPayload::FlowInvoke` - ten sam kształt danych co
@@ -347,6 +388,79 @@ pub struct PromptFetchRequest {
 }
 
 // ============================================================================
+// MEETING BOT HEARING
+// ============================================================================
+
+/// One step of the bot's own models listening to a meeting. No sound and no
+/// text travels here, only how much was heard and its digest.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct HearingRequest {
+    pub meeting_id: String,
+    pub step: HearingStep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum HearingStep {
+    /// Sent before the model gets its first sample.
+    Begin { model: HearingModel },
+    /// Extends the permission to listen. `id` is that of the voice activity
+    /// operation, and it stands for everything the bot listens with.
+    Renew { id: String, heard: HeardSound },
+    /// The model gets nothing more.
+    End {
+        id: String,
+        outcome: HearingOutcome,
+        heard: HeardSound,
+    },
+}
+
+/// The models that run inside the bot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum HearingModel {
+    /// Tells speech from silence in the whole audio stream of the meeting.
+    VoiceActivity,
+    /// Turns one utterance into text.
+    Recognizer,
+}
+
+impl HearingModel {
+    /// The name the model is on record under and its files are stored under.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::VoiceActivity => "silero-vad",
+            Self::Recognizer => "nemotron-3.5-asr-streaming-0.6b",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum HearingOutcome {
+    Completed,
+    Failed,
+    /// The bot dropped the utterance: too short, too noisy or cut off.
+    Discarded,
+}
+
+/// What a model was given so far, as 16 kHz mono 16-bit little-endian PCM.
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub struct HeardSound {
+    pub samples: u64,
+    /// SHA-256 of the samples, lowercase hex.
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+pub enum HearingReply {
+    /// The model may listen under this operation. The permission ends
+    /// `lease_ms` after the request was sent unless it is renewed.
+    Granted { id: String, lease_ms: u32 },
+    /// The operation is closed and on record.
+    Ended,
+    /// The model may not listen, or may no longer.
+    Refused,
+}
+
+// ============================================================================
 // MEETING EVENT PAYLOAD
 // ============================================================================
 
@@ -377,21 +491,13 @@ pub enum MeetingEventPayload {
         /// Rozwiązany LLM model po alias resolution (nazwa silnika/modelu).
         model: String,
     },
-    /// Pojedynczy fragment transkrypcji wygenerowany przez STT na bocie.
-    /// Niesie metadane diarization/model surowo - router przed broadcastem
-    /// może wzbogacić `speaker_name`/`is_enrolled` z DB voice_profiles.
-    /// Persist chunków transkryptu leci osobną ścieżką przez transcript_store
-    /// (ModelRequest::Audio z metadata `meeting_id`), ten wariant służy live
+    /// Pojedyncza wypowiedź rozpoznana na spotkaniu. Persist transkryptu idzie
+    /// osobną ścieżką przez transcript_store, ten wariant służy live
     /// broadcastowi do dashboardu.
     TranscriptEntry {
-        /// Surowe id z diarization ("SPEAKER_00"…) albo profile_id po match.
-        speaker_id: String,
-        /// Display name jeśli dostępny (z Teams DOM albo z voice_profile).
+        /// Teams display name of the one participant who spoke; `None` when
+        /// Teams' signals do not single one out.
         speaker_name: Option<String>,
-        /// True gdy speaker_id pochodzi z enrolled voice_profile.
-        is_enrolled: bool,
-        /// Pewność dopasowania speaker_id (0.0..1.0) jeśli znana.
-        speaker_confidence: Option<f32>,
         text: String,
         /// ISO-639-1 (np. "pl", "en") jeśli STT zwrócił język.
         language: Option<String>,
@@ -412,10 +518,7 @@ pub enum MeetingEventPayload {
         stt_model: String,
         tts_model: String,
         summarization_model: String,
-        /// Model diarization hardcoded w mesh configu routera (np. `pyannote-3.1`).
-        diarization_model: String,
         streaming_latency_ms: Option<u32>,
-        enrolled_speakers: Option<u32>,
         total_participants: Option<u32>,
     },
     /// Etap cyklu życia sesji meeting bota. Emitowany przez bota przy przejściach
@@ -459,7 +562,7 @@ pub enum MeetingEventPayload {
         participant_id: String,
         /// Display name z `VideoFrame.name`. GUI używa go do dopasowania do
         /// rosteru po nazwie, gdy `participant_id` z DOM Teams nie pokrywa
-        /// się ze `speaker_id` z diarization.
+        /// się ze `speaker_id` w rosterze.
         name: Option<String>,
         ts_ms: u64,
         /// Etykieta emocji z 8-klasowego AffectNet HSEmotion ("Happiness",
@@ -1780,6 +1883,9 @@ pub enum ModelResult {
 
     /// CameraCv - wynik operacji computer vision (detekcje, etykiety, tekst).
     CameraCv(CameraCvResult),
+
+    /// Core's answer to `ModelPayload::Hearing`.
+    Hearing(HearingReply),
 }
 
 /// Wynik operacji `CameraCvPayload` - odpowiedź serwisu computer vision.
@@ -3581,6 +3687,44 @@ mod meeting_event_tests {
             result.is_err(),
             "ModelResponse bytes nie powinny walidowac sie jako ModelStreamChunk \
              (kolizja discriminantow ModelResult vs StreamChunkType)"
+        );
+    }
+
+    // The bot's ALPN carries no version, so a bot image from before v36 can
+    // still report to this Core, with the voice fields v36 dropped.
+    #[test]
+    fn backend_update_of_a_bot_from_before_v36_decodes() {
+        #[derive(SerdeSerialize)]
+        enum BeforeV36 {
+            BackendUpdate {
+                stt_model: &'static str,
+                tts_model: &'static str,
+                summarization_model: &'static str,
+                diarization_model: &'static str,
+                streaming_latency_ms: Option<u32>,
+                enrolled_speakers: Option<u32>,
+                total_participants: Option<u32>,
+            },
+        }
+        let bytes = crate::cbor::encode(&BeforeV36::BackendUpdate {
+            stt_model: "stt",
+            tts_model: "tts",
+            summarization_model: "llm",
+            diarization_model: "wespeaker",
+            streaming_latency_ms: Some(80),
+            enrolled_speakers: Some(2),
+            total_participants: Some(5),
+        })
+        .expect("encode");
+        assert_eq!(
+            crate::cbor::decode::<MeetingEventPayload>(&bytes).expect("decode"),
+            MeetingEventPayload::BackendUpdate {
+                stt_model: "stt".into(),
+                tts_model: "tts".into(),
+                summarization_model: "llm".into(),
+                streaming_latency_ms: Some(80),
+                total_participants: Some(5),
+            }
         );
     }
 }

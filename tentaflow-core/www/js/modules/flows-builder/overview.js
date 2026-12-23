@@ -5,6 +5,7 @@
 
 import { escapeHtml, formatRelative, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
+import { loadUserNames } from '/js/lib/user-names.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { button, icon } from '/js/lib/workspace.js';
 import { readFlowList } from '/js/modules/sla/flow-list.js';
@@ -201,7 +202,7 @@ export class BuilderOverview {
       const id = process ? entry.version : entry.id;
       const name = process ? I18n.t('bpmn.version_number', { version: entry.version }) : entry.name || state.name;
       const sub = process ? [new Date(entry.publishedAtMs).toLocaleString(I18n.getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }), entry.note]
-        : [formatRelative(entry.createdAtEpoch), entry.createdBy];
+        : [formatRelative(entry.createdAtEpoch), this.versions.authors.get(entry.createdBy)];
       const shown = process && entry.version === state.previewVersion;
       return `<div class="fb-own${shown ? ' is-on' : ''}"><i class="fb-own-ico">${icon('history')}</i><span class="fb-own-text"><b>${escapeHtml(name)}${process && entry.version === live ? `<span class="fb-state is-ok">${escapeHtml(I18n.t('bpmn.version_in_force'))}</span>` : ''}</b><small>${escapeHtml(sub.filter(Boolean).join('. '))}</small></span>
         ${process ? button('version-menu', I18n.t('bpmn.version_actions', { version: entry.version }), { id: String(id), icon: 'more', variant: 'ghost', only: 'icon', menu: true }) : state.readOnly ? '' : button('flow-restore', I18n.t('flows_builder.restore'), { id: String(id), icon: 'restore' })}</div>`;
@@ -222,11 +223,11 @@ export class BuilderOverview {
     const process = state.mode === 'bpmn';
     const have = this.versions?.rows ?? [];
     try {
-      const response = process
-        ? await ApiBinary.one('processVersionListRequest', { definitionId: state.flowId, offset: have.length, limit: VERSIONS_PAGE })
-        : await ApiBinary.one('flowVersionListRequest', { flowId: String(state.flowId) });
+      const [response, authors] = process
+        ? [await ApiBinary.one('processVersionListRequest', { definitionId: state.flowId, offset: have.length, limit: VERSIONS_PAGE })]
+        : await Promise.all([ApiBinary.one('flowVersionListRequest', { flowId: String(state.flowId) }), loadUserNames()]);
       const rows = response.versions ?? [];
-      this.versions = process ? { rows: [...have, ...rows], total: response.total } : { rows, total: rows.length };
+      this.versions = process ? { rows: [...have, ...rows], total: response.total } : { rows, total: rows.length, authors };
       this.refresh();
     } catch (error) {
       toast(I18n.t('flows_builder.history_load_error', { error: error.message }), 'error');

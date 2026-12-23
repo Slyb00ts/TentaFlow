@@ -23,8 +23,15 @@
 //       with a tinted 1px border (.tf-chip--outline).
 //       `variant="soft"` is the sentence-case pill of a list row: a tinted
 //       background, no border.
+//       `truncate="middle"` keeps the chip inside its place whatever the label
+//       says: the front of a long label gives way to an ellipsis and its end
+//       stays, because that is where a file name tells what it is. The whole
+//       label stays readable to a screen reader and in a copy; a <tf-tooltip>
+//       around the chip shows it. Such a chip has a larger × button.
+//       `remove-label` names the × button when "Remove" does not say what.
 // Przyklad: <tf-chip status="online" dot>Online</tf-chip>
 //           <tf-chip mono icon="branch">cs/piotr/9f2a1c4b</tf-chip>
+//           <tf-chip mono icon="file" truncate="middle">a-very-long-report-name.csv</tf-chip>
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
@@ -47,11 +54,15 @@ const TAG_TONES = new Set([
 ]);
 const TAG_SIZES = new Set(['xs', 'sm', 'md']);
 
+// How much of a label's end `truncate="middle"` always shows: an extension and a little more.
+const KEPT_END = 10;
+let graphemes = null;
+
 class TfChip extends HTMLElement {
   static get observedAttributes() {
     return [
       'status', 'dot', 'dot-tone', 'clickable', 'active', 'icon',
-      'label', 'variant', 'tone', 'size', 'removable', 'mono', 'prefix', 'prefix-tone',
+      'label', 'variant', 'tone', 'size', 'removable', 'remove-label', 'mono', 'prefix', 'prefix-tone', 'truncate',
     ];
   }
 
@@ -80,7 +91,7 @@ class TfChip extends HTMLElement {
 
   attributeChangedCallback(name, prev, next) {
     if (!this._span || prev === next) return;
-    if (name === 'label') {
+    if (name === 'label' && !this._truncated) {
       const label = next ?? this._label;
       if (this._labelNode.data !== label) this._labelNode.data = label;
     } else if (name === 'active' && !this._span.classList.contains('tf-tag')) {
@@ -89,6 +100,8 @@ class TfChip extends HTMLElement {
       this._update();
     }
   }
+
+  get _truncated() { return this.getAttribute('truncate') === 'middle'; }
 
   _build() {
     // Element children marked slot="lead" (avatar etc.) are preserved and
@@ -121,6 +134,7 @@ class TfChip extends HTMLElement {
       const cls = ['tf-tag'];
       if (TAG_TONES.has(tone)) cls.push(`tf-tag--tone-${tone}`);
       if (TAG_SIZES.has(size)) cls.push(`tf-tag--size-${size}`);
+      if (this._truncated) cls.push('tf-chip--truncate');
       span.className = cls.join(' ');
       const tagIcon = safeIconName(this.getAttribute('icon'));
       if (tagIcon) {
@@ -152,6 +166,7 @@ class TfChip extends HTMLElement {
     // Monospace face + normal casing: identifiers must not be upper-cased or
     // letter-spaced, or a branch name stops being copy-readable.
     if (this.hasAttribute('mono')) cls.push('tf-chip--mono');
+    if (this._truncated) cls.push('tf-chip--truncate');
     span.className = cls.join(' ');
 
     if (hasDot) {
@@ -189,15 +204,37 @@ class TfChip extends HTMLElement {
   }
 
   _appendLabel() {
-    this._span.appendChild(this._labelNode);
+    this._span.appendChild(this._truncated ? this._splitLabel() : this._labelNode);
     if (this.hasAttribute('removable')) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tf-chip__remove';
-      btn.setAttribute('aria-label', I18n.t('components.remove'));
+      btn.setAttribute('aria-label', this.getAttribute('remove-label') || I18n.t('components.remove'));
       btn.textContent = '×';
       this._span.appendChild(btn);
     }
+  }
+
+  // The label as one hidden text for a reader or a copy, and as two pieces for the eye, drawn by
+  // CSS from `data-text` so that nothing reads or finds the label twice.
+  _splitLabel() {
+    const label = this._labelNode.data;
+    const text = document.createElement('span');
+    text.className = 'tf-chip__text';
+    graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+    const cut = [...graphemes.segment(label)].at(-KEPT_END)?.index ?? 0;
+    const whole = document.createElement('span');
+    whole.className = 'tf-visually-hidden';
+    whole.appendChild(this._labelNode);
+    text.appendChild(whole);
+    for (const [part, shown] of [['front', label.slice(0, cut)], ['end', label.slice(cut)]]) {
+      const piece = document.createElement('span');
+      piece.className = `tf-chip__${part}`;
+      piece.setAttribute('aria-hidden', 'true');
+      piece.dataset.text = shown;
+      text.appendChild(piece);
+    }
+    return text;
   }
 
   _onClick(e) {

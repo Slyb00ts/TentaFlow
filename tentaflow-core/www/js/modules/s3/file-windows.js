@@ -249,6 +249,7 @@ export function openPurge({ ctx, api, bucket, key, name, versionIds, onDone, onL
     body: loading(),
     footer: cancelBtn() + btn(T('file.purge'), { variant: 'danger', act: 'purge', main: true }),
     ready: (w) => plan !== null && (removed() > 0 || onlyMark()) && retyped(w, name),
+    works: () => closing,
     onClosed() { clearTimeout(timer); if (closing) onLeft(closing); },
     on: {
       async purge(w) {

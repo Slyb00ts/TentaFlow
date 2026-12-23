@@ -7,7 +7,7 @@
 
 import { escapeHtml } from '/js/utils.js';
 import { edgePath, fitText, headHeight, layoutChart, NAME_SIZE, nameLines, textWidth, UNIT_COLORS, unitColors } from '/js/components/org-chart/layout.js';
-import { toneOf } from '/js/components/tf-org-chart.js';
+import { toneOf } from '/js/modules/org-structure/structure.js';
 import { initials } from '/js/modules/org-structure/structure.js';
 
 // The proportions of a landscape page: the top level breaks into as many rows as fill it best.
@@ -59,7 +59,7 @@ export function chartPicture(structure, { mode, names = true, theme = 'light', f
     const holder = structure.holder(positionId);
     const radius = big ? 14 : 9;
     const cx = x + 12 + radius;
-    const tone = holder && !holder.key.startsWith('external:') ? UNIT_COLORS[toneOf(holder.key) - 1] : c.sub;
+    const tone = holder && !holder.key.startsWith('external:') ? UNIT_COLORS[toneOf(holder.name) - 1] : c.sub;
     let out = holder
       ? `<circle cx="${cx}" cy="${y + (big ? 20 : 14)}" r="${radius}" fill="${tone}" fill-opacity=".22" stroke="${tone}"/>`
       : `<circle cx="${cx}" cy="${y + (big ? 20 : 14)}" r="${radius}" fill="none" stroke="${c.sub}" stroke-dasharray="3 2"/>`;

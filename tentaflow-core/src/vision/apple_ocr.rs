@@ -165,8 +165,9 @@ impl AppleOcrEngine {
 
     /// Surowy odczyt: enkoduje crop RGB24 do PNG i woła Vision, zwracajac
     /// sparsowany JSON (`text` + `lines`). Wspoldzielony przez `read`/`read_lines`.
-    /// `None` = Vision zwrocil NULL (blad enkodowania/rozpoznania).
-    fn recognize_rgb(&self, rgb: &[u8], width: u32, height: u32) -> Result<Option<OcrJson>> {
+    /// NULL z Vision to blad silnika, a nie obraz bez tekstu (ten daje pusta
+    /// liste linii) - wolajacy musi umiec odroznic jedno od drugiego.
+    fn recognize_rgb(&self, rgb: &[u8], width: u32, height: u32) -> Result<OcrJson> {
         self.ensure_bridge()?;
         let png = encode_png(rgb, width, height)?;
         let (recognize, free_string) = {
@@ -186,15 +187,14 @@ impl AppleOcrEngine {
             )
         };
         if ptr.is_null() {
-            return Ok(None);
+            anyhow::bail!("Apple Vision nie wykonalo rozpoznania");
         }
         let json = unsafe { std::ffi::CStr::from_ptr(ptr) }
             .to_string_lossy()
             .into_owned();
         unsafe { free_string(ptr) };
 
-        let parsed: OcrJson = serde_json::from_str(&json).context("parse Apple OCR JSON")?;
-        Ok(Some(parsed))
+        serde_json::from_str(&json).context("parse Apple OCR JSON")
     }
 }
 
@@ -205,10 +205,14 @@ impl Default for AppleOcrEngine {
 }
 
 impl OcrRunner for AppleOcrEngine {
+    fn model_identity(&self) -> Result<(&'static str, String, &'static str)> {
+        self.ensure_bridge()?;
+        let version = crate::inference::artifact::Version::of_system()?;
+        Ok(("Apple Vision VNRecognizeTextRequest", version.value, version.source))
+    }
+
     fn read_lines(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Result<Vec<String>> {
-        let Some(parsed) = self.recognize_rgb(crop_rgb, cw, ch)? else {
-            return Ok(Vec::new());
-        };
+        let parsed = self.recognize_rgb(crop_rgb, cw, ch)?;
         // Vision zwraca boxy z origin dolny-lewy, wiec wieksze `y` = wyzej na
         // obrazie. Sortujemy malejaco po `y`, zeby linie szly top->bottom.
         let mut lines = parsed.lines;
@@ -223,9 +227,7 @@ impl OcrRunner for AppleOcrEngine {
     }
 
     fn read(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Result<Option<String>> {
-        let Some(parsed) = self.recognize_rgb(crop_rgb, cw, ch)? else {
-            return Ok(None);
-        };
+        let parsed = self.recognize_rgb(crop_rgb, cw, ch)?;
         let text = parsed.text.trim().to_string();
         if text.is_empty() {
             Ok(None)

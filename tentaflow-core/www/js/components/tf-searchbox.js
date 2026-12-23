@@ -3,6 +3,12 @@
 // Opis: Komponent <tf-searchbox> - input typu search z lupką i clearem.
 //       Debounce configurowalne (domyslnie 200ms). Emituje event "search"
 //       z detail.value. ESC i klik x czysci pole.
+//       `submit`: every answer costs something, so `search` is sent only for
+//       a whole text the user submits with Enter - never for a pause in
+//       typing, an IME commit or a cleared box. A box that was emptied tells
+//       its owner so by an `input` event with an empty value.
+//       The field is named by `aria-labelledby`, `aria-label` or else by
+//       the placeholder.
 //       `icon` (SDK IconName, e.g. "filter") replaces the magnifier.
 //       `shortcut` shows a key hint at the right edge; a leading "Mod+" reads
 //       as the platform's own modifier (⌘ on Apple, Ctrl+ elsewhere).
@@ -15,7 +21,7 @@ import { isMacPlatform } from '/js/utils.js';
 
 class TfSearchbox extends HTMLElement {
   static get observedAttributes() {
-    return ['placeholder', 'value', 'debounce', 'icon', 'shortcut'];
+    return ['placeholder', 'value', 'debounce', 'icon', 'shortcut', 'aria-label', 'aria-labelledby'];
   }
 
   constructor() {
@@ -48,7 +54,8 @@ class TfSearchbox extends HTMLElement {
       this._setValue(newVal ?? '');
       return;
     }
-    if (name !== 'debounce') this._update();
+    if (name.startsWith('aria-')) this._syncName();
+    else if (name !== 'debounce') this._update();
   }
 
   get value() { return this._input ? this._input.value : (this.getAttribute('value') || ''); }
@@ -100,7 +107,6 @@ class TfSearchbox extends HTMLElement {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'tf-searchbox-clear';
-    clearBtn.setAttribute('aria-label', I18n.t('components.clear'));
     clearBtn.textContent = '×';
     clearBtn.addEventListener('click', this._onClear);
 
@@ -124,6 +130,7 @@ class TfSearchbox extends HTMLElement {
     const placeholder = this.getAttribute('placeholder') || '';
     const value = this.getAttribute('value') || '';
     if (this._input.placeholder !== placeholder) this._input.placeholder = placeholder;
+    this._syncName();
     const icon = this.getAttribute('icon');
     const href = `#i-${safeIconName(icon) || 'search'}`;
     if (this._iconUse.getAttribute('href') !== href) this._iconUse.setAttribute('href', href);
@@ -137,6 +144,19 @@ class TfSearchbox extends HTMLElement {
     this._syncHasValue();
   }
 
+  // The label around the field also holds the clear button, which would name the field as soon as
+  // there is text to clear, so the field always has a name of its own.
+  _syncName() {
+    for (const [attribute, name] of [
+      ['aria-labelledby', this.getAttribute('aria-labelledby')],
+      ['aria-label', this.getAttribute('aria-label') || this.getAttribute('placeholder')],
+    ]) {
+      if (name) this._input.setAttribute(attribute, name);
+      else this._input.removeAttribute(attribute);
+    }
+    this._clear.setAttribute('aria-label', I18n.t('components.clear'));
+  }
+
   _syncHasValue() {
     this._root.classList.toggle('has-value', (this._input.value || '').length > 0);
   }
@@ -144,6 +164,10 @@ class TfSearchbox extends HTMLElement {
   _onInput() {
     this._syncHasValue();
     if (this._composing) return;
+    if (this.hasAttribute('submit')) {
+      this.setAttribute('value', this._input.value);
+      return;
+    }
     const debounceMs = parseInt(this.getAttribute('debounce') || '200', 10);
     clearTimeout(this._debounceId);
     const value = this._input.value;
@@ -162,6 +186,8 @@ class TfSearchbox extends HTMLElement {
     if (this._composing || e.isComposing) return;
     // Enter asks for the answer now instead of after the typing pause.
     if (e.key === 'Enter') {
+      // Safari ends the composition before it reports the Enter that accepted it (229).
+      if (this.hasAttribute('submit') && (e.repeat || e.keyCode === 229)) return;
       clearTimeout(this._debounceId);
       this._emitSearch(this._input.value);
     }
@@ -181,6 +207,7 @@ class TfSearchbox extends HTMLElement {
     this._syncHasValue();
     this.setAttribute('value', '');
     clearTimeout(this._debounceId);
+    if (this.hasAttribute('submit')) return;
     this.dispatchEvent(new CustomEvent('search', {
       bubbles: true,
       detail: { value: '' },

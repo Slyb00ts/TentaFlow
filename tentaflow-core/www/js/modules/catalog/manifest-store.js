@@ -186,3 +186,11 @@ export function modelPresets(service) {
   if (Array.isArray(service.model_preset)) return service.model_preset;
   return [];
 }
+
+/// The name of the model deployed from the preset with exactly this id. An id
+/// that engines give different names names none of them.
+export function presetName(id) {
+  const presets = services.flatMap((service) => modelPresets(service)).filter((preset) => preset.id === id);
+  const names = new Set(presets.map((preset) => preset.display_name));
+  return names.size === 1 ? presets[0].display_name : undefined;
+}

@@ -195,6 +195,8 @@ pub fn sweep(main_db: &DbPool, events_pool: &DbPool) -> Result<SweepReport> {
     if events_deleted > 0 || outbox_deleted > 0 {
         vacuum_in_steps(events_pool)?;
     }
+    // Which question a run executed is worth no more than the run itself.
+    repository::purge_conversation_turns(main_db, &per_org_cutoffs, unattributed_ms)?;
     // A day of appends and a purge move the row counts the planner chooses
     // indexes by; stale statistics sent the browser down the wrong index.
     // `optimize` re-analyses only when the counts drifted, and unsampled: a
@@ -335,6 +337,7 @@ mod tests {
                     service_type: Some("llm".into()),
                     modality: Some("text".into()),
                     bus_source: None,
+                    repeats: None,
                 },
             )
             .with_org(DEFAULT_ORG_ID),

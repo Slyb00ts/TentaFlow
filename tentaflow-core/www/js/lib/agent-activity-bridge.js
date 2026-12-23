@@ -8,6 +8,7 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
+import { describeTool } from '/js/lib/tool-names.js';
 import { toast } from '/js/utils.js';
 
 // Maps i18n keys → the flat label dict the (i18n-agnostic) component consumes.
@@ -44,6 +45,7 @@ export function activityLabels() {
     step_node: t('agent_activity.step_node'),
     step_iteration: t('agent_activity.step_iteration'),
     step_tool: t('agent_activity.step_tool'),
+    tool: describeTool,
     step_compaction: t('agent_activity.step_compaction'),
     step_router: t('agent_activity.step_router'),
     step_child: t('agent_activity.step_child'),
@@ -95,7 +97,7 @@ export function activityStatusText(event, labels = activityLabels()) {
         ? `${l.step_iteration} ${event.n}/${event.max}`
         : `${l.step_iteration} ${event.n}`;
     case 'tool_call_started':
-      return `${l.step_tool} · ${event.name ?? ''}`.trim();
+      return `${l.step_tool} · ${l.tool(event.name).name}`.trim();
     case 'child_spawned': {
       const count = Number(event.count ?? 0);
       if (count > 1) {
@@ -182,6 +184,9 @@ export function attachAgentActivity(widget, sessionId, opts = {}) {
   // A ChildFinished is mirrored to both the child's and the parent's scope, so a
   // widget subscribed to both would toast twice - track the run ids we toasted.
   const toastedRuns = new Set();
+  // Only the event that starts a child names its agent; the one that ends it
+  // carries the run id alone.
+  const agentOfRun = new Map();
   ApiBinary.subscribe(
     'agentRunEventsSubscribeRequest',
     { scopeKind: 'session', scopeId: sessionId },
@@ -193,6 +198,7 @@ export function attachAgentActivity(widget, sessionId, opts = {}) {
           return;
         }
         widget.applyEvent(body);
+        if (body.kind === 'child_spawned' && body.runId && body.agent) agentOfRun.set(body.runId, body.agent);
         if (typeof opts.onEvent === 'function') opts.onEvent(body);
         if (typeof opts.onStatus === 'function') {
           const status = activityStatusText(body);
@@ -204,7 +210,7 @@ export function attachAgentActivity(widget, sessionId, opts = {}) {
           const runId = body.runId;
           if (body.status === 'completed' && !toastedRuns.has(runId)) {
             toastedRuns.add(runId);
-            const name = body.agent || runId.slice(0, 8);
+            const name = body.agent || agentOfRun.get(runId) || I18n.t('agent_activity.unnamed_agent');
             toast(I18n.t('agent_activity.finished_toast', { agent: name }), 'info');
           }
         }

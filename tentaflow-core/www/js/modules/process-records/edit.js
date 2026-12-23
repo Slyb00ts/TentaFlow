@@ -28,8 +28,8 @@ export function openEdit({ view, section, people, support, anchor, onDone }) {
   const entries = section.fields.filter((entry) => entry.editable);
   const before = Object.fromEntries(entries.map(({ field, value }) => [field.id, value]));
   const form = editor({ fields: entries.map(({ field }) => field), before, people, support });
-  openFormWindow({ title: section.name, icon: 'edit', subject: view.title, width: 560, cls: 'os-window pr-window', sections: [form.section], anchor, submitLabel: I18n.t('common.save'),
-    collect: form.changes, errorMessage: taskErrorText,
+  openFormWindow({ title: section.name, icon: 'edit', subject: view.title, width: 760, sheet: true, cls: 'os-window pr-window', cancelVariant: 'secondary', sections: [form.section], anchor, submitLabel: I18n.t('common.save'), submitIcon: null,
+    collect: form.changes, errorMessage: (error) => taskErrorText(error, view.form.fields),
     onSubmit: async (values) => {
       if (!Object.keys(values).length) return null;
       const { record } = await ApiBinary.one('processRecordEditRequest', { locale: I18n.getLanguage(), record: view.record, values });
@@ -43,10 +43,8 @@ export function openCreate({ form, people, anchor, onDone }) {
   const fields = form.create.map((id) => form.fields.find((field) => field.id === id));
   const edit = editor({ fields, before: {}, people, support: fieldSupport(form) });
   const command = processCommand();
-  const starts = form.startsOnCreate && form.bound;
-  openFormWindow({ title: form.createLabel, icon: form.icon || 'plus', width: 560, cls: 'os-window pr-window', sections: [edit.section], anchor, submitLabel: t('create'), submitIcon: 'plus',
-    note: starts ? { tone: 'info', text: t('create_starts', { process: form.bound.name }) } : null,
-    collect: edit.changes, errorMessage: taskErrorText,
+  openFormWindow({ title: form.createLabel, icon: form.icon || 'plus', width: 760, sheet: true, cls: 'os-window pr-window', cancelVariant: 'secondary', sections: [edit.section], anchor, submitLabel: t('create'), submitIcon: null,
+    collect: edit.changes, errorMessage: (error) => taskErrorText(error, form.fields),
     onSubmit: async (values) => {
       const { record } = await ApiBinary.one('processRecordCreateRequest', command({ locale: I18n.getLanguage(), addonId: form.addonId, formId: form.formId, values }));
       onDone(record);

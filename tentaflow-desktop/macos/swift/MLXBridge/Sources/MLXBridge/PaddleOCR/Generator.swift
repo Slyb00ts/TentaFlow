@@ -7,13 +7,12 @@ public class PaddleOCRVLGenerator {
     let tokenizer: any Tokenizer
     let config: PaddleOCRVLConfig
 
-    private let eosTokenId: Int
     private let visionTokenId: Int
     private let visionStartTokenId: Int
     private let visionEndTokenId: Int
     private let stopTokenIds: Set<Int>
 
-    public init(model: PaddleOCRVLModel, tokenizer: any Tokenizer, config: PaddleOCRVLConfig) {
+    public init(model: PaddleOCRVLModel, tokenizer: any Tokenizer, config: PaddleOCRVLConfig) throws {
         self.model = model
         self.tokenizer = tokenizer
         self.config = config
@@ -21,12 +20,16 @@ public class PaddleOCRVLGenerator {
         self.visionTokenId = config.visionTokenId
         self.visionStartTokenId = config.visionStartTokenId
         self.visionEndTokenId = config.visionEndTokenId
-        self.eosTokenId = tokenizer.eosTokenId ?? 1
-        self.stopTokenIds = [eosTokenId]
+        // Without the end token no page would ever be seen to end.
+        guard let end = tokenizer.eosTokenId else {
+            throw PaddleOCRVLError.tokenizerLoadFailed("the tokenizer names no end token")
+        }
+        self.stopTokenIds = [end]
     }
 
+    /// The prompt as `chat_template.jinja` of the model writes it, the only form it was trained on.
     public func buildPrompt(task: PaddleOCRTask = .ocr) -> String {
-        task.prompt
+        "<|begin_of_sentence|>User: <|IMAGE_START|><|IMAGE_PLACEHOLDER|><|IMAGE_END|>\(task.prompt)\nAssistant: "
     }
 
     public func generate(
@@ -35,70 +38,70 @@ public class PaddleOCRVLGenerator {
         maxNewTokens: Int = 1024,
         temperature: Float = 0.0,
         topP: Float = 1.0
-    ) -> GenerationResult {
-        let textPrompt = buildPrompt(task: task)
-        let textIds = tokenizer.encode(text: textPrompt, addSpecialTokens: false)
-
-        let numImageTokens = processedImages.numImageTokens
-
-        var inputIds: [Int] = []
-
-        if let bosId = tokenizer.bosTokenId {
-            inputIds.append(bosId)
+    ) throws -> GenerationResult {
+        let prompt = tokenizer.encode(text: buildPrompt(task: task), addSpecialTokens: false)
+        guard let picture = prompt.firstIndex(of: visionTokenId),
+            prompt.filter({ $0 == visionTokenId }).count == 1,
+            picture > 0, prompt[picture - 1] == visionStartTokenId,
+            picture + 1 < prompt.count, prompt[picture + 1] == visionEndTokenId
+        else {
+            throw PaddleOCRVLError.generationError("the tokenizer has no tokens for a picture")
         }
 
-        inputIds.append(visionStartTokenId)
-        inputIds.append(contentsOf: Array(repeating: visionTokenId, count: numImageTokens))
-        inputIds.append(visionEndTokenId)
-        inputIds.append(contentsOf: textIds)
+        let mergeSize = config.visionConfig.spatialMergeSize
+        let (rows, columns) = (processedImages.gridH / mergeSize, processedImages.gridW / mergeSize)
+        let inputIds =
+            prompt[..<picture] + Array(repeating: visionTokenId, count: rows * columns)
+            + prompt[(picture + 1)...]
+        let places = Self.places(
+            tokens: inputIds.count, picture: picture, rows: rows, columns: columns)
+        var next = places[0].last! + 1
 
-        var inputIdArray = MLXArray(inputIds.map { Int32($0) }).reshaped(1, -1)
+        // Outside this scope an error of MLX ends the whole process, not the page.
+        return try withError { failure in
+            let cache = model.newCache()
+            var logits = try model.forward(
+                inputIds: MLXArray(inputIds.map { Int32($0) }).reshaped(1, -1),
+                pixelValues: processedImages.pixelValues,
+                gridH: processedImages.gridH,
+                gridW: processedImages.gridW,
+                places: places,
+                cache: cache
+            )
 
-        let cache = model.newCache()
+            var generated: [Int] = []
+            var finished = false
+            while generated.count < maxNewTokens {
+                try failure.check()
+                let scores = logits[0, -1]
+                let token =
+                    temperature <= 0
+                    ? argMax(scores).item(Int.self)
+                    : sampleWithTemperature(logits: scores, temperature: temperature, topP: topP)
+                try failure.check()
 
-        var logits = model.forward(
-            inputIds: inputIdArray,
-            pixelValues: processedImages.pixelValues,
-            gridH: processedImages.gridH,
-            gridW: processedImages.gridW,
-            cache: cache
-        )
-
-        var generatedTokens: [Int] = []
-        var generatedText = ""
-
-        for _ in 0..<maxNewTokens {
-            let lastLogits = logits[0, -1]
-
-            let nextTokenId: Int
-            if temperature <= 0 {
-                nextTokenId = argMax(lastLogits).item(Int.self)
-            } else {
-                nextTokenId = sampleWithTemperature(
-                    logits: lastLogits,
-                    temperature: temperature,
-                    topP: topP
+                if stopTokenIds.contains(token) {
+                    finished = true
+                    break
+                }
+                generated.append(token)
+                logits = try model.forwardGeneration(
+                    inputIds: MLXArray([Int32(token)]).reshaped(1, 1),
+                    places: [[next], [next], [next]],
+                    cache: cache
                 )
+                next += 1
             }
 
-            if stopTokenIds.contains(nextTokenId) {
-                break
-            }
-
-            generatedTokens.append(nextTokenId)
-
-            let decoded = tokenizer.decode(tokens: [nextTokenId])
-            generatedText += decoded
-
-            inputIdArray = MLXArray([Int32(nextTokenId)]).reshaped(1, 1)
-            logits = model.forwardGeneration(inputIds: inputIdArray, cache: cache)
+            return GenerationResult(
+                tokens: generated,
+                // Decoded together: a character the vocabulary lacks is spread over several tokens.
+                text: tokenizer.decode(tokens: generated),
+                tokenCount: generated.count,
+                promptTokenCount: inputIds.count,
+                finished: finished
+            )
         }
-
-        return GenerationResult(
-            tokens: generatedTokens,
-            text: generatedText,
-            tokenCount: generatedTokens.count
-        )
     }
 
     public func generate(
@@ -107,76 +110,40 @@ public class PaddleOCRVLGenerator {
         maxNewTokens: Int = 1024,
         temperature: Float = 0.0,
         topP: Float = 1.0
-    ) -> GenerationResult {
-        let textPrompt = buildPrompt(task: task)
-        let textIds = tokenizer.encode(text: textPrompt, addSpecialTokens: false)
-
-        let imageHeight = pixelValues.dim(1)
-        let imageWidth = pixelValues.dim(2)
-        let patchSize = config.visionConfig.patchSize
+    ) throws -> GenerationResult {
+        let (height, width) = (pixelValues.dim(1), pixelValues.dim(2))
+        let (gridH, gridW) = (
+            height / config.visionConfig.patchSize, width / config.visionConfig.patchSize
+        )
         let mergeSize = config.visionConfig.spatialMergeSize
-        let gridH = imageHeight / patchSize
-        let gridW = imageWidth / patchSize
-        let numImageTokens = (gridH / mergeSize) * (gridW / mergeSize)
-
-        var inputIds: [Int] = []
-
-        if let bosId = tokenizer.bosTokenId {
-            inputIds.append(bosId)
-        }
-
-        inputIds.append(visionStartTokenId)
-        inputIds.append(contentsOf: Array(repeating: visionTokenId, count: numImageTokens))
-        inputIds.append(visionEndTokenId)
-        inputIds.append(contentsOf: textIds)
-
-        var inputIdArray = MLXArray(inputIds.map { Int32($0) }).reshaped(1, -1)
-
-        let cache = model.newCache()
-
-        var logits = model.forward(
-            inputIds: inputIdArray,
-            pixelValues: pixelValues,
-            gridH: gridH,
-            gridW: gridW,
-            cache: cache
+        return try generate(
+            processedImages: ProcessedImages(
+                pixelValues: pixelValues,
+                width: width,
+                height: height,
+                gridH: gridH,
+                gridW: gridW,
+                numImageTokens: (gridH / mergeSize) * (gridW / mergeSize)
+            ),
+            task: task,
+            maxNewTokens: maxNewTokens,
+            temperature: temperature,
+            topP: topP
         )
+    }
 
-        var generatedTokens: [Int] = []
-        var generatedText = ""
-
-        for _ in 0..<maxNewTokens {
-            let lastLogits = logits[0, -1]
-
-            let nextTokenId: Int
-            if temperature <= 0 {
-                nextTokenId = argMax(lastLogits).item(Int.self)
-            } else {
-                nextTokenId = sampleWithTemperature(
-                    logits: lastLogits,
-                    temperature: temperature,
-                    topP: topP
-                )
-            }
-
-            if stopTokenIds.contains(nextTokenId) {
-                break
-            }
-
-            generatedTokens.append(nextTokenId)
-
-            let decoded = tokenizer.decode(tokens: [nextTokenId])
-            generatedText += decoded
-
-            inputIdArray = MLXArray([Int32(nextTokenId)]).reshaped(1, 1)
-            logits = model.forwardGeneration(inputIds: inputIdArray, cache: cache)
-        }
-
-        return GenerationResult(
-            tokens: generatedTokens,
-            text: generatedText,
-            tokenCount: generatedTokens.count
-        )
+    /// Where the tokens of the prompt stand (`get_rope_index` of the reference). Text moves along
+    /// all three axes at once; a picture stands still in time and spreads over rows and columns.
+    private static func places(tokens: Int, picture: Int, rows: Int, columns: Int) -> TokenPlaces {
+        let before = Array(0..<picture)
+        let patches = 0..<(rows * columns)
+        let after = picture + max(rows, columns)
+        let rest = Array(after..<(after + tokens - picture - patches.count))
+        return [
+            before + patches.map { _ in picture } + rest,
+            before + patches.map { picture + $0 / columns } + rest,
+            before + patches.map { picture + $0 % columns } + rest,
+        ]
     }
 
     private func sampleWithTemperature(logits: MLXArray, temperature: Float, topP: Float) -> Int {
@@ -206,9 +173,9 @@ public class PaddleOCRVLGenerator {
         maxNewTokens: Int = 1024,
         temperature: Float = 0.0,
         topP: Float = 1.0
-    ) -> BatchGenerationResult {
-        let results = batchImages.items.map { processedImages in
-            generate(
+    ) throws -> BatchGenerationResult {
+        let results = try batchImages.items.map { processedImages in
+            try generate(
                 processedImages: processedImages,
                 task: task,
                 maxNewTokens: maxNewTokens,
@@ -224,6 +191,9 @@ public struct GenerationResult: Sendable {
     public let tokens: [Int]
     public let text: String
     public let tokenCount: Int
+    public let promptTokenCount: Int
+    /// The model itself ended the text. False when it was cut at the token limit.
+    public let finished: Bool
 }
 
 public struct BatchGenerationResult: Sendable {

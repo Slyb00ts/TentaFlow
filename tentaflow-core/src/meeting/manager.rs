@@ -13,6 +13,8 @@ use tracing::{info, warn};
 
 use crate::db::seed::MEETING_BOT_FLOW_ID;
 use crate::db::{repository, DbPool};
+use crate::services::runtime::executor::ExecutorError;
+use crate::services::runtime::protection::admits_media;
 use crate::services::runtime::quic_handle::{QuicServiceHandle, ServiceManager};
 use crate::services::runtime::reverse_listener::{ReverseWiring, DEFAULT_MAX_REVERSE_STREAMS};
 
@@ -71,7 +73,7 @@ pub struct StartSessionRequest {
     pub meeting_url: String,
     pub title: Option<String>,
     pub platform: String,
-    pub owner_user_id: Option<String>,
+    pub owner_user_id: String,
     pub bot_name: String,
     pub stt_alias: Option<String>,
     pub summarization_alias: Option<String>,
@@ -134,9 +136,7 @@ pub struct SessionDescriptor {
     pub backend_stt_model: Option<String>,
     pub backend_tts_model: Option<String>,
     pub backend_summarization_model: Option<String>,
-    pub backend_diarization_model: Option<String>,
     pub backend_streaming_latency_ms: Option<i64>,
-    pub backend_enrolled_speakers: Option<i64>,
     pub backend_total_participants: Option<i64>,
 }
 
@@ -156,7 +156,8 @@ impl MeetingManager {
         })
     }
 
-    /// Startuje nową sesję Meeting Bot. Flow:
+    /// Startuje nową sesję Meeting Bot. Odmawia, gdy polityka danych organizacji nie
+    /// wpuszcza dźwięku do żadnego modelu: bot nie miałby czego słuchać. Flow:
     /// 1. INSERT meeting_sessions (status=idle)
     /// 2. Alokuj trójkę portów (quic/vnc/novnc)
     /// 3. Wygeneruj Ed25519 secret key bota, oblicz endpoint_id (public key hex)
@@ -164,6 +165,9 @@ impl MeetingManager {
     /// 5. Spawn kontener z env
     /// Jeśli którykolwiek krok zawiedzie - cofnij i zwroc blad.
     pub async fn start_session(&self, req: StartSessionRequest) -> Result<SessionDescriptor> {
+        if !admits_media(&self.db, &req.org_id) {
+            return Err(ExecutorError::Protection("unapproved_binary").into_anyhow());
+        }
         // User mógł usunąć alias w DB albo system jest świeżo po upgrade bazy -
         // idempotentnie przywracamy domyślne aliasy i flow przed spawnem. Best-effort,
         // błąd nie blokuje startu (bot może i tak działać z częściową konfiguracją).
@@ -181,10 +185,7 @@ impl MeetingManager {
         let meeting_key = format!("mtg-{}", uuid::Uuid::new_v4());
 
         // A meeting keeps one portrait and voice even when the owner edits preferences mid-call.
-        let assistant = req.owner_user_id.as_deref()
-            .map(|uid| repository::get_user_assistant(&self.db, uid))
-            .transpose()?
-            .flatten();
+        let assistant = repository::get_user_assistant(&self.db, &req.owner_user_id)?;
         let session_id = repository::transcripts::get_or_create_session(
             &self.db,
             &meeting_key,
@@ -193,20 +194,19 @@ impl MeetingManager {
         )
         .context("create meeting_sessions row")?;
 
-        // Przypisz owner_user_id od razu (get_or_create nie przyjmuje go).
-        if let Some(uid) = req.owner_user_id.as_deref() {
+        // Przypisz ownera i organizację od razu (get_or_create ich nie przyjmuje).
+        {
             let conn = self.db.write().unwrap();
             let tx = conn.unchecked_transaction()?;
             tx.execute(
                 "UPDATE meeting_sessions SET owner_user_id = ?2 WHERE id = ?1",
-                rusqlite::params![session_id, uid],
+                rusqlite::params![session_id, req.owner_user_id],
             )?;
             tx.execute(
                 "INSERT INTO meeting_note_exports(session_id,org_id,note_id) VALUES(?1,?2,?3)",
                 rusqlite::params![session_id, req.org_id, format!("note_{}", uuid::Uuid::new_v4().simple())],
             )?;
             tx.commit()?;
-            drop(conn);
         }
 
         let backend = detect_backend(&self.db);
@@ -260,7 +260,7 @@ impl MeetingManager {
                     &bot_endpoint_id,
                     &secret_key_hex,
                     &req.platform,
-                    req.owner_user_id.as_deref(),
+                    Some(&req.owner_user_id),
                 )?;
 
                 let spawn_req = SpawnRequest {
@@ -286,6 +286,7 @@ impl MeetingManager {
                     }
                     Err(e) => {
                         warn!("Spawn kontenera nieudany: {}", e);
+                        super::hearing::forget(&meeting_key);
                         let _ = port_pool::release_for_session(&self.db, session_id);
                         let _ = repository::transcripts::mark_session_ended(&self.db, session_id);
                         return Err(anyhow!("spawn kontenera: {e}"));
@@ -310,15 +311,16 @@ impl MeetingManager {
                     &bot_endpoint_id,
                     &secret_key_hex,
                     &req.platform,
-                    req.owner_user_id.as_deref(),
+                    Some(&req.owner_user_id),
                 )?;
 
-                let nemotron_mlx = match req.owner_user_id.as_deref() {
-                    Some(user) => repository::transcripts::get_user_setting(
-                        &self.db, user, "nemotron_mlx",
-                    )?.as_deref() == Some("true"),
-                    None => false,
-                };
+                let nemotron_mlx = repository::transcripts::get_user_setting(
+                    &self.db,
+                    &req.owner_user_id,
+                    "nemotron_mlx",
+                )?
+                .as_deref()
+                    == Some("true");
                 let spawn_req = native::SpawnRequest {
                     nemotron_mlx,
                     session_id,
@@ -349,6 +351,7 @@ impl MeetingManager {
                 };
                 if let Err(e) = native::spawn(&spawn_req, on_exit).await {
                     warn!("Spawn subprocess (native) nieudany: {}", e);
+                    super::hearing::forget(&meeting_key);
                     let _ = port_pool::release_for_session(&self.db, session_id);
                     let _ = repository::transcripts::mark_session_ended(&self.db, session_id);
                     return Err(anyhow!("spawn subprocess: {e}"));
@@ -528,27 +531,21 @@ fn row_to_descriptor(row: &repository::transcripts::SessionRow) -> SessionDescri
         backend_stt_model: row.backend_stt_model.clone(),
         backend_tts_model: row.backend_tts_model.clone(),
         backend_summarization_model: row.backend_summarization_model.clone(),
-        backend_diarization_model: row.backend_diarization_model.clone(),
         backend_streaming_latency_ms: row.backend_streaming_latency_ms,
-        backend_enrolled_speakers: row.backend_enrolled_speakers,
         backend_total_participants: row.backend_total_participants,
     }
 }
 
 /// The end of a session, whoever ended it: ports back to the pool, the row
-/// `ended`, the meeting's speaker tracking flushed and dropped.
+/// `ended`, nothing left that the bot could still listen under.
 fn finish_session(db: &DbPool, session_id: i64, meeting_key: &str) {
+    super::hearing::forget(meeting_key);
     if let Err(e) = port_pool::release_for_session(db, session_id) {
         warn!(session = session_id, "release_for_session: {}", e);
     }
     if let Err(e) = repository::transcripts::mark_session_ended(db, session_id) {
         warn!(session = session_id, "mark_session_ended: {}", e);
     }
-    #[cfg(feature = "inference-diarization")]
-    if let Err(e) = crate::diarization::end_meeting(db, meeting_key) {
-        warn!(session = session_id, "diarization end_meeting: {}", e);
-    }
-    super::flow_turn::voice_names::forget(meeting_key);
 }
 
 /// Resolves the request's aliases to concrete values, teams-* defaults when the

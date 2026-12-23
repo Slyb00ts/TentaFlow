@@ -8,6 +8,8 @@
 //   becomes its accessible name and tooltip, there is no drop target).
 //   Events: change (detail: {files: FileList}).
 //   Imperative: clear() forgets the picked files so the same file can be picked again;
+//   showFiles(files) is clear() for a screen that keeps its own list (several picks, some
+//   removed since): the caption names that list instead of the last pick;
 //   open() opens the file picker. picking is true while it can still return a selection.
 // =============================================================================
 
@@ -150,8 +152,12 @@ class TfFileInput extends HTMLElement {
   }
 
   clear() {
+    this.showFiles([]);
+  }
+
+  showFiles(files) {
     if (this._input) this._input.value = '';
-    this._showFiles(null);
+    this._showFiles(files);
   }
 
   _onDragOver(e) {
@@ -185,7 +191,7 @@ class TfFileInput extends HTMLElement {
     if (files.length === 1) {
       this._display.textContent = files[0].name;
     } else {
-      this._display.textContent = `${files.length} files selected`;
+      this._display.textContent = I18n.t('components.files_selected', { count: files.length });
     }
   }
 }

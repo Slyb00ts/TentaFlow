@@ -1016,7 +1016,9 @@ wejscie -> `PayloadTooLarge` (21).
 Uruchamia jedno z WLASNYCH narzedzi addonu jako wywolanie systemowe na
 workerze hosta (poza tickiem uslugi). Wejscie CBOR
 `ToolRunInBackgroundInput {0: tool, 1: params (Value)}`; `params` musi miec
-postac JSON. Bez uprawnien - addon i tak moze wykonac ten kod sam.
+postac JSON. Bez uprawnien - addon i tak moze wykonac ten kod sam. Praca
+rozpoczeta podczas obslugi uzytkownika pozostaje w ewidencji modeli jego
+zleceniem: gdy nie jest juz aktywnym czlonkiem organizacji, model odmawia.
 
 **Zwraca:** 0 (start), `Conflict` (7: to narzedzie jeszcze dziala z
 wczesniejszego wywolania), `Operation` (5: zle wejscie, parametry bez

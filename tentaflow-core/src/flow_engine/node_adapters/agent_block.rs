@@ -322,6 +322,7 @@ impl NodeAdapter for AgentNodeAdapter {
             .map(|i| (*i.envelope).clone())
             .unwrap_or_else(|| (*ctx.initial_envelope).clone());
         out.payload = FlowValue::Text(final_text);
+        out.releases = child_final.releases;
         // A caller that is itself an agent run keeps its own id; the nested
         // run's id only fills the gap for a flow that has none.
         if !out.meta.contains_key("agent_run_id") {

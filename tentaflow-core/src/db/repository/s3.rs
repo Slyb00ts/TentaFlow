@@ -60,6 +60,24 @@ pub fn bump_s3_generation() {
     S3_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
+static S3_ACCESS: std::sync::LazyLock<tokio::sync::watch::Sender<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(()).0);
+
+/// Wakes after a committed change of who may reach the files of a bucket: its
+/// access list, its policy or the members of a group, here or on another node.
+/// It does not say what changed, since whoever listens may just have lost the
+/// right to know. A key, a quota or another setting moves only
+/// [`s3_generation`].
+pub(crate) fn s3_access_changes() -> tokio::sync::watch::Receiver<()> {
+    S3_ACCESS.subscribe()
+}
+
+/// Called once the change is committed, and after the permission checker has
+/// it when it answers from memory about it.
+pub(crate) fn s3_access_changed() {
+    S3_ACCESS.send_replace(());
+}
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -1476,6 +1494,12 @@ pub fn s3_bucket_by_id(
         .filter(|row| row.instance_id == instance_id))
 }
 
+/// Whether any instance has this bucket registered, on whichever node.
+pub fn s3_bucket_registered(pool: &DbPool, bucket_id: &str) -> Result<bool> {
+    let conn = acquire_read(pool)?;
+    Ok(registration_tx(&conn, bucket_id)?.is_some())
+}
+
 /// Removes a bucket row with its ACL rows. `None` when there is no such bucket.
 pub fn s3_bucket_delete(
     pool: &DbPool,
@@ -1770,10 +1794,12 @@ pub fn s3_bucket_update_settings(
     actor_user_id: Option<&str>,
     node: &str,
 ) -> Result<Option<DbS3Bucket>> {
+    let mut policy_changed = false;
     let out = with_writer_tx(pool, |tx| {
         let Some((held, mut row)) = kept_here_tx(tx, instance_id, bucket_id, node)? else {
             return Ok(None);
         };
+        policy_changed = row.policy_json != settings.policy_json;
         let mirrored = |r: &DbS3Bucket| BucketSettings {
             versioning: r.versioning.clone(),
             object_lock_enabled: r.object_lock_enabled,
@@ -1825,6 +1851,9 @@ pub fn s3_bucket_update_settings(
     })?;
     if out.is_some() {
         bump_s3_generation();
+    }
+    if policy_changed {
+        s3_access_changed();
     }
     Ok(out)
 }
@@ -2093,6 +2122,7 @@ pub fn s3_acl_replace(
     })?;
     if written {
         bump_s3_generation();
+        s3_access_changed();
     }
     Ok(written)
 }

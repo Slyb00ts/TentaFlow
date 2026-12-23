@@ -12,8 +12,9 @@ import '/js/components/tf-input.js';
 import { getNodeDisplayTitle } from './node-i18n.js';
 import { processTone } from './node-visuals.js';
 import { CONDITION_CHARS, drawnRect, processBody, processBoundaryKind } from './bpmn.js';
-import { acceptsIncoming, acceptsOutgoing, blockHtml, blockTone, cardSize, isGateway, isProcessCard, missingSettings, portOffset, portsForNode, stepCaption, stepHtml } from './cards.js';
+import { acceptsIncoming, acceptsOutgoing, blockHtml, blockLine, blockSources, blockTone, cardSize, isGateway, isProcessCard, missingSettings, portOffset, portsForNode, stepCaption, stepHtml } from './cards.js';
 import { attachDiagramControls } from './diagram-controls.js';
+import { loadOptions, referencePending } from './references.js';
 import { LANE_NAME, laneRows, poolRows } from './lanes.js';
 import { readAnswer } from './outcomes.js';
 import { boxesMeet, layoutDiagram, pieceBox, resetTextWidths, routeIsClean, routePath, routePieces, shortenRoute, textWidth, wrapText } from './route.js';
@@ -71,6 +72,10 @@ export class CanvasView {
     this._pointers = new Map();
     this._pendingFit = null;
     this._opened = null;
+    // The view as the author last set it, with the size of the canvas it was set for.
+    this._own = { x: FRAME, y: FRAME, width: 0, height: 0 };
+    // Lists of names the drawn blocks are waiting for.
+    this._awaited = new Set();
     this._marker = `fb-arrow-${crypto.randomUUID()}`;
     this._buildDom();
     this._bindEvents();
@@ -78,8 +83,8 @@ export class CanvasView {
     this._resizeObserver = new ResizeObserver(() => {
       // The panels around a drawing find their places after it has opened; until someone moves it, it opens again in the room it got.
       if (this._pendingFit) this[this._pendingFit]();
-      else if (this._opened === this._viewKey() && !this._edited) this.openView();
-      else this._applyView();
+      else if (this._opened === this._viewKey(this._own) && !this._edited) this.openView();
+      else this._followSize();
     });
     this._resizeObserver.observe(this.root);
     // Captions are measured in the font of the page; one that arrives late changes them.
@@ -128,6 +133,7 @@ export class CanvasView {
     on(this.root, 'dblclick', (event) => { if (event.target.closest('.fb-node')) this._openStep(event.target.closest('.fb-node').dataset.nodeId); });
     on(this.root, 'contextmenu', (event) => this._onContextMenu(event));
     on(this.root, 'keydown', (event) => this._onKeyDown(event));
+    on(this.root, 'scroll', () => this._onScroll());
   }
 
   destroy() {
@@ -368,8 +374,35 @@ export class CanvasView {
     this._renderNodes();
     this._renderEdges();
     this._applySelectionClasses();
-    this._applyView();
+    this._settleView();
+    this._drawView();
     this.hintEl.hidden = this.nodes.length > 0;
+    if (this.mode !== 'bpmn') this._awaitNames();
+  }
+
+  // A block that points at an agent, a flow or a model is told by its name, and names come from the server.
+  _awaitNames() {
+    const wanted = new Set(this.nodes.flatMap((node) => blockSources(node, this.templates.get(node.type))));
+    for (const source of wanted) {
+      if (this._awaited.has(source) || !referencePending(source)) continue;
+      this._awaited.add(source);
+      loadOptions(source).catch(() => {}).then(() => {
+        this._awaited.delete(source);
+        if (this.root.isConnected) this.refreshLines();
+      });
+    }
+  }
+
+  /** Writes the second line of every block anew; the elements stay, so a drag or a name being typed goes on. */
+  refreshLines() {
+    for (const [id, element] of this._elements) {
+      const node = this.node(id);
+      const line = element.querySelector(':scope > .fb-node-sub');
+      if (this.mode === 'bpmn' || !node || !line) continue;
+      const { text, about } = blockLine(node, this.templates.get(node.type), this.busConsumer);
+      line.textContent = text;
+      line.title = about;
+    }
   }
 
   // While something is dragged the elements stay and only their places change:
@@ -651,7 +684,42 @@ export class CanvasView {
     }).filter((box) => box.w > 0);
   }
 
+  /** Draws the view and keeps it as the author's own: what every later size of the canvas starts from. */
   _applyView() {
+    this._settleView();
+    const { width, height } = this.root.getBoundingClientRect();
+    this._own = { ...this.view, width, height };
+    this._drawView();
+  }
+
+  // A new size moves the drawing only as far as it has to, counted each time from the view the author left: a
+  // window made small and large again, or a panel opened and closed, gives that view back. A smaller canvas keeps
+  // in sight the selected step that was in sight before. Under a press the drawing stays put: the click that ends
+  // it is looked up by position.
+  _followSize() {
+    const frame = this._frame();
+    if (!frame) return;
+    this._followLater = this._pointers.size > 0;
+    if (this._followLater) return;
+    const own = this._own;
+    Object.assign(this.view, { x: own.x, y: own.y });
+    this._settleView();
+    const node = frame.width < own.width || frame.height < own.height ? this.selectedIds.size === 1 && this.node([...this.selectedIds][0]) : null;
+    if (node) {
+      const { zoom } = this.view;
+      const { w, h } = this._size(node);
+      const seen = (at, length, extent) => at < extent && at + length * zoom > 0;
+      if (seen(own.x + node.x * zoom, w, own.width) && seen(own.y + node.y * zoom, h, own.height)) {
+        const [dx, dy] = this._wayToShow(node, frame);
+        this.view.x += dx;
+        this.view.y += dy;
+      }
+    }
+    this._drawView();
+  }
+
+  // Keeps the view a finite number and a part of the drawing in sight.
+  _settleView() {
     const { view } = this;
     for (const key of ['x', 'y']) if (!Number.isFinite(view[key])) view[key] = 0;
     if (!(Number.isFinite(view.zoom) && view.zoom > 0)) view.zoom = 1;
@@ -665,6 +733,10 @@ export class CanvasView {
       view.x = within(view.x, frame.width, bounds.x, bounds.w);
       view.y = within(view.y, frame.height, bounds.y, bounds.h);
     }
+  }
+
+  _drawView() {
+    const { view } = this;
     this.world.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.zoom})`;
     // The names of lanes stay at the edge of the canvas while the drawing moves under them.
     this.world.style.setProperty('--fb-left', `${-view.x / view.zoom - 1.5}px`);
@@ -697,7 +769,7 @@ export class CanvasView {
     this._applyView();
   }
 
-  _viewKey() { return `${this.view.x} ${this.view.y} ${this.view.zoom}`; }
+  _viewKey({ x, y, zoom } = this.view) { return `${x} ${y} ${zoom}`; }
 
   /** Where a drawing opens: whole when it can still be read, otherwise from its beginning. */
   openView() {
@@ -768,6 +840,15 @@ export class CanvasView {
     const node = this.node(id);
     const frame = this._frame();
     if (!node || !frame) return;
+    const [dx, dy] = this._wayToShow(node, frame);
+    if (!dx && !dy) return;
+    this.view.x += dx;
+    this.view.y += dy;
+    this._smooth();
+    this._applyView();
+  }
+
+  _wayToShow(node, frame) {
     const { view } = this;
     const { w, h } = this._size(node);
     const [width, height] = [w * view.zoom, h * view.zoom];
@@ -778,11 +859,7 @@ export class CanvasView {
     let dy = shortest(y, height, frame.height);
     const covered = this._overlays().filter((box) => x + dx < box.x + box.w + 12 && x + dx + width > box.x - 12).map((box) => y + dy + height - (box.y - 40));
     dy -= Math.max(0, ...covered);
-    if (!dx && !dy) return;
-    view.x += dx;
-    view.y += dy;
-    this._smooth();
-    this._applyView();
+    return [dx, dy];
   }
 
   _clientToWorld(clientX, clientY) {
@@ -808,8 +885,9 @@ export class CanvasView {
   _onPointerDown(event) {
     this._touch = event.pointerType === 'touch';
     if (event.button || event.target.closest('[data-overlay], tf-input')) return;
-    this._takeFocusFromOutside();
+    // First the press, then the focus: leaving a field commits its text, and that must know a press is under way.
     this._pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    this._takeFocusFromOutside();
     if (this._pointers.size === 2) {
       this._cancelGesture();
       const [a, b] = [...this._pointers.values()];
@@ -901,14 +979,35 @@ export class CanvasView {
     if (gesture?.moved && gesture.act) gesture.act.cancel();
   }
 
+  // What the screen says about a change (a notice that goes away, a status in other words) can move the canvas.
+  // A text committed by the very press that starts an arrow must not do so under the pointer: the arrow is
+  // dropped by position.
+  _announce() {
+    this._tellLater = this._pointers.size > 0;
+    if (!this._tellLater) this.onChange();
+  }
+
+  // What had to wait for the end of the press.
+  _afterPress() {
+    if (this._pointers.size) return;
+    if (this._tellLater) this._announce();
+    if (this._followLater) setTimeout(() => this._followSize());
+  }
+
   _onPointerCancel(event) {
     this._pointers.delete(event.pointerId);
     this._pinch = null;
     if (this._gesture?.pointerId === event.pointerId) this._cancelGesture();
+    this._afterPress();
   }
 
   _onPointerUp(event) {
     if (!this._pointers.delete(event.pointerId)) return;
+    this._endPress(event);
+    this._afterPress();
+  }
+
+  _endPress(event) {
     if (this._pinch) {
       if (this._pointers.size === 0) { this._pinch = null; this._ignoreClick(); }
       return;
@@ -988,6 +1087,18 @@ export class CanvasView {
     else if (target.matches('.fb-edge-hit')) this.selectEdge(target.dataset.edgeId);
     else if (target.matches('.fb-plus')) this._addMenu();
     else target.click();
+  }
+
+  // The frame only clips, yet the browser scrolls it to show a step that takes the focus. Places are counted from
+  // an unscrolled frame, so such a scroll becomes a move of the view.
+  _onScroll() {
+    const { scrollLeft, scrollTop } = this.root;
+    if (!scrollLeft && !scrollTop) return;
+    this.root.scrollLeft = 0;
+    this.root.scrollTop = 0;
+    this.view.x -= scrollLeft;
+    this.view.y -= scrollTop;
+    this._applyView();
   }
 
   _onWheel(event) {

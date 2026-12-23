@@ -20,8 +20,11 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::ml_studio::repository;
-use crate::services_repo;
+use crate::ml_studio::{
+    repository,
+    train_llm::{CONTRACT, ENGINE},
+    trainer::{Failure, Service},
+};
 
 /// Odstęp między kolejnymi odpytaniami `GET /export_status/{id}` serwisu.
 const POLL_INTERVAL: Duration = Duration::from_secs(3);
@@ -31,9 +34,6 @@ const POLL_INTERVAL: Duration = Duration::from_secs(3);
 /// został na zawsze w `running` na modelu.
 const JOB_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
-/// Timeout pojedynczego żądania HTTP (start eksportu / pojedynczy status).
-const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
-
 /// Startuje eksport GGUF w tle. Model musi już mieć ustawione
 /// `export_status="running"` w `metrics_json` (robi to handler). Funkcja wraca
 /// natychmiast - błędy lądują w stanie eksportu na modelu (`failed` +
@@ -41,6 +41,7 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 pub fn spawn_ft_export(
     model_id: String,
     base_model: String,
+    base_revision: String,
     adapter_path: String,
     outtype: String,
     current_metrics_json: String,
@@ -49,6 +50,7 @@ pub fn spawn_ft_export(
         if let Err(err) = run_export(
             &model_id,
             &base_model,
+            &base_revision,
             &adapter_path,
             &outtype,
             &current_metrics_json,
@@ -72,37 +74,22 @@ pub fn spawn_ft_export(
 async fn run_export(
     model_id: &str,
     base_model: &str,
+    base_revision: &str,
     adapter_path: &str,
     outtype: &str,
     current_metrics_json: &str,
 ) -> anyhow::Result<()> {
-    // 1. Service discovery: serwis ml-training z kategorii "training". Pool CORE
-    //    przez `global_pool` (task nie ma `ctx.state.db`).
-    let endpoint = resolve_endpoint()?;
-    let base = endpoint.trim_end_matches('/').to_string();
+    let export = order(base_model, base_revision, adapter_path, outtype, None).await?;
 
-    // 2. POST /export w spawn_blocking (ureq jest blocking). Zwraca export_id.
-    let export_body = json!({
-        "adapter_path": adapter_path,
-        "base_model": base_model,
-        "outtype": outtype,
-    });
-    let export_id = {
-        let url = format!("{}/export", base);
-        tokio::task::spawn_blocking(move || post_export(&url, export_body)).await??
-    };
-
-    // 3. Pętla pollingu. spawn_blocking na każde GET, sleep w async między nimi.
+    // Pętla pollingu, sleep w async między odpytaniami.
     let deadline = tokio::time::Instant::now() + JOB_TIMEOUT;
-    let status_url = format!("{}/export_status/{}", base, export_id);
     loop {
         if tokio::time::Instant::now() >= deadline {
             anyhow::bail!("GGUF export timed out after {}s", JOB_TIMEOUT.as_secs());
         }
         tokio::time::sleep(POLL_INTERVAL).await;
 
-        let url = status_url.clone();
-        let st = tokio::task::spawn_blocking(move || get_export_status(&url)).await??;
+        let st = export.poll().await?;
 
         match st.status.as_str() {
             "running" => continue,
@@ -155,29 +142,14 @@ fn merge_export_state(
     root.to_string()
 }
 
-/// Rozwiązuje endpoint serwisu ml-training z rejestru CORE (kategoria
-/// `training`, engine `ml-training`). Pool przez `global_pool`, bo task nie ma
-/// dostępu do `ctx.state.db`.
-fn resolve_endpoint() -> anyhow::Result<String> {
-    let pool = crate::db::global_pool()
-        .ok_or_else(|| anyhow::anyhow!("core service registry unavailable"))?;
-    let conn = pool.read().map_err(|_| anyhow::anyhow!("core db read"))?;
-    let svcs = services_repo::services::list_by_category(&conn, "training", Some("ml-training"))?;
-    let svc = svcs.into_iter().next().ok_or_else(|| {
-        anyhow::anyhow!("Serwis ml-training niedostępny - uruchom go w Serwisach")
-    })?;
-    svc.endpoint_url
-        .ok_or_else(|| anyhow::anyhow!("serwis ml-training bez endpointu"))
-}
-
 /// Odpowiedź `POST /export`.
 #[derive(serde::Deserialize)]
 struct ExportResponse {
     export_id: String,
 }
 
-/// Odpowiedź `GET /export_status/{id}`.
-#[derive(serde::Deserialize)]
+/// Odpowiedź `GET /export_status/{id}`, w tej samej postaci przekazywana przez mesh.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ExportStatusResponse {
     status: String,
     #[serde(default)]
@@ -188,60 +160,61 @@ struct ExportStatusResponse {
     error: Option<String>,
 }
 
-fn http_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .build()
-        .into()
+/// Hands an export to the service of this node. The service merges the adapter only with the
+/// commit it was trained on, and refuses an adapter that does not name it.
+async fn order(
+    base_model: &str,
+    base_revision: &str,
+    adapter_path: &str,
+    outtype: &str,
+    export_id: Option<&str>,
+) -> anyhow::Result<Export> {
+    let body = json!({
+        "adapter_path": adapter_path,
+        "base_model": base_model,
+        "base_revision": base_revision,
+        "outtype": outtype,
+        "export_id": export_id,
+    })
+    .to_string();
+    tokio::task::spawn_blocking(move || {
+        let service = Service::open(ENGINE, CONTRACT)?;
+        let accepted: ExportResponse = service.post("/export", body.as_bytes())?;
+        Ok(Export {
+            service,
+            id: accepted.export_id,
+        })
+    })
+    .await?
+    .map_err(Failure::into_error)
 }
 
-/// Synchronous (blocking ureq) POST /export. Wywoływane w spawn_blocking.
-fn post_export(url: &str, body: Value) -> anyhow::Result<String> {
-    let http = http_agent();
-    let mut resp = http
-        .post(url)
-        .send_json(&body)
-        .map_err(|e| anyhow::anyhow!("POST {} failed: {}", url, e))?;
-    let parsed: ExportResponse = resp
-        .body_mut()
-        .read_json()
-        .map_err(|e| anyhow::anyhow!("decode /export response: {}", e))?;
-    Ok(parsed.export_id)
+/// An export the service of this node took over.
+#[derive(Clone)]
+struct Export {
+    service: Service,
+    id: String,
 }
 
-/// Synchronous (blocking ureq) GET /export_status. Wywoływane w spawn_blocking.
-fn get_export_status(url: &str) -> anyhow::Result<ExportStatusResponse> {
-    let http = http_agent();
-    let mut resp = http
-        .get(url)
-        .call()
-        .map_err(|e| anyhow::anyhow!("GET {} failed: {}", url, e))?;
-    resp.body_mut()
-        .read_json()
-        .map_err(|e| anyhow::anyhow!("decode /export_status response: {}", e))
-}
-
-/// Surowy GET /export_status - body jako String (proxy statusu eksportu do A).
-fn get_export_status_raw(url: &str) -> anyhow::Result<String> {
-    let http = http_agent();
-    let mut resp = http
-        .get(url)
-        .call()
-        .map_err(|e| anyhow::anyhow!("GET {} failed: {}", url, e))?;
-    resp.body_mut()
-        .read_to_string()
-        .map_err(|e| anyhow::anyhow!("read /export_status body: {}", e))
+impl Export {
+    async fn poll(&self) -> anyhow::Result<ExportStatusResponse> {
+        let export = self.clone();
+        tokio::task::spawn_blocking(move || {
+            export.service.get(&format!("/export_status/{}", export.id))
+        })
+        .await?
+        .map_err(Failure::into_error)
+    }
 }
 
 // =============================================================================
 // Eksport GGUF przez mesh: model wytrenowany na B (adapter na B) eksportowany Z A.
 // =============================================================================
 static MESH_EXPORTS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
+    std::sync::Mutex<std::collections::HashMap<String, Export>>,
 > = std::sync::OnceLock::new();
 
-fn mesh_exports() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String)>>
-{
+fn mesh_exports() -> &'static std::sync::Mutex<std::collections::HashMap<String, Export>> {
     MESH_EXPORTS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
@@ -254,7 +227,7 @@ pub fn is_mesh_export(export_id: &str) -> bool {
 }
 
 /// B-side (odbiorca `MlExport`): startuje eksport GGUF na LOKALNYM ml-training wg
-/// `spec_json` (adapter_path/base_model/outtype/export_id). Adapter MUSI być na
+/// `spec_json` (adapter_path/base_model/base_revision/outtype). Adapter MUSI być na
 /// tym węźle (tu został wytrenowany). Inicjator (A) odpytuje przez `MlExportStatus`.
 pub async fn mesh_export_start(export_id: &str, spec_json: &str) -> anyhow::Result<()> {
     // Fail-closed walidacja export_id (przychodzi od peera) - [A-Za-z0-9._-], ≤128.
@@ -278,39 +251,38 @@ pub async fn mesh_export_start(export_id: &str, spec_json: &str) -> anyhow::Resu
             adapter_path
         );
     }
-    let endpoint = resolve_endpoint()?;
-    let base = endpoint.trim_end_matches('/').to_string();
-    let body = json!({
-        "adapter_path": adapter_path,
-        "base_model": spec.get("base_model").and_then(|v| v.as_str()).unwrap_or(""),
-        "outtype": spec.get("outtype").and_then(|v| v.as_str()).unwrap_or("q8_0"),
-        "export_id": export_id,
-    });
-    let url = format!("{}/export", base);
-    let job_id = tokio::task::spawn_blocking(move || post_export(&url, body)).await??;
+    let text = |key: &str| {
+        spec[key]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("export spec without {key}"))
+    };
+    let export = order(
+        text("base_model")?,
+        text("base_revision")?,
+        adapter_path,
+        text("outtype")?,
+        Some(export_id),
+    )
+    .await?;
     mesh_exports()
         .lock()
         .map_err(|_| anyhow::anyhow!("mesh_exports lock poisoned"))?
-        .insert(export_id.to_string(), (base, job_id));
+        .insert(export_id.to_string(), export);
     Ok(())
 }
 
 /// B-side (odbiorca `MlExportStatus`): surowy JSON statusu eksportu z serwisu.
 pub async fn mesh_export_status(export_id: &str) -> anyhow::Result<String> {
-    let (base, job_id) = mesh_exports()
+    let export = mesh_exports()
         .lock()
         .map_err(|_| anyhow::anyhow!("mesh_exports lock poisoned"))?
         .get(export_id)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("nieznany eksport mesh: {}", export_id))?;
-    let url = format!("{}/export_status/{}", base, job_id);
-    let status_json = tokio::task::spawn_blocking(move || get_export_status_raw(&url)).await??;
+    let status = export.poll().await?;
+    let status_json = serde_json::to_string(&status)?;
     // Sprzątanie: po stanie terminalnym usuwamy wpis z mapy (bez wycieku na życie procesu).
-    let terminal = serde_json::from_str::<Value>(&status_json)
-        .ok()
-        .and_then(|v| v.get("status").and_then(|s| s.as_str()).map(String::from))
-        .map(|s| s == "succeeded" || s == "failed")
-        .unwrap_or(false);
+    let terminal = matches!(status.status.as_str(), "succeeded" | "failed");
     if terminal {
         if let Ok(mut m) = mesh_exports().lock() {
             m.remove(export_id);
@@ -328,6 +300,7 @@ pub fn spawn_ft_export_mesh(
     target: String,
     model_id: String,
     base_model: String,
+    base_revision: String,
     adapter_path: String,
     outtype: String,
     current_metrics_json: String,
@@ -338,6 +311,7 @@ pub fn spawn_ft_export_mesh(
             &target,
             &model_id,
             &base_model,
+            &base_revision,
             &adapter_path,
             &outtype,
             &current_metrics_json,
@@ -363,6 +337,7 @@ async fn run_export_mesh(
     target: &str,
     model_id: &str,
     base_model: &str,
+    base_revision: &str,
     adapter_path: &str,
     outtype: &str,
     current_metrics_json: &str,
@@ -373,6 +348,7 @@ async fn run_export_mesh(
     let spec = json!({
         "adapter_path": adapter_path,
         "base_model": base_model,
+        "base_revision": base_revision,
         "outtype": outtype,
     })
     .to_string();

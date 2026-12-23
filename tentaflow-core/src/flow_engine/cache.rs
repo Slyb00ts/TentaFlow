@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use crate::db::models::DbFlow;
 use crate::flow_engine::node_adapter::AdapterRegistry;
-use crate::flow_engine::types::{FlowDefinition, FlowNode};
+use crate::flow_engine::node_adapters::{flow_result, store, tentagraf_build};
+use crate::flow_engine::types::{FlowDataType, FlowDefinition, FlowEdge, FlowNode};
 use crate::flow_engine::validation::{validate, FlowValidationError};
 
 const MAX_FLOW_NODES: usize = 256;
@@ -122,6 +123,8 @@ pub enum CompileError {
     Validation(#[from] FlowValidationError),
     #[error("invalid flow_json: {0}")]
     Json(String),
+    #[error("the TentaGraf branch cannot run by itself: {0}")]
+    GraphBranch(String),
 }
 
 impl CompiledFlow {
@@ -156,7 +159,11 @@ impl CompiledFlow {
             });
         }
         validate(&definition, registry)?;
+        Self::assemble(flow_id, definition)
+    }
 
+    /// The run plan of a definition that is known to be valid.
+    fn assemble(flow_id: &str, definition: FlowDefinition) -> Result<Self, CompileError> {
         let order_ids = topological_sort(&definition)?;
         let node_idx_in_def: HashMap<&str, usize> = definition
             .nodes
@@ -192,6 +199,101 @@ impl CompiledFlow {
             run_idx_by_id,
             is_streaming,
             regions,
+        })
+    }
+
+    /// The part of this ingest flow that builds the TentaGraf of a document whose fragments are
+    /// in the index already: the blocks between `store` and `tentagraf_build` with the settings
+    /// their author gave them. The run starts with the answer `store` would give, handed over by
+    /// the trigger, so nothing that reads, embeds or writes the document runs again, nor does any
+    /// other branch behind `store`. The blocks were validated together with the whole flow.
+    pub fn graph_branch(&self) -> Result<Self, CompileError> {
+        let definition = &*self.definition;
+        let refused = |why: String| Err(CompileError::GraphBranch(why));
+        let of_type = |node_type: &str| -> Vec<&str> {
+            let blocks = definition.nodes.iter();
+            blocks
+                .filter(|node| node.node_type == node_type)
+                .map(|node| node.id.as_str())
+                .collect()
+        };
+        let builds = of_type(tentagraf_build::NODE_TYPE);
+        let before = reachable(definition, &builds, true);
+        let mut stores = of_type(store::NODE_TYPE);
+        stores.retain(|id| before.contains(id));
+        let (Some(trigger), &[store], &[build]) = (self.trigger_node(), &stores[..], &builds[..])
+        else {
+            return refused(format!(
+                "one `tentagraf_build` behind one `store` is needed, the flow has {} behind {}",
+                builds.len(),
+                stores.len()
+            ));
+        };
+        let mut branch = reachable(definition, &[store], false);
+        branch.retain(|id| before.contains(id) || *id == build);
+
+        // The caller asks what became of the graph. The flow may mark another block as its answer.
+        let answer = format!("{build}-answer");
+        let mut edges = vec![FlowEdge {
+            id: None,
+            from: build.to_string(),
+            to: answer.clone(),
+            label: None,
+            condition: None,
+            from_port: "full".to_string(),
+            to_port: "in".to_string(),
+            data_type: FlowDataType::Json,
+            kind: None,
+        }];
+        for edge in &definition.edges {
+            if !branch.contains(edge.to.as_str()) {
+                continue;
+            }
+            if edge.from == store {
+                edges.push(FlowEdge {
+                    from: trigger.id.clone(),
+                    from_port: "text".to_string(),
+                    ..edge.clone()
+                });
+            } else if branch.contains(edge.from.as_str()) {
+                edges.push(edge.clone());
+            } else {
+                return refused(format!(
+                    "block `{}` also reads block `{}`, which stands outside it",
+                    edge.to, edge.from
+                ));
+            }
+        }
+        for region in &self.regions {
+            let inside = |pos: &&usize| {
+                let node = &definition.nodes[self.execution_order[**pos]];
+                branch.contains(node.id.as_str())
+            };
+            let members = region.member_pos.iter().filter(inside).count();
+            if members != 0 && members != region.member_pos.len() {
+                return refused(format!("it takes only a part of loop `{}`", region.id));
+            }
+        }
+        let kept = |node: &&FlowNode| node.id == trigger.id || branch.contains(node.id.as_str());
+        let mut nodes: Vec<_> = definition.nodes.iter().filter(kept).cloned().collect();
+        nodes.push(FlowNode {
+            id: answer,
+            node_type: flow_result::NODE_TYPE.to_string(),
+            config: serde_json::json!({}),
+            position: None,
+            label: None,
+            region: None,
+        });
+        let part = FlowDefinition {
+            nodes,
+            edges,
+            variables: definition.variables.clone(),
+            agent_tool: None,
+        };
+        Ok(Self {
+            // Its traffic is counted as that of the whole flow.
+            stats_binding: self.stats_binding.clone(),
+            ..Self::assemble(&self.flow_id, part)?
         })
     }
 
@@ -333,6 +435,29 @@ impl CompiledFlow {
         }
         chain
     }
+}
+
+/// The blocks a walk along the edges from `start` comes to, against their direction with `back`.
+fn reachable<'a>(
+    definition: &'a FlowDefinition,
+    start: &[&'a str],
+    back: bool,
+) -> HashSet<&'a str> {
+    let mut met = HashSet::new();
+    let mut open = start.to_vec();
+    while let Some(id) = open.pop() {
+        for edge in definition.edges.iter().filter(|edge| !edge.is_loop_back()) {
+            let (from, to) = if back {
+                (edge.to.as_str(), edge.from.as_str())
+            } else {
+                (edge.from.as_str(), edge.to.as_str())
+            };
+            if from == id && met.insert(to) {
+                open.push(to);
+            }
+        }
+    }
+    met
 }
 
 /// Sortowanie topologiczne (Kahn). Zwraca błąd CompileError::Cycle gdy graph
@@ -545,5 +670,36 @@ impl FlowCache {
         if let Ok(mut entries) = self.entries.write() {
             entries.clear();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A graph is built again from the fragments the index holds. Reading the document again (a
+    /// paid OCR of a scan) or writing its index again is exactly what must not happen.
+    #[test]
+    fn the_graph_branch_of_the_shipped_ingest_flow_neither_reads_nor_stores_the_document() {
+        let registry = crate::flow_engine::dispatcher::build_registry_for_test();
+        let shipped = include_str!("../../flows/rag/ingest.flow.json");
+        let branch = CompiledFlow::from_json("ingest", shipped, &registry)
+            .expect("shipped flow")
+            .graph_branch()
+            .expect("graph branch");
+        let order: Vec<_> = branch
+            .execution_order
+            .iter()
+            .map(|&node| branch.definition.nodes[node].node_type.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "trigger",
+                "tentagraf_openie",
+                "tentagraf_build",
+                "flow_result"
+            ]
+        );
     }
 }

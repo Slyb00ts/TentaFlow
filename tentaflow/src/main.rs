@@ -208,11 +208,75 @@ fn serve(args: Args) -> Result<()> {
         builder.worker_threads(worker_threads);
     }
     let runtime = builder.build()?;
-    let result = runtime.block_on(run_server(args));
-    // Dropping a runtime waits for every blocking task without limit; one stuck
-    // in a syscall (disk, DNS) would leave a stopped node alive for good.
-    runtime.shutdown_timeout(std::time::Duration::from_secs(5));
-    result
+    let server = move || {
+        let result = runtime.block_on(run_server(args));
+        // Dropping a runtime waits for every blocking task without limit; one stuck
+        // in a syscall (disk, DNS) would leave a stopped node alive for good.
+        runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+        result
+    };
+    #[cfg(target_os = "macos")]
+    {
+        beside_main_queue(server)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        server()
+    }
+}
+
+/// Runs the server on a thread of its own while the main thread serves the main
+/// queue, until the server ends. Apple frameworks answer on that queue
+/// (`AVSpeechSynthesizer` hands out its audio nowhere else), and a main thread
+/// parked in `block_on` never serves it.
+#[cfg(target_os = "macos")]
+fn beside_main_queue(server: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRunLoopGetMain() -> *mut c_void;
+        fn CFRunLoopRun();
+        fn CFRunLoopStop(run_loop: *mut c_void);
+    }
+    extern "C" {
+        static _dispatch_main_q: c_void;
+        fn dispatch_async_f(
+            queue: *const c_void,
+            context: *mut c_void,
+            work: extern "C" fn(*mut c_void),
+        );
+    }
+
+    static ENDED: AtomicBool = AtomicBool::new(false);
+    extern "C" fn end(_: *mut c_void) {
+        ENDED.store(true, Ordering::Release);
+        unsafe { CFRunLoopStop(CFRunLoopGetMain()) };
+    }
+    /// Ends the wait also when the server panics. The call goes through the
+    /// queue, so it is not lost when the server ends before the loop starts.
+    struct End;
+    impl Drop for End {
+        fn drop(&mut self) {
+            unsafe { dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), end) };
+        }
+    }
+
+    let thread = std::thread::Builder::new()
+        .name("server".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let _end = End;
+            server()
+        })?;
+    while !ENDED.load(Ordering::Acquire) {
+        unsafe { CFRunLoopRun() };
+    }
+    match thread.join() {
+        Ok(result) => result,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
 }
 
 /// Best-effort read of `[server].worker_threads` from the config file before the
@@ -282,9 +346,8 @@ async fn run_server(args: Args) -> Result<()> {
         return Err(anyhow::anyhow!("ensure_app_dirs: {}", e));
     }
 
-    // Audio modele (Silero VAD, WeSpeaker embedding) pobierane w tle.
-    // Aplikacja startuje natychmiast; STT/diarization audio dostępne po
-    // ukończeniu (zwykle <30s na pierwszym uruchomieniu, instant na kolejnych).
+    // Model Silero VAD pobierany w tle. Aplikacja startuje natychmiast; bot
+    // spotkań słucha dopiero, gdy plik jest na dysku.
     tokio::spawn(tentaflow_core::audio_models::bootstrap());
 
     let db_path: PathBuf = args.db_path.clone().unwrap_or_else(paths::database_path);

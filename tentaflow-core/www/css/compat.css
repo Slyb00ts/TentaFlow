@@ -147,7 +147,9 @@
 }
 .toast {
   pointer-events: auto;
-  min-width: 280px; max-width: 420px;
+  /* A file name or an address may be one word longer than the screen is wide. */
+  box-sizing: border-box; max-width: min(420px, calc(100vw - 40px)); min-width: min(280px, calc(100vw - 40px));
+  overflow-wrap: anywhere;
   padding: 12px 16px;
   background: var(--bg-card); border: 1px solid var(--border);
   border-radius: var(--radius);

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TentaFlow - Sprzedaż · Głos (S03)</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="shared/styles.css?v=1">
+<link rel="stylesheet" href="shared/pj.css?v=1">
+<link rel="stylesheet" href="shared/o01.css?v=1">
+<link rel="stylesheet" href="shared/b01.css?v=1">
+<link rel="stylesheet" href="shared/s01.css?v=1">
+<link rel="stylesheet" href="shared/s03.css?v=1">
+</head>
+<body class="pj-page s01-page s03-page" data-scene-default="lista">
+<script src="shared/sprite.js?v=1"></script>
+<section class="screen">
+  <div class="screen-header">
+    <span class="num">S03</span><h2>Sprzedaż → Głos</h2>
+    <div class="desc">Handlowiec mówi, a TentaFlow wypełnia lead, kontakt, następny krok i komentarz.</div>
+    <!-- mockup only: a scene puts the example at that moment; the microphone is played from sample sentences, nothing is recorded -->
+    <nav class="pj-scenes" aria-label="Sceny (tylko mockup)">
+      <span class="pj-scenes-label">Scena</span>
+      <a href="?scene=lista" data-scene-set="lista">lista</a>
+      <a href="?scene=mowi" data-scene-set="mowi">mówi lead</a>
+      <a href="?scene=firma" data-scene-set="firma">która firma</a>
+      <a href="?scene=nowafirma" data-scene-set="nowafirma">nowa firma i niepewna kwota</a>
+      <a href="?scene=gotowy" data-scene-set="gotowy">gotowy lead</a>
+      <a href="?scene=krok" data-scene-set="krok">krok i komentarz</a>
+      <a href="?scene=kontakt" data-scene-set="kontakt">kontakt</a>
+      <a href="?scene=szukaj" data-scene-set="szukaj">szukanie</a>
+      <a href="?scene=zakaz" data-scene-set="zakaz">pole zamknięte</a>
+      <a href="?scene=pole" data-scene-set="pole">jedno pole</a>
+      <a href="?scene=mikrofon" data-scene-set="mikrofon">brak mikrofonu</a>
+    </nav>
+    <button class="btn btn-ghost btn-sm pj-reset" type="button" data-cmd="layout.reset"><svg class="icon"><use href="#i-refresh"/></svg>Przywróć układ</button>
+  </div>
+  <div class="screen-frame">
+    <div class="app" data-nt-nav="collapsed">
+      <div class="nav-scrim"></div>
+      <aside class="sidebar" data-active="sprzedaz"></aside>
+      <main class="main">
+        <div class="pj-shell" data-side="open" data-ctx="closed" data-nav="sprzedaz:kwalifikacja">
+          <aside class="pj-side" aria-label="Sprzedaż"></aside>
+          <section class="pj-work" aria-label="Obszar pracy">
+            <div class="pj-tabs" data-home-title="Leady" data-home-icon="trending-up"></div>
+            <div class="pj-toolbar"></div>
+            <div class="pj-body"></div>
+          </section>
+          <aside class="pj-ctx" aria-label="Szczegóły sprawy"></aside>
+        </div>
+      </main>
+    </div>
+  </div>
+</section>
+<script src="shared/data.js?v=1"></script>
+<script src="shared/org-model.js?v=1"></script>
+<script src="shared/pj.js?v=1"></script>
+<script src="shared/people.js?v=1"></script>
+<script src="shared/sales.js?v=1"></script>
+<script src="shared/bpm-model.js?v=1"></script>
+<script src="shared/links-model.js?v=1"></script>
+<script src="shared/case-model.js?v=1"></script>
+<script src="shared/billing-model.js?v=1"></script>
+<script src="shared/newdeal.js?v=1"></script>
+<!-- avatars, the form kit of O01 and the task form of B01 -->
+<script src="shared/o01-canvas.js?v=1"></script>
+<script src="shared/o01-windows.js?v=1"></script>
+<script src="shared/b01-panel.js?v=1"></script>
+<script src="shared/case-ui.js?v=1"></script>
+<script src="shared/s03-hear.js?v=1"></script>
+<script src="shared/s03.js?v=1"></script>
+</body>
+</html>

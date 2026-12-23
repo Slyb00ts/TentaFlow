@@ -19,7 +19,7 @@
 //   edge, tinted head) and carries `note` at the right end of its head (a sum)
 //   and `share` 0..1 as a bar under it; a card has a `kicker` and a `corner` in
 //   its first row ({icon, text, tone}) and a `value` ({text, unit}) under its
-//   title. A `{person, title}` bit is an avatar with those initials.
+//   title. A `{person, color, title}` bit is an avatar with those initials.
 //   Properties: columns (optional authoritative count), cards, readOnly, labels.
 //   Methods   : setCards(cards), patchCard(id, partial), revertMove(cardId).
 //   Events    : "card-move"   {cardId, from, to, index} - emitted BEFORE the
@@ -191,7 +191,8 @@ const STYLE = `
   min-height: 220px;
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 4px;
+  /* --k-edge: room after the last column when the board runs to the edge of the screen. */
+  padding: 0 var(--k-edge, 0px) 4px 0;
   scrollbar-width: thin;
 }
 :host([dense]) { --k-gap: 8px; --k-card-pad: 7px 9px; }
@@ -338,6 +339,7 @@ const STYLE = `
 }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .foot-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.foot-side .tf-avatar.xs { width: 18px; height: 18px; font-size: 9px; font-weight: 800; letter-spacing: -.01em; }
 .avatar {
   width: 22px; height: 22px; border-radius: 50%; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
@@ -590,7 +592,7 @@ export class TfKanban extends HTMLElement {
   _applyAttrs() {
     const w = parseInt(this.getAttribute('card-min-width') || '', 10);
     this.style.setProperty('--k-col-w', `${Number.isFinite(w) && w > 80 ? w : DEFAULT_CARD_MIN_WIDTH}px`);
-    if (this._hint) this._hint.textContent = this._labels.dragHint;
+    if (this._hint) this._hint.textContent = this.readOnly ? '' : this._labels.dragHint;
     if (this.readOnly) {
       this._cancelDrag();
       this._cancelGrab(false);
@@ -691,7 +693,7 @@ export class TfKanban extends HTMLElement {
     el.setAttribute('part', 'card');
     el.setAttribute('role', 'listitem');
     el.tabIndex = 0;
-    el.setAttribute('aria-describedby', 'tf-kanban-hint');
+    if (!this.readOnly) el.setAttribute('aria-describedby', 'tf-kanban-hint');
     this._fillCard(el, card);
     return el;
   }
@@ -785,6 +787,7 @@ export class TfKanban extends HTMLElement {
         const face = document.createElement('tf-avatar');
         face.setAttribute('initials', String(item.person));
         face.setAttribute('size', 'xs');
+        if (item.color) face.setAttribute('color', String(item.color));
         if (item.title) face.title = String(item.title);
         host.appendChild(face);
         continue;

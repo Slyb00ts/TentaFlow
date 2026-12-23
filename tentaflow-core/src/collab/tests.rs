@@ -2869,6 +2869,7 @@ impl super::hooks::AddonExports for TaskExports {
     fn transcribe(
         &self,
         _addon_id: &str,
+        _org_id: &str,
         _user_id: &str,
         _audio: Vec<u8>,
         _mime: &str,
@@ -3285,9 +3286,10 @@ fn owed_answers_past_the_ledger_close_the_connection() {
         global().drop_connection(connection);
 
         // The new connection reads; the page reopens every entry it holds.
+        // The maintenance tick closes the handles of a user without `collab`.
         super::hooks::set_exports(Arc::new(TaskExports {
             grant: Some(CollabAccess::Write),
-            ..TaskExports::with(&[])
+            ..TaskExports::with(&["collab"])
         }));
         let connection = connection_id();
         register_browser(connection, "u1", &key, true);
@@ -3997,7 +3999,7 @@ fn two_hundred_opens_in_twenty_seconds_are_answered() {
         let (_pool, key) = addon("collab-open-rate");
         super::hooks::set_exports(Arc::new(TaskExports {
             grant: Some(CollabAccess::Write),
-            ..TaskExports::with(&[])
+            ..TaskExports::with(&["collab"])
         }));
         let connection = connection_id();
         register_browser(connection, "u1", &key, true);

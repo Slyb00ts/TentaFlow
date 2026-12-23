@@ -379,7 +379,7 @@ impl ServiceManager {
     pub fn find_live_handle_for_model(
         &self,
         model_name: &str,
-    ) -> Option<crate::services::handles_cache::BackendHandle> {
+    ) -> Option<(String, i64, crate::services::handles_cache::BackendHandle)> {
         let registry = self.mesh_services_registry.read().as_ref().cloned()?;
         self.live_handles.get_for_model(model_name, &registry)
     }
@@ -395,7 +395,7 @@ impl ServiceManager {
         &self,
         model_name: &str,
     ) -> Option<Arc<crate::net::quic::QuicClient>> {
-        let handle = self.find_live_handle_for_model(model_name)?;
+        let (_, _, handle) = self.find_live_handle_for_model(model_name)?;
         match handle {
             crate::services::handles_cache::BackendHandle::Quic(qh) => qh.get_client().await,
             _ => None,
@@ -407,7 +407,7 @@ impl ServiceManager {
     /// the registry is unwired / the model is unknown). Routing call sites
     /// consult this directly via the V2 live handles cache.
     pub fn find_http_backend_for_model(&self, model_name: &str) -> Option<Arc<BackendClient>> {
-        let handle = self.find_live_handle_for_model(model_name)?;
+        let (_, _, handle) = self.find_live_handle_for_model(model_name)?;
         match handle {
             crate::services::handles_cache::BackendHandle::Http(client) => Some(client),
             _ => None,

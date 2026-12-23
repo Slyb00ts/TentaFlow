@@ -30,12 +30,15 @@ use tokio::sync::{broadcast, watch, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
 
+use crate::compliance::governance::excerpts::{Excerpts, Sources};
 use crate::db::models::{AgentRunStatusUpdate, DbAgentRun, NewAgentRun};
 use crate::db::{repository, DbPool};
 use crate::flow_engine::dispatchers::{ProgressEvent, ProgressSink};
+use crate::flow_engine::dispatchers_impl::{failure_text, protection_reason};
 use crate::flow_engine::envelope::{FlowEnvelope, FlowValue, TokenUsage};
 use crate::flow_engine::node_adapter::{ExecutionContext, RunSettle};
 use crate::flow_engine::progress_broker::ProgressBroker;
+use crate::project_studio::citations::{DocumentAccess, Withheld, CONTINUATION};
 
 use super::catalog::{allowlist_admits_entry, tool_in_allowlist};
 use super::principal::AgentPrincipal;
@@ -59,6 +62,10 @@ const SESSION_DELIVERY_NOTE: &str = "The runs work in the background and their r
 are delivered to this conversation when they finish. Tell the user in one plain sentence what \
 you started, without naming tools or tags, and end your answer; call core.agent_wait only if \
 you cannot take your next step without a result.";
+
+/// How many finished runs keep the personal data in their results. A result taken
+/// later than that, or after a restart, still arrives, with that data hidden.
+const MAX_HANDED_RESULTS: usize = 256;
 
 /// Default agent_wait budget when the model omits `timeout_secs`.
 const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 600;
@@ -251,6 +258,10 @@ pub struct AgentRunManager {
     /// built (`init_global`, the test `manager()` helper). Empty = no
     /// auto-continuation (a manager not yet attached, e.g. mid-construction).
     weak_self: OnceLock<std::sync::Weak<AgentRunManager>>,
+    /// What Core knows of the results of finished child runs, newest last. It
+    /// holds data in the clear, so it never leaves the memory of the process. Who
+    /// may read a result is decided by what is stored with it, never by this.
+    handed: parking_lot::Mutex<std::collections::VecDeque<(String, Excerpts)>>,
 }
 
 /// Process-global manager. Mirrors `progress_broker::global_broker` - one
@@ -293,7 +304,51 @@ impl AgentRunManager {
             runs: Arc::new(DashMap::new()),
             child_finished_tx,
             weak_self: OnceLock::new(),
+            handed: Default::default(),
         }
+    }
+
+    fn hand_over(&self, run_id: &str, excerpts: Excerpts) {
+        let mut handed = self.handed.lock();
+        if handed.len() >= MAX_HANDED_RESULTS {
+            handed.pop_front();
+        }
+        handed.push_back((run_id.to_owned(), excerpts));
+    }
+
+    fn handed_over(&self, run_id: &str) -> Option<Excerpts> {
+        let handed = self.handed.lock();
+        let (_, excerpts) = handed.iter().find(|(id, _)| id == run_id)?;
+        Some(excerpts.clone())
+    }
+
+    /// Lets the run of `ctx`, which has been given the result of `run_id`, show the
+    /// personal data that Core had put into it.
+    pub(crate) fn receive_data(&self, run_id: &str, ctx: &ExecutionContext) {
+        if let Some(handed) = self.handed_over(run_id) {
+            if ctx.excerpts().receive(ctx, &handed) {
+                ctx.protect_documents();
+            }
+        }
+    }
+
+    /// The result of a finished run that its row holds back, for the run of `ctx`.
+    /// `None` when the row holds nothing back.
+    pub(crate) async fn protected_result(
+        &self,
+        run_id: &str,
+        ctx: &ExecutionContext,
+    ) -> Option<std::result::Result<String, Withheld>> {
+        let result = DocumentAccess::for_receiver(&self.db, run_id, ctx).await?;
+        if result.is_ok() {
+            self.receive_data(run_id, ctx);
+        }
+        Some(result)
+    }
+
+    /// Whether the row of `run_id` keeps a result that it does not show.
+    pub(crate) fn holds_back_result(&self, run_id: &str) -> bool {
+        DocumentAccess::holds_back(&self.db, run_id)
     }
 
     /// Subscribes to the process-global child-completion stream. The subagent
@@ -479,10 +534,36 @@ impl AgentRunManager {
                 .map(|input| input.for_run())
                 .unwrap_or_default(),
         );
+        // The task may quote the message the caller works on, with the files attached to it, and
+        // it is a part of the answer to the same question. It may also retell what the caller has
+        // read.
+        if let Some(run) = inherited {
+            let (files, turn, excerpts) = {
+                let caller = run.lineage.lock();
+                (
+                    caller.files.clone(),
+                    caller.turn.clone(),
+                    caller.excerpts.handed(prompt),
+                )
+            };
+            settle.begin(None);
+            let mut lineage = settle.lineage.lock();
+            lineage.files = files;
+            lineage.turn = turn;
+            lineage.excerpts = excerpts.unwrap_or_default();
+        }
+        // Whoever may not read what the caller has read is not shown the task either, from the
+        // moment it is stored.
+        let org = principal.org_id.as_deref();
+        let grant = match parent_run_id {
+            Some(_) => DocumentAccess::for_run(&settle, org, principal.user_id())?,
+            None => None,
+        };
         let private_task = settle.protected_prompt.then(|| task_fingerprint(prompt));
         // §2.5 - the row records the principal's provenance VERBATIM, so a later
         // continuation rebuilds it from the row instead of re-deriving one from
         // `user_id` (which would turn an API key into a user).
+        let task = if settle.protected_prompt { "" } else { prompt };
         repository::create_agent_run(
             &self.db,
             &NewAgentRun {
@@ -492,7 +573,7 @@ impl AgentRunManager {
                 flow_execution_id: None,
                 user_id: principal.user_id(),
                 org_id: principal.org_id.as_deref(),
-                prompt: if settle.protected_prompt { "" } else { prompt },
+                prompt: if grant.is_some() { "" } else { task },
                 origin: principal.origin.as_str(),
                 actor_kind: principal.actor.kind().as_str(),
                 actor_id: principal.actor.id(),
@@ -500,6 +581,9 @@ impl AgentRunManager {
                 correlation_id: principal.correlation_id.as_deref(),
             },
         )?;
+        if let Some(grant) = &grant {
+            DocumentAccess::store_task(&self.db, &run_id, task, grant)?;
+        }
 
         // A Code Studio session pins the harness graph its runs execute (§16),
         // and that pin belongs to the SESSION, not to the agent definition - the
@@ -939,17 +1023,20 @@ impl AgentRunManager {
         // A result handed back here has reached the caller; left in the mailbox
         // it would come back in the conversation's next turn, or reach the next
         // run of the parent agent when the caller had no conversation.
+        // One that the person may not read now stays there for their next turn.
         for (id, entry) in &mut results {
-            if entry["status"] == "completed" && entry["result"].is_null() {
-                if let Some(result) =
-                    crate::project_studio::citations::DocumentAccess::for_receiver(
-                        &self.db, id, ctx,
-                    )
-                    .await
-                {
-                    entry["result"] = Value::String(result);
+            if entry["status"] == "completed" {
+                if entry["result"].is_null() {
+                    match self.protected_result(id, ctx).await {
+                        Some(Ok(result)) => entry["result"] = Value::String(result),
+                        Some(Err(withheld)) => {
+                            entry["error"] = Value::String(withheld.message().into());
+                            continue;
+                        }
+                        None => {}
+                    }
                 } else {
-                    continue;
+                    self.receive_data(id, ctx);
                 }
             }
             let settled = entry
@@ -1506,6 +1593,9 @@ impl CallerRun {
             .meta
             .get(crate::code_studio::tools::SESSION_META_KEY)
             .cloned();
+        // A task may retell a project that Core bound to this run, also when no passage of it
+        // was quoted.
+        ctx.excerpts().rely_on(ctx, &Sources::bound(ctx));
         Self {
             run_id,
             agent_id,
@@ -1705,11 +1795,8 @@ async fn run_task(ctx: TaskContext) {
     };
     let mut document_access = None;
     let outcome = outcome.and_then(|flow| {
-        document_access = crate::project_studio::citations::DocumentAccess::for_run(
-            &settle,
-            principal.org_id.as_deref(),
-            principal.user_id(),
-        )?;
+        document_access =
+            DocumentAccess::for_run(&settle, principal.org_id.as_deref(), principal.user_id())?;
         Ok(flow)
     });
     let (final_status, exit_reason, result_text) = if cancel.is_cancelled() {
@@ -1721,14 +1808,28 @@ async fn run_task(ctx: TaskContext) {
                 "final_response".to_string(),
                 Some(flow.text),
             ),
-            Err(_) if settle.has_private_documents() => (
+            // The code of a refusal quotes nothing, and tells why there is no answer.
+            Err(e) if settle.has_private_documents() && protection_reason(&e).is_none() => (
                 RunStatus::Failed,
                 "error:private document processing failed".to_string(),
                 None,
             ),
-            Err(e) => (RunStatus::Failed, format!("error:{e}"), None),
+            Err(e) => (
+                RunStatus::Failed,
+                format!("error:{}", failure_text(&e)),
+                None,
+            ),
         }
     };
+    if let (Some(_), Some(result), Some(manager)) = (
+        &parent_run_id,
+        &result_text,
+        manager.as_ref().and_then(std::sync::Weak::upgrade),
+    ) {
+        if let Some(excerpts) = settle.lineage.lock().excerpts.handed(result) {
+            manager.hand_over(&run_id, excerpts);
+        }
+    }
 
     let settled = repository::update_agent_run_status(
         &db,
@@ -2009,7 +2110,7 @@ not continued outside the step"
     // protected text to this session only after rechecking the recipient.
     let continuation_prompt = match result {
         Some(text) => format!(
-            "A delegated task you spawned finished with this result:\n\n{text}\n\n\
+            "{CONTINUATION}\n\n{text}\n\n\
 Continue your work using it."
         ),
         None => format!(
@@ -2027,9 +2128,14 @@ if it is available in this turn."
     };
     let child_run_id = child_run_id.to_string();
     let target_session_id = target_session_id.map(|s| s.to_string());
+    let delegated = RunSettle::default();
+    if let Some(excerpts) = manager.handed_over(&child_run_id) {
+        delegated.lineage.lock().excerpts = excerpts;
+    }
     tokio::spawn(async move {
         match manager
-            .spawn(
+            .spawn_with_run_id(
+                &uuid::Uuid::new_v4().to_string(),
                 &parent_agent.id,
                 &continuation_prompt,
                 None,
@@ -2042,6 +2148,7 @@ if it is available in this turn."
                 // recovered here; this is exactly the behaviour that existed
                 // before `flow_override`, not a new gap opened by it.
                 None,
+                Some(&delegated),
             )
             .await
         {
@@ -2185,6 +2292,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
             settle,
             bus_source: None,
             progress_scope_override: None,
+            run_recorded: None,
         };
 
         let outcome = dispatcher
@@ -2339,6 +2447,165 @@ mod tests {
         assert!(!serde_json::to_string(&completed)
             .unwrap()
             .contains("private passage"));
+    }
+
+    /// The run list shows a task as soon as it is given, long before there is a result.
+    #[tokio::test]
+    async fn a_waiting_task_is_closed_to_whoever_may_not_read_what_its_caller_could() {
+        use crate::compliance::governance::excerpts::tests::{project, withdraw};
+        use crate::services::{knowledge::KnowledgeScope, org::DEFAULT_ORG_ID};
+
+        let root = tempfile::tempdir().unwrap();
+        let user = format!("reader-{}", uuid::Uuid::new_v4());
+        let source = project(root.path(), DEFAULT_ORG_ID, &user);
+        let pool = db();
+        seed_agent(&pool, "parent", "boss", "[]", 2, 1);
+        seed_agent(&pool, "child", "worker", "[]", 0, 1);
+        let mgr = manager(pool.clone(), Arc::new(InstantRunner), 1);
+        let _permit = mgr.semaphore.clone().acquire_owned().await.unwrap();
+        let principal = AgentPrincipal::user(user.clone());
+        let parent = mgr
+            .spawn("parent", "lead", None, &principal, &[], &[], None, None)
+            .await
+            .unwrap();
+        let mut ctx = crate::flow_engine::node_adapter::test_support::stub_ctx();
+        ctx.user_id = Some(user.clone());
+        let mut envelope = FlowEnvelope::empty();
+        envelope.meta.insert("agent_run_id".into(), json!(parent));
+        envelope.meta.insert("agent_id".into(), json!("parent"));
+        let mut children = Vec::new();
+        for task in ["what is a contract", RETOLD] {
+            let caller = CallerRun::from_envelope(&pool, &ctx, &envelope, principal.clone());
+            let args = json!({"agent_name": "worker", "task": task});
+            let spawned = mgr.handle_agent_spawn(&caller, &args).await.unwrap();
+            let id = spawned["run_ids"][0].as_str().unwrap();
+            children.push(repository::get_agent_run(&pool, id).unwrap().unwrap());
+            assert_eq!(children.last().unwrap().prompt, task);
+            // The next task is given by a run that Core bound to a project.
+            let scope = KnowledgeScope::for_project(DEFAULT_ORG_ID, &source, &user).unwrap();
+            ctx.knowledge = Some(Arc::new(scope));
+        }
+        let closed = |user: &str| {
+            let (pool, runs, user) = (pool.clone(), children.clone(), user.to_owned());
+            async move {
+                let closed =
+                    DocumentAccess::closed_tasks(&pool, &runs, DEFAULT_ORG_ID, &user).await;
+                let free = !closed.contains_key(&runs[0].id);
+                assert!(free, "it was made from no source");
+                closed.get(&runs[1].id).copied()
+            }
+        };
+        assert_eq!(closed(&user).await, None);
+        let not_theirs = Some(Withheld::OtherPerson);
+        assert_eq!(closed("an administrator").await, not_theirs);
+        withdraw(&source, &user);
+        assert_eq!(closed(&user).await, Some(Withheld::NoAccess));
+        std::mem::forget(root);
+    }
+
+    const RETOLD: &str = "the contract ends in May";
+
+    /// An agent that reads a project of its person and answers from it.
+    struct ProjectReader(String);
+    #[async_trait]
+    impl BackgroundFlowRunner for ProjectReader {
+        async fn run_agent_flow(
+            &self,
+            _flow: FlowRef,
+            _initial: FlowEnvelope,
+            principal: AgentPrincipal,
+            _deadline: Option<Instant>,
+            _cancel: CancellationToken,
+            _progress: Arc<dyn ProgressSink>,
+            settle: Arc<RunSettle>,
+            _scope: String,
+        ) -> Result<AgentFlowOutcome> {
+            let mut ctx = crate::flow_engine::node_adapter::test_support::stub_ctx();
+            ctx.user_id = principal.user_id;
+            ctx.settle = settle;
+            let handles = [format!("project:{}", self.0)].into();
+            ctx.excerpts()
+                .quote_parts(&ctx, &handles, "a passage of the contract", Vec::new());
+            Ok(AgentFlowOutcome {
+                text: RETOLD.into(),
+                usage: TokenUsage::default(),
+                model: None,
+                iterations: None,
+            })
+        }
+    }
+
+    /// The manager is a new one, so nothing but the database knows what the answer was made from.
+    #[tokio::test]
+    async fn after_a_restart_a_delegated_answer_still_needs_the_project_it_was_made_from() {
+        use crate::compliance::governance::excerpts::tests::{project, restore, withdraw};
+        use crate::flow_engine::node_adapters::on_subagent_complete::OnSubagentCompleteNodeAdapter;
+
+        let root = tempfile::tempdir().unwrap();
+        let user = format!("reader-{}", uuid::Uuid::new_v4());
+        let source = project(root.path(), crate::services::org::DEFAULT_ORG_ID, &user);
+        let pool = db();
+        seed_agent(&pool, "parent", "boss", "[]", 1, 1);
+        seed_agent(&pool, "child", "worker", "[]", 0, 1);
+        let before = manager(pool.clone(), Arc::new(ProjectReader(source.clone())), 8);
+        let principal = AgentPrincipal::user(user.clone());
+        let parent = before
+            .spawn("parent", "lead", None, &principal, &[], &[], None, None)
+            .await
+            .unwrap();
+        let caller = CallerRun {
+            settle: Default::default(),
+            run_id: parent,
+            agent_id: "parent".into(),
+            principal,
+            session_id: Some("chat".into()),
+            code_session: None,
+            step_tools: None,
+        };
+        let task = json!({"agent_name": "worker", "task": "when does it end"});
+        let spawned = before.handle_agent_spawn(&caller, &task).await.unwrap();
+        let child = spawned["run_ids"][0].as_str().unwrap().to_owned();
+        let row = before
+            .await_run(&child, Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(row.status, "completed");
+        assert!(row.result.is_none());
+        let waiting =
+            || repository::list_undelivered_mailbox_for_session(&pool, "chat", None).unwrap();
+        assert!(waiting()[0].document_protected && waiting()[0].payload.is_empty());
+
+        let after = manager(pool.clone(), Arc::new(InstantRunner), 8);
+        let mut ctx = crate::flow_engine::node_adapter::test_support::stub_ctx();
+        ctx.user_id = Some(user.clone());
+        let wanted = json!({"run_ids": [child]});
+        // What starts a flow that waits for the end of such a run.
+        let mut seed = FlowEnvelope::empty();
+        seed.payload = FlowValue::Text(String::new());
+        seed.meta.insert("child_run_id".into(), json!(child));
+        seed.meta.insert("child_status".into(), json!("completed"));
+        ctx.initial_envelope = Arc::new(seed);
+        withdraw(&source, &user);
+        let started = OnSubagentCompleteNodeAdapter::seed(Some(&*after), &ctx).await;
+        assert!(started
+            .unwrap_err()
+            .to_string()
+            .contains(Withheld::NoAccess.message()));
+        let refused = after.handle_agent_wait(&caller, &wanted, &ctx).await;
+        let refused = &refused.unwrap()[&child];
+        assert!(refused["result"].is_null());
+        assert_eq!(refused["error"], Withheld::NoAccess.message());
+        assert_eq!(waiting().len(), 1, "it is kept for when the access is back");
+
+        restore(&source, &user);
+        let given = after.handle_agent_wait(&caller, &wanted, &ctx).await;
+        assert_eq!(given.unwrap()[&child]["result"], RETOLD);
+        assert!(waiting().is_empty() && ctx.excerpts().open());
+        let started = OnSubagentCompleteNodeAdapter::seed(Some(&*after), &ctx).await;
+        assert_eq!(started.unwrap().payload.as_text(), Some(RETOLD));
+        withdraw(&source, &user);
+        assert!(!ctx.excerpts().open(), "the caller depends on it as well");
+        std::mem::forget(root);
     }
 
     #[tokio::test]

@@ -61,6 +61,8 @@ fn refuse_flow_target_as_service_account(ctx: &ExecutionContext) -> Result<(), E
 /// failures with the failing target's tag for diagnostics.
 #[derive(Debug, Error)]
 pub enum ExecutorError {
+    #[error("data protection blocked the operation ({0})")]
+    Protection(&'static str),
     #[error(transparent)]
     Resolve(#[from] ResolveError),
     #[error("dispatch failed for {target_kind} target ({attempts} attempts): {last_error}")]
@@ -124,11 +126,10 @@ pub enum ExecutorError {
 }
 
 impl ExecutorError {
-    /// For the flow dispatchers: a busy backend stays a typed `CoreError` at the
-    /// root of the error (so `DispatchError::from` can downcast it and the edge
-    /// answers 503); everything else becomes plain text, as before.
+    /// Keep client-facing refusal codes through the adapter's anyhow context.
     pub(crate) fn into_anyhow(self) -> anyhow::Error {
         match self {
+            Self::Protection(reason) => crate::error::CoreError::DataProtection { reason }.into(),
             Self::Busy {
                 backend,
                 retry_after_ms,
@@ -141,11 +142,11 @@ impl ExecutorError {
         }
     }
 
-    /// A flow dispatch failure. Only the SLA outcomes keep their type; the rest
-    /// stay the text they always were.
+    /// Nested model calls need the same refusal semantics as direct calls.
     fn from_dispatch(e: crate::flow_engine::dispatcher::DispatchError) -> Self {
         use crate::flow_engine::dispatcher::DispatchError;
         match e {
+            DispatchError::Protection(reason) => Self::Protection(reason),
             e @ (DispatchError::Overloaded { .. } | DispatchError::TimedOut { .. }) => Self::Sla(e),
             other => Self::Internal(other.to_string()),
         }
@@ -203,6 +204,7 @@ impl ExecutorError {
         matches!(
             self,
             Self::FlowDispatcherUnavailable
+                | Self::Protection(_)
                 | Self::FlowFailed { .. }
                 | Self::Sla(_)
                 | Self::SttRuntimeUnavailable
@@ -255,6 +257,8 @@ pub struct DocBlock {
 pub struct DocumentParseResponse {
     pub markdown: String,
     pub blocks: Vec<DocBlock>,
+    /// How many pages were read. A single picture is one page.
+    pub page_count: u32,
     pub usage: Option<crate::api::openai::types::Usage>,
 }
 
@@ -295,9 +299,18 @@ pub struct IngestResponse {
     /// The document is stored and searchable, but its TentaGraf could not be
     /// built: the error of the failing TentaGraf block.
     pub tentagraf_error: Option<String>,
-    /// A TentaGraf build of an indexed file found its stored fragments out of
-    /// date and wrote the document's dense and word index again.
-    pub dense_rewritten: bool,
+}
+
+/// Builds the TentaGraf of a document whose fragments are in the index already, with the graph
+/// blocks of the ingest flow behind `model`. There is no document here on purpose: nothing of
+/// this run may read it again.
+pub struct StoredGraphRequest {
+    pub model: String,
+    /// What the `store` block of the flow would have answered.
+    pub stored: crate::flow_engine::envelope::FlowEnvelope,
+    /// Bound to the one reading the fragments come from.
+    pub knowledge: std::sync::Arc<crate::services::knowledge::KnowledgeScope>,
+    pub cancel_token: tokio_util::sync::CancellationToken,
 }
 
 /// PARTIA 0 - żądanie detekcji struktury dokumentu przez typed surface
@@ -587,6 +600,18 @@ impl ModelRuntimeExecutor {
             self.resolver.resolve(&req, &snapshot, ctx)?
         };
 
+        let mut outcome = outcome;
+        if let Some(target) = ctx.target_node.as_deref() {
+            let local = self.resolver.local_node_id();
+            outcome.candidates.retain(|candidate| match candidate {
+                ResolvedExecutionTarget::Local { .. } => target == local,
+                ResolvedExecutionTarget::MeshForward { node_id, .. } => target == node_id,
+                ResolvedExecutionTarget::Flow { .. } => false,
+            });
+            if outcome.candidates.is_empty() {
+                return Err(ExecutorError::Protection("unbound_service"));
+            }
+        }
         let state = self.strategy_state_for(&request.model);
         let ranked = rank(&outcome.candidates, outcome.strategy, &state);
 
@@ -865,15 +890,30 @@ impl ModelRuntimeExecutor {
     async fn dispatch_chat_stream(
         &self,
         target: &ResolvedExecutionTarget,
-        mut request: ChatCompletionRequest,
+        request: ChatCompletionRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<ExecutorChunkStream, ExecutorError> {
         let slot = Self::embedded_slot(target).await?;
+
+        self.ensure_resident(target).await?;
+        let (request, access) = super::protection::prepare(
+            self.db.as_ref(), self.resolver.local_node_id(), target, ctx, request,
+        ).await?;
+        let result = self.open_chat_stream(&access, target, request, ctx, slot).await;
+        access.stream(result)
+    }
+
+    async fn open_chat_stream(
+        &self,
+        access: &super::protection::Access,
+        target: &ResolvedExecutionTarget,
+        mut request: ChatCompletionRequest,
+        ctx: &mut ExecutionContext,
+        slot: Option<crate::services::limiter::ServicePermit>,
+    ) -> Result<ExecutorChunkStream, ExecutorError> {
         use crate::api::openai::types::{ChunkChoice, Delta};
         use futures::StreamExt;
         use tentaflow_protocol::*;
-
-        self.ensure_resident(target).await?;
         if let ResolvedExecutionTarget::Local { model_name, .. } = target {
             if request.model != *model_name {
                 request.model = model_name.clone();
@@ -1163,9 +1203,7 @@ impl ModelRuntimeExecutor {
                     session_id: None,
                 };
                 Self::prepare_mesh_request(ctx, &mesh, node_id, &mut model_request)?;
-                let payload = tentaflow_protocol::cbor::encode(&model_request).map_err(|e| {
-                    ExecutorError::Internal(format!("mesh stream serialize ModelRequest: {}", e))
-                })?;
+                let payload = access.forward(model_request)?;
                 let frame_stream = mesh
                     .forward_stream_request(node_id, &request_id, payload)
                     .await
@@ -1179,13 +1217,13 @@ impl ModelRuntimeExecutor {
                             message: format!("mesh stream read: {}", e),
                             source: e,
                         })?;
-                    tentaflow_protocol::cbor::decode::<ModelStreamChunk>(&frame).map_err(|e| {
-                        crate::error::CoreError::BackendError {
+                    tentaflow_protocol::cbor::decode::<ModelStreamChunk>(&frame)
+                        .map_err(|e| crate::error::CoreError::BackendError {
                             backend_url: backend_url.clone(),
                             message: format!("mesh stream deserialize ModelStreamChunk: {}", e),
                             source: None,
-                        }
-                    })
+                        })
+                        .and_then(super::protection::forward::frame)
                 });
                 Ok(
                     crate::routing::stream_helpers::quic_stream_to_openai_chunks(
@@ -1353,11 +1391,124 @@ impl ModelRuntimeExecutor {
     async fn dispatch_chat_blocking(
         &self,
         target: &ResolvedExecutionTarget,
-        mut request: ChatCompletionRequest,
+        request: ChatCompletionRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<ChatCompletionResponse, ExecutorError> {
         let _slot = Self::embedded_slot(target).await?;
         self.ensure_resident(target).await?;
+        let parser = Self::document_parser(target)?;
+        let (request, access) = super::protection::prepare(
+            self.db.as_ref(), self.resolver.local_node_id(), target, ctx, request,
+        ).await?;
+        let result = match parser {
+            Some(parser) => Self::read_page(parser, request).await,
+            None => self.send_chat(&access, target, request, ctx).await,
+        };
+        access.chat(ctx.task_kind, result).await
+    }
+
+    /// The in-process document parser, when the target is its deployment. A parser that is not in
+    /// memory is an ordinary failure, said before the data protection is asked about a version
+    /// that nobody holds: the next candidate may still read the page.
+    fn document_parser(
+        target: &ResolvedExecutionTarget,
+    ) -> Result<Option<Arc<dyn crate::vision::DocumentParser>>, ExecutorError> {
+        match target {
+            ResolvedExecutionTarget::Local {
+                model_name,
+                handle: BackendHandle::Embedded { engine_id, .. },
+                ..
+            } if engine_id == crate::vision::DOCUMENT_PARSER_ENGINE => {
+                crate::vision::document_parser(model_name)
+                    .map(Some)
+                    .ok_or_else(|| {
+                        ExecutorError::Internal(format!(
+                            "document parser '{model_name}' is not loaded"
+                        ))
+                    })
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The one picture of a page request, decoded. Not a part of `read_page`: iterators over the
+    /// borrowed request that live across an await make every future above it lose `Send`.
+    fn page_picture(request: &ChatCompletionRequest) -> Result<Vec<u8>, ExecutorError> {
+        use crate::api::openai::types::{ContentPart, MessageContent};
+        let mut pictures = request
+            .messages
+            .iter()
+            .filter_map(|message| match &message.content {
+                Some(MessageContent::Parts(parts)) => Some(parts),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|part| match part {
+                ContentPart::ImageUrl { image_url } => Some(image_url.url.as_str()),
+                _ => None,
+            });
+        let (Some(picture), None) = (pictures.next(), pictures.next()) else {
+            return Err(ExecutorError::Internal(
+                "the document parser reads one picture of one page".into(),
+            ));
+        };
+        crate::routing::decode_data_url(picture)
+            .map(|(image, _)| image)
+            .map_err(|error| ExecutorError::Internal(format!("{error:#}")))
+    }
+
+    /// Reads a page with the in-process document parser. It has one task, to transcribe the page,
+    /// so of the request it takes the picture and the token limit and nothing of the prompt.
+    async fn read_page(
+        parser: Arc<dyn crate::vision::DocumentParser>,
+        request: ChatCompletionRequest,
+    ) -> Result<ChatCompletionResponse, ExecutorError> {
+        use crate::api::openai::types::{Choice, Message, MessageContent, Usage};
+        let image = Self::page_picture(&request)?;
+        let limit = request
+            .max_tokens
+            .unwrap_or(crate::services::document::PAGE_TOKENS);
+        let model = parser.model_name().to_owned();
+        let page = crate::vision::parse_page(parser, image, limit)
+            .await
+            .map_err(|error| ExecutorError::Internal(format!("{error:#}")))?;
+        Ok(ChatCompletionResponse {
+            id: format!("chatcmpl-{}", uuid::Uuid::new_v4()),
+            object: "chat.completion".to_string(),
+            created: chrono::Utc::now().timestamp() as u64,
+            model,
+            choices: vec![Choice {
+                index: 0,
+                message: Message {
+                    role: "assistant".to_string(),
+                    content: Some(MessageContent::Text(page.markdown)),
+                    ..Default::default()
+                },
+                finish_reason: page.finish_reason.map(str::to_owned),
+                logprobs: None,
+            }],
+            usage: Some(Usage {
+                prompt_tokens: page.prompt_tokens,
+                completion_tokens: page.completion_tokens,
+                total_tokens: page.prompt_tokens + page.completion_tokens,
+            }),
+            system_fingerprint: None,
+            transcribed_text: None,
+            speaker_id: None,
+            speaker_name: None,
+            speaker_confidence: None,
+            detected_intent: None,
+            detected_tools: None,
+        })
+    }
+
+    async fn send_chat(
+        &self,
+        access: &super::protection::Access,
+        target: &ResolvedExecutionTarget,
+        mut request: ChatCompletionRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<ChatCompletionResponse, ExecutorError> {
         if let ResolvedExecutionTarget::Local { model_name, .. } = target {
             if request.model != *model_name {
                 tracing::debug!(
@@ -1450,7 +1601,7 @@ impl ModelRuntimeExecutor {
                     metadata: None,
                     session_id: None,
                 };
-                let response = self.forward_via_mesh(node_id, model_request, ctx).await?;
+                let response = self.forward_via_mesh(access, node_id, model_request, ctx).await?;
                 match response.result {
                     ModelResult::Completion(completion) => Ok(ChatCompletionResponse {
                         id: format!("chatcmpl-{}", uuid::Uuid::new_v4()),
@@ -1556,6 +1707,16 @@ impl ModelRuntimeExecutor {
                         error,
                     });
                 }
+                // A flow ends with "stop" also when a model inside it was cut,
+                // and only this mark tells.
+                let cut = crate::flow_engine::cache::LLM_TRUNCATED_META;
+                if ctx.task_kind == Some(crate::services::document::READING)
+                    && outcome.final_envelope.meta.get(cut) == Some(&true.into())
+                {
+                    return Err(crate::services::document::unread_page(
+                        "it reached the token limit",
+                    ));
+                }
 
                 // No flow-level metric row here: the flow's internal LLM node
                 // calls back into `ModelRuntimeExecutor::execute_chat`, which
@@ -1579,31 +1740,26 @@ impl ModelRuntimeExecutor {
         peer: &str,
         request: &mut tentaflow_protocol::ModelRequest,
     ) -> Result<(), ExecutorError> {
-        use tentaflow_protocol::{mesh::MESH_FEATURE_EXACT_MODEL, ModelPayload};
-        let hop = ctx
-            .next_hop()
-            .map_err(|e| ExecutorError::Internal(format!("mesh forward hop limit: {e}")))?;
-        let metadata = request.metadata.get_or_insert_with(Vec::new);
-        metadata.push((super::context::MESH_HOP_HEADER.into(), hop.to_string()));
-        if ctx.exact_model
-            && matches!(
-                request.payload,
-                ModelPayload::Embeddings(_) | ModelPayload::Completion(_)
-            )
+        use tentaflow_protocol::mesh::{MESH_FEATURE_EXACT_MODEL, MESH_FEATURE_PROTECTED_INFERENCE};
+        if !mesh.is_trusted(peer)
+            || !mesh.supports_document_feature(peer, MESH_FEATURE_PROTECTED_INFERENCE)
+            || !mesh.supports_document_feature(peer, MESH_FEATURE_EXACT_MODEL)
+            || ctx.next_hop().ok() != Some(1)
         {
-            if !mesh.supports_document_feature(peer, MESH_FEATURE_EXACT_MODEL) {
-                return Err(ExecutorError::Internal(
-                    "mesh peer cannot pin the requested model".into(),
-                ));
-            }
-            metadata.push((super::context::MESH_EXACT_MODEL_HEADER.into(), "1".into()));
+            return Err(ExecutorError::Protection("unverified_peer"));
         }
+        request.metadata = Some(vec![
+            (super::context::MESH_HOP_HEADER.into(), "1".into()),
+            (super::context::MESH_EXACT_MODEL_HEADER.into(), "1".into()),
+        ]);
         Ok(())
     }
 
-    /// A failed attempt leaves the route available to the next candidate.
+    /// A failed attempt leaves the route available to the next candidate. A refusal by data
+    /// protection on the other node ends the call, as one on this node does.
     async fn forward_via_mesh(
         &self,
+        access: &super::protection::Access,
         target_node_id: &str,
         mut model_request: tentaflow_protocol::ModelRequest,
         ctx: &ExecutionContext,
@@ -1630,15 +1786,16 @@ impl ModelRuntimeExecutor {
         Self::prepare_mesh_request(ctx, &mesh, target_node_id, &mut model_request)?;
 
         let request_id = model_request.request_id.clone();
-        let payload = tentaflow_protocol::cbor::encode(&model_request)
-            .map_err(|e| ExecutorError::Internal(format!("mesh forward serialize: {}", e)))?;
+        let payload = access.forward(model_request)?;
         let response_bytes = mesh
             .forward_request(target_node_id, &request_id, payload)
             .await
             .map_err(|e| ExecutorError::Internal(format!("mesh forward request: {}", e)))?;
-        tentaflow_protocol::cbor::decode::<ModelResponse>(&response_bytes).map_err(|e| {
-            ExecutorError::Internal(format!("mesh forward deserialize ModelResponse: {}", e))
-        })
+        tentaflow_protocol::cbor::decode::<ModelResponse>(&response_bytes)
+            .map_err(|e| {
+                ExecutorError::Internal(format!("mesh forward deserialize ModelResponse: {}", e))
+            })
+            .and_then(super::protection::forward::answer)
     }
 
     /// QUIC sidecar dispatch (R2a). Wczesniej zwracalo
@@ -1864,15 +2021,30 @@ impl ModelRuntimeExecutor {
         })
     }
 
-    /// Rozwiązuje `model` dla zadanej powierzchni/modalności i zwraca pierwszy
-    /// żywy kandydat po rankingu. Używane przez reverse-proxy endpointy
-    /// (`/v1/infer`, `/v1/rerank`), które nie reserializują odpowiedzi do
-    /// typowanej struktury, tylko potrzebują adresu docelowego serwisu. Cała
-    /// logika katalogu/aliasów/ACL-modalności jest współdzielona z resztą
-    /// dispatchu - nie duplikujemy resolvera. Zwracamy `ResolvedExecutionTarget`,
-    /// bo to on niesie `service_id` (Local) albo `node_id` (MeshForward),
-    /// których caller potrzebuje do wyciągnięcia `endpoint_url` ze snapshotu
-    /// serwisów.
+    pub(crate) fn infer_image(
+        &self,
+        context: &ExecutionContext,
+        model: &str,
+        rgb: &[u8],
+        width: u32,
+        height: u32,
+    ) -> crate::error::Result<crate::vision::InferOutput> {
+        let db = self.db.as_ref().ok_or(ExecutorError::Protection("evidence_unavailable"))?;
+        crate::vision::infer(db, &self.resolver.local_node_id(), context, model, rgb, width, height)
+    }
+
+    pub(crate) async fn prepare_proxy<T: super::protection::Payload>(
+        &self,
+        target: &ResolvedExecutionTarget,
+        ctx: &ExecutionContext,
+        payload: T,
+    ) -> Result<(T, super::protection::Access), ExecutorError> {
+        if !matches!(target, ResolvedExecutionTarget::Local { .. }) {
+            return Err(ExecutorError::Protection("unbound_service"));
+        }
+        super::protection::prepare(self.db.as_ref(), self.resolver.local_node_id(), target, ctx, payload).await
+    }
+
     pub fn resolve_proxy_target(
         &self,
         model: &str,
@@ -1942,13 +2114,27 @@ impl ModelRuntimeExecutor {
     pub(crate) async fn dispatch_embeddings_blocking(
         &self,
         target: &ResolvedExecutionTarget,
-        mut request: EmbeddingRequest,
+        request: EmbeddingRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<EmbeddingResponse, ExecutorError> {
         let _slot = Self::embedded_slot(target).await?;
-        use tentaflow_protocol::*;
 
         self.ensure_resident(target).await?;
+        let (request, access) = super::protection::prepare(
+            self.db.as_ref(), self.resolver.local_node_id(), target, ctx, request,
+        ).await?;
+        let result = self.send_embeddings(&access, target, request, ctx).await;
+        access.finish(result)
+    }
+
+    async fn send_embeddings(
+        &self,
+        access: &super::protection::Access,
+        target: &ResolvedExecutionTarget,
+        mut request: EmbeddingRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<EmbeddingResponse, ExecutorError> {
+        use tentaflow_protocol::*;
         if let ResolvedExecutionTarget::Local { model_name, .. } = target {
             if request.model != *model_name {
                 request.model = model_name.clone();
@@ -2070,7 +2256,7 @@ impl ModelRuntimeExecutor {
                     metadata: None,
                     session_id: None,
                 };
-                let response = self.forward_via_mesh(node_id, model_request, ctx).await?;
+                let response = self.forward_via_mesh(access, node_id, model_request, ctx).await?;
                 match response.result {
                     ModelResult::Embeddings(result) => {
                         // Codex R3b.7 M2: cardinality guard. Peer that
@@ -2270,11 +2456,25 @@ impl ModelRuntimeExecutor {
     async fn dispatch_rerank_blocking(
         &self,
         target: &ResolvedExecutionTarget,
-        mut request: RerankRequest,
+        request: RerankRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<RerankResponse, ExecutorError> {
         let _slot = Self::embedded_slot(target).await?;
         self.ensure_resident(target).await?;
+        let (request, access) = super::protection::prepare(
+            self.db.as_ref(), self.resolver.local_node_id(), target, ctx, request,
+        ).await?;
+        let result = self.send_rerank(&access, target, request, ctx).await;
+        access.finish(result)
+    }
+
+    async fn send_rerank(
+        &self,
+        access: &super::protection::Access,
+        target: &ResolvedExecutionTarget,
+        mut request: RerankRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<RerankResponse, ExecutorError> {
         if let ResolvedExecutionTarget::Local { model_name, .. } = target {
             if request.model != *model_name {
                 request.model = model_name.clone();
@@ -2311,7 +2511,7 @@ impl ModelRuntimeExecutor {
                 let mut forwarded = request.clone();
                 forwarded.model = model_name.clone();
                 let model_request = rerank_model_request(&forwarded);
-                let response = self.forward_via_mesh(node_id, model_request, ctx).await?;
+                let response = self.forward_via_mesh(access, node_id, model_request, ctx).await?;
                 rerank_result_to_response(response.result)
             }
             ResolvedExecutionTarget::Flow {
@@ -2412,7 +2612,7 @@ impl ModelRuntimeExecutor {
                 ..Default::default()
             }],
             temperature: Some(0.0),
-            max_tokens: Some(8192),
+            max_tokens: Some(crate::services::document::PAGE_TOKENS),
             top_p: None,
             n: None,
             stream: false,
@@ -2429,11 +2629,16 @@ impl ModelRuntimeExecutor {
             extra: Default::default(),
         };
 
-        let response = self.execute_chat(chat_request, ctx).await?;
+        // The request is a chat only in form. The caller's context gets its own operation back.
+        let outer = ctx.task_kind.replace(crate::services::document::READING);
+        let response = self.execute_chat(chat_request, ctx).await;
+        ctx.task_kind = outer;
+        let response = response?;
         let markdown = crate::routing::extract_response_text(&response);
         Ok(DocumentParseResponse {
             markdown,
             blocks: Vec::new(),
+            page_count: 1,
             usage: response.usage,
         })
     }
@@ -2501,17 +2706,7 @@ impl ModelRuntimeExecutor {
                 return Err(ExecutorError::Internal(e.to_string()));
             }
         };
-        // Depth counts the flows ABOVE this one: an ingest a caller started
-        // directly is a top-level run (0), one reached from inside another
-        // flow keeps growing the recursion guard.
-        meta.flow_depth = (ctx.flow_stack.len() as u8).saturating_sub(1);
-        ctx.bind_flow(&mut meta);
-        // A top-level ingest (a project job, an addon call) is a run of its
-        // own on the Events log: every block's timing, input and output. A
-        // nested one belongs to the run of the flow that reached it.
-        if meta.flow_depth == 0 && !ctx.nested_in_run {
-            meta.record_to_event_log();
-        }
+        bind_ingest_run(ctx, &mut meta);
 
         // Blob dokumentu MUSI być skasowany po flow - `put` ląduje w trwałym
         // `CompositeBlobStore`, więc bez `delete` każdy ingest zostawia osierocony
@@ -2537,6 +2732,55 @@ impl ModelRuntimeExecutor {
 
         let outcome = dispatch_result.map_err(ExecutorError::from_dispatch)?;
         flow_outcome_to_ingest_response(outcome)
+    }
+
+    /// Runs the TentaGraf branch of an ingest flow over fragments read back from the index.
+    /// Succeeds only when the graph of the document was really built.
+    pub async fn execute_stored_graph(
+        &self,
+        request: StoredGraphRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<(), ExecutorError> {
+        let dispatcher = self
+            .flow_dispatcher
+            .as_ref()
+            .ok_or(ExecutorError::FlowDispatcherUnavailable)?;
+        // The same gate as an ingest: both spend model calls on one document.
+        let _permit = crate::services::ingest_gate::acquire().await;
+        ctx.enter_flow(&format!("{}:ingest", request.model))
+            .map_err(|e| ExecutorError::Internal(format!("flow recursion limit: {e}")))?;
+        let mut meta = ingest_run_meta(
+            ctx.user.clone(),
+            ctx.origin,
+            ctx.actor.clone(),
+            Some(request.knowledge),
+            Some(request.cancel_token),
+        );
+        bind_ingest_run(ctx, &mut meta);
+        let dispatched = dispatcher
+            .dispatch_graph_branch(&request.model, request.stored, meta)
+            .await;
+        ctx.leave_flow();
+
+        let outcome = dispatched.map_err(ExecutorError::from_dispatch)?;
+        // A run without an error proves nothing: the blocks may have passed the document on.
+        let status = outcome.final_envelope.meta.get("tentagraf_status");
+        let built = status.and_then(|status| status.as_str()) == Some("ready");
+        if built && outcome.error.is_none() {
+            return Ok(());
+        }
+        let failed_block = outcome.trace.into_iter().find_map(|step| match step.status {
+            crate::flow_engine::envelope::TraceStatus::Error { message } => Some(message),
+            _ => None,
+        });
+        Err(ExecutorError::FlowFailed {
+            model: request.model,
+            error: failed_block.or(outcome.error).unwrap_or_else(|| {
+                "the ingest flow of the project built no TentaGraf: it is switched off in its \
+                 blocks or a condition left it out"
+                    .to_string()
+            }),
+        })
     }
 
     /// PARTIA 0 - typed-surface `Documents` detektor (`/v1/infer`). Lustro
@@ -2639,10 +2883,24 @@ impl ModelRuntimeExecutor {
     async fn dispatch_document_infer_blocking(
         &self,
         target: &ResolvedExecutionTarget,
-        mut request: DocumentInferRequest,
+        request: DocumentInferRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<DocumentInferResponse, ExecutorError> {
         self.ensure_resident(target).await?;
+        let (request, access) = super::protection::prepare(
+            self.db.as_ref(), self.resolver.local_node_id(), target, ctx, request,
+        ).await?;
+        let result = self.send_document_infer(&access, target, request, ctx).await;
+        access.finish(result)
+    }
+
+    async fn send_document_infer(
+        &self,
+        access: &super::protection::Access,
+        target: &ResolvedExecutionTarget,
+        mut request: DocumentInferRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<DocumentInferResponse, ExecutorError> {
         if let ResolvedExecutionTarget::Local { model_name, .. } = target {
             if request.model != *model_name {
                 request.model = model_name.clone();
@@ -2691,7 +2949,7 @@ impl ModelRuntimeExecutor {
                 let mut forwarded = request.clone();
                 forwarded.model = model_name.clone();
                 let model_request = document_infer_model_request(&forwarded);
-                let response = self.forward_via_mesh(node_id, model_request, ctx).await?;
+                let response = self.forward_via_mesh(access, node_id, model_request, ctx).await?;
                 document_infer_result_to_response(response.result)
             }
             ResolvedExecutionTarget::Flow { .. } => Err(ExecutorError::Internal(
@@ -2802,11 +3060,25 @@ impl ModelRuntimeExecutor {
     async fn dispatch_camera_cv(
         &self,
         target: &ResolvedExecutionTarget,
-        mut request: CameraCvRequest,
+        request: CameraCvRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<tentaflow_protocol::CameraCvResult, ExecutorError> {
         let _slot = Self::embedded_slot(target).await?;
         self.ensure_resident(target).await?;
+        let (request, access) = super::protection::prepare(
+            self.db.as_ref(), self.resolver.local_node_id(), target, ctx, request,
+        ).await?;
+        let result = self.send_camera_frame(&access, target, request, ctx).await;
+        access.finish(result)
+    }
+
+    async fn send_camera_frame(
+        &self,
+        access: &super::protection::Access,
+        target: &ResolvedExecutionTarget,
+        mut request: CameraCvRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<tentaflow_protocol::CameraCvResult, ExecutorError> {
         if let ResolvedExecutionTarget::Local { model_name, .. } = target {
             if request.model != *model_name {
                 request.model = model_name.clone();
@@ -2836,7 +3108,7 @@ impl ModelRuntimeExecutor {
                 ..
             } => {
                 let model_request = camera_cv_model_request(model_name, request.op)?;
-                let response = self.forward_via_mesh(node_id, model_request, ctx).await?;
+                let response = self.forward_via_mesh(access, node_id, model_request, ctx).await?;
                 camera_cv_result_from_model(response.result)
             }
             ResolvedExecutionTarget::Flow { .. } => Err(ExecutorError::Internal(
@@ -2847,18 +3119,20 @@ impl ModelRuntimeExecutor {
 
     /// RAG E1.4 - ścieżka PDF: rasteryzuje dokument na obrazy stron (pdfium,
     /// bezwarunkowo), parsuje każdą stronę przez `execute_documents` (ten sam
-    /// resolve→rank→failover co dla pojedynczego obrazu) i scala wyniki
-    /// (`merge_page_responses`). Cap stron egzekwowany na poziomie rasteryzera
-    /// ([`MAX_PDF_PAGES`]).
+    /// resolve→rank→failover co dla pojedynczego obrazu) i scala wyniki.
+    /// The answer covers the whole document or there is none: one page that fails
+    /// or that data protection refuses ends the reading with its error
+    /// (`read_pages`), and so does a document over the page limit.
     async fn execute_documents_pdf(
         &self,
         request: DocumentParseRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<DocumentParseResponse, ExecutorError> {
+        use crate::compliance::governance::{digest, id, material::Original};
         use crate::services::document::rasterize::{
             rasterize_pdf_streaming, PageRender, SinkClosed,
         };
-        use crate::services::document::{self, DEFAULT_RENDER_DPI, MAX_PDF_PAGES};
+        use crate::services::document::{self, DEFAULT_RENDER_DPI};
 
         // Bug 1 (agregatowy memory-DoS): NIE materializujemy wszystkich stron
         // jako RGB/PNG przed parse. Streaming strona-po-stronie: producent
@@ -2866,7 +3140,6 @@ impl ModelRuntimeExecutor {
         // stronę → PNG → `blocking_send` na kanał o pojemności 2; konsument
         // (tu, async) odbiera PNG i parsuje POZA pdfium-lockiem. Backpressure
         // kanału ogranicza szczyt pamięci do ~2 stron, nie O(N).
-        use futures::StreamExt as _;
 
         // Współbieżność parsowania stron. Model parse (885M VLM) NIE wysyca GPU
         // na pojedynczej stronie (util ~25% - bottleneck to narzut Pythona per
@@ -2877,227 +3150,52 @@ impl ModelRuntimeExecutor {
         const PARSE_PAGE_CONCURRENCY: usize = 6;
 
         let pdf_bytes = request.image_bytes.clone();
-        let (tx, rx) = tokio::sync::mpsc::channel::<PageRender>(PARSE_PAGE_CONCURRENCY);
+        let (tx, rx) =
+            tokio::sync::mpsc::channel::<(Arc<Original>, PageRender)>(PARSE_PAGE_CONCURRENCY);
 
         let producer = tokio::task::spawn_blocking(move || {
-            rasterize_pdf_streaming(&pdf_bytes, DEFAULT_RENDER_DPI, MAX_PDF_PAGES, |page| {
+            let original = Arc::new(Original::of(&pdf_bytes));
+            rasterize_pdf_streaming(&pdf_bytes, DEFAULT_RENDER_DPI, 0.., |page| {
                 // `blocking_send` blokuje wątek producenta gdy kanał pełny -
                 // to właśnie backpressure (producent nie renderuje stron na
                 // zapas). `Err` = konsument zamknął odbiornik → przerwij render.
-                tx.blocking_send(page).map_err(|_| SinkClosed)
+                tx.blocking_send((original.clone(), page))
+                    .map_err(|_| SinkClosed)
             })
         });
 
-        // Pages finish out of order. Keep the original index until the
-        // response merge assigns page numbers in input order.
         let base_ctx = ctx.clone();
         let model = request.model.clone();
         let flow_depth = request.flow_depth;
-        let page_stream = futures::stream::unfold(rx, |mut rx| async move {
-            rx.recv().await.map(|page| (page, rx))
-        });
-        let mut indexed: Vec<(u32, Result<DocumentParseResponse, ExecutorError>)> = page_stream
-            .map(|page| {
-                let mut page_ctx = base_ctx.clone();
-                let model = model.clone();
-                async move {
-                    let page_request = DocumentParseRequest {
-                        model,
-                        image_bytes: page.png,
-                        mime: "image/png".to_string(),
-                        flow_depth,
-                    };
-                    // `Box::pin` - rekurencyjna async fn (execute_documents wołane
-                    // z execute_documents_pdf); bez tego typ future byłby
-                    // nieskończenie zagnieżdżony.
-                    let res = Box::pin(self.execute_documents(page_request, &mut page_ctx)).await;
-                    (page.index, res)
-                }
-            })
-            .buffer_unordered(PARSE_PAGE_CONCURRENCY)
-            .collect()
-            .await;
-
-        // Strumień skonsumował `rx` (drop wewnątrz unfold po wyczerpaniu) →
-        // producent dostaje Closed i kończy.
-        indexed.sort_by_key(|(idx, _)| *idx);
-        let mut page_responses: Vec<DocumentParseResponse> = Vec::with_capacity(indexed.len());
-        let mut failed_pages = 0usize;
-        let mut last_page_err: Option<ExecutorError> = None;
-        for (_idx, res) in indexed {
-            match res {
-                Ok(resp) => page_responses.push(resp),
-                Err(e) => {
-                    // Tolerancja per-strona: pojedyncza felerna strona (np. bug
-                    // postprocessingu modelu parse na konkretnym layoutcie, albo
-                    // chwilowy błąd backendu) NIE może ubić całego wielostronicowego
-                    // dokumentu. Logujemy i pomijamy; dokument fail-uje TYLKO gdy
-                    // ŻADNA strona się nie sparsowała (sprawdzenie niżej).
-                    failed_pages += 1;
-                    tracing::warn!(
-                        error = %e,
-                        failed_pages,
-                        "document parse: strona nie sparsowana, pomijam (tolerancja per-strona)"
-                    );
-                    last_page_err = Some(e);
-                }
+        let pages = document::read_pages(rx, PARSE_PAGE_CONCURRENCY, |(original, page)| {
+            let mut page_ctx = base_ctx.clone();
+            // Under one operation the pages would count as retries of one call.
+            page_ctx.operation_id = id();
+            let model = model.clone();
+            async move {
+                let picture = digest(&page.png);
+                page_ctx.lineage.pages.add(&original, page.index, picture);
+                let page_request = DocumentParseRequest {
+                    model,
+                    image_bytes: page.png,
+                    mime: "image/png".to_string(),
+                    flow_depth,
+                };
+                // `Box::pin` - rekurencyjna async fn (execute_documents wołane
+                // z execute_documents_pdf); bez tego typ future byłby
+                // nieskończenie zagnieżdżony.
+                let res = Box::pin(self.execute_documents(page_request, &mut page_ctx)).await;
+                (page.index, res)
             }
-        }
+        })
+        .await?;
 
-        let rasterize_result = producer
+        producer
             .await
-            .map_err(|e| ExecutorError::Internal(format!("rasterize join: {e}")))?;
+            .map_err(|e| ExecutorError::Internal(format!("rasterize join: {e}")))?
+            .map_err(|e| ExecutorError::Internal(format!("PDF rasterize: {e}")))?;
 
-        let page_count =
-            rasterize_result.map_err(|e| ExecutorError::Internal(format!("PDF rasterize: {e}")))?;
-
-        // Dokument fail-uje TYLKO gdy żadna strona się nie sparsowała. Gdy choć
-        // jedna przeszła, scalamy co mamy - felerne strony zostały pominięte
-        // (raportujemy ile), zamiast tracić cały dokument przez jedną stronę.
-        if page_responses.is_empty() {
-            if let Some(e) = last_page_err {
-                return Err(e);
-            }
-            return Err(ExecutorError::Internal(
-                "PDF has no renderable pages".into(),
-            ));
-        }
-        if failed_pages > 0 {
-            tracing::warn!(
-                failed_pages,
-                ok_pages = page_responses.len(),
-                page_count,
-                "document parse: dokument ukończony z pominiętymi stronami"
-            );
-        }
-
-        Ok(document::merge_page_responses(page_responses))
-    }
-
-    /// Per-target document-parse dispatch. Serwer obsługuje parsowanie przez
-    /// zdalny serwis vision (HTTP `POST /parse`); QUIC sidecar nie ma jeszcze
-    /// wpiętego kanału obrazu, a embedded (telefon, Burn) to gniazdo na
-    /// przyszłość - oba zwracają błąd, więc failover schodzi na zdalny backend
-    /// zamiast blokować architekturę. Flow-target wykonuje documents-surface flow.
-    ///
-    /// Not yet wired to `execute_documents` - `docs/RAG_INGEST_FLOW_PLAN.md`
-    /// (Sekwencja implementacji, krok 3: typed `/v1/infer` detektorów +
-    /// mesh-forward sender) reuses this per-target dispatch once that step
-    /// lands; until then it is exercised only by its own unit tests below.
-    #[allow(dead_code)]
-    async fn dispatch_documents_blocking(
-        &self,
-        target: &ResolvedExecutionTarget,
-        mut request: DocumentParseRequest,
-        ctx: &mut ExecutionContext,
-    ) -> Result<DocumentParseResponse, ExecutorError> {
-        let _slot = Self::embedded_slot(target).await?;
-        self.ensure_resident(target).await?;
-        if let ResolvedExecutionTarget::Local { model_name, .. } = target {
-            if request.model != *model_name {
-                request.model = model_name.clone();
-            }
-        }
-
-        match target {
-            ResolvedExecutionTarget::Local { handle, .. } => match handle {
-                // Embedded parser dokumentów (PaddleOCR-VL MLX na macOS/iOS,
-                // zarejestrowany przez deploy `paddle-ocr-mlx`). Gdy brak
-                // zarejestrowanego parsera → Internal (nie abort), żeby pętla
-                // failover zeszła na zdalny serwis.
-                BackendHandle::Embedded { .. } => match crate::vision::get_document_parser() {
-                    Some(parser) => {
-                        let img = request.image_bytes.clone();
-                        let mime = request.mime.clone();
-                        // MLX liczy synchronicznie - poza tokio worker poolem.
-                        let markdown =
-                            tokio::task::spawn_blocking(move || parser.parse(&img, &mime))
-                                .await
-                                .map_err(|e| {
-                                    ExecutorError::Internal(format!("paddle parse task: {e}"))
-                                })?
-                                .map_err(|e| ExecutorError::Internal(e.to_string()))?;
-                        Ok(DocumentParseResponse {
-                            markdown,
-                            blocks: Vec::new(),
-                            usage: None,
-                        })
-                    }
-                    None => Err(ExecutorError::Internal(
-                        "embedded document parse: brak zarejestrowanego DocumentParser".into(),
-                    )),
-                },
-                BackendHandle::Http(client) => client
-                    .parse_document(&request.model, &request.image_bytes, &request.mime)
-                    .await
-                    .map_err(|e| call_failed("", e)),
-                // Obraz przez QUIC nie ma jeszcze wpiętego payloadu - odkładamy
-                // do follow-up. Internal, żeby failover spróbował HTTP/Flow.
-                BackendHandle::Quic(_) => {
-                    Err(ExecutorError::Internal("documents over QUIC TBD".into()))
-                }
-            },
-            // Mesh-forward obrazu (cross-node parse) to osobny slice - na razie
-            // pending cutover, jak rerank.
-            ResolvedExecutionTarget::MeshForward { .. } => {
-                Err(ExecutorError::TransportPendingCutover("mesh_forward"))
-            }
-            ResolvedExecutionTarget::Flow {
-                flow_id,
-                published_name: _,
-            } => {
-                refuse_flow_target_as_service_account(ctx)?;
-                let dispatcher = self
-                    .flow_dispatcher
-                    .as_ref()
-                    .ok_or(ExecutorError::FlowDispatcherUnavailable)?;
-                ctx.enter_flow(flow_id)
-                    .map_err(|e| ExecutorError::Internal(format!("flow recursion limit: {}", e)))?;
-                let blobs = dispatcher.blobs();
-                let (initial, mut meta) = match document_request_to_initial_envelope(
-                    &request,
-                    ctx.user.clone(),
-                    ctx.origin,
-                    ctx.actor.clone(),
-                    blobs,
-                )
-                .await
-                {
-                    Ok(seed) => seed,
-                    Err(e) => {
-                        ctx.leave_flow();
-                        return Err(ExecutorError::Internal(e.to_string()));
-                    }
-                };
-                // RAG E1.2: re-wejście w flow dziedziczy bieżącą głębokość (po
-                // `enter_flow`), żeby self-referencyjny parse-flow narastał przez
-                // `subflow_depth` zamiast resetować się do 0.
-                meta.flow_depth = ctx.flow_stack.len() as u8;
-                // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
-                ctx.bind_flow(&mut meta);
-                // Obraz strony wrzucony do BlobStore MUSI być skasowany po
-                // zakończeniu flow (także przy błędzie) - `put` ląduje w trwałym
-                // store (`CompositeBlobStore`), więc bez jawnego `delete` częste
-                // parse-as-flow zostawia osierocone obrazy do grubego GC.
-                let page_blob_ref = match &initial.payload {
-                    crate::flow_engine::envelope::FlowValue::Image { blob_ref, .. } => {
-                        Some(blob_ref.clone())
-                    }
-                    _ => None,
-                };
-                let dispatch_result = dispatcher
-                    .dispatch_by_flow_id(flow_id.clone(), initial, meta)
-                    .await;
-                ctx.leave_flow();
-                if let Some(blob_ref) = page_blob_ref {
-                    if let Err(e) = dispatcher.blobs().delete(&blob_ref).await {
-                        tracing::warn!(error = %e, "document parse: failed to delete page blob after flow");
-                    }
-                }
-                let outcome = dispatch_result.map_err(ExecutorError::from_dispatch)?;
-                flow_outcome_to_document_response(outcome)
-            }
-        }
+        Ok(document::merge_page_responses(pages))
     }
 
     // =========================================================================
@@ -3161,11 +3259,9 @@ impl ModelRuntimeExecutor {
                     };
                     let mut local = request.clone();
                     local.model = model_name.clone();
-                    return client
-                        .stream_voxcpm(&local)
-                        .await
-                        .map(TtsOutput::Pcm)
-                        .map_err(|e| call_failed("VoxCPM2 stream", e));
+                    let (local,access)=super::protection::prepare(self.db.as_ref(),self.resolver.local_node_id(),&target,ctx,local).await?;
+                    let stream=client.stream_voxcpm(&local).await.map_err(|e| call_failed("VoxCPM2 stream",e));
+                    return access.pcm(stream).map(TtsOutput::Pcm);
                 }
                 self.dispatch_tts_blocking(&target, request.clone(), ctx)
                     .await
@@ -3237,8 +3333,33 @@ impl ModelRuntimeExecutor {
         ctx: &mut ExecutionContext,
     ) -> Result<TtsExecutionResult, ExecutorError> {
         let _slot = Self::embedded_slot(target).await?;
-        use tentaflow_protocol::*;
+        if let ResolvedExecutionTarget::Local{model_name,handle:BackendHandle::Embedded{engine_id,..},..}=target {
+            self.ensure_resident(target).await?;
+            let repo=resolve_embedded_tts_repo(engine_id,model_name);
+            crate::tts::ensure_embedded_engine_loaded(engine_id,&repo,Some(model_name.as_str())).await
+                .map_err(|_|ExecutorError::Protection("speech_model_unavailable"))?;
+            // Speech-specific rules can insert words, so they run before the last content check.
+            let db=self.db.clone().ok_or(ExecutorError::Protection("evidence_unavailable"))?;
+            let language=request.language.clone();
+            let raw=std::mem::take(&mut request.input);
+            request.input=tokio::task::spawn_blocking(move ||crate::tts::clean_cache::clean(&raw, language.as_deref(), &db))
+                .await.map_err(|_|ExecutorError::Protection("speech_rules_unavailable"))?;
+        }
+        let (request, access) = super::protection::prepare(
+            self.db.as_ref(), self.resolver.local_node_id(), target, ctx, request,
+        ).await?;
+        let result = self.send_speech(&access, target, request, ctx).await;
+        access.finish(result)
+    }
 
+    async fn send_speech(
+        &self,
+        access: &super::protection::Access,
+        target: &ResolvedExecutionTarget,
+        mut request: TTSRequest,
+        ctx: &mut ExecutionContext,
+    ) -> Result<TtsExecutionResult, ExecutorError> {
+        use tentaflow_protocol::*;
         if let ResolvedExecutionTarget::Local { model_name, .. } = target {
             if request.model != *model_name {
                 request.model = model_name.clone();
@@ -3249,7 +3370,6 @@ impl ModelRuntimeExecutor {
             ResolvedExecutionTarget::Local { handle, .. } => match handle {
                 BackendHandle::Embedded {
                     engine_id,
-                    model_name,
                     ..
                 } => {
                     // Codex R3b.3 H2: embedded engines always emit WAV
@@ -3268,72 +3388,11 @@ impl ModelRuntimeExecutor {
                         }
                     }
                     // Codex R3b.3 H1: lookup by `engine_id` (manifest engine.id,
-                    // e.g. "apple-tts") - `model_name` like "zosia-pl" is the
-                    // voice preset and would miss the manager registration.
+                    // e.g. "apple-tts") plus the service model, which names
+                    // the voice of an Apple service ("zosia-pl").
                     let engine_id_owned = engine_id.clone();
-                    let model_name_owned = model_name.clone();
-
-                    // Lazy-load + memory guard: dla unpinned embedded TTS zaladuj
-                    // przez residency (evict innych rezydentnych + tracking +
-                    // idle-unload). Best-effort - przy bledzie self-heal blok
-                    // ponizej i tak zaladuje (zero regresji). Pinned / brak
-                    // residency → no-op.
-                    // Bind clone do zmiennej PRZED await - inaczej temporary
-                    // guard parking_lot (`*mut`, !Send) zylby przez await
-                    // (if-let temporary lifetime) i future przestawalby byc Send.
-                    let tts_residency = self.model_residency.read().clone();
-                    if let Some(res) = tts_residency {
-                        if let Err(e) = res.ensure_loaded(&model_name_owned).await {
-                            tracing::warn!(
-                                "TTS residency ensure_loaded '{}': {}",
-                                model_name_owned,
-                                e
-                            );
-                        }
-                    }
-
-                    // Self-heal: po restarcie procesu `TtsManager` startuje pusty
-                    // mimo `status=running` uslugi (deploy laduje przy prepare,
-                    // nie ma boot-reloadu). Leniwie laduje + rejestruje silnik
-                    // zanim siegniemy po `synthesize`, zeby nie zwracac "engine
-                    // nie zarejestrowany".
-                    if !crate::tts::shared_tts_manager()
-                        .read()
-                        .await
-                        .has(&engine_id_owned)
-                    {
-                        let repo = resolve_embedded_tts_repo(&engine_id_owned, &model_name_owned);
-                        crate::tts::ensure_embedded_engine_loaded(
-                            &engine_id_owned,
-                            &repo,
-                            Some(model_name_owned.as_str()),
-                        )
-                        .await
-                        .map_err(|e| {
-                            ExecutorError::Internal(format!("embedded TTS load: {e:#}"))
-                        })?;
-                    }
-                    // Czysci tekst przed synteza: substytucja z `tts_cleaning_rules`
-                    // (cache) + strip emoji/punktuacji. Robione TU (nie w
-                    // node `tts_clean`) zeby kazda synteza TTS we flow czyscila
-                    // - niezaleznie czy flow ma osobny node tts_clean. Galaz
-                    // tekstu (odpowiedz) idzie inna sciezka i NIE jest czyszczona.
-                    let text = {
-                        let raw = request.input.clone();
-                        match &self.db {
-                            Some(db) => {
-                                let db = db.clone();
-                                let raw_fallback = raw.clone();
-                                let language = request.language.clone();
-                                tokio::task::spawn_blocking(move || {
-                                    crate::tts::clean_cache::clean(&raw, language.as_deref(), &db)
-                                })
-                                .await
-                                .unwrap_or(raw_fallback)
-                            }
-                            None => raw,
-                        }
-                    };
+                    let model = request.model.clone();
+                    let text = crate::tts::clean_cache::spoken(&request.input);
                     let speed = request.speed.unwrap_or(1.0);
                     // Multilingual silniki (Supertonic) potrzebuja jezyka z
                     // requestu (per-user trafia do `TTSRequest.language` przez
@@ -3348,14 +3407,12 @@ impl ModelRuntimeExecutor {
                         tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<f32>, u32)> {
                             let mgr = crate::tts::shared_tts_manager();
                             let guard = mgr.blocking_read();
-                            // Some embedded engines (apple-tts) honour
-                            // per-voice presets through `speaker_id`; pre-R3b
-                            // legacy passes 0 and lets the engine decide. We
-                            // mirror that - voice/preset selection by name
-                            // happens inside the engine via `engine_id`.
-                            let _ = model_name_owned;
+                            // The voice is chosen by name (`voice`, the service
+                            // model); `speaker_id` only numbers the speakers of
+                            // a multi-speaker VITS voice.
                             let out = guard.synthesize(
                                 &engine_id_owned,
+                                &model,
                                 crate::tts::SynthesizeParams {
                                     text,
                                     speaker_id: 0,
@@ -3462,7 +3519,7 @@ impl ModelRuntimeExecutor {
                     metadata: None,
                     session_id: None,
                 };
-                let response = self.forward_via_mesh(node_id, model_request, ctx).await?;
+                let response = self.forward_via_mesh(access, node_id, model_request, ctx).await?;
                 match response.result {
                     ModelResult::Audio(audio_result) => match audio_result.data {
                         AudioResultData::Audio(bytes) => Ok(TtsExecutionResult { bytes, format }),
@@ -3509,25 +3566,40 @@ impl ModelRuntimeExecutor {
     // R3b.5 - STT dispatch (thin delegate to SttRuntime)
     // =========================================================================
 
-    /// STT delegate. Resolver wybiera service po modelu (`build_stt_resolve_request`):
-    /// * `Local{service_id}` → `transcribe_for_service(service_id)` -
-    ///   wybiera per-service backend (Http dla python-bundle wrapperow,
-    ///   Local dla embedded whisper).
-    /// * `MeshForward{node_id, service_id}` → forward STT request przez
-    ///   QUIC/iroh do peera. Aktualnie nie wspierane wprost na poziomie
-    ///   Executor (mesh STT forward czeka na refactor mesh inference proxy);
-    ///   wracamy `SttBackend("mesh forward not implemented")`
-    ///   zeby request padal czytelnie zamiast cicho lokalnym whisperem.
-    /// * `Flow` → wracamy clean failure (flow STT idzie przez flow_engine
-    ///   adapter, nie executor).
-    /// Resolver error (UnknownModel/CapabilityUnsupported/NoLiveInstance) padamy
-    /// `SttBackend(error)` zeby user zobaczyl klarowny blad.
-    /// Gdy `model` jest pusty / brak kandydatow → `SttRuntime::transcribe`
-    /// wybiera sposrod zarejestrowanych lokalnych uslug STT (brak → typed
-    /// `SttServiceUnavailable`).
-    // TODO Chunk 2b: TTS/STT metrics need usage/duration plumbing (audio_ms,
-    // transcript tokens) before they can feed `model_metrics_rollup`.
-    ///
+    /// The exact selected backend is kept alive through authorization and dispatch.
+    async fn transcribe_local(
+        &self, runtime:&crate::services::stt::SttRuntime, requested:Option<(i64,String)>,
+        mut request:TranscriptionRequest,ctx:&ExecutionContext,
+    )->Result<TranscriptionResponse,ExecutorError>{
+        let (service_id,selected)=runtime.select(requested.as_ref().map(|s|s.0)).await.map_err(stt_runtime_error)?;
+        let db=self.db.as_ref().ok_or(ExecutorError::Protection("evidence_unavailable"))?;
+        let (model,engine)={
+            let conn=db.read().map_err(|_|ExecutorError::Protection("evidence_unavailable"))?;
+            let row=crate::services_repo::services::get(&conn,service_id)
+                .map_err(|_|ExecutorError::Protection("evidence_unavailable"))?.ok_or(ExecutorError::SttServiceUnavailable)?;
+            let model=if let Some((_,model))=requested {model} else {
+                let models=crate::services_repo::models::list_for_service(&conn,service_id)
+                    .map_err(|_|ExecutorError::Protection("evidence_unavailable"))?;
+                let mut defaults=models.iter().filter(|m|m.is_default||models.len()==1);
+                let name=defaults.next().ok_or(ExecutorError::Protection("model_version_required"))?.model_name.clone();
+                if defaults.next().is_some(){return Err(ExecutorError::Protection("ambiguous_model"));}
+                name
+            };
+            (model,row.engine_id)
+        };
+        let node=self.resolver.local_node_id();
+        let handle=match &selected {
+            crate::services::stt::SttBackend::Embedded=>BackendHandle::Embedded{
+                node_id:node.clone(),model_name:model.clone(),engine_id:engine,
+            },
+            crate::services::stt::SttBackend::Http(client)=>BackendHandle::Http(client.clone()),
+        };
+        request.model=model.clone();
+        let target=ResolvedExecutionTarget::Local{model_name:model,service_id,handle};
+        let (request,access)=super::protection::prepare(self.db.as_ref(),node,&target,ctx,request).await?;
+        access.finish(runtime.run(selected,request).await.map_err(stt_runtime_error))
+    }
+
     /// Meeting playback depends on the words the recognizer heard. A global
     /// replacement must never introduce a wake word into a meeting turn.
     pub async fn execute_stt(
@@ -3556,7 +3628,6 @@ impl ModelRuntimeExecutor {
         request: TranscriptionRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<TranscriptionResponse, ExecutorError> {
-        use tentaflow_protocol::*;
 
         let runtime = self
             .stt_runtime
@@ -3567,7 +3638,7 @@ impl ModelRuntimeExecutor {
         // Empty model (handler `/v1/audio/transcriptions` without `model`):
         // any registered local STT service.
         if request.model.trim().is_empty() && !ctx.exact_model {
-            return runtime.transcribe(request).await.map_err(stt_runtime_error);
+            return self.transcribe_local(&runtime,None,request,ctx).await;
         }
         // A caller that named its model (dictation through an addon's alias)
         // is served by that model's own targets or refused, never by
@@ -3586,25 +3657,7 @@ impl ModelRuntimeExecutor {
                 ..
             })
             | Err(crate::services::runtime::resolver::ResolveError::NoLiveInstance(_)) => {
-                // The model matched no STT service in the catalog (legacy
-                // clients send "whisper-1") → any registered local STT service.
-                // The error must name the model so a mismatch between the node
-                // config and the deployed service is visible.
-                let model = request.model.clone();
-                tracing::warn!(
-                    requested_model = %model,
-                    "STT: model did not resolve to a catalog service - using a registered local STT service"
-                );
-                return runtime
-                    .transcribe(request)
-                    .await
-                    .map_err(|e| match stt_runtime_error(e) {
-                        ExecutorError::SttBackend(msg) => ExecutorError::SttBackend(format!(
-                            "STT model '{model}' matches no running STT service in the catalog; \
-                         local STT service: {msg}"
-                        )),
-                        other => other,
-                    });
+                return self.transcribe_local(&runtime,None,request,ctx).await;
             }
             Err(e) => return Err(ExecutorError::SttBackend(format!("resolver: {}", e))),
         };
@@ -3614,18 +3667,8 @@ impl ModelRuntimeExecutor {
         if ranked.is_empty() && ctx.exact_model {
             return Err(exact("has no executable candidate"));
         }
-        if ranked.is_empty() {
-            let model = request.model.clone();
-            return runtime
-                .transcribe(request)
-                .await
-                .map_err(|e| match stt_runtime_error(e) {
-                    ExecutorError::SttBackend(msg) => ExecutorError::SttBackend(format!(
-                        "STT model '{model}' resolved but has no executable candidate; \
-                     local STT service: {msg}"
-                    )),
-                    other => other,
-                });
+        if ranked.is_empty(){
+            return self.transcribe_local(&runtime,None,request,ctx).await;
         }
 
         for target in ranked {
@@ -3655,94 +3698,16 @@ impl ModelRuntimeExecutor {
                             tracing::warn!("STT residency ensure_loaded '{}': {}", model_name, e);
                         }
                     }
-                    // The backend serves the catalog model id, not the alias
-                    // the caller named.
-                    let mut request = request;
-                    request.model = model_name;
-                    return runtime
-                        .transcribe_for_service(service_id, request)
-                        .await
-                        .map_err(stt_runtime_error);
+                    return self.transcribe_local(&runtime,Some((service_id,model_name)),request,ctx).await;
                 }
-                ResolvedExecutionTarget::MeshForward {
-                    node_id,
-                    service_id,
-                    model_name,
-                } => {
-                    // Usługa "mesh" wskazująca na NASZ własny node (albo gdy mesh
-                    // w ogóle nie jest podłączony = single-node lokalnie) jest de
-                    // facto lokalna - odpalamy ją przez service zamiast forwardować
-                    // sam do siebie po mesh.
-                    let is_local = match self.mesh_manager.read().clone() {
-                        Some(m) => m.node_id() == node_id,
-                        None => true,
-                    };
-                    if is_local {
-                        let mut request = request;
-                        request.model = model_name;
-                        return runtime
-                            .transcribe_for_service(service_id, request)
-                            .await
-                            .map_err(stt_runtime_error);
+                ResolvedExecutionTarget::MeshForward{node_id,service_id,model_name}=>{
+                    if node_id==self.resolver.local_node_id(){
+                        return self.transcribe_local(&runtime,Some((service_id,model_name)),request,ctx).await;
                     }
-                    let model_request = ModelRequest {
-                        request_id: uuid::Uuid::new_v4().to_string(),
-                        payload: ModelPayload::Audio(AudioPayload {
-                            operation: AudioOperation::STT {
-                                model: model_name.clone(),
-                                audio_data: request.file.to_vec(),
-                                language: request.language.clone(),
-                                response_format: request.response_format.clone(),
-                                prompt: request.prompt.clone(),
-                                temperature: None,
-                                timestamp_granularities: None,
-                                no_speech_threshold: None,
-                                avg_logprob_threshold: None,
-                                compression_ratio_threshold: None,
-                                extra_params: None,
-                                exact_model: ctx.exact_model,
-                            },
-                        }),
-                        stream: false,
-                        metadata: None,
-                        session_id: None,
-                    };
-                    let response = self.forward_via_mesh(&node_id, model_request, ctx).await?;
-                    return match response.result {
-                        ModelResult::Audio(audio_result) => match audio_result.data {
-                            AudioResultData::Text(text) => Ok(TranscriptionResponse {
-                                text,
-                                task: None,
-                                language: request.language.clone(),
-                                duration: None,
-                                segments: None,
-                                speakers: None,
-                            }),
-                            AudioResultData::Detailed {
-                                text,
-                                language,
-                                duration,
-                                ..
-                            } => Ok(TranscriptionResponse {
-                                text,
-                                task: None,
-                                language: Some(language),
-                                duration: Some(duration),
-                                segments: None,
-                                speakers: None,
-                            }),
-                            _ => Err(ExecutorError::SttBackend(
-                                "mesh STT returned non-text result".into(),
-                            )),
-                        },
-                        ModelResult::Error(err) => Err(ExecutorError::SttBackend(format!(
-                            "mesh STT error: {}",
-                            err.message
-                        ))),
-                        _ => Err(ExecutorError::SttBackend(
-                            "mesh STT returned unexpected result type".into(),
-                        )),
-                    };
+                    // Audio is identifying and has no reversible text-only transformation.
+                    let target=ResolvedExecutionTarget::MeshForward{node_id,service_id,model_name};
+                    let (_,access)=super::protection::prepare(self.db.as_ref(),self.resolver.local_node_id(),&target,ctx,request).await?;
+                    return access.finish(Err(ExecutorError::Protection("unapproved_binary")));
                 }
                 ResolvedExecutionTarget::Flow { .. } => {
                     return Err(ExecutorError::SttBackend(
@@ -3882,6 +3847,7 @@ pub(crate) fn embeddings_request_to_initial_envelope(
         actor,
     );
     if let Some(u) = user {
+        meta.org_id = u.org_id;
         meta.user_id = Some(u.user_id);
         meta.user_role = Some(u.role);
     }
@@ -3936,6 +3902,7 @@ pub(crate) fn tts_request_to_initial_envelope(
         actor,
     );
     if let Some(u) = user {
+        meta.org_id = u.org_id;
         meta.user_id = Some(u.user_id);
         meta.user_role = Some(u.role);
     }
@@ -4314,6 +4281,7 @@ pub(crate) fn rerank_request_to_initial_envelope(
         actor,
     );
     if let Some(u) = user {
+        meta.org_id = u.org_id;
         meta.user_id = Some(u.user_id);
         meta.user_role = Some(u.role);
     }
@@ -4356,47 +4324,6 @@ pub(crate) fn flow_outcome_to_rerank_response(
     Ok(RerankResponse { results })
 }
 
-/// RAG E1.2 - buduje seed envelope + meta dla document-parse-as-flow path.
-/// Obraz (binarny, potencjalnie duży) ląduje w BlobStore jak audio w STT -
-/// payload nosi sentinel `FlowValue::Image{blob_ref}`, adapter parsera pobiera
-/// bajty z `ctx.blobs.get(&blob_ref)`. Nazwa modelu ląduje w `envelope.meta`.
-pub(crate) async fn document_request_to_initial_envelope(
-    request: &DocumentParseRequest,
-    user: Option<crate::auth::acl::UserContext>,
-    origin: crate::flow_engine::dispatcher::FlowOrigin,
-    actor: crate::flow_engine::dispatcher::FlowActor,
-    blobs: std::sync::Arc<dyn crate::flow_engine::blob_store::BlobStore>,
-) -> anyhow::Result<(
-    crate::flow_engine::envelope::FlowEnvelope,
-    crate::flow_engine::dispatcher::FlowRequestMeta,
-)> {
-    use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
-    let blob_ref = blobs
-        .put(request.image_bytes.clone(), &request.mime)
-        .await
-        .map_err(|e| anyhow::anyhow!("document parse blob put: {e}"))?;
-    let mut env = FlowEnvelope::empty();
-    env.payload = FlowValue::Image {
-        blob_ref,
-        mime: request.mime.clone(),
-        dims: None,
-    };
-    env.meta.insert(
-        "parse_model".into(),
-        serde_json::Value::String(request.model.clone()),
-    );
-    let mut meta = crate::flow_engine::dispatcher::FlowRequestMeta::new(
-        uuid::Uuid::new_v4().to_string(),
-        origin,
-        actor,
-    );
-    if let Some(u) = user {
-        meta.user_id = Some(u.user_id);
-        meta.user_role = Some(u.role);
-    }
-    Ok((env, meta))
-}
-
 /// RAG Partia 3 - buduje seed envelope + meta dla ingest-as-flow path. Dokument
 /// (binarny, potencjalnie duży) ląduje w BlobStore jak obraz w parse/audio w STT:
 /// payload nosi sentinel `FlowValue::Image{blob_ref}` dla obrazów albo
@@ -4404,7 +4331,7 @@ pub(crate) async fn document_request_to_initial_envelope(
 /// parsera flow pobiera bajty z `ctx.blobs.get(&blob_ref)`. Nazwa flow ląduje w
 /// `parse_model`/`ingest_model`; `options` (collection_id, graph toggle, params)
 /// wsiąka do `envelope.meta` - to JEDYNE miejsce wstrzyknięcia opcji ingestu do
-/// core'owego flow. Wzór: `document_request_to_initial_envelope`.
+/// core'owego flow.
 pub(crate) async fn ingest_request_to_initial_envelope(
     request: &IngestRequest,
     user: Option<crate::auth::acl::UserContext>,
@@ -4447,20 +4374,57 @@ pub(crate) async fn ingest_request_to_initial_envelope(
     for (key, value) in &request.options {
         env.meta.insert(key.clone(), value.clone());
     }
+    let meta = ingest_run_meta(
+        user,
+        origin,
+        actor,
+        request.knowledge.clone(),
+        request.cancel_token.clone(),
+    );
+    Ok((env, meta))
+}
+
+/// The run of an ingest flow: who asked for it, the knowledge source it works on and its stop.
+fn ingest_run_meta(
+    user: Option<crate::auth::acl::UserContext>,
+    origin: crate::flow_engine::dispatcher::FlowOrigin,
+    actor: crate::flow_engine::dispatcher::FlowActor,
+    knowledge: Option<std::sync::Arc<crate::services::knowledge::KnowledgeScope>>,
+    cancel_token: Option<tokio_util::sync::CancellationToken>,
+) -> crate::flow_engine::dispatcher::FlowRequestMeta {
     let mut meta = crate::flow_engine::dispatcher::FlowRequestMeta::new(
         uuid::Uuid::new_v4().to_string(),
         origin,
         actor,
     );
-    meta.knowledge = request.knowledge.clone();
-    if let Some(token) = &request.cancel_token {
-        meta.cancel_token = token.clone();
+    meta.knowledge = knowledge;
+    if let Some(token) = cancel_token {
+        meta.cancel_token = token;
     }
     if let Some(u) = user {
+        meta.org_id = u.org_id;
         meta.user_id = Some(u.user_id);
         meta.user_role = Some(u.role);
     }
-    Ok((env, meta))
+    meta
+}
+
+/// Ties the run of an ingest flow to the call `ctx` stands for, its evidence included.
+fn bind_ingest_run(
+    ctx: &ExecutionContext,
+    meta: &mut crate::flow_engine::dispatcher::FlowRequestMeta,
+) {
+    // Depth counts the flows ABOVE this one: an ingest a caller started
+    // directly is a top-level run (0), one reached from inside another
+    // flow keeps growing the recursion guard.
+    meta.flow_depth = (ctx.flow_stack.len() as u8).saturating_sub(1);
+    ctx.bind_flow(meta);
+    // A top-level ingest (a project job, an addon call) is a run of its
+    // own on the Events log: every block's timing, input and output. A
+    // nested one belongs to the run of the flow that reached it.
+    if meta.flow_depth == 0 && !ctx.nested_in_run {
+        meta.record_to_event_log();
+    }
 }
 
 /// RAG Partia 3 - konwertuje `FlowExecutionOutcome` (ingest-as-flow) na
@@ -4520,114 +4484,12 @@ pub(crate) fn flow_outcome_to_ingest_response(
     // wektorów (niespójność). Addon czyta teksty chunków z przestrzeni wektorowej
     // `passages` po `doc_id` (to samo źródło prawdy co cleanup/delete) - graf nie
     // potrzebuje ich z odpowiedzi.
-    let dense_rewritten = json
-        .get("dense_rewritten")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
     Ok(IngestResponse {
         markdown,
         chunks,
         page_count,
         tentagraf_error,
-        dense_rewritten,
     })
-}
-
-/// RAG E1.2 - konwertuje `FlowExecutionOutcome` (parse-as-flow) na
-/// `DocumentParseResponse`. Flow output to `Json{markdown, blocks:[{...}]}` -
-/// czytamy markdown i bloki tak jak z serwisu HTTP. Brakujące `confidence`
-/// dekoduje się do `None`, brakujące `page` do 0.
-pub(crate) fn flow_outcome_to_document_response(
-    outcome: crate::flow_engine::envelope::FlowExecutionOutcome,
-) -> Result<DocumentParseResponse, ExecutorError> {
-    use crate::flow_engine::envelope::FlowValue;
-    let json = match &outcome.final_envelope.payload {
-        FlowValue::Json(v) => v.clone(),
-        _ => {
-            return Err(ExecutorError::Internal(
-                "document parse flow returned no Json payload".into(),
-            ))
-        }
-    };
-    let markdown = json
-        .get("markdown")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let blocks = parse_blocks_json(json.get("blocks"));
-    Ok(DocumentParseResponse {
-        markdown,
-        blocks,
-        usage: None,
-    })
-}
-
-/// Wspólny parser bloków z `serde_json` (używany przez ścieżkę HTTP serwisu i
-/// flow-target). Blok bez wymaganych pól (`class`/`text` jako string), ze złym
-/// `bbox` (musi być tablicą dokładnie 4 liczb) lub z `page` poza zakresem u32
-/// jest POMIJANY - nie wchodzi do wyniku jako pusty/uszkodzony wpis. Tolerancja
-/// per-blok: jeden zły blok nie wywala całej odpowiedzi.
-pub(crate) fn parse_blocks_json(blocks: Option<&serde_json::Value>) -> Vec<DocBlock> {
-    let Some(arr) = blocks.and_then(|b| b.as_array()) else {
-        return Vec::new();
-    };
-    let mut out = Vec::with_capacity(arr.len());
-    for entry in arr {
-        // Pola wymagane: `class` i `text` MUSZĄ być stringami. Brak/zły typ →
-        // pomiń cały blok (nie wpychaj pustego - to cicha korupcja wyniku).
-        let Some(class) = entry.get("class").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        let Some(text) = entry.get("text").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        // `bbox` musi być tablicą DOKŁADNIE 4 liczb - inaczej pomiń blok
-        // zamiast zerować/ucinać współrzędne.
-        let Some(bbox_arr) = entry.get("bbox").and_then(|v| v.as_array()) else {
-            continue;
-        };
-        if bbox_arr.len() != 4 {
-            continue;
-        }
-        let mut bbox = [0.0f32; 4];
-        let mut bbox_ok = true;
-        for (slot, raw) in bbox.iter_mut().zip(bbox_arr.iter()) {
-            match raw.as_f64() {
-                Some(n) => *slot = n as f32,
-                None => {
-                    bbox_ok = false;
-                    break;
-                }
-            }
-        }
-        if !bbox_ok {
-            continue;
-        }
-        // `page`: u64 → u32 przez try_from (zła/za duża wartość → pomiń blok,
-        // NIE owijaj `as u32`). Brak pola dekoduje do 0 (pojedynczy obraz).
-        let page = match entry.get("page") {
-            Some(v) => match v.as_u64() {
-                Some(p) => match u32::try_from(p) {
-                    Ok(p) => p,
-                    Err(_) => continue,
-                },
-                None => continue,
-            },
-            None => 0,
-        };
-        let confidence = entry
-            .get("confidence")
-            .and_then(|v| v.as_f64())
-            .map(|c| c as f32);
-        out.push(DocBlock {
-            page,
-            class: class.to_string(),
-            bbox,
-            text: text.to_string(),
-            confidence,
-        });
-    }
-    out
 }
 
 /// Stage 3d-0b-4: buduje seed envelope + meta dla STT-as-flow path.
@@ -4689,6 +4551,7 @@ pub(crate) async fn stt_request_to_initial_envelope(
         actor,
     );
     if let Some(u) = user {
+        meta.org_id = u.org_id;
         meta.user_id = Some(u.user_id);
         meta.user_role = Some(u.role);
     }
@@ -5414,10 +5277,6 @@ mod tests {
     // RAG C2: per-target `dispatch_rerank_blocking` tests. Embedded has no
     // reranking surface (chain moves on); MeshForward defers to pending
     // cutover; Flow without a dispatcher surfaces the typed error.
-
-    // RAG E1.2: per-target `dispatch_documents_blocking` tests. Embedded jest
-    // gniazdem (Internal → chain moves on, NIE crash); MeshForward defers do
-    // pending cutover; Flow bez dispatchera surface'uje typed error.
 
     // FAZA 2: per-target `dispatch_camera_cv` tests. Embedded dispatchuje po
     // `engine_id` (nieznany silnik → Internal, chain idzie dalej); HTTP jest

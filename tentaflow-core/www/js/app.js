@@ -23,9 +23,10 @@ import * as UpdateOverlay from '/js/modules/update-overlay.js';
 import * as SystemEvents from '/js/modules/system-events.js';
 import { sidebarShell } from '/js/lib/sidebar-shell.js';
 import { entryLayout, trackAppList } from '/js/lib/addon-workspace.js';
-import { registerPaletteProvider, clearPaletteScope, PLATFORM_SCOPE } from '/js/lib/palette-registry.js';
+import { registerPaletteProvider, PLATFORM_SCOPE } from '/js/lib/palette-registry.js';
 import { installFoldTable, foldTableInstalled } from '/js/sdk-runtime/collection-query.js';
 import { initTransport } from '/js/protocol/api-binary-shim.js';
+import { startOver } from '/js/lib/start-over.js';
 
 import LoginScreen from '/js/modules/login.js';
 import DashboardScreen from '/js/modules/dashboard.js';
@@ -47,6 +48,9 @@ import OrganizationsScreen from '/js/modules/organizations.js';
 import SettingsScreen from '/js/modules/settings.js';
 import AuditScreen from '/js/modules/audit.js';
 import EventsScreen from '/js/modules/events.js';
+import { ProtectionScreen, DataCatalogScreen, availableSections } from '/js/modules/governance/index.js';
+import { permission } from '/js/modules/governance/api.js';
+import { whileShown } from '/js/lib/session-rights.js';
 import AddonsScreen from '/js/modules/addons.js';
 import AddonAppScreen from '/js/modules/addon-app.js';
 import MyAccountsScreen from '/js/modules/my-accounts.js';
@@ -162,10 +166,11 @@ const ADMIN_NAV = [
       { id: 'organizations', labelKey: 'nav.organizations', icon: 'globe' },
       { id: 'access-keys', labelKey: 'nav.access_keys', icon: 'key' },
       { id: 'audit', labelKey: 'nav.audit', icon: 'audit' },
+      { id: 'data-protection', labelKey: 'governance.protection', icon: 'shield', userVisible: true, visible: (me) => availableSections(me).length > 0 },
+      { id: 'data-catalog', labelKey: 'governance.catalog', icon: 'database', userVisible: true, visible: (me) => permission(me, 'catalog.read') },
       { id: 'events', labelKey: 'nav.events', icon: 'clock-glance', userVisible: true },
       { id: 'org-structure', labelKey: 'nav.org_structure', icon: 'sitemap', userVisible: true },
       { id: 'analytics', labelKey: 'nav.analytics', icon: 'trend' },
-      { id: 'legal', labelKey: 'nav.legal', icon: 'audit' },
       { id: 'profiling-sessions', labelKey: 'nav.profiling_sessions', icon: 'trend' },
     ],
   },
@@ -215,6 +220,15 @@ const USER_NAV = [
   },
 ];
 
+// Refusals that speak about the account itself. Any other failure says nothing about the session.
+const SESSION_REFUSED = new Set(['AuthRequired', 'PolicyDenied', 'NotFound']);
+const RESUME_RETRY_MS = 2000;
+
+// Another tab signed out or signed somebody else in.
+ApiBinary.onLifecycle((ev) => {
+  if (ev.type === 'session-ended') startOver({ keepAddress: ev.info.expired });
+});
+
 async function bootstrap() {
   await Promise.all([codecReady, I18n.init()]);
 
@@ -236,22 +250,18 @@ async function bootstrap() {
   // A token that can no longer open a socket (expired while the node was
   // unreachable) leaves nothing to retry with: back to the login screen.
   ApiBinary.onLifecycle((ev) => {
-    if (ev.type === 'auth-rejected') renderLogin();
+    if (ev.type !== 'auth-rejected') return;
+    if (Router.current()) startOver({ keepAddress: true });
+    else renderLogin();
   });
 
-  if (!ApiBinary.hasJwt()) {
-    renderLogin();
+  if (!(await resumeSession())) {
+    // The login screen is there already when the client gave the token up, and a page that starts over has no room
+    // for one.
+    if (byId('app-root') && !byId('login-form')) renderLogin();
     return;
   }
-
-  try {
-    await ApiBinary.one('authMeRequest');
-    renderApp();
-  } catch (err) {
-    console.warn('[app] JWT invalid or stale, returning to login:', err.message);
-    ApiBinary.clearSession();
-    renderLogin();
-  }
+  renderApp();
 
   // Protocol handler - gdy aplikacja jest zainstalowana jako PWA i user
   // klika link tentaflow-pair://<hex>?pin=<pin>, przegladarka otwiera nas
@@ -259,6 +269,22 @@ async function bootstrap() {
   // auto-submitem. Sesja uzytkownika musi byc zalogowana.
   handlePairDeepLink();
 
+}
+
+// Whether the stored session still stands. All tabs share it, so it is ended here only when the node refuses it,
+// never because the node did not answer; the client itself gives up a token that opens no connection.
+async function resumeSession() {
+  while (ApiBinary.hasJwt()) {
+    try {
+      await ApiBinary.one('authMeRequest');
+      return true;
+    } catch (err) {
+      console.warn('[app] session not resumed:', err.message);
+      if (SESSION_REFUSED.has(err.code)) ApiBinary.clearSession();
+      else await new Promise((resolve) => { setTimeout(resolve, RESUME_RETRY_MS); });
+    }
+  }
+  return false;
 }
 
 let serviceWorkerRegistration = null;
@@ -331,7 +357,7 @@ async function renderApp() {
   // świeżego JWT (bez ekranu logowania) `hide()` i tak nie zostaje wywołany,
   // bo kontener `.face-bg` nie istnieje - `hide()` robi wtedy no-op.
   const root = byId('app-root');
-  const me = await ApiBinary.one('authMeRequest').catch(() => null);
+  let me = await ApiBinary.one('authMeRequest').catch(() => null);
   if (me?.mustChangePassword) {
     root.innerHTML = LoginScreen.render({ passwordRotation: true });
     LoginScreen.mount({ onSuccess: () => renderApp(), passwordRotation: true, username: me.username });
@@ -370,9 +396,8 @@ async function renderApp() {
   async function logout() {
     const { confirmLogout } = await import('/js/lib/collab/logout-guard.js');
     if (!(await confirmLogout())) return;
-    clearPaletteScope(PLATFORM_SCOPE);
     ApiBinary.clearSession();
-    renderLogin();
+    startOver();
   }
 
   function paint() {
@@ -479,16 +504,29 @@ async function renderApp() {
       await I18n.setLanguage(e.target.value);
     });
 
-    paletteScreens = nav.flatMap((section) => section.items.map((it) => ({
-      id: it.id,
-      title: I18n.t(it.labelKey),
-      subtitle: I18n.t(section.headingKey),
-      icon: it.icon,
-      open: async () => {
-        if (await Router.navigate(it.id)) closeDrawer();
-      },
-    })));
-    registerPlatformPalette();
+    // Rights change while the page is open, so an entry that needs one is only
+    // hidden without it.
+    const showPermitted = () => {
+      const permitted = (it) => !it.visible || it.visible(me);
+      for (const it of nav.flatMap((section) => section.items)) {
+        root.querySelector(`.nav-item[data-view="${it.id}"]`).closest('tf-tooltip').toggleAttribute('hidden', !permitted(it));
+      }
+      paletteScreens = nav.flatMap((section) => section.items.filter(permitted).map((it) => ({
+        id: it.id,
+        title: I18n.t(it.labelKey),
+        subtitle: I18n.t(section.headingKey),
+        icon: it.icon,
+        open: async () => {
+          if (await Router.navigate(it.id)) closeDrawer();
+        },
+      })));
+      registerPlatformPalette();
+    };
+    showPermitted();
+    whileShown(root.querySelector('.app'), me, null, (next) => {
+      me = next;
+      showPermitted();
+    });
     registerPaletteProvider(PLATFORM_SCOPE, {
       id: 'commands',
       label: () => I18n.t('palette.section_commands'),
@@ -730,6 +768,8 @@ async function renderApp() {
   Router.register('settings', SettingsScreen);
   Router.register('audit', AuditScreen);
   Router.register('events', EventsScreen);
+  Router.register('data-protection', ProtectionScreen);
+  Router.register('data-catalog', DataCatalogScreen);
   Router.register('legal', LegalScreen);
   Router.register('addons', AddonsScreen);
   // Drill-down: Router.navigate('addon-app', { addonId, panelId }) z apps-home.

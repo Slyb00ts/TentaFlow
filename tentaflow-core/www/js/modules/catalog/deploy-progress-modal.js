@@ -12,7 +12,9 @@
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
-import { escapeHtml, toast } from '/js/utils.js';
+import { escapeHtml, fmtDuration, fmtMs, toast } from '/js/utils.js';
+import { engineName, methodName, stageName } from '/js/modules/catalog/deploy-labels.js';
+import '/js/components/tf-disclosure.js';
 
 // 2000 linii ≈ kilkaset kB docker buildu - dolny ogon, który przeglądarka
 // przerysowuje bez zadławienia. Starsze linie zostają w `deployments.log_tail`.
@@ -32,7 +34,7 @@ const TERMINAL_STATUSES = ['success', 'failed', 'interrupted', 'cancelled'];
 
 export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
   const win = document.createElement('tf-window');
-  win.setAttribute('title', `${I18n.t('deploy.progress_title')}: ${engineId}`);
+  win.setAttribute('title', `${I18n.t('deploy.progress_title')}: ${engineName(engineId)}`);
   win.setAttribute('buttons', 'close');
   win.setAttribute('draggable', '');
   win.setAttribute('min-width', '560');
@@ -139,7 +141,9 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
 
   function applyPhase(phase) {
     const el = phaseLabel();
-    if (el) el.textContent = phase || '';
+    if (el) el.textContent = stageName(phase) || '-';
+    const code = body.querySelector('[data-phase-code]');
+    if (code) code.textContent = phase || '-';
   }
 
   function applyStatus(status) {
@@ -151,7 +155,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
     } else {
       chip.removeAttribute('dot');
     }
-    chip.textContent = I18n.t(`deploy.status_${status}`) || status;
+    chip.textContent = I18n.t(`deploy.status_${status}`);
     chipStatus = status;
   }
 
@@ -237,15 +241,22 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
     finished = true;
     stopTimers();
     dropSubscription();
-    applyProgress(100);
     applyStatus(status || 'ended');
+    // Nothing is left to go on in the background, so only "Close" stays.
+    footer.querySelector('[data-background-btn]')?.remove();
+    // A deploy that stopped keeps the stage and the percentage it stopped at.
     if (status === 'failed' || status === 'interrupted' || status === 'cancelled') {
       showError(errorMessage);
-      toast(`${I18n.t('deploy.failed')}: ${errorMessage || ''}`, 'error');
+      toast([I18n.t('deploy.failed'), errorMessage].filter(Boolean).join(': '), 'error');
       return;
     }
+    applyProgress(100);
     if (status === 'success') {
-      appendLine(`- ${I18n.t('deploy.success')} (${durationMs || 0} ms)`, { step: true });
+      const label = phaseLabel();
+      if (label) label.textContent = I18n.t('deploy.stage.done');
+      // A deployment that had ended before the window opened comes without its duration.
+      const took = durationMs ? ` (${durationMs < 60_000 ? fmtMs(durationMs) : fmtDuration(durationMs)})` : '';
+      appendLine(`- ${I18n.t('deploy.success')}${took}`, { step: true });
       toast(I18n.t('deploy.success'), 'success');
     }
   }
@@ -263,7 +274,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
   function scheduleResubscribe() {
     if (finished || disposed || resubscribeTimer) return;
     if (resubscribeAttempt >= RESUBSCRIBE_MAX_ATTEMPTS) {
-      applyStatus('ended');
+      applyStatus('lost');
       showError(I18n.t('deploy.stream_lost'));
       return;
     }
@@ -440,16 +451,18 @@ function cleanLogLine(raw) {
 }
 
 function renderBodyInitial({ deployId, engineId, deployMethod }) {
+  const method = methodName(deployMethod);
+  const codes = [
+    ['tech_deployment', deployId],
+    ['tech_engine', engineId],
+    ['tech_method', deployMethod],
+  ].map(([key, code]) => `<dt>${escapeHtml(I18n.t(`deploy.${key}`))}</dt><dd>${escapeHtml(code || '-')}</dd>`).join('');
   return `
     <div class="deploy-progress">
       <div class="deploy-progress-head">
         <div>
-          <div class="deploy-progress-engine">${escapeHtml(engineId)}</div>
-          <div class="deploy-progress-meta">
-            <span>${escapeHtml(deployMethod)}</span>
-            <span>·</span>
-            <code>${escapeHtml(deployId)}</code>
-          </div>
+          <div class="deploy-progress-engine">${escapeHtml(engineName(engineId))}</div>
+          ${method ? `<div class="deploy-progress-meta">${escapeHtml(I18n.t('services.deploy.method'))}: ${escapeHtml(method)}</div>` : ''}
         </div>
         <tf-chip data-status-chip status="warn" dot>${escapeHtml(I18n.t('deploy.status_deploying'))}</tf-chip>
       </div>
@@ -460,8 +473,12 @@ function renderBodyInitial({ deployId, engineId, deployMethod }) {
       <div class="deploy-progress-track">
         <div class="deploy-progress-bar" data-progress-bar style="width:0%"></div>
       </div>
-      <pre class="deploy-log-box" data-log-box></pre>
+      <pre class="deploy-log-box" data-log-box tabindex="0" role="region" aria-label="${escapeHtml(I18n.t('services.btn_deploy_logs'))}"></pre>
       <div class="deploy-progress-error" data-error-box hidden></div>
+      <tf-disclosure label="${escapeHtml(I18n.t('governance.technical'))}">
+        <dl class="deploy-progress-facts">${codes}
+          <dt>${escapeHtml(I18n.t('deploy.tech_stage'))}</dt><dd data-phase-code>-</dd></dl>
+      </tf-disclosure>
     </div>
   `;
 }

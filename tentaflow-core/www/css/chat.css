@@ -60,7 +60,7 @@
 }
 .conv-grp {
   font-size: 9.5px; text-transform: uppercase; letter-spacing: .12em;
-  color: var(--text-3); font-weight: 800; padding: 12px 8px 4px;
+  color: var(--text-2); font-weight: 800; padding: 12px 8px 4px;
 }
 .conv-item {
   position: relative;
@@ -87,7 +87,7 @@
 .conv-item__meta {
   margin-top: 2px; padding-right: 30px;
   font: 400 10.5px var(--font-mono, ui-monospace, 'JetBrains Mono', monospace);
-  color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   line-height: 1.5;
 }
 .conv-live {
@@ -98,11 +98,12 @@
 /* Always visible, centred on the row: the only way to rename or delete. */
 .conv-more { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); }
 .conv-more .tf-btn.tf-btn-icon { width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; }
-.conv-empty { color: var(--text-3); font-size: 12px; padding: 12px; text-align: center; }
+.conv-empty { color: var(--text-2); font-size: 12px; padding: 12px; text-align: center; }
 .conv-foot {
   border-top: 1px solid var(--border); padding: 10px 12px;
-  font: 400 11px/1.5 var(--font-mono, ui-monospace, 'JetBrains Mono', monospace); color: var(--text-3);
+  font: 400 11px/1.5 var(--font-mono, ui-monospace, 'JetBrains Mono', monospace); color: var(--text-2);
 }
+.conv-foot p { margin: 6px 0 0; }
 .conv-scrim, .conv-opener { display: none; }
 
 /* ----- Chat column ----- */
@@ -112,6 +113,7 @@
   background: var(--bg);
   position: relative;
   overflow: hidden;
+  --chat-pill: 36px;
 }
 
 /* Exactly three equal cells: Decode, TTFT, Chat | Audio. */
@@ -146,7 +148,7 @@
 .chat-metric__k {
   display: flex; align-items: center; justify-content: center; gap: 5px;
   font-size: 9.5px; text-transform: uppercase; letter-spacing: .09em;
-  color: var(--text-3); font-weight: 700; white-space: nowrap; line-height: 1.5;
+  color: var(--text-2); font-weight: 700; white-space: nowrap; line-height: 1.5;
 }
 .chat-msg__meta tf-chip .tf-chip.tf-chip--outline.accent { background: rgba(167, 139, 250, 0.12); }
 .chat-metric__info { display: inline-flex; }
@@ -160,7 +162,7 @@
 }
 .chat-metric__v small {
   font: 600 10px var(--font-mono, ui-monospace, 'JetBrains Mono', monospace);
-  color: var(--text-3); letter-spacing: 0;
+  color: var(--text-2); letter-spacing: 0;
 }
 .chat-metric.is-decode { border-left: 0; }
 .chat-metric.is-decode .chat-metric__v { font-size: 22px; }
@@ -170,10 +172,10 @@
 }
 .chat-metric__sub {
   font: 600 10px var(--font-mono, ui-monospace, 'JetBrains Mono', monospace);
-  color: var(--text-3); white-space: nowrap; line-height: 12px;
+  color: var(--text-2); white-space: nowrap; line-height: 12px;
 }
 .chat-metric__sub:empty { display: none; }
-.chat-metric__sub b { color: var(--text-2); font-weight: 700; }
+.chat-metric__sub b { color: var(--text); font-weight: 700; }
 .chat-metric__spark {
   position: absolute; right: 14px; top: 56%; transform: translateY(-50%);
   width: 64px; height: 22px; overflow: visible;
@@ -188,7 +190,7 @@
   font: 500 11px var(--font-mono, ui-monospace, 'JetBrains Mono', monospace);
 }
 .chat-tip b + .tip-row { margin-top: 8px; }
-.chat-tip .tip-row span:first-child { color: var(--text-3); }
+.chat-tip .tip-row span:first-child { color: var(--text-2); }
 .chat-tip .tip-row span:last-child { color: var(--text); font-weight: 700; }
 
 .top-actions {
@@ -240,22 +242,58 @@
 .chat-msg__body { flex: 1; min-width: 0; }
 .chat-msg__who {
   display: flex; align-items: center; gap: 8px; margin-bottom: 4px;
-  font-size: 11px; font-weight: 700; color: var(--text-3);
+  font-size: 11px; font-weight: 700; color: var(--text-2);
 }
 .chat-msg__txt { font-size: 13.5px; line-height: 1.7; color: var(--text); overflow-wrap: anywhere; }
 .chat-msg.user { flex-direction: row-reverse; }
-.chat-msg.user .chat-msg__body { flex: 0 1 auto; max-width: min(80%, 640px); }
+.chat-msg.user .chat-msg__body { flex: 0 1 auto; max-width: min(80%, 640px); text-align: right; }
 .chat-msg.user .chat-msg__who { justify-content: flex-end; }
 .chat-msg.user .chat-msg__txt {
   display: inline-block; max-width: 100%;
   background: var(--bg-card); border: 1px solid var(--border);
   border-radius: var(--radius) 4px var(--radius) var(--radius);
-  padding: 10px 14px;
+  padding: 10px 14px; text-align: left;
 }
 .chat-msg__txt p { margin-bottom: 10px; }
 .chat-msg__txt p:last-child { margin-bottom: 0; }
 .chat-msg__txt > :first-child { margin-top: 0; }
+/* Captions of the shared markdown blocks, too dim there for their size. */
+.chat-msg__txt .thinking-head :is(.meta, .chev),
+.chat-msg__txt .code-head :is(.filename, .copy-btn .tf-btn) { color: var(--text-2); }
+/* Tool calls the model wrote as text: a line above the answer, with the whole text inside. */
+.chat-tool-text {
+  margin-bottom: 10px; padding: 0 12px;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.chat-tool-text .tf-disclosure__summary { width: auto; padding: 8px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-tool-text .tf-disclosure__body { margin: 0; padding-bottom: 12px; }
+.chat-tool-text .tf-disclosure__body > p { margin: 0 0 8px; }
+.chat-tool-text .tf-disclosure__body > pre { background: var(--bg); }
+@media (pointer: coarse) {
+  .chat-tool-text .tf-disclosure__summary { padding: 13px 0; }
+}
 .chat-msg__files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-bottom: 6px; }
+.chat-msg__files > .chat-file { min-width: 0; max-width: 320px; }
+.chat-msg__files .tf-chip { min-height: 28px; }
+@media (pointer: coarse) {
+  .chat-msg__files .tf-chip { min-height: 36px; }
+}
+.chat-file .tf-tooltip-bubble { text-align: left; }
+/* A sent file in its window, which scrolls as a whole: on a low screen a name that takes several
+   lines gives its place to the text. */
+.chat-file-view { min-width: 0; border-radius: var(--radius-sm); }
+.chat-file-view:focus-visible { outline: 2px solid var(--accent-1); outline-offset: 4px; }
+.chat-file-view > h3 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.chat-file-view > p { margin: 2px 0 10px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.chat-file-view > pre, .chat-tool-text pre {
+  margin: 0; padding: 12px;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  font: 400 12.5px/1.6 var(--font-mono, ui-monospace, 'JetBrains Mono', monospace); color: var(--text);
+  white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
+}
+/* Every item of the list is a layer of its own (`contain: layout`), and the bubble of a file hangs
+   over the next one, which is painted later. */
+.chat-body .vlist-item:is(:hover, :focus-within) { position: relative; z-index: 1; }
 .chat-caret {
   display: inline-block; width: 7px; height: 15px; margin-left: 2px; vertical-align: -2px;
   background: var(--accent-2); border-radius: 1px; animation: chat-caret .9s steps(1) infinite;
@@ -269,7 +307,7 @@
 .chat-doc__info { flex: 1 1 220px; min-width: 0; }
 .chat-doc__name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
 .chat-doc__name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-doc__sub { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+.chat-doc__sub { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
 .chat-doc__btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .chat-msg__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .chat-msg__acts { display: flex; gap: 2px; margin-left: auto; opacity: .55; }
@@ -277,7 +315,7 @@
 .chat-msg__acts-gap { width: 28px; flex-shrink: 0; }
 .chat-msg__acts .tf-btn.tf-btn-icon { width: 28px; height: 28px; min-width: 28px; min-height: 28px; padding: 0; }
 .chat-msg__error { margin-top: 10px; }
-.chat-msg__error .tf-alert { padding: 12px 14px; }
+.chat-msg__error .tf-alert { padding: 12px 14px; overflow-wrap: anywhere; }
 .chat-status { display: flex; align-items: center; gap: 8px; min-height: 18px; margin-top: 4px; }
 .chat-status__text { font-size: 12px; color: var(--text-2); }
 .chat-typing { display: inline-flex; gap: 4px; align-items: center; }
@@ -285,14 +323,19 @@
 .chat-typing span:nth-child(2) { animation-delay: .18s; }
 .chat-typing span:nth-child(3) { animation-delay: .36s; }
 
+/* In the flow, with a margin that takes its own height back: it lies over the last lines in sight,
+   right above the composer however tall that is, and never over the composer. */
 .chat-new-pill {
-  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5;
-  display: none; align-items: center; gap: 6px; padding: 6px 14px;
-  background: var(--bg-card); border: 1px solid var(--border-strong, var(--border)); border-radius: 999px;
-  font-size: 12px; color: var(--text); cursor: pointer; box-shadow: var(--shadow); user-select: none;
+  display: none; align-self: center; flex-shrink: 0; z-index: 5;
+  height: var(--chat-pill); margin: calc(-8px - var(--chat-pill)) 0 8px;
 }
-.chat-new-pill.visible { display: inline-flex; }
-.chat-new-pill .icon { width: 12px; height: 12px; }
+.chat-col:not(.is-audio) > .chat-new-pill.visible { display: flex; }
+.chat-new-pill .tf-btn { height: 100%; min-height: 0; border-radius: 999px; box-shadow: var(--shadow); }
+/* While it is shown the history ends above it, and so does what Tab brings into view. */
+.chat-body:has(+ .chat-new-pill.visible) {
+  padding-bottom: calc(var(--chat-pill) + 16px);
+  scroll-padding-bottom: calc(var(--chat-pill) + 16px);
+}
 
 /* ----- Empty conversation ----- */
 .chat-empty { min-height: 100%; display: grid; place-items: center; text-align: center; padding: 20px 0; }
@@ -330,7 +373,13 @@
 /* ----- Composer ----- */
 .chat-activity:empty { display: none; }
 .chat-composer-wrap { flex-shrink: 0; padding: 8px 22px 16px; }
-.chat-attachments { max-width: 780px; margin: 0 auto 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+.chat-attachments {
+  max-width: 780px; margin: 0 auto 8px; display: flex; flex-wrap: wrap; gap: 6px;
+  max-height: 124px; overflow-y: auto;
+}
+.chat-attachments:empty { display: none; }
+/* Two in a row even when their names are long, so five files take three rows. */
+.chat-attachments > .chat-file { min-width: 0; max-width: calc(50% - 3px); }
 .chat-composer {
   max-width: 780px; margin: 0 auto;
   display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px;
@@ -359,20 +408,28 @@
   color: var(--text); font: 500 13.5px/1.6 'Manrope', sans-serif;
   padding: 8px 6px; min-height: 38px; max-height: 140px; width: 100%;
 }
+.chat-composer .tf-input.tf-textarea::placeholder,
+.conv-top .tf-searchbox input::placeholder { color: var(--text-2); opacity: 1; }
 /* The composer shows ONE focus ring (its own :focus-within); the global input
    glow is !important, so it has to be beaten the same way. */
 .chat-composer .tf-input.tf-textarea:focus { border: 0; outline: 0; box-shadow: none !important; animation: none; }
+.chat-attach-hint {
+  max-width: 780px; margin: 6px auto 0; padding: 0 6px;
+  display: flex; gap: 6px;
+  font-size: 11px; line-height: 1.45; color: var(--text-2);
+}
+.chat-attach-hint .icon { width: 11px; height: 11px; flex-shrink: 0; margin-top: 2px; }
 .chat-hints {
   max-width: 780px; margin: 6px auto 0; padding: 0 6px;
   display: flex; gap: 14px;
-  font: 400 10.5px/1.5 var(--font-mono, ui-monospace, 'JetBrains Mono', monospace); color: var(--text-3);
+  font: 400 10.5px/1.5 var(--font-mono, ui-monospace, 'JetBrains Mono', monospace); color: var(--text-2);
 }
 .chat-hints[hidden] { display: none; }
 .chat-hints .spacer { flex: 1; }
 .chat-hints kbd {
   font: 600 10px var(--font-mono, ui-monospace, 'JetBrains Mono', monospace);
   border: 1px solid var(--border); border-radius: 5px; padding: 0 5px;
-  background: var(--bg-3); color: var(--text-3);
+  background: var(--bg-3); color: var(--text-2);
 }
 .chat-hints .counter.warn { color: var(--warning); }
 
@@ -413,6 +470,55 @@
   .chat-msg { gap: 10px; }
   .chat-composer-wrap { padding: 8px 12px 14px; }
   .chat-suggest { grid-template-columns: 1fr; }
+}
+
+/* ===== A phone held sideways =====
+   Every row under the messages is one the conversation loses, so the bar is slimmer, the files
+   share one line that scrolls sideways and the conversation list opens from beside the field.
+   What agents ask is the one row that shrinks: the field and Send never leave the screen. */
+@media (max-height: 500px) {
+  .chat-col { --chat-pill: 28px; }
+  .chat-top { height: 44px; }
+  .chat-metric { padding-block: 2px; gap: 0; }
+  .chat-metric.is-decode .chat-metric__v { font-size: 17px; }
+  /* The bubble of the metric says it as well. */
+  .chat-metric__sub { display: none; }
+  .chat-body { padding-top: 10px; }
+  .chat-composer-wrap {
+    flex-shrink: 1; min-height: 0;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, auto) auto auto auto;
+    grid-template-areas: 'agents agents agents' 'files files files' 'list field field' 'rules rules count';
+    /* The screen's cut-out may be on the side of Send, and the system's bar lies along the bottom. */
+    --chat-side: max(22px, calc((100% - 780px) / 2));
+    padding: 6px max(var(--chat-side), env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) var(--chat-side);
+  }
+  .chat-activity { grid-area: agents; overflow-y: auto; }
+  .chat-attachments {
+    grid-area: files; margin: 0 0 6px;
+    flex-wrap: nowrap; max-height: none; overflow: auto hidden; overscroll-behavior-x: contain;
+    scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+  }
+  .chat-attachments > .chat-file { flex: none; max-width: 240px; }
+  /* Tabbing to a × brings the name before it into view too, not the × alone. */
+  .chat-attachments .tf-chip__remove { scroll-margin-inline: 212px 6px; }
+  .chat-composer { grid-area: field; margin: 0; padding-block: 4px; min-width: 0; }
+  .chat-composer .tf-input.tf-textarea { max-height: max(60px, 20dvh); }
+  .chat-attach-hint { grid-area: rules; margin: 4px 0 0; }
+  .chat-hints { display: contents; }
+  .chat-hints > span:not(.counter) { display: none; }
+  .chat-hints .counter { grid-area: count; margin: 4px 6px 0 14px; white-space: nowrap; }
+  .conv-opener { grid-area: list; align-self: end; margin-right: 6px; }
+  @container chatcq (max-width: 999px) {
+    /* As tall as the field with one line of text, whatever size the pointer gives the button. */
+    .conv-opener { display: flex; align-items: center; height: 48px; }
+  }
+  @container chatcq (max-width: 719px) {
+    .chat-composer-wrap { --chat-side: 12px; }
+    .conv-opener .tf-btn { width: 36px; min-height: 36px; padding: 0; justify-content: center; }
+    .conv-opener .tf-btn > span { display: none; }
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-root *, .chat-root *::before, .chat-root *::after {

@@ -35,6 +35,8 @@ import { WORK_TABS } from '/js/modules/flows-builder/task-panel.js';
 import { defaults, openFormPreview, taskErrorText } from '/js/modules/flows-builder/task-form.js';
 import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
+import { openFlowRun, runBlocker } from '/js/modules/flows-builder/run-text.js';
+import { resetReferences } from '/js/modules/flows-builder/references.js';
 import { explainServiceAccountError } from '/js/modules/flows-builder/bus-consumer.js';
 import { checkProcessDocument, processAttentionContainers, processAttentionTargets, processBody, processCommand, processDiagnosticDetail, processDiagnosticSeverity, processDiagnosticText, processDistinctLabels, processElementNames, processElementNode, processExplainError, processHasTimerStart, processImportFlagged, processImportNeedsReview, processIsPristine, processNextAttention, processTimezoneCanonical, processTimezoneGaps, processTimezoneText } from '/js/modules/flows-builder/bpmn.js';
 import { openProcessCalendar, openProcessDeclarations, openProcessInstances, openProcessMessageSend, openProcessMessages, openProcessModeling, openProcessRun, openProcessSchedule, openProcessVariables } from '/js/modules/flows-builder/process-monitor.js';
@@ -80,7 +82,7 @@ function toolsHtml(process) {
     ${process ? `${button('restore-version', p('version_restore'), { icon: 'restore', narrow: true })}${button('close-preview', p('version_close'), { icon: 'x', narrow: true })}
     ${button('trial-back', p('trial_step_back'), { variant: 'ghost', icon: 'undo', only: 'icon' })}${button('trial-again', p('trial_again'), { variant: 'ghost', icon: 'refresh', narrow: true })}${button('trial-end', p('trial_end'), { icon: 'x', narrow: true })}
     ${button('simulate', p('simulate'), { icon: 'play', narrow: true })}${button('publish', p('publish_open'), { variant: 'primary' })}`
-    : button('save', t('save'), { variant: 'primary' })}`;
+    : `${button('run', I18n.t('flow_run.button'), { icon: 'play', narrow: true, title: I18n.t('flow_run.button_title') })}${button('save', t('save'), { variant: 'primary' })}`}`;
 }
 
 const barsHtml = (process) => `
@@ -99,7 +101,7 @@ const FlowBuilderScreen = {
     return frameHtml({ section: process ? 'bpmn' : 'flow', editor: true, tools: toolsHtml(process), under: barsHtml(process), body: '<div data-role="canvas"></div>' });
   },
 
-  async mount({ flowId, mode = 'flow' } = {}) {
+  async mount({ flowId, mode = 'flow', history = '' } = {}) {
     // No flow chosen (the route was opened by itself): the list is the real way in.
     if (!flowId) { Router.navigate('flows'); return; }
     const root = document.querySelector('[data-role="shell"]');
@@ -123,6 +125,7 @@ const FlowBuilderScreen = {
       language: I18n.getLanguage(),
     };
     this._state = state;
+    resetReferences();
 
     let model;
     try { model = await this._load(state); } catch (error) {
@@ -174,7 +177,9 @@ const FlowBuilderScreen = {
     this._setAutosave('ok');
     // A trial a language switch closed goes on where it was.
     if (carried?.trial) await this._resumeTrial(state, carried.trial);
-    if (this._current(state)) this._sync(state);
+    if (!this._current(state)) return;
+    this._sync(state);
+    if (history && mode === 'flow') openFlowRuns(await this._flowRow(state));
   },
 
   // Reads what is edited and answers its drawing.
@@ -251,7 +256,7 @@ const FlowBuilderScreen = {
       // A node's config in the last loaded or saved flow: what the running
       // flow reads under, as opposed to the edit in progress.
       getSavedNodeConfig: (id) => JSON.parse(state.flow.graphJson).nodes?.find((node) => node.id === id)?.config ?? null,
-      onConfigChange: (id, patch) => state.canvas.updateNodeConfig(id, patch),
+      onConfigChange: (id, patch, edit) => state.canvas.updateNodeConfig(id, patch, edit),
       getAttentionNotes: (id) => (state.attention.flagged.has(id) ? state.attention.notes.get(id) ?? [] : [])
         .map((diagnostic) => ({ text: processDiagnosticText(diagnostic), detail: processDiagnosticDetail(diagnostic) })),
       onAttentionDismiss: (id) => this._dismissAttention(state, id),
@@ -294,6 +299,7 @@ const FlowBuilderScreen = {
     cancelAnimationFrame(s.syncFrame);
     if (s.onKey) document.removeEventListener('keydown', s.onKey);
     s.trial?.end();
+    s.runWindow?.close(true);
     s.frame?.destroy();
     s.palette?.destroy();
     s.canvas?.destroy();
@@ -350,6 +356,7 @@ const FlowBuilderScreen = {
       redo: () => canvas.redo(),
       warnings: () => this._showProblems(state),
       save: () => this._save(),
+      run: (el) => this._runFlow(el),
       simulate: () => this._startTrial(state),
       trial: (_el, id) => state.trial.act(id),
       'trial-data': (el) => this._openTrialData(state, state.trial.params, el),
@@ -484,6 +491,7 @@ const FlowBuilderScreen = {
     const row = () => ({ ...state.flowRow, id: String(state.flowId), name: state.name });
     return [
       open('share', t('tab_share'), 'globe'), open('vars', I18n.t('flows_vars.button'), 'code'), open('versions', t('tab_versions'), 'history'),
+      { label: `${I18n.t('flow_run.button')}…`, icon: 'play', run: () => this._runFlow(more) },
       { label: I18n.t('flows.history_title_short'), icon: 'activity', run: async () => openFlowRuns(state.flowRow ?? await this._flowRow(state), more) },
       { label: t('download'), icon: 'download', items: [
         { label: t('download_flow'), icon: 'file-code', run: () => downloadFlow(state.name, this._graphJson(state)) },
@@ -600,7 +608,7 @@ const FlowBuilderScreen = {
 
   _onModelChange(state) {
     this._markDirty();
-    state.config.refreshRouting();
+    if (state.mode === 'bpmn') state.config.refreshRouting(); else state.config.refreshContext();
     state.overview.refresh();
     if (state.attentionLive) this._syncAttention(state);
     this._syncDraftBanner(state);
@@ -1123,12 +1131,18 @@ const FlowBuilderScreen = {
     s.editRevision += 1;
     this._setAutosave('pending');
     s.root.querySelector('.os-tools [data-act="save"]')?.removeAttribute('disabled');
+    this._scheduleSave(s);
+  },
+
+  _scheduleSave(s) {
     // A process waits for a pause in the work; a flow is kept at a steady pace, so typing on does not put it off.
     if (s.mode === 'bpmn') clearTimeout(s.saveTimer);
     else if (s.saveTimer) return;
     s.saveTimer = setTimeout(() => {
       s.saveTimer = null;
-      if (this._current(s) && s.dirty && !s.readOnly && !s.leaving) this._save({ silent: true });
+      if (!this._current(s) || !s.dirty || s.readOnly || s.leaving) return;
+      // Half a sentence is not worth a version of the flow: the save waits for the text to rest.
+      if (s.config.typing) this._scheduleSave(s); else this._save({ silent: true });
     }, SAVE_AFTER[s.mode]);
   },
 
@@ -1137,7 +1151,7 @@ const FlowBuilderScreen = {
     const s = this._state;
     if (!s) return;
     const el = s.root.querySelector('[data-role="autosave"]');
-    const text = kind === 'pending' ? t('autosave_pending') : kind === 'error' ? t('autosave_error') : t('autosave_saved');
+    const text = kind === 'pending' ? t('autosave_pending') : kind === 'error' ? t('autosave_error') : kind === 'blocked' ? t('autosave_blocked') : t('autosave_saved');
     el.dataset.state = kind;
     el.setAttribute('title', reason || text);
     s.root.querySelector('[data-role="autosave-text"]').textContent = text;
@@ -1180,7 +1194,11 @@ const FlowBuilderScreen = {
       return false;
     }
     // The server checks the same; told here, it names the element and saves a round trip.
-    const errors = s.canvas.validate();
+    // A protection block without its recipient or purpose is still being filled in, not broken: a save of its own
+    // waits and says so by the tools, a save the author asked for names the block.
+    const unfinished = s.canvas.protectionProblems();
+    if (silent && unfinished.length) { this._setAutosave('blocked', unfinished[0]); return false; }
+    const errors = [...unfinished, ...s.canvas.validate()];
     if (errors.length) {
       this._refuseSave(s, this._errorsText(errors), silent);
       if (!silent && process) this._revealMissingTimezone(s, errors);
@@ -1299,7 +1317,7 @@ const FlowBuilderScreen = {
   // next save if it still holds.
   _syncSaveBanner(state) {
     if (!state.saveRefusal || state.saveProblem?.startsWith('drafts')) return;
-    const errors = state.canvas.validate();
+    const errors = [...state.canvas.protectionProblems(), ...state.canvas.validate()];
     if (!errors.length) { this._clearSaveProblem(state); return; }
     state.saveRefusal = this._errorsText(errors);
     state.root.querySelector('[data-role="error"]').setAttribute('message', state.saveRefusal);
@@ -1322,6 +1340,26 @@ const FlowBuilderScreen = {
   async _flowRow(state) {
     await state.overview.loadFlowRow();
     return state.flowRow;
+  },
+
+  /** One run of the saved flow on a text. Unsaved edits are saved first or nothing runs. */
+  async _runFlow(anchor) {
+    const s = this._state;
+    if (s.openingRun) return;
+    s.openingRun = true;
+    try {
+      // An autosave on its way decides whether anything is still unsaved.
+      await s.inflight;
+      if (this._current(s) && s.dirty) {
+        const save = await TfWindow.confirm({ cls: 'os-window', title: t('unsaved_title'), message: I18n.t('flow_run.unsaved'), confirmLabel: I18n.t('flow_run.unsaved_confirm'), cancelLabel: I18n.t('common.cancel') });
+        if (!save || !this._current(s) || !await this._save()) return;
+      }
+      if (!this._current(s) || s.dirty) return;
+      const flow = { id: s.flowId, name: s.name, status: s.status, flow_json: s.flow.graphJson };
+      const blocker = runBlocker(flow);
+      if (blocker) toast(I18n.t(`flow_run.blocked.${blocker}`), 'warning', 8000);
+      else s.runWindow = openFlowRun({ flow, anchor });
+    } finally { s.openingRun = false; }
   },
 
   /** Offers the flow as a /v1 model or an agent tool. The current name is read from the flow list, which carries it. */

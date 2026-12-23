@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tentaflow_protocol::processes::ProcessFileRef;
+use tentaflow_protocol::processes::{ProcessFileRef, ProcessRecordFile};
 
 use crate::db::DbPool;
 use crate::processes::human_tasks::form::Directory;
@@ -77,6 +77,26 @@ pub(crate) fn add(
     )?;
     tx.commit()?;
     Ok(file)
+}
+
+/// Who added each of the named files, and when.
+pub(super) fn origins_on(conn: &Connection, org: &OrgDay, ids: &[&str]) -> Result<Vec<ProcessRecordFile>> {
+    let mut statement =
+        conn.prepare_cached("SELECT uploaded_by,created_at_ms FROM app_form_files WHERE file_id=?1")?;
+    let mut origins = Vec::with_capacity(ids.len());
+    for id in ids {
+        let origin = statement
+            .query_row([id], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))
+            .optional()?;
+        if let Some((user_id, added_at_ms)) = origin {
+            origins.push(ProcessRecordFile {
+                id: id.to_string(),
+                added_by: org.name(&user_id),
+                added_at_ms,
+            });
+        }
+    }
+    Ok(origins)
 }
 
 /// What a person may name in a `Files` field: files already in the case and their

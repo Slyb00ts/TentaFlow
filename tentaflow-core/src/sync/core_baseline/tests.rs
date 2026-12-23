@@ -877,6 +877,7 @@ fn import_rollback_leaves_joiner_untouched_on_injected_error() {
         user_id: "u-donor".into(),
         role_id: "role-DOES-NOT-EXIST".into(),
         granted_by: "seed".into(),
+        compliance_permissions_json: None,
     });
 
     let result = import(&joiner, &bad, "donor-node");
@@ -1342,6 +1343,62 @@ fn import_new_user_never_gets_privileged_role() {
         )
         .unwrap();
     assert_eq!(role_id, "role-viewer");
+}
+
+/// Rights set for one member arrive with the donor's rows; the ones the joiner's
+/// own administrator set, also under the same default organization, end with it.
+/// What a built-in role allows is not the donor's to say: its list may be one
+/// from before a migration that has run here.
+#[test]
+fn import_takes_the_donors_compliance_rights_and_drops_the_joiners() {
+    use crate::services::org::DEFAULT_ORG_ID as ORG;
+    let (donor, joiner) = (new_pool(), new_pool());
+    let set = |pool: &DbPool, user: &str, rights: &str| {
+        let changed = pool
+            .write()
+            .unwrap()
+            .execute(
+                "UPDATE org_memberships SET compliance_permissions_json = ?2 WHERE user_id = ?1",
+                params![user, rights],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    };
+    for (pool, user) in [(&donor, "u-donor"), (&joiner, "u-joiner")] {
+        seed_org(pool, ORG, "default");
+        seed_role_perms(pool, "role-user", "user", "[]");
+        seed_user(pool, user, user, None);
+        seed_membership(pool, ORG, user, "role-user");
+    }
+    seed_role_perms(&donor, "role-dpo", "dpo", r#"["org.read"]"#);
+    let migrated = r#"["org.read","compliance.jobs.read"]"#;
+    seed_role_perms(&joiner, "role-dpo", "dpo", migrated);
+    set(&donor, "u-donor", r#"["compliance.jobs.read"]"#);
+    set(&joiner, "u-joiner", r#"["compliance.breaches.read"]"#);
+
+    import(&joiner, &donor_snapshot(&donor, 1), "donor-node").unwrap();
+
+    let stored = |user: &str| -> Option<String> {
+        joiner
+            .read()
+            .unwrap()
+            .query_row(
+                "SELECT compliance_permissions_json FROM org_memberships \
+                 WHERE org_id = ?1 AND user_id = ?2",
+                params![ORG, user],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        stored("u-donor").as_deref(),
+        Some(r#"["compliance.jobs.read"]"#)
+    );
+    assert_eq!(stored("u-joiner"), None);
+    let sql = "SELECT permissions_json FROM roles WHERE role_id = 'role-dpo'";
+    let conn = joiner.read().unwrap();
+    let officer: String = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+    assert_eq!(officer, migrated);
 }
 
 #[test]
@@ -2139,6 +2196,7 @@ fn a_baseline_starts_the_order_of_memberships_over() {
     let ordered = [
         "core.group_member",
         "core.org_membership",
+        crate::sync::core_materializer::COMPLIANCE_VERSION_RESOURCE_TYPE,
         "core.user_identity_key",
         "core.node_user_assignment",
         "core.sync_explicit_share",

@@ -19,16 +19,23 @@ pipeline (`stt_alias`/`llm_alias`/`tts_alias`/`flow_id`, migration 131, default 
 meeting context (active speaker, roster, last transcripts) is the trigger's `input_0`, meta
 follows the envelope contract (`output_audio`, `model`, `stt_model`, `tts_model`, `format=wav`:
 only the WAV header carries the TTS engine's sample rate; Core resamples to the bot's 16 kHz).
-Chunk order: `Transcript` (recorded + diarized BEFORE the first token), `TextDelta`, `AudioChunk`,
+Chunk order: `Transcript` (recorded BEFORE the first token), `TextDelta`, `AudioChunk`,
 `Done`. The first 32 bytes of text are held back for the `<NO_RESPONSE>` marker - on a hit the
 execution is cancelled and nothing (no held audio) reaches the meeting. Only
 `SUMMARIZATION_ALIAS` still travels to the bot as env; `RESPOND_ENABLED=false` makes the bot send
 `respond=false` and Core returns the transcript only.
 
+Nobody is recognized by voice. The bot names a speaker only from what Teams shows
+(`teams-bot/src/speakers.rs`): a contributing source (CSRC) is exact in time and names the speech, a
+lit tile only teaches whose that source is. The light comes on late and stays on over the next
+speaker's words, so it never names speech by itself, and a call without sources has no names. A
+speaker who is not proven is an empty name in Core and `meeting.unknown_speaker` in the UI, never an
+id, a guess or the last known name.
+
 A sidecar is NOT a trusted peer. Both reverse entry points take `caller: Option<&ReverseCaller>` -
 `None` is mesh forwarding (trust-paired node, unchanged access), `Some` is a container. For a
 container the streaming path accepts ONLY `FlowInvoke`, and the unary path accepts only `Audio`,
-`Completion`, `PromptFetch` and `MeetingEvent`, each bound to a meeting the caller owns through
+`Completion`, `PromptFetch`, `MeetingEvent` and `Hearing`, each bound to a meeting the caller owns through
 the one gate `meeting/flow_turn.rs::lookup_owned_session` (`container_name == service_name`, not
 ended/leaving). Everything else (`Embeddings`, `Vision`, `Rerank`, `CameraCv`, `Documents`, …) is
 `Unauthorized` - Core is not an anonymous inference proxy. `Completion`/`PromptFetch` stay open

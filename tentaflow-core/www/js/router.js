@@ -58,6 +58,30 @@ function writeParams(params, method) {
   } catch { /* a URL we cannot write is not worth failing navigation over */ }
 }
 
+/// Keeps the highlighted item inside the menu's own scroll area: after a move,
+/// and when the list loses height to the window or to the footer. The page is
+/// left alone: `scrollIntoView` would also drag a phone's closed drawer in.
+let navArea = null;
+function showActiveItem([{ target: list }]) {
+  const active = list.querySelector('.nav-item.active');
+  if (!active || !list.clientHeight) return;
+  const item = active.getBoundingClientRect();
+  const box = list.getBoundingClientRect();
+  if (item.top < box.top) list.scrollTop += item.top - box.top - 12;
+  else if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom + 12;
+}
+
+// Screens opened from another one. They have no menu item of their own, so a link
+// straight into one lights up the item it belongs to.
+const navOwners = {
+  'flow-builder': 'flows',
+  'meeting-live': 'meeting',
+  'profile-report': 'profiling-sessions',
+  'profile-compare': 'profiling-sessions',
+  'profile-permissions': 'profiling-sessions',
+  'roles-catalog': 'org-structure',
+};
+
 export const Router = {
   register(id, screen) {
     screens.set(id, screen);
@@ -188,26 +212,23 @@ export const Router = {
   },
 
   /// Moves the sidebar highlight onto the item of route `id` / `params`.
-  /// Drill-down views (params without an item of their own) are not sidebar
-  /// items, so the highlight stays where it was. A screen that IS an item and
-  /// merely takes parameters (a tab, a deep link) still moves it onto itself.
-  /// A native app instance is one item per installed instance, so exactly
-  /// the one being opened lights up. A WASM app is the item
-  /// `addon-app:<addonId>`: its route id alone names no item.
+  /// A screen without an item of its own lights up its owner (`navOwners`), a WASM
+  /// app the item `addon-app:<addonId>`. A native app has one item per installed
+  /// instance: `params.instance` names it, and without it only a sole instance is
+  /// certain. When no single item answers, none is lit: the one left behind would
+  /// name a section the user is no longer in.
   highlightNav(id, params) {
     const items = [...document.querySelectorAll('.sidebar .nav-item[data-view]')];
-    const appView = id === 'addon-app' && params?.addonId ? `addon-app:${params.addonId}` : null;
-    let match = null;
-    if (params?.instance) {
-      match = (el) => el.dataset.view === id && el.dataset.instance === params.instance;
-    } else if (appView) {
-      if (!items.some((el) => el.dataset.view === appView)) return;
-      match = (el) => el.dataset.view === appView;
-    } else if (!params || items.some((el) => el.dataset.view === id && !el.dataset.instance)) {
-      match = (el) => el.dataset.view === id;
-    }
-    if (!match) return;
-    for (const el of items) el.classList.toggle('active', match(el));
+    const view = id === 'addon-app' && params?.addonId ? `addon-app:${params.addonId}` : navOwners[id] ?? id;
+    const found = items.filter((el) => el.dataset.view === view
+      && (!params?.instance || !el.dataset.instance || el.dataset.instance === params.instance));
+    const active = found.length === 1 ? found[0] : null;
+    for (const el of items) el.classList.toggle('active', el === active);
+    const list = document.querySelector('.sidebar-nav');
+    if (!list) return;
+    navArea ??= new ResizeObserver(showActiveItem);
+    navArea.disconnect();
+    navArea.observe(list);
   },
 
   init(defaultId) {

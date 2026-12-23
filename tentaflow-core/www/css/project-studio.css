@@ -223,6 +223,10 @@
   overflow-wrap: anywhere;
 }
 
+#ps-project-view > tf-detail-header .tf-detail-subtitle {
+  color: var(--text-2);
+}
+
 #ps-project-view > tf-detail-header .tf-detail-actions {
   flex: 0 1 auto;
   max-width: 100%;
@@ -250,7 +254,7 @@
 
 .ps-subnav-hint {
   font-size: 11px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 /* ---------------------------------------------------------------------------
@@ -370,7 +374,16 @@
   height: 14px;
 }
 
+.ps-activity-main {
+  min-width: 0;
+}
+
 .ps-activity-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font-size: 12.5px;
   color: var(--text-2);
   line-height: 1.5;
@@ -470,6 +483,16 @@
   padding-left: 10px;
 }
 
+/* The text is indexed and only the graph is missing: attention, not a failure. */
+.ps-source-row.is-incomplete {
+  border-left: 2px solid var(--warning);
+  padding-left: 10px;
+}
+
+.ps-source-row.is-incomplete .ps-source-error {
+  color: var(--text);
+}
+
 .ps-source-ico {
   width: 34px;
   height: 34px;
@@ -500,22 +523,43 @@
   font-size: 13px;
   font-weight: 700;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .ps-source-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 2px 6px;
   flex-wrap: wrap;
   font-size: 11.5px;
-  color: var(--text-3);
+  color: var(--text-2);
   margin-top: 3px;
+}
+
+.ps-source-meta > span:not(:last-child)::after {
+  content: '·';
+  margin-left: 6px;
 }
 
 .ps-source-error {
   font-size: 11.5px;
   color: var(--danger);
   margin-top: 3px;
+}
+
+.ps-source-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.ps-source-main tf-disclosure {
+  margin-top: 4px;
 }
 
 .ps-source-actions {
@@ -647,10 +691,6 @@
   word-break: break-all;
 }
 
-.ps-kb-score {
-  margin-left: auto;
-}
-
 .ps-kb-snippet {
   margin-top: 9px;
   font-size: 12px;
@@ -684,7 +724,7 @@
 }
 
 .ps-files-toolbar tf-select {
-  min-width: 240px;
+  max-width: 100%;
 }
 
 .ps-files-toolbar tf-searchbox {
@@ -699,7 +739,7 @@
   justify-content: flex-end;
   margin-top: 10px;
   font-size: 11.5px;
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .ps-file-actions {
@@ -883,6 +923,7 @@
 .ps-agent-bindings { display: flex; flex-wrap: wrap; gap: 12px; }
 .ps-agent-binding { display: flex; align-items: center; gap: 8px; }
 .ps-candidate-list > tf-button { display: block; width: 100%; }
+.ps-candidate-list > tf-button > .tf-btn { text-align: start; }
 
 @media (max-width: 640px) {
   .ps-access-heading { align-items: flex-start; flex-direction: column; }
@@ -906,6 +947,7 @@
 .ps-member-main {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ps-member-name {
@@ -947,6 +989,11 @@
   background: var(--bg-2);
 }
 
+.ps-candidate-who {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .ps-candidate-name {
   font-size: 12px;
   font-weight: 700;
@@ -964,6 +1011,12 @@
   gap: 6px;
   flex-wrap: wrap;
   margin-top: 8px;
+}
+
+/* A long name takes more lines instead of leaving the window. */
+.ps-selected-chips .tf-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1504,6 +1557,19 @@
 .ps-field-hint.is-ok {
   color: var(--success);
 }
+
+/* Small texts of the knowledge source windows. The muted colour, the focused
+   label and red on a red tint stay below 4.5:1 on the surfaces of a window. */
+.ps-source-form .ps-field-hint,
+.ps-source-form .ps-cc-desc,
+.ps-source-form .ps-af-size,
+.ps-source-form .tf-input-group .tf-hint {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.ps-source-form .tf-input::placeholder { color: var(--text-2); }
+.ps-source-form .tf-input-group.tf-focused .tf-label { color: var(--accent-2); }
+.ps-source-form .ps-form-error { background: none; }
 
 .ps-form-error {
   color: var(--danger);
@@ -2103,12 +2169,6 @@
 .ps-table-footer {
   padding: 10px 4px 0;
   font-size: 11.5px;
-  color: var(--text-3);
-}
-
-.ps-pane-row-id {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 10.5px;
   color: var(--text-3);
 }
 
@@ -3475,6 +3535,23 @@
   padding: 8px;
 }
 
+/* The name gets the whole first line; its assessment stands below it, so neither
+   is cut in a narrow column. */
+.ps-files-tree .tf-tree__row:has(> .tf-tree__metadata) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding-block: 4px;
+}
+
+.ps-files-tree .tf-tree__label {
+  flex-basis: calc(100% - 34px);
+}
+
+.ps-files-tree .tf-tree__metadata {
+  flex-basis: 100%;
+  padding-left: 20px;
+}
+
 .ps-files-preview {
   min-width: 0;
   border: 1px solid var(--border);
@@ -3494,17 +3571,290 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12.5px;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .ps-files-preview-meta {
   margin-top: 2px;
   font-size: 11px;
-  color: var(--text-3);
+  color: var(--text-2);
+}
+
+.ps-files-preview .ps-field-hint {
+  color: var(--text-2);
+}
+
+.ps-files-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0 0 12px;
+}
+
+.ps-files-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.ps-files-facts dt {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.ps-files-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.ps-files-note {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.ps-files-note.is-error {
+  color: var(--danger);
+}
+
+.ps-files-problem {
+  margin-bottom: 12px;
+}
+
+.ps-files-problem .ps-files-note {
+  margin-bottom: 4px;
+}
+
+/* ---- text read back from the index ------------------------------------------ */
+
+.ps-index-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ps-index-text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.ps-index-text > tf-button { justify-self: start; }
+
+.ps-index-frag {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ps-index-frag h4 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.ps-index-frag-text {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ps-index-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 12px;
+  color: var(--text-2);
 }
 
 .ps-files-preview tf-code-editor {
   display: block;
   height: 420px;
+}
+
+/* ---- the original beside the text read from it ------------------------------ */
+
+.ps-compare { container-type: inline-size; }
+
+.ps-compare-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.ps-original-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 38px;
+  margin-bottom: 8px;
+}
+
+.ps-original-bar > .ps-index-title { margin: 0 auto 0 0; }
+
+.ps-original-pages {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ps-original-pages tf-input { width: 160px; }
+
+.ps-original-sheet {
+  max-height: 60dvh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-3);
+}
+
+.ps-original-sheet:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ps-original-sheet img {
+  display: block;
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.ps-original.is-large .ps-original-sheet img {
+  width: 200%;
+  max-width: none;
+}
+
+.ps-original.is-loading .ps-original-sheet img { opacity: 0.45; }
+
+.ps-original-sheet .ps-files-note { margin: 14px; }
+.ps-original-sheet .ps-files-note + tf-button { margin: 0 14px 14px; }
+
+/* Without a page to show, the note takes no more room than its text. */
+.ps-original.is-bare .ps-original-sheet {
+  border: 0;
+  background: none;
+}
+
+.ps-original.is-bare .ps-original-sheet .ps-files-note { margin-inline: 0; }
+.ps-original.is-bare .ps-original-sheet .ps-files-note + tf-button { margin-inline: 0; }
+
+@container (min-width: 720px) {
+  .ps-compare-columns:not(:has(.is-bare)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+  /* The page stays in sight while the text is read beside it. */
+  .ps-compare-columns:not(:has(.is-bare)) > :first-child {
+    position: sticky;
+    top: 0;
+    align-self: start;
+  }
+
+  .ps-compare-columns:not(:has(.is-bare)) .ps-original-sheet { max-height: calc(100dvh - 270px); }
+}
+
+.ps-download:empty { display: none; }
+.ps-download { flex: 1 1 200px; font-size: 12px; color: var(--text-2); }
+.ps-download > .ps-files-note { margin: 0; }
+.ps-files-preview > .ps-download { margin-bottom: 12px; }
+.ps-window-footer:has(> .ps-download) { flex-wrap: wrap; }
+.ps-window-footer > .ps-download ~ .ps-footer-right { margin-left: auto; }
+
+/* ---- knowledge views: card heads and phones --------------------------------- */
+
+/* The actions of a card go under its text when both do not fit in one line. */
+#ps-kb-host .tf-section-card-head {
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+#ps-kb-host .tf-section-card__titles {
+  flex: 1 1 215px;
+}
+
+#ps-kb-host .tf-section-card__titles > [slot="subtitle"] {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+@media (max-width: 640px) {
+  /* The four views share the whole line. Names tell them apart better than
+     icons, and both do not fit. */
+  #ps-kb-view {
+    width: 100%;
+  }
+
+  #ps-kb-view .tf-segmented {
+    display: flex;
+  }
+
+  #ps-kb-view .tf-seg-opt {
+    flex: 1 1 auto;
+    justify-content: center;
+    padding: 9px 4px;
+    letter-spacing: 0;
+  }
+
+  #ps-kb-view .tf-seg-icon {
+    display: none;
+  }
+
+  /* The width goes to the content, not to the margins of the card and of its parts. */
+  #ps-kb-host .tf-section-card {
+    padding: 0;
+  }
+
+  #ps-kb-host .tf-section-card-head {
+    padding: 12px 14px;
+  }
+
+  #ps-kb-host .tf-section-card-body {
+    padding: 8px 14px 12px;
+  }
+
+  /* The description runs under the buttons, not in the column they leave. */
+  .ps-source-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding-inline: 0;
+  }
+
+  .ps-source-main {
+    display: contents;
+  }
+
+  .ps-source-row > .ps-source-ico {
+    grid-area: 1 / 1 / span 2;
+  }
+
+  .ps-source-main > * {
+    grid-column: 2 / -1;
+  }
+
+  .ps-source-main > .ps-source-name {
+    grid-area: 1 / 2;
+    align-self: center;
+  }
+
+  .ps-source-actions {
+    grid-area: 1 / 3;
+  }
+
+  .ps-files-toolbar tf-select,
+  .ps-files-toolbar tf-searchbox {
+    flex: 1 1 100%;
+    max-width: none;
+  }
 }
 
 .ps-reports-kpis:empty {

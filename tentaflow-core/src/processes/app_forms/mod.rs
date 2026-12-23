@@ -48,10 +48,13 @@ pub(crate) fn case_changed_on(conn: &Connection, instance_id: &str, at_ms: i64) 
     if let Some(form) = catalog::form_on(conn, &record.addon_id, &record.form_id)? {
         record.name_after(&form.form);
     }
-    if let Some(stage) = case.stage_on(conn, instance_id)? {
-        record.stage = Some(stage);
-    }
     record.status = case.status;
+    // A cancelled case moves nowhere: the button that ended it has said where the record ends.
+    if record.status != ProcessRecordStatus::Cancelled {
+        if let Some(stage) = case.stage_on(conn, instance_id)? {
+            record.stage = Some(stage);
+        }
+    }
     if before.0 != record.stage {
         store::log(conn, &record.id, at_ms, "stage", None, json!({ "stage": record.stage }))?;
     }

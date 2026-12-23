@@ -40,18 +40,20 @@ impl MemoryNodeAdapter {
         }
     }
 
-    fn pick_session(node: &FlowNode, ctx: &ExecutionContext) -> Result<String> {
-        if let Some(s) = node
+    /// The memory engine partitions by one string and knows no owner, so the
+    /// partition is made of the run's owner and the conversation's name: a
+    /// session id picked by a caller must not open someone else's memory.
+    fn pick_partition(node: &FlowNode, ctx: &ExecutionContext) -> Result<String> {
+        let session = node
             .config
             .get("session_id")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
-        {
-            return Ok(s.to_string());
-        }
-        ctx.session_id.clone().ok_or_else(|| {
-            anyhow!("memory adapter: no session_id (node config nor ctx.session_id)")
-        })
+            .or(ctx.session_id.as_deref())
+            .ok_or_else(|| {
+                anyhow!("memory adapter: no session_id (node config nor ctx.session_id)")
+            })?;
+        Ok(ctx.conversation_owner().partition(session))
     }
 
     fn payload_text(envelope: &FlowEnvelope) -> Result<String> {
@@ -96,7 +98,7 @@ impl NodeAdapter for MemoryNodeAdapter {
             .ok_or_else(|| anyhow!("memory adapter: missing input edge"))?;
         let envelope = &input.envelope;
         let mode = Self::pick_mode(node);
-        let session = Self::pick_session(node, ctx)?;
+        let session = Self::pick_partition(node, ctx)?;
         // person_id: node config > envelope.meta > None. Speaker/STT
         // pipeline wstrzykuje rozpoznanego mówcę do meta['person_id'],
         // więc fallback z meta jest tym, co pozwala memory engine'owi

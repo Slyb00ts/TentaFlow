@@ -7,11 +7,15 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Result;
 
 use crate::addon::knowledge::ReadGrant;
-use crate::project_studio::{citations::Documents, knowledge, project_db, rag_settings, repository};
+use crate::compliance::governance::excerpts::Question;
+use crate::project_studio::{
+    citations::Documents, knowledge, project_db, rag_settings, repository, summary::Reading,
+};
 
 /// The physical store is chosen by Core before the flow starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,11 +24,13 @@ pub enum KnowledgeKind {
     AddonSource,
 }
 
-/// What the run may do to the source: a chat reads, an ingest writes.
+/// What the run may do to the source: a chat reads, an ingest writes, and a build of the
+/// TentaGraf of an indexed file writes the graph alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KnowledgeAccess {
     Read,
     Write,
+    Graph,
 }
 
 /// The key a project's vectors are stored under in `addon_vector_namespaces`.
@@ -64,6 +70,52 @@ impl AddonIngest {
     }
 }
 
+/// What an ingest did to the stored fragments of its file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileIndex {
+    /// The fragments stored before are as they were.
+    Untouched,
+    /// The old fragments were being withdrawn and the new ones are not in place.
+    Broken,
+    /// This many new fragments are stored and bound to the version of the file.
+    Written(u32),
+}
+
+/// Follows the index of one project file through every attempt of its ingest. A run that fails
+/// or is stopped returns no answer, and only this tells whether its file can still be searched.
+#[derive(Debug, Clone)]
+pub(crate) struct FileIndexWrites {
+    project: crate::db::DbPool,
+    file_id: String,
+    state: std::sync::Arc<parking_lot::Mutex<FileIndex>>,
+}
+
+impl FileIndexWrites {
+    pub(crate) fn new(project: crate::db::DbPool, file_id: &str) -> Self {
+        Self {
+            project,
+            file_id: file_id.to_owned(),
+            state: std::sync::Arc::new(parking_lot::Mutex::new(FileIndex::Untouched)),
+        }
+    }
+
+    /// Called before the first old fragment goes. The row of the file leaves `ready` in the
+    /// same step, so a process that dies here leaves no broken index that looks whole.
+    pub(crate) fn begin(&self) -> Result<()> {
+        repository::mark_file_indexing(&self.project, &self.file_id)?;
+        *self.state.lock() = FileIndex::Broken;
+        Ok(())
+    }
+
+    pub(crate) fn finish(&self, fragments: u32) {
+        *self.state.lock() = FileIndex::Written(fragments);
+    }
+
+    pub(crate) fn state(&self) -> FileIndex {
+        *self.state.lock()
+    }
+}
+
 /// The knowledge source of one run, minted by Core.
 #[derive(Debug, Clone)]
 pub struct KnowledgeScope {
@@ -77,6 +129,8 @@ pub struct KnowledgeScope {
     model_hint: Option<String>,
     tentagraf_search: bool,
     ingest: Option<AddonIngest>,
+    index_writes: Option<FileIndexWrites>,
+    graph_reading: Option<Arc<Reading>>,
     readers: Vec<ReadGrant>,
     documents: Documents,
 }
@@ -117,6 +171,8 @@ impl KnowledgeScope {
                     model_hint: None,
                     tentagraf_search: true,
                     ingest: None,
+                    index_writes: None,
+                    graph_reading: None,
                     readers: vec![reader],
                     documents,
                 })
@@ -153,7 +209,7 @@ impl KnowledgeScope {
         &self,
         vectors: &crate::services::vector::NamespaceManager,
         user: &str,
-        text: &str,
+        question: &Question<'_>,
         embedding: &[f32],
         source_ids: &[String],
         limit: usize,
@@ -166,7 +222,7 @@ impl KnowledgeScope {
                 &self.org_id,
                 &self.source_id,
                 embedding,
-                Some(text),
+                Some(&question.here()),
                 source_ids,
                 limit,
             );
@@ -176,7 +232,7 @@ impl KnowledgeScope {
             let rows = reader
                 .search(
                     user,
-                    text,
+                    question,
                     embedding,
                     limit,
                     project && index == 0,
@@ -218,10 +274,29 @@ impl KnowledgeScope {
     /// A project written by its ingest job. The job has no user: write access
     /// was checked when the job was queued and is re-checked by the job itself
     /// before every file, so this is called only by the job runner.
-    pub fn for_project_ingest(org_id: &str, project_id: &str) -> Result<Self> {
+    pub(crate) fn for_project_ingest(
+        org_id: &str,
+        project_id: &str,
+        index_writes: FileIndexWrites,
+    ) -> Result<Self> {
         let record =
             repository::get_project(org_id, project_id)?.ok_or_else(knowledge::access_denied)?;
-        Ok(Self::project(org_id, record, KnowledgeAccess::Write))
+        Ok(Self {
+            index_writes: Some(index_writes),
+            ..Self::project(org_id, record, KnowledgeAccess::Write)
+        })
+    }
+
+    /// The project of `reading`, whose stored fragments get their TentaGraf built. As with
+    /// [`Self::for_project_ingest`], only the job runner calls this, after its access check.
+    pub(crate) fn for_graph_build(reading: Arc<Reading>) -> Result<Self> {
+        let record = repository::get_project(&reading.org, &reading.project)?
+            .ok_or_else(knowledge::access_denied)?;
+        let org = reading.org.clone();
+        Ok(Self {
+            graph_reading: Some(reading),
+            ..Self::project(&org, record, KnowledgeAccess::Graph)
+        })
     }
 
     fn project(
@@ -240,6 +315,8 @@ impl KnowledgeScope {
         Self {
             kind: KnowledgeKind::Project,
             ingest: None,
+            index_writes: None,
+            graph_reading: None,
             readers: Vec::new(),
             documents: Documents::default(),
             vector_scope: project_vector_scope(&record.project_id),
@@ -270,6 +347,8 @@ impl KnowledgeScope {
             model_hint: None,
             tentagraf_search: false,
             ingest: Some(ingest),
+            index_writes: None,
+            graph_reading: None,
             readers: Vec::new(),
             documents: Documents::default(),
         }
@@ -277,6 +356,16 @@ impl KnowledgeScope {
 
     pub(crate) fn addon_ingest(&self) -> Option<&AddonIngest> {
         self.ingest.as_ref()
+    }
+
+    /// Set only in the ingest of a project file.
+    pub(crate) fn index_writes(&self) -> Option<&FileIndexWrites> {
+        self.index_writes.as_ref()
+    }
+
+    /// The one reading of a file whose stored fragments this run builds the TentaGraf from.
+    pub(crate) fn graph_reading(&self) -> Option<&Reading> {
+        self.graph_reading.as_deref()
     }
 
     pub fn kind(&self) -> KnowledgeKind {
@@ -351,12 +440,16 @@ impl KnowledgeScope {
         }
     }
 
-    /// Refuses a write through a scope minted for reading.
+    /// Refuses a write of the source's index through a scope minted for reading or for its
+    /// TentaGraf alone.
     pub fn require_write(&self, what: &str) -> Result<()> {
         match self.access {
             KnowledgeAccess::Write => Ok(()),
             KnowledgeAccess::Read => Err(anyhow::anyhow!(
                 "{what}: the knowledge source of this run is read-only"
+            )),
+            KnowledgeAccess::Graph => Err(anyhow::anyhow!(
+                "{what}: a TentaGraf build does not write the index of its source"
             )),
         }
     }
@@ -366,7 +459,7 @@ impl KnowledgeScope {
     fn require_read(&self) -> Result<()> {
         match self.access {
             KnowledgeAccess::Read => Ok(()),
-            KnowledgeAccess::Write => Err(anyhow::anyhow!(
+            KnowledgeAccess::Write | KnowledgeAccess::Graph => Err(anyhow::anyhow!(
                 "a set of knowledge sources is read-only and cannot hold an ingest's source"
             )),
         }
@@ -385,6 +478,8 @@ impl KnowledgeScope {
         Self {
             kind: KnowledgeKind::Project,
             ingest: None,
+            index_writes: None,
+            graph_reading: None,
             readers: Vec::new(),
             documents: Documents::default(),
             source_id: project_id.to_string(),

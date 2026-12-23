@@ -163,11 +163,13 @@ impl Case {
 }
 
 /// A waiting step swaps the token it was reached with for one it waits on, so a
-/// used token alone does not say the case has left it.
+/// used token alone does not say the case has left it; closing the case cancels
+/// the one it waits on, and the step stays without an answer.
 pub(crate) fn done_steps_on(conn: &Connection, instance_id: &str) -> Result<HashSet<String>> {
     let mut statement = conn.prepare_cached(
         "SELECT node_id FROM bpmn_tokens WHERE instance_id=?1 GROUP BY node_id \
-         HAVING SUM(status='consumed')>0 AND SUM(status IN ('ready','waiting','joining'))=0",
+         HAVING SUM(status='consumed')>0 AND SUM(status IN ('ready','waiting','joining'))=0 \
+         AND MAX(CASE status WHEN 'consumed' THEN rowid END)>MAX(CASE status WHEN 'cancelled' THEN rowid ELSE 0 END)",
     )?;
     let done = statement
         .query_map([instance_id], |row| row.get(0))?

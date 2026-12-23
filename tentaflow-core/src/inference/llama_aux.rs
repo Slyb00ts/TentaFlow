@@ -15,7 +15,11 @@ use tentaflow_wrappers::llama::{Embedding, LlamaLoadConfig, LlamaRuntime, Rerank
 use tokio::sync::RwLock;
 use tracing::info;
 
-type Registry = RwLock<HashMap<String, Arc<LlamaRuntime>>>;
+type Registry = RwLock<HashMap<String, (Arc<LlamaRuntime>,super::artifact::Version)>>;
+
+pub(crate) async fn version(engine:&str)->Option<super::artifact::Version>{
+    registry().read().await.get(engine).map(|(_,version)|version.clone())
+}
 
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
@@ -25,6 +29,7 @@ fn registry() -> &'static Registry {
 
 /// Loads `path` under `engine_id`, replacing whatever that engine held.
 pub async fn load(engine_id: &str, path: &Path, config: LlamaLoadConfig) -> Result<()> {
+    let artifact=super::artifact::Version::load(path).await?;
     let load_path = path.to_path_buf();
     let runtime = tokio::task::spawn_blocking(move || LlamaRuntime::load(&load_path, config))
         .await
@@ -33,7 +38,7 @@ pub async fn load(engine_id: &str, path: &Path, config: LlamaLoadConfig) -> Resu
     registry()
         .write()
         .await
-        .insert(engine_id.to_string(), Arc::new(runtime));
+        .insert(engine_id.to_string(), (Arc::new(runtime),artifact));
     info!(engine_id, path = %path.display(), "llama.cpp auxiliary model loaded");
     Ok(())
 }
@@ -55,7 +60,7 @@ async fn runtime(engine_id: &str) -> Result<Arc<LlamaRuntime>> {
         .read()
         .await
         .get(engine_id)
-        .cloned()
+        .map(|(model,_)|model.clone())
         .with_context(|| format!("llama.cpp model of engine '{engine_id}' is not loaded"))
 }
 

@@ -536,6 +536,8 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
 .tf-searchbox:focus-within .tf-searchbox-icon { color: var(--tf-accent-1); }
 .tf-searchbox input {
   flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
   background: transparent;
   border: 0;
   outline: none;
@@ -611,7 +613,7 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
 .tf-select--size-sm .tf-select,
 .tf-select--size-sm .tf-select-selected { min-height: 28px; padding: 4px 30px 4px 10px; font-size: 12px; }
 .tf-select--size-sm .tf-select-wrap::after { right: 11px; width: 6px; height: 6px; }
-.tf-combobox--size-sm .tf-combobox-input { min-height: 28px; padding: 4px 10px; font-size: 12px; }
+.tf-combobox--size-sm :is(.tf-combobox-input, .tf-combobox-selected) { min-height: 28px; padding: 4px 10px; font-size: 12px; }
 .tf-multiselect--size-sm .tf-multiselect-trigger { min-height: 28px; padding: 2px 30px 2px 8px; font-size: 12px; }
 
 /* =============================================================================
@@ -637,6 +639,7 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
   cursor: pointer;
   outline: none;
   min-height: 36px;
+  text-overflow: ellipsis;
   transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.25s ease;
 }
 .tf-select:hover { border-color: var(--tf-border-hover); }
@@ -1221,10 +1224,23 @@ tf-segmented .tf-segmented-label {
   border-bottom-right-radius: var(--tf-radius);
 }
 
-/* An underlined strip lies straight on the page, without a card behind it. */
-.tf-tabs-variant-underline ~ .tf-tabs-fade { border-radius: 0; }
-.tf-tabs-variant-underline ~ .tf-tabs-fade-left { background: linear-gradient(to right, var(--tf-bg) 40%, transparent); }
-.tf-tabs-variant-underline ~ .tf-tabs-fade-right { background: linear-gradient(to left, var(--tf-bg) 40%, transparent); }
+/* The underline strip lies directly on the page, where a coloured fade shows as
+   a box. Its labels fade out instead and end before the arrow, so no text ever
+   runs under a control. */
+tf-tabs:has(> .tf-tabs-variant-underline) > .tf-tabs-fade { display: none; }
+.tf-tabs-underline {
+  --tf-tabs-cut: 36px;
+  --tf-tabs-cut-left: 0px;
+  --tf-tabs-cut-right: 0px;
+  -webkit-mask-image: linear-gradient(to right,
+    transparent var(--tf-tabs-cut-left), #000 calc(var(--tf-tabs-cut-left) * 1.7),
+    #000 calc(100% - var(--tf-tabs-cut-right) * 1.7), transparent calc(100% - var(--tf-tabs-cut-right)));
+  mask-image: linear-gradient(to right,
+    transparent var(--tf-tabs-cut-left), #000 calc(var(--tf-tabs-cut-left) * 1.7),
+    #000 calc(100% - var(--tf-tabs-cut-right) * 1.7), transparent calc(100% - var(--tf-tabs-cut-right)));
+}
+tf-tabs:has(> .tf-tabs-fade-left.visible) .tf-tabs-underline { --tf-tabs-cut-left: var(--tf-tabs-cut); }
+tf-tabs:has(> .tf-tabs-fade-right.visible) .tf-tabs-underline { --tf-tabs-cut-right: var(--tf-tabs-cut); }
 
 .tf-tabs-chev {
   position: absolute;
@@ -1271,6 +1287,16 @@ tf-segmented .tf-segmented-label {
    to save space. */
 @media (max-width: 640px) {
   .tf-tabs-chev { display: none; }
+  .tf-tabs-underline { --tf-tabs-cut: 12px; }
+  /* A strip that asks for its arrows keeps them, with the labels cut before them.
+     The touch area fills that cut, so it never covers a tab. */
+  tf-tabs[scroll-arrows] > .tf-tabs-chev { display: flex; }
+  tf-tabs[scroll-arrows] .tf-tabs-underline { --tf-tabs-cut: 36px; }
+  tf-tabs[scroll-arrows] > .tf-tabs-chev::before { content: ''; position: absolute; inset: -8px -5px; }
+  /* A strip with a card of its own is covered instead of cut; its frame stays. */
+  tf-tabs[scroll-arrows] > .tf-tabs-fade { top: 1px; bottom: 1px; width: 56px; }
+  tf-tabs[scroll-arrows] > .tf-tabs-fade-left { left: 1px; background: linear-gradient(to right, var(--tf-bg-card) 36px, transparent); }
+  tf-tabs[scroll-arrows] > .tf-tabs-fade-right { right: 1px; background: linear-gradient(to left, var(--tf-bg-card) 36px, transparent); }
 }
 
 /* =============================================================================
@@ -1667,6 +1693,22 @@ tf-segmented .tf-segmented-label {
 .tf-table__sticky-col { background: var(--tf-bg-card); }
 td.tf-table__sticky-col,
 th.tf-table__sticky-col { box-shadow: 1px 0 0 0 var(--tf-border); }
+/* `scroll-arrows`: the arrows have a row of their own, so none lies over a cell. The left one
+   stands where columns go under the pinned ones, the right one where they leave the table. */
+.tf-table__arrows { display: flex; justify-content: space-between; padding-left: var(--tf-table-pinned, 0px); }
+/* A spent arrow that still has the focus: only the glyph is dimmed, the focus ring stays clear. */
+.tf-table__arrows .tf-btn[aria-disabled="true"] { background: transparent; color: var(--tf-text-2); cursor: not-allowed; }
+.tf-table__arrows .tf-btn[aria-disabled="true"] > svg { opacity: 0.4; }
+/* The lit edge is a background, under the text and the controls of a column cut in half. */
+.tf-table-wrap--more-before { --tf-table-lit-before: 20px; }
+.tf-table-wrap--more-after { --tf-table-lit-after: 20px; }
+:is(.tf-table-wrap--more-before, .tf-table-wrap--more-after) {
+  --tf-table-lit: color-mix(in srgb, var(--tf-accent-1) 38%, transparent);
+  background-image: linear-gradient(to right, var(--tf-table-lit), transparent), linear-gradient(to left, var(--tf-table-lit), transparent);
+  background-repeat: no-repeat;
+  background-position: var(--tf-table-pinned, 0px) 0, 100% 0;
+  background-size: var(--tf-table-lit-before, 0px) 100%, var(--tf-table-lit-after, 0px) 100%;
+}
 .tf-table__expand-col { width: 2.5rem; }
 .tf-table__expand-cell { width: 2.5rem; text-align: center; }
 .tf-table__expand-toggle {
@@ -1742,6 +1784,9 @@ td:has(> .tf-table__row-select) {
 .tf-table td > .tf-text--style-body { font-size: inherit; line-height: inherit; }
 /* Two-line cell: primary label plus a muted identifier/description below. */
 .tf-table__cell-title { color: var(--tf-text); }
+/* A cell sits in a shadow root, where a link would fall back to the browser's blue. */
+.tf-table__link { color: var(--tf-accent-3); text-decoration: underline; text-underline-offset: 2px; }
+.tf-table__link:hover { color: var(--tf-text); }
 .tf-table__cell-sub {
   margin-top: 2px;
   font-size: 11px;
@@ -1945,6 +1990,14 @@ tf-chip[data-sdk-chip] .tf-chip {
 .tf-chip.tf-chip--soft:has(.tf-chip-dot) { border-radius: 10px; font-size: 11px; line-height: 18px; }
 .tf-chip.tf-chip--soft .tf-chip-dot { width: 6px; height: 6px; animation: none; }
 .tf-chip.tf-chip--soft .tf-chip-dot::after { content: none; }
+/* A chip of a filter bar that is switched on, against its neutral neighbours. */
+.tf-chip.tf-chip--outline.active {
+  color: var(--tf-text);
+  border-color: var(--tf-accent-1);
+  background: color-mix(in srgb, var(--tf-accent-1) 34%, transparent);
+  box-shadow: inset 0 0 0 1px var(--tf-accent-1);
+}
+.tf-chip.tf-chip--outline.clickable:not(.active):hover { color: var(--tf-text); background: var(--tf-bg-card-hover); }
 .tf-chip.tf-chip--outline .tf-chip-dot { width: 7px; height: 7px; animation: none; }
 .tf-chip.tf-chip--outline .tf-chip-dot::after { animation: none; }
 .tf-chip.tf-chip--outline .tf-chip-dot--tone-success { --tf-dot-grow: 3; }
@@ -2056,6 +2109,9 @@ tf-chip[clickable]:focus-visible > .tf-chip {
   outline: 2px solid var(--tf-accent-1);
   outline-offset: 2px;
 }
+/* The pill carries the ring in place of its host, whose own would be a second, square one. A
+   chip drawn without the pill (variant="tag") keeps the ring of the host. */
+tf-chip[clickable]:focus-visible:has(> .tf-chip) { outline: none; }
 /* pending ma wlasna, wolniejsza pulsacje opacity - sygnalizuje "trwa operacja" */
 .tf-chip.pending .tf-chip-dot {
   animation: tf-chip-pending-pulse 1.2s ease-in-out infinite;
@@ -4048,6 +4104,8 @@ tf-avatar { display: inline-flex; vertical-align: middle; }
   border: 1px solid color-mix(in srgb, var(--tf-avatar-color) 70%, transparent);
 }
 
+.tf-avatar > svg { width: 58%; height: 58%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
 .tf-avatar-img {
   width: 100%;
   height: 100%;
@@ -4117,6 +4175,14 @@ tf-disclosure { display: block; }
   font-size: 12px;
   line-height: 1.5;
   color: var(--tf-text-2);
+  overflow-wrap: anywhere;
+}
+
+/* A cell keeps to one line; what is unfolded in it is text to read, and it
+   must not push the other columns out of the table. */
+.tf-table .tf-disclosure__body {
+  max-width: 36ch;
+  white-space: normal;
 }
 
 /* =============================================================================
@@ -4412,8 +4478,20 @@ tf-slider {
   animation: tf-toast-in 0.3s var(--tf-spring-smooth);
   min-width: 260px;
 }
+/* At the bottom of a phone it would lie on the buttons of a form. */
+@media (max-width: 767px) {
+  .tf-toast-container { inset: calc(8px + env(safe-area-inset-top)) 12px auto; max-width: none; flex-direction: column; }
+  .tf-toast-container > :not(:last-child) { display: none; }
+  /* One low line beside its button: a notice stays for long and must not cover the tools of the screen. */
+  .tf-toast:has(> tf-button) { display: flex; align-items: center; gap: 8px; padding: 4px 36px 4px 14px; }
+  .tf-toast:has(> tf-button) > :is(.tf-toast-title, .tf-toast-message) { flex: 1; min-width: 0; margin: 0; }
+  .tf-toast:has(> tf-button) > .tf-toast-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tf-toast:has(> tf-button) > .tf-toast-title:not([style*="none"]) + .tf-toast-message { display: none; }
+  .tf-toast:has(> tf-button) > .tf-toast-close { top: 50%; translate: 0 -50%; }
+}
 /* The words of the action start where the title and the message start. */
 .tf-toast > tf-button { display: block; margin: 4px 0 -4px -13px; }
+@media (max-width: 767px) { .tf-toast > tf-button { flex-shrink: 0; margin: 0; } }
 .tf-toast.success { border-left: 3px solid var(--tf-success); }
 .tf-toast.danger  { border-left: 3px solid var(--tf-danger); }
 .tf-toast.warning { border-left: 3px solid var(--tf-warning); }
@@ -4674,6 +4752,12 @@ tf-detail-header {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.tf-detail-title-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 .tf-detail-subtitle {
   font-size: 13px;
@@ -5291,6 +5375,12 @@ tf-date-field .tf-input-wrap { position: relative; padding-right: 40px; }
 /* `fixed`: coordinates come inline from the component, measured against the
    viewport, so a clipping ancestor (overflow: hidden/auto) cannot cut it off. */
 .tf-tooltip-bubble.fixed { position: fixed; }
+.tf-tooltip-bubble.fixed:is(.side-top, .side-bottom) {
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* Rich bubble (a slot="content" child): wraps lines and carries a short
    explanation instead of a one-word label. */
 .tf-tooltip-bubble.rich {
@@ -5314,6 +5404,9 @@ tf-date-field .tf-input-wrap { position: relative; padding-right: 40px; }
 .tf-tooltip-wrap.show .tf-tooltip-bubble {
   opacity: 1;
 }
+/* A readable name whose technical key waits in the bubble (lib/tool-names.js). */
+.tf-keyed-name { white-space: normal; }
+.tf-keyed-name:focus-visible { outline: 2px solid var(--tf-accent-1); outline-offset: 2px; border-radius: 6px; }
 
 /* =============================================================================
    tf-chat-panel - embeddable side panel for addon chat
@@ -5475,6 +5568,16 @@ tf-combobox {
   position: relative;
 }
 
+/* The same caption as above a tf-input or tf-select beside it. */
+.tf-combobox-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--tf-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
 .tf-combobox-input {
   width: 100%;
   padding: 8px 14px;
@@ -5531,6 +5634,39 @@ tf-combobox[clearable] .tf-combobox-input { padding-right: 44px; }
 }
 .tf-combobox-clear:disabled { opacity: 0.5; cursor: not-allowed; }
 
+/* `wrap-selected`: the chosen name lies over the input in one grid cell, which
+   grows to all of its lines. The input under it is only made invisible, so it
+   still takes the press, the focus and the keys. */
+tf-combobox[wrap-selected] > .tf-combobox { display: grid; grid-template-columns: minmax(0, 1fr); }
+tf-combobox[wrap-selected] :is(.tf-combobox-input, .tf-combobox-selected, .tf-combobox-clear) { grid-area: 2 / 1; }
+tf-combobox[wrap-selected] .tf-combobox-input { align-self: stretch; }
+tf-combobox[wrap-selected] .tf-combobox-clear { position: relative; bottom: auto; align-self: center; justify-self: end; }
+.tf-combobox-selected {
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 8px 14px;
+  background: var(--tf-bg-input);
+  border: 1px solid var(--tf-border);
+  border-radius: var(--tf-radius);
+  color: var(--tf-text);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  visibility: hidden;
+}
+tf-combobox[clearable] .tf-combobox-selected { padding-right: 44px; }
+.tf-combobox--shows-selected > .tf-combobox-selected { visibility: visible; }
+.tf-combobox--shows-selected > .tf-combobox-input { opacity: 0; }
+.tf-combobox-input:hover + .tf-combobox-selected { border-color: var(--tf-border-hover); }
+.tf-combobox-input:focus + .tf-combobox-selected {
+  border-color: var(--tf-accent-1);
+  background: var(--tf-bg-card);
+  box-shadow: var(--tf-glow-accent);
+}
+.tf-combobox-input:disabled + .tf-combobox-selected { opacity: 0.5; }
+
 .tf-combobox-popover {
   position: absolute;
   top: 100%;
@@ -5575,6 +5711,11 @@ tf-combobox[clearable] .tf-combobox-input { padding-right: 44px; }
   background: var(--tf-accent-glow);
   color: var(--tf-text);
 }
+.tf-combobox-option--disabled,
+.tf-combobox-option--disabled:hover { background: none; color: var(--tf-text-3); cursor: not-allowed; }
+.tf-combobox-option[aria-selected="true"] > .tf-combobox-option-label { color: var(--tf-accent-3); font-weight: 600; }
+/* A search still waiting for its answer has no list to frame. */
+tf-combobox[choice] .tf-combobox-popover:not(:has(.tf-combobox-option:not([hidden]))) { display: none; }
 
 .tf-combobox-option-icon {
   flex-shrink: 0;
@@ -5601,6 +5742,13 @@ tf-combobox[clearable] .tf-combobox-input { padding-right: 44px; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* A choice is made by the name, so it is read in full: a long description goes
+   below it instead of squeezing it. */
+tf-combobox[choice] .tf-combobox-option { flex-wrap: wrap; gap: 2px 10px; }
+tf-combobox[choice] .tf-combobox-option-label { flex: 1 1 auto; }
+tf-combobox[choice] .tf-combobox-option-desc { color: var(--tf-text-2); }
+tf-combobox[choice] :is(.tf-combobox-option-label, .tf-combobox-option-desc) { white-space: normal; overflow-wrap: anywhere; }
 
 /* =============================================================================
    tf-multiselect
@@ -11666,6 +11814,33 @@ tf-diff[wrap] .tf-diff__body { overflow-x: hidden; }
   letter-spacing: normal;
 }
 
+/* <tf-chip truncate="middle">: never wider than its place. Only the front of the label
+   shrinks; the icon, the end of the label and the × keep their size. */
+tf-chip[truncate="middle"] { display: inline-flex; min-width: 0; max-width: 100%; vertical-align: top; }
+.tf-chip--truncate { position: relative; box-sizing: border-box; min-width: 0; max-width: 100%; }
+.tf-chip__text { display: flex; min-width: 0; }
+.tf-chip__front,
+.tf-chip__end { white-space: pre; }
+.tf-chip__front { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tf-chip__end { flex: none; }
+.tf-chip__front::before,
+.tf-chip__end::before { content: attr(data-text); }
+.tf-chip--truncate > .tf-chip__remove {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -3px -8px -3px -3px;
+  padding: 0;
+  border-radius: 999px;
+  font-size: 17px;
+  opacity: 1;
+}
+.tf-chip--truncate > .tf-chip__remove:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+.tf-chip--truncate > .tf-chip__remove:focus-visible { outline-offset: -3px; }
+@media (pointer: coarse) {
+  .tf-chip--truncate > .tf-chip__remove { width: 36px; height: 36px; }
+}
+
 /* <tf-chip tag variant="outline">: a rectangular tag with a rounded corner, for
    metadata rows under a message, instead of the fully round status pill. */
 tf-chip[tag] .tf-chip.tf-chip--outline { border-radius: 12px; padding: 2px 8px; }
@@ -12122,6 +12297,20 @@ tf-choice-card { display: block; min-width: 0; }
   font-weight: 800;
   color: var(--tf-text);
 }
+/* The picked card is told by the shape of its mark, not by colour alone. */
+tf-choice-group[marked] .tf-choice-card__head::before {
+  content: "";
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--tf-text-2);
+  border-radius: 50%;
+}
+tf-choice-group[marked] .is-selected .tf-choice-card__head::before {
+  border-color: var(--tf-accent-2);
+  background: radial-gradient(circle, var(--tf-accent-2) 4.5px, transparent 5px);
+}
 .tf-choice-card__icon,
 .tf-choice-card__feature-icon {
   flex: 0 0 auto;
@@ -12292,7 +12481,7 @@ tf-run-timeline {
   --tf-rt-selected: var(--tf-accent-2, #818cf8);
 }
 
-.tf-rt { position: relative; }
+.tf-rt { position: relative; container: tf-rt / inline-size; }
 
 .tf-rt__bar {
   display: flex;
@@ -12304,20 +12493,23 @@ tf-run-timeline {
 .tf-rt__spacer { flex: 1; }
 .tf-rt__count {
   font-size: 11.5px;
-  color: var(--text-3, #6a7196);
+  color: var(--text-2, #a0a8c8);
   font-variant-numeric: tabular-nums;
 }
 
-.tf-rt__plot {
+/* The plot, its axis and the strip of the whole run share one pair of edges, so
+   a moment stands on the same vertical in all three. */
+.tf-rt__plot, .tf-rt__axis-row {
   display: grid;
-  grid-template-columns: 64px 1fr;
-  height: 82px;
+  grid-template-columns: 72px minmax(0, 1fr);
+  padding-right: 16px;
 }
+.tf-rt__plot { height: 90px; }
 .tf-rt__lanes {
   position: relative;
   border-right: 1px solid var(--border, #1f2548);
   font-size: 10px;
-  color: var(--text-3, #6a7196);
+  color: var(--text-2, #a0a8c8);
   font-family: 'JetBrains Mono', ui-monospace, monospace;
 }
 .tf-rt__lanes span { position: absolute; right: 6px; }
@@ -12364,21 +12556,17 @@ tf-run-timeline {
   align-items: center;
   justify-content: center;
   font-size: 12.5px;
-  color: var(--text-3, #6a7196);
+  color: var(--text-2, #a0a8c8);
 }
 
-.tf-rt__axis-row {
-  display: grid;
-  grid-template-columns: 64px 1fr;
-  border-top: 1px solid var(--border, #1f2548);
-}
+.tf-rt__axis-row { border-top: 1px solid var(--border, #1f2548); }
 .tf-rt__axis-gutter { border-right: 1px solid var(--border, #1f2548); }
 .tf-rt__axis {
   position: relative;
   height: 16px;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: 9.5px;
-  color: var(--text-3, #6a7196);
+  font-size: 10px;
+  color: var(--text-2, #a0a8c8);
   overflow: hidden;
 }
 .tf-rt__tick {
@@ -12392,8 +12580,9 @@ tf-run-timeline {
 .tf-rt__minimap {
   position: relative;
   height: 22px;
+  margin: 3px 16px 8px 72px;
   background: var(--bg-3, #111535);
-  border-top: 1px solid var(--border, #1f2548);
+  border-radius: 4px;
   cursor: grab;
   overflow: hidden;
   touch-action: none;
@@ -12406,6 +12595,7 @@ tf-run-timeline {
   background: var(--accent-glow, rgba(99, 102, 241, 0.18));
   border-left: 2px solid var(--accent-1, #6366f1);
   border-right: 2px solid var(--accent-1, #6366f1);
+  border-radius: 4px;
   pointer-events: none;
 }
 
@@ -12416,7 +12606,7 @@ tf-run-timeline {
   padding: 6px 16px;
   border-top: 1px solid var(--border, #1f2548);
   font-size: 11px;
-  color: var(--text-3, #6a7196);
+  color: var(--text-2, #a0a8c8);
 }
 .tf-rt__legend i {
   font-style: normal;
@@ -12450,7 +12640,7 @@ tf-run-timeline {
   padding: 5px 16px;
   border-top: 1px solid var(--border, #1f2548);
   font-size: 11.5px;
-  color: var(--text-3, #6a7196);
+  color: var(--text-2, #a0a8c8);
 }
 .tf-rt__hint kbd {
   background: var(--bg-3, #111535);
@@ -12461,6 +12651,18 @@ tf-run-timeline {
   margin-right: 4px;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
   font-size: 10.5px;
+}
+/* A narrow host has no pointer to teach and no line to spare for it. */
+@container tf-rt (max-width: 640px) {
+  .tf-rt__bar, .tf-rt__legend { padding-inline: 12px; }
+  .tf-rt__plot, .tf-rt__axis-row { padding-right: 12px; }
+  .tf-rt__minimap { margin-right: 12px; }
+  .tf-rt__bar .tf-seg-opt { white-space: nowrap; }
+  .tf-rt__legend { gap: 4px 12px; }
+  .tf-rt__hint { display: none; }
+}
+@container tf-rt (max-width: 420px) {
+  .tf-rt__count { display: none; }
 }
 
 /* ===========================================================================

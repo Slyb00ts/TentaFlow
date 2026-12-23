@@ -27,7 +27,7 @@ import {
   edgePath, headHeight, layoutChart, levelOf, MAX_LETTERS, nameFontLoaded, ROW_LIMIT, unitColors,
 } from '/js/components/org-chart/layout.js';
 import { parseSeat } from '/js/modules/org-structure/seat.js';
-import { initials } from '/js/modules/org-structure/structure.js';
+import { initials, toneOf } from '/js/modules/org-structure/structure.js';
 
 const t = (key, params) => I18n.t(`org_structure.chart.${key}`, params);
 
@@ -44,20 +44,12 @@ const SETTLE_MS = 600;
 const icon = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 const levelAt = (zoom) => (zoom >= ROWS_AT ? 2 : zoom >= FACES_AT ? 1 : 0);
 
-const AVATAR_TONES = 8;
-/** The tone of the circle of a person: 1 to 8, always the same for one person. */
-export const toneOf = (key) => {
-  let sum = 0;
-  for (const c of String(key)) sum = (sum * 31 + c.charCodeAt(0)) % 9973;
-  return (sum % AVATAR_TONES) + 1;
-};
-
 /** The circle of a person: the photo or the initials; an empty seat without `person`. */
 export function avatarHtml(person, photo = null, size = '') {
   const cls = `oc-av${size ? ` is-${size}` : ''}`;
   if (!person) return `<span class="${cls} is-none">${icon('user')}</span>`;
   if (photo) return `<span class="${cls}" style="background-image:url('${escapeAttr(photo)}')"></span>`;
-  const tone = person.key.startsWith('external:') ? 0 : toneOf(person.key);
+  const tone = person.key.startsWith('external:') ? 0 : toneOf(person.name);
   return `<span class="${cls} is-t${tone}">${escapeHtml(initials(person.name))}</span>`;
 }
 

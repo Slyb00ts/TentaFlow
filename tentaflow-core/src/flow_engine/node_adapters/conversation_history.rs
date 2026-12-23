@@ -14,6 +14,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use crate::compliance::governance::attachments::Attachments;
 use crate::flow_engine::envelope::{
     ChatMessage, ChatMessageContent, ChatRole, FlowEnvelope, NodeInput,
 };
@@ -52,13 +53,18 @@ fn stable_window(total: u64, max: u32) -> u32 {
 /// `per_message` keeps only its head, then the OLDEST messages are dropped until
 /// the sum fits `total`. The count cap alone lets a few long answers (a runaway
 /// 70k-character reply is enough) push the next prompt past the model's context.
-fn fit_history(history: &mut Vec<ChatMessage>, per_message: Option<usize>, total: Option<usize>) {
+/// `files` stand in some of the messages, and one that is cut stays known.
+fn fit_history(
+    history: &mut Vec<ChatMessage>,
+    per_message: Option<usize>,
+    total: Option<usize>,
+    files: &mut Attachments,
+) {
     if let Some(cap) = per_message {
         for m in history.iter_mut() {
             if let ChatMessageContent::Text(t) = &mut m.content {
                 if t.chars().count() > cap {
-                    let head: String = t.chars().take(cap).collect();
-                    *t = format!("{head} [...]");
+                    *t = format!("{} [...]", files.head(t, cap));
                 }
             }
         }
@@ -178,9 +184,9 @@ impl NodeAdapter for ConversationHistoryNodeAdapter {
 
         let mut history = match session {
             Some(ref s) => {
-                let total = ctx.history.count(s).await?;
+                let total = ctx.history.count(s, ctx).await?;
                 ctx.history
-                    .recent(s, stable_window(total, max), Some(ctx))
+                    .recent(s, stable_window(total, max), ctx)
                     .await?
             }
             None => Vec::new(),
@@ -231,7 +237,12 @@ impl NodeAdapter for ConversationHistoryNodeAdapter {
             }
             None => (config_chars("max_message_chars"), config_chars("max_chars")),
         };
-        fit_history(&mut history, per_message, total);
+        fit_history(
+            &mut history,
+            per_message,
+            total,
+            &mut ctx.settle.lineage.lock().files,
+        );
         let orphaned = history
             .iter()
             .take_while(|m| m.role == ChatRole::Tool)

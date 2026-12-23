@@ -15,7 +15,7 @@ import { openMenu } from '/js/modules/flows-builder/menus.js';
 import { formHtml, hint, onPanelTab, properties, row, textArea } from '/js/modules/flows-builder/panel.js';
 import { TaskForm, avatarHtml, hasValue, peopleOptions, personHtml, taskErrorText, valueText } from '/js/modules/flows-builder/task-form.js';
 import { openEdit } from '/js/modules/process-records/edit.js';
-import { dayText, daysTo, duePill, fieldSupport, fileRow, moment, openFile, pill, shortName, stagePill, t } from '/js/modules/process-records/support.js';
+import { dayText, daysTo, duePill, fieldSupport, fileRow, moment, openFile, pill, shortName, stageOf, stagePill, t } from '/js/modules/process-records/support.js';
 import '/js/components/tf-spinner.js';
 
 const POLL_MS = 5000;
@@ -89,14 +89,14 @@ export class RecordPage {
     if (first) this.body.scrollTop = 0;
   }
 
-  _backHtml() { return button('back', this.backLabel, { icon: 'chevron-left', variant: 'ghost', cls: 'pr-back' }); }
+  _backHtml() { return button('back', this.backLabel, { icon: 'chevron-left', variant: 'ghost', cls: 'pr-back', narrow: true }); }
 
   draw() {
     const { view } = this;
     const active = this.root.contains(document.activeElement) && document.activeElement.closest?.('[data-role="comment"]');
     const hasPanel = this._files().length || view.log.length;
-    this.tools.innerHTML = `${this._backHtml()}${stagePill(view.form, view.stage)}${view.status in STATUS_TONE ? pill(t(`status_${view.status}`), STATUS_TONE[view.status]) : ''}<span class="tf-toolbar-spacer"></span>
-      ${hasPanel ? button('panel', t('materials'), { icon: 'folder', variant: 'ghost', narrow: true }) : ''}${view.actions.length ? button('more', I18n.t('bpmn.more_actions'), { icon: 'more', variant: 'ghost', only: 'icon', menu: true }) : ''}`;
+    this.tools.innerHTML = `${this._backHtml()}${view.status === 'Cancelled' && !stageOf(view.form, view.stage)?.closed ? '' : stagePill(view.form, view.stage)}${view.status in STATUS_TONE ? pill(t(`status_${view.status}`), STATUS_TONE[view.status]) : ''}<span class="tf-toolbar-spacer"></span>
+      ${hasPanel ? button('panel', t(this._files().length ? 'tab_files' : 'tab_log'), { icon: 'folder', variant: 'ghost', narrow: true, cls: 'pr-materials' }) : ''}${view.actions.length ? button('more', I18n.t('bpmn.more_actions'), { icon: 'more', variant: 'ghost', only: 'icon', menu: true }) : ''}`;
     const { scrollTop } = this.body;
     this.body.innerHTML = `<div class="pr-page">${this._headHtml()}${this._stepsHtml()}${this._stateHtml()}<div data-role="tasks" class="pr-stack"></div>${view.waiting.map((task) => this._waitingHtml(task)).join('')}${this._laterHtml()}${this._dataHtml()}</div>`;
     this._drawTasks();
@@ -111,9 +111,10 @@ export class RecordPage {
   _headHtml() {
     const { view } = this;
     const date = view.form.columns.map((id) => this._value(id)).find((entry) => entry?.field.kind === 'Date' && hasValue(entry.value));
+    const kinds = view.form.create.map((id) => this._value(id)).filter((entry) => entry?.field.kind === 'Choice' && hasValue(entry.value)).map(({ field, value }) => valueText(field, value, this.people, this.support));
     const left = date ? daysTo(date.value) : 0;
     const near = view.status === 'Running' && left <= 7;
-    return `<header class="pr-head"><div><h1>${escapeHtml(view.title)}</h1><p>${escapeHtml([view.subtitle, t('author', { name: view.author.displayName })].filter(Boolean).join(' · '))}</p></div>
+    return `<header class="pr-head"><div><h1>${escapeHtml(view.title)}</h1><p>${escapeHtml([view.subtitle, ...kinds].filter(Boolean).join(', ') || t('author', { name: view.author.displayName }))}</p></div>
       ${date ? `<div class="pr-date${near ? ' is-near' : ''}"><small>${escapeHtml(date.field.name)}</small><b>${escapeHtml(dayText(date.value))}</b><span>${escapeHtml(left === 0 ? t('today') : t(left > 0 ? 'in_days' : 'days_ago', { count: Math.abs(left) }))}</span></div>` : ''}</header>`;
   }
 
@@ -136,21 +137,28 @@ export class RecordPage {
   _files() { return this._sections().flatMap((section) => section.fields.filter(({ field, value, editable }) => field.kind === 'Files' && (editable || hasValue(value)))); }
 
   _stepsHtml() {
-    const { steps } = this.view;
-    if (!steps.length) return '';
+    const { steps, status } = this.view;
+    // A case closed before its first answer has no way behind it to show.
+    if (!steps.length || (status === 'Cancelled' && !steps.some((step) => step.state === 'Done'))) return '';
     const mark = { Done: 'check', Current: 'play', Ahead: '' };
-    const who = ({ state, people }) => (people.length ? `${people.slice(0, 2).map((person) => avatarHtml(person.displayName).replace('size="sm"', 'size="xs"')).join('')}<span>${escapeHtml(people.length > 1 ? t('people', { count: people.length }) : shortName(people[0].displayName))}</span>` : state === 'Ahead' ? `<span>${escapeHtml(t('step_later'))}</span>` : '');
+    const who = ({ state, people }) => (people.length ? `${people.slice(0, 2).map((person) => avatarHtml(person.displayName).replace('size="sm"', 'size="xs"')).join('')}<span>${escapeHtml(people.length > 1 ? t('people', { count: people.length }) : shortName(people[0].displayName))}</span>` : state === 'Ahead' && this.view.status === 'Running' ? `<span>${escapeHtml(t('step_later'))}</span>` : '');
     return `<ol class="pr-path" aria-label="${escapeAttr(t('steps'))}">${steps.map((step) => `<li class="is-${step.state.toLowerCase()}" title="${escapeAttr([step.name, ...step.people.map((person) => person.displayName)].join(', '))}"${step.state === 'Current' ? ' aria-current="step"' : ''}><span class="pr-dot">${mark[step.state] ? icon(mark[step.state]) : ''}</span><b>${escapeHtml(step.name)}</b><small>${who(step)}</small></li>`).join('')}</ol>`;
   }
+
+  _actionName(id) { return this.view.form.actions.find((action) => action.id === id)?.name ?? id; }
 
   /** What there is to say when nobody has a task: not started, stopped, ended. */
   _stateHtml() {
     const { view } = this;
-    const card = (sprite, title, text, action = '') => `<section class="pr-box pr-state is-${view.status.toLowerCase()}">${icon(sprite)}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(text)}</p></div>${action}</section>`;
+    const stage = stageOf(view.form, view.stage);
+    // How it ended is what the closing stage says; a record closed by a button tells which one it was, who used it and why.
+    const lost = stage?.closed && ['bad', 'muted'].includes(stage.tone);
+    const closing = view.status === 'Cancelled' ? view.log.findLast((entry) => entry.code === 'action') : null;
+    const card = (sprite, title, text, action = '', note = '') => `<section class="pr-box pr-state is-${view.status.toLowerCase()}${lost ? ' is-lost' : ''}">${icon(sprite)}<div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(text)}</p>${note ? `<q>${escapeHtml(note)}</q>` : ''}</div>${action}</section>`;
     if (view.status === 'Ready') return card('play', t('ready_title'), t('ready_text', { process: view.processName ?? view.form.bound?.name ?? '' }), view.canStart ? button('start', t('start'), { icon: 'play', variant: 'primary' }) : '');
     if (view.status === 'Halted') return card('alert', t('halted_title'), t('halted_text'));
-    if (view.status === 'Completed') return card('check', t('completed_title'), t('completed_text', { time: moment(view.updatedAtMs) }));
-    if (view.status === 'Cancelled') return card('lock', t('cancelled_title'), t('completed_text', { time: moment(view.updatedAtMs) }));
+    if (view.status === 'Completed') return card(lost ? 'close' : 'check-circle', stage?.closed ? stage.name : t('completed_title'), t('completed_text', { time: moment(view.updatedAtMs) }));
+    if (view.status === 'Cancelled') return card(stage?.closed ? 'close' : 'lock', stage?.closed ? stage.name : t('cancelled_title'), closing ? `${this._actionName(closing.data.action)}: ${[closing.name, moment(closing.atMs)].filter(Boolean).join(', ')}` : t('completed_text', { time: moment(view.updatedAtMs) }), '', closing?.data.note);
     return '';
   }
 
@@ -179,7 +187,7 @@ export class RecordPage {
   }
 
   _personState(task, person) {
-    return [person.state === 'Done' && outcomeOf(task, person), person.state === 'Working' && I18n.t('human_task.state_working'), person.escalated && I18n.t('human_task.state_escalated')].filter(Boolean).join(', ');
+    return [this.view.positions[person.userId], person.state === 'Done' && outcomeOf(task, person), person.state === 'Working' && I18n.t('human_task.state_working'), person.escalated && I18n.t('human_task.state_escalated')].filter(Boolean).join(', ');
   }
 
   _waitingHtml(task) {
@@ -221,7 +229,7 @@ export class RecordPage {
     const small = rest.filter(({ value, field }) => hasValue(value) && field.kind !== 'Files').map(({ field, value }) => valueText(field, value, this.people, this.support)).join(', ');
     return `<section class="pr-box pr-wide">${this._title(section, section?.icon || 'activity', section?.name ?? t('talk'))}
       ${next ? `<div class="pr-next">${icon('arrow-right')}<span class="fb-own-text"><b>${escapeHtml(hasValue(next.value) ? valueText(next.field, next.value, this.people, this.support) : t('no_next', { field: next.field.name }))}</b>${small ? `<small>${escapeHtml(small)}</small>` : ''}</span></div>` : ''}
-      ${view.comments.map((comment) => `<div class="pr-comment">${avatarHtml(comment.name)}<span class="fb-own-text"><b>${escapeHtml(comment.name)}<small>${escapeHtml(moment(comment.atMs))}</small></b><span>${escapeHtml(comment.text)}</span></span>${comment.own ? button('comment-remove', t('comment_remove'), { id: comment.commentId, icon: 'trash', variant: 'ghost', only: 'icon' }) : ''}</div>`).join('')}
+      ${view.comments.map((comment) => `<div class="pr-comment">${avatarHtml(comment.name)}<span class="fb-own-text"><b>${escapeHtml(comment.name)}<small>${escapeHtml(moment(comment.atMs))}</small></b><span>${escapeHtml(comment.text)}</span></span>${comment.own && view.canComment ? button('comment-remove', t('comment_remove'), { id: comment.commentId, icon: 'trash', variant: 'ghost', only: 'icon' }) : ''}</div>`).join('')}
       ${view.canComment ? `<div class="pr-say" data-role="comment"><tf-input value="${escapeAttr(this.comment)}" placeholder="${escapeAttr(t('comment_add'))}" aria-label="${escapeAttr(t('comment_add'))}"></tf-input>${button('comment-add', t('comment_send'), { icon: 'send', variant: 'ghost', only: 'icon' })}</div>` : ''}</section>`;
   }
 
@@ -240,8 +248,8 @@ export class RecordPage {
   }
 
   _filesHtml({ field, value, editable }) {
-    return `<section><div class="os-section pr-sect">${icon('folder')}<span>${escapeHtml(field.name)}</span>${value?.length ? `<em>${value.length}</em>` : ''}</div>${(value ?? []).map((file) => fileRow(file)).join('')}
-      ${editable ? `<tf-file-input data-field="${escapeAttr(field.id)}" multiple icon="upload" label="${escapeAttr(I18n.t('human_task.files_add'))}"></tf-file-input>` : ''}${!value?.length && !editable ? hint(t('files_none')) : ''}</section>`;
+    const origin = (file) => this.view.files.find((entry) => entry.id === file.id);
+    return `<section class="pr-files"><div class="os-section pr-sect">${icon('folder')}<span>${escapeHtml(field.name)}</span>${value?.length ? `<em>${value.length}</em>` : ''}${editable ? `<tf-file-input data-field="${escapeAttr(field.id)}" multiple label="${escapeAttr(I18n.t('common.add'))}"></tf-file-input>` : ''}</div>${(value ?? []).map((file) => fileRow(file, origin(file))).join('')}${value?.length ? '' : hint(t('files_none'))}</section>`;
   }
 
   _logHtml() {
@@ -250,7 +258,7 @@ export class RecordPage {
       const spec = (id) => view.form.fields.find((field) => field.id === id)?.name ?? id;
       if (code === 'edited') return t('log_edited', { names: data.fields.map(spec).join(', ') });
       if (code === 'stage') return t('log_stage', { stage: view.form.stages.find((stage) => stage.id === data.stage)?.name ?? data.stage });
-      if (code === 'action') return view.form.actions.find((action) => action.id === data.action)?.name ?? data.action;
+      if (code === 'action') return this._actionName(data.action);
       return t(`log_${code}`, data);
     };
     return `<section class="fb-course pr-log"><ol>${[...view.log].reverse().map((entry) => `<li>${entry.name ? avatarHtml(entry.name) : `<span class="fb-course-ico">${icon(entry.code === 'halted' ? 'alert' : 'zap')}</span>`}<span class="fb-own-text"><b>${escapeHtml(text(entry))}</b><small>${escapeHtml([entry.name ?? t('log_auto'), moment(entry.atMs)].join(', '))}</small>${entry.data?.note ? `<q>${escapeHtml(entry.data.note)}</q>` : ''}</span></li>`).join('')}</ol></section>`;
@@ -270,7 +278,7 @@ export class RecordPage {
       if (said) TfToast.show({ tone: 'success', message: said });
       this.onChanged();
       return true;
-    } catch (error) { TfToast.show({ tone: 'danger', message: taskErrorText(error) }); return false; } finally { this.busy = false; }
+    } catch (error) { TfToast.show({ tone: 'danger', message: taskErrorText(error, this.view?.form.fields) }); return false; } finally { this.busy = false; }
   }
 
   async _complete(task, outputs) {
@@ -327,7 +335,7 @@ export class RecordPage {
     const { view } = this;
     const section = document.createElement('div');
     section.innerHTML = formHtml([row(I18n.t('human_task.note'), textArea('note', '', I18n.t('human_task.note'), { rows: 3 }))]);
-    openFormWindow({ title: action.name, icon: action.icon || 'close', subject: view.title, note: { tone: 'warning', text: t('action_note') }, width: 460, cls: 'os-window', sections: [section], anchor, submitLabel: action.name, submitIcon: null, submitVariant: 'danger',
+    openFormWindow({ title: action.name, icon: action.icon || 'close', subject: view.title, note: { tone: 'warning', text: t('action_note') }, width: 460, cls: 'os-window pr-window', sections: [section], anchor, submitLabel: action.name, submitIcon: null, cancelVariant: 'secondary', submitVariant: 'danger',
       collect: () => section.querySelector('[data-k="note"]').value.trim(), errorMessage: taskErrorText,
       onSubmit: async (note) => {
         const { record } = await ApiBinary.one('processRecordActionRequest', this._command(`action:${action.id}`, { locale: I18n.getLanguage(), record: view.record, actionId: action.id, note }));

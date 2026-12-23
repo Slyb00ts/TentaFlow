@@ -791,10 +791,36 @@ pub struct AddonCallProvenance {
     /// Background calls can publish windows too, without a UI lane ticket.
     background_store: std::sync::OnceLock<u64>,
     meeting_grant: Option<std::sync::Arc<MeetingGrant>>,
+    /// The person the call works for. Only a worker lent to a call has one. A tick, an event or
+    /// a start of the addon runs under the identity of the user who started it and is still
+    /// nobody's request.
+    behalf: Option<crate::compliance::governance::jobs::Behalf>,
     /// The code generation of the module the worker runs. It stays with the
     /// worker across callers and background work, so a shell sent from a job
     /// or `render_to` is checked against the code that produced it.
     pub code_generation: u64,
+}
+
+/// The addon behind a call of a model and the person it works for, both as Core established them
+/// for the running call. It opens nothing: access follows the identity of the call itself, and a
+/// person who is no longer a member only gets the model refused.
+#[derive(Debug, Clone)]
+pub struct AddonCaller {
+    addon: String,
+    behalf: Option<crate::compliance::governance::jobs::Behalf>,
+}
+
+impl AddonCaller {
+    /// Names the addon as the one making the calls of `line`. Work done for a run stays the
+    /// run's; on its own the addon works for the person of the call.
+    pub(crate) fn mark(&self, line: &mut crate::compliance::governance::jobs::Lineage) {
+        line.performer = Some(crate::flow_engine::dispatcher::FlowActor::addon(
+            self.addon.as_str(),
+        ));
+        if !line.guest {
+            line.behalf.clone_from(&self.behalf);
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -826,6 +852,7 @@ impl AddonCallProvenance {
             call: ui_session::CallId::next(),
             background_store: std::sync::OnceLock::new(),
             meeting_grant: None,
+            behalf: None,
             code_generation: 0,
         }
     }
@@ -843,6 +870,7 @@ impl AddonCallProvenance {
             call: ui_session::CallId::next(),
             background_store: std::sync::OnceLock::new(),
             meeting_grant: None,
+            behalf: None,
             code_generation: 0,
         }
     }
@@ -878,6 +906,7 @@ impl AddonCallProvenance {
             call: ui_session::CallId::next(),
             background_store: std::sync::OnceLock::new(),
             meeting_grant: None,
+            behalf: None,
             code_generation: 0,
         }
     }
@@ -898,7 +927,50 @@ impl AddonCallProvenance {
             call: ui_session::CallId::next(),
             background_store: std::sync::OnceLock::new(),
             meeting_grant: None,
+            behalf: None,
             code_generation: 0,
+        }
+    }
+
+    /// The same call made under the account of `user`: it is their request unless the entry
+    /// point said otherwise.
+    pub(crate) fn on_behalf_of(mut self, user: Option<&str>) -> Self {
+        use crate::compliance::governance::jobs::Behalf;
+        self.behalf = self
+            .behalf
+            .or_else(|| user.map(|user| Behalf::Request(user.to_owned())));
+        self
+    }
+
+    /// The same call with the reason the entry point has for working under an account.
+    pub(crate) fn working_for(
+        mut self,
+        behalf: Option<crate::compliance::governance::jobs::Behalf>,
+    ) -> Self {
+        self.behalf = behalf;
+        self
+    }
+
+    /// For whom goes on what this call leaves running after it returns. Such work has no user of
+    /// its own, and without this a person's request would end up as the addon's own work.
+    pub(crate) fn lasting_behalf(&self) -> Option<crate::compliance::governance::jobs::Behalf> {
+        use crate::compliance::governance::jobs::Behalf;
+        let Some(work) = self.parent.as_ref().and_then(|parent| parent.work()) else {
+            return self.behalf.clone();
+        };
+        let party = work.lineage.initiator.as_ref();
+        match party.and_then(|party| party.user_id()) {
+            Some(user) => Some(Behalf::Request(user.to_owned())),
+            // The run itself was started by an addon.
+            None => work.lineage.behalf.clone(),
+        }
+    }
+
+    /// How the evidence of the models `addon_id` calls names it.
+    pub(crate) fn caller(&self, addon_id: &str) -> AddonCaller {
+        AddonCaller {
+            addon: addon_id.to_owned(),
+            behalf: self.behalf.clone(),
         }
     }
 
@@ -1074,6 +1146,11 @@ impl BackgroundPrincipal {
 }
 
 impl AddonState {
+    /// The addon as the evidence of its model calls names it.
+    pub(crate) fn caller(&self) -> AddonCaller {
+        self.call_provenance.caller(&self.addon_id)
+    }
+
     /// Gives the state the identity of background work about to start (or of
     /// an idle worker): the instance's background principal and an addon
     /// provenance stamped now. A pooled worker otherwise keeps the user,
@@ -3969,6 +4046,7 @@ impl AddonManager {
         call_provenance: AddonCallProvenance,
         pool_wait: std::time::Duration,
     ) -> Result<(AddonInstance, bool)> {
+        let call_provenance = call_provenance.on_behalf_of(user_id.as_deref());
         // A UI call pinned at admission runs on the code it was admitted
         // under, or not at all: no code of another generation may run for
         // it, `on_start` of a worker built for it included.
@@ -5880,13 +5958,27 @@ impl AddonManager {
         params: serde_json::Value,
         org_id: &str,
     ) -> Result<serde_json::Value> {
+        self.call_own_tool(addon_id, tool_name, params, org_id, None)
+    }
+
+    /// [`Self::call_tool_system`] for work an addon handed to the background
+    /// while it served `behalf`. The person gives the call no rights: the
+    /// models it uses are only recorded, and refused, as theirs.
+    pub(crate) fn call_own_tool(
+        &self,
+        addon_id: &str,
+        tool_name: &str,
+        params: serde_json::Value,
+        org_id: &str,
+        behalf: Option<crate::compliance::governance::jobs::Behalf>,
+    ) -> Result<serde_json::Value> {
         self.call_tool_inner(
             addon_id,
             tool_name,
             tool_params_from_json(&params)?,
             CallIdentity::System,
             true,
-            AddonCallProvenance::addon(),
+            AddonCallProvenance::addon().working_for(behalf),
             None,
             org_id,
             CallLimit::default(),
@@ -5897,23 +5989,26 @@ impl AddonManager {
     /// Invokes a tool on behalf of an Admin Scheduler job.
     ///
     /// Identity handling is unchanged from `call_tool` / `call_tool_system`: a
-    /// job an admin created runs under that user and keeps per-user ACL, a core
-    /// auto-job (`user_id = None`) runs as a CR-006 system call. What this entry
-    /// point changes is the §2.5 stamp - everything the tool starts inside core
-    /// (llm / stt / ingest / document parse) is reported as `scheduler` with the
-    /// JOB as the actor, instead of an addon acting on its own initiative.
+    /// job an admin set up or started by hand runs under that user and keeps
+    /// per-user ACL, a core auto-job (`behalf = None`) runs as a CR-006 system
+    /// call. What this entry point changes is the §2.5 stamp - everything the
+    /// tool starts inside core (llm / stt / ingest / document parse) is reported
+    /// as `scheduler` with the JOB as the actor, instead of an addon acting on
+    /// its own initiative; models used in a job started by hand are recorded
+    /// under whoever started it.
     /// `org_id` is the job's organization: only a worker of it runs the job.
-    pub fn call_tool_scheduled(
+    pub(crate) fn call_tool_scheduled(
         &self,
         addon_id: &str,
         tool_name: &str,
         params: serde_json::Value,
-        user_id: Option<&str>,
+        behalf: Option<crate::compliance::governance::jobs::Behalf>,
         job_id: &str,
         org_id: &str,
     ) -> Result<serde_json::Value> {
-        let (identity, skip_permission_check) = match user_id {
-            Some(uid) => (CallIdentity::User(uid), false),
+        use crate::compliance::governance::jobs::Behalf;
+        let (identity, skip_permission_check) = match &behalf {
+            Some(Behalf::Request(uid) | Behalf::Schedule(uid)) => (CallIdentity::User(uid), false),
             None => (CallIdentity::System, true),
         };
         self.call_tool_inner(
@@ -5922,7 +6017,7 @@ impl AddonManager {
             tool_params_from_json(&params)?,
             identity,
             skip_permission_check,
-            AddonCallProvenance::scheduler(job_id),
+            AddonCallProvenance::scheduler(job_id).working_for(behalf.clone()),
             None,
             org_id,
             CallLimit::default(),
@@ -6448,6 +6543,7 @@ impl AddonManager {
                 Some(parent) => AddonCallProvenance::nested(parent),
                 None => AddonCallProvenance::addon(),
             }
+            .on_behalf_of(user_id.as_deref())
             .with_correlation_id(correlation_id)
             .for_code(module.code_generation),
             rate_limiter: None,

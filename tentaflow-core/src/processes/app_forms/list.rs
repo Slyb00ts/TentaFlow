@@ -11,6 +11,7 @@ use tentaflow_protocol::processes::{
 
 use super::access::{Case, Gate, Ground, Models, Rights};
 use super::catalog;
+use super::steps::steps_on;
 use super::store::{self, is_ended, Record};
 use super::view::bound_case_on;
 use crate::db::DbPool;
@@ -113,6 +114,13 @@ pub(super) fn list(pool: &DbPool, actor: &ProcessActor, question: &Question<'_>)
             .take(question.limit as usize)
             .map(|(record, for_me, amount, values)| {
                 let open = open_steps_on(conn, record, &org)?;
+                let path = match &record.instance_id {
+                    Some(instance_id) => {
+                        let case = Case::of_instance(conn, instance_id, &mut models)?;
+                        steps_on(conn, record, &case, &org)?
+                    }
+                    None => Vec::new(),
+                };
                 Ok(ProcessRecordRow {
                     record_id: record.id.clone(),
                     title: record.title.clone(),
@@ -122,6 +130,7 @@ pub(super) fn list(pool: &DbPool, actor: &ProcessActor, question: &Question<'_>)
                     author_user_id: record.author.clone(),
                     author_name: org.name(&record.author),
                     steps: open.steps,
+                    path: path.into_iter().map(|step| step.state).collect(),
                     waiting_for: open.people,
                     for_me,
                     due_at_ms: open.due_at_ms,

@@ -4,6 +4,9 @@
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::auth::actor::ActorKind;
 
 /// Klucz API
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1420,75 +1423,6 @@ pub struct AuditLogFilters {
     pub to_date: Option<String>,
 }
 
-// =============================================================================
-// Voice Profile - profil glosowy osoby zapamietany do bulletproof rozpoznawania
-// =============================================================================
-
-/// Profil glosowy z bazy
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DbVoiceProfile {
-    pub id: i64,
-    /// Display name (computed z first/last/nickname lub podany explicit).
-    /// Unikalny - sluzy jako main lookup key dla prostych wyszukiwan.
-    pub name: String,
-    /// Imie - wymagane, NOT NULL w DB.
-    pub first_name: String,
-    /// Nazwisko - opcjonalne.
-    pub last_name: Option<String>,
-    /// Nick (pseudonim) - opcjonalny.
-    pub nickname: Option<String>,
-    /// L2-znormalizowany centroid [192 × f32] = 768 bajtow
-    pub centroid: Vec<u8>,
-    pub sample_count: i64,
-    pub reliability_score: f32,
-    pub source: String,
-    pub metadata_json: String,
-    pub enrolled_at: String,
-    pub last_seen_at: Option<String>,
-    pub total_utterances: i64,
-}
-
-/// Parametry utworzenia nowego profilu
-#[derive(Debug, Clone)]
-pub struct NewVoiceProfile<'a> {
-    pub name: &'a str,
-    pub first_name: &'a str,
-    pub last_name: Option<&'a str>,
-    pub nickname: Option<&'a str>,
-    pub centroid: &'a [u8],
-    pub sample_count: i64,
-    pub reliability_score: f32,
-    pub source: &'a str,
-    pub metadata_json: &'a str,
-}
-
-/// Pojedynczy sample glosu dla profilu
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DbVoiceProfileSample {
-    pub id: i64,
-    pub profile_id: i64,
-    /// Raw (nieznormalizowany) embedding [192 × f32]
-    pub embedding: Vec<u8>,
-    pub duration_ms: i64,
-    pub snr_db: f32,
-    pub intra_similarity: f32,
-    pub meeting_id: Option<String>,
-    pub source: String,
-    pub created_at: String,
-}
-
-/// Parametry dodania nowego sample do profilu
-#[derive(Debug, Clone)]
-pub struct NewVoiceProfileSample<'a> {
-    pub profile_id: i64,
-    pub embedding: &'a [u8],
-    pub duration_ms: i64,
-    pub snr_db: f32,
-    pub intra_similarity: f32,
-    pub meeting_id: Option<&'a str>,
-    pub source: &'a str,
-}
-
 /// Podsumowanie sesji wygenerowane przez LLM po zakończonym meetingu. Jedna
 /// sesja moze miec wiele rekordów (regeneracje, roznice modeli) - kolejność
 /// po `created_at DESC`.
@@ -1521,18 +1455,80 @@ pub struct DbMeetingActionItem {
     pub updated_at: String,
 }
 
-/// Tymczasowy mowca w trakcie meetingu (przed przypisaniem do profilu przez LLM)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DbVoiceTempSpeaker {
-    pub id: i64,
-    pub meeting_id: String,
-    pub temp_label: String,
-    /// JSON array of base64-encoded f32 arrays - elastyczne dopisywanie embeddingow
-    pub embeddings_blob: Vec<u8>,
-    pub sample_count: i64,
-    pub total_duration_ms: i64,
-    pub assigned_profile_id: Option<i64>,
-    pub created_at: String,
+/// Whose conversation a stored message, a delegated result or a memory entry
+/// belongs to. A session id is a name its caller picks (the browser, an
+/// integration, a flow block), so it proves nothing by itself: two accounts, or
+/// one account in two organizations, may use the same name and never meet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationOwner {
+    /// Empty when the call names no organization. Such a conversation stays its
+    /// own; it is never read as the default organization's.
+    org_id: String,
+    /// `<actor kind>:<id>`.
+    principal: String,
+}
+
+impl ConversationOwner {
+    /// The person behind a call wins over the key or component that carried it,
+    /// so a turn that reached a flow through a nested call stays in the
+    /// conversation of the user it is made for.
+    pub fn new(
+        org_id: Option<&str>,
+        user_id: Option<&str>,
+        actor_kind: ActorKind,
+        actor_id: Option<&str>,
+    ) -> Self {
+        let (kind, id) = match user_id.filter(|id| !id.is_empty()) {
+            Some(user) => (ActorKind::User, user),
+            None => (actor_kind, actor_id.unwrap_or_default()),
+        };
+        Self {
+            org_id: org_id.unwrap_or_default().to_owned(),
+            principal: format!("{}:{id}", kind.as_str()),
+        }
+    }
+
+    pub fn user(org_id: &str, user_id: &str) -> Self {
+        Self::new(Some(org_id), Some(user_id), ActorKind::User, None)
+    }
+
+    /// `None` for a run stored without a user or an actor: nobody can be shown
+    /// to own it.
+    pub fn of_run(run: &DbAgentRun) -> Option<Self> {
+        let user = [&run.user_id, &run.actor_user_id]
+            .into_iter()
+            .find_map(|id| id.as_deref().filter(|id| !id.is_empty()));
+        let kind = match user {
+            Some(_) => ActorKind::User,
+            None => ActorKind::parse(run.actor_kind.as_deref()?)?,
+        };
+        Some(Self::new(
+            run.org_id.as_deref(),
+            user,
+            kind,
+            run.actor_id.as_deref(),
+        ))
+    }
+
+    pub(crate) fn org_id(&self) -> &str {
+        &self.org_id
+    }
+
+    pub(crate) fn principal(&self) -> &str {
+        &self.principal
+    }
+
+    /// The conversation as one key, for a store that partitions by a single
+    /// string. Each part is framed by its length, so no two owners can name
+    /// the same partition.
+    pub(crate) fn partition(&self, session_id: &str) -> String {
+        let mut hasher = Sha256::new();
+        for part in [self.org_id.as_str(), &self.principal, session_id] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part.as_bytes());
+        }
+        format!("own-{}", hex::encode(hasher.finalize()))
+    }
 }
 
 /// Durable conversation turn message (table `conversation_messages`). The

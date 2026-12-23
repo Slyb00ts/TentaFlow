@@ -7,7 +7,7 @@ import './_test-setup.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const { nodeLabel, rememberNodes } = await import('./node-label.js');
+const { nodeLabel, nodeNameOnly, rememberNodes } = await import('./node-label.js');
 
 test('a label two nodes share gets the short id beside it, a label of its own does not', () => {
   const a = { nodeId: 'aaaaaaaa1111', label: 'mac' };
@@ -21,4 +21,7 @@ test('a label two nodes share gets the short id beside it, a label of its own do
   // A node without mesh answers as `local`: the same machine, not a second one.
   assert.equal(nodeLabel({ nodeId: 'local', label: 'rig' }), 'rig');
   assert.equal(nodeLabel(c), 'rig');
+  // A list that must hold no id at all: the name alone, or nothing to be worded by the caller.
+  assert.equal(nodeNameOnly(a), 'mac');
+  assert.equal(nodeNameOnly({ nodeId: 'dddddddd4444', label: 'dddddddd4444' }), '');
 });

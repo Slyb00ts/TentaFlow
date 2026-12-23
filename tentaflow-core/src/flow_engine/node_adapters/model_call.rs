@@ -31,6 +31,8 @@ pub(crate) struct ChatCall {
     /// Longest this one call may take; the run's own deadline still wins when
     /// it is earlier.
     pub timeout: Duration,
+    /// The kind of work the call is recorded as when it is not an answer in a chat.
+    pub task_kind: Option<&'static str>,
 }
 
 /// Whether the run itself is over: cancelled, or past its own deadline. A
@@ -58,19 +60,22 @@ pub(crate) async fn step<T, F>(
 where
     F: Future<Output = Result<T>>,
 {
+    let invocation = crate::flow_engine::dispatchers::progress::StepInvocation::new();
     ctx.progress.emit(
         &ctx.progress_scope,
         ProgressEvent::NodeStarted {
+            invocation: invocation.clone(),
             node_id: step_id.clone(),
             node_type: format!("{}.{what}", node.node_type),
         },
     );
     let input = ctx.progress.wants_io().then(input);
-    let result = work.await;
+    let result = invocation.run(work).await;
     if let Some(input) = input {
         ctx.progress.emit(
             &ctx.progress_scope,
             ProgressEvent::NodeIo {
+            call_id: invocation.id.clone(),
                 node_id: step_id.clone(),
                 input: Some(crate::events::step_io::limit_side(input)),
                 output: result
@@ -83,6 +88,7 @@ where
     ctx.progress.emit(
         &ctx.progress_scope,
         ProgressEvent::NodeFinished {
+            call_id: invocation.id.clone(),
             node_id: step_id,
             status: if result.is_ok() { "ok" } else { "error" }.to_string(),
         },
@@ -132,6 +138,7 @@ async fn send(
     messages: Vec<ChatMessage>,
 ) -> Result<LlmResponse> {
     let mut req = LlmRequest::new(call.model.clone(), ctx.provenance());
+    req.provenance.task_kind = call.task_kind;
     req.messages = messages;
     req.temperature = call.temperature;
     req.max_tokens = call.max_tokens;

@@ -9,11 +9,11 @@ import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { button, icon } from '/js/lib/workspace.js';
 import { openMenu } from '/js/modules/flows-builder/menus.js';
-import { avatarHtml, peopleOptions, taskErrorText } from '/js/modules/flows-builder/task-form.js';
+import { avatarHtml, peopleOptions, personColor, taskErrorText } from '/js/modules/flows-builder/task-form.js';
 import { initials } from '/js/modules/org-structure/structure.js';
 import { openCreate } from '/js/modules/process-records/edit.js';
 import { RecordPage } from '/js/modules/process-records/record.js';
-import { STAGE_ACCENT, amountText, dayText, duePill, moment, stagePill, t, unitOf } from '/js/modules/process-records/support.js';
+import { STAGE_ACCENT, amountText, dayText, duePill, moment, stageOf, t, unitOf } from '/js/modules/process-records/support.js';
 import '/js/components/tf-kanban.js';
 import '/js/components/tf-searchbox.js';
 import '/js/components/tf-segmented.js';
@@ -157,9 +157,15 @@ export class RecordsScreen {
   _listHtml() {
     const { page, form } = this;
     const who = (row) => (row.waitingFor.length ? `${avatarHtml(row.waitingFor[0])}<span>${escapeHtml(row.forMe ? t('you') : row.waitingFor.length > 1 ? t('people', { count: row.waitingFor.length }) : row.waitingFor[0])}</span>` : row.status === 'Running' ? `<i>${escapeHtml(t('nobody'))}</i>` : '');
-    const step = (row) => (row.steps.length ? row.steps.join(', ') : t(`status_${row.status}`));
+    const step = (row) => { const stage = stageOf(form, row.stage); return row.steps.length ? row.steps.join(', ') : ['Completed', 'Cancelled'].includes(row.status) && stage?.closed ? stage.name : t(`status_${row.status}`); };
+    // The way of the record at a glance; the words are for a pointer and a reader of the screen.
+    const way = (row) => {
+      const done = row.path.filter((state) => state === 'Done').length;
+      const words = [stageOf(form, row.stage)?.name, row.path.length ? t('way', { done, all: row.path.length }) : ''].filter(Boolean).join(', ');
+      return `<span class="pr-way" role="img" aria-label="${escapeAttr(words)}" title="${escapeAttr(words)}">${row.path.map((state) => `<i class="is-${state.toLowerCase()}"></i>`).join('')}</span>`;
+    };
     const rows = (list) => list.map((row) => `<tf-button variant="ghost" class="pr-row pr-list-row" data-act="open" data-id="${escapeAttr(row.recordId)}"><span class="fb-own-text"><b>${escapeHtml(row.title)}</b><small>${escapeHtml([row.subtitle, amountText(form, row.amount)].filter(Boolean).join(', '))}</small></span>
-      <span>${stagePill(form, row.stage)}</span><span class="pr-step">${escapeHtml(step(row))}</span><span class="pr-who">${who(row)}</span><span class="pr-due">${row.dueAtMs ? duePill(row.dueAtMs) : `<small>${escapeHtml(moment(row.updatedAtMs))}</small>`}</span></tf-button>`).join('');
+      ${way(row)}<span class="pr-step">${escapeHtml(step(row))}</span><span class="pr-who">${who(row)}</span><span class="pr-due">${row.dueAtMs ? duePill(row.dueAtMs) : `<small>${escapeHtml(moment(row.updatedAtMs))}</small>`}</span></tf-button>`).join('');
     const card = (sprite, label, list) => (list.length ? `<section class="pr-box"><div class="os-section pr-sect">${icon(sprite)}<span>${escapeHtml(label)}</span><em>${list.length}</em></div>${rows(list)}</section>` : '');
     if (this.filter !== 'Open') return card(FILTERS[this.filter], t(`filter_${this.filter}`), page.rows);
     return card('user', t('waits_for_you'), page.rows.filter((row) => row.forMe)) + card('activity', t('filter_Open'), page.rows.filter((row) => !row.forMe));
@@ -173,6 +179,8 @@ export class RecordsScreen {
     // Stages that end a record stand on the board only while the filter lets such records in.
     const stages = form.stages.filter((stage) => sums.has(stage.id) || (!stage.closed && ['Open', 'All'].includes(this.filter)) || (stage.closed && ['Closed', 'All'].includes(this.filter)));
     const loose = page.rows.some((row) => !known.has(row.stage));
+    // The column of a closing stage says it already.
+    const ended = (row) => ['Completed', 'Cancelled'].includes(row.status) && !stageOf(form, row.stage)?.closed;
     const date = form.columns.find((id) => form.fields.find((field) => field.id === id)?.kind === 'Date');
     board.labels = { empty: t('stage_empty') };
     board.columns = [...(loose ? [{ id: '', label: t('no_stage'), accent: 'neutral' }] : []), ...stages.map((stage) => ({ id: stage.id, label: stage.name, accent: STAGE_ACCENT[stage.tone] }))]
@@ -182,8 +190,8 @@ export class RecordsScreen {
       kicker: { icon: 'building', text: row.subtitle || row.authorName },
       corner: row.values?.[date] ? { icon: 'calendar', text: dayText(row.values[date]) } : null,
       value: Number.isFinite(row.amount) ? { text: row.amount.toLocaleString(I18n.getLanguage()), unit: unitOf(form) } : null,
-      meta: row.steps.length ? [{ icon: 'check-square', text: row.steps.join(', '), boxed: true, tone: row.forMe ? 'warning' : '' }] : [],
-      footer: { left: row.waitingFor.slice(0, 3).map((name) => ({ person: initials(name), title: name })), right: row.dueAtMs ? { icon: 'clock', text: moment(row.dueAtMs), tone: row.dueAtMs < Date.now() ? 'danger' : '' } : { text: row.authorName } },
+      meta: row.steps.length ? [{ icon: 'check-square', text: row.steps.join(', '), boxed: true, tone: row.forMe ? 'warning' : '' }] : ended(row) ? [{ icon: 'lock', text: t(`status_${row.status}`), boxed: true }] : [],
+      footer: { left: row.waitingFor.slice(0, 3).map((name) => ({ person: initials(name), color: personColor(name), title: name })), right: row.dueAtMs ? { icon: 'clock', text: moment(row.dueAtMs), tone: row.dueAtMs < Date.now() ? 'danger' : '' } : { text: row.authorName } },
     })));
   }
 

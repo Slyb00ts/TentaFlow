@@ -20,11 +20,6 @@ use anyhow::Result;
     any(target_os = "macos", target_os = "ios"),
     feature = "inference-mlx-kokoro"
 ))]
-use std::path::Path;
-#[cfg(all(
-    any(target_os = "macos", target_os = "ios"),
-    feature = "inference-mlx-kokoro"
-))]
 use tentaflow_core::tts::{
     apple_tts::AppleTtsEngine,
     mlx_kokoro::{prepare_model, MlxKokoroEngine},
@@ -69,13 +64,22 @@ fn write_wav(samples: &[f32], sr: u32, path: &str) -> Result<()> {
 async fn main() -> Result<()> {
     let _ = tracing_subscriber::fmt::try_init();
     println!("=== Apple TTS ===");
-    let mut apple = AppleTtsEngine::new();
-    apple.load_model(Path::new("system"))?;
-    let r = apple.synthesize(SynthesizeParams {
-        text: "Test integracji silnikow".into(),
-        speaker_id: 0,
-        speed: 1.0,
-    })?;
+    let apple = AppleTtsEngine::for_model("zosia-pl")?;
+    // The system delivers audio on the main queue, which this thread serves.
+    let speech = std::thread::spawn(move || {
+        apple.synthesize(SynthesizeParams {
+            text: "Test integracji silnikow".into(),
+            ..Default::default()
+        })
+    });
+    while !speech.is_finished() {
+        core_foundation::runloop::CFRunLoop::run_in_mode(
+            unsafe { core_foundation::runloop::kCFRunLoopDefaultMode },
+            std::time::Duration::from_millis(50),
+            false,
+        );
+    }
+    let r = speech.join().expect("Apple TTS thread")?;
     write_wav(&r.samples, r.sample_rate, "/tmp/tts-test/integ-apple.wav")?;
     println!("apple: {} samples @ {} Hz", r.samples.len(), r.sample_rate);
 
@@ -86,8 +90,7 @@ async fn main() -> Result<()> {
     k.load_model(&kp)?;
     let r = k.synthesize(SynthesizeParams {
         text: "Both engines work in the same Rust binary.".into(),
-        speaker_id: 0,
-        speed: 1.0,
+        ..Default::default()
     })?;
     write_wav(&r.samples, r.sample_rate, "/tmp/tts-test/integ-kokoro.wav")?;
     println!("kokoro: {} samples @ {} Hz", r.samples.len(), r.sample_rate);

@@ -16,7 +16,8 @@
 //       the instance security settings (`security.rs`). S3-8 runs one
 //       instance on several nodes: every node of the mesh with settings for
 //       it is a host, each bucket has one home node, and the others pass its
-//       requests on (`cluster.rs`).
+//       requests on (`cluster.rs`). The files of the buckets kept here stand
+//       in the organization's data catalogue (`governance.rs`).
 // =============================================================================
 
 pub mod access_log;
@@ -24,6 +25,7 @@ pub mod archive;
 pub mod cluster;
 pub mod console;
 pub mod events;
+pub(crate) mod governance;
 pub mod key_bundle;
 pub mod keys;
 pub mod native;
@@ -1183,13 +1185,15 @@ mod tests {
             tokio::task::spawn_blocking(move || start(&db, instance, &data).unwrap())
         };
         let moment = std::time::Duration::from_millis(400);
-        assert!(started("127.0.0.2:0").await.unwrap());
+        assert!(started("127.0.0.1:0").await.unwrap());
         let first = running(instance).unwrap();
 
         // Both are under way when the port changes.
         let visiting = guest(instance).unwrap();
         let work = first.engine.work().unwrap();
-        let moved = started("127.0.0.3:0");
+        // Another port and not another address: macOS answers on 127.0.0.1 alone.
+        let free = std::net::TcpListener::bind("127.0.0.1:0").and_then(|free| free.local_addr());
+        let moved = started(&free.unwrap().to_string());
         tokio::time::sleep(moment).await;
         assert!(guest(instance).is_none() && !moved.is_finished());
         assert!(first.engine.work().is_ok(), "stopped under a guest");

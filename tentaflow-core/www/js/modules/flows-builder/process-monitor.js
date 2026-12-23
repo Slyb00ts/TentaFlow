@@ -440,7 +440,6 @@ export const INCIDENT_TEXT_KEYS = Object.freeze({
   MESSAGE_MAPPING_ERROR: 'incident_message_expression',
   MESSAGE_PREDICATE_ERROR: 'incident_message_expression',
   RESULT_RECOVERY_FAILED: 'incident_engine_unsettled',
-  STALE_WORKER: 'incident_engine_unsettled',
   STORE_BUSY: 'incident_engine_unsettled',
   TOOL_RESULT_UNDECIDED: 'incident_engine_unsettled',
   SIGNAL_DELIVERY_FAILED: 'incident_signal_failed',

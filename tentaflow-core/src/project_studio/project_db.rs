@@ -371,7 +371,7 @@ fn run_project_migrations(conn: &Connection) -> Result<i64> {
 
 /// Highest per-project schema version this binary knows. An archive produced by
 /// a NEWER node is refused on import rather than migrated blindly.
-pub const LATEST_SCHEMA_VERSION: i64 = 8;
+pub const LATEST_SCHEMA_VERSION: i64 = 9;
 
 /// Ordered per-project schema migrations (F4+ tables land as further entries).
 const MIGRATIONS_PROJECT: &[(i64, &str)] = &[
@@ -383,6 +383,7 @@ const MIGRATIONS_PROJECT: &[(i64, &str)] = &[
     (6, PROJECT_SCHEMA_V6),
     (7, PROJECT_SCHEMA_V7),
     (8, PROJECT_SCHEMA_V8),
+    (9, PROJECT_SCHEMA_V9),
 ];
 
 const PROJECT_SCHEMA_V1: &str = "
@@ -865,6 +866,20 @@ INSERT INTO settings(key,value)
 SELECT 'project_key_prefix_locked',CASE WHEN COUNT(*) > 0 THEN '1' ELSE '0' END FROM tasks;
 ";
 
+/// Which reading of a file its summary was written from. The same bytes can be
+/// read into another text later (another page model, another protection rule),
+/// so the digest of the file does not tell whether a summary is current.
+/// `reading_id` is new for every indexing that wrote the fragments,
+/// `reading_job_id` is the job that did it and `text_sha256` the digest of the
+/// text the summary was written from. A row from before stays current: both of
+/// its reading ids are empty, and its text is not known until the next reading.
+const PROJECT_SCHEMA_V9: &str = "
+ALTER TABLE source_files ADD COLUMN reading_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE source_files ADD COLUMN reading_job_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE file_summaries ADD COLUMN reading_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE file_summaries ADD COLUMN text_sha256 TEXT NOT NULL DEFAULT '';
+";
+
 /// TentaGraf tables. The graph of a project lives in its project.db so a
 /// source file row and its graph contribution go in one transaction (the
 /// `tg_documents` foreign key cascades from `source_files`).
@@ -1009,7 +1024,7 @@ mod tests {
         }
         assert_eq!(
             hex::encode(digest.finalize()),
-            "c8343bcbc1472bd22dbb578760bbc9dd0eb5d6afbdca99566b38c6c283c417cd"
+            "f11cff4cd641c06d0471750c338a45dfc452dbe34a7a7f0a09de517faca50ab5"
         );
         Ok(())
     }

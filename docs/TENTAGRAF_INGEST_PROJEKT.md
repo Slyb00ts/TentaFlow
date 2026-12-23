@@ -995,25 +995,28 @@ Otwarte potwierdzenie - L3.
 
 Cel: TentaGraf dla plików już zindeksowanych, bez ponownego zapisu dense/BM25.
 
-Fakt techniczny: zvec nie zwraca wektorów ani nie pozwala pobrać fragmentów po id
-(`services/vector/backend.rs:49-53, 75-151`); odczyt "wszystkich fragmentów dokumentu" zerowym
-wektorem jest zawodny ([S #37]). Wektory fragmentów trzeba więc policzyć ponownie.
+Zmiana z 2026-12-23: pierwotny projekt puszczał cały flow od nowa z meta `rag_index_targets`
+i porównywał wynik z indeksem, a przy różnicy zapisywał indeks od nowa. Ponowienie samego grafu
+uruchamiało więc drugi raz OCR i mogło podmienić treść źródła. Teraz graf powstaje z fragmentów
+i wektorów, które są już w indeksie: zvec oddaje je po `ref_id` (`VectorBackend::fetch`).
 
-Procedura (zadanie `tentagraf_backfill` w `project_studio`, ta sama kolejka i bramka co ingest):
+Procedura (zadanie `JobMode::TentaGrafBuild`, ta sama kolejka i bramka co ingest):
 1. Dla każdego pliku `ready` bez `tg_documents.status='ready'` (zakres `missing`), z
    `status='failed'` (zakres `failed`) albo wszystkich (zakres `all`).
-2. Uruchom flow ingestu z meta `rag_index_targets = ["tentagraf"]`. Wszystkie bloki do `embed`
-   działają normalnie (deterministyczne cięcie z bloba `files/<sha256>`).
-3. `store` przy braku `"dense"` w `rag_index_targets` **nie zapisuje**, tylko weryfikuje: dla
-   każdego fragmentu ANN top-1 własnym wektorem z filtrem `doc_id` musi zwrócić ten sam
-   `chunk_index` i identyczny tekst, a liczba fragmentów musi się zgadzać (`has_ref` dla
-   `ref_id(n)` i brak `ref_id(n+1)`). Zgodność -> przepuszcza `fragments`.
-4. Niezgodność (chunker zmienił się od czasu ingestu) -> `store` zapisuje dokument od nowa
-   (dense+BM25). To nie jest obejście, tylko jedyny poprawny stan: TentaGraf i dense muszą mieć te
-   same pasaże pod tymi samymi `ref_id`. Licznik `tentagraf_dense_rewritten` w wyniku zadania.
-5. Dalej `tentagraf_openie` -> `tentagraf_build` jak w H.1.
+2. Odczytaj z indeksu wszystkie fragmenty pliku z wektorami. Liczba musi się zgadzać z wierszem
+   pliku, a każdy fragment musi być zapisany w katalogu danych jako fragment obecnej wersji pliku.
+3. Sprawdź, czy wektory są z obecnego modelu embeddingów: indeks nie zna nazwy modelu, więc jeden
+   fragment jest liczony ponownie i porównywany (cosinus co najmniej 0,99).
+4. Uruchom same bloki grafu z flow ingestu projektu (`CompiledFlow::graph_branch`):
+   `tentagraf_openie` -> `tentagraf_build` jak w H.1, z ich ustawieniami. Kod i strony WWW idą
+   ścieżką natywną. Wywołania modeli idą na konto osoby, która zleciła zadanie, ze wskazaniem wersji
+   pliku.
+5. Brak dowodu, inna wersja, inny model albo cofnięte uprawnienie -> odmowa z komunikatem. Oryginał
+   nie jest czytany, OCR nie rusza, indeks się nie zmienia, a plik zostaje szukalny. Kto chce nowej
+   treści, indeksuje plik ponownie.
 
-Koszt backfillu: embeddingi fragmentów (jak przy ingeście) + 2 LLM na fragment (0 przy powtórce).
+Koszt backfillu: 1 embedding fragmentu na plik + embeddingi nowych encji i faktów + 2 LLM na fragment
+(0 przy powtórce).
 Backfill **nie** startuje sam po aktualizacji (wszystkie projekty mają przełącznik domyślnie
 włączony, `ingest.rs:57`, więc automat oznaczałby nagły koszt modelu we wszystkich projektach) -
 uruchamia go użytkownik przyciskiem z szacunkiem kosztu (liczba fragmentów × 2 wywołania).
@@ -1290,8 +1293,8 @@ Flow i integracja:
     zadanie `failed` (H.6).
 23. Archiwum: eksport/import z tym samym modelem -> identyczne liczniki i `graph_version`; z innym ->
     `stale_embeddings`, a przeliczenie wektorów robi 0 wywołań LLM.
-24. Backfill: plik zindeksowany przed TentaGrafem -> po backfillu graf jest, zvec nie był zapisywany
-    (licznik zapisów atrapy przestrzeni = 0); przy zmienionym cięciu -> `tentagraf_dense_rewritten=1`.
+24. Backfill: graf powstaje z fragmentów indeksu także bez oryginału pliku, a indeks się nie zmienia;
+    niepotwierdzony fragment, inny odczyt pliku, inny model albo brak dostępu -> odmowa.
 25. Parytet i18n (istniejący test liczby kluczy w pięciu locale).
 
 ### K.3 Test E2E (Playwright)
