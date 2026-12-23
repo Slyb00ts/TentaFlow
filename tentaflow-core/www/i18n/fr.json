@@ -28027,7 +28027,8 @@
       "workaround": "Solution provisoire",
       "no_workaround": "aucune n'a été donnée",
       "overrun_label": "Délai dépassé",
-      "overrun": "{what} {until}, en retard de {late} ({started})",
+      "overrun": "{what} : échéance {due}, fin {end}, en retard de {late} ({started})",
+      "overrun_open": "{what} : échéance {due}, toujours en cours, en retard de {late} ({started})",
       "overrun_reaction": "Réaction",
       "overrun_workaround": "Solution provisoire",
       "overrun_repair": "Réparation"
@@ -28197,10 +28198,12 @@
       "element": "Cause hors du programme",
       "closed": "Fermée",
       "contractor_time": "Temps chez le prestataire",
+      "due_of": "{what} : échéance dépassée",
+      "end_of": "{what} : fin du retard",
       "late": "{what} : retard",
       "started": "{what} : unités entamées",
       "unit_of": "{what} : unité",
-      "still": "{late}, augmente encore",
+      "still": "toujours en cours",
       "what": {
         "reaction": "Réaction",
         "workaround": "Solution provisoire",

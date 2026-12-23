@@ -28027,7 +28027,8 @@
       "workaround": "Solución provisional",
       "no_workaround": "no se entregó",
       "overrun_label": "Plazo incumplido",
-      "overrun": "{what} {until}, con un retraso de {late} ({started})",
+      "overrun": "{what}: plazo {due}, fin {end}, con un retraso de {late} ({started})",
+      "overrun_open": "{what}: plazo {due}, sigue abierto, con un retraso de {late} ({started})",
       "overrun_reaction": "Reacción",
       "overrun_workaround": "Solución provisional",
       "overrun_repair": "Reparación"
@@ -28197,10 +28198,12 @@
       "element": "Causa fuera del programa",
       "closed": "Cerrado",
       "contractor_time": "Tiempo del contratista",
+      "due_of": "{what}: plazo incumplido",
+      "end_of": "{what}: fin del retraso",
       "late": "{what}: retraso",
       "started": "{what}: unidades empezadas",
       "unit_of": "{what}: unidad",
-      "still": "{late}, sigue creciendo",
+      "still": "sigue abierto",
       "what": {
         "reaction": "Reacción",
         "workaround": "Solución provisional",

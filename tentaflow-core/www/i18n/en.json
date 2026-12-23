@@ -28027,7 +28027,8 @@
       "workaround": "Workaround",
       "no_workaround": "no workaround was given",
       "overrun_label": "Missed deadline",
-      "overrun": "{what} {until}, late by {late} ({started})",
+      "overrun": "{what}: due {due}, ended {end}, late by {late} ({started})",
+      "overrun_open": "{what}: due {due}, still going on, late by {late} ({started})",
       "overrun_reaction": "Response",
       "overrun_workaround": "Workaround",
       "overrun_repair": "Repair"
@@ -28197,10 +28198,12 @@
       "element": "Cause outside the program",
       "closed": "Closed",
       "contractor_time": "Time with the contractor",
+      "due_of": "{what}: missed deadline",
+      "end_of": "{what}: end of the delay",
       "late": "{what}: how late",
       "started": "{what}: started units",
       "unit_of": "{what}: unit",
-      "still": "{late}, still growing",
+      "still": "still going on",
       "what": {
         "reaction": "Response",
         "workaround": "Workaround",

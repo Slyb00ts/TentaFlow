@@ -28027,7 +28027,8 @@
       "workaround": "Obejście",
       "no_workaround": "obejścia nie przekazano",
       "overrun_label": "Przekroczony termin",
-      "overrun": "{what} {until}, po terminie o {late} ({started})",
+      "overrun": "{what}: termin {due}, koniec {end}, po terminie o {late} ({started})",
+      "overrun_open": "{what}: termin {due}, nadal trwa, po terminie o {late} ({started})",
       "overrun_reaction": "Reakcja",
       "overrun_workaround": "Obejście",
       "overrun_repair": "Naprawa"
@@ -28197,10 +28198,12 @@
       "element": "Przyczyna poza programem",
       "closed": "Zamknięte",
       "contractor_time": "Czas po stronie wykonawcy",
+      "due_of": "{what}: przekroczony termin",
+      "end_of": "{what}: koniec przekroczenia",
       "late": "{what}: o ile po terminie",
       "started": "{what}: ile rozpoczętych jednostek",
       "unit_of": "{what}: jednostka",
-      "still": "{late}, nadal rośnie",
+      "still": "nadal trwa",
       "what": {
         "reaction": "Reakcja",
         "workaround": "Obejście",

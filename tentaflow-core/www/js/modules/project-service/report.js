@@ -118,11 +118,12 @@ function entryHtml(entry, nowMs) {
     ${said ? '' : `<p class="sr-event">${escapeHtml(eventText(entry, nowMs))}</p>`}${text ? `<p>${escapeHtml(text)}</p>` : ''}${entry.kind === 'created' ? '' : filesHtml(entry)}</div></li>`;
 }
 
-const overrunText = (overrun, nowMs) => T('facts.overrun', {
+const overrunText = (overrun, nowMs) => T(overrun.untilMs ? 'facts.overrun' : 'facts.overrun_open', {
   what: T(`facts.overrun_${overrun.target}`),
+  due: whenText(overrun.dueMs, nowMs),
+  end: overrun.untilMs ? whenText(overrun.untilMs, nowMs) : '',
   late: exactText(overrun.lateMinutes, overrun.dayMinutes, overrun.unit),
   started: T(`started.${overrun.unit}`, { n: startedUnits(overrun) }),
-  until: untilText(overrun.dueMs, nowMs),
 });
 
 function sideHtml(report, side, nowMs) {

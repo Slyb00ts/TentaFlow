@@ -28027,7 +28027,8 @@
       "workaround": "Umgehung",
       "no_workaround": "keine Umgehung übergeben",
       "overrun_label": "Versäumte Frist",
-      "overrun": "{what} {until}, zu spät um {late} ({started})",
+      "overrun": "{what}: fällig {due}, beendet {end}, zu spät um {late} ({started})",
+      "overrun_open": "{what}: fällig {due}, dauert noch an, zu spät um {late} ({started})",
       "overrun_reaction": "Reaktion",
       "overrun_workaround": "Umgehung",
       "overrun_repair": "Reparatur"
@@ -28197,10 +28198,12 @@
       "element": "Ursache außerhalb des Programms",
       "closed": "Geschlossen",
       "contractor_time": "Zeit beim Auftragnehmer",
+      "due_of": "{what}: versäumte Frist",
+      "end_of": "{what}: Ende der Verspätung",
       "late": "{what}: wie viel zu spät",
       "started": "{what}: begonnene Einheiten",
       "unit_of": "{what}: Einheit",
-      "still": "{late}, wächst noch",
+      "still": "dauert noch an",
       "what": {
         "reaction": "Reaktion",
         "workaround": "Umgehung",

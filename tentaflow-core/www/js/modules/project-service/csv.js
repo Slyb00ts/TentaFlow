@@ -41,20 +41,28 @@ const COLUMNS = [
   ['contractor_time', (report) => exactText(report.contractorMinutes, report.dayMinutes, 'working_days')],
 ];
 
+/**
+ * What is said about an overrun. Its own deadline and end stand beside the numbers, because the deadline of
+ * the report may have moved since, and an overrun that ended before the next opening lasted no working time.
+ */
+const OVERRUN = [
+  ['due_of', (overrun) => stamp(overrun.dueMs)],
+  ['end_of', (overrun) => (overrun.untilMs ? stamp(overrun.untilMs) : T('csv.still'))],
+  ['late', (overrun) => exactText(overrun.lateMinutes, overrun.dayMinutes, overrun.unit)],
+  ['started', startedUnits],
+  ['unit_of', (overrun) => T(`csv.unit.${overrun.unit}`)],
+];
+
 /** The overruns of one deadline; after a change of category there may be more than one. */
 function overrunCells(report, target) {
   const found = report.overruns.filter((overrun) => overrun.target === target);
-  const late = found.map((overrun) => {
-    const text = exactText(overrun.lateMinutes, overrun.dayMinutes, overrun.unit);
-    return overrun.untilMs ? text : T('csv.still', { late: text });
-  });
-  return [late, found.map(startedUnits), found.map((overrun) => T(`csv.unit.${overrun.unit}`))].map((values) => values.join(' + '));
+  return OVERRUN.map(([, read]) => found.map(read).join(' + '));
 }
 
 /** The lines of the file, the headings first. */
 export function reportLines(reports) {
   const headings = COLUMNS.map(([key]) => T(`csv.${key}`))
-    .concat(TARGETS.flatMap((target) => ['late', 'started', 'unit_of'].map((what) => T(`csv.${what}`, { what: T(`csv.what.${target}`) }))));
+    .concat(TARGETS.flatMap((target) => OVERRUN.map(([what]) => T(`csv.${what}`, { what: T(`csv.what.${target}`) }))));
   return [headings, ...reports.map((report) => COLUMNS.map(([, read]) => read(report))
     .concat(TARGETS.flatMap((target) => overrunCells(report, target))))].map(csvLine);
 }

@@ -1,6 +1,6 @@
 // ===== File: modules/project-service/screens.test.js - the screens of service reports as each side meets them =====
 
-import { DAY, NOW, at, clock, entry, info, list, report, settings } from './_test-data.js';
+import { DAY, NOW, at, clock, entry, info, list, overrun, report, settings } from './_test-data.js';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -135,6 +135,15 @@ test('a report without a workaround says so and records no overrun', async () =>
   assert.equal(facts['Obejście'], 'obejścia nie przekazano');
   assert.equal('Przekroczony termin' in facts, false);
   assert.deepEqual([...panel.querySelectorAll('.sr-track strong')].map((stop) => stop.textContent), ['Wpłynęło', 'Reakcja', 'Naprawa']);
+});
+
+test('an overrun shows its deadline and its end, also when no working time has passed between them', async () => {
+  const overruns = [overrun({ dueMs: at(21, 16), untilMs: at(21, 18), lateMinutes: 0 }), overrun({ target: 'reaction', dueMs: at(22, 16), untilMs: null, lateMinutes: 180 })];
+  const { panel } = await open(CONTRACTOR, { ReportGet: { report: report({ overruns }), nowMs: NOW } }, { reportId: 'r1' });
+  assert.deepEqual([...panel.querySelectorAll('.sr-facts .is-late dd')].map((fact) => fact.textContent), [
+    'Naprawa: termin pon. 21 grudnia, 16:00, koniec pon. 21 grudnia, 18:00, po terminie o poniżej minuty (1 rozpoczęta godzina)',
+    'Reakcja: termin wczoraj, 16:00, nadal trwa, po terminie o 3 godz. (3 rozpoczęte godziny)',
+  ]);
 });
 
 test('the customer reads the settings, with who changed what, and cannot change them', async () => {

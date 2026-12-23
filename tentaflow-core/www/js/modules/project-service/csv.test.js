@@ -22,20 +22,26 @@ test('what people typed is never run by the spreadsheet as a formula', () => {
   assert.ok(line.includes(`"'\r=1;2"`), 'a return is stopped as well, and the separator stays inside the cell');
 });
 
-test('an overrun is exact, next to the units it has begun, and never an amount of money', () => {
+test('an overrun stands with its own deadline and end, exactly and in begun units, and never as an amount of money', () => {
   const cells = cellsOf(report({ overruns: [
-    overrun({ target: 'reaction', lateMinutes: 125 }),
-    overrun({ lateMinutes: DAY + 30, unit: 'working_days' }),
-    overrun({ lateMinutes: 45, untilMs: null }),
+    overrun({ target: 'reaction', dueMs: at(21, 16), untilMs: at(21, 18), lateMinutes: 0 }),
+    overrun({ lateMinutes: DAY + 30, unit: 'working_days', untilMs: at(23, 16, 30) }),
+    overrun({ dueMs: at(23, 9), lateMinutes: 45, untilMs: null }),
   ] }));
   assert.deepEqual(Object.entries(cells).filter(([heading]) => heading.includes(': ')), [
-    ['Reakcja: o ile po terminie', '2 godz. 5 min'],
-    ['Reakcja: ile rozpoczętych jednostek', '3'],
+    ['Reakcja: przekroczony termin', '2026-12-21 16:00'],
+    ['Reakcja: koniec przekroczenia', '2026-12-21 18:00'],
+    ['Reakcja: o ile po terminie', 'poniżej minuty'],
+    ['Reakcja: ile rozpoczętych jednostek', '1'],
     ['Reakcja: jednostka', 'godziny robocze'],
+    ['Obejście: przekroczony termin', ''],
+    ['Obejście: koniec przekroczenia', ''],
     ['Obejście: o ile po terminie', ''],
     ['Obejście: ile rozpoczętych jednostek', ''],
     ['Obejście: jednostka', ''],
-    ['Naprawa: o ile po terminie', '1 dzień 30 min + 45 min, nadal rośnie'],
+    ['Naprawa: przekroczony termin', '2026-12-22 16:00 + 2026-12-23 09:00'],
+    ['Naprawa: koniec przekroczenia', '2026-12-23 16:30 + nadal trwa'],
+    ['Naprawa: o ile po terminie', '1 dzień 30 min + 45 min'],
     ['Naprawa: ile rozpoczętych jednostek', '2 + 1'],
     ['Naprawa: jednostka', 'dni robocze + godziny robocze'],
   ]);
