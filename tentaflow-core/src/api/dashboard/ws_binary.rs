@@ -776,13 +776,7 @@ pub async fn handle_ws_connection<S>(
                 };
 
                 if let Err(error) = dispatch::check_password_rotation(&body, &ctx) {
-                    let _ = send_protocol_error(
-                        &control_tx,
-                        envelope.correlation_id,
-                        error.code,
-                        &error.message,
-                    )
-                    .await;
+                    let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                     continue;
                 }
 
@@ -832,13 +826,7 @@ pub async fn handle_ws_connection<S>(
                         )),
                     };
                     if let Err(error) = result {
-                        let _ = send_protocol_error(
-                            &control_tx,
-                            envelope.correlation_id,
-                            error.code,
-                            &error.message,
-                        )
-                        .await;
+                        let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                     }
                     continue;
                 }
@@ -886,13 +874,7 @@ pub async fn handle_ws_connection<S>(
                         )),
                     };
                     if let Err(error) = result {
-                        let _ = send_protocol_error(
-                            &control_tx,
-                            envelope.correlation_id,
-                            error.code,
-                            &error.message,
-                        )
-                        .await;
+                        let _ = send_refusal(&control_tx, envelope.correlation_id, error).await;
                     }
                     continue;
                 }
@@ -923,13 +905,7 @@ pub async fn handle_ws_connection<S>(
                                 .await;
                             }
                             Err(err) => {
-                                let _ = send_protocol_error(
-                                    &control_tx_fwd,
-                                    correlation_id,
-                                    err.code,
-                                    &err.message,
-                                )
-                                .await;
+                                let _ = send_refusal(&control_tx_fwd, correlation_id, err).await;
                             }
                         }
                     });
@@ -1545,17 +1521,21 @@ async fn send_protocol_error(
     code: ProtocolErrorCode,
     message: &str,
 ) -> Result<(), ()> {
-    let err = MessageBody::Error(ProtocolError {
-        code,
-        message: message.to_string(),
-        trace_id: None,
-        reason: None,
-    });
+    send_refusal(control_tx, correlation_id, ProtocolError::new(code, message)).await
+}
+
+/// An error as the handler gave it, with its `reason`: a page words that one,
+/// while `message` is for the logs.
+async fn send_refusal(
+    control_tx: &mpsc::Sender<ControlFrame>,
+    correlation_id: u64,
+    error: ProtocolError,
+) -> Result<(), ()> {
     send_body(
         control_tx,
         correlation_id,
         tentaflow_protocol::envelope::message_kind::META_PROTOCOL_ERROR,
-        &err,
+        &MessageBody::Error(error),
         EnvelopeFlags::IS_ERROR,
     )
     .await
@@ -1637,6 +1617,22 @@ mod tests {
             MessageBody::MapBody(MapPayload::SiteListResponse { .. }) => None,
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    /// Regression: a refusal of a request sent on to another node reached the
+    /// page without its reason, so the page could only say "try again".
+    #[tokio::test]
+    async fn a_refusal_reaches_the_page_with_its_reason() {
+        let (tx, mut rx) = mpsc::channel(1);
+        let refused = ProtocolError::bad_request("bind 0.0.0.0:9000: in use")
+            .because("port_taken", [("port", "9000")]);
+        send_refusal(&tx, 7, refused.clone()).await.expect("sent");
+        let Some(ControlFrame::Body(frame)) = rx.recv().await else {
+            panic!("no frame")
+        };
+        let body: MessageBody = tentaflow_protocol::cbor::decode(&frame.body_bytes).expect("body");
+        assert_eq!(frame.correlation_id, 7);
+        assert!(matches!(body, MessageBody::Error(e) if e == refused));
     }
 
     /// Regression (W11): a connection took its organization and permissions once,
