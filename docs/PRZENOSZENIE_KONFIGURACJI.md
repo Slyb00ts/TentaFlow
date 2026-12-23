@@ -35,6 +35,25 @@ modeli, rodzajów dokumentów, źródeł wiedzy i kont usługowych szyny. Jeśli
 wskazuje taką rzecz, a na drugim serwerze jej nie ma, jest ona na liście „Do uzupełnienia”
 z nazwą bloku.
 
+Hasła, tokeny i klucze trzyma się w usłudze zewnętrznej albo w mostku. Zdarza się jednak, że ktoś
+wpisze je wprost w bloku lub w kroku. Paczka ich nie zabiera:
+
+- Nagłówki i parametry zapytania wywołania, argumenty polecenia, ustawienia bloku dodatku oraz wartości
+  dla narzędzia lub zadania dodatku: zostaje każda wartość wpisana na stałe, także ta, która nie jest
+  hasłem. Jadą liczby do trzech cyfr (dłuższa może być kodem PIN), wyrażenia, które tylko biorą wartość
+  z przebiegu (np. `payload.numer`, `'Bearer ' + vars.token`), wskazania na agenta, przepływ lub prompt
+  oraz nagłówki opisujące samą wiadomość (np. `Accept`, `Content-Type`). Wyrażenie ze stałym tekstem
+  w środku (np. `'Bearer abc' + vars.token`) zostaje.
+- W pozostałych miejscach zostaje wartość, którą zdradza nazwa pola (np. `password`, `api_key`, `hasło`)
+  albo wygląd (np. adres z loginem i hasłem, znane rodzaje tokenów, klucz prywatny). Hasła wpisanego zwykłym
+  zdaniem w prompcie, w stałej ścieżce adresu albo w treści wywołania pod inną nazwą program nie rozpozna.
+- W miejscu takiej wartości jest `[redacted]`, a podgląd pokazuje `***`. Blok lub krok jest na liście
+  „Do uzupełnienia” z nazwą pola, na które się czeka. Do tego czasu wywołanie się nie uda.
+- Jeśli na drugim serwerze w tym samym bloku i polu jest już wpisana wartość, zostaje, chyba że blok
+  po imporcie woła inną usługę. Podgląd jej nie pokazuje.
+- Prompty z biblioteki i opisy jadą tak, jak je napisano. Wcześniejsze wersje przepływów i procesów
+  nie jadą wcale.
+
 ## Prompty z biblioteki
 
 - Jedzie najnowsza wersja każdego promptu oraz te starsze, na które wskazują bloki przepływów.

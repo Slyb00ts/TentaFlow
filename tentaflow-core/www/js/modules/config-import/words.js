@@ -37,13 +37,16 @@ export const kindName = (table) => found(`config_import.kind.${table}`) || T('ki
 
 // ----- what is left to do -----
 
+// What was typed into a block: a whole command, or a part of a text whose setting is there.
+const TYPED = { argv: 'typed_command', '': 'typed_part' };
+
 const isStep = (kind) => kind.startsWith('bpmn_');
 
 /** What the person does themselves after the import, with the block or the step that waits for it. */
 export function needText({ kind, name, block, blockKind }) {
   const what = kind === 'secret'
     ? T(`secret.${['password', 'token', 'key', 'client_secret'].includes(name) ? name : 'other'}`, { name })
-    : T(`need.${kind}`, { name: name ? quoted(name) : T('unnamed') });
+    : T(`need.${kind === 'typed' ? TYPED[name] ?? 'typed' : kind}`, { name: name ? quoted(name) : T('unnamed') });
   const where = block || (blockKind ? getNodeName(blockKind) : '');
   return where ? T(isStep(blockKind) ? 'in_step' : 'in_block', { what, block: quoted(where) }) : what;
 }
@@ -76,6 +79,8 @@ const BYTES = new Set(['retention_bytes_per_partition', 'max_inline_bytes']);
 // No block describes how it points at the library of prompts; its form has the words.
 const PROMPT_VERSION = /_prompt(_id)?_version$/;
 const PROMPT_SETTINGS = [[PROMPT_VERSION, 'version'], [/_prompt(_id)?$/, 'pick'], [/^prompt_values\b/, 'values']];
+// What a bundle holds in the place of a value that stays on its server.
+const LEFT_OUT = '[redacted]';
 // Values other screens already have words for.
 const VALUES = {
   acks: 'tentabus.settings.write.acks_', ack_guarantee: 'tentabus.settings.write.guarantee_',
@@ -92,7 +97,7 @@ function valueText(field, value) {
   if (field === 'max_runtime_seconds') return durationText(Number(value) * 1000);
   if (field === 'schedule_expr') return scheduleText(value);
   if (field === 'compression') return I18n.t(`tentabus.settings.write.compression_${value === 'none' ? 'off' : 'on'}`);
-  return (VALUES[field] && found(`${VALUES[field]}${value}`)) || value;
+  return (VALUES[field] && found(`${VALUES[field]}${value}`)) || value.replaceAll(LEFT_OUT, '***');
 }
 
 function scheduleText(expression) {

@@ -8585,6 +8585,9 @@
       "other": "Wpisz zapisany tam sekret ({name})"
     },
     "need": {
+      "typed": "Wpisz wartość pola {name}, nie ma jej w paczce",
+      "typed_command": "Wpisz argumenty polecenia, nie ma ich w paczce",
+      "typed_part": "Wpisz hasło lub klucz, którego nie ma w paczce",
       "publish_process": "Otwórz proces, sprawdź go i opublikuj",
       "publish_process_owner": "Nowa wersja czeka jako szkic. Publikuje ją właściciel procesu: {name}",
       "form_binding": "Wskaż ten proces przy formatce, którą ma prowadzić",

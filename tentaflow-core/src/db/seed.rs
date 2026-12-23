@@ -531,7 +531,7 @@ fn seed_pii_rules(conn: &Connection) -> Result<()> {
 }
 
 /// Seeduje domyslne szablony wezlow flow (paleta komponentow).
-fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
+pub(crate) fn seed_flow_node_templates(conn: &Connection) -> Result<()> {
     // Palette defaults for the agent/compaction/router blocks reuse the adapter
     // `pub const`s as their seeded values, so a freshly dragged block already
     // shows the working built-in prompts (empty config still falls back to the

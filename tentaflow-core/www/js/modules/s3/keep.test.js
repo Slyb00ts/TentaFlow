@@ -60,7 +60,8 @@ test('a bucket says how long files stay, and its files go to an archive after a 
   assert.equal(top(), null);
   assert.deepEqual({ ...b.config.keeping, startsMs: 0 }, { days: 90, kinds: [{ kind: 'dicom', days: 0 }], archive: 'daleko', startsMs: 0 });
   assert.match(page(), /90 dni, potem do archiwum: daleko Inny czas: DICOM bez terminu/);
-  assert.match(page(), /Archiwum Pierwsze sprawdzenie: jutro o/);
+  // In 25 hours, so late in the evening it is not tomorrow any more.
+  assert.match(page(), /Archiwum Pierwsze sprawdzenie: (jutro o|\d+\.\d+\.\d+)/);
 
   // Somebody else changes it while the window is open: theirs is told, and the second press is for this one.
   await click('keep');
@@ -98,7 +99,7 @@ test('nothing that is here is deleted without a yes to the number that is true n
   await click('save');
   assert.deepEqual([b.config.keeping.days, b.config.keeping.archive], [60, null]);
   assert.equal(store.asked('s3BucketKeepingSetRequest').at(-1).understood, true);
-  assert.match(page(), /60 dni, potem usuwane.*Usuwanie plików Pierwsze sprawdzenie: jutro o/);
+  assert.match(page(), /60 dni, potem usuwane.*Usuwanie plików Pierwsze sprawdzenie: (jutro o|\d+\.\d+\.\d+)/);
   assert.doesNotMatch(page(), /Zobacz które/);
 });
 

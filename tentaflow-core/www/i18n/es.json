@@ -8490,6 +8490,9 @@
       "other": "Introducir el secreto guardado allí ({name})"
     },
     "need": {
+      "typed": "Introducir el valor del campo {name}, el paquete no lo contiene",
+      "typed_command": "Introducir los argumentos del comando, el paquete no los contiene",
+      "typed_part": "Introducir la contraseña o la clave que el paquete no contiene",
       "publish_process": "Abrir el proceso, revisarlo y publicarlo",
       "publish_process_owner": "La nueva versión espera como borrador. La publica el propietario del proceso: {name}",
       "form_binding": "Elegir este proceso en el formulario que debe dirigir",

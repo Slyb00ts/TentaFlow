@@ -72,6 +72,9 @@ fn s3_config() -> s3s::config::S3Config {
     c.put_object_max_size = Some(5 << 30);
     c.aws_chunked_stream_max_chunk_size = 8 << 20;
     c.xml_max_body_size = 4 << 20;
+    // A page learns the checksum of a file after its link was signed. All this
+    // header can do is refuse data that is not what the page had.
+    c.unsigned_amz_header_allowlist = vec!["x-amz-checksum-sha256".into()];
     // Of the custom routes only STS AssumeRole has a body.
     c.custom_route_max_body_size = Some(crate::auth::ASSUME_ROLE_MAX_BODY);
     c

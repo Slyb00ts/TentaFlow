@@ -41,14 +41,16 @@ pub mod preview;
 pub mod process;
 pub mod prompt;
 pub mod references;
+pub mod secrets;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
 use anyhow::Result;
 use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use tentaflow_protocol::environment::NodeEnvironment;
@@ -101,14 +103,16 @@ pub struct ExportedBundle {
 /// The configuration of this node as a bundle carries it. `is_system` flows
 /// (platform-seeded, non-editable) are excluded - they are reseeded from the
 /// binary itself on every node, not something a pull should ever overwrite.
+///
+/// Next to it, by selection key, the settings a secret was left out of, as they are.
 fn read_bundle(
     pool: &DbPool,
     local_node_id: &str,
     org_id: &str,
     may_read: MayRead<'_>,
     side: Side,
-) -> Result<ConfigBundle> {
-    let flows: Vec<DbFlow> = repository::list_flows(pool, 0, i64::MAX)?
+) -> Result<(ConfigBundle, HashMap<String, Value>)> {
+    let mut flows: Vec<DbFlow> = repository::list_flows(pool, 0, i64::MAX)?
         .into_iter()
         .filter(|f| !f.is_system)
         .collect();
@@ -128,8 +132,29 @@ fn read_bundle(
         named.extend(references.filter_map(|reference| reference.version_id));
     }
     items.extend(prompt::collect(pool, &named, side)?);
+    let mut own = HashMap::new();
+    for flow in &mut flows {
+        let Ok(mut graph) = serde_json::from_str::<Value>(&flow.flow_json) else {
+            continue;
+        };
+        let held = graph.clone();
+        if secrets::leave_out(&mut graph) {
+            flow.flow_json = graph.to_string();
+            own.insert(preview::selection_key(preview::FLOWS, &flow.id), held);
+        }
+    }
+    for item in &mut items {
+        // The stores of the others hand no secret out, and take none as text.
+        if [items::PROCESS, items::SCHEDULE].contains(&item.kind.as_str()) {
+            let held = item.data.clone();
+            if secrets::leave_out(&mut item.data) {
+                let key = preview::selection_key(&item.kind, &item.resource_id());
+                own.insert(key, held);
+            }
+        }
+    }
     let hostname = crate::mesh::node_info_collector::local_hostname();
-    Ok(ConfigBundle {
+    let bundle = ConfigBundle {
         format_version: FORMAT_VERSION,
         source_node_id: local_node_id.to_string(),
         source_environment: crate::services::environment::get_node_environment(pool),
@@ -143,7 +168,8 @@ fn read_bundle(
             .unwrap_or_default(),
         items,
         names: Vec::new(),
-    })
+    };
+    Ok((bundle, own))
 }
 
 /// Builds the local node's current config bundle, with the parts of the
@@ -154,7 +180,7 @@ pub fn export_bundle(
     org_id: &str,
     may_read: MayRead<'_>,
 ) -> Result<ExportedBundle> {
-    let mut bundle = read_bundle(pool, local_node_id, org_id, may_read, Side::Source)?;
+    let (mut bundle, _) = read_bundle(pool, local_node_id, org_id, may_read, Side::Source)?;
     let settings = Settings::read(pool)?;
     let known = Known::read(pool, org_id, &[], &bundle.items, &HashSet::new())?;
     let mut references = Vec::new();
