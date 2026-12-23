@@ -1364,13 +1364,14 @@ const TentaNasScreen = {
     }
   },
 
-  // Both ages count from the moment of the probe, so they are written again as
-  // the page stays open: "14 s ago" used to stand there for a quarter of an hour.
+  // Both ages are written again as the page stays open: "14 s ago" used to
+  // stand there for a quarter of an hour. The uptime is of the answer, not of
+  // the probe, which may be older than the last restart of the node.
   paintHeadSub() {
     const el = this.root?.querySelector('#nas-head-sub');
     const env = this.environment;
     if (!el || !env) return;
-    const since = Math.max(0, (Date.now() - (parseServerTs(env.probedAt)?.getTime() ?? Date.now())) / 1000);
+    const since = (Date.now() - env.elevation.receivedAt) / 1000;
     el.textContent = [
       nodeHeadSub(this.currentNode()),
       T('uptime', { d: fmtDuration(Number(env.uptimeSecs) + since) }),
