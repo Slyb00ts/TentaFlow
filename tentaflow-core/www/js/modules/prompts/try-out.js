@@ -1,16 +1,12 @@
 // ===== File: modules/prompts/try-out.js - one text through two versions of a prompt, or through two models =====
 //
-// Each side is a plain question to a model, sent the way Chat sends one: the same data
-// protection decides about it and Events records it. Nothing typed here and nothing the
-// models answer is kept by this screen.
+// Nothing typed here and nothing the models answer is kept by this screen.
 
-import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { Router } from '/js/router.js';
 import { byId, escapeAttr, escapeHtml } from '/js/utils.js';
+import { askModel } from '/js/lib/ask-model.js';
 import { fieldNames, fillFields } from '/js/lib/prompt-fields.js';
 import { renderMarkdown } from '/js/lib/md-lite.js';
-import { protectionStop } from '/js/lib/protection-stop.js';
-import { isStreamFault } from '/js/lib/stream-fault.js';
 import { refreshOptions } from '/js/modules/flows-builder/references.js';
 import { DRAFT, T, optionsHtml, showProblem, versionOptions } from './common.js';
 import '/js/components/tf-alert.js';
@@ -26,14 +22,16 @@ const SIDES = [0, 1];
 export function newTry({ versions, edited }) {
   const now = edited ? DRAFT : versions[0].id;
   const before = edited ? versions[0].id : (versions[1] ?? versions[0]).id;
-  return { input: '', values: {}, versions: [before, now], models: ['', ''], results: [null, null], stops: [null, null], texts: [] };
+  return { input: '', values: {}, versions: [before, now], models: ['', ''], results: [null, null], texts: [] };
 }
 
 /** Ends the questions still on their way; their answers no longer reach the screen. */
 export function stopTry(attempt) {
-  attempt.stops.forEach((stop) => stop?.());
-  attempt.stops = [null, null];
-  attempt.results = attempt.results.map((result) => (result?.running ? null : result));
+  attempt.results = attempt.results.map((result) => {
+    if (!result?.running) return result;
+    result.stop();
+    return null;
+  });
 }
 
 function resultHtml(result, mayReadEvents) {
@@ -91,54 +89,17 @@ export async function drawTry(host, page, { textOf, mayReadEvents }) {
     box.innerHTML = names.map((name) => `<tf-input data-value="${escapeAttr(name)}" label="${escapeAttr(name)}" value="${escapeAttr(attempt.values[name] ?? '')}"></tf-input>`).join('');
   };
 
-  const run = async (side) => {
-    const text = attempt.texts[side];
-    const result = { running: true, text: '', failure: '', runId: null };
-    attempt.results[side] = result;
-    drawResult(side);
-    const started = performance.now();
-    const current = () => attempt.results[side] === result;
-    const finish = (failure = '') => {
-      if (!current() || !result.running) return;
-      attempt.stops[side]?.();
-      attempt.stops[side] = null;
-      Object.assign(result, {
-        running: false,
-        failure: failure || (result.text.trim() ? '' : T('try_no_answer')),
-        seconds: Math.max(1, Math.round((performance.now() - started) / 1000)),
-      });
+  const run = (side) => {
+    attempt.results[side] = askModel({
+      modelId: attempt.models[side],
+      systemPrompt: fillFields(attempt.texts[side], attempt.values),
+      userMessage: attempt.input,
+    }, (result) => {
+      if (attempt.results[side] !== result) return;
       drawResult(side);
       if (SIDES.every((one) => !attempt.results[one]?.running)) byId('prm-run')?.removeAttribute('disabled');
-    };
-    try {
-      const stop = await ApiBinary.subscribe('chatStreamRequest', {
-        modelId: attempt.models[side],
-        systemPrompt: fillFields(text, attempt.values),
-        userMessage: attempt.input,
-      }, {
-        onChunk: (body) => {
-          if (!current() || !result.running) return;
-          result.runId ??= body.runId;
-          if (!body.delta) return;
-          if (isStreamFault(body.delta)) {
-            finish(protectionStop(body.delta) || T('try_failed'));
-            return;
-          }
-          result.text += body.delta;
-          drawResult(side);
-        },
-        onEnd: (end) => {
-          // The whole text comes with the end as well, for when chunks were lost.
-          if (current() && !result.text && end.text) result.text = end.text;
-          finish(end._variant === 'StreamBody.Closed' ? T('try_lost') : '');
-        },
-        onError: (error) => finish(protectionStop(error.message ?? '') || T('try_failed')),
-      });
-      if (current() && result.running) attempt.stops[side] = stop;
-      else stop();
-    } catch {
-      finish(T('try_lost'));
-    }
+    });
+    drawResult(side);
   };
 
   host.addEventListener('input', ({ target }) => {

@@ -1571,11 +1571,12 @@ export const encode = {
    * there is one). `attachments` are the files
    * attached to it, `{ name, bytes: Uint8Array }`, checked and put into the prompt by the server.
    * `turnId` is the UUID the sender gives this execution of the question, and `repeatOf` that of
-   * the one whose answer it is to replace.
+   * the one whose answer it is to replace. `picture` is the id of a picture staged with
+   * `documentsUploadChunkRequest`; the server takes it over, so it works once.
    */
-  chatStreamRequest(correlationId, { modelId, userMessage, systemPrompt, flowId, sessionId, attachments = [], turnId, repeatOf }, sequence = 1) {
+  chatStreamRequest(correlationId, { modelId, userMessage, systemPrompt, flowId, sessionId, attachments = [], turnId, repeatOf, picture }, sequence = 1) {
     assertReady();
-    const body = requests.encodeChatStreamRequestSimple(modelId, userMessage, flowId ?? null, sessionId ?? null, attachments, turnId ?? null, repeatOf ?? null, systemPrompt);
+    const body = requests.encodeChatStreamRequestSimple(modelId, userMessage, flowId ?? null, sessionId ?? null, attachments, turnId ?? null, repeatOf ?? null, systemPrompt, picture);
     return _wasm.encodeEnvelopeDirect(
       BigInt(correlationId),
       BigInt(sequence),
@@ -2918,6 +2919,34 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
+  // Applications that answer about a picture
+  // -------------------------------------------------------------------------
+
+  /** ImageAppsBody::ModelsRequest - whether a question with a picture gets an answer, and who else gives one. */
+  imageAppsModelsRequest(correlationId, { flowId = null, modelId = null } = {}, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeImageAppsModelsRequest(flowId, modelId));
+  },
+
+  /** ImageAppsBody::GetRequest - one application; its setup only for a person who may change it. */
+  imageAppsGetRequest(correlationId, { id }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeImageAppsGetRequest(id));
+  },
+
+  /** ImageAppsBody::GroupsRequest - the groups an application can be published for. */
+  imageAppsGroupsRequest(correlationId, _payload = {}, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeImageAppsGroupsRequest());
+  },
+
+  /** ImageAppsBody::SaveRequest - no `id` publishes a new one; `version` is the one a change was made from. */
+  imageAppsSaveRequest(correlationId, { id = null, version = null, name, description = '', instruction, model, groups = [] }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeImageAppsSaveRequest(id, version, name, description, instruction, model, groups));
+  },
+
+  // -------------------------------------------------------------------------
   // Meeting Bot
   // -------------------------------------------------------------------------
 
@@ -3145,6 +3174,12 @@ export const encode = {
   documentsUploadChunkRequest(correlationId, { uploadId, seq, totalChunks, bytes }, sequence = 1) {
     assertReady();
     return bodyFrame(correlationId, sequence, requests.encodeDocumentsUploadChunkRequest(uploadId, seq, totalChunks, bytes));
+  },
+
+  /** DocumentsBody::UploadDiscardRequest - Forgets a staged upload nobody is going to use. */
+  documentsUploadDiscardRequest(correlationId, { uploadId }, sequence = 1) {
+    assertReady();
+    return bodyFrame(correlationId, sequence, requests.encodeDocumentsUploadDiscardRequest(uploadId));
   },
 
   /** DocumentsBody::TemplateCommitRequest - Stores a completed upload as a new template version. */

@@ -19,6 +19,7 @@ const TILES = [
   { id: 'my-work',      route: 'my-work',      icon: 'inbox' },
   { id: 'chat',         route: 'chat',         icon: 'chat' },
   { id: 'translate',    route: 'translate',    icon: 'globe' },
+  { id: 'image-app',    route: 'image-app',    icon: 'plus', requiresPowerUser: true },
 ];
 
 function sprite(id) {
