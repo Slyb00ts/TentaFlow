@@ -306,6 +306,15 @@ nor its old answer, and `insert_conversation_messages` marks the old rows `super
 transaction that stores the new answer, so a failed repeat changes nothing. Events and `ml_jobs` keep
 every execution under its question.
 
+A picture (`ChatStreamRequest.picture`) goes to a model with its own question and is kept nowhere
+(`dispatch/picture.rs`). It is staged by the chunked upload of `documents`, belongs to the connection
+and the person that sent it, and is taken over once; `HeldPicture` (`routing/streaming.rs`) drops it
+when the run ends in any way. The conversation, the log and Events get its size and digest at most,
+and later turns tell the model that it can no longer see it. `picture::readers` answers which models
+read it from the same routing, rights and data protection the run obeys; the console asks before it
+sends, so the refusal and the substitute model are never a surprise. A model outside this server gets
+no picture, because its content cannot be inspected.
+
 **A stop and a save never race.** A stop cancels the token of the execution, and every write that ends
 one (`insert_conversation_messages`, `conclude_conversation_turn`) checks that token under the writer,
 inside its IMMEDIATE transaction. Whoever reads after the stop through the same writer reads the final

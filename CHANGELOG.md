@@ -214,6 +214,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 ### Czat i Zdarzenia
 
+- Do pytania w „Chat” można dołączyć zdjęcie (PNG, JPG, WebP, do 20 MB). Model
+  dostaje dokładnie wybrany plik. Gdy model rozmowy nie czyta zdjęć, czat mówi
+  to przed wysłaniem i proponuje inny, do którego osoba ma prawo. Zdjęcie trafia
+  tylko do modelu na tym samym serwerze, według tych samych zasad ochrony danych
+  co obraz wysłany przez API, i serwer nie przechowuje go po odpowiedzi. Czat
+  mówi, że model już go nie widzi, i pozwala dołączyć je jeszcze raz.
 - „Wygeneruj ponownie” i „Wznów generowanie” w czacie wykonują to samo pytanie
   jeszcze raz, zamiast zadawać nowe. Model nie widzi poprzedniej odpowiedzi ani
   powtórzonego pytania, a nieudane ponowienie zostawia poprzednią odpowiedź.
@@ -470,6 +476,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   tego, co ktoś zmienił po otwarciu podglądu. Zaimportowany przepływ i alias modelu
   działają od razu. Wcześniej stara wersja przepadała, a nowa zaczynała działać
   dopiero po ponownym uruchomieniu serwera.
+- „Nowa aplikacja” we „Wszystkich aplikacjach” robi z polecenia dla modelu gotową
+  aplikację bez programowania: wgrywasz zdjęcie, piszesz, co model ma z nim
+  zrobić, sprawdzasz odpowiedź i publikujesz dla wybranych grup. Osoby z tych
+  grup wgrywają własne zdjęcie i dostają odpowiedź, a polecenia nie widzą.
+  Aplikacja jest zwykłym przepływem, więc można ją rozbudować we „Flow Builder”,
+  a jej polecenie ma historię na ekranie „Prompty”.
 - Ekran „Prompty” pozwala tworzyć, zmieniać, kopiować i usuwać polecenia dla
   modeli. Każdy zapis to nowa wersja: kto, kiedy i co zmienił. Dwie wersje widać
   obok siebie, a starszą można przywrócić. „Wypróbuj” zadaje to samo pytanie
