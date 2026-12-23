@@ -393,13 +393,18 @@ impl<'a> Plan<'a> {
     /// has one.
     pub fn walk(&self, after: Option<Place>, stretch: usize) -> Sql {
         let mut sql = Sql::new(self.dialect);
-        sql.push("WITH w AS MATERIALIZED (");
-        let t = if let Some(said) = self.said.iter().find(|s| !s.begins) {
-            sql.push("SELECT s.modified_ms, s.bucket, s.seq FROM s3_file_said s WHERE 1 = 1");
+        let said = self.said.iter().find(|s| !s.begins);
+        let t = if let Some(said) = said {
+            sql.push(
+                "WITH w AS MATERIALIZED (SELECT s.modified_ms, s.bucket, s.seq \
+                 FROM s3_file_said s WHERE 1 = 1",
+            );
             self.says(&mut sql, said);
             "s"
         } else {
-            sql.push("SELECT f.modified_ms, f.bucket, f.seq FROM s3_files f WHERE 1 = 1");
+            sql.push("SELECT f.modified_ms, f.bucket, f.seq, CASE WHEN 1 = 1");
+            self.filters(&mut sql);
+            sql.push(" THEN f.key END FROM s3_files f WHERE 1 = 1");
             if let Some(kind) = &self.criteria.kind {
                 sql.push(" AND f.kind = ").text(kind.clone());
             }
@@ -410,11 +415,13 @@ impl<'a> Plan<'a> {
         sql.push(&format!(
             " ORDER BY {t}.modified_ms DESC, {t}.bucket DESC, {t}.seq DESC LIMIT "
         ))
-        .int(stretch as i64)
-        .push(") SELECT w.modified_ms, w.bucket, w.seq, f.key FROM w")
-        .push(&self.each("f.bucket = w.bucket AND f.seq = w.seq", true));
-        self.filters(&mut sql);
-        sql.push(" ORDER BY w.modified_ms DESC, w.bucket DESC, w.seq DESC");
+        .int(stretch as i64);
+        if said.is_some() {
+            sql.push(") SELECT w.modified_ms, w.bucket, w.seq, f.key FROM w")
+                .push(&self.each("f.bucket = w.bucket AND f.seq = w.seq", true));
+            self.filters(&mut sql);
+            sql.push(" ORDER BY w.modified_ms DESC, w.bucket DESC, w.seq DESC");
+        }
         sql
     }
 }
