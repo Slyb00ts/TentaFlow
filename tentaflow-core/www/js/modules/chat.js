@@ -26,6 +26,7 @@ import {
 import { measureItemHeight, getDefaultFont, getDefaultLineHeight } from '/js/lib/text-measure.js';
 import { createVirtualList } from '/js/lib/virtual-list.js';
 import { renderMarkdown, extractPlainText } from '/js/lib/md-lite.js';
+import { isStreamFault } from '/js/lib/stream-fault.js';
 import { splitToolText } from '/js/lib/chat-tool-text.js';
 import { DecodeMeter, SessionMetrics, sparkMarkup, fmtRate } from '/js/lib/chat-metrics.js';
 import { TfWindow } from '/js/components/tf-window.js';
@@ -1194,10 +1195,6 @@ function refusedRepeat(raw) {
   return reason ? t(`repeat_${reason}`) : '';
 }
 
-// The two tags stream_handlers.rs puts in front of a failed stream's error text.
-// Exact names, so an answer that merely starts with "[Warning error] ..." stays an answer.
-const STREAM_FAULT_PREFIX = /^\s*\[(?:routing|stream) error\]\s/;
-
 // The server names the run once Events holds it, before the first token, so a stopped or failed
 // answer leads to its own run too.
 function bindRun(msg, runId) {
@@ -1238,7 +1235,7 @@ function runTextTurn(conv, userMsg, assistantMsg, repeatOf = null) {
         if (body.runId) bindRun(assistantMsg, body.runId);
         if (!body.delta) return;
         // Its text names internals, so it is a turn failure, never part of the answer.
-        if (STREAM_FAULT_PREFIX.test(body.delta)) {
+        if (isStreamFault(body.delta)) {
           failTurn(tn, new Error(body.delta.trim()));
           abandonTurn(tn);
           return;

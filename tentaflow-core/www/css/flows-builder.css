@@ -975,6 +975,7 @@
 .fb-config-body::-webkit-scrollbar-thumb { background: var(--tf-border, #1f2548); border-radius: 4px; }
 
 .fb-field { display: flex; flex-direction: column; gap: 6px; }
+[data-prompt-pin] { display: contents; }
 /* Section divider in the config tab - separates the region-entry loop config
    from the node's own schema-driven fields. */
 .fb-field-section {

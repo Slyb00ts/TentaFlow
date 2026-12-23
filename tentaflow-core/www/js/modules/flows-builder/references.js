@@ -18,6 +18,7 @@ import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { processDistinctLabels } from './bpmn.js';
+import { promptName } from '../prompts/common.js';
 import { connectData } from '../governance/api.js';
 import { label, named } from '../governance/widgets.js';
 import { userTopics } from '../tentabus/model.js';
@@ -287,8 +288,8 @@ async function fetchOptions(source, category, load) {
     return CV_SEED_ALIASES.map((a) => ({ value: a, label: a }));
   }
   if (source === 'prompts') {
-    const rows = await ApiBinary.list('promptListRequest', { arrayKey: 'prompts' });
-    return idOptions(rows, (p) => ({ value: p.id, label: p.name }));
+    const rows = await ApiBinary.list('promptsListRequest', { arrayKey: 'prompts' });
+    return idOptions(rows, (p) => ({ value: p.id, label: promptName(p), version: p.versionId }));
   }
   if (source === 'flows') {
     // Self-reference is not filtered here: the subflow runtime guard rejects a

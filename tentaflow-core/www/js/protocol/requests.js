@@ -123,7 +123,7 @@ export const requests = {
   encodeAuthMeRequest: () => encode('', 'AuthMeRequest', {}),
   encodeMePreferencesGetRequest: () => encode('', 'MePreferencesGetRequestBody', {}),
   encodeMePreferencesUpdateRequest: (language, assistant) => encode('', 'MePreferencesUpdateRequestBody', { language, assistant }),
-  encodeChatStreamRequestSimple: (modelId, userMessage, flowId, sessionId, attachments, turnId, repeatOf) => encodeBlobs('', 'ChatStreamRequestBody', { messages: [{ role: "user", content: userMessage }], model_id: modelId, flow_id: flowId, session_id: sessionId, turn_id: turnId, repeat_of: repeatOf, attachments: attachments.map((file, i) => ({ name: file.name, content: { $bytes: i } })) }, attachments.map((file) => file.bytes)),
+  encodeChatStreamRequestSimple: (modelId, userMessage, flowId, sessionId, attachments, turnId, repeatOf, systemPrompt) => encodeBlobs('', 'ChatStreamRequestBody', { messages: [...(systemPrompt ? [{ role: "system", content: systemPrompt }] : []), { role: "user", content: userMessage }], model_id: modelId, flow_id: flowId, session_id: sessionId, turn_id: turnId, repeat_of: repeatOf, attachments: attachments.map((file, i) => ({ name: file.name, content: { $bytes: i } })) }, attachments.map((file) => file.bytes)),
   encodeChatTurnsRequest: (sessionId, turnIds, stop, texts) => encode('', 'ChatTurnsRequestBody', { session_id: sessionId, turn_ids: turnIds, stop, texts }),
   encodeFlowInvoke: (flowId, model, serviceType, mime, sampleRate, audio, language, sessionId, outputAudio, sttModel, ttsModel, text, graphSha256, turnId) => {
     const body = { flow_id: flowId, model, service_type: serviceType, language, session_id: sessionId, output_audio: outputAudio, stt_model: sttModel, tts_model: ttsModel, graph_sha256: graphSha256, turn_id: turnId };
@@ -425,8 +425,12 @@ export const requests = {
   encodeServiceModelSelectionRequest: (payloadJson) => encodeJson('ServiceBody', 'ReqModelSelection', payloadJson),
   encodeServiceOauthStartRequest: (payloadJson) => encodeJson('ServiceBody', 'ReqOauthStart', payloadJson),
   encodeServiceOauthPollRequest: (payloadJson) => encodeJson('ServiceBody', 'ReqOauthPoll', payloadJson),
-  encodePromptListRequest: () => encode('', 'PromptListRequest', {}),
-  encodePromptDetailRequest: (promptId) => encode('', 'PromptDetailRequest', { prompt_id: promptId }),
+  encodePromptsListRequest: () => encode('PromptsBody', 'ListRequest', {}),
+  encodePromptsGetRequest: (id) => encode('PromptsBody', 'GetRequest', { id }),
+  encodePromptsVersionRequest: (id, versionId) => encode('PromptsBody', 'VersionRequest', { id, version_id: versionId }),
+  encodePromptsSaveRequest: (id, baseVersionId, name, description, content, note) => encode('PromptsBody', 'SaveRequest', { id, base_version_id: baseVersionId, name, description, content, note }),
+  encodePromptsRestoreRequest: (id, versionId, baseVersionId) => encode('PromptsBody', 'RestoreRequest', { id, version_id: versionId, base_version_id: baseVersionId }),
+  encodePromptsDeleteRequest: (id) => encode('PromptsBody', 'DeleteRequest', { id }),
   encodeMeetingSessionStartRequest: (meetingUrl, title, platform, botName, sttAlias, ttsAlias, llmAlias) => encode('MeetingBody', 'ReqSessionStart', { meeting_url: meetingUrl, title, platform, bot_name: botName, stt_alias: sttAlias, tts_alias: ttsAlias, llm_alias: llmAlias }),
   encodeMeetingSessionLeaveRequest: (sessionId) => encode('MeetingBody', 'ReqSessionLeave', { session_id: sessionId }),
   encodeMeetingSessionListRequest: (onlyMine) => encode('MeetingBody', 'ReqSessionList', { only_mine: onlyMine }),

@@ -131,7 +131,6 @@ const ADMIN_NAV = [
     items: [
       { id: 'mesh', labelKey: 'nav.mesh', icon: 'network' },
       { id: 'clusters', labelKey: 'nav.clusters', icon: 'cluster' },
-      { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt' },
     ],
   },
   {
@@ -139,6 +138,7 @@ const ADMIN_NAV = [
     icon: 'flow',
     items: [
       { id: 'flows', labelKey: 'nav.flows', icon: 'flow', userVisible: true },
+      { id: 'prompts', labelKey: 'nav.prompts', icon: 'prompt', userVisible: true, requiresPowerUser: true },
       { id: 'scheduler', labelKey: 'nav.scheduler', icon: 'clock' },
       { id: 'rules', labelKey: 'nav.rules', icon: 'rules' },
       { id: 'documents', labelKey: 'nav.documents', icon: 'file-text' },

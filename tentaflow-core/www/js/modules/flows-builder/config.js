@@ -8,7 +8,8 @@
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
-import { loadOptions, loadedOptions, pickerRows, referenceName, refreshOptions } from '/js/modules/flows-builder/references.js';
+import { loadOptions, loadedOptions, pickerRows, referenceName, referenceSource, refreshOptions } from '/js/modules/flows-builder/references.js';
+import { drawPromptPin, promptPatch, promptPinHtml } from '/js/modules/flows-builder/prompt-pin.js';
 import { getNodeName, getNodeDescription, getNodeDisplayTitle, getPortName, isAutoNodeLabel } from '/js/modules/flows-builder/node-i18n.js';
 import { nodeIconId, nodeColorVar } from '/js/modules/flows-builder/node-visuals.js';
 import { busConsumerText, busGroupProblem } from '/js/modules/flows-builder/bus-consumer.js';
@@ -1897,6 +1898,7 @@ export class FlowConfig {
       const value = n.config?.[key];
       html += this._renderField(key, def, value, required.includes(key));
       html += this._renderBusConsumeNote(key);
+      if (referenceSource(key, def) === 'prompts') html += promptPinHtml(key);
       if (FIELD_EXPRESSIONS[n.type] === key) html += MESSAGE_FIELDS;
     }
 
@@ -2169,6 +2171,14 @@ export class FlowConfig {
         },
       });
     }
+    const drawPin = (host) => drawPromptPin(host, node, {
+      readOnly: this.readOnly,
+      change: (patch) => {
+        this.opts.onConfigChange?.(node.id, patch);
+        this._refreshPreview();
+      },
+    });
+    body.querySelectorAll('[data-prompt-pin]').forEach(drawPin);
     body.querySelectorAll('[data-bind]').forEach((el) => {
       const key = el.dataset.bind;
       if (key === 'label') {
@@ -2223,8 +2233,10 @@ export class FlowConfig {
           this._changeProtection(node, { [key]: v }, edit);
           return;
         }
-        this.opts.onConfigChange?.(node.id, { [key]: v });
+        const pin = body.querySelector(`[data-prompt-pin="${key}"]`);
+        this.opts.onConfigChange?.(node.id, pin ? promptPatch(key, v) : { [key]: v });
         this._refreshPreview();
+        if (pin) drawPin(pin);
         if (node.type === 'bus_consume' && (key === 'group' || key === 'service_account')) {
           this._refreshBusGroupLine();
           const warning = body.querySelector('[data-role="bus-new-group-warning"]');

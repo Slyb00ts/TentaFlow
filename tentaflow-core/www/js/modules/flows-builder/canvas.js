@@ -14,6 +14,7 @@ import { ModelModalities } from '/js/modules/flows-builder/model-modalities.js';
 import { busConsumerText } from '/js/modules/flows-builder/bus-consumer.js';
 import { conditionOperatorKnown, conditionRequired, conditionUnused } from '/js/modules/flows-builder/condition.js';
 import { protectionMissing, protectionPort, protectionProblem, protectionSources, protectionSummary } from '/js/modules/flows-builder/data-protection.js';
+import { pinSettings } from '/js/modules/flows-builder/prompt-pin.js';
 import { configValueText, loadOptions, referenceCaption, referenceName, referencePending, referenceSource } from '/js/modules/flows-builder/references.js';
 import { CRITIC_CRITERIA_MAX_BYTES, processCriteriaBytes, processToCanvas, canvasToProcess, processBody, cloneProcessBody, cloneProcessActivityIo, processNodeKind, processNodeConfig, processBoundaryKind, processServiceKind, processNodeWarnings, processWarningText, processHandlerName, processBoundaryHosts, processBoundaryRefusals, processEscalationPathProblem, processTimeoutProblem, processRetryRefusalText, processHasTimer, processTimezoneCanonical, processTimezoneGaps, processTimezoneProblem, processTimezoneText } from './bpmn.js';
 import { planProcessLabels } from './label-layout.js';
@@ -2226,7 +2227,7 @@ export class FlowCanvas {
     const own = schema.properties || {};
     // A rule computed at run time is not known here, so all of it is shown.
     const unread = n.type === 'condition' && own.operator && !Object.keys(mapped).length ? conditionUnused(c, schema) : UNREAD_SETTINGS[n.type] ?? [];
-    const props = { ...LOOP_SETTINGS, ...own };
+    const props = { ...LOOP_SETTINGS, ...pinSettings(c, own), ...own };
     const keys = [...new Set([...Object.keys(c), ...Object.keys(mapped)])].filter((k) => k !== 'input_mapping' && !unread.includes(k)
       && (Object.hasOwn(mapped, k) || !(c[k] == null || c[k] === '' || (typeof c[k] === 'object' && !Object.keys(c[k]).length))));
     const rows = keys.slice(0, 4).map((k) => ({ k, source: referenceSource(k, props[k]), linked: !!props[k]?.suggest }));
