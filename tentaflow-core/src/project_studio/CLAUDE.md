@@ -331,6 +331,15 @@ its history (`service_report_entries`) and its warnings and overruns (`service_r
   (`WatchTakeRequest`); the original already announced its overruns.
 - *Migrations.* The two schema steps carry their numbers in `SERVICE_CLOCK_VERSION` (`db.rs`) and
   `SERVICE_REPORTS_VERSION` (`project_db.rs`) and nowhere else.
+- *Screens* are `www/js/modules/project-service/` with `css/project-service.css`; `project-studio.js`
+  only mounts them (`mountServiceReports`). `model.js` decides from the answers what is shown (groups,
+  buttons, the way of a report), `words.js` says it, the other files only draw. Texts live under
+  `service_reports`: every refusal code has its sentence in `refused` and stands in `REFUSALS`, every
+  step has its texts in `step`, `history` and `notice`, and `words.test.js` compares them with the
+  Rust sources. A step is never taken by one click: `steps.js` opens its window first. `serviceSide`
+  in `project-studio-access.js` repeats `Side::of` only to show the tab; the list then says the side.
+- *Overruns in the CSV* (`csv.js`) are exact and as begun hours or days (`startedUnits`), because the
+  contract counts a penalty for each of them. Amounts of money are never counted nor shown.
 
 **ML Studio link** (`ml_link.rs`): ONE-WAY project→ML permission mirror (5 project roles →
 editor/viewer). It acts as the ML project OWNER and records what IT granted in a project setting

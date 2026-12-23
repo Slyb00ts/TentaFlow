@@ -215,6 +215,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Kontakty sprawdzają firmę w rejestrach i podpowiadają istniejące wpisy, zanim
   powstanie nowy.
 
+### Projekty
+
+- Nowy moduł „Zgłoszenia”: Zamawiający opisuje, co nie działa, nadaje kategorię
+  i sprawdza naprawę, a wykonawca przystępuje do naprawy, przekazuje obejście
+  i zgłasza naprawę. Każdy krok ma okno z wiadomością do drugiej strony i wpis
+  w historii. Moduł włącza się w ustawieniach projektu, od razu z czasami z umowy.
+- Lista mówi, ile zostało czasu i kto ma teraz ruch. Zamawiający widzi najpierw
+  to, co czeka na niego, a wykonawca to, co kończy się najwcześniej.
+- Terminy liczą się w godzinach pracy serwisu, z polskimi świętami i dodatkowymi
+  dniami wolnymi. Gdy po drodze jest weekend albo święto, przy liczbie stoi
+  „dni roboczych”. Ostrzeżenia, przekroczenia i zmiany terminów przychodzą jako
+  powiadomienia.
+- Czasy, godziny i dni wolne zmienia tylko właściciel projektu. Zamawiający widzi
+  je razem z historią: kto zmienił, kiedy, co było i co jest.
+- „Pobierz listę” zapisuje wszystkie zgłoszenia do pliku CSV: momenty, terminy
+  i przekroczenia, dokładnie oraz jako liczba rozpoczętych godzin albo dni.
+
 ### Czat i Zdarzenia
 
 - „Wygeneruj ponownie” i „Wznów generowanie” w czacie wykonują to samo pytanie
