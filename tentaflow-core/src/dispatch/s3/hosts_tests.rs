@@ -2,6 +2,7 @@
 
 use std::net::TcpListener;
 use std::path::Path;
+use std::sync::Arc;
 
 use tentaflow_protocol::message_body::ErrorReason;
 use tentaflow_protocol::s3::{S3HostInfo, S3NodeSettings};
@@ -65,7 +66,10 @@ fn free_port() -> u16 {
 /// Settings with a certificate of their own, so that no test makes one for
 /// the node.
 fn settings_in(dir: &Path, folder: &str) -> S3NodeSettings {
-    crate::api::tls_identity::load_or_generate(dir, "localhost", &[]).unwrap();
+    use crate::api::tls_identity::{desired_sans, generate};
+    let (cert, key) = generate("localhost", &desired_sans("localhost", &[])).unwrap();
+    std::fs::write(dir.join("cert.pem"), cert).unwrap();
+    std::fs::write(dir.join("key.pem"), key).unwrap();
     let path = |name: &str| dir.join(name).display().to_string();
     S3NodeSettings {
         bind: format!("127.0.0.1:{}", free_port()),
