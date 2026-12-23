@@ -5335,6 +5335,7 @@
       "log_cleanup": "Entradas antiguas del registro eliminadas",
       "model_answer": "Respuesta del modelo",
       "flow_start": "Flujo iniciado",
+      "network_change": "Cambio de los ajustes de red",
       "s3_key_create": "Nueva clave S3",
       "s3_key_delete": "Clave S3 eliminada",
       "s3_key_rotate": "Clave S3 sustituida",

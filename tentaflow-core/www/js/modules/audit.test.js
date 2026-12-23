@@ -58,6 +58,10 @@ test('an entry says what happened, to whom, from what to what and why', () => {
   assert.equal(whatAbout(byKey), 'bielik · brak uprawnienia');
   assert.equal(whoDidIt(byKey), 'klucz Klucz A');
 
+  const network = entry('mesh.network_config.update', null, { details: 'relay: a -> none', resource: 'mesh.network_config' });
+  assert.equal(whatHappened(network), 'Zmiana ustawień sieci');
+  assert.equal(whatAbout(network), 'relay: a -> none');
+
   // An action nobody named here still shows its code and its text.
   const other = entry('mesh.pair', null, { details: 'node=1', resource: 'node:abc' });
   assert.equal(whatHappened(other), 'mesh.pair');

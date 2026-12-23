@@ -5335,6 +5335,7 @@
       "log_cleanup": "Alte Protokolleinträge gelöscht",
       "model_answer": "Antwort des Modells",
       "flow_start": "Ablauf gestartet",
+      "network_change": "Netzwerkeinstellungen geändert",
       "s3_key_create": "Neuer S3-Schlüssel",
       "s3_key_delete": "S3-Schlüssel gelöscht",
       "s3_key_rotate": "S3-Schlüssel ersetzt",

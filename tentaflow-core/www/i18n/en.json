@@ -5120,6 +5120,7 @@
       "log_cleanup": "Old log entries deleted",
       "model_answer": "Model answer",
       "flow_start": "Flow started",
+      "network_change": "Network settings changed",
       "s3_key_create": "New S3 key",
       "s3_key_delete": "S3 key deleted",
       "s3_key_rotate": "S3 key replaced",

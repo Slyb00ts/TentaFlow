@@ -5335,6 +5335,7 @@
       "log_cleanup": "Anciennes entrées du journal supprimées",
       "model_answer": "Réponse du modèle",
       "flow_start": "Flux démarré",
+      "network_change": "Paramètres réseau modifiés",
       "s3_key_create": "Nouvelle clé S3",
       "s3_key_delete": "Clé S3 supprimée",
       "s3_key_rotate": "Clé S3 remplacée",

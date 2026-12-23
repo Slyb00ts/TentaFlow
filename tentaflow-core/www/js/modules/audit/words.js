@@ -89,7 +89,11 @@ const WHAT = {
   'audit.cleanup': 'log_cleanup',
   'ai.completion': 'model_answer',
   'flow_run.request_started': 'flow_start',
+  'mesh.network_config.update': 'network_change',
 };
+
+/** Actions this file knows whose details are a sentence of the server that belongs under the name. */
+const TELLING = new Set(['mesh.network_config.update']);
 
 /** Reasons the server writes as codes, with words under `audit.reason`. */
 const REASONS = new Set([
@@ -141,6 +145,7 @@ export function changeOf(details) {
 
 /** The person, group, key or thing an entry is about, by name when it has one. */
 export function subjectOf(entry, details) {
+  if (TELLING.has(entry.action)) return '';
   const name = details.username || details.name || details.subject_name || details.group_name;
   if (name) return String(name);
   const [kind, ...rest] = String(entry.resource ?? '').split(':');
@@ -177,7 +182,7 @@ export function whatAbout(entry) {
     change ? `${change.from} → ${change.to}` : '',
     reasonOf(details),
     count > 1 ? t('times', { count }) : '',
-    details.text && !WHAT[entry.action] ? details.text : '',
+    details.text && (!WHAT[entry.action] || TELLING.has(entry.action)) ? details.text : '',
   ].filter(Boolean).join(' · ');
 }
 

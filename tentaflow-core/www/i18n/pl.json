@@ -5182,6 +5182,7 @@
       "log_cleanup": "Usunięcie starych wpisów dziennika",
       "model_answer": "Odpowiedź modelu",
       "flow_start": "Uruchomienie przepływu",
+      "network_change": "Zmiana ustawień sieci",
       "s3_key_create": "Nowy klucz S3",
       "s3_key_delete": "Usunięcie klucza S3",
       "s3_key_rotate": "Wymiana klucza S3",
