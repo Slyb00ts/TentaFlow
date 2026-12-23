@@ -5,8 +5,10 @@
 //       lokalnej i z synchronizacji) i stosuje je przez wspolny silnik `text_rules`, ten sam
 //       co tester ekranu - tester pokazuje dokladnie to, co przeczyta glos.
 //
-//       Kolejnosc: strip emoji (zawsze, niezalezny od bazy) -> reguly wg
-//       priorytetu -> strip znakow, ktorych TTS nie wymawia sensownie.
+//       Order: emoji (always, whatever the database says) -> rules by priority
+//       -> symbols no voice reads. Those inside a word (`jan@firma.pl`, `123/24`)
+//       leave last, in `spoken`: the personal data check comes in between and
+//       knows an address or a case number only while it is whole.
 // =============================================================================
 
 use std::sync::{Arc, OnceLock};
@@ -102,15 +104,22 @@ pub fn clean_segments(text: &str, rules: &[CompiledRule]) -> Vec<RewriteSegment>
     segments
 }
 
-/// Czysci tekst pod TTS: emoji, reguly z bazy dla `language`, znaki ktorych
-/// TTS nie wymawia. Lazy-load: pierwsze wywolanie laduje reguly z DB.
+/// Text for a voice before its personal data is hidden: without emoji, with the
+/// rules for `language` applied and without symbols that stand outside a word.
+/// The first call loads the rules.
 pub fn clean(text: &str, language: Option<&str>, db: &DbPool) -> String {
     let rules = rules_for(db, language);
     let rewritten = text_rules::apply(&rules, &strip_emoji(text));
-    replace_unspoken(&rewritten)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    single_spaced(&replace_loose_symbols(&rewritten))
+}
+
+/// What an embedded voice reads of a cleaned text whose personal data is hidden.
+pub fn spoken(text: &str) -> String {
+    single_spaced(&replace_unspoken(text))
+}
+
+fn single_spaced(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Znaki usuwane przed TTS (Sherpa/Apple/Kokoro nie wymawiaja ich sensownie).
@@ -125,6 +134,21 @@ fn replace_unspoken(s: &str) -> String {
     s.chars()
         .map(|c| if TTS_STRIP_CHARS.contains(&c) { ' ' } else { c })
         .collect()
+}
+
+/// `replace_unspoken` for every symbol that does not join two letters or digits.
+fn replace_loose_symbols(s: &str) -> String {
+    let mut before = None;
+    let mut chars = s.chars().peekable();
+    let mut out = String::with_capacity(s.len());
+    while let Some(c) = chars.next() {
+        let inside = before.is_some_and(char::is_alphanumeric)
+            && chars.peek().copied().is_some_and(char::is_alphanumeric);
+        let loose = TTS_STRIP_CHARS.contains(&c) && !inside;
+        out.push(if loose { ' ' } else { c });
+        before = Some(c);
+    }
+    out
 }
 
 /// Usuwa znaki Unicode z blokow emoji / symbol / dingbat - niezaleznie od
@@ -151,4 +175,22 @@ fn strip_emoji(s: &str) -> String {
                 || n == 0x200D)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: the `@` of an address was removed before the check for personal
+    /// data, which then found no address, and the voice read it out.
+    #[test]
+    fn data_reaches_the_personal_data_check_whole() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrations::run(&conn).unwrap();
+        let db: DbPool = Arc::new(crate::db::Db::from_connection(conn));
+        let text = "**Umowa** (II K 123/24): <tereza@example.com>";
+        let cleaned = clean(text, Some("pl"), &db);
+        assert_eq!(cleaned, "Umowa II K 123/24 tereza@example.com");
+        assert_eq!(spoken(&cleaned), "Umowa II K 123 24 tereza example.com");
+    }
 }
