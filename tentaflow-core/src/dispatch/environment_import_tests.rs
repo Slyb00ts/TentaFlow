@@ -59,6 +59,8 @@ impl Server {
         let state = Arc::get_mut(&mut ctx.state).expect("the only owner");
         state.router = Arc::new(router.expect("router"));
         seed_session_account(&ctx);
+        // What a setting of a block points at is said by the template of the block.
+        crate::db::seed::seed_flow_node_templates(&db.write().unwrap()).unwrap();
         db.write()
             .unwrap()
             .execute(
