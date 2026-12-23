@@ -248,7 +248,7 @@ impl Server {
                 { "id": "b", "type": "bus_publish",
                   "config": { "instance_id": bus.as_str(), "topic": self.topic } },
             ],
-            "edges": [{ "from": "t", "to": "m", "from_port": "text", "to_port": "prompt" }]
+            "edges": [{ "from": "t", "to": "m", "from_port": "text", "to_port": "in" }]
         })
         .to_string()
     }

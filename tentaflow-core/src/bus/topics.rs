@@ -423,7 +423,8 @@ fn validate_ranges(cfg: &TopicConfig) -> Result<(), BusServiceError> {
 /// `BusServiceError::DedupKeyRequired` - CEL is dynamically typed, so that
 /// class of error is unavoidably runtime-only and cannot be caught here.
 fn reject_idempotency_key(opts: &TopicOptions) -> Result<(), BusServiceError> {
-    if let Some(expr) = &opts.idempotency_key {
+    // An empty text takes the key away, as it does with `schema_id`.
+    if let Some(expr) = opts.idempotency_key.as_deref().filter(|e| !e.is_empty()) {
         crate::flow_engine::expr::validate_syntax(expr, None).map_err(|e| {
             BusServiceError::InvalidTopicConfig {
                 reason: format!("idempotency_key is not a valid CEL expression: {}", e.cause),
@@ -1062,7 +1063,7 @@ impl TopicConfig {
                 .unwrap_or(DEFAULT_RETENTION_BYTES_PER_PARTITION),
             cleanup_policy: opts.cleanup_policy.unwrap_or(CleanupPolicy::Delete),
             delivery: opts.delivery.unwrap_or(DeliveryMode::AtLeastOnce),
-            idempotency_key: opts.idempotency_key,
+            idempotency_key: opts.idempotency_key.filter(|e| !e.is_empty()),
             dedup_window_ms: opts.dedup_window_ms.unwrap_or(DEFAULT_DEDUP_WINDOW_MS),
             max_delivery_attempts: opts
                 .max_delivery_attempts
@@ -1130,7 +1131,7 @@ impl TopicConfig {
             self.delivery = v;
         }
         if opts.idempotency_key.is_some() {
-            self.idempotency_key = opts.idempotency_key;
+            self.idempotency_key = opts.idempotency_key.filter(|e| !e.is_empty());
         }
         if let Some(v) = opts.dedup_window_ms {
             self.dedup_window_ms = v;
@@ -2122,6 +2123,37 @@ mod tests {
             TopicConfig::try_from(row).expect("parse").ack_guarantee,
             AckGuarantee::Available
         );
+    }
+
+    /// An empty text takes the key of repeats away; leaving it out keeps it.
+    #[test]
+    fn an_empty_idempotency_key_takes_it_away() {
+        let db = delivery_test_db();
+        let (bus, org, name) = ("tentabus-00000001", "org-1", "orders");
+        let with = |key: Option<&str>| TopicOptions {
+            idempotency_key: key.map(str::to_string),
+            ..Default::default()
+        };
+        let (created, _) = create_topic(
+            &db,
+            bus,
+            org,
+            name,
+            with(Some("")),
+            NodeEnvironment::Prod,
+            1_000,
+        )
+        .expect("create");
+        assert_eq!(created.idempotency_key, None);
+        for (given, kept) in [
+            (Some("payload.id"), Some("payload.id")),
+            (None, Some("payload.id")),
+            (Some(""), None),
+        ] {
+            let topic = update_topic(&db, bus, org, name, with(given), 2_000).expect("update");
+            assert_eq!(topic.idempotency_key.as_deref(), kept);
+        }
+        assert!(update_topic(&db, bus, org, name, with(Some("a +")), 3_000).is_err());
     }
 
     /// A topic is created with `majority` unless told otherwise, keeps its
