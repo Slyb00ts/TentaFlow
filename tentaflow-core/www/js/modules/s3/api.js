@@ -136,6 +136,13 @@ export function createApi(instanceId) {
     unsummed: (bucket) => ask('BucketSums', { bucket, run: null }),
     /** How the files of a bucket went whose time was over, and with `count` what it holds: `{ files, startsMs, progress }`. */
     keeping: (bucket, count = false) => ask('BucketKeepingGet', { bucket, count }, SLOW),
+    /**
+     * How much `{ kind: 'node' | 'bucket' | 'all', id }` held day by day, and what is to come: `{ days, room, outlook,
+     * away }`. A disk is asked about on its own node.
+     */
+    held: ({ kind, id }) => ask('Occupancy', { disk: kind === 'node', bucket: kind === 'bucket' ? id : null }, { ...SLOW, ...(kind === 'node' ? { targetNodeId: id } : {}) }),
+    /** What could go there when room is short, `{ spare, away }`, the largest first. */
+    spare: ({ kind, id }) => ask('SpareList', { disk: kind === 'node', bucket: kind === 'bucket' ? id : null }, { ...SLOW, ...(kind === 'node' ? { targetNodeId: id } : {}) }),
     keys: async () => (await ask('KeyList')).keys,
     presign: async (bucket, key, fields) => ask('ObjectPresign', {
       bucket, key, operation: 'download', versionId: null, uploadId: null, partNumbers: [], contentType: null, downloadName: null, ttlSecs: 60, origin: null, ...fields,

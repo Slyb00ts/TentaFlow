@@ -16,6 +16,7 @@ pub mod list;
 pub mod lock;
 pub mod meta;
 pub mod naming;
+pub mod occupancy;
 pub mod quota;
 pub mod security;
 pub mod sse;

@@ -1055,6 +1055,7 @@ fn start_locked(
         tasks.push(tokio::spawn(engine.clone().run_lifecycle()));
         tasks.push(tokio::spawn(engine.clone().run_recognition()));
         tasks.push(tokio::spawn(engine.clone().run_sums()));
+        tasks.push(tokio::spawn(engine.clone().run_occupancy()));
         tasks.push(tokio::spawn(tentaflow_s3::carry::run(
             engine.clone(),
             service.clone(),

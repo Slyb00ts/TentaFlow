@@ -110,6 +110,8 @@ przeniesiono, ile czeka i na co, a „Zobacz które” wymienia pliki, które zo
 - **Automatyczne sprzątanie** (reguły lifecycle) nie usuwa gotowych plików
   w buckecie, w którym ustawiono czas przechowywania, także bez terminu. Nadal usuwa
   poprzednie wersje i niedokończone wysyłki. Okno mówi o tym, gdy taka reguła jest.
+  Po przeskoku zegara albo po przerwie dłuższej niż doba też czeka dobę, zanim coś
+  usunie, a po aktualizacji do tej wersji pierwsze sprzątanie rusza po dobie.
 - **Poprzednie wersje** nie mają czasu przechowywania. Jak długo zostają, mówi
   zakładka **Ochrona**.
 

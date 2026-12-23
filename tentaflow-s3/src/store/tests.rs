@@ -1132,6 +1132,41 @@ async fn lifecycle_expires_due_versions_but_keeps_locked_ones() {
     e.close();
 }
 
+/// A server that comes up in the wrong year must not clean by that year.
+#[tokio::test]
+async fn cleaning_waits_a_day_after_the_clock_jumped() {
+    use super::lifecycle::{Expiration, LifecycleConfig, LifecycleRule};
+    let dir = tempfile::tempdir().unwrap();
+    let e = open(dir.path(), 5 << 20);
+    e.create_bucket("b", &owner(), false).await.unwrap();
+    e.put_object("b", "k", body(b"k"), put(b"k")).await.unwrap();
+    let rule = LifecycleRule {
+        id: "expire".into(),
+        enabled: true,
+        prefix: None,
+        filter: None,
+        expiration: Some(Expiration {
+            days: Some(1),
+            date_ms: None,
+            expired_object_delete_marker: None,
+        }),
+        noncurrent: None,
+        abort_mpu_days: None,
+    };
+    let lc = LifecycleConfig { rules: vec![rule] };
+    e.put_bucket_lifecycle("b", Some(lc), None).await.unwrap();
+    let mut done = std::collections::HashMap::new();
+    let now = now_ms();
+    e.trust_clock(now);
+    let jumped = now + 365 * DAY_MS;
+    for (hours, left) in [(0, 1), (20, 1), (26, 0)] {
+        let at = jumped + hours * 3_600_000;
+        e.lifecycle_pass(at, &mut done).await.unwrap();
+        assert_eq!(list_all_versions(&e).await.len(), left, "{hours} h later");
+    }
+    e.close();
+}
+
 /// Object events land in the bucket's outbox in the transaction of the
 /// change, filtered by kind and prefix, and stay until acknowledged.
 #[tokio::test]

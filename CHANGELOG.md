@@ -60,6 +60,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   więc przed aktualizacją zrób migawkę wolumenu. Rodzaj plików, które już są
   w bucketach, ustala się potem w tle. Do końca tej pracy szukanie może je
   pomijać i mówi o tym.
+- Automatyczne sprzątanie bucketów S3 (reguły lifecycle) rusza po aktualizacji
+  dopiero po dobie. Tak samo czeka po przerwie w pracy serwera dłuższej niż doba
+  i po przeskoku zegara.
 - Organizacja bez własnych zasad synchronizacji replikuje rdzeń według zasad
   organizacji domyślnej, czyli na każdy zaufany węzeł tego samego środowiska.
   Wcześniej organizacja utworzona na jednym węźle zostawała tylko na nim.
@@ -372,6 +375,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   znika dopiero po przeczytaniu kopii i porównaniu sum, a zakaz usuwania zawsze
   wygrywa. Nic nie dzieje się wcześniej niż dobę po zapisaniu ustawienia
   (`docs/S3_CZAS_PRZECHOWYWANIA.md`).
+- „Zajętość” w Magazynie danych: historia zajętości serwera, całej organizacji albo
+  bucketu dzień po dniu i prognoza, kiedy skończy się miejsce, z datą najwcześniejszą
+  i najpóźniejszą. Gdy historia jest za krótka albo zajętość skacze, zamiast daty jest
+  zdanie, że nie da się jej podać. Pod spodem lista tego, co zwolni najwięcej
+  (`docs/S3_ZAJETOSC.md`).
 - Wartości `x-amz-meta-*` z polskimi literami konsola pokazuje normalnie. Wcześniej
   pokazywała je w postaci zakodowanej (`=?UTF-8?...`).
 - Pliki o tej samej nazwie można odróżnić w Katalogu danych, na karcie zasobu,

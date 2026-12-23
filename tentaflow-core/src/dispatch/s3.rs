@@ -102,6 +102,7 @@ pub(crate) mod live;
 mod objects;
 #[cfg(test)]
 mod objects_tests;
+mod occupancy;
 mod rights;
 pub(crate) use rights::known_files;
 #[cfg(test)]
@@ -2885,6 +2886,16 @@ fn home_request(payload: &S3Payload) -> Option<(&str, &str)> {
             bucket,
             ..
         }
+        | P::OccupancyRequest {
+            instance_id,
+            bucket: Some(bucket),
+            ..
+        }
+        | P::SpareListRequest {
+            instance_id,
+            bucket: Some(bucket),
+            ..
+        }
         | P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -2965,6 +2976,8 @@ fn require_home_request(ctx: &HandlerContext, payload: &S3Payload) -> Result<(),
         | P::BucketKeepingSetRequest { .. }
         | P::TransferListRequest { .. }
         | P::BucketSumsRequest { .. }
+        | P::OccupancyRequest { .. }
+        | P::SpareListRequest { .. }
         | P::BucketAccessGetRequest { .. }
         | P::BucketAccessSetRequest { .. } => {
             require_bucket_admin(ctx, instance_id, bucket).map(|_| ())
@@ -3276,6 +3289,8 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::BucketKeepingSetRequest { instance_id, .. }
         | P::TransferListRequest { instance_id, .. }
         | P::BucketSumsRequest { instance_id, .. }
+        | P::OccupancyRequest { instance_id, .. }
+        | P::SpareListRequest { instance_id, .. }
         | P::BucketRightsRequest { instance_id, .. }
         | P::SharedBucketListRequest { instance_id, .. }
         | P::KeyRightsRequest { instance_id, .. }
@@ -3368,6 +3383,8 @@ fn request_scope(payload: &S3Payload) -> RequestScope<'_> {
         | P::BucketKeepingSetResponse { .. }
         | P::TransferListResponse { .. }
         | P::BucketSumsResponse { .. }
+        | P::OccupancyResponse { .. }
+        | P::SpareListResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -3920,6 +3937,16 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
             bucket,
             run,
         } => transfers::sums(ctx, instance_id, bucket, *run)?,
+        P::OccupancyRequest {
+            instance_id,
+            disk,
+            bucket,
+        } => occupancy::held(ctx, instance_id, *disk, bucket.as_deref())?,
+        P::SpareListRequest {
+            instance_id,
+            disk,
+            bucket,
+        } => occupancy::spare(ctx, instance_id, *disk, bucket.as_deref())?,
         P::BucketRightsRequest {
             instance_id,
             bucket,
@@ -4074,6 +4101,8 @@ fn serve(ctx: &HandlerContext, payload: &S3Payload) -> Result<MessageBody, Proto
         | P::BucketKeepingSetResponse { .. }
         | P::TransferListResponse { .. }
         | P::BucketSumsResponse { .. }
+        | P::OccupancyResponse { .. }
+        | P::SpareListResponse { .. }
         | P::BucketRightsResponse { .. }
         | P::SharedBucketListResponse { .. }
         | P::KeyRightsResponse { .. }
@@ -4334,6 +4363,8 @@ s3_handler_entry!(
     "tentaflow_ws_handler_s3_transfer_list"
 );
 s3_handler_entry!("S3BucketSumsRequest", "tentaflow_ws_handler_s3_bucket_sums");
+s3_handler_entry!("S3OccupancyRequest", "tentaflow_ws_handler_s3_occupancy");
+s3_handler_entry!("S3SpareListRequest", "tentaflow_ws_handler_s3_spare_list");
 s3_handler_entry!(
     "S3BucketRightsRequest",
     "tentaflow_ws_handler_s3_bucket_rights"

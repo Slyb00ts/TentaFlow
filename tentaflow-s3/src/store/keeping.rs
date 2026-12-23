@@ -235,7 +235,7 @@ pub(super) fn own_field() -> Field {
 // ------------------------------------------------------ what a bucket holds
 
 /// Under a lock, or under one that does not read.
-const LOCKED: &str =
+pub(super) const LOCKED: &str =
     "(v.legal_hold IS NOT 0 OR (v.lock_mode IS NULL) <> (v.lock_until_ms IS NULL) \
                       OR COALESCE(v.lock_until_ms > ?1, 0))";
 

@@ -2101,28 +2101,37 @@ impl Engine {
             if self.works.closed() {
                 return;
             }
-            let today = super::lifecycle::floor_midnight(now_ms());
-            let buckets = match self.platform.list_buckets().await {
-                Ok(b) => b,
-                Err(e) => {
-                    tracing::warn!(error = %e, "s3 lifecycle: bucket list failed");
-                    continue;
-                }
-            };
-            for b in buckets {
-                if done.get(&b.bucket_id).is_some_and(|d| *d >= today) {
-                    continue;
-                }
-                match self.apply_lifecycle(&b.name, now_ms()).await {
-                    Ok(r) if r.interrupted => {}
-                    Ok(_) => {
-                        done.insert(b.bucket_id, today);
-                    }
-                    Err(Error::NoSuchBucket) => {}
-                    Err(e) => tracing::warn!(bucket = %b.name, error = %e, "s3 lifecycle failed"),
-                }
+            if let Err(e) = self.lifecycle_pass(now_ms(), &mut done).await {
+                tracing::warn!(error = %e, "s3 lifecycle: no pass was made");
             }
         }
+    }
+
+    /// The buckets whose rules did not run today; `done` says when they did.
+    pub(super) async fn lifecycle_pass(
+        &self,
+        now: i64,
+        done: &mut HashMap<String, i64>,
+    ) -> Result<()> {
+        // The rules count days, so they wait for a clock to be believed too.
+        if self.look_at_clock(now).await?.is_some() {
+            return Ok(());
+        }
+        let today = super::lifecycle::floor_midnight(now);
+        for b in self.platform.list_buckets().await? {
+            if done.get(&b.bucket_id).is_some_and(|d| *d >= today) {
+                continue;
+            }
+            match self.apply_lifecycle(&b.name, now).await {
+                Ok(r) if r.interrupted => {}
+                Ok(_) => {
+                    done.insert(b.bucket_id, today);
+                }
+                Err(Error::NoSuchBucket) => {}
+                Err(e) => tracing::warn!(bucket = %b.name, error = %e, "s3 lifecycle failed"),
+            }
+        }
+        Ok(())
     }
 
     /// Looks at the files of a bucket nobody has looked at (stored by a build

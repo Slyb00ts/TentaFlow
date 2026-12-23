@@ -1,6 +1,6 @@
 //! Whether the clock of this server is to be believed. Files go for good by
-//! it ([`super::keeping`]), and a server may start with one that is years
-//! off. So it is looked at every full hour, and a look that comes more than a
+//! it ([`super::keeping`], [`super::lifecycle`]), and a server may start with
+//! one that is years off. So it is looked at every full hour, and a look that comes more than a
 //! day after the one before it, or before that one, means that the clock was
 //! set or that the server was off for long. Nobody can tell which, and in
 //! both cases somebody gets a day to notice before anything goes.

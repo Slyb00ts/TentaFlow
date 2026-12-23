@@ -1249,3 +1249,122 @@ async fn files_stay_as_long_as_the_bucket_says_and_go_to_the_archive() {
     // Counted from the new setting on.
     assert_eq!((report.gone, report.problem), (1, None));
 }
+
+/// How full a bucket, the organization and the disk were is told to who runs
+/// them, with the day the room ends and with what could go before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_was_held_is_told_to_who_runs_it() {
+    use tentaflow_protocol::s3::{S3Outlook, S3Spare};
+    use tentaflow_s3::store::lock::DAY_MS;
+    let l = Live::start("occupancy");
+    let rights = ["s3.read", "s3.write", "s3.keys"];
+    let (owner, other) = (l.user("owner", &rights), l.user("other", &rights));
+    l.bucket(B, &owner, false).await;
+    l.bucket("obrazy", &other, false).await;
+    let held = |user: &str, disk: bool, bucket: Option<&str>| {
+        let asked = S3Payload::OccupancyRequest {
+            instance_id: l.inst.clone(),
+            disk,
+            bucket: bucket.map(str::to_string),
+        };
+        l.ask(user, asked).map(|answer| match answer {
+            S3Payload::OccupancyResponse {
+                days,
+                room,
+                outlook,
+                ..
+            } => (days, room, outlook),
+            other => panic!("{other:?}"),
+        })
+    };
+    let spare = |user: &str, disk: bool, bucket: Option<&str>| {
+        let asked = S3Payload::SpareListRequest {
+            instance_id: l.inst.clone(),
+            disk,
+            bucket: bucket.map(str::to_string),
+        };
+        l.ask(user, asked).map(|answer| match answer {
+            S3Payload::SpareListResponse { spare, .. } => spare,
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(why(held(&other, false, Some(B))), "not_administrator");
+    assert_eq!(why(spare(&other, false, Some(B))), "not_administrator");
+    for disk in [true, false] {
+        assert!(held(&owner, disk, None).is_err());
+        assert!(spare(&owner, disk, None).is_err());
+    }
+    let (_, room, outlook) = held(&l.admin, true, None).unwrap();
+    assert!(room.unwrap() > 0);
+    assert_eq!(outlook.state, "early");
+
+    // A month in which every day brought ten bytes here and five there.
+    let store = l.run().engine.volume().root().join(".tfs3/occupancy.db");
+    let store = rusqlite::Connection::open(store).unwrap();
+    let today = chrono::Utc::now().timestamp_millis() / DAY_MS;
+    for (bucket, a_day) in [(B, 10), ("obrazy", 5)] {
+        let id = l.row(bucket).bucket_id;
+        for day in 0..=30 {
+            let row = rusqlite::params![id, today - 30 + day, a_day * day];
+            let write = "INSERT OR REPLACE INTO held (what, day, bytes) VALUES (?1, ?2, ?3)";
+            store.execute(write, row).unwrap();
+        }
+    }
+    let most = |bytes| S3QuotaLimits {
+        bytes: Some(bytes),
+        objects: None,
+    };
+    let limits = [
+        S3Payload::BucketQuotaSetRequest {
+            instance_id: l.inst.clone(),
+            bucket: B.into(),
+            limits: Some(most(1000)),
+            project_id: None,
+        },
+        S3Payload::QuotaSetRequest {
+            instance_id: l.inst.clone(),
+            scope: app::quota::INSTANCE_SCOPE.into(),
+            limits: most(600),
+        },
+    ];
+    for limit in limits {
+        l.ask(&l.admin, limit).unwrap();
+    }
+    let ends = |days: i64, weekly: u64| {
+        let on = Some((today + days) * DAY_MS + DAY_MS / 2);
+        S3Outlook {
+            state: "ends".into(),
+            first_ms: on,
+            likely_ms: on,
+            last_ms: on,
+            weekly: Some(weekly),
+            from_ms: None,
+        }
+    };
+    let (days, room, outlook) = held(&owner, false, Some(B)).unwrap();
+    assert_eq!((days.len(), days[30].bytes, room), (31, 300, Some(1000)));
+    assert_eq!(outlook, ends(70, 70));
+    let (days, room, outlook) = held(&l.admin, false, None).unwrap();
+    assert_eq!((days.len(), days[30].bytes, room), (31, 450, Some(600)));
+    assert_eq!(outlook, ends(10, 105));
+    let (_, room, outlook) = held(&other, false, Some("obrazy")).unwrap();
+    assert_eq!((room, outlook.state.as_str()), (None, "open"));
+
+    l.save(&owner, B, versions(true)).unwrap();
+    let key = l.key(&owner);
+    for name in ["a", "a", "a", "b"] {
+        l.file(&key, name, &[]).await;
+    }
+    let old = "UPDATE current SET last_modified_ms = 0 WHERE key = 'b'";
+    l.in_bucket(B, old).await;
+    let size = b"content".len() as u64;
+    let could_go = [("versions", 2 * size), ("old", size)].map(|(what, bytes)| S3Spare {
+        bucket: B.into(),
+        what: what.into(),
+        bytes,
+    });
+    assert_eq!(spare(&owner, false, Some(B)).unwrap(), could_go);
+    for disk in [true, false] {
+        assert_eq!(spare(&l.admin, disk, None).unwrap(), could_go);
+    }
+}

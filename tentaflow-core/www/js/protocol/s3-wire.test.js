@@ -101,6 +101,8 @@ const REQUESTS = {
   s3BucketKeepingSetRequest: { ...inBucket, understood: true, revision: 'r1', keeping: { days: 90, kinds: [{ kind: 'dicom', days: 0 }], archive: 'archiwum' } },
   s3TransferListRequest: { ...inBucket, text: 'próba', refused: true, before: 7, limit: 50 },
   s3BucketSumsRequest: { ...inBucket, run: true },
+  s3OccupancyRequest: { ...inBucket, disk: false },
+  s3SpareListRequest: { instanceId, disk: true, bucket: null },
   s3BucketAccessGetRequest: inBucket,
   s3BucketAccessSetRequest: { ...inBucket, revision: 'r1', grants: [{ subjectType: 'group', subjectId: 'g1', action: 'read', effect: 'allow' }], policy: null },
   s3SubjectFindRequest: { instanceId, text: 'an' },

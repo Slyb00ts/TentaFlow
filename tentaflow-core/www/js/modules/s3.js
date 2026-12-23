@@ -16,7 +16,7 @@ import { whileShown } from '/js/lib/session-rights.js';
 import { createApi, readDirectory, readProjects } from '/js/modules/s3/api.js';
 import { errorText, isClosed, isGone, reasonCode, viewerIsAdmin, viewerRunsPlatform } from '/js/modules/s3/errors.js';
 import { T } from '/js/modules/s3/format.js';
-import { TABS, parseRoute, routeParams, href } from '/js/modules/s3/routes.js';
+import { ADMIN_TABS, TABS, parseRoute, routeParams, href } from '/js/modules/s3/routes.js';
 import { createUploads } from '/js/modules/s3/uploads.js';
 import { btn, closeWindows, common, emptyState, errorBox, ico, loading, windowWorks } from '/js/modules/s3/ui.js';
 import { bucketsPage } from '/js/modules/s3/buckets.js';
@@ -25,6 +25,7 @@ import { filePage } from '/js/modules/s3/file-page.js';
 import { keysPage } from '/js/modules/s3/keys.js';
 import { keyPage } from '/js/modules/s3/key-page.js';
 import { nodesPage } from '/js/modules/s3/nodes.js';
+import { occupancyPage } from '/js/modules/s3/occupancy.js';
 import { searchPage } from '/js/modules/s3/search.js';
 import { unitsPage } from '/js/modules/s3/units.js';
 import '/js/components/tf-breadcrumb.js';
@@ -189,7 +190,7 @@ function createShell(root, instance, all) {
       const name = open.length > 1
         ? `<tf-select data-role="instance" aria-label="${escapeAttr(T('instance.label'))}" value="${escapeAttr(instance.id)}">${open.map((a) => `<option value="${escapeAttr(a.id)}"${a.id === instance.id ? ' selected' : ''}>${escapeHtml(a.title)}</option>`).join('')}</tf-select>`
         : instance.title === T('title') ? '' : escapeHtml(instance.title);
-      ctx.frame({ title: titleHtml(), sub: name, actions, tabs: TABS.filter((id) => id !== 'nodes' || self.admin || tab === id).map((id) => [id, T(`tab.${id}`)]), active: tab });
+      ctx.frame({ title: titleHtml(), sub: name, actions, tabs: TABS.filter((id) => !ADMIN_TABS.includes(id) || self.admin || tab === id).map((id) => [id, T(`tab.${id}`)]), active: tab });
     },
     /** Writes the address of what the open view shows by now; the view stays as it is. */
     address(next) {
@@ -283,7 +284,7 @@ function createShell(root, instance, all) {
     self.view = view;
     self.drawn = null;
     ctx.notice('');
-    const make = view.make ? unitsPage : view.access ? keyPage : view.tab === 'keys' ? keysPage : view.tab === 'nodes' ? nodesPage : view.tab === 'search' ? searchPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
+    const make = view.make ? unitsPage : view.access ? keyPage : view.tab === 'keys' ? keysPage : view.tab === 'nodes' ? nodesPage : view.tab === 'occupancy' ? occupancyPage : view.tab === 'search' ? searchPage : !view.bucket ? bucketsPage : view.key ? filePage : bucketPage;
     self.shown += 1;
     const mine = self.shown;
     self.page = make(contextOf(() => self.alive && mine === self.shown), view);
